@@ -258,9 +258,11 @@ func (self *urBridgeWire) attach(env *sidecar.SidecarEnv) {
 		credentials:    &urBridgeCredentials{api: env.SidecarApi},
 		byJwt:          env.Api.ByJwt(),
 		sourceClientId: connect.Id(env.Identity.ClientId),
-		strategy:       connect.NewClientStrategy(env.Ctx, self.args.SidecarSettings.Connect.ClientStrategySettings),
-		apiUrl:         self.args.SidecarSettings.ApiUrl,
-		platformUrl:    self.args.SidecarSettings.PlatformUrl,
+		strategy: connect.NewClientStrategy(env.Ctx, sidecar.ServicePlatformClientStrategySettings(
+			self.args.SidecarSettings.Connect.ClientStrategySettings, self.args.SidecarSettings.ServiceKeyExchange)),
+		apiUrl:             self.args.SidecarSettings.ApiUrl,
+		platformUrl:        self.args.SidecarSettings.PlatformUrl,
+		serviceKeyExchange: self.args.SidecarSettings.ServiceKeyExchange,
 	})
 }
 

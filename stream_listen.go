@@ -162,13 +162,14 @@ func (self *Subprotocol) receiveStreamOpen(
 		}
 		listener = streams.listeners[open.Target]
 		switch {
-		case listener == nil:
-			refusal = protocol.StreamRejectCode_SR_RETRY
-			return
-		case identity != nil && identity.Restricted && !listener.options.AcceptsRestricted:
-			// a restricted session opens only the targets that opted in (D-PROTO-25)
+		case identity != nil && identity.Restricted && (listener == nil || !listener.options.AcceptsRestricted):
+			// a restricted session opens only the targets that opted in, every other open INVALID (D-PROTO-25),
+			// one nothing listens on too, so its answer tells such a peer nothing of what this side listens on
 			self.stats.restrictedRefusedCount.Add(1)
 			refusal = protocol.StreamRejectCode_SR_INVALID
+			return
+		case listener == nil:
+			refusal = protocol.StreamRejectCode_SR_RETRY
 			return
 		case self.settings.PeerQueueMessageCount <= streamPeer.pendingAcceptCount:
 			refusal = protocol.StreamRejectCode_SR_BUSY

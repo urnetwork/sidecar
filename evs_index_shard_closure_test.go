@@ -1,6 +1,6 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
-// The ?closure=1 bound a full shard must fit (§11.12), which host_quota_keys.go holds off the browser Worker's leg.
+// The ?closure=1 bound a full shard must fit (§11.12), as set in host_quota_keys.go.
 
 package sidecar
 

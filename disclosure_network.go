@@ -302,7 +302,7 @@ func computeNetworkDisclosureJudge(state computeNetworkDisclosureState, entry Ac
 	}
 	// the body is read only once its signature verifies (§6.9): the signer's key is the same at every position, a
 	// sidecar's row keeping it for life
-	err = bridge.VerifySigned(signed, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, bridge.SignedKeyAlgEd25519, identityKey)
+	err = bridge.VerifySigned(signed, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, bridge.SignedKeyAlgSigning, identityKey)
 	if err != nil {
 		return refuse(ComputeNetworkDisclosureRefusalSignature)
 	}

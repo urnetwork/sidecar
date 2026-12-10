@@ -16,10 +16,19 @@
 //	                  ErrStorageHolderOffline at once while it redials in the background at HolderRetryInterval,
 //	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground or the person's
 //	                  retry, redials at once. Any answer from the holder makes it online again
+//	KeepHints         the link's one hints stream (§9.9's count): StoreOpen kind 2 streams through the link's dial,
+//	                  read into a holder lane of the device's push feed and reopened on loss, waiting out the
+//	                  link's offline state (storage_hints.go); Retry passes on to it, and Close ends it
 //
 // Relayed bytes debit transfer through connect's same-network contract as any §6 stream's do (D-QUOTA-15), and a
 // direct path nothing; nothing here counts bytes of its own. Nothing here logs a name or a digest (I-13). Safe for
 // concurrent use.
+//
+// A spent network (§20.6; storage-plan-spent-direct-path, QD-1573): its Find marks the holder's ticket direct-only,
+// which no relayed path may carry, so the dial refuses it before any byte leaves (socket_dial.go's evs/store
+// paragraph) and answers quota. StorageHolderLink takes quota as away: the link goes offline, its error quota beside
+// ErrStorageHolderOffline, the device works from its cache and queues its writes, and a redial finds the holder again
+// once a grant reopens the network.
 
 package sidecar
 
@@ -169,6 +178,8 @@ type StorageHolderLink struct {
 	stopRedial func() bool
 	// closed and replaced at each change of offline
 	changed chan struct{}
+	// the one hints stream's dialer (KeepHints), nil for none
+	hints *StorageHintDialer
 }
 
 // A link to args' holder, online until a dial says otherwise.
@@ -217,9 +228,10 @@ func NewStorageHolderLink(args *StorageHolderLinkArgs) (*StorageHolderLink, erro
 }
 
 // Whether a dial's error says the holder is away: no listener, or no ACCEPT within the accept timeout, which the
-// dialer reports as no listener too (§9.6).
+// dialer reports as no listener too (§9.6); or quota, a spent network with no direct path to its holder (§20.6;
+// QD-1573), which leaves the device on its cache and its queue as an away holder does.
 func storageHolderAway(err error) bool {
-	return errors.Is(err, ErrSocketNoListener)
+	return errors.Is(err, ErrSocketNoListener) || errors.Is(err, ErrSocketQuota)
 }
 
 // One stream of kind to the holder, or ErrStorageHolderOffline at once while the link is offline.
@@ -296,8 +308,14 @@ func (self *StorageHolderLink) redial() {
 }
 
 // Redials at once, at a foreground or the person's retry: nil once the holder answered, ErrStorageHolderOffline while
-// it is still away. A link that is online dials nothing.
+// it is still away. A link that is online dials nothing. The hints stream's dialer ends its wait at once too.
 func (self *StorageHolderLink) Retry(ctx context.Context) error {
+	self.stateLock.Lock()
+	hints := self.hints
+	self.stateLock.Unlock()
+	if hints != nil {
+		hints.Retry()
+	}
 	if !self.Offline() {
 		return nil
 	}
@@ -335,7 +353,42 @@ func (self *StorageHolderLink) Transport() http.RoundTripper {
 	return self.transport
 }
 
-// Ends the background redials and closes the idle streams.
+// The link's one hints stream to its holder (§9.9's count; storage_hints.go), read into lane until ctx ends or the
+// link closes, opened called as each stream's reset completes (StorageHintDialerArgs.Opened). While a dialer runs on
+// lane it is the one answered, its opened kept; a call with another lane, a new generation's, ends it and starts one
+// on the new lane.
+func (self *StorageHolderLink) KeepHints(ctx context.Context, lane *PushHolderLane, opened func()) (*StorageHintDialer, error) {
+	if lane == nil {
+		return nil, errors.New("storage holder link: hints need a lane")
+	}
+	dialer, previous, err := func() (*StorageHintDialer, *StorageHintDialer, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.ctx.Err() != nil {
+			return nil, nil, fmt.Errorf("storage holder link: %w", net.ErrClosed)
+		}
+		if self.hints != nil && self.hints.lane == lane && !self.hints.ended() {
+			return self.hints, nil, nil
+		}
+		dialer, err := NewStorageHintDialer(ctx, &StorageHintDialerArgs{Link: self, Lane: lane, Opened: opened})
+		if err != nil {
+			return nil, nil, err
+		}
+		previous := self.hints
+		if previous != nil {
+			// ended before the new one dials far, and waited for below, outside the lock its dials take
+			previous.cancel()
+		}
+		self.hints = dialer
+		return dialer, previous, nil
+	}()
+	if previous != nil {
+		previous.Close()
+	}
+	return dialer, err
+}
+
+// Ends the background redials and the hints stream, and closes the idle streams.
 func (self *StorageHolderLink) Close() {
 	self.stateLock.Lock()
 	self.cancel()
@@ -343,7 +396,12 @@ func (self *StorageHolderLink) Close() {
 		self.stopRedial()
 		self.stopRedial = nil
 	}
+	hints := self.hints
+	self.hints = nil
 	self.stateLock.Unlock()
+	if hints != nil {
+		hints.Close()
+	}
 	if closer, ok := self.transport.(interface{ CloseIdleConnections() }); ok {
 		closer.CloseIdleConnections()
 	}

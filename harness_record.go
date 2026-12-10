@@ -30,6 +30,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -68,6 +69,7 @@ var _ harnessSessionStore = (*SessionJournal)(nil)
 type harnessSessionNode struct {
 	node      *HarnessJournalNode
 	journaled *SessionJournaled
+	native    *SessionJournal
 }
 
 // One run's nodes, by key, and its last call's context.
@@ -149,6 +151,14 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 	if node == nil || node.Entry == nil {
 		return fmt.Errorf("%w: no entry", ErrSessionNodeRefused)
 	}
+	var receipt *harnessTurnReceipt
+	if offered, _ := ctx.Value(harnessTurnAppendKey{}).(*harnessTurnReceipt); offered != nil {
+		// A callback or a retained request context cannot use this invocation's receipt.
+		ctx = context.WithValue(ctx, harnessTurnAppendKey{}, (*harnessTurnReceipt)(nil))
+		if offered.journal == self && offered.appendClaim.CompareAndSwap(false, true) {
+			receipt = offered
+		}
+	}
 	store, err := self.store()
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessJournalUnwired, err)
@@ -164,6 +174,7 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 	if len(journaled) != 1 {
 		return fmt.Errorf("%w: the journal answered %d nodes for one", ErrSessionNodeRefused, len(journaled))
 	}
+	native, _ := store.(*SessionJournal)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -172,8 +183,11 @@ func (self *harnessSessionJournal) Journal(ctx context.Context, node *HarnessJou
 			sessionRun = &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
 			self.runs[node.RunId] = sessionRun
 		}
-		sessionRun.keyNodes[node.Entry.Id()] = &harnessSessionNode{node: node, journaled: journaled[0]}
+		sessionRun.keyNodes[node.Entry.Id()] = &harnessSessionNode{node: node, journaled: journaled[0], native: native}
 	}()
+	if receipt != nil {
+		receipt.takeAppend(self, native, node, sessionNode, journaled[0])
+	}
 	if self.recorder != nil {
 		self.recorder.journaled(ctx, node, journaled[0])
 	}
@@ -263,9 +277,14 @@ func harnessRenderParams(args *HarnessRenderArgs, untrustedResults []Id) ([]byte
 // The request for a call: harness-2's render of the run's path as the loop journaled it, with the call's params; and
 // the call's context, kept for its model_call: its nodes, harness-2, the params and the hash of the path as recorded.
 func (self *harnessSessionJournal) Render(ctx context.Context, args *HarnessRenderArgs) (*InferRequest, error) {
+	return self.renderTurn(args, nil)
+}
+
+// Renders the original request and optionally retains its native receipt scope from that same view.
+func (self *harnessSessionJournal) renderTurn(args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	request, recorded, err := self.renderWithLock(args)
+	request, recorded, err := self.renderCallWithLock(args, receipt)
 	if err != nil {
 		return nil, err
 	}
@@ -309,6 +328,11 @@ func (self *harnessSessionJournal) renderSnapshot(args *HarnessRenderArgs) (*har
 
 // Renders the live request and its recorded context from one journal view.
 func (self *harnessSessionJournal) renderWithLock(args *HarnessRenderArgs) (*InferRequest, *protocol.CallContext, error) {
+	return self.renderCallWithLock(args, nil)
+}
+
+// Renders the journal view and takes the optional receipt's native path from that same view.
+func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, *protocol.CallContext, error) {
 	path, err := self.pathWithLock(args.RunId, args.InputNodeId)
 	if err != nil {
 		return nil, nil, err
@@ -383,14 +407,95 @@ func (self *harnessSessionJournal) renderWithLock(args *HarnessRenderArgs) (*Inf
 		}
 	}
 	input := path[len(path)-1]
-	return request, &protocol.CallContext{
+	call := &protocol.CallContext{
 		InputNodeId:   input.journaled.NodeId.Bytes(),
 		SystemNodeId:  systemNodeId.Bytes(),
 		RequestSha256: hash[:],
 		Exact:         exact,
 		Renderer:      self.renderer.Id(),
 		Params:        params,
-	}, nil
+	}
+	if receipt != nil {
+		receipt.takeRender(path, call)
+	}
+	return request, call, nil
+}
+
+// Carries one call's original append observation through the ordinary journal path.
+type harnessTurnAppendKey struct{}
+
+// One native turn's private receipt, assembled on its original render, dispatch and append path.
+type harnessTurnReceipt struct {
+	journal     *harnessSessionJournal
+	runId       Id
+	agentId     Id
+	dispatched  inferDispatchedCall
+	usage       *InferUsage
+	attestation *protocol.AttestationResult
+	startedAt   time.Time
+	ended       bool
+	store       *SessionJournal
+	writer      *recordWriter
+	vault       Id
+	inputKey    string
+	inputChain  [sha256.Size]byte
+	context     *protocol.CallContext
+	appendClaim atomic.Bool
+	output      *RecordEntryRef
+	outputEntry *HarnessPiEntry
+	outputKey   string
+	consumed    bool
+}
+
+// Reports whether the native writer returned a sealed reference.
+func harnessSealedSessionEntry(entry *RecordEntryRef) bool {
+	return entry != nil && !entry.Spooled && entry.Seq != 0 && entry.LogId != (Id{}) && entry.EntryId != (Id{}) &&
+		entry.Leaf != ([sha256.Size]byte{}) && entry.Commitment != ([sha256.Size]byte{})
+}
+
+// Retains the exact render only when its entire path belongs to the same native run, writer and vault.
+func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, call *protocol.CallContext) {
+	input := path[len(path)-1]
+	if !call.GetExact() || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
+		return
+	}
+	record, ok := input.native.record.(*SidecarRecord)
+	if !ok || record == nil || record.writer == nil {
+		return
+	}
+	vault := input.journaled.Entry.LogId
+	for _, held := range path {
+		if held.native != input.native || held.node.RunId != self.runId || held.node.AgentId != self.agentId ||
+			held.node.ParentRunId != nil || !harnessSealedSessionEntry(held.journaled.Entry) || held.journaled.Entry.LogId != vault {
+			return
+		}
+	}
+	self.store, self.writer, self.vault = input.native, record.writer, vault
+	self.inputKey, self.inputChain = input.node.Entry.Id(), input.journaled.ChainSha256
+	self.context = proto.CloneOf(call)
+}
+
+// Accepts only the original signed assistant append extending the submitted logical request's input.
+func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store *SessionJournal, node *HarnessJournalNode, sessionNode *SessionNode, output *SessionJournaled) {
+	if self.journal != journal || self.store == nil || self.store != store || self.context == nil || !self.ended ||
+		node.RunId != self.runId || node.AgentId != self.agentId || sessionNode.ParentKey != self.inputKey ||
+		!self.dispatched.requestHashed || !bytes.Equal(self.dispatched.requestSha256[:], self.context.GetRequestSha256()) ||
+		output == nil || output.Key != node.Entry.Id() || output.NodeId == (Id{}) || !harnessSealedSessionEntry(output.Entry) ||
+		output.Entry.LogId != self.vault || output.Redactions != 0 || output.Stubs != 0 || output.SameAs != nil || len(output.Parts) != 0 {
+		return
+	}
+	message := node.Entry.Message()
+	if message == nil || message.Role() != HarnessPiRoleAssistant {
+		return
+	}
+	item, err := CanonicalJson(sessionNode.Item)
+	if err != nil || !bytes.Equal(item, output.Item) || sessionItemSha256(item) != output.ItemSha256 ||
+		sessionChainSha256(self.inputChain[:], output.ItemSha256[:]) != output.ChainSha256 {
+		return
+	}
+	ref := *output.Entry
+	self.output, self.outputEntry, self.outputKey = &ref, node.Entry, output.Key
+	self.context.OutputNodeIds = [][]byte{output.NodeId.Bytes()}
 }
 
 // The context of the run's last rendered call, with the response's node as its output, nil for none.
@@ -523,28 +628,37 @@ func (self *harnessRecorder) redact(text string) string {
 
 // Writes one entry of the run, keeping its chain positions; a write that fails is the run's gap.
 func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft) {
+	self.appendWith(ctx, runId, run, draft, func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+		if self.args.Writer == nil {
+			return nil, nil
+		}
+		writer, err := self.args.Writer()
+		if err != nil {
+			return nil, err
+		}
+		return writer.Append(draft)
+	})
+}
+
+// Writes through the supplied append path with the ordinary run metadata and coverage accounting.
+func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft,
+	appendDraft func(*RecordDraft) ([]*RecordEntryRef, error)) {
 	draft.Source = RecordSourceObserved
 	draft.RunId = &runId
 	agentId := run.agentId
 	draft.AgentId = &agentId
-	if self.args.Writer == nil {
-		return
-	}
-	writer, err := self.args.Writer()
+	refs, err := appendDraft(draft)
 	if err == nil {
-		var refs []*RecordEntryRef
-		if refs, err = writer.Append(draft); err == nil {
-			for _, ref := range refs {
-				if ref.Spooled || ref.Seq == 0 {
-					continue
-				}
-				if run.firstSeq == 0 || ref.Seq < run.firstSeq {
-					run.firstSeq = ref.Seq
-				}
-				run.lastSeq = max(run.lastSeq, ref.Seq)
+		for _, ref := range refs {
+			if ref.Spooled || ref.Seq == 0 {
+				continue
 			}
-			return
+			if run.firstSeq == 0 || ref.Seq < run.firstSeq {
+				run.firstSeq = ref.Seq
+			}
+			run.lastSeq = max(run.lastSeq, ref.Seq)
 		}
+		return
 	}
 	self.args.Log.Warningf("[harness]a run's %s entry did not record: %v", draft.Kind, err)
 	if self.args.Runs != nil {
@@ -656,7 +770,7 @@ func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *Ha
 }
 
 // One of the Harness's events, in its loop's order: what the recorder reads of calls, tools and idles.
-func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent) {
+func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *harnessTurnReceipt) {
 	harness := self.harness.Load()
 	if harness == nil {
 		return
@@ -677,9 +791,17 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent) {
 		event.Decode("toolCallId", &toolCallId)
 		run.toolStarted[toolCallId] = now
 	case HarnessEventMessageStart:
-		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
-			run.callStarted, run.attestation, run.responseKey = now, nil, ""
+		if receipt != nil {
+			if receipt.journal != self.journal || receipt.runId != runId || receipt.agentId != agentId {
+				break
+			}
+			if receipt.startedAt.IsZero() {
+				receipt.startedAt = now
+			}
+		} else if message := event.Message(); message == nil || message.Role() != HarnessPiRoleAssistant {
+			break
 		}
+		run.callStarted, run.attestation, run.responseKey = now, nil, ""
 	case HarnessEventAttestation:
 		raw := event.Field("result")
 		if raw != nil {
@@ -689,7 +811,9 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent) {
 			}
 		}
 	case HarnessEventMessageEnd:
-		if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
+		if receipt != nil {
+			self.writeTurnReceiptWithLock(ctx, runId, run, receipt, now, true)
+		} else if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
 			self.writeModelCallWithLock(ctx, runId, run, message, now)
 		}
 	case HarnessEventAgentSettled:
@@ -709,16 +833,8 @@ func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId I
 			}
 		}
 	}
-	gap := func(err error) {
-		self.args.Log.Warningf("[harness]a model call did not record: %v", err)
-		if runs, ok := self.args.Runs.(interface {
-			AddGap(ctx context.Context, runId Id, code string) error
-		}); ok {
-			runs.AddGap(ctx, runId, RecordCoverageGapMissedEvent)
-		}
-	}
 	if entry == nil {
-		gap(fmt.Errorf("%w: the catalog names no %s", ErrInferModelCallInvalid, model))
+		self.modelCallGap(ctx, runId, fmt.Errorf("%w: the catalog names no %s", ErrInferModelCallInvalid, model))
 		return
 	}
 	var usage *InferUsage
@@ -732,7 +848,7 @@ func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId I
 	}
 	body, err := InferModelCall(args)
 	if err != nil {
-		gap(err)
+		self.modelCallGap(ctx, runId, err)
 		return
 	}
 	if self.journal != nil {
@@ -740,6 +856,77 @@ func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId I
 	}
 	run.cost.AddCall(body, self.args.Cost)
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindModelCall, Body: body})
+}
+
+// Counts a model-call recording gap without changing the invocation's outcome.
+func (self *harnessRecorder) modelCallGap(ctx context.Context, runId Id, err error) {
+	self.args.Log.Warningf("[harness]a model call did not record: %v", err)
+	if runs, ok := self.args.Runs.(interface {
+		AddGap(ctx context.Context, runId Id, code string) error
+	}); ok {
+		runs.AddGap(ctx, runId, RecordCoverageGapMissedEvent)
+	}
+}
+
+// Closes a checked dispatch that cannot produce its ordinary assistant message_end.
+func (self *harnessRecorder) abandonTurnReceipt(receipt *harnessTurnReceipt) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run := self.runWithLock(receipt.runId, receipt.agentId)
+	self.writeTurnReceiptWithLock(context.Background(), receipt.runId, run, receipt, self.args.Clock.Now(), false)
+}
+
+// Charges the actual call once and writes its original output association only into the assistant's signed vault.
+func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId Id, run *harnessRecordRun,
+	receipt *harnessTurnReceipt, now time.Time, messageEnded bool) {
+	if receipt.consumed || receipt.journal != self.journal || receipt.runId != runId || receipt.agentId != run.agentId {
+		return
+	}
+	receipt.consumed = true
+	selected := &receipt.dispatched
+	if selected.entry == nil {
+		self.modelCallGap(ctx, runId, fmt.Errorf("%w: the dispatch has no original selection", ErrInferModelCallInvalid))
+		return
+	}
+	usage := receipt.usage
+	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name}, Usage: usage,
+		Attestation: receipt.attestation, StartedAt: receipt.startedAt}
+	if !receipt.startedAt.IsZero() {
+		args.Duration = now.Sub(receipt.startedAt)
+	}
+	body, err := InferModelCall(args)
+	if err != nil {
+		if usage != nil {
+			// Usage survives a missing receipt or attestation; this body is used only for the cost aggregate.
+			cost := &protocol.ModelCallBody{Model: selected.name, InputTokens: usage.InputTokens,
+				OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedTokens}
+			if selected.entry.Kind != InferCatalogKindLocal {
+				cost.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
+			}
+			run.cost.AddCall(cost, self.args.Cost)
+		}
+		self.modelCallGap(ctx, runId, err)
+		return
+	}
+	if messageEnded || usage != nil {
+		run.cost.AddCall(body, self.args.Cost)
+	}
+	if !messageEnded || receipt.output == nil || self.args.Writer == nil {
+		self.modelCallGap(ctx, runId, fmt.Errorf("%w: the original assistant append is unavailable", ErrInferModelCallInvalid))
+		return
+	}
+	body.Context = receipt.context
+	self.appendWith(ctx, runId, run, &RecordDraft{Kind: RecordKindModelCall, Body: body}, func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+		writer, err := self.args.Writer()
+		if err != nil {
+			return nil, err
+		}
+		native, ok := writer.(*recordWriter)
+		if !ok || native != receipt.writer {
+			return nil, fmt.Errorf("%w: the original assistant's writer is no longer active", ErrInferModelCallInvalid)
+		}
+		return native.appendModelCallInVault(draft, receipt.output.LogId)
+	})
 }
 
 // At an idle: the run's coverage, source harness, and its cost.
@@ -820,8 +1007,16 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 
 // The recorder's view of the Harness's events, which a Sidecar's Harness passes as its observer.
 func (self *harnessSessionJournal) observe(agentId Id, event *HarnessEvent) {
+	receipt := event.turnReceipt
+	event.turnReceipt = nil
+	if event.Type == HarnessEventMessageEnd {
+		if event.turnReceiptHandled {
+			return
+		}
+		event.turnReceiptHandled = receipt != nil
+	}
 	if self.recorder != nil {
-		self.recorder.observe(agentId, event)
+		self.recorder.observe(agentId, event, receipt)
 	}
 }
 

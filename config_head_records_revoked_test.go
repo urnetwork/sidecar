@@ -31,7 +31,6 @@ package sidecar_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -94,7 +93,7 @@ func testRevokedSignerAdmit(world *testWriterWorld, signer testWriterDevice, dev
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: device.publicKey(),
 		IdentityAlg:       "ed25519",
 		MemberId:          device.memberId.Bytes(),
 	})); err != nil {
@@ -374,6 +373,11 @@ func (self *testRevokedSignerWriter) withheld(publish func(ctx context.Context) 
 type testRevokedSignerRetained struct {
 	reader *sidecartest.FakeApiConfigReader
 	from   uint64
+}
+
+// api's key look-up, as the reader it narrows answers it.
+func (self *testRevokedSignerRetained) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.reader.GetSigningKey(ctx, keyHash)
 }
 
 // api's read, less the entries below from.

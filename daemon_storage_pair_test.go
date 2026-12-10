@@ -48,7 +48,27 @@ func newDaemonStoragePairTestSidecar(t *testing.T) (*Sidecar, *testActAuthority,
 	}
 	engine := sidecar.islandPairings()
 	t.Cleanup(engine.close)
-	engine.deps.listen = func(wanted bool) error { return nil }
+	engine.deps.listen = func(ctx context.Context, wanted bool) error { return nil }
+	engine.deps.applyRevoke = func(ctx context.Context, peerId Id, signed []byte) error {
+		if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, peerId); err != nil {
+			return err
+		}
+		log, err := sidecar.storeLogClient()
+		if err != nil {
+			return err
+		}
+		pin, err := log.PostConfigDelta(ctx, signed)
+		if err != nil {
+			return err
+		}
+		authority.stateLock.Lock()
+		defer authority.stateLock.Unlock()
+		if row := configCloneAclSidecar(authority.sidecars[peerId]); row != nil {
+			row.Row.RevokedAt = pin.GetVersion()
+			authority.sidecars[peerId] = row
+		}
+		return nil
+	}
 	engine.deps.tagged = func(ctx context.Context, clientId Id) (bool, error) { return false, nil }
 	engine.deps.candidates = func(ctx context.Context) ([]*IslandPairingCandidate, error) {
 		return []*IslandPairingCandidate{{SidecarId: peer.sidecarId, ClientId: peer.clientId, StoreGenesis: bytes.Repeat([]byte{5}, 32)}}, nil
@@ -181,7 +201,7 @@ func TestDaemonStoragePairWalksAPairing(t *testing.T) {
 	if err := callDaemonStoragePair(t, methods[DaemonMethodStoragePair], sidecar, &DaemonStoragePairParams{Peer: &peer.sidecarId}, true, offered); err != nil {
 		t.Fatal(err)
 	}
-	number, err := PairingNumber(identity.NetworkId, identity.IdentityPublicKey, peer.key)
+	number, err := PairingNumber(identity.NetworkId, bridge.SigningKeyHash(identity.IdentityPublicKey), bridge.SigningKeyHash(peer.key))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,9 +240,10 @@ func TestDaemonStoragePairWalksAPairing(t *testing.T) {
 	}
 	// the island's log applies it; unpair then revokes it as unpaired, with no removal at api
 	memberId := authority.sidecars[identity.SidecarId].MemberId
+	peerKeySha256 := bridge.SigningKeyHash(peer.key)
 	authority.stateLock.Lock()
 	authority.sidecars[peer.sidecarId] = &AclSidecar{MemberId: memberId, Row: &bridge.SidecarRow{
-		SidecarId: peer.sidecarId.Bytes(), IdentityPublicKey: peer.key, Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
+		SidecarId: peer.sidecarId.Bytes(), IdentityKeySha256: peerKeySha256[:], Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
 	}}
 	authority.stateLock.Unlock()
 	peer.stateLock.Lock()
@@ -361,9 +382,10 @@ func TestDaemonStoragePairBeginAndFinish(t *testing.T) {
 	if len(deltaApi.postsSoFar()) != 1 {
 		t.Fatalf("%d posts", len(deltaApi.postsSoFar()))
 	}
+	peerKeySha256 := bridge.SigningKeyHash(peer.key)
 	authority.stateLock.Lock()
 	authority.sidecars[peer.sidecarId] = &AclSidecar{MemberId: authority.sidecars[identity.SidecarId].MemberId, Row: &bridge.SidecarRow{
-		SidecarId: peer.sidecarId.Bytes(), IdentityPublicKey: peer.key, Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
+		SidecarId: peer.sidecarId.Bytes(), IdentityKeySha256: peerKeySha256[:], Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
 	}}
 	authority.stateLock.Unlock()
 	if reply := twoCalls(DaemonMethodStorageUnpairBegin, DaemonMethodStorageUnpairFinish, &DaemonStorageUnpairParams{Peer: peer.sidecarId}); reply.Refusal != nil ||

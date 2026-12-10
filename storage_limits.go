@@ -8,8 +8,9 @@
 //	                kept from the last one; with none kept, hosted, since no store of this device's is known
 //
 // Every Community rule is conditioned on the tier (the handoff's rule): Pro and Team read hosted whatever else holds.
-// The store indexer, a standing IndexerSet's store designation in the verified config, is storage-current-store's to
-// answer (StorageStoreRef); until a source is set (setStorageHolderSource), a Community network reads island.
+// The store indexer, a standing IndexerSet's store designation in the verified config (ConfigState.StoreIndexer), makes
+// the mode network only once this device's join to it verifies, which storage-network-store answers from M5 through
+// setStorageHolderSource; until a source is set, a Community network reads island.
 
 package sidecar
 
@@ -24,7 +25,7 @@ type storageLimitsCache struct {
 	// guarded by sidecarStorageDevice.stateLock
 	limits *QuotaLimits
 	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
-	// false while there is none; nil before storage-current-store sets it
+	// false while there is none; nil before storage-network-store sets it
 	holderSource func() (*Id, string, bool)
 }
 
@@ -49,6 +50,15 @@ func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
 	self.storage.stateLock.Unlock()
 	mode, holderId, holderName := self.storageModeAndHolder()
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		// Older records have only the last-known store. Keep that selection before replacing the recorded tier.
+		if record.StoreInUse == nil {
+			previous := &storageStateStoreRef{
+				Mode: StorageMode(record.LastMode), HolderId: record.LastHolderId, Name: record.LastHolder,
+			}
+			if previous.valid() {
+				record.StoreInUse = previous
+			}
+		}
 		record.LastMode = string(mode)
 		record.LastHolderId = holderId
 		record.LastHolder = holderName
@@ -58,7 +68,7 @@ func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
 	self.StorageChanged()
 }
 
-// Sets who holds the network store (storage-current-store's seam): nil reads no store indexer.
+// Sets who holds the network store (storage-network-store's seam, once a join verifies): nil reads no store indexer.
 func (self *Sidecar) setStorageHolderSource(source func() (*Id, string, bool)) {
 	self.storage.stateLock.Lock()
 	self.storage.limits.holderSource = source

@@ -7,7 +7,6 @@ package socketsservice_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"slices"
@@ -318,10 +317,7 @@ func TestSocketRegistrationsRememberAClaim(t *testing.T) {
 		t.Fatalf("the heartbeat checked %d more claims", count-30)
 	}
 	// a new identity key is a new memo key, so the old claims are checked again under it, and refused
-	newKey, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	newKey := sidecartest.TestSigningKey("rotated identity key").PublicKey()
 	process.gate.SetIdentityKey(listener.networkId, listener.sidecarId, newKey)
 	process.gate.Load(listener.networkId)
 	code, result := process.register(listener.token, &sidecar.SocketRegistrationsArgs{SetVersion: 3, Registrations: testSocketSortRegistrations(registrations)})

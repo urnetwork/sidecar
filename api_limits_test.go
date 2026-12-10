@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestSidecarApiLimitsReadsItsBody(t *testing.T) {
@@ -201,5 +202,44 @@ func TestQuotaLimitsJsonRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(decoded, limits) {
 		t.Errorf("%+v, want %+v", decoded, limits)
+	}
+}
+
+// GET /sidecar/limits's grace fields (§20.7; owner decision 816): a lapse's or a chosen downgrade's kind and end are
+// read; a kind outside "", lapse and chosen, an end with no kind, or a negative hosted count is not the route's answer.
+func TestSidecarApiLimitsGrace(t *testing.T) {
+	for _, c := range []struct {
+		body  string
+		kind  string
+		end   string
+		valid bool
+	}{
+		{body: `{"tier":"free","limits":{},"grace_kind":"lapse","grace_end_time":"2027-03-06T12:00:00Z","stored_byte_count":5}`, kind: "lapse", end: "2027-03-06T12:00:00Z", valid: true},
+		{body: `{"tier":"free","limits":{},"grace_kind":"chosen","grace_end_time":"2027-01-05T00:00:00Z"}`, kind: "chosen", end: "2027-01-05T00:00:00Z", valid: true},
+		{body: `{"tier":"pro","limits":{}}`, valid: true},
+		{body: `{"tier":"free","limits":{},"grace_kind":"paid","grace_end_time":"2027-03-06T12:00:00Z"}`},
+		{body: `{"tier":"free","limits":{},"grace_kind":"Lapse"}`},
+		{body: `{"tier":"free","limits":{},"grace_end_time":"2027-03-06T12:00:00Z"}`},
+		{body: `{"tier":"free","limits":{},"stored_byte_count":-1}`},
+	} {
+		limits, err := newTestSidecarApi(t, answerWith(http.StatusOK, c.body)).Limits(context.Background())
+		if !c.valid {
+			if !errors.Is(err, ErrSidecarApiReply) {
+				t.Errorf("%s: %+v, %v", c.body, limits, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", c.body, err)
+		}
+		if limits.GraceKind != c.kind {
+			t.Errorf("%s: kind %q", c.body, limits.GraceKind)
+		}
+		switch {
+		case c.end == "" && limits.GraceEndTime != nil:
+			t.Errorf("%s: end %v", c.body, limits.GraceEndTime)
+		case c.end != "" && (limits.GraceEndTime == nil || limits.GraceEndTime.UTC().Format(time.RFC3339) != c.end):
+			t.Errorf("%s: end %v", c.body, limits.GraceEndTime)
+		}
 	}
 }

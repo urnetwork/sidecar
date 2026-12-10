@@ -12,7 +12,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"slices"
 	"sync"
@@ -46,7 +45,7 @@ func newTestAdmissionAuthority() *testAdmissionAuthority {
 // Admits a sidecar whose identity key comes from seed, untagged under a member of its own unless
 // edit says otherwise, at the next position.
 func (self *testAdmissionAuthority) admit(sidecarId Id, identitySeed []byte, edit func(admission *AclSidecar)) {
-	identityPublicKey := ed25519.NewKeyFromSeed(identitySeed).Public().(ed25519.PublicKey)
+	identityPublicKey := testSigningPublicKeyFromSeed(identitySeed)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	memberId := NewId()
@@ -54,11 +53,12 @@ func (self *testAdmissionAuthority) admit(sidecarId Id, identitySeed []byte, edi
 		Row: &bridge.SidecarRow{
 			SidecarId:         sidecarId.Bytes(),
 			AdmittedAt:        self.pin.GetVersion() + 1,
-			IdentityPublicKey: bytes.Clone(identityPublicKey),
+			IdentityKeySha256: testSigningKeyHash(bytes.Clone(identityPublicKey)),
 			IdentityAlg:       "ed25519",
 			MemberId:          memberId.Bytes(),
 		},
-		MemberId: memberId,
+		MemberId:    memberId,
+		IdentityKey: bytes.Clone(identityPublicKey),
 	}
 	if edit != nil {
 		edit(admission)
@@ -314,10 +314,13 @@ func TestHelloRefusesUnadmittedRevokedAndParkedPeers(t *testing.T) {
 	}
 }
 
-// A binding whose identity key is not the admission's is refused UNAUTHENTICATED and raises key_changed
-// naming the sidecar_id; the twin under the admission's key passes.
+// The admission row's hash is enough to check the key in a verified binding. A different key raises
+// key_changed and is refused UNAUTHENTICATED.
 func TestHelloRefusesAKeyNotTheAdmissions(t *testing.T) {
-	pair, _, aIdentity, bIdentity := newTestAdmissionPair(t)
+	pair, authority, aIdentity, bIdentity := newTestAdmissionPair(t)
+	authority.admit(aIdentity.sidecarId, aIdentity.identitySeed, func(admission *AclSidecar) {
+		admission.IdentityKey = nil
+	})
 	b := pair.add(bIdentity, nil)
 	impostor := newTestRpcIdentity()
 	impostor.sidecarId = aIdentity.sidecarId
@@ -337,6 +340,29 @@ func TestHelloRefusesAKeyNotTheAdmissions(t *testing.T) {
 	a := pair.add(aIdentity, nil)
 	if err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err != nil {
 		t.Errorf("the admission's key: %v", err)
+	}
+}
+
+func TestConfigAdmissionForKeyHashSkipsSigningKeyLookup(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, peer := net.consentedMember("a peer with a cold key")
+	state := configCopyState(net.log.State())
+	api := newTestSigningKeyApi(peer.publicKey())
+	state.signingKeys = newTestSigningKeyStore(t, &SigningKeyStoreArgs{Api: api})
+	net.log.state.Store(state)
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	authority := client.Authority()
+
+	admission := admissionForKeyHash(authority, peer.sidecarId)
+	if keyHash, ok := admissionIdentityKeySha256(admission); !ok || keyHash != bridge.SigningKeyHash(peer.publicKey()) {
+		t.Fatal("the admission view did not return the peer's verified row hash")
+	}
+	if calls := api.askedCount(); calls != 0 {
+		t.Fatalf("the row view made %d signing-key lookups", calls)
+	}
+	if admission := authority.Admission(peer.sidecarId); admission == nil || !bytes.Equal(admission.IdentityKey, peer.publicKey()) || api.askedCount() != 1 {
+		t.Fatal("the full admission view did not look up the key")
 	}
 }
 
@@ -443,8 +469,7 @@ func TestHelloResolvesAFirstUsePinForTheAdmission(t *testing.T) {
 	pair, _, aIdentity, bIdentity := newTestAdmissionPair(t)
 	// b's store holds M1's pins: a's under another key at generation 3, and one for a sidecar that
 	// agrees with nothing the state names
-	conflicting := &identityPin{generation: 3}
-	copy(conflicting.identityPublicKey[:], ed25519.NewKeyFromSeed(newTestRpcIdentity().identitySeed).Public().(ed25519.PublicKey))
+	conflicting := newIdentityPin(testSigningPublicKeyFromSeed(newTestRpcIdentity().identitySeed), 3)
 	unknownId := NewId()
 	for sidecarId, pin := range map[Id]*identityPin{aIdentity.sidecarId: conflicting, unknownId: {generation: 1}} {
 		writer, err := bIdentity.store.Create(identityPinName(sidecarId))

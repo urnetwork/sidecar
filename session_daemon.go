@@ -18,6 +18,8 @@
 
 package sidecar
 
+import "context"
+
 // The methods' names.
 const (
 	HarnessDaemonMethodContinuePlan = "harness.continue_plan"
@@ -60,11 +62,13 @@ func HarnessExportReplyOf(exported *SessionPiExported) *HarnessExportReply {
 // The run view's methods (CTXH-M11-06): `ur harness runs` and the sdk's Runs, ExpireOldestBlobs and SetAutoExpire.
 //
 //	harness.runs              SessionSizesFilter: the storage view (session_storage.go), nothing of a run's text
+//	harness.runs_search       SessionSearchFilter: a person's search of the verified text this device holds
 //	harness.runs_expire       {cap?}: the warning's one tap, the person's confirmed act with no harness among the
 //	                          caller's ancestors
 //	harness.runs_auto_expire  {on}: the switch that expires again at each cap, the person's act likewise
 const (
 	HarnessDaemonMethodRuns           = "harness.runs"
+	HarnessDaemonMethodRunsSearch     = "harness.runs_search"
 	HarnessDaemonMethodRunsExpire     = "harness.runs_expire"
 	HarnessDaemonMethodRunsAutoExpire = "harness.runs_auto_expire"
 )
@@ -73,6 +77,37 @@ const (
 type HarnessRunsParams struct {
 	Network string `json:"network,omitempty"`
 	SessionSizesFilter
+}
+
+// The selected hosted network and text to search locally.
+type HarnessRunsSearchParams struct {
+	Network string `json:"network,omitempty"`
+	SessionSearchFilter
+}
+
+// Serves the person's app query on the selected hosted network.
+// underHarness checks the actual peer across the daemon's hosted networks.
+func HarnessRunsSearchDaemonMethod(underHarness func(context.Context, *DaemonCall) bool) *DaemonMethod {
+	return &DaemonMethod{
+		Name:    HarnessDaemonMethodRunsSearch,
+		Network: true,
+		Confirm: true,
+		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			if call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Hello.PeerPid <= 0 ||
+				!call.Confirmed || call.Sidecar == nil || underHarness == nil || underHarness(ctx, call) {
+				return nil, ErrHarnessPersonOnly
+			}
+			params := &HarnessRunsSearchParams{}
+			if err := harnessDaemonParams(call, params); err != nil {
+				return nil, errHarnessDaemonParams
+			}
+			result, err := call.Sidecar.searchSessions(ctx, &params.SessionSearchFilter, &call.NetworkId)
+			if err != nil {
+				return nil, err
+			}
+			return result, nil
+		},
+	}
 }
 
 // harness.runs_expire's params: the cap warned at, network or member; empty takes the warning's.

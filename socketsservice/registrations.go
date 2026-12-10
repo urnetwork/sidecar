@@ -38,7 +38,6 @@ package socketsservice
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -493,11 +492,15 @@ func (self *SocketsService) judgeStoreEntry(
 // registration with §9.5's defaults applied, or false when one of its values is out of §9.5's bounds: a
 // negative version, in-flight count or max_streams, a weight past format's most, an app_mode, ALPN ids,
 // certified names or ACME names on a name that takes none, a list past its count (17.2.10's malformed), a name
-// empty or past its size, an ACME name twice, or the zero listen id.
+// empty or past its size, an ACME name twice, the zero listen id, or a stated expiry that is negative or on a name
+// but tls/'s, the one namespace whose registration states one (D-TLS-16; sock-1).
 func socketStoredRegistration(registration *sidecar.SocketRegistration, name *socketParsedName, settings *SocketsSettings) (*sidecar.SocketRegistration, bool) {
 	format := settings.Format
 	if registration.Version < 0 || registration.Inflight < 0 || registration.MaxStreams < 0 ||
 		registration.Weight < 0 || format.MaxWeight < registration.Weight || *registration.ListenId == (connect.Id{}) {
+		return nil, false
+	}
+	if registration.GrantExpireMillis < 0 || (registration.GrantExpireMillis != 0 && name.namespace != sidecar.SocketNamespaceTls) {
 		return nil, false
 	}
 	if 0 < len(registration.CertifiedNames) || 0 < len(registration.AcmeNames) {
@@ -602,7 +605,7 @@ func (self *SocketsService) claimHolds(
 		return socketClaimBodyHolds(registration.Claim, networkId, registration, name)
 	}
 	publicKey, found := view.IdentityKey(*caller.principal.SidecarId)
-	if !found || len(publicKey) != ed25519.PublicKeySize {
+	if !found || len(publicKey) != bridge.SigningPublicKeyByteCount {
 		return false
 	}
 	memoKey := socketClaimMemoKey(caller.principal.ClientId, publicKey, networkId, registration, name)
@@ -614,7 +617,7 @@ func (self *SocketsService) claimHolds(
 	if err := proto.Unmarshal(registration.Claim, signed); err != nil {
 		return false
 	}
-	err := bridge.VerifySigned(signed, sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, bridge.SignedKeyAlgEd25519, publicKey)
+	err := bridge.VerifySigned(signed, sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, bridge.SignedKeyAlgSigning, publicKey)
 	if err != nil {
 		return false
 	}

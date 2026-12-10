@@ -99,15 +99,16 @@ type bridgePolicySubject struct {
 	sidecarId connect.Id
 	memberId  []byte
 	tagged    bool
-	// in the state's identities, with this key
-	hasIdentity bool
-	identityKey []byte
+	// in the state's identities, with its identity key's bridge.SigningKeyHash (D-TEAM-44): the key itself rides in each
+	// delegation's Signed.public_key, held to this hash (bridge_principal.go)
+	hasIdentity       bool
+	identityKeySha256 []byte
 	// neither revoked nor suspended by the state or the overlay
 	admitted bool
-	// the forwarding Delegation the state lists live for it and its key, hasForward false for none
+	// the forwarding Delegation the state lists live for it and its key's hash, hasForward false for none
 	hasForward          bool
 	forwardDelegationId [sha256.Size]byte
-	forwardKey          []byte
+	forwardKeySha256    []byte
 	// the overlay revokes that Delegation, or supersedes this sidecar's forwarding key by another
 	forwardDenied bool
 	dial          []bridgePolicyReach
@@ -358,20 +359,20 @@ func newBridgePolicyState(input *BridgePolicyInput, generation uint64, settings 
 	}
 
 	type bridgePolicyIdentity struct {
-		key                 []byte
+		keySha256           []byte
 		revoked             bool
 		suspended           bool
 		forwardDelegationId []byte
-		forwardKey          []byte
+		forwardKeySha256    []byte
 	}
 	identities := map[string]bridgePolicyIdentity{}
 	for _, identity := range input.BridgeState.GetIdentities() {
 		identities[string(identity.GetSidecarId())] = bridgePolicyIdentity{
-			key:                 identity.GetIdentityPublicKey(),
+			keySha256:           identity.GetIdentityKeySha256(),
 			revoked:             identity.GetRevoked(),
 			suspended:           identity.GetSuspended(),
 			forwardDelegationId: identity.GetForwardDelegationId(),
-			forwardKey:          identity.GetForwardPublicKey(),
+			forwardKeySha256:    identity.GetForwardKeySha256(),
 		}
 	}
 	reach := func(rows []*bridge.BridgeRuleReach) []bridgePolicyReach {
@@ -392,11 +393,11 @@ func newBridgePolicyState(input *BridgePolicyInput, generation uint64, settings 
 	for _, ruleSubject := range rules.GetSubjects() {
 		identity, hasIdentity := identities[string(ruleSubject.GetSidecarId())]
 		subject := &bridgePolicySubject{
-			sidecarId:   connect.Id(ruleSubject.GetSidecarId()),
-			memberId:    ruleSubject.GetMemberId(),
-			tagged:      ruleSubject.GetTagged(),
-			hasIdentity: hasIdentity,
-			identityKey: identity.key,
+			sidecarId:         connect.Id(ruleSubject.GetSidecarId()),
+			memberId:          ruleSubject.GetMemberId(),
+			tagged:            ruleSubject.GetTagged(),
+			hasIdentity:       hasIdentity,
+			identityKeySha256: identity.keySha256,
 			admitted: !identity.revoked && !identity.suspended &&
 				!overlay.narrows(ruleSubject.GetSidecarId(), ruleSubject.GetMemberId()),
 			dial:     reach(ruleSubject.GetDial()),
@@ -408,10 +409,10 @@ func newBridgePolicyState(input *BridgePolicyInput, generation uint64, settings 
 			subject.addresses = append(subject.addresses, bridgeRuleAddr(address))
 		}
 		// a forwarding Delegation and its key come as a pair of the right lengths, or the subject has neither
-		if len(identity.forwardDelegationId) == sha256.Size && len(identity.forwardKey) == bridgeRuleIdentityByteCount {
+		if len(identity.forwardDelegationId) == sha256.Size && len(identity.forwardKeySha256) == bridge.SigningKeyHashSize {
 			subject.hasForward = true
 			subject.forwardDelegationId = [sha256.Size]byte(identity.forwardDelegationId)
-			subject.forwardKey = identity.forwardKey
+			subject.forwardKeySha256 = identity.forwardKeySha256
 			subject.forwardDenied = overlay.deniesForward(ruleSubject.GetSidecarId(), identity.forwardDelegationId)
 			// a Delegation two identities list is one neither's key is read under
 			if held := self.subjectByForwardDelegationId[subject.forwardDelegationId]; held != nil {

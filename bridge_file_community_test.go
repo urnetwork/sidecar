@@ -6,10 +6,16 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"math/rand/v2"
 	"net/netip"
 	"testing"
+	"testing/iotest"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -84,6 +90,63 @@ func TestBridgeCommunityRefusesAChosenBlock(t *testing.T) {
 	}
 	if _, count := world.heads.savedHead(); count != 0 {
 		t.Errorf("%d heads saved on Community", count)
+	}
+}
+
+// device's identity key as a config writer signs a head's record with it.
+func testBridgeCommunitySign(device testConfigDevice) ConfigSignFunction {
+	return func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
+		return &bridge.Signed{
+			Body:      body,
+			SignerId:  device.sidecarId.Bytes(),
+			Signature: bridgeTestSeamKeyOf(device.key).Sign(purpose, signedType, body),
+			Type:      uint32(signedType),
+		}, nil
+	}
+}
+
+// A writer's next head over one that holds no block (Sidecar.withBridgeBlock, the follower's ConfigWriterArgs.BridgeBlock):
+// on Community the network's derived block, with nothing before it, signed by the writer and drawing nothing; its Pro
+// twin draws the block from the writer's random, as before.
+func TestBridgeCommunityWritersNextHeadTakesTheDerivedBlock(t *testing.T) {
+	world := newTestBridgeFileWorld(t, true)
+	state := world.net.log.State()
+	blank := testConfigHead(t, world.net)
+	sign := testBridgeCommunitySign(world.net.owner)
+	blockOf := func(head *ConfigHead) *bridge.BridgeBlock {
+		t.Helper()
+		block, err := ReadBridgeBlock(head, state, nil)
+		if err != nil || block == nil {
+			t.Fatalf("the head's block: %v, %v", block, err)
+		}
+		return block
+	}
+
+	seed := sha256.Sum256([]byte("bridge community writer's draw"))
+	drawn, err := ChooseBridgeBlock(rand.NewChaCha8(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pro, err := world.sidecar.withBridgeBlock(state, blank, sign, rand.NewChaCha8(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block := blockOf(pro); !proto.Equal(block.GetIpv4Prefix(), drawn) {
+		t.Errorf("a Pro writer's first block %v, want the draw %v", block.GetIpv4Prefix(), drawn)
+	}
+
+	world.community()
+	head, err := world.sidecar.withBridgeBlock(state, blank, sign, iotest.ErrReader(errors.New("no block is drawn on Community")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := CommunityBridgeBlock(world.net.networkId)
+	if block := blockOf(head); !proto.Equal(block.GetIpv4Prefix(), want) || block.GetPreviousPrefix() != nil || block.GetDrainUntil() != 0 {
+		t.Errorf("a Community writer's first block %v, want the derived %v with nothing before it", block, want)
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(head.File(ConfigHeadBridgeBlockPath), signed); err != nil || !bytes.Equal(signed.GetSignerId(), world.net.owner.sidecarId.Bytes()) {
+		t.Errorf("the derived block's signer %x: %v", signed.GetSignerId(), err)
 	}
 }
 

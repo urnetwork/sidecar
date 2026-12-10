@@ -57,24 +57,30 @@ type bridgeAddressPolicy interface {
 // Pro's and Team's: today's random, chosen and cycled.
 type hostedBridgeAddressPolicy struct{}
 
+// See bridgeAddressPolicy: Pro's and Team's.
 func (hostedBridgeAddressPolicy) community() bool { return false }
 
+// See bridgeAddressPolicy: a /16 drawn with random (ChooseBridgeBlock).
 func (hostedBridgeAddressPolicy) firstBlock(random io.Reader) (*bridge.BridgeIpv4Prefix, error) {
 	return ChooseBridgeBlock(random)
 }
 
+// See bridgeAddressPolicy: a free host of the lower /17 drawn with random (AllocateBridgeAddress).
 func (hostedBridgeAddressPolicy) claim(plan *BridgeAddressPlan, sidecarId Id, random io.Reader) (uint32, error) {
 	return AllocateBridgeAddress(plan, random)
 }
 
+// See bridgeAddressPolicy: any address stands, the ledger's first claim in log order winning.
 func (hostedBridgeAddressPolicy) check(plan *BridgeAddressPlan, sidecarId Id, ipv4 uint32) error {
 	return nil
 }
 
+// See bridgeAddressPolicy: a free /32 of the lower /17 outside <block>.0.0/24 (ValidateBridgeAddress).
 func (hostedBridgeAddressPolicy) mayChooseAddress(plan *BridgeAddressPlan, sidecarId Id, ipv4 uint32) error {
 	return ValidateBridgeAddress(plan, ipv4)
 }
 
+// See bridgeAddressPolicy: an admin cycles or chooses the block (D-BRIDGE-16).
 func (hostedBridgeAddressPolicy) mayChooseBlock() error {
 	return nil
 }
@@ -91,8 +97,10 @@ func newCommunityBridgeAddressPolicy(networkId Id, narrowed bool) *communityBrid
 	return &communityBridgeAddressPolicy{networkId: networkId, narrowed: narrowed}
 }
 
+// See bridgeAddressPolicy: Community's.
 func (self *communityBridgeAddressPolicy) community() bool { return true }
 
+// See bridgeAddressPolicy: the network's derived block, read from no random (CommunityBridgeBlock).
 func (self *communityBridgeAddressPolicy) firstBlock(random io.Reader) (*bridge.BridgeIpv4Prefix, error) {
 	return CommunityBridgeBlock(self.networkId), nil
 }
@@ -112,6 +120,8 @@ func (self *communityBridgeAddressPolicy) claim(plan *BridgeAddressPlan, sidecar
 	return 0, fmt.Errorf("%w: every derivation of the sidecar is taken", ErrBridgeAddressesExhausted)
 }
 
+// See bridgeAddressPolicy: an address in the plan's block that is a derivation of sidecarId's id
+// (CommunityBridgeDerivationOf).
 func (self *communityBridgeAddressPolicy) check(plan *BridgeAddressPlan, sidecarId Id, ipv4 uint32) error {
 	if !plan.block.containsAddress(ipv4) {
 		return fmt.Errorf("%w: outside the block %s", ErrBridgeAddressInvalid, plan.block)
@@ -132,6 +142,7 @@ func (self *communityBridgeAddressPolicy) mayChooseAddress(plan *BridgeAddressPl
 	return nil
 }
 
+// See bridgeAddressPolicy: refused while D-BRIDGE-30's narrowing is on, as QD-1681 has it (ErrBridgeBlockCommunity).
 func (self *communityBridgeAddressPolicy) mayChooseBlock() error {
 	if self.narrowed {
 		return ErrBridgeBlockCommunity

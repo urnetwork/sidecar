@@ -6,7 +6,7 @@
 // engine and its route, the CLI's calls being the engine's own acts (sidecar.IslandPairingHarness):
 //
 //   - the main case, Fs148UnpairedIslandReachesNothing: D and E pair by `ur pair add`'s acts, both devices showing
-//     one number over the two identity keys, each island's log taking the other device's bit-5 admission only once
+//     one number over the two identity key hashes, each island's log taking the other device's bit-5 admission only once
 //     both persons confirmed; a confirmation killed before its admission files leaves none, and the pairing runs
 //     again; each answers the other's reach form with its derived address and i, its routes and token paths, and
 //     nothing else; a bit-5 device gets no evs, gkm or log route; U, unpaired, is refused the reach form by both and
@@ -58,7 +58,7 @@ const fs148RetryInterval = 37 * time.Second
 // The window pairing stays open on a device.
 const fs148OpenTimeout = 5 * time.Minute
 
-type fs148World struct {
+type fs148PairWorld struct {
 	pairing *sidecartest.PairingNet
 	islands map[string]*sidecartest.PairingIsland
 	// the number each device showed for its pairing with another, by "<device> <peer>"
@@ -69,12 +69,12 @@ type fs148World struct {
 	unpaired []string
 }
 
-func newFs148World() *fs148World {
-	return &fs148World{islands: map[string]*sidecartest.PairingIsland{}, numbers: map[string]string{}, confirmed: map[string]bool{}}
+func newFs148PairWorld() *fs148PairWorld {
+	return &fs148PairWorld{islands: map[string]*sidecartest.PairingIsland{}, numbers: map[string]string{}, confirmed: map[string]bool{}}
 }
 
 // The network's islands, each on the Net's clock and a FakeFs of the Net's faults.
-func (self *fs148World) start(names ...string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) start(names ...string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		pairing, err := sidecartest.NewPairingNet(net.Context(), &sidecartest.PairingNetArgs{
 			Clock: net.Clock(),
@@ -100,7 +100,7 @@ func (self *fs148World) start(names ...string) func(context.Context, *Net) error
 }
 
 // `ur pair add` with no device: the person opens pairing on each.
-func (self *fs148World) open(names ...string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) open(names ...string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		for _, name := range names {
 			if err := self.islands[name].Pairing().Open(); err != nil {
@@ -112,7 +112,7 @@ func (self *fs148World) open(names ...string) func(context.Context, *Net) error 
 }
 
 // `ur pair add <device>` on from: its offer, or its acceptance of to's, each answering the number its device shows.
-func (self *fs148World) add(from string, to string, wantState string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) add(from string, to string, wantState string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		pairing, err := self.islands[from].Pairing().Start(ctx, self.islands[to].SidecarId())
 		if err != nil {
@@ -127,7 +127,7 @@ func (self *fs148World) add(from string, to string, wantState string) func(conte
 }
 
 // `ur pair add <device>` refused with want.
-func (self *fs148World) addRefused(from string, to string, want error) func(context.Context, *Net) error {
+func (self *fs148PairWorld) addRefused(from string, to string, want error) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		if pairing, err := self.islands[from].Pairing().Start(ctx, self.islands[to].SidecarId()); !errors.Is(err, want) {
 			return fmt.Errorf("%s's ur pair add %s answered %+v, %v; wanted %v", from, to, pairing, err, want)
@@ -136,11 +136,13 @@ func (self *fs148World) addRefused(from string, to string, want error) func(cont
 	}
 }
 
-// Both devices show one number, the one over the network's id and their two identity keys; or, with a substituted
-// key, two numbers, neither that one.
-func (self *fs148World) numbersAgree(a string, b string, want bool) func(context.Context, *Net) error {
+// Both devices show one number over the network's id and their two identity key hashes. With a substituted key
+// each number differs from the number over the devices' own hashes and from the other device's number.
+func (self *fs148PairWorld) numbersAgree(a string, b string, want bool) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
-		honest, err := sidecar.PairingNumber(self.pairing.NetworkId(), self.islands[a].IdentityPublicKey(), self.islands[b].IdentityPublicKey())
+		keySha256A := bridge.SigningKeyHash(self.islands[a].IdentityPublicKey())
+		keySha256B := bridge.SigningKeyHash(self.islands[b].IdentityPublicKey())
+		honest, err := sidecar.PairingNumber(self.pairing.NetworkId(), keySha256A, keySha256B)
 		if err != nil {
 			return err
 		}
@@ -160,7 +162,7 @@ func (self *fs148World) numbersAgree(a string, b string, want bool) func(context
 
 // The person's answer on from's device: a match, which must leave the pairing in wantState, or a mismatch, which
 // must cancel it.
-func (self *fs148World) answer(from string, to string, match bool, wantState string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) answer(from string, to string, match bool, wantState string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		if match {
 			// the person's word stands whether or not the act lands: an admission may rest on it
@@ -186,7 +188,7 @@ func (self *fs148World) answer(from string, to string, match bool, wantState str
 }
 
 // A match on from's device that finds no pairing to confirm: the peer forgot it.
-func (self *fs148World) answerFails(from string, to string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) answerFails(from string, to string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		if pairing, err := self.islands[from].Pairing().Confirm(ctx, self.islands[to].SidecarId(), true); err == nil {
 			return fmt.Errorf("%s's match landed on a pairing %s forgot: %+v", from, to, pairing)
@@ -199,12 +201,12 @@ func (self *fs148World) answerFails(from string, to string) func(context.Context
 
 // What each island's log holds of the other device: a standing bit-5 admission under its own key, or nothing
 // standing; and how far each log stands.
-func (self *fs148World) admitted(a string, b string, want bool, position uint64) func(context.Context, *Net) error {
+func (self *fs148PairWorld) admitted(a string, b string, want bool, position uint64) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		for _, pair := range [][2]string{{a, b}, {b, a}} {
 			island, peer := self.islands[pair[0]], self.islands[pair[1]]
-			key, standing, revoked := island.Admission(peer.SidecarId())
-			if standing != want || (want && (revoked || !bytes.Equal(key, peer.IdentityPublicKey()))) {
+			keySha256, standing, revoked := island.Admission(peer.SidecarId())
+			if standing != want || (want && (revoked || keySha256 != bridge.SigningKeyHash(peer.IdentityPublicKey()))) {
 				return fmt.Errorf("%s's log on %s: standing %t, revoked %t, wanted standing %t", pair[0], pair[1], standing, revoked, want)
 			}
 			if island.LogPosition() != position {
@@ -216,20 +218,20 @@ func (self *fs148World) admitted(a string, b string, want bool, position uint64)
 }
 
 // A kill of the device's process, and its start.
-func (self *fs148World) kill(name string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) kill(name string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		return self.islands[name].Restart()
 	}
 }
 
 // The windows close.
-func (self *fs148World) closeWindows(ctx context.Context, net *Net) error {
+func (self *fs148PairWorld) closeWindows(ctx context.Context, net *Net) error {
 	self.pairing.Advance(fs148OpenTimeout + time.Minute)
 	return nil
 }
 
 // One request on a stream from one device to another's store.
-func (self *fs148World) request(ctx context.Context, from string, to string, method string, path string, body string) (int, []byte, error) {
+func (self *fs148PairWorld) request(ctx context.Context, from string, to string, method string, path string, body string) (int, []byte, error) {
 	transport := self.islands[from].StreamTo(self.islands[to])
 	defer transport.CloseIdleConnections()
 	request, err := http.NewRequestWithContext(ctx, method, sidecar.StorageServiceUrl+path, strings.NewReader(body))
@@ -261,7 +263,7 @@ func fs148Fields(object []byte) (map[string]json.RawMessage, []string, error) {
 
 // from asks to's reach form and takes its derived address and i, the routes and the token paths to's policy opens
 // to it, and no other field.
-func (self *fs148World) reaches(from string, to string, routes []string, sockets []string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) reaches(from string, to string, routes []string, sockets []string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		reach, err := self.islands[from].Pairing().Reach(ctx, self.islands[to].SidecarId())
 		if err != nil {
@@ -309,7 +311,7 @@ func (self *fs148World) reaches(from string, to string, routes []string, sockets
 
 // from's reach of to is refused: by its own engine, which holds no pairing or refuses the peer, and by to's store or
 // route, which answers 403 and no address.
-func (self *fs148World) reachRefused(from string, to string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) reachRefused(from string, to string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		if reach, err := self.islands[from].Pairing().Reach(ctx, self.islands[to].SidecarId()); err == nil {
 			return fmt.Errorf("%s reached %s: %+v", from, to, reach)
@@ -327,7 +329,7 @@ func (self *fs148World) reachRefused(from string, to string) func(context.Contex
 
 // from, a bit-5 device or one never paired, gets no evs, gkm or log route of to's store, and to's log takes nothing
 // from it.
-func (self *fs148World) noOtherRoute(from string, to string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) noOtherRoute(from string, to string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		position := self.islands[to].LogPosition()
 		for _, route := range [][2]string{
@@ -352,7 +354,7 @@ func (self *fs148World) noOtherRoute(from string, to string) func(context.Contex
 }
 
 // api lists from's client as tagged, as to's ask reads it: from's offer is refused there, and to lists nothing of it.
-func (self *fs148World) taggedRefused(from string, to string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) taggedRefused(from string, to string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		asking, asked := self.islands[from], self.islands[to]
 		asked.SetTagged(asking.ClientId(), true)
@@ -375,7 +377,7 @@ func (self *fs148World) taggedRefused(from string, to string) func(context.Conte
 
 // name is on Pro: its own pairing calls answer STORAGE_REFUSED's error, it lists itself nowhere, and every form at
 // its route answers 403 STORAGE_REFUSED.
-func (self *fs148World) proRefused(name string, caller string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) proRefused(name string, caller string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		pro := self.islands[name]
 		pro.SetRefusal(sidecar.ErrIslandPairingRefused)
@@ -406,7 +408,7 @@ func (self *fs148World) proRefused(name string, caller string) func(context.Cont
 
 // A network store stands, as name reads it: its pairing with peer lists retired and every pairing call is refused;
 // then the designation is taken back, so the schedule's unpairing runs on the island.
-func (self *fs148World) retired(name string, peer string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) retired(name string, peer string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		island := self.islands[name]
 		island.SetRetired(true)
@@ -430,7 +432,7 @@ func (self *fs148World) retired(name string, peer string) func(context.Context, 
 
 // `ur pair rm <device>` on from while to is away: from's log revokes to as unpaired, from refuses to at once, and its
 // hand-off parks at its retry.
-func (self *fs148World) unpairWhileAway(from string, to string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) unpairWhileAway(from string, to string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		island, peer := self.islands[from], self.islands[to]
 		peer.SetOffline(true)
@@ -452,7 +454,7 @@ func (self *fs148World) unpairWhileAway(from string, to string) func(context.Con
 
 // to returns and from's retry lands: to verifies the revocation under from's key and refuses from at once, its own
 // log unmoved until its person answers.
-func (self *fs148World) handOffLands(from string, to string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) handOffLands(from string, to string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		island, peer := self.islands[from], self.islands[to]
 		position := peer.LogPosition()
@@ -485,7 +487,7 @@ func (self *fs148World) handOffLands(from string, to string) func(context.Contex
 }
 
 // to's person answers the unpairing: its own SidecarRevoke{unpaired} of from, with no hand-off back.
-func (self *fs148World) answersUnpair(to string, from string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) answersUnpair(to string, from string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		island, peer := self.islands[to], self.islands[from]
 		if err := island.Pairing().Unpair(ctx, peer.SidecarId()); err != nil {
@@ -508,7 +510,7 @@ func (self *fs148World) answersUnpair(to string, from string) func(context.Conte
 }
 
 // A relay on the streams between a and b, which substitutes its own key for each end's.
-func (self *fs148World) relay(a string, b string) func(context.Context, *Net) error {
+func (self *fs148PairWorld) relay(a string, b string) func(context.Context, *Net) error {
 	return func(ctx context.Context, net *Net) error {
 		self.pairing.Substitute(self.islands[a], self.islands[b], bridge.TestSigningKey("fs148-relay").PublicKey())
 		return nil
@@ -518,21 +520,21 @@ func (self *fs148World) relay(a string, b string) func(context.Context, *Net) er
 // After every step: a standing bit-5 admission in an island's log names the admitted device's own identity key,
 // never another's, and stands only where both persons confirmed a match; and no log holds any row of a device that
 // paired with nothing.
-func (self *fs148World) consent() Invariant {
+func (self *fs148PairWorld) consent() Invariant {
 	return NewInvariant("FS-148 a pairing admits only on both persons' match", func(ctx context.Context, oracle *Oracle) error {
 		for name, island := range self.islands {
 			for peerName, peer := range self.islands {
 				if name == peerName {
 					continue
 				}
-				key, standing, _ := island.Admission(peer.SidecarId())
-				if slices.Contains(self.unpaired, peerName) && key != nil {
+				keySha256, standing, _ := island.Admission(peer.SidecarId())
+				if slices.Contains(self.unpaired, peerName) && keySha256 != ([bridge.SigningKeyHashSize]byte{}) {
 					return fmt.Errorf("%s's log holds a row of %s, which paired with nothing", name, peerName)
 				}
 				if !standing {
 					continue
 				}
-				if !bytes.Equal(key, peer.IdentityPublicKey()) {
+				if keySha256 != bridge.SigningKeyHash(peer.IdentityPublicKey()) {
 					return fmt.Errorf("%s's log admits %s under a key that is not its own", name, peerName)
 				}
 				if !self.confirmed[name+" "+peerName] || !self.confirmed[peerName+" "+name] {
@@ -546,7 +548,7 @@ func (self *fs148World) consent() Invariant {
 }
 
 // D and E paired through the whole flow, a confirmation killed before its admission files on the way where killed.
-func (self *fs148World) pairSteps(killed bool) []*Step {
+func (self *fs148PairWorld) pairSteps(killed bool) []*Step {
 	steps := []*Step{
 		{Actor: "deviceD", Action: self.open("d")},
 		{Actor: "deviceE", Action: self.open("e")},
@@ -583,7 +585,7 @@ func (self *fs148World) pairSteps(killed bool) []*Step {
 }
 
 // What E's policy opens to D, for the reach answers: one route and one blinded name.
-func (self *fs148World) policy(ctx context.Context, net *Net) error {
+func (self *fs148PairWorld) policy(ctx context.Context, net *Net) error {
 	self.islands["e"].SetReach(self.islands["d"].SidecarId(), []string{"192.0.2.0/24"},
 		[]*sidecar.PairReachSocket{{Name: "app/db1", TokenPaths: [][]byte{bytes.Repeat([]byte{9}, 32)}}})
 	return nil
@@ -591,7 +593,7 @@ func (self *fs148World) policy(ctx context.Context, net *Net) error {
 
 // See the file header.
 func Fs148UnpairedIslandReachesNothing(net *Net) *Schedule {
-	world := newFs148World()
+	world := newFs148PairWorld()
 	world.unpaired = []string{"u", "pro"}
 	steps := []*Step{{Actor: "check", Action: world.start("d", "e", "u", "pro")}}
 	steps = append(steps, world.pairSteps(true)...)
@@ -634,7 +636,7 @@ func Fs148UnpairedIslandReachesNothing(net *Net) *Schedule {
 
 // See the file header.
 func Fs148PairedIslandsReach(net *Net) *Schedule {
-	world := newFs148World()
+	world := newFs148PairWorld()
 	steps := []*Step{{Actor: "check", Action: world.start("d", "e", "u")}}
 	steps = append(steps, world.pairSteps(false)...)
 	steps = append(steps,
@@ -660,7 +662,7 @@ func Fs148PairedIslandsReach(net *Net) *Schedule {
 
 // See the file header.
 func Fs148SubstitutedKeyAdmitsNothing(net *Net) *Schedule {
-	world := newFs148World()
+	world := newFs148PairWorld()
 	steps := []*Step{
 		{Actor: "check", Action: world.start("d", "e")},
 		{Actor: "relay", Action: world.relay("d", "e")},
@@ -685,7 +687,7 @@ func Fs148SubstitutedKeyAdmitsNothing(net *Net) *Schedule {
 
 // See the file header.
 func Fs148HonestKeysPair(net *Net) *Schedule {
-	world := newFs148World()
+	world := newFs148PairWorld()
 	steps := []*Step{{Actor: "check", Action: world.start("d", "e")}}
 	steps = append(steps, world.pairSteps(false)...)
 	steps = append(steps,

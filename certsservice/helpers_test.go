@@ -7,7 +7,6 @@ package certsservice_test
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -80,7 +79,7 @@ type testDevice struct {
 	networkId     sidecar.Id
 	clientId      sidecar.Id
 	sidecarId     sidecar.Id
-	identityKey   ed25519.PrivateKey
+	identityKey   *bridge.SigningSeamKey
 	tlsKey        *ecdsa.PrivateKey
 	identifierSet []string
 }
@@ -98,18 +97,16 @@ func newTestDevice(t *testing.T, label string) *testDevice {
 // Another device of networkId holding identifierSet.
 func newTestDeviceOf(t *testing.T, networkId sidecar.Id, identifierSet []string) *testDevice {
 	t.Helper()
-	_, identityKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tlsKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	sidecarId := sidecar.NewId()
+	identityKey := bridge.TestSigningKey("certs device " + sidecarId.String())
+	tlsKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &testDevice{
 		networkId:     networkId,
 		clientId:      sidecar.NewId(),
-		sidecarId:     sidecar.NewId(),
+		sidecarId:     sidecarId,
 		identityKey:   identityKey,
 		tlsKey:        tlsKey,
 		identifierSet: identifierSet,
@@ -137,13 +134,13 @@ func testSpkiSha256(t *testing.T, publicKey any) [sha256.Size]byte {
 }
 
 // An attestation by identityKey, as sidecar_id sidecarId, of the attestation's fields.
-func testAttest(t *testing.T, identityKey ed25519.PrivateKey, sidecarId sidecar.Id, attestation *protocol.TlsKeyAttestation) []byte {
+func testAttest(t *testing.T, identityKey *bridge.SigningSeamKey, sidecarId sidecar.Id, attestation *protocol.TlsKeyAttestation) []byte {
 	t.Helper()
 	sign := func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  sidecarId[:],
-			Signature: ed25519.Sign(identityKey, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: identityKey.Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -178,7 +175,7 @@ func (self *testDevice) request(args *sidecar.TlsCertOrderArgs) *certsservice.Ce
 		ClientId:          self.clientId,
 		SidecarId:         self.sidecarId,
 		IdentifierSet:     self.identifierSet,
-		IdentityPublicKey: self.identityKey.Public().(ed25519.PublicKey),
+		IdentityPublicKey: self.identityKey.PublicKey(),
 		Granted:           true,
 		Args:              args,
 	}
