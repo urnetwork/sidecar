@@ -87,6 +87,7 @@ const agentxTarBlockSize = 512
 // Observes the bytes tar.Next consumes while looking for a header or footer.
 type agentxTarStream struct {
 	limit       *agentxByteLimit
+	stage       *agentxStaging
 	inHeader    bool
 	headerBytes int64
 	zeroSuffix  int64
@@ -156,13 +157,14 @@ const (
 	agentxBlobMember
 )
 
-// Holds the original digest of one member and the payload only when it describes the definition.
+// Holds the original digest of one member and retains the body only for definition and review members.
 type agentxMember struct {
 	kind   agentxMemberKind
 	agent  string
 	digest [sha256.Size]byte
 	size   int64
 	data   []byte
+	staged *agentxStagedPayload
 }
 
 // Checks a digest's exact size and hex encoding.
@@ -243,13 +245,19 @@ func agentxCheckHeader(header *tar.Header) error {
 }
 
 // Reads the original member bytes once. History and blobs contribute their size and digest only.
-func (self *agentxMember) read(reader io.Reader, name string) error {
+func (self *agentxMember) read(reader io.Reader, name string, stage *agentxStaging) error {
 	hash := sha256.New()
 	var size int64
 	var err error
-	switch self.kind {
-	case agentxSessionMember, agentxBlobMember:
+	switch {
+	case self.kind == agentxSessionMember || self.kind == agentxBlobMember:
 		size, err = io.Copy(hash, reader)
+	case stage != nil:
+		self.staged, err = stage.capture(self.size, func(dst io.Writer) error {
+			var copyErr error
+			size, copyErr = io.Copy(dst, reader)
+			return copyErr
+		})
 	default:
 		self.data, err = io.ReadAll(io.TeeReader(reader, hash))
 		size = int64(len(self.data))
@@ -260,7 +268,11 @@ func (self *agentxMember) read(reader io.Reader, name string) error {
 	if size != self.size {
 		return agentxRefusal("archive member size")
 	}
-	copy(self.digest[:], hash.Sum(nil))
+	if self.staged != nil {
+		self.digest = self.staged.digest
+	} else {
+		hash.Sum(self.digest[:0])
+	}
 	if self.kind == agentxBlobMember {
 		namedDigest, _ := agentxSha256(strings.TrimPrefix(name, "files/"))
 		if self.digest != namedDigest {
@@ -268,6 +280,49 @@ func (self *agentxMember) read(reader io.Reader, name string) error {
 		}
 	}
 	return nil
+}
+
+func (self agentxMember) decodeJson(value any, options ...jsonv2.Options) error {
+	if self.staged == nil {
+		return jsonv2.Unmarshal(self.data, value, options...)
+	}
+	return self.staged.read(func(reader io.Reader) error {
+		return jsonv2.UnmarshalRead(reader, value, options...)
+	})
+}
+
+// Copies an original metadata member when the eager result needs to own it after disposal.
+func (self agentxMember) contents() ([]byte, error) {
+	if self.staged == nil {
+		return self.data, nil
+	}
+	if int64(int(self.size)) != self.size {
+		return nil, agentxRefusal("archive member size")
+	}
+	data := make([]byte, int(self.size))
+	if err := self.staged.read(func(reader io.Reader) error {
+		_, err := io.ReadFull(reader, data)
+		return err
+	}); err != nil {
+		return nil, agentxReadError(err, "archive staging read")
+	}
+	return data, nil
+}
+
+// Forms the eager instruction string without copying a spilled member into an intermediate byte slice.
+func (self agentxMember) instructions() (string, error) {
+	if self.staged == nil {
+		return string(self.data), nil
+	}
+	if int64(int(self.size)) != self.size {
+		return "", agentxRefusal("archive member size")
+	}
+	var text strings.Builder
+	text.Grow(int(self.size))
+	if err := self.staged.copyTo(&text); err != nil {
+		return "", err
+	}
+	return text.String(), nil
 }
 
 // Reads the bounded archive into owned definition bytes and measured file digests.
@@ -313,7 +368,7 @@ func readAgentxMembers(stream *agentxTarStream, settings *ProgramSettings) (map[
 		}
 		if member.kind != agentxDirectory {
 			member.size = header.Size
-			if err := member.read(reader, name); err != nil {
+			if err := member.read(reader, name, stream.stage); err != nil {
 				return nil, err
 			}
 		}
@@ -441,16 +496,26 @@ var agentxAgentValues = jsonv2.JoinUnmarshalers(agentxUnsignedNumbers,
 	}),
 )
 
-// Admits the definition only after all archive, inventory and graph checks agree.
-func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
-	archive := &agentxArchive{manifest: members["agentx.json"].data, memberSha256: map[string][sha256.Size]byte{}}
-	manifest := agentxManifest{
+// Sets the input bound and the inventory of measured members for a strict manifest decode.
+func newAgentxManifest(members map[string]agentxMember, settings *ProgramSettings) agentxManifest {
+	return agentxManifest{
 		Inputs: agentxList[ProgramInput]{limit: settings.InputMaxCount},
 		Files:  agentxInventory{members: members},
 	}
-	if err := jsonv2.Unmarshal(archive.manifest, &manifest, jsonv2.RejectUnknownMembers(true)); err != nil {
+}
+
+// Reads the ordinary archive manifest and checks the complete definition.
+func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
+	manifest := newAgentxManifest(members, settings)
+	if err := members["agentx.json"].decodeJson(&manifest, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return nil, agentxReadError(err, "archive manifest")
 	}
+	return agentxCheckedDefinition(&manifest, members, settings)
+}
+
+// Admits a parsed manifest only when the inventory, graph and definition agree.
+func agentxCheckedDefinition(manifest *agentxManifest, members map[string]agentxMember, settings *ProgramSettings) (*agentxArchive, error) {
+	archive := &agentxArchive{memberSha256: map[string][sha256.Size]byte{}}
 	if manifest.Format != 1 {
 		return nil, agentxRefusal("archive format")
 	}
@@ -473,11 +538,15 @@ func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings
 		return nil, agentxRefusal("unlisted archive file")
 	}
 	if schedule, exists := members["schedule.json"]; exists {
-		metadata := jsontext.Value(schedule.data)
+		data, err := schedule.contents()
+		if err != nil {
+			return nil, err
+		}
+		metadata := jsontext.Value(data)
 		if metadata.Kind() != '{' || !metadata.IsValid() {
 			return nil, agentxRefusal("archive schedule metadata")
 		}
-		archive.schedule = schedule.data
+		archive.schedule = data
 	}
 	graphJson := struct {
 		Nodes agentxList[string]     `json:"nodes"`
@@ -486,17 +555,21 @@ func agentxDefinition(members map[string]agentxMember, settings *ProgramSettings
 		Nodes: agentxList[string]{limit: settings.AgentMaxCount},
 		Edges: agentxList[agentxEdge]{limit: settings.EdgeMaxCount},
 	}
-	if err := jsonv2.Unmarshal(members["graph.json"].data, &graphJson,
+	if err := members["graph.json"].decodeJson(&graphJson,
 		jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(agentxUnsignedNumbers)); err != nil {
 		return nil, agentxReadError(err, "archive graph")
 	}
 	graph := agentxGraph{nodes: graphJson.Nodes.values, edges: graphJson.Edges.values}
-	definition, err := agentxProgram(&manifest, graph, members, settings)
+	definition, err := agentxProgram(manifest, graph, members, settings)
 	if err != nil {
 		return nil, err
 	}
 	archive.definition = definition
 	archive.graph = graph
+	archive.manifest, err = members["agentx.json"].contents()
+	if err != nil {
+		return nil, err
+	}
 	return archive, nil
 }
 
@@ -524,19 +597,23 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 			return nil, agentxRefusal("archive graph agent name")
 		}
 		specFile, hasSpec := members["agents/"+name+".json"]
-		instructions, hasInstructions := members["agents/"+name+".md"]
+		instructionsFile, hasInstructions := members["agents/"+name+".md"]
 		if agents[name] || !hasSpec || !hasInstructions {
 			return nil, agentxRefusal("archive graph agent files")
 		}
 		agents[name] = true
 		var spec agentxAgentSpec
-		if err := jsonv2.Unmarshal(specFile.data, &spec,
+		if err := specFile.decodeJson(&spec,
 			jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(agentxAgentValues)); err != nil {
 			return nil, agentxReadError(err, "archive agent spec")
 		}
+		instructions, err := instructionsFile.instructions()
+		if err != nil {
+			return nil, err
+		}
 		definition.Agents = append(definition.Agents, ProgramAgent{Spec: HarnessAgentSpec{
 			Name: name, Model: spec.Model, Profile: spec.Profile, Tools: spec.Tools,
-			Budget: spec.Budget, Instructions: string(instructions.data),
+			Budget: spec.Budget, Instructions: instructions,
 		}, Role: spec.Role})
 	}
 	for _, member := range members {
@@ -555,8 +632,31 @@ func agentxProgram(manifest *agentxManifest, graph agentxGraph, members map[stri
 
 // Reads an unsigned archive to completion before handing an untrusted definition to its caller.
 func readAgentxArchive(input io.Reader, settings *ProgramSettings) (*agentxArchive, error) {
+	return readAgentxStagedArchive(input, settings, nil)
+}
+
+func readAgentxStagedArchive(input io.Reader, settings *ProgramSettings, stage *agentxStaging) (*agentxArchive, error) {
 	if settings == nil {
 		settings = DefaultProgramSettings()
+	}
+	limits := *settings
+	members, digest, err := readAgentxStagedMembersAndDigest(input, &limits, stage)
+	if err != nil {
+		return nil, err
+	}
+	archive, err := agentxDefinition(members, &limits)
+	if err != nil {
+		return nil, err
+	}
+	archive.sourceSha256 = digest
+	return archive, nil
+}
+
+// Reads and verifies the bounded tar and gzip streams and hashes their original compressed bytes.
+func readAgentxStagedMembersAndDigest(input io.Reader, settings *ProgramSettings, stage *agentxStaging) (map[string]agentxMember, [sha256.Size]byte, error) {
+	var digest [sha256.Size]byte
+	if stage != nil {
+		input = agentxContextReader{ctx: stage.ctx, reader: input}
 	}
 	sourceHash := sha256.New()
 	compressed := &agentxByteLimit{
@@ -565,20 +665,20 @@ func readAgentxArchive(input io.Reader, settings *ProgramSettings) (*agentxArchi
 	}
 	inflated, err := gzip.NewReader(compressed)
 	if err != nil {
-		return nil, agentxReadError(err, "gzip header")
+		return nil, digest, agentxReadError(err, "gzip header")
 	}
 	defer inflated.Close()
-	stream := &agentxTarStream{limit: &agentxByteLimit{
-		reader: inflated, remaining: settings.ExpandedMaxByteCount, refusal: "expanded archive bytes",
+	var expanded io.Reader = inflated
+	if stage != nil {
+		expanded = agentxContextReader{ctx: stage.ctx, reader: inflated}
+	}
+	stream := &agentxTarStream{stage: stage, limit: &agentxByteLimit{
+		reader: expanded, remaining: settings.ExpandedMaxByteCount, refusal: "expanded archive bytes",
 	}}
 	members, err := readAgentxMembers(stream, settings)
 	if err != nil {
-		return nil, err
+		return nil, digest, err
 	}
-	archive, err := agentxDefinition(members, settings)
-	if err != nil {
-		return nil, err
-	}
-	copy(archive.sourceSha256[:], sourceHash.Sum(nil))
-	return archive, nil
+	sourceHash.Sum(digest[:0])
+	return members, digest, nil
 }
