@@ -128,7 +128,10 @@ func newTestHeadCheckSourceDevice(sidecarId Id, networkId Id, api *testHeadCheck
 }
 
 func (self *testHeadCheckSourceDevice) sources() *HeadCheckSources {
-	return &HeadCheckSources{Auth: self, Gens: self, Groups: self, Refs: self, Peers: self}
+	return &HeadCheckSources{
+		Auth: self, Gens: self, Groups: self, Refs: self, Peers: self,
+		SharesGen: testHeadShared, SharesRepo: testHeadShared,
+	}
 }
 
 // Applies what api serves past the pin, if api's chain is the device's at its pin.
