@@ -389,7 +389,11 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           at its pin there, naming the old group and its newest generation g, and posts the old GenRotates
           byte for byte by the ladder route, readers taking the forms and generations at or below the repo's
           EvsMoved boundary as the driver verified them, their pins in the source's log never judged (10.9;
-          §11.13.1's boundary row); it then delivers RK_g to each destination holder lacking it, a LATE
+          §11.13.1's boundary row). The signed GroupForm binds the source Genesis, migration id and rotation
+          cause to the carried ladder's SHA-256: prefix "urnetwork/gkm-moved-ladder/v1" and one zero byte,
+          then each original Signed GenRotate in order, preceded by its eight-byte big-endian length.
+          A reader checks this digest and the commitment chain before taking the carried generations. The
+          migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id; each reading member's
           current binding takes a RecoveryWrap of RK_g at its own b8 path, as a rebind's re-wrap does; and the

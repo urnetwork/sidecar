@@ -574,10 +574,32 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 		RepoId: self.repoId, Generation: generation, Parent: parent, ParentPoisoned: parentPoisoned,
 		StagedDeliveries: staged, DropKeyLifetime: client.settings.DropKeyLifetime, Now: now,
 	}
+	if parent != nil {
+		form, err := client.movedFormFor(self.repoId, groupId, parent.Rotate.GetGeneration())
+		if err != nil {
+			return nil, err
+		}
+		if form != nil && parent.Rotate.GetGeneration() == form.generation {
+			checkArgs.movedParent = form
+		}
+	}
 	if group != nil {
 		checkArgs.LeafWrapRoster = group.Roster()
 	}
-	verdict, err := CheckRotation(state, checkArgs)
+	moved, err := client.movedFormFor(self.repoId, groupId, generationNumber)
+	if err != nil {
+		return nil, err
+	}
+	var verdict GkmVerdict
+	if moved == nil {
+		verdict, err = CheckRotation(state, checkArgs)
+	} else {
+		raw, encodeErr := gkmSignedBytes(generation.Signed)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		_, err = client.parseMovedGeneration(ctx, self.repoId, moved, generationNumber, raw, generation.Signed)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -623,17 +645,21 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 // the rotation check's. One that waits, or whose pin this device no longer retains, is refused nothing.
 func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, generation *GkmGeneration, deliveries []*GkmDelivery, now time.Time) (*EvsRepoKey, []*gkmRefusedDelivery, error) {
 	client := self.client
+	moved, err := client.movedFormFor(self.repoId, groupId, generation.Rotate.GetGeneration())
+	if err != nil {
+		return nil, nil, err
+	}
 	refusedDeliveries := []*gkmRefusedDelivery{}
 	for _, delivery := range deliveries {
 		if GkmDeliveryKind(delivery.Body.GetDeliveryKind()) != GkmDeliveryLate {
 			continue
 		}
-		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, Now: now}
+		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
 		if deliveryVerdict, err := CheckDelivery(state, deliveryArgs); err == nil && deliveryVerdict.Refused {
 			refusedDeliveries = append(refusedDeliveries, &gkmRefusedDelivery{delivery: delivery, verdict: deliveryVerdict})
 		}
 	}
-	if leafWrap := generation.Rotate.GetLeafWrap(); leafWrap != nil {
+	if leafWrap := generation.Rotate.GetLeafWrap(); leafWrap != nil && moved == nil {
 		if group, err := client.loadGroup(groupId); err == nil && group.Epoch() == leafWrap.GetEpoch() {
 			kek, err := MlsKek(group, self.repoId)
 			if err != nil {
@@ -657,7 +683,7 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 			continue
 		}
 		// read from groupId's wrap paths, which a re-formed group's deliveries of its ladder's generations name
-		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, Now: now}
+		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
 		opened, deliveryVerdict, err := GkmUseDelivery(state, deliveryArgs, client.args.SidecarId.Bytes(), privateKey)
 		if err == nil && deliveryVerdict.Passed() && opened != nil {
 			return opened, refusedDeliveries, nil
@@ -831,6 +857,11 @@ func (self *GkmGroupClient) MarkMigrationRotation(repoId Id, cause GkmCause) err
 // which waits for the driver's rotation.
 func (self *gkmGroupManager) movedFloor(pins *gkmRepoPins, generation uint64) (floor *bridge.AuthPin, cause GkmCause, moved bool, err error) {
 	client := self.client
+	if form, err := client.movedFormFor(self.repoId, pins.groupId, generation); err != nil {
+		return nil, 0, false, err
+	} else if form != nil {
+		return form.auth, form.moved.Cause, true, nil
+	}
 	cause, marked, err := client.migrationRotation(self.repoId)
 	if err != nil || !marked {
 		return nil, 0, false, err

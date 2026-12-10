@@ -32,25 +32,28 @@ func GkmVerifyMovedGroupForm(state GkmAuthView, repoId Id, raw []byte) (*protoco
 	if err != nil {
 		return nil, nil, err
 	}
-	if move == nil || state == nil {
+	if move == nil {
 		return nil, nil, fmt.Errorf("%w: a moved GroupForm without a move or destination state", ErrGkmMalformed)
 	}
-	at, err := state.At(form.GetAuth())
-	if err != nil {
-		return nil, nil, err
-	}
-	if at == nil || at.Pin().GetVersion() != form.GetAuth().GetVersion() ||
-		!bytes.Equal(at.Pin().GetChain(), form.GetAuth().GetChain()) {
-		return nil, nil, ErrGkmAuthOffChain
-	}
-	verified, err := gkmParseGroupForm(at, repoId, signed)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := GkmFormSignerAllowed(at, repoId, verified.signerId); err != nil {
+	if _, err := gkmParseGroupForm(state, repoId, signed); err != nil {
 		return nil, nil, err
 	}
 	return form, move, nil
+}
+
+// The exact retained authorization state that can verify a moved form.
+func gkmMovedFormAuth(state GkmAuthView, pin *bridge.AuthPin) (GkmAuthView, error) {
+	if state == nil {
+		return nil, ErrGkmUnavailable
+	}
+	at, err := state.At(pin)
+	if err != nil {
+		return nil, err
+	}
+	if at == nil || at.Pin().GetVersion() != pin.GetVersion() || !bytes.Equal(at.Pin().GetChain(), pin.GetChain()) {
+		return nil, ErrGkmAuthOffChain
+	}
+	return at, nil
 }
 
 // A GroupForm's moved ladder metadata, checked for shape. A form with no carry has no moved ladder.

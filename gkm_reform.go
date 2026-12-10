@@ -211,6 +211,8 @@ type gkmVerifiedForm struct {
 	generation      uint64
 	// the signer's state when it signed (QD-643), at which its right to form the group is judged
 	auth *bridge.AuthPin
+	// Present for a cross-log merge.
+	moved *GkmMovedLadder
 }
 
 // A Signed GroupForm of the repo, verified under its signer's admitted key and held to its shape. Who may sign one
@@ -223,13 +225,6 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 	if err != nil {
 		return nil, fmt.Errorf("%w: a GroupForm names no signer", ErrGkmMalformed)
 	}
-	publicKey, err := GkmIdentityKeys(state)(signerId)
-	if err != nil {
-		return nil, err
-	}
-	if err := bridge.VerifySigned(signed, gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, bridge.SignedKeyAlgSigning, publicKey); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
-	}
 	body := &protocol.GroupForm{}
 	if err := proto.Unmarshal(signed.GetBody(), body); err != nil {
 		return nil, fmt.Errorf("%w: a GroupForm: %w", ErrGkmMalformed, err)
@@ -238,12 +233,32 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 	if err != nil || groupId == (Id{}) || !bytes.Equal(body.GetRepoId(), repoId.Bytes()) || body.GetGeneration() == 0 {
 		return nil, fmt.Errorf("%w: a GroupForm of another repo, or of no group or generation", ErrGkmMalformed)
 	}
-	form := &gkmVerifiedForm{signerId: signerId, groupId: groupId, generation: body.GetGeneration(), auth: body.GetAuth()}
+	moved, err := ParseGkmMovedLadder(body)
+	if err != nil {
+		return nil, err
+	}
+	form := &gkmVerifiedForm{signerId: signerId, groupId: groupId, generation: body.GetGeneration(), auth: body.GetAuth(), moved: moved}
 	if previous := body.GetPreviousGroupId(); 0 < len(previous) {
 		form.previousGroupId, err = IdFromBytes(previous)
 		if err != nil || form.previousGroupId == (Id{}) || form.previousGroupId == groupId {
 			return nil, fmt.Errorf("%w: a GroupForm's previous group", ErrGkmMalformed)
 		}
+	}
+	if moved != nil {
+		state, err = gkmMovedFormAuth(state, form.auth)
+		if err != nil {
+			return nil, err
+		}
+		if err := GkmFormSignerAllowed(state, repoId, signerId); err != nil {
+			return nil, err
+		}
+	}
+	publicKey, err := GkmIdentityKeys(state)(signerId)
+	if err != nil {
+		return nil, err
+	}
+	if err := bridge.VerifySigned(signed, gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, bridge.SignedKeyAlgSigning, publicKey); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
 	}
 	form.signedBytes, err = gkmSignedBytes(signed)
 	if err != nil {
@@ -344,7 +359,14 @@ func (self *GkmGroupClient) adoptedForm(repoId Id) (*gkmVerifiedForm, error) {
 	}
 	// its pin too: the floor a moved repo's ladder generations answer to in this store's log (§10.5's merge row;
 	// gkmGroupManager.movedFloor)
-	return &gkmVerifiedForm{signedBytes: encoded, groupId: groupId, previousGroupId: previousGroupId, generation: body.GetGeneration(), auth: body.GetAuth()}, nil
+	moved, err := ParseGkmMovedLadder(body)
+	if err != nil {
+		return nil, err
+	}
+	return &gkmVerifiedForm{
+		signedBytes: encoded, groupId: groupId, previousGroupId: previousGroupId,
+		generation: body.GetGeneration(), auth: body.GetAuth(), moved: moved,
+	}, nil
 }
 
 // The re-form's GroupForm naming groupId, for a device that meets a re-formed group it never adopted, a joiner or a
@@ -414,6 +436,9 @@ func (self *GkmGroupClient) parseServedGeneration(ctx context.Context, state Gkm
 	}
 	if form == nil || form.groupId != groupId || form.generation < generation || !bytes.Equal(rotate.GetRepoId(), repoId.Bytes()) {
 		return nil, fmt.Errorf("%w: gen/%d of another group or generation", ErrGkmMalformed, generation)
+	}
+	if form.moved != nil {
+		return self.parseMovedGeneration(ctx, repoId, form, generation, signedBytes, signed)
 	}
 	return ParseGenRotate(signedBytes, namedGroupId, generation, GkmIdentityKeys(state))
 }
@@ -1055,7 +1080,11 @@ func (self *gkmGroupManager) adoptOwnReform(state GkmAuthView, record *gkmReform
 			return err
 		}
 		authenticator = group.EpochAuthenticator()
-		floorHeader, err = gkmHeaderBytes(record.generation, top.generation.Rotate.GetAuth())
+		floor := top.generation.Rotate.GetAuth()
+		if form.moved != nil {
+			floor = form.auth
+		}
+		floorHeader, err = gkmHeaderBytes(record.generation, floor)
 		if err != nil {
 			return err
 		}
@@ -1199,6 +1228,15 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 				return refuse(GkmRefusalChain, since, newest.signerId, "a ladder statement that does not chain from the one below it")
 			}
 			belowCommitment = rotate.GetCommitment()
+			if newest.moved != nil {
+				raw, err := gkmSignedBytes(signed)
+				if err != nil {
+					return false, err
+				}
+				if _, err := client.parseMovedGeneration(ctx, self.repoId, newest, since, raw, signed); err != nil {
+					return false, err
+				}
+			}
 			held, err := client.heldGeneration(self.repoId, since)
 			switch {
 			case err == nil:
@@ -1209,6 +1247,10 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 					floor = held.generation.Rotate.GetAuth()
 				}
 			case errors.Is(err, ErrGkmKeyMissing) && since == newest.generation:
+				if newest.moved != nil {
+					floor = newest.auth
+					continue
+				}
 				// past this device's own pin, the refresh verifies and judges each statement on its parent; the
 				// form's own generation, whose pin floors the new group's first commit, is verified here first
 				namedGroupId, err := IdFromBytes(rotate.GetGroupId())
@@ -1232,6 +1274,9 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 				return false, err
 			}
 		}
+	}
+	if newest.moved != nil {
+		floor = newest.auth
 	}
 	if floor == nil || floor.GetVersion() == 0 || len(floor.GetChain()) != gkmAuthChainByteCount {
 		return refuse(GkmRefusalChain, newest.generation, newest.signerId, "the ladder's last statement carries no pin")
