@@ -206,7 +206,7 @@ func NewNetwork(deviceCount int, settings *NetworkSettings) (*Network, error) {
 	for i := range deviceCount {
 		publicKeys := [][]byte{IdentityKey(i).Public().(ed25519.PublicKey)}
 		if settings.Rows.HasForwarding(i) {
-			publicKeys = append(publicKeys, ForwardKey(i).Public().(ed25519.PublicKey))
+			publicKeys = append(publicKeys, ForwardKey(i).PublicKey())
 		}
 		for _, publicKey := range publicKeys {
 			path, data, err := sidecar.ConfigSigningKeyFile(publicKey)
@@ -294,17 +294,17 @@ func (self *Network) ReadConfigHead(ctx context.Context, configVersion uint64, c
 // reader key's DelegationWraps are never read, since the network seals nothing.
 type hostKeys struct {
 	delegationId [sha256.Size]byte
-	key          ed25519.PrivateKey
+	key          *bridge.SigningKey
 }
 
 var _ sidecar.ForwarderKeys = (*hostKeys)(nil)
 
-func (self *hostKeys) Delegation() ([sha256.Size]byte, ed25519.PublicKey, bool) {
-	return self.delegationId, self.key.Public().(ed25519.PublicKey), true
+func (self *hostKeys) Delegation() ([sha256.Size]byte, []byte, bool) {
+	return self.delegationId, self.key.PublicKey(), true
 }
 
-func (self *hostKeys) Sign(message []byte) ([]byte, error) {
-	return signingKeyOf(self.key).SignMessage(message), nil
+func (self *hostKeys) Sign(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error) {
+	return self.key.Sign(purpose, signedType, body)
 }
 
 func (self *hostKeys) ReaderKeys() ([]sidecar.ForwarderReaderKey, error) {
