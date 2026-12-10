@@ -612,6 +612,7 @@ func TestEvsMovedFiledPerRefAtTheCutOver(t *testing.T) {
 
 	destination := &evsMovedTestDestination{repoId: world.repoId}
 	driver := newEvsTestClient(t, destination, newEvsTestStore(t))
+	driver.client.args.Config = func() GkmAuthView { return world.config }
 	repo := driver.client.Repo(world.repoId)
 	args := &EvsMovedFileArgs{MigrationId: migrationId, SourceGenesisSha256: genesis[:]}
 	ctx := context.Background()
@@ -672,6 +673,7 @@ func TestEvsMovedFiledPerRefAtTheCutOver(t *testing.T) {
 		taken := destination.moved[i]
 		if boundary.Version != head.Version || boundary.Chain != head.Chain || boundary.MigrationId != migrationId ||
 			!bytes.Equal(boundary.SourceGenesisSha256, genesis[:]) || boundary.SignerId != admin.sidecarId ||
+			!proto.Equal(boundary.Auth, world.config.Pin()) ||
 			taken.RefId != entry.RefId || !bytes.Equal(taken.Signed, entry.Signed) {
 			t.Fatalf("the filed EvsMoved of ref %s names %+v", entry.RefId, boundary)
 		}
