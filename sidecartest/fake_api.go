@@ -157,6 +157,8 @@ type FakeApi struct {
 	configDropped   map[sidecar.Id]map[uint64]bool
 	// §16.6's spend check in each log's verifier (SetConfigLogSpendCheck); nil for none
 	configLogSpendCheck sidecar.AclSpendCheck
+	// the signing keys this api's verifiers applied, by hash (GET /sidecar/signing-key), made on first use
+	configSigningKeys *sidecar.SigningKeyStore
 	// networks whose posted statements go to another api's log (RouteConfigDelta)
 	configDeltaRoutes map[sidecar.Id]fakeApiConfigDeltaRoute
 	// fake_api_exchange.go's state

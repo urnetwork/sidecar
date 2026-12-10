@@ -41,6 +41,19 @@
 // that no longer stands (AU4), and the sockets service would refuse the registration. The copy is in memory alone, so
 // a request filed before a restart is filed again after it.
 //
+// What a tls/ registration states (D-TLS-16, D-SOCK-19; QD-1576; owner decision 816). A Community network's publish
+// grants never reach the sockets service, so its time box reads the expiry each registration states,
+// SocketRegistration.GrantExpireMillis: when this device's own config ends the publish, the end of its publish grant
+// for the name in the mode it registers, by §8's agreement rule, as the service reads a grant's from a projection it
+// holds, or the end of the listen grant the listen asked where that is sooner (socketListenStatedExpireMillis). None
+// where the config holds no such grant, or one that never ends, both of which Community's service refuses. The
+// listener states it at the listen and again at each PolicyChanged, so a publish renewed, revoked or ended reaches the
+// service with the next call, which the registrar sends at once; Pro's and Team's service reads its own projection and
+// ignores it. The service keeps what the newest call stated with the lease and signs it into a Community ticket as its
+// grant_expire_time_millis (QD-1576), so a stream this listener admits there ends at it, as a Pro stream ends at its
+// grant's, and the first call past it is answered revoked, which resets every stream of the entry. The system publish,
+// which holds no tls/ grant of its own, and every other namespace state none.
+//
 // evs/store is a Community store holder's (§9.9, D-SOCK-17; owner decision 816), reached only from storage_listen.go
 // through listenStore: its registration carries the store's mark in app_mode and its Genesis digest in store_genesis,
 // both under the claim the registrar signs, protocol evs-store version 1 and max_streams Storage.ListenStreamCount. It
@@ -159,6 +172,11 @@ type SocketListener struct {
 	// when the grant a tls/ or smtp/ listen registered under ends (SocketComponent.listenGrantExpires), zero for none
 	// it asked; fixed at the listen
 	grantExpireTime time.Time
+	// a tls/ listen but the system publish's: its registration states an expiry (socketListenStatedExpireMillis), for
+	// the sidecar that listened and in the app mode it registers; fixed at the listen
+	statesExpiry    bool
+	statedSidecarId Id
+	statedAppMode   string
 	// the conns admitted and not yet taken, at most max_streams, which in flight bounds
 	accepted chan *SocketConn
 	// closed by Close
@@ -597,9 +615,70 @@ func (self *SocketListener) resetStreams(code protocol.StreamResetCode) {
 	}
 }
 
+// What a tls/ registration states as its expiry (SocketRegistration.GrantExpireMillis; D-TLS-16, QD-1576), in Unix
+// milliseconds: when policy, this device's own evaluation of its config, ends sidecarId's publish of name in appMode
+// at now, the end of its publish grant by §8's agreement rule (AclState.PublishGrant), which is what §13.9's time box
+// reads on a service that holds the network's projection; or listenExpireTime, the end of the listen grant the listen
+// asked, where that is sooner. 0, none, where the config gives no such grant, or one that never ends: Community's
+// service refuses both, and Pro's and Team's read their own projection and ignore what is stated. A policy that is no
+// engine's answers by the rule its MayPublish allowed on.
+func socketListenStatedExpireMillis(policy SocketPolicy, sidecarId Id, name string, appMode string, listenExpireTime time.Time, now time.Time) int64 {
+	subject := AclSidecarSubject(sidecarId)
+	publishExpireMillis := int64(0)
+	switch grants := socketGrantsAt(policy).(type) {
+	case nil:
+		return 0
+	case socketInstalledGrants:
+		if grants.state == nil {
+			return 0
+		}
+		mode := protocol.AclAppMode_ACL_APP_MODE_HTTP
+		if appMode == socketListenTlsAppModeRaw {
+			mode = protocol.AclAppMode_ACL_APP_MODE_RAW
+		}
+		grant, decision := grants.state.PublishGrant(subject, name, mode, now)
+		if grant == nil || !decision.Allowed {
+			return 0
+		}
+		publishExpireMillis = grant.ExpiresMs
+	default:
+		decision := grants.MayPublish(subject, socketTlsHost(name), now)
+		if !decision.Allowed || decision.Rule == nil {
+			return 0
+		}
+		publishExpireMillis = decision.Rule.GetExpires()
+	}
+	if publishExpireMillis <= 0 {
+		return 0
+	}
+	if !listenExpireTime.IsZero() && listenExpireTime.UnixMilli() < publishExpireMillis {
+		return listenExpireTime.UnixMilli()
+	}
+	return publishExpireMillis
+}
+
+// States the listen's expiry again as policy reads it now, which the registrar sends at once where it moved: a publish
+// grant renewed, revoked or ended moves what the next call states, and so what Community's service holds the
+// registration to (D-TLS-16). Nothing for a listen that states none, or before its registration is made.
+func (self *SocketListener) restate(policy SocketPolicy) {
+	if !self.statesExpiry {
+		return
+	}
+	registration := func() *socketRegistration {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.registration
+	}()
+	if registration == nil {
+		return
+	}
+	registration.setGrantExpire(socketListenStatedExpireMillis(policy, self.statedSidecarId, self.name, self.statedAppMode, self.grantExpireTime, self.clock.Now()))
+}
+
 // Re-derives each stream's grant at now against policy (D-SOCK-14), resetting with RST_REVOKED each it no longer
-// allows.
+// allows, and states a tls/ listen's expiry again (restate).
 func (self *SocketListener) recheck(policy SocketPolicy) {
+	self.restate(policy)
 	streams := func() []*socketListenerStream {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1044,7 +1123,8 @@ func socketListenOutcomeError(outcome *SidecarOutcome) error {
 
 // The registration args for name with settings' defaults applied, from format and from sockets for a receiver, and
 // held to format's bounds (§9.5). settings' Expires, which the registration does not carry, is refused negative, and
-// non-zero on a namespace whose listen asks no grant.
+// non-zero on a namespace whose listen asks no grant. What a tls/ registration states as its expiry is listenAs's to
+// fill, once the gate ran.
 func socketListenArgs(format *SocketFormatSettings, sockets *SidecarSocketSettings, name string, namespace SocketNamespace, settings *SocketListenSettings) (*socketRegistrationArgs, error) {
 	args := &socketRegistrationArgs{
 		Name:       name,
@@ -1241,6 +1321,17 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		grantExpireTime = self.listenGrantExpires(action)
 	}
 
+	// tls/: the registration states when its publish ends as this device's config reads it, now that the gate ran
+	// (the file header's stated expiry). The system publish holds no tls/ grant of its own and states none, and so
+	// does a listen whose generation holds no identity to name its sidecar by
+	statesExpiry := namespace == SocketNamespaceTls && !systemPublish && generation != nil && generation.identity != nil
+	statedSidecarId := Id{}
+	if statesExpiry {
+		statedSidecarId = generation.identity.SidecarId
+		_, statedPolicy, _ := self.current()
+		args.GrantExpireMillis = socketListenStatedExpireMillis(statedPolicy, statedSidecarId, name, args.AppMode, grantExpireTime, self.clock.Now())
+	}
+
 	listener := &SocketListener{
 		component:       self,
 		settings:        self.settings,
@@ -1251,6 +1342,9 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		name:            name,
 		target:          labels.Label + ":" + name,
 		grantExpireTime: grantExpireTime,
+		statesExpiry:    statesExpiry,
+		statedSidecarId: statedSidecarId,
+		statedAppMode:   args.AppMode,
 		accepted:        make(chan *SocketConn, args.MaxStreams),
 		closed:          make(chan struct{}),
 		serving:         !args.NotServing,
@@ -1285,6 +1379,11 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		defer listener.stateLock.Unlock()
 		listener.registration = registration
 	}()
+	if statesExpiry {
+		// a state installed since the args were made found no registration to tell (PolicyChanged)
+		_, statedPolicy, _ := self.current()
+		listener.restate(statedPolicy)
+	}
 	status, err := registration.verdict(ctx)
 	if err == nil && status != SocketRegistrationStatusOk {
 		switch status {

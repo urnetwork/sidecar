@@ -380,6 +380,11 @@ func (self *StorageHintRouter) Stats() StorageHintRouterStats {
 // current one for HintSidecars from now: its reset first, the client's table, then every later hint. Any other class
 // of peer gets no stream, since a hint names the store's repos and groups.
 func (self *StorageHintRouter) OpenStream(peer *StoragePeer) (*StorageHintStream, error) {
+	return self.openStream(peer, nil)
+}
+
+// cancel interrupts the transport's blocked I/O if the router ends its stream.
+func (self *StorageHintRouter) openStream(peer *StoragePeer, cancel context.CancelFunc) (*StorageHintStream, error) {
 	if peer == nil || peer.ClientId == (Id{}) {
 		return nil, errors.New("storage hint stream: no client")
 	}
@@ -409,6 +414,7 @@ func (self *StorageHintRouter) OpenStream(peer *StoragePeer) (*StorageHintStream
 	stream := &StorageHintStream{
 		router:       self,
 		clientId:     peer.ClientId,
+		cancel:       cancel,
 		resetEpoch:   self.epoch,
 		resetPending: true,
 		resetTopics:  slices.Sorted(maps.Keys(client.topicVersions)),
@@ -463,6 +469,7 @@ type StorageHintFrame struct {
 type StorageHintStream struct {
 	router   *StorageHintRouter
 	clientId Id
+	cancel   context.CancelFunc
 
 	stateLock sync.Mutex
 	// the reset's parts still to give: the table as it stood at the open, its topics sorted
@@ -519,6 +526,9 @@ func (self *StorageHintStream) endWithLock(err error) {
 	self.hints = nil
 	self.ready = nil
 	self.notifyWithLock()
+	if self.cancel != nil {
+		self.cancel()
+	}
 }
 
 // endWithLock, taking the lock.

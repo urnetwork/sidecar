@@ -48,7 +48,7 @@ func TestCompileFillsForwardingFieldsOnlyForALiveDelegation(t *testing.T) {
 	first := net.forward(net.peer, "peer first")
 	compiled, _ = testBridgeCompile(t, net.view(), net.local())
 	identity := testBridgeCompileIdentity(compiled.State, net.peer.sidecarId)
-	if !bytes.Equal(identity.GetForwardDelegationId(), first.id) || !bytes.Equal(identity.GetForwardPublicKey(), first.key.Public().(ed25519.PublicKey)) {
+	if !bytes.Equal(identity.GetForwardDelegationId(), first.id) || !bytes.Equal(identity.GetForwardPublicKey(), bridgeTestSeamKeyOf(first.key).PublicKey()) {
 		t.Fatalf("the live Delegation's fields: %x and %x", identity.GetForwardDelegationId(), identity.GetForwardPublicKey())
 	}
 	if other := testBridgeCompileIdentity(compiled.State, net.other.sidecarId); len(other.GetForwardDelegationId()) != 0 {
@@ -59,7 +59,7 @@ func TestCompileFillsForwardingFieldsOnlyForALiveDelegation(t *testing.T) {
 	second := net.forward(net.peer, "peer second")
 	compiled, _ = testBridgeCompile(t, net.view(), net.local())
 	identity = testBridgeCompileIdentity(compiled.State, net.peer.sidecarId)
-	if !bytes.Equal(identity.GetForwardDelegationId(), second.id) || !bytes.Equal(identity.GetForwardPublicKey(), second.key.Public().(ed25519.PublicKey)) {
+	if !bytes.Equal(identity.GetForwardDelegationId(), second.id) || !bytes.Equal(identity.GetForwardPublicKey(), bridgeTestSeamKeyOf(second.key).PublicKey()) {
 		t.Fatalf("after a supersession: %x", identity.GetForwardDelegationId())
 	}
 

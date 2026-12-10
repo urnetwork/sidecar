@@ -29,12 +29,13 @@ import (
 	"github.com/urnetwork/sidecar/socketsservice"
 )
 
-// A Community client: its sidecar, its client, the key it signs claims with, and its sockets token.
+// A Community client: its sidecar, its client, the identity key it signs claims with (a seam key, decision 821), and
+// its sockets token.
 type socketCommunityClient struct {
 	networkId connect.Id
 	clientId  connect.Id
 	sidecarId connect.Id
-	key       ed25519.PrivateKey
+	key       *bridge.SigningSeamKey
 	token     string
 }
 
@@ -104,11 +105,13 @@ func newSocketCommunityWorld(t *testing.T) *socketCommunityWorld {
 // A client of networkId with a sockets token naming its sidecar.
 func (self *socketCommunityWorld) newClient(networkId connect.Id) *socketCommunityClient {
 	self.t.Helper()
-	_, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		self.t.Fatal(err)
+	sidecarId := connect.NewId()
+	client := &socketCommunityClient{
+		networkId: networkId,
+		clientId:  connect.NewId(),
+		sidecarId: sidecarId,
+		key:       sidecartest.TestSigningKey("socket suite community " + sidecarId.String()),
 	}
-	client := &socketCommunityClient{networkId: networkId, clientId: connect.NewId(), sidecarId: connect.NewId(), key: key}
 	now := self.net.Clock().Now()
 	client.token = self.net.Fakes().Authenticator.Issue(&sidecar.Principal{
 		NetworkId: networkId,
@@ -136,7 +139,7 @@ func (self *socketCommunityWorld) registration(client *socketCommunityClient, na
 	}
 	claim, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(client.key, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Signature: client.key.Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 	})
 	if err != nil {

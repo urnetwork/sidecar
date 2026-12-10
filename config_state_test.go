@@ -36,8 +36,14 @@ func testConfigLogSettings() *ConfigLogSettings {
 	settings := DefaultConfigLogSettings()
 	settings.Log = NewNoopLogger()
 	settings.AclPrefix = testAclPrefixSettingsOn()
+	// every test log keeps the keys it applies in one store, as api answers any key of the network by its hash
+	// (GET /sidecar/signing-key), so a reader started at a base finds the keys its rows name by hash
+	settings.SigningKeys = testConfigSigningKeys
 	return settings
 }
+
+// The keys every test log's statements carried (testConfigLogSettings).
+var testConfigSigningKeys = newConfigSigningKeyStore(nil)
 
 // A synthetic id from a label, the same on every run.
 func testConfigId(label string) Id {
@@ -58,9 +64,36 @@ func testConfigDeviceKey(label string) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed[:])
 }
 
+// A signing key of decision 821 (identity, recovery, Delegation, forwarding) from its label, through the seam: the
+// same seed, and so the same bytes, as testConfigDeviceKey's. Keys outside decision 821 (ssh, the ClientKey) keep
+// testConfigDeviceKey.
+func testConfigSigningKey(label string) *bridge.SigningSeamKey {
+	seed := sha256.Sum256([]byte("config test key " + label))
+	return testConfigSigningKeyOfSeed(seed[:])
+}
+
+// The seam key of a signing key the fixtures still hold as an ed25519.PrivateKey; byte-identical to signing with key.
+func testConfigSigningKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	return testConfigSigningKeyOfSeed(key.Seed())
+}
+
+// The seam key of a fixture's seed (bridge.SigningKeyFromSeed); a seed of another length is the fixture's mistake.
+func testConfigSigningKeyOfSeed(seed []byte) *bridge.SigningSeamKey {
+	key, err := bridge.SigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
+// The identity key's seam key.
+func (self testConfigDevice) signingKey() *bridge.SigningSeamKey {
+	return testConfigSigningKeyOf(self.key)
+}
+
 // The identity key.
 func (self testConfigDevice) publicKey() []byte {
-	return self.key.Public().(ed25519.PublicKey)
+	return self.signingKey().PublicKey()
 }
 
 // A rows source over what the test published, whose head check records what it was given and answers each head's
@@ -170,7 +203,7 @@ func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLog
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityPublicKey: self.owner.publicKey(),
+			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
 			IdentityAlg:       configIdentityAlgEd25519,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
@@ -199,7 +232,7 @@ func (self *testConfigNet) sign(signer testConfigDevice, signedType bridge.Signe
 	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: ed25519.Sign(signer.key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: signer.signingKey().Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
 	return testConfigMarshal(self.t, signed)

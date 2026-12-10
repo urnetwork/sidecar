@@ -9,7 +9,6 @@ package evsservice
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"strings"
 	"sync"
 	"testing"
@@ -107,7 +106,7 @@ func newEpochDueFixture(t *testing.T) *epochDueFixture {
 	if err != nil || !holders.Contains(sidecar.GkmHolderLeaf, check.signerId.Bytes()) || !holders.Contains(sidecar.GkmHolderAgent, fixture.agent.SidecarId.Bytes()) {
 		t.Fatalf("the repo's holders %v: %v", holders, err)
 	}
-	if !bytes.Equal(gate.IdentityKey(check.signerId), check.signingKey.Public().(ed25519.PublicKey)) {
+	if !bytes.Equal(gate.IdentityKey(check.signerId), checkTestPublicKey(check.signingKey)) {
 		t.Fatal("the gate admits no identity key of the fixture's writer")
 	}
 	fixture.views.set(gate)

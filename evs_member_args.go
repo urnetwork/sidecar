@@ -1,6 +1,7 @@
 //go:build !ios_extension
 
-// The authenticated transport, sealed storage and verified state used by app and browser EVS clients.
+// The store's endpoints, sealed storage and verified state used by app and browser EVS and gkm clients: each client
+// takes its endpoint from the store handle (sidecar_store_handle.go), today's on Pro and Team.
 package sidecar
 
 import (
@@ -8,8 +9,9 @@ import (
 	"fmt"
 )
 
-// The args an EvsClient takes from this Sidecar for the network it is enrolled in: the service url, SidecarApi's
-// transport, ServiceToken and ForgetServiceToken, Sign, the identity, the evs component's sealed directory, events,
+// The args an EvsClient takes from this Sidecar for the network it is enrolled in: the store handle's evs endpoint,
+// on hosted the service url, SidecarApi's transport, ServiceToken and ForgetServiceToken, and on a store this device
+// holds its own service with no token; Sign, the identity, the evs component's sealed directory, events,
 // the clock, the log, settings.Evs, the team directory's hooks around a create (§16.11's default and private rows,
 // QD-748), and SignProvenance with settings.AgentSubkeys, so the agent's subkey in this network's keychain.ur signs a
 // push made for its agent_id and a reader holds certificates to this sidecar's bound (evs_provenance.go; owner decision
@@ -25,12 +27,20 @@ func (self *Sidecar) EvsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 	if err != nil {
 		return nil, err
 	}
+	// the store handle's evs endpoint: today's url, transport and tokens on hosted, the device's own service on an
+	// island it holds (sidecar_store_handle.go)
+	handle := self.CurrentStore()
+	if err := handle.Err(); err != nil {
+		return nil, err
+	}
+	endpoint := handle.Evs()
 	args := &EvsClientArgs{
 		NetworkId:          *networkId,
-		EvsUrl:             self.settings.EvsUrl,
-		Transport:          self.sidecarApi.Transport(),
-		ServiceToken:       self.ServiceToken,
-		ForgetServiceToken: self.ForgetServiceToken,
+		EvsUrl:             endpoint.Url,
+		Transport:          endpoint.Transport,
+		ServiceToken:       endpoint.Token,
+		ForgetServiceToken: endpoint.ForgetToken,
+		PeerAuthenticated:  endpoint.PeerAuthenticated,
 		Sign:               self.Sign,
 		Identity:           self.currentIdentity,
 		Gkm:                gkm,
@@ -49,6 +59,34 @@ func (self *Sidecar) EvsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 	}
 	self.setMemberEvsHooks(args)
 	return args, nil
+}
+
+// The args a GkmApi takes from this Sidecar for the network it is enrolled in: the store handle's gkm endpoint, on
+// hosted the gkm url, SidecarApi's transport, ServiceToken, GrantedServiceToken and ForgetServiceToken, which drops a
+// token gkm answered 401 so the call's one retry presents a new one, and on a store this device holds its own service
+// with no token; the clock and settings.Gkm. The caller sets the repo scopes its verified state gives (SetRepoScopes).
+// Off the forwarding extension's leg, whose gkm clients take hosted args of their own (bridge_forward_client.go).
+func (self *Sidecar) GkmApiArgs() (*GkmApiArgs, error) {
+	if self.enrolledNetworkId() == nil || self.sidecarApi == nil {
+		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
+	}
+	// the store handle's gkm endpoint: today's url, transport and tokens on hosted, the device's own service on an
+	// island it holds (sidecar_store_handle.go)
+	handle := self.CurrentStore()
+	if err := handle.Err(); err != nil {
+		return nil, err
+	}
+	endpoint := handle.Gkm()
+	return &GkmApiArgs{
+		GkmUrl:              endpoint.Url,
+		Transport:           endpoint.Transport,
+		ServiceToken:        GkmServiceTokenFunction(endpoint.Token),
+		GrantedServiceToken: endpoint.GrantedToken,
+		ForgetServiceToken:  GkmForgetServiceTokenFunction(endpoint.ForgetToken),
+		PeerAuthenticated:   endpoint.PeerAuthenticated,
+		Settings:            self.settings.Gkm,
+		Clock:               self.clock,
+	}, nil
 }
 
 // EvsClientArgs.ConfigFollow: one follow of the network's authorization log through the config follower's client

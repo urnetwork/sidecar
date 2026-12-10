@@ -110,7 +110,7 @@ func (self *tlsAudienceCheck) verifyLink(value string, conn *TlsFrontConn, grant
 	if identityKey == nil {
 		return nil, ErrTlsLinkToken
 	}
-	if err := bridge.VerifySigned(signed, TlsLinkPurpose, bridge.SignedType_SIGNED_TLS_LINK, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+	if err := bridge.VerifySigned(signed, TlsLinkPurpose, bridge.SignedType_SIGNED_TLS_LINK, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return nil, ErrTlsLinkToken
 	}
 	token := &protocol.TlsLinkToken{}

@@ -100,7 +100,7 @@ func newRecoverTestNetOwnedBy(t *testing.T, ownerLabel string) *testConfigNet {
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityPublicKey: self.owner.publicKey(),
+			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
 			IdentityAlg:       configIdentityAlgEd25519,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],

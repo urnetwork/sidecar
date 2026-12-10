@@ -57,6 +57,13 @@ type SidecarSettings struct {
 	// and empty here reports none.
 	AppVersion string
 
+	// The key exchange a sidecar's TLS to URnetwork's own services offers and accepts (§6.9; D-PROTO-29):
+	// X25519MLKEM768 alone, and validate refuses any other group, so the rule has no off switch. connect's platform
+	// transports take it only in its PlatformTransports' post-quantum mode, and keep Chrome's hello by default
+	// (question sig-plan-chrome-hello). Read on the connect legs; the sidecar_http leg's fetch takes the browser's
+	// (§18.8).
+	ServiceKeyExchange *ServiceKeyExchangeSettings
+
 	// Client generations, empty on the sidecar_http leg.
 	Connect *SidecarConnectSettings
 	// §6.6's bounds.
@@ -89,6 +96,8 @@ type SidecarSettings struct {
 	// §5.5's agent subkeys: how long each certificate runs, the bound every reader holds it to, and when a new one
 	// replaces it.
 	AgentSubkeys *SidecarAgentSubkeySettings
+	// §6.9's keys row: the signing keys a reader holds by their hash (signing_keys.go; owner decision 821).
+	SigningKeys *SidecarSigningKeySettings
 	// §5.6's alarms and §7.10's cleanup on the device: the windows they measure and the cap's reads.
 	Alarms *SidecarAlarmSettings
 	// §8.8's save on a config writer: the tier bounds it holds a document to beside GET /sidecar/limits' acl_* keys.
@@ -181,6 +190,9 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
+	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
+	PendingRemoveRetryInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -679,6 +691,24 @@ type SidecarAgentSubkeySettings struct {
 	// M6's rollout sets it. False seals every entry version 1, whose agent is the writer's word; a reader opens 1, 2
 	// and 3 whatever this says.
 	SignRecordEntries bool
+}
+
+// §6.9's keys row (signing_keys.go; owner decision 821; D-TEAM-44): a reader's copy of the signing keys it has used,
+// by their 32-byte hash.
+type SidecarSigningKeySettings struct {
+	// How many keys a SigningKeyStore keeps in memory, the oldest kept going first; every one stays sealed on disk:
+	// 1,024, a reading, about 2 MiB of double keys, well inside an iOS extension's budget (D-TEAM-44).
+	MemoryKeyCount int
+	// How long one GET /sidecar/signing-key/<hex hash> may take: 10 s, a reading, an identity lookup's span.
+	FetchTimeout time.Duration
+}
+
+// A fresh value each call.
+func DefaultSidecarSigningKeySettings() *SidecarSigningKeySettings {
+	return &SidecarSigningKeySettings{
+		MemoryKeyCount: 1024,
+		FetchTimeout:   10 * time.Second,
+	}
 }
 
 // A fresh value each call.
@@ -1234,8 +1264,9 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Instance:         "default",
 		AppVersion:       Version,
 
-		Connect:          defaultSidecarConnectSettings(),
-		ProtocolSettings: DefaultSidecarProtocolSettings(),
+		Connect:            defaultSidecarConnectSettings(),
+		ServiceKeyExchange: DefaultServiceKeyExchangeSettings(),
+		ProtocolSettings:   DefaultSidecarProtocolSettings(),
 		TokenRefreshSettings: &SidecarTokenRefreshSettings{
 			RefreshWindowStart:         0.4,
 			RefreshWindowEnd:           0.5,
@@ -1361,6 +1392,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Sockets: DefaultSidecarSocketSettings(),
 
 		AgentSubkeys: DefaultSidecarAgentSubkeySettings(),
+		SigningKeys:  DefaultSidecarSigningKeySettings(),
 		Alarms: &SidecarAlarmSettings{
 			Recovery:                DefaultConfigRecoverySettings(),
 			RecoveryUnseenTolerance: 10 * time.Minute,
@@ -1402,6 +1434,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		PendingRemoveRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

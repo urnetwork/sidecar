@@ -693,7 +693,7 @@ func newTlsCustomLeaseWorld(t *testing.T, leaseMs uint32, settings *TlsCustomSet
 	// the device's CSR for the host and its attestation
 	seed := sha256.Sum256([]byte("lease device identity"))
 	sidecarId := tlsCertTestId("lease device")
-	deviceKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	deviceKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	fail(err)
 	csrDer, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{host}}, deviceKey)
 	fail(err)
@@ -725,7 +725,7 @@ func newTlsCustomLeaseWorld(t *testing.T, leaseMs uint32, settings *TlsCustomSet
 	}
 
 	// the CA's own root
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	fail(err)
 	caTemplate := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "lease test ca"}, NotBefore: clock.now.Add(-time.Hour), NotAfter: clock.now.Add(365 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	caDer, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)

@@ -24,7 +24,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -99,7 +98,7 @@ func (self *bridgeShareKeyLocalStore) ReadShareKey(ctx context.Context, name str
 		return nil, err
 	}
 	defer reader.Close()
-	return io.ReadAll(io.LimitReader(reader, 2*ed25519.SeedSize))
+	return io.ReadAll(io.LimitReader(reader, 2*bridge.SigningSeedByteCount))
 }
 
 // The names kept under prefix, in the store's order.
@@ -182,8 +181,8 @@ func (self *BridgeShareKeyring) seed(ctx context.Context, shareId Id) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("the share key kept is %d bytes, no Ed25519 seed", len(seed))
+	if len(seed) != bridge.SigningSeedByteCount {
+		return nil, fmt.Errorf("the share key kept is %d bytes, no signing seed", len(seed))
 	}
 	testHookSecret("bridge-share-key", seed)
 	return seed, nil
@@ -191,11 +190,11 @@ func (self *BridgeShareKeyring) seed(ctx context.Context, shareId Id) ([]byte, e
 
 // Creates the share's ShareKey where this device holds none and answers its public key; where it holds one, a
 // second accept or a resumed one, answers that key's.
-func (self *BridgeShareKeyring) Create(ctx context.Context, shareId Id) (ed25519.PublicKey, error) {
+func (self *BridgeShareKeyring) Create(ctx context.Context, shareId Id) ([]byte, error) {
 	if shareId == (Id{}) {
 		return nil, fmt.Errorf("%w: no share", ErrBridgeFileRefused)
 	}
-	seed := make([]byte, ed25519.SeedSize)
+	seed := make([]byte, bridge.SigningSeedByteCount)
 	if _, err := io.ReadFull(self.random, seed); err != nil {
 		return nil, err
 	}
@@ -205,7 +204,7 @@ func (self *BridgeShareKeyring) Create(ctx context.Context, shareId Id) (ed25519
 	testHookBarrier("bridge_share_key.create.after", shareId.String())
 	switch {
 	case err == nil:
-		return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
+		return bridgeSigningPublicKeyOfSeed(seed)
 	case errors.Is(err, ErrBridgeShareKeyExists):
 		return self.PublicKey(ctx, shareId)
 	}
@@ -213,12 +212,12 @@ func (self *BridgeShareKeyring) Create(ctx context.Context, shareId Id) (ed25519
 }
 
 // The public half of a share's ShareKey. ErrBridgeShareKeyAbsent where this device does not hold it.
-func (self *BridgeShareKeyring) PublicKey(ctx context.Context, shareId Id) (ed25519.PublicKey, error) {
+func (self *BridgeShareKeyring) PublicKey(ctx context.Context, shareId Id) ([]byte, error) {
 	seed, err := self.seed(ctx, shareId)
 	if err != nil {
 		return nil, err
 	}
-	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
+	return bridgeSigningPublicKeyOfSeed(seed)
 }
 
 // The shares whose ShareKey this device holds, in id order.
@@ -254,15 +253,19 @@ func (self *BridgeShareKeyring) Certify(ctx context.Context, shareId Id, generat
 	if err != nil {
 		return nil, err
 	}
-	signerSeed := make([]byte, ed25519.SeedSize)
+	signerSeed := make([]byte, bridge.SigningSeedByteCount)
 	if _, err := io.ReadFull(self.random, signerSeed); err != nil {
 		return nil, err
 	}
 	testHookSecret("bridge-share-signer", signerSeed)
+	signerPublicKey, err := bridgeSigningPublicKeyOfSeed(signerSeed)
+	if err != nil {
+		return nil, err
+	}
 	cert := &bridge.ShareCert{
 		ShareId:          shareId.Bytes(),
 		ConfigGeneration: generation,
-		SignerPublicKey:  ed25519.NewKeyFromSeed(signerSeed).Public().(ed25519.PublicKey),
+		SignerPublicKey:  signerPublicKey,
 		NotAfterMs:       self.clock.Now().Add(self.settings.CertLifetime).UnixMilli(),
 	}
 	signedCert, err := bridge.ShareCertSigned(cert, shareSeed, self.settings.Cert)
@@ -270,4 +273,13 @@ func (self *BridgeShareKeyring) Certify(ctx context.Context, shareId Id, generat
 		return nil, err
 	}
 	return &bridge.BridgeShareSigner{ShareId: shareId.Bytes(), ConfigGeneration: generation, SignerSeed: signerSeed, ShareCert: signedCert}, nil
+}
+
+// The public half of the seam key a seed holds (protocol/bridge's signing seam).
+func bridgeSigningPublicKeyOfSeed(seed []byte) ([]byte, error) {
+	key, err := bridge.SigningKeyFromSeed(seed)
+	if err != nil {
+		return nil, err
+	}
+	return key.PublicKey(), nil
 }

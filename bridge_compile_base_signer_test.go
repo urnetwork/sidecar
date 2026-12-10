@@ -73,7 +73,7 @@ func (self *testConfigNet) baseVerifiesUnder(n uint64, key []byte) bool {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	return bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedKeyAlgEd25519, key) == nil
+	return bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedKeyAlgSigning, key) == nil
 }
 
 // Whether rows name a sidecar a config writer: a standing member's device, not read_only, whose member's role is in the
