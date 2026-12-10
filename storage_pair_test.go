@@ -194,17 +194,23 @@ type islandPairTestIsland struct {
 	storeRefusesRevoked string
 	// the key this island's streams "verify" for a peer in place of the peer's own, as it dials the peer and as the
 	// peer dials it: a key substituted on the way
-	substituted map[Id][]byte
-	listening   bool
-	holdCount   int
-	fileCount   int
-	fileErr     error
-	// keeping an unpairing fails with it
-	keepErr error
-	revokes map[Id][]byte
-	records map[string][]byte
-	posted  []string
-	changes chan struct{}
+	substituted   map[Id][]byte
+	listening     bool
+	holdCount     int
+	fileCount     int
+	fileErr       error
+	keepErr       error
+	dropErr       error
+	loadErr       error
+	applyErr      error
+	applyReplyErr error
+	applyViewLag  bool
+	revokeSigns   int
+	revokeApplies int
+	revokes       map[Id][]byte
+	records       map[string][]byte
+	posted        []string
+	changes       chan struct{}
 }
 
 // How an island's store meets a device its config revoked (islandPairTestIsland.storeRefusesRevoked).
@@ -311,15 +317,36 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			self.holdCount += 1
 			return &islandPairTestHeld{island: self, peerId: peerId, peerKey: bytes.Clone(peerKey)}, nil
 		},
-		revoke: func(ctx context.Context, peerId Id, origin SidecarActOrigin, check SidecarPresenceCheck) ([]byte, error) {
-			signed := self.signUnpaired(peerId)
+		signRevoke: func(ctx context.Context, peerId Id, origin SidecarActOrigin, check SidecarPresenceCheck) ([]byte, error) {
+			self.stateLock.Lock()
+			self.revokeSigns++
+			self.stateLock.Unlock()
+			return self.signUnpaired(peerId), nil
+		},
+		applyRevoke: func(ctx context.Context, peerId Id, signed []byte) error {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			admission := self.admissions[peerId]
-			admission.standing, admission.revoked = false, true
-			self.admissions[peerId] = admission
-			self.revokes[peerId] = signed
-			return signed, nil
+			pending, err := decodeIslandPairingUnpair(self.records[sidecarPendingUnpairPrefix+peerId.String()])
+			if err != nil || !bytes.Equal(pending.signed, signed) {
+				return errors.New("unpair attempted before its exact journal record")
+			}
+			if self.applyErr != nil {
+				return self.applyErr
+			}
+			if previous := self.revokes[peerId]; previous != nil {
+				if !bytes.Equal(previous, signed) {
+					return errors.New("an unpair retry attempted a different revoke")
+				}
+				return self.applyReplyErr
+			}
+			self.revokeApplies++
+			if !self.applyViewLag {
+				admission := self.admissions[peerId]
+				admission.standing, admission.revoked = false, true
+				self.admissions[peerId] = admission
+			}
+			self.revokes[peerId] = bytes.Clone(signed)
+			return self.applyReplyErr
 		},
 		verifyRevoke: func(signedBytes []byte, peerKey []byte) error {
 			return verifyIslandPairingRevoke(signedBytes, peerKey, world.networkId, self.sidecarId)
@@ -403,12 +430,18 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 		dropUnpair: func(prefix string, peerId Id) error {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if self.dropErr != nil {
+				return self.dropErr
+			}
 			delete(self.records, prefix+peerId.String())
 			return nil
 		},
 		loadUnpairs: func(prefix string) (map[Id][]byte, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if self.loadErr != nil {
+				return nil, self.loadErr
+			}
 			loaded := map[Id][]byte{}
 			for name, signed := range self.records {
 				if peerText, ok := bytes.CutPrefix([]byte(name), []byte(prefix)); ok {
@@ -433,6 +466,13 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 // This island's Signed SidecarRevoke{unpaired} of peerId, under its identity key.
 func (self *islandPairTestIsland) signUnpaired(peerId Id) []byte {
 	return islandPairTestSignRevoke(self.world.t, self.key, self.world.networkId, peerId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+}
+
+// A copy of this island's saved unpairing record for the peer.
+func (self *islandPairTestIsland) unpairRecord(prefix string, peer *islandPairTestIsland) []byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return bytes.Clone(self.records[prefix+peer.sidecarId.String()])
 }
 
 // A Signed SidecarRevoke of sidecarId in networkId under key.
@@ -1048,9 +1088,7 @@ func TestStoragePairUnpairHandsOffAndRetries(t *testing.T) {
 	b.offline = false
 	world.clock.advance(30 * time.Second)
 	a.await("the hand-off", func() bool {
-		a.stateLock.Lock()
-		defer a.stateLock.Unlock()
-		return a.records[sidecarPendingUnpairPrefix+b.sidecarId.String()] == nil
+		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil && !a.engine.listed(b.sidecarId).HandOffPending
 	})
 	if listed := a.pairingOf(b); listed.HandOffPending {
 		t.Fatalf("the hand-off landed and still lists pending: %+v", listed)
@@ -1184,10 +1222,10 @@ func islandPairTestConcurrentUnpairs(t *testing.T, refusal string) {
 		}
 		island.stateLock.Lock()
 		signed := island.revokes[peer.sidecarId]
-		stored := island.records[sidecarPendingUnpairPrefix+peer.sidecarId.String()]
+		stored, err := decodeIslandPairingUnpair(island.records[sidecarPendingUnpairPrefix+peer.sidecarId.String()])
 		listening := island.listening
 		island.stateLock.Unlock()
-		if len(signed) == 0 || !bytes.Equal(stored, signed) || !listening {
+		if err != nil || len(signed) == 0 || !bytes.Equal(stored.signed, signed) || !listening {
 			t.Fatal("the refused hand-off lost its durable record or listener")
 		}
 	}
@@ -1252,10 +1290,10 @@ func TestStoragePairHandOffSurvivesMixedFailures(t *testing.T) {
 	}
 	a.stateLock.Lock()
 	signed := a.revokes[b.sidecarId]
-	stored := a.records[sidecarPendingUnpairPrefix+b.sidecarId.String()]
+	stored, err := decodeIslandPairingUnpair(a.records[sidecarPendingUnpairPrefix+b.sidecarId.String()])
 	delete(a.substituted, b.sidecarId)
 	a.stateLock.Unlock()
-	if len(signed) == 0 || !bytes.Equal(stored, signed) || b.engine.peerRefused(a.sidecarId) {
+	if err != nil || len(signed) == 0 || !bytes.Equal(stored.signed, signed) || b.engine.peerRefused(a.sidecarId) {
 		t.Fatal("the retry lost its signed record or reached the peer under the substituted key")
 	}
 	world.clock.advance(30 * time.Second)
@@ -1362,6 +1400,162 @@ func TestStoragePairUnpairSurvivesARestart(t *testing.T) {
 	}
 }
 
+// A failed save files nothing. A prepared act and a lost append reply both restart with the same Signed bytes.
+func TestStoragePairUnpairReplaysExactLocalRevokeBeforeDelivery(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := t.Context()
+	islandPairTestPair(t, a, b)
+	saveErr := errors.New("journal write failed")
+	a.keepErr = saveErr
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); !errors.Is(err, saveErr) {
+		t.Fatalf("an unsaved unpairing returned %v", err)
+	}
+	if a.unpairRecord(sidecarPendingUnpairPrefix, b) != nil || !a.admission(b).standing || b.engine.peerRefused(a.sidecarId) {
+		t.Fatal("an unsaved unpairing changed either island")
+	}
+	a.keepErr = nil
+	a.applyErr = errors.New("local log unavailable")
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	prepared, err := decodeIslandPairingUnpair(a.unpairRecord(sidecarPendingUnpairPrefix, b))
+	if err != nil || prepared.flags != 0 || !a.admission(b).standing || b.engine.peerRefused(a.sidecarId) {
+		t.Fatalf("the prepared unpair was filed or handed off: %+v, %v", prepared, err)
+	}
+	a.start()
+	world.clock.advance(30 * time.Second)
+	a.stateLock.Lock()
+	a.applyErr = nil
+	a.applyReplyErr = errors.New("local append reply lost")
+	a.stateLock.Unlock()
+	if err := a.engine.syncListen(); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	if !a.admission(b).revoked || b.engine.peerRefused(a.sidecarId) {
+		t.Fatal("a lost local append reply allowed delivery before exact proof")
+	}
+	a.start()
+	world.clock.advance(30 * time.Second)
+	a.stateLock.Lock()
+	a.applyReplyErr = nil
+	a.stateLock.Unlock()
+	if err := a.engine.syncListen(); err != nil {
+		t.Fatal(err)
+	}
+	a.await("the exact journal replay and hand-off", func() bool {
+		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil
+	})
+	a.stateLock.Lock()
+	applies, signs := a.revokeApplies, a.revokeSigns
+	a.stateLock.Unlock()
+	if applies != 1 || signs != 2 || !bytes.Equal(b.unpairRecord(sidecarUnpairedByPrefix, a), prepared.signed) {
+		t.Fatalf("replay signed %d times and applied %d entries, or handed off different bytes", signs, applies)
+	}
+}
+
+// A saved incoming refusal survives an unreadable journal and a restart with its reciprocal local revoke pending.
+func TestStoragePairUnpairKeepsIncomingRefusalThroughLocalFailure(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := t.Context()
+	islandPairTestPair(t, a, b)
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.await("the outgoing hand-off", func() bool { return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil })
+	received := b.unpairRecord(sidecarUnpairedByPrefix, a)
+	b.start()
+	b.loadErr = errors.New("unpair journal temporarily unreadable")
+	if !b.engine.peerRefused(a.sidecarId) || !b.admission(a).standing {
+		t.Fatal("an unreadable journal reopened access under a standing admission")
+	}
+	caller := &islandPairingPeer{clientId: a.clientId, sidecarId: a.sidecarId, identityPublicKey: a.key.PublicKey()}
+	if answer := b.engine.serve(ctx, caller, &IslandPairingRequest{Form: IslandPairingFormReach}); answer.Reach != nil {
+		t.Fatal("a previously refused peer reached an island with an unreadable journal")
+	}
+	b.loadErr = nil
+	b.applyErr = errors.New("local log unavailable")
+	if err := b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	pending, err := decodeIslandPairingUnpair(b.unpairRecord(sidecarPendingUnpairPrefix, a))
+	if err != nil || pending.flags != islandUnpairInTurn || len(received) == 0 ||
+		!bytes.Equal(b.unpairRecord(sidecarUnpairedByPrefix, a), received) {
+		t.Fatalf("the reciprocal decision discarded the incoming refusal: %v", err)
+	}
+	b.start()
+	world.clock.advance(30 * time.Second)
+	b.stateLock.Lock()
+	b.applyErr = nil
+	b.stateLock.Unlock()
+	if err := b.engine.syncListen(); err != nil {
+		t.Fatal(err)
+	}
+	b.await("the reciprocal revoke", func() bool { return b.unpairRecord(sidecarPendingUnpairPrefix, a) == nil })
+	if !b.admission(a).revoked || !b.engine.peerRefused(a.sidecarId) ||
+		b.unpairRecord(sidecarUnpairedByPrefix, a) != nil || a.unpairRecord(sidecarUnpairedByPrefix, b) != nil {
+		t.Fatal("the reciprocal revoke lost the refusal or started a hand-off back")
+	}
+}
+
+// Once the peer acknowledges, journal cleanup survives follower lag and a failed delete without resending.
+func TestStoragePairUnpairRetriesOnlyCleanupAfterAcknowledgement(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	ctx := t.Context()
+	islandPairTestPair(t, a, b)
+	a.applyViewLag = true
+	a.dropErr = errors.New("unpair journal delete failed")
+	if err := a.engine.unpair(ctx, b.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	pending, err := decodeIslandPairingUnpair(a.unpairRecord(sidecarPendingUnpairPrefix, b))
+	if err != nil || pending.flags != islandUnpairApplied|islandUnpairAcknowledged || !a.admission(b).standing {
+		t.Fatalf("the acknowledged work was lost while the authority lagged: %v", err)
+	}
+	if err := b.engine.unpair(ctx, a.sidecarId, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.start()
+	world.clock.advance(30 * time.Second)
+	if err := a.engine.syncListen(); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	if !a.engine.peerRefused(b.sidecarId) {
+		t.Fatal("the restart reopened pairing access while the local authority lagged")
+	}
+	a.stateLock.Lock()
+	admission := a.admissions[b.sidecarId]
+	admission.standing, admission.revoked = false, true
+	a.admissions[b.sidecarId] = admission
+	posts := len(a.posted)
+	a.stateLock.Unlock()
+	world.clock.advance(30 * time.Second)
+	world.clock.awaitTimerWithin(t, 30*time.Second)
+	if a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil {
+		t.Fatal("a failed delete lost the acknowledged journal record")
+	}
+	a.stateLock.Lock()
+	a.dropErr = nil
+	a.stateLock.Unlock()
+	world.clock.advance(30 * time.Second)
+	a.await("the acknowledged unpair cleanup", func() bool {
+		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil
+	})
+	a.stateLock.Lock()
+	after := len(a.posted)
+	a.stateLock.Unlock()
+	if after != posts {
+		t.Fatalf("cleanup dispatched %d more pairing requests", after-posts)
+	}
+}
+
 // A real Sidecar's half: the admission a confirm signs is SidecarAdmit{bit 5} of the peer's key under this device's
 // member, held in memory alone. Dropped, as at a kill, it leaves no pending record and no post; filed, it is kept and
 // posted once.
@@ -1421,18 +1615,18 @@ func TestStoragePairHeldAdmitLeavesNothingUntilFiled(t *testing.T) {
 	}
 }
 
-// The Sidecar's unpairing signs SidecarRevoke{unpaired}, which the peer verifies under this device's identity key,
-// and keeps no removal at api for it; its records survive in the keychain.
-func TestStoragePairRevokeIsUnpairedAndKept(t *testing.T) {
+// The Sidecar's unpairing signs SidecarRevoke{unpaired} for the peer to verify, and keeps no API removal.
+// The keychain stores both unpairing record types.
+func TestStoragePairRevokeIsSignedBeforeFiling(t *testing.T) {
 	sidecar, _, deltaApi := newActTestSidecar(t)
 	identity := sidecar.currentIdentity()
 	islandPairTestIslandMode(t, sidecar)
 	peerId := NewId()
 	ctx := context.Background()
-	if _, err := sidecar.revokeIslandPairing(ctx, peerId, SidecarActUnconfirmed, nil); !errors.Is(err, ErrSidecarActMode) {
+	if _, err := sidecar.signIslandPairingRevoke(ctx, peerId, SidecarActUnconfirmed, nil); !errors.Is(err, ErrSidecarActMode) {
 		t.Fatalf("an unconfirmed unpairing: %v", err)
 	}
-	signed, err := sidecar.revokeIslandPairing(ctx, peerId, SidecarActConfirmed, nil)
+	signed, err := sidecar.signIslandPairingRevoke(ctx, peerId, SidecarActConfirmed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1442,8 +1636,8 @@ func TestStoragePairRevokeIsUnpairedAndKept(t *testing.T) {
 	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, NewId()); err == nil {
 		t.Fatal("the unpairing verified for another device")
 	}
-	if posts := deltaApi.postsSoFar(); len(posts) != 1 || !bytes.Equal(posts[0], signed) {
-		t.Fatalf("the revocation's posts: %d", len(posts))
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("signing an unpairing posted %d statements before its journal write", len(posts))
 	}
 	removes, err := sidecar.pendingRemoves()
 	if err != nil || len(removes) != 0 {

@@ -53,6 +53,7 @@ const storagePairBodyMaxByteCount = 64 * 1024
 // Gives the engine the Sidecar's sockets half, and the reach answer its policy half, on the legs that have sockets.
 func init() {
 	islandPairingTransportFor = func(sidecar *Sidecar, deps *islandPairingDeps) {
+		deps.applyRevoke = sidecar.applyIslandPairingRevoke
 		deps.post = sidecar.postIslandPairing
 		deps.candidates = sidecar.islandPairingCandidates
 		deps.tagged = sidecar.islandPairingTagged
@@ -116,6 +117,41 @@ func (self *Sidecar) islandPairingTagged(ctx context.Context, clientId Id) (bool
 		return false, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
 	return *reply.Tagged, nil
+}
+
+// Files this already authorized unpairing at the held island. A retry can return a previous, stronger revoke's
+// position, so read the durable entry and require the same Signed bytes before dispatching a hand-off.
+func (self *Sidecar) applyIslandPairingRevoke(ctx context.Context, peerId Id, signed []byte) error {
+	if err := self.islandPairingAllowed(); err != nil {
+		return err
+	}
+	identity := self.currentIdentity()
+	component := self.storageComponent()
+	if identity == nil || component == nil {
+		return ErrStorageStoreUnreachable
+	}
+	component.stateLock.Lock()
+	service, network := component.service, component.network
+	component.stateLock.Unlock()
+	if service == nil || network || service.networkId != identity.NetworkId {
+		return ErrStorageStoreUnreachable
+	}
+	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, peerId); err != nil {
+		return err
+	}
+	pin, err := service.logRoutes.PostConfigDelta(ctx, ConfigLogCaller{SidecarId: identity.SidecarId, InProcess: true}, signed)
+	if err != nil {
+		return err
+	}
+	entry, err := service.sequencer.entry(ctx, identity.NetworkId, pin.GetVersion())
+	if err != nil {
+		return err
+	}
+	if entry.value.GetKind() != bridge.AuthEntryKindStatement || !bytes.Equal(entry.pin.GetChain(), pin.GetChain()) ||
+		!bytes.Equal(entry.value.GetBody(), signed) {
+		return fmt.Errorf("%w: the island log has a different revocation at its reply's position", ErrSidecarActState)
+	}
+	return nil
 }
 
 // One form to candidate's pairing route over its evs/store, on a stream of its own.
@@ -384,8 +420,13 @@ type IslandPairingHost interface {
 	Admission(peerId Id) (identityKeySha256 [bridge.SigningKeyHashSize]byte, standing bool, revoked bool)
 	// Signs the island's SidecarAdmit{bit 5} of the peer and holds it: file files it.
 	HoldAdmit(ctx context.Context, peerId Id, peerKey []byte) (file func(ctx context.Context) error, err error)
-	// Files the island's SidecarRevoke{unpaired} of the peer, answering its Signed bytes.
-	Revoke(ctx context.Context, peerId Id) ([]byte, error)
+	// Signs the island's SidecarRevoke{unpaired} of the peer and files the exact bytes when the journal asks.
+	SignUnpair(peerId Id) []byte
+	ApplyUnpair(ctx context.Context, peerId Id, signed []byte) error
+	// The unpairing records survive a pairing engine restart.
+	KeepUnpair(prefix string, peerId Id, record []byte) error
+	DropUnpair(prefix string, peerId Id) error
+	LoadUnpairs(prefix string) (map[Id][]byte, error)
 	// Whether api lists clientId as tagged; an error is a refusal.
 	Tagged(ctx context.Context, clientId Id) (bool, error)
 	// The online island listeners on evs/store.
@@ -446,9 +487,10 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 			}
 			return islandPairingHarnessHeld(file), nil
 		},
-		revoke: func(ctx context.Context, peerId Id, origin SidecarActOrigin, check SidecarPresenceCheck) ([]byte, error) {
-			return host.Revoke(ctx, peerId)
+		signRevoke: func(ctx context.Context, peerId Id, origin SidecarActOrigin, check SidecarPresenceCheck) ([]byte, error) {
+			return host.SignUnpair(peerId), nil
 		},
+		applyRevoke: host.ApplyUnpair,
 		verifyRevoke: func(signedBytes []byte, peerKey []byte) error {
 			networkId, sidecarId, _ := host.Identity()
 			return verifyIslandPairingRevoke(signedBytes, peerKey, networkId, sidecarId)
@@ -471,11 +513,14 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 			}
 			return &islandPairingPosted{answer: answer, clientId: clientId, identityPublicKey: key}, nil
 		},
-		candidates: host.Candidates,
-		tagged:     host.Tagged,
-		reach:      func(ctx context.Context, peerId Id) (*PairReach, error) { return host.Reach(peerId) },
-		listen:     host.Listen,
-		admitted:   host.Paired,
+		candidates:  host.Candidates,
+		tagged:      host.Tagged,
+		reach:       func(ctx context.Context, peerId Id) (*PairReach, error) { return host.Reach(peerId) },
+		listen:      host.Listen,
+		admitted:    host.Paired,
+		keepUnpair:  host.KeepUnpair,
+		dropUnpair:  host.DropUnpair,
+		loadUnpairs: host.LoadUnpairs,
 		changed: func() {
 			select {
 			case harness.changes <- struct{}{}:
