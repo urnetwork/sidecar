@@ -24,6 +24,14 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
+// The router's defaults with each hint sent at once, so a test reads every hint as it is given: the batches are
+// storage_hints_test.go's.
+func storageTestUncoalesced() *sidecar.StorageHintRouterSettings {
+	settings := sidecar.DefaultStorageHintRouterSettings()
+	settings.CoalesceInterval = 0
+	return settings
+}
+
 // An admitted peer of the store, as the stream server classifies it.
 func storageTestAdmittedPeer(networkId sidecar.Id) *sidecar.StoragePeer {
 	return &sidecar.StoragePeer{
@@ -75,7 +83,7 @@ func storageTestHint(topic string, version uint64, body string) *sidecar.ClientH
 
 func TestStoragePushFansHintsOutToTheClientsStreams(t *testing.T) {
 	networkId := sidecar.NewId()
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	peer := storageTestAdmittedPeer(networkId)
 	stream, err := router.OpenStream(peer)
 	if err != nil {
@@ -106,7 +114,7 @@ func TestStoragePushFansHintsOutToTheClientsStreams(t *testing.T) {
 
 func TestStoragePushResetsCarryTheTableInParts(t *testing.T) {
 	networkId := sidecar.NewId()
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	peer := storageTestAdmittedPeer(networkId)
 	topics := []string{}
 	for i := 0; i < 100; i += 1 {
@@ -167,7 +175,7 @@ func TestStoragePushResetsCarryTheTableInParts(t *testing.T) {
 
 func TestStoragePushNeverLowersAVersion(t *testing.T) {
 	networkId := sidecar.NewId()
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	peer := storageTestAdmittedPeer(networkId)
 	stream, err := router.OpenStream(peer)
 	if err != nil {
@@ -203,7 +211,7 @@ func TestStoragePushNeverLowersAVersion(t *testing.T) {
 
 func TestStoragePushNumbersEachStreamsHintsInOrder(t *testing.T) {
 	networkId := sidecar.NewId()
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	peer := storageTestAdmittedPeer(networkId)
 	first, err := router.OpenStream(peer)
 	if err != nil {
@@ -236,7 +244,7 @@ func TestStoragePushNumbersEachStreamsHintsInOrder(t *testing.T) {
 
 func TestStoragePushHintSidecarsReachEachSidecarsNewestClient(t *testing.T) {
 	networkId := sidecar.NewId()
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	peer := storageTestAdmittedPeer(networkId)
 	// a sidecar no stream named yet is lost, counted
 	if err := router.HintSidecars(context.Background(), []connect.Id{connect.Id(peer.SidecarId)}, storageTestHint(sidecar.PushTopicTeam, 1, "")); err != nil {
@@ -269,7 +277,7 @@ func TestStoragePushHintSidecarsReachEachSidecarsNewestClient(t *testing.T) {
 
 func TestStoragePushResetsAStreamThatFallsBehind(t *testing.T) {
 	networkId := sidecar.NewId()
-	settings := sidecar.DefaultStorageHintRouterSettings()
+	settings := storageTestUncoalesced()
 	settings.StreamQueueMaxCount = 3
 	router := sidecar.NewStorageHintRouter(nil, settings)
 	peer := storageTestAdmittedPeer(networkId)
@@ -300,7 +308,7 @@ func TestStoragePushResetsAStreamThatFallsBehind(t *testing.T) {
 
 func TestStoragePushOpensStreamsForAdmittedPeersAlone(t *testing.T) {
 	networkId := sidecar.NewId()
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	for _, class := range []sidecar.StoragePeerClass{0, sidecar.StoragePeerUnadmitted, sidecar.StoragePeerMemberDevice, sidecar.StoragePeerPaired} {
 		peer := storageTestAdmittedPeer(networkId)
 		peer.Class = class
@@ -314,7 +322,7 @@ func TestStoragePushOpensStreamsForAdmittedPeersAlone(t *testing.T) {
 }
 
 func TestStoragePushRefusesHintsTheFormatRefuses(t *testing.T) {
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	clientIds := []connect.Id{connect.Id(sidecar.NewId())}
 	long := make([]byte, 257)
 	for _, hint := range []*sidecar.ClientHint{
@@ -338,7 +346,7 @@ func TestStoragePushRefusesHintsTheFormatRefuses(t *testing.T) {
 
 func TestStoragePushCloseEndsTheStream(t *testing.T) {
 	networkId := sidecar.NewId()
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	peer := storageTestAdmittedPeer(networkId)
 	stream, err := router.OpenStream(peer)
 	if err != nil {
@@ -422,7 +430,7 @@ func storageTestHintTo(t *testing.T, router *sidecar.StorageHintRouter, topic st
 func TestStoragePushForgetsAnIdleClientAtTheEndOfItsLife(t *testing.T) {
 	networkId := sidecar.NewId()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
-	router := sidecar.NewStorageHintRouter(clock, nil)
+	router := sidecar.NewStorageHintRouter(clock, storageTestUncoalesced())
 	idle, streaming := storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId)
 	stream := storageTestOpenStream(t, router, streaming)
 	storageTestHintTo(t, router, sidecar.PushTopicMail, idle, streaming)
@@ -454,7 +462,7 @@ func TestStoragePushForgetsAnIdleClientAtTheEndOfItsLife(t *testing.T) {
 func TestStoragePushForgetsAnIdleClientBetweenSweeps(t *testing.T) {
 	networkId := sidecar.NewId()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
-	router := sidecar.NewStorageHintRouter(clock, nil)
+	router := sidecar.NewStorageHintRouter(clock, storageTestUncoalesced())
 	halfLifetime := sidecar.DefaultStorageHintRouterSettings().ClientIdleLifetime / 2
 	first, second := storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId)
 	// the first sweep, and the second client half a life after it
@@ -479,7 +487,7 @@ func TestStoragePushForgetsAnIdleClientBetweenSweeps(t *testing.T) {
 
 func TestStoragePushForgetsTheClientTouchedLongestAgoForRoom(t *testing.T) {
 	networkId := sidecar.NewId()
-	settings := sidecar.DefaultStorageHintRouterSettings()
+	settings := storageTestUncoalesced()
 	settings.ClientOverheadByteCount = 1000
 	settings.TopicOverheadByteCount = 100
 	// three clients of one topic each
@@ -507,7 +515,7 @@ func TestStoragePushForgetsTheClientTouchedLongestAgoForRoom(t *testing.T) {
 
 func TestStoragePushSendsATopicItHasNoRoomToKeep(t *testing.T) {
 	networkId := sidecar.NewId()
-	settings := sidecar.DefaultStorageHintRouterSettings()
+	settings := storageTestUncoalesced()
 	settings.ClientOverheadByteCount = 1000
 	settings.TopicOverheadByteCount = 100
 	settings.TableMaxByteCount = 1000 + int64(len(sidecar.PushTopicMail)) + 100
@@ -536,7 +544,7 @@ func TestStoragePushSendsATopicItHasNoRoomToKeep(t *testing.T) {
 
 func TestStoragePushEndsTheStreamItsClientReplaced(t *testing.T) {
 	networkId := sidecar.NewId()
-	router := sidecar.NewStorageHintRouter(nil, nil)
+	router := sidecar.NewStorageHintRouter(nil, storageTestUncoalesced())
 	peer := storageTestAdmittedPeer(networkId)
 	streams := []*sidecar.StorageHintStream{}
 	for range 3 {
@@ -565,7 +573,7 @@ func TestStoragePushEndsTheStreamItsClientReplaced(t *testing.T) {
 
 func TestStoragePushBoundsItsStreams(t *testing.T) {
 	networkId := sidecar.NewId()
-	settings := sidecar.DefaultStorageHintRouterSettings()
+	settings := storageTestUncoalesced()
 	settings.StreamMaxCount = 2
 	router := sidecar.NewStorageHintRouter(nil, settings)
 	first, second := storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId)
@@ -582,7 +590,7 @@ func TestStoragePushBoundsItsStreams(t *testing.T) {
 // §6.8's wire limits are pushservice's, which the root cannot import.
 func TestStoragePushLimitsArePushservices(t *testing.T) {
 	format := pushservice.DefaultPushFormatSettings()
-	settings := sidecar.DefaultStorageHintRouterSettings()
+	settings := storageTestUncoalesced()
 	if settings.HintMaxByteCount != format.MaxHintByteCount || settings.ResetPartVersionMaxCount != format.ResetPartVersionCount {
 		t.Fatalf("%d B and %d versions, pushservice's %d and %d", settings.HintMaxByteCount, settings.ResetPartVersionMaxCount, format.MaxHintByteCount, format.ResetPartVersionCount)
 	}
