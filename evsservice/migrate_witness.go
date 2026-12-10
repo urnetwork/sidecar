@@ -11,9 +11,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Immutable candidates survive an interrupted replacement without changing the served reseed/ family.
-const mergeWitnessUpdatePrefix = "reseed-update/"
-
 // The arrival and verified destination view used to authorize a replacement.
 type mergeWitnessOffer struct {
 	arrival *protocol.EvsRepoObject
@@ -29,7 +26,7 @@ func sameMergeArrival(held *protocol.EvsRepoObject, arrival *protocol.EvsRepoObj
 
 // The staged signed bytes for this repo and content hash.
 func mergeWitnessUpdateKey(repoId sidecar.Id, sha []byte) string {
-	return mergeWitnessUpdatePrefix + sidecar.EvsKeyId(repoId) + "/" + hex.EncodeToString(sha)
+	return sidecar.EvsMovedRefreshKeyPrefix + sidecar.EvsKeyId(repoId) + "/" + hex.EncodeToString(sha)
 }
 
 // Persists the new signed bytes before reserving their If-Match in repo/. Activation and the reservation use

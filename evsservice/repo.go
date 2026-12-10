@@ -161,7 +161,7 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	}
 	arrival := read.Object
 	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
-		ready, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount)
+		ready, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
 		if !self.answerTransition(request, err) {
 			return
 		}
