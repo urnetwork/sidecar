@@ -84,7 +84,7 @@ func (self *computeChutesUsdcPostgresStore) settle(ctx context.Context, charge c
 		Units:             int64(charge.units),
 	}
 	result := computeUsdcReconcileUnavailable
-	matched, err := model.ComputeUsdcSettle(self.env, ctx, modelCharge, self.now(),
+	matched, replayed, err := model.ComputeUsdcSettle(self.env, ctx, modelCharge, self.now(),
 		func(billingRequest func(string, string) (operator.Id, error)) bool {
 			result = reconcile(func(key computeUsdcBillingKey) (operator.Id, error) {
 				if key.provider != charge.key.account.provider || key.accountId != charge.key.account.accountId {
@@ -97,7 +97,10 @@ func (self *computeChutesUsdcPostgresStore) settle(ctx context.Context, charge c
 	if err != nil {
 		return computeUsdcReconcileUnavailable, computeChutesUsdcStoreError(err)
 	}
-	if result == computeUsdcReconcileMatched && !matched {
+	if matched {
+		return computeUsdcReconcileMatched, nil
+	}
+	if replayed || result == computeUsdcReconcileMatched {
 		return computeUsdcReconcileMismatch, nil
 	}
 	return result, nil

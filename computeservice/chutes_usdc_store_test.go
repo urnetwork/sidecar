@@ -167,12 +167,12 @@ func TestComputeChutesUsdcPostgresUsesLockedExposure(t *testing.T) {
 		},
 		{
 			testChutesUsdcLockedAccount(account, now, 20, 16, 4),
-			{sqlFragment: "AND billing_scope = $3", args: []any{provider, account.accountId, "test-billing-rail", "test-provider-request-1"}},
 			{
 				sqlFragment: "SELECT state, held_units, served_units",
 				args:        []any{admitted, provider, account.accountId, account.unitId},
 				row:         []any{int16(1), int64(8), int64(0), "", ""},
 			},
+			{sqlFragment: "AND billing_scope = $3", args: []any{provider, account.accountId, "test-billing-rail", "test-provider-request-1"}},
 			{
 				sqlFragment: "UPDATE compute_usdc_request AS request", rowsAffected: 1,
 				args: []any{admitted, int16(2), int64(5), now, "test-billing-rail", "test-provider-request-1"},
@@ -205,15 +205,23 @@ func TestComputeChutesUsdcPostgresRefusesUnownedBillingId(t *testing.T) {
 		units: 5,
 	}
 	usage := &computeUsdcRequestUsage{key: charge.key, state: ComputeUsageFinished, units: charge.units}
-	billingArgs := []any{int16(ComputeProviderCodeChutes), account.accountId, charge.key.railId, charge.key.providerRequestId}
+	provider := int16(ComputeProviderCodeChutes)
+	heldRequest := testChutesUsdcStatement{
+		sqlFragment: "SELECT state, held_units, served_units",
+		args:        []any{charge.key.requestId, provider, account.accountId, account.unitId},
+		row:         []any{int16(1), int64(8), int64(0), "", ""},
+	}
+	billingArgs := []any{provider, account.accountId, charge.key.railId, charge.key.providerRequestId}
 	dbError := errors.New("fixture billing read failed")
 	db := &testChutesUsdcDb{t: t, transactions: [][]testChutesUsdcStatement{
 		{
 			testChutesUsdcLockedAccount(account, now, 20, 8, 5),
+			heldRequest,
 			{sqlFragment: "AND billing_scope = $3", args: billingArgs, row: []any{testComputeId("test-usdc-other-request")}},
 		},
 		{
 			testChutesUsdcLockedAccount(account, now, 20, 8, 5),
+			heldRequest,
 			{sqlFragment: "AND billing_scope = $3", args: billingArgs, err: dbError},
 		},
 	}}
@@ -223,5 +231,57 @@ func TestComputeChutesUsdcPostgresRefusesUnownedBillingId(t *testing.T) {
 	}
 	if result, err := world.account.settle(world.fixture.ctx, charge, usage); result != computeUsdcReconcileUnavailable || !errors.Is(err, dbError) {
 		t.Fatalf("a failed billing lookup returned %v, %v", result, err)
+	}
+}
+
+// Settled replays answer from the durable charge while the provider's usage is missing or pending.
+func TestComputeChutesUsdcPostgresReplaysCommittedCharge(t *testing.T) {
+	world := newTestChutesUsdcTeeWorld(t, nil)
+	account := world.account.account()
+	now := world.fixture.clock.Now()
+	charge := computeUsdcRequestCharge{
+		key: computeUsdcRequestRef{
+			account: account, requestId: testComputeId("test-usdc-settled"), railId: "test-scope", providerRequestId: "test-billing-id",
+		},
+		units: 5,
+	}
+	changedAmount := charge
+	changedAmount.units++
+	changedScope := charge
+	changedScope.key.railId = "test-other-scope"
+	cases := []struct {
+		name   string
+		charge computeUsdcRequestCharge
+		usage  *computeUsdcRequestUsage
+		want   computeUsdcReconcileResult
+	}{
+		{name: "same charge with missing usage", charge: charge, want: computeUsdcReconcileMatched},
+		{
+			name: "same charge with pending usage", charge: charge, want: computeUsdcReconcileMatched,
+			usage: &computeUsdcRequestUsage{key: charge.key, state: ComputeUsageInProgress},
+		},
+		{name: "changed amount with missing usage", charge: changedAmount, want: computeUsdcReconcileMismatch},
+		{
+			name: "changed scope with pending usage", charge: changedScope, want: computeUsdcReconcileMismatch,
+			usage: &computeUsdcRequestUsage{key: changedScope.key, state: ComputeUsageInProgress},
+		},
+	}
+	// No replay reaches a billing lookup or changes exposure.
+	db := &testChutesUsdcDb{t: t}
+	for range cases {
+		db.transactions = append(db.transactions, []testChutesUsdcStatement{
+			testChutesUsdcLockedAccount(account, now, 20, 0, 5),
+			{
+				sqlFragment: "SELECT state, held_units, served_units",
+				args:        []any{charge.key.requestId, int16(ComputeProviderCodeChutes), account.accountId, account.unitId},
+				row:         []any{int16(2), int64(8), int64(5), charge.key.railId, charge.key.providerRequestId},
+			},
+		})
+	}
+	world.account.store = &computeChutesUsdcPostgresStore{env: &testChutesUsdcEnv{db: db}, now: world.fixture.clock.Now}
+	for _, test := range cases {
+		if result, err := world.account.settle(world.fixture.ctx, test.charge, test.usage); result != test.want || err != nil {
+			t.Errorf("%s: got %v, %v, want %v", test.name, result, err, test.want)
+		}
 	}
 }

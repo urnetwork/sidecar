@@ -181,17 +181,33 @@ func ComputeUsdcReserve(env operator.Env, ctx context.Context, account ComputeUs
 	})
 }
 
-// Compares the provider usage using the transaction's billing lookup. An accepted charge replaces its hold with
-// its served cost once. A repeated identical charge also returns true. Reconcile can be retried with the transaction.
+// Compares a settled replay with its durable charge. For a fresh charge, reconcile uses the transaction's billing
+// lookup and its acceptance replaces the hold with served units once. Reconcile may run on a transaction retry.
 func ComputeUsdcSettle(env operator.Env, ctx context.Context, charge ComputeUsdcCharge, now time.Time,
-	reconcile func(billingRequest func(scope string, providerRequestId string) (operator.Id, error)) bool) (bool, error) {
+	reconcile func(billingRequest func(scope string, providerRequestId string) (operator.Id, error)) bool) (matched bool, replayed bool, err error) {
 	if now.IsZero() || reconcile == nil {
-		return false, ErrComputeUsdcInput
+		return false, false, ErrComputeUsdcInput
 	}
 	account := charge.Account
-	matched := false
-	err := computeUsdcAccountTx(env, ctx, account, false, func(tx operator.DbTx, _ *ComputeUsdcAccountState) error {
+	err = computeUsdcAccountTx(env, ctx, account, false, func(tx operator.DbTx, _ *ComputeUsdcAccountState) error {
 		matched = false
+		replayed = false
+		var state int16
+		var heldUnits, servedUnits int64
+		var scope, providerRequestId string
+		found, err := computeUsdcQueryOne(ctx, tx, []any{&state, &heldUnits, &servedUnits, &scope, &providerRequestId}, `
+			SELECT state, held_units, served_units, coalesce(billing_scope, ''), coalesce(provider_request_id, '')
+			FROM compute_usdc_request
+			WHERE request_id = $1 AND provider = $2 AND account_id = $3 AND unit_id = $4
+		`, charge.RequestId, account.Provider, account.AccountId, account.UnitId)
+		if err != nil {
+			return err
+		}
+		if found && state == computeUsdcServed {
+			replayed = true
+			matched = servedUnits == charge.Units && scope == charge.BillingScope && providerRequestId == charge.ProviderRequestId
+			return nil
+		}
 		var lookupErr error
 		accepted := reconcile(func(scope string, providerRequestId string) (operator.Id, error) {
 			var requestId operator.Id
@@ -210,23 +226,8 @@ func ComputeUsdcSettle(env operator.Env, ctx context.Context, charge ComputeUsdc
 			strings.TrimSpace(charge.BillingScope) == "" || strings.TrimSpace(charge.ProviderRequestId) == "" {
 			return ErrComputeUsdcInput
 		}
-		var state int16
-		var heldUnits, servedUnits int64
-		var scope, providerRequestId string
-		found, err := computeUsdcQueryOne(ctx, tx, []any{&state, &heldUnits, &servedUnits, &scope, &providerRequestId}, `
-			SELECT state, held_units, served_units, coalesce(billing_scope, ''), coalesce(provider_request_id, '')
-			FROM compute_usdc_request
-			WHERE request_id = $1 AND provider = $2 AND account_id = $3 AND unit_id = $4
-		`, charge.RequestId, account.Provider, account.AccountId, account.UnitId)
-		if err != nil {
-			return err
-		}
 		if !found || state == computeUsdcReleased {
 			return ErrComputeUsdcRequestNotReserved
-		}
-		if state == computeUsdcServed {
-			matched = servedUnits == charge.Units && scope == charge.BillingScope && providerRequestId == charge.ProviderRequestId
-			return nil
 		}
 		if heldUnits < charge.Units {
 			return nil
@@ -249,7 +250,10 @@ func ComputeUsdcSettle(env operator.Env, ctx context.Context, charge ComputeUsdc
 		matched = true
 		return nil
 	})
-	return err == nil && matched, err
+	if err != nil {
+		return false, false, err
+	}
+	return matched, replayed, nil
 }
 
 // Frees an open hold and keeps its released request id for duplicate detection.
