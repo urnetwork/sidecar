@@ -160,7 +160,7 @@ func (self *Subprotocol) restrictedStands(sourceId connect.Id, peer *Subprotocol
 	if stateVersion == peer.AdmissionVersion {
 		return true
 	}
-	if self.admissions.Admitted() && admissionStanding(authority.Admission(peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) == nil {
+	if self.admissions.Admitted() && admissionStanding(admissionForKeyHash(authority, peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) == nil {
 		self.forgetPeerIdentity(sourceId, peer)
 		return false
 	}

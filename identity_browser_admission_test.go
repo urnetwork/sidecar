@@ -191,7 +191,7 @@ func testBrowserApproval(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	number, err := SafetyNumber(anchor[:], verified.IdentityPublicKey)
+	number, err := SafetyNumber(anchor[:], verified.IdentityKeySha256())
 	if err != nil {
 		t.Fatal(err)
 	}
