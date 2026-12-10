@@ -336,12 +336,17 @@ func TestStoragePairReachUsesTheClaimedDerivation(t *testing.T) {
 	world := newTestBridgeFileWorld(t, true)
 	world.community()
 	networkId := world.net.networkId
+	block := CommunityBridgeBlock(networkId)
 	world.heads.block = world.net.sign(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_BLOCK,
-		&bridge.BridgeBlock{Ipv4Prefix: CommunityBridgeBlock(networkId)})
+		&bridge.BridgeBlock{Ipv4Prefix: block})
 
 	const derivation = 2
-	want := world.derived(world.hostId, derivation)
-	ipv4, _ := bridgeIpv4Of(want)
+	hostBits, err := CommunityBridgeAddress(networkId, world.hostId, derivation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipv4 := block.GetAddress() | hostBits
+	want := bridgeAddressOf(ipv4)
 	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS,
 		world.net.bridgeAddress(testConfigDevice{sidecarId: world.hostId}, ipv4))
 	client := &ConfigClient{}

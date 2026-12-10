@@ -1265,21 +1265,9 @@ func TestStoragePairHandOffSurvivesMixedFailures(t *testing.T) {
 	if listed := a.pairingOf(b); !listed.HandOffPending {
 		t.Fatalf("the hand-off ended while the peer was away: %+v", listed)
 	}
-	// back, but unable to keep the unpairing: STORAGE_PAIR_FAILED goes again
-	b.stateLock.Lock()
-	b.offline = false
-	b.keepErr = errors.New("the core namespace is full")
-	b.stateLock.Unlock()
-	for try := 0; try < 4; try++ {
-		world.clock.advance(30 * time.Second)
-		world.clock.awaitTimerWithin(t, 30*time.Second)
-	}
-	if listed := a.pairingOf(b); !listed.HandOffPending {
-		t.Fatalf("the hand-off ended at the peer's failures: %+v", listed)
-	}
 	// The admitted peer refuses the form while its limits are loading.
 	b.stateLock.Lock()
-	b.keepErr = nil
+	b.offline = false
 	b.allowedErr = islandPairingErr(ErrIslandPairingRefused, "no limits read yet", nil)
 	b.stateLock.Unlock()
 	world.clock.advance(30 * time.Second)
@@ -1307,9 +1295,30 @@ func TestStoragePairHandOffSurvivesMixedFailures(t *testing.T) {
 	stored, err := decodeIslandPairingUnpair(a.records[sidecarPendingUnpairPrefix+b.sidecarId.String()])
 	delete(a.substituted, b.sidecarId)
 	a.stateLock.Unlock()
-	if err != nil || len(signed) == 0 || !bytes.Equal(stored.signed, signed) || b.engine.peerRefused(a.sidecarId) {
-		t.Fatal("the retry lost its signed record or reached the peer under the substituted key")
+	if err != nil || len(signed) == 0 || !bytes.Equal(stored.signed, signed) {
+		t.Fatal("the retry lost its signed journal record")
 	}
+	if b.engine.peerRefused(a.sidecarId) || b.unpairRecord(sidecarUnpairedByPrefix, a) != nil {
+		t.Fatal("the retry reached the peer under the substituted key")
+	}
+
+	// The original key is back. The receiver refuses the peer immediately even while receipt writes fail.
+	b.stateLock.Lock()
+	b.keepErr = errors.New("the core namespace is full")
+	b.stateLock.Unlock()
+	for range 4 {
+		world.clock.advance(30 * time.Second)
+		world.clock.awaitTimerWithin(t, 30*time.Second)
+	}
+	if listed := a.pairingOf(b); !listed.HandOffPending {
+		t.Fatalf("the hand-off ended before the peer saved its receipt: %+v", listed)
+	}
+	if !b.engine.peerRefused(a.sidecarId) || b.unpairRecord(sidecarUnpairedByPrefix, a) != nil {
+		t.Fatal("a failed receipt write lost immediate refusal or left a durable receipt")
+	}
+	b.stateLock.Lock()
+	b.keepErr = nil
+	b.stateLock.Unlock()
 	world.clock.advance(30 * time.Second)
 	a.await("the hand-off", func() bool {
 		a.stateLock.Lock()
