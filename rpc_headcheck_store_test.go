@@ -179,6 +179,55 @@ func TestHeadCheckRelayedCopyThroughAnotherStoreIsIgnored(t *testing.T) {
 	}
 }
 
+// Reclassification drops claims from a peer's former store before a pending fetch or proof can revive them.
+func TestHeadCheckPendingClaimsLeaveAnotherStore(t *testing.T) {
+	device := newTestHeadCheckWorld()
+	pin := testMainChain.pin(14)
+	state, _ := testReconcile(t, device, headCheckState{}, testHeadPeer, device.message(pin), testHeadStart)
+	message := device.message(testMainChain.pin(10))
+	message.Unverified = []*protocol.UnverifiedPin{{Pin: pin, Path: [][]byte{testHeadPeer.Bytes()}}}
+	state, _ = testReconcile(t, device, state, testHeadPeerB, message, testHeadStart)
+	if state.fetchOf(pin) == nil || !testHolds(state, pin) {
+		t.Fatal("the same-store claim did not start a fetch and hold a relay")
+	}
+	mine := device.mine(testHeadStart)
+	device.peers[testHeadPeer] = testHeadOtherStore
+	if _, relayed := state.relayedTo(testHeadPeerC, mine.sources.Peers); len(relayed) != 0 {
+		t.Fatal("relayed a cached claim from another store")
+	}
+	mine.now = mine.now.Add(mine.settings.HeadCheckFetchTimeout)
+	for _, next := range []func(headCheckState, *headCheckMine) (headCheckState, headCheckStep){
+		headCheckFetched,
+		headCheckRound,
+		func(state headCheckState, mine *headCheckMine) (headCheckState, headCheckStep) {
+			return headCheckProved(state, mine, pin, testHeadPeer, nil, true)
+		},
+	} {
+		nextState, step := next(state, mine)
+		if nextState.withheld != nil || nextState.fetchOf(pin) != nil || testHolds(nextState, pin) || len(step.acts) != 0 || len(step.forks) != 0 {
+			t.Fatalf("the old claim changed state: %+v, step %+v", nextState, step)
+		}
+	}
+}
+
+// A retried RPC must validate the current Hello and data classification before using its prepared body.
+func TestHeadCheckRetryChecksCurrentPeerStore(t *testing.T) {
+	device := newTestHeadCheckWorld()
+	transport := &headCheckTransport{sources: device.mine(testHeadStart).sources}
+	peer := &SubprotocolPeerIdentity{SidecarId: testHeadPeer}
+	if !transport.headCheckPeerMayRead(peer, testHeadPeer, false) {
+		t.Fatal("a same-store peer could not read its store's HeadCheck")
+	}
+	device.peers[testHeadPeer] = testHeadOtherStore
+	if transport.headCheckPeerMayRead(peer, testHeadPeer, false) || !transport.headCheckPeerMayRead(peer, testHeadPeer, true) {
+		t.Fatal("a reclassified peer did not get only the filtered exchange")
+	}
+	peer.Restricted = true
+	if transport.headCheckPeerMayRead(peer, testHeadPeer, true) {
+		t.Fatal("a restricted session could read a HeadCheck body")
+	}
+}
+
 // A round picks no peer of another store, own or another member's, sharing a repo or not.
 func TestHeadCheckRoundsLeaveAnotherStoreOut(t *testing.T) {
 	peers := map[Id]HeadCheckPeer{}
@@ -379,5 +428,84 @@ func TestHeadCheckPageWitnessHoldsAPairedDeviceAsAnotherStore(t *testing.T) {
 	}
 	if peer := pageWitnessPeer(state, member.sidecarId); !peer.Admitted || peer.OtherStore {
 		t.Fatalf("the member's device: %+v", peer)
+	}
+}
+
+// The selected store can change before its follower reopens. A transport can only see the client for its own log.
+func TestHeadCheckStoreFollowerMustBeCurrent(t *testing.T) {
+	running := &Sidecar{}
+	tracker := running.storeTracker()
+	holderId := NewId()
+	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	network := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}
+	tracker.inUse = island
+	oldClient := &ConfigClient{}
+	follower := &SidecarConfigFollower{
+		args:           &SidecarConfigFollowerArgs{Heads: &MemberReplica{}},
+		state:          NewMonitorValue(SidecarConfigFollowerStanding),
+		client:         oldClient,
+		clientStoreRef: island,
+	}
+	running.configFollower.Store(follower)
+	oldSources := newPageWitnessSourcesAtStore(running, &island)
+	newSources := newPageWitnessSourcesAtStore(running, &network)
+	if oldSources.auth() != oldClient || newSources.auth() != nil {
+		t.Fatal("only the current island should read its follower")
+	}
+	tracker.inUse = network
+	if oldSources.auth() != nil || newSources.auth() != nil {
+		t.Fatal("a witness read from the former store's follower")
+	}
+	newClient := &ConfigClient{}
+	follower.client = newClient
+	follower.clientStoreRef = network
+	if oldSources.auth() != nil || newSources.auth() != newClient {
+		t.Fatal("only the new store's transport should read the reopened follower")
+	}
+}
+
+// A new store has its own persisted stops. Returning to the first store picks up its earlier stop again.
+func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	settings := DefaultSidecarSettings()
+	settings.Log = NewNoopLogger()
+	running := newSidecarBase(&testSidecarHost{}, settings)
+	running.instance = instance
+	witness := newPageWitness(t.Context(), running, newPageWitnessSources(running), DefaultPageWitnessSettings())
+	t.Cleanup(witness.close)
+	identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+	tracker := running.storeTracker()
+	setStore := func(digest byte) {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		tracker.inUse = StorageStoreRef{Mode: StorageModeIsland, HolderId: &identity.SidecarId, GenesisSha256: bytes.Repeat([]byte{digest}, 32)}
+	}
+	setStore(1)
+	first, err := witness.stopState(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupId := NewId()
+	first.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: groupId})
+	if err := witness.SealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
+		t.Fatalf("first store's fork: %v", err)
+	}
+	setStore(2)
+	if err := witness.SealAllowed(groupId); !errors.Is(err, errPageWitnessNoReplica) {
+		t.Fatalf("old store still judged sealing: %v", err)
+	}
+	second, err := witness.stopState(identity)
+	if err != nil || second == first {
+		t.Fatalf("second store did not start its own state: %v", err)
+	}
+	if err := witness.SealAllowed(groupId); err != nil {
+		t.Fatalf("the first store's fork stopped the second store: %v", err)
+	}
+	setStore(1)
+	if _, err := witness.stopState(identity); err != nil {
+		t.Fatal(err)
+	}
+	if err := witness.SealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
+		t.Fatalf("the first store's persisted fork was lost: %v", err)
 	}
 }

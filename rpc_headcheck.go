@@ -312,9 +312,13 @@ func (self *headCheckTransport) handleHeadCheck(ctx context.Context, request *Su
 		return nil, headCheckRefusal(err)
 	}
 	self.noteExchanged(peerSidecarId)
-	reply, err := self.message(peerSidecarId, self.otherStore(peerSidecarId, request.Peer))
+	otherStore := self.otherStore(peerSidecarId, request.Peer)
+	reply, err := self.message(peerSidecarId, otherStore)
 	if err != nil {
 		return nil, headCheckRefusal(err)
+	}
+	if !self.headCheckCallPeer(request.SourceId, peerSidecarId, otherStore) {
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
 	}
 	body, err := proto.Marshal(headCheckResultOf(reply))
 	if err != nil {
@@ -339,6 +343,21 @@ func (self *headCheckTransport) otherStore(peerSidecarId Id, peer *SubprotocolPe
 	return self.sources.Peers.HeadCheckPeer(peerSidecarId).OtherStore || peerSessionOtherStore(peer)
 }
 
+// Rechecks the live Hello and store before using a body prepared for this peer.
+func (self *headCheckTransport) headCheckCallPeer(clientId Id, sidecarId Id, otherStoreAllowed bool) bool {
+	peer, _ := self.subprotocol.PeerIdentity(clientId)
+	return self.headCheckPeerMayRead(peer, sidecarId, otherStoreAllowed)
+}
+
+// Whether this exchange may still use its prepared data with peer. Only the filtered request allows another store.
+func (self *headCheckTransport) headCheckPeerMayRead(peer *SubprotocolPeerIdentity, sidecarId Id, otherStoreAllowed bool) bool {
+	if peer == nil || peer.SidecarId != sidecarId || peer.Restricted || !headCheckPinValid(self.sources.Auth.Pin()) {
+		return false
+	}
+	standing := self.sources.Peers.HeadCheckPeer(sidecarId)
+	return headCheckStanding(standing) && (otherStoreAllowed || (!standing.OtherStore && !peerSessionOtherStore(peer)))
+}
+
 // HEAD_CHECK_PROOF_REQUEST's handler as registered: a peer of another current store is refused
 // PERMISSION_DENIED, since a proof is of this store's log (D-PROTO-26); any other is answered as
 // handleProofRequest does.
@@ -346,7 +365,11 @@ func (self *headCheckTransport) handleProofRequestInStore(ctx context.Context, r
 	if request.Peer != nil && self.otherStore(request.Peer.SidecarId, request.Peer) {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
 	}
-	return self.handleProofRequest(ctx, request)
+	body, err := self.handleProofRequest(ctx, request)
+	if err == nil && !self.headCheckCallPeer(request.SourceId, request.Peer.SidecarId, false) {
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
+	}
+	return body, err
 }
 
 // The code a refused HeadCheck answers with.
@@ -382,7 +405,8 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 		}
 		defer self.releaseExchange(peerSidecarId)
 	}
-	message, err := self.message(peerSidecarId, self.otherStore(peerSidecarId, peer))
+	otherStore := self.otherStore(peerSidecarId, peer)
+	message, err := self.message(peerSidecarId, otherStore)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +415,12 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 		return nil, err
 	}
 	testHookBarrier("rpc.head_check.before", peerSidecarId.String())
-	resultBody, err := self.subprotocol.Call(ctx, Id(clientId), protocol.MessageType_HEAD_CHECK, body, &CallOptions{Timeout: self.settings.HeadCheckTimeout})
+	resultBody, err := self.subprotocol.Call(ctx, Id(clientId), protocol.MessageType_HEAD_CHECK, body, &CallOptions{
+		Timeout: self.settings.HeadCheckTimeout,
+		checkPeer: func(peer *SubprotocolPeerIdentity) bool {
+			return self.headCheckPeerMayRead(peer, peerSidecarId, otherStore)
+		},
+	})
 	testHookBarrier("rpc.head_check.after", peerSidecarId.String())
 	if err != nil {
 		return nil, err
@@ -400,7 +429,11 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 	if err := proto.Unmarshal(resultBody, received); err != nil {
 		return nil, fmt.Errorf("%w: %w", errHeadCheckMalformed, err)
 	}
-	result := headCheckSessionMessage{headCheckMessage: received, otherStore: peerSessionOtherStore(peer)}
+	peer, _ = self.subprotocol.PeerIdentity(Id(clientId))
+	if !self.headCheckPeerMayRead(peer, peerSidecarId, otherStore) {
+		return nil, errHeadCheckPeerUnresolved
+	}
+	result := headCheckSessionMessage{headCheckMessage: received, otherStore: otherStore || self.otherStore(peerSidecarId, peer)}
 	self.noteExchanged(peerSidecarId)
 	step, err := self.stop.reconcile(peerSidecarId, result)
 	if err != nil {
@@ -442,6 +475,9 @@ func (self *headCheckTransport) runActs(ctx context.Context, acts []headCheckAct
 		var step headCheckStep
 		switch act.kind {
 		case headCheckActFetch:
+			if self.sources.Peers.HeadCheckPeer(act.peerId).OtherStore {
+				continue
+			}
 			fetchCtx, cancel := self.clockContext(ctx, self.settings.HeadCheckTimeout)
 			err := self.sources.Auth.FetchAuth(fetchCtx, act.pin)
 			cancel()
@@ -474,6 +510,9 @@ func (self *headCheckTransport) runActs(ctx context.Context, acts []headCheckAct
 			}
 			step = self.stop.caughtUp(act, outcome)
 		case headCheckActHoldVeto:
+			if self.sources.Peers.HeadCheckPeer(act.peerId).OtherStore {
+				continue
+			}
 			if err := self.sources.Auth.HoldVeto(ctx, act.veto); err != nil && self.subprotocol.log.V(1).Enabled() {
 				self.subprotocol.log.Infof("[headcheck]veto from %s refused: %s\n", act.peerId, err)
 			}
@@ -496,7 +535,7 @@ func (self *headCheckTransport) followFetch(act headCheckAct, halfwayFire <-chan
 	case <-self.ctx.Done():
 	}
 	// select takes either of two ready cases at random: a halfway taken as the transport ended reads as the end
-	if self.ctx.Err() != nil {
+	if self.ctx.Err() != nil || self.sources.Peers.HeadCheckPeer(act.peerId).OtherStore {
 		return
 	}
 	fetchCtx, cancel := self.clockContext(self.ctx, self.settings.HeadCheckTimeout)
@@ -543,6 +582,9 @@ func (self *headCheckTransport) clockContext(parent context.Context, timeout tim
 // which counts only once it verifies, names this network and the sidecar, and its identity key is the
 // sidecar's admission's in this side's state (§6.4's round row: checked before dialing).
 func (self *headCheckTransport) resolve(ctx context.Context, sidecarId Id) (connect.Id, error) {
+	if self.sources.Peers.HeadCheckPeer(sidecarId).OtherStore {
+		return connect.Id{}, errHeadCheckPeerUnresolved
+	}
 	if clientId, ok := self.subprotocol.verifiedClientOf(sidecarId); ok {
 		return clientId, nil
 	}
@@ -555,7 +597,7 @@ func (self *headCheckTransport) resolve(ctx context.Context, sidecarId Id) (conn
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
 	admission := authority.Admission(sidecarId)
-	if admissionStanding(admission, sidecarId, self.clock.Now().UnixMilli()) != nil {
+	if admissionStanding(admission, sidecarId, self.clock.Now().UnixMilli()) != nil || configRowPaired(admission.Row) {
 		return connect.Id{}, errHeadCheckPeerUnresolved
 	}
 	record, err := self.env.Identity(ctx, sidecarId)
@@ -579,7 +621,7 @@ func (self *Subprotocol) verifiedClientOf(sidecarId Id) (connect.Id, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for sourceId, identity := range self.sourceIdIdentities {
-		if identity.peer != nil && !identity.peer.Restricted && identity.peer.SidecarId == sidecarId && now.Before(identity.expireTime) {
+		if identity.peer != nil && !peerSessionOtherStore(identity.peer) && identity.peer.SidecarId == sidecarId && now.Before(identity.expireTime) {
 			return sourceId, true
 		}
 	}

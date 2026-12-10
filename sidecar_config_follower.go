@@ -190,6 +190,7 @@ type SidecarConfigFollower struct {
 	networkId *Id
 	// from its start; Client answers it only once the follower stands, the hints reach it before
 	client          *ConfigClient
+	clientStoreRef  StorageStoreRef
 	aclEngine       *AclEngine
 	aclFollower     *AclFollower
 	removeAuthority func()
@@ -760,13 +761,15 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha256.Size]byte) (*ConfigClient, error) {
 	// the log of the store this device's clients use, and that store's own authlog/ (sidecar_store_handle.go)
 	handle := self.sidecar.CurrentStore()
-	store, err := self.sidecar.LocalStore().Directory(sidecarAuthlogDirectoryFor(handle.Ref().Mode, genesisChain), sidecarAuthlogClass)
+	storeRef := handle.Ref()
+	store, err := self.sidecar.LocalStore().Directory(sidecarAuthlogDirectoryFor(storeRef.Mode, genesisChain), sidecarAuthlogClass)
 	if err != nil {
 		return nil, err
 	}
-	if handle.Ref().Mode != StorageModeHosted && handle.Ref().Mode != "" {
+	if !storageRefHosted(storeRef) {
 		// a genesis other than the one recorded is a new store, which the store's listeners hear
 		self.sidecar.SetCurrentStoreGenesis(genesisChain[:])
+		storeRef.GenesisSha256 = bytes.Clone(genesisChain[:])
 	}
 	settings := DefaultConfigClientSettings()
 	if self.settings.ConfigClient != nil {
@@ -861,6 +864,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 			return false
 		}
 		self.client = client
+		self.clientStoreRef = storeRef
 		self.reason = ""
 		self.state.Set(SidecarConfigFollowerCatchingUp)
 		return true

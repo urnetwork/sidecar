@@ -126,6 +126,13 @@ func headCheckPeerFor(mine *headCheckMine, peerId Id, message headCheckMessage) 
 	return peer
 }
 
+// Whether an auth claim's path includes a sidecar now known to be of another store.
+func headCheckPathOtherStore(peers HeadCheckPeerState, path []Id) bool {
+	return slices.ContainsFunc(path, func(sidecarId Id) bool {
+		return peers.HeadCheckPeer(sidecarId).OtherStore
+	})
+}
+
 // One UNVERIFIED pin this device holds (§6.4's relay row).
 type headCheckUnverified struct {
 	pin *bridge.AuthPin
@@ -490,10 +497,7 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 			path = append(path, Id(idBytes))
 		}
 		path = append(path, peerId)
-		if slices.Contains(path, mine.sidecarId) || slices.ContainsFunc(path, func(sidecarId Id) bool {
-			// a copy that crossed stores names another store's log (D-PROTO-26)
-			return mine.sources.Peers.HeadCheckPeer(sidecarId).OtherStore
-		}) {
+		if slices.Contains(path, mine.sidecarId) || headCheckPathOtherStore(mine.sources.Peers, path) {
 			continue
 		}
 		pin := relayedCopy.GetPin()
@@ -655,6 +659,9 @@ func headCheckFetched(state headCheckState, mine *headCheckMine) (headCheckState
 	step := headCheckStep{}
 	pending := next.fetches[:0]
 	for _, fetch := range next.fetches {
+		if headCheckPathOtherStore(mine.sources.Peers, fetch.path) {
+			continue
+		}
 		switch headCheckRelate(auth, myPin, fetch.pin) {
 		case headCheckRelationAhead:
 			fetch.askIfDue(mine, myPin, &step)
@@ -700,6 +707,10 @@ func (self *headCheckState) servedOrForked(mine *headCheckMine, myPin *bridge.Au
 // proof. A verified proof of a pin still ahead is proof of withholding; anything else, an error, a
 // NOT_FOUND or a proof that does not verify, leaves the pin UNVERIFIED, the prover its claimant.
 func headCheckProved(state headCheckState, mine *headCheckMine, pin *bridge.AuthPin, proverId Id, proof [][]byte, verified bool) (headCheckState, headCheckStep) {
+	if fetch := state.fetchOf(pin); mine.sources.Peers.HeadCheckPeer(proverId).OtherStore ||
+		(fetch != nil && headCheckPathOtherStore(mine.sources.Peers, fetch.path)) {
+		return headCheckFetched(state, mine)
+	}
 	auth := mine.sources.Auth
 	myPin := auth.Pin()
 	if !headCheckPinValid(myPin) {
@@ -798,9 +809,12 @@ func headCheckRound(state headCheckState, mine *headCheckMine) (headCheckState, 
 // peer claimed itself that api now answers with another A is the auth row's fork.
 func (self *headCheckState) sweep(mine *headCheckMine, myPin *bridge.AuthPin, step *headCheckStep) {
 	peers := mine.sources.Peers
+	self.fetches = slices.DeleteFunc(self.fetches, func(fetch *headCheckFetch) bool {
+		return headCheckPathOtherStore(peers, fetch.path)
+	})
 	settled := func(sidecarId Id) bool {
 		peer := peers.HeadCheckPeer(sidecarId)
-		return peer.Revoked || peer.Parked
+		return peer.Revoked || peer.Parked || peer.OtherStore
 	}
 	forks := []*headCheckUnverified{}
 	self.unverified = slices.DeleteFunc(self.unverified, func(held *headCheckUnverified) bool {
@@ -871,14 +885,14 @@ type headCheckWitness struct {
 // a fork.
 func headCheckWitnessFor(state headCheckState, mine *headCheckMine, peerId Id, message headCheckMessage, forked bool) *headCheckWitness {
 	myPin := mine.sources.Auth.Pin()
-	_, unverified := state.relayed(peerId)
+	proven, unverified := state.relayedTo(peerId, mine.sources.Peers)
 	question := headCheckWitnessQuestion{
 		peer:                headCheckPeerFor(mine, peerId, message),
 		myPin:               myPin,
 		peerPin:             message.GetAuth(),
 		peerSendsProven:     message.GetProven() != nil,
 		peerSendsUnverified: len(message.GetUnverified()) != 0,
-		sendsProven:         state.withheld != nil || state.forked != nil,
+		sendsProven:         proven != nil,
 		sendsUnverified:     len(unverified) != 0,
 		forked:              forked,
 		holdsUnverified:     len(state.unverified) != 0,

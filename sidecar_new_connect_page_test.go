@@ -984,7 +984,7 @@ func TestPageHeadCheckReplies(t *testing.T) {
 	if witnessed, err := peer.subprotocol.HeadCheckNow(t.Context(), Id(pageSide.clientId)); err == nil || witnessed {
 		t.Errorf("a page with no state answered: witnessed %t", witnessed)
 	}
-	if at := witness.witnessedAt(); !at.IsZero() {
+	if at := witness.WitnessedAt(); !at.IsZero() {
 		t.Errorf("a page with no state was witnessed at %s", at)
 	}
 
@@ -999,9 +999,9 @@ func TestPageHeadCheckReplies(t *testing.T) {
 	}
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), testPageTimeout)
 	defer cancelWait()
-	for witness.witnessedAt().IsZero() {
+	for witness.WitnessedAt().IsZero() {
 		_, changed := transport.exchangeCount.Get()
-		if !witness.witnessedAt().IsZero() {
+		if !witness.WitnessedAt().IsZero() {
 			break
 		}
 		select {
