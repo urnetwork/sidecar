@@ -212,11 +212,13 @@ func (self *Sidecar) currentCoreSecrets() SidecarSecrets {
 		}
 		return self.coreSecrets
 	}()
-	if secrets == nil && networkId != nil && self.instance != nil {
-		if self.instance.networkRestored(networkId) {
+	if networkId != nil && self.instance != nil {
+		if self.instance.startOverPending(*networkId) {
 			return nil
 		}
-		secrets = self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
+		if secrets == nil && !self.instance.networkRestored(networkId) {
+			secrets = self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
+		}
 	}
 	return secrets
 }

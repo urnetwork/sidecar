@@ -1,0 +1,361 @@
+//go:build !sidecar_http && !js && !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"sync/atomic"
+	"testing"
+)
+
+// A native fixture faults only at the selected start-over durability boundaries.
+type startOverTestBackend struct {
+	*osStoreBackend
+	afterMove               func()
+	beforeReplacementRename atomic.Pointer[func()]
+	failReplacementSync     atomic.Bool
+}
+
+func (self *startOverTestBackend) retainStartOverNetwork(livePath string, retainedPath string) error {
+	if err := self.osStoreBackend.retainStartOverNetwork(livePath, retainedPath); err != nil {
+		return err
+	}
+	if self.afterMove != nil {
+		self.afterMove()
+	}
+	return nil
+}
+
+func (self *startOverTestBackend) CreateTemp() (SidecarStoreBackendFile, error) {
+	file, err := self.osStoreBackend.CreateTemp()
+	if err != nil {
+		return nil, err
+	}
+	return &startOverTestFile{SidecarStoreBackendFile: file, beforeReplacementRename: self.beforeReplacementRename.Load()}, nil
+}
+
+func (self *startOverTestBackend) SyncDirectory(path string) error {
+	if path == stateJsonPath && self.failReplacementSync.Load() {
+		document, err := readBackendFile(self.osStoreBackend, path, cheapKeychainSettings().KeychainSettings.StateJsonMaxByteCount)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(document, []byte(`"replacement_committed": true`)) {
+			return errMediumFault
+		}
+	}
+	return self.osStoreBackend.SyncDirectory(path)
+}
+
+type startOverTestFile struct {
+	SidecarStoreBackendFile
+	beforeReplacementRename *func()
+	replacement             bool
+}
+
+func (self *startOverTestFile) Write(data []byte) (int, error) {
+	self.replacement = bytes.Contains(data, []byte(`"replacement_committed": true`))
+	return self.SidecarStoreBackendFile.Write(data)
+}
+
+func (self *startOverTestFile) Sync() error {
+	if err := self.SidecarStoreBackendFile.Sync(); err != nil {
+		return err
+	}
+	if self.replacement && self.beforeReplacementRename != nil {
+		(*self.beforeReplacementRename)()
+	}
+	return nil
+}
+
+// Neither the host nor platform reaches a real account, transport, or credential store.
+type startOverTestHost struct{ *testSidecarHost }
+
+func (self *startOverTestHost) HostCredentialStores() []SidecarHostCredentialStore { return nil }
+
+type startOverTestPlatform struct {
+	*testSidecarPlatform
+	api *testEnrollApi
+}
+
+func (self *startOverTestPlatform) ApiTransport() http.RoundTripper { return self.api }
+
+type startOverTestWorld struct {
+	backend      *startOverTestBackend
+	keyStore     *fakeKeyStore
+	api          *testEnrollApi
+	instance     *SidecarInstance
+	sidecar      *Sidecar
+	oldSidecarId Id
+	retainedPath string
+	sealedFile   []byte
+	otherFile    []byte
+}
+
+const startOverTestFileName = "start-over-fixture"
+
+func newStartOverTestWorld(t *testing.T) *startOverTestWorld {
+	t.Helper()
+	backend, err := newSidecarOsBackend(t.TempDir(), syncOsDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := &startOverTestWorld{
+		backend:  &startOverTestBackend{osStoreBackend: backend},
+		keyStore: newFakeKeyStore(),
+		api:      newTestEnrollApi(t),
+	}
+	world.open(t, nil)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+	if err := world.enroll(); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	_, err = world.sidecar.StartOverAsNewDevice(context.Background(), SidecarActConfirmed, false)
+	requireError(t, err, ErrSidecarStartOverNothingLost)
+	world.oldSidecarId = world.sidecar.Identity().SidecarId
+	world.retainedPath = (sidecarRetainedNetwork{NetworkId: world.api.networkId, OldSidecarId: world.oldSidecarId}).path()
+	enrollTestNetwork(t, world.instance, otherTestNetworkId)
+	writeStoreFile(t, storeOf(t, world.instance, world.api.networkId, "evs"), startOverTestFileName, []byte("first synthetic network"))
+	writeStoreFile(t, storeOf(t, world.instance, otherTestNetworkId, "evs"), startOverTestFileName, []byte("second synthetic network"))
+	world.sealedFile = readBackend(t, world.backend, networkFilePath(world.api.networkId, startOverTestFileName))
+	world.otherFile = readBackend(t, world.backend, networkFilePath(otherTestNetworkId, startOverTestFileName))
+	world.close(t)
+	if err := world.backend.Remove(keychainWrapPath(world.api.networkId)); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.backend.SyncDirectory(keychainWrapPath(world.api.networkId)); err != nil {
+		t.Fatal(err)
+	}
+	world.open(t, &world.api.networkId)
+	awaitSidecarStatus(t, world.sidecar, startOverTestLost)
+	return world
+}
+
+func (self *startOverTestWorld) open(t *testing.T, networkId *Id) {
+	t.Helper()
+	self.instance = newInstanceOn(t, self.backend, self.keyStore)
+	if err := self.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	self.sidecar = self.newSidecar(t, networkId, self.api)
+}
+
+func (self *startOverTestWorld) newSidecar(t *testing.T, networkId *Id, api *testEnrollApi) *Sidecar {
+	t.Helper()
+	host := &startOverTestHost{testSidecarHost: &testSidecarHost{store: self.instance.Store(networkId)}}
+	platform := &startOverTestPlatform{testSidecarPlatform: newTestSidecarPlatform(), api: api}
+	sidecar, err := NewSidecar(context.Background(), host, nil, testSidecarSettings(platform))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeStartOverTestSidecar(t, sidecar) })
+	return sidecar
+}
+
+func closeStartOverTestSidecar(t *testing.T, sidecar *Sidecar) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)
+	defer cancel()
+	if err := sidecar.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (self *startOverTestWorld) close(t *testing.T) {
+	t.Helper()
+	closeStartOverTestSidecar(t, self.sidecar)
+	self.instance.Close()
+}
+
+func (self *startOverTestWorld) confirm(t *testing.T) {
+	t.Helper()
+	result, err := self.sidecar.StartOverAsNewDevice(context.Background(), SidecarActConfirmed, false)
+	if err != nil || result == nil || result.NetworkId != self.api.networkId || result.OldSidecarId != self.oldSidecarId {
+		t.Fatalf("confirmation = %+v, %v", result, err)
+	}
+	if status := self.sidecar.Status(); !startOverTestWaiting(status) {
+		t.Fatalf("state on return = %+v", status)
+	}
+	self.requireRetained(t)
+}
+
+func (self *startOverTestWorld) enroll() error {
+	return self.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()})
+}
+
+func (self *startOverTestWorld) requireRetained(t *testing.T) {
+	t.Helper()
+	if got := readBackend(t, self.backend, self.retainedPath+"/"+startOverTestFileName); !bytes.Equal(got, self.sealedFile) {
+		t.Fatal("the retained file changed")
+	}
+	if got := readBackend(t, self.backend, networkFilePath(otherTestNetworkId, startOverTestFileName)); !bytes.Equal(got, self.otherFile) {
+		t.Fatal("another network's sealed file changed")
+	}
+}
+
+func (self *startOverTestWorld) requireRemoved(t *testing.T) {
+	t.Helper()
+	entries, err := self.backend.List(self.retainedPath + "/")
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("retained files remain: %v, %v", entries, err)
+	}
+	if self.instance.currentDocument().retainedNetworkIndex(self.api.networkId) >= 0 {
+		t.Fatal("retention receipt remains")
+	}
+	_, err = self.instance.secrets(self.api.networkId, sidecarCoreSecretsNamespace).Get(startOverReceiptName)
+	requireError(t, err, ErrSidecarStoreAbsent)
+	if got := readBackend(t, self.backend, networkFilePath(otherTestNetworkId, startOverTestFileName)); !bytes.Equal(got, self.otherFile) {
+		t.Fatal("another network's sealed file changed")
+	}
+}
+
+func startOverTestLost(status SidecarStatus) bool {
+	return status.State == SidecarStateUnenrolled && status.Reason == SidecarReasonKeystoreLost
+}
+
+func startOverTestWaiting(status SidecarStatus) bool {
+	return status.State == SidecarStateUnenrolled && status.Reason == "" && status.Generation == 0
+}
+
+func TestStartOverRetainsUntilTheSameNetworksNewDeviceCommits(t *testing.T) {
+	world := newStartOverTestWorld(t)
+	world.confirm(t)
+	if records := world.instance.Networks(); len(records) != 1 || records[0].NetworkId != otherTestNetworkId {
+		t.Fatalf("networks after confirmation: %+v", records)
+	}
+	world.close(t)
+	world.open(t, &world.api.networkId)
+	awaitSidecarStatus(t, world.sidecar, startOverTestWaiting)
+	pending := world.instance.PendingStartOverNetworks()
+	if len(pending) != 1 || pending[0].NetworkId != world.api.networkId || pending[0].OldSidecarId != world.oldSidecarId {
+		t.Fatalf("pending = %+v", pending)
+	}
+	world.requireRetained(t)
+
+	unpinned := world.newSidecar(t, nil, world.api)
+	awaitSidecarStatus(t, unpinned, startOverTestWaiting)
+	ctx := context.Background()
+	requireError(t, unpinned.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}), ErrSidecarStartOverPending)
+	closeStartOverTestSidecar(t, unpinned)
+	wrong := world.newSidecar(t, &world.api.networkId, newTestEnrollApi(t))
+	awaitSidecarStatus(t, wrong, startOverTestWaiting)
+	requireError(t, wrong.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}), ErrSidecarEnrolled)
+	closeStartOverTestSidecar(t, wrong)
+	requireError(t, world.instance.RecordNetwork(SidecarNetworkRecord{
+		NetworkId: world.api.networkId, SidecarId: NewId(), ClientId: NewId(), ConnectInstanceId: NewId(), Generation: 1,
+	}), ErrSidecarStartOverPending)
+	world.requireRetained(t)
+
+	if err := world.sidecar.Enroll(ctx, &SidecarEnrollCredential{
+		MintChild: func(context.Context, []byte) (*SidecarAuthClientResult, error) {
+			clientId := NewId()
+			return &SidecarAuthClientResult{
+				ClientId: clientId, ByClientJwt: testPairChildToken(world.api.networkId, clientId, true),
+				AdminRefused: true, StrictExp: true,
+			}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	identity := world.sidecar.Identity()
+	if identity == nil || identity.SidecarId == world.oldSidecarId || identity.NetworkId != world.api.networkId || !world.sidecar.Paired() {
+		t.Fatalf("replacement identity = %+v", identity)
+	}
+	world.requireRemoved(t)
+	world.api.stateLock.Lock()
+	defer world.api.stateLock.Unlock()
+	if len(world.api.removed) != 1 || world.api.removed[0] != world.api.clients[1] {
+		t.Fatalf("removed clients = %v, issued = %v", world.api.removed, world.api.clients)
+	}
+}
+
+func TestStartOverRefusesWithoutChangingTheLostNetwork(t *testing.T) {
+	world := newStartOverTestWorld(t)
+	before := backendSnapshot(t, world.backend)
+	ctx := context.Background()
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		_, err := world.sidecar.StartOverAsNewDevice(ctx, origin, false)
+		requireError(t, err, ErrSidecarActMode)
+	}
+	_, err := world.sidecar.StartOverAsNewDevice(ctx, SidecarActConfirmed, true)
+	requireError(t, err, ErrSidecarActMode)
+	world.instance.Lock()
+	_, err = world.sidecar.StartOverAsNewDevice(ctx, SidecarActConfirmed, false)
+	requireError(t, err, ErrSidecarStoreLocked)
+	requireSameBackend(t, before, world.backend)
+}
+
+func TestStartOverCanceledAfterRetainingStillReadsAsLost(t *testing.T) {
+	world := newStartOverTestWorld(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	world.backend.afterMove = cancel
+	_, err := world.sidecar.StartOverAsNewDevice(ctx, SidecarActConfirmed, false)
+	requireError(t, err, context.Canceled)
+	world.requireRetained(t)
+	world.close(t)
+	world.backend.afterMove = nil
+	world.open(t, &world.api.networkId)
+	awaitSidecarStatus(t, world.sidecar, startOverTestLost)
+	world.confirm(t)
+}
+
+func TestStartOverCanceledBeforeReplacementCommitKeepsTheRetainedNetwork(t *testing.T) {
+	world := newStartOverTestWorld(t)
+	world.confirm(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	beforeRename := func() { cancel() }
+	world.backend.beforeReplacementRename.Store(&beforeRename)
+	requireError(t, world.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}), context.Canceled)
+	world.requireRetained(t)
+	staged, err := loadSidecarIdentity(world.instance.secrets(world.api.networkId, sidecarCoreSecretsNamespace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer staged.keys.erase()
+
+	world.close(t)
+	world.backend.beforeReplacementRename.Store(nil)
+	world.open(t, &world.api.networkId)
+	awaitSidecarStatus(t, world.sidecar, startOverTestWaiting)
+	if world.sidecar.Identity() != nil || world.sidecar.BoundGeneration() != 0 {
+		t.Fatal("the interrupted enrollment installed an identity")
+	}
+	_, err = world.sidecar.DpopSigner()
+	requireError(t, err, ErrSidecarNoIdentity)
+	if err := world.enroll(); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if world.sidecar.Identity().SidecarId == staged.identity.SidecarId {
+		t.Fatal("the canceled identity was reused")
+	}
+	world.requireRemoved(t)
+}
+
+func TestStartOverUncertainReplacementCommitPreservesClientAndFiles(t *testing.T) {
+	world := newStartOverTestWorld(t)
+	world.confirm(t)
+	world.backend.failReplacementSync.Store(true)
+	requireError(t, world.enroll(), ErrSidecarStartOverCommitPending)
+	world.requireRetained(t)
+	world.api.stateLock.Lock()
+	removed := len(world.api.removed)
+	world.api.stateLock.Unlock()
+	if removed != 0 {
+		t.Fatalf("removed %d clients after an uncertain commit", removed)
+	}
+	world.close(t)
+	world.backend.failReplacementSync.Store(false)
+	world.open(t, &world.api.networkId)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if world.sidecar.Identity().SidecarId == world.oldSidecarId {
+		t.Fatal("the old identity was restored")
+	}
+	world.requireRemoved(t)
+}

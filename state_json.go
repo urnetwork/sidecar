@@ -85,6 +85,16 @@ type sidecarStateDocument struct {
 	NetworkRecords []SidecarNetworkRecord `json:"networks"`
 	// When each recent wrong pass came, in unix milliseconds, oldest first (§5.4's limit).
 	PassAttemptMillis []int64 `json:"pass_attempt_millis,omitempty"`
+	// Sealed network trees held apart from live keychains after the person confirmed a loss.
+	RetainedNetworks []sidecarRetainedNetwork `json:"retained_networks,omitempty"`
+}
+
+// A retained tree is eligible for removal only when the new enrollment commits its own network record.
+type sidecarRetainedNetwork struct {
+	NetworkId            Id    `json:"network_id"`
+	OldSidecarId         Id    `json:"old_sidecar_id"`
+	RetainedAtMillis     int64 `json:"retained_at_millis"`
+	ReplacementCommitted bool  `json:"replacement_committed,omitempty"`
 }
 
 // A copy sharing nothing a later edit changes.
@@ -92,7 +102,15 @@ func (self *sidecarStateDocument) clone() *sidecarStateDocument {
 	clone := *self
 	clone.NetworkRecords = slices.Clone(self.NetworkRecords)
 	clone.PassAttemptMillis = slices.Clone(self.PassAttemptMillis)
+	clone.RetainedNetworks = slices.Clone(self.RetainedNetworks)
 	return &clone
+}
+
+// The receipt for networkId, if its retained tree still needs a replacement or cleanup.
+func (self *sidecarStateDocument) retainedNetworkIndex(networkId Id) int {
+	return slices.IndexFunc(self.RetainedNetworks, func(retained sidecarRetainedNetwork) bool {
+		return retained.NetworkId == networkId
+	})
 }
 
 // Whether a sidecar_id is recorded for networkId.
@@ -133,6 +151,14 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 			return nil, errStateJsonFormat
 		}
 		networkIds[record.NetworkId] = true
+	}
+	retainedNetworkIds := map[Id]bool{}
+	for _, retained := range document.RetainedNetworks {
+		if retained.NetworkId == (Id{}) || retained.OldSidecarId == (Id{}) || retainedNetworkIds[retained.NetworkId] ||
+			(!retained.ReplacementCommitted && networkIds[retained.NetworkId]) {
+			return nil, errStateJsonFormat
+		}
+		retainedNetworkIds[retained.NetworkId] = true
 	}
 	return document, nil
 }

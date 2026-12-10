@@ -126,6 +126,11 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
+	startingOver := self.isStartingOver(knownNetworkId)
+	allowStartOver := startingOver && !credential.Replace && !credential.Ephemeral && attested == nil
+	if startingOver && !allowStartOver {
+		return ErrSidecarStartOverPending
+	}
 	if attested != nil && knownNetworkId != nil {
 		return fmt.Errorf("%w: this sidecar is enrolled already", ErrSidecarEnrollAttested)
 	}
@@ -134,8 +139,10 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return enrollErr
 	}
 	source := sidecarBindingSource{operation: bindingAuthKey}
-	if bound, err := self.resumeBinding(ctx, knownNetworkId, credential.Replace, source, nil); err != nil || bound != nil {
-		return err
+	if !startingOver {
+		if bound, err := self.resumeBinding(ctx, knownNetworkId, credential.Replace, source, nil); err != nil || bound != nil {
+			return err
+		}
 	}
 	if enrollErr != nil {
 		return enrollErr
@@ -144,7 +151,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	// a re-enrollment keeps the identity and binds the next generation
 	var previous *sidecarIdentityRecord
 	previousByJwt := ""
-	if knownNetworkId != nil {
+	if knownNetworkId != nil && !startingOver {
 		secrets := self.instance.secrets(*knownNetworkId, sidecarCoreSecretsNamespace)
 		record, err := loadSidecarIdentity(secrets)
 		switch {
@@ -234,6 +241,9 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 			return abandon(fmt.Errorf("%w: this instance is enrolled in that network already; re-enroll it by name", ErrSidecarEnrolled))
 		}
 	}
+	if self.instance.startOverPending(networkId) && !allowStartOver {
+		return abandon(ErrSidecarStartOverPending)
+	}
 
 	signedBinding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
 		NetworkId:  networkId,
@@ -258,40 +268,18 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return abandon(fmt.Errorf("%w: api bound generation %d, not %d", ErrSidecarApiReply, boundGeneration, generation))
 	}
 
-	// admin_refused confirmed and the binding recorded: the keychain first, sidecar.json last of all
-	if _, err := self.instance.createKeychain(networkId); err != nil {
-		return abandon(err)
-	}
-	secrets := self.instance.secrets(networkId, sidecarCoreSecretsNamespace)
-	if _, err := persistSidecarIdentity(secrets, keys, signedBinding); err != nil {
-		return abandon(err)
-	}
-	if err := persistSidecarByJwt(secrets, result.ByClientJwt); err != nil {
-		return abandon(err)
-	}
-	if readerKeySeed != nil {
-		if err := secrets.Put(sidecarReaderKeyRecordName, readerKeySeed); err != nil {
-			return abandon(err)
-		}
-	}
-	if anchor != nil {
-		// the log this sidecar follows must chain to it (CORE-M2-01): a re-enrollment's anchor must be the one kept
-		if err := persistSidecarAnchor(secrets, anchor); err != nil {
-			return abandon(err)
-		}
-	}
-	connectInstanceId, ok := self.connectInstanceIdOf(networkId)
-	if !ok {
-		connectInstanceId = NewId()
-	}
-	err = self.instance.recordNetwork(SidecarNetworkRecord{
-		NetworkId:         networkId,
-		ClientId:          result.ClientId,
-		SidecarId:         sidecarId,
-		ConnectInstanceId: connectInstanceId,
-		Generation:        generation,
-	}, credential.Replace)
+	err = self.persistFirstEnrollment(ctx, &sidecarFirstEnrollment{
+		record: SidecarNetworkRecord{
+			NetworkId: networkId, ClientId: result.ClientId, SidecarId: sidecarId, Generation: generation,
+		},
+		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed,
+		anchor: anchor, replace: credential.Replace, knownNetwork: knownNetworkId != nil,
+		startingOver: startingOver, allowStartOver: allowStartOver,
+	})
 	if err != nil {
+		if errors.Is(err, ErrSidecarStartOverCommitPending) {
+			return err
+		}
 		return abandon(err)
 	}
 	func() {
@@ -343,7 +331,7 @@ func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error 
 	case SidecarStateLocked:
 		return ErrSidecarStoreLocked
 	}
-	if lifecycle.reason == SidecarReasonKeystoreLost {
+	if lifecycle.reason == SidecarReasonKeystoreLost && !self.isStartingOver(self.enrolledNetworkId()) {
 		// only the person's confirmation of a new device goes on from here (D-CORE-15)
 		return ErrSidecarKeystoreLost
 	}
