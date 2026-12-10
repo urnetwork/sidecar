@@ -892,7 +892,7 @@ func TestTlsCtAuthorityIdentitiesReadThePinFromTheLog(t *testing.T) {
 	authority := &tlsCtTestAuthority{testActAuthority: newTestActAuthority(), start: start, count: 10}
 	sidecarId := tlsCertTestId("an admitted sidecar")
 	identityPublicKey := []byte("an identity public key, 32 bytes")
-	authority.sidecars[sidecarId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: sidecarId[:], AdmittedAt: 5, IdentityPublicKey: identityPublicKey}}
+	authority.sidecars[sidecarId] = &AclSidecar{IdentityKey: identityPublicKey, Row: &bridge.SidecarRow{SidecarId: sidecarId[:], AdmittedAt: 5, IdentityKeySha256: testSigningKeyHash(identityPublicKey)}}
 	identities := NewTlsCtAuthorityIdentities(authority)
 	if string(identities.IdentityPublicKey(sidecarId)) != string(identityPublicKey) {
 		t.Errorf("the pinned key")
