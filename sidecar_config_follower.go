@@ -772,7 +772,10 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		return nil, err
 	}
 	if !storageRefHosted(ref) && len(ref.GenesisSha256) == 0 {
-		ref = self.sidecar.SetCurrentStoreGenesis(genesisChain[:])
+		ref, err = self.sidecar.setCurrentStoreGenesis(genesisChain[:], handle, false)
+		if err != nil {
+			return nil, err
+		}
 		if !bytes.Equal(ref.GenesisSha256, genesisChain[:]) {
 			return nil, ErrStorageStoreUnreachable
 		}
@@ -1051,9 +1054,13 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 	self.stateLock.Lock()
 	sameStore := storageSameStore(self.source, ref)
 	self.stateLock.Unlock()
+	probeHosted := false
 	if len(ref.GenesisSha256) == 0 {
 		if !sameStore {
-			return nil, fmt.Errorf("%w: the selected store has no verified continuation", ErrSidecarAnchorMismatch)
+			probeHosted = storageRefHosted(ref) && self.follower.sidecar.allowsHostedAnchorProbe(handle)
+			if !probeHosted {
+				return nil, fmt.Errorf("%w: the selected store has no verified continuation", ErrSidecarAnchorMismatch)
+			}
 		}
 	} else if !bytes.Equal(ref.GenesisSha256, self.genesisChain[:]) {
 		return nil, fmt.Errorf("%w: the selected store needs its verified anchor", ErrSidecarAnchorMismatch)
@@ -1069,6 +1076,12 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 	}
 	if proof == nil || len(proof.SignedGenesis) == 0 || bridge.GenesisChain(proof.SignedGenesis) != self.genesisChain {
 		return nil, fmt.Errorf("%w: the destination did not serve the anchored Genesis", ErrSidecarAnchorMismatch)
+	}
+	if probeHosted {
+		ref, err = self.follower.sidecar.setCurrentStoreGenesis(self.genesisChain[:], handle, true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	self.stateLock.Lock()
 	self.source = ref

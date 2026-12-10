@@ -403,7 +403,8 @@ func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *test
 	})
 	holder := newStorageCurrentRemoteTestHolder(t, answer)
 	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
-	log, err := device.storeLogClient()
+	source := device.CurrentStore()
+	log, err := source.LogClient()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,6 +426,9 @@ func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *test
 	active := device.RefreshCurrentStore()
 	if active.Name != "new name" {
 		t.Fatalf("the new selection was not made: %+v", active)
+	}
+	if ref, err := device.setCurrentStoreGenesis(storageCurrentTestGenesis("an earlier read"), source, false); !errors.Is(err, ErrStorageMoveUnnamed) || !ref.Equal(active) {
+		t.Fatalf("an earlier read changed the new selection: %+v, %v", ref, err)
 	}
 	device.setStorageLimits(&QuotaLimits{Tier: "pro"})
 	unblock()
@@ -493,6 +497,74 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 	if _, err := projection.ReadConfigProjection(t.Context(), 1); !errors.Is(err, ErrSidecarAnchorMismatch) ||
 		other.sawRoute(http.MethodGet, "/network/config/projection") {
 		t.Fatalf("the old anchor was used for another log: %v", err)
+	}
+}
+
+func TestStorageCurrentRemoteFollowerProbesHostedGenesisBeforeRebinding(t *testing.T) {
+	for _, matched := range []bool{true, false} {
+		name := "matching log"
+		if !matched {
+			name = "different log"
+		}
+		t.Run(name, func(t *testing.T) {
+			signedGenesis := []byte("synthetic Signed Genesis")
+			genesis := bridge.GenesisChain(signedGenesis)
+			if !matched {
+				signedGenesis = []byte("a different log's Genesis")
+			}
+			body, err := json.Marshal(&sidecarConfigProjectionReply{Genesis: signedGenesis})
+			if err != nil {
+				t.Fatal(err)
+			}
+			published, err := json.Marshal(&sidecarConfigPinReply{N: 2, Chain: genesis[:]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := newStorageCurrentRemoteTestHolder(t, &storageCurrentTestAnswer{
+				status: http.StatusConflict, body: []byte("{\"code\":\"local_store_moved\"}"),
+			})
+			holder.genesis = genesis[:]
+			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+			reads, writes := 0, 0
+			device.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
+				answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+					if request.Method == http.MethodPost {
+						writes += 1
+						return syntheticResponse(request, http.StatusOK, string(published), nil), nil
+					}
+					reads += 1
+					return syntheticResponse(request, http.StatusOK, string(body), nil), nil
+				},
+			})
+			kept := make(chan struct{})
+			close(kept)
+			projection := &sidecarConfigFollowerProjection{
+				follower: &SidecarConfigFollower{sidecar: device}, source: device.RefreshCurrentStore(),
+				genesisChain: genesis, kept: kept,
+			}
+			device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			if _, err := projection.ReadConfigProjection(t.Context(), 2); !errors.As(err, new(*StorageLogMovedError)) {
+				t.Fatalf("source refused with %v", err)
+			}
+			if ref := device.RefreshCurrentStore(); ref.Mode != StorageModeHosted || len(ref.GenesisSha256) != 0 {
+				t.Fatalf("hosted switch should start without a verified Genesis: %+v", ref)
+			}
+			_, err = projection.ReadConfigProjection(t.Context(), 2)
+			if !matched {
+				if !errors.Is(err, ErrSidecarAnchorMismatch) || reads != 1 || writes != 0 ||
+					len(device.RefreshCurrentStore().GenesisSha256) != 0 {
+					t.Fatalf("different log was taken: reads %d, writes %d, %v", reads, writes, err)
+				}
+				return
+			}
+			if err != nil || reads != 2 || !bytes.Equal(device.RefreshCurrentStore().GenesisSha256, genesis[:]) {
+				t.Fatalf("matching hosted log did not bind: reads %d, %v", reads, err)
+			}
+			base := &ConfigBasePublish{SignedHeader: []byte("signed"), Rows: []byte("rows")}
+			if pin, err := projection.PublishConfigBase(t.Context(), base); err != nil || pin.GetVersion() != 2 || writes != 1 {
+				t.Fatalf("base did not reach the rebound hosted log: writes %d, %v", writes, err)
+			}
+		})
 	}
 }
 

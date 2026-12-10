@@ -129,6 +129,8 @@ type StorageStoreHandle struct {
 	evs StorageEndpoint
 	gkm StorageEndpoint
 	log StorageEndpoint
+	// Nonzero for a handle bound to an active selection.
+	selection uint64
 	// the log's client: SidecarApi on hosted, a StorageLogClient over log's transport otherwise
 	logClient ConfigLogClient
 	// non-nil for a store this device cannot reach now
@@ -274,6 +276,7 @@ func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle 
 	selection := tracker.selection
 	tracker.stateLock.Unlock()
 	if active {
+		handle.selection = selection
 		observe := func(err error) {
 			claim, ok := StorageMoveClaimOf(err)
 			if sidecar := tracker.sidecar.Value(); ok && sidecar != nil {
@@ -321,10 +324,14 @@ func (self *Sidecar) RefreshCurrentStore() StorageStoreRef {
 
 // Reads Current and returns a durable selection error before a client opens a store.
 func (self *Sidecar) refreshCurrentStore() (StorageStoreRef, error) {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
 	// known is read first: an answer that lands between the two reads leaves InUse provisional one refresh longer
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	inUse, _, err := self.storeTracker().move(&current, nil, storageSwitchRefresh, known)
+	inUse, _, err := tracker.moveWithNotifyLock(&current, nil, storageSwitchRefresh, known)
 	return inUse, err
 }
 
@@ -339,9 +346,13 @@ func (self *Sidecar) BeginStoreMove() {
 
 // Ends the open move: InUse becomes Current.
 func (self *Sidecar) CompleteStoreMove() StorageStoreRef {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	inUse, _, err := self.storeTracker().move(&current, nil, storageSwitchComplete, known)
+	inUse, _, err := tracker.moveWithNotifyLock(&current, nil, storageSwitchComplete, known)
 	if err != nil {
 		self.log.Warningf("[storage]the completed move was not kept: %s", err)
 	}
@@ -353,13 +364,40 @@ func (self *Sidecar) CompleteStoreMove() StorageStoreRef {
 // Genesis is Current's too. Where Current names another store, as while a move or a join waits, the Genesis is the
 // store in use's alone: Current keeps the one its own join or read gave it (storageSwitchGenesis).
 func (self *Sidecar) SetCurrentStoreGenesis(genesisSha256 []byte) StorageStoreRef {
-	known := self.storageModeKnown()
-	current := self.currentStoreRef()
-	inUse, _, err := self.storeTracker().move(&current, genesisSha256, storageSwitchGenesis, known)
+	inUse, err := self.setCurrentStoreGenesis(genesisSha256, nil, false)
 	if err != nil {
 		self.log.Warningf("[storage]the store Genesis was not kept: %s", err)
 	}
 	return inUse
+}
+
+// Commits a verified Genesis only for the active selection that obtained it. A hosted anchor probe also requires
+// the tier still to name hosted storage and no open move.
+func (self *Sidecar) setCurrentStoreGenesis(genesisSha256 []byte, source *StorageStoreHandle, requireHosted bool) (StorageStoreRef, error) {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
+	known := self.storageModeKnown()
+	current := self.currentStoreRef()
+	if source != nil {
+		inUse, active := tracker.activeSelection(source.selection, requireHosted)
+		if !active || (requireHosted && (!known || !storageRefHosted(current) || !storageRefHosted(inUse))) {
+			return inUse, ErrStorageMoveUnnamed
+		}
+	}
+	inUse, _, err := tracker.moveWithNotifyLock(&current, genesisSha256, storageSwitchGenesis, known)
+	return inUse, err
+}
+
+// Allows a Genesis probe only to the hosted store currently selected under a paid tier.
+func (self *Sidecar) allowsHostedAnchorProbe(source *StorageStoreHandle) bool {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
+	inUse, active := tracker.activeSelection(source.selection, true)
+	return active && storageRefHosted(inUse) && self.storageModeKnown() && storageRefHosted(self.currentStoreRef())
 }
 
 // Adds a listener of InUse's changes, called outside any lock with the new handle, in order of change. The answer
@@ -422,6 +460,14 @@ type storageStoreTracker struct {
 	// a test's dial of a holder in place of the socket's, nil for the socket's: storage_current_remote.go's
 	// storageRemoteDial, untyped here since this file also builds on the legs that dial no store
 	remoteDial any
+}
+
+// The selected reference, with whether its generation matches the originating request.
+func (self *storageStoreTracker) activeSelection(selection uint64, requireIdle bool) (StorageStoreRef, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.inUse.clone(), selection != 0 && self.initialized && self.selection == selection &&
+		(!requireIdle || !self.moving)
 }
 
 // Sets Current, and genesis where given; completes an open move where complete; tells listeners where InUse changed.

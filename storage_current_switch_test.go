@@ -370,6 +370,50 @@ func TestStorageCurrentSwitchJoinChecksTheVerifiedHolder(t *testing.T) {
 	}
 }
 
+func TestStorageCurrentSwitchRefreshSerializesGenesisWithAJoin(t *testing.T) {
+	device, _ := newStorageCurrentTestSidecar(t)
+	device.RefreshCurrentStore()
+	tracker := device.storeTracker()
+	holderId := evsTestId("holder selected during the refresh")
+	sampled, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	blockFirst := sync.OnceFunc(func() {
+		close(sampled)
+		<-release
+	})
+	device.storage.stateLock.Lock()
+	device.storage.limits.holderSource = func() (*Id, string, bool) {
+		blockFirst()
+		return &holderId, "desk", true
+	}
+	device.storage.stateLock.Unlock()
+	refreshed := make(chan struct{})
+	go func() {
+		device.RefreshCurrentStore()
+		close(refreshed)
+	}()
+	<-sampled
+	if tracker.notifyLock.TryLock() {
+		tracker.notifyLock.Unlock()
+		t.Fatal("refresh sampled the designation outside the selection lock")
+	}
+	genesis := storageCurrentTestGenesis("the newly joined log")
+	joined := make(chan error, 1)
+	go func() {
+		_, err := device.completeStoreJoin(genesis, &holderId)
+		joined <- err
+	}()
+	unblock()
+	<-refreshed
+	if err := <-joined; err != nil {
+		t.Fatal(err)
+	}
+	if current, inUse := device.StorageStoreRefs(); !current.Equal(inUse) || !bytes.Equal(inUse.GenesisSha256, genesis) {
+		t.Fatalf("refresh rewrote the verified selection: Current %+v, InUse %+v", current, inUse)
+	}
+}
+
 func TestStorageCurrentSwitchAMoveHoldsInUseUntilItsEnd(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}

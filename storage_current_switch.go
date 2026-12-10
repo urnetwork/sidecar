@@ -175,10 +175,8 @@ func (self *Sidecar) followStoreMoved(sourceSelection *uint64, claim StorageMove
 		}
 		current = self.currentStoreRef()
 	} else {
-		tracker.stateLock.Lock()
-		active := tracker.initialized && tracker.selection == *sourceSelection
-		inUse = tracker.inUse.clone()
-		tracker.stateLock.Unlock()
+		var active bool
+		inUse, active = tracker.activeSelection(*sourceSelection, false)
 		if !active {
 			return inUse, fmt.Errorf("%w: the response came from an earlier store selection", ErrStorageMoveUnnamed)
 		}
