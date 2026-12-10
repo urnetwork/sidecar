@@ -238,6 +238,8 @@ type evsCall struct {
 	retry bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
+	// The local check immediately before transport of a confirmed file write's signed request.
+	beforeSend func() error
 }
 
 // A segment PUT's raw bytes, or a push part's or a path-map part's request, as a call streams them (owner decisions 814
@@ -595,6 +597,16 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 	}
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	if call.beforeSend != nil {
+		if err := call.beforeSend(); err != nil {
+			if raw != nil {
+				raw.close()
+			}
+			stop()
+			cancel()
+			return nil, err
+		}
 	}
 	response, err := endpoint.transport.RoundTrip(request)
 	if err != nil {

@@ -834,7 +834,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 			},
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
-			BridgeBlock: WithBridgeBlock,
+			BridgeBlock: self.sidecar.withBridgeBlock,
 		}
 		if judge := client.logSettings.BridgeBodyJudge; judge != nil {
 			args.BridgeFold = judge.Fold
@@ -1054,6 +1054,17 @@ func (self *sidecarConfigFollowerProjection) ReadConfigProjection(ctx context.Co
 		}
 	}
 	return projection, err
+}
+
+// api's GET /sidecar/signing-key/<hex hash> where the store's log client answers it, as a hosted store's SidecarApi does
+// (SigningKeyFetcher): the client asks it for a key its rows name by hash that neither the keys it kept nor the config
+// head's keys/ files hold, as a restart from a base its admissions came before does (§7.9's keys row; D-TEAM-44). A
+// local store's log client answers none. The store that asks refuses bytes whose hash differs.
+func (self *sidecarConfigFollowerProjection) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	if fetcher, ok := self.reader.(SigningKeyFetcher); ok {
+		return fetcher.GetSigningKey(ctx, keyHash)
+	}
+	return nil, ErrSigningKeyUnknown
 }
 
 // The key client as the follower hands it to its client: AuthAdvanced reaches it only once the follower stands, so no

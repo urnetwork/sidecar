@@ -186,6 +186,10 @@ func configHeadPathKnown(path string) bool {
 	if _, ok := configFoldIndex(path); ok {
 		return true
 	}
+	// keys/<hex hash>, a signing key by its hash (§6.9's keys row; signing_keys.go)
+	if configHeadSigningKeyPathKnown(path) {
+		return true
+	}
 	shareIdHexKnown := func(shareIdHex string) bool {
 		decoded, err := hex.DecodeString(shareIdHex)
 		return err == nil && len(shareIdHex) == configHeadShareIdHexLength && hex.EncodeToString(decoded) == shareIdHex
@@ -835,7 +839,7 @@ func configHeadRecordSignedByRole(state *ConfigState, signed *bridge.Signed, sig
 		if !state.IsConfigWriter(signerId) {
 			return fmt.Errorf("its signer %s is not the genesis owner's device", signerId)
 		}
-		return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, state.IdentityKey(signerId))
+		return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, state.IdentityKey(signerId))
 	}
 	row, standing := state.standingSidecar(signerId, state.TimeMs())
 	if !standing {
@@ -848,7 +852,7 @@ func configHeadRecordSignedByRole(state *ConfigState, signed *bridge.Signed, sig
 	if !allow(state.Member(memberId).GetRole()) {
 		return fmt.Errorf("its signer %s's member holds no role that signs it", signerId)
 	}
-	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, state.IdentityKey(signerId))
+	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, state.IdentityKey(signerId))
 }
 
 // Whether the sidecar may write config heads at state: a config writer (§7.9's Repo paragraph), never an ephemeral

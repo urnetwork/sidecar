@@ -299,10 +299,11 @@ func TestSignersOfOtherKindsAreRefused(t *testing.T) {
 		signed []byte
 		want   error
 	}{
-		{name: "a recovery key", signed: wrap(net.ownerMemberId.Bytes(), make([]byte, 32), make([]byte, 64)), want: ErrConfigSigner},
-		{name: "a Delegation", signed: wrap(make([]byte, 32), make([]byte, 32), make([]byte, 64)), want: ErrConfigSigner},
-		{name: "no signer_id", signed: wrap(nil, nil, make([]byte, 64)), want: ErrConfigSigner},
-		{name: "a bad signature", signed: wrap(net.owner.sidecarId.Bytes(), nil, make([]byte, 64)), want: ErrConfigSigner},
+		{name: "a recovery key", signed: wrap(net.ownerMemberId.Bytes(), make([]byte, bridge.SigningPublicKeyByteCount),
+			make([]byte, bridge.SigningSignatureByteCount)), want: ErrConfigSigner},
+		{name: "a Delegation", signed: wrap(make([]byte, 32), make([]byte, 32), make([]byte, bridge.SigningSignatureByteCount)), want: ErrConfigSigner},
+		{name: "no signer_id", signed: wrap(nil, nil, make([]byte, bridge.SigningSignatureByteCount)), want: ErrConfigSigner},
+		{name: "a bad signature", signed: wrap(net.owner.sidecarId.Bytes(), nil, make([]byte, bridge.SigningSignatureByteCount)), want: ErrConfigSigner},
 	}
 	for _, c := range cases {
 		verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, c.signed))

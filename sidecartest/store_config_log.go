@@ -346,12 +346,13 @@ func (self *configLogSuiteEnv) genesis(owner configLogSuiteDevice, configRepo *c
 // (A_0, as base 1's compile gives the row).
 func (self *configLogSuiteEnv) baseOneRows(owner configLogSuiteDevice, signedGenesis []byte) []byte {
 	genesisChain := bridge.GenesisChain(signedGenesis)
+	genesisKeyHash := bridge.SigningKeyHash(owner.key.Public().(ed25519.PublicKey))
 	rows, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.ProjectionRows{
 		Members: []*bridge.MemberRow{{MemberId: owner.memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{owner.sidecarId.Bytes()},
-			IdentityPublicKey: owner.key.Public().(ed25519.PublicKey),
+			IdentityKeySha256: genesisKeyHash[:],
 			IdentityAlg:       "ed25519",
 			MemberId:          owner.memberId.Bytes(),
 			AdmissionSha256:   genesisChain[:],
@@ -1139,10 +1140,14 @@ func (self *ConfigLogSuiteWorld) SignAsOwner(signedType bridge.SignedType, body 
 	return self.env.sign(self.env.owner, signedType, body)
 }
 
+// The read a sequencer may offer beside its appends. A case that needs it passes without running for a sequencer that
+// has none, so server's old copy stays green until storage-log-server moves it onto the core.
 type configLogStoreReader interface {
 	ReadConfigProjection(context.Context, sidecar.Id, uint64) (*sidecar.ConfigProjection, error)
 }
 
+// A second sequencer over the same cluster, cold, reads from 0 the Genesis, base 1 with its rows and a statement
+// verbatim, through the tip the first answered.
 func caseConfigLogRead(env *configLogSuiteEnv) error {
 	first := env.sequencer()
 	reader, ok := env.sequencer().(configLogStoreReader)
@@ -1172,6 +1177,7 @@ func caseConfigLogRead(env *configLogSuiteEnv) error {
 	return nil
 }
 
+// The Ed25519 identity key of the owner's first device, the Genesis signer, as a route test's caller presents it.
 func (self *ConfigLogSuiteWorld) OwnerIdentityPublicKey() []byte {
 	return bytes.Clone(self.env.owner.key.Public().(ed25519.PublicKey))
 }

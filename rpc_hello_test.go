@@ -306,7 +306,7 @@ type testRpcIdentity struct {
 }
 
 func newTestRpcIdentity() *testRpcIdentity {
-	identitySeed := make([]byte, ed25519.SeedSize)
+	identitySeed := make([]byte, bridge.SigningSeedByteCount)
 	clientKeySeed := make([]byte, ed25519.SeedSize)
 	rand.Read(identitySeed)
 	rand.Read(clientKeySeed)

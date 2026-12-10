@@ -264,9 +264,9 @@ func VerifyRecoverySigned(signed *Signed, purpose string, expectedType SignedTyp
 	if signed == nil {
 		return ErrSignedMissing
 	}
-	publicKeySha256 := sha256.Sum256(signed.GetKeyId())
+	publicKeySha256 := SigningPublicKeyHash(signed.GetKeyId())
 	if !bytes.Equal(publicKeySha256[:], recoveryKeySha256) {
 		return fmt.Errorf("%w: not the member's recovery key", ErrSignedKey)
 	}
-	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgEd25519, signed.GetKeyId())
+	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgSigning, signed.GetKeyId())
 }

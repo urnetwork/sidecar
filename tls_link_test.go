@@ -3,8 +3,6 @@
 package sidecar
 
 import (
-	"crypto/ed25519"
-	cryptorand "crypto/rand"
 	"encoding/base64"
 	"net/http"
 	"net/url"
@@ -20,16 +18,13 @@ import (
 // A publishing device: its sidecar id and identity key, signing as Sidecar.Sign does.
 type tlsLinkTestPublisher struct {
 	sidecarId  Id
-	privateKey ed25519.PrivateKey
+	privateKey *bridge.SigningSeamKey
 }
 
 // A publisher with a fresh key.
 func newTlsLinkTestPublisher(t *testing.T) *tlsLinkTestPublisher {
 	t.Helper()
-	_, privateKey, err := ed25519.GenerateKey(cryptorand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	privateKey := testRandomSigningKey()
 	return &tlsLinkTestPublisher{sidecarId: NewId(), privateKey: privateKey}
 }
 
@@ -39,7 +34,7 @@ func (self *tlsLinkTestPublisher) sign(purpose string, signedType bridge.SignedT
 		Type:      uint32(signedType),
 		Body:      body,
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.privateKey.Sign(purpose, signedType, body),
 	}, nil
 }
 
@@ -52,7 +47,7 @@ func newTlsLinkFixture(t *testing.T) (*tlsFrontFixture, *tlsLinkTestPublisher, *
 		grant = fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_LINK, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
 		grant.Expires = fixture.clock.Now().Add(48 * time.Hour)
 		fixture.policy.signerGrants[publisher.sidecarId] = grant
-		fixture.policy.identityKeys[publisher.sidecarId] = publisher.privateKey.Public().(ed25519.PublicKey)
+		fixture.policy.identityKeys[publisher.sidecarId] = publisher.privateKey.PublicKey()
 	})
 	return fixture, publisher, grant
 }
@@ -173,7 +168,7 @@ func TestTlsLinkRefusesBadTokens(t *testing.T) {
 	client := fixture.httpClient(tlsAlpnHttp11)
 	now := fixture.clock.Now()
 	stranger := newTlsLinkTestPublisher(t)
-	fixture.policy.identityKeys[stranger.sidecarId] = stranger.privateKey.Public().(ed25519.PublicKey)
+	fixture.policy.identityKeys[stranger.sidecarId] = stranger.privateKey.PublicKey()
 	unknown := newTlsLinkTestPublisher(t)
 	tampered := publisher.token(t, grant.GrantIds[0], tlsFrontTestServerName, now.Add(time.Hour))
 	signed := &bridge.Signed{}

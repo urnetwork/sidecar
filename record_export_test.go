@@ -134,7 +134,7 @@ func TestRecordExportLineVerifiesFromItself(t *testing.T) {
 			t.Fatal(err)
 		}
 		writerId := sidecar.Id(signed.GetSignerId())
-		if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, keys[writerId]); err != nil {
+		if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, keys[writerId]); err != nil {
 			t.Fatalf("a line's header does not verify under its writer's key: %v", err)
 		}
 		header, err := sidecar.ParseStoredRecordHeader(signed.GetBody())

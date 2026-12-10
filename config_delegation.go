@@ -29,8 +29,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 
@@ -79,12 +77,13 @@ func (self *ConfigState) verifyDelegationSigner(signed *bridge.Signed, purpose s
 	if ConfigDelegationRowForwards(delegation) {
 		return ConfigSigner{}, fmt.Errorf("%w: a forwarding Delegation's key signs no %s: it admits nothing", ErrConfigSigner, signedType)
 	}
-	pubkey := delegation.GetPubkey()
-	pubkeySha256 := sha256.Sum256(pubkey)
-	if len(pubkey) != ed25519.PublicKeySize || !bytes.Equal(pubkeySha256[:], signed.GetKeyId()) {
+	// the row holds the key's hash (QD-1729): a key the store cannot find is none, and refuses the signer
+	pubkey := self.DelegationKey(delegation.GetDelegationId())
+	pubkeySha256 := bridge.SigningPublicKeyHash(pubkey)
+	if len(pubkey) != bridge.SigningPublicKeyByteCount || !bytes.Equal(pubkeySha256[:], signed.GetKeyId()) {
 		return ConfigSigner{}, fmt.Errorf("%w: key_id is not the Delegation's key", ErrConfigSigner)
 	}
-	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, pubkey); err != nil {
+	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, pubkey); err != nil {
 		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigSigner, err)
 	}
 	return ConfigSigner{Kind: ConfigSignerDelegation, DelegationId: bytes.Clone(signed.GetSignerId())}, nil
@@ -122,7 +121,7 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 	switch {
 	case len(tagIds) == 0:
 		return fmt.Errorf("%w: a Delegation names no tag", ErrConfigRule)
-	case len(delegation.GetPubkey()) != ed25519.PublicKeySize:
+	case len(delegation.GetPubkey()) != bridge.SigningPublicKeyByteCount:
 		return fmt.Errorf("%w: a signing key of %d bytes", ErrConfigRule, len(delegation.GetPubkey()))
 	case len(delegation.GetReaderXwingPublicKey()) != configXwingPublicKeyByteCount:
 		return fmt.Errorf("%w: a reader key of %d bytes", ErrConfigRule, len(delegation.GetReaderXwingPublicKey()))
@@ -174,7 +173,7 @@ func configApplyDelegation(next *configStateBuilder, statement *configStatement)
 		Signer:               statement.signers[0].RowsSigner(),
 		At:                   statement.n,
 		NotAfter:             delegation.GetNotAfter(),
-		Pubkey:               bytes.Clone(delegation.GetPubkey()),
+		PubkeySha256:         next.state.keepSigningKey(delegation.GetPubkey()),
 		ReaderXwingPublicKey: bytes.Clone(delegation.GetReaderXwingPublicKey()),
 		MaxAdmits:            delegation.GetMaxAdmits(),
 	}

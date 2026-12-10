@@ -347,7 +347,8 @@ type storageRemote interface {
 	close()
 }
 
-// One Sidecar's Current and InUse, its listeners and the remote stores it dials.
+// A Sidecar's Current and InUse (D-EVS-80), the Genesis read for the store in use, the listeners of its changes,
+// and the remote stores it dials.
 type storageStoreTracker struct {
 	sidecar weak.Pointer[Sidecar]
 	// serializes the listeners' calls, outside stateLock

@@ -31,7 +31,7 @@ func TestTlsAcmeClientOrdersOnPebble(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accountKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	accountKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	accountUri, err := client.NewAccount(ctx, accountKey, false)
 	if err != nil || accountUri == "" {
 		t.Fatalf("%q, %v", accountUri, err)
@@ -92,7 +92,7 @@ func TestTlsAcmeClientOrdersOnPebble(t *testing.T) {
 		order = read
 		return read.Status, nil
 	}, sidecar.TlsAcmeStatusReady)
-	deviceKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	deviceKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{host}}, deviceKey)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestTlsAcmeClientOrdersOnPebble(t *testing.T) {
 		t.Fatalf("a killed order: %+v", read)
 	}
 	// the key change: the new key is the account's, the old one no longer
-	nextKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	nextKey, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err := client.KeyChange(ctx, accountUri, accountKey, nextKey); err != nil {
 		t.Fatal(err)
 	}

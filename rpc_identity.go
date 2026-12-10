@@ -184,7 +184,7 @@ func (self *Subprotocol) checkHello(
 	restricted := false
 	if err != nil && self.restrictedPins != nil && restrictedRefusal(err) && self.restrictedSessionsOn() {
 		// D-PROTO-25: a restricted session, its key pinned on first use (rpc_restricted.go)
-		err = self.restrictedPins.checkPin(binding.SidecarId, binding.IdentityPublicKey, binding.Generation)
+		_, err = self.restrictedPins.checkPin(ctx, binding.SidecarId, binding.IdentityPublicKey, binding.Generation)
 		restricted = err == nil
 	}
 	if err != nil {

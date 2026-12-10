@@ -237,6 +237,48 @@ func TestStorageDialHolderLinkAwayPath(t *testing.T) {
 	}
 }
 
+// A spent network's dial, quota since no relayed path may carry it (§20.6; QD-1573), makes the link offline as an away
+// holder does, its error naming both, so the device works from its cache and its queue; the first background redial
+// that finds the network reopened brings the link back.
+func TestStorageDialHolderLinkSpentIsAway(t *testing.T) {
+	clock := newTestArmedClock()
+	settings := DefaultSidecarStorageSettings()
+	var stateLock sync.Mutex
+	spent := true
+	dialed := make(chan struct{}, 8)
+	holder := newTestStorageHolder(t, http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {}))
+	dial := func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+		stateLock.Lock()
+		isSpent := spent
+		stateLock.Unlock()
+		defer func() { dialed <- struct{}{} }()
+		if isSpent {
+			return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketQuota}}
+		}
+		return holder.dial(ctx, kind)
+	}
+	link, err := NewStorageHolderLink(&StorageHolderLinkArgs{Dial: dial, Settings: settings, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	if _, err := link.Dial(t.Context(), protocol.StoreOpenKind_STORE_OPEN_HTTP); !errors.Is(err, ErrStorageHolderOffline) || !errors.Is(err, ErrSocketQuota) || !link.Offline() {
+		t.Fatalf("spent: %v, offline %v", err, link.Offline())
+	}
+	testSocketAwait(t, dialed, "the first dial")
+	stateLock.Lock()
+	spent = false
+	stateLock.Unlock()
+	changed := link.Changed()
+	clock.awaitArmed(t, settings.HolderRetryInterval)
+	clock.advance(settings.HolderRetryInterval)
+	testSocketAwait(t, dialed, "the redial")
+	testSocketAwait(t, changed, "the link's change")
+	if link.Offline() {
+		t.Fatal("still offline once the network reopened")
+	}
+}
+
 func TestStorageDialHolderNeedsAStore(t *testing.T) {
 	genesis := make([]byte, 32)
 	for _, holder := range []*StorageHolder{
