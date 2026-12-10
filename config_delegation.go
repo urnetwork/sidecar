@@ -64,13 +64,17 @@ func init() {
 // signer. The key is the one Signed.public_key carries once its hash is the row's, which the log's store then keeps,
 // or with none carried the store's, found by the row's hash (§6.9's "the key"; SigningKeyStore); with neither there is
 // no key, and the signer is refused. Only a SidecarAdmit and an AdmissionConfirm take such a signer; whether the
-// Delegation may still sign is the type's rule. A forwarding Delegation's key is no signer of the log at all: it admits
-// nothing (D-TEAM-33), so a statement whose signer resolves to one is refused here, at api and at every reader.
+// Delegation may still sign is the type's rule. WebAuthn evidence is reserved for identity signers (§6.9). A forwarding
+// Delegation's key is no signer of the log at all: it admits nothing (D-TEAM-33), so a statement whose signer resolves
+// to one is refused here, at api and at every reader.
 func (self *ConfigState) verifyDelegationSigner(signed *bridge.Signed, purpose string, signedType bridge.SignedType) (ConfigSigner, error) {
 	switch signedType {
 	case bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedType_SIGNED_ADMISSION_CONFIRM:
 	default:
 		return ConfigSigner{}, fmt.Errorf("%w: a Delegation's key signs no %s", ErrConfigSigner, signedType)
+	}
+	if signed.GetWebauthn() != nil {
+		return ConfigSigner{}, fmt.Errorf("%w: %w: a Delegation cannot carry WebAuthn evidence", ErrConfigSigner, bridge.ErrSignedEvidence)
 	}
 	delegation := self.delegations[string(signed.GetSignerId())]
 	if delegation == nil {

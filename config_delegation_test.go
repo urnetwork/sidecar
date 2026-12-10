@@ -385,6 +385,21 @@ func TestAHalfDroppedDelegationIsRefused(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
+func TestADelegationAdmissionRefusesWebAuthnEvidence(t *testing.T) {
+	net, ci, _ := newTestConfigTagNet(t)
+	day := int64(24 * 60 * 60 * 1000)
+	delegation := net.delegate(net.owner, "runner", []Id{ci}, 1, net.timeMs+day)
+	agent := net.device("runner", Id{})
+	admit := net.agentAdmission(delegation, agent, false, delegation.notAfter)
+	signed := net.signedByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	signed.PublicKey = delegation.signingKey.PublicKey()
+	signed.Webauthn = &bridge.WebAuthnEvidence{KeyId: bytes.Repeat([]byte{0x31}, bridge.SigningKeyHashSize)}
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, signed))); !errors.Is(verdict.Refusal, bridge.ErrSignedEvidence) {
+		t.Fatalf("a Delegation admission with WebAuthn evidence: %v", verdict.Refusal)
+	}
+	net.everyReaderAgrees()
+}
+
 // §6.9's "the key" for a Delegation: a reader whose rows name a Delegation by its key's hash alone, its store never
 // having held the key, refuses an admission that carries none as having no key, and takes one whose Signed.public_key
 // is the key, held to the row's hash and kept, so the next admission needs none; a carried key of another hash is
@@ -427,8 +442,22 @@ func TestADelegationsKeyRidesInSignedWhereAReaderHoldsOnlyItsHash(t *testing.T) 
 	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, first, false, delegation.notAfter)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
 		t.Errorf("an admission carrying no key the reader holds: %v", verdict.Refusal)
 	}
-	carrying := net.signedByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, first, false, delegation.notAfter))
-	carrying.PublicKey = key.PublicKey()
+	carrying, err := newDelegationSidecarAdmit(&sidecarDelegationAdmitArgs{
+		networkId: net.networkId,
+		identity:  &SidecarIdentity{SidecarId: first.sidecarId, IdentityPublicKey: first.publicKey()},
+		bundle: &AuthKeyBundle{
+			DelegationId:          bytes.Clone(delegation.id),
+			DelegationSigningSeed: bytes.Clone(seed),
+			TagIds:                [][]byte{ci.Bytes()},
+		},
+		delegation:          net.log.State().Delegation(delegation.id),
+		at:                  net.log.State().Pin(),
+		statementNotAfterMs: net.timeMs + day,
+		random:              bytes.NewReader(countingBytes(1, configNonceByteCount)),
+	})
+	if err != nil {
+		t.Fatalf("creating the bundle's self-admission: %v", err)
+	}
 	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, carrying))); !verdict.Accepted() {
 		t.Fatalf("an admission carrying its key: %v", verdict.Refusal)
 	}

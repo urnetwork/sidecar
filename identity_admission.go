@@ -163,11 +163,12 @@ type sidecarDelegationAdmitArgs struct {
 // tag_ids and, unless ephemeral, the Delegation's not_after, which is no earlier than its own; signer_id the
 // delegation_id and key_id the hash of the Delegation's key, bridge.SigningKeyHash, the hash its row holds (§6.9's
 // Signers; QD-1729). The bundle's 32-byte signing seed makes the Delegation's double key (§6.9: an Ed25519 and an
-// ML-DSA-65 half, each derived from the seed), which signs it with both halves (owner decision 821); the bundle keeps
-// its size, and the statement carries no key, which its verifiers find by the row's hash. Refuses a bundle whose
-// Delegation the row does not name, a Delegation that has ended, a bundle with no tags, a signing seed whose key is not
-// the Delegation's, and a row with no not_after. The signing seed is erased whatever the outcome; the caller keeps the
-// reader seed (keepDelegationReaderKey) and erases the bundle.
+// ML-DSA-65 half, each derived from the seed), which signs it with both halves (owner decision 821). The bundle keeps
+// its size. The self-admission carries the public key so a verifier can check it against the row's hash even when its
+// store does not have the key yet (§6.9). Refuses a bundle whose Delegation the row does not name, a Delegation that
+// has ended, a bundle with no tags, a signing seed whose key is not the Delegation's, and a row with no not_after.
+// The signing seed is erased whatever the outcome; the caller keeps the reader seed (keepDelegationReaderKey) and
+// erases the bundle.
 func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed, error) {
 	if args == nil || args.bundle == nil {
 		return nil, ErrSidecarDelegationAdmit
@@ -198,7 +199,8 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 	}
 	// the key whose hash the row's pubkey_sha256 holds is the one the log takes this Delegation's admissions from, and
 	// that hash is the statement's key_id (§6.9's Signers; QD-1729)
-	keyHash := bridge.SigningKeyHash(signingKey.PublicKey())
+	publicKey := signingKey.PublicKey()
+	keyHash := bridge.SigningKeyHash(publicKey)
 	if !bytes.Equal(args.delegation.GetPubkeySha256(), keyHash[:]) {
 		return nil, fmt.Errorf("%w: the signing seed is not the Delegation's key", ErrSidecarDelegationAdmit)
 	}
@@ -241,6 +243,7 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		KeyId:     keyHash[:],
 		Body:      body,
 		Signature: signature,
+		PublicKey: publicKey,
 	}, nil
 }
 
