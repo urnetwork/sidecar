@@ -391,7 +391,6 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 			if _, _, err := self.moveIndex.add(self.ctx, move, self.sourceEpochs, false); err != nil {
 				return nil, err
 			}
-			moveItems = append(moveItems, moveBytes)
 		}
 	}
 	if !bytes.Equal(hasher.Sum(), mapSha256) {
