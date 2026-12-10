@@ -5,9 +5,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"sync"
 
 	"google.golang.org/protobuf/encoding/protowire"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -104,9 +104,9 @@ func (self *EvsScannedPathMap) Signed() (*bridge.Signed, error) {
 }
 
 // Walk checks a part's source header and its moves, one move at a time. It calls visit only for
-// decoded, shape-checked moves. A caller must finish the whole part and verify its commitment before
-// publishing any move. The returned header doesn't hold the moves.
-func (self *EvsScannedPathMap) Walk(visit func(*protocol.EvsPathMove) error) (*protocol.EvsPathMap, error) {
+// shape-checked moves. A caller must finish the whole part and verify its commitment before publishing
+// any move. The returned header doesn't hold the moves.
+func (self *EvsScannedPathMap) Walk(visit func(*EvsScannedPathMove) error) (*protocol.EvsPathMap, error) {
 	pathMap := &protocol.EvsPathMap{}
 	err := scanEvsPathMapFields(self.source, self.body.offset, self.body.size, func(field evsPathMapField) error {
 		switch field.kind {
@@ -147,15 +147,28 @@ func (self *EvsScannedPathMap) Walk(visit func(*protocol.EvsPathMove) error) (*p
 		if field.number != 6 || field.kind != protowire.BytesType {
 			return nil
 		}
-		raw, err := field.read(self.source)
+		move := &EvsScannedPathMove{source: self.source, field: field, epoch: pathMap.GetPathEpoch()}
+		err := scanEvsPathMapFields(self.source, field.offset, field.size, func(field evsPathMapField) error {
+			if field.kind != protowire.BytesType {
+				return nil
+			}
+			switch field.number {
+			case 1:
+				path, err := appendScannedPathToken(self.source, move.Path, field)
+				move.Path = path
+				return err
+			case 3:
+				move.sealedName = field
+			}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
-		move := &protocol.EvsPathMove{}
-		if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, move); err != nil {
-			return fmt.Errorf("%w: a path map move that does not parse", ErrEvsPushInvalid)
+		if (len(move.Path) == 0) != (move.sealedName.size == 0) {
+			return fmt.Errorf("%w: a path map move has the wrong sealed-name shape", ErrEvsPushInvalid)
 		}
-		if err := checkEvsPathMove(move, pathMap.GetPathEpoch()); err != nil {
+		if err := move.Sources(nil); err != nil {
 			return err
 		}
 		if visit != nil {
@@ -164,6 +177,65 @@ func (self *EvsScannedPathMap) Walk(visit func(*protocol.EvsPathMove) error) (*p
 		return nil
 	})
 	return pathMap, err
+}
+
+// One verified move as a view of the part's scratch bytes. Its new path is bounded by the token format.
+// The opaque name and repeated sources remain on disk until a consumer needs them.
+type EvsScannedPathMove struct {
+	Path       EvsTokenPath
+	source     BlobSource
+	field      evsPathMapField
+	epoch      uint64
+	sealedName evsPathMapField
+}
+
+// Opens a bounded view of the original sealed name. A validation-only caller need not read it.
+func (self *EvsScannedPathMove) SealedName() *io.SectionReader {
+	return io.NewSectionReader(self.source, self.sealedName.offset, self.sealedName.size)
+}
+
+// Visits every source path, including duplicate source epochs in their original order. A nil visitor
+// checks their shapes without retaining any source path.
+func (self *EvsScannedPathMove) Sources(visit func(uint64, EvsTokenPath) error) error {
+	return scanEvsPathMapFields(self.source, self.field.offset, self.field.size, func(source evsPathMapField) error {
+		if source.kind != protowire.BytesType || source.number != 2 {
+			return nil
+		}
+		var epoch uint64
+		var path EvsTokenPath
+		err := scanEvsPathMapFields(self.source, source.offset, source.size, func(field evsPathMapField) error {
+			switch {
+			case field.number == 1 && field.kind == protowire.VarintType:
+				epoch = field.value
+			case field.number == 2 && field.kind == protowire.BytesType:
+				var err error
+				path, err = appendScannedPathToken(self.source, path, field)
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if epoch == 0 || self.epoch <= epoch || (len(self.Path) == 0) != (len(path) == 0) {
+			return fmt.Errorf("%w: a path map move names an invalid source", ErrEvsPushInvalid)
+		}
+		if visit != nil {
+			return visit(epoch, path)
+		}
+		return nil
+	})
+}
+
+func appendScannedPathToken(source io.ReaderAt, path EvsTokenPath, field evsPathMapField) (EvsTokenPath, error) {
+	if field.size != EvsTokenByteCount || EvsTokenPathMaxLength <= len(path) {
+		return nil, fmt.Errorf("%w: a path map move's token path", ErrEvsTokenInvalid)
+	}
+	var token EvsToken
+	if _, err := source.ReadAt(token[:], field.offset); err != nil {
+		return nil, err
+	}
+	return append(path, token), nil
 }
 
 type evsPathMapField struct {
@@ -195,6 +267,10 @@ type evsPathMapWireReader struct {
 	offset int64
 }
 
+var evsPathMapWireReaders = sync.Pool{New: func() any {
+	return &evsPathMapWireReader{Reader: bufio.NewReader(nil)}
+}}
+
 func (self *evsPathMapWireReader) ReadByte() (byte, error) {
 	b, err := self.Reader.ReadByte()
 	if err == nil {
@@ -206,7 +282,13 @@ func (self *evsPathMapWireReader) ReadByte() (byte, error) {
 // Visits top-level fields, with absolute byte spans for length-delimited fields. Unknown groups are
 // consumed without retaining their bodies. All field sizes are bounded by their containing message.
 func scanEvsPathMapFields(source io.ReaderAt, offset int64, size int64, visit func(evsPathMapField) error) error {
-	reader := &evsPathMapWireReader{Reader: bufio.NewReader(io.NewSectionReader(source, offset, size)), offset: offset}
+	reader := evsPathMapWireReaders.Get().(*evsPathMapWireReader)
+	reader.Reset(io.NewSectionReader(source, offset, size))
+	reader.offset = offset
+	defer func() {
+		reader.Reset(nil)
+		evsPathMapWireReaders.Put(reader)
+	}()
 	end := offset + size
 	var groups []protowire.Number
 	invalid := func() error {

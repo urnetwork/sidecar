@@ -25,6 +25,7 @@ type pathMapReadScratch struct {
 	size     int64
 	chunk    int64
 	buffered int
+	finished bool
 }
 
 var _ sidecar.BlobSource = (*pathMapReadScratch)(nil)
@@ -34,20 +35,10 @@ func spoolPathMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHash
 	if object.ByteCount <= 0 || int64(sidecar.DefaultEvsFormatSettings().PathMapMaxByteCount) < object.ByteCount {
 		return nil, digest, fmt.Errorf("%w: a path map of %d bytes", sidecar.ErrEvsPushInvalid, object.ByteCount)
 	}
-	var key [chacha20poly1305.KeySize]byte
-	if _, err := rand.Read(key[:]); err != nil {
-		return nil, digest, err
-	}
-	aead, err := chacha20poly1305.NewX(key[:])
-	clear(key[:])
+	part, err := newPathMapReadScratch("")
 	if err != nil {
 		return nil, digest, err
 	}
-	spool, err := newEvacuateSpool("")
-	if err != nil {
-		return nil, digest, err
-	}
-	part := &pathMapReadScratch{spool: spool, cipher: aead}
 	keep := false
 	defer func() {
 		if !keep {
@@ -62,15 +53,46 @@ func spoolPathMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHash
 	if part.size != object.ByteCount {
 		return nil, digest, fmt.Errorf("%w: a path map's length differs from its object header", sidecar.ErrEvsPushInvalid)
 	}
-	if part.buffered != 0 {
-		if err := part.sealChunk(); err != nil {
-			return nil, digest, err
-		}
+	if err := part.finish(); err != nil {
+		return nil, digest, err
 	}
-	part.chunk = -1
 	hash.Sum(digest[:0])
 	keep = true
 	return part, digest, nil
+}
+
+func newPathMapReadScratch(directory string) (*pathMapReadScratch, error) {
+	var key [chacha20poly1305.KeySize]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return nil, err
+	}
+	aead, err := chacha20poly1305.NewX(key[:])
+	clear(key[:])
+	if err != nil {
+		return nil, err
+	}
+	spool, err := newEvacuateSpool(directory)
+	if err != nil {
+		return nil, err
+	}
+	return &pathMapReadScratch{spool: spool, cipher: aead}, nil
+}
+
+func (self *pathMapReadScratch) finish() error {
+	if self.cipher == nil {
+		return sidecar.ErrBlobClosed
+	}
+	if self.finished {
+		return nil
+	}
+	if self.buffered != 0 {
+		if err := self.sealChunk(); err != nil {
+			return err
+		}
+	}
+	self.chunk = -1
+	self.finished = true
+	return nil
 }
 
 func (self *pathMapReadScratch) close() {
@@ -90,6 +112,9 @@ func pathMapScratchNonce(chunk int64) [chacha20poly1305.NonceSizeX]byte {
 }
 
 func (self *pathMapReadScratch) Write(p []byte) (int, error) {
+	if self.finished || self.cipher == nil {
+		return 0, sidecar.ErrBlobClosed
+	}
 	written := 0
 	for len(p) != 0 {
 		count := copy(self.buffer[self.buffered:pathMapScratchChunkSize], p)
@@ -118,6 +143,9 @@ func (self *pathMapReadScratch) sealChunk() error {
 }
 
 func (self *pathMapReadScratch) ReadAt(p []byte, offset int64) (int, error) {
+	if !self.finished || self.cipher == nil {
+		return 0, sidecar.ErrBlobClosed
+	}
 	if offset < 0 {
 		return 0, fmt.Errorf("evs path map: negative read offset %d", offset)
 	}

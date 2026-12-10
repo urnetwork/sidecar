@@ -279,22 +279,25 @@ func TestEpochCopyTranslatesADirectorysRowsInTheirOwnEpochs(t *testing.T) {
 		newPath:     checkTestPath("p3", "d"),
 		sourcePaths: map[uint64]sidecar.EvsTokenPath{2: checkTestPath("p2", "d"), 1: checkTestPath("p1", "d")},
 	}
-	childX := &copyMove{newPath: checkTestPath("p3", "d", "x"), sealedName: []byte("x sealed for p3")}
-	childY := &copyMove{newPath: checkTestPath("p3", "d", "y"), sealedName: []byte("y sealed for p3")}
+	childX := checkTestPath("p3", "d", "x")
+	childY := checkTestPath("p3", "d", "y")
 	index, err := newCopyMoveIndex(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer index.close()
 	for _, move := range []*protocol.EvsPathMove{
-		{NewTokenPath: childX.newPath.Components(), SealedName: childX.sealedName,
+		{NewTokenPath: childX.Components(), SealedName: []byte("x sealed for p3"),
 			Sources: []*protocol.EvsSourcePath{{Epoch: 2, TokenPath: checkTestPath("p2", "d", "x").Components()}}},
-		{NewTokenPath: childY.newPath.Components(), SealedName: childY.sealedName,
+		{NewTokenPath: childY.Components(), SealedName: []byte("y sealed for p3"),
 			Sources: []*protocol.EvsSourcePath{{Epoch: 1, TokenPath: checkTestPath("p1", "d", "y").Components()}}},
 	} {
 		if _, _, err := index.add(t.Context(), move, []uint64{2, 1}, false); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := index.names.finish(); err != nil {
+		t.Fatal(err)
 	}
 	run := &copyRun{
 		result:    &EvsEpochCopyResult{},
@@ -313,10 +316,10 @@ func TestEpochCopyTranslatesADirectorysRowsInTheirOwnEpochs(t *testing.T) {
 	for _, row := range translated.GetNames().GetNames() {
 		rows[string(row.GetSealedName())] = row
 	}
-	if row := rows["x sealed for p3"]; row == nil || row.GetEpoch() != 0 || !bytes.Equal(row.GetToken(), childX.newPath.Last().Bytes()) {
+	if row := rows["x sealed for p3"]; row == nil || row.GetEpoch() != 0 || !bytes.Equal(row.GetToken(), childX.Last().Bytes()) {
 		t.Errorf("x %v", row)
 	}
-	if row := rows["y sealed for p3"]; row == nil || row.GetEpoch() != 0 || !bytes.Equal(row.GetToken(), childY.newPath.Last().Bytes()) {
+	if row := rows["y sealed for p3"]; row == nil || row.GetEpoch() != 0 || !bytes.Equal(row.GetToken(), childY.Last().Bytes()) {
 		t.Errorf("y %v", row)
 	}
 	if row := rows["z sealed for p2"]; row == nil || row.GetEpoch() != 2 {

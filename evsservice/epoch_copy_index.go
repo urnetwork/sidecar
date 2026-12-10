@@ -1,6 +1,7 @@
 package evsservice
 
 import (
+	"bytes"
 	"context"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -28,6 +29,7 @@ type copyMoveIndex struct {
 	data   *evacuateSpool
 	order  *evacuateSpool
 	points *evacuateSpool
+	names  *pathMapReadScratch
 	seal   cipher.AEAD
 	// Independent from the sealing key. The store never sees the token paths as index keys.
 	hashKey [sha256.Size]byte
@@ -45,6 +47,7 @@ const (
 	copyMoveOrderSize    = 8 + 4 + copyMoveSealOverhead
 	copyMovePointSize    = sha256.Size + 8 + copyMoveSealOverhead
 	copyMoveInitialSlots = 64
+	copyMoveNameSpanSize = 8 + 4
 )
 
 func newCopyMoveIndex(directory string) (*copyMoveIndex, error) {
@@ -73,6 +76,11 @@ func newCopyMoveIndex(directory string) (*copyMoveIndex, error) {
 		index.close()
 		return nil, err
 	}
+	index.names, err = newPathMapReadScratch(directory)
+	if err != nil {
+		index.close()
+		return nil, err
+	}
 	return index, nil
 }
 
@@ -84,6 +92,9 @@ func (self *copyMoveIndex) close() {
 	}
 	clear(self.hashKey[:])
 	self.seal = nil
+	if self.names != nil {
+		self.names.close()
+	}
 }
 
 func copyMoveAssociatedData(domain byte, position int64) [9]byte {
@@ -127,23 +138,10 @@ func (self *copyMoveIndex) add(ctx context.Context, item *protocol.EvsPathMove, 
 			return 0, false, err
 		}
 	}
-	raw, err := proto.Marshal(item)
-	if err != nil {
-		return 0, false, err
-	}
 	position := self.count
-	sealed := self.encrypt(copyMoveDataDomain, position, raw)
-	offset, err := self.data.append(sealed)
-	if err != nil {
-		return 0, false, err
-	}
-	var location [12]byte
-	binary.BigEndian.PutUint64(location[:8], uint64(offset))
-	binary.BigEndian.PutUint32(location[8:], uint32(len(sealed)))
-	if _, err := self.order.append(self.encrypt(copyMoveOrderDomain, position, location[:])); err != nil {
-		return 0, false, err
-	}
-	if err := self.put(ctx, 0, path, position); err != nil {
+	name := bytes.NewReader(item.GetSealedName())
+	row := &protocol.EvsPathMove{NewTokenPath: item.GetNewTokenPath(), Sources: item.GetSources()}
+	if err := self.appendMove(ctx, path, row, name); err != nil {
 		return 0, false, err
 	}
 	for _, source := range item.GetSources() {
@@ -162,6 +160,62 @@ func (self *copyMoveIndex) add(ctx context.Context, item *protocol.EvsPathMove, 
 	return position, true, nil
 }
 
+// All applicable source keys point to this record. The record itself needs only the final path in each
+// active epoch, as copyOne uses that path when it reads and settles the move's source entries.
+func (self *copyMoveIndex) addScanned(ctx context.Context, move *sidecar.EvsScannedPathMove, sourceEpochs []uint64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	paths := map[uint64]sidecar.EvsTokenPath{}
+	if err := move.Sources(func(epoch uint64, path sidecar.EvsTokenPath) error {
+		if !slices.Contains(sourceEpochs, epoch) {
+			return nil
+		}
+		paths[epoch] = path
+		return self.put(ctx, epoch, path, self.count)
+	}); err != nil {
+		return err
+	}
+	row := &protocol.EvsPathMove{NewTokenPath: move.Path.Components()}
+	for _, epoch := range sourceEpochs {
+		if path, ok := paths[epoch]; ok {
+			row.Sources = append(row.Sources, &protocol.EvsSourcePath{Epoch: epoch, TokenPath: path.Components()})
+		}
+	}
+	if err := self.appendMove(ctx, move.Path, row, move.SealedName()); err != nil {
+		return err
+	}
+	self.count++
+	return nil
+}
+
+func (self *copyMoveIndex) appendMove(ctx context.Context, path sidecar.EvsTokenPath, item *protocol.EvsPathMove, name sidecar.BlobSource) error {
+	nameAt := self.names.Size()
+	if _, err := io.CopyN(self.names, io.NewSectionReader(name, 0, name.Size()), name.Size()); err != nil {
+		return err
+	}
+	var nameSpan [copyMoveNameSpanSize]byte
+	binary.BigEndian.PutUint64(nameSpan[:8], uint64(nameAt))
+	binary.BigEndian.PutUint32(nameSpan[8:], uint32(name.Size()))
+	raw, err := proto.MarshalOptions{}.MarshalAppend(nameSpan[:], item)
+	if err != nil {
+		return err
+	}
+	position := self.count
+	sealed := self.encrypt(copyMoveDataDomain, position, raw)
+	offset, err := self.data.append(sealed)
+	if err != nil {
+		return err
+	}
+	var location [12]byte
+	binary.BigEndian.PutUint64(location[:8], uint64(offset))
+	binary.BigEndian.PutUint32(location[8:], uint32(len(sealed)))
+	if _, err := self.order.append(self.encrypt(copyMoveOrderDomain, position, location[:])); err != nil {
+		return err
+	}
+	return self.put(ctx, 0, path, position)
+}
+
 func (self *copyMoveIndex) move(position int64, sourceEpochs []uint64) (*copyMove, error) {
 	if position < 0 || self.count <= position {
 		return nil, fmt.Errorf("evs copy: move index position %d outside %d moves", position, self.count)
@@ -176,7 +230,8 @@ func (self *copyMoveIndex) move(position int64, sourceEpochs []uint64) (*copyMov
 	}
 	offset := int64(binary.BigEndian.Uint64(location[:8]))
 	size := int(binary.BigEndian.Uint32(location[8:]))
-	if offset < 0 || size < copyMoveSealOverhead || sidecar.DefaultEvsFormatSettings().PathMapMaxByteCount+copyMoveSealOverhead < size {
+	if offset < 0 || size < copyMoveSealOverhead+copyMoveNameSpanSize ||
+		sidecar.DefaultEvsFormatSettings().PathMapMaxByteCount+copyMoveSealOverhead+copyMoveNameSpanSize < size {
 		return nil, errors.New("evs copy: unusable move index location")
 	}
 	stored, err = self.data.read(offset, size)
@@ -188,14 +243,17 @@ func (self *copyMoveIndex) move(position int64, sourceEpochs []uint64) (*copyMov
 		return nil, err
 	}
 	item := &protocol.EvsPathMove{}
-	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw, item); err != nil {
+	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(raw[copyMoveNameSpanSize:], item); err != nil {
 		return nil, err
 	}
 	path, err := sidecar.ParseEvsChangedTokenPath(item.GetNewTokenPath())
 	if err != nil {
 		return nil, err
 	}
-	move := &copyMove{newPath: path, sourcePaths: map[uint64]sidecar.EvsTokenPath{}, sealedName: item.GetSealedName()}
+	move := &copyMove{
+		newPath: path, sourcePaths: map[uint64]sidecar.EvsTokenPath{},
+		nameAt: int64(binary.BigEndian.Uint64(raw[:8])), nameSize: int64(binary.BigEndian.Uint32(raw[8:copyMoveNameSpanSize])),
+	}
 	for _, source := range item.GetSources() {
 		if !slices.Contains(sourceEpochs, source.GetEpoch()) {
 			continue
@@ -207,6 +265,18 @@ func (self *copyMoveIndex) move(position int64, sourceEpochs []uint64) (*copyMov
 		move.sourcePaths[source.GetEpoch()] = path
 	}
 	return move, nil
+}
+
+func (self *copyMoveIndex) sealedName(move *copyMove) ([]byte, error) {
+	if move.nameSize == 0 {
+		return nil, nil
+	}
+	if move.nameAt < 0 || self.names.Size()-move.nameAt < move.nameSize {
+		return nil, errors.New("evs copy: unusable move name location")
+	}
+	name := make([]byte, move.nameSize)
+	_, err := self.names.ReadAt(name, move.nameAt)
+	return name, err
 }
 
 func (self *copyMoveIndex) pathKey(epoch uint64, path sidecar.EvsTokenPath) [sha256.Size]byte {

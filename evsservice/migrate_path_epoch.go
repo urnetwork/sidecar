@@ -225,12 +225,11 @@ func readMigrationPathMap(ctx context.Context, cluster sidecar.BlobCluster, root
 	partCount := uint32(1)
 	for number := uint32(1); number <= partCount; number++ {
 		key := migrationPathMapPartKey(root, statement, stage, number)
-		part, claimed, err := readMigrationPathMapPart(ctx, cluster, key, hasher, view, push, moved, func(move *protocol.EvsPathMove) error {
-			path, err := sidecar.ParseEvsTokenPath(move.GetNewTokenPath())
-			if err != nil || (ordered && path.Compare(previous) <= 0) {
+		part, claimed, err := readMigrationPathMapPart(ctx, cluster, key, hasher, view, push, moved, func(move *sidecar.EvsScannedPathMove) error {
+			if ordered && move.Path.Compare(previous) <= 0 {
 				return errMigrationPathMapInvalid
 			}
-			previous, ordered = path, true
+			previous, ordered = move.Path, true
 			return nil
 		})
 		if errors.Is(err, sidecar.ErrEvsPushInvalid) || errors.Is(err, sidecar.ErrEvsTokenInvalid) {
@@ -257,7 +256,7 @@ func readMigrationPathMap(ctx context.Context, cluster sidecar.BlobCluster, root
 	return result, nil
 }
 
-func readMigrationPathMapPart(ctx context.Context, cluster sidecar.BlobCluster, key string, hasher *sidecar.EvsPathMapHasher, view sidecar.GkmAuthView, push *protocol.EvsPush, moved bool, next func(*protocol.EvsPathMove) error) (*protocol.EvsPathMap, verifiedMigrationPathMapPart, error) {
+func readMigrationPathMapPart(ctx context.Context, cluster sidecar.BlobCluster, key string, hasher *sidecar.EvsPathMapHasher, view sidecar.GkmAuthView, push *protocol.EvsPush, moved bool, next func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, verifiedMigrationPathMapPart, error) {
 	var claimed verifiedMigrationPathMapPart
 	object, err := cluster.Get(ctx, key)
 	if err != nil {

@@ -211,7 +211,8 @@ func RunPathEpochCopy(ctx context.Context, host *sidecar.ServiceHost, deps *EvsE
 type copyMove struct {
 	newPath     sidecar.EvsTokenPath
 	sourcePaths map[uint64]sidecar.EvsTokenPath
-	sealedName  []byte
+	nameAt      int64
+	nameSize    int64
 }
 
 // One run's state. Not safe for concurrent use: it lives on its job's goroutine.
@@ -360,17 +361,12 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the map's part %d: %w", part, err)
 		}
-		pathMap, err := scanCopyMapPart(object, hasher, func(move *protocol.EvsPathMove) error {
-			newPath, err := sidecar.ParseEvsTokenPath(move.GetNewTokenPath())
-			if err != nil {
-				return invalid(fmt.Sprintf("part %d holds a move that does not parse", part))
-			}
-			if ordered && newPath.Compare(previous) <= 0 {
+		pathMap, err := scanCopyMapPart(object, hasher, func(move *sidecar.EvsScannedPathMove) error {
+			if ordered && move.Path.Compare(previous) <= 0 {
 				return invalid(fmt.Sprintf("part %d holds moves out of order", part))
 			}
-			previous, ordered = newPath, true
-			_, _, err = self.moveIndex.add(self.ctx, move, self.sourceEpochs, false)
-			return err
+			previous, ordered = move.Path, true
+			return self.moveIndex.addScanned(self.ctx, move, self.sourceEpochs)
 		})
 		object.Body.Close()
 		if errors.Is(err, sidecar.ErrEvsPushInvalid) || errors.Is(err, sidecar.ErrEvsTokenInvalid) {
@@ -416,10 +412,13 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 			order.tail = append(order.tail, position)
 		}
 	}
+	if err := self.moveIndex.names.finish(); err != nil {
+		return nil, err
+	}
 	return order, order.sortTail()
 }
 
-func scanCopyMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher, visit func(*protocol.EvsPathMove) error) (*protocol.EvsPathMap, error) {
+func scanCopyMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher, visit func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, error) {
 	part, _, err := spoolPathMapPart(object, hasher)
 	if err != nil {
 		return nil, err
@@ -655,7 +654,9 @@ func (self *copyRun) translated(directory *copyMove, entry *protocol.EvsIndexEnt
 		return next, nil
 	}
 	rows := []*protocol.EvsName{}
+	var sealedNameBytes int64
 	for _, row := range table.GetNames() {
+		sealedNameBytes += int64(len(row.GetSealedName()))
 		if row.GetEpoch() == 0 {
 			rows = append(rows, row)
 			continue
@@ -669,10 +670,19 @@ func (self *copyRun) translated(directory *copyMove, entry *protocol.EvsIndexEnt
 			rows = append(rows, row)
 			continue
 		}
+		sealedNameBytes += child.nameSize - int64(len(row.GetSealedName()))
+		// Even without its protobuf framing, the translated table cannot fit in a valid entry.
+		if EvsIndexEntryMaxByteCount < sealedNameBytes {
+			return nil, fmt.Errorf("%w: translated names exceed %d bytes", ErrEvsIndexEntryInvalid, EvsIndexEntryMaxByteCount)
+		}
+		name, err := self.moveIndex.sealedName(child)
+		if err != nil {
+			return nil, err
+		}
 		rows = append(rows, &protocol.EvsName{
 			Token:      child.newPath.Last().Bytes(),
 			Kind:       row.GetKind(),
-			SealedName: bytes.Clone(child.sealedName),
+			SealedName: name,
 		})
 	}
 	slices.SortFunc(rows, func(a *protocol.EvsName, b *protocol.EvsName) int { return bytes.Compare(a.GetToken(), b.GetToken()) })

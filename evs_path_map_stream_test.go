@@ -3,6 +3,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"io"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -49,9 +50,17 @@ func TestScanEvsPathMapUsesTheFinalSignedBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	var moves []*protocol.EvsPathMove
-	head, err := scan.Walk(func(move *protocol.EvsPathMove) error {
-		moves = append(moves, move)
-		return nil
+	head, err := scan.Walk(func(move *EvsScannedPathMove) error {
+		name, err := io.ReadAll(move.SealedName())
+		if err != nil {
+			return err
+		}
+		entry := &protocol.EvsPathMove{NewTokenPath: move.Path.Components(), SealedName: name}
+		moves = append(moves, entry)
+		return move.Sources(func(epoch uint64, path EvsTokenPath) error {
+			entry.Sources = append(entry.Sources, &protocol.EvsSourcePath{Epoch: epoch, TokenPath: path.Components()})
+			return nil
+		})
 	})
 	if err != nil || len(moves) != 2 || !proto.Equal(moves[1], part.GetMoves()[1]) || len(head.GetMoves()) != 0 ||
 		head.GetSourceVersion() != 9 || !bytes.Equal(head.GetSourceChain(), part.GetSourceChain()) {
@@ -88,7 +97,7 @@ func TestScanEvsPathMapRejectsInvalidFramingAndMoveShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scan.Walk(func(*protocol.EvsPathMove) error {
+	if _, err := scan.Walk(func(*EvsScannedPathMove) error {
 		t.Fatal("visited a move from its own epoch")
 		return nil
 	}); !errors.Is(err, ErrEvsPushInvalid) {
