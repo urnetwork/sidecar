@@ -620,7 +620,7 @@ func TestEvacuationPacksAtItsSizeAndDeletesWhatThePackReplaced(t *testing.T) {
 	}
 }
 
-// Evacuation keeps a direct log page if the configured cap rejects it or its claimed packed replacement.
+// A packed copy beyond the record resume window must still verify before evacuation spends or removes a direct copy.
 func TestEvacuationKeepsDirectLogPageUntilItsPackedCopyVerifies(t *testing.T) {
 	fixture := newEvacuateFixture(t, nil)
 	fixture.commit("earlier parcel")
@@ -634,9 +634,19 @@ func TestEvacuationKeepsDirectLogPageUntilItsPackedCopyVerifies(t *testing.T) {
 	}
 
 	fixture.settings.PackByteCount = 1
+	fixture.settings.ResumeEntryCount = 1
 	fixture.commitToFirstLogPage()
 	fixture.age()
 	repoId, refId := fixture.check.repoId, fixture.check.refId
+	refPrefix := PidxRefPrefix(repoId, refId)
+	entries := fixture.keys("meta-1", refPrefix)
+	if len(entries) != 1 {
+		t.Fatalf("expected only the parcel's index before writing packs, got %v", entries)
+	}
+	parcelFirst, _, ok := parsePidxKey(refPrefix, entries[0])
+	if !ok || parcelFirst == 0 || EvsLogPageVersionCount <= parcelFirst {
+		t.Fatalf("the parcel's index must sort ahead of the page within the resume scan, got version %d", parcelFirst)
+	}
 	settings := fixture.settings2()
 	maxByteCount := settings.logPageMaxByteCount()
 	direct, err := readStoredLogPage(fixture.ctx, fixture.cluster, repoId, refId, 0, maxByteCount)
@@ -700,12 +710,15 @@ func TestEvacuationKeepsDirectLogPageUntilItsPackedCopyVerifies(t *testing.T) {
 	} {
 		settings.LogPageMaxByteCount = test.maxByteCount
 		container := writePack(test.page)
+		entry := container.RefEntries[refId]
+		if parcelFirst <= entry.GetFirstVersion() {
+			t.Fatal("the packed page's index must be beyond the one-entry resume window")
+		}
 		result, err := packIdle()
 		if !errors.Is(err, ErrEvsLogPageInvalid) || result == nil || result.PackCount != 0 || result.ReplacedParcelCount != 0 {
 			t.Fatalf("the resumed pack with %s: %+v, %v", test.name, result, err)
 		}
 		requireDirectPage()
-		entry := container.RefEntries[refId]
 		if err := fixture.cluster.Delete(fixture.ctx, PidxKey(repoId, refId, entry.GetFirstVersion(), container.Id)); err != nil {
 			t.Fatal(err)
 		}
