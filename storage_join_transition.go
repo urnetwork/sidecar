@@ -47,6 +47,7 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 		self.log.Warningf("[storage]the join anchor was not kept: %s", err)
 		return false
 	}
+	self.pauseStoreJoinSealing()
 	join.transition = &storageJoinTransition{candidate: candidate.clone(), follower: follower, source: source}
 	return self.advanceStorageJoin(ctx)
 }
@@ -55,7 +56,7 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	join := self.storageJoin()
 	transition := join.transition
 	if !self.storageJoinIdentityMatches(transition.candidate) {
-		self.finishStorageJoinTransition()
+		self.finishStorageJoinTransition(true)
 		return false
 	}
 	if transition.start == nil {
@@ -78,6 +79,7 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 		transition.selected = true
 	}
 	if !transition.started {
+		self.pauseStoreJoinSealing()
 		if err := transition.start(); err != nil {
 			self.log.Warningf("[storage]the joined store's clients could not start: %s", err)
 			return false
@@ -113,13 +115,14 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 		return false
 	}
 	self.keepCompletedStorageJoin(candidate)
-	self.finishStorageJoinTransition()
+	self.finishStorageJoinTransition(false)
 	return true
 }
 
-func (self *Sidecar) finishStorageJoinTransition() {
+func (self *Sidecar) finishStorageJoinTransition(cancelled bool) {
 	join := self.storageJoin()
 	join.transition = nil
+	self.finishStoreJoinSealing(cancelled)
 	join.rebinding.Store(false)
 	self.memberReplicaChanged()
 }
@@ -147,7 +150,7 @@ func (self *Sidecar) prepareStorageJoinFollower(ctx context.Context, follower *S
 func (self *Sidecar) reconcileStorageJoin(ctx context.Context, tier string) bool {
 	transition := self.storageJoin().transition
 	if !self.storageJoinIdentityMatches(transition.candidate) {
-		self.finishStorageJoinTransition()
+		self.finishStorageJoinTransition(true)
 		return true
 	}
 	ref, err := self.refreshCurrentStore()
@@ -196,6 +199,7 @@ func (self *Sidecar) resumeStorageJoinSelection(ctx context.Context, transition 
 		transition.resuming = &ref
 	}
 	if !transition.started {
+		self.pauseStoreJoinSealing()
 		if err := transition.start(); err != nil {
 			return false
 		}
@@ -219,7 +223,7 @@ func (self *Sidecar) resumeStorageJoinSelection(ctx context.Context, transition 
 		identity == nil || !storageJoinAdmits(state, identity, self.clock.Now()) {
 		return false
 	}
-	self.finishStorageJoinTransition()
+	self.finishStorageJoinTransition(false)
 	return true
 }
 

@@ -754,6 +754,95 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 	}
 }
 
+func TestStorageJoinKeepsSealingStoppedThroughFollowerReplacement(t *testing.T) {
+	ctx := t.Context()
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDevice(t, world.net.networkId, world.net.owner)
+	sidecar := device.sidecar
+	identity := sidecar.currentIdentity().clone()
+	identity.NetworkId = world.net.networkId
+	sidecar.setIdentity(nil, identity)
+	sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(world.net))
+	device.ownIsland(world.net)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+
+	dispatcher := newTestSubprotocol(t, nil)
+	env := &SidecarEnv{Ctx: ctx, Identity: identity, Subprotocol: dispatcher.subprotocol, SidecarApi: &SidecarApi{}}
+	attachWitness := func() *pageWitness {
+		t.Helper()
+		witness := newPageWitness(ctx, sidecar, newPageWitnessSources(sidecar), DefaultPageWitnessSettings())
+		witness.localOnly = true
+		t.Cleanup(witness.close)
+		if err := witness.attach(env); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestPage(t, "the store's HeadCheck state opened", witness.joinedCount, func(count int) bool { return count == 1 })
+		return witness
+	}
+	stopped, unaffected := NewId(), NewId()
+	witness := attachWitness()
+	witness.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: stopped})
+	buildGroup := func() *GkmGroupClientArgs {
+		t.Helper()
+		args, err := sidecar.GkmGroupClientArgs(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return args
+	}
+	previousGroup := buildGroup()
+	if err := previousGroup.SealAllowed(stopped); !errors.Is(err, ErrHeadStop) {
+		t.Fatalf("the previous store's fork did not stop sealing: %v", err)
+	}
+	var failedGroup, replacementGroup *GkmGroupClientArgs
+	previous := sidecar.ConfigFollower()
+	previous.remove = witness.close
+	prepare := previous.args.PrepareStoreJoin
+	previous.args.PrepareStoreJoin = func() (func() error, error) {
+		if sidecar.headCheckStops() != nil || !errors.Is(previousGroup.SealAllowed(stopped), ErrHeadStop) {
+			t.Fatal("the retired witness left its group free to seal")
+		}
+		start, err := prepare()
+		if err != nil {
+			return nil, err
+		}
+		return func() error {
+			group := buildGroup()
+			if err := group.SealAllowed(unaffected); !errors.Is(err, ErrHeadStop) {
+				t.Fatalf("a client under construction could seal: %v", err)
+			}
+			if failedGroup == nil {
+				failedGroup = group
+				return errors.New("the first replacement failed")
+			}
+			replacementGroup = group
+			return start()
+		}, nil
+	}
+	if status := device.pass(); status.Joined != nil || failedGroup == nil || !sidecar.StorageJoinRebinding() {
+		t.Fatalf("the failed start was not kept pending: %+v", status)
+	}
+	if status := device.pass(); status.Joined == nil || replacementGroup == nil || sidecar.StorageJoinRebinding() {
+		t.Fatalf("the verified replacement did not finish: %+v", status)
+	}
+	if err := replacementGroup.SealAllowed(unaffected); !errors.Is(err, ErrHeadStop) {
+		t.Fatalf("the replacement sealed before its witness opened: %v", err)
+	}
+	attachWitness()
+	if err := replacementGroup.SealAllowed(stopped); !errors.Is(err, ErrHeadStop) {
+		t.Fatalf("the replacement lost the persisted fork stop: %v", err)
+	}
+	if err := replacementGroup.SealAllowed(unaffected); err != nil {
+		t.Fatalf("the verified replacement could not seal in an unaffected group: %v", err)
+	}
+	for _, retired := range []*GkmGroupClientArgs{previousGroup, failedGroup} {
+		if err := retired.SealAllowed(unaffected); !errors.Is(err, ErrHeadStop) {
+			t.Fatalf("a retired key client regained sealing: %v", err)
+		}
+	}
+}
+
 func TestStorageJoinWaitsForHostFollower(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	joiner := world.net.device("join without a follower", world.net.ownerMemberId)
