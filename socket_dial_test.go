@@ -140,14 +140,7 @@ func (self *testDialOpener) open(ctx context.Context, clientId Id, request *Stre
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
 	}
 	if listener.reject {
-		rejection := &StreamRejectError{Code: listener.code, RetryAfter: listener.retryAfter}
-		if listener.code == protocol.StreamRejectCode_SR_DENIED {
-			rejection.deniedBy = streamRejectPeer{
-				sidecarId:         listener.signer.sidecarId,
-				identityKeySha256: bridge.SigningKeyHash(listener.signer.publicKey()),
-			}
-		}
-		return nil, rejection
+		return nil, &StreamRejectError{Code: listener.code, RetryAfter: listener.retryAfter}
 	}
 	dialer, farEnd := newSocketStreamPipe(1024)
 	self.stateLock.Lock()
@@ -428,13 +421,6 @@ func TestSocketDialRejectCodes(t *testing.T) {
 		if dialCase.wantErr != nil {
 			if !errors.Is(got.err, dialCase.wantErr) {
 				t.Errorf("%s: %v", dialCase.name, got.err)
-			}
-			if dialCase.code == protocol.StreamRejectCode_SR_DENIED {
-				var denied *SocketCodeError
-				if !errors.As(got.err, &denied) || denied.deniedBy.sidecarId != primary.signer.sidecarId ||
-					denied.deniedBy.identityKeySha256 != bridge.SigningKeyHash(primary.signer.publicKey()) {
-					t.Errorf("the socket denial lost the verified listener identity")
-				}
 			}
 			for _, opened := range fixture.opener.openedIds() {
 				if opened == backup.clientId {

@@ -225,8 +225,8 @@ func (self *storageComponent) reconcile() {
 			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
 		}
 	}
-	// an island paired already lists itself on evs/store again once its sockets run: a registration that cannot be
-	// made yet is tried at the next reconcile
+	// Restore the island's evs/store listing and resume any unacknowledged hand-offs. A registration that cannot
+	// be made yet is tried at the next reconcile.
 	self.sidecar.islandPairings().syncListen()
 }
 

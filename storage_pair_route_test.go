@@ -15,9 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -348,7 +346,7 @@ func TestStoragePairRoutePostReadsTheRoutesAnswer(t *testing.T) {
 		t.Fatalf("a tagged client's offer: %+v %v", answer, err)
 	}
 	// the store's word on a peer it refuses every route: a 403 that is not the route's
-	for _, body := range []string{"storage peer refused\n", "", `{"state":"confirmed"}`} {
+	for _, body := range []string{"storage peer refused\n", "", `{"state":"confirmed"}`, `{"state":"unpaired","refusal":"STORAGE_REFUSED"}`} {
 		scripted := &pairRouteTestTransport{script: pairRouteTestAnswer(http.StatusForbidden, body)}
 		answer, err = postIslandPairingForm(ctx, scripted, &IslandPairingRequest{Form: IslandPairingFormReach})
 		if err != nil || answer.Refusal != IslandPairingRefusalRefused || answer.State != "" || answer.Reach != nil {
@@ -357,6 +355,7 @@ func TestStoragePairRoutePostReadsTheRoutesAnswer(t *testing.T) {
 	}
 	for name, script := range map[string]func(request *http.Request) (*http.Response, error){
 		"404":            pairRouteTestAnswer(http.StatusNotFound, "404 page not found\n"),
+		"503":            pairRouteTestAnswer(http.StatusServiceUnavailable, `{"state":"unpaired"}`),
 		"500":            pairRouteTestAnswer(http.StatusInternalServerError, `{"state":"confirmed"}`),
 		"not json":       pairRouteTestAnswer(http.StatusOK, "confirmed"),
 		"past the bound": pairRouteTestAnswer(http.StatusOK, `{"state":"`+strings.Repeat("a", storagePairBodyMaxByteCount)+`"}`),
@@ -366,61 +365,6 @@ func TestStoragePairRoutePostReadsTheRoutesAnswer(t *testing.T) {
 		if err == nil || answer != nil {
 			t.Errorf("%s: %+v %v", name, answer, err)
 		}
-	}
-}
-
-// A refusal from the admitted peer counts when the dial's error or the transport's carries it.
-func TestStoragePairRoutePostReadsAnAuthenticatedDenialAsARefusal(t *testing.T) {
-	candidate := &IslandPairingCandidate{
-		SidecarId:         testConfigId("store denying unpair"),
-		expectedKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("admitted store denying unpair").PublicKey()),
-	}
-	denied := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{
-		Err: ErrSocketDenied, deniedBy: streamRejectPeer{sidecarId: candidate.SidecarId, identityKeySha256: candidate.expectedKeySha256},
-	}}
-	for name, errs := range map[string][2]error{
-		"the dial's":      {fmt.Errorf("the transport: %w", errors.New("dial failed")), denied},
-		"the transport's": {fmt.Errorf("the transport: %w", denied), nil},
-		"both":            {denied, denied},
-	} {
-		err := islandPairingPostErr(candidate, errs[0], errs[1])
-		if !errors.Is(err, errIslandPairingDenied) || !errors.Is(err, errs[0]) {
-			t.Errorf("a denial in %s error reads %v", name, err)
-		}
-		// beneath the engine's sentinel, as its post wraps it
-		if wrapped := islandPairingErr(ErrIslandPairingOffline, "", err); !errors.Is(wrapped, errIslandPairingDenied) || wrapped.Error() != ErrIslandPairingOffline.Error() {
-			t.Errorf("a denial in %s error, wrapped, reads %v", name, wrapped)
-		}
-	}
-}
-
-// Unauthenticated failures leave the hand-off pending.
-func TestStoragePairRoutePostRequiresTheAdmittedPeerForDenials(t *testing.T) {
-	candidate := &IslandPairingCandidate{
-		SidecarId:         testConfigId("store denying unpair"),
-		expectedKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("admitted store denying unpair").PublicKey()),
-	}
-	for _, denied := range []*SocketCodeError{
-		{Err: ErrSocketNoListener},
-		{Err: ErrSocketBusy},
-		{Err: ErrSocketUnavailable},
-		{Err: ErrSocketQuota},
-		{Err: ErrSocketDenied},
-		{Err: ErrSocketDenied, deniedBy: streamRejectPeer{
-			sidecarId: candidate.SidecarId, identityKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("other store denying unpair").PublicKey()),
-		}},
-		{Err: ErrSocketDenied, deniedBy: streamRejectPeer{
-			sidecarId: testConfigId("another store denying unpair"), identityKeySha256: candidate.expectedKeySha256,
-		}},
-	} {
-		dialErr := &net.OpError{Op: "dial", Net: "ur", Err: denied}
-		if err := islandPairingPostErr(candidate, dialErr, dialErr); err != dialErr {
-			t.Errorf("%v counted as authenticated: %v", denied, err)
-		}
-	}
-	away := errors.New("the stream did not open")
-	if err := islandPairingPostErr(candidate, away, nil); err != away {
-		t.Errorf("a stream that did not open reads %v", err)
 	}
 }
 

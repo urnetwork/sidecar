@@ -27,7 +27,6 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What OpenStream sends.
@@ -133,16 +132,7 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 				return stream, helloTime, nil
 			case streamPhaseDone:
 				stream.removeIfDone()
-				err := streamEndError(endErr, false)
-				if rejection, ok := err.(*StreamRejectError); ok && rejection.Code == protocol.StreamRejectCode_SR_DENIED &&
-					!rejection.Local && stream.identity != nil && len(stream.identity.IdentityPublicKey) != 0 {
-					// receiveStreamFrame checked this reply against the client key of this stream's Hello.
-					rejection.deniedBy = streamRejectPeer{
-						sidecarId:         stream.identity.SidecarId,
-						identityKeySha256: bridge.SigningKeyHash(stream.identity.IdentityPublicKey),
-					}
-				}
-				return nil, helloTime, err
+				return nil, helloTime, streamEndError(endErr, false)
 			}
 			select {
 			case <-changed:

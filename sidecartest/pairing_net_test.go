@@ -6,8 +6,8 @@
 // showing one number; U stays unpaired and reaches nothing; a bit-5 device takes the reach answer and no evs, gkm or
 // log route; a substituted key gives two numbers and a mismatch cancels both; a kill before filing leaves no
 // admission and the pairing runs again; a tagged client, Pro and a network store are refused; an unpairing is handed
-// off, retried while the peer is away, and ends both directions; and two unpairings at once, each store refusing the
-// device it revoked, end both hand-offs.
+// off, retried while the peer is away, and ends both directions. After two unpairings at once, each store refuses
+// the device it revoked and both hand-offs stay pending.
 
 package sidecartest
 
@@ -48,7 +48,6 @@ func newPairingNetTest(t *testing.T) *pairingNetTest {
 	clock := NewFakeClock(DefaultClockStart())
 	net, err := NewPairingNet(ctx, &PairingNetArgs{Clock: clock, Settings: &sidecar.SidecarStoragePairingSettings{
 		PairingOpenTimeout: 5 * time.Minute, EndedRetention: time.Hour, UnpairRetryInterval: pairingNetTestRetryInterval,
-		UnpairRefusedTryCount: 3,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -604,11 +603,9 @@ func TestPairingNetUnpairHandsOffAndEndsBothDirections(t *testing.T) {
 	}
 }
 
-// D and E unpair each other at once, each away from the other: each store's classifier then refuses the device its log
-// revoked every route, the pairing route included, so neither hand-off lands. From each peer's first refusal on, the
-// third try ends each hand-off, the first to end leaving evs/store; both logs keep their revocation, each island
-// refuses the other, and neither stays listed.
-func TestPairingNetConcurrentUnpairsEndBothHandOffs(t *testing.T) {
+// Each store refuses the device it revoked after simultaneous unpairing. The revocations stand, and each island
+// resumes its unacknowledged hand-off when it restarts.
+func TestPairingNetConcurrentUnpairsResumePendingHandOffs(t *testing.T) {
 	test := newPairingNetTest(t)
 	d, e := test.island("d"), test.island("e")
 	test.pair(d, e)
@@ -639,24 +636,24 @@ func TestPairingNetConcurrentUnpairsEndBothHandOffs(t *testing.T) {
 			t.Fatalf("%s's form at %s's store: %d %s", pair[0].Name(), pair[1].Name(), status, body)
 		}
 	}
-	for try := 1; try <= 3; try++ {
+	for try := range 11 {
 		test.net.Advance(pairingNetTestRetryInterval)
-		if try < 3 {
-			if err := test.net.AwaitTimers(test.ctx, pairingNetTestRetryInterval, 2); err != nil {
-				t.Fatalf("the hand-offs never parked again after try %d: %v", try, err)
-			}
+		if err := test.net.AwaitTimers(test.ctx, pairingNetTestRetryInterval, 2); err != nil {
+			t.Fatalf("the hand-offs stopped retrying after refusal %d: %v", try+1, err)
+		}
+	}
+	for _, island := range []*PairingIsland{d, e} {
+		if err := island.Restart(); err != nil {
+			t.Fatal(err)
+		}
+		if !island.Listed() {
+			t.Fatalf("%s did not start listening for its pending hand-off after restart", island.Name())
 		}
 	}
 	for _, pair := range [][2]*PairingIsland{{d, e}, {e, d}} {
 		island, peer := pair[0], pair[1]
-		if err := island.Pairing().Await(test.ctx, func() bool {
-			listed := test.pairing(island, peer)
-			return listed != nil && !listed.HandOffPending && !island.Listed()
-		}); err != nil {
-			t.Fatalf("%s's refused hand-off never ended: %v", island.Name(), err)
-		}
-		if listed := test.pairing(island, peer); listed.State != sidecar.IslandPairingEnded || listed.UnpairedByPeer {
-			t.Fatalf("%s's listing after the refused hand-off: %+v", island.Name(), listed)
+		if listed := test.pairing(island, peer); listed == nil || listed.State != sidecar.IslandPairingEnded || !listed.HandOffPending || listed.UnpairedByPeer {
+			t.Fatalf("%s's listing after restarting the refused hand-off: %+v", island.Name(), listed)
 		}
 		if !island.Pairing().PeerRefused(peer.SidecarId()) {
 			t.Fatalf("%s no longer refuses the device it unpaired", island.Name())

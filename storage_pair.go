@@ -19,11 +19,9 @@
 //	          either side cancels both and drops what each holds. A kill before filing leaves nothing
 //	unpair    UnpairIsland files this island's SidecarRevoke{unpaired} of the peer (never remove-client: api refuses it
 //	          for an unpairing), keeps its Signed bytes as pending-unpair/<peer> and hands them to the peer by the
-//	          route's unpair form, retrying each Storage.Pairing.UnpairRetryInterval until it lands, a restart
-//	          included, or until Storage.Pairing.UnpairRefusedTryCount tries from the peer's first refusal on have
-//	          not landed: a peer whose store denies this device's stream, or whose route refuses the form, revoked
-//	          this device already or never admitted it, as when both persons unpair at once. The receiving side
-//	          keeps them as unpaired-by/<peer>, refuses the peer locally at once and files its own revocation at its
+//	          route's unpair form, retrying each Storage.Pairing.UnpairRetryInterval until the peer acknowledges
+//	          the revocation. A refusal or outage leaves the hand-off pending across restarts. The receiving side
+//	          keeps the revocation as unpaired-by/<peer>, refuses the peer locally at once and files its own revocation at its
 //	          person's answer (UnpairIsland on that peer; question storage-plan-unpair-in-turn)
 //	retire    a network store (a store indexer's designation) retires every pairing: they list retired and every
 //	          pairing call answers STORAGE_REFUSED, as on Pro and Team and on a browser's island
@@ -117,9 +115,6 @@ var (
 	// The peer is not listed online, or its evs/store did not answer (STORAGE_PAIR_OFFLINE).
 	ErrIslandPairingOffline = errors.New("the other device is not online for pairing")
 )
-
-// A post's cause where the stream's verified peer matches the admission and denied OPEN at step 6 (§9.6).
-var errIslandPairingDenied = errors.New("the other device's store refused this device's stream")
 
 // A hand-off whose dial proves a different identity key from the peer's verified admission.
 var errIslandPairingPeerKey = errors.New("the pairing stream proved a different key than the admission names")
@@ -393,9 +388,6 @@ func (self *islandPairingEngine) settings() *SidecarStoragePairingSettings {
 	if settings.UnpairRetryInterval <= 0 {
 		settings.UnpairRetryInterval = defaults.UnpairRetryInterval
 	}
-	if settings.UnpairRefusedTryCount <= 0 {
-		settings.UnpairRefusedTryCount = defaults.UnpairRefusedTryCount
-	}
 	return settings
 }
 
@@ -477,14 +469,15 @@ func (self *islandPairingEngine) listenWanted() bool {
 	return wanted
 }
 
-// Registers or drops the island's evs/store listing as listenWanted says. An error is the registration's.
+// Resumes kept hand-offs and reconciles the island's evs/store listing. An error is the registration's.
 func (self *islandPairingEngine) syncListen() error {
-	if self.deps.listen == nil {
+	if self.deps.listen == nil || self.ctx.Err() != nil {
 		return nil
 	}
 	if self.allowed() != nil {
 		return self.deps.listen(false)
 	}
+	self.resume()
 	return self.deps.listen(self.listenWanted())
 }
 
@@ -1024,25 +1017,8 @@ func (self *islandPairingEngine) resume() {
 	}
 }
 
-// What one try of a hand-off came to.
-type islandPairingHandOff int
-
-const (
-	// the peer was not reached: not listed online, or its stream or route failed
-	islandPairingHandOffFailed islandPairingHandOff = iota
-	// the peer took the unpairing
-	islandPairingHandOffLanded
-	// the peer was reached and refused it: its store denied this device's stream, or its route refused the form
-	islandPairingHandOffRefused
-)
-
-// Hands signed to the peer by the unpair form until it lands, the engine closes, or the peer has refused it: from the
-// peer's first refusal on, UnpairRefusedTryCount tries that do not land end it. A peer that refuses it holds nothing to
-// revoke in turn: its store refuses a device its config revoked every stream and route, so where both persons
-// unpaired at once each refuses the other's hand-off, the first to end leaving evs/store, and its route refuses the
-// form of a device it never admitted. The count lets a refusal while the peer's state is not loaded yet pass; a peer
-// that was never reached, away however long, keeps the hand-off going. Either way this island's own revocation stands,
-// and the peer stays refused here.
+// Hands signed to the peer until its pairing route acknowledges it or the engine closes. A pending record is
+// retried after restart.
 func (self *islandPairingEngine) handOff(peerId Id, signed []byte) {
 	settings := self.settings()
 	defer func() {
@@ -1052,13 +1028,8 @@ func (self *islandPairingEngine) handOff(peerId Id, signed []byte) {
 		self.syncListen()
 		self.changed()
 	}()
-	refusedCount := 0
 	for {
-		outcome := self.tryHandOff(peerId, signed)
-		if outcome == islandPairingHandOffRefused || (outcome == islandPairingHandOffFailed && 0 < refusedCount) {
-			refusedCount += 1
-		}
-		if outcome == islandPairingHandOffLanded || settings.UnpairRefusedTryCount <= refusedCount {
+		if self.tryHandOff(peerId, signed) {
 			self.stateLock.Lock()
 			if entry := self.entries[peerId]; entry != nil && bytes.Equal(entry.handOff, signed) {
 				entry.handOff = nil
@@ -1077,31 +1048,20 @@ func (self *islandPairingEngine) handOff(peerId Id, signed []byte) {
 	}
 }
 
-// One try of a hand-off.
-func (self *islandPairingEngine) tryHandOff(peerId Id, signed []byte) islandPairingHandOff {
+// Whether the admitted peer's pairing route acknowledged this signed revoke.
+func (self *islandPairingEngine) tryHandOff(peerId Id, signed []byte) bool {
 	admission := self.admission(peerId)
 	if admission.identityKeySha256 == ([bridge.SigningKeyHashSize]byte{}) || (!admission.standing && !admission.revoked) {
-		return islandPairingHandOffFailed
+		return false
 	}
 	candidate, err := self.candidate(self.ctx, peerId)
 	if err != nil {
-		return islandPairingHandOffFailed
+		return false
 	}
 	target := *candidate
 	target.expectedKeySha256 = admission.identityKeySha256
 	posted, err := self.post(self.ctx, &target, &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: signed})
-	switch {
-	case errors.Is(err, errIslandPairingDenied):
-		return islandPairingHandOffRefused
-	case err != nil:
-		return islandPairingHandOffFailed
-	case posted.answer.State == IslandPairingAnswerUnpaired:
-		return islandPairingHandOffLanded
-	case posted.answer.Refusal == IslandPairingRefusalRefused:
-		return islandPairingHandOffRefused
-	}
-	// STORAGE_PAIR_FAILED: the peer could not keep it, so it goes again
-	return islandPairingHandOffFailed
+	return err == nil && posted.answer.State == IslandPairingAnswerUnpaired && posted.answer.Refusal == ""
 }
 
 // Whether a peer is refused locally: it unpaired this device, or this island unpaired it.

@@ -64,8 +64,6 @@ type SocketCodeError struct {
 	RetryAfter time.Duration
 	// With ErrSocketReset, the StreamReset's code (§6.7). RST_UNSPECIFIED otherwise.
 	ResetCode protocol.StreamResetCode
-	// The verified peer of a denied OPEN. A denial from Find has no such peer.
-	deniedBy streamRejectPeer
 }
 
 // The value's text, with the wait or the reset code when there is one.

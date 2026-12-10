@@ -123,14 +123,10 @@ func (self *Sidecar) postIslandPairing(ctx context.Context, candidate *IslandPai
 	holder := &StorageHolder{SidecarId: candidate.SidecarId, Mark: SocketStoreAppModeIsland, StoreGenesis: candidate.StoreGenesis}
 	posted := &islandPairingPosted{}
 	var dialLock sync.Mutex
-	var dialErr error
 	transport, err := NewStorageTransport(&StorageTransportArgs{
 		Dial: func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 			conn, err := self.DialStoreHolder(ctx, holder, kind)
 			if err != nil {
-				dialLock.Lock()
-				dialErr = err
-				dialLock.Unlock()
 				return nil, err
 			}
 			clientId, key, err := islandPairingDialedPeer(conn, candidate)
@@ -153,30 +149,12 @@ func (self *Sidecar) postIslandPairing(ctx context.Context, candidate *IslandPai
 	}
 	answer, err := postIslandPairingForm(ctx, transport, request)
 	if err != nil {
-		dialLock.Lock()
-		defer dialLock.Unlock()
-		return nil, islandPairingPostErr(candidate, err, dialErr)
+		return nil, err
 	}
 	dialLock.Lock()
 	defer dialLock.Unlock()
 	posted.answer = answer
 	return posted, nil
-}
-
-// A socket refusal ends a hand-off's retry only after the denied OPEN's peer matches the admitted device and key.
-// A Find's denial and a rejection under a different key leave the hand-off pending.
-func islandPairingPostErr(candidate *IslandPairingCandidate, err error, dialErr error) error {
-	if candidate.expectedKeySha256 == ([bridge.SigningKeyHashSize]byte{}) {
-		return err
-	}
-	for _, cause := range []error{dialErr, err} {
-		var denied *SocketCodeError
-		if errors.As(cause, &denied) && errors.Is(denied, ErrSocketDenied) &&
-			denied.deniedBy.sidecarId == candidate.SidecarId && denied.deniedBy.identityKeySha256 == candidate.expectedKeySha256 {
-			return islandPairingErr(errIslandPairingDenied, "", err)
-		}
-	}
-	return err
 }
 
 // The client and identity key the dialed stream's Hello verified against the target.
@@ -232,9 +210,9 @@ func postIslandPairingForm(ctx context.Context, transport http.RoundTripper, req
 		return answer, nil
 	case http.StatusForbidden:
 		if json.Unmarshal(answerBody, answer) != nil || answer.Refusal == "" {
-			answer = &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}
+			answer.Refusal = IslandPairingRefusalRefused
 		}
-		return answer, nil
+		return &IslandPairingAnswer{Refusal: answer.Refusal}, nil
 	}
 	return nil, fmt.Errorf("island pairing: the route answered %d", response.StatusCode)
 }
@@ -478,7 +456,7 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 		post: func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
 			transport, clientId, key, err := host.Dial(ctx, candidate)
 			if err != nil {
-				return nil, islandPairingPostErr(candidate, err, nil)
+				return nil, err
 			}
 			// one stream a form, as the Sidecar's post opens and ends one
 			if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {

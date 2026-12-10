@@ -383,7 +383,7 @@ func (self *PairingIsland) Restart() error {
 	started := self.harness
 	self.stateLock.Unlock()
 	stopped.Close()
-	// as the storage component's reconcile lists a paired island again
+	// as storage reconciliation restores the listing and resumes pending hand-offs
 	return started.SyncListen()
 }
 
