@@ -54,6 +54,11 @@ func evsMovedTestAdmin(world *evsTestWorld) *evsTestSigner {
 	return admin
 }
 
+// This test view supplies explicit synthetic admins for the pinned witness tests.
+func (self *evsTestConfig) EvsAdminAtPin(repoId Id, sidecarId Id) (bool, error) {
+	return EvsRepoAdminIn(self, repoId, sidecarId), nil
+}
+
 func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
 	world := newEvsTestWorld(t)
 	admin := evsMovedTestAdmin(world)
@@ -92,6 +97,50 @@ func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
 	}
 	if _, err := VerifyEvsMoved(current, legacy, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
 		t.Fatalf("a legacy boundary by a removed admin: %v", err)
+	}
+}
+
+func TestEvsMovedUsesEffectiveRepoAdminAtTheSignedPin(t *testing.T) {
+	signer := newEvsTestSigner("implicit directory admin")
+	memberId, directoryId, vaultId := NewId(), NewId(), NewId()
+	state := &ConfigState{
+		n: 2, chain: [sha256.Size]byte{1}, timeMs: aclTestNow.UnixMilli(), base: &configBase{},
+		genesis: &bridge.Genesis{
+			OwnerSidecarId: signer.sidecarId.Bytes(), OwnerMemberId: memberId.Bytes(),
+			OwnerIdentityPublicKey: signer.publicKey(), ConfigRepoId: NewId().Bytes(),
+		},
+		members: map[Id]*bridge.MemberRow{
+			memberId: {MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER},
+		},
+		sidecars: map[Id]*bridge.SidecarRow{
+			signer.sidecarId: {SidecarId: signer.sidecarId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 1},
+		},
+		aclRows: &protocol.AclRows{Repos: []*protocol.AclRepo{
+			{RepoId: directoryId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY},
+			{
+				RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: memberId.Bytes(),
+				Admins: []*protocol.AclRepoAdminRow{{SidecarId: signer.sidecarId.Bytes(), At: 1}},
+			},
+		}},
+	}
+	for _, test := range []struct {
+		repoId Id
+		want   error
+	}{
+		{repoId: directoryId},
+		{repoId: vaultId, want: ErrEvsStatementRefused},
+	} {
+		args := &EvsMovedArgs{
+			RepoId: test.repoId, RefId: NewId(), Version: 1, Chain: [sha256.Size]byte{2},
+			MigrationId: NewId(), SourceGenesisSha256: evsTestBytes("source Genesis", sha256.Size), Auth: state.Pin(),
+		}
+		boundary, err := SignEvsMoved(signer.sign, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyEvsMoved(state, boundary, test.repoId, args.RefId); !errors.Is(err, test.want) {
+			t.Fatalf("repo %s: got %v, want %v", test.repoId, err, test.want)
+		}
 	}
 }
 

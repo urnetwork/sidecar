@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -38,6 +39,21 @@ import (
 
 // The purpose a Signed EvsMoved is signed under (§6.11).
 const evsMovedPurpose = "evs-moved"
+
+// The authorization log's effective EVS-admin judgment at the historical state's own time.
+type evsMovedAdminView interface {
+	EvsAdminAtPin(repoId Id, sidecarId Id) (bool, error)
+}
+
+// Whether the signed destination position lets sidecarId administer repoId, including its kind and consent rules.
+func (self *ConfigState) EvsAdminAtPin(repoId Id, sidecarId Id) (bool, error) {
+	acl, err := self.Acl()
+	if err != nil {
+		return false, err
+	}
+	access := acl.EvsAccess(AclSidecarSubject(sidecarId), repoId, AclTokenAudienceEvs, time.UnixMilli(self.TimeMs()))
+	return access.Rights.Has(AclEvsAdmin), nil
+}
 
 // A merged ref's boundary as a reader verified it.
 type EvsMovedBoundary struct {
@@ -311,14 +327,19 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 			!bytes.Equal(at.Pin().GetChain(), boundary.Auth.GetChain()) {
 			return nil, fmt.Errorf("%w: an EvsMoved's destination authorization: %w", ErrEvsStatementRefused, ErrGkmAuthOffChain)
 		}
-		row := at.SidecarRow(boundary.SignerId)
-		if !gkmRowStanding(row) || gkmRowReadOnly(row) {
-			return nil, fmt.Errorf("%w: an EvsMoved by a signer without standing at its pin", ErrEvsStatementRefused)
+		authority, ok := at.(evsMovedAdminView)
+		if !ok {
+			return nil, fmt.Errorf("%w: the EvsMoved's destination policy at its pin", ErrEvsNoConfig)
+		}
+		admin, err := authority.EvsAdminAtPin(repoId, boundary.SignerId)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the EvsMoved's destination policy at its pin: %w", ErrEvsNoConfig, err)
+		}
+		if !admin {
+			return nil, fmt.Errorf("%w: an EvsMoved by a non-admin at its pin", ErrEvsStatementRefused)
 		}
 		state = at
-	}
-	repo := state.Repo(repoId)
-	if repo == nil || !evsRepoAdmin(state, repo, boundary.SignerId) {
+	} else if !EvsRepoAdminIn(state, repoId, boundary.SignerId) {
 		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrEvsStatementRefused)
 	}
 	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
