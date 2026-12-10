@@ -82,7 +82,7 @@ func harnessSelectionRefusal(selection *InferCatalogResolution, format string, a
 
 // Rechecks the rendered turn against the selection, including retained declarations from a reopened or continued run.
 func (self *harnessAgent) checkRenderedToolBudget(selection *InferCatalogResolution, request *InferRequest) *InferError {
-	if _, binds := self.harness.router.(harnessSelectionRouter); !binds || request.harnessSkillSectionByteCounts == nil {
+	if _, binds := self.harness.router.(harnessSelectionRouter); !binds {
 		return nil
 	}
 	if 0 < len(request.Tools) && !selection.Entry.Tools {
