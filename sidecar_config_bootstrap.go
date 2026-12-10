@@ -4,6 +4,10 @@
 // repo, Genesis time and exact first push until EVS activates the config repo and accepts that push,
 // with the first head's files a retry cannot draw again: the network's first bridge block and a Team's
 // starter, whose atom and rule ids are random.
+//
+// On Community the same bootstrap makes an island's own Genesis (storage_island.go; D-EVS-73, D-TEAM-34): the log it
+// reads and posts to is the island's handle.Log(), this device's own storage service in process, and never api; an
+// island is never a Team, so no starter and no api limits are read.
 
 package sidecar
 
@@ -102,7 +106,8 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 		member := claims.stringClaim("member_id")
 		// Only a Team credential carries a member_id. The API authenticates this same
 		// device and verifies its owner's membership before accepting its Genesis.
-		team := member != ""
+		// An island is Community's, never a Team's (Team stays hosted): it reads the user's membership alone.
+		team := member != "" && !running.StorageIslandFirstUse()
 		if !team {
 			member = claims.stringClaim("user_id")
 		}
@@ -143,13 +148,24 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 		return nil, err
 	}
 	defer evs.Close()
+	// hosted: api, as today; Community: the island's own service, refused for anything else (storage_island.go)
+	handle, island, err := running.storageBootstrapHandle()
+	if err != nil {
+		return nil, err
+	}
+	logClient, err := handle.LogClient()
+	if err != nil {
+		return nil, err
+	}
 	result, err := BootstrapNetwork(ctx, &ConfigBootstrapArgs{
 		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
 		OwnerMemberId: draft.OwnerMemberId, ConfigRepoId: draft.RepoId, GenesisTime: time.UnixMilli(draft.TimeMillis),
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return running.Sign(purpose, signedType, body, nil)
 		},
-		Publisher: running.sidecarApi, Projection: running.sidecarApi,
+		Publisher: logClient, Projection: logClient,
+		// an island's first head takes the network's derived block (bridge_address_policy.go)
+		Community: island,
 		First: &ConfigFirstHead{
 			Initialize: func(ctx context.Context, genesis *ConfigState, head *ConfigHead) (*ConfigHead, error) {
 				if len(draft.SignedPush) != 0 {
@@ -218,6 +234,10 @@ func (self *SidecarConfigFollower) firstOwnerGenesis(ctx context.Context, networ
 		if err != nil || winner.State().NetworkId() != networkId {
 			return nil, ErrSidecarAnchorMismatch
 		}
+	}
+	if island && result.Won {
+		genesisChain := bridge.GenesisChain(result.SignedGenesis)
+		running.storageIslandGenesisLanded(genesisChain[:])
 	}
 	return result.SignedGenesis, secrets.Delete(sidecarFirstConfigDraftName)
 }

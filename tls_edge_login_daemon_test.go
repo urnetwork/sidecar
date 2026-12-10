@@ -10,7 +10,6 @@ package sidecar
 // Sidecar.SignTlsEdgeLogin asks, so a test can say that signing never began.
 
 import (
-	"crypto/ed25519"
 	cryptorand "crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -193,10 +192,7 @@ func TestDaemonTlsEdgeLoginSignConfirmedVerifies(t *testing.T) {
 		t.Error("taken for another nonce")
 	}
 	// under no other key: a device the front holds another key for vouches for nothing
-	otherPublicKey, _, err := ed25519.GenerateKey(cryptorand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	otherPublicKey := testRandomSigningKey().PublicKey()
 	otherPolicy := world.frontPolicy()
 	otherPolicy.identityKeys[world.sidecarId] = otherPublicKey
 	if _, err := tlsEdgeLoginVerify(value, tlsFrontTestOrigin, nonce, world.memberId, otherPolicy, maxByteCount, now); err == nil {

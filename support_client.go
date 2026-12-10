@@ -209,7 +209,13 @@ type SupportClient struct {
 	unregisterLookup func()
 
 	sourcesLock sync.Mutex
-	sources     *SupportSources
+	sources     supportClientSources
+	reach       supportReach
+	credential  supportCredentialObservation
+	// The order in which callers began asking the installed provider for a credential.
+	credentialAttempt uint64
+	// Advance when an endpoint or credential observation changes while a view could be reading its sources.
+	stateObservationRevision uint64
 
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
@@ -229,6 +235,12 @@ type SupportClient struct {
 type supportPasses struct {
 	begun uint64
 	ended uint64
+}
+
+// The client's sources at one installation.
+type supportClientSources struct {
+	*SupportSources
+	generation uint64
 }
 
 // A client on args, its run loop started; Close stops it. Its store is read at use, never here.
@@ -254,7 +266,7 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		wake:       make(chan struct{}, 1),
 		runDone:    make(chan struct{}),
 		passes:     NewMonitorValue(supportPasses{}),
-		sources:    sources,
+		sources:    supportClientSources{SupportSources: sources},
 		listeners:  map[int]func(update *SupportUpdate){},
 	}
 	self.unregisterLookup = args.Host.RegisterEffectLookup(SidecarActionSupportSend, self.lookup)
@@ -278,12 +290,17 @@ func (self *SupportClient) SetSources(sources *SupportSources) {
 	}
 	self.sourcesLock.Lock()
 	defer self.sourcesLock.Unlock()
-	self.sources = sources
+	self.sources = supportClientSources{
+		SupportSources: sources,
+		generation:     self.sources.generation + 1,
+	}
+	self.reach = supportReach{}
+	self.credential = supportCredentialObservation{}
 	self.poke()
 }
 
 // The sources as SetSources last set them.
-func (self *SupportClient) currentSources() *SupportSources {
+func (self *SupportClient) currentSources() supportClientSources {
 	self.sourcesLock.Lock()
 	defer self.sourcesLock.Unlock()
 	return self.sources
@@ -394,25 +411,12 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	sources := self.currentSources()
 
 	// network
-	network := defaultSupportNetworkSettings()
-	if sources.Network != nil {
-		read, err := sources.Network.SupportNetwork()
-		if err != nil {
-			return nil, fmt.Errorf("support: the network's settings: %w", err)
-		}
-		network = read
+	network, err := sources.networkSettings()
+	if err != nil {
+		return nil, err
 	}
-	if network.Paused {
-		return nil, self.refuse(args, supportRefused(SupportRefusalPaused))
-	}
-	switch {
-	case network.Egress == SupportEgressOn:
-	case network.Egress == SupportEgressPersons && person:
-	default:
-		return nil, self.refuse(args, supportRefused(SupportRefusalSupportOff))
-	}
-	if !person && (!network.Agents || (args.Logs && !network.Logs)) {
-		return nil, self.refuse(args, supportRefused(SupportRefusalSupportOff))
+	if refusal := network.sendRefusal(person, args.Logs); refusal != "" {
+		return nil, self.refuse(args, supportRefused(refusal))
 	}
 
 	// person
@@ -924,23 +928,42 @@ func (self *SupportClient) lookup(ctx context.Context, canonical []byte, effectK
 
 // The policy's host and a token, or why there is none.
 func (self *SupportClient) hostAndToken(ctx context.Context) (string, string, error) {
-	sources := self.currentSources()
-	if sources.Policy == nil {
-		return "", "", supportRefused(SupportRefusalNoHost)
-	}
-	line, err := sources.Policy.SupportLine()
-	if err != nil || line == nil || line.Host == "" {
+	return self.hostAndTokenFrom(ctx, self.currentSources())
+}
+
+// The host and token from a single snapshot of the sources.
+func (self *SupportClient) hostAndTokenFrom(ctx context.Context, sources supportClientSources) (string, string, error) {
+	host := sources.policyHost()
+	if host == "" {
 		return "", "", supportRefused(SupportRefusalNoHost)
 	}
 	if sources.Tokens == nil {
 		return "", "", &supportServiceError{result: SupportLogPostResultUnauthorized}
 	}
+	attempt := func() uint64 {
+		self.sourcesLock.Lock()
+		defer self.sourcesLock.Unlock()
+		self.credentialAttempt += 1
+		return self.credentialAttempt
+	}()
 	token, err := sources.Tokens.SupportToken(ctx)
-	if err != nil || token == "" {
+	unavailable := err != nil || token == ""
+	func() {
+		self.sourcesLock.Lock()
+		defer self.sourcesLock.Unlock()
+		if sources.generation == self.sources.generation && self.ctx.Err() == nil && ctx.Err() == nil &&
+			self.credential.attempt < attempt {
+			if self.credential.host != host || self.credential.unavailable != unavailable {
+				self.stateObservationRevision += 1
+			}
+			self.credential = supportCredentialObservation{host: host, attempt: attempt, unavailable: unavailable}
+		}
+	}()
+	if unavailable {
 		self.log.Event(SupportLogCodeSupportTokenFailed, SupportLogFieldPostResult(SupportLogPostResultUnauthorized))
 		return "", "", &supportServiceError{result: SupportLogPostResultUnauthorized}
 	}
-	return line.Host, token, nil
+	return host, token, nil
 }
 
 // The loop: posts what is due, spends decisions on what awaits one, reads the member's events, and prunes, each wake or
@@ -1140,7 +1163,8 @@ func (self *SupportClient) postAttachments(host string, token string, entry stri
 // Reads the member's events from the cursor, each into the conversation's view, a kind-30 entry and a notice: nil once
 // the read answered, else why it did not, the events it took before a failure applied either way.
 func (self *SupportClient) readEvents() error {
-	host, token, err := self.hostAndToken(self.ctx)
+	sources := self.currentSources()
+	host, token, err := self.hostAndTokenFrom(self.ctx, sources)
 	if err != nil {
 		return err
 	}
@@ -1152,6 +1176,7 @@ func (self *SupportClient) readEvents() error {
 	cursor, err := self.service.events(self.ctx, host, token, state.Cursor, func(event *SupportServiceEvent) {
 		events = append(events, event)
 	})
+	self.recordSupportReach(sources.generation, host, err == nil)
 	if err != nil {
 		self.log.Event(SupportLogCodeSupportStreamChanged, SupportLogFieldStreamState(SupportLogStreamStateFailed),
 			SupportLogFieldPostResult(supportServiceResultOf(err)))

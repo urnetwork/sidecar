@@ -458,7 +458,7 @@ func recordDisclosedIdentityKey(auth RecordAuthView, sidecarId Id) (*protocol.Di
 	} else if sponsorId, ok := auth.Sponsor(sidecarId); ok {
 		label += " sponsored by member " + sponsorId.String()
 	}
-	return &protocol.DisclosedKey{SidecarId: sidecarId.Bytes(), Alg: uint32(bridge.SignedKeyAlgEd25519), PublicKey: bytes.Clone(publicKey), Label: label}, nil
+	return &protocol.DisclosedKey{SidecarId: sidecarId.Bytes(), Alg: uint32(bridge.SignedKeyAlgSigning), PublicKey: bytes.Clone(publicKey), Label: label}, nil
 }
 
 // Files section 11's record of an act in logId and waits for it to land: a disclosure entry from a device that

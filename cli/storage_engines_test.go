@@ -2,7 +2,8 @@ package main
 
 // urStorageEngines (storage_engines.go) over a real storage service on this system's disk: the service opens with
 // the local evs and gkm, which register their maintenance jobs on the store's tasks and take the local write order as
-// the host's budget, and closes cleanly; a host no storage service filled is refused.
+// the host's budget, and closes cleanly; a host no storage service filled is refused; and evs takes a local store's
+// own routes, on NewLocalEvs's local defaults otherwise.
 
 import (
 	"testing"
@@ -32,5 +33,14 @@ func TestStorageEnginesOpenAndCloseAHeldStore(t *testing.T) {
 func TestStorageEnginesRefuseAHostNoServiceFilled(t *testing.T) {
 	if _, _, err := urStorageEngines(&sidecar.ServiceHost{}); err == nil {
 		t.Fatal("engines built over a bare host")
+	}
+}
+
+// §11.12's store row: GET /evs/v1/store/objects and /evs/v1/store/object/<key> are a held store's evs's own routes,
+// which the service gives evs (sidecar.StorageStoreObjectsRoute), so its evs takes them; without the switch evs answers
+// both 404 as a hosted store does.
+func TestStorageEnginesTakeTheLocalStoreRoutes(t *testing.T) {
+	if !urStorageEvsSettings().Engine.LocalStoreRoutes {
+		t.Fatal("a held store's evs refuses its own store routes as a hosted store's would")
 	}
 }

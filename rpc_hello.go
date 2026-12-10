@@ -210,7 +210,7 @@ func (self *Subprotocol) runHello(ctx context.Context, clientId connect.Id, dead
 		// with no binding to show, no peer could verify this side
 		return &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, Message: "no binding to show"}
 	}
-	if !self.selfAdmitted() {
+	if !self.selfAdmitted() && !self.restrictedSessionsOn() {
 		// until a SidecarAdmit names this sidecar in its own verified state, it gets no peer (§5.6)
 		return &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Message: "this sidecar is not admitted"}
 	}
@@ -219,20 +219,31 @@ func (self *Subprotocol) runHello(ctx context.Context, clientId connect.Id, dead
 		return err
 	}
 	requestId := newRequestId()
-	envelope := &protocol.Envelope{
+	if self.settings.HelloMaxBodyByteCount < int64(len(body)) {
+		// no peer takes it (§6.5's Hello row)
+		return &SubprotocolError{Code: protocol.ErrorCode_ERR_TOO_LARGE, RequestId: requestId, Message: "hello past its limit"}
+	}
+	// up to three envelopes past 4,016 B, chunked as any body is (§6.5)
+	envelopes, err := chunkBody(&protocol.Envelope{
 		Version:   WireVersionMajor,
 		Type:      uint32(protocol.MessageType_HELLO),
 		RequestId: requestId,
 		TimeoutMs: uint32(timeout / time.Millisecond),
-		Body:      body,
+	}, body)
+	if err != nil {
+		return &SubprotocolError{Code: protocol.ErrorCode_ERR_TOO_LARGE, RequestId: requestId}
 	}
 	pending, remove, err := self.addPending(clientId, requestId, protocol.MessageType_HELLO_RESULT)
 	if err != nil {
 		return err
 	}
 	defer remove()
-	if err := self.sendEnvelopeAcked(clientId, envelope, self.forgetPeerOnAckError(clientId), timeout); err != nil {
-		return sendFailure(err, requestId)
+	ack := self.forgetPeerOnAckError(clientId)
+	for _, envelope := range envelopes {
+		// each send waits what is left of the Hello's own, as its one envelope did
+		if err := self.sendEnvelopeAcked(clientId, envelope, ack, max(deadline.Sub(self.clock.Now()), 0)); err != nil {
+			return sendFailure(err, requestId)
+		}
 	}
 
 	response, err := self.awaitPending(ctx, pending, deadline, requestId)
@@ -317,7 +328,8 @@ func (self *Subprotocol) dispatchHello(ctx context.Context, message *subprotocol
 		return
 	}
 	body, err := proto.Marshal(self.ownHelloFields(message.sourceId).helloResult())
-	if err != nil {
+	if err != nil || self.settings.HelloMaxBodyByteCount < int64(len(body)) {
+		// a HelloResult past §6.5's limit no peer takes
 		refuse(protocol.ErrorCode_ERR_UNAVAILABLE)
 		return
 	}
