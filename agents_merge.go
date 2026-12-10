@@ -8,7 +8,7 @@
 //
 //	names     an agent is its agent_id, the person's me card its member. One whose name the destination holds for
 //	          another agent takes §20.5's next free suffix, <name>-2 to <name>-NameSuffixMax, passing over every
-//	          name either repo holds and joining a suffix that holds this agent already, a last run's; one the
+//	          name either repo holds and preferring a suffix that holds this agent already, a last run's; one the
 //	          destination holds at its own name joins it there. A renamed agent's card is written under the new
 //	          name, every card naming it as parent with it, its status and summary move to the new name, and its
 //	          threads keep their paths
@@ -40,9 +40,9 @@
 //	          summary none of whose versions its readers take, a status or summary of a card that is not carried, a
 //	          message withheld, unreadable or refused, anything else under inbox/, and the search index (.ur-index/),
 //	          which the destination's indexer builds over what lands
-//	memory    cards, statuses, summaries and messages within the skill's read bounds; any other file through a Blob
-//	          (blob.go), never whole in memory past its budget, within §11.15's working set; the plan holds at most
-//	          CardListMaxCount cards, and ordering the threads one time a thread beside the inbox's listing
+//	memory    the plan keeps source versions and any edits for cards, statuses and summaries; their file contents
+//	          are read one at a time within the skill's read bounds. Other files stream through a Blob (blob.go).
+//	          Ordering threads keeps one timestamp per thread beside the inbox listing
 //
 // Registered for agents repos in the process's registry, its seams at their defaults: the destination's client's
 // identity, the judgments of the verified config state it reads, its K_label, and its log's labels as they stand.
@@ -155,6 +155,9 @@ type AgentsMergeAgent struct {
 	Label *AgentsMergeLabel
 
 	identity agentsMergeIdentity
+	repoId   Id
+	// The destination card's newest version at planning, zero for a name the merge plans to create.
+	joinedVersion uint64
 	// when the source pushed the card version its readers take, the order the cards are written in
 	cardTime time.Time
 	// what the merge writes for it, nil for none
@@ -163,9 +166,13 @@ type AgentsMergeAgent struct {
 	summary *agentsMergeCopy
 }
 
-// One file a merge writes: its path in the destination, its bytes and what its push seals.
+// One file a merge writes: its path in the destination and what its push seals.
 type agentsMergeCopy struct {
-	path       string
+	path   string
+	source *agentsMergeSource
+	card   *agentsMergeCardRewrite
+	status AgentState
+	// Messages are read and written one at a time outside the plan.
 	data       []byte
 	tainted    bool
 	limitedUse bool
@@ -173,6 +180,28 @@ type agentsMergeCopy struct {
 	versioning string
 	// a message's write, which carries the inbox guard's grant
 	message bool
+}
+
+// A verified source version whose bytes the merge reads when it is ready to write the copy.
+type agentsMergeSource struct {
+	path         string
+	version      uint64
+	maxByteCount int
+}
+
+// The destination names and repo id checked when planning a card's rewrite.
+type agentsMergeCardRewrite struct {
+	name   AgentName
+	parent AgentName
+	repoId Id
+}
+
+// The destination card that this agent can join.
+type agentsMergeDestination struct {
+	identity agentsMergeIdentity
+	repoId   Id
+	version  uint64
+	writable bool
 }
 
 // An agent as a merge tells agents apart: its agent_id, or the member its me card names. A zero id is no one's.
@@ -339,17 +368,17 @@ func (self *agentsMergeRun) run(ctx context.Context) (*StorageMergeResult, error
 			if err != nil {
 				return nil, err
 			}
-			if !landed && !agent.Joined {
-				// another write took the name since the plan read it: the destination moved, and a rerun plans anew
-				read, err := agentsReaderCheck(ctx, self.destination, self.authority, self.memberId, agent.To, self.settings, nil)
-				if err != nil && !errors.Is(err, ErrAgentCardWithheld) {
+			if !landed {
+				if err := self.checkDestinationCard(ctx, agent); err != nil {
 					return nil, err
-				}
-				if err != nil || read.Card == nil || agentsMergeIdentityOf(read.Card) != agent.identity {
-					return nil, fmt.Errorf("%w: %s was taken in the destination as the merge wrote", ErrStorageMergeConflict, agent.To)
 				}
 			}
 			count(landed)
+		} else {
+			if err := self.checkDestinationCard(ctx, agent); err != nil {
+				return nil, err
+			}
+			count(false)
 		}
 		for _, file := range []*agentsMergeCopy{agent.status, agent.summary} {
 			if file == nil {
@@ -396,6 +425,20 @@ func (self *agentsMergeRun) run(ctx context.Context) (*StorageMergeResult, error
 		return nil, err
 	}
 	return result, nil
+}
+
+// Rechecks a card before copying its status and summary when the merge did not create the card itself.
+func (self *agentsMergeRun) checkDestinationCard(ctx context.Context, agent *AgentsMergeAgent) error {
+	read, err := agentsReaderCheck(ctx, self.destination, self.authority, self.memberId, agent.To, self.settings, nil)
+	if err != nil && !errors.Is(err, ErrAgentCardWithheld) {
+		return err
+	}
+	if err == nil && read.Card != nil && agentsMergeIdentityOf(read.Card) == agent.identity &&
+		read.Card.AgentRepo == agent.repoId && agentCardWriter(self.authority, self.memberId, read.Card, self.driverId) &&
+		read.Newest == read.Version && (agent.joinedVersion == 0 || read.Version == agent.joinedVersion) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s's destination card changed while the merge was running", ErrStorageMergeConflict, agent.To)
 }
 
 // Copies the inbox's messages a thread at a time, the threads in the order of each one's newest message in the source
@@ -506,34 +549,39 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 		return nil, err
 	}
 	// the agent each destination name holds as its readers take it, read once a name; none where none is taken
-	destinationAgents := map[AgentName]*agentsMergeIdentity{}
-	destinationAgent := func(name AgentName) (*agentsMergeIdentity, error) {
-		if identity, found := destinationAgents[name]; found {
-			return identity, nil
+	destinationAgents := map[AgentName]*agentsMergeDestination{}
+	destinationAgent := func(name AgentName) (*agentsMergeDestination, error) {
+		if card, found := destinationAgents[name]; found {
+			return card, nil
 		}
-		var identity *agentsMergeIdentity
+		var card *agentsMergeDestination
 		read, err := agentsReaderCheck(ctx, self.destination, self.authority, self.memberId, name, settings, nil)
 		switch {
 		case errors.Is(err, ErrAgentCardWithheld):
 		case err != nil:
 			return nil, err
 		case read.Card != nil:
-			taken := agentsMergeIdentityOf(read.Card)
-			identity = &taken
+			card = &agentsMergeDestination{
+				identity: agentsMergeIdentityOf(read.Card), repoId: read.Card.AgentRepo, version: read.Newest,
+				writable: read.Newest == read.Version && agentCardWriter(self.authority, self.memberId, read.Card, self.driverId),
+			}
 		}
-		destinationAgents[name] = identity
-		return identity, nil
+		destinationAgents[name] = card
+		return card, nil
 	}
 	// whether the destination lacks name, or holds this agent there
-	place := func(name AgentName, identity agentsMergeIdentity) (bool, bool, error) {
+	place := func(name AgentName, identity agentsMergeIdentity) (bool, *agentsMergeDestination, error) {
 		if !destinationHeld[name] {
-			return true, false, nil
+			return true, nil, nil
 		}
 		held, err := destinationAgent(name)
 		if err != nil {
-			return false, false, err
+			return false, nil, err
 		}
-		return false, held != nil && identity.id != (Id{}) && *held == identity, nil
+		if held != nil && identity.id != (Id{}) && held.identity == identity {
+			return false, held, nil
+		}
+		return false, nil, nil
 	}
 	plan := &AgentsMergePlan{Agents: []*AgentsMergeAgent{}}
 	sourceCards := map[AgentName]*AgentCardRead{}
@@ -556,33 +604,39 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 		}
 		identity := agentsMergeIdentityOf(read.Card)
 		agent := &AgentsMergeAgent{From: name, identity: identity, cardTime: read.Time}
-		free, same, err := place(name, identity)
+		free, joined, err := place(name, identity)
 		if err != nil {
 			return nil, err
 		}
-		if free || same {
-			agent.To, agent.Joined = name, same
-		} else {
-			// §20.5's next free suffix, passing over every name either repo holds; a suffix holding this agent is
-			// a last run's, which it joins
-			for suffix := 2; suffix <= settings.NameSuffixMax && agent.To == ""; suffix += 1 {
-				candidate := AgentNameWithSuffix(name, suffix, settings)
-				if sourceHeld[candidate] || chosen[candidate] {
-					continue
-				}
-				free, same, err := place(candidate, identity)
-				if err != nil {
-					return nil, err
-				}
-				if free || same {
-					agent.To, agent.Joined = candidate, same
-				}
+		if free || joined != nil {
+			agent.To = name
+		}
+		// Keep the first free name in reserve while looking for a card already carried by an earlier attempt.
+		for suffix := 2; suffix <= settings.NameSuffixMax && len(destinationHeld) != 0 && joined == nil; suffix += 1 {
+			candidate := AgentNameWithSuffix(name, suffix, settings)
+			if sourceHeld[candidate] || chosen[candidate] || (agent.To != "" && !destinationHeld[candidate]) {
+				continue
 			}
-			if agent.To == "" {
-				return nil, fmt.Errorf("%w: %s has no free suffix up to %d in the destination", ErrStorageMergeRefused, name, settings.NameSuffixMax)
+			free, joined, err = place(candidate, identity)
+			if err != nil {
+				return nil, err
+			}
+			if joined != nil || (free && agent.To == "") {
+				agent.To = candidate
 			}
 		}
+		if agent.To == "" {
+			return nil, fmt.Errorf("%w: %s has no free suffix up to %d in the destination", ErrStorageMergeRefused, name, settings.NameSuffixMax)
+		}
+		if joined != nil {
+			if !joined.writable {
+				return nil, fmt.Errorf("%w: this device cannot verify a current writable card for %s in the destination",
+					ErrStorageMergeRefused, agent.To)
+			}
+			agent.Joined, agent.joinedVersion, agent.repoId = true, joined.version, joined.repoId
+		}
 		chosen[agent.To] = true
+		read.PassedOver = nil
 		sourceCards[name] = read
 		plan.Agents = append(plan.Agents, agent)
 	}
@@ -593,38 +647,51 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 		}
 	}
 	var labelKey *AgentRepoLabelKey
+	labelNames := map[Id]AgentName{}
 	for _, agent := range plan.Agents {
 		read := sourceCards[agent.From]
 		card := *read.Card
-		changed := false
-		if agent.To != card.Name {
-			card.Name, changed = agent.To, true
-		}
-		if parent, found := renamed[card.Parent]; found && card.Parent != "" {
-			card.Parent, changed = parent, true
-		}
-		if card.AgentRepo != (Id{}) {
-			if target, found := self.merge.Targets[card.AgentRepo]; found && target != card.AgentRepo {
-				card.AgentRepo, changed = target, true
+		if !agent.Joined {
+			card.Name = agent.To
+			if parent, found := renamed[card.Parent]; found {
+				card.Parent = parent
+			}
+			if card.AgentRepo != (Id{}) && self.merge.Targets != nil {
+				target, found := self.merge.Targets[card.AgentRepo]
+				if !found || target == (Id{}) {
+					return nil, fmt.Errorf("%w: %s's agent repo has no migration target", ErrStorageMergeRefused, agent.From)
+				}
+				card.AgentRepo = target
+			}
+			agent.repoId = card.AgentRepo
+			agent.card = &agentsMergeCopy{
+				path: AgentCardPath(agent.To), versioning: EvsVersioningKeepSetting,
+				source: &agentsMergeSource{
+					path: AgentCardPath(agent.From), version: read.Version, maxByteCount: settings.CardMaxByteCount,
+				},
+				tainted:    !agentsTextTrusted(self.authority, self.memberId, read.WriterSidecarId, read.Provenance),
+				limitedUse: read.Provenance != nil && read.Provenance.LimitedUse,
+			}
+			if card.Name != read.Card.Name || card.Parent != read.Card.Parent || card.AgentRepo != read.Card.AgentRepo {
+				if _, err := EncodeAgentCard(&card, settings); err != nil {
+					return nil, fmt.Errorf("%w: %s's card does not take its new name: %w", ErrStorageMergeRefused, agent.From, err)
+				}
+				agent.card.card = &agentsMergeCardRewrite{name: card.Name, parent: card.Parent, repoId: card.AgentRepo}
 			}
 		}
-		var data []byte
-		if changed {
-			if data, err = EncodeAgentCard(&card, settings); err != nil {
-				return nil, fmt.Errorf("%w: %s's card does not take its new name: %w", ErrStorageMergeRefused, agent.From, err)
+		if !card.Person() && agent.repoId != (Id{}) {
+			if name, found := labelNames[agent.repoId]; found && name != agent.To {
+				return nil, fmt.Errorf("%w: %s's and %s's agent repos have the same destination", ErrStorageMergeRefused, name, agent.To)
 			}
-		} else if data, err = self.read(ctx, AgentCardPath(agent.From), read.Version, settings.CardMaxByteCount); err != nil {
-			return nil, err
-		}
-		agent.card = &agentsMergeCopy{
-			path: AgentCardPath(agent.To), data: data, versioning: EvsVersioningKeepSetting,
-			tainted:    !agentsTextTrusted(self.authority, self.memberId, read.WriterSidecarId, read.Provenance),
-			limitedUse: read.Provenance != nil && read.Provenance.LimitedUse,
+			labelNames[agent.repoId] = agent.To
 		}
 		if !card.Person() && card.AgentRepo != (Id{}) && !agent.Joined {
 			if labelKey == nil {
 				if labelKey, err = self.labelKey(ctx); err != nil {
 					return nil, fmt.Errorf("%w: no label key for %s's agent repo: %w", ErrStorageMergeRefused, agent.To, err)
+				}
+				if labelKey == nil {
+					return nil, fmt.Errorf("%w: no label key for %s's agent repo", ErrStorageMergeRefused, agent.To)
 				}
 			}
 			agent.Label = &AgentsMergeLabel{
@@ -640,21 +707,22 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 			return nil, err
 		}
 		if status.Status != nil {
-			var data []byte
+			agent.status = &agentsMergeCopy{
+				path: agentStatusPath(agent.To), versioning: EvsVersioningOff,
+				source: &agentsMergeSource{
+					path: agentStatusPath(agent.From), version: status.Version, maxByteCount: agentStatusReadByteCount(settings),
+				},
+				tainted:    !agentsTextTrusted(self.authority, self.memberId, status.WriterSidecarId, status.Provenance),
+				limitedUse: status.Provenance != nil && status.Provenance.LimitedUse,
+			}
 			if status.State != status.Status.State {
 				// older than OfflineAfter: written offline, since the destination's reader ages it from its copy
 				offline := *status.Status
 				offline.State = status.State
-				if data, err = EncodeAgentStatus(&offline, settings); err != nil {
+				if _, err := EncodeAgentStatus(&offline, settings); err != nil {
 					return nil, fmt.Errorf("%w: %s's status: %w", ErrStorageMergeRefused, agent.From, err)
 				}
-			} else if data, err = self.read(ctx, agentStatusPath(agent.From), status.Version, agentStatusReadByteCount(settings)); err != nil {
-				return nil, err
-			}
-			agent.status = &agentsMergeCopy{
-				path: agentStatusPath(agent.To), data: data, versioning: EvsVersioningOff,
-				tainted:    !agentsTextTrusted(self.authority, self.memberId, status.WriterSidecarId, status.Provenance),
-				limitedUse: status.Provenance != nil && status.Provenance.LimitedUse,
+				agent.status.status = status.State
 			}
 		}
 		summary, err := agentsReadSummary(ctx, self.source, self.authority, self.memberId, read.Card, settings, nil)
@@ -662,12 +730,11 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 			return nil, err
 		}
 		if summary.Summary != nil {
-			data, err := self.read(ctx, AgentSummaryPath(agent.From), summary.Version, settings.SummaryByteCount)
-			if err != nil {
-				return nil, err
-			}
 			agent.summary = &agentsMergeCopy{
-				path: AgentSummaryPath(agent.To), data: data, versioning: EvsVersioningKeepSetting,
+				path: AgentSummaryPath(agent.To), versioning: EvsVersioningKeepSetting,
+				source: &agentsMergeSource{
+					path: AgentSummaryPath(agent.From), version: summary.Version, maxByteCount: settings.SummaryByteCount,
+				},
 				tainted:    !agentsTextTrusted(self.authority, self.memberId, summary.WriterSidecarId, summary.Provenance),
 				limitedUse: summary.Provenance != nil && summary.Provenance.LimitedUse,
 			}
@@ -686,6 +753,34 @@ func (self *agentsMergeRun) read(ctx context.Context, filePath string, version u
 		return nil, err
 	}
 	return buffer.data, nil
+}
+
+// Reads the exact source version the plan verified and applies any edits it already checked.
+func (self *agentsMergeRun) copyBytes(ctx context.Context, file *agentsMergeCopy) ([]byte, error) {
+	if file.source == nil {
+		return file.data, nil
+	}
+	data, err := self.read(ctx, file.source.path, file.source.version, file.source.maxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case file.card != nil:
+		card, err := ParseAgentCard(data, self.settings)
+		if err != nil {
+			return nil, err
+		}
+		card.Name, card.Parent, card.AgentRepo = file.card.name, file.card.parent, file.card.repoId
+		return EncodeAgentCard(card, self.settings)
+	case file.status != "":
+		status, err := ParseAgentStatus(data, self.settings)
+		if err != nil {
+			return nil, err
+		}
+		status.State = file.status
+		return EncodeAgentStatus(status, self.settings)
+	}
+	return data, nil
 }
 
 // Whether a version of a message or of a file outside the layout carries its trust in a copy: this device's own push,
@@ -812,7 +907,11 @@ func (self *agentsMergeRun) write(ctx context.Context, file *agentsMergeCopy, co
 	if content != nil {
 		write.Content, write.Mode = content.blob, content.mode
 	} else {
-		write.Content = bytes.NewReader(file.data)
+		data, err := self.copyBytes(ctx, file)
+		if err != nil {
+			return false, err
+		}
+		write.Content = bytes.NewReader(data)
 	}
 	if file.message {
 		write.inboxMessage = &evsInboxMessageGrant{path: file.path}

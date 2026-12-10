@@ -661,6 +661,84 @@ func TestAgentsMergeStopsWhereTheDestinationTookANameMeanwhile(t *testing.T) {
 	}
 }
 
+func TestAgentsMergeRetryKeepsTheSuffixOfAnAlreadyCarriedCard(t *testing.T) {
+	test := newAgentsMergeTest(t)
+	world := test.world
+	ana := testConfigId("island ana")
+	anaRepo := testConfigId("island ana's repo")
+	test.put(test.sourceId, world.laptop, AgentCardPath("ana"), test.card("ana", ana, world.laptop, "", anaRepo), false, &ana)
+	test.put(test.sourceId, world.laptop, "status/ana.json", test.status(AgentStateWorking, "checking the merge"), false, &ana)
+	for _, name := range []AgentName{"ana", "ana-2"} {
+		other := testConfigId("destination " + string(name))
+		test.put(test.destinationId, world.phone, AgentCardPath(name), test.card(name, other, world.phone, "", Id{}), false, &other)
+	}
+
+	world.stateLock.Lock()
+	world.loseAnswers = 1
+	world.stateLock.Unlock()
+	if _, err := test.merge(); !errors.Is(err, errTestAgentsAnswerLost) {
+		t.Fatalf("the first card's write: %v", err)
+	}
+	test.put(test.destinationId, world.phone, AgentCardPath("ana-2"), nil, false, nil)
+
+	if _, err := test.merge(); err != nil {
+		t.Fatal(err)
+	}
+	if test.holds(AgentCardPath("ana-2")) || test.holds("status/ana-2.json") || !test.holds("status/ana-3.json") {
+		t.Fatal("the retry copied the agent under a different suffix")
+	}
+	if card := test.landedCard("ana-3"); card.AgentRepo != anaRepo || card.AgentId != ana {
+		t.Fatalf("the carried card: %+v", card)
+	}
+	if len(test.labels.asked) != 1 || test.labels.asked[0].Name != "ana-3" {
+		t.Fatalf("the retry asked for a second label: %+v", test.labels.asked)
+	}
+}
+
+func TestAgentsMergeRefusesInconsistentAgentRepoTargets(t *testing.T) {
+	for _, testCase := range []string{"missing target", "two labels for one target"} {
+		t.Run(testCase, func(t *testing.T) {
+			test := newAgentsMergeTest(t)
+			world := test.world
+			ana, bob := testConfigId("ana"), testConfigId("bob")
+			anaRepo, bobRepo := testConfigId("ana's repo"), testConfigId("bob's repo")
+			test.put(test.sourceId, world.laptop, AgentCardPath("ana"), test.card("ana", ana, world.laptop, "", anaRepo), false, &ana)
+			test.targets = map[Id]Id{}
+			if testCase == "two labels for one target" {
+				test.put(test.sourceId, world.laptop, AgentCardPath("bob"), test.card("bob", bob, world.laptop, "", bobRepo), false, &bob)
+				test.targets[anaRepo], test.targets[bobRepo] = bobRepo, bobRepo
+			}
+			paths := test.pathCount()
+			if _, err := test.merge(); !errors.Is(err, ErrStorageMergeRefused) {
+				t.Fatalf("the merge: %v", err)
+			}
+			if len(test.labels.asked) != 0 || test.pathCount() != paths {
+				t.Fatal("the merge bound labels or wrote cards with inconsistent repo targets")
+			}
+		})
+	}
+}
+
+func TestAgentsMergeRefusesARacedCardWithADifferentRepo(t *testing.T) {
+	test := newAgentsMergeTest(t)
+	world := test.world
+	ana := testConfigId("ana")
+	anaRepo, racedRepo := testConfigId("source repo"), testConfigId("raced repo")
+	cardPath := AgentCardPath("ana")
+	test.put(test.sourceId, world.laptop, cardPath, test.card("ana", ana, world.laptop, "", anaRepo), false, &ana)
+	test.put(test.sourceId, world.laptop, "status/ana.json", test.status(AgentStateWorking, "checking the merge"), false, &ana)
+	racedCard := test.card("ana", ana, world.laptop, "", racedRepo)
+	world.beforeWrite = func() {
+		test.put(test.destinationId, world.laptop, cardPath, racedCard, false, &ana)
+	}
+	if _, err := test.merge(); !errors.Is(err, ErrStorageMergeConflict) {
+		t.Fatalf("the merge: %v", err)
+	}
+	if test.holds("status/ana.json") || !bytes.Equal(test.landed(cardPath).data, racedCard) {
+		t.Fatal("the merge wrote data for the replaced repo")
+	}
+}
+
 // The registry's merge for agents repos is this one, and run as the engine runs it over evs it holds every file to
 // its writer through the destination client's verified state, refusing where that client reads none; with the
 // judgments given, a card and a message cross two stand-in stores, the message's copy passing the inbox guard of an
