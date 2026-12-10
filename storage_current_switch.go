@@ -250,6 +250,26 @@ func (self *Sidecar) verifiedMovedStoreGenesis(source StorageStoreRef, destinati
 	return source.GenesisSha256
 }
 
+// Completes a verified migration to the mode, holder and Genesis in its durable handoff. The tier or designation
+// must still name that destination. A failed check or durable write leaves the current selection in use.
+func (self *Sidecar) CompleteStoreMoveTo(expected StorageStoreRef) (StorageStoreRef, error) {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
+	known := self.storageModeKnown()
+	current := self.currentStoreRef()
+	target := storageStateStoreRef(expected)
+	if !known || !target.valid() || len(expected.GenesisSha256) != sha256.Size || current.Mode != expected.Mode ||
+		!storageSameStore(current, expected) {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		return tracker.inUse.clone(), fmt.Errorf("%w: the migration destination no longer agrees with Current", ErrStorageMoveUnnamed)
+	}
+	inUse, _, err := tracker.moveWithNotifyLock(&current, expected.GenesisSha256, storageSwitchComplete, known)
+	return inUse, err
+}
+
 // A join verified (the file header's join row): InUse becomes the network store Current names, dialed under
 // genesisSha256, the SHA-256 of the store's Signed Genesis that the join held the listing's store_genesis and the
 // safety number to. The answer is InUse after the call. ErrStorageMoveUnnamed where no network store is designated,

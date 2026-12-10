@@ -268,8 +268,13 @@ func TestStorageCurrentSwitchQuotaKeepsInUseAcrossRestart(t *testing.T) {
 	if current, inUse := restarted.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !inUse.Equal(original) {
 		t.Fatalf("offline restart before completion: Current %+v, InUse %+v", current, inUse)
 	}
-	if completed := restarted.CompleteStoreMove(); !storageCurrentTestIs(completed, StorageModeHosted, nil) {
-		t.Fatalf("completed store: %+v", completed)
+	if ref, err := restarted.CompleteStoreMoveTo(original); !errors.Is(err, ErrStorageMoveUnnamed) || !ref.Equal(original) {
+		t.Fatalf("a stale migration destination changed the stored selection: %+v, %v", ref, err)
+	}
+	target := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: original.GenesisSha256}
+	completed, err := restarted.CompleteStoreMoveTo(target)
+	if err != nil || !completed.Equal(target) {
+		t.Fatalf("completed store: %+v, %v", completed, err)
 	}
 	reopened := newTestStorageSidecar(t, instance, deviceId)
 	if current, inUse := reopened.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !current.Equal(inUse) {
