@@ -139,6 +139,7 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   uint64 version = 3; bytes chain = 4;  // the moved head: v and C_v as the source held them
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
+  AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it

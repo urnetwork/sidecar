@@ -1264,15 +1264,13 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 			return
 		}
 		if sidecar.EvsSignedIsMoved(stored) {
-			held, offered := &bridge.Signed{}, &bridge.Signed{}
-			if proto.Unmarshal(stored, held) == nil && proto.Unmarshal(signed, offered) == nil &&
-				held.GetType() == offered.GetType() && bytes.Equal(held.GetSignerId(), offered.GetSignerId()) &&
-				bytes.Equal(held.GetBody(), offered.GetBody()) {
-				// A retry may sign the same boundary again with a randomized signature.
+			held, offered, same := movedWitnessesOfOneRef(stored, signed)
+			if same && held.GetVersion() == offered.GetVersion() && bytes.Equal(held.GetChain(), offered.GetChain()) {
+				// A retry can sign at a newer position, or use a different signature of the same body.
 				request.Reply(&protocol.EvsPushReply{Version: version})
 				return
 			}
-			if !sealed || head.Head.GetAuth() != nil || !advancesMovedBoundary(held, offered) {
+			if !same || !sealed || head.Head.GetAuth() != nil || held.GetVersion() >= offered.GetVersion() {
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 				return
 			}
@@ -1295,16 +1293,21 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 	request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
 }
 
-// Whether another signed boundary can cover a later staged head of the exact same move.
-func advancesMovedBoundary(held *bridge.Signed, offered *bridge.Signed) bool {
+// The two signed witnesses and whether both cover this ref under the same migration and source Genesis.
+func movedWitnessesOfOneRef(stored []byte, signed []byte) (*protocol.EvsMoved, *protocol.EvsMoved, bool) {
+	held, offered := &bridge.Signed{}, &bridge.Signed{}
+	if proto.Unmarshal(stored, held) != nil || proto.Unmarshal(signed, offered) != nil {
+		return nil, nil, false
+	}
 	if held.GetType() != uint32(bridge.SignedType_SIGNED_EVS_MOVED) || offered.GetType() != held.GetType() {
-		return false
+		return nil, nil, false
 	}
 	prior, next := &protocol.EvsMoved{}, &protocol.EvsMoved{}
-	return proto.Unmarshal(held.GetBody(), prior) == nil && proto.Unmarshal(offered.GetBody(), next) == nil &&
-		prior.GetVersion() < next.GetVersion() && bytes.Equal(prior.GetRepoId(), next.GetRepoId()) &&
+	same := proto.Unmarshal(held.GetBody(), prior) == nil && proto.Unmarshal(offered.GetBody(), next) == nil &&
+		bytes.Equal(prior.GetRepoId(), next.GetRepoId()) &&
 		bytes.Equal(prior.GetRefId(), next.GetRefId()) && bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) &&
 		bytes.Equal(prior.GetSourceGenesisSha256(), next.GetSourceGenesisSha256())
+	return prior, next, same
 }
 
 // The ref's Signed EvsReseed for a read whose pin is above the head it is served (§11.13; QD-725): the bytes

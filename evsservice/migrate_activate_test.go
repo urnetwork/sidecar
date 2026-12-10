@@ -73,7 +73,7 @@ func (self *mergeArrivalFixture) fileBoundary(sourceGenesis []byte) []byte {
 	head := self.head()
 	signed, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(self.check.otherKey, self.adminId)), &sidecar.EvsMovedArgs{
 		RepoId: self.check.repoId, RefId: self.check.refId, Version: head.Version(), Chain: [sha256.Size]byte(head.Head.GetChain()),
-		MigrationId: self.migrationId, SourceGenesisSha256: sourceGenesis,
+		MigrationId: self.migrationId, SourceGenesisSha256: sourceGenesis, Auth: self.check.auth.Pin(),
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -98,6 +98,8 @@ func TestMigrateMergeTakesSourceOnlyHistoryAndRequiresItsBoundary(t *testing.T) 
 	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(wrongGenesis[:])}), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	boundary := world.fileBoundary(world.genesis[:])
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: boundary}), 1)
+	world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
 	for range 2 {
 		if recorder := world.activate(); recorder.Code != http.StatusOK {
 			t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())

@@ -1131,6 +1131,8 @@ var testFenceAdditions = []struct {
 }{
 	// A cross-log arrival is bound to the Genesis the driver verified (QD-1555).
 	{message: "EvsRepoObject", field: testFenceField{name: "migration_source_genesis", number: 13, typeName: "bytes"}, question: "storage-plan-merge-unverified-statements (QD-1555)"},
+	// §11.9 judges the boundary's signer at its own destination pin (owner decision 816).
+	{message: "EvsMoved", field: testFenceField{name: "auth", number: 7, typeName: "AuthPin"}, question: "the EvsMoved signer rule in §11.9"},
 	// DESIGN-COMPUTE.md §11.10's IndexerSet naming an enclave, and the row that keeps its designation and the time its
 	// Team's reception counts from (ENC-M14-03; compute-plan-enc-readings, QD-1243), past the owner's store at 6 and 7
 	// (QD-1551)

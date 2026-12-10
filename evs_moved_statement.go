@@ -2,20 +2,19 @@
 //
 //	sign     at a merge's cut-over the driver, a repo admin in the destination, signs per ref an EvsMoved naming the
 //	         moved head as the source held it, v and C_v, the migration's id and the SHA-256 of the source store's
-//	         Signed Genesis (SIGNED_EVS_MOVED, purpose evs-moved); the destination keeps it at reseed/<repo>/<ref> and
+//	         Signed Genesis, with its destination authorization pin (SIGNED_EVS_MOVED, purpose evs-moved); the destination keeps it at reseed/<repo>/<ref> and
 //	         serves it with the head as it serves an EvsReseed (EVS_READ_OBJECT_RESEED)
 //	file     EvsRepo.FileMoved is that act for a repo: after the copy's final round, each ref's head in the mover's
 //	         mirror is the moved head, signed and sent alone through POST .../migrate (EvsMigrateRequest.moved) while
 //	         the destination's repo/ still reads arriving, since activation needs every ref's EvsMoved
-//	accept   a reader takes a served EvsMoved only from a repo admin of the repo at its newest state, for this repo and
+//	accept   a reader takes a served EvsMoved only from a repo admin of the repo at its signed destination pin, for this repo and
 //	         ref, its signature checked, at every read of a head, before anything walks it (evs_read.go's
 //	         acceptMovedServed); once taken the ref's boundary stands on the client's verifier, in memory
 //	         (EvsClient.MovedBoundary), and the walk takes the history at or below it as storage_migrate_boundary.go
 //	         says
 //	whole    a whole move needs none: its pins lie in the log it carries (D-EVS-82)
 //
-// DESIGN.md says the signer is "a repo admin judged at the EvsMoved's own pin", but EvsMoved's body carries no auth
-// pin (§11.6's message), so the reader judges it at its newest state, as AcceptReseed judges an EvsReseed.
+// A legacy EvsMoved without a signed pin is still judged at the newest state.
 //
 // The migrate route verifies the driver's boundary against the destination's staged head and migration.
 
@@ -49,6 +48,8 @@ type EvsMovedBoundary struct {
 	Chain               [sha256.Size]byte
 	MigrationId         Id
 	SourceGenesisSha256 []byte
+	// The destination authorization position signed by the driver. Nil in earlier boundaries.
+	Auth *bridge.AuthPin
 	// The repo admin in the destination that signed it, who vouches for the history at or below it.
 	SignerId Id
 	// The Signed EvsMoved, byte for byte.
@@ -65,6 +66,7 @@ type EvsMovedArgs struct {
 	Chain               [sha256.Size]byte
 	MigrationId         Id
 	SourceGenesisSha256 []byte
+	Auth                *bridge.AuthPin
 }
 
 // The EvsMoved body of args.
@@ -75,6 +77,9 @@ func NewEvsMovedBody(args *EvsMovedArgs) ([]byte, error) {
 	if len(args.SourceGenesisSha256) != sha256.Size {
 		return nil, fmt.Errorf("%w: an EvsMoved needs the source Genesis's SHA-256", ErrEvsStatementRefused)
 	}
+	if args.Auth != nil && len(args.Auth.GetChain()) != sha256.Size {
+		return nil, fmt.Errorf("%w: an EvsMoved's destination authorization pin", ErrEvsStatementRefused)
+	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EvsMoved{
 		RepoId:              args.RepoId.Bytes(),
 		RefId:               args.RefId.Bytes(),
@@ -82,6 +87,7 @@ func NewEvsMovedBody(args *EvsMovedArgs) ([]byte, error) {
 		Chain:               bytes.Clone(args.Chain[:]),
 		MigrationId:         args.MigrationId.Bytes(),
 		SourceGenesisSha256: bytes.Clone(args.SourceGenesisSha256),
+		Auth:                args.Auth,
 	})
 }
 
@@ -162,6 +168,14 @@ func (self *EvsRepo) FileMoved(ctx context.Context, args *EvsMovedFileArgs) ([]*
 	if store.RepoId() != self.repoId {
 		return nil, fmt.Errorf("%w: a mirror of another repo", ErrEvsStatementRefused)
 	}
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return nil, err
+	}
+	auth := state.Pin()
+	if auth == nil || len(auth.GetChain()) != sha256.Size {
+		return nil, fmt.Errorf("%w: the destination's verified authorization pin", ErrEvsNoConfig)
+	}
 	refs, err := store.Refs()
 	if err != nil {
 		return nil, err
@@ -187,7 +201,7 @@ func (self *EvsRepo) FileMoved(ctx context.Context, args *EvsMovedFileArgs) ([]*
 		}
 		signed, err := SignEvsMoved(EvsMovedSign(self.client.args.Sign), &EvsMovedArgs{
 			RepoId: self.repoId, RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain,
-			MigrationId: args.MigrationId, SourceGenesisSha256: args.SourceGenesisSha256,
+			MigrationId: args.MigrationId, SourceGenesisSha256: args.SourceGenesisSha256, Auth: auth,
 		})
 		if err != nil {
 			return filed, err
@@ -252,12 +266,14 @@ func parseEvsMoved(signedBytes []byte) (*bridge.Signed, *EvsMovedBoundary, error
 	migrationId, err3 := IdFromBytes(moved.GetMigrationId())
 	signerId, err4 := IdFromBytes(signed.GetSignerId())
 	chain, err5 := EvsChainFromBytes(moved.GetChain())
-	if err := errors.Join(err1, err2, err3, err4, err5); err != nil || moved.GetVersion() == 0 || len(moved.GetSourceGenesisSha256()) != sha256.Size {
+	auth := moved.GetAuth()
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil || moved.GetVersion() == 0 ||
+		len(moved.GetSourceGenesisSha256()) != sha256.Size || auth != nil && len(auth.GetChain()) != sha256.Size {
 		return nil, nil, fmt.Errorf("%w: an EvsMoved out of shape", ErrEvsStatementRefused)
 	}
 	return signed, &EvsMovedBoundary{
 		RepoId: repoId, RefId: refId, Version: moved.GetVersion(), Chain: chain, MigrationId: migrationId,
-		SourceGenesisSha256: bytes.Clone(moved.GetSourceGenesisSha256()), SignerId: signerId, Signed: bytes.Clone(signedBytes),
+		SourceGenesisSha256: bytes.Clone(moved.GetSourceGenesisSha256()), Auth: auth, SignerId: signerId, Signed: bytes.Clone(signedBytes),
 	}, nil
 }
 
@@ -286,6 +302,21 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 	if state == nil {
 		return nil, fmt.Errorf("%w: an EvsMoved with no destination state", ErrEvsNoConfig)
 	}
+	if boundary.Auth != nil {
+		at, err := state.At(boundary.Auth)
+		if err != nil {
+			return nil, fmt.Errorf("%w: an EvsMoved's destination authorization: %w", ErrEvsStatementRefused, err)
+		}
+		if at == nil || at.Pin().GetVersion() != boundary.Auth.GetVersion() ||
+			!bytes.Equal(at.Pin().GetChain(), boundary.Auth.GetChain()) {
+			return nil, fmt.Errorf("%w: an EvsMoved's destination authorization: %w", ErrEvsStatementRefused, ErrGkmAuthOffChain)
+		}
+		row := at.SidecarRow(boundary.SignerId)
+		if !gkmRowStanding(row) || gkmRowReadOnly(row) {
+			return nil, fmt.Errorf("%w: an EvsMoved by a signer without standing at its pin", ErrEvsStatementRefused)
+		}
+		state = at
+	}
 	repo := state.Repo(repoId)
 	if repo == nil || !evsRepoAdmin(state, repo, boundary.SignerId) {
 		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrEvsStatementRefused)
@@ -296,7 +327,7 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 	return boundary, nil
 }
 
-// Checks a served Signed EvsMoved at the reader's newest state (VerifyEvsMoved) and keeps its boundary on the client,
+// Checks a served Signed EvsMoved against the reader's verified authorization log and keeps its boundary on the client,
 // where the walk finds it. A boundary already kept with another head is never replaced: the merge's history has one
 // boundary per ref.
 func (self *EvsVerifier) AcceptMoved(signedBytes []byte, repoId Id, refId Id) (*EvsMovedBoundary, error) {

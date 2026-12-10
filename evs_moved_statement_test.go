@@ -45,9 +45,54 @@ func evsMovedTestAdmin(world *evsTestWorld) *evsTestSigner {
 	admin := newEvsTestSigner("destination admin")
 	world.config.stateLock.Lock()
 	world.config.identityKeys[admin.sidecarId] = admin.publicKey()
+	if world.config.rows == nil {
+		world.config.rows = map[Id]*bridge.SidecarRow{}
+	}
+	world.config.rows[admin.sidecarId] = &bridge.SidecarRow{SidecarId: admin.sidecarId.Bytes()}
 	world.config.stateLock.Unlock()
 	world.config.repo.Admins = append(world.config.repo.Admins, &protocol.AclRepoAdminRow{SidecarId: admin.sidecarId.Bytes()})
 	return admin
+}
+
+func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
+	world := newEvsTestWorld(t)
+	admin := evsMovedTestAdmin(world)
+	historical := world.config
+	current := &evsTestConfig{
+		pinVersion: 2,
+		states:     map[uint64]GkmAuthView{1: historical},
+		repo:       &protocol.AclRepo{RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL},
+	}
+	args := evsMovedTestArgs(world, 1, [sha256.Size]byte{1})
+	args.Auth = historical.Pin()
+	boundary, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); err != nil {
+		t.Fatalf("the historical admin's already filed boundary: %v", err)
+	}
+	current.atErr = ErrGkmAuthNotRetained
+	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); !errors.Is(err, ErrGkmAuthNotRetained) {
+		t.Fatalf("a pruned authorization pin: %v", err)
+	}
+	current.atErr = nil
+	args.Auth.Chain[0] ^= 1
+	fork, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, fork, world.repoId, world.refId); !errors.Is(err, ErrGkmAuthOffChain) {
+		t.Fatalf("a boundary on another destination chain: %v", err)
+	}
+	args.Auth = nil
+	legacy, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, legacy, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a legacy boundary by a removed admin: %v", err)
+	}
 }
 
 func TestEvsMovedSignedIsWhatAReaderAccepts(t *testing.T) {

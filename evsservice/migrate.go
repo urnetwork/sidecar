@@ -200,8 +200,15 @@ func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.E
 	}
 	boundary, err := sidecar.VerifyEvsMovedInRepo(view, signed, request.RepoId)
 	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), repo.GetMigrationId()) ||
-		sidecar.EvsRepoMergeArrival(repo.GetState()) && !bytes.Equal(boundary.SourceGenesisSha256, repo.GetMigrationSourceGenesis()) {
+		sidecar.EvsRepoMergeArrival(repo.GetState()) &&
+			(boundary.Auth == nil || !bytes.Equal(boundary.SourceGenesisSha256, repo.GetMigrationSourceGenesis())) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	if boundary.Auth != nil && boundary.SignerId != request.SidecarId {
+		// The historical pin authenticates the witness for subsequent reads. Filing needs that same signer's
+		// current repo-admin request, so a revoked signer cannot introduce a new backdated witness.
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 		return
 	}
 	request.Note("migrate_moved")
