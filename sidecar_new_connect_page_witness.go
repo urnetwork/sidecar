@@ -433,9 +433,23 @@ type pageWitness struct {
 	networkId Id
 	// takes the status off Status
 	removeStatus func()
+	// The generation that requested attachment. The dispatcher is published once that attachment succeeds.
+	generation *SidecarEnv
 	// the running generation's dispatcher, whose rounds the stop state asks for
 	subprotocol *Subprotocol
 	closed      bool
+}
+
+// Publishes the scoped seal guard before the host can start its follower or dispatcher.
+func (self *pageWitness) installSealingGuard() {
+	if !self.settings.Enabled || self.sources.storeRef == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.closed && self.removeStatus == nil {
+		self.removeStatus = self.sidecar.InstallHeadCheckStatus(self)
+	}
 }
 
 // A witness on running over sources, which joins nothing until a generation attaches; it ends with ctx or its close.
@@ -458,10 +472,24 @@ func (self *pageWitness) attach(env *SidecarEnv) error {
 	if !self.settings.Enabled {
 		return nil
 	}
-	if env.Identity == nil || env.Subprotocol == nil || env.SidecarApi == nil {
+	if env.Ctx == nil || env.Identity == nil || env.Subprotocol == nil || env.SidecarApi == nil {
 		return fmt.Errorf("%w: a generation with no identity, dispatcher or api", ErrPageConnectArgs)
 	}
+	self.stateLock.Lock()
+	switch {
+	case self.closed || env.Ctx.Err() != nil:
+		self.stateLock.Unlock()
+		return ErrSidecarClosed
+	case (self.generation != nil || self.stop != nil) &&
+		(self.sidecarId != env.Identity.SidecarId || self.networkId != env.Identity.NetworkId):
+		self.stateLock.Unlock()
+		return fmt.Errorf("%w: a generation of another identity", ErrPageConnectArgs)
+	}
+	self.generation, self.subprotocol = env, nil
+	self.sidecarId, self.networkId = env.Identity.SidecarId, env.Identity.NetworkId
+	self.stateLock.Unlock()
 	if self.sources.storeRef != nil {
+		self.installSealingGuard()
 		return self.followStore(env)
 	}
 	leave, err := self.attachCurrentStore(env)
@@ -522,17 +550,16 @@ func (self *pageWitness) followStore(env *SidecarEnv) error {
 
 // Attaches one store's stop state to the generation until the returned function detaches it.
 func (self *pageWitness) attachCurrentStore(env *SidecarEnv) (func(), error) {
-	stop, err := self.stopState(env.Identity)
+	stop, err := self.stopState(env)
 	if err != nil {
 		return nil, err
 	}
 	joins := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed {
+		if self.closed || self.generation != env || env.Ctx.Err() != nil {
 			return false
 		}
-		self.subprotocol = env.Subprotocol
 		// counted while the witness is open, so close never waits beside a count that starts after it
 		self.workers.Add(1)
 		return true
@@ -555,6 +582,20 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv) (func(), error) {
 		self.workers.Done()
 		return nil, err
 	}
+	ready := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.generation != env || env.Ctx.Err() != nil || self.stop != stop {
+			return false
+		}
+		self.subprotocol = env.Subprotocol
+		return true
+	}()
+	if !ready {
+		detach()
+		self.workers.Done()
+		return nil, ErrSidecarClosed
+	}
 	self.joinedCount.Update(func(count int) int {
 		return count + 1
 	})
@@ -566,7 +607,7 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv) (func(), error) {
 			func() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
-				if self.subprotocol == env.Subprotocol {
+				if self.generation == env && self.subprotocol == env.Subprotocol {
 					self.subprotocol = nil
 				}
 			}()
@@ -578,11 +619,11 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv) (func(), error) {
 	return leave, nil
 }
 
-// The network's stop state, started at the first generation's attach from authlog/ (§5.9), with its status shown by
-// Status and any fork the follower already holds reported to it.
-func (self *pageWitness) stopState(identity *SidecarIdentity) (*HeadStopState, error) {
+// Opens the selected log's durable stops and restores any fork the follower already holds.
+func (self *pageWitness) stopState(env *SidecarEnv) (*HeadStopState, error) {
 	self.startLock.Lock()
 	defer self.startLock.Unlock()
+	identity := env.Identity
 	storeRef := StorageStoreRef{}
 	sources := self.sources
 	if self.sources.storeRef != nil {
@@ -599,7 +640,7 @@ func (self *pageWitness) stopState(identity *SidecarIdentity) (*HeadStopState, e
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		switch {
-		case self.closed:
+		case self.closed || (self.generation != nil && (self.generation != env || env.Ctx.Err() != nil)):
 			return nil, ErrSidecarClosed
 		case self.stop != nil && (self.sidecarId != identity.SidecarId || self.networkId != identity.NetworkId):
 			return nil, fmt.Errorf("%w: a generation of another identity", ErrPageConnectArgs)
@@ -613,9 +654,7 @@ func (self *pageWitness) stopState(identity *SidecarIdentity) (*HeadStopState, e
 		held.Close()
 	}
 	networkId := identity.NetworkId
-	var genesisChain [sha256.Size]byte
-	copy(genesisChain[:], storeRef.GenesisSha256)
-	store, err := self.sidecar.instance.Store(&networkId).Directory(sidecarAuthlogDirectoryFor(storeRef.Mode, genesisChain), sidecarAuthlogClass)
+	store, err := self.sidecar.instance.Store(&networkId).Directory(headCheckStopDirectory(storeRef), sidecarAuthlogClass)
 	if err != nil {
 		return nil, err
 	}
@@ -657,10 +696,13 @@ func (self *pageWitness) stopState(identity *SidecarIdentity) (*HeadStopState, e
 	if err != nil {
 		return nil, err
 	}
+	if fork := sources.fork(); fork != nil {
+		stop.ReportFork(*fork)
+	}
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed {
+		if self.closed || (self.generation != nil && (self.generation != env || env.Ctx.Err() != nil)) {
 			return false
 		}
 		if self.removeStatus == nil {
@@ -674,11 +716,15 @@ func (self *pageWitness) stopState(identity *SidecarIdentity) (*HeadStopState, e
 		stop.Close()
 		return nil, ErrSidecarClosed
 	}
-	if fork := sources.fork(); fork != nil {
-		// a fork the follower found before this state ran stops sealing from its start
-		stop.ReportFork(*fork)
-	}
 	return stop, nil
+}
+
+// The same local log keeps its stops through promotion or holder replacement. Hosted retains its existing location.
+func headCheckStopDirectory(storeRef StorageStoreRef) string {
+	if storageRefHosted(storeRef) {
+		return sidecarAuthlogDirectoryName
+	}
+	return fmt.Sprintf("%s-local-%x", sidecarAuthlogDirectoryName, storeRef.GenesisSha256)
 }
 
 // Asks the running generation's transport for a round. Never blocks.
@@ -716,29 +762,30 @@ func (self *pageWitness) close() {
 	}
 }
 
-// The stop for the selected store, and whether a former store's transport is still in place.
-func (self *pageWitness) currentStop() (stop *HeadStopState, stale bool) {
-	stop, storeRef := func() (*HeadStopState, StorageStoreRef) {
+// The stop for the selected store, and whether sealing must wait for the current generation to load and attach it.
+func (self *pageWitness) currentStop() (stop *HeadStopState, pending bool) {
+	stop, storeRef, ready := func() (*HeadStopState, StorageStoreRef, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed {
-			return nil, StorageStoreRef{}
+			return nil, StorageStoreRef{}, false
 		}
-		return self.stop, self.stopStore
+		ready := self.subprotocol != nil && self.generation != nil && self.generation.Ctx.Err() == nil
+		return self.stop, self.stopStore, ready
 	}()
 	if self.sources.storeRef != nil {
 		currentStore := self.sources.storeRef()
 		if self.localOnly && storageRefHosted(currentStore) {
 			return nil, false
 		}
-		if stop != nil && !headCheckStoreMatches(storeRef, currentStore) {
+		if stop == nil || !headCheckStoreMatches(storeRef, currentStore) {
 			return nil, true
 		}
 	}
 	if stop != nil && stop.ctx.Err() != nil {
 		return nil, true
 	}
-	return stop, false
+	return stop, self.sources.storeRef != nil && !ready
 }
 
 // The newest consistent witness for the selected store.
@@ -759,8 +806,8 @@ func (self *pageWitness) Unverified() [][]byte {
 
 // Sealing queries use the selected store's stop state. A transport bound to a former store cannot clear sealing.
 func (self *pageWitness) SealAllowed(groupId Id) error {
-	stop, stale := self.currentStop()
-	if stale {
+	stop, pending := self.currentStop()
+	if pending {
 		return errPageWitnessNoReplica
 	}
 	if stop != nil {

@@ -7,15 +7,26 @@ import "context"
 
 // Registers the network follower for every local client generation.
 func (self *Sidecar) attachConfigFollower(follower *SidecarConfigFollower) (func(), error) {
-	removeFollower, err := self.AddComponent(follower)
-	if err != nil || follower.args.HeadCheckClients == nil || self.PageConnect() != nil {
-		return removeFollower, err
+	var witness *pageWitness
+	page := false
+	if self.settings.Connect != nil {
+		_, page = self.settings.Connect.Platform.(*pageConnectPlatform)
 	}
-	if _, page := self.settings.Connect.Platform.(*pageConnectPlatform); page {
+	if follower.args.HeadCheckClients != nil && !page && self.PageConnect() == nil {
+		witness = newPageWitness(follower.ctx, self, newPageWitnessSources(self), DefaultPageWitnessSettings())
+		witness.localOnly = true
+		witness.installSealingGuard()
+	}
+	removeFollower, err := self.AddComponent(follower)
+	if err != nil {
+		if witness != nil {
+			witness.close()
+		}
+		return nil, err
+	}
+	if witness == nil {
 		return removeFollower, nil
 	}
-	witness := newPageWitness(follower.ctx, self, newPageWitnessSources(self), DefaultPageWitnessSettings())
-	witness.localOnly = true
 	removeWitness, err := self.AddComponent(&nativeStoreHeadCheck{witness: witness})
 	if err != nil {
 		witness.close()

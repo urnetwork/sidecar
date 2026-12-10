@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -552,6 +553,7 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	witness := newPageWitness(t.Context(), running, newPageWitnessSources(running), DefaultPageWitnessSettings())
 	t.Cleanup(witness.close)
 	identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+	env := &SidecarEnv{Identity: identity}
 	tracker := running.storeTracker()
 	setStore := func(digest byte) {
 		tracker.stateLock.Lock()
@@ -559,31 +561,32 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 		tracker.inUse = StorageStoreRef{Mode: StorageModeIsland, HolderId: &identity.SidecarId, GenesisSha256: bytes.Repeat([]byte{digest}, 32)}
 	}
 	setStore(1)
-	first, err := witness.stopState(identity)
+	first, err := witness.stopState(env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	groupId := NewId()
 	first.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: groupId})
-	if err := witness.SealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
+	if err := first.SealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
 		t.Fatalf("first store's fork: %v", err)
 	}
 	setStore(2)
 	if err := witness.SealAllowed(groupId); !errors.Is(err, errPageWitnessNoReplica) {
 		t.Fatalf("old store still judged sealing: %v", err)
 	}
-	second, err := witness.stopState(identity)
+	second, err := witness.stopState(env)
 	if err != nil || second == first {
 		t.Fatalf("second store did not start its own state: %v", err)
 	}
-	if err := witness.SealAllowed(groupId); err != nil {
+	if err := second.SealAllowed(groupId); err != nil {
 		t.Fatalf("the first store's fork stopped the second store: %v", err)
 	}
 	setStore(1)
-	if _, err := witness.stopState(identity); err != nil {
+	first, err = witness.stopState(env)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := witness.SealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
+	if err := first.SealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
 		t.Fatalf("the first store's persisted fork was lost: %v", err)
 	}
 	// The same native component must leave existing hosted behavior in place after a return to hosted storage.
@@ -591,10 +594,128 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	tracker.stateLock.Lock()
 	tracker.inUse = StorageStoreRef{Mode: StorageModeHosted}
 	tracker.stateLock.Unlock()
-	if _, err := witness.stopState(identity); !errors.Is(err, errPageWitnessNoReplica) {
+	if _, err := witness.stopState(env); !errors.Is(err, errPageWitnessNoReplica) {
 		t.Fatalf("the native witness attached to hosted storage: %v", err)
 	}
 	if err := witness.SealAllowed(groupId); err != nil {
 		t.Fatalf("the native store's stop reached hosted storage: %v", err)
+	}
+}
+
+// Signals when the generation has attempted to open its persisted stops.
+type testHeadCheckOpenLog struct {
+	Logger
+	errors chan error
+}
+
+func (self *testHeadCheckOpenLog) Warningf(format string, args ...any) {
+	if format == "[headcheck]could not attach to the current store: %s" {
+		select {
+		case self.errors <- args[0].(error):
+		default:
+		}
+	}
+}
+
+// The normal attach denies sealing until the promoted log's prior stop has been restored on that generation.
+func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
+	for _, corrupt := range []bool{false, true} {
+		name := "persisted fork"
+		if corrupt {
+			name = "failed reopen"
+		}
+		t.Run(name, func(t *testing.T) {
+			instance, enrollment := newTestEnrolledInstance(t)
+			log := &testHeadCheckOpenLog{Logger: NewNoopLogger(), errors: make(chan error, 1)}
+			settings := DefaultSidecarSettings()
+			settings.Log = log
+			running := newSidecarBase(&testSidecarHost{}, settings)
+			running.instance = instance
+			identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+			island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &identity.SidecarId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+			selected := NewMonitorValue(island)
+			sources := newPageWitnessSources(running)
+			sources.storeRef = selected.Value
+			initial := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
+			defer initial.close()
+			initial.localOnly = true
+			stop, err := initial.stopState(&SidecarEnv{Identity: identity})
+			if err != nil {
+				t.Fatal(err)
+			}
+			groupId := NewId()
+			stop.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: groupId})
+			initial.close()
+
+			promoted := island.clone()
+			promoted.Mode = StorageModeNetwork
+			selected.Set(promoted)
+			if corrupt {
+				func() {
+					store, err := instance.Store(&identity.NetworkId).Directory(headCheckStopDirectory(promoted), sidecarAuthlogClass)
+					if err != nil {
+						t.Fatal(err)
+					}
+					writer, err := store.Create(headStopFileName)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer writer.Close()
+					if _, err := writer.Write([]byte("{")); err != nil {
+						t.Fatal(err)
+					}
+					if err := writer.Commit(); err != nil {
+						t.Fatal(err)
+					}
+				}()
+			}
+			world := newTestHeadCheckWorldOf(t, 10)
+			peerIdentity := newTestRpcIdentity()
+			world.pair.authority.admit(peerIdentity.sidecarId, peerIdentity.identitySeed, nil)
+			generation := world.pair.add(peerIdentity, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			env := &SidecarEnv{Ctx: ctx, Identity: identity, Subprotocol: generation.subprotocol, SidecarApi: &SidecarApi{}}
+			witness := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
+			defer witness.close()
+			witness.localOnly = true
+			func() {
+				witness.startLock.Lock()
+				defer witness.startLock.Unlock()
+				if err := witness.attach(env); err != nil {
+					t.Fatal(err)
+				}
+				if err := running.headSealAllowed(groupId); !errors.Is(err, errPageWitnessNoReplica) {
+					t.Fatalf("sealing while the stop was still opening: %v", err)
+				}
+			}()
+			if corrupt {
+				waitCtx, stopWait := context.WithTimeout(t.Context(), testPageTimeout)
+				defer stopWait()
+				select {
+				case err := <-log.errors:
+					if !errors.Is(err, errHeadStopDocument) {
+						t.Fatal(err)
+					}
+				case <-waitCtx.Done():
+					t.Fatal("the witness did not report its reopen failure")
+				}
+				if err := running.headSealAllowed(groupId); !errors.Is(err, errPageWitnessNoReplica) {
+					t.Fatalf("sealing after reopen failed: %v", err)
+				}
+				return
+			}
+			awaitTestPage(t, "the promoted witness restored its state", witness.joinedCount, func(count int) bool { return count == 1 })
+			if err := running.headSealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
+				t.Fatalf("the island's fork did not survive promotion and restart: %v", err)
+			}
+			if err := running.headSealAllowed(NewId()); err != nil {
+				t.Fatalf("the restored generation still blocked an unaffected group: %v", err)
+			}
+			cancel()
+			if err := running.headSealAllowed(NewId()); !errors.Is(err, errPageWitnessNoReplica) {
+				t.Fatalf("sealing continued when the generation ended: %v", err)
+			}
+		})
 	}
 }

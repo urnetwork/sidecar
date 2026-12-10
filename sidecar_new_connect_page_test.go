@@ -1059,7 +1059,7 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 		fork:      func() *HeadFork { return nil },
 	}
 	witness := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
-	if _, err := witness.stopState(&SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}); err != nil {
+	if _, err := witness.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := running.headSealAllowed(groupId); err != nil {
@@ -1085,13 +1085,13 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 	}
 	held := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
 	defer held.close()
-	if _, err := held.stopState(&SidecarIdentity{NetworkId: otherEnrollment.networkId, SidecarId: otherEnrollment.sidecarId}); err != nil {
+	if _, err := held.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: otherEnrollment.networkId, SidecarId: otherEnrollment.sidecarId}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := running.headSealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
 		t.Errorf("a fork held from before: %v", err)
 	}
-	if _, err := witness.stopState(&SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}); !errors.Is(err, ErrSidecarClosed) {
+	if _, err := witness.stopState(&SidecarEnv{Identity: &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}}); !errors.Is(err, ErrSidecarClosed) {
 		t.Errorf("a closed witness: %v", err)
 	}
 }
