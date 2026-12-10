@@ -432,8 +432,7 @@ func (self *evsQueue) changed() {
 	}
 }
 
-// Reads the queue once: its key, made where the queue is new; the waiting changes, dropping one a kill left filling
-// with the content it kept, and the indexes rebuilt from them; and the ended ones, those past QueueOutcomeKeep pruned.
+// Loads the queue, completing interrupted writes and rebuilding its indexes before delivery can resume.
 func (self *evsQueue) loadWithLock() error {
 	if self.loaded {
 		return nil
@@ -457,17 +456,23 @@ func (self *evsQueue) loadWithLock() error {
 	if err != nil {
 		return err
 	}
+	ended, err := store.List(evsQueueEndedPrefix)
+	if err != nil {
+		return err
+	}
 	waiting := int64(0)
 	lastSeq := uint64(0)
+	var holderId *Id
+	var holder string
+	reindex := false
 	for _, entry := range entries {
 		record, err := self.readRecord(store, entry.Name)
 		if err != nil {
 			return err
 		}
+		lastSeq = max(lastSeq, record.Seq)
 		if record.Filling {
-			// a kill between the record and its content: the caller heard nothing, and nothing of it stays
-			self.dropContent(record)
-			if err := store.Remove(entry.Name); err != nil {
+			if err := self.removeWaitingWithLock(store, record); err != nil {
 				return err
 			}
 			continue
@@ -475,20 +480,34 @@ func (self *evsQueue) loadWithLock() error {
 		if self.key == nil {
 			return fmt.Errorf("%w: a change kept with no key", ErrEvsQueueInvalid)
 		}
+		outcomeName := evsQueueEndedName(record.QueueId)
+		if _, found := slices.BinarySearchFunc(ended, outcomeName, func(entry SidecarStoreEntry, name string) int {
+			return cmp.Compare(entry.Name, name)
+		}); found {
+			// The outcome committed before a kill or error could finish removing the waiting record.
+			outcome, err := self.readRecord(store, outcomeName)
+			if err != nil {
+				return err
+			}
+			if outcome.Seq != record.Seq || outcome.QueueId != record.QueueId || outcome.State == EvsQueueWaiting {
+				return fmt.Errorf("%w: the outcome of change %s", ErrEvsQueueInvalid, record.QueueId)
+			}
+			if err := self.finishWithLock(store, outcome); err != nil {
+				return err
+			}
+			reindex = true
+			continue
+		}
 		waiting += 1
-		lastSeq = max(lastSeq, record.Seq)
 		if record.HolderId != nil {
-			self.holderId, self.holder = record.HolderId, record.Holder
+			holderId, holder = record.HolderId, record.Holder
 		}
 		if err := self.indexWithLock(store, record); err != nil {
 			return err
 		}
 	}
-	ended, err := store.List(evsQueueEndedPrefix)
-	if err != nil {
-		return err
-	}
 	now := self.client.clock.Now()
+	conflicts, refused := 0, 0
 	for _, entry := range ended {
 		record, err := self.readRecord(store, entry.Name)
 		if err != nil {
@@ -503,9 +522,9 @@ func (self *evsQueue) loadWithLock() error {
 		lastSeq = max(lastSeq, record.Seq)
 		switch record.State {
 		case EvsQueueConflict:
-			self.conflicts += 1
+			conflicts += 1
 		case EvsQueueRefused:
-			self.refused += 1
+			refused += 1
 		}
 	}
 	// a path index naming a change that no longer waits: the kill fell between its end and the index's write
@@ -529,16 +548,36 @@ func (self *evsQueue) loadWithLock() error {
 		if note.QueueId == nil {
 			continue
 		}
-		if _, err := self.readRecord(store, evsQueueWaitingName(note.Seq)); errors.Is(err, ErrSidecarStoreAbsent) {
+		record, err := self.readRecord(store, evsQueueWaitingName(note.Seq))
+		switch {
+		case errors.Is(err, ErrSidecarStoreAbsent), err == nil && record.QueueId != *note.QueueId:
 			note.QueueId, note.Seq = nil, 0
 			if err := self.writePathNote(store, entry.Name, note); err != nil {
 				return err
 			}
-		} else if err != nil {
+			reindex = true
+		case err != nil:
 			return err
 		}
 	}
+	if reindex {
+		// An index that named a removed record may have hidden an earlier waiting change.
+		for _, entry := range entries {
+			record, err := self.readRecord(store, entry.Name)
+			if errors.Is(err, ErrSidecarStoreAbsent) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if err := self.indexWithLock(store, record); err != nil {
+				return err
+			}
+		}
+	}
 	self.lastSeq = lastSeq
+	self.holderId, self.holder = holderId, holder
+	self.conflicts, self.refused = conflicts, refused
 	self.waitingCount.Store(waiting)
 	self.loaded = true
 	self.loadedOnce.Store(true)
@@ -773,6 +812,12 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 			write.IfVersion = self.knownVersion(ctx, repo, refName, args.Path, note)
 		}
 		seq, queueId := self.nextWithLock()
+		if input.content != nil {
+			write.Content, err = self.contentManifest(queueId, input.content)
+			if err != nil {
+				return nil, err
+			}
+		}
 		record := &evsQueueRecord{
 			Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindFile, RepoId: repo.repoId,
 			RefName: args.RefName, Writes: []*evsQueueWrite{write}, EffectKey: args.EffectKey, AgentId: args.AgentId,
@@ -780,27 +825,12 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 			Filling: true, Attempts: input.attempts, State: EvsQueueWaiting,
 		}
 		self.noteHolderWithLock(record, input.offline)
-		if err := self.writeRecord(store, record); err != nil {
-			return nil, err
-		}
-		if input.content != nil {
-			content, err := self.keepContent(repo.repoId, queueId, input.content)
-			if err != nil {
-				self.dropContent(record)
-				store.Remove(evsQueueWaitingName(seq))
-				return nil, err
+		return self.stageWithLock(store, record, func() error {
+			if write.Content == nil {
+				return nil
 			}
-			write.Content = content
-		}
-		record.Filling = false
-		if err := self.writeRecord(store, record); err != nil {
-			return nil, err
-		}
-		if err := self.indexWithLock(store, record); err != nil {
-			return nil, err
-		}
-		count := self.waitingCount.Add(1)
-		return &EvsQueued{QueueId: queueId, Count: int(count)}, nil
+			return self.keepContentChunks(repo.repoId, queueId, input.content, write.Content)
+		})
 	}()
 	if err != nil || queued == nil {
 		return nil, err
@@ -841,30 +871,19 @@ func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput)
 			return nil, err
 		}
 		seq, queueId := self.nextWithLock()
+		body, err := self.contentManifest(queueId, input.body)
+		if err != nil {
+			return nil, err
+		}
 		record := &evsQueueRecord{
 			Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindDeposit, RepoId: repo.repoId,
-			Deposit: input.request, EffectKey: input.args.EffectKey, MadeMs: self.client.clock.Now().UnixMilli(),
+			Body: body, Deposit: input.request, EffectKey: input.args.EffectKey, MadeMs: self.client.clock.Now().UnixMilli(),
 			Filling: true, State: EvsQueueWaiting,
 		}
 		self.noteHolderWithLock(record, input.offline)
-		if err := self.writeRecord(store, record); err != nil {
-			return nil, err
-		}
-		body, err := self.keepContent(repo.repoId, queueId, input.body)
-		if err != nil {
-			self.dropContent(record)
-			store.Remove(evsQueueWaitingName(seq))
-			return nil, err
-		}
-		record.Body, record.Filling = body, false
-		if err := self.writeRecord(store, record); err != nil {
-			return nil, err
-		}
-		if err := self.indexWithLock(store, record); err != nil {
-			return nil, err
-		}
-		count := self.waitingCount.Add(1)
-		return &EvsQueued{QueueId: queueId, Count: int(count)}, nil
+		return self.stageWithLock(store, record, func() error {
+			return self.keepContentChunks(repo.repoId, queueId, input.body, body)
+		})
 	}()
 	if err != nil || queued == nil {
 		return nil, err
@@ -872,6 +891,37 @@ func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput)
 	self.wakeDelivery()
 	self.changed()
 	return &EvsDepositResult{Queued: queued}, nil
+}
+
+// Publishes a waiting record once its content is durable. The filling record names every chunk before any is written.
+func (self *evsQueue) stageWithLock(store SidecarStore, record *evsQueueRecord, keep func() error) (*EvsQueued, error) {
+	err := self.writeRecord(store, record)
+	if err == nil && keep != nil {
+		err = keep()
+	}
+	if err != nil {
+		self.loaded = false
+		self.wakeDelivery()
+		return nil, errors.Join(err, self.removeWaitingWithLock(store, record))
+	}
+	return self.publishWithLock(store, record)
+}
+
+// Commits a staged change and returns the answer for its caller once its content is durable.
+func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord) (*EvsQueued, error) {
+	record.Filling = false
+	if err := self.writeRecord(store, record); err != nil {
+		self.loaded = false
+		self.wakeDelivery()
+		return nil, err
+	}
+	if err := self.indexWithLock(store, record); err != nil {
+		// The record has committed. Recover its derived indexes before the next queue operation.
+		self.loaded = false
+		self.client.log.Warningf("[evs]the write queue's index of change %s: %v", record.QueueId, err)
+	}
+	count := self.waitingCount.Add(1)
+	return &EvsQueued{QueueId: record.QueueId, Count: int(count)}, nil
 }
 
 // The holder a record waits for: the refusal's, else the one the queue last heard, else the store's.
@@ -945,11 +995,13 @@ func (self *evsQueue) noteWritten(repoId Id, refName []byte, path string, versio
 	}
 }
 
-// Keeps content in the cache as the queue's chunks, pinned (the file header's content row): two passes over the blob,
-// one to name each chunk and hash the whole, one to keep it.
-func (self *evsQueue) keepContent(repoId Id, queueId Id, content *Blob) (*evsQueueContent, error) {
-	chunkByteCount := max(self.client.settings.QueueChunkByteCount, 1)
-	chunkByteCount = min(chunkByteCount, EvsSegmentMaxByteCount-evsQueueChunkPrefixByteCount)
+func (self *evsQueue) chunkByteCount() int64 {
+	return min(max(self.client.settings.QueueChunkByteCount, 1), EvsSegmentMaxByteCount-evsQueueChunkPrefixByteCount)
+}
+
+// Names every chunk and hashes the whole blob before the filling record is written.
+func (self *evsQueue) contentManifest(queueId Id, content BlobSource) (*evsQueueContent, error) {
+	chunkByteCount := self.chunkByteCount()
 	kept := &evsQueueContent{Size: content.Size()}
 	whole := sha256.New()
 	for offset, index := int64(0), uint32(0); offset < content.Size(); offset, index = offset+chunkByteCount, index+1 {
@@ -958,17 +1010,36 @@ func (self *evsQueue) keepContent(repoId Id, queueId Id, content *Blob) (*evsQue
 		digest := sha256.New()
 		digest.Write(prefix)
 		if _, err := io.Copy(io.MultiWriter(digest, whole), io.NewSectionReader(content, offset, byteCount)); err != nil {
-			return kept, err
+			return nil, err
 		}
-		segmentId := digest.Sum(nil)
-		kept.Chunks = append(kept.Chunks, segmentId)
-		source := io.MultiReader(bytes.NewReader(prefix), io.NewSectionReader(content, offset, byteCount))
-		if err := self.client.cacheQueuedSegment(repoId, segmentId, source, int64(len(prefix))+byteCount); err != nil {
-			return kept, err
-		}
+		kept.Chunks = append(kept.Chunks, digest.Sum(nil))
 	}
 	kept.Sha256 = whole.Sum(nil)
 	return kept, nil
+}
+
+// Keeps content for composed writes, returning the manifest so their staged record can retain it.
+func (self *evsQueue) keepContent(repoId Id, queueId Id, blob *Blob) (*evsQueueContent, error) {
+	content, err := self.contentManifest(queueId, blob)
+	if err != nil {
+		return nil, err
+	}
+	return content, self.keepContentChunks(repoId, queueId, blob, content)
+}
+
+// Keeps the named chunks in the cache under the queue pin.
+func (self *evsQueue) keepContentChunks(repoId Id, queueId Id, blob BlobSource, content *evsQueueContent) error {
+	chunkByteCount := self.chunkByteCount()
+	for index, segmentId := range content.Chunks {
+		offset := int64(index) * chunkByteCount
+		byteCount := min(chunkByteCount, blob.Size()-offset)
+		prefix := evsQueueChunkPrefix(queueId, uint32(index))
+		source := io.MultiReader(bytes.NewReader(prefix), io.NewSectionReader(blob, offset, byteCount))
+		if err := self.client.cacheQueuedSegment(repoId, segmentId, source, int64(len(prefix))+byteCount); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // A chunk's leading bytes: its change's queue_id, then its index.
@@ -976,9 +1047,8 @@ func evsQueueChunkPrefix(queueId Id, index uint32) []byte {
 	return binary.BigEndian.AppendUint32(bytes.Clone(queueId[:]), index)
 }
 
-// Takes a record's content out of the cache, each chunk where it is held. A failure only logs: what stays is clean
-// once unpinned, and evicted as any other.
-func (self *evsQueue) dropContent(record *evsQueueRecord) {
+// Removes a record's staged chunks from the cache.
+func (self *evsQueue) dropContent(record *evsQueueRecord) error {
 	contents := []*evsQueueContent{record.Body}
 	for _, write := range record.Writes {
 		contents = append(contents, write.Content)
@@ -987,7 +1057,7 @@ func (self *evsQueue) dropContent(record *evsQueueRecord) {
 	cache.lock.Lock()
 	defer cache.lock.Unlock()
 	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
-		return
+		return err
 	}
 	for _, content := range contents {
 		if content == nil {
@@ -996,13 +1066,19 @@ func (self *evsQueue) dropContent(record *evsQueueRecord) {
 		for _, segmentId := range content.Chunks {
 			name := evsCacheSegmentName(segmentId)
 			if err := cache.removeWithLock(record.RepoId, name, cache.objectPage(record.RepoId, name)); err != nil {
-				self.client.log.Warningf("[evs]a queued change's content in repo %s stays: %v", record.RepoId, err)
-				if err := cache.unpinWithLock(record.RepoId, []string{name}, EvsCachePinQueued); err != nil {
-					self.client.log.Warningf("[evs]a queued change's content in repo %s stays pinned: %v", record.RepoId, err)
-				}
+				return err
 			}
 		}
 	}
+	return nil
+}
+
+// Removes a waiting record after its cache chunks have been removed, so cleanup can be retried after a failure.
+func (self *evsQueue) removeWaitingWithLock(store SidecarStore, record *evsQueueRecord) error {
+	if err := self.dropContent(record); err != nil {
+		return err
+	}
+	return store.Remove(evsQueueWaitingName(record.Seq))
 }
 
 // A queued content as a stream: each chunk read from the cache in turn, its leading bytes and its segment id checked
@@ -1113,6 +1189,9 @@ func (self *evsQueue) oldest() (*evsQueueRecord, error) {
 	if err := self.loadWithLock(); err != nil {
 		return nil, err
 	}
+	if self.waitingCount.Load() == 0 {
+		return nil, nil
+	}
 	store, err := self.store()
 	if err != nil {
 		return nil, err
@@ -1148,9 +1227,11 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		record.Attempts = nil
 		record.EndedMs = self.client.clock.Now().UnixMilli()
 		if err := self.writeRecord(store, record); err != nil {
+			self.loaded = false
 			return err
 		}
-		if err := store.Remove(evsQueueWaitingName(record.Seq)); err != nil {
+		if err := self.finishWithLock(store, record); err != nil {
+			self.loaded = false
 			return err
 		}
 		self.waitingCount.Add(-1)
@@ -1160,31 +1241,37 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		case EvsQueueRefused:
 			self.refused += 1
 		}
-		for i, write := range record.Writes {
-			name := self.pathName(record.RepoId, record.RefName, write.Path)
-			note, err := self.pathNote(store, name)
-			if err != nil {
-				return err
-			}
-			if note.QueueId != nil && *note.QueueId == record.QueueId {
-				note.QueueId, note.Seq = nil, 0
-			}
-			if record.State == EvsQueueCommitted && i < len(record.PathVersions) {
-				version := record.PathVersions[i]
-				note.Written, note.WrittenRemoved = &version, write.Remove
-			}
-			if err := self.writePathNote(store, name, note); err != nil {
-				return err
-			}
-		}
 		return nil
 	}()
 	if err != nil {
 		return err
 	}
-	self.dropContent(record)
 	self.changed()
 	return nil
+}
+
+// Finishes a durable outcome. The waiting record is removed last so restart can repeat unfinished cleanup.
+func (self *evsQueue) finishWithLock(store SidecarStore, record *evsQueueRecord) error {
+	for i, write := range record.Writes {
+		name := self.pathName(record.RepoId, record.RefName, write.Path)
+		note, err := self.pathNote(store, name)
+		if err != nil {
+			return err
+		}
+		if note.QueueId != nil && *note.QueueId == record.QueueId {
+			note.QueueId, note.Seq = nil, 0
+		}
+		if record.State == EvsQueueCommitted && i < len(record.PathVersions) {
+			version := record.PathVersions[i]
+			if note.Written == nil || *note.Written <= version {
+				note.Written, note.WrittenRemoved = &version, write.Remove
+			}
+		}
+		if err := self.writePathNote(store, name, note); err != nil {
+			return err
+		}
+	}
+	return self.removeWaitingWithLock(store, record)
 }
 
 // An ended change by its queue_id, nil where none is kept.

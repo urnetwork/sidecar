@@ -37,6 +37,10 @@ func (self *EvsRepo) queuedRecord(refName []byte, path string) (*evsQueueRecord,
 	queue := self.client.writeQueue()
 	queue.lock.Lock()
 	defer queue.lock.Unlock()
+	return self.queuedRecordWithLock(queue, refName, path)
+}
+
+func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path string) (*evsQueueRecord, int, error) {
 	if err := queue.loadWithLock(); err != nil {
 		return nil, 0, err
 	}
@@ -71,12 +75,28 @@ func (self *EvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.W
 		// a ref by id or a version by number names the holder's history, which no queued change is part of
 		return self.ReadHead(ctx, args, out)
 	}
-	record, count, err := self.queuedRecord(args.RefName, args.Path)
+	info, blob, err := self.queuedContent(args)
 	if err != nil {
 		return nil, err
 	}
-	if record == nil {
+	if blob == nil {
 		return self.ReadHead(ctx, args, out)
+	}
+	defer blob.Close()
+	if _, err := io.Copy(out, blob.Reader()); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+// Takes a verified snapshot of queued content while delivery cannot remove its chunks.
+func (self *EvsRepo) queuedContent(args *EvsReadArgs) (*EvsFileInfo, *Blob, error) {
+	queue := self.client.writeQueue()
+	queue.lock.Lock()
+	defer queue.lock.Unlock()
+	record, count, err := self.queuedRecordWithLock(queue, args.RefName, args.Path)
+	if err != nil || record == nil {
+		return nil, nil, err
 	}
 	var write *evsQueueWrite
 	for _, queued := range record.Writes {
@@ -85,27 +105,23 @@ func (self *EvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.W
 		}
 	}
 	if write == nil {
-		return nil, fmt.Errorf("%w: a queued change that does not write its path", ErrEvsQueueInvalid)
+		return nil, nil, fmt.Errorf("%w: a queued change that does not write its path", ErrEvsQueueInvalid)
 	}
 	info := &EvsFileInfo{Path: args.Path, Mode: write.Mode, Queued: &EvsQueued{QueueId: record.QueueId, Count: count}}
 	if write.Remove {
-		return nil, fmt.Errorf("%w: removed by queued change %s", ErrEvsPathAbsent, EvsQueuedBase(record.QueueId))
+		return nil, nil, fmt.Errorf("%w: removed by queued change %s", ErrEvsPathAbsent, EvsQueuedBase(record.QueueId))
 	}
 	if write.Content == nil {
-		return nil, fmt.Errorf("%w: a queued write with no content", ErrEvsQueueContent)
+		return nil, nil, fmt.Errorf("%w: a queued write with no content", ErrEvsQueueContent)
 	}
 	if 0 < args.MaxByteCount && args.MaxByteCount < write.Content.Size {
-		return nil, fmt.Errorf("%w: %d bytes queued, past %d", ErrEvsReadTooLarge, write.Content.Size, args.MaxByteCount)
+		return nil, nil, fmt.Errorf("%w: %d bytes queued, past %d", ErrEvsReadTooLarge, write.Content.Size, args.MaxByteCount)
 	}
 	// checked whole into a blob before a byte goes out, as an online read releases nothing unchecked
-	blob, err := self.client.writeQueue().contentBlob(self.repoId, record.QueueId, write.Content, self.client.newBlobBudget())
+	blob, err := queue.contentBlob(self.repoId, record.QueueId, write.Content, self.client.newBlobBudget())
 	if err != nil {
-		return nil, err
-	}
-	defer blob.Close()
-	if _, err := io.Copy(out, blob.Reader()); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	info.Size = uint64(write.Content.Size)
-	return info, nil
+	return info, blob, nil
 }

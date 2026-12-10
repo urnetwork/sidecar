@@ -101,7 +101,7 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 			client.log.Infof("[evs]the write queue's round: %v", err)
 		}
 		var retry <-chan time.Time
-		if 0 < queue.waitingCount.Load() {
+		if err != nil || 0 < queue.waitingCount.Load() {
 			retry = client.clock.After(client.settings.QueueRetryInterval)
 		}
 		select {
@@ -118,20 +118,17 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 func (self *evsQueue) deliverRound(ctx context.Context) error {
 	self.deliverLock.Lock()
 	defer self.deliverLock.Unlock()
-	if self.client.QueueCount() == 0 {
-		return nil
+	record, err := self.oldest()
+	if err != nil || record == nil {
+		return err
 	}
 	if first := self.client.args.QueueFirst; first != nil {
 		if err := first(ctx); err != nil {
 			return fmt.Errorf("%w: %w", errEvsQueueFirst, err)
 		}
 	}
-	for {
+	for record != nil {
 		if err := ctx.Err(); err != nil {
-			return err
-		}
-		record, err := self.oldest()
-		if err != nil || record == nil {
 			return err
 		}
 		if record.Filling {
@@ -141,7 +138,12 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 		if err := self.deliver(ctx, record); err != nil {
 			return err
 		}
+		record, err = self.oldest()
+		if err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // Delivers one change, ending it, or answers why it stays.
@@ -369,11 +371,15 @@ func (self *evsQueue) judgeAttempt(ctx context.Context, repo *EvsRepo, attempt *
 	if err != nil {
 		return evsQueueOutcomePending, 0, err
 	}
+	if len(attempt.BaseChain) != 32 {
+		return evsQueueOutcomePending, 0, fmt.Errorf("%w: an attempt's base chain", ErrEvsQueueInvalid)
+	}
+	from, chain := attempt.BaseVersion, [32]byte(attempt.BaseChain)
+	if head.Version < from || head.Version == from && head.Chain != chain {
+		return evsQueueOutcomePending, 0, fmt.Errorf("%w: the head does not include the attempt's base", ErrEvsChainBroken)
+	}
 	if attempt.BaseVersion < head.Version {
-		if len(attempt.BaseChain) != 32 {
-			return evsQueueOutcomePending, 0, fmt.Errorf("%w: an attempt's base chain", ErrEvsQueueInvalid)
-		}
-		from, chain := attempt.BaseVersion, [32]byte(attempt.BaseChain)
+		var committed uint64
 		walkCount := uint64(max(self.client.settings.QueueResolveWalkCount, 1))
 		for from < head.Version {
 			// a page at a time, so a long wait's history is never held whole
@@ -392,8 +398,9 @@ func (self *evsQueue) judgeAttempt(ctx context.Context, repo *EvsRepo, attempt *
 				if !bytes.Equal(statement.Statement.Sha256[:], attempt.StatementSha256) {
 					// a statement under this device's push id that is not the one it kept: one push id signed twice
 					self.client.alarm(repo.repoId, attempt.RefId, SidecarEvsAlarmTamper, "", nil)
+					return evsQueueOutcomePending, 0, fmt.Errorf("%w: the statement for a queued attempt has changed", ErrEvsChainBroken)
 				}
-				return evsQueueOutcomeCommitted, statement.Version, nil
+				committed = statement.Version
 			}
 			last := walked[len(walked)-1]
 			from, chain = last.Version, last.Chain
@@ -401,6 +408,9 @@ func (self *evsQueue) judgeAttempt(ctx context.Context, repo *EvsRepo, attempt *
 		if chain != head.Chain {
 			// as walkToHead answers one: nothing is judged on it
 			return evsQueueOutcomePending, 0, fmt.Errorf("%w: the history does not chain to the head", ErrEvsChainBroken)
+		}
+		if committed != 0 {
+			return evsQueueOutcomeCommitted, committed, nil
 		}
 	}
 	bound := evsQueueStatementPostBound

@@ -254,6 +254,53 @@ func TestEvsQueueResolvesAKilledAttemptOnce(t *testing.T) {
 	writer.requireRead(t, "kill/a.txt", []byte("killed once"))
 }
 
+func TestEvsQueueRecoversAFinishedOutcomeBeforeDelivery(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.holder.goAway()
+	firstId := writer.queue(t, "finish/refused.txt", []byte("refused"), 1, func(args *EvsWriteArgs) {
+		args.EffectKey = "refused during delivery"
+	})
+	secondContent := []byte("still waiting")
+	secondId := writer.queue(t, "finish/ready.txt", secondContent, 2, nil)
+
+	queue := writer.test.client.writeQueue()
+	record, err := queue.oldest()
+	if err != nil || record == nil || record.QueueId != firstId {
+		t.Fatalf("the first change: %+v, %v", record, err)
+	}
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a kill after persisting the outcome and before removing the waiting record or its content.
+	record.State, record.Code = EvsQueueRefused, "REPO_DELETED"
+	record.EndedMs = writer.test.clock.Now().UnixMilli()
+	if err := queue.writeRecord(store, record); err != nil {
+		t.Fatal(err)
+	}
+
+	writer.restart(t)
+	client := writer.test.client
+	entry, ok, err := client.QueueLookup("refused during delivery")
+	if err != nil || !ok || entry.State != EvsQueueRefused || entry.Code != "REPO_DELETED" {
+		t.Fatalf("the saved outcome: %+v, %v, %v", entry, ok, err)
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Count != 1 || status.Refused != 1 {
+		t.Fatalf("queue status after restart: %+v, %v", status, err)
+	}
+	if usage, err := client.CacheUsage(); err != nil || usage.QueuedByteCount != int64(evsQueueChunkPrefixByteCount+len(secondContent)) {
+		t.Fatalf("queued content after restart: %+v, %v", usage, err)
+	}
+	writer.holder.comeBack()
+	if err := client.DeliverQueue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, secondId)
+	if got := writer.holder.pushCount(); got != 1 {
+		t.Fatalf("posted %d pushes after restart, want one", got)
+	}
+}
+
 // A change made under one generation is sealed under the one current at its delivery: a REMOVE rotation while the
 // holder was away seals both changes to the new generation.
 func TestEvsQueueSealsToTheGenerationAtDelivery(t *testing.T) {
