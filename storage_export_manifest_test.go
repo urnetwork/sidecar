@@ -176,6 +176,8 @@ func TestStorageExportManifestRefusals(t *testing.T) {
 	for _, line := range []string{
 		"", "a/b", "a/b 1", "a/b 01 " + sha, "a/b -1 " + sha, "a/b +1 " + sha, "a/b 1 " + strings.ToUpper(sha), "a/b 1 " + sha[:62],
 		"nofamily 1 " + sha, "format/x 1 " + sha, "a//b 1 " + sha, "a/b 1 " + sha + " ", "a/b 1  " + sha, "a/b\t1\t" + sha,
+		EvsMigrationPathMapKeyPrefix + "arrival/part 1 " + sha,
+		EvsMovedRefreshKeyPrefix + "arrival/witness 1 " + sha,
 	} {
 		if _, err := ParseStorageExportListLine(line); !errors.Is(err, ErrStorageExportInvalid) {
 			t.Fatalf("line %q: %v", line, err)

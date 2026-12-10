@@ -147,7 +147,7 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 				return
 			}
 		}
-		if merge && !self.registerMergeHead(request, attempt.refId) {
+		if (merge || isMap) && !self.registerMergeHead(request, attempt.refId) {
 			attempt.cancel()
 			return
 		}
@@ -156,7 +156,7 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 			return
 		}
 		outcome := attempt.run()
-		if merge && outcome.committed && isMap {
+		if outcome.committed && isMap {
 			if !self.completeCommittedMigrationPathMap(attempt, outcome) {
 				return
 			}
@@ -185,8 +185,8 @@ func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObj
 	return nil
 }
 
-// An arrival's refs are registered by their heads, including version-zero placeholders. The replay reads
-// repo/ fresh after this create. Any replay able to commit therefore registered before activation closed it.
+// A cross-log replay or a same-log PATH_EPOCH registers its ref, including a version-zero placeholder. The replay
+// checks its arrival again after this create, so any replay able to commit registered before activation closed it.
 func (self *EvsEngine) registerMergeHead(request *EvsRequest, refId sidecar.Id) bool {
 	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
 	if err != nil {

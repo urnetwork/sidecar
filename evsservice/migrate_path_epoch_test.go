@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
-	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -190,11 +189,70 @@ func TestMigratePathMapFencedActivationRepairsPromotion(t *testing.T) {
 	requireMigrationMapPart(t, world.migrateFixture, key, raw)
 }
 
+func TestMigratePathMapSameLogActivationRepairsPromotion(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	commitment := fixture.crossRemove(false)
+	fixture.awaitStepEights()
+	head := fixture.head()
+	parts, mapHash := fixture.mapPartsAt(2, head.Version(), head.Head.GetChain(), []*protocol.EvsPathMove{migrationTestRootMove()})
+	body := fixture.reseedBody(fixture.pathEpochPlan(commitment, mapHash, head.Version(), head.Head.GetChain()))
+	repoId, refId := fixture.check.repoId, fixture.check.refId
+	fixture.arriving()
+	stage := testId("staged same-log map")
+	token := fixture.token(fixture.adminId, "admin")
+	stagePart := func() *httptest.ResponseRecorder {
+		return postMigrationMapPart(fixture, fixture.migrationId, stage, body.GetStatement(), 1, sha256.Sum256(parts[0]), parts[0])
+	}
+	activate := func() *httptest.ResponseRecorder {
+		return fixture.call(token, http.MethodPost, "/activate", nil)
+	}
+	requireRefusal(t, activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+	if reply := stagePart(); reply.Code != http.StatusOK {
+		t.Fatalf("group keying closed the arrival early: %d %s", reply.Code, refusalOf(t, reply).GetCode())
+	}
+	form, err := proto.Marshal(&protocol.GroupForm{RepoId: repoId.Bytes(), GroupId: fixture.check.groupId.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_GROUP_FORM), Body: form})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.cluster.PutIfNoneMatch(t.Context(), evsGkmFormPrefix(repoId)+keyNumber(1), signed, nil); err != nil {
+		t.Fatal(err)
+	}
+	key := PathMapKey(repoId, refId, 2, mapHash, 1)
+	failPromotion := func() {
+		t.Helper()
+		if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: key, Result: sidecartest.FailBeforeApply}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failPromotion()
+	requireRefusal(t, postMigrationMapPush(fixture, stage, body), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	if fixture.head().Version() != head.Version()+1 {
+		t.Fatal("the path epoch was lost before the interrupted promotion")
+	}
+	failPromotion()
+	requireRefusal(t, activate(), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	if state := fixture.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		t.Fatalf("activation opened an arrival with an unfinished path map: %s", state)
+	}
+	if _, err := fixture.cluster.Head(t.Context(), key); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Fatalf("the interrupted part was already public: %v", err)
+	}
+	requireRefusal(t, stagePart(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	if reply := activate(); reply.Code != http.StatusOK {
+		t.Fatalf("activation retry: %d %s", reply.Code, refusalOf(t, reply).GetCode())
+	}
+	requireMigrationMapPart(t, fixture, key, parts[0])
+}
+
 func TestMigratePathMapStagingStaysOutOfStoreExports(t *testing.T) {
 	fixture := newStoreObjectsFixture(t, true, 1, func(*sidecar.Principal) EvsAuthAnswer { return EvsAuthAllowed })
 	cluster := fixture.rawCluster("meta-1")
-	stagedKey := migrationPathMapPrefix + "private/part/1"
-	for _, key := range []string{"a/first", stagedKey, migrationPathMapPrefix + "private/part/2", "z/last"} {
+	private := []string{migrationPathMapPrefix + "private/part/1", migrationPathMapPrefix + "private/part/2", sidecar.EvsMovedRefreshKeyPrefix + "private/witness"}
+	for _, key := range append([]string{"a/first", "z/last"}, private...) {
 		if _, err := cluster.PutIfNoneMatch(t.Context(), key, []byte("fixture bytes"), nil); err != nil {
 			t.Fatal(err)
 		}
@@ -204,11 +262,8 @@ func TestMigratePathMapStagingStaysOutOfStoreExports(t *testing.T) {
 	if len(listed) != 2 || listed[0].GetKey() != "a/first" || listed[1].GetKey() != "z/last" {
 		t.Fatalf("export skipped a visible key or disclosed staging: %v", listed)
 	}
-	for _, item := range listed {
-		if strings.HasPrefix(item.GetKey(), migrationPathMapPrefix) {
-			t.Fatal("staging appeared in the export")
-		}
+	for _, key := range private {
+		requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/store/object/"+key, token, nil), http.StatusNotFound,
+			protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	}
-	requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/store/object/"+stagedKey, token, nil), http.StatusNotFound,
-		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 }

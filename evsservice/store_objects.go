@@ -160,7 +160,7 @@ func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.
 	return reply, nil
 }
 
-// A continuation advances over hidden map staging internally. Only exported keys may become page cursors.
+// A continuation advances over private migration staging internally. Only exported keys may become page cursors.
 func listExportableStoreObjects(ctx context.Context, cluster sidecar.BlobCluster, after string, count int) ([]*sidecar.BlobInfo, bool, error) {
 	visible := []*sidecar.BlobInfo{}
 	for len(visible) < count {
@@ -173,7 +173,7 @@ func listExportableStoreObjects(ctx context.Context, cluster sidecar.BlobCluster
 				return nil, false, ErrEvsRepoBusy
 			}
 			after = info.Key
-			if !strings.HasPrefix(info.Key, migrationPathMapPrefix) {
+			if sidecar.EvsStoreObjectExportable(info.Key) {
 				visible = append(visible, info)
 			}
 		}
@@ -190,7 +190,7 @@ func (self *EvsEngine) serveStoreObject(request *EvsRequest) {
 		return
 	}
 	key := request.Http.PathValue(evsStoreObjectKeyPathValue)
-	if strings.HasPrefix(key, migrationPathMapPrefix) {
+	if !sidecar.EvsStoreObjectExportable(key) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 		return
 	}

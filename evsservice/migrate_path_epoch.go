@@ -21,7 +21,7 @@ import (
 
 // An arrival's unfinished path maps live outside pmap/. Each ready record names a checked map and the exact source
 // statement that committed its hash. Ordinary reads and exports never use or list these staging objects.
-const migrationPathMapPrefix = "migrate-pmap/"
+const migrationPathMapPrefix = sidecar.EvsMigrationPathMapKeyPrefix
 
 var errMigrationPathMapInvalid = errors.New("evs: migration path map does not match its signed commitment")
 
@@ -150,6 +150,17 @@ func (self *EvsEngine) stageMigrationPathMapPart(request *EvsRequest) {
 	if !sameOpenArrival(held.Object, arrival) {
 		request.RefuseRepo(repoStateRefusal(held.Object))
 		return
+	}
+	if !sidecar.EvsRepoMergeArrival(arrival.GetState()) {
+		closed, err := migrationPathMapClosed(request.Ctx, request.Cluster, request.RepoId, arrival)
+		if err != nil {
+			request.Unavailable(nil)
+			return
+		}
+		if closed {
+			request.RefuseRepo(repoStateRefusal(arrival))
+			return
+		}
 	}
 	key := migrationPathMapPartKey(migrationPathMapRoot(request.RepoId, arrival), statement, stage, uint32(part))
 	err = putMigrationPathMapStream(grant.Context(), request.Cluster, key, io.LimitReader(request.Http.Body, byteCount+1), byteCount, [sha256.Size]byte(checksum))
@@ -291,18 +302,12 @@ func (self *EvsEngine) prepareMigrationPathMap(attempt *pushAttempt, stage sidec
 		request.Unavailable(nil)
 		return false
 	}
-	if moved {
-		// The activation fence checks committed membership of these candidates before using any of them.
-		key := root + "ready/" + migrationPathMapSuffix(attempt.statement, stage)
-		err = self.recordVerifiedMigrationPathMap(request, attempt.cluster, key, attempt.statement.Bytes)
-	} else {
-		// A same-log mapper has now passed its historical signature check. Keep ordinary pre-upload ordering,
-		// with the canonical parts present before a PATH_EPOCH can commit or be read after activation.
-		err = self.promoteMigrationPathMap(request, attempt.cluster, checked)
-	}
+	// Before any head CAS, save enough to recover a committed map if promotion or the reply is interrupted.
+	// Both activation fences verify that these candidates committed before using any of them.
+	key := root + "ready/" + migrationPathMapSuffix(attempt.statement, stage)
+	err = self.recordVerifiedMigrationPathMap(request, attempt.cluster, key, attempt.statement.Bytes)
 	if err != nil {
-		request.Unavailable(nil)
-		return false
+		return migrationPathMapWriteFailed(request, err)
 	}
 	reseed.pathMap = checked
 	return true
@@ -319,6 +324,13 @@ func (self *EvsEngine) recordVerifiedMigrationPathMap(request *EvsRequest, clust
 }
 
 var errMigrationPathMapAdmission = errors.New("evs: migration path map write was refused")
+
+func migrationPathMapWriteFailed(request *EvsRequest, err error) bool {
+	if !errors.Is(err, errMigrationPathMapAdmission) {
+		request.Unavailable(nil)
+	}
+	return false
+}
 
 // A checked map's raw ciphertext is promoted a part at a time, verifying the same digest on every retry. Full map
 // validation came first. A cross-log caller also proves the exact committing statement before reaching here.
@@ -369,8 +381,7 @@ func (self *EvsEngine) completeCommittedMigrationPathMap(attempt *pushAttempt, o
 		}
 	}
 	if err := self.promoteMigrationPathMap(request, attempt.cluster, checked); err != nil {
-		request.Unavailable(nil)
-		return false
+		return migrationPathMapWriteFailed(request, err)
 	}
 	return true
 }
@@ -392,8 +403,8 @@ func (self *EvsEngine) committedMigrationMapStatement(ctx context.Context, clust
 	return bytes.Equal(statement.Bytes, wanted.Bytes), nil
 }
 
-// Runs only after the sealed arrival's ref was fenced and its EvsMoved verified against that exact head. It
-// promotes maps whose source statements actually committed on that history. Abandoned candidates stay private.
+// Runs only after the arrival's ref was fenced. For a cross-log arrival its EvsMoved was also verified against
+// that exact head. It promotes maps whose source statements actually committed on the fenced history.
 func (self *EvsEngine) completeFencedMigrationPathMaps(request *EvsRequest, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject, refId sidecar.Id, head *EvsStoredHead) bool {
 	root := migrationPathMapRoot(request.RepoId, arrival)
 	prefix := root + "ready/" + sidecar.EvsKeyId(refId) + "/"
@@ -410,8 +421,7 @@ func (self *EvsEngine) completeFencedMigrationPathMaps(request *EvsRequest, view
 			}
 			after = info.Key
 			if err := self.completeFencedMigrationPathMap(request, view, arrival, refId, head, root, info.Key); err != nil {
-				request.Unavailable(nil)
-				return false
+				return migrationPathMapWriteFailed(request, err)
 			}
 		}
 		if !more {
@@ -456,6 +466,16 @@ func (self *EvsEngine) completeFencedMigrationPathMap(request *EvsRequest, view 
 	if !exact {
 		return errMigrationPathMapInvalid
 	}
+	if view == nil {
+		if self.deps.GateViews == nil {
+			return errMigrationPathMapInvalid
+		}
+		var answer EvsAuthAnswer
+		view, answer = self.deps.GateViews.View(networkIdOf(request.Principal))
+		if answer != EvsAuthAllowed || view == nil {
+			return errMigrationPathMapInvalid
+		}
+	}
 	checked, err := readMigrationPathMap(ctx, cluster, root, statement, stage, view, sidecar.EvsRepoMergeArrival(arrival.GetState()))
 	if err != nil {
 		return err
@@ -467,4 +487,63 @@ func (self *EvsEngine) completeFencedMigrationPathMap(request *EvsRequest, view 
 		self.queueEpochCopy(ctx, request.RepoId, refId, push.GetPathEpoch())
 	}
 	return nil
+}
+
+func migrationPathMapClosedKey(repoId sidecar.Id, arrival *protocol.EvsRepoObject) string {
+	return migrationPathMapRoot(repoId, arrival) + "closed"
+}
+
+func migrationPathMapClosed(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, arrival *protocol.EvsRepoObject) (bool, error) {
+	_, err := cluster.Head(ctx, migrationPathMapClosedKey(repoId, arrival))
+	if errors.Is(err, sidecar.ErrBlobNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Same-log arrivals do not need EvsMoved. They nonetheless close their map replay before activation: every PATH_EPOCH
+// writer registers its ref before checking this marker in step 5. Fencing the registered heads settles in-flight CASes
+// that observed an open arrival, so only actual committed maps are published before the repo opens to ordinary reads.
+func (self *EvsEngine) completeOrdinaryArrivalPathMaps(request *EvsRequest, arrival *protocol.EvsRepoObject) bool {
+	key := migrationPathMapClosedKey(request.RepoId, arrival)
+	if err := self.recordVerifiedMigrationPathMap(request, request.Cluster, key, []byte{1}); err != nil {
+		return migrationPathMapWriteFailed(request, err)
+	}
+	prefix := HeadRepoPrefix(request.RepoId)
+	for after := ""; ; {
+		infos, more, err := request.Cluster.List(request.Ctx, prefix, after, self.settings.ObjectListPageCount)
+		if err != nil || (more && len(infos) == 0) {
+			request.Unavailable(nil)
+			return false
+		}
+		for _, info := range infos {
+			refId, err := parseEvsHexId(strings.TrimPrefix(info.Key, prefix))
+			if err != nil || !strings.HasPrefix(info.Key, prefix) || info.Key <= after {
+				request.Unavailable(nil)
+				return false
+			}
+			after = info.Key
+			// A ref with no candidate registered before the close has no map CAS to settle. This bounds the
+			// extra writes to refs that actually staged a verified PATH_EPOCH.
+			ready := migrationPathMapRoot(request.RepoId, arrival) + "ready/" + sidecar.EvsKeyId(refId) + "/"
+			candidates, _, err := request.Cluster.List(request.Ctx, ready, "", 1)
+			if err != nil {
+				request.Unavailable(nil)
+				return false
+			}
+			if len(candidates) == 0 {
+				continue
+			}
+			head, ok := self.mergeBoundaryHead(request, refId, true)
+			if !ok {
+				return false
+			}
+			if head.Version() != 0 && !self.completeFencedMigrationPathMaps(request, nil, arrival, refId, head) {
+				return false
+			}
+		}
+		if !more {
+			return true
+		}
+	}
 }

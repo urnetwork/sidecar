@@ -159,6 +159,20 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 		request.RefuseRepo(repoStateRefusal(read.Object))
 		return
 	}
+	arrival := read.Object
+	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		ready, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount)
+		if !self.answerTransition(request, err) {
+			return
+		}
+		if !ready {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+			return
+		}
+		if !self.completeOrdinaryArrivalPathMaps(request, arrival) {
+			return
+		}
+	}
 	objectBytes, err := sidecar.MarshalEvsRepoObject(read.Object)
 	if err != nil {
 		request.Unavailable(nil)
@@ -172,8 +186,14 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	groupReady := func() (bool, error) {
 		return evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
 	}
+	decide := decideActivate(groupReady, request.Now())
 	_, err = transitionRepo(grant.Context(), request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
-		func(ctx context.Context, objectByteCount int) context.Context { return ctx }, decideActivate(groupReady, request.Now()))
+		func(ctx context.Context, objectByteCount int) context.Context { return ctx }, func(current *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+			if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING && current.Object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE && !sameOpenArrival(current.Object, arrival) {
+				return nil, repoStateRefusal(current.Object)
+			}
+			return decide(current)
+		})
 	if !self.answerTransition(request, err) {
 		return
 	}
