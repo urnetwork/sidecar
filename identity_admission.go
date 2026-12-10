@@ -65,7 +65,7 @@ func (self *Sidecar) admittedBy(authority SidecarAuthority) bool {
 	if authority == nil || identity == nil {
 		return false
 	}
-	admission := authority.Admission(identity.SidecarId)
+	admission := admissionForKeyHash(authority, identity.SidecarId)
 	if admission == nil || admission.Row == nil || !bytes.Equal(admission.Row.GetSidecarId(), identity.SidecarId.Bytes()) {
 		return false
 	}

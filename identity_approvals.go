@@ -348,7 +348,7 @@ func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarA
 	case 0 < len(item.IdentityPublicKey):
 		identityKeySha256, known = bridge.SigningKeyHash(item.IdentityPublicKey), isSigningKeyLength(item.IdentityPublicKey)
 	case item.SidecarId != nil:
-		identityKeySha256, known = admissionIdentityKeySha256(authority.Admission(*item.SidecarId))
+		identityKeySha256, known = admissionIdentityKeySha256(admissionForKeyHash(authority, *item.SidecarId))
 	}
 	if !known {
 		return ""

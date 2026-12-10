@@ -1304,15 +1304,18 @@ func TestVerifyRecoverySignedRefusesKeysItsRowDoesNotBind(t *testing.T) {
 	if err := VerifyRecoverySigned(plain, purpose, signedType, plainSha256[:]); !errors.Is(err, ErrSignedKey) {
 		t.Errorf("the key's plain SHA-256: %v", err)
 	}
-	// key_id must name the row's binding: another hash, the raw key as a seam statement carried it, none, or one bit off.
+	// key_id must name the row's binding, even when the statement carries the right public key.
 	flipped := bytes.Clone(keySha256[:])
 	flipped[0] ^= 0x01
 	for name, keyId := range map[string][]byte{
 		"another key's hash": otherSha256[:],
 		"the raw key":        key.PublicKey(),
+		"the Ed25519 half":   key.PublicKey()[:ed25519.PublicKeySize],
 		"no key_id":          nil,
 		"one bit off":        flipped,
 		"one byte short":     keySha256[:31],
+		"one byte long":      append(bytes.Clone(keySha256[:]), 0),
+		"64 bytes":           make([]byte, 64),
 	} {
 		named := testSignRecovery(t, key, purpose, signedType, testBody)
 		named.KeyId = keyId

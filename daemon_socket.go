@@ -24,6 +24,9 @@
 //   - ur socket ls pages GET /socket/list for the network and opens each seal with the network's K_sock here
 //     (OpenSocketName), so names are unsealed on this device alone, and a seal that does not open is dropped, never
 //     shown raw (D-SOCK-13).
+//   - ur socket listeners <addr> is Sidecar.ListSocketListeners on the address's network: every client listening on
+//     the name now, each entry kept only once its claim verifies under its listener's binding (socket_listeners.go),
+//     the rest dropped and counted (D-SOCK-21, D-SOCK-22).
 //   - ur socket drain <addr> drains each forward on the address: a listen forward's listener drains as §9.9's Drain
 //     does, in the background since it may take ListenDrainTimeout, and a dial forward stops taking local conns and
 //     ends with its spliced streams, the rest closed at the same timeout.
@@ -63,6 +66,8 @@ const (
 	DaemonMethodSocketLocal = "socket.local"
 	// ur socket drain
 	DaemonMethodSocketDrain = "socket.drain"
+	// ur socket listeners
+	DaemonMethodSocketListeners = "socket.listeners"
 )
 
 // A daemon socket's kind, as its status names it.
@@ -169,6 +174,13 @@ type DaemonSocketListReply struct {
 	Error    *SocketError `json:"error,omitempty"`
 }
 
+// socket.listeners's params: the address whose listeners to list, its <net> resolving the hosted network as the
+// call's network argument does. Its reply is a SocketListeners: the entries that verified (socket_listeners.go).
+type DaemonSocketListenersParams struct {
+	Network string `json:"network,omitempty"`
+	Address string `json:"address"`
+}
+
 // socket.local's reply: every socket the daemon holds, on every hosted network, by network then name.
 type DaemonSocketLocalReply struct {
 	Sockets []*DaemonSocketStatus `json:"sockets"`
@@ -203,6 +215,8 @@ type daemonSocketBackend interface {
 	dial(ctx context.Context, address *SocketAddress, listenerSidecarId *Id) (*SocketConn, error)
 	// One page of GET /socket/list from cursor.
 	listPage(ctx context.Context, cursor string) (*SocketListResult, error)
+	// Sidecar.ListSocketListeners on address, its <net> already resolved to this network.
+	listeners(ctx context.Context, address *SocketAddress) (*SocketListeners, error)
 	// The K_sock ring of the network's verified config head, nil while none is installed.
 	keyRing() *SocketKeyRing
 	// The network's 10-character label, "" while none is set.
@@ -273,6 +287,11 @@ func (self *sidecarSocketBackend) listPage(ctx context.Context, cursor string) (
 		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
 	}
 	return generation.sidecarApi.SocketList(ctx, cursor)
+}
+
+// See daemonSocketBackend: the Sidecar's listeners list, unavailable while it runs no sockets component.
+func (self *sidecarSocketBackend) listeners(ctx context.Context, address *SocketAddress) (*SocketListeners, error) {
+	return self.sidecar.ListSocketListeners(ctx, address)
 }
 
 // See daemonSocketBackend.
@@ -916,6 +935,26 @@ func (self *DaemonSockets) ListNames(ctx context.Context, networkId Id) (*Daemon
 	return reply, nil
 }
 
+// Who listens on the address in its network now, each entry checked against its listener's binding and claim
+// (socket.listeners, ur socket listeners; socket_listeners.go). A listing is a hint: what it shows is who said they
+// listen, which admission still holds to safety numbers.
+func (self *DaemonSockets) Listeners(ctx context.Context, networkId Id, addressText string) (*SocketListeners, error) {
+	address, err := ParseSocketAddress(addressText)
+	if err != nil {
+		return nil, err
+	}
+	networkId, err = self.addressNetwork(address, networkId)
+	if err != nil {
+		return nil, err
+	}
+	backend, err := self.backend(networkId)
+	if err != nil {
+		return nil, err
+	}
+	// the network is resolved, and the backend is its Sidecar's
+	return backend.listeners(ctx, &SocketAddress{Name: address.Name})
+}
+
 // The socket hello mode (daemon_hello.go): one dial, its status line, then the session spliced to the stream. Returns
 // once both directions end. A refused dial is the session's answer, not the daemon's failure, so it returns nil.
 func (self *DaemonSockets) serveSession(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
@@ -1018,6 +1057,17 @@ func (self *DaemonSockets) Methods() []*DaemonMethod {
 					return nil, err
 				}
 				return self.ListNames(ctx, call.NetworkId)
+			},
+		},
+		{
+			Name:    DaemonMethodSocketListeners,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonSocketListenersParams{}
+				if err := decodeDaemonSocketParams(call, params); err != nil {
+					return nil, err
+				}
+				return self.Listeners(ctx, call.NetworkId, params.Address)
 			},
 		},
 		{

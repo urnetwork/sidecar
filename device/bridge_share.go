@@ -2,12 +2,13 @@
 // D-BRIDGE-17; DESIGN-DETAILS 12.2.7, 12.2.8; I-5, I-10): the share branch of VerifyPrincipal, the FriendsAndFamily row
 // of §17.6's table, the ratchet, and the switch connect reads.
 //
-//	admit    a FriendsAndFamily contract's delegation is a share signer's: its ShareCert verifies under the share's pinned
-//	         ShareKey (BridgeRules.shares[].share_public_key) with signer_id the share, its not_after_ms ahead and at
-//	         most ShareCertSettings.Lifetime and Skew away, and its generation at least the share's ratchet; then the
-//	         delegation under the cert's signer key, naming this host, the contract's window client and its sealed
-//	         session key, and C13's sealed network, which must be the share's accepting network and not this one. A
-//	         generation above the ratchet is committed to the posture's store (BridgeShareRatchet) before the principal
+//	admit    a FriendsAndFamily contract's delegation is a share signer's. Verify its ShareCert using the ShareKey
+//	         carried in Signed.public_key and matching BridgeRules.shares[].share_key_sha256 (QD-1730). The signer_id
+//	         names the share, not_after_ms is ahead and at most ShareCertSettings.Lifetime and Skew away, and the
+//	         generation is at least the share's ratchet. Verify the delegation using the cert's signer key. It must
+//	         name this host, the contract's window client and its sealed session key, and C13's sealed network. The
+//	         sealed network must be the share's accepting network. Commit a generation above the ratchet to the
+//	         posture's store (BridgeShareRatchet) before the principal
 //	         is answered, so a contract is admitted only once the raise is durable, and a ShareCert below a committed
 //	         generation is refused, after a restart too. A share link skips the sealed-subject clause: the host checks
 //	         that a current reader of the accepting network's config signed, never which (§17.12). The principal's
@@ -117,7 +118,7 @@ type bridgePolicyShareTarget struct {
 type bridgePolicyShare struct {
 	shareId            connect.Id
 	acceptingNetworkId connect.Id
-	publicKey          []byte
+	keySha256          []byte
 	// the share's grant as a reach row, for its revocation, its expiry and the reach events it admits under
 	grant   bridgePolicyReach
 	targets []*bridgePolicyShareTarget
@@ -169,7 +170,7 @@ func newBridgePolicyShares(rules *bridge.BridgeRules, overlay *bridgePolicyOverl
 		share := &bridgePolicyShare{
 			shareId:            connect.Id(ruleShare.GetShareId()),
 			acceptingNetworkId: connect.Id(ruleShare.GetAcceptingNetworkId()),
-			publicKey:          bytes.Clone(ruleShare.GetSharePublicKey()),
+			keySha256:          bytes.Clone(ruleShare.GetShareKeySha256()),
 			grant: bridgePolicyReach{
 				grantId: ruleShare.GetGrantId(),
 				expires: bridgePolicyTime(ruleShare.GetExpires()),
@@ -332,7 +333,7 @@ func (self *BridgeEgressPolicy) verifySharePrincipal(
 			}
 			generation, _ := ratchet.ShareCertGeneration(shareId)
 			return &bridge.WindowDelegationShare{
-				SharePublicKey: share.publicKey,
+				ShareKeySha256: share.keySha256,
 				Generation:     generation,
 				CertSettings:   self.settings.ShareCert,
 			}, true
@@ -376,7 +377,7 @@ func (self *bridgePolicyState) shareAdmission(admission bridgeAdmission, at time
 		if !share.admits(at) {
 			continue
 		}
-		shareAtom := fmt.Sprintf("share:%x:%x:%x:%s", share.shareId[:], share.acceptingNetworkId[:], share.publicKey,
+		shareAtom := fmt.Sprintf("share:%x:%x:%x:%s", share.shareId[:], share.acceptingNetworkId[:], share.keySha256,
 			share.grant.atom("share_grant"))
 		for _, target := range share.targets {
 			atoms := []string{shareAtom, bridgeShareTargetAtom(target)}

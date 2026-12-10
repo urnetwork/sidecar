@@ -34,6 +34,23 @@
 // check (admission step 1); the dialer reads its fields only to know whom to open to, and a forged one fails the claim
 // check against the client it names. Any failure here is the ticket's, reported as refused.
 //
+// evs/store (§9.9, §11.13.1's socket row; D-SOCK-17, D-EVS-74). Sidecar.DialStoreHolder (storage_dial.go) dials the
+// store socket in this sidecar's own network for one holder: its Find names the holder's sidecar_id, and before OPEN
+// the dialer holds the verified Hello to that sidecar, the claim to evs/store under its key with the protocol
+// evs-store, and the claim's mark and store_genesis to the ones the dial expects. No listen grant is asked: evs/store
+// takes none on any tier. The open carries the stream's StoreOpen header as its early data (§9.9's header row), and is
+// marked restricted, a pre-admission target, so a holder whose admission this device's state does not yet hold, or
+// that holds this device unadmitted, still reaches it (D-PROTO-25). Dial and every other entry refuse the name. A
+// spent network's Find marks its ticket direct-only (§20.6; storage-plan-spent-direct-path, QD-1573): its holder is
+// reached on a direct path alone, and its dialer refuses a relayed one. A sidecar pair is relay-only until P2P is
+// tested (FS-126; rpc_subprotocol.go's peerLaneOpts), so no stream here can be held to a direct path: the ticket is
+// refused before its Hello, whose bytes a relay would carry too, and the Dial ends at once with quota, since every
+// Find marks the network's tickets alike until a grant reopens it.
+//
+// Sidecar.DialPinned is pairing's reach (storage-pair-route; §7.9's pair row): a blinded name dialed to one pinned
+// sidecar, whose verified Hello must name it, with no listen grant asked, since an island's pairing gives its paired
+// device no config to read it from. It lives here so the dialer has one owner.
+//
 // Each attempt waits AcceptTimeout (5 s). retry, busy and timeouts try the next ticket; denied stops at once; quota
 // waits retry_after_ms, at most DialQuotaMaxWait, then tries the next; invalid refetches once; a code of 0 or past
 // §6.7's five reads as invalid. When every ticket has failed, the next Find carries them, at most DialFindCount Finds in
@@ -159,6 +176,12 @@ type socketDialer struct {
 	policy           SocketPolicy
 	// ur share get's: the sidecar whose listener alone this Dial opens to, nil for any (§9.9)
 	listenerSidecarId *Id
+	// DialPinned's: no listen grant is asked of the pinned listener
+	skipListenGrant bool
+	// DialStoreHolder's: the holder whose evs/store alone this Dial opens to, nil for any other dial
+	storeHolder *StorageHolder
+	// DialStoreHolder's: the StoreOpen header its OPEN carries as early data (storeOpenEarlyData)
+	storeOpen []byte
 }
 
 // How one ticket ended.
@@ -174,6 +197,8 @@ const (
 	socketAttemptDenied
 	socketAttemptQuota
 	socketAttemptInvalid
+	// a spent network's direct-only evs/store ticket, which no relayed path may carry (QD-1573): the Dial ends
+	socketAttemptSpent
 )
 
 // One ticket's attempt.
@@ -328,6 +353,9 @@ func (self *socketDialer) attempt(ctx context.Context, target *socketDialTarget,
 	if target.namespace == SocketNamespacePlatform {
 		return self.attemptPlatform(ctx, target, findTicket, acceptTimeout)
 	}
+	if target.namespace == SocketNamespaceStore {
+		return self.attemptStore(ctx, target, findTicket, acceptTimeout)
+	}
 	ticket, err := parseSocketFindTicket(findTicket.Ticket)
 	if err != nil {
 		return &socketAttempt{kind: socketAttemptRefused}
@@ -362,13 +390,15 @@ func (self *socketDialer) attempt(ctx context.Context, target *socketDialTarget,
 	if err := checkSocketClaim(findTicket.Claim, identity, target, ticket, settings.Protocol); err != nil {
 		return &socketAttempt{kind: socketAttemptRefused}
 	}
-	// the listener's listen grant, in this device's own config (owner decision 3)
-	if self.policy == nil {
-		return &socketAttempt{kind: socketAttemptRefused}
-	}
-	listenDecision := self.policy.MayListen(AclSidecarSubject(identity.SidecarId), AclSocketName{NameToken: target.nameToken}, self.clock.Now())
-	if !listenDecision.Allowed {
-		return &socketAttempt{kind: socketAttemptRefused}
+	// the listener's listen grant, in this device's own config (owner decision 3); a pinned reach asks none
+	if !self.skipListenGrant {
+		if self.policy == nil {
+			return &socketAttempt{kind: socketAttemptRefused}
+		}
+		listenDecision := self.policy.MayListen(AclSidecarSubject(identity.SidecarId), AclSocketName{NameToken: target.nameToken}, self.clock.Now())
+		if !listenDecision.Allowed {
+			return &socketAttempt{kind: socketAttemptRefused}
+		}
 	}
 
 	stream, err := self.opener.open(attemptCtx, listenerClientId, &StreamOpenRequest{
@@ -376,6 +406,71 @@ func (self *socketDialer) attempt(ctx context.Context, target *socketDialTarget,
 		Ticket: findTicket.Ticket,
 	})
 	return self.openAttempt(ctx, attemptCtx, stream, err, target, listenerClientId, ticket)
+}
+
+// One ticket of evs/store: see the file header's evs/store paragraph. Every check before OPEN is the ticket's, refused.
+func (self *socketDialer) attemptStore(ctx context.Context, target *socketDialTarget, findTicket *SocketFindTicket, acceptTimeout time.Duration) *socketAttempt {
+	holder := self.storeHolder
+	if holder == nil || len(self.storeOpen) == 0 {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	ticket, err := parseSocketFindTicket(findTicket.Ticket)
+	if err != nil {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	if !bytes.Equal(ticket.GetNetworkId(), target.networkId.Bytes()) || !bytes.Equal(ticket.GetDialerClientId(), self.clientId.Bytes()) ||
+		ticket.GetName() != SocketStoreName || len(ticket.GetNameToken()) != 0 {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	// a spent network's ticket goes on a direct path alone, and no stream here is held to one (see the file header):
+	// refused before the Hello, so no byte leaves for it
+	if ticket.GetDirectOnly() {
+		return &socketAttempt{kind: socketAttemptSpent}
+	}
+	listenerClientId, err := IdFromBytes(ticket.GetListenerClientId())
+	if err != nil {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	attemptCtx, done := self.attemptContext(ctx, acceptTimeout)
+	defer done()
+	identity, err := self.opener.verify(attemptCtx, listenerClientId)
+	if err != nil {
+		if attemptCtx.Err() != nil && ctx.Err() == nil {
+			return &socketAttempt{kind: socketAttemptTimeout}
+		}
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	// the holder the dial names, and its claim to the store the dial expects
+	if identity.SidecarId != holder.SidecarId {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	if err := checkSocketClaim(findTicket.Claim, identity, target, ticket, SocketStoreProtocol); err != nil {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	if err := checkSocketStoreClaim(findTicket.Claim, holder); err != nil {
+		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	// no listen grant: evs/store takes none on any tier (D-SOCK-17); the StoreOpen header rides the OPEN (§9.9)
+	stream, err := self.opener.open(attemptCtx, listenerClientId, &StreamOpenRequest{
+		Target:     target.streamTarget,
+		Ticket:     findTicket.Ticket,
+		EarlyData:  bytes.Clone(self.storeOpen),
+		Restricted: true,
+	})
+	return self.openAttempt(ctx, attemptCtx, stream, err, target, listenerClientId, ticket)
+}
+
+// The store socket's target in this sidecar's own network.
+func (self *socketDialer) storeTarget() (*socketDialTarget, error) {
+	if self.labels == nil {
+		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	return &socketDialTarget{
+		networkId:    self.networkId,
+		namespace:    SocketNamespaceStore,
+		name:         SocketStoreName,
+		streamTarget: self.labels.Label + ":" + SocketStoreName,
+	}, nil
 }
 
 // One ticket of a ur/ name (D-SOCK-11): see the file header. Any check that fails is the ticket's, refused before the
@@ -496,7 +591,13 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 	if acceptTimeout <= 0 {
 		acceptTimeout = self.settings.DialAcceptTimeout
 	}
-	target, err := self.resolve(address, allowShare)
+	var target *socketDialTarget
+	var err error
+	if self.storeHolder != nil {
+		target, err = self.storeTarget()
+	} else {
+		target, err = self.resolve(address, allowShare)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -509,8 +610,13 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 		AffinityKey: settings.AffinityKey,
 	}
 	if target.nameToken == nil {
-		// a ur/ name goes in the clear (D-SOCK-13)
+		// a ur/ name goes in the clear (D-SOCK-13), and evs/store
 		args.Name = target.name
+	}
+	if self.storeHolder != nil {
+		// the service picks the holder's listener alone (§9.6, D-SOCK-17)
+		holder := connect.Id(self.storeHolder.SidecarId)
+		args.Holder = &holder
 	}
 
 	failedTickets := []*SocketFailedTicket{}
@@ -570,6 +676,9 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 				return attempt.conn, nil
 			case socketAttemptDenied:
 				return nil, &SocketCodeError{Err: ErrSocketDenied}
+			case socketAttemptSpent:
+				// every Find marks the network's tickets alike until a grant reopens it (§20.6), so none is asked again
+				return nil, &SocketCodeError{Err: ErrSocketQuota}
 			case socketAttemptTimeout:
 				reason = SocketFailedReasonTimeout
 				note(&SocketCodeError{Err: ErrSocketNoListener})
@@ -681,6 +790,70 @@ func (self *SocketComponent) dialShare(ctx context.Context, address *SocketAddre
 	}
 	dialer.listenerSidecarId = &listenerSidecarId
 	return dialer.dial(ctx, address, nil, true)
+}
+
+// The store socket's Dial for holder (storage_dial.go's DialStoreHolder), a stream of kind: see the file header's
+// evs/store paragraph.
+func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolder, kind protocol.StoreOpenKind, settings *SocketDialSettings) (*SocketConn, error) {
+	if err := holder.check(); err != nil {
+		return nil, err
+	}
+	storeOpen, err := storeOpenEarlyData(kind)
+	if err != nil {
+		return nil, err
+	}
+	dialer, err := self.dialer()
+	if err != nil {
+		return nil, err
+	}
+	dialer.storeHolder = holder.clone()
+	dialer.storeOpen = storeOpen
+	return dialer.dial(ctx, &SocketAddress{Name: SocketStoreName}, settings, false)
+}
+
+// Pairing's reach (storage-pair-route): a Dial of address to sidecarId's listener alone, asking no listen grant. See the
+// file header.
+func (self *SocketComponent) dialPinned(ctx context.Context, address *SocketAddress, sidecarId Id, settings *SocketDialSettings) (*SocketConn, error) {
+	_, namespace, err := ParseSocketName(address.Name)
+	if err != nil {
+		return nil, err
+	}
+	if namespace != SocketNamespaceApplication {
+		// a pinned reach is a token path's alone
+		return nil, &SocketCodeError{Err: ErrSocketDenied}
+	}
+	if err := self.prepareSocketNetwork(ctx, address.NetworkLabel); err != nil {
+		return nil, err
+	}
+	dialer, err := self.dialer()
+	if err != nil {
+		return nil, err
+	}
+	dialer.listenerSidecarId = &sidecarId
+	dialer.skipListenGrant = true
+	return dialer.dial(ctx, address, settings, false)
+}
+
+// Pairing's reach (storage-pair-route; §7.9's pair row): a stream to sidecarId's listener of address, an application
+// name in this sidecar's network, whose verified Hello must name sidecarId, with no listen grant asked, since a paired
+// device holds no config of the island to read one from. Errors are Dial's.
+func (self *Sidecar) DialPinned(ctx context.Context, address string, sidecarId Id, settings *SocketDialSettings) (*SocketConn, error) {
+	opError := func(err error) error {
+		return &net.OpError{Op: "dial", Net: "ur", Err: err}
+	}
+	component := self.socketComponent()
+	if component == nil {
+		return nil, opError(&SocketCodeError{Err: ErrSocketUnavailable})
+	}
+	parsed, err := ParseSocketAddress(address)
+	if err != nil {
+		return nil, opError(err)
+	}
+	conn, err := component.dialPinned(ctx, parsed, sidecarId, settings)
+	if err != nil {
+		return nil, opError(err)
+	}
+	return conn, nil
 }
 
 // §9.9's Dial: a stream to one listener of address in this sidecar's network (§9.6). Errors are *net.OpError with Net

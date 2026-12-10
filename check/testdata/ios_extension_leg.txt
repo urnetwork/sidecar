@@ -57,6 +57,7 @@ approval_compute_kinds.go
 approval_compute_program.go
 approval_compute_support.go
 blob.go
+bridge_address_derive.go
 bridge_compile.go
 bridge_compile_grants.go
 bridge_compile_listeners.go
@@ -240,6 +241,7 @@ identity_keys.go
 identity_pending.go
 identity_readonly.go
 identity_recover.go
+identity_remove_api.go
 identity_revoke_device.go
 identity_revoke_plan.go
 identity_revoke_self.go
@@ -312,6 +314,7 @@ record_log.go
 record_log_note.go
 record_log_tree.go
 record_log_witness.go
+record_open_stream.go
 record_pins.go
 record_presence.go
 record_reader.go
@@ -362,6 +365,7 @@ settings_connect.go
 settings_leg_ios.go
 settings_leg_other.go
 settings_mcp.go
+settings_storage.go
 settings_validate.go
 sidecar.go
 sidecar_component.go
@@ -388,6 +392,11 @@ state_json.go
 state_log.go
 state_seal.go
 state_store.go
+storage_component_none.go
+storage_engines_none.go
+storage_limits.go
+storage_state.go
+storage_status.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go

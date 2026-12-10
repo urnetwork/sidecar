@@ -109,7 +109,7 @@ func TestDefaultSidecarTlsSettingsMatchDesign(t *testing.T) {
 	}
 }
 
-func TestTlsDeviceKeyIsAP256Signer(t *testing.T) {
+func TestTlsDeviceKeyIsAP384Signer(t *testing.T) {
 	_, _, _, secrets := newTlsTestSecrets(t)
 	keys, err := loadOrCreateTlsDeviceKeys(secrets, newTlsTestClock().Now())
 	if err != nil {
@@ -117,7 +117,7 @@ func TestTlsDeviceKeyIsAP256Signer(t *testing.T) {
 	}
 	key := keys.current
 	publicKey, ok := key.Public().(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
+	if !ok || publicKey.Curve != elliptic.P384() {
 		t.Fatalf("public key %T", key.Public())
 	}
 	var signer crypto.Signer = key
@@ -154,7 +154,7 @@ func TestTlsDeviceKeyIsAP256Signer(t *testing.T) {
 // No method of TlsDeviceKey answers its private half, in any form (§13.8: never exported).
 func TestTlsDeviceKeyHasNoMethodAnsweringItsPrivateKey(t *testing.T) {
 	// crypto.PrivateKey is any, as crypto.PublicKey is, so Public's dynamic type is checked in
-	// TestTlsDeviceKeyIsAP256Signer instead
+	// TestTlsDeviceKeyIsAP384Signer instead
 	refused := []reflect.Type{
 		reflect.TypeFor[*ecdsa.PrivateKey](),
 		reflect.TypeFor[ecdsa.PrivateKey](),
@@ -424,14 +424,14 @@ func TestTlsDeviceKeyRecordRefusesWhatIsNotOne(t *testing.T) {
 	if _, err := decodeTlsDeviceKeys(append(bytes.Clone(encoded), 0)); !errors.Is(err, errTlsDeviceKeyFormat) {
 		t.Errorf("a trailing byte: %v", err)
 	}
-	// offsets: magic 4, version 1, then the current entry's time 8, reason 1 and scalar 32, then the flag
+	// offsets: magic 4, version 1, then the current entry's time 8, reason 1 and scalar 48, then the flag
 	flagOffset := len(tlsDeviceKeyRecordMagic) + 1 + 8 + 1 + tlsDeviceKeyScalarSize
 	for _, mutation := range []struct {
 		name   string
 		mutate func(record []byte)
 	}{
 		{name: "magic", mutate: func(record []byte) { record[0] = 'X' }},
-		{name: "version", mutate: func(record []byte) { record[4] = 2 }},
+		{name: "version", mutate: func(record []byte) { record[4] = 1 }},
 		{name: "zero time", mutate: func(record []byte) { clear(record[5:13]) }},
 		{name: "reason", mutate: func(record []byte) { record[13] = 9 }},
 		{name: "zero scalar", mutate: func(record []byte) { clear(record[14 : 14+tlsDeviceKeyScalarSize]) }},

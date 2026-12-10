@@ -627,6 +627,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Instance = cli.instance
 	settings.Log = log
+	// a Community network's held store runs evs and gkm in this process (storage_engines.go)
+	settings.Connect.StorageEngines = urStorageEngines
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
 	urFetchSetHostLanguage(settings, cli.getenv)
 	urlsErr := cli.serviceUrls(settings)
