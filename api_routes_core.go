@@ -328,6 +328,38 @@ func (self *SidecarApi) RemoveClient(ctx context.Context, clientId Id) error {
 	return nil
 }
 
+// POST /network/remove-client's signed body (QD-1568): a Signed SidecarRevoke, MemberRevoke, or SidecarRevoke inside
+// an AuthorityProposal, as its bytes were signed, in standard base64.
+type sidecarRemoveClientSignedWire struct {
+	Signed []byte `json:"signed"`
+}
+
+// POST /network/remove-client {signed} (§7.10's Community paragraph, D-TEAM-38, question
+// storage-plan-remove-client-signed): api verifies the statement under the caller's binding key, judges its subject
+// and signer by its rows, refuses `unpaired`, and removes the subject's clients at once, turning its identity revoked.
+// A refusal in a 200 is a *SidecarApiError with status 200.
+func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte) error {
+	route := "POST /network/remove-client"
+	if len(signed) == 0 {
+		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	reply := &sidecarRemoveClientReply{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     route,
+		operation: "remove_client",
+		method:    "POST",
+		url:       self.settings.ApiUrl + "/network/remove-client",
+		bearer:    true,
+	}, &sidecarRemoveClientSignedWire{Signed: signed}, reply)
+	if err != nil {
+		return err
+	}
+	if reply.Error != nil {
+		return reply.Error.apiError(route)
+	}
+	return nil
+}
+
 // POST /sidecar/bind's body: the marshalled SignedSidecarIdentityBinding, which encoding/json
 // writes in standard base64 (plan-CORE-binding-wire #6).
 type sidecarBindWire struct {
