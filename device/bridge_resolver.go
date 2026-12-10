@@ -376,7 +376,7 @@ func (self *BridgeResolverClient) answerDiscovery(reply bridgeResolverReply, mes
 	if !answer.owned {
 		return false
 	}
-	if (current != nil && !current()) || (query.qclass != bridgeDnsClassIn && query.qclass != bridgeDnsTypeAny) {
+	if query.qclass != bridgeDnsClassIn && query.qclass != bridgeDnsTypeAny {
 		// the name is the device's in every class, and holds records only in IN's
 		answer.answers = nil
 		answer.additionals = nil
@@ -385,8 +385,15 @@ func (self *BridgeResolverClient) answerDiscovery(reply bridgeResolverReply, mes
 	if !reply.tcp {
 		maxByteCount = bridgeDnsUdpByteCount(message, query, self.settings)
 	}
+	ttl := bridgeDiscoveryTtl(self.settings)
+	response := buildBridgeDnsSdResponse(query, answer, ttl, maxByteCount)
+	if current != nil && (len(answer.answers) != 0 || len(answer.additionals) != 0) && !current() {
+		answer.answers = nil
+		answer.additionals = nil
+		response = buildBridgeDnsSdResponse(query, answer, ttl, maxByteCount)
+	}
 	self.answeredCount.Add(1)
-	self.answer(reply, buildBridgeDnsSdResponse(query, answer, bridgeDiscoveryTtl(self.settings), maxByteCount))
+	self.answer(reply, response)
 	return true
 }
 

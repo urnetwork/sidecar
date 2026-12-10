@@ -163,14 +163,14 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 			t.Fatalf("the unrefused peer did not answer %v", query.name)
 		}
 	}
-	checkRefusal := func() {
+	checkRefusal := func(nameOwned bool) {
 		t.Helper()
 		for _, query := range asks {
 			if response := ask(query.name, query.kind); len(response.answers) != 0 || len(response.additionals) != 0 {
 				t.Fatalf("the refused peer answered %v: %+v", query.name, response)
 			}
 		}
-		if addrs, _, owned := test.bridge.LocalZone().Answer("peer.acme.ur.example", 1); !owned || len(addrs) != 0 {
+		if addrs, _, owned := test.bridge.LocalZone().Answer("peer.acme.ur.example", 1); owned != nameOwned || len(addrs) != 0 {
 			t.Fatalf("the local zone gave the refused name addresses %v, owned %v", addrs, owned)
 		}
 		for _, name := range []string{"local", "ordinary"} {
@@ -183,7 +183,7 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 		}
 	}
 	test.bridge.SetLocalReachRefusals(1, []connect.Id{peer}, false)
-	checkRefusal()
+	checkRefusal(true)
 	installed := test.bridge.Decision().BridgeState
 	if err := test.bridge.Revoke(bridge.SignedType_SIGNED_SIDECAR_REVOKE, peer.Bytes(), test.bridge.Status().PinN+1); err != nil {
 		t.Fatal(err)
@@ -196,7 +196,20 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 	if err := test.bridge.SetState(bad, nil); err == nil || test.bridge.Decision().BridgeState != installed {
 		t.Fatalf("the test's damaged state was not refused: %v", err)
 	}
-	checkRefusal()
+	checkRefusal(true)
+
+	// The verified routes and names were replaced, but the async discovery refresh has not run yet.
+	fixture.Entries = slices.DeleteFunc(fixture.Entries, func(entry sidecartest.BridgeRulesFixtureEntry) bool {
+		return entry.Prefix == "100.80.1.4" || entry.Prefix == "198.51.100.0/24"
+	})
+	replacement := proto.CloneOf(installed)
+	replacement.Rules = fixture.Bytes()
+	delete(replacement.Names, "peer")
+	if err := test.bridge.SetState(replacement, nil); err != nil || test.bridge.Decision().BridgeState != replacement {
+		t.Fatalf("the test's corrective state was not installed: %v", err)
+	}
+	test.bridge.SetLocalReachRefusals(2, nil, false)
+	checkRefusal(false)
 }
 
 // A bridge enforcing fixture's rules, as the route tests drive it.

@@ -212,8 +212,9 @@ func (self *Bridge) localZoneAnswer(zone *BridgeZone, host string, qtype uint16)
 		return addrs, ttl, owned
 	}
 	allows, current := self.zoneReach(zone)
-	if allows != nil {
-		addrs = slices.DeleteFunc(slices.Clone(addrs), func(addr netip.Addr) bool { return !allows(addr, connect.Id{}) })
+	refused := func(addr netip.Addr) bool { return !allows(addr, connect.Id{}) }
+	if slices.ContainsFunc(addrs, refused) {
+		addrs = slices.DeleteFunc(slices.Clone(addrs), refused)
 	}
 	if !current() {
 		return nil, ttl, owned
@@ -221,20 +222,39 @@ func (self *Bridge) localZoneAnswer(zone *BridgeZone, host string, qtype uint16)
 	return addrs, ttl, owned
 }
 
-// The installed zone and refusal snapshots a DNS reply reads. A discovery record identifies its verified host.
-// A private name without a discovery host uses the zone's installed /32 targets. A nil check allows all addresses.
+type bridgeDnsReachTarget struct {
+	addr netip.Addr
+	host connect.Id
+}
+
+// The snapshots a DNS reply reads. A cached discovery record must still reach its verified host by the installed
+// packet route. A private name uses the zone's installed /32 targets to check the current reach refusal.
 func (self *Bridge) zoneReach(zone *BridgeZone) (allows func(netip.Addr, connect.Id) bool, current func() bool) {
 	local := self.localReach.Load()
-	current = func() bool { return zone == self.zone.Load() && local.sameRefusals(self.localReach.Load()) }
-	if local.sameRefusals(nil) {
-		return nil, current
+	routes := self.routeState.Load()
+	var checked []bridgeDnsReachTarget
+	current = func() bool {
+		if zone != self.zone.Load() || !local.sameRefusals(self.localReach.Load()) {
+			return false
+		}
+		latest := self.routeState.Load()
+		return routes == latest || !slices.ContainsFunc(checked, func(target bridgeDnsReachTarget) bool {
+			return !slices.Contains(latest.targetsAt(target.addr), target.host)
+		})
 	}
 	return func(addr netip.Addr, host connect.Id) bool {
-		if local.pending {
+		if local != nil && local.pending {
 			return false
 		}
 		if host != (connect.Id{}) {
-			return !local.refused[host]
+			if local != nil && local.refused[host] || !slices.Contains(routes.targetsAt(addr), host) {
+				return false
+			}
+			checked = append(checked, bridgeDnsReachTarget{addr: addr, host: host})
+			return true
+		}
+		if local.sameRefusals(nil) {
+			return true
 		}
 		targets := zone.nameTargets[addr]
 		return len(targets) == 0 || slices.ContainsFunc(targets, func(peer connect.Id) bool { return !local.refused[peer] })
