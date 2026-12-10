@@ -428,9 +428,9 @@ func (self *Sidecar) keepRecoveryPublicKey(keySha256 []byte, xwingPublicKey []by
 }
 
 // Opens a RecoveryBind's or RecoveryRebind's sealed body, as carried in a statement's bytes, and checks it against
-// what the record shows in the clear: the 1,984-byte signing key's hash is signing_key_sha256, the X-Wing key has its
-// length, and genesis_sig verifies for this network's genesis where genesisSha256 is given. The member it binds and
-// the binding's key hash come back with the body.
+// what the record shows in the clear: the 1,984-byte signing key's hash is signing_key_sha256. It checks the X-Wing
+// key and genesis_sig lengths and verifies genesis_sig when genesisSha256 is given. It returns the member and the
+// binding's key hash with the body.
 func openRecoveryBindBody(signedType bridge.SignedType, statementBytes []byte, configKeys SidecarConfigKeys, networkId Id, genesisSha256 []byte) (Id, []byte, *protocol.RecoveryBindBody, error) {
 	var header *bridge.StatementHeader
 	var memberBytes []byte
@@ -468,6 +468,9 @@ func openRecoveryBindBody(signedType bridge.SignedType, statementBytes []byte, c
 	if len(bodyKeySha256) != bridge.SigningKeyHashSize || !bytes.Equal(bodyKeySha256, keySha256) ||
 		len(body.GetXwingPublicKey()) != recoveryXwingPublicKeyByteCount {
 		return memberId, keySha256, nil, fmt.Errorf("%w: the sealed body is not the binding its record names", ErrRecoveryKeys)
+	}
+	if len(body.GetGenesisSig()) != bridge.SigningSignatureSize {
+		return memberId, keySha256, nil, fmt.Errorf("%w: a signature of %d bytes", ErrRecoveryGenesisSig, len(body.GetGenesisSig()))
 	}
 	if genesisSha256 != nil {
 		if err := VerifyRecoveryGenesisSig(body.GetSigningPublicKey(), networkId, genesisSha256, body.GetGenesisSig()); err != nil {

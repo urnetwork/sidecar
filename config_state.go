@@ -105,7 +105,7 @@ type ConfigSignerKind int
 const (
 	// a sidecar's identity key: signer_id is its sidecar_id
 	ConfigSignerSidecar ConfigSignerKind = iota + 1
-	// a member's recovery key: signer_id is the member_id, key_id the raw Ed25519 key
+	// a member's recovery key: signer_id is the member_id and key_id is the double key's hash
 	ConfigSignerRecovery
 	// a Delegation's key: signer_id is the delegation_id, key_id the SHA-256 of Delegation.pubkey
 	ConfigSignerDelegation
