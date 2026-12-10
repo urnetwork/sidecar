@@ -1144,7 +1144,7 @@ func TestAForwardingRowCarriesItsReaderKeysDigestNotTheKey(t *testing.T) {
 		DelegationId:        bytes.Repeat([]byte{0x77}, sha256.Size),
 		Signer:              delegation.GetForward().GetForwardSidecarId(),
 		At:                  1_000_000,
-		Pubkey:              delegation.GetPubkey(),
+		PubkeySha256:        testSigningKeyHash(delegation.GetPubkey()),
 		ForwardSidecarId:    delegation.GetForward().GetForwardSidecarId(),
 		HostClientId:        delegation.GetForward().GetHostClientId(),
 		HostClientPublicKey: delegation.GetForward().GetHostClientPublicKey(),

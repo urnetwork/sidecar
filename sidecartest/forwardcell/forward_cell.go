@@ -198,6 +198,20 @@ func NewNetwork(deviceCount int, settings *NetworkSettings) (*Network, error) {
 		sidecar.ConfigHeadGenesisPath: signedGenesis,
 		sidecar.ConfigFoldPath(1):     foldBytes,
 	}
+	// the keys the rows name by hash, at keys/<hex hash> as each admitting device writes its own (§6.9's keys row)
+	for i := range deviceCount {
+		publicKeys := [][]byte{IdentityKey(i).Public().(ed25519.PublicKey)}
+		if settings.Rows.HasForwarding(i) {
+			publicKeys = append(publicKeys, ForwardKey(i).Public().(ed25519.PublicKey))
+		}
+		for _, publicKey := range publicKeys {
+			path, data, err := sidecar.ConfigSigningKeyFile(publicKey)
+			if err != nil {
+				return nil, err
+			}
+			headFiles[path] = data
+		}
+	}
 
 	genesisChain := bridge.GenesisChain(signedGenesis)
 	return &Network{

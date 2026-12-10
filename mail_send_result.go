@@ -214,7 +214,7 @@ func (self *MailClient) sendMailbox() (*mailSmtpMailbox, func(sidecarId Id) ed25
 		if sidecar == nil || sidecar.facts == nil {
 			return nil
 		}
-		key := sidecar.facts.Row.GetIdentityPublicKey()
+		key := sidecar.facts.IdentityKey
 		if len(key) != bridge.SigningPublicKeyByteCount {
 			return nil
 		}

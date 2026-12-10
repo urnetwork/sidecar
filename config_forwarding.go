@@ -171,7 +171,7 @@ func configApplyForwardingDelegation(next *configStateBuilder, statement *config
 		DelegationId:        bytes.Clone(statement.id[:]),
 		Signer:              sidecarId.Bytes(),
 		At:                  statement.n,
-		Pubkey:              bytes.Clone(delegation.GetPubkey()),
+		PubkeySha256:        next.state.keepSigningKey(delegation.GetPubkey()),
 		ForwardSidecarId:    sidecarId.Bytes(),
 		HostClientId:        bytes.Clone(forward.GetHostClientId()),
 		HostClientPublicKey: bytes.Clone(forward.GetHostClientPublicKey()),
@@ -326,5 +326,10 @@ func (self *ConfigState) ForwardingKey(sidecarId Id) (delegationId []byte, publi
 	if _, standing := self.standingSidecar(sidecarId, self.timeMs); !standing {
 		return nil, nil, false
 	}
-	return bytes.Clone(row.GetDelegationId()), bytes.Clone(row.GetPubkey()), true
+	// the row holds the key's hash (QD-1729): a key the store cannot find is no key in force
+	publicKey = self.DelegationKey(row.GetDelegationId())
+	if publicKey == nil {
+		return nil, nil, false
+	}
+	return bytes.Clone(row.GetDelegationId()), publicKey, true
 }

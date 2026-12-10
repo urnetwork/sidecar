@@ -58,8 +58,10 @@ const (
 
 // A sidecar's facts from its row that a signer check reads.
 type postureSidecarRow struct {
-	sidecarId         [postureIdByteCount]byte
-	identityPublicKey []byte
+	sidecarId [postureIdByteCount]byte
+	// the row's identity_key_sha256 (D-TEAM-44): the role holds no key, and takes each from the statement it checks
+	// (signerKey)
+	identityKeySha256 [bridge.SigningKeyHashSize]byte
 	// the untagged admission's member, nil for a tagged one
 	memberId  []byte
 	sponsorId []byte
@@ -71,9 +73,20 @@ type postureSidecarRow struct {
 	notAfterMs int64
 }
 
+// The key signed carries in Signed.public_key where its bridge.SigningKeyHash is the row's identity_key_sha256, nil
+// otherwise, so a statement that carries no key, or another's, verifies under none and is refused (D-TEAM-44; question
+// sig-plan-device-key-source's default: config writers carry the key).
+func (self *postureSidecarRow) signerKey(signed *bridge.Signed) []byte {
+	carried := signed.GetPublicKey()
+	if self == nil || len(carried) != bridge.SigningPublicKeyByteCount || bridge.SigningKeyHash(carried) != self.identityKeySha256 {
+		return nil
+	}
+	return carried
+}
+
 // The row's facts, or false for a row with no usable id or identity key, which can sign nothing.
 func newPostureSidecarRow(row *bridge.SidecarRow) (*postureSidecarRow, bool) {
-	if len(row.GetSidecarId()) != postureIdByteCount || len(row.GetIdentityPublicKey()) != bridge.SigningPublicKeyByteCount {
+	if len(row.GetSidecarId()) != postureIdByteCount || len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
 		return nil, false
 	}
 	if alg := row.GetIdentityAlg(); alg != "" && alg != "ed25519" {
@@ -81,7 +94,7 @@ func newPostureSidecarRow(row *bridge.SidecarRow) (*postureSidecarRow, bool) {
 	}
 	facts := &postureSidecarRow{
 		sidecarId:         [postureIdByteCount]byte(row.GetSidecarId()),
-		identityPublicKey: bytes.Clone(row.GetIdentityPublicKey()),
+		identityKeySha256: [bridge.SigningKeyHashSize]byte(row.GetIdentityKeySha256()),
 		tagged:            len(row.GetTagIds()) != 0,
 		ephemeral:         row.GetEphemeral(),
 		readOnly:          row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0,
@@ -819,7 +832,7 @@ func verifyPostureStatement(statement *postureStatement, n uint64, timeMs int64,
 		return nil, refused("a statement by no standing sidecar")
 	}
 	purpose := postureStatementPurposes[statement.signedType]
-	if err := bridge.VerifySigned(statement.signed, purpose, statement.signedType, bridge.SignedKeyAlgSigning, signer.identityPublicKey); err != nil {
+	if err := bridge.VerifySigned(statement.signed, purpose, statement.signedType, bridge.SignedKeyAlgSigning, signer.signerKey(statement.signed)); err != nil {
 		return nil, refused("a statement whose signature does not verify: %v", err)
 	}
 	isSigner := func(id []byte) bool {

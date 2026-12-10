@@ -46,6 +46,14 @@ type ConfigSequencerSettings struct {
 	EntryMaxByteCount     int64
 	Clock                 Clock
 	Verifier              *ConfigLogSettings
+	// The look-up a network's verifier asks for a key its rows name by hash
+	// that no entry it applied carried (§6.9's keys row; D-TEAM-44): api's,
+	// over the network's identity rows, so a verifier loaded from a base's
+	// rows once retention took the entries before it finds the keys those
+	// entries named. Nil asks nothing past the keys the network's verifiers
+	// applied, which the sequencer keeps while it holds the network. Unused
+	// where Verifier names a store of its own.
+	SigningKeyFetcher func(networkId Id) SigningKeyFetcher
 	// A holder persists restores and interrupted adoptions in its store's control
 	// files. A hosted writer instead uses its caller's adoption and reseed gates.
 	Control ConfigSequencerControl
@@ -116,6 +124,11 @@ type configSequencerNetwork struct {
 	bases      []configSequencerBase
 	lastTick   *time.Time
 	checkpoint ConfigSequencerCheckpoint
+	// the keys its rows name by hash that its verifiers applied or the
+	// look-up found (D-TEAM-44), kept through clearVerifier while the
+	// sequencer holds the network, so a verifier loaded again from a base's
+	// rows still finds them; nil until the first load
+	signingKeys *SigningKeyStore
 }
 
 // One base the cached verifier applied: its pin, its signed header's SHA-256,
@@ -547,6 +560,27 @@ func (self *ConfigSequencer) apply(ctx context.Context, network *configSequencer
 	return nil
 }
 
+// The rules a network's verifier runs under: Verifier's, with the network's
+// own key store where Verifier names none, made at its first load and kept
+// through clearVerifier (signingKeys), so a verifier loaded again from a base's
+// rows finds the keys an earlier one applied, and asking the network's
+// SigningKeyFetcher at a miss. Called under the network's gate.
+func (self *ConfigSequencer) verifierSettings(network *configSequencerNetwork) *ConfigLogSettings {
+	if self.settings.Verifier.SigningKeys != nil {
+		return self.settings.Verifier
+	}
+	if network.signingKeys == nil {
+		var fetcher SigningKeyFetcher
+		if self.settings.SigningKeyFetcher != nil {
+			fetcher = self.settings.SigningKeyFetcher(network.id)
+		}
+		network.signingKeys = newConfigSigningKeyStoreOn(nil, nil, fetcher)
+	}
+	verifier := *self.settings.Verifier
+	verifier.SigningKeys = network.signingKeys
+	return &verifier
+}
+
 // Loads a cold verifier. From Genesis, and after the first retained base, it
 // verifies one entry at a time. A retained anchor uses the existing rows-only
 // start rule and need only keep the first base's tail.
@@ -576,7 +610,8 @@ func (self *ConfigSequencer) load(ctx context.Context, network *configSequencerN
 			genesis = genesisHint
 		}
 	}
-	log, err := NewConfigLogRowsOnly(self.settings.Verifier, genesis)
+	verifier := self.verifierSettings(network)
+	log, err := NewConfigLogRowsOnly(verifier, genesis)
 	if err != nil {
 		return err
 	}
@@ -610,7 +645,7 @@ func (self *ConfigSequencer) load(ctx context.Context, network *configSequencerN
 		for _, part := range anchor {
 			retained.Entries = append(retained.Entries, part.bytes)
 		}
-		network.log, err = RestoreConfigLogRowsOnly(self.settings.Verifier, retained, self.rowsSource(ctx), nil)
+		network.log, err = RestoreConfigLogRowsOnly(verifier, retained, self.rowsSource(ctx), nil)
 		if err != nil {
 			return false, err
 		}
