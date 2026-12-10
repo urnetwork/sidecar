@@ -2,15 +2,20 @@
 // and its max_admits for life, its end and its key's drops (FS-18's log cases), and FS-102's copied whole bundle: a
 // compromise revocation of an agent it admitted ending it, a removed agent leaving it admitting until a DelegationRevoke
 // with since_n parks the thief's agent, max_admits holding across a fold, and a repost of the same revocation bytes
-// landing once. Every refusal holds at a new device and a rows-only gate as at a long-running reader.
+// landing once. A Delegation's key is the double key its bundle's seed makes (§6.9; owner decision 821): a Delegation
+// or an admission that dropped or swapped a half is refused, as is one past its Delegation's not_after, and a reader
+// holding only the key's hash takes the key from Signed.public_key. Every refusal holds at a new device and a rows-only
+// gate as at a long-running reader.
 
 package sidecar
 
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -18,20 +23,37 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// One Delegation of the test network: its id, its signing key and what it declared.
+// One Delegation of the test network: its id, its key and what it declared. An agent's Delegation's key is the double
+// key (§6.9) its bundle's 32-byte signing seed makes; a forwarding Delegation's (config_forwarding_test.go) is the
+// Ed25519 key its row names until that kind of key switches, signing in the seam's form, which no reader takes from a
+// Delegation (owner decision 821).
 type testConfigDelegation struct {
-	id       []byte
-	key      ed25519.PrivateKey
-	tagIds   []Id
-	notAfter int64
+	id         []byte
+	seed       []byte
+	signingKey *bridge.SigningKey
+	key        ed25519.PrivateKey
+	tagIds     []Id
+	notAfter   int64
 }
 
-// A Delegation's statement by signer at the tip: its tags, max_admits and not_after, its keys from label.
-func (self *testConfigNet) delegationStatement(label string, tagIds []Id, maxAdmits uint32, notAfter int64) (*protocol.Delegation, ed25519.PrivateKey) {
-	key := testConfigDeviceKey("delegation " + label)
+// The double key a Delegation's signing seed makes (§6.9), the seed from label.
+func testConfigDelegationKey(t testing.TB, label string) ([]byte, *bridge.SigningKey) {
+	t.Helper()
+	seed := sha256.Sum256([]byte("config test delegation key " + label))
+	key, err := bridge.NewSigningKey(seed[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seed[:], key
+}
+
+// A Delegation's statement by signer at the tip: its tags, max_admits and not_after, its keys from label, and the
+// Delegation it declares but for its id, which the log gives it.
+func (self *testConfigNet) delegationStatement(label string, tagIds []Id, maxAdmits uint32, notAfter int64) (*protocol.Delegation, *testConfigDelegation) {
+	seed, key := testConfigDelegationKey(self.t, "delegation "+label)
 	delegation := &protocol.Delegation{
 		Header:               self.header(),
-		Pubkey:               testConfigSigningKeyOf(key).PublicKey(),
+		Pubkey:               key.PublicKey(),
 		ReaderXwingPublicKey: bytes.Repeat([]byte{0x5a}, configXwingPublicKeyByteCount),
 		MaxAdmits:            maxAdmits,
 		NotAfter:             notAfter,
@@ -39,29 +61,54 @@ func (self *testConfigNet) delegationStatement(label string, tagIds []Id, maxAdm
 	for _, tagId := range tagIds {
 		delegation.TagIds = append(delegation.TagIds, tagId.Bytes())
 	}
-	return delegation, key
+	return delegation, &testConfigDelegation{seed: seed, signingKey: key, tagIds: tagIds, notAfter: notAfter}
 }
 
 // Declares a Delegation, signed by signer, failing the test unless it takes effect.
 func (self *testConfigNet) delegate(signer testConfigDevice, label string, tagIds []Id, maxAdmits uint32, notAfter int64) *testConfigDelegation {
 	self.t.Helper()
-	statement, key := self.delegationStatement(label, tagIds, maxAdmits, notAfter)
+	statement, delegation := self.delegationStatement(label, tagIds, maxAdmits, notAfter)
 	verdict := self.mustPost(signer, bridge.SignedType_SIGNED_DELEGATION, statement)
-	return &testConfigDelegation{id: bytes.Clone(verdict.StatementId[:]), key: key, tagIds: tagIds, notAfter: notAfter}
+	delegation.id = bytes.Clone(verdict.StatementId[:])
+	return delegation
 }
 
-// body signed by the Delegation's key, as §6.9's Signers name it: signer_id its delegation_id, key_id its key's hash.
-func (self *testConfigNet) signByDelegation(delegation *testConfigDelegation, signedType bridge.SignedType, body proto.Message) []byte {
+// body as a Signed by the Delegation's key, as §6.9's Signers name it: signer_id its delegation_id, key_id its key's
+// hash (bridge.SigningKeyHash), which its row holds, and no key carried; a double key's signature holds both halves.
+// Unencoded, for a test to change first.
+func (self *testConfigNet) signedByDelegation(delegation *testConfigDelegation, signedType bridge.SignedType, body proto.Message) *bridge.Signed {
+	self.t.Helper()
 	bodyBytes := testConfigMarshal(self.t, body)
 	purpose, _ := ConfigStatementPurpose(signedType)
-	pubkeySha256 := bridge.SigningPublicKeyHash(testConfigSigningKeyOf(delegation.key).PublicKey())
-	return testConfigMarshal(self.t, &bridge.Signed{
+	var publicKey, signature []byte
+	if delegation.signingKey != nil {
+		var err error
+		if signature, err = delegation.signingKey.Sign(purpose, signedType, bodyBytes); err != nil {
+			self.t.Fatal(err)
+		}
+		publicKey = delegation.signingKey.PublicKey()
+	} else {
+		// a forwarding Delegation's Ed25519 key, through the seam
+		seamKey, err := bridge.SigningKeyFromSeed(delegation.key.Seed())
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		publicKey, signature = seamKey.PublicKey(), seamKey.Sign(purpose, signedType, bodyBytes)
+	}
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  bytes.Clone(delegation.id),
-		KeyId:     pubkeySha256[:],
-		Signature: testConfigSigningKeyOf(delegation.key).Sign(purpose, signedType, bodyBytes),
+		KeyId:     keyHash[:],
+		Signature: signature,
 		Type:      uint32(signedType),
-	})
+	}
+}
+
+// body signed by the Delegation's key, as a Signed's bytes (signedByDelegation).
+func (self *testConfigNet) signByDelegation(delegation *testConfigDelegation, signedType bridge.SignedType, body proto.Message) []byte {
+	self.t.Helper()
+	return testConfigMarshal(self.t, self.signedByDelegation(delegation, signedType, body))
 }
 
 // Signs by the Delegation's key, sequences and applies.
@@ -91,11 +138,42 @@ func (self *testConfigNet) everyReader() []*ConfigLog {
 	return []*ConfigLog{self.newReader(), restored, gate}
 }
 
+// everyReader's readers, each running a log of its own settings(): a test whose readers must not find a key another
+// reader kept gives each its own store there, as each device has its own.
+func (self *testConfigNet) everyReaderOf(settings func() *ConfigLogSettings) []*ConfigLog {
+	self.t.Helper()
+	retained := self.log.Retained()
+	restored, err := RestoreConfigLog(settings(), retained, self.source)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	gate, err := RestoreConfigLogRowsOnly(settings(), retained, self.rowsOnlySource(), nil)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	reader, err := NewConfigLog(settings(), self.signedGenesis)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for _, entryBytes := range self.entries {
+		if _, err := reader.Apply(entryBytes, self.source); err != nil {
+			self.t.Fatal(err)
+		}
+	}
+	return []*ConfigLog{reader, restored, gate}
+}
+
 // Whether every reader holds the net's verdict at each position after the newest base, and its state.
 func (self *testConfigNet) everyReaderAgrees() {
 	self.t.Helper()
+	self.readersAgree(self.everyReader())
+}
+
+// Whether each of readers holds the net's verdict at each position after the newest base, and its state.
+func (self *testConfigNet) readersAgree(readers []*ConfigLog) {
+	self.t.Helper()
 	from := self.log.State().Base().GetVersion() + 1
-	for i, reader := range self.everyReader() {
+	for i, reader := range readers {
 		for n := from; n <= self.n; n += 1 {
 			want, got := self.log.keptEntry(n), reader.keptEntry(n)
 			if want == nil || got == nil {
@@ -162,16 +240,275 @@ func TestADelegationsShapeAndSigners(t *testing.T) {
 		len(row.GetTagAtoms()) != 2 || row.GetEndedAt() != 0 || row.GetAdmissions() != 0 {
 		t.Fatalf("the Delegation's row: %v", row)
 	}
+	// the row holds the double key's hash, and the log finds the whole key by it (QD-1729)
+	if !bytes.Equal(row.GetPubkeySha256(), testSigningKeyHash(delegation.signingKey.PublicKey())) ||
+		!bytes.Equal(net.log.State().DelegationKey(delegation.id), delegation.signingKey.PublicKey()) {
+		t.Errorf("the Delegation's key: pubkey_sha256 %x", row.GetPubkeySha256())
+	}
 	// its key declares nothing
 	again, _ := net.delegationStatement("re-delegated", []Id{ci}, 1, net.timeMs+day)
 	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_DELEGATION, again); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
 		t.Errorf("a re-delegation: %v", verdict.Refusal)
 	}
 	// nor does a key that is not its own
-	forged := &testConfigDelegation{id: delegation.id, key: testConfigDeviceKey("forged"), tagIds: delegation.tagIds}
+	_, forgedKey := testConfigDelegationKey(t, "forged")
+	forged := &testConfigDelegation{id: delegation.id, signingKey: forgedKey, tagIds: delegation.tagIds}
 	agent := net.device("forged agent", Id{})
 	if verdict := net.postByDelegation(forged, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(forged, agent, true, net.timeMs+day)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
 		t.Errorf("another key: %v", verdict.Refusal)
+	}
+	net.everyReaderAgrees()
+}
+
+func TestDelegationChecksItsConfiguredMaximumLifetime(t *testing.T) {
+	settings := testConfigLogSettings()
+	settings.DelegationMaxLifetime = 2 * time.Hour
+	net := newTestConfigNetWith(t, "delegation lifetime", settings)
+	tag := testConfigId("lifetime test tag")
+	net.withTagOwner(tag, net.ownerMemberId)
+
+	for _, extra := range []time.Duration{time.Millisecond, 0} {
+		entryTime := net.timeMs + time.Second.Milliseconds()
+		statement, _ := net.delegationStatement("lifetime", []Id{tag}, 1, entryTime+(settings.DelegationMaxLifetime+extra).Milliseconds())
+		verdict := net.post(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement)
+		if extra == 0 {
+			if !verdict.Accepted() {
+				t.Fatalf("the configured lifetime was refused: %v", verdict.Refusal)
+			}
+		} else if !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Fatalf("a lifetime over the configured bound was not refused: %v", verdict.Refusal)
+		}
+	}
+}
+
+// Owner decision 821: a Delegation's key is double and what it signs passes only whole. A Delegation naming one half of
+// its key, the 32-byte Ed25519 key or the 1,952-byte ML-DSA-65 key, or a key a byte long or short, is refused; so is an
+// admission by its key whose signature dropped a half, holds a half another key made or a spoiled half, or is another
+// key's whole; one in the seam's single form, an Ed25519 signature by the seed's own key, whatever key_id it names; one
+// whose key_id is the key's plain SHA-256, the seam's; and one carrying a key that is not the row's. Every reader
+// refuses each, a new device and a rows-only gate included, and the same admission whole then lands once.
+func TestAHalfDroppedDelegationIsRefused(t *testing.T) {
+	net, ci, _ := newTestConfigTagNet(t)
+	day := int64(24 * 60 * 60 * 1000)
+
+	for _, c := range []struct {
+		name string
+		edit func(statement *protocol.Delegation)
+	}{
+		{name: "its Ed25519 half alone", edit: func(statement *protocol.Delegation) { statement.Pubkey = statement.Pubkey[:ed25519.PublicKeySize] }},
+		{name: "its ML-DSA-65 half alone", edit: func(statement *protocol.Delegation) { statement.Pubkey = statement.Pubkey[ed25519.PublicKeySize:] }},
+		{name: "a byte short", edit: func(statement *protocol.Delegation) {
+			statement.Pubkey = statement.Pubkey[:bridge.SigningPublicKeySize-1]
+		}},
+		{name: "a byte long", edit: func(statement *protocol.Delegation) { statement.Pubkey = append(statement.Pubkey, 0) }},
+	} {
+		statement, _ := net.delegationStatement("a half-dropped key: "+c.name, []Id{ci}, 2, net.timeMs+30*day)
+		c.edit(statement)
+		verdict := net.post(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement)
+		if verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Errorf("a Delegation naming %s: %v", c.name, verdict.Refusal)
+		}
+	}
+
+	delegation := net.delegate(net.owner, "d", []Id{ci}, 3, net.timeMs+30*day)
+	publicKey := delegation.signingKey.PublicKey()
+	_, otherKey := testConfigDelegationKey(t, "another Delegation's")
+	// the seed's single Ed25519 key, as the seam signed with it before the switch
+	seamKey, err := bridge.SigningKeyFromSeed(delegation.seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := net.device("agent", Id{})
+	purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_SIDECAR_ADMIT)
+	otherSignature := func(signed *bridge.Signed) []byte {
+		signature, err := otherKey.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signature
+	}
+	spoiled := func(signed *bridge.Signed, index int) []byte {
+		signature := bytes.Clone(signed.GetSignature())
+		signature[index] ^= 0x01
+		return signature
+	}
+	plainSha256 := sha256.Sum256(publicKey)
+	seamKeyHash := bridge.SigningPublicKeyHash(seamKey.PublicKey())
+	for _, c := range []struct {
+		name string
+		edit func(signed *bridge.Signed)
+	}{
+		{name: "the Ed25519 half alone", edit: func(signed *bridge.Signed) { signed.Signature = signed.Signature[:ed25519.SignatureSize] }},
+		{name: "the ML-DSA-65 half alone", edit: func(signed *bridge.Signed) { signed.Signature = signed.Signature[ed25519.SignatureSize:] }},
+		{name: "the Ed25519 half another key's", edit: func(signed *bridge.Signed) {
+			signed.Signature = append(otherSignature(signed)[:ed25519.SignatureSize], signed.Signature[ed25519.SignatureSize:]...)
+		}},
+		{name: "the ML-DSA-65 half another key's", edit: func(signed *bridge.Signed) {
+			signed.Signature = append(bytes.Clone(signed.Signature[:ed25519.SignatureSize]), otherSignature(signed)[ed25519.SignatureSize:]...)
+		}},
+		{name: "the Ed25519 half spoiled", edit: func(signed *bridge.Signed) { signed.Signature = spoiled(signed, 3) }},
+		{name: "the ML-DSA-65 half spoiled", edit: func(signed *bridge.Signed) { signed.Signature = spoiled(signed, ed25519.SignatureSize+100) }},
+		{name: "another key's whole signature", edit: func(signed *bridge.Signed) { signed.Signature = otherSignature(signed) }},
+		{name: "the seam's single signature under its own key_id", edit: func(signed *bridge.Signed) {
+			signed.Signature = seamKey.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody())
+			signed.KeyId = seamKeyHash[:]
+		}},
+		{name: "the seam's single signature under the row's key_id", edit: func(signed *bridge.Signed) {
+			signed.Signature = seamKey.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody())
+		}},
+		{name: "key_id the key's plain SHA-256", edit: func(signed *bridge.Signed) { signed.KeyId = plainSha256[:] }},
+		{name: "a carried key that is another's", edit: func(signed *bridge.Signed) { signed.PublicKey = otherKey.PublicKey() }},
+		{name: "a carried key's Ed25519 half alone", edit: func(signed *bridge.Signed) { signed.PublicKey = publicKey[:ed25519.PublicKeySize] }},
+	} {
+		signed := net.signedByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, agent, false, delegation.notAfter))
+		c.edit(signed)
+		verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, signed)))
+		if verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
+			t.Errorf("an admission with %s: %v", c.name, verdict.Refusal)
+		}
+	}
+	if net.log.State().SidecarRow(agent.sidecarId) != nil || net.log.State().Delegation(delegation.id).GetAdmissions() != 0 {
+		t.Fatal("a refused admission admitted the agent")
+	}
+
+	whole := net.signedByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, agent, false, delegation.notAfter))
+	if len(whole.GetSignature()) != bridge.SigningSignatureSize || len(whole.GetKeyId()) != bridge.SigningKeyHashSize {
+		t.Fatalf("a signature of %d bytes under a key_id of %d", len(whole.GetSignature()), len(whole.GetKeyId()))
+	}
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, whole))); !verdict.Accepted() {
+		t.Fatalf("the whole admission: %v", verdict.Refusal)
+	}
+	if row := net.log.State().SidecarRow(agent.sidecarId); row == nil || !bytes.Equal(row.GetDelegationId(), delegation.id) ||
+		net.log.State().Delegation(delegation.id).GetAdmissions() != 1 {
+		t.Errorf("the agent's row: %v", row)
+	}
+	net.everyReaderAgrees()
+}
+
+func TestADelegationAdmissionRefusesWebAuthnEvidence(t *testing.T) {
+	net, ci, _ := newTestConfigTagNet(t)
+	day := int64(24 * 60 * 60 * 1000)
+	delegation := net.delegate(net.owner, "runner", []Id{ci}, 1, net.timeMs+day)
+	agent := net.device("runner", Id{})
+	admit := net.agentAdmission(delegation, agent, false, delegation.notAfter)
+	signed := net.signedByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	signed.PublicKey = delegation.signingKey.PublicKey()
+	signed.Webauthn = &bridge.WebAuthnEvidence{KeyId: bytes.Repeat([]byte{0x31}, bridge.SigningKeyHashSize)}
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, signed))); !errors.Is(verdict.Refusal, bridge.ErrSignedEvidence) {
+		t.Fatalf("a Delegation admission with WebAuthn evidence: %v", verdict.Refusal)
+	}
+	net.everyReaderAgrees()
+}
+
+// §6.9's "the key" for a Delegation: a reader whose rows name a Delegation by its key's hash alone, its store never
+// having held the key, refuses an admission that carries none as having no key, and takes one whose Signed.public_key
+// is the key, held to the row's hash and kept, so the next admission needs none; a carried key of another hash is
+// refused. Every reader, each with a store of its own, gives each entry the same verdict.
+func TestADelegationsKeyRidesInSignedWhereAReaderHoldsOnlyItsHash(t *testing.T) {
+	day := int64(24 * 60 * 60 * 1000)
+	// each reader its own store, so none finds the key by another's having kept it
+	ownStore := func() *ConfigLogSettings {
+		settings := testConfigLogSettings()
+		settings.SigningKeys = testRowsKeysStore(t, nil)
+		return settings
+	}
+	net := newTestConfigNetWith(t, "delegation key carried", ownStore())
+	ci := testConfigId("tag ci")
+	net.withTagOwner(ci, net.ownerMemberId)
+
+	seed, key := testConfigDelegationKey(t, "a Delegation only rows name")
+	delegationId := sha256.Sum256(append([]byte("a Delegation only rows name "), seed...))
+	delegation := &testConfigDelegation{id: delegationId[:], seed: seed, signingKey: key, tagIds: []Id{ci}, notAfter: net.timeMs + 30*day}
+	state := net.log.State()
+	rows := state.Rows()
+	rows.Delegations = append(rows.Delegations, &bridge.DelegationRow{
+		DelegationId:         bytes.Clone(delegation.id),
+		Signer:               net.owner.sidecarId.Bytes(),
+		At:                   net.n,
+		TagAtoms:             [][]byte{ci.Bytes()},
+		NotAfter:             delegation.notAfter,
+		PubkeySha256:         testSigningKeyHash(key.PublicKey()),
+		ReaderXwingPublicKey: bytes.Repeat([]byte{0x5a}, configXwingPublicKeyByteCount),
+		MaxAdmits:            3,
+	})
+	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	if found := net.log.State().DelegationKey(delegation.id); found != nil {
+		t.Fatalf("a key no statement carried: %x", found)
+	}
+
+	first, second, third := net.device("agent 1", Id{}), net.device("agent 2", Id{}), net.device("agent 3", Id{})
+	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, first, false, delegation.notAfter)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
+		t.Errorf("an admission carrying no key the reader holds: %v", verdict.Refusal)
+	}
+	carrying, err := newDelegationSidecarAdmit(&sidecarDelegationAdmitArgs{
+		networkId: net.networkId,
+		identity:  &SidecarIdentity{SidecarId: first.sidecarId, IdentityPublicKey: first.publicKey()},
+		bundle: &AuthKeyBundle{
+			DelegationId:          bytes.Clone(delegation.id),
+			DelegationSigningSeed: bytes.Clone(seed),
+			TagIds:                [][]byte{ci.Bytes()},
+		},
+		delegation:          net.log.State().Delegation(delegation.id),
+		at:                  net.log.State().Pin(),
+		statementNotAfterMs: net.timeMs + day,
+		random:              bytes.NewReader(countingBytes(1, configNonceByteCount)),
+	})
+	if err != nil {
+		t.Fatalf("creating the bundle's self-admission: %v", err)
+	}
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, carrying))); !verdict.Accepted() {
+		t.Fatalf("an admission carrying its key: %v", verdict.Refusal)
+	}
+	if found := net.log.State().DelegationKey(delegation.id); !bytes.Equal(found, key.PublicKey()) {
+		t.Fatal("the carried key was not kept")
+	}
+	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, second, false, delegation.notAfter)); !verdict.Accepted() {
+		t.Fatalf("the next admission, carrying none: %v", verdict.Refusal)
+	}
+	// a carried key whose hash is not the row's is refused, though the store holds the row's
+	_, otherKey := testConfigDelegationKey(t, "not the row's")
+	forged := net.signedByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, third, false, delegation.notAfter))
+	forged.PublicKey = otherKey.PublicKey()
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, forged))); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
+		t.Errorf("a carried key that is not the row's: %v", verdict.Refusal)
+	}
+	if admissions := net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 2 {
+		t.Errorf("%d admissions", admissions)
+	}
+	net.readersAgree(net.everyReaderOf(ownStore))
+}
+
+// FS-18's expiry: a Delegation's key admits until its not_after and no later. At its not_after an admission and a
+// confirmation by its key are refused by every reader, a new device included, though their double signatures pass; the
+// not_after ends nothing (D-TEAM-30), so the Delegation has not ended and the agent it admitted before keeps its row.
+func TestADelegationPastItsNotAfterAdmitsNothing(t *testing.T) {
+	net, ci, _ := newTestConfigTagNet(t)
+	day := int64(24 * 60 * 60 * 1000)
+	delegation := net.delegate(net.owner, "d", []Id{ci}, 5, net.timeMs+2*day)
+	agent := net.device("agent", Id{})
+	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, agent, false, delegation.notAfter)); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1)
+
+	// the next entry's time is its not_after exactly
+	net.timeMs = delegation.notAfter - 1000
+	late := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, net.device("late agent", Id{}), true, net.timeMs+60*60*1000))
+	if late.Accepted() || !errors.Is(late.Refusal, ErrConfigAuthority) {
+		t.Errorf("an admission at the Delegation's not_after: %v", late.Refusal)
+	}
+	confirm := net.postByDelegation(delegation, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{Header: net.header(), SidecarId: agent.sidecarId.Bytes()})
+	if confirm.Accepted() || !errors.Is(confirm.Refusal, ErrConfigAuthority) {
+		t.Errorf("a confirmation at the Delegation's not_after: %v", confirm.Refusal)
+	}
+	state := net.log.State()
+	if _, ended := state.DelegationEnded(delegation.id); ended {
+		t.Error("its not_after ended the Delegation, which only a revocation or a cascade does")
+	}
+	if row := state.SidecarRow(agent.sidecarId); row == nil || row.GetRevokedAt() != 0 || state.Delegation(delegation.id).GetAdmissions() != 1 {
+		t.Errorf("the agent admitted before: %v", row)
 	}
 	net.everyReaderAgrees()
 }
