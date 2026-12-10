@@ -120,12 +120,17 @@ func readGkmGeneration(ctx context.Context, cluster sidecar.BlobCluster, groupId
 // The generations a group holds after since, ascending, at most maxCount (GkmServiceSettings.GenerationListMaxCount)
 // before it alarms: the one listing of gen/, where a gen pack's fallback lists its packs too (§10.16).
 func listGkmGenerations(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, since uint64, pageCount int, maxCount int) ([]uint64, error) {
+	return listGkmGenerationKeys(ctx, cluster, groupId, since, pageCount, maxCount, false)
+}
+
+// Lists all generation keys or just the first maxCount, starting strictly after since.
+func listGkmGenerationKeys(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, since uint64, pageCount int, maxCount int, firstOnly bool) ([]uint64, error) {
 	prefix := GkmGenerationPrefix(groupId)
 	startAfter := ""
 	if 0 < since {
 		startAfter = GkmGenerationKey(groupId, since)
 	}
-	infos, err := listGkmKeysAfter(ctx, cluster, prefix, startAfter, pageCount, maxCount)
+	infos, err := listGkmKeysAfter(ctx, cluster, prefix, startAfter, pageCount, maxCount, firstOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -194,8 +199,8 @@ func (self *GkmEngine) createGeneration(ctx context.Context, cluster sidecar.Blo
 }
 
 // The generations a group serves after since, ascending, through the accessor: what gen/ lists, past which a group a
-// re-form closed serves nothing beyond its closing form's generation (reform_fence.go). The reads that serve gen/,
-// GET gen and the drop-key route, come through here.
+// re-form closed serves nothing beyond its closing form's generation (reform_fence.go). Used by the
+// drop-key route, which needs the newest visible generations.
 func (self *GkmEngine) generationNumbers(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, since uint64) ([]uint64, error) {
 	generations, err := listGkmGenerations(ctx, cluster, groupId, since, self.settings.ListPageCount, self.settings.GenerationListMaxCount)
 	if err != nil {
@@ -258,13 +263,18 @@ func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
 		}
 	}
 	groupId := *request.GroupId
-	generations, err := self.generationNumbers(request.Ctx, request.Cluster, groupId, since)
+	count = min(count, self.settings.GenerationListMaxCount)
+	generations, err := listGkmGenerationKeys(request.Ctx, request.Cluster, groupId, since, self.settings.ListPageCount, count, true)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return
 	}
-	if count < len(generations) {
-		generations = generations[:count]
+	// A closing form excludes a suffix. Reading its fence after the bounded listing preserves the
+	// first count visible generations and catches a marker that landed while the keys were listed.
+	generations, err = self.servedGenerations(request.Ctx, request.Cluster, groupId, generations)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
 	}
 	signeds, err := self.readGenerations(request.Ctx, request.Cluster, groupId, generations)
 	if err != nil {

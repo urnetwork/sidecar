@@ -108,22 +108,39 @@ func readGkmObject(ctx context.Context, cluster sidecar.BlobCluster, key string,
 // Every key under prefix, a page of pageCount at a time, at most maxCount of them: errGkmStoreFault past it, so a
 // family that has grown past its bound alarms rather than costing unbounded work.
 func listGkmKeys(ctx context.Context, cluster sidecar.BlobCluster, prefix string, pageCount int, maxCount int) ([]*sidecar.BlobInfo, error) {
-	return listGkmKeysAfter(ctx, cluster, prefix, "", pageCount, maxCount)
+	return listGkmKeysAfter(ctx, cluster, prefix, "", pageCount, maxCount, false)
 }
 
-// listGkmKeys from the first key past startAfter.
-func listGkmKeysAfter(ctx context.Context, cluster sidecar.BlobCluster, prefix string, startAfter string, pageCount int, maxCount int) ([]*sidecar.BlobInfo, error) {
+// Keys strictly after startAfter. A complete listing alarms on overflow. A prefix listing stops at
+// maxCount and asks the cluster for only the remaining keys.
+func listGkmKeysAfter(ctx context.Context, cluster sidecar.BlobCluster, prefix string, startAfter string, pageCount int, maxCount int, firstOnly bool) ([]*sidecar.BlobInfo, error) {
 	infos := []*sidecar.BlobInfo{}
 	for {
-		page, more, err := cluster.List(ctx, prefix, startAfter, pageCount)
+		limit := pageCount
+		if firstOnly {
+			limit = min(limit, maxCount-len(infos))
+		}
+		page, more, err := cluster.List(ctx, prefix, startAfter, limit)
 		if err != nil {
 			return nil, err
+		}
+		if firstOnly {
+			if len(page) > limit || (more && len(page) == 0) {
+				return nil, fmt.Errorf("%w: an invalid page of keys", errGkmStoreFault)
+			}
+			previous := startAfter
+			for _, info := range page {
+				if info == nil || info.Key <= previous || !strings.HasPrefix(info.Key, prefix) {
+					return nil, fmt.Errorf("%w: keys outside their ordered prefix", errGkmStoreFault)
+				}
+				previous = info.Key
+			}
 		}
 		infos = append(infos, page...)
 		if maxCount < len(infos) {
 			return nil, fmt.Errorf("%w: more than %d keys under a prefix", errGkmStoreFault, maxCount)
 		}
-		if !more || len(page) == 0 {
+		if !more || len(page) == 0 || (firstOnly && len(infos) == maxCount) {
 			return infos, nil
 		}
 		startAfter = page[len(page)-1].Key
