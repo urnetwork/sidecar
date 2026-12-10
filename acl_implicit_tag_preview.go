@@ -108,6 +108,10 @@ func (self *Sidecar) PreviewImplicitTagInventory(ctx context.Context, networkId 
 		return nil, ErrConfigHeadUnavailable
 	default:
 	}
+	// The local scope and frontier checks can wait. Use the live clock once more on the same accepted state.
+	if _, standing := state.standingSidecar(identity.SidecarId, max(state.TimeMs(), self.clock.Now().UnixMilli())); !standing {
+		return nil, ErrServiceSettingsSigner
+	}
 	return result, nil
 }
 

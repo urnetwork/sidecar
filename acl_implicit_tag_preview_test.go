@@ -342,21 +342,28 @@ func (self *testImplicitTagPreviewContext) Err() error {
 	return self.Context.Err()
 }
 
+// Ordinary admissions omit an expiry. Give the fixture's copied row a boundary for the shared signer check.
+func (self *testImplicitTagPreviewWorld) expireOwnerIn(lifetime time.Duration) time.Time {
+	state := configCopyState(self.client.State())
+	state.sidecars = maps.Clone(state.sidecars)
+	ownerId := self.net.owner.sidecarId
+	row := proto.Clone(state.SidecarRow(ownerId)).(*bridge.SidecarRow)
+	expires := time.UnixMilli(max(state.TimeMs(), self.clock.Now().UnixMilli())).Add(lifetime)
+	row.NotAfter = expires.UnixMilli()
+	state.sidecars[ownerId] = row
+	self.client.Log().state.Store(state)
+	return expires
+}
+
 func TestImplicitTagInventoryPreviewChecksExpiryAfterFinalReviewWait(t *testing.T) {
 	tag := &protocol.ConfigAtomName{Name: "build", AtomId: testConfigId("expiry preview tag").Bytes()}
 	world := newTestImplicitTagPreviewWorld(t, "preview expiry", testConfigMarshal(t, &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{tag}}))
 	running := testImplicitTagPreviewSidecar(world, world.net.owner)
 	client := world.client
 	networkId := client.NetworkId()
+	expires := world.expireOwnerIn(time.Minute)
+	state := client.State()
 	checked := client.localHead.Load()
-	state := configCopyState(client.State())
-	state.sidecars = maps.Clone(state.sidecars)
-	row := proto.Clone(state.SidecarRow(world.net.owner.sidecarId)).(*bridge.SidecarRow)
-	// Ordinary admissions omit an expiry. Give the fixture's copied row a boundary for the shared signer check.
-	expires := time.UnixMilli(max(state.TimeMs(), world.clock.Now().UnixMilli())).Add(time.Minute)
-	row.NotAfter = expires.UnixMilli()
-	state.sidecars[world.net.owner.sidecarId] = row
-	client.Log().state.Store(state)
 	client.args.Heads = testImplicitTagPreviewHeadReader(func(context.Context, uint64, []byte) (*ConfigHead, error) {
 		t.Error("preview fetched the config head")
 		return nil, ErrConfigHeadUnavailable
@@ -424,6 +431,36 @@ func TestImplicitTagInventoryPreviewChecksExpiryAfterFinalReviewWait(t *testing.
 		world.projection.readCount() != projectionReads || world.store.failCommitCount != 1 ||
 		!snapshotsEqual(before, backendSnapshot(t, running.instance.backend)) {
 		t.Fatal("preview fetched or changed the held authorization data")
+	}
+}
+
+func TestImplicitTagInventoryPreviewChecksExpiryAfterFinalScopeRead(t *testing.T) {
+	world := newTestImplicitTagPreviewWorld(t, "expiry during preview scope", testImplicitTagPreviewTags(t))
+	running := testImplicitTagPreviewSidecar(world, world.net.owner)
+	client := world.client
+	networkId := client.NetworkId()
+	expires := world.expireOwnerIn(time.Minute)
+	if result, err := running.PreviewImplicitTagInventory(t.Context(), networkId); err != nil || result == nil || len(result.Direct) != 1 {
+		t.Fatalf("preview before expiry returned %+v, %v", result, err)
+	}
+
+	instanceCtx := running.instance.ctx
+	expiredDuringRead := false
+	running.instance.ctx = &testImplicitTagPreviewContext{Context: instanceCtx, onErr: func() {
+		// The preview holds the follow lock only on the final read of the local device scope.
+		if client.followLock.TryLock() {
+			client.followLock.Unlock()
+			return
+		}
+		if !expiredDuringRead {
+			world.clock.Advance(expires.Sub(world.clock.Now()))
+			expiredDuringRead = true
+		}
+	}}
+	defer func() { running.instance.ctx = instanceCtx }()
+	result, err := running.PreviewImplicitTagInventory(t.Context(), networkId)
+	if !expiredDuringRead || result != nil || !errors.Is(err, ErrServiceSettingsSigner) {
+		t.Fatalf("preview returned %+v, %v with expiry during scope recheck %t", result, err, expiredDuringRead)
 	}
 }
 
