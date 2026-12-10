@@ -16,7 +16,6 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // The writer test's network, its acl compile the real one, with the owner's client and writer.

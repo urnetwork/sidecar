@@ -24,7 +24,6 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A publisher whose every base is lost before api takes it: a bootstrap cut short before base 1.
