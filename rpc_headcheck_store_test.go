@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -636,7 +637,7 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 		tracker.inUse = StorageStoreRef{Mode: StorageModeIsland, HolderId: &identity.SidecarId, GenesisSha256: bytes.Repeat([]byte{digest}, 32)}
 	}
 	setStore(1)
-	first, err := witness.stopState(env)
+	first, err := witness.stopState(env, witness.sources.storeRef())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -649,7 +650,7 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	if err := witness.SealAllowed(groupId); !errors.Is(err, errPageWitnessNoReplica) {
 		t.Fatalf("old store still judged sealing: %v", err)
 	}
-	second, err := witness.stopState(env)
+	second, err := witness.stopState(env, witness.sources.storeRef())
 	if err != nil || second == first {
 		t.Fatalf("second store did not start its own state: %v", err)
 	}
@@ -657,7 +658,7 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 		t.Fatalf("the first store's fork stopped the second store: %v", err)
 	}
 	setStore(1)
-	first, err = witness.stopState(env)
+	first, err = witness.stopState(env, witness.sources.storeRef())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,7 +670,7 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	tracker.stateLock.Lock()
 	tracker.inUse = StorageStoreRef{Mode: StorageModeHosted}
 	tracker.stateLock.Unlock()
-	if _, err := witness.stopState(env); !errors.Is(err, errPageWitnessNoReplica) {
+	if _, err := witness.stopState(env, witness.sources.storeRef()); !errors.Is(err, errPageWitnessNoReplica) {
 		t.Fatalf("the native witness attached to hosted storage: %v", err)
 	}
 	if err := witness.SealAllowed(groupId); err != nil {
@@ -714,7 +715,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 			initial := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
 			defer initial.close()
 			initial.localOnly = true
-			stop, err := initial.stopState(&SidecarEnv{Identity: identity})
+			stop, err := initial.stopState(&SidecarEnv{Identity: identity}, island)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -793,4 +794,64 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHeadCheckStoreReopensAfterCoalescedSelections(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	settings := DefaultSidecarSettings()
+	settings.Log = NewNoopLogger()
+	running := newSidecarBase(&testSidecarHost{}, settings)
+	running.instance = instance
+	identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+	original := StorageStoreRef{Mode: StorageModeIsland, HolderId: &identity.SidecarId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	intermediate := original.clone()
+	intermediate.GenesisSha256 = bytes.Repeat([]byte{2}, 32)
+
+	sources := newPageWitnessSources(running)
+	initial := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
+	defer initial.close()
+	stop, err := initial.stopState(&SidecarEnv{Identity: identity}, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupId := NewId()
+	stop.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: groupId})
+	initial.close()
+
+	// The store changes during the first open and returns during the retry, without a further wakeup.
+	var reads atomic.Int32
+	settled := make(chan struct{})
+	sources.storeRef = func() StorageStoreRef {
+		switch reads.Add(1) {
+		case 2:
+			return intermediate
+		case 4:
+			close(settled)
+		}
+		return original
+	}
+	world := newTestHeadCheckWorldOf(t, 10)
+	peerIdentity := newTestRpcIdentity()
+	world.pair.authority.admit(peerIdentity.sidecarId, peerIdentity.identitySeed, nil)
+	generation := world.pair.add(peerIdentity, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), testPageTimeout)
+	defer cancel()
+	witness := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
+	defer witness.close()
+	if err := witness.attach(&SidecarEnv{Ctx: ctx, Identity: identity, Subprotocol: generation.subprotocol, SidecarApi: &SidecarApi{}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-settled:
+	case <-ctx.Done():
+		t.Fatal("the witness waited with the wrong store selected")
+	}
+	if err := running.headSealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
+		t.Fatalf("the original store's fork was lost: %v", err)
+	}
+	if err := running.headSealAllowed(NewId()); err != nil {
+		t.Fatalf("the original store was unavailable after returning: %v", err)
+	}
+	cancel()
+	awaitTestPage(t, "the returned store detached with the generation", witness.joinedCount, func(count int) bool { return count == 0 })
 }

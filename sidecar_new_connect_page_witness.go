@@ -22,7 +22,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -499,7 +498,7 @@ func (self *pageWitness) attach(env *SidecarEnv) error {
 	}
 	self.stateLock.Lock()
 	switch {
-	case self.closed || env.Ctx.Err() != nil:
+	case self.closed || self.ctx.Err() != nil || env.Ctx.Err() != nil:
 		self.stateLock.Unlock()
 		return ErrSidecarClosed
 	case (self.generation != nil || self.stop != nil) &&
@@ -514,7 +513,7 @@ func (self *pageWitness) attach(env *SidecarEnv) error {
 		self.installSealingGuard()
 		return self.followStore(env)
 	}
-	leave, err := self.attachCurrentStore(env)
+	leave, err := self.attachCurrentStore(env, StorageStoreRef{})
 	if err != nil {
 		return err
 	}
@@ -526,7 +525,7 @@ func (self *pageWitness) attach(env *SidecarEnv) error {
 // Reattaches the transport when the selected store changes. Store notifications only wake the generation worker.
 func (self *pageWitness) followStore(env *SidecarEnv) error {
 	self.stateLock.Lock()
-	if self.closed {
+	if self.closed || self.ctx.Err() != nil {
 		self.stateLock.Unlock()
 		return ErrSidecarClosed
 	}
@@ -549,17 +548,14 @@ func (self *pageWitness) followStore(env *SidecarEnv) error {
 		self.sidecar.RefreshCurrentStore()
 		for ctx.Err() == nil {
 			selected := self.sources.storeRef()
-			leave, err := self.attachCurrentStore(env)
+			leave, err := self.attachCurrentStore(env, selected)
 			if err != nil && !errors.Is(err, errPageWitnessNoReplica) && !errors.Is(err, ErrSidecarClosed) {
 				self.sidecar.log.Warningf("[headcheck]could not attach to the current store: %s", err)
 			}
-			for ctx.Err() == nil {
+			for ctx.Err() == nil && headCheckSelectionUnchanged(selected, self.sources.storeRef()) {
 				select {
 				case <-changed:
 				case <-ctx.Done():
-				}
-				if !headCheckStoreMatches(selected, self.sources.storeRef()) {
-					break
 				}
 			}
 			if leave != nil {
@@ -570,16 +566,22 @@ func (self *pageWitness) followStore(env *SidecarEnv) error {
 	return nil
 }
 
-// Attaches one store's stop state to the generation until the returned function detaches it.
-func (self *pageWitness) attachCurrentStore(env *SidecarEnv) (func(), error) {
-	stop, err := self.stopState(env)
+// Whether to keep waiting for a store notification. An unchanged incomplete selection waits too.
+func headCheckSelectionUnchanged(before StorageStoreRef, now StorageStoreRef) bool {
+	return bytes.Equal(before.GenesisSha256, now.GenesisSha256) && (storageSameStore(before, now) ||
+		(before.HolderId == nil && now.HolderId == nil && before.Mode == now.Mode))
+}
+
+// Attaches the captured store's stop state to the generation until the returned function detaches it.
+func (self *pageWitness) attachCurrentStore(env *SidecarEnv, storeRef StorageStoreRef) (func(), error) {
+	stop, err := self.stopState(env, storeRef)
 	if err != nil {
 		return nil, err
 	}
 	joins := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.generation != env || env.Ctx.Err() != nil {
+		if self.closed || self.ctx.Err() != nil || self.generation != env || env.Ctx.Err() != nil {
 			return false
 		}
 		// counted while the witness is open, so close never waits beside a count that starts after it
@@ -607,7 +609,7 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv) (func(), error) {
 	ready := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.generation != env || env.Ctx.Err() != nil || self.stop != stop {
+		if self.closed || self.ctx.Err() != nil || self.generation != env || env.Ctx.Err() != nil || self.stop != stop {
 			return false
 		}
 		self.subprotocol = env.Subprotocol
@@ -641,19 +643,14 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv) (func(), error) {
 	return leave, nil
 }
 
-// Opens the selected log's durable stops and restores any fork the follower already holds.
-func (self *pageWitness) stopState(env *SidecarEnv) (*HeadStopState, error) {
+// Opens the captured log's durable stops and restores any fork the follower already holds.
+func (self *pageWitness) stopState(env *SidecarEnv, storeRef StorageStoreRef) (*HeadStopState, error) {
 	self.startLock.Lock()
 	defer self.startLock.Unlock()
 	identity := env.Identity
-	storeRef := StorageStoreRef{}
 	sources := self.sources
 	if self.sources.storeRef != nil {
-		storeRef = self.sources.storeRef()
-		if self.localOnly && storageRefHosted(storeRef) {
-			return nil, errPageWitnessNoReplica
-		}
-		if !storageRefHosted(storeRef) && len(storeRef.GenesisSha256) != sha256.Size {
+		if !headCheckStoreMatches(storeRef, storeRef) || (self.localOnly && storageRefHosted(storeRef)) {
 			return nil, errPageWitnessNoReplica
 		}
 		sources = newPageWitnessSourcesAtStore(self.sidecar, &storeRef)
@@ -662,7 +659,7 @@ func (self *pageWitness) stopState(env *SidecarEnv) (*HeadStopState, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		switch {
-		case self.closed || (self.generation != nil && (self.generation != env || env.Ctx.Err() != nil)):
+		case self.closed || self.ctx.Err() != nil || (self.generation != nil && (self.generation != env || env.Ctx.Err() != nil)):
 			return nil, ErrSidecarClosed
 		case self.stop != nil && (self.sidecarId != identity.SidecarId || self.networkId != identity.NetworkId):
 			return nil, fmt.Errorf("%w: a generation of another identity", ErrPageConnectArgs)
@@ -731,7 +728,7 @@ func (self *pageWitness) stopState(env *SidecarEnv) (*HeadStopState, error) {
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || (self.generation != nil && (self.generation != env || env.Ctx.Err() != nil)) {
+		if self.closed || self.ctx.Err() != nil || (self.generation != nil && (self.generation != env || env.Ctx.Err() != nil)) {
 			return false
 		}
 		if self.removeStatus == nil {
