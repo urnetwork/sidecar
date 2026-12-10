@@ -217,6 +217,22 @@ var metadataListAdditions = []metadataListAddition{
 		block:    "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), times;",
 		list:     "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation, times;",
 	},
+	{
+		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
+		question: "storage-plan-renewal-handback",
+		block:    "network_acl_head; Redis {acl_<networkId>}v",
+		list:     "network_acl_head, network_config_handback; Redis {acl_<networkId>}v",
+	},
+	{
+		question: "storage-plan-renewal-handback",
+		block:    "each network's newest position and statement and base counts per minute and day for the append limits; the config repo",
+		list:     "each network's newest position and statement and base counts per minute and day for the append limits; a paid renewal's hand-back id, frozen hosted pin, request SHA-256, config version and adopted pin (QD-1569); the config repo",
+	},
+	{
+		question: "storage-plan-renewal-handback",
+		block:    "network_acl_head with its network; {acl_}v",
+		list:     "network_acl_head with its network, and the renewal's hand-back receipt until a later renewal replaces it or the head is deleted; {acl_}v",
+	},
 }
 
 // §2.8's block with each addition in place, in order, and a finding for each that does not apply.

@@ -25,6 +25,8 @@ type StorageEndpoint struct {
 	GrantedToken GkmGrantedServiceTokenFunction
 	// The store judges the caller by the peer its stream carries, not by a token.
 	PeerAuthenticated bool
+	// The forwarding extension has no active store selection to observe.
+	observeStoreMove func(error)
 }
 
 // The log a pending statement posts to (identity_pending.go): api's on this leg, as before the store handle.
