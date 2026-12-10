@@ -333,6 +333,12 @@ func TestStorageMigrateKeysCarryOverGkm(t *testing.T) {
 	if world.store.callCount("UploadRecoveryWrap") != 0 {
 		t.Error("the driver re-wrapped another member's binding")
 	}
+	if key, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 4 {
+		t.Fatalf("the ordinary group's second rotation: %v %v", key, err)
+	}
+	if result, err := keys.Deliver(world.ctx, migrationId, world.repoId); err != nil || result.Recovered != 1 {
+		t.Fatalf("the second rotation's exact recovery proof was not retained: %+v %v", result, err)
+	}
 
 	// An ordinary reform's real staged wrap covered its own binding. It proves nothing for a later binding.
 	member := world.members[len(world.members)-1]
@@ -340,7 +346,7 @@ func TestStorageMigrateKeysCarryOverGkm(t *testing.T) {
 	world.recoveryKeys[world.sharedId] = rebound
 	world.stateFor()
 	result, err = keys.Deliver(world.ctx, migrationId, world.repoId)
-	if err != nil || result.Recovered != 0 || result.Waiting != 1 {
+	if err != nil || result.Recovered != 0 || result.Waiting == 0 {
 		t.Fatalf("the ordinary rotation cannot cover the rebound member: %+v %v", result, err)
 	}
 	if paths := world.store.recoveryWrapsOf(rebound.BindingKeySha256); len(paths) != 0 {
@@ -396,12 +402,13 @@ func TestStorageMigrateKeysRecoveryJournalRechecksBindingAfterRestart(t *testing
 	if len(paths) != 1 {
 		t.Fatalf("the first wrap did not land: %v", paths)
 	}
-	first := bytes.Clone(world.store.pathRecoveryWraps[paths[0]])
+	firstPath := paths[0]
+	first := bytes.Clone(world.store.pathRecoveryWraps[firstPath])
 
 	driver.restart()
 	resumed, err := keys().Resume(world.ctx, migrationId)
 	if err != nil || len(resumed) != 1 || resumed[0].Recovered != 1 || resumed[0].Waiting != 0 ||
-		!bytes.Equal(first, world.store.pathRecoveryWraps[paths[0]]) {
+		!bytes.Equal(first, world.store.pathRecoveryWraps[firstPath]) {
 		t.Fatalf("the restart did not prove the original delivery: %+v %v", resumed, err)
 	}
 	uploads := world.store.callCount("UploadMovedRecoveryWraps")
@@ -413,7 +420,31 @@ func TestStorageMigrateKeysRecoveryJournalRechecksBindingAfterRestart(t *testing
 	rebound, reboundPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "journal rebound")
 	world.recoveryKeys[memberId] = reboundPublic
 	world.stateFor()
+	// A different binding can retire the original path between migration runs. The same key can then be bound again.
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
+		t.Fatalf("the intermediate binding did not get its wrap: %v %v", result, err)
+	}
+	if err := recovering.api.DeleteRecoveryWraps(world.ctx, memberId, binding.KeySha256[:8]); err != nil {
+		t.Fatal(err)
+	}
+	reused, reusedPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "journal initial binding")
+	if !bytes.Equal(reused.KeySha256, binding.KeySha256) {
+		t.Fatal("the recreated binding must reuse the original key")
+	}
+	world.recoveryKeys[memberId] = reusedPublic
+	world.stateFor()
 	driver.restart()
+	uploads = world.store.callCount("UploadMovedRecoveryWraps")
+	if result, err := keys().Deliver(world.ctx, migrationId, world.repoId); err != nil || result.Recovered != 1 ||
+		world.store.callCount("UploadMovedRecoveryWraps") != uploads+1 || !bytes.Equal(first, world.store.pathRecoveryWraps[firstPath]) {
+		t.Fatalf("the reactivated binding was not wrapped again: %+v %v", result, err)
+	}
+
+	rebound, reboundPublic = bindGkmMovedRecoveryMember(t, world, recovering, member, "journal rebound")
+	world.recoveryKeys[memberId] = reboundPublic
+	world.stateFor()
+	driver.restart()
+	uploads = world.store.callCount("UploadMovedRecoveryWraps")
 	result, err := keys().Deliver(world.ctx, migrationId, world.repoId)
 	if err != nil || result.Recovered != 1 || result.Waiting != 0 || world.store.callCount("UploadMovedRecoveryWraps") != uploads+1 {
 		t.Fatalf("the journal skipped the rebound binding: %+v %v", result, err)
@@ -429,15 +460,18 @@ func TestStorageMigrateKeysRecoveryJournalRechecksBindingAfterRestart(t *testing
 		t.Fatalf("the rebound wrap could not be opened: %v", err)
 	}
 
-	// Give another binding the same wire prefix. The existing immutable winner proves only the prior binding.
-	collision, collisionPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "journal conflicting winner")
-	copy(collision.KeySha256[:8], rebound.KeySha256[:8])
-	world.recoveryKeys[memberId] = collisionPublic
+	// A different immutable ciphertext at a currently authorized path provides no proof.
+	conflict, conflictPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "journal conflicting winner")
+	conflictPath := strings.TrimSuffix(firstPath, hex.EncodeToString(binding.KeySha256[:8])) + hex.EncodeToString(conflict.KeySha256[:8])
+	world.store.pathRecoveryWraps[conflictPath] = bytes.Clone(first)
+	world.recoveryKeys[memberId] = conflictPublic
 	world.stateFor()
 	driver.restart()
+	uploads = world.store.callCount("UploadMovedRecoveryWraps")
 	result, err = keys().Deliver(world.ctx, migrationId, world.repoId)
 	if err != nil || result.Recovered != 0 || result.Waiting != 1 ||
-		!bytes.Equal(reboundCiphertext, world.store.pathRecoveryWraps[paths[0]]) {
+		world.store.callCount("UploadMovedRecoveryWraps") != uploads+1 ||
+		!bytes.Equal(first, world.store.pathRecoveryWraps[conflictPath]) {
 		t.Fatalf("a different winner was counted or replaced: %+v %v", result, err)
 	}
 }

@@ -47,6 +47,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -85,6 +86,7 @@ type gkmDeliveryTarget struct {
 	publicKey []byte
 	// a RecoveryWrap's binding
 	bindingKeySha256 []byte
+	bindingAt        uint64
 }
 
 // §10.5's delivery set of a rotation at a state and time: holders is KeyHolders there, roster the rotator's epoch's
@@ -176,13 +178,17 @@ func (self *gkmGroupManager) deliverySet(ctx context.Context, state GkmAuthView,
 			if err != nil {
 				return nil, err
 			}
+			member := state.Member(memberId)
+			bindings := member.GetBindings()
 			if recoveryKey == nil || len(recoveryKey.XwingPublicKey) != gkmXWingPublicKeyByteCount ||
-				len(recoveryKey.BindingKeySha256) != gkmDigestByteCount || !bytes.Equal(recoveryKey.BindingKeySha256, state.Member(memberId).GetRecoveryKeySha256()) {
+				len(recoveryKey.BindingKeySha256) != gkmDigestByteCount || len(bindings) == 0 ||
+				!bytes.Equal(recoveryKey.BindingKeySha256, member.GetRecoveryKeySha256()) {
 				return nil, fmt.Errorf("%w: no recovery key for the member's binding at this pin", ErrGkmKeyMissing)
 			}
 			targets = append(targets, &gkmDeliveryTarget{
 				kind: gkmDeliveryTargetRecovery, recipient: memberId.Bytes(),
 				publicKey: bytes.Clone(recoveryKey.XwingPublicKey), bindingKeySha256: bytes.Clone(recoveryKey.BindingKeySha256),
+				bindingAt: bindings[0].GetAt(),
 			})
 		}
 	}
@@ -224,6 +230,77 @@ func (self *GkmGroupClient) DelegationWrapsSkipped() uint64 {
 	return self.delegationWrapsSkipped.Load()
 }
 
+// Identifies the full binding and X-Wing key, the signed form and the recovery AAD, including its group when it
+// differs from the destination path's group. A retry and its journal can reuse evidence only for that identity.
+func gkmMigrationRecoveryIdentity(groupId Id, form *gkmVerifiedForm, key *EvsRepoKey, args *GkmRecoveryArgs) string {
+	var formSha256 [sha256.Size]byte
+	if form != nil {
+		formSha256 = sha256.Sum256(form.signedBytes)
+	}
+	digest := sha256.New()
+	digest.Write(formSha256[:])
+	digest.Write(groupId.Bytes())
+	digest.Write(args.MemberId.Bytes())
+	digest.Write(args.GroupId.Bytes())
+	digest.Write(binary.BigEndian.AppendUint64(nil, key.Generation()))
+	digest.Write(key.commitment)
+	digest.Write(args.BindingKeySha256)
+	digest.Write(args.RecoveryPublicKey)
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
+func gkmMigrationRecoveryDraftName(repoId Id, identity string) string {
+	return gkmRepoRecordName(repoId, "migration-recovery/"+identity)
+}
+
+// A binding can reuse earlier key material after its prior wraps have been retired. A confirmed write belongs to
+// the occurrence at which that key was effective. Its ciphertext digest lets an exact winner be recognized later.
+func gkmMigrationRecoveryProof(bindingAt uint64, ciphertext []byte) []byte {
+	digest := sha256.Sum256(ciphertext)
+	return append(binary.BigEndian.AppendUint64([]byte{gkmRecordVersion}, bindingAt), digest[:]...)
+}
+
+func gkmMigrationRecoveryProofAt(proof []byte, bindingAt uint64) bool {
+	return len(proof) == 1+8+sha256.Size && proof[0] == gkmRecordVersion && binary.BigEndian.Uint64(proof[1:9]) == bindingAt
+}
+
+func (self *GkmGroupClient) knownMigrationRecoveryWinner(name string, ciphertext []byte) (bool, error) {
+	if len(ciphertext) != gkmHpkeWrapByteCount {
+		return false, nil
+	}
+	proof, err := self.getRecord(name + "/confirmed")
+	if errors.Is(err, ErrGkmKeyMissing) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	digest := sha256.Sum256(ciphertext)
+	return len(proof) == 1+8+sha256.Size && proof[0] == gkmRecordVersion && bytes.Equal(proof[9:], digest[:]), nil
+}
+
+// Keeps the exact ciphertext before the first PUT so a lost answer can be retried after restart.
+func (self *GkmGroupClient) migrationRecoveryDraft(name string, key *EvsRepoKey, args *GkmRecoveryArgs) ([]byte, error) {
+	sealed, err := self.getRecord(name)
+	if err == nil {
+		if len(sealed) != gkmHpkeWrapByteCount {
+			return nil, fmt.Errorf("%w: a migration recovery draft", ErrGkmMalformed)
+		}
+		return sealed, nil
+	}
+	if !errors.Is(err, ErrGkmKeyMissing) {
+		return nil, err
+	}
+	sealed, err = SealGkmRecoveryWrap(key, args)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.args.Secrets.Put(name, sealed); err != nil {
+		return nil, err
+	}
+	return sealed, nil
+}
+
 // One delivery sealed and signed for a route.
 type gkmStagedItem struct {
 	target *gkmDeliveryTarget
@@ -232,6 +309,33 @@ type gkmStagedItem struct {
 	recovery *protocol.GkmRecoveryWrapItem
 	// The sealed draft for an ordinary reform's recovery delivery, if one was kept.
 	recoveryDraft string
+}
+
+// Keeps compact exact evidence after a staged recovery write settles.
+func (self *GkmGroupClient) confirmStagedMigrationRecovery(item *gkmStagedItem, result *protocol.GkmWrapResult) error {
+	if item.recoveryDraft == "" {
+		return nil
+	}
+	ciphertext := item.recovery.GetCiphertext()
+	switch result.GetStatus() {
+	case http.StatusCreated:
+	case http.StatusPreconditionFailed:
+		winner := result.GetWinner()
+		if !bytes.Equal(winner, ciphertext) {
+			known, err := self.knownMigrationRecoveryWinner(item.recoveryDraft, winner)
+			if err != nil || !known {
+				return err
+			}
+		}
+		ciphertext = winner
+	default:
+		return nil
+	}
+	proof := gkmMigrationRecoveryProof(item.target.bindingAt, ciphertext)
+	if err := self.args.Secrets.Put(item.recoveryDraft+"/confirmed", proof); err != nil {
+		return err
+	}
+	return self.args.Secrets.Delete(item.recoveryDraft)
 }
 
 // Seals key to one target as a STAGED delivery of groupId.
@@ -329,7 +433,7 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 		if err != nil {
 			return err
 		}
-		if form != nil && form.moved == nil && form.groupId == groupId && form.generation == key.Generation()-1 {
+		if form != nil && form.moved == nil && form.groupId == groupId && form.generation < key.Generation() {
 			reform = form
 		}
 	}
@@ -391,11 +495,8 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 			again := []*gkmStagedItem{}
 			for index, result := range reply.GetResults() {
 				item := pending[index]
-				if item.recoveryDraft != "" && (result.GetStatus() == http.StatusCreated ||
-					result.GetStatus() == http.StatusPreconditionFailed && bytes.Equal(result.GetWinner(), item.recovery.GetCiphertext())) {
-					if err := client.args.Secrets.Put(item.recoveryDraft+"/confirmed", []byte{gkmRecordVersion}); err != nil {
-						return err
-					}
+				if err := client.confirmStagedMigrationRecovery(item, result); err != nil {
+					return err
 				}
 				switch result.GetStatus() {
 				case http.StatusCreated, http.StatusOK:

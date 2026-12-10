@@ -1,11 +1,10 @@
+//go:build !ios_extension
+
 package sidecar
 
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -65,7 +64,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	}
 	moved := form != nil && form.moved != nil && form.signerId == self.args.SidecarId
 	ownMember := bytes.Equal(selfRow.GetMemberId(), memberId.Bytes())
-	if !moved && !ownMember && (form == nil || form.moved != nil || form.generation >= rotate.GetGeneration()) {
+	if !moved && !ownMember && (form == nil || form.moved != nil) {
 		return GkmMigrationWaits, "", nil
 	}
 	var recoveryKey *GkmRecoveryKey
@@ -75,12 +74,28 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	case self.args.RecoveryKey != nil:
 		recoveryKey, err = self.args.RecoveryKey(memberId)
 	}
+	if errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrConfigSealGenerationMissing) {
+		return GkmMigrationWaits, "", nil
+	}
 	if err != nil {
 		return 0, "", err
 	}
+	member := state.Member(memberId)
 	if recoveryKey == nil || len(recoveryKey.XwingPublicKey) != gkmXWingPublicKeyByteCount ||
-		len(recoveryKey.BindingKeySha256) != gkmDigestByteCount || !bytes.Equal(recoveryKey.BindingKeySha256, state.Member(memberId).GetRecoveryKeySha256()) {
+		len(recoveryKey.BindingKeySha256) != gkmDigestByteCount || !bytes.Equal(recoveryKey.BindingKeySha256, member.GetRecoveryKeySha256()) {
 		return GkmMigrationWaits, "", nil
+	}
+	// Recovery reads prefer the newest winning wrap for the group's wire prefix. A prior binding sharing that prefix
+	// could mask a correct wrap of the moved floor. KeyHolders confirmed the first binding row is effective.
+	bindings := member.GetBindings()
+	bindingAt := bindings[0].GetAt()
+	digest := recoveryKey.BindingKeySha256
+	for _, binding := range bindings[1:] {
+		other := binding.GetKeySha256()
+		if len(other) == gkmDigestByteCount && !bytes.Equal(other, digest) &&
+			bytes.Equal(other[:gkmDigestPrefixByteCount], digest[:gkmDigestPrefixByteCount]) {
+			return GkmMigrationWaits, "", nil
+		}
 	}
 	current, err := self.currentMigrationRecoveryGroup(ctx, state, repoId, pins.groupId, form)
 	if err != nil {
@@ -100,9 +115,9 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 		if err := self.checkRecoveryLadderEntry(ctx, repoId, form, top.generation); err != nil {
 			return 0, "", err
 		}
-	} else if ownMember {
+	} else {
 		if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
-			if errors.Is(err, ErrGkmWait) || errors.Is(err, ErrGkmKeyMissing) {
+			if errors.Is(err, ErrGkmWait) || errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrGkmAuthAhead) {
 				return GkmMigrationWaits, "", nil
 			}
 			return 0, "", err
@@ -110,6 +125,14 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 		top, err = self.newestHeldGeneration(repoId)
 		if err != nil {
 			return 0, "", err
+		}
+		// A bounded catch-up can exhaust its page limit before reaching the newest wrap's generation.
+		later, err := manager.generationsPage(ctx, pins.groupId, top.generation.Rotate.GetGeneration())
+		if err != nil {
+			return 0, "", err
+		}
+		if len(later) != 0 {
+			return GkmMigrationWaits, "", nil
 		}
 	}
 	if top.key == nil || top.poisoned {
@@ -120,14 +143,15 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 		MemberId: memberId, GroupId: key.GroupId(), RecoveryPublicKey: recoveryKey.XwingPublicKey, BindingKeySha256: recoveryKey.BindingKeySha256,
 	}
 	identity := gkmMigrationRecoveryIdentity(pins.groupId, form, key, args)
-	if identity == completed {
-		return GkmMigrationDelivered, identity, nil
+	receipt := fmt.Sprintf("%s/%d", identity, bindingAt)
+	if receipt == completed {
+		return GkmMigrationDelivered, receipt, nil
 	}
 	draftName := gkmMigrationRecoveryDraftName(repoId, identity)
 	if !moved {
 		saved, err := self.getRecord(draftName + "/confirmed")
-		if err == nil && bytes.Equal(saved, []byte{gkmRecordVersion}) {
-			return GkmMigrationDelivered, identity, nil
+		if err == nil && gkmMigrationRecoveryProofAt(saved, bindingAt) {
+			return GkmMigrationDelivered, receipt, nil
 		}
 		if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
 			return 0, "", err
@@ -144,7 +168,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	if moved {
 		accepted, err = self.uploadMovedRecoveryWrap(ctx, repoId, form, key, args, sealed)
 	} else {
-		accepted, err = self.uploadOwnMigrationRecoveryWrap(ctx, repoId, pins.groupId, key, args, sealed)
+		accepted, err = self.uploadOwnMigrationRecoveryWrap(ctx, repoId, pins.groupId, key, args, sealed, draftName)
 	}
 	if err != nil {
 		return 0, "", err
@@ -152,7 +176,7 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	if !accepted {
 		return GkmMigrationWaits, "", nil
 	}
-	return GkmMigrationDelivered, identity, nil
+	return GkmMigrationDelivered, receipt, nil
 }
 
 // Checks that the verified group still stands at the holder before reusing a completion.
@@ -183,56 +207,18 @@ func (self *GkmGroupClient) currentMigrationRecoveryGroup(ctx context.Context, s
 		raw, err := gkmSignedBytes(latest)
 		return bytes.Equal(raw, form.signedBytes), err
 	}
-	verified, err := gkmParseGroupForm(state, repoId, latest)
+	body := &protocol.GroupForm{}
+	if err := proto.Unmarshal(latest.GetBody(), body); err != nil {
+		return false, fmt.Errorf("%w: a GroupForm: %w", ErrGkmReplyInvalid, err)
+	}
+	if !bytes.Equal(body.GetGroupId(), groupId.Bytes()) || len(body.GetPreviousGroupId()) != 0 || len(body.GetMoved()) != 0 {
+		return false, nil
+	}
+	_, err := self.verifyRecoveryGroupForm(ctx, state, repoId, latest)
 	if err != nil {
 		return false, err
 	}
-	return verified.groupId == groupId && verified.previousGroupId == (Id{}), nil
-}
-
-// Identifies the full binding and X-Wing key, the signed form and the recovery AAD, including its group when it
-// differs from the destination path's group. A retry and its journal can reuse evidence only for that identity.
-func gkmMigrationRecoveryIdentity(groupId Id, form *gkmVerifiedForm, key *EvsRepoKey, args *GkmRecoveryArgs) string {
-	var formSha256 [sha256.Size]byte
-	if form != nil {
-		formSha256 = sha256.Sum256(form.signedBytes)
-	}
-	digest := sha256.New()
-	digest.Write(formSha256[:])
-	digest.Write(groupId.Bytes())
-	digest.Write(args.MemberId.Bytes())
-	digest.Write(args.GroupId.Bytes())
-	digest.Write(binary.BigEndian.AppendUint64(nil, key.Generation()))
-	digest.Write(key.commitment)
-	digest.Write(args.BindingKeySha256)
-	digest.Write(args.RecoveryPublicKey)
-	return hex.EncodeToString(digest.Sum(nil))
-}
-
-func gkmMigrationRecoveryDraftName(repoId Id, identity string) string {
-	return gkmRepoRecordName(repoId, "migration-recovery/"+identity)
-}
-
-// Keeps the exact ciphertext before the first PUT so a lost answer can be retried after restart.
-func (self *GkmGroupClient) migrationRecoveryDraft(name string, key *EvsRepoKey, args *GkmRecoveryArgs) ([]byte, error) {
-	sealed, err := self.getRecord(name)
-	if err == nil {
-		if len(sealed) != gkmHpkeWrapByteCount {
-			return nil, fmt.Errorf("%w: a migration recovery draft", ErrGkmMalformed)
-		}
-		return sealed, nil
-	}
-	if !errors.Is(err, ErrGkmKeyMissing) {
-		return nil, err
-	}
-	sealed, err = SealGkmRecoveryWrap(key, args)
-	if err != nil {
-		return nil, err
-	}
-	if err := self.args.Secrets.Put(name, sealed); err != nil {
-		return nil, err
-	}
-	return sealed, nil
+	return true, nil
 }
 
 // The recovery batch extension holds this upload to the migration author and a current destination binding.
@@ -265,7 +251,7 @@ func (self *GkmGroupClient) uploadMovedRecoveryWrap(ctx context.Context, repoId 
 }
 
 // The member's own migration recovery wrap uses the normal rebind route and the exact-winner rule.
-func (self *GkmGroupClient) uploadOwnMigrationRecoveryWrap(ctx context.Context, repoId Id, groupId Id, key *EvsRepoKey, args *GkmRecoveryArgs, sealed []byte) (bool, error) {
+func (self *GkmGroupClient) uploadOwnMigrationRecoveryWrap(ctx context.Context, repoId Id, groupId Id, key *EvsRepoKey, args *GkmRecoveryArgs, sealed []byte, draftName string) (bool, error) {
 	api, err := self.recoveryApi()
 	if err != nil {
 		return false, err
@@ -284,7 +270,10 @@ func (self *GkmGroupClient) uploadOwnMigrationRecoveryWrap(ctx context.Context, 
 	}
 	var status *GkmError
 	if errors.As(err, &status) && status.Status == http.StatusPreconditionFailed {
-		return bytes.Equal(status.Winner, sealed), nil
+		if bytes.Equal(status.Winner, sealed) {
+			return true, nil
+		}
+		return self.knownMigrationRecoveryWinner(draftName, status.Winner)
 	}
 	return false, err
 }

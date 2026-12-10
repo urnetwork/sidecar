@@ -387,22 +387,26 @@ func (self *GkmGroupClient) learnForm(ctx context.Context, state GkmAuthView, re
 	if err != nil {
 		return nil, err
 	}
-	signedForms := reply.GetForms()
-	for index := len(signedForms) - 1; 0 <= index; index -= 1 {
-		body := &protocol.GroupForm{}
-		if err := proto.Unmarshal(signedForms[index].GetBody(), body); err != nil || !bytes.Equal(body.GetGroupId(), groupId.Bytes()) {
-			continue
-		}
-		form, err := self.verifyServedForm(state, repoId, signedForms[index])
-		if err != nil {
-			return nil, err
-		}
-		if form.previousGroupId == (Id{}) {
-			return nil, nil
-		}
-		return form, nil
+	signed := gkmFormOfGroup(reply.GetForms(), groupId)
+	if signed == nil {
+		return nil, nil
 	}
-	return nil, nil
+	form, err := self.verifyServedForm(state, repoId, signed)
+	if err != nil || form.previousGroupId == (Id{}) {
+		return nil, err
+	}
+	return form, nil
+}
+
+// Finds a group's form in a reply ordered from earliest to latest.
+func gkmFormOfGroup(forms []*bridge.Signed, groupId Id) *bridge.Signed {
+	for index := len(forms) - 1; 0 <= index; index -= 1 {
+		body := &protocol.GroupForm{}
+		if err := proto.Unmarshal(forms[index].GetBody(), body); err == nil && bytes.Equal(body.GetGroupId(), groupId.Bytes()) {
+			return forms[index]
+		}
+	}
+	return nil
 }
 
 // Verifies the selected form and keeps a re-form's evidence before its generations are interpreted.

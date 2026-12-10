@@ -248,15 +248,23 @@ func (self *GkmGroupClient) recoveryState() (GkmAuthView, error) {
 	return state, nil
 }
 
-// Returns the pinned group or authenticates its initial recovery form. The carried floor must be known before
-// interpreting a generation, including a carried statement that already names the destination group.
+// Resolves the recovery group and authenticates its form when the keychain has no verified form for it. The
+// carried floor must be known even when the keychain pinned a destination rotation before learning the form.
 func (self *gkmGroupManager) formedGroupId(ctx context.Context, state GkmAuthView) (Id, error) {
-	if pins, err := self.client.repoPins(self.repoId); err == nil {
-		return pins.groupId, nil
+	client := self.client
+	pins, err := client.repoPins(self.repoId)
+	if err == nil {
+		form, err := client.adoptedForm(self.repoId)
+		if err != nil {
+			return Id{}, err
+		}
+		if form != nil && form.groupId == pins.groupId {
+			return pins.groupId, nil
+		}
 	} else if !errors.Is(err, ErrGkmKeyMissing) {
 		return Id{}, err
 	}
-	forms, err := self.client.args.Api.Forms(ctx, self.repoId)
+	forms, err := client.args.Api.Forms(ctx, self.repoId)
 	if err != nil {
 		return Id{}, err
 	}
@@ -264,11 +272,48 @@ func (self *gkmGroupManager) formedGroupId(ctx context.Context, state GkmAuthVie
 	if len(signedForms) == 0 {
 		return Id{}, errGkmGroupUnformed
 	}
-	form, err := self.client.verifyServedForm(state, self.repoId, signedForms[len(signedForms)-1])
+	signed := signedForms[len(signedForms)-1]
+	if pins != nil {
+		signed = gkmFormOfGroup(signedForms, pins.groupId)
+		if signed == nil {
+			return Id{}, fmt.Errorf("%w: no GroupForm for the pinned recovery group", ErrGkmKeyMissing)
+		}
+	}
+	form, err := client.verifyRecoveryGroupForm(ctx, state, self.repoId, signed)
 	if err != nil {
 		return Id{}, err
 	}
 	return form.groupId, nil
+}
+
+// A creation form and gen/1 share the signer's authority at the creation pin. An older creation form without
+// its own pin takes that pin from its signed gen/1. Re-forms authorize their ladder through their own form.
+func (self *GkmGroupClient) verifyRecoveryGroupForm(ctx context.Context, state GkmAuthView, repoId Id, signed *bridge.Signed) (*gkmVerifiedForm, error) {
+	form, err := self.verifyServedForm(state, repoId, signed)
+	if err != nil || form.previousGroupId != (Id{}) {
+		return form, err
+	}
+	if form.generation != 1 {
+		return nil, fmt.Errorf("%w: a creation GroupForm must form generation 1", ErrGkmAuthentication)
+	}
+	first, err := self.fetchGeneration(ctx, state, repoId, form.groupId, 1)
+	if err != nil {
+		return nil, err
+	}
+	rotate := first.Rotate
+	if first.SignerId != form.signerId || !bytes.Equal(rotate.GetRepoId(), repoId.Bytes()) ||
+		!bytes.Equal(rotate.GetGroupId(), form.groupId.Bytes()) || form.auth != nil && !proto.Equal(form.auth, rotate.GetAuth()) {
+		return nil, fmt.Errorf("%w: a creation GroupForm disagrees with gen/1", ErrGkmAuthentication)
+	}
+	form.auth = rotate.GetAuth()
+	verdict, err := gkmJudgeFormSigner(state, repoId, form)
+	if err != nil {
+		return nil, err
+	}
+	if verdict.Refused {
+		return nil, self.refuseForm(repoId, form, verdict)
+	}
+	return form, nil
 }
 
 // One generation as its RecoveryWrap opens it: gen/<g> fetched and verified under its signer's admitted key, the

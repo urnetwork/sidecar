@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !ios_extension
 
 package sidecar_test
 
@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -119,6 +121,17 @@ func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	driver, writer, recovering := world.flows[world.a], world.flows[world.b], world.flows[world.x]
+	var lookupErr error
+	driver.recoveryKeyAt = func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		key := world.recoveryKeys[memberId]
+		if key == nil || !bytes.Equal(key.BindingKeySha256, state.Member(memberId).GetRecoveryKeySha256()) {
+			return nil, fmt.Errorf("%w: no verified statement of the current recovery binding", sidecar.ErrGkmKeyMissing)
+		}
+		return key, nil
+	}
 	for _, device := range []*gkmFlowDevice{driver, writer, recovering} {
 		device.mls = nil
 		device.restart()
@@ -137,10 +150,15 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
 		t.Fatalf("the destination's first moved recovery wrap: %v %v", result, err)
 	}
-	recover := func(binding *sidecar.GkmRecoveryBinding, want *sidecar.EvsRepoKey) {
+	recover := func(binding *sidecar.GkmRecoveryBinding, want *sidecar.EvsRepoKey, pinned *gkmWorldGeneration) {
 		t.Helper()
 		recovering.secrets = newGkmFakeSecrets()
 		recovering.restart()
+		if pinned != nil {
+			if err := recovering.client.TestHoldGeneration(world.repoId, world.groupId, pinned.generation, pinned.key); err != nil {
+				t.Fatal(err)
+			}
+		}
 		args := &sidecar.GkmRecoverArgs{
 			Binding: binding, ConfigRepoId: world.repoId,
 			Anchor: func(ctx context.Context, key *sidecar.EvsRepoKey) error {
@@ -158,7 +176,8 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 			t.Fatalf("fresh recovery of gen/%d: %+v %v", want.Generation(), progress, err)
 		}
 	}
-	recover(binding, carried.key)
+	recover(binding, carried.key, nil)
+	recover(binding, carried.key, carried)
 
 	refuse := func(label string) {
 		t.Helper()
@@ -193,7 +212,7 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	if err != nil || rotated == nil || rotated.Generation() != 2 {
 		t.Fatalf("an independent first rotation: %v %v", rotated, err)
 	}
-	recover(binding, rotated)
+	recover(binding, rotated, nil)
 	driver.stateless = false
 	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("the driver catches up past the carried generation: %v", err)
@@ -209,10 +228,40 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 		t.Fatalf("the first rotation covered a retired binding: %v %v", result, err)
 	}
 	world.recoveryKeys[memberId] = newPublic
+	lookupErr = fmt.Errorf("%w: the sealed binding's generation", sidecar.ErrConfigSealGenerationMissing)
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits {
+		t.Fatalf("the current binding's sealed body cannot open yet: %v %v", result, err)
+	}
+	lookupErr = fmt.Errorf("%w: the current binding's sealed body", sidecar.ErrConfigSealInvalid)
+	if _, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); !errors.Is(err, sidecar.ErrConfigSealInvalid) {
+		t.Fatalf("binding corruption was not surfaced: %v", err)
+	}
+	lookupErr = nil
 	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
 		t.Fatalf("the destination's rebound member: %v %v", result, err)
 	}
-	recover(newBinding, carried.key)
+	recover(newBinding, carried.key, nil)
+
+	// Leave only the prior binding's later rotation wrap at its wire prefix. A new floor wrap at that prefix
+	// would be hidden behind it by the recovery read API.
+	for _, path := range world.store.recoveryWrapsOf(binding.KeySha256) {
+		if strings.Contains(path, "/00000000000000000001/") {
+			delete(world.store.pathRecoveryWraps, path)
+		}
+	}
+	oldPaths := world.store.recoveryWrapsOf(binding.KeySha256)
+	if len(oldPaths) != 1 || !strings.Contains(oldPaths[0], "/00000000000000000002/") {
+		t.Fatalf("the previous binding must have only its newer wrap: %v", oldPaths)
+	}
+	shadowed, shadowedPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "shares the first binding prefix")
+	copy(shadowed.KeySha256[:8], binding.KeySha256[:8])
+	world.recoveryKeys[memberId] = shadowedPublic
+	world.stateFor()
+	uploads := world.store.callCount("UploadMovedRecoveryWraps")
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits ||
+		world.store.callCount("UploadMovedRecoveryWraps") != uploads {
+		t.Fatalf("the newer wrap for a different binding shadowed the carried floor: %v %v", result, err)
+	}
 }
 
 func bindGkmMovedRecoveryMember(t *testing.T, world *gkmFlowWorld, device *gkmFlowDevice, member *bridge.MemberRow, label string) (*sidecar.GkmRecoveryBinding, *sidecar.GkmRecoveryKey) {

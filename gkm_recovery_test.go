@@ -257,6 +257,25 @@ func TestACodeOnlyDeviceReadsOnlyItsWrapsBeforeAdmission(t *testing.T) {
 	}
 }
 
+func TestGkmRecoveryRejectsSubstitutedCreationForm(t *testing.T) {
+	world := newGkmRecoveryWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	view := world.stateFor()
+	body, err := proto.Marshal(&protocol.GroupForm{
+		RepoId: world.repoId.Bytes(), GroupId: world.groupId.Bytes(), Generation: 1, Auth: view.Pin(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	form, err := world.x.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, body, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.store.repoForms[world.repoId][0] = form
+	if err := world.r.client.AnchorRecovery(world.ctx, world.args()); !errors.Is(err, sidecar.ErrGkmAuthentication) || len(world.anchored) != 0 {
+		t.Fatalf("a signer unrelated to the original creation selected the recovery group: %v", err)
+	}
+}
+
 // TestARecoverySelfJoinCarriesNoGenWrapOverLostLeaves, the clean half (DESIGN-DETAILS 6.6): with every leaf a key
 // holder at the recovered device's state, its self-join carries the newest generation with its GenWrap, as a resync
 // does, with no other leaf online; every other leaf then adopts it.
