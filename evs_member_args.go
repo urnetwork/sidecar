@@ -19,6 +19,11 @@ import (
 // each lands. ConfigFollow and ConfigWait go to this Sidecar's config follower, whose verified state a member's config
 // is: a caller whose config no follower moves clears ConfigWait, so a pin above its state is withheld at once.
 func (self *Sidecar) EvsClientArgs(gkm GkmClient, config EvsConfigFunction, fileStatement EvsFileStatementFunction) (*EvsClientArgs, error) {
+	return self.evsClientArgs(gkm, config, fileStatement, nil)
+}
+
+// Builds EVS args from the active store, or from a handle the caller already uses for the log.
+func (self *Sidecar) evsClientArgs(gkm GkmClient, config EvsConfigFunction, fileStatement EvsFileStatementFunction, handle *StorageStoreHandle) (*EvsClientArgs, error) {
 	networkId := self.enrolledNetworkId()
 	if networkId == nil {
 		return nil, fmt.Errorf("%w: evs needs an enrolled network", errInvalidSettings)
@@ -29,7 +34,9 @@ func (self *Sidecar) EvsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 	}
 	// the store handle's evs endpoint: today's url, transport and tokens on hosted, the device's own service on an
 	// island it holds (sidecar_store_handle.go)
-	handle := self.CurrentStore()
+	if handle == nil {
+		handle = self.CurrentStore()
+	}
 	if err := handle.Err(); err != nil {
 		return nil, err
 	}
@@ -41,6 +48,7 @@ func (self *Sidecar) EvsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 		ServiceToken:       endpoint.Token,
 		ForgetServiceToken: endpoint.ForgetToken,
 		PeerAuthenticated:  endpoint.PeerAuthenticated,
+		observeStoreMove:   endpoint.observeStoreMove,
 		Sign:               self.Sign,
 		Identity:           self.currentIdentity,
 		Gkm:                gkm,
