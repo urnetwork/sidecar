@@ -523,7 +523,7 @@ message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of
   uint64 moved_gkm_floor = 15;           // the last carried generation; a hidden whole arrival expects the source's floor
   uint64 migration_witness_revision = 16; // changes on each whole arrival registration; zero outside whole arrival
   bytes migration_group_forms = 17;    // whole arrival only: present once frozen source form count and digest are bound
-  bytes migration_activation_receipt = 18; // active cross-log arrival: migration id and digest of the verified source, refs and GroupForm
+  bytes migration_activation_receipt = 18; // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests
 }
 
 message EvsRepoPlacement {              // place/<repo_id>, <= 256 B, on the first metadata cluster; written once (11.8)

@@ -35,14 +35,14 @@ func TestMigrateWholeWitnessRegistrationRacingSealLeavesReplayOpen(t *testing.T)
 	atBarrierOnce(t, BarrierWholeWitnessBeforeSeal, barrierRepoKey(check.repoId), func() {
 		world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_witness=stage", &protocol.EvsMigrateRequest{Moved: raw}), 1)
 	})
-	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	requireRefusal(t, world.activateWhole(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 	held := world.repoObject()
 	if held.GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || held.GetMigrationWitnessRevision() != 1 ||
 		len(held.GetMigrationWitnessUpdate()) != 0 {
 		t.Fatalf("the completed registration was lost or sealed too early: %v", held)
 	}
 	world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_version=1", body), 1)
-	if result := world.activate(); result.Code != http.StatusOK {
+	if result := world.activateWhole(); result.Code != http.StatusOK {
 		t.Fatalf("activate with the recovered witness: %d %s", result.Code, refusalOf(t, result).GetCode())
 	}
 }
@@ -65,7 +65,7 @@ func TestMigrateWholeWitnessActivationHelpsAPausedRegistration(t *testing.T) {
 		if len(held.GetMigrationWitnessUpdate()) != sidecar.EvsWholeWitnessUpdateByteCount {
 			t.Fatal("the witness lacked a pending reservation")
 		}
-		if result := world.activate(); result.Code != http.StatusOK {
+		if result := world.activateWhole(); result.Code != http.StatusOK {
 			t.Fatalf("activate while the registration owner is paused: %d %s", result.Code, refusalOf(t, result).GetCode())
 		}
 	})

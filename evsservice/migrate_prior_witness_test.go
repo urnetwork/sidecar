@@ -66,7 +66,7 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 	requireRefusal(t, world.call(world.token, http.MethodPost, stage, witness(offLine)), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	requireRefusal(t, world.call(world.token, http.MethodPost, path+"&prior_version=1", first), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
 	world.requireCommitted(world.call(world.token, http.MethodPost, stage, witness(original)), 1)
-	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	requireRefusal(t, world.activateWhole(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 	if _, err := world.cluster.Head(world.ctx, ReseedKey(repoId, refId)); !errors.Is(err, sidecar.ErrBlobNotFound) {
 		t.Fatalf("an unverified prior marker was visible at reseed/: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestMigratePriorWitnessKeepsTheSignedPrefixAndVerifiesItsTail(t *testing.T)
 	world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_version=2",
 		&protocol.EvsMigrateRequest{Statement: body.GetStatement(), Payload: body.GetPayload()}), 2)
 	world.requireCommitted(world.call(world.token, http.MethodPost, path+"&prior_witness=verify", witness(original)), 1)
-	if recorder := world.activate(); recorder.Code != http.StatusOK {
+	if recorder := world.activateWhole(); recorder.Code != http.StatusOK {
 		t.Fatalf("activate a continued repo: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
 	}
 	if state := world.repoObject(); state.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || state.GetMovedGkmFloor() != 1 {
@@ -187,7 +187,7 @@ func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 			world.bindWhole(path, wrong)
 			response := world.call(world.token, http.MethodPost, world.wholeOpenPath(path, 1), &protocol.EvsMigrateRequest{})
 			requireRefusal(t, response, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
-			requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+			requireRefusal(t, world.activateWhole(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 			if world.repoObject().GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
 				t.Fatal("an unchecked source floor left the hidden arrival")
 			}
@@ -254,7 +254,7 @@ func TestMigrateWholeWitnessRequiresTheFrozenFormInventory(t *testing.T) {
 	if _, err := world.cluster.PutIfNoneMatch(world.ctx, prefix+keyNumber(2), raw, nil); err != nil {
 		t.Fatal(err)
 	}
-	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+	requireRefusal(t, world.activateWhole(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
 		t.Fatalf("the mismatching form inventory reached %s", state)
 	}

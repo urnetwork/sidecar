@@ -4188,7 +4188,7 @@ type EvsRepoObject struct {
 	MovedGkmFloor              uint64       `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                                       // the last carried generation; a hidden whole arrival expects the source's floor
 	MigrationWitnessRevision   uint64       `protobuf:"varint,16,opt,name=migration_witness_revision,json=migrationWitnessRevision,proto3" json:"migration_witness_revision,omitempty"`      // changes on each whole arrival registration; zero outside whole arrival
 	MigrationGroupForms        []byte       `protobuf:"bytes,17,opt,name=migration_group_forms,json=migrationGroupForms,proto3" json:"migration_group_forms,omitempty"`                      // whole arrival only: present once frozen source form count and digest are bound
-	MigrationActivationReceipt []byte       `protobuf:"bytes,18,opt,name=migration_activation_receipt,json=migrationActivationReceipt,proto3" json:"migration_activation_receipt,omitempty"` // active cross-log arrival: migration id and digest of the verified source, refs and GroupForm
+	MigrationActivationReceipt []byte       `protobuf:"bytes,18,opt,name=migration_activation_receipt,json=migrationActivationReceipt,proto3" json:"migration_activation_receipt,omitempty"` // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }

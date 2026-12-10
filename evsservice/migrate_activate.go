@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hash"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -37,21 +38,16 @@ func (self *EvsEngine) mergeActivationRequest(request *EvsRequest) (*protocol.Ev
 // Reports whether the active destination carries the exact receipt, immediately before the mover frees its source.
 func (self *EvsEngine) serveCheckMergeActivation(request *EvsRequest) {
 	repo, migration, expected := self.mergeActivationRequest(request)
-	if repo == nil {
-		return
+	if repo != nil {
+		self.replyActiveMerge(request, repo, migration, expected)
 	}
-	if !sameMergeActivation(repo, migration.Bytes(), expected) {
-		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
-		return
-	}
-	request.Reply(nil)
 }
 
 // Matches a request to the receipt that was published by the same repo-state CAS.
 func sameMergeActivation(repo *protocol.EvsRepoObject, migration []byte, expected []byte) bool {
 	receipt := repo.GetMigrationActivationReceipt()
 	return repo.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE && len(receipt) == sidecar.EvsMergeActivationReceiptByteCount &&
-		bytes.Equal(receipt[:len(sidecar.Id{})], migration) && bytes.Equal(receipt[len(sidecar.Id{}):], expected)
+		bytes.Equal(receipt[:len(sidecar.Id{})], migration) && bytes.Equal(receipt[len(sidecar.Id{}):len(sidecar.Id{})+sha256.Size], expected)
 }
 
 // An arrival first checks that it has boundaries and GKM. It then closes to replay by a repo/ CAS. Every replay
@@ -62,8 +58,8 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 	if arrival == nil {
 		return
 	}
-	if sameMergeActivation(arrival, migration.Bytes(), expected) {
-		request.Reply(nil)
+	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		self.replyActiveMerge(request, arrival, migration, expected)
 		return
 	}
 	if !sidecar.EvsRepoMergeArrival(arrival.GetState()) || !bytes.Equal(arrival.GetMigrationId(), migration.Bytes()) {
@@ -74,26 +70,40 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 		return
 	}
 	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
-		if self.verifyMergeActivation(request, arrival, expected, false) == 0 {
+		if self.verifyMergeActivation(request, arrival, expected, false) == nil {
 			return
 		}
-		arrival = self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED, 0, expected)
+		arrival = self.advanceMergeArrival(request, arrival, expected, nil)
 		if arrival == nil {
 			return
 		}
 		if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
-			request.Reply(nil)
+			self.replyActiveMerge(request, arrival, migration, expected)
 			return
 		}
 	}
-	floor := self.verifyMergeActivation(request, arrival, expected, true)
-	if floor != 0 && self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_ACTIVE, floor, expected) != nil {
-		request.Reply(nil)
+	proof := self.verifyMergeActivation(request, arrival, expected, true)
+	if proof != nil {
+		active := self.advanceMergeArrival(request, arrival, expected, proof)
+		if active != nil {
+			self.replyActiveMerge(request, active, migration, expected)
+		}
 	}
 }
 
+// The retained proof that can be checked again while the destination remains active.
+type mergeActivationProof struct {
+	floor     uint64
+	groupForm [sha256.Size]byte
+	witnesses [sha256.Size]byte
+}
+
 // Advances exactly this arrival. A concurrent publication must carry the same receipt.
-func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protocol.EvsRepoObject, to protocol.EvsRepoState, floor uint64, expected []byte) *protocol.EvsRepoObject {
+func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protocol.EvsRepoObject, expected []byte, proof *mergeActivationProof) *protocol.EvsRepoObject {
+	to := protocol.EvsRepoState_EVS_REPO_MERGE_SEALED
+	if proof != nil {
+		to = protocol.EvsRepoState_EVS_REPO_ACTIVE
+	}
 	grant, ok := self.admitOne(request, WriteOperationOverwrite, sidecar.EvsRepoObjectMaxByteCount)
 	if !ok {
 		return nil
@@ -121,11 +131,14 @@ func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protoco
 			next := cloneEvsRepoObject(held)
 			next.State = to
 			next.StateMs = request.Now().UnixMilli()
-			if to == protocol.EvsRepoState_EVS_REPO_ACTIVE {
+			if proof != nil {
 				next.MigrationId = nil
 				next.MigrationSourceGenesis = nil
-				next.MovedGkmFloor = floor
-				next.MigrationActivationReceipt = append(bytes.Clone(held.GetMigrationId()), expected...)
+				next.MovedGkmFloor = proof.floor
+				receipt := append(bytes.Clone(held.GetMigrationId()), expected...)
+				receipt = append(receipt, held.GetMigrationSourceGenesis()...)
+				receipt = append(receipt, proof.groupForm[:]...)
+				next.MigrationActivationReceipt = append(receipt, proof.witnesses[:]...)
 			}
 			return next, nil
 		})
@@ -136,26 +149,27 @@ func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protoco
 }
 
 // Reconstructs the expectation from the verified group and the current full head inventory.
-func (self *EvsEngine) verifyMergeActivation(request *EvsRequest, arrival *protocol.EvsRepoObject, expected []byte, fence bool) uint64 {
+func (self *EvsEngine) verifyMergeActivation(request *EvsRequest, arrival *protocol.EvsRepoObject, expected []byte, fence bool) *mergeActivationProof {
 	floor, group, err := self.mergeGkmFloor(request, arrival)
 	if !self.answerTransition(request, err) {
-		return 0
+		return nil
 	}
 	if floor == 0 {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
-		return 0
+		return nil
 	}
 	refs := sidecar.NewEvsMigrationRefsFold(request.RepoId)
-	if !self.verifyMergeHeads(request, arrival, refs, fence) {
-		return 0
+	witnesses := newMergeWitnessFold(request.RepoId)
+	if !self.verifyMergeHeads(request, arrival, refs, witnesses, fence) {
+		return nil
 	}
 	digest := sidecar.EvsMergeActivationDigest(request.RepoId, sidecar.Id(arrival.GetMigrationId()),
 		[sha256.Size]byte(arrival.GetMigrationSourceGenesis()), refs.Digest(), group)
 	if !bytes.Equal(digest[:], expected) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
-		return 0
+		return nil
 	}
-	return floor
+	return &mergeActivationProof{floor: floor, groupForm: group, witnesses: [sha256.Size]byte(witnesses.Sum(nil))}
 }
 
 // Authenticates the exact move's signed GKM form, then verifies every carried generation against its ladder digest
@@ -210,7 +224,7 @@ func (self *EvsEngine) checkMovedGenerationLadder(request *EvsRequest, form *pro
 }
 
 // The scan includes placeholders: a first-version writer can still hold a prior head of version zero.
-func (self *EvsEngine) verifyMergeHeads(request *EvsRequest, arrival *protocol.EvsRepoObject, refs *sidecar.EvsMigrationRefsFold, fence bool) bool {
+func (self *EvsEngine) verifyMergeHeads(request *EvsRequest, arrival *protocol.EvsRepoObject, refs *sidecar.EvsMigrationRefsFold, witnesses hash.Hash, fence bool) bool {
 	if self.deps.GateViews == nil {
 		request.Unavailable(nil)
 		return false
@@ -238,15 +252,15 @@ func (self *EvsEngine) verifyMergeHeads(request *EvsRequest, arrival *protocol.E
 			if !ok {
 				return false
 			}
-			if head.Version() != 0 && !self.checkMergeBoundary(request, view, arrival, refId, head) {
+			if head.Version() == 0 {
+				continue
+			}
+			witness := self.checkMergeBoundary(request, view, arrival, refId, head)
+			if witness == nil || fence && !self.completeFencedMigrationPathMaps(request, view, arrival, refId, head) {
 				return false
 			}
-			if fence && head.Version() != 0 && !self.completeFencedMigrationPathMaps(request, view, arrival, refId, head) {
-				return false
-			}
-			if head.Version() != 0 {
-				refs.Add(refId, head.Version(), [sha256.Size]byte(head.Head.GetChain()))
-			}
+			refs.Add(refId, head.Version(), [sha256.Size]byte(head.Head.GetChain()))
+			addMergeWitness(witnesses, refId, witness)
 		}
 		if !more {
 			return true
@@ -282,28 +296,28 @@ func (self *EvsEngine) mergeBoundaryHead(request *EvsRequest, refId sidecar.Id, 
 }
 
 // Checks that the boundary belongs to this move and covers the current head exactly.
-func (self *EvsEngine) checkMergeBoundary(request *EvsRequest, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject, refId sidecar.Id, head *EvsStoredHead) bool {
+func (self *EvsEngine) checkMergeBoundary(request *EvsRequest, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject, refId sidecar.Id, head *EvsStoredHead) []byte {
 	object, err := request.Cluster.Get(request.Ctx, ReseedKey(request.RepoId, refId))
 	switch {
 	case errors.Is(err, sidecar.ErrBlobNotFound):
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
-		return false
+		return nil
 	case err != nil:
 		request.Unavailable(nil)
-		return false
+		return nil
 	}
 	raw, err := readAllLimited(object, int64(self.settings.ReseedStatementMaxByteCount))
 	object.Body.Close()
 	if err != nil {
 		request.Unavailable(nil)
-		return false
+		return nil
 	}
 	boundary, err := sidecar.VerifyEvsMoved(view, raw, request.RepoId, refId)
 	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), arrival.GetMigrationId()) ||
 		!bytes.Equal(boundary.SourceGenesisSha256, arrival.GetMigrationSourceGenesis()) ||
 		boundary.Version != head.Version() || !bytes.Equal(boundary.Chain[:], head.Head.GetChain()) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
-		return false
+		return nil
 	}
-	return true
+	return raw
 }

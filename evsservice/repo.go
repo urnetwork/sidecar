@@ -66,7 +66,12 @@ func (self *EvsEngine) serveGetRepo(request *EvsRequest) {
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING:
 		// a moving repo's reads are served as before (§11.12's Migration)
-		request.Reply(read.Object)
+		repo := read.Object
+		if len(repo.GetMigrationActivationReceipt()) != 0 {
+			repo = cloneEvsRepoObject(repo)
+			repo.MigrationActivationReceipt = nil
+		}
+		request.Reply(repo)
 	default:
 		request.RefuseRepo(repoStateRefusal(read.Object))
 	}

@@ -14,11 +14,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The active repo stores the migration ID followed by the activation digest.
-const EvsMergeActivationReceiptByteCount = len(Id{}) + sha256.Size
+// The active repo stores the migration ID and the expectation, Genesis, GroupForm and signed boundary digests.
+const EvsMergeActivationReceiptByteCount = len(Id{}) + 4*sha256.Size
 
 // The destination's active incarnation differs from the one the mover expects.
-var errStorageMigrateActivationChanged = errors.New("storage: the destination no longer proves this activation")
+var errStorageMigrateActivationChanged = errors.New("storage: the destination does not prove this activation")
 
 // Folds every nonempty ref in ref ID order at a verified migration boundary.
 type EvsMigrationRefsFold struct {
@@ -73,7 +73,9 @@ func (self *EvsRepo) callMergeActivation(ctx context.Context, method string, mig
 		repoId: self.repoId, role: evsScopeAdmin,
 	}
 	err := self.callLifecycle(ctx, call)
-	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY) {
 		return errors.Join(errStorageMigrateActivationChanged, err)
 	}
 	return err
