@@ -45,11 +45,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// §11.12's receipt bound: a read receipt's entry pads to at most 8 KiB. RECORD.md's receipt of 64 object ids of 32 B
-// took under 3 KiB with a 64-byte signature; its header's double signature is 3,373 B (owner decision 821), so the 4 KiB
-// the design names holds none of 64 such ids, and 8 KiB holds it with room.
-const evsReadReceiptMaxByteCount = 8 * 1024
-
 // §20.4's key a too-large receipt names (plan-EVS1-subscription-caps#3).
 const evsReadReceiptBytesLimitKey = "evs_read_receipt_bytes"
 
@@ -209,18 +204,19 @@ func (self *pushAttempt) receiptOnly() bool {
 	return reads && !writes
 }
 
-// A receipt-only depositor's receipts: each at most 4 KiB, 256 a UTC day per repo.
+// Holds a receipt-only depositor to the receipt size limit and the daily quota per repo.
 func (self *pushAttempt) countReadReceipts() *pushOutcome {
 	if !self.receiptOnly() {
 		return nil
 	}
+	maxByteCount := self.settings.readReceiptMaxByteCount()
 	for _, change := range self.payload.Changes {
 		entry, err := parseEvsEntryVersion(change.EntryVersion)
 		if err != nil {
 			return refusedOutcome(newEvsCheckRefusal(EvsCheckReasonInvalid, "an entry version that does not parse").Reply(self.pushId))
 		}
-		if evsReadReceiptMaxByteCount < entry.GetPaddedSize() {
-			reply := evsQuotaRefusalReply(&sidecar.QuotaRefusal{LimitKey: evsReadReceiptBytesLimitKey, Limit: evsReadReceiptMaxByteCount, Used: int64(entry.GetPaddedSize())})
+		if uint64(maxByteCount) < entry.GetPaddedSize() {
+			reply := evsQuotaRefusalReply(&sidecar.QuotaRefusal{LimitKey: evsReadReceiptBytesLimitKey, Limit: maxByteCount, Used: int64(entry.GetPaddedSize())})
 			reply.PushId = self.pushId.Bytes()
 			reply.Paths = []*protocol.EvsTokenPath{change.TokenPath.Proto()}
 			return refusedOutcome(reply)

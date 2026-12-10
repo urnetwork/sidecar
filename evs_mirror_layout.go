@@ -110,7 +110,7 @@ func (self EvsMirrorFamily) maxByteCount() int64 {
 	case EvsMirrorStatements:
 		return int64(DefaultEvsFormatSettings().StatementMaxByteCount)
 	case EvsMirrorLogPages:
-		return EvsLogPageMaxByteCount
+		return DefaultEvsFormatSettings().LogPageMaxByteCount
 	case EvsMirrorRecords:
 		return EvsBatchMaxRecordByteCount
 	case EvsMirrorSegments:

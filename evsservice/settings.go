@@ -11,6 +11,7 @@ package evsservice
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -63,6 +64,8 @@ type EvsSettings struct {
 	// The most bytes of a request body a route reads: the lb's client_max_body_size, 16 MiB (§11.3). A
 	// streamed segment upload is EVSB-M2-09's and takes its own bound. Non-positive refuses every body.
 	RequestBodyMaxByteCount int64
+	// The padded size cap for one signed read receipt. Non-positive uses the 8 KiB default.
+	ReadReceiptMaxByteCount int64
 	// How long Drain waits for requests in flight. Non-positive does not wait for them.
 	DrainTimeout time.Duration
 	// How long Drain then waits for §11.8's step 8 of every commit those requests answered (its push sequence and
@@ -153,6 +156,8 @@ type EvsSettings struct {
 	// How many refs a process keeps fold state for: its horizon, its triggers, its idle timer. Past it one idle
 	// ref's is dropped, costing only a horizon raise. Non-positive keeps none.
 	FoldRefStateCount int
+	// The most bytes of one log page on write, read or pack lookup. Non-positive uses the format default.
+	LogPageMaxByteCount int64
 	// The bytes of log pages a process keeps, which never change (§11.8's Resolve row), 16 MiB. Non-positive keeps
 	// none.
 	LogPageCacheByteCount int64
@@ -417,6 +422,7 @@ func DefaultEvsSettings() *EvsSettings {
 		RepoCacheCount:              100 * 1000,
 		PriceBlockByteCount:         4 * 1024,
 		RequestBodyMaxByteCount:     16 * 1024 * 1024,
+		ReadReceiptMaxByteCount:     8 * 1024,
 		DrainTimeout:                30 * time.Second,
 		StepEightDrainTimeout:       10 * time.Second,
 		UnavailableRetryAfter:       time.Second,
@@ -446,6 +452,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FoldEntryRetryCount:         16,
 		FoldListPageCount:           1000,
 		FoldRefStateCount:           100 * 1000,
+		LogPageMaxByteCount:         sidecar.DefaultEvsFormatSettings().LogPageMaxByteCount,
 		LogPageCacheByteCount:       16 * 1024 * 1024,
 		PushMaxStepSevenWindow:      5 * time.Second,
 		PushStepSevenWindow:         5 * time.Second,
@@ -540,6 +547,22 @@ func DefaultEvsSettings() *EvsSettings {
 		ErasureFinishDelay:           time.Minute,
 		CompletionLookbackCount:      1024,
 	}
+}
+
+// The configured log page bound, with room to detect an extra byte on a read.
+func (self *EvsSettings) logPageMaxByteCount() int64 {
+	if 0 < self.LogPageMaxByteCount {
+		return min(self.LogPageMaxByteCount, math.MaxInt64-1)
+	}
+	return sidecar.DefaultEvsFormatSettings().LogPageMaxByteCount
+}
+
+// The configured padded receipt limit, or its format default.
+func (self *EvsSettings) readReceiptMaxByteCount() int64 {
+	if 0 < self.ReadReceiptMaxByteCount {
+		return self.ReadReceiptMaxByteCount
+	}
+	return DefaultEvsSettings().ReadReceiptMaxByteCount
 }
 
 // The ceilings and floors the design's arguments rest on, and the fields that must be positive.

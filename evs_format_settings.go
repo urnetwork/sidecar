@@ -20,6 +20,8 @@ type EvsFormatSettings struct {
 	// signature grew, 64 B to its 3,373-byte double signature and a byte of length (owner decision 821), so a
 	// statement's own fields keep the room they had. A statement past it is refused, never trimmed.
 	StatementMaxByteCount int
+	// §11.8's log page contains one bounded window and its original signed statements. The default is 290 KiB.
+	LogPageMaxByteCount int64
 	// How far an ordinary file-mode push's signed base can precede the head it commits on (§11.8).
 	FileBaseMaxLag uint64
 	// The paths one read names: 64 (§11.9's request row), past which a writer or a mirror reads in batches.
@@ -108,6 +110,7 @@ type EvsFormatSettings struct {
 func DefaultEvsFormatSettings() *EvsFormatSettings {
 	return &EvsFormatSettings{
 		StatementMaxByteCount:       4334,
+		LogPageMaxByteCount:         EvsLogPageMaxByteCount,
 		FileBaseMaxLag:              63,
 		ReadMaxPathCount:            64,
 		PayloadMaxByteCount:         1024 * 1024,
