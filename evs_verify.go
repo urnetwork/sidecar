@@ -308,6 +308,15 @@ func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool 
 	return false
 }
 
+// Checks whether sidecarId is one of repoId's standing admins in state, as re-seed and unpinned moved statements require.
+func EvsRepoAdminIn(state GkmAuthView, repoId Id, sidecarId Id) bool {
+	if state == nil {
+		return false
+	}
+	repo := state.Repo(repoId)
+	return repo != nil && evsRepoAdmin(state, repo, sidecarId)
+}
+
 // Parses and checks one statement as received for repoId and refId: format 1's shape, its signature by the identity
 // key its signer's admission gives at the statement's own auth pin, and §11.8's refs table at that state. A format-2
 // statement of format 2's shape that its signer's key signed is taken by a reader of format 2, under the refs table
