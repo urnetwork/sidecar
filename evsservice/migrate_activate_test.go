@@ -111,6 +111,7 @@ func TestMigrateMergeTakesSourceOnlyHistoryAndRequiresItsBoundary(t *testing.T) 
 	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), boundary) {
 		t.Fatal("the active ref did not serve the signed boundary")
 	}
+	world.clock.Advance(2 * world.settings.PushFenceMargin)
 	next := world.plan()
 	world.create(next, "another")
 	world.requireCommitted(world.push(next), 2)
