@@ -38,7 +38,7 @@ enums:
     24115: answer_route
     # the provider answered a status other than success or capacity
     24116: answer_status
-    # the answer did not open under the call's envelope, stopped opening, or did not reach its authenticated end
+    # the answer failed to open or finish under the call's envelope, or ended without sealed usage
     24117: answer_sealing
     # the opened answer did not parse, went on past its end, or closed before it
     24118: answer_parse
@@ -62,7 +62,7 @@ codes:
   - {code: tee_instance_busy, number: 24001, severity: info, fields: []}
   # every instance the call was sent to answered at capacity: the count of them
   - {code: tee_capacity, number: 24002, severity: degraded, fields: [count]}
-  # the answer sealed no usage, so its charge was checked against none
+  # the answer sealed no usage for the device to compare with the charge
   - {code: tee_usage_unsealed, number: 24003, severity: degraded, fields: []}
   # the call's charge went unchecked
   - {code: tee_charge_unchecked, number: 24004, severity: degraded, fields: [tee_charge]}

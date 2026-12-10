@@ -1446,24 +1446,55 @@ func TestTeePathRechecksThePolicyAtEachMove(t *testing.T) {
 	world.requireNoOtherPath(t)
 }
 
-// An answer that seals no usage is shown with the broker's charge alone, and the charge is checked as against an answer
-// that served nothing: a charge past the tolerance raises charge_mismatch.
-func TestTeePathChecksAChargeAgainstAnAnswerThatSealedNoUsage(t *testing.T) {
+// A completed answer without sealed usage keeps its authenticated events and ends tee_unverified even with a broker
+// charge. It provides no usage counts to display or compare.
+func TestTeePathRefusesAnAnswerThatSealedNoUsage(t *testing.T) {
 	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
 		world.provider("teeone").sealedUsage = nil
+	})
+	events, err := world.infer(t, "teeone")
+	testInferErrorOf(t, err, InferErrorTeeUnverified)
+	attestations := testTeeEventsOf(events, InferEventAttestation)
+	texts := testTeeEventsOf(events, InferEventText)
+	if len(attestations) != 1 || len(texts) == 0 || slices.Index(events, attestations[0]) > slices.Index(events, texts[0]) {
+		t.Fatal("the authenticated events did not arrive with the attestation first")
+	}
+	if len(testTeeEventsOf(events, InferEventUsage)) != 0 || len(testTeeEventsOf(events, InferEventEnd)) != 0 {
+		t.Fatal("an answer without sealed usage reported usage or completed successfully")
+	}
+	world.watch.Wait()
+	if len(world.watch.Mismatches()) != 0 || len(world.disputes.filed()) != 0 {
+		t.Fatal("the device compared a charge without sealed counts")
+	}
+	if _, invokes := world.broker.asked(); len(invokes) != 1 {
+		t.Fatalf("%d invokes", len(invokes))
+	}
+	world.requireNoOtherPath(t)
+}
+
+// An answer can seal explicit zero counts. They reach the caller and a larger broker charge raises a mismatch.
+func TestTeePathAcceptsAnAnswerThatSealedZeroUsage(t *testing.T) {
+	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+		world.provider("teeone").sealedUsage = &InferUsage{}
 	})
 	events, err := world.infer(t, "teeone")
 	if err != nil {
 		t.Fatal(err)
 	}
+	clear := world.provider("teeone").clearUsage
+	charge := (clear.InputTokens + clear.OutputTokens) * 1000
+	want := InferUsage{ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
 	usages := testTeeEventsOf(events, InferEventUsage)
-	if len(usages) != 1 || usages[0].Usage.InputTokens != 0 || usages[0].Usage.OutputTokens != 0 || usages[0].Usage.ChargeNanoUsd == 0 {
-		t.Fatal("the usage shown is not the broker's charge alone")
+	if len(usages) != 1 || *usages[0].Usage != want {
+		t.Fatal("the usage event did not carry the sealed zero counts and the broker's charge")
 	}
 	world.watch.Wait()
-	if mismatches := world.watch.Mismatches(); len(mismatches) != 1 || mismatches[0].Device.OutputTokens != 0 ||
-		mismatches[0].Charged.OutputTokens != 2030 {
+	if mismatches := world.watch.Mismatches(); len(mismatches) != 1 || mismatches[0].Device != (InferUsage{}) ||
+		mismatches[0].Charged.OutputTokens != clear.OutputTokens {
 		t.Fatalf("mismatches %+v", mismatches)
+	}
+	if filed := world.disputes.filed(); len(filed) != 1 || !bytes.Equal(filed[0].GetChargeId(), testTeeChargeId.Bytes()) {
+		t.Fatal("no dispute filed with the charge's id")
 	}
 }
 
@@ -1665,7 +1696,7 @@ func TestTeePathWritesItsCodesToTheSupportLog(t *testing.T) {
 			world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
 		}, want: []string{"tee_instance_busy", "tee_instance_busy", "tee_capacity 2-9"}},
 		{why: "no sealed usage", change: func(world *testTeePathWorld) { world.provider("teeone").sealedUsage = nil },
-			want: []string{"tee_usage_unsealed"}},
+			want: []string{"tee_usage_unsealed", "tee_refused answer_sealing"}},
 	} {
 		log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
 		world := newTestTeePathWorld(t, func(world *testTeePathWorld) {

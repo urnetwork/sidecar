@@ -28,11 +28,11 @@
 //  6. the send: the gate, the exact signed policy, the instance's expiry and the selection's cover of half the list once
 //     more, then the body sealed to the chosen instance's key under its one-use nonce and handed to the broker for the
 //     signed invoke route alone (§6.6's ComputeInferHeader names the instance and the nonce), which relays it unread;
-//  7. the answer: one the broker relayed from any other route, or one that does not open under the call's envelope, is
-//     tee_unverified; the attestation event goes out once the answer opens, before its first token; the half parses the
-//     opened stream to the envelope's authenticated end; the usage inside the ciphertext is the call's usage, shown with
-//     the broker's charge and compared with it (inferCheckCharge, §6.7), a difference past the tolerance raising
-//     charge_mismatch.
+//  7. the answer: an answer from another route or one that does not open under the call's envelope is tee_unverified.
+//     Once the answer opens, the attestation event precedes the first token. The provider half parses the opened stream
+//     to the envelope's authenticated end. A completed answer without usage inside the ciphertext is tee_unverified.
+//     The path shows the sealed usage with the broker's charge and compares their counts (inferCheckCharge, §6.7).
+//     A difference past the tolerance raises charge_mismatch.
 //
 // Errors map onto §6.6's: tee_unverified for any failure of §5's checks, the signed transport or the envelope;
 // capacity, held and insufficient_quota from the broker's refusals and the provider's status; context_length for a body
@@ -605,17 +605,23 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerParse,
 			newInferError(InferErrorEngineFailed, "the answer went on more than %d bytes past its end", self.teeSettings.AnswerTrailMaxByteCount))
 	}
-	self.finish(call, plan, relayed, end, emit)
+	if end.Usage == nil {
+		self.supportLog.Event(SupportLogCodeInferTeeUsageUnsealed)
+		if end.Complete {
+			return inferTeeRefuse(SupportLogTeeRefusalAnswerSealing,
+				newInferError(InferErrorTeeUnverified, "the provider's answer sealed no usage"))
+		}
+	} else {
+		self.finish(call, plan, relayed, end.Usage, emit)
+	}
 	if !end.Complete {
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerParse, newInferError(InferErrorEngineFailed, "the provider's stream closed before its end"))
 	}
 	return nil
 }
 
-// The usage inside the ciphertext, shown with the broker's charge and checked against it (§6.7). The device's check
-// reads only the sealed usage, which the broker cannot alter: an answer that sealed none is checked as having served
-// nothing, so any charge past the tolerance is a mismatch.
-func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *inferTeeRelayedAnswer, end *InferProviderStreamEnd, emit InferEmit) {
+// Shows the provider's sealed usage with the broker's charge and compares their counts (§6.7).
+func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *inferTeeRelayedAnswer, sealed *InferUsage, emit InferEmit) {
 	var charge *inferTeeCharge
 	if relayed.Charge != nil {
 		charge = relayed.Charge()
@@ -623,23 +629,11 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 	if charge != nil && charge.Usage == nil {
 		charge = nil
 	}
-	sealed := end.Usage
-	if sealed == nil {
-		self.supportLog.Event(SupportLogCodeInferTeeUsageUnsealed)
-	}
-	if sealed == nil && charge == nil {
-		self.log.Infof("[infer]%s sealed no usage and the broker gave no charge", call.Name)
-		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoCharge))
-		return
-	}
-	shown := InferUsage{}
-	if sealed != nil {
-		shown = InferUsage{
-			InputTokens:     sealed.InputTokens,
-			OutputTokens:    sealed.OutputTokens,
-			CachedTokens:    sealed.CachedTokens,
-			ReasoningTokens: sealed.ReasoningTokens,
-		}
+	shown := InferUsage{
+		InputTokens:     sealed.InputTokens,
+		OutputTokens:    sealed.OutputTokens,
+		CachedTokens:    sealed.CachedTokens,
+		ReasoningTokens: sealed.ReasoningTokens,
 	}
 	if charge != nil {
 		shown.ChargeNanoUsd = charge.Usage.ChargeNanoUsd
@@ -647,13 +641,10 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 		shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
 	}
 	emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
-	switch {
-	case charge == nil:
+	if charge == nil {
 		self.log.Infof("[infer]the broker gave no charge for %s to check against the usage inside its ciphertext", call.Name)
 		self.supportLog.Event(SupportLogCodeInferTeeChargeUnchecked, SupportLogFieldTeeCharge(SupportLogTeeChargeNoCharge))
 		return
-	case sealed == nil:
-		self.log.Infof("[infer]%s sealed no usage, so its charge is checked against none", call.Name)
 	}
 	if self.charges == nil {
 		self.log.Infof("[infer]no charge check on this device, so the charge for %s goes unchecked", call.Name)
