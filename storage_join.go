@@ -852,7 +852,12 @@ func (self *storageJoin) closeNetworkListener() {
 }
 
 func storageJoinListenGenesis(state *ConfigState, identity *SidecarIdentity, now time.Time) []byte {
-	if state == nil || identity == nil || state.NetworkId() != identity.NetworkId || !storageJoinAdmits(state, identity, now) {
+	if state == nil || identity == nil || state.NetworkId() != identity.NetworkId {
+		return nil
+	}
+	// Holding the ciphertext requires a standing designated identity. A paired daemon can hold it without client access.
+	_, standing := state.standingSidecar(identity.SidecarId, max(state.timeMs, now.UnixMilli()))
+	if !standing || state.Suspended(identity.SidecarId) || !state.IdentityKeyMatches(identity.SidecarId, identity.IdentityPublicKey) {
 		return nil
 	}
 	indexer, ok := state.StoreIndexer()

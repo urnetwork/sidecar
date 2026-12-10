@@ -1205,11 +1205,16 @@ func TestStorageJoinListsOnForeground(t *testing.T) {
 }
 
 func TestStorageJoinAdvertisesOnlyTheReadyVerifiedHolder(t *testing.T) {
+	t.Run("member", func(t *testing.T) { testStorageJoinAdvertisesHolder(t, 0) })
+	t.Run("paired", func(t *testing.T) { testStorageJoinAdvertisesHolder(t, configCapabilityPaired) })
+}
+
+func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
 	ctx := t.Context()
 	store := newStorageJoinTestNet(t, "advertised network", "store owner")
 	signer := newTestSocketSigner("listener")
 	holder := testConfigDevice{sidecarId: signer.sidecarId, memberId: store.ownerMemberId, key: signer.privateKey}
-	store.admitDevice(store.owner, holder, 0)
+	store.admitDevice(store.owner, holder, capabilities)
 	store.mustPost(store.owner, bridge.SignedType_SIGNED_INDEXER_SET, store.storeIndexerSet(holder))
 
 	device := newStorageJoinTestDevice(t, store.networkId, holder)
@@ -1217,6 +1222,22 @@ func TestStorageJoinAdvertisesOnlyTheReadyVerifiedHolder(t *testing.T) {
 	socket := newTestListenFixtureIn(t, store.networkId)
 	identity := socket.generation.identity
 	sidecar.setIdentity(nil, identity)
+	if capabilities == configCapabilityPaired {
+		state := store.log.State()
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		repoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.UnixMilli(store.timeMs)
+		if access := acl.EvsAccess(AclSidecarSubject(holder.sidecarId), repoId, AclTokenAudienceEvs, now); access.Allowed || access.Rights != 0 ||
+			storageJoinAdmits(state, identity, now) {
+			t.Fatalf("the paired holder gained client access: %+v", access)
+		}
+	}
 	component := newTestStorageComponent(t, sidecar, false)
 	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component, socket.component}}
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &holder.sidecarId, "", true })
