@@ -395,7 +395,7 @@ func configParseGenesis(signedGenesis []byte) (*bridge.Genesis, error) {
 	genesis := message.(*bridge.Genesis)
 	if len(genesis.GetNetworkId()) != len(Id{}) || len(genesis.GetConfigRepoId()) != len(Id{}) ||
 		len(genesis.GetOwnerMemberId()) != len(Id{}) || len(genesis.GetOwnerSidecarId()) != len(Id{}) ||
-		!configIdentityKeyValid(genesis.GetOwnerIdentityPublicKey(), "") {
+		!configIdentityKeyValid(genesis.GetOwnerIdentityPublicKey()) {
 		return nil, fmt.Errorf("%w: genesis fields", ErrConfigEntryMalformed)
 	}
 	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) || len(signed.GetKeyId()) != 0 {
@@ -771,7 +771,8 @@ func (self *ConfigState) verifySigner(signed *bridge.Signed, purpose string, sig
 		if identityKey == nil {
 			return ConfigSigner{}, fmt.Errorf("%w: no sidecar admitted with this id", ErrConfigSigner)
 		}
-		if row := self.sidecars[sidecarId]; row != nil && !configIdentityKeyValid(identityKey, row.GetIdentityAlg()) {
+		genesisDevice := bytes.Equal(signed.GetSignerId(), self.genesis.GetOwnerSidecarId())
+		if row := self.sidecars[sidecarId]; row != nil && !configIdentityRowAlgValid(row, genesisDevice) {
 			return ConfigSigner{}, fmt.Errorf("%w: identity algorithm %q", ErrConfigSigner, row.GetIdentityAlg())
 		}
 		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, identityKey); err != nil {

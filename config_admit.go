@@ -511,7 +511,7 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	if state.sidecars[admission.sidecarId] != nil || bytes.Equal(state.genesis.GetOwnerSidecarId(), admission.sidecarId.Bytes()) {
 		return fmt.Errorf("%w: a sidecar_id admitted before", ErrConfigRule)
 	}
-	if !configIdentityKeyValid(admit.GetIdentityPublicKey(), admit.GetIdentityAlg()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
+	if !configIdentityKeyValid(admit.GetIdentityPublicKey()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
 		return fmt.Errorf("%w: the identity key", ErrConfigRule)
 	}
 	// capability bit 3, tag:enclave or a claimed enclave tag: the enclave rules alone judge it, under the enclaves

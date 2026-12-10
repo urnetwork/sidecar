@@ -835,10 +835,15 @@ func (self *ConfigState) openProposalRows() []*bridge.ProposalRow {
 	return rows
 }
 
-// Checks an identity key's form, as a SidecarAdmit or a Genesis carries it: the double key's 1,984 bytes (§6.9), and
-// an algorithm, where the format names one, of configIdentityAlgDouble.
-func configIdentityKeyValid(identityKey []byte, identityAlg string) bool {
-	return len(identityKey) == bridge.SigningPublicKeySize && (identityAlg == "" || identityAlg == configIdentityAlgDouble)
+// Checks the full key's form. Genesis and authenticated callers carry the key without an algorithm field.
+func configIdentityKeyValid(identityKey []byte) bool {
+	return len(identityKey) == bridge.SigningPublicKeySize
+}
+
+// A hashless Genesis owner's row may omit the algorithm because its key comes from Genesis itself.
+func configIdentityRowAlgValid(row *bridge.SidecarRow, genesisDevice bool) bool {
+	return row.GetIdentityAlg() == configIdentityAlgDouble ||
+		(genesisDevice && len(row.GetIdentityKeySha256()) == 0 && row.GetIdentityAlg() == "")
 }
 
 // A state being built from the one before it: each map is copied on its first write and each row on its own, so the

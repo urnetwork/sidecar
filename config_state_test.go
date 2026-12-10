@@ -520,6 +520,69 @@ func TestConfigGenesisRequiresItsOwnerAsIdentitySigner(t *testing.T) {
 	}
 }
 
+// Fold loading and live verification both require the explicit algorithm on a hash-bearing admission.
+func TestConfigIdentityRowsRequireTheirAlgorithm(t *testing.T) {
+	net := newTestConfigNet(t)
+	device := net.device("identity algorithm device", net.ownerMemberId)
+	net.admitDevice(net.owner, device, 0)
+	kind := bridge.SignedType_SIGNED_REPO_CREATE
+	purpose := bridge.SignedPurposeAuthority
+	var signed bridge.Signed
+	body := &protocol.RepoCreate{
+		Header: net.header(),
+		RepoId: testConfigId("identity algorithm repo").Bytes(),
+		Kind:   protocol.RepoKind_REPO_KIND_GENERAL,
+	}
+	if err := proto.Unmarshal(net.sign(device, kind, body), &signed); err != nil {
+		t.Fatal(err)
+	}
+	for _, alg := range []string{configIdentityAlgDouble, "", "ed25519"} {
+		want := alg == configIdentityAlgDouble
+		rows := net.log.State().Rows()
+		var deviceRow *bridge.SidecarRow
+		for _, row := range rows.GetSidecars() {
+			if bytes.Equal(row.GetSidecarId(), device.sidecarId.Bytes()) {
+				row.IdentityAlg = alg
+				deviceRow = row
+				break
+			}
+		}
+		if deviceRow == nil {
+			t.Fatal("the admitted device has no row")
+		}
+		folded := *net.log.State()
+		if err := configLoadRows(&folded, rows); (err == nil) != want {
+			t.Errorf("folded row with algorithm %q: %v", alg, err)
+		}
+		live := *net.log.State()
+		live.sidecars = map[Id]*bridge.SidecarRow{device.sidecarId: deviceRow}
+		signer, err := live.verifySigner(&signed, purpose, kind, net.timeMs)
+		if want {
+			if err != nil || signer.SidecarId != device.sidecarId {
+				t.Errorf("live signer with algorithm %q: %v, %v", alg, signer, err)
+			}
+		} else if !errors.Is(err, ErrConfigSigner) {
+			t.Errorf("live signer with algorithm %q: %v", alg, err)
+		}
+	}
+}
+
+// A hashless Genesis owner's row still resolves its key from the validated Genesis.
+func TestConfigIdentityHashlessGenesisOwnerUsesGenesisKey(t *testing.T) {
+	net := newTestConfigNet(t)
+	rows := net.log.State().Rows()
+	ownerRow := rows.GetSidecars()[0]
+	ownerRow.IdentityKeySha256 = nil
+	ownerRow.IdentityAlg = ""
+	folded := *net.log.State()
+	if err := configLoadRows(&folded, rows); err != nil {
+		t.Fatal(err)
+	}
+	if got := folded.IdentityKey(net.owner.sidecarId); !bytes.Equal(got, net.owner.publicKey()) {
+		t.Fatal("the hashless Genesis owner row lost its key")
+	}
+}
+
 // Base 1's rows are S(1): its owner an Owner, its device a config writer, k = 1, and its pin A_1 by §7.9's formula.
 func TestConfigStateAtBaseOneHoldsItsRows(t *testing.T) {
 	net := newTestConfigNet(t)
