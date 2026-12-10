@@ -8,7 +8,9 @@ package sidecar
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -111,6 +113,73 @@ func TestPushHolderLaneNeverLowersTeam(t *testing.T) {
 	if err != nil || kept[PushTopicTeam] != 11 || kept[repo] != 3 {
 		t.Fatalf("kept %v, %v", kept, err)
 	}
+}
+
+type testPushBlockedStore struct {
+	*testPushStore
+	writers atomic.Int32
+	started chan struct{}
+	release chan struct{}
+}
+
+func (self *testPushBlockedStore) Create(name string) (SidecarStoreWriter, error) {
+	writer, err := self.testPushStore.Create(name)
+	if err != nil || self.writers.Add(1) != 1 {
+		return writer, err
+	}
+	return &testPushBlockedWriter{SidecarStoreWriter: writer, started: self.started, release: self.release}, nil
+}
+
+type testPushBlockedWriter struct {
+	SidecarStoreWriter
+	started chan struct{}
+	release chan struct{}
+}
+
+func (self *testPushBlockedWriter) Commit() error {
+	close(self.started)
+	<-self.release
+	return self.SidecarStoreWriter.Commit()
+}
+
+func TestPushHolderLaneKeepsTheLatestTeamVersion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &testPushBlockedStore{
+			testPushStore: newTestPushStore(),
+			started:       make(chan struct{}),
+			release:       make(chan struct{}),
+		}
+		feed, err := newPushFeed(t.Context(), DefaultPushClientSettings(), store, newTestEnvelopeClock(), NewNoopLogger(), nil, func(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer feed.close()
+		lane := newPushHolderLane(feed, NewId())
+		hintDone := make(chan struct{})
+		go func() {
+			defer close(hintDone)
+			lane.ApplyHint(testPushHint(1, PushTopicTeam, 10))
+		}()
+		<-store.started
+
+		verified := make(chan struct{})
+		go func() {
+			defer close(verified)
+			feed.reconcile(PushTopicTeam, 11)
+		}()
+		synctest.Wait()
+		close(store.release)
+		<-hintDone
+		<-verified
+
+		kept, err := loadPushVersions(store)
+		if err != nil || kept[PushTopicTeam] != 11 {
+			t.Fatalf("team after concurrent updates: %v, %v", kept, err)
+		}
+	})
 }
 
 // A group's generations are durable too: a reset that shows one lower keeps it.

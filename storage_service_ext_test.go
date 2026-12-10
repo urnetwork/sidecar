@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -266,6 +267,65 @@ func TestStorageServicePushReadAndHintEndToEnd(t *testing.T) {
 	}
 	if code, reply := storageServiceTestDo(t, client, http.MethodGet, "/gkm/probe", nil, nil); code != http.StatusOK || !strings.HasPrefix(reply, "gkm /gkm/probe") {
 		t.Fatalf("gkm: %d %q", code, reply)
+	}
+}
+
+type storageServiceHintWriteConn struct {
+	net.Conn
+	writing chan struct{}
+}
+
+func (self *storageServiceHintWriteConn) Write(body []byte) (int, error) {
+	close(self.writing)
+	return self.Conn.Write(body)
+}
+
+func TestStorageServiceHintOverflowInterruptsWrite(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	args := world.args(&storageServiceTestEngines{})
+	args.Settings = sidecar.DefaultSidecarStorageSettings()
+	args.Settings.Hints.StreamQueueMaxCount = 1
+	service, err := sidecar.OpenStorageService(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.Close() })
+	client, server := net.Pipe()
+	defer client.Close()
+	conn := &storageServiceHintWriteConn{Conn: server, writing: make(chan struct{})}
+	done := make(chan error, 1)
+	peer := world.ownPeer()
+	go func() { done <- service.ServeStream(t.Context(), conn, peer) }()
+	header := sidecar.StoreOpenHeader(protocol.StoreOpenKind_STORE_OPEN_HINTS)
+	if _, err := client.Write(header[:]); err != nil {
+		t.Fatal(err)
+	}
+	ctx := storageSocketNetContext(t)
+	select {
+	case <-conn.writing:
+	case err := <-done:
+		t.Fatalf("stream ended before writing its reset: %v", err)
+	case <-ctx.Done():
+		t.Fatal("stream never started writing its reset")
+	}
+
+	// The peer never reads the reset. Overflow must still close the stream and unblock its writer.
+	router := service.Push()
+	for version := uint64(1); version <= 2; version += 1 {
+		if err := router.Hint(ctx, []connect.Id{connect.Id(peer.ClientId)}, &sidecar.ClientHint{Topic: storageServiceTestTopic, Version: version}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stats := router.Stats(); stats.ResetCount != 1 || stats.StreamCount != 0 {
+		t.Fatalf("router stats after overflow: %+v", stats)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the blocked write completed without an error")
+		}
+	case <-ctx.Done():
+		t.Fatal("overflow left the stream blocked writing its reset")
 	}
 }
 
