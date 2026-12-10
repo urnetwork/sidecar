@@ -274,7 +274,7 @@ func VerifyEvsMoved(state GkmAuthView, signedBytes []byte, repoId Id, refId Id) 
 	if repo == nil || !evsRepoAdmin(state, repo, boundary.SignerId) {
 		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrEvsStatementRefused)
 	}
-	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgEd25519, state.IdentityKey(boundary.SignerId)); err != nil {
+	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
 		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrEvsStatementRefused, err)
 	}
 	return boundary, nil

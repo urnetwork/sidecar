@@ -13,7 +13,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -45,7 +44,7 @@ func evsMovedTestArgs(world *evsTestWorld, version uint64, chain [sha256.Size]by
 func evsMovedTestAdmin(world *evsTestWorld) *evsTestSigner {
 	admin := newEvsTestSigner("destination admin")
 	world.config.stateLock.Lock()
-	world.config.identityKeys[admin.sidecarId] = admin.privateKey.Public().(ed25519.PublicKey)
+	world.config.identityKeys[admin.sidecarId] = admin.publicKey()
 	world.config.stateLock.Unlock()
 	world.config.repo.Admins = append(world.config.repo.Admins, &protocol.AclRepoAdminRow{SidecarId: admin.sidecarId.Bytes()})
 	return admin
