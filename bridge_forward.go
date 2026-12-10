@@ -660,6 +660,7 @@ type forwarderKeyFetcher struct {
 	missed    map[[bridge.SigningKeyHashSize]byte]error
 }
 
+// api's answer for keyHash, or what it answered when this compile last asked and it gave no key.
 func (self *forwarderKeyFetcher) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
 	self.stateLock.Lock()
 	err, missed := self.missed[keyHash]
