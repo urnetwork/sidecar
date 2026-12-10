@@ -164,6 +164,12 @@ type EvsReseedArgs struct {
 	// Sign and file an EvsReseed over each ref's re-seeded head: a repo admin's statement that the history evs now
 	// serves is all that survived.
 	SignReseed bool
+	// A migration's copy (§11.13.1's copy row; storage_migrate_copy.go): each call goes to POST .../migrate under
+	// this id, on a repo the destination placed arriving under it, never to .../reseed; SignReseed is refused with
+	// it, since a migration loses nothing. The zero id is a recovery's re-seed.
+	MigrationId Id
+	// The mirror the walk reads, nil for this client's own: a migration reads the mirror its source's client synced.
+	Mirror *EvsMirrorStore
 }
 
 // One ref of a re-seed.
@@ -350,6 +356,8 @@ type evsReseedRun struct {
 	slotStatements map[string][]byte
 	// the client reads format 2, so the mirror may hold a format-2 repo
 	format2 bool
+	// a migration's copy: calls go to .../migrate (EvsReseedArgs.MigrationId)
+	migrationId Id
 }
 
 // Re-seeds the repo from this device's mirror. See the file header. An error is the mirror's or the context's; what
@@ -358,9 +366,15 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 	if args == nil {
 		args = &EvsReseedArgs{}
 	}
-	store, err := self.client.Mirror(self.repoId)
-	if err != nil {
-		return nil, err
+	if args.MigrationId != (Id{}) && args.SignReseed {
+		return nil, fmt.Errorf("%w: a migration signs no EvsReseed", errInvalidSettings)
+	}
+	store := args.Mirror
+	if store == nil {
+		var err error
+		if store, err = self.client.Mirror(self.repoId); err != nil {
+			return nil, err
+		}
 	}
 	refs, err := store.Refs()
 	if err != nil {
@@ -377,7 +391,7 @@ func (self *EvsRepo) Reseed(ctx context.Context, args *EvsReseedArgs) (*EvsResee
 		}
 		return a.RefId.Cmp(b.RefId)
 	})
-	run := &evsReseedRun{repo: self, store: store, result: &EvsReseedResult{}, slotStatements: map[string][]byte{}, format2: self.client.format2Reader() != nil}
+	run := &evsReseedRun{repo: self, store: store, result: &EvsReseedResult{}, slotStatements: map[string][]byte{}, format2: self.client.format2Reader() != nil, migrationId: args.MigrationId}
 	for _, ref := range refs {
 		refResult := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId)}
 		run.result.Refs = append(run.result.Refs, refResult)
@@ -434,6 +448,15 @@ func (self *evsReseedRun) post(ctx context.Context, request *protocol.EvsReseedR
 		repoId: repo.repoId,
 		role:   evsScopeAdmin,
 		body:   request,
+	}
+	if self.migrationId != (Id{}) {
+		// a migration's take row: EvsMigrateRequest's fields 1 to 7 are EvsReseedRequest's
+		call.route = "POST /evs/v1/repos/{repo_id}/migrate"
+		call.path = "/evs/v1/repos/" + evsUrlId(repo.repoId) + "/migrate"
+		call.body = &protocol.EvsMigrateRequest{
+			Statement: request.GetStatement(), Payload: request.GetPayload(), Parts: request.GetParts(),
+			SlotId: request.GetSlotId(), Slot: request.GetSlot(), PartNumber: request.GetPartNumber(), PartPlaces: request.GetPartPlaces(),
+		}
 	}
 	reply := &protocol.EvsPushReply{}
 	err := repo.client.retryRefusingNothing(ctx, func() error {
