@@ -60,9 +60,15 @@ const (
 	budgetRunSettlementVoid
 )
 
-// The broker's maximum exactly representable individual charge in the balance projection
-// (model.ComputeOpSettle and computeLuaMaxExactInteger). Cumulative run totals are uint64.
-const budgetRunSettlementMaxChargeNanoUsd = 1<<53 - 1
+// The private V3 format uses the broker's exact individual charge range.
+// Issuance and replay use this same format independently of caller budget settings.
+type budgetRunSettlementFormatSettings struct {
+	chargeMaxNanoUsd uint64
+}
+
+func defaultBudgetRunSettlementFormatSettings() budgetRunSettlementFormatSettings {
+	return budgetRunSettlementFormatSettings{chargeMaxNanoUsd: 1<<53 - 1}
+}
 
 // The normalized final fact. Only a charged proof can supply an amount.
 type budgetRunSettlementOutcome struct {
@@ -71,8 +77,8 @@ type budgetRunSettlementOutcome struct {
 }
 
 // Whether this is one of the normalized terminal facts.
-func (self budgetRunSettlementOutcome) valid() bool {
-	return self.kind == budgetRunSettlementCharged && self.amountNanoUsd <= budgetRunSettlementMaxChargeNanoUsd ||
+func (self budgetRunSettlementOutcome) valid(format budgetRunSettlementFormatSettings) bool {
+	return self.kind == budgetRunSettlementCharged && self.amountNanoUsd <= format.chargeMaxNanoUsd ||
 		self.kind == budgetRunSettlementVoid && self.amountNanoUsd == 0
 }
 
@@ -144,7 +150,7 @@ type budgetRunSettlementIndexes struct {
 }
 
 // Verifies complete identities, per-attempt memberships and both directions of the operation binding.
-func (self budgetRunSettlementState) indexes() (budgetRunSettlementIndexes, error) {
+func (self budgetRunSettlementState) indexes(format budgetRunSettlementFormatSettings) (budgetRunSettlementIndexes, error) {
 	indexes := budgetRunSettlementIndexes{
 		runIdIndexes:     make(map[Id]int, len(self.scopes)),
 		operationIndexes: make(map[budgetRunSettlementKey]int, len(self.bindings)),
@@ -173,7 +179,7 @@ func (self budgetRunSettlementState) indexes() (budgetRunSettlementIndexes, erro
 			return indexes, errBudgetRunSettlementEvidence
 		}
 		attemptIdIndexes[receipt.Attempt.AttemptId] = index
-		if err := self.checkAttempt(indexes.runIdIndexes, attempt, heldAmounts, settledAmounts); err != nil {
+		if err := self.checkAttempt(format, indexes.runIdIndexes, attempt, heldAmounts, settledAmounts); err != nil {
 			return indexes, err
 		}
 	}
@@ -211,14 +217,14 @@ func sameBudgetRunSettlementReceipt(a, b budgetLedgerRunReceipt) bool {
 }
 
 // Checks one canonical chain, its own memberships or accounted result, and contributes its totals.
-func (self budgetRunSettlementState) checkAttempt(runIdIndexes map[Id]int, attempt budgetRunSettlementAttempt, heldAmounts, settledAmounts []uint64) error {
+func (self budgetRunSettlementState) checkAttempt(format budgetRunSettlementFormatSettings, runIdIndexes map[Id]int, attempt budgetRunSettlementAttempt, heldAmounts, settledAmounts []uint64) error {
 	receipt := attempt.receipt
 	if len(receipt.RunIds) == 0 || len(self.scopes) < len(receipt.RunIds) ||
 		(len(attempt.observed) == 0) != (attempt.observedBinding == nil) {
 		return errBudgetRunSettlementEvidence
 	}
 	for index, outcome := range attempt.observed {
-		if !outcome.valid() || index > 0 && compareBudgetRunSettlementOutcomes(attempt.observed[index-1], outcome) >= 0 {
+		if !outcome.valid(format) || index > 0 && compareBudgetRunSettlementOutcomes(attempt.observed[index-1], outcome) >= 0 {
 			return errBudgetRunSettlementEvidence
 		}
 	}
@@ -292,15 +298,15 @@ func (self budgetRunSettlementBinding) copy() budgetRunSettlementBinding {
 
 // Validates and collects all observations before applying any. Unknown liability has no terminal fact;
 // a conflict already in the snapshot cannot be erased by a later partial or silent observation set.
-func reduceBudgetRunSettlement(state budgetRunSettlementState, facts []budgetRunSettlementVerifiedFact) (budgetRunSettlementResult, error) {
-	indexes, err := state.indexes()
+func reduceBudgetRunSettlement(format budgetRunSettlementFormatSettings, state budgetRunSettlementState, facts []budgetRunSettlementVerifiedFact) (budgetRunSettlementResult, error) {
+	indexes, err := state.indexes(format)
 	if err != nil {
 		return budgetRunSettlementResult{}, err
 	}
 	next := state.copy()
 	for _, fact := range facts {
 		index, ok := indexes.operationIndexes[fact.key]
-		if !ok || !fact.outcome.valid() {
+		if !ok || !fact.outcome.valid(format) {
 			return budgetRunSettlementResult{}, errBudgetRunSettlementEvidence
 		}
 		attempt := &next.attempts[index]

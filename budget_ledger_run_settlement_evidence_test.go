@@ -149,7 +149,7 @@ func (self budgetRunSettlementFixture) verify(payload, signature []byte) (budget
 	default:
 		return budgetRunSettlementVerifiedFact{}, errBudgetRunSettlementEvidence
 	}
-	if !fact.outcome.valid() {
+	if !fact.outcome.valid(defaultBudgetRunSettlementFormatSettings()) {
 		return budgetRunSettlementVerifiedFact{}, errBudgetRunSettlementEvidence
 	}
 	return fact, nil
@@ -170,7 +170,7 @@ func (self budgetRunSettlementFixture) fact(t *testing.T, message budgetRunSettl
 func requireBudgetRunSettlement(t *testing.T, state budgetRunSettlementState, facts ...budgetRunSettlementVerifiedFact) budgetRunSettlementResult {
 	t.Helper()
 	before := state.copy()
-	result, err := reduceBudgetRunSettlement(state, facts)
+	result, err := reduceBudgetRunSettlement(defaultBudgetRunSettlementFormatSettings(), state, facts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func requireBudgetRunSettlement(t *testing.T, state budgetRunSettlementState, fa
 func requireBudgetRunSettlementRefusal(t *testing.T, state budgetRunSettlementState, facts ...budgetRunSettlementVerifiedFact) {
 	t.Helper()
 	before := state.copy()
-	result, err := reduceBudgetRunSettlement(state, facts)
+	result, err := reduceBudgetRunSettlement(defaultBudgetRunSettlementFormatSettings(), state, facts)
 	if !errors.Is(err, errBudgetRunSettlementEvidence) || !reflect.DeepEqual(result, budgetRunSettlementResult{}) ||
 		!reflect.DeepEqual(before, state) {
 		t.Fatalf("invalid evidence produced an effect: %v", err)

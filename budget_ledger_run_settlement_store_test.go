@@ -413,6 +413,35 @@ func TestBudgetRunSettlementStoreReopensOverhang(t *testing.T) {
 	}
 }
 
+// The V3 format's exact maximum survives reopen with the same durable checkpoint.
+func TestBudgetRunSettlementStorePreservesFormatChargeCeiling(t *testing.T) {
+	fixture := standardSettlementStoreFixture(t)
+	store := fixture.migrate(t)
+	maximum := int64(1<<53 - 1)
+	head := fixture.issue(t, fixture.evidence(t, 0, "operation", "settled", &maximum))
+	requireSettlementStoreConfirm(t, store)
+	persisted := requireBudgetLedgerBytes(t, fixture.args.Store)
+	frontier := fixture.authority.frontier()
+
+	aboveMaximum := maximum + 1
+	proof := fixture.evidence(t, 1, "operation", "settled", &aboveMaximum)
+	if got, err := fixture.authority.issue(NewId(), head, []budgetRunSettlementEnvelope{proof}); got != (budgetRunSettlementHead{}) || !errors.Is(err, errBudgetRunSettlementEvidence) {
+		t.Fatalf("a charge above the V3 ceiling advanced issuance: %+v, %v", got, err)
+	}
+	if fixture.authority.frontier() != frontier {
+		t.Fatal("a refused charge changed the frontier")
+	}
+	requireStoreFile(t, fixture.args.Store, budgetLedgerFileName, persisted)
+
+	fixture.settings = nil
+	reopened := requireSettlementStoreConfirm(t, fixture.reopen(t))
+	if reopened.head != head || fixture.authority.frontier() != frontier {
+		t.Fatal("reopen changed the durable V3 checkpoint")
+	}
+	requireBudgetRunSettlementScope(t, reopened.result, 0, 40, uint64(maximum), 0, uint64(maximum)-100, true)
+	requireStoreFile(t, fixture.args.Store, budgetLedgerFileName, persisted)
+}
+
 // Reopen distinguishes an originally disputed batch from a contradiction after application.
 func TestBudgetRunSettlementStorePreservesDisputeChronology(t *testing.T) {
 	for _, simultaneous := range []bool{true, false} {

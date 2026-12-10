@@ -165,9 +165,10 @@ func (self *budgetRunSettlementAuthority) issue(id Id, previous budgetRunSettlem
 	if !self.active || id == self.floor.genesisId {
 		return empty, errBudgetRunSettlementFrontier
 	}
+	format := defaultBudgetRunSettlementFormatSettings()
 	for _, fact := range facts {
 		subject, ok := self.boundSubjects[fact.key]
-		if !ok || fact.subject != subject || !fact.outcome.valid() {
+		if !ok || fact.subject != subject || !fact.outcome.valid(format) {
 			return empty, errBudgetRunSettlementEvidence
 		}
 	}
@@ -284,7 +285,8 @@ func (self *budgetRunSettlementStore) replay(file budgetRunSettlementFile) (budg
 	if self.settings.LedgerHoldMaxCount < rows {
 		return replay, ErrBudgetLedgerFull
 	}
-	reduced, err := reduceBudgetRunSettlement(state, nil)
+	format := defaultBudgetRunSettlementFormatSettings()
+	reduced, err := reduceBudgetRunSettlement(format, state, nil)
 	if err != nil {
 		return replay, err
 	}
@@ -308,7 +310,7 @@ func (self *budgetRunSettlementStore) replay(file budgetRunSettlementFile) (budg
 			replay.observed[fact] = true
 			facts[index] = fact
 		}
-		reduced, err = reduceBudgetRunSettlement(reduced.state, facts)
+		reduced, err = reduceBudgetRunSettlement(format, reduced.state, facts)
 		if err != nil {
 			return replay, err
 		}
