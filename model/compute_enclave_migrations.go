@@ -36,7 +36,7 @@ func computeEnclaveMigrations() []*operator.Migration {
 					lease_fence bigint NOT NULL DEFAULT 0 CHECK (lease_fence >= 0),
 					state smallint NOT NULL CHECK (state BETWEEN 1 AND 11),
 					state_sequence bigint NOT NULL DEFAULT 1 CHECK (state_sequence > 0),
-					state_cause smallint NOT NULL DEFAULT 0,
+					state_cause smallint NOT NULL DEFAULT 0 CHECK (state_cause BETWEEN 0 AND 5),
 					try_count integer NOT NULL CHECK (try_count > 0),
 					state_time timestamptz NOT NULL,
 					create_time timestamptz NOT NULL,
@@ -77,8 +77,8 @@ func computeEnclaveMigrations() []*operator.Migration {
 		{
 			Id: "compute_enclave_removed",
 			Sql: `
-				CREATE INDEX compute_enclave_removed ON compute_enclave (removed_time, enclave_id)
-				WHERE removed_time IS NOT NULL AND incarnation = 1
+				CREATE INDEX compute_enclave_removed ON compute_enclave (removed_time, enclave_id, incarnation)
+				WHERE removed_time IS NOT NULL
 			`,
 		},
 		{
@@ -89,7 +89,7 @@ func computeEnclaveMigrations() []*operator.Migration {
 					incarnation bigint NOT NULL,
 					state_sequence bigint NOT NULL CHECK (state_sequence > 0),
 					state smallint NOT NULL CHECK (state BETWEEN 1 AND 11),
-					cause smallint NOT NULL,
+					cause smallint NOT NULL CHECK (cause BETWEEN 0 AND 5),
 					state_time timestamptz NOT NULL,
 					PRIMARY KEY (enclave_id, incarnation, state_sequence),
 					FOREIGN KEY (enclave_id, incarnation) REFERENCES compute_enclave (enclave_id, incarnation) ON DELETE CASCADE

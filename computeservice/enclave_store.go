@@ -1,0 +1,411 @@
+// The broker's compute-4 rows (DESIGN-COMPUTE §11.6, §14.6). The first incarnation holds the enclave's
+// durable lease fence. Every incarnation has its own provider room id and transition sequence, so an
+// old owner cannot overwrite the result of a newer owner or delete a new room.
+package computeservice
+
+import (
+	"context"
+	"crypto/sha256"
+	"time"
+
+	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The network and the exact incarnation an operation acts on.
+type EnclaveIncarnation struct {
+	NetworkId   sidecar.Id
+	EnclaveId   sidecar.Id
+	Incarnation uint64
+}
+
+// A claim already verified against the network's approval state. A replay of the effect key reads the
+// incarnation it accepted. An approval use cannot authorize a different effect.
+type EnclaveAuthorization struct {
+	ApprovalId sidecar.Id
+	Use        int32
+	EffectKey  [sha256.Size]byte
+}
+
+// The broker's durable view. It carries no bootstrap bytes, per-VM token, evidence or sealed bundle.
+type EnclaveRecord struct {
+	Ref                 EnclaveIncarnation
+	SponsorSidecarId    sidecar.Id
+	ShapeId             string
+	Provider            ComputeProviderId
+	VmId                string
+	VmGone              bool
+	Role                protocol.EnclaveRole
+	Egress              sidecar.EnclaveEgressMode
+	PricePerHourNanoUsd int64
+	BootstrapSha256     [sha256.Size]byte
+	Authorization       *EnclaveAuthorization
+	State               protocol.EnclaveState
+	StateCause          EnclaveTransitionCause
+	StateTime           time.Time
+	CreatedTime         time.Time
+	// The time the device last observed a running incarnation, or zero if it has never run.
+	LastSeenTime time.Time
+	CatalogOut   bool
+	RemovedTime  time.Time
+
+	stateSequence int64
+	tryCount      int
+}
+
+// The Postgres store over the broker's granted Env. Safe for concurrent use.
+type EnclaveStore struct {
+	env operator.Env
+}
+
+// Constructs the store over the same Env as the rest of the broker.
+func NewEnclaveStore(env operator.Env) *EnclaveStore {
+	return &EnclaveStore{env: env}
+}
+
+const enclaveRecordColumns = `enclave_id, incarnation, network_id, sponsor_sidecar_id, shape, provider,
+	provider_vm_id, vm_gone, role, egress_mode, price_per_hour_nano_usd, bootstrap_sha256, approval_id, approval_use,
+	effect_key, state, state_cause, state_time, create_time, last_seen_time, catalog_out, removed_time,
+	state_sequence, try_count`
+
+// Reads one row, with nil for an absent row. A malformed row gives no authority to act.
+func enclaveRecordQuery(ctx context.Context, db operator.DbQuerier, sql string, args ...any) (*EnclaveRecord, error) {
+	rows, err := db.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	record := &EnclaveRecord{}
+	var incarnation int64
+	var provider, role, state, cause int16
+	var vmId *string
+	var egress string
+	var bootstrapSha256, effectKey []byte
+	var approvalId *sidecar.Id
+	var approvalUse *int32
+	var seenTime, removedTime *time.Time
+	err = rows.Scan(&record.Ref.EnclaveId, &incarnation, &record.Ref.NetworkId, &record.SponsorSidecarId,
+		&record.ShapeId, &provider, &vmId, &record.VmGone, &role, &egress, &record.PricePerHourNanoUsd,
+		&bootstrapSha256, &approvalId, &approvalUse, &effectKey, &state, &cause, &record.StateTime,
+		&record.CreatedTime, &seenTime, &record.CatalogOut, &removedTime, &record.stateSequence, &record.tryCount)
+	if err != nil {
+		return nil, err
+	}
+	providerId, known := ComputeProviderIdOf(ComputeProviderCode(provider))
+	if !known || providerId != ComputeProviderIdCathedral || incarnation <= 0 || len(bootstrapSha256) != sha256.Size {
+		return nil, ErrEnclaveInvalid
+	}
+	record.Ref.Incarnation = uint64(incarnation)
+	record.Provider = providerId
+	record.Role = protocol.EnclaveRole(role)
+	record.Egress = sidecar.EnclaveEgressMode(egress)
+	record.State = protocol.EnclaveState(state)
+	record.StateCause = EnclaveTransitionCause(cause)
+	record.StateTime = record.StateTime.UTC()
+	record.CreatedTime = record.CreatedTime.UTC()
+	record.BootstrapSha256 = [sha256.Size]byte(bootstrapSha256)
+	if vmId != nil {
+		record.VmId = *vmId
+	}
+	if seenTime != nil {
+		record.LastSeenTime = seenTime.UTC()
+	}
+	if removedTime != nil {
+		record.RemovedTime = removedTime.UTC()
+	}
+	if approvalId != nil {
+		if approvalUse == nil || len(effectKey) != sha256.Size {
+			return nil, ErrEnclaveInvalid
+		}
+		record.Authorization = &EnclaveAuthorization{ApprovalId: *approvalId, Use: *approvalUse, EffectKey: [sha256.Size]byte(effectKey)}
+	}
+	return record, rows.Err()
+}
+
+// Reads the identified incarnation in its own network.
+func (self *EnclaveStore) Read(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
+	if !ref.valid() {
+		return nil, ErrEnclaveInvalid
+	}
+	db, err := self.env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var record *EnclaveRecord
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		var err error
+		record, err = enclaveRecordQuery(ctx, conn, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+			WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId)
+		return err
+	}, operator.DbReadOnly, operator.DbRetryNone)
+	if err == nil && record == nil {
+		err = ErrEnclaveNotFound
+	}
+	return record, err
+}
+
+// Checks and records a requested incarnation under the network's transaction fence. In particular,
+// counting and adding a room cannot race another admission for a different enclave of the network.
+func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, bool, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return nil, false, err
+	}
+	ref := requested.Ref
+	var record *EnclaveRecord
+	var accepted bool
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		if err := model.ComputeFenceInTx(self.env, ctx, tx, ref.NetworkId); err != nil {
+			return err
+		}
+		if authorization := requested.Authorization; authorization != nil {
+			existing, err := enclaveRecordQuery(ctx, tx, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+				WHERE network_id = $1 AND effect_key = $2`, ref.NetworkId, authorization.EffectKey[:])
+			if err != nil {
+				return err
+			}
+			if existing != nil {
+				if existing.Ref != ref || existing.SponsorSidecarId != requested.SponsorSidecarId ||
+					existing.ShapeId != requested.ShapeId || existing.Role != requested.Role || existing.Egress != requested.Egress ||
+					existing.PricePerHourNanoUsd != requested.PricePerHourNanoUsd ||
+					existing.BootstrapSha256 != requested.BootstrapSha256 || existing.Authorization == nil ||
+					*existing.Authorization != *authorization {
+					return ErrEnclaveConflict
+				}
+				record = existing
+				return nil
+			}
+		}
+		if start {
+			latest, err := enclaveRecordQuery(ctx, tx, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+				WHERE enclave_id = $1 AND network_id = $2 ORDER BY incarnation DESC LIMIT 1 FOR UPDATE`, ref.EnclaveId, ref.NetworkId)
+			if err != nil {
+				return err
+			}
+			if latest == nil {
+				return ErrEnclaveNotFound
+			}
+			if err := enclaveCheckStart(requested, latest, limits.tryMaxCount); err != nil {
+				return err
+			}
+		}
+		if err := enclaveCheckLimits(ctx, tx, requested, limits); err != nil {
+			return err
+		}
+		provider, _ := ComputeProviderCodeOf(requested.Provider)
+		var approvalId *sidecar.Id
+		var approvalUse *int32
+		var effectKey []byte
+		if authorization := requested.Authorization; authorization != nil {
+			approvalId, approvalUse, effectKey = &authorization.ApprovalId, &authorization.Use, authorization.EffectKey[:]
+		}
+		inserted, err := tx.Exec(ctx, `
+			INSERT INTO compute_enclave (enclave_id, incarnation, network_id, sponsor_sidecar_id, shape, provider,
+				role, label, egress_mode, price_per_hour_nano_usd, bootstrap_sha256, approval_id, approval_use,
+				effect_key, state, state_time, create_time, try_count)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17)
+			ON CONFLICT DO NOTHING
+		`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, requested.SponsorSidecarId, requested.ShapeId,
+			int16(provider), int16(requested.Role), string(sidecar.ComputeLabelNone), string(requested.Egress),
+			requested.PricePerHourNanoUsd, requested.BootstrapSha256[:], approvalId, approvalUse, effectKey,
+			int16(enclaveRequested), requested.CreatedTime, requested.tryCount)
+		if err != nil {
+			return err
+		}
+		if inserted.RowsAffected != 1 {
+			return ErrEnclaveConflict
+		}
+		if err := enclaveInsertEvent(ctx, tx, requested); err != nil {
+			return err
+		}
+		record, accepted = requested, true
+		return nil
+	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
+	if err != nil {
+		return nil, false, err
+	}
+	return record, accepted, nil
+}
+
+// Advances the first incarnation's fence while checking ownership of the current Redis lease. A delayed
+// acquire cannot advance it after another replica has acquired the Redis key.
+func (self *EnclaveStore) claimFence(ctx context.Context, lease *enclaveLease) error {
+	db, err := self.env.Db()
+	if err != nil {
+		return err
+	}
+	var fence int64
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		rows, err := tx.Query(ctx, `UPDATE compute_enclave SET lease_fence = lease_fence + 1
+			WHERE enclave_id = $1 AND incarnation = 1 AND network_id = $2 AND removed_time IS NULL
+			RETURNING lease_fence`, lease.ref.EnclaveId, lease.ref.NetworkId)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			return ErrEnclaveNotFound
+		}
+		if err := rows.Scan(&fence); err != nil {
+			return err
+		}
+		if err := lease.check(ctx); err != nil {
+			return err
+		}
+		return rows.Err()
+	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
+	if err == nil {
+		lease.fence = fence
+	}
+	return err
+}
+
+// Holds the fence row while the callback runs. The transaction cannot retry an external dispatch.
+// The callback uses the supplied transaction for every write.
+func (self *EnclaveStore) withRecord(ctx context.Context, lease *enclaveLease, run func(operator.DbTx, *EnclaveRecord) error) (*EnclaveRecord, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return nil, err
+	}
+	ref := lease.ref
+	var record *EnclaveRecord
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		rows, err := tx.Query(ctx, `SELECT lease_fence FROM compute_enclave
+			WHERE enclave_id = $1 AND incarnation = 1 AND network_id = $2 FOR UPDATE`, ref.EnclaveId, ref.NetworkId)
+		if err != nil {
+			return err
+		}
+		var fence int64
+		if rows.Next() {
+			err = rows.Scan(&fence)
+		}
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if fence <= 0 || fence != lease.fence {
+			return ErrEnclaveLease
+		}
+		record, err = enclaveRecordQuery(ctx, tx, `SELECT `+enclaveRecordColumns+` FROM compute_enclave
+			WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3 FOR UPDATE`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId)
+		if err != nil {
+			return err
+		}
+		if record == nil {
+			return ErrEnclaveNotFound
+		}
+		if err := lease.check(ctx); err != nil {
+			return err
+		}
+		return run(tx, record)
+	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
+	if err != nil {
+		return nil, err
+	}
+	return record, nil
+}
+
+// Updates one fenced incarnation. A state change appends its event in the same transaction.
+func (self *EnclaveStore) change(ctx context.Context, lease *enclaveLease, change func(*EnclaveRecord) error) (*EnclaveRecord, error) {
+	return self.withRecord(ctx, lease, func(tx operator.DbTx, record *EnclaveRecord) error {
+		before := *record
+		if err := change(record); err != nil {
+			return err
+		}
+		if before == *record {
+			return nil
+		}
+		ref := record.Ref
+		var vmId *string
+		if record.VmId != "" {
+			vmId = &record.VmId
+		}
+		var seenTime *time.Time
+		if !record.LastSeenTime.IsZero() {
+			seenTime = &record.LastSeenTime
+		}
+		if before.State != record.State {
+			if record.State == enclaveDeleting || record.State == enclaveDeleted {
+				newer, err := tx.Query(ctx, `SELECT 1 FROM compute_enclave
+					WHERE enclave_id = $1 AND network_id = $2 AND incarnation > $3 LIMIT 1`,
+					ref.EnclaveId, ref.NetworkId, int64(ref.Incarnation))
+				if err != nil {
+					return err
+				}
+				hasNewer := newer.Next()
+				newer.Close()
+				if err := newer.Err(); err != nil {
+					return err
+				}
+				if hasNewer {
+					return ErrEnclaveConflict
+				}
+			}
+			record.stateSequence++
+			if err := enclaveInsertEvent(ctx, tx, record); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `UPDATE compute_enclave SET provider_vm_id = $1, vm_gone = $2,
+			state = $3, state_cause = $4, state_time = $5, state_sequence = $6, last_seen_time = $7, catalog_out = $8
+			WHERE enclave_id = $9 AND incarnation = $10 AND network_id = $11`, vmId, record.VmGone, int16(record.State),
+			int16(record.StateCause), record.StateTime, record.stateSequence, seenTime, record.CatalogOut,
+			ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId)
+		if err != nil {
+			return err
+		}
+		if before.RemovedTime.IsZero() && !record.RemovedTime.IsZero() {
+			_, err = tx.Exec(ctx, `UPDATE compute_enclave SET removed_time = $1 WHERE enclave_id = $2 AND network_id = $3`,
+				record.RemovedTime, ref.EnclaveId, ref.NetworkId)
+		}
+		return err
+	})
+}
+
+// Deletes an expired batch of removed enclaves, with their incarnation events. A live lease's row is
+// skipped and the retention deadline is rechecked in the deleting transaction.
+func (self *EnclaveStore) sweep(ctx context.Context, before time.Time, limit int) (int64, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		result, err := tx.Exec(ctx, `WITH expired AS (
+			SELECT enclave_id, incarnation FROM compute_enclave AS candidate
+			WHERE removed_time <= $1 AND (incarnation > 1 OR NOT EXISTS (
+				SELECT 1 FROM compute_enclave AS other
+				WHERE other.enclave_id = candidate.enclave_id AND other.incarnation > 1
+			))
+			ORDER BY removed_time, enclave_id, incarnation LIMIT $2 FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM compute_enclave USING expired
+		WHERE compute_enclave.enclave_id = expired.enclave_id AND compute_enclave.incarnation = expired.incarnation`, before, limit)
+		if err == nil {
+			count = result.RowsAffected
+		}
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
+	return count, err
+}
+
+// Appends a committed transition using the incarnation's sequence under its fence.
+func enclaveInsertEvent(ctx context.Context, tx operator.DbTx, record *EnclaveRecord) error {
+	_, err := tx.Exec(ctx, `INSERT INTO compute_enclave_event
+		(enclave_id, incarnation, state_sequence, state, cause, state_time)
+		VALUES ($1, $2, $3, $4, $5, $6)`, record.Ref.EnclaveId, int64(record.Ref.Incarnation),
+		record.stateSequence, int16(record.State), int16(record.StateCause), record.StateTime)
+	return err
+}
