@@ -40,9 +40,6 @@ const (
 	// The longest relay path a receiver keeps once it has appended the sender: the claimant and up to
 	// seven relayers (§6.4's relay row, D-PROTO-17).
 	HeadCheckMaxPathCount = 8
-	// The most a HeadCheckProof holds, what §7.9's retain row keeps on every sidecar, phones included
-	// (§6.4, owner decision 147).
-	HeadCheckMaxProofByteCount = 64 * 1024
 	// The bytes of an authorization chain digest A_n, a generation commitment C_g and a ref chain C_v,
 	// each a SHA-256 (§7.9, §10.5, §11.8).
 	headCheckDigestByteCount = 32
@@ -55,7 +52,7 @@ var (
 	// pins passes a source that holds none, never a nil that would read as nothing to compare.
 	errHeadCheckSources = errors.New("invalid head check sources")
 	// What AuthProof answers when the entries it keeps do not reach back to the requested position
-	// within HeadCheckMaxProofByteCount, phones included (§6.4's auth row): the requester's
+	// within ProtocolSettings.HeadCheckMaxProofByteCount, phones included (§6.4's auth row): the requester's
 	// HeadCheckProofRequest gets Error{NOT_FOUND}.
 	ErrHeadCheckProofNotFound = errors.New("head check proof not found")
 	// What VerifyAuthProof answers for a proof that does not chain from this device's pin to the
@@ -86,7 +83,7 @@ type HeadCheckAuthSource interface {
 	// when all of that holds; else ErrHeadCheckProofInvalid. It applies nothing.
 	VerifyAuthProof(ctx context.Context, entries [][]byte, through *bridge.AuthPin) error
 	// The entries after position after, through this device's pin, as a HeadCheckProof serves them:
-	// verbatim, a base as its header only, at most HeadCheckMaxProofByteCount
+	// verbatim, a base as its header only, at most ProtocolSettings.HeadCheckMaxProofByteCount
 	// (ConfigClient.HeadCheckProof). ErrHeadCheckProofNotFound when the entries it keeps do not reach
 	// back to after within that.
 	AuthProof(after uint64) ([][]byte, error)

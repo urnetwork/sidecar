@@ -136,7 +136,8 @@ type rpcResponse struct {
 
 // One pending request's mailbox, which takes its first response.
 type rpcPending struct {
-	responses chan *rpcResponse
+	responses  chan *rpcResponse
+	resultType protocol.MessageType
 	// a call's: word that this side's gate refused the peer's answer to it (noteAnswerRefused). nil for a Hello's,
 	// whose HelloResult and Error pass the gate closed (helloExchange).
 	answerRefused chan struct{}
@@ -146,7 +147,7 @@ type rpcPending struct {
 // second request under one id to one peer is refused, since its responses could not be told apart.
 func (self *Subprotocol) addPending(clientId connect.Id, requestId uint64, resultType protocol.MessageType) (*rpcPending, func(), error) {
 	key := rpcPendingKey{peerId: clientId, requestId: requestId}
-	pending := &rpcPending{responses: make(chan *rpcResponse, 1)}
+	pending := &rpcPending{responses: make(chan *rpcResponse, 1), resultType: resultType}
 	if resultType != protocol.MessageType_HELLO_RESULT {
 		pending.answerRefused = make(chan struct{}, 1)
 	}
