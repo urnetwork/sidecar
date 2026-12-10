@@ -1803,6 +1803,48 @@ func TestStorageJoinHolderSourceAndTier(t *testing.T) {
 	}
 }
 
+func TestStorageJoinSelectionDoesNotReadDeviceHistoryDuringFollow(t *testing.T) {
+	net := newStorageJoinTestNet(t, "selection during config follow", "owner")
+	device := newStorageJoinTestDeviceWith(t, net.networkId, net.owner, &QuotaLimits{Tier: "pro"})
+	running := device.sidecar
+	driveOnline(t, running, 1)
+	original := running.RefreshCurrentStore()
+	running.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	authority := &storageJoinTestHistoryAuthority{ConfigAuthority: client.Authority()}
+	remove := running.setAuthority(authority)
+	defer remove()
+	if _, err := running.Devices(); err != nil || authority.entryTimeReads == 0 {
+		t.Fatalf("the fixture did not read device history: %v", err)
+	}
+	authority.entryTimeReads = 0
+
+	// The projection reader re-evaluates Current while the config client holds this lock.
+	client.followLock.Lock()
+	current, inUse := running.StorageStoreRefs()
+	client.followLock.Unlock()
+	if authority.entryTimeReads != 0 {
+		t.Fatal("route selection queried admission times under the config follow lock")
+	}
+	if !storageCurrentTestIs(current, StorageModeIsland, &net.owner.sidecarId) ||
+		original.Mode != StorageModeHosted || !inUse.Equal(original) {
+		t.Fatalf("during the downgrade, Current is %+v and InUse is %+v", current, inUse)
+	}
+}
+
+type storageJoinTestHistoryAuthority struct {
+	*ConfigAuthority
+	entryTimeReads int
+}
+
+// Records a lookup that would wait on the real ConfigAuthority's config follow lock.
+func (self *storageJoinTestHistoryAuthority) EntryTime(uint64) (time.Time, bool) {
+	self.entryTimeReads++
+	return time.Time{}, false
+}
+
 // A read stops at Storage.Device.JoinReadPageCount pages and at pages that do not run forward; a log that starts past
 // its first entry verifies from its newest base.
 func TestStorageJoinReadsBoundedPages(t *testing.T) {
