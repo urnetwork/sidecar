@@ -206,6 +206,8 @@ gkm_holders.go
 gkm_keys.go
 gkm_ladder.go
 gkm_members.go
+gkm_moved_ladder.go
+gkm_moved_peer.go
 gkm_paths.go
 gkm_pins.go
 gkm_recovery.go
