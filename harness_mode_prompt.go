@@ -58,8 +58,8 @@ func harnessLeanToolNames(settings *HarnessSettings) []string {
 }
 
 // The tools a lean agent in profile starts with (§7.4): harnessLeanToolNames each served by profile, under ceiling's
-// names where the spec gives any, together with the skill within budget. A ceiling naming a tool profile does not
-// serve is refused as for guided; the ceiling's other tools are left for tools_load.
+// names where the spec gives any, together with the lean prompt and skill within budget. A ceiling naming a tool
+// profile does not serve is refused as for guided; the ceiling's other tools are left for tools_load.
 func newHarnessLeanToolSet(settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile, ceiling []string, skillText string, budget int64) (*harnessToolSet, error) {
 	names := harnessLeanToolNames(settings)
 	if 0 < len(ceiling) {
@@ -81,7 +81,7 @@ func newHarnessLeanToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 		}
 		set.add(name, tool, spec)
 	}
-	if tokens := set.tokens(settings, skillText); budget < tokens {
+	if tokens := set.tokens(settings, harnessModeSkillText(HarnessModeLean, skillText)); budget < tokens {
 		return nil, fmt.Errorf("%w: %d tokens for a budget of %d", ErrHarnessToolBudget, tokens, budget)
 	}
 	return set, nil

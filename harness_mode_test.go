@@ -335,6 +335,42 @@ func TestHarnessModeStartsFromTheSignedRecord(t *testing.T) {
 	}
 }
 
+// Starting or reopening a lean run requires a budget that holds its tools, lean prompt and skill.
+func TestHarnessModeCountsTheLeanPromptInTheToolBudget(t *testing.T) {
+	world := newHarnessModeTestWorld(t)
+	started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessModeTestLeanModel, Tools: []string{"read"},
+		Budget: &HarnessBudget{Id: NewId()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolSet := started.(*harnessAgent).toolSet
+	settings := world.harness.settings
+	toolsAndSkillTokens := toolSet.tokens(settings, harnessModeTestSkillText)
+	leanTokens := toolSet.tokens(settings, harnessLeanPrompt+"\n\n"+harnessModeTestSkillText)
+	selection := testInferHarnessModeResolution(t, world.check, harnessModeTestLeanModel)
+	targetBudget := (toolsAndSkillTokens + leanTokens) / 2
+	world.check.settings.ToolBudgetWindowDivisor = selection.Entry.ContextWindow / targetBudget
+	selection = testInferHarnessModeResolution(t, world.check, harnessModeTestLeanModel)
+	if budget := selection.Entry.ToolBudget; budget < toolsAndSkillTokens || leanTokens <= budget {
+		t.Fatalf("fixture budget %d must hold %d tool and skill tokens but fewer than %d with the lean prompt", budget, toolsAndSkillTokens, leanTokens)
+	}
+
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
+		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if reopened, err := restarted.Reopen(t.Context()); len(reopened) != 0 || !errors.Is(err, ErrHarnessToolBudget) {
+		t.Errorf("reopened %d runs with a budget below the lean prompt's cost: %v", len(reopened), err)
+	}
+	if _, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessModeTestLeanModel, Tools: []string{"read"},
+		Budget: &HarnessBudget{Id: NewId()}}); !errors.Is(err, ErrHarnessToolBudget) {
+		t.Errorf("started a run with a budget below the lean prompt's cost: %v", err)
+	}
+}
+
 // A signed same-name repin that lands after the lean context was built and before admission reaches no provider: the
 // turn builds its context once more from the current record, which measures no mode, records the policy's change to
 // guided, and sends the guided prompt on the new pin.
