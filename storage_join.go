@@ -83,6 +83,7 @@ import (
 // follower's goroutine. The legs that follow a config, and keep its generations, open a standing designation's
 // services with its key client's keys, else the keychain's held generations.
 func init() {
+	sidecarStorageForeground = (*Sidecar).RefreshStoreJoin
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
 		join := sidecar.storageJoin()
 		// an install is a start: list at once
@@ -302,7 +303,7 @@ func (self *storageJoin) changed() {
 
 // Starts the join's loop for the Sidecar's life, once. A Sidecar with no run context, a test's, runs passes itself.
 func (self *Sidecar) startStorageJoin() {
-	if self.ctx == nil {
+	if self.ctx == nil || self.ctx.Err() != nil {
 		return
 	}
 	join := self.storageJoin()
@@ -323,7 +324,12 @@ func (self *storageJoin) run(ctx context.Context, clock Clock) {
 		if sidecar == nil || ctx.Err() != nil {
 			return
 		}
+		release, err := sidecar.awaitWorkItem(ctx)
+		if err != nil {
+			return
+		}
 		wait := sidecar.storageJoinPass(ctx)
+		release()
 		// the wait holds no reference that would keep the Sidecar alive
 		sidecar = nil
 		stop := clock.AfterFunc(wait, func() {
@@ -339,8 +345,7 @@ func (self *storageJoin) run(ctx context.Context, clock Clock) {
 	}
 }
 
-// Lists again now, as a foreground or the person's retry does (§11.13.1's join row: each start and foreground), and
-// asks api for the tier first where nothing has answered it yet.
+// Schedules a fresh list or a retry of the joined holder, and refreshes unknown limits first.
 func (self *Sidecar) RefreshStoreJoin() {
 	join := self.storageJoin()
 	join.stateLock.Lock()
@@ -694,6 +699,11 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	self.storageJoinObserve()
 	self.storageJoinKeep()
 	if !self.storageJoinHoldsIsland() {
+		if askLimits {
+			retryCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
+			_ = self.RetryStoreHolder(retryCtx)
+			cancel()
+		}
 		join.resetRetry()
 		return interval
 	}

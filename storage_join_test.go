@@ -566,6 +566,22 @@ func TestStorageJoinWaitsForOpenMove(t *testing.T) {
 	}
 }
 
+func TestStorageJoinListsOnForeground(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDevice(t, world.net.networkId, world.net.device("foreground joiner", world.net.ownerMemberId))
+	device.pass()
+	device.sidecar.SetForeground(false)
+	device.sidecar.storageJoinPass(t.Context())
+	if device.listing.lists != 1 {
+		t.Fatalf("a background report refreshed discovery: %d lists", device.listing.lists)
+	}
+	device.sidecar.SetForeground(true)
+	device.sidecar.storageJoinPass(t.Context())
+	if device.listing.lists != 2 {
+		t.Fatalf("a foreground report did not refresh discovery: %d lists", device.listing.lists)
+	}
+}
+
 // A number that is not the one this device shows for the store declines it, whichever holder lists it: nothing is
 // joined, even once the store admits the device; the person may decline a store outright too.
 func TestStorageJoinMismatchDeclines(t *testing.T) {
