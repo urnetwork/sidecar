@@ -767,6 +767,39 @@ func TestHarnessModeReopenTakesTheRecordedMode(t *testing.T) {
 	}
 }
 
+// A run that changed models keeps its recorded selection across a restart and waits if that model disappears.
+func TestHarnessModeReopenWaitsForTheRecordedModel(t *testing.T) {
+	world := newHarnessModeTestWorld(t)
+	agent := world.agent(t, harnessModeTestLeanModel)
+	if err := agent.SetModel(harnessModeTestGuidedModel); err != nil {
+		t.Fatal(err)
+	}
+	world.prompt(t, agent, "Name a shape.")
+	if agent.currentModel() != harnessModeTestGuidedModel {
+		t.Fatalf("the run changed to %q", agent.currentModel())
+	}
+	catalog := world.check.router.remoteCatalog
+	initial := testInferHarnessModeResolution(t, world.check, harnessModeTestLeanModel)
+	world.check.router.remoteCatalog = &testInferRemoteCatalog{entries: []*InferCatalogEntry{initial.Entry}}
+
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
+		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if reopened, err := restarted.Reopen(t.Context()); len(reopened) != 0 || !errors.Is(err, ErrInferModelUnknown) {
+		t.Fatalf("reopened %d runs with the recorded model missing: %v", len(reopened), err)
+	}
+	world.check.router.remoteCatalog = catalog
+	reopened, err := restarted.Reopen(t.Context())
+	if len(reopened) != 1 || err != nil || reopened[0].Run().Id() != agent.Run().Id() ||
+		reopened[0].(*harnessAgent).currentModel() != harnessModeTestGuidedModel {
+		t.Fatalf("did not reopen the run on its recorded model: %d runs, %v", len(reopened), err)
+	}
+}
+
 // Declarations past what one system message carries go in the system messages right after it, each within
 // HarnessSettings.SystemToolByteCount, at a run's start and at a change of mode: the session journal refuses them all in
 // one message and takes the chain, each call renders every declared tool in order, and a restart reads them back.

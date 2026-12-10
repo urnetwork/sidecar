@@ -382,9 +382,6 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	// current policy makes (harness_mode_dispatch.go)
 	model := harnessRecordedModel(path, open.Model)
 	resolution, err := self.modelEntry(ctx, model)
-	if err != nil && model != open.Model {
-		resolution, err = self.modelEntry(ctx, open.Model)
-	}
 	if err != nil {
 		return nil, err
 	}
