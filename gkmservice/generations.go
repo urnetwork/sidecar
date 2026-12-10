@@ -123,11 +123,12 @@ func listGkmGenerations(ctx context.Context, cluster sidecar.BlobCluster, groupI
 	return listGkmGenerationKeys(ctx, cluster, groupId, since, pageCount, maxCount, false)
 }
 
-// Lists all generation keys or just the first maxCount, starting strictly after since.
+// Lists the first maxCount generations strictly after since, or a complete inventory from its cursor.
 func listGkmGenerationKeys(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, since uint64, pageCount int, maxCount int, firstOnly bool) ([]uint64, error) {
 	prefix := GkmGenerationPrefix(groupId)
 	startAfter := ""
-	if 0 < since {
+	// An inventory starting at zero inspects the whole prefix. A public page's since is always exclusive.
+	if firstOnly || 0 < since {
 		startAfter = GkmGenerationKey(groupId, since)
 	}
 	infos, err := listGkmKeysAfter(ctx, cluster, prefix, startAfter, pageCount, maxCount, firstOnly)

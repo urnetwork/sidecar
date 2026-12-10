@@ -213,6 +213,7 @@ func TestGkmGenerationsReadUsesBoundedStorePages(t *testing.T) {
 	world.createAndActivate()
 	key2, _ := world.putGeneration(world.admin, world.key1)
 	key3, _ := world.putGeneration(world.admin, key2)
+	fixture.put("meta-2", GkmGenerationKey(world.groupId, 0), []byte{0xff})
 	prefix := GkmGenerationPrefix(world.groupId)
 	faults := fixture.host.Blobs.Faults()
 	reachedSuffix, err := faults.Add(&sidecartest.FaultPlan{
@@ -266,6 +267,9 @@ func TestGkmGenerationsReadUsesBoundedStorePages(t *testing.T) {
 	cluster, err := fixture.host.Blobs.Cluster("meta-2")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := listGkmGenerations(fixture.ctx, cluster, world.groupId, 0, 2, 10); err != nil || !slices.Equal(got, []uint64{0, 1, 2, 3, 4}) {
+		t.Fatalf("complete inventory: %v %v", got, err)
 	}
 	recorded := &probeRecordingCluster{BlobCluster: cluster}
 	if got, err := listGkmGenerationKeys(fixture.ctx, recorded, world.groupId, 1, 1000, 1, true); err != nil || !slices.Equal(got, []uint64{2}) {
