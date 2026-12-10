@@ -115,15 +115,11 @@ func TestOnlyClientTokensRefresh(t *testing.T) {
 	}
 }
 
-// A synthetic pair-signed client token (§7.8) with the claims given: api's header and a signature of the pair's
-// length, which nothing here checks.
+// A client token with the pair algorithm (§7.8), the given claims and a synthetic signature for unverified parsing.
 func testPairClientJwt(claims string) string {
-	signature := make([]byte, TokenPairSignatureByteCount)
-	for i := range signature {
-		signature[i] = byte(i)
-	}
+	signature := base64.RawURLEncoding.EncodeToString([]byte("synthetic"))
 	return base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"`+TokenPairAlg+`","kid":"pair-synthetic","typ":"JWT"}`)) + "." +
-		base64.RawURLEncoding.EncodeToString([]byte(claims)) + "." + base64.RawURLEncoding.EncodeToString(signature)
+		base64.RawURLEncoding.EncodeToString([]byte(claims)) + "." + signature
 }
 
 // api signs every admin_refused client's tokens with the pair (§7.8), a sidecar's own among them, and sdk's parser
