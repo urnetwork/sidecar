@@ -251,6 +251,9 @@ func TestStorageServicePushReadAndHintEndToEnd(t *testing.T) {
 	if code, reply := storageServiceTestDo(t, client, http.MethodPost, "/evs/v1/push?v=7", []byte("sealed bytes"), nil); code != http.StatusNoContent {
 		t.Fatalf("push: %d %s", code, reply)
 	}
+	// the push hinted before it answered, and its batch goes once the router's clock passes CoalesceInterval (§6.8's
+	// 100 ms) from it
+	world.clock.Advance(sidecar.DefaultSidecarStorageSettings().Hints.CoalesceInterval)
 	frame, err = reader.Next()
 	if err != nil || frame.Hint == nil || frame.Hint.GetTopic() != storageServiceTestTopic || frame.Hint.GetVersion() != 7 || frame.Hint.GetSeq() != 1 {
 		t.Fatalf("hint: %v, %v", frame, err)
@@ -263,6 +266,63 @@ func TestStorageServicePushReadAndHintEndToEnd(t *testing.T) {
 	}
 	if code, reply := storageServiceTestDo(t, client, http.MethodGet, "/gkm/probe", nil, nil); code != http.StatusOK || !strings.HasPrefix(reply, "gkm /gkm/probe") {
 		t.Fatalf("gkm: %d %q", code, reply)
+	}
+}
+
+// The router's team is the store's log (§6.8's Local stores): each entry the service's sequencer lands reaches an open
+// stream as team at its position, with the kind api's sequencer gives it, and a reopened service's first reset carries
+// the log's tip, its router's memory having started empty.
+func TestStorageServiceHintsCarryTheLogsTeam(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	log := sidecartest.NewConfigLogSuiteWorldFor(t.Context(), nil, world.networkId, sidecar.NewId(), sidecar.NewId())
+	// the log's entries are signed on its clock, which the store's sequencer shares, or they expire
+	world.clock = log.Clock()
+	world.osClock = newStorageTestOsClock(world.clock)
+	service := world.open(t, &storageServiceTestEngines{})
+	// a subscriber as the service's classifier gives it to the router, which a kind 2 stream reaches
+	stream, err := service.Push().OpenStream(storageTestAdmittedPeer(world.networkId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reset := storageHintTestReset(t, stream); len(reset) != 0 {
+		t.Fatalf("a store with no log reset %v", reset)
+	}
+	sequencer := sidecartest.ConfigSequencerAdmission{Core: service.ConfigSequencer()}
+	// base 1, after which the log's clock moves a second, past the router's batch
+	if err := log.Start(sequencer); err != nil {
+		t.Fatal(err)
+	}
+	hint := storageTestNextFrame(t, stream).Hint
+	if hint.GetTopic() != sidecar.PushTopicTeam || hint.GetVersion() != 1 || hint.GetSeq() != 1 ||
+		hint.GetKind() != uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED) {
+		t.Fatalf("base 1's hint %+v", hint)
+	}
+	pin, err := sequencer.AppendStatement(t.Context(), world.networkId, log.MemberAdmit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.SetTip(pin)
+	hint = storageTestNextFrame(t, stream).Hint
+	if hint.GetTopic() != sidecar.PushTopicTeam || hint.GetVersion() != 2 || hint.GetSeq() != 2 ||
+		hint.GetKind() != uint32(protocol.MessageType_MEMBERSHIP_CHANGED) {
+		t.Fatalf("the member admission's hint %+v", hint)
+	}
+	stream.Close()
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// the holder restarts: its router starts from the log's tip, which its first reset carries
+	reopened := world.open(t, &storageServiceTestEngines{})
+	if version := reopened.Push().TeamVersion(); version != 2 {
+		t.Fatalf("the reopened router's team %d", version)
+	}
+	again, err := reopened.Push().OpenStream(storageTestAdmittedPeer(world.networkId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if reset := storageHintTestReset(t, again); len(reset) != 1 || reset[sidecar.PushTopicTeam] != 2 {
+		t.Fatalf("the reopened store's reset %v", reset)
 	}
 }
 
