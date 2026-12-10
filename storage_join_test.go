@@ -1070,9 +1070,15 @@ func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 	projection := &sidecarConfigFollowerProjection{
 		follower: follower, genesisChain: [sha256.Size]byte(anchor.GenesisSha256), kept: ready, source: original.Ref(),
 	}
+	follower.projection = projection
+	selected := sidecar.CurrentStore().Ref()
+	witness := newPageWitnessSourcesAtStore(sidecar, &selected)
 	page, err := projection.ReadConfigProjection(ctx, lastPin.GetVersion())
 	if err != nil || page == nil || len(page.Entries) != 0 || !proto.Equal(page.Tip, lastPin) {
 		t.Fatalf("the successor did not acknowledge the exact tip without entries: %v, %v", page, err)
+	}
+	if witness.auth() != nil {
+		t.Fatal("HeadCheck took the successor before its pin was verified")
 	}
 	wrong := *page
 	wrong.Tip = proto.CloneOf(page.Tip)
@@ -1080,14 +1086,14 @@ func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 	if _, _, err := client.applyProjection(ctx, log.log, &wrong); err != nil {
 		t.Fatal(err)
 	}
-	if follower.storeJoinSelection() != original.selection || !client.saveDue {
+	if follower.storeJoinSelection() != original.selection || !client.saveDue || witness.auth() != nil {
 		t.Fatal("an empty page at another chain rebound the follower")
 	}
 	if more, _, err := client.applyProjection(ctx, log.log, page); err != nil || more {
 		t.Fatalf("the exact quiet successor did not rebind: more %t, %v", more, err)
 	}
 	if follower.storeJoinSelection() != page.sourceSelection || client.saveDue || client.State() != lastState ||
-		!proto.Equal(client.Pin(), lastPin) || entriesApplied != 0 {
+		!proto.Equal(client.Pin(), lastPin) || entriesApplied != 0 || witness.auth() != client {
 		t.Fatal("the quiet successor changed the verified log or lost its pending save")
 	}
 	reader, err := store.Open(configClientFileName)

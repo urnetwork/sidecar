@@ -117,6 +117,8 @@ type CallOptions struct {
 	// binding: the call runs no Hello and no HeadCheck, as StreamOpenRequest.Edge's open does (§6.4, owner
 	// decision 624). See the file header for what refuses it.
 	Edge bool
+	// HeadCheck's store-specific payload must still be appropriate after a fresh Hello on a retry.
+	checkPeer func(*SubprotocolPeerIdentity) bool
 }
 
 // One request this side waits on, a Hello or a call: the response that echoes its request_id from its
@@ -399,6 +401,12 @@ func (self *Subprotocol) Call(ctx context.Context, clientId Id, messageType prot
 			// a restricted session carries this side's calls as it carries the peer's (rpc_restricted.go)
 			refusal.RequestId = requestId
 			return nil, refusal
+		}
+		if options.checkPeer != nil {
+			peer, _ := self.PeerIdentity(clientId)
+			if !options.checkPeer(peer) {
+				return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED, RequestId: requestId}
+			}
 		}
 		// the Hello this attempt goes under, which a refusal ends, leaving a newer one standing
 		helloSerial := self.standingHelloSerial(peerId)

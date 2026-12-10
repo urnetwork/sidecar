@@ -333,9 +333,6 @@ func (self *MemberReplica) open() error {
 	groupArgs.PublishReaderKey = self.upkeep.Refresh
 	keys := &memberReplicaKeys{replica: self, api: api}
 	groupArgs.ReaderRepoIds = keys.readerRepos
-	// the installed HeadCheck state's stops, on a host that runs HeadCheck (ur.io's page Worker)
-	groupArgs.SealAllowed = running.headSealAllowed
-	groupArgs.ReportFork = running.reportHeadFork
 	group, err := NewGkmGroupClient(groupArgs)
 	if err != nil {
 		return err
@@ -373,7 +370,16 @@ func (self *MemberReplica) open() error {
 	// first self-verified genesis of this network for its admitter's safety-number comparison.
 	settings := DefaultSidecarConfigFollowerSettings()
 	settings.TrustFirstUse = self.trustFirstUse
-	self.follower, err = running.FollowConfig(&SidecarConfigFollowerArgs{Heads: self, Gkm: keys, Hints: self.hints, ReportFork: running.reportHeadFork, Settings: settings, RecordEvs: func() (*EvsClient, error) { return self.evs, nil }})
+	self.follower, err = running.FollowConfig(&SidecarConfigFollowerArgs{
+		Heads:     self,
+		Gkm:       keys,
+		Hints:     self.hints,
+		Settings:  settings,
+		RecordEvs: func() (*EvsClient, error) { return self.evs, nil },
+		HeadCheckClients: func() (*GkmGroupClient, *EvsClient) {
+			return self.group, self.evs
+		},
+	})
 	if err != nil {
 		return err
 	}
