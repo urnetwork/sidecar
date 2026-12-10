@@ -71,7 +71,7 @@ func (self *testBridgeShareWorld) activatedShare() (*BridgeShareInvite, *BridgeF
 
 // §17.9's X side: the host's rules carry the share from its grant file and the pinned tables, its two targets with
 // their aliases' host bits and lengths and their protocols and ports, under the activation's grant and the accepting
-// network; the state carries the pinned ShareKey; and a host the share does not name compiles nothing of it.
+// network, and both the rules and state carry the ShareKey hash. A host the share does not name compiles nothing.
 func TestAShareCompilesFromItsGrantFileAndPinnedTables(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
 	invite, filing, sharePublicKey := world.activatedShare()

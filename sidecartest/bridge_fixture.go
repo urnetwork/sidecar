@@ -94,9 +94,19 @@ func BridgeFixtureNetworkId(seed byte) []byte {
 	return bridgeFixtureBytes(bridgeFixtureNetworkMark, seed, 16)
 }
 
-// The synthetic ShareKey a seed stands for, which a share's pin names and its certs are signed by.
-func BridgeFixtureShareKey(seed byte) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bridgeFixtureBytes(bridgeFixtureShareKeyMark, seed, bridge.SigningSeedByteCount))
+// The synthetic ShareKey a seed stands for, a double signing key (§6.9; owner decision 821), which a share's pin names
+// and its certs are signed by.
+func BridgeFixtureShareKey(seed byte) *bridge.SigningKey {
+	key, err := bridge.NewSigningKey(BridgeFixtureShareKeySeed(seed))
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
+// The 32-byte seed of BridgeFixtureShareKey(seed), which bridge.ShareCertSigned signs with.
+func BridgeFixtureShareKeySeed(seed byte) []byte {
+	return bridgeFixtureBytes(bridgeFixtureShareKeyMark, seed, bridge.SigningKeySeedSize)
 }
 
 // A device's rules as a literal. See the file's comment.
@@ -150,11 +160,11 @@ func (self BridgeRulesFixtureShare) keySeed() byte {
 
 // The share as a row.
 func (self BridgeRulesFixtureShare) rule() *bridge.BridgeRuleShare {
-	keyHash := bridge.SigningKeyHash(BridgeFixtureShareKey(self.keySeed()).Public().(ed25519.PublicKey))
+	shareKeyHash := bridge.SigningKeyHash(BridgeFixtureShareKey(self.keySeed()).PublicKey())
 	share := &bridge.BridgeRuleShare{
 		ShareId:            BridgeFixtureShareId(self.Share),
 		AcceptingNetworkId: BridgeFixtureNetworkId(self.Network),
-		ShareKeySha256:     keyHash[:],
+		ShareKeySha256:     shareKeyHash[:],
 		GrantId:            BridgeFixtureGrantId(self.Grant),
 		Expires:            self.Expires,
 	}
