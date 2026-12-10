@@ -214,8 +214,8 @@ func (self *GkmReconciler) sweepUnit(ctx context.Context, cluster sidecar.BlobCl
 	return GkmGroupPrefix(groupId) + gkmKeyPastSuffix, self.sweepGroup(ctx, cluster, groupId, now)
 }
 
-// Whether a hold covers a repo, read through its repo/'s network: true too when the repo or its network cannot be
-// read, since every doubt keeps data.
+// Whether a hold covers a repo or a move is copying it, read through repo/. True too when the repo or its network
+// cannot be read, since every doubt keeps data.
 func (self *GkmReconciler) repoHeld(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) bool {
 	maxByteCount := self.settings.Service.RepoObjectMaxByteCount
 	objectBytes, _, err := readGkmObject(ctx, cluster, GkmEvsRepoKey(repoId), maxByteCount)
@@ -224,6 +224,9 @@ func (self *GkmReconciler) repoHeld(ctx context.Context, cluster sidecar.BlobClu
 	}
 	object, err := parseGkmEvsRepoObject(repoId, objectBytes, maxByteCount)
 	if err != nil {
+		return true
+	}
+	if object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING {
 		return true
 	}
 	networkId, err := sidecar.IdFromBytes(object.GetNetworkId())

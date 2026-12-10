@@ -161,7 +161,24 @@ func (self *pushAttempt) raiseFormat() (*pushOutcome, bool) {
 		return nil, false
 	}
 	classify := func(ctx context.Context, objectByteCount int) context.Context { return ctx }
-	read, err := RaiseRepoFormat(self.writeCtx, self.cluster, self.engine.repos, self.repoId, self.settings.RepoTransitionRetryCount, classify)
+	var read *EvsRepoRead
+	var err error
+	if self.reseed != nil && self.reseed.arrival != nil {
+		read, err = transitionRepo(self.writeCtx, self.cluster, self.engine.repos, self.repoId, self.settings.RepoTransitionRetryCount, classify,
+			func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+				if !sameOpenArrival(read.Object, self.reseed.arrival) {
+					return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the migration arrival has closed")
+				}
+				if sidecar.EvsRepoFormat2 <= read.Object.GetFormat() {
+					return nil, nil
+				}
+				next := cloneEvsRepoObject(read.Object)
+				next.Format = sidecar.EvsRepoFormat2
+				return next, nil
+			})
+	} else {
+		read, err = RaiseRepoFormat(self.writeCtx, self.cluster, self.engine.repos, self.repoId, self.settings.RepoTransitionRetryCount, classify)
+	}
 	var refusal *EvsRepoRefusal
 	switch {
 	case err == nil:
@@ -588,8 +605,12 @@ func (self *pushAttempt) takeOver(key string, origin EvsSlotOrigin, stored []byt
 // A page-out that cannot finish pages nothing, and past 255 versions answers 429 FOLD_BEHIND.
 func (self *pushAttempt) nextHead() (*protocol.EvsHead, *pushOutcome) {
 	engine := self.engine
+	var arrival *protocol.EvsRepoObject
+	if self.reseed != nil {
+		arrival = self.reseed.arrival
+	}
 	if self.statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
-		if outcome := self.foldEverything(); outcome != nil {
+		if outcome := self.foldEverything(arrival); outcome != nil {
 			return nil, outcome
 		}
 	}
@@ -601,6 +622,7 @@ func (self *pushAttempt) nextHead() (*protocol.EvsHead, *pushOutcome) {
 		Cached:     self.head.Cached,
 		HeadReadAt: self.reads.readAt,
 		Deadline:   self.reads.readAt.Add(self.settings.PushStepSevenWindow - self.settings.PushPageOutReserve),
+		arrival:    arrival,
 	})
 	var behind *EvsFoldBehindError
 	switch {
@@ -622,15 +644,19 @@ func (self *pushAttempt) nextHead() (*protocol.EvsHead, *pushOutcome) {
 
 // §11.7's when row (4): a PATH_EPOCH's own process folds every version through the head it commits on, so its step-7
 // head sets folded_through = v; a fold that cannot finish within step 7's window answers 503, refusing nothing.
-func (self *pushAttempt) foldEverything() *pushOutcome {
+func (self *pushAttempt) foldEverything(arrival *protocol.EvsRepoObject) *pushOutcome {
 	engine := self.engine
-	readAt := engine.clock.Now()
-	head, err := engine.heads.ReadCluster(self.ctx, self.cluster, self.repoId, self.refId)
-	if err != nil {
-		return self.unavailableOn(err)
+	head, readAt := self.head, self.reads.readAt
+	if arrival == nil {
+		readAt = engine.clock.Now()
+		var err error
+		head, err = engine.heads.ReadCluster(self.ctx, self.cluster, self.repoId, self.refId)
+		if err != nil {
+			return self.unavailableOn(err)
+		}
 	}
 	deadline := self.reads.readAt.Add(self.settings.PushStepSevenWindow - self.settings.PushPageOutReserve)
-	if _, err := engine.folder.FoldAll(self.writeCtx, self.cluster, self.repoId, self.refId, head, readAt, deadline); err != nil {
+	if _, err := engine.folder.foldAll(self.writeCtx, self.cluster, self.repoId, self.refId, head, readAt, deadline, arrival); err != nil {
 		return self.unavailable()
 	}
 	if engine.folder.Horizon(self.repoId, self.refId, self.head.Head) < self.head.Version() {
@@ -671,6 +697,10 @@ func (self *pushAttempt) buildNextHead(pageOut *EvsPageOut) (*protocol.EvsHead, 
 	next.Chain = nextChain[:]
 	next.PushId = self.pushId.Bytes()
 	next.Auth = push.GetAuth()
+	if self.reseed != nil && self.reseed.movedAuthorization() {
+		// The original pin stays in the signed statement. The destination's next write starts its own auth fence.
+		next.Auth = nil
+	}
 	next.GroupId = push.GetGroupId()
 	next.Generation = push.GetGeneration()
 	next.GenerationCommitment = push.GetGenerationCommitment()

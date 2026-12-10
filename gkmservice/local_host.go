@@ -30,8 +30,9 @@ func NewLocalGkm(ctx context.Context, host *sidecar.ServiceHost, settings *GkmSe
 		return nil, errors.New("local gkm needs tasks, soft state, a verified gate cache, state revocations, and one network")
 	}
 	engine, err := NewGkmEngine(ctx, host, settings, &GkmEngineDeps{
-		AuthState: NewAclGkmAuthState(deps.Gate, deps.Revocations, host.ClockOrReal()),
-		Log:       deps.Log,
+		AuthState:       NewAclGkmAuthState(deps.Gate, deps.Revocations, host.ClockOrReal()),
+		Log:             deps.Log,
+		migrationWrites: newGkmMigrationWrites(),
 	})
 	if err != nil {
 		return nil, err
@@ -65,6 +66,11 @@ func NewLocalGkm(ctx context.Context, host *sidecar.ServiceHost, settings *GkmSe
 		if reconciler.ctx.Err() != nil {
 			return nil
 		}
+		writes := engine.deps.migrationWrites
+		if !writes.enter() {
+			return errGkmMigrationWritesFrozen
+		}
+		defer writes.leave()
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		stop := context.AfterFunc(reconciler.ctx, cancel)
@@ -72,6 +78,11 @@ func NewLocalGkm(ctx context.Context, host *sidecar.ServiceHost, settings *GkmSe
 		return reconciler.RunSweepTask(runCtx, args)
 	})
 	return self, nil
+}
+
+// Quiesces GKM writes and retention until the move captures the source. The caller releases it.
+func (self *LocalGkm) FreezeMigrationWrites(ctx context.Context) (func(), error) {
+	return self.deps.migrationWrites.freeze(ctx, self.ctx, self.repos.forgetAll)
 }
 
 // Closes the engine and withdraws the reconciler's authorization watch.

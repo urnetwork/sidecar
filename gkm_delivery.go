@@ -432,7 +432,7 @@ func CheckGkmReaderKey(signed *bridge.Signed, sidecarId Id, identityPublicKey []
 // What a RecoveryWrap binds RK_g to, besides the key (QD-468).
 type GkmRecoveryArgs struct {
 	MemberId Id
-	// The group of its recovery/ path, the group gen/<g> names.
+	// The group named by the signed gen/<g>. A carried wrap is stored at the destination group's path.
 	GroupId Id
 	// The binding's X-Wing recovery public key, from its RecoveryBind (§7.9).
 	RecoveryPublicKey []byte

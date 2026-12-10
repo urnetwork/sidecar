@@ -73,8 +73,13 @@ func parseGkmEvsRepoObject(repoId sidecar.Id, objectBytes []byte, maxByteCount i
 	if _, ok := protocol.RepoKind_name[int32(object.GetKind())]; !ok || object.GetKind() == 0 {
 		return nil, fmt.Errorf("%w: repo/ kind %d", errGkmStoreFault, object.GetKind())
 	}
-	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_MOVED < object.GetState() {
+	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED < object.GetState() {
 		return nil, fmt.Errorf("%w: repo/ state %d", errGkmStoreFault, object.GetState())
+	}
+	if sidecar.EvsRepoMergeArrival(object.GetState()) || sidecar.EvsRepoWholeArrival(object.GetState()) {
+		if _, err := sidecar.ParseEvsRepoObject(repoId, objectBytes); err != nil {
+			return nil, fmt.Errorf("%w: an invalid hidden arrival: %v", errGkmStoreFault, err)
+		}
 	}
 	if object.GetFormat() != gkmEvsRepoFormat1 && object.GetFormat() != gkmEvsRepoFormat2 {
 		return nil, fmt.Errorf("%w: repo/ format %d", errGkmStoreFault, object.GetFormat())
@@ -103,22 +108,39 @@ func readGkmObject(ctx context.Context, cluster sidecar.BlobCluster, key string,
 // Every key under prefix, a page of pageCount at a time, at most maxCount of them: errGkmStoreFault past it, so a
 // family that has grown past its bound alarms rather than costing unbounded work.
 func listGkmKeys(ctx context.Context, cluster sidecar.BlobCluster, prefix string, pageCount int, maxCount int) ([]*sidecar.BlobInfo, error) {
-	return listGkmKeysAfter(ctx, cluster, prefix, "", pageCount, maxCount)
+	return listGkmKeysAfter(ctx, cluster, prefix, "", pageCount, maxCount, false)
 }
 
-// listGkmKeys from the first key past startAfter.
-func listGkmKeysAfter(ctx context.Context, cluster sidecar.BlobCluster, prefix string, startAfter string, pageCount int, maxCount int) ([]*sidecar.BlobInfo, error) {
+// Keys strictly after startAfter. A complete listing alarms on overflow. A prefix listing stops at
+// maxCount and asks the cluster for only the remaining keys.
+func listGkmKeysAfter(ctx context.Context, cluster sidecar.BlobCluster, prefix string, startAfter string, pageCount int, maxCount int, firstOnly bool) ([]*sidecar.BlobInfo, error) {
 	infos := []*sidecar.BlobInfo{}
 	for {
-		page, more, err := cluster.List(ctx, prefix, startAfter, pageCount)
+		limit := pageCount
+		if firstOnly {
+			limit = min(limit, maxCount-len(infos))
+		}
+		page, more, err := cluster.List(ctx, prefix, startAfter, limit)
 		if err != nil {
 			return nil, err
+		}
+		if firstOnly {
+			if len(page) > limit || (more && len(page) == 0) {
+				return nil, fmt.Errorf("%w: an invalid page of keys", errGkmStoreFault)
+			}
+			previous := startAfter
+			for _, info := range page {
+				if info == nil || info.Key <= previous || !strings.HasPrefix(info.Key, prefix) {
+					return nil, fmt.Errorf("%w: keys outside their ordered prefix", errGkmStoreFault)
+				}
+				previous = info.Key
+			}
 		}
 		infos = append(infos, page...)
 		if maxCount < len(infos) {
 			return nil, fmt.Errorf("%w: more than %d keys under a prefix", errGkmStoreFault, maxCount)
 		}
-		if !more || len(page) == 0 {
+		if !more || len(page) == 0 || (firstOnly && len(infos) == maxCount) {
 			return infos, nil
 		}
 		startAfter = page[len(page)-1].Key
@@ -229,6 +251,13 @@ func newGkmRepoCache(clock sidecar.Clock, settings *GkmServiceSettings) *gkmRepo
 	return &gkmRepoCache{clock: clock, settings: settings, repoEntries: map[sidecar.Id]*gkmRepoCacheEntry{}}
 }
 
+// Discards states read by writes before a local migration reached its cut-over.
+func (self *gkmRepoCache) forgetAll() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.repoEntries)
+}
+
 // repo/ from this cache while its answer is under its ttl old, else one GET on cluster: errGkmRepoNotFound for a 404,
 // errGkmStoreFault for bytes that break its shape, which is not cached. An answer its creation moves on from within
 // moments, keying or a 404, is kept only RepoKeyingCacheTtl, so the activation that follows KF1's deliveries is seen
@@ -255,17 +284,9 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 		return cached.object, nil
 	}
 	readAt := self.clock.Now()
-	objectBytes, _, err := readGkmObject(ctx, cluster, GkmEvsRepoKey(repoId), self.settings.RepoObjectMaxByteCount)
-	var object *protocol.EvsRepoObject
-	switch {
-	case errors.Is(err, sidecar.ErrBlobNotFound):
-	case err != nil:
+	object, err := self.readFresh(ctx, cluster, repoId)
+	if err != nil && !errors.Is(err, errGkmRepoNotFound) {
 		return nil, err
-	default:
-		object, err = parseGkmEvsRepoObject(repoId, objectBytes, self.settings.RepoObjectMaxByteCount)
-		if err != nil {
-			return nil, err
-		}
 	}
 	ttl := self.settings.RepoCacheTtl
 	if object == nil || object.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
@@ -290,6 +311,18 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 		return nil, errGkmRepoNotFound
 	}
 	return object, nil
+}
+
+// Reads the repo across an arrival transition without retaining its previous answer in the route cache.
+func (self *gkmRepoCache) readFresh(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (*protocol.EvsRepoObject, error) {
+	objectBytes, _, err := readGkmObject(ctx, cluster, GkmEvsRepoKey(repoId), self.settings.RepoObjectMaxByteCount)
+	if errors.Is(err, sidecar.ErrBlobNotFound) {
+		return nil, errGkmRepoNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseGkmEvsRepoObject(repoId, objectBytes, self.settings.RepoObjectMaxByteCount)
 }
 
 // One GroupForm as gkm stored it: a Signed, purpose group-form, whose signer §10.6's form rule checked when it was

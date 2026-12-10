@@ -273,7 +273,7 @@ func TestCompileWithNoDocumentLinksEveryAddressedPeer(t *testing.T) {
 			t.Errorf("subject %x: %v", subject.GetSidecarId(), subject)
 		}
 		identity := state.GetIdentities()[i]
-		if !bytes.Equal(identity.GetSidecarId(), subject.GetSidecarId()) || len(identity.GetIdentityPublicKey()) != 32 || identity.GetRevoked() {
+		if !bytes.Equal(identity.GetSidecarId(), subject.GetSidecarId()) || len(identity.GetIdentityKeySha256()) != bridge.SigningKeyHashSize || identity.GetRevoked() {
 			t.Errorf("identity %d: %v", i, identity)
 		}
 	}
@@ -716,7 +716,7 @@ func TestCompileBridgePendingAnchorsTheNetwork(t *testing.T) {
 	state := net.log.State()
 	pending := CompileBridgePending(state, &SidecarIdentity{SidecarId: net.host.sidecarId, IdentityPublicKey: net.host.publicKey()})
 	if Id(pending.GetNetworkId()) != net.networkId || !bytes.Equal(pending.GetGenesisSha256(), state.genesisChain[:]) ||
-		Id(pending.GetSidecarId()) != net.host.sidecarId || !bytes.Equal(pending.GetIdentityPublicKey(), net.host.publicKey()) {
+		Id(pending.GetSidecarId()) != net.host.sidecarId || !bytes.Equal(pending.GetIdentityKeySha256(), testSigningKeyHash(net.host.publicKey())) {
 		t.Fatalf("pending %v", pending)
 	}
 	if CompileBridgePending(nil, nil) != nil {

@@ -324,6 +324,14 @@ func (self *readAttempt) readAt() (*readReply, error) {
 	}
 	reply := &readReply{head: self.headSummary()}
 	reply.head.SupportsExactHead = self.body.GetFresh() && (!evsHeadExists(head) || reply.head.GetRefMode() == protocol.EvsRefMode_EVS_REF_FILE)
+	belowPin := head.GetVersion() < self.body.GetPinVersion()
+	if belowPin || evsHeadExists(head) {
+		statement := self.engine.readReseedStatement(self.ctx, self.cluster, self.repoId, self.refId)
+		if belowPin || sidecar.EvsSignedIsMoved(statement) {
+			// A recovery marker travels with a head below the reader's pin. A moved witness travels with its ref.
+			reply.reseed = statement
+		}
+	}
 	self.staged = nil
 	if self.head.Absent() || !evsHeadExists(head) {
 		// no commit yet: every path is absent, and nothing is after any pin
@@ -335,12 +343,6 @@ func (self *readAttempt) readAt() (*readReply, error) {
 			reply.paths = append(reply.paths, &protocol.EvsReadPathReply{TokenPath: path.tokens.Current.Components()})
 		}
 		return reply, nil
-	}
-	statement := self.engine.readReseedStatement(self.ctx, self.cluster, self.repoId, self.refId)
-	if head.GetVersion() < self.body.GetPinVersion() || sidecar.EvsSignedIsMoved(statement) {
-		// a head below the reader's pin: the shorter history a site loss left, which the reader accepts only under
-		// the ref's Signed EvsReseed (§11.13; QD-725). A moved boundary travels with every nonempty head.
-		reply.reseed = statement
 	}
 	if err := self.readEntries(); err != nil {
 		return nil, err

@@ -98,9 +98,11 @@ func TestViewsHoldNoSecret(t *testing.T) {
 	stateLock.Lock()
 	secrets := slices.Clone(hooked)
 	stateLock.Unlock()
-	for _, key := range []ed25519.PrivateKey{owner.Key, memberDevice.Key, delegation.Key, agent.Key} {
+	for _, key := range []ed25519.PrivateKey{owner.Key, memberDevice.Key, agent.Key} {
 		secrets = append(secrets, key.Seed(), []byte(key))
 	}
+	// the Delegation's signing seed, whose double key signs its admissions (§6.9)
+	secrets = append(secrets, delegation.Seed)
 	for _, result := range results {
 		for _, secret := range secrets {
 			// a key is 16 bytes or more; a shorter run would match text by chance

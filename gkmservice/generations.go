@@ -120,12 +120,18 @@ func readGkmGeneration(ctx context.Context, cluster sidecar.BlobCluster, groupId
 // The generations a group holds after since, ascending, at most maxCount (GkmServiceSettings.GenerationListMaxCount)
 // before it alarms: the one listing of gen/, where a gen pack's fallback lists its packs too (§10.16).
 func listGkmGenerations(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, since uint64, pageCount int, maxCount int) ([]uint64, error) {
+	return listGkmGenerationKeys(ctx, cluster, groupId, since, pageCount, maxCount, false)
+}
+
+// Lists the first maxCount generations strictly after since, or a complete inventory from its cursor.
+func listGkmGenerationKeys(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, since uint64, pageCount int, maxCount int, firstOnly bool) ([]uint64, error) {
 	prefix := GkmGenerationPrefix(groupId)
 	startAfter := ""
-	if 0 < since {
+	// An inventory starting at zero inspects the whole prefix. A public page's since is always exclusive.
+	if firstOnly || 0 < since {
 		startAfter = GkmGenerationKey(groupId, since)
 	}
-	infos, err := listGkmKeysAfter(ctx, cluster, prefix, startAfter, pageCount, maxCount)
+	infos, err := listGkmKeysAfter(ctx, cluster, prefix, startAfter, pageCount, maxCount, firstOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -194,8 +200,8 @@ func (self *GkmEngine) createGeneration(ctx context.Context, cluster sidecar.Blo
 }
 
 // The generations a group serves after since, ascending, through the accessor: what gen/ lists, past which a group a
-// re-form closed serves nothing beyond its closing form's generation (reform_fence.go). The reads that serve gen/,
-// GET gen and the drop-key route, come through here.
+// re-form closed serves nothing beyond its closing form's generation (reform_fence.go). Used by the
+// drop-key route, which needs the newest visible generations.
 func (self *GkmEngine) generationNumbers(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, since uint64) ([]uint64, error) {
 	generations, err := listGkmGenerations(ctx, cluster, groupId, since, self.settings.ListPageCount, self.settings.GenerationListMaxCount)
 	if err != nil {
@@ -246,14 +252,30 @@ func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
 	if !ok {
 		return
 	}
+	count := self.settings.GenerationsReplyMaxCount
+	if text := request.Http.URL.Query().Get("limit"); text != "" {
+		limit, err := parseGkmNumber(text)
+		if err != nil || limit == 0 {
+			request.BadRequest()
+			return
+		}
+		if limit < uint64(count) {
+			count = int(limit)
+		}
+	}
 	groupId := *request.GroupId
-	generations, err := self.generationNumbers(request.Ctx, request.Cluster, groupId, since)
+	count = min(count, self.settings.GenerationListMaxCount)
+	generations, err := listGkmGenerationKeys(request.Ctx, request.Cluster, groupId, since, self.settings.ListPageCount, count, true)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return
 	}
-	if self.settings.GenerationsReplyMaxCount < len(generations) {
-		generations = generations[:self.settings.GenerationsReplyMaxCount]
+	// A closing form excludes a suffix. Reading its fence after the bounded listing preserves the
+	// first count visible generations and catches a marker that landed while the keys were listed.
+	generations, err = self.servedGenerations(request.Ctx, request.Cluster, groupId, generations)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
 	}
 	signeds, err := self.readGenerations(request.Ctx, request.Cluster, groupId, generations)
 	if err != nil {
@@ -350,11 +372,21 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 		self.answerStoreError(request, err)
 		return
 	}
+	var carriedForm *protocol.GroupForm
+	var carry *sidecar.GkmMovedLadder
 	if 0 < len(forms) {
 		form := forms[len(forms)-1]
 		if 0 < len(form.Body.GetPreviousGroupId()) && generation <= form.Body.GetGeneration() {
 			request.Forbidden()
 			return
+		}
+		if form.GroupId == groupId && generation-1 == form.Body.GetGeneration() {
+			carry, err = sidecar.ParseGkmMovedLadder(form.Body)
+			if err != nil {
+				request.Unavailable()
+				return
+			}
+			carriedForm = form.Body
 		}
 	}
 	now := request.Now()
@@ -375,8 +407,19 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 		self.answerStoreError(request, err)
 		return
 	}
-	if !bytes.Equal(rotate.GetParentCommitment(), parent.commitment) ||
-		rotate.GetAuth().GetVersion() < parent.auth.GetVersion() {
+	floor := parent.auth
+	if carry != nil {
+		if !self.checkActiveMovedGroup(request, generation-1) {
+			return
+		}
+		floor = carriedForm.GetAuth()
+		cause := sidecar.GkmCause(rotate.GetCause())
+		if cause != sidecar.GkmCauseRemove && (carry.Cause == sidecar.GkmCauseRemove || cause != sidecar.GkmCauseRequest) {
+			request.Forbidden()
+			return
+		}
+	}
+	if !bytes.Equal(rotate.GetParentCommitment(), parent.commitment) || rotate.GetAuth().GetVersion() < floor.GetVersion() {
 		request.Forbidden()
 		return
 	}

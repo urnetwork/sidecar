@@ -45,9 +45,103 @@ func evsMovedTestAdmin(world *evsTestWorld) *evsTestSigner {
 	admin := newEvsTestSigner("destination admin")
 	world.config.stateLock.Lock()
 	world.config.identityKeys[admin.sidecarId] = admin.publicKey()
+	if world.config.rows == nil {
+		world.config.rows = map[Id]*bridge.SidecarRow{}
+	}
+	world.config.rows[admin.sidecarId] = &bridge.SidecarRow{SidecarId: admin.sidecarId.Bytes()}
 	world.config.stateLock.Unlock()
 	world.config.repo.Admins = append(world.config.repo.Admins, &protocol.AclRepoAdminRow{SidecarId: admin.sidecarId.Bytes()})
 	return admin
+}
+
+// This test view supplies explicit synthetic admins for the pinned witness tests.
+func (self *evsTestConfig) EvsAdminAtPin(repoId Id, sidecarId Id) (bool, error) {
+	return EvsRepoAdminIn(self, repoId, sidecarId), nil
+}
+
+func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
+	world := newEvsTestWorld(t)
+	admin := evsMovedTestAdmin(world)
+	historical := world.config
+	current := &evsTestConfig{
+		pinVersion: 2,
+		states:     map[uint64]GkmAuthView{1: historical},
+		repo:       &protocol.AclRepo{RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL},
+	}
+	args := evsMovedTestArgs(world, 1, [sha256.Size]byte{1})
+	args.Auth = historical.Pin()
+	boundary, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); err != nil {
+		t.Fatalf("the historical admin's already filed boundary: %v", err)
+	}
+	current.atErr = ErrGkmAuthNotRetained
+	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); !errors.Is(err, ErrGkmAuthNotRetained) {
+		t.Fatalf("a pruned authorization pin: %v", err)
+	}
+	current.atErr = nil
+	args.Auth.Chain[0] ^= 1
+	fork, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, fork, world.repoId, world.refId); !errors.Is(err, ErrGkmAuthOffChain) {
+		t.Fatalf("a boundary on another destination chain: %v", err)
+	}
+	args.Auth = nil
+	legacy, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, legacy, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a legacy boundary by a removed admin: %v", err)
+	}
+}
+
+func TestEvsMovedUsesEffectiveRepoAdminAtTheSignedPin(t *testing.T) {
+	signer := newEvsTestSigner("implicit directory admin")
+	memberId, directoryId, vaultId := NewId(), NewId(), NewId()
+	state := &ConfigState{
+		n: 2, chain: [sha256.Size]byte{1}, timeMs: aclTestNow.UnixMilli(), base: &configBase{},
+		genesis: &bridge.Genesis{
+			OwnerSidecarId: signer.sidecarId.Bytes(), OwnerMemberId: memberId.Bytes(),
+			OwnerIdentityPublicKey: signer.publicKey(), ConfigRepoId: NewId().Bytes(),
+		},
+		members: map[Id]*bridge.MemberRow{
+			memberId: {MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER},
+		},
+		sidecars: map[Id]*bridge.SidecarRow{
+			signer.sidecarId: {SidecarId: signer.sidecarId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 1},
+		},
+		aclRows: &protocol.AclRows{Repos: []*protocol.AclRepo{
+			{RepoId: directoryId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY},
+			{
+				RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: memberId.Bytes(),
+				Admins: []*protocol.AclRepoAdminRow{{SidecarId: signer.sidecarId.Bytes(), At: 1}},
+			},
+		}},
+	}
+	for _, test := range []struct {
+		repoId Id
+		want   error
+	}{
+		{repoId: directoryId},
+		{repoId: vaultId, want: ErrEvsStatementRefused},
+	} {
+		args := &EvsMovedArgs{
+			RepoId: test.repoId, RefId: NewId(), Version: 1, Chain: [sha256.Size]byte{2},
+			MigrationId: NewId(), SourceGenesisSha256: evsTestBytes("source Genesis", sha256.Size), Auth: state.Pin(),
+		}
+		boundary, err := SignEvsMoved(signer.sign, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyEvsMoved(state, boundary, test.repoId, args.RefId); !errors.Is(err, test.want) {
+			t.Fatalf("repo %s: got %v, want %v", test.repoId, err, test.want)
+		}
+	}
 }
 
 func TestEvsMovedSignedIsWhatAReaderAccepts(t *testing.T) {
@@ -518,6 +612,7 @@ func TestEvsMovedFiledPerRefAtTheCutOver(t *testing.T) {
 
 	destination := &evsMovedTestDestination{repoId: world.repoId}
 	driver := newEvsTestClient(t, destination, newEvsTestStore(t))
+	driver.client.args.Config = func() GkmAuthView { return world.config }
 	repo := driver.client.Repo(world.repoId)
 	args := &EvsMovedFileArgs{MigrationId: migrationId, SourceGenesisSha256: genesis[:]}
 	ctx := context.Background()
@@ -578,6 +673,7 @@ func TestEvsMovedFiledPerRefAtTheCutOver(t *testing.T) {
 		taken := destination.moved[i]
 		if boundary.Version != head.Version || boundary.Chain != head.Chain || boundary.MigrationId != migrationId ||
 			!bytes.Equal(boundary.SourceGenesisSha256, genesis[:]) || boundary.SignerId != admin.sidecarId ||
+			!proto.Equal(boundary.Auth, world.config.Pin()) ||
 			taken.RefId != entry.RefId || !bytes.Equal(taken.Signed, entry.Signed) {
 			t.Fatalf("the filed EvsMoved of ref %s names %+v", entry.RefId, boundary)
 		}

@@ -89,14 +89,18 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 		if i%3 == 2 {
 			continue
 		}
-		// a forwarding Delegation's row in 4.2.2's form: the reader key a digest, the key gkm's object
-		forwardKey := bridgeTestSeamKey(testRowsFixtureDigest("forward", i)).PublicKey()
+		// a forwarding Delegation's row in 4.2.2's form: the reader key a digest, the key gkm's object; its forwarding
+		// key a double signing key (§6.9; owner decision 821), which the row holds by its hash
+		forwardKey, err := bridge.NewSigningKey(testRowsFixtureDigest("forward", i))
+		if err != nil {
+			t.Fatal(err)
+		}
 		hostKey := ed25519.NewKeyFromSeed(testRowsFixtureDigest("host client", i)).Public().(ed25519.PublicKey)
 		rows.Delegations = append(rows.Delegations, &bridge.DelegationRow{
 			DelegationId:        testRowsFixtureDigest("delegation", i),
 			Signer:              sidecarId,
 			At:                  uint64(deviceCount + 2 + i),
-			PubkeySha256:        testSigningKeyHash(forwardKey),
+			PubkeySha256:        testSigningKeyHash(forwardKey.PublicKey()),
 			ForwardSidecarId:    sidecarId,
 			HostClientId:        testRowsFixtureId("host client", i),
 			HostClientPublicKey: hostKey,
@@ -192,7 +196,7 @@ func TestTheCompileEstimateCoversTheLoadedRows(t *testing.T) {
 
 // The six-device rows' SHA-256, which sidecartest/forwardcell holds its copy of the generator to as well
 // (forward_cell_test.go), so the two copies of 4.2.4's mix cannot drift apart.
-const testRowsFixtureSixSha256 = "fec8897dd53f839ca3566f874fa103f53506807940d889d9b0bd7aac953c7c22"
+const testRowsFixtureSixSha256 = "ba1834bd5a06a1428df16446c52928b0494a33063125ead4d10b7ec3d15fb9f5"
 
 // The rows are forwardcell's mix, byte for byte.
 func TestTheRowsFixtureIsForwardcellsMix(t *testing.T) {

@@ -781,6 +781,8 @@ type GkmSettings struct {
 	// The most one answer may hold: 16 MiB, past an epochs page carrying a 1,000-leaf group's sealed GroupInfo of
 	// about 2.8 MB (§10.6's sizes).
 	ReplyMaxByteCount int64
+	// The reply bound for one page of signed generations while a migration carries or verifies a ladder.
+	MovedLadderReplyMaxByteCount int64
 	// How often every hint handler refetches whatever its hints would have told it, so a lost hint costs at most
 	// this: 1 h (§6.8's hourly resync).
 	ResyncInterval time.Duration
@@ -1005,6 +1007,7 @@ func DefaultGkmSettings() *GkmSettings {
 		CommitSendCount:              3,
 		CreateGroupDrawCount:         4,
 		LadderBatchCount:             64,
+		MovedLadderReplyMaxByteCount: 1200 * 1024,
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
 	}

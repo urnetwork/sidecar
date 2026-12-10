@@ -86,9 +86,13 @@ func (self *pushAttempt) pathEpochDueOver(head *protocol.EvsHead) (*pathEpochDue
 		return nil, err
 	}
 	due := &pathEpochDue{batchedDelay: self.settings.PathEpochBatchedDelay}
+	var wholeArrival *protocol.EvsRepoObject
+	if self.reseed != nil && self.reseed.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+		wholeArrival = self.reseed.arrival
+	}
 	for generation := from + 1; generation <= to; generation += 1 {
 		// a generation a re-form's ladder carried into the push's group is read as the group it was claimed in held it
-		record, err := self.engine.generations.Read(self.ctx, self.cluster, self.repoId, groupId, generation, self.gateView)
+		record, err := self.engine.generations.read(self.ctx, self.cluster, self.repoId, groupId, generation, self.gateView, wholeArrival)
 		if err != nil {
 			return nil, err
 		}
@@ -187,6 +191,9 @@ func (self *pushAttempt) readPathEpoch(head *protocol.EvsHead) (*pathEpochReads,
 // Whether the push's map stands: part 1 names this repo, ref, epoch and the push's source head, and every part it
 // counts is listed under the map's key, each under 24 h old.
 func (self *pushAttempt) pathMapPartsPresent(push *protocol.EvsPush) (bool, error) {
+	if self.reseed != nil && self.reseed.arrival != nil {
+		return self.reseed.pathMap != nil, nil
+	}
 	pNew := push.GetPathEpoch()
 	mapSha256 := push.GetPathMapSha256()
 	object, err := self.cluster.Get(self.ctx, PathMapKey(self.repoId, self.refId, pNew, mapSha256, 1))

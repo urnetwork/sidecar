@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -200,6 +201,83 @@ func TestGkmGenerationsReadAnswersInOrderUpToItsBound(t *testing.T) {
 	}
 	if third := read("3"); len(third) != 0 {
 		t.Errorf("after the newest: %d", len(third))
+	}
+}
+
+func TestGkmGenerationsReadUsesBoundedStorePages(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	fixture.settings.ListPageCount = 2
+	fixture.settings.GenerationsReplyMaxCount = 4
+	fixture.start()
+	world.createAndActivate()
+	key2, _ := world.putGeneration(world.admin, world.key1)
+	key3, _ := world.putGeneration(world.admin, key2)
+	fixture.put("meta-2", GkmGenerationKey(world.groupId, 0), []byte{0xff})
+	prefix := GkmGenerationPrefix(world.groupId)
+	faults := fixture.host.Blobs.Faults()
+	reachedSuffix, err := faults.Add(&sidecartest.FaultPlan{
+		Op: sidecartest.FaultOpList, KeyPrefix: prefix, Nth: 2, Result: sidecartest.FailBeforeApply,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(since uint64, limit uint64) []uint64 {
+		t.Helper()
+		path := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId) + "/gen?since=" + strconv.FormatUint(since, 10) +
+			"&limit=" + strconv.FormatUint(limit, 10)
+		recorder := fixture.serve(http.MethodGet, path, world.adminToken, nil)
+		reply := &protocol.GkmGenerationsReply{}
+		if recorder.Code != http.StatusOK || proto.Unmarshal(recorder.Body.Bytes(), reply) != nil {
+			t.Fatalf("GET gen since %d limit %d: %d", since, limit, recorder.Code)
+		}
+		var numbers []uint64
+		for _, signed := range reply.GetGenerations() {
+			rotate := &protocol.GenRotate{}
+			if err := proto.Unmarshal(signed.GetBody(), rotate); err != nil {
+				t.Fatal(err)
+			}
+			numbers = append(numbers, rotate.GetGeneration())
+		}
+		return numbers
+	}
+	if got := read(0, 1); !slices.Equal(got, []uint64{1}) {
+		t.Fatalf("first generation: %v", got)
+	}
+	select {
+	case <-reachedSuffix:
+		t.Fatal("one reply did a second generation list")
+	default:
+	}
+	faults.Clear()
+
+	// An append between replies remains after the original cursor, including across store pages.
+	world.putGeneration(world.admin, key3)
+	if got := read(1, 3); !slices.Equal(got, []uint64{2, 3, 4}) {
+		t.Fatalf("after generation 1: %v", got)
+	}
+	closing := world.reformBytes(testId("bounded generations next group"), world.groupId, 3)
+	fixture.put("meta-2", GkmGroupClosedKey(world.groupId), closing)
+	if got := read(2, 2); !slices.Equal(got, []uint64{3}) {
+		t.Fatalf("page crossed the re-form fence: %v", got)
+	}
+	if got := read(3, 1); len(got) != 0 {
+		t.Fatalf("generation after a closed group's ceiling: %v", got)
+	}
+	cluster, err := fixture.host.Blobs.Cluster("meta-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := listGkmGenerations(fixture.ctx, cluster, world.groupId, 0, 2, 10); err != nil || !slices.Equal(got, []uint64{0, 1, 2, 3, 4}) {
+		t.Fatalf("complete inventory: %v %v", got, err)
+	}
+	recorded := &probeRecordingCluster{BlobCluster: cluster}
+	if got, err := listGkmGenerationKeys(fixture.ctx, recorded, world.groupId, 1, 1000, 1, true); err != nil || !slices.Equal(got, []uint64{2}) {
+		t.Fatalf("one generation of the remaining suffix: %v %v", got, err)
+	}
+	_, lists := recorded.recordedLists()
+	if len(lists) != 1 || lists[0].keyPrefix != prefix || lists[0].limit != 1 {
+		t.Fatalf("the holder asked for more than one key: %v", lists)
 	}
 }
 

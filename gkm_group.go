@@ -843,6 +843,16 @@ func (self *GkmGroupClient) loadGroup(groupId Id) (MlsGroup, error) {
 // gen/<g> of a group, fetched and verified under the identity keys the state admits; ErrGkmKeyMissing when gkm
 // holds none.
 func (self *GkmGroupClient) fetchGeneration(ctx context.Context, state GkmAuthView, repoId Id, groupId Id, generation uint64) (*GkmGeneration, error) {
+	signedBytes, err := self.fetchGenerationBytes(ctx, repoId, groupId, generation)
+	if err != nil {
+		return nil, err
+	}
+	// a re-formed group's ladder names its old group (gkm_reform.go)
+	return self.parseServedGeneration(ctx, state, repoId, groupId, generation, signedBytes)
+}
+
+// Reads gen/<g> as signed, without choosing how to authenticate a re-formed group's ladder.
+func (self *GkmGroupClient) fetchGenerationBytes(ctx context.Context, repoId Id, groupId Id, generation uint64) ([]byte, error) {
 	if generation == 0 {
 		return nil, fmt.Errorf("%w: generation 0", ErrGkmKeyMissing)
 	}
@@ -853,12 +863,7 @@ func (self *GkmGroupClient) fetchGeneration(ctx context.Context, state GkmAuthVi
 	if len(reply.GetGenerations()) == 0 {
 		return nil, fmt.Errorf("%w: gkm holds no gen/%d", ErrGkmKeyMissing, generation)
 	}
-	signedBytes, err := gkmSignedBytes(reply.GetGenerations()[0])
-	if err != nil {
-		return nil, err
-	}
-	// a re-formed group's ladder names its old group (gkm_reform.go)
-	return self.parseServedGeneration(ctx, state, repoId, groupId, generation, signedBytes)
+	return gkmSignedBytes(reply.GetGenerations()[0])
 }
 
 // A Welcome this device's commit owes its joiners: written to the keychain before the commit is uploaded, so a kill

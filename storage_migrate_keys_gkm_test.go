@@ -14,7 +14,10 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -24,8 +27,116 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+// Gives a synthetic store view its independently anchored genesis.
+type migrateKeysAuthView struct {
+	sidecar.GkmAuthView
+	genesis [sha256.Size]byte
+}
+
+// Checks the genesis anchor or an ordinary pin of the fixture's view.
+func (self *migrateKeysAuthView) OnChain(pin *bridge.AuthPin) bool {
+	if pin != nil && pin.GetVersion() == 0 {
+		return bytes.Equal(pin.GetChain(), self.genesis[:])
+	}
+	return self.GkmAuthView.OnChain(pin)
+}
+
+func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T) {
+	for _, atCutover := range []bool{false, true} {
+		name := "before-form"
+		if atCutover {
+			name = "before-cutover"
+		}
+		t.Run(name, func(t *testing.T) {
+			source := newGkmFenceWorld(t)
+			mover, reformer := source.flows[source.b], source.flows[source.a]
+			sourceGenesis := sha256.Sum256([]byte("source carry genesis"))
+			destGenesis := sha256.Sum256([]byte("destination carry genesis"))
+			sourceView := source.state()
+			mover.client.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: sourceView, genesis: sourceGenesis})
+			initialForm, err := proto.Marshal(&protocol.GroupForm{
+				RepoId: source.repoId.Bytes(), GroupId: source.groupId.Bytes(), Generation: 1, Auth: sourceView.Pin(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			signedInitial, err := reformer.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, initialForm, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.store.repoForms[source.repoId][0] = signedInitial
+
+			destination := newGkmWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+			destination.repoId, destination.repo.RepoId = source.repoId, source.repoId.Bytes()
+			destination.devices = append(destination.devices, source.b)
+			destination.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: mover.id.Bytes(), At: 1}}
+			destination.grant(true, source.b)
+			destStore := newGkmFakeStore(t, source.clock)
+			destClient, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+				SidecarId: mover.id, Api: destStore.api(mover.label, mover.id), Sign: mover.signer.Sign,
+				Secrets: newGkmFakeSecrets(), Clock: source.clock,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			destClient.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: destination.state(), genesis: destGenesis})
+
+			migrationId := sidecar.NewId()
+			frozen := false
+			freeze := func(ctx context.Context, moveId sidecar.Id, repoId sidecar.Id) (func(), error) {
+				if frozen || moveId != migrationId || repoId != source.repoId {
+					t.Fatal("carry froze an unexpected migration")
+				}
+				frozen = true
+				source.store.plantHook(mover.label, "LatestMigrationForm", func() {
+					if !frozen {
+						t.Fatal("latest form read outside the source fence")
+					}
+				})
+				return func() { frozen = false }, nil
+			}
+			api, err := sidecar.NewStorageMigrateVerifiedGkmKeys(&sidecar.StorageMigrateGkmCarryArgs{
+				Source: mover.client, Destination: destClient, SourceGenesis: sourceGenesis,
+				DestinationGenesis: destGenesis, FreezeSource: freeze,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys, err := sidecar.NewStorageMigrateKeys(sidecartest.NewFakeStore().Root(), api, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if atCutover {
+				if err := keys.Form(source.ctx, migrationId, source.repoId); err != nil {
+					t.Fatalf("form before the source advances: %v", err)
+				}
+			}
+			newGroup, err := reformer.client.ReformGroup(source.ctx, &sidecar.GkmReformArgs{RepoId: source.repoId})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if groupId, _, generation, err := mover.client.TestPins(source.repoId); err != nil || groupId != source.groupId ||
+				generation != source.store.newestGeneration(source.groupId) || source.store.newestGeneration(newGroup) <= generation {
+				t.Fatalf("fixture needs the retained old ladder and a more recent source group: %s gen/%d, %v", groupId, generation, err)
+			}
+			if atCutover {
+				err = keys.PrepareDeliveries(source.ctx, migrationId, source.repoId)
+			} else {
+				err = keys.Form(source.ctx, migrationId, source.repoId)
+			}
+			if !errors.Is(err, sidecar.ErrGkmReformRefused) || frozen {
+				t.Fatalf("carrying the old group: %v, fence still held: %t", err, frozen)
+			}
+			if !atCutover && len(destStore.repoForms[source.repoId]) != 0 {
+				t.Fatal("the refused source wrote a destination form")
+			}
+		})
+	}
+}
 
 // The cause of generation at gkm's group.
 func storageMigrateKeysCause(t *testing.T, world *gkmReformWorld, groupId sidecar.Id, generation int) sidecar.GkmCause {
@@ -221,6 +332,147 @@ func TestStorageMigrateKeysCarryOverGkm(t *testing.T) {
 	}
 	if world.store.callCount("UploadRecoveryWrap") != 0 {
 		t.Error("the driver re-wrapped another member's binding")
+	}
+	if key, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 4 {
+		t.Fatalf("the ordinary group's second rotation: %v %v", key, err)
+	}
+	if result, err := keys.Deliver(world.ctx, migrationId, world.repoId); err != nil || result.Recovered != 1 {
+		t.Fatalf("the second rotation's exact recovery proof was not retained: %+v %v", result, err)
+	}
+
+	// An ordinary reform's real staged wrap covered its own binding. It proves nothing for a later binding.
+	member := world.members[len(world.members)-1]
+	_, rebound := bindGkmMovedRecoveryMember(t, world.gkmFlowWorld, world.flows[world.x], member, "after ordinary reform")
+	world.recoveryKeys[world.sharedId] = rebound
+	world.stateFor()
+	result, err = keys.Deliver(world.ctx, migrationId, world.repoId)
+	if err != nil || result.Recovered != 0 || result.Waiting == 0 {
+		t.Fatalf("the ordinary rotation cannot cover the rebound member: %+v %v", result, err)
+	}
+	if paths := world.store.recoveryWrapsOf(rebound.BindingKeySha256); len(paths) != 0 {
+		t.Fatalf("the driver wrote an unproven ordinary recovery wrap: %v", paths)
+	}
+}
+
+func TestStorageMigrateKeysRecoveryJournalRechecksBindingAfterRestart(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	driver, recovering := world.flows[world.a], world.flows[world.x]
+	memberId := sidecar.NewId()
+	member := &bridge.MemberRow{MemberId: memberId.Bytes()}
+	world.members = append(world.members, member)
+	recovering.row.MemberId = memberId.Bytes()
+	binding, public := bindGkmMovedRecoveryMember(t, world, recovering, member, "journal initial binding")
+	world.recoveryKeys[memberId] = public
+	carried, migrationId := stageMovedGkmGroup(t, world, world.stateFor(), driver, false, driver)
+	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+
+	// A pre-upgrade journal recorded the member alone. The migrated driver must establish a current wrap.
+	store := sidecartest.NewFakeStore().Root()
+	holder := sidecar.GkmHolder{Kind: sidecar.GkmHolderRecovery, Id: memberId.Bytes()}
+	name := hex.EncodeToString(holder.Identity())
+	journal, err := store.Create("migrate/" + migrationId.String() + "-" + world.repoId.String() + ".keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	if err := json.NewEncoder(journal).Encode(map[string]any{
+		"migration_id": migrationId, "repo_id": world.repoId, "formed": true, "planned": true,
+		"marked": true, "cause": sidecar.GkmCauseRemove, "recovery": []string{name}, "recovered": []string{name},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	keys := func() *sidecar.StorageMigrateKeys {
+		t.Helper()
+		keys, err := sidecar.NewStorageMigrateKeys(store, sidecar.NewStorageMigrateGkmKeys(driver.client, driver.client), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keys
+	}
+	world.store.plant("UploadRecoveryWraps", false)
+	if _, err := keys().Deliver(world.ctx, migrationId, world.repoId); !errors.Is(err, errGkmFakeFault) {
+		t.Fatalf("the lost answer to the first delivery: %v", err)
+	}
+	paths := world.store.recoveryWrapsOf(binding.KeySha256)
+	if len(paths) != 1 {
+		t.Fatalf("the first wrap did not land: %v", paths)
+	}
+	firstPath := paths[0]
+	first := bytes.Clone(world.store.pathRecoveryWraps[firstPath])
+
+	driver.restart()
+	resumed, err := keys().Resume(world.ctx, migrationId)
+	if err != nil || len(resumed) != 1 || resumed[0].Recovered != 1 || resumed[0].Waiting != 0 ||
+		!bytes.Equal(first, world.store.pathRecoveryWraps[firstPath]) {
+		t.Fatalf("the restart did not prove the original delivery: %+v %v", resumed, err)
+	}
+	uploads := world.store.callCount("UploadMovedRecoveryWraps")
+	if result, err := keys().Deliver(world.ctx, migrationId, world.repoId); err != nil || result.Recovered != 1 ||
+		world.store.callCount("UploadMovedRecoveryWraps") != uploads {
+		t.Fatalf("the completed binding was uploaded again: %+v %v", result, err)
+	}
+
+	rebound, reboundPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "journal rebound")
+	world.recoveryKeys[memberId] = reboundPublic
+	world.stateFor()
+	// A different binding can retire the original path between migration runs. The same key can then be bound again.
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
+		t.Fatalf("the intermediate binding did not get its wrap: %v %v", result, err)
+	}
+	if err := recovering.api.DeleteRecoveryWraps(world.ctx, memberId, binding.KeySha256[:8]); err != nil {
+		t.Fatal(err)
+	}
+	reused, reusedPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "journal initial binding")
+	if !bytes.Equal(reused.KeySha256, binding.KeySha256) {
+		t.Fatal("the recreated binding must reuse the original key")
+	}
+	world.recoveryKeys[memberId] = reusedPublic
+	world.stateFor()
+	driver.restart()
+	uploads = world.store.callCount("UploadMovedRecoveryWraps")
+	if result, err := keys().Deliver(world.ctx, migrationId, world.repoId); err != nil || result.Recovered != 1 ||
+		world.store.callCount("UploadMovedRecoveryWraps") != uploads+1 || !bytes.Equal(first, world.store.pathRecoveryWraps[firstPath]) {
+		t.Fatalf("the reactivated binding was not wrapped again: %+v %v", result, err)
+	}
+
+	rebound, reboundPublic = bindGkmMovedRecoveryMember(t, world, recovering, member, "journal rebound")
+	world.recoveryKeys[memberId] = reboundPublic
+	world.stateFor()
+	driver.restart()
+	uploads = world.store.callCount("UploadMovedRecoveryWraps")
+	result, err := keys().Deliver(world.ctx, migrationId, world.repoId)
+	if err != nil || result.Recovered != 1 || result.Waiting != 0 || world.store.callCount("UploadMovedRecoveryWraps") != uploads+1 {
+		t.Fatalf("the journal skipped the rebound binding: %+v %v", result, err)
+	}
+	paths = world.store.recoveryWrapsOf(rebound.KeySha256)
+	if len(paths) != 1 {
+		t.Fatalf("the rebound wrap did not land: %v", paths)
+	}
+	reboundCiphertext := bytes.Clone(world.store.pathRecoveryWraps[paths[0]])
+	if _, err := sidecar.OpenGkmRecoveryWrap(reboundCiphertext, carried.generation, &sidecar.GkmRecoveryArgs{
+		MemberId: memberId, GroupId: carried.key.GroupId(), BindingKeySha256: rebound.KeySha256,
+	}, rebound.PrivateKey); err != nil {
+		t.Fatalf("the rebound wrap could not be opened: %v", err)
+	}
+
+	// A different immutable ciphertext at a currently authorized path provides no proof.
+	conflict, conflictPublic := bindGkmMovedRecoveryMember(t, world, recovering, member, "journal conflicting winner")
+	conflictPath := strings.TrimSuffix(firstPath, hex.EncodeToString(binding.KeySha256[:8])) + hex.EncodeToString(conflict.KeySha256[:8])
+	world.store.pathRecoveryWraps[conflictPath] = bytes.Clone(first)
+	world.recoveryKeys[memberId] = conflictPublic
+	world.stateFor()
+	driver.restart()
+	uploads = world.store.callCount("UploadMovedRecoveryWraps")
+	result, err = keys().Deliver(world.ctx, migrationId, world.repoId)
+	if err != nil || result.Recovered != 0 || result.Waiting != 1 ||
+		world.store.callCount("UploadMovedRecoveryWraps") != uploads+1 ||
+		!bytes.Equal(first, world.store.pathRecoveryWraps[conflictPath]) {
+		t.Fatalf("a different winner was counted or replaced: %+v %v", result, err)
 	}
 }
 

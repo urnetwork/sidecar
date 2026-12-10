@@ -68,6 +68,8 @@ type GkmEngineDeps struct {
 	// Handlers a test serves in place of the table's, by pattern, to hold the guard to rows whose handlers have not
 	// landed.
 	testServes map[string]func(engine *GkmEngine, request *GkmRequest)
+	// Only the local holder shares this with its retention tasks and migration driver.
+	migrationWrites *gkmMigrationWrites
 }
 
 // The engine. See the file header.
@@ -304,6 +306,13 @@ func (self *GkmEngine) guard(route *GkmRoute, serve func(engine *GkmEngine, requ
 		if self.isDraining() {
 			request.Unavailable()
 			return
+		}
+		if writes := self.deps.migrationWrites; route.Write && writes != nil {
+			if !writes.enter() {
+				request.Unavailable()
+				return
+			}
+			defer writes.leave()
 		}
 		if !self.authenticate(request) || !request.parsePath() || !request.admitToken() ||
 			!request.checkStanding() || !request.checkMember() {
@@ -663,7 +672,11 @@ func (self *GkmRequest) AuthorizeGroup(groupId sidecar.Id) bool {
 // most RepoCacheTtl. A handler calls this again right before each write it issues, so a write in flight at a shred
 // lands before §11.12 repeats the group's deletion. false once it has answered the refusal.
 func (self *GkmRequest) CheckRepoWritable() bool {
-	object, err := self.engine.repos.read(self.Ctx, self.Cluster, self.RepoId)
+	read := self.engine.repos.read
+	if self.route.RepoState == gkmRepoStateArriving {
+		read = self.engine.repos.readFresh
+	}
+	object, err := read(self.Ctx, self.Cluster, self.RepoId)
 	switch {
 	case err == nil:
 	case errors.Is(err, errGkmRepoNotFound):
@@ -692,12 +705,13 @@ func (self *GkmRequest) CheckRepoWritable() bool {
 			state == protocol.EvsRepoState_EVS_REPO_DELETED && self.engine.host.GatesOrClosed().Reseed()
 	case gkmRepoStateMigration:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_KEYING ||
-			state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+			state == protocol.EvsRepoState_EVS_REPO_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING ||
 			state == protocol.EvsRepoState_EVS_REPO_DELETED && self.engine.host.GatesOrClosed().Reseed()
 	case gkmRepoStateActiveOrArriving:
-		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+			state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
 	case gkmRepoStateArriving:
-		allowed = state == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		allowed = gkmMigrationOpen(object)
 	}
 	if !allowed {
 		self.Forbidden()

@@ -66,9 +66,16 @@ func (self *GkmEngine) serveRecoveryWrapBatch(request *GkmRequest) {
 	reply := &protocol.GkmWrapBatchReply{Results: make([]*protocol.GkmWrapResult, len(items))}
 	writes := []*gkmWrapWrite{}
 	stagedStatus := batch.stagedStatus(request.SidecarId)
+	moved := request.Http.URL.Query().Has("migration")
+	if moved {
+		if !self.checkMovedRecoveryBatch(request, batch) {
+			return
+		}
+		stagedStatus = 0
+	}
 	// A stale creator or rotator may resume after retirement. Never recreate a retired binding's path.
 	var current map[sidecar.Id][]byte
-	if !self.settings.DraftMls {
+	if moved || !self.settings.DraftMls {
 		bindings, ok := self.repoRecoveryBindings(request)
 		if !ok {
 			return
@@ -107,7 +114,7 @@ func (self *GkmEngine) serveRecoveryWrapBatch(request *GkmRequest) {
 			continue
 		}
 		key := GkmRecoveryWrapKey(memberId, groupId, generation, c8, hex.EncodeToString(item.GetBindingPrefix()))
-		write := &gkmWrapWrite{key: key, body: item.GetCiphertext(), result: reply.Results[i]}
+		write := &gkmWrapWrite{key: key, body: item.GetCiphertext(), result: reply.Results[i], late: moved}
 		if current != nil {
 			write.beforePut = func() bool {
 				bindings := afterBudget()
@@ -129,6 +136,48 @@ func (self *GkmEngine) serveRecoveryWrapBatch(request *GkmRequest) {
 		return
 	}
 	request.Reply(reply)
+}
+
+// Only the moved form's current repo admin may carry recovery wraps of the exact verified generation.
+func (self *GkmEngine) checkMovedRecoveryBatch(request *GkmRequest, batch *gkmWrapBatchContext) bool {
+	query := request.Http.URL.Query()
+	migration, err := parseGkmHexId(query.Get("migration"))
+	if err != nil || migration == (sidecar.Id{}) || len(query["migration"]) != 1 {
+		request.BadRequest()
+		return false
+	}
+	if !request.Rights.Has(sidecar.AclEvsAdmin) || batch.generationFacts == nil ||
+		hex.EncodeToString(batch.generationFacts.commitment[:gkmPrefixByteCount]) != batch.c8 {
+		request.Forbidden()
+		return false
+	}
+	repo, _, err := sidecar.ReadEvsRepoObject(request.Ctx, request.Cluster, request.RepoId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return false
+	}
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || repo.GetMovedGkmFloor() != batch.generation {
+		request.Forbidden()
+		return false
+	}
+	self.forms.forget(request.RepoId)
+	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return false
+	}
+	if len(forms) == 0 {
+		request.Forbidden()
+		return false
+	}
+	latest := forms[len(forms)-1]
+	move, err := sidecar.ParseGkmMovedLadder(latest.Body)
+	if err != nil || move == nil || move.MigrationId != migration || latest.GroupId != batch.groupId ||
+		latest.Body.GetGeneration() != batch.generation || !bytes.Equal(latest.Signed.GetSignerId(), request.SidecarId.Bytes()) {
+		request.Forbidden()
+		return false
+	}
+	return true
 }
 
 // POST /gkm/recovery/<member_id>/wraps: a GkmRecoveryWrap, the member's own device re-wrapping a generation gen/
@@ -518,6 +567,9 @@ func (self *GkmEngine) serveRecoveryWrapsDelete(request *GkmRequest) {
 		if wrap.b8 != b8 {
 			continue
 		}
+		if self.deps.migrationWrites != nil && !self.recoveryMigrationWritable(request, wrap) {
+			return
+		}
 		if _, ok := clusterIdKeys[wrap.clusterId]; !ok {
 			clusterIds = append(clusterIds, wrap.clusterId)
 		}
@@ -543,4 +595,32 @@ func (self *GkmEngine) serveRecoveryWrapsDelete(request *GkmRequest) {
 		}
 	}
 	request.Reply(nil)
+}
+
+// The local holder's moving repo is already stopped. Refuse the request before deleting any of the member's
+// wraps so it can retry against the destination after the move.
+func (self *GkmEngine) recoveryMigrationWritable(request *GkmRequest, wrap *gkmFoundRecoveryWrap) bool {
+	cluster, err := self.blobs.Cluster(wrap.clusterId)
+	if err != nil {
+		request.Unavailable()
+		return false
+	}
+	repoId, found, err := self.owners.owner(request.Ctx, cluster, wrap.groupId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return false
+	}
+	if !found {
+		return true
+	}
+	repo, err := self.repos.read(request.Ctx, cluster, repoId)
+	if err != nil && !errors.Is(err, errGkmRepoNotFound) {
+		self.answerStoreError(request, err)
+		return false
+	}
+	if repo.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING {
+		request.Conflict(nil)
+		return false
+	}
+	return true
 }

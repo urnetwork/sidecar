@@ -149,6 +149,17 @@ func (self *GkmEngine) reformPinFloor(request *GkmRequest, groupId sidecar.Id, e
 		request.Forbidden()
 		return nil, false
 	}
+	move, err := sidecar.ParseGkmMovedLadder(form)
+	if err != nil {
+		request.Unavailable()
+		return nil, false
+	}
+	if move != nil {
+		if !self.checkActiveMovedGroup(request, form.GetGeneration()) {
+			return nil, false
+		}
+		return form.GetAuth(), true
+	}
 	return facts.auth, true
 }
 

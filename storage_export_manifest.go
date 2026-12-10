@@ -138,6 +138,9 @@ func ParseStorageExportDirectoryName(name string) (networkId Id, exportId Id, ok
 // The name of key's object in an export's directory, or ErrStorageKey: for a key no store holds, and for one whose
 // family would take the list's or the manifest's name, which no family of evs's, gkm's or the log's does.
 func storageExportObjectName(directory string, key string) (string, error) {
+	if !EvsStoreObjectExportable(key) {
+		return "", fmt.Errorf("%w: private migration object", ErrStorageKey)
+	}
 	path, err := storageKeyPath(key, DefaultStorageFormatSettings())
 	if err != nil {
 		return "", err
@@ -171,6 +174,9 @@ func storageExportObjectKey(directory string, name string) (string, bool) {
 
 // An object's line of the list, its line feed included.
 func StorageExportListLine(object *StorageObject) (string, error) {
+	if !EvsStoreObjectExportable(object.Key) {
+		return "", fmt.Errorf("%w: private migration object", ErrStorageExportInvalid)
+	}
 	if _, err := storageKeyPath(object.Key, DefaultStorageFormatSettings()); err != nil {
 		return "", err
 	}
@@ -205,7 +211,7 @@ func ParseStorageExportListLine(line string) (*StorageObject, error) {
 	if err != nil || byteCount < 0 || strconv.FormatInt(byteCount, 10) != size {
 		return invalid("no size")
 	}
-	if _, err := storageKeyPath(key, DefaultStorageFormatSettings()); err != nil || strings.IndexByte(key, '\n') != -1 {
+	if _, err := storageKeyPath(key, DefaultStorageFormatSettings()); err != nil || strings.IndexByte(key, '\n') != -1 || !EvsStoreObjectExportable(key) {
 		return invalid("no object key")
 	}
 	return &StorageObject{Key: key, ByteCount: byteCount, Sha256: objectSha256}, nil

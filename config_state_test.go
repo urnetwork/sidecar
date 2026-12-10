@@ -235,6 +235,9 @@ func (self *testConfigNet) sign(signer testConfigDevice, signedType bridge.Signe
 		Signature: signer.signingKey().Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
+	if SignedCarriesSignerKey(signedType) {
+		signed.PublicKey = bytes.Clone(signer.key.Public().(ed25519.PublicKey))
+	}
 	return testConfigMarshal(self.t, signed)
 }
 

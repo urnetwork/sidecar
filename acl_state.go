@@ -953,8 +953,13 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 	slices.SortFunc(sidecarIds, Id.Cmp)
 	sidecarIds = slices.Compact(sidecarIds)
 	self.sidecars = make([]aclSidecarState, 0, len(sidecarIds))
+	admission := self.view.Sidecar
+	if config, ok := self.view.(*ConfigState); ok {
+		// ACL indexing uses the verified row's subject facts. The identity key is needed when checking signatures.
+		admission = config.sidecarAdmission
+	}
 	for _, sidecarId := range sidecarIds {
-		facts := self.view.Sidecar(sidecarId)
+		facts := admission(sidecarId)
 		if facts == nil || facts.Row == nil {
 			continue
 		}

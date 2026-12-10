@@ -200,6 +200,10 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 			return nil, err
 		}
 	}
+	// A writer can learn the moved form during catch-up, without a local mark from the migration driver.
+	if err := self.migrationRotateInFlow(ctx); err != nil {
+		return nil, err
+	}
 
 	// 4
 	state, err = client.currentState()
@@ -333,23 +337,32 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 	return nil
 }
 
-// The first-write rotation a merge marked (GkmGroupClient.MarkMigrationRotation): rotated with its cause, then the
-// mark dropped; a rotation that fails keeps the mark, so the write waits for it.
+// Rotates before a write when the adopted moved form or a legacy local mark requires it. A retry keeps its
+// obligation until a rotation past the carried generation stands.
 func (self *gkmGroupManager) migrationRotateInFlow(ctx context.Context) error {
 	client := self.client
 	cause, marked, err := client.migrationRotation(self.repoId)
-	if err != nil || !marked {
+	if err != nil {
 		return err
+	}
+	form, err := client.adoptedForm(self.repoId)
+	if err != nil {
+		return err
+	}
+	if !marked && (form == nil || form.moved == nil) {
+		return nil
 	}
 	pins, err := client.repoPins(self.repoId)
 	if err != nil {
 		return err
 	}
-	top, err := client.newestHeldGeneration(self.repoId)
-	if err != nil {
-		return err
+	if form != nil && form.moved != nil {
+		if form.groupId != pins.groupId {
+			return nil // this device has yet to adopt the carried group
+		}
+		cause = form.moved.Cause
 	}
-	form, err := client.adoptedForm(self.repoId)
+	top, err := client.newestHeldGeneration(self.repoId)
 	if err != nil {
 		return err
 	}
@@ -361,5 +374,8 @@ func (self *gkmGroupManager) migrationRotateInFlow(ctx context.Context) error {
 			return fmt.Errorf("%w: the moved repo's first rotation: %w", ErrGkmWait, err)
 		}
 	}
-	return client.args.Secrets.Delete(gkmMigrationRotationRecordName(self.repoId))
+	if marked {
+		return client.args.Secrets.Delete(gkmMigrationRotationRecordName(self.repoId))
+	}
+	return nil
 }

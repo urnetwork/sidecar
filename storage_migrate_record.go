@@ -67,6 +67,7 @@ func (self *StorageMigrationEngine) load() error {
 	return nil
 }
 
+// Loads one migration record from the engine's sealed directory.
 func (self *StorageMigrationEngine) readRecord(name string) (*SidecarMigration, error) {
 	reader, err := self.args.Store.Open(name)
 	if errors.Is(err, ErrSidecarStoreAbsent) {

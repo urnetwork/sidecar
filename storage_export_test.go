@@ -194,6 +194,45 @@ func mapsEqual(a map[string]string, b map[string]string) bool {
 }
 
 // Past its bound a hold is lost, and no write waits or fails for it.
+func TestStorageExportHoldExcludesPrivateMigrationObjects(t *testing.T) {
+	ctx := t.Context()
+	backend := newStorageExportTestBackend(t, sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
+		&sidecar.StorageBackendSettings{ExportHoldMaxCount: 1})
+	private := []string{sidecar.EvsMigrationPathMapKeyPrefix + "arrival/part", sidecar.EvsMovedRefreshKeyPrefix + "arrival/witness"}
+	for _, key := range private {
+		storageExportTestPut(t, backend, key, []byte("uncommitted"))
+	}
+	visible := []string{"pmap/repo/path", "reseed/repo/committed"}
+	for _, key := range visible {
+		storageExportTestPut(t, backend, key, []byte("exportable"))
+	}
+	hold, err := backend.HoldExport(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Release()
+	for _, key := range private {
+		storageExportTestPut(t, backend, key, []byte("retry"))
+		if object, err := hold.Stat(ctx, key); err != nil || object != nil {
+			t.Fatalf("stat on private object: %v %v", object, err)
+		}
+		if body, err := hold.Open(ctx, &sidecar.StorageObject{Key: key}); !errors.Is(err, sidecar.ErrBlobNotFound) {
+			if body != nil {
+				body.Close()
+			}
+			t.Fatalf("open on private object: %v", err)
+		}
+	}
+	after := ""
+	for i, key := range visible {
+		objects, next, more, err := hold.List(ctx, "", after, 1)
+		if err != nil || len(objects) != 1 || objects[0].Key != key || next != key || more != (i+1 < len(visible)) {
+			t.Fatalf("public page %d: %v %q %t %v", i, objects, next, more, err)
+		}
+		after = next
+	}
+}
+
 func TestStorageExportHoldBound(t *testing.T) {
 	ctx := context.Background()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
@@ -516,6 +555,10 @@ func storageExportTestLive(t *testing.T, backend *sidecar.StorageBackend) map[st
 func TestStorageExportResumesWithNoStaleObject(t *testing.T) {
 	store := newStorageExportTestStore(t)
 	root := t.TempDir()
+	private := []string{sidecar.EvsMigrationPathMapKeyPrefix + "arrival/part", sidecar.EvsMovedRefreshKeyPrefix + "arrival/witness"}
+	for _, key := range private {
+		storageExportTestPut(t, store.backend, key, []byte("private holder state"))
+	}
 	// killed two objects short of the end: the keys run head/, proj/, repo/, seg/, so segments are written by then
 	stopAfter := int64(len(storageExportTestLive(t, store.backend)) - 2)
 	if _, err := store.export(t, root, stopAfter); !errors.Is(err, context.Canceled) {
@@ -526,6 +569,18 @@ func TestStorageExportResumesWithNoStaleObject(t *testing.T) {
 	directory := "ur-store-" + store.networkId.String() + "-" + strings.TrimSuffix(killed[resume], "\n")
 	if _, ok := killed[directory+"/manifest"]; ok || len(killed) < 4 {
 		t.Fatalf("the killed export left %d files", len(killed))
+	}
+	for _, key := range private {
+		if _, ok := killed[directory+"/"+key]; ok {
+			t.Fatalf("the partial export wrote %s", key)
+		}
+		name := filepath.Join(root, directory, key)
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("a stale private file"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// since the kill the store moved: an object the killed run wrote is gone, the head is another, and one is new
 	gone := ""
@@ -562,6 +617,23 @@ func TestStorageExportResumesWithNoStaleObject(t *testing.T) {
 	}
 	if len(result.Manifest.GetRepos()) != 1 || result.Manifest.GetRepos()[0].GetRefs()[0].GetVersion() != 4 {
 		t.Fatalf("the rerun's manifest names %v", result.Manifest.GetRepos())
+	}
+	offer, err := storageImportTestCheck(t, root, &sidecar.StorageExportCheck{NetworkId: store.networkId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := newStorageExportTestBackend(t, store.clock, nil)
+	if written, err := offer.RestoreInto(t.Context(), destination); err != nil || written != int64(len(want)) {
+		t.Fatalf("the resumed archive restored %d of %d objects: %v", written, len(want), err)
+	}
+	cluster, err := destination.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range private {
+		if _, err := cluster.Head(t.Context(), key); !errors.Is(err, sidecar.ErrBlobNotFound) {
+			t.Fatalf("the portable restore contains %s: %v", key, err)
+		}
 	}
 }
 

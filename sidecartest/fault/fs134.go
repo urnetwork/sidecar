@@ -18,15 +18,10 @@
 // The twin, Fs134NoneLeftBehind: every source holder is a destination holder and none is revoked, so every holder is
 // delivered and the rotation is REQUEST.
 //
-// Readings and gaps: the gkm here is a fake behind sidecar.StorageMigrateKeysApi, since the two-store world lives in
-// sidecartest's own tests, where this package cannot reach it; the real adapter over GkmGroupClient
-// (sidecar.NewStorageMigrateGkmKeys) runs gkm's deliver row with no jitter (GkmGroupClient.DeliverMigration), which
-// storage_migrate_keys_gkm_test.go runs over the fake gkm, a revoked sidecar's among them, and writes a RecoveryWrap
-// for its own member's binding alone, another member's waiting for the first write's rotation
-// (GkmGroupClient.RecoveryWrapMigration). FI-28's oracle is not bound for islands, so the schedule checks
-// the row's own invariant, one delivery per recipient and key, after every step. The engine calls no Deliver after its
-// free (storage_migrate.go is the engine's), so the schedule drives it as the engine's next step would, and a
-// restart's StorageMigrateKeys.Resume after it.
+// The schedule drives the carry and its restart through a fake two-island StorageMigrateKeysApi. It checks one
+// delivery of the correct key per eligible recipient after each step. The full migration world exercises the
+// driver's after-free continuation separately, and root and gkmservice tests exercise verified moved forms,
+// destination-policy LATE deliveries and recovery wraps. FI-28's independent oracle still has no island binding.
 
 package fault
 

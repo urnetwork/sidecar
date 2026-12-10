@@ -669,6 +669,8 @@ type evsReadReply struct {
 	// QD-725); nil when the reply carried none. Unverified: EvsVerifier.AcceptReseed checks it. A merged ref's
 	// EvsMoved, which the same frame carries with every head, is never left here (acceptMovedServed).
 	reseed []byte
+	// The exact moved witness verified from this reply, if it supplied one.
+	moved []byte
 	// Set by postReadSeeingOwnPushes: whether the request this answers was sent fresh, and the version this device's
 	// own push on the ref had committed at when it was, which the head is noted against only once it verifies
 	// (EvsRepo.noteOwnPushesShown)
@@ -987,9 +989,12 @@ func (self *EvsClient) acceptMovedServed(repoId Id, request *protocol.EvsReadReq
 		return
 	}
 	if kept := self.MovedBoundary(repoId, refId); kept != nil && bytes.Equal(kept.Signed, moved) {
+		reply.moved = moved
 		return
 	}
 	if _, err := self.verifier.AcceptMoved(moved, repoId, refId); err != nil {
 		self.log.Warningf("[evs]the EvsMoved served for repo %s ref %s is refused: %v", repoId, refId, err)
+	} else {
+		reply.moved = moved
 	}
 }
