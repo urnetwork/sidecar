@@ -4,10 +4,12 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -166,5 +168,82 @@ func TestStorageMigrationSlotIndexRepairsItsPendingRow(t *testing.T) {
 	}
 	if err := slots.note(two.Bytes(), refId, 6); err != nil || slots.count != 2 {
 		t.Fatalf("retry appended a duplicate: count %d: %v", slots.count, err)
+	}
+}
+
+func TestStorageMigrationSegmentRestartsAfterMissingRange(t *testing.T) {
+	const rangeSize = 1024
+	content := evsReadWorkingSetContent("migration ranges", rangeSize*5+23)
+	digest := sha256.Sum256(content)
+	key := EvsMirrorSegmentKey(digest[:])
+	repoId, refId := evsTestId("migration repo"), evsTestId("migration ref")
+	chain := EvsChainStart(repoId, refId)
+	var offsets []uint32
+	missing := true
+	client := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, err := io.ReadAll(request.Body)
+		read := &protocol.EvsReadRequest{}
+		if err != nil || proto.Unmarshal(body, read) != nil || len(read.GetRanges()) != 1 {
+			t.Error("expected one segment range")
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		item := read.GetRanges()[0]
+		start, length := item.GetOffset(), item.GetLength()
+		end := int(start + length)
+		if length == 0 || rangeSize < length || len(content) < end || !bytes.Equal(digest[:], item.GetSegmentId()) {
+			t.Errorf("unexpected range %d + %d", start, length)
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		offsets = append(offsets, start)
+		object := &protocol.EvsReadObject{Kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT, Id: digest[:], Offset: start}
+		if missing && start == rangeSize {
+			object.Missing = true
+		} else {
+			object.Body = content[start:end]
+		}
+		for _, frame := range []*protocol.EvsReadFrame{
+			{Head: &protocol.EvsHeadSummary{RefId: refId.Bytes(), Version: 1, Chain: chain[:]}},
+			{Object: object},
+			{End: true},
+		} {
+			encoded, err := EncodeEvsReadFrame(frame)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			writer.Write(encoded)
+		}
+	}), newEvsTestStore(t))
+	settings := DefaultEvsMirrorSettings()
+	settings.ReadRangeByteCount = rangeSize
+	mirror, err := newEvsMigrationMirror(client.client, repoId, evsTestId("migration"), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &evsMirrorRun{mirror: mirror, result: &EvsMirrorSyncResult{}}
+	head := &EvsVerifiedHead{RepoId: repoId, RefId: refId, Version: 1}
+	found, err := run.migrationObject(t.Context(), head, key, uint32(len(content)))
+	if err != nil || found || !slices.Equal(offsets, []uint32{0, rangeSize}) {
+		t.Fatalf("missing range: found=%t, offsets=%v, err=%v", found, offsets, err)
+	}
+	if found, err := mirror.store.Has(key); err != nil || found {
+		t.Fatalf("partial segment appeared in the mirror: found=%t: %v", found, err)
+	}
+	missing, offsets = false, nil
+	found, err = run.migrationObject(t.Context(), head, key, uint32(len(content)))
+	want := []uint32{0, rangeSize, 2 * rangeSize, 3 * rangeSize, 4 * rangeSize, 5 * rangeSize}
+	if err != nil || !found || !slices.Equal(offsets, want) {
+		t.Fatalf("range retry: found=%t, offsets=%v, err=%v", found, offsets, err)
+	}
+	reader, err := mirror.store.Open(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	copied, err := io.ReadAll(reader)
+	if err != nil || !bytes.Equal(copied, content) {
+		t.Fatalf("segment changed during replay: %v", err)
 	}
 }

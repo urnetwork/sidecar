@@ -136,6 +136,21 @@ func TestStorageMigrationColdSegmentsWorkingSet(t *testing.T) {
 				writer.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			defer request.Body.Close()
+			body, err := io.ReadAll(request.Body)
+			read := &protocol.EvsReadRequest{}
+			if err != nil || proto.Unmarshal(body, read) != nil || len(read.GetRanges()) != 1 {
+				t.Error("a migration did not request exactly one range")
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			requested := read.GetRanges()[0]
+			const maxRange = 1024 * 1024
+			if requested.GetLength() == 0 || maxRange < requested.GetLength() {
+				t.Errorf("requested %d bytes, want at most %d", requested.GetLength(), maxRange)
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			write := func(frame *protocol.EvsReadFrame) bool {
 				encoded, err := EncodeEvsReadFrame(frame)
 				if err == nil {
@@ -150,8 +165,10 @@ func TestStorageMigrationColdSegmentsWorkingSet(t *testing.T) {
 				return
 			}
 			var frameBody [64 * 1024]byte
-			for offset := int64(0); offset < content.Size(); offset += int64(len(frameBody)) {
-				n, err := content.ReadAt(frameBody[:], offset)
+			end := int64(requested.GetOffset()) + int64(requested.GetLength())
+			for offset := int64(requested.GetOffset()); offset < end; offset += int64(len(frameBody)) {
+				length := min(int64(len(frameBody)), end-offset)
+				n, err := content.ReadAt(frameBody[:length], offset)
 				if err != nil {
 					t.Error(err)
 					return
@@ -174,7 +191,9 @@ func TestStorageMigrationColdSegmentsWorkingSet(t *testing.T) {
 			}
 			writer.WriteHeader(http.StatusOK)
 		}), store, nil)
-		mirror, err := newEvsMigrationMirror(source, repoId, evsTestId("migration"), DefaultEvsMirrorSettings())
+		settings := DefaultEvsMirrorSettings()
+		settings.ReadRangeByteCount = 1024 * 1024
+		mirror, err := newEvsMigrationMirror(source, repoId, evsTestId("migration"), settings)
 		if err != nil {
 			t.Fatal(err)
 		}

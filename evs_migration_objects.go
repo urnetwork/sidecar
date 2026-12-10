@@ -285,38 +285,42 @@ func (self *evsMirrorRun) migrationEraseSlot(ctx context.Context, head *EvsVerif
 	return aclPrefixWriteStoreFile(store.store, evsMigrationErasedName(slotId), []byte{1})
 }
 
-// One encrypted object is streamed into a budget-backed Blob and from there into the sealed mirror. Only the
-// requested key and range are used. A segment is held to its signed length and its SHA-256 by the mirror store.
+// One encrypted object streams into the sealed mirror. The segment reader presents its bounded HTTP ranges as a
+// single stream, so the mirror commits only after hashing the whole object to its signed SHA-256.
 func (self *evsMirrorRun) migrationObject(ctx context.Context, head *EvsVerifiedHead, key EvsMirrorKey, segmentSize uint32) (bool, error) {
 	mirror := self.mirror
 	if found, err := mirror.store.Has(key); err != nil || found {
 		return found, err
 	}
-	request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version}
-	objectKey := evsReadObjectKey{id: hex.EncodeToString(key.ObjectId)}
 	if key.Family == EvsMirrorSegments {
-		objectKey.kind = protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT
-		request.Ranges = []*protocol.EvsReadRange{{SegmentId: key.ObjectId, Length: segmentSize}}
+		if segmentSize == 0 || EvsSegmentMaxByteCount < segmentSize {
+			return false, fmt.Errorf("%w: a segment of %d bytes", ErrEvsMirrorObjectInvalid, segmentSize)
+		}
+		reader := &evsMigrationSegmentReader{ctx: ctx, mirror: mirror, head: head, id: key.ObjectId, size: segmentSize}
+		defer reader.closeRange()
+		if err := mirror.store.Put(key, reader); err != nil {
+			if errors.Is(err, errEvsMigrationSegmentMissing) {
+				return false, nil
+			}
+			return false, err
+		}
 	} else {
-		objectKey.kind = protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT
-		request.SlotIds = [][]byte{key.ObjectId}
-	}
-	_, objects, err := mirror.client.postReadWithin(ctx, mirror.repoId, request, NewBlobBudget(0))
-	if err != nil {
-		return false, err
-	}
-	defer objects.close()
-	blob := objects.objects[objectKey]
-	if blob == nil || blob.Size() == 0 {
-		return false, nil
-	}
-	if key.Family == EvsMirrorSegments && blob.Size() != int64(segmentSize) {
-		return false, fmt.Errorf("%w: a segment of %d bytes where %d belongs", ErrEvsReplyInvalid, blob.Size(), segmentSize)
-	}
-	reader := blob.Reader()
-	defer reader.Close()
-	if err := mirror.store.Put(key, reader); err != nil {
-		return false, err
+		request := &protocol.EvsReadRequest{RefId: head.RefId.Bytes(), PinVersion: head.Version, SlotIds: [][]byte{key.ObjectId}}
+		_, objects, err := mirror.client.postReadWithin(ctx, mirror.repoId, request, NewBlobBudget(0))
+		if err != nil {
+			return false, err
+		}
+		defer objects.close()
+		objectKey := evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, id: hex.EncodeToString(key.ObjectId)}
+		blob := objects.objects[objectKey]
+		if blob == nil || blob.Size() == 0 {
+			return false, nil
+		}
+		reader := blob.Reader()
+		defer reader.Close()
+		if err := mirror.store.Put(key, reader); err != nil {
+			return false, err
+		}
 	}
 	self.result.ObjectCount++
 	return true, nil
