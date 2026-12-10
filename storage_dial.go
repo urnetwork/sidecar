@@ -15,14 +15,17 @@
 //	                  dial's accept timeout, makes the link offline, and every dial then answers
 //	                  ErrStorageHolderOffline at once while it redials in the background at HolderRetryInterval,
 //	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground or the person's
-//	                  retry, redials at once. Any answer from the holder makes it online again. A spent network's
-//	                  dial, which no relayed path may carry (§20.6; QD-1573), makes it offline too, its error quota
-//	                  beside ErrStorageHolderOffline: the device works from its cache and queues its writes, as while
-//	                  the holder is away, until a redial finds the network reopened
+//	                  retry, redials at once. Any answer from the holder makes it online again
 //
 // Relayed bytes debit transfer through connect's same-network contract as any §6 stream's do (D-QUOTA-15), and a
-// direct path nothing; nothing here counts bytes of its own, and a spent network's dial sends none (socket_dial.go's
-// evs/store paragraph). Nothing here logs a name or a digest (I-13). Safe for concurrent use.
+// direct path nothing; nothing here counts bytes of its own. Nothing here logs a name or a digest (I-13). Safe for
+// concurrent use.
+//
+// A spent network (§20.6; storage-plan-spent-direct-path, QD-1573): its Find marks the holder's ticket direct-only,
+// which no relayed path may carry, so the dial refuses it before any byte leaves (socket_dial.go's evs/store
+// paragraph) and answers quota. StorageHolderLink takes quota as away: the link goes offline, its error quota beside
+// ErrStorageHolderOffline, the device works from its cache and queues its writes, and a redial finds the holder again
+// once a grant reopens the network.
 
 package sidecar
 
