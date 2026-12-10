@@ -718,7 +718,7 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 			return 0, nil, grantedScopes, ctx.Err()
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
-		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: %w", call.route, err)
+		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: %w", call.route, storeTransportFailure{error: err})
 	}
 	defer response.Body.Close()
 	if gkmStatusIsNoAnswer(response.StatusCode) {
@@ -730,11 +730,16 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 		limit = min(limit, call.replyMaxByteCount)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil {
-		return 0, nil, grantedScopes, fmt.Errorf("%w: %s: the answer was cut short", ErrGkmReplyInvalid, call.route)
-	}
 	if limit < int64(len(body)) {
 		return 0, nil, grantedScopes, fmt.Errorf("%w: %s: an answer past %d bytes", ErrGkmReplyInvalid, call.route, limit)
+	}
+	if err != nil {
+		replyErr := fmt.Errorf("%w: %s: the answer was cut short", ErrGkmReplyInvalid, call.route)
+		switch response.StatusCode {
+		case http.StatusOK, http.StatusCreated, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			return 0, nil, grantedScopes, storeTransportFailure{error: replyErr, cause: err}
+		}
+		return 0, nil, grantedScopes, replyErr
 	}
 	if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusCreated {
 		return response.StatusCode, body, grantedScopes, nil

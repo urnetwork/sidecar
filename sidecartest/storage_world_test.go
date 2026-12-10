@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -38,10 +39,11 @@ import (
 
 // A store of the migration world: its host, cluster and engine.
 type migrateStore struct {
-	host       *FakeHost
-	cluster    sidecar.BlobCluster
-	engine     *evsservice.EvsEngine
-	replyError func(request *http.Request, recorder *httptest.ResponseRecorder) error
+	host    *FakeHost
+	cluster sidecar.BlobCluster
+	engine  *evsservice.EvsEngine
+	// The response presented to the mover, after the store completes its request.
+	reply func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error)
 }
 
 // The world's current site as a store.
@@ -81,10 +83,8 @@ func (self *migrateTransport) RoundTrip(request *http.Request) (*http.Response, 
 		}
 		<-changed
 	}
-	if hook := self.store.replyError; hook != nil {
-		if err := hook(request, recorder); err != nil {
-			return nil, err
-		}
+	if reply := self.store.reply; reply != nil {
+		return reply(request, recorder)
 	}
 	return recorder.Result(), nil
 }
@@ -816,39 +816,129 @@ func TestStorageMigrateDeliversWhileTheSourceReleaseAcknowledgementIsPending(t *
 }
 
 func TestStorageMigrateDeliversAfterLosingTheSourceReleaseResponse(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		reply func(*httptest.ResponseRecorder) (*http.Response, error)
+		lost  func(error) bool
+	}{
+		{
+			name:  "connection-lost-before-headers",
+			reply: func(*httptest.ResponseRecorder) (*http.Response, error) { return nil, io.ErrUnexpectedEOF },
+			lost:  func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) },
+		},
+		{
+			name: "connection-lost-after-headers",
+			reply: func(original *httptest.ResponseRecorder) (*http.Response, error) {
+				response := original.Result()
+				response.Body = io.NopCloser(io.MultiReader(io.LimitReader(response.Body, 1), iotest.ErrReader(io.ErrUnexpectedEOF)))
+				return response, nil
+			},
+			lost: func(err error) bool {
+				return errors.Is(err, io.ErrUnexpectedEOF) && errors.Is(err, sidecar.ErrEvsReplyInvalid)
+			},
+		},
+		{
+			name: "service-unavailable-after-commit",
+			reply: func(*httptest.ResponseRecorder) (*http.Response, error) {
+				return storageMigrateRefusal(http.StatusServiceUnavailable, &protocol.EvsRefusalReply{
+					Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, Outcome: protocol.EvsPushOutcome_EVS_PUSH_OUTCOME_UNKNOWN,
+				})
+			},
+			lost: func(err error) bool {
+				refused, ok := sidecar.EvsErrorOf(err)
+				return ok && refused.Status == http.StatusServiceUnavailable && refused.OutcomeUnknown
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			world, engine := storageMigrateWorldWithReleaseResponse(t, test.reply)
+			pending, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+			if !test.lost(err) || pending == nil || pending.State != sidecar.SidecarMigrationPaused ||
+				pending.Repos[0].Step != sidecar.SidecarMigrationStepFreeing || world.keys.deliveries != 1 ||
+				world.repoState(world.source) != protocol.EvsRepoState_EVS_REPO_MOVED {
+				t.Fatalf("delivery with unconfirmed source release: %+v %v, deliveries=%d", pending, err, world.keys.deliveries)
+			}
+			world.source.reply = nil
+			completed, err := engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+			if err != nil || world.keys.deliveries != 1 {
+				t.Fatalf("settling the response duplicated delivery: %v, deliveries=%d", err, world.keys.deliveries)
+			}
+			world.checkMoved(completed, migrateWorldPaths())
+		})
+	}
+}
+
+func TestStorageMigrateRejectsAnInvalidSourceReleaseProof(t *testing.T) {
+	world, engine := storageMigrateWorldWithReleaseResponse(t, func(original *httptest.ResponseRecorder) (*http.Response, error) {
+		response := original.Result()
+		response.Body = io.NopCloser(bytes.NewReader([]byte{0x0a}))
+		response.ContentLength = 1
+		return response, nil
+	})
+	failed, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if !errors.Is(err, sidecar.ErrEvsReplyInvalid) || failed == nil || failed.State != sidecar.SidecarMigrationFailed ||
+		failed.Repos[0].Step != sidecar.SidecarMigrationStepFreeing || world.keys.deliveries != 0 {
+		t.Fatalf("invalid acknowledgement: %+v %v, deliveries=%d", failed, err, world.keys.deliveries)
+	}
+}
+
+func TestStorageMigrateReportsTheDestinationDenialDuringSourceRelease(t *testing.T) {
+	world, engine := storageMigrateWorldWithReleaseResponse(t, func(*httptest.ResponseRecorder) (*http.Response, error) {
+		return nil, io.ErrUnexpectedEOF
+	})
+	world.destination.reply = func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error) {
+		if request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/activate/migration") &&
+			world.repoState(world.source) == protocol.EvsRepoState_EVS_REPO_MOVED {
+			return storageMigrateRefusal(http.StatusForbidden, &protocol.EvsRefusalReply{
+				Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE,
+			})
+		}
+		return recorder.Result(), nil
+	}
+	failed, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if !sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) || failed == nil || failed.State != sidecar.SidecarMigrationFailed ||
+		failed.Repos[0].Step != sidecar.SidecarMigrationStepFreeing || world.keys.deliveries != 0 {
+		t.Fatalf("destination denial with unconfirmed source release: %+v %v, deliveries=%d", failed, err, world.keys.deliveries)
+	}
+}
+
+// Runs the real source move and replaces its successful release response.
+func storageMigrateWorldWithReleaseResponse(t *testing.T, reply func(*httptest.ResponseRecorder) (*http.Response, error)) (*migrateWorld, *sidecar.StorageMigrationEngine) {
+	t.Helper()
 	world := newMigrateWorld(t)
 	world.keys = &migrateWorldKeys{
 		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
 		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
 	}
-	lost := false
-	world.source.replyError = func(request *http.Request, recorder *httptest.ResponseRecorder) error {
+	world.source.reply = func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error) {
 		if !strings.HasSuffix(request.URL.Path, "/move/migration") || recorder.Code != http.StatusOK {
-			return nil
+			return recorder.Result(), nil
 		}
 		ack := &protocol.EvsRepoObject{}
 		if err := proto.Unmarshal(recorder.Body.Bytes(), ack); err != nil {
-			return err
+			return nil, err
 		}
 		if ack.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED {
-			lost = true
-			return errors.New("the source committed MOVED and the response was lost")
+			return reply(recorder)
 		}
-		return nil
+		return recorder.Result(), nil
 	}
 	engine := world.engine(nil)
 	world.proposeMerge(engine)
-	pending, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
-	if !lost || err == nil || pending == nil || pending.State != sidecar.SidecarMigrationPaused ||
-		pending.Repos[0].Step != sidecar.SidecarMigrationStepFreeing || world.keys.deliveries != 1 {
-		t.Fatalf("delivery with the still-open source client: %+v %v, reply lost=%t, deliveries=%d", pending, err, lost, world.keys.deliveries)
+	return world, engine
+}
+
+// A typed EVS refusal from the transport's modeled holder response.
+func storageMigrateRefusal(status int, refusal *protocol.EvsRefusalReply) (*http.Response, error) {
+	body, err := proto.Marshal(refusal)
+	if err != nil {
+		return nil, err
 	}
-	world.source.replyError = nil
-	completed, err := engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
-	if err != nil || world.keys.deliveries != 1 {
-		t.Fatalf("settling the response duplicated delivery: %v, deliveries=%d", err, world.keys.deliveries)
-	}
-	world.checkMoved(completed, migrateWorldPaths())
+	recorder := httptest.NewRecorder()
+	recorder.Header().Set("Content-Type", "application/x-protobuf")
+	recorder.WriteHeader(status)
+	recorder.Write(body)
+	return recorder.Result(), nil
 }
 
 func TestStorageMigrateDeliversWhileAnotherRepoStillNeedsTheSource(t *testing.T) {
@@ -886,12 +976,12 @@ func storageMigrateDeliveryWhileAnotherRepoWaits(t *testing.T, failCopy bool) {
 	if failCopy {
 		earlier.Step = sidecar.SidecarMigrationStepPlaced
 		wantLater = sidecar.SidecarMigrationStepFreed
-		world.source.replyError = func(request *http.Request, _ *httptest.ResponseRecorder) error {
+		world.source.reply = func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error) {
 			if strings.HasSuffix(request.URL.Path, "/"+sidecar.EvsKeyId(earlier.RepoId)+"/refs") {
 				copyAsked = true
-				return io.ErrUnexpectedEOF
+				return nil, io.ErrUnexpectedEOF
 			}
-			return nil
+			return recorder.Result(), nil
 		}
 	} else {
 		world.keys.sourceUnavailable = true

@@ -30,6 +30,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"runtime"
 	"slices"
 	"sync"
@@ -921,12 +922,13 @@ var errStorageMigrateRetryPending = errors.New("storage: migration work awaits a
 // Distinguishes transport and temporary service responses from authorization failures and invalid proofs.
 func storageMigrateRetryableRepoError(err error) bool {
 	if evs, ok := EvsErrorOf(err); ok {
-		return evs.RefusesNothing() || evs.OutcomeUnknown
+		return evs.RefusesNothing() || evs.OutcomeUnknown &&
+			(evs.Status == http.StatusServiceUnavailable || evs.Status == http.StatusBadGateway || evs.Status == http.StatusGatewayTimeout)
 	}
 	if gkm, ok := GkmErrorOf(err); ok {
 		return gkm.RefusesNothing()
 	}
-	var transport evsTransportFailure
+	var transport storeTransportFailure
 	_, holderOffline := EvsHolderOfflineOf(err)
 	return errors.As(err, &transport) || holderOffline || errors.Is(err, ErrGkmNoAnswer)
 }

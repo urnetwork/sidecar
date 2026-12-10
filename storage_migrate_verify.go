@@ -323,7 +323,14 @@ func (self *storageMigrationRun) finishMergeSource(ctx context.Context, repo *Si
 		pending = err
 	}
 	_, err := self.deliverMergeKeys(ctx, repo)
-	return repo.Step, errors.Join(pending, err)
+	switch {
+	case err == nil, errors.Is(err, ErrStorageMigrateKeysWaits):
+		return repo.Step, pending
+	case storageMigrateRetryableRepoError(err):
+		return repo.Step, errors.Join(pending, err)
+	default:
+		return repo.Step, err
+	}
 }
 
 // Delivers under the active destination receipt, independently of whether the source can answer now.

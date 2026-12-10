@@ -153,14 +153,18 @@ var errEvsNoServiceToken = errors.New("no service token")
 // attempt with the source's error beside it (the file's comment).
 var errEvsRawBodyUnread = errors.New("the upload's bytes could not be read")
 
-// A call left the client without an HTTP response. It may have reached the holder.
-type evsTransportFailure struct {
+// A call did not receive a complete response from the store. The holder may have applied it.
+type storeTransportFailure struct {
 	error
+	cause error
 }
 
-// The transport's original failure.
-func (self evsTransportFailure) Unwrap() error {
-	return self.error
+// The public error and the read failure where the public error does not already carry it.
+func (self storeTransportFailure) Unwrap() []error {
+	if self.cause == nil {
+		return []error{self.error}
+	}
+	return []error{self.error, self.cause}
 }
 
 // Every answer of evs's but a 200 (§11.20), as EvsRefusalReply carries it. Its text names the status and code and
@@ -478,11 +482,13 @@ func (self *evsHttp) do(ctx context.Context, call *evsCall, limit int64) ([]byte
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s: the answer was cut short", ErrEvsReplyInvalid, call.route)
-	}
 	if limit < int64(len(body)) {
 		return nil, fmt.Errorf("%w: %s: an answer past %d bytes", ErrEvsReplyInvalid, call.route, limit)
+	}
+	if err != nil {
+		return nil, storeTransportFailure{
+			error: fmt.Errorf("%w: %s: the answer was cut short", ErrEvsReplyInvalid, call.route), cause: err,
+		}
 	}
 	return body, nil
 }
@@ -635,7 +641,7 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 			return nil, ctx.Err()
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
-		return nil, fmt.Errorf("evs %s: %w", call.route, evsTransportFailure{error: err})
+		return nil, fmt.Errorf("evs %s: %w", call.route, storeTransportFailure{error: err})
 	}
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed
