@@ -1,0 +1,143 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+package sidecar
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The head verified during a join is kept beside the enrollment anchor in the device's sealed network store.
+// The selected store's Genesis chooses this record, so staging it cannot change an island's next startup.
+type storageJoinAnchorRecord struct {
+	Version        int    `json:"version"`
+	HolderId       Id     `json:"holder_id"`
+	SidecarId      Id     `json:"sidecar_id"`
+	IdentitySha256 []byte `json:"identity_sha256"`
+	GenesisSha256  []byte `json:"genesis_sha256"`
+	HeadVersion    uint64 `json:"head_version"`
+	HeadChain      []byte `json:"head_chain"`
+}
+
+const storageJoinAnchorRecordVersion = 1
+
+func storageJoinAnchorName(sidecarId Id, genesisSha256 []byte) string {
+	return "join-anchor-" + sidecarId.String() + "-" + hex.EncodeToString(genesisSha256)
+}
+
+func (self *Sidecar) storageJoinIdentityMatches(candidate *StorageJoinCandidate) bool {
+	identity, networkId := self.currentIdentity(), self.enrolledNetworkId()
+	return identity != nil && networkId != nil && *networkId == candidate.networkId &&
+		identity.SidecarId == candidate.joiningSidecarId && sha256.Sum256(identity.IdentityPublicKey) == candidate.joiningKeySha256
+}
+
+func (self *Sidecar) keepStorageJoinAnchor(candidate *StorageJoinCandidate) error {
+	identity := self.currentIdentity()
+	if identity == nil || candidate.joiningSidecarId != identity.SidecarId ||
+		candidate.joiningKeySha256 != sha256.Sum256(identity.IdentityPublicKey) ||
+		candidate.HolderId == (Id{}) || len(candidate.GenesisSha256) != sha256.Size ||
+		candidate.head.GetVersion() == 0 || len(candidate.head.GetChain()) != sha256.Size {
+		return ErrSidecarAnchorMalformed
+	}
+	store, networkId, err := self.storageStateStore()
+	if err != nil {
+		return err
+	}
+	if networkId != candidate.networkId {
+		return ErrSidecarAnchorMismatch
+	}
+	record := storageJoinAnchorRecord{
+		Version: storageJoinAnchorRecordVersion, HolderId: candidate.HolderId, SidecarId: identity.SidecarId,
+		IdentitySha256: candidate.joiningKeySha256[:], GenesisSha256: candidate.GenesisSha256,
+		HeadVersion: candidate.head.GetVersion(), HeadChain: candidate.head.GetChain(),
+	}
+	body, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	writer, err := store.Create(storageJoinAnchorName(record.SidecarId, record.GenesisSha256))
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := writer.Write(body); err != nil {
+		return err
+	}
+	return writer.Commit()
+}
+
+func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
+	identity := self.currentIdentity()
+	if ref.Mode != StorageModeNetwork || ref.HolderId == nil || identity == nil || *ref.HolderId == identity.SidecarId ||
+		len(ref.GenesisSha256) != sha256.Size {
+		return nil, nil
+	}
+	store, _, err := self.storageStateStore()
+	if errors.Is(err, errStorageStateNoNetwork) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	reader, err := store.Open(storageJoinAnchorName(identity.SidecarId, ref.GenesisSha256))
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	body, err := io.ReadAll(io.LimitReader(reader, storageJoinRecordMaxByteCount+1))
+	if err != nil || storageJoinRecordMaxByteCount < len(body) {
+		return nil, fmt.Errorf("%w: the store's join anchor does not read", ErrSidecarStoreFailed)
+	}
+	record := &storageJoinAnchorRecord{}
+	identitySha256 := sha256.Sum256(identity.IdentityPublicKey)
+	if err := json.Unmarshal(body, record); err != nil || record.Version != storageJoinAnchorRecordVersion ||
+		record.HolderId == (Id{}) || record.SidecarId != identity.SidecarId ||
+		!bytes.Equal(record.IdentitySha256, identitySha256[:]) ||
+		!bytes.Equal(record.GenesisSha256, ref.GenesisSha256) || record.HeadVersion == 0 || len(record.HeadChain) != sha256.Size {
+		return nil, fmt.Errorf("%w: the store's join anchor does not match this device and Genesis", ErrSidecarStoreFailed)
+	}
+	return &SidecarAnchor{
+		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreJoin,
+		Head: &bridge.AuthPin{Version: record.HeadVersion, Chain: record.HeadChain},
+	}, nil
+}
+
+// Recovers the public join state from the durable selected store, even if power failed before status was saved.
+func (self *Sidecar) restoreSelectedStorageJoin() bool {
+	ref, initialized := self.storageJoinInUse()
+	if !initialized {
+		return false
+	}
+	anchor, err := self.joinedStorageAnchor(ref)
+	if err != nil {
+		return true
+	}
+	if anchor == nil {
+		return false
+	}
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return true
+	}
+	client := follower.Client()
+	if client == nil || checkStorageJoinFollower(self, anchor, client.State()) != nil {
+		return true
+	}
+	candidate := &StorageJoinCandidate{
+		HolderId: *ref.HolderId, GenesisSha256: anchor.GenesisSha256, head: anchor.Head,
+		Verified: true, Confirmed: true, Admitted: true,
+	}
+	self.markStorageJoinComplete(candidate)
+	self.keepCompletedStorageJoin(candidate)
+	return true
+}

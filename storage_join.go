@@ -42,15 +42,18 @@
 //	          still designates the holder, the join verifies: the holder source names the holder, storage.join keeps
 //	          it with the Genesis the person compared, InUse moves to the network store under that Genesis
 //	          (completeStoreJoin), then the status shows it joined, and the storage component reconciles
+//	follow    a join to a different Genesis saves the verified destination pin before retiring the old authority
+//	          and clients. The new composition follows that Genesis in its own authlog directory and stands once
+//	          it verifies the pin, the holder and this device's admission. The selected store recovers its anchor on
+//	          restart.
 //
 //	listen    a held network service lists its verified Genesis on evs/store while its own identity and the store's
 //	          signed designation agree. Its socket registration ends when the service closes.
 //
 // Not here, each its own track's: the admission request's delivery to the store's device and its first config key
 // (§10.5's late delivery; the migration wizard), the island's move into the store and the island's close at the move's end rather
-// than the join's (storage-moves; the storage component closes a store it no longer holds), the config follower's
-// anchor on the joined store's Genesis (it anchors once on Sidecar.Anchor, which is never replaced, so a joined device's
-// follower still reads its island's log), a paired device's full admission in place of its bit-5 one (QD-1570's
+// than the join's (storage-moves; the storage component closes a store it no longer holds), a paired device's full
+// admission in place of its bit-5 one (QD-1570's
 // verifier rule, which config_admit.go holds closed, and the store's log route refuses a paired caller's reads), and
 // the screens and control methods that show a join and take the person's comparison (storage-sdk, the apps).
 //
@@ -72,6 +75,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -86,6 +90,14 @@ import (
 // services with its key client's keys, else the keychain's held generations.
 func init() {
 	sidecarStorageForeground = (*Sidecar).RefreshStoreJoin
+	readJoinedStoreAnchor = (*Sidecar).joinedStorageAnchor
+	checkJoinedStoreFollower = checkStorageJoinFollower
+	storageJoinFollowerStanding = func(sidecar *Sidecar) {
+		sidecar.storageJoin().signal(false)
+	}
+	memberReplicaJoinPending = func(sidecar *Sidecar) bool {
+		return sidecar.storageJoin().rebinding.Load()
+	}
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
 		join := sidecar.storageJoin()
 		// an install is a start: list at once
@@ -157,12 +169,20 @@ type StorageJoinCandidate struct {
 	Refused string
 	// The list that last named it.
 	ListedAt time.Time
+	// The verified pin at which admission and designation were checked.
+	head             *bridge.AuthPin
+	networkId        Id
+	joiningSidecarId Id
+	joiningKeySha256 [sha256.Size]byte
 }
 
 // A copy sharing nothing.
 func (self *StorageJoinCandidate) clone() *StorageJoinCandidate {
 	copied := *self
 	copied.GenesisSha256 = slices.Clone(self.GenesisSha256)
+	if self.head != nil {
+		copied.head = proto.Clone(self.head).(*bridge.AuthPin)
+	}
 	if self.MovedTo != nil {
 		movedTo := *self.MovedTo
 		copied.MovedTo = &movedTo
@@ -216,6 +236,8 @@ type storageJoin struct {
 	// guarded by passLock
 	networkListener     *StorageListener
 	stopNetworkListener func() bool
+	transition          *storageJoinTransition
+	rebinding           atomic.Bool
 
 	stateLock sync.Mutex
 	started   bool
@@ -452,6 +474,9 @@ func (self *Sidecar) ConfirmStoreJoin(holderId Id, number string, origin Sidecar
 	err := func() error {
 		join.stateLock.Lock()
 		defer join.stateLock.Unlock()
+		if join.rebinding.Load() {
+			return ErrStorageMoveOpen
+		}
 		candidate := join.candidates[holderId]
 		if candidate == nil || !candidate.Verified || candidate.Declined || len(candidate.SafetyNumber) != sidecarSafetyNumberDigitCount {
 			return ErrStorageJoinUnknown
@@ -487,6 +512,10 @@ func (self *Sidecar) DeclineStoreJoin(holderId Id, origin SidecarActOrigin) erro
 	}
 	join := self.storageJoin()
 	join.stateLock.Lock()
+	if join.rebinding.Load() {
+		join.stateLock.Unlock()
+		return ErrStorageMoveOpen
+	}
 	candidate := join.candidates[holderId]
 	if candidate != nil {
 		genesisSha256 := [sha256.Size]byte(candidate.GenesisSha256)
@@ -700,6 +729,14 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		self.storageJoinKeep()
 		join.resetRetry()
 		return interval
+	}
+	if join.transition != nil {
+		if self.advanceStorageJoin(ctx) {
+			self.storageJoinObserve()
+			join.resetRetry()
+			return interval
+		}
+		return join.nextRetry(settings, interval)
 	}
 	// a store in use taken while the tier was not known is provisional, and the first read of Current with the tier
 	// known places it (storageRefreshMoves): the join judges where the content is, not where it was guessed to be
@@ -936,6 +973,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		verified, err := self.storageJoinRead(readCtx, *networkId, entries[holderId], settings, device)
 		cancel()
 		candidate.MovedTo = nil
+		candidate.head = nil
 		candidate.Verified, candidate.Admitted, candidate.Refused = false, false, ""
 		var moved *StorageLogMovedError
 		switch {
@@ -949,12 +987,21 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 			// this device's own store, served from a copy short of what this device already verified: a rollback
 			candidate.Refused = "the store's log is behind this device's own"
 		default:
+			ref := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: verified.genesisSha256[:]}
+			if anchor, err := self.joinedStorageAnchor(ref); err != nil || (anchor != nil && !verified.state.OnChain(anchor.Head)) {
+				candidate.Refused = "the store's log does not reach the recorded join pin"
+				break
+			}
 			number, err := SafetyNumber(verified.genesisSha256[:], identity.IdentityPublicKey)
 			if err != nil {
 				candidate.Refused = "no safety number for this device's identity key"
 				break
 			}
 			candidate.Verified = true
+			candidate.head = verified.state.Pin()
+			candidate.networkId = *networkId
+			candidate.joiningSidecarId = identity.SidecarId
+			candidate.joiningKeySha256 = sha256.Sum256(identity.IdentityPublicKey)
 			candidate.SafetyNumber = number
 			candidate.Admitted = storageJoinAdmits(verified.state, identity, now)
 			if !candidate.Confirmed {
@@ -1012,7 +1059,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 	join.stateLock.Unlock()
 	join.changed()
 
-	if chosen != nil && self.storageJoinComplete(chosen) {
+	if chosen != nil && self.storageJoinComplete(ctx, chosen) {
 		join.resetRetry()
 		return device.ListenersListInterval
 	}
@@ -1062,10 +1109,27 @@ func storageJoinAdmits(state *ConfigState, identity *SidecarIdentity, now time.T
 // The join verified (the file header's admission row): the holder source names its holder, storage.join and
 // storage.state keep it so a restart uses the network store, InUse moves to it under the Genesis compared, and then the
 // status shows it joined and the listeners and waiters hear.
-func (self *Sidecar) storageJoinComplete(candidate *StorageJoinCandidate) bool {
+func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *StorageJoinCandidate) bool {
+	inUse := self.RefreshCurrentStore()
+	if !bytes.Equal(inUse.GenesisSha256, candidate.GenesisSha256) {
+		if follower := self.ConfigFollower(); follower != nil {
+			return self.startStorageJoinTransition(ctx, candidate, follower)
+		}
+		if self.ctx != nil {
+			if err := self.keepStorageJoinAnchor(candidate); err != nil {
+				return false
+			}
+			self.InstallAuthority(nil)
+		}
+	}
 	if !self.storageJoinMove(candidate) {
 		return false
 	}
+	self.keepCompletedStorageJoin(candidate)
+	return true
+}
+
+func (self *Sidecar) keepCompletedStorageJoin(candidate *StorageJoinCandidate) {
 	holderId := candidate.HolderId
 	if err := self.writeStorageJoinRecord(&storageJoinRecord{HolderId: holderId, GenesisSha256: slices.Clone(candidate.GenesisSha256)}); err != nil &&
 		!errors.Is(err, errStorageStateNoNetwork) {
@@ -1080,11 +1144,21 @@ func (self *Sidecar) storageJoinComplete(candidate *StorageJoinCandidate) bool {
 	}
 	self.StorageChanged()
 	self.storageJoin().changed()
-	return true
 }
 
 // Stages the holder while the tracker switches to the verified store. An open move leaves the join pending.
 func (self *Sidecar) storageJoinMove(candidate *StorageJoinCandidate) bool {
+	if !self.moveToVerifiedStorageJoin(candidate) {
+		return false
+	}
+	self.markStorageJoinComplete(candidate)
+	return true
+}
+
+func (self *Sidecar) moveToVerifiedStorageJoin(candidate *StorageJoinCandidate) bool {
+	if candidate.joiningSidecarId != (Id{}) && !self.storageJoinIdentityMatches(candidate) {
+		return false
+	}
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	if join.declined[[sha256.Size]byte(candidate.GenesisSha256)] {
@@ -1095,16 +1169,20 @@ func (self *Sidecar) storageJoinMove(candidate *StorageJoinCandidate) bool {
 	join.stateLock.Unlock()
 	_, err := self.completeStoreJoin(candidate.GenesisSha256, &candidate.HolderId)
 	join.stateLock.Lock()
-	if err == nil {
-		join.joined = join.completing
-		join.usedNetwork = true
-	}
 	join.completing = nil
 	join.stateLock.Unlock()
 	if err != nil && !errors.Is(err, ErrStorageMoveOpen) {
 		self.log.Warningf("[storage]the join verified and the store in use did not move: %s", err)
 	}
 	return err == nil
+}
+
+func (self *Sidecar) markStorageJoinComplete(candidate *StorageJoinCandidate) {
+	join := self.storageJoin()
+	join.stateLock.Lock()
+	join.joined = candidate.clone()
+	join.usedNetwork = true
+	join.stateLock.Unlock()
 }
 
 // The network store a join verified, kept beside storage.state (storageStateStore's directory), sealed as it is: its
@@ -1179,11 +1257,13 @@ func (self *Sidecar) storageJoinRestore() {
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	restored := join.restored || join.joined != nil
-	join.restored = true
 	join.stateLock.Unlock()
-	if restored {
+	if restored || self.restoreSelectedStorageJoin() {
 		return
 	}
+	join.stateLock.Lock()
+	join.restored = true
+	join.stateLock.Unlock()
 	record, err := self.readStorageJoinRecord()
 	if err != nil {
 		if !errors.Is(err, errStorageStateNoNetwork) {
@@ -1193,6 +1273,13 @@ func (self *Sidecar) storageJoinRestore() {
 	}
 	if record == nil {
 		return
+	}
+	if self.ConfigFollower() != nil {
+		anchor, err := self.Anchor()
+		if err != nil || !bytes.Equal(anchor.GenesisSha256, record.GenesisSha256) {
+			// An older storage.join has no verified head for a different Genesis.
+			return
+		}
 	}
 	candidate := &StorageJoinCandidate{HolderId: record.HolderId, GenesisSha256: record.GenesisSha256,
 		Verified: true, Confirmed: true, Admitted: true}
@@ -1219,12 +1306,13 @@ func (self *Sidecar) storageJoinKeep() {
 	join.stateLock.Lock()
 	joined := join.joined
 	network := inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId != identity.SidecarId
-	left := !network && join.usedNetwork && joined != nil
+	left := join.usedNetwork && joined != nil && (!network ||
+		(len(inUse.GenesisSha256) != 0 && !bytes.Equal(joined.GenesisSha256, inUse.GenesisSha256)))
 	if network {
 		join.usedNetwork = true
 	}
 	var moved *StorageJoinCandidate
-	if network && joined != nil && joined.HolderId != *inUse.HolderId {
+	if network && !left && joined != nil && joined.HolderId != *inUse.HolderId {
 		moved = joined.clone()
 		moved.HolderId = *inUse.HolderId
 		join.joined = moved

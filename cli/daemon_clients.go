@@ -148,16 +148,25 @@ func urNetworkEvsClient(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
 // running's clients, made at the first call with their component on the Sidecar, and kept until it closes;
 // ErrSidecarClosed once it has.
 func urNetworkClientsOf(running *sidecar.Sidecar) (*urNetworkClients, error) {
+	return urNetworkClientsOfStore(running, false)
+}
+
+func urNetworkClientsOfStore(running *sidecar.Sidecar, joining bool) (*urNetworkClients, error) {
 	urNetworkClientsLock.Lock()
 	defer urNetworkClientsLock.Unlock()
 	if clients := urNetworkClientsBySidecar[running]; clients != nil {
 		return clients, nil
 	}
+	if !joining && running.StorageJoinRebinding() {
+		return nil, sidecar.ErrStorageStoreUnreachable
+	}
 	clients := newUrNetworkClients(running, urDaemonClients, urDaemonGkmClient)
-	if _, err := running.AddComponent(&urNetworkClientsComponent{clients: clients}); err != nil {
+	remove, err := running.AddComponent(&urNetworkClientsComponent{clients: clients})
+	if err != nil {
 		clients.cancel()
 		return nil, err
 	}
+	clients.removeComponent = remove
 	running.BindMemberSearch(clients.ctx, clients.evsClient)
 	urNetworkClientsBySidecar[running] = clients
 	return clients, nil
@@ -204,6 +213,9 @@ type urNetworkClients struct {
 	readerRepoId sidecar.Id
 	// stops following the store this Sidecar's clients use
 	removeStore func()
+	// removes the generation-bound clients when a join changes their Genesis
+	removeComponent func()
+	removeEvs       func()
 }
 
 // running's clients, nothing built yet, the EvsClient's key client to come from gkmHook.
@@ -231,20 +243,39 @@ func (self *urNetworkClients) storeMoved(handle *sidecar.StorageStoreHandle) {
 		return
 	}
 	self.stateLock.Lock()
-	evs, api, closed := self.evs, self.api, self.closed
-	self.stateLock.Unlock()
-	if closed {
+	defer self.stateLock.Unlock()
+	if self.closed {
 		return
 	}
-	if evs != nil {
-		if err := evs.SetStoreEndpoint(handle.Evs()); err != nil {
+	if self.evs != nil {
+		if err := self.evs.SetStoreEndpoint(handle.Evs()); err != nil {
 			self.log.Warningf("[ur]evs kept its store: %s", err)
 		}
 	}
-	if api != nil {
-		if err := api.SetStoreEndpoint(handle.Gkm()); err != nil {
+	if self.api != nil {
+		if err := self.api.SetStoreEndpoint(handle.Gkm()); err != nil {
 			self.log.Warningf("[ur]gkm kept its store: %s", err)
 		}
+	}
+}
+
+func retireUrNetworkClientsForJoin(running *sidecar.Sidecar) {
+	urNetworkClientsLock.Lock()
+	clients := urNetworkClientsBySidecar[running]
+	urNetworkClientsLock.Unlock()
+	if clients == nil {
+		return
+	}
+	clients.close()
+	clients.stateLock.Lock()
+	evs, api, removeEvs := clients.evs, clients.api, clients.removeEvs
+	clients.stateLock.Unlock()
+	sidecar.RetireStorageClientEndpoints(evs, api)
+	if removeEvs != nil {
+		removeEvs()
+	}
+	if clients.removeComponent != nil {
+		clients.removeComponent()
 	}
 }
 
@@ -596,7 +627,8 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		// git's service refuses for want of the tier, naming it, and the rest of evs runs on
 		self.log.Warningf("[ur]network %s serves no local git tier: %s", client.NetworkId(), err)
 	}
-	if _, err := self.running.AddComponent(sidecar.NewEvsComponent(client)); err != nil {
+	removeEvs, err := self.running.AddComponent(sidecar.NewEvsComponent(client))
+	if err != nil {
 		client.Close()
 		return nil, err
 	}
@@ -607,9 +639,11 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 			return false
 		}
 		self.evs = client
+		self.removeEvs = removeEvs
 		return true
 	}()
 	if !kept {
+		removeEvs()
 		// the Sidecar closed meanwhile, and its component with it
 		return nil, errUrClientsClosed
 	}

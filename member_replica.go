@@ -17,6 +17,7 @@ import (
 type MemberReplica struct {
 	running        *Sidecar
 	ctx            context.Context
+	hostCtx        context.Context
 	cancel         context.CancelFunc
 	identity       SidecarIdentity
 	trustFirstUse  bool
@@ -26,6 +27,8 @@ type MemberReplica struct {
 	heads          *EvsConfigHeadReader
 	configRepoId   Id
 	evs            *EvsClient
+	removeEvs      func()
+	gkmApi         *GkmApi
 	group          *GkmGroupClient
 	hints          *GkmHints
 	upkeep         *GkmUpkeep
@@ -44,10 +47,30 @@ func (self *Sidecar) OpenMemberReplica(ctx context.Context) (*MemberReplica, err
 // The native SDK marks a child in its durable network record. An HTTP member
 // identifies its top-level browser sign-in explicitly after the account handoff.
 func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) (*MemberReplica, error) {
+	return self.openMemberReplicaWith(ctx, browserSignIn, nil)
+}
+
+type memberReplicaStoreJoin struct {
+	presence SidecarPresenceCheck
+	attach   func(*MemberReplica) error
+}
+
+// The join owns replica construction while it changes the selected store.
+var memberReplicaJoinPending func(*Sidecar) bool
+
+// StorageJoinRebinding reports when a verified join is replacing this Sidecar's store clients.
+func (self *Sidecar) StorageJoinRebinding() bool {
+	return memberReplicaJoinPending != nil && memberReplicaJoinPending(self)
+}
+
+func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bool, join *memberReplicaStoreJoin) (*MemberReplica, error) {
 	self.memberReplicaLock.Lock()
 	defer self.memberReplicaLock.Unlock()
 	if self.ctx == nil || self.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrSidecarClosed
+	}
+	if join == nil && self.StorageJoinRebinding() {
+		return nil, ErrStorageStoreUnreachable
 	}
 	identity := self.Identity()
 	if identity == nil {
@@ -62,12 +85,23 @@ func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) 
 		current.Close()
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	replica := &MemberReplica{ctx: runCtx, cancel: cancel, running: self, identity: *identity, trustFirstUse: browserSignIn || self.Paired()}
+	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity, trustFirstUse: browserSignIn || self.Paired()}
+	if join != nil {
+		replica.presence = join.presence
+	}
 	if err := replica.open(); err != nil {
 		replica.Close()
 		return nil, err
 	}
+	if join != nil && join.attach != nil {
+		if err := join.attach(replica); err != nil {
+			replica.Close()
+			return nil, err
+		}
+	}
 	self.memberReplica = replica
+	self.notifyMemberReplicaWithLock()
+	context.AfterFunc(replica.ctx, self.memberReplicaChanged)
 	go func() {
 		select {
 		case <-self.ctx.Done():
@@ -76,6 +110,38 @@ func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) 
 		replica.Close()
 	}()
 	return replica, nil
+}
+
+// Done closes when this replica retires. Its callers can cancel work scoped to its verified store.
+func (self *MemberReplica) Done() <-chan struct{} {
+	return self.ctx.Done()
+}
+
+// WatchMemberReplica reads the current composition and the signal for its next lifecycle or readiness change.
+func (self *Sidecar) WatchMemberReplica() (*MemberReplica, <-chan struct{}) {
+	self.memberReplicaLock.Lock()
+	defer self.memberReplicaLock.Unlock()
+	if self.memberReplicaWake == nil {
+		self.memberReplicaWake = make(chan struct{})
+	}
+	replica, _ := self.memberReplica.(*MemberReplica)
+	if replica != nil && replica.ctx.Err() != nil {
+		replica = nil
+	}
+	return replica, self.memberReplicaWake
+}
+
+func (self *Sidecar) memberReplicaChanged() {
+	self.memberReplicaLock.Lock()
+	defer self.memberReplicaLock.Unlock()
+	self.notifyMemberReplicaWithLock()
+}
+
+func (self *Sidecar) notifyMemberReplicaWithLock() {
+	if self.memberReplicaWake != nil {
+		close(self.memberReplicaWake)
+		self.memberReplicaWake = nil
+	}
 }
 
 // The member replica this host opened, nil before enrollment or after close.
@@ -98,6 +164,9 @@ func (self *Sidecar) registeredMemberReplica() *MemberReplica {
 
 // The file client once the enrollment anchor and configuration have been verified.
 func (self *MemberReplica) Evs() *EvsClient {
+	if self.running.StorageJoinRebinding() {
+		return nil
+	}
 	config := self.Config()
 	if config == nil || !self.running.Admitted() {
 		return nil
@@ -144,6 +213,9 @@ func (self *MemberReplica) Close() {
 		if self.follower != nil {
 			self.follower.Close()
 		}
+		if self.removeEvs != nil {
+			self.removeEvs()
+		}
 		if self.evs != nil {
 			self.evs.Close()
 		}
@@ -170,6 +242,7 @@ func (self *MemberReplica) open() error {
 	if err != nil {
 		return err
 	}
+	self.gkmApi = api
 	self.hints, err = NewGkmHints(self.ctx, &GkmHintsArgs{Clock: running.clock, Settings: running.settings.Gkm, Log: running.log})
 	if err != nil {
 		return err

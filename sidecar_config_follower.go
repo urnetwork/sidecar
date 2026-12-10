@@ -162,6 +162,9 @@ type SidecarConfigFollowerArgs struct {
 	Settings *SidecarConfigFollowerSettings
 	// The host’s file client, used to bind record reads, receipts, writes and erasures before publishing the verified config.
 	RecordEvs func() (*EvsClient, error)
+	// Prepares the host to rebuild its EVS and GKM clients for a different store Genesis.
+	// Preparation retires the old clients and returns a start function for the selected store.
+	PrepareStoreJoin func() (start func() error, err error)
 }
 
 // One network's config follower on its Sidecar (the file's comment).
@@ -190,6 +193,7 @@ type SidecarConfigFollower struct {
 	networkId *Id
 	// from its start; Client answers it only once the follower stands, the hints reach it before
 	client          *ConfigClient
+	runDone         chan struct{}
 	aclEngine       *AclEngine
 	aclFollower     *AclFollower
 	removeAuthority func()
@@ -286,7 +290,18 @@ func (self *SidecarConfigFollower) followIdentity(identity *SidecarIdentity) err
 	}
 	sidecarId := identity.SidecarId
 	self.startOnce.Do(func() {
-		go self.run(networkId, sidecarId)
+		self.stateLock.Lock()
+		if self.state.Value() == SidecarConfigFollowerClosed {
+			self.stateLock.Unlock()
+			return
+		}
+		done := make(chan struct{})
+		self.runDone = done
+		self.stateLock.Unlock()
+		go func() {
+			defer close(done)
+			self.run(networkId, sidecarId)
+		}()
 	})
 	return nil
 }
@@ -326,6 +341,23 @@ func (self *SidecarConfigFollower) Close() {
 	if remove != nil {
 		// the leg calls Close again, which is done
 		remove()
+	}
+}
+
+// Retires the authority and waits for a concurrent standing transition to finish taking down what it installed.
+func (self *SidecarConfigFollower) retireForStoreJoin(ctx context.Context) error {
+	self.Close()
+	self.stateLock.Lock()
+	done := self.runDone
+	self.stateLock.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -597,7 +629,7 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 	if err != nil {
 		return
 	}
-	client, err := self.startClient(networkId, [sha256.Size]byte(anchor.GenesisSha256))
+	client, err := self.startClient(networkId, anchor)
 	release()
 	if err != nil {
 		if self.ctx.Err() == nil {
@@ -610,6 +642,12 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 			self.refuse(err)
 		}
 		return
+	}
+	if anchor.Source == SidecarAnchorStoreJoin && checkJoinedStoreFollower != nil {
+		if err := checkJoinedStoreFollower(self.sidecar, anchor, client.State()); err != nil {
+			self.refuse(err)
+			return
+		}
 	}
 	var removeRecord func()
 	if self.args.RecordEvs != nil {
@@ -626,7 +664,7 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 		return
 	}
 	defer release()
-	self.stand(networkId, sidecarId, client, removeRecord)
+	self.stand(networkId, sidecarId, client, anchor, removeRecord)
 }
 
 // The member record's binding, asked again each AnchorRetryInterval until it binds: its remove, and false once the
@@ -685,13 +723,22 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 	}
 }
 
-// The anchor enrollment recorded, or, where none is and first use is allowed, the first genesis api serves, recorded
-// as this sidecar's. ErrSidecarConfigRefused for what can never anchor; any other error is asked again.
+// The selected store's verified join anchor or the enrollment anchor. First use can record an enrollment anchor
+// where the host allows it. ErrSidecarConfigRefused ends the follower's start, while other errors are retried.
 func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) {
+	joinedRemote := false
+	if readJoinedStoreAnchor != nil {
+		ref := self.sidecar.RefreshCurrentStore()
+		identity := self.sidecar.currentIdentity()
+		joinedRemote = identity != nil && ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId != identity.SidecarId
+		if anchor, err := readJoinedStoreAnchor(self.sidecar, ref); anchor != nil || err != nil {
+			return anchor, err
+		}
+	}
 	anchor, err := self.sidecar.Anchor()
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrSidecarStoreAbsent) && self.settings.TrustFirstUse:
+	case errors.Is(err, ErrSidecarStoreAbsent) && self.settings.TrustFirstUse && !joinedRemote:
 		if err := self.trustFirstUse(networkId); err != nil {
 			return nil, err
 		}
@@ -757,10 +804,19 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 }
 
 // The client on the anchored genesis, its store authlog/, its reads checked for the anchored genesis.
-func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha256.Size]byte) (*ConfigClient, error) {
+func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnchor) (*ConfigClient, error) {
+	genesisChain := [sha256.Size]byte(anchor.GenesisSha256)
 	// the log of the store this device's clients use, and that store's own authlog/ (sidecar_store_handle.go)
 	handle := self.sidecar.CurrentStore()
-	store, err := self.sidecar.LocalStore().Directory(sidecarAuthlogDirectoryFor(handle.Ref().Mode, genesisChain), sidecarAuthlogClass)
+	ref := handle.Ref()
+	if len(ref.GenesisSha256) != 0 && !bytes.Equal(ref.GenesisSha256, genesisChain[:]) {
+		return nil, fmt.Errorf("%w: the selected store needs its verified anchor", ErrSidecarAnchorMismatch)
+	}
+	directory := sidecarAuthlogDirectoryFor(ref.Mode, genesisChain)
+	if anchor.Source == SidecarAnchorStoreJoin {
+		directory = fmt.Sprintf("%s-joined-%x", sidecarAuthlogDirectoryName, genesisChain)
+	}
+	store, err := self.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
 	if err != nil {
 		return nil, err
 	}
@@ -929,7 +985,7 @@ func (self *SidecarConfigFollower) refuseGenesis(anchored [sha256.Size]byte, ser
 
 // Standing: the authority installed, the acl follower started on an engine of its own, the key client let through, and
 // only then the state that makes Client answer. A follower that refused or closed meanwhile takes all of it back.
-func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *ConfigClient, removeRecord func()) {
+func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *ConfigClient, anchor *SidecarAnchor, removeRecord func()) {
 	aclSettings := DefaultAclSettings()
 	if self.settings.Acl != nil {
 		copied := *self.settings.Acl
@@ -943,6 +999,15 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	}
 	engine := NewAclEngine(sidecarId, &sidecarConfigFollowerAclStates{client: client}, self.aclAlarm, self.settings.AclEngine)
 	testHookBarrier("sidecar_config_follower.stand.before", networkId.String())
+	if anchor.Source == SidecarAnchorStoreJoin && checkJoinedStoreFollower != nil {
+		if err := checkJoinedStoreFollower(self.sidecar, anchor, client.State()); err != nil {
+			if removeRecord != nil {
+				removeRecord()
+			}
+			self.refuse(err)
+			return
+		}
+	}
 	removeSigningAuthority := self.sidecar.InstallAuthority(client.Authority())
 	removeAuthority := func() {
 		removeSigningAuthority()
@@ -999,11 +1064,22 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		}
 	}
 	self.moveTo(SidecarConfigFollowerStanding, "")
+	self.sidecar.memberReplicaChanged()
+	if storageJoinFollowerStanding != nil {
+		storageJoinFollowerStanding(self.sidecar)
+	}
 	testHookBarrier("sidecar_config_follower.stand.after", networkId.String())
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[config]%s follows its log at %d", networkId, client.Pin().GetVersion())
 	}
 }
+
+// The storage join supplies these on legs that can follow a store held by another device.
+var (
+	readJoinedStoreAnchor       func(*Sidecar, StorageStoreRef) (*SidecarAnchor, error)
+	checkJoinedStoreFollower    func(*Sidecar, *SidecarAnchor, *ConfigState) error
+	storageJoinFollowerStanding func(*Sidecar)
+)
 
 // The engine's alarms the acl follower does not raise itself: a push or delivery whose pin is off this log's chain, a
 // fork about whoever presented it (ACL-M2-09). A lower pin or a second A_n at Install the acl follower raises.

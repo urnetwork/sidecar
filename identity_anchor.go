@@ -42,6 +42,8 @@ const (
 	SidecarAnchorAuthKey SidecarAnchorSource = 2
 	// The first genesis a `ur login` device was shown, trusted on first use: its admitter compares the safety number.
 	SidecarAnchorFirstUse SidecarAnchorSource = 3
+	// A verified storage join uses its own sealed store anchor.
+	SidecarAnchorStoreJoin SidecarAnchorSource = 4
 )
 
 var (
