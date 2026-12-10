@@ -1135,6 +1135,8 @@ var testFenceAdditions = []struct {
 	{message: "EvsRepoObject", field: testFenceField{name: "migration_witness_update", number: 14, typeName: "bytes"}, question: "storage-plan-merge-unverified-statements (QD-1555)"},
 	// §11.9 judges the boundary's signer at its own destination pin (owner decision 816).
 	{message: "EvsMoved", field: testFenceField{name: "auth", number: 7, typeName: "AuthPin"}, question: "the EvsMoved signer rule in §11.9"},
+	// A moved GroupForm vouches for its carried ladder and the required first rotation (§10.5, D-KEYS-29).
+	{message: "GroupForm", field: testFenceField{name: "moved", number: 6, typeName: "bytes"}, question: "the GKM merge rule in §10.5"},
 	// DESIGN-COMPUTE.md §11.10's IndexerSet naming an enclave, and the row that keeps its designation and the time its
 	// Team's reception counts from (ENC-M14-03; compute-plan-enc-readings, QD-1243), past the owner's store at 6 and 7
 	// (QD-1551)

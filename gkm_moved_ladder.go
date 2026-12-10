@@ -1,0 +1,113 @@
+package sidecar
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"hash"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// GkmMovedLadder is the source and placement a destination GroupForm attests to, with the signed ladder's digest
+// and the first generation's cause. Its bytes are part of the GroupForm's identity signature.
+type GkmMovedLadder struct {
+	MigrationId   Id
+	SourceGenesis [sha256.Size]byte
+	Digest        [sha256.Size]byte
+	Cause         GkmCause
+}
+
+// ParseGkmMovedLadder checks the metadata's shape. A form with no carry has no moved ladder.
+func ParseGkmMovedLadder(form *protocol.GroupForm) (*GkmMovedLadder, error) {
+	raw := form.GetMoved()
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	const idEnd = len(Id{})
+	const genesisEnd = idEnd + sha256.Size
+	const digestEnd = genesisEnd + sha256.Size
+	if len(raw) != digestEnd+1 || form.GetGeneration() == 0 || form.GetAuth().GetVersion() == 0 ||
+		len(form.GetAuth().GetChain()) != sha256.Size {
+		return nil, fmt.Errorf("%w: a moved GroupForm", ErrGkmMalformed)
+	}
+	migrationId := Id(raw[:idEnd])
+	previousId, err := IdFromBytes(form.GetPreviousGroupId())
+	cause := GkmCause(raw[digestEnd])
+	if migrationId == (Id{}) || err != nil || previousId == (Id{}) || cause != GkmCauseRemove && cause != GkmCauseRequest {
+		return nil, fmt.Errorf("%w: a moved GroupForm's move, previous group or rotation cause", ErrGkmMalformed)
+	}
+	return &GkmMovedLadder{
+		MigrationId: migrationId, SourceGenesis: [sha256.Size]byte(raw[idEnd:genesisEnd]),
+		Digest: [sha256.Size]byte(raw[genesisEnd:digestEnd]), Cause: cause,
+	}, nil
+}
+
+// The GroupForm field, in the signed wire order.
+func (self *GkmMovedLadder) encode() []byte {
+	raw := append(self.MigrationId.Bytes(), self.SourceGenesis[:]...)
+	raw = append(raw, self.Digest[:]...)
+	return append(raw, byte(self.Cause))
+}
+
+// GkmMovedLadderFold checks an ordered ladder one original signed generation at a time. A caller authenticates the
+// source statements before signing its digest, or verifies a destination GroupForm attesting to that digest.
+type GkmMovedLadderFold struct {
+	repoId     Id
+	generation uint64
+	commitment []byte
+	digest     hash.Hash
+}
+
+// NewGkmMovedLadderFold starts at generation zero. Each signed statement is length-delimited in the digest.
+func NewGkmMovedLadderFold(repoId Id) *GkmMovedLadderFold {
+	digest := sha256.New()
+	digest.Write([]byte("urnetwork/gkm-moved-ladder/v1\x00"))
+	return &GkmMovedLadderFold{repoId: repoId, digest: digest}
+}
+
+// Add checks the next generation's repo, version, format and parent link before absorbing its exact signed bytes.
+func (self *GkmMovedLadderFold) Add(raw []byte) error {
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(raw, signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GEN_ROTATE) ||
+		len(signed.GetSignerId()) != len(Id{}) || len(signed.GetSignature()) == 0 {
+		return fmt.Errorf("%w: a moved GenRotate envelope", ErrGkmMalformed)
+	}
+	rotate, err := parseGkmGenRotateBody(signed)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(rotate.GetRepoId(), self.repoId.Bytes()) || rotate.GetGeneration() != self.generation+1 ||
+		!bytes.Equal(rotate.GetParentCommitment(), self.commitment) {
+		return fmt.Errorf("%w: a moved ladder's repo, generation or commitment", ErrGkmAuthentication)
+	}
+	var length [8]byte
+	binary.BigEndian.PutUint64(length[:], uint64(len(raw)))
+	self.digest.Write(length[:])
+	self.digest.Write(raw)
+	self.generation = rotate.GetGeneration()
+	self.commitment = rotate.GetCommitment()
+	return nil
+}
+
+// Digest is the hash of the ordered signed bytes through the last added generation.
+func (self *GkmMovedLadderFold) Digest() [sha256.Size]byte {
+	return [sha256.Size]byte(self.digest.Sum(nil))
+}
+
+// CheckForm checks the complete ladder against the position and digest the verified GroupForm names.
+func (self *GkmMovedLadderFold) CheckForm(form *protocol.GroupForm) error {
+	move, err := ParseGkmMovedLadder(form)
+	if err != nil {
+		return err
+	}
+	if move == nil || form.GetGeneration() != self.generation || move.Digest != self.Digest() ||
+		!bytes.Equal(form.GetRepoId(), self.repoId.Bytes()) {
+		return fmt.Errorf("%w: a moved ladder differs from its GroupForm", ErrGkmAuthentication)
+	}
+	return nil
+}

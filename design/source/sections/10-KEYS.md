@@ -513,6 +513,7 @@ message GroupForm {              // §6 Signed, purpose group-form, its signer S
   bytes previous_group_id = 3;   // the group this one re-forms, or empty
   uint64 generation = 4;
   AuthPin auth = 5;              // the signer's state when it signs, at which members judge the signer
+  bytes moved = 6;               // a merge's id (16), source Genesis SHA-256 (32), ladder SHA-256 (32), rotation cause (1)
 }
 message GkmGroupOwner { bytes repo_id = 1; bytes network_id = 2; }   // owner decision 201
 message GkmEpochObject {         // gkm writes header, uploader and time_ms itself, from the commit, the token
