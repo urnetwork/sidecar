@@ -1,0 +1,111 @@
+//go:build !ios_extension && !sidecar_http
+
+// The inventory's room and repos as a Sidecar's own engine reads them (storage_migrate_inventory.go's header): the
+// hosted room from api's limits answer (QD-1581), a held store's from its cap and disk, and the repos from the
+// verified config's rows with the admin check naming a member device that can.
+
+package sidecar
+
+import (
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+func TestStorageMigrateHostedRoomIsTheLimitLessTheStoredBytes(t *testing.T) {
+	gib := int64(1024 * 1024 * 1024)
+	pro := func(storage int64, stored int64, enforced bool) *QuotaLimits {
+		return &QuotaLimits{Tier: "pro", Limits: map[string]int64{"storage": storage}, Enforced: enforced, StoredByteCount: stored}
+	}
+	for _, test := range []struct {
+		name   string
+		limits *QuotaLimits
+		room   int64
+	}{
+		{"no answer", nil, -1},
+		{"pro with room", pro(100*gib, 30*gib, true), 70 * gib},
+		{"pro past its limit", pro(100*gib, 120*gib, true), 0},
+		{"a limit of none", pro(-1, 30*gib, true), -1},
+		{"enforce_sidecar_limits off", pro(100*gib, 30*gib, false), -1},
+		{"a key the answer lacks", &QuotaLimits{Tier: "pro", Limits: map[string]int64{}, Enforced: true, StoredByteCount: 5}, 0},
+		{"team, whose overage the answer does not carry", &QuotaLimits{Tier: "team", Limits: map[string]int64{"storage": 300 * gib}, Enforced: true}, -1},
+	} {
+		if room := storageMigrateHostedRoom(test.limits); room != test.room {
+			t.Errorf("%s: room %d, want %d", test.name, room, test.room)
+		}
+	}
+}
+
+func TestStorageMigrateHeldRoomIsTheLesserOfTheCapAndTheDisk(t *testing.T) {
+	for _, test := range []struct {
+		name                                                 string
+		storeBytes, capBytes, diskBytes, freeBytes, reserved int64
+		room                                                 int64
+	}{
+		{"no cap, no disk sample", 10, 0, 0, 0, 100, -1},
+		{"no cap: the disk less the reserve", 10, 0, 10000, 3000, 1000, 2000},
+		{"the disk under the reserve", 10, 0, 10000, 500, 1000, 0},
+		{"a cap below the disk's room", 400, 1000, 10000, 5000, 1000, 600},
+		{"the disk below the cap's room", 400, 100000, 10000, 5000, 1000, 4000},
+		{"at the cap", 1200, 1000, 10000, 5000, 1000, 0},
+		{"a cap with no disk sample", 400, 1000, 0, 0, 1000, 600},
+	} {
+		if room := storageMigrateHeldRoom(test.storeBytes, test.capBytes, test.diskBytes, test.freeBytes, test.reserved); room != test.room {
+			t.Errorf("%s: room %d, want %d", test.name, room, test.room)
+		}
+	}
+}
+
+func TestStorageMigrateConfigReposNameTheirAdmins(t *testing.T) {
+	this, other, agent, removed := NewId(), NewId(), NewId(), NewId()
+	configRepo, files, vault, mailbox, groupInbox, othersRepo, agentsOnly := NewId(), NewId(), NewId(), NewId(), NewId(), NewId(), NewId()
+	admin := func(sidecarId Id, removedAt uint64) *protocol.AclRepoAdminRow {
+		return &protocol.AclRepoAdminRow{SidecarId: sidecarId.Bytes(), At: 1, RemovedAt: removedAt}
+	}
+	rows := map[Id]*protocol.AclRepo{
+		configRepo: {RepoId: configRepo.Bytes(), Kind: protocol.RepoKind_REPO_KIND_CONFIG, Admins: []*protocol.AclRepoAdminRow{admin(this, 0)}},
+		files:      {RepoId: files.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Admins: []*protocol.AclRepoAdminRow{admin(other, 0), admin(this, 0)}},
+		vault:      {RepoId: vault.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, Admins: []*protocol.AclRepoAdminRow{admin(this, 0)}},
+		mailbox:    {RepoId: mailbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, Admins: []*protocol.AclRepoAdminRow{admin(this, 0)}},
+		groupInbox: {RepoId: groupInbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP, Admins: []*protocol.AclRepoAdminRow{admin(this, 0)}},
+		// this device's admin row removed: another member device can
+		othersRepo: {RepoId: othersRepo.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Admins: []*protocol.AclRepoAdminRow{admin(this, 7), admin(agent, 0), admin(removed, 3), admin(other, 0)}},
+		// only an agent administers it: no device can
+		agentsOnly: {RepoId: agentsOnly.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Admins: []*protocol.AclRepoAdminRow{admin(agent, 0)}},
+	}
+	devices := map[Id]*bridge.SidecarRow{
+		this:    {SidecarId: this.Bytes(), MemberId: NewId().Bytes()},
+		other:   {SidecarId: other.Bytes(), MemberId: NewId().Bytes()},
+		agent:   {SidecarId: agent.Bytes(), TagIds: [][]byte{make([]byte, 16)}},
+		removed: {SidecarId: removed.Bytes(), MemberId: NewId().Bytes(), RevokedAt: 9},
+	}
+	repoIds := []Id{configRepo, files, vault, mailbox, groupInbox, othersRepo, agentsOnly, NewId()}
+	repos := storageMigrateConfigRepos(repoIds, configRepo, func(repoId Id) *protocol.AclRepo { return rows[repoId] }, this, func(sidecarId Id) bool {
+		return storageMigrateMemberDevice(devices[sidecarId])
+	})
+	byId := map[Id]*SidecarMigrationRepo{}
+	for _, repo := range repos {
+		byId[repo.RepoId] = repo
+	}
+	if len(repos) != 6 || byId[configRepo] != nil {
+		t.Fatalf("%d repos, the config repo among them: %v", len(repos), byId[configRepo] != nil)
+	}
+	for _, repoId := range []Id{files, vault, mailbox, groupInbox} {
+		if repo := byId[repoId]; !repo.Admin || repo.AdminDeviceId != nil {
+			t.Fatalf("an admin's repo: %+v", repo)
+		}
+	}
+	if !byId[vault].Vault || byId[files].Vault {
+		t.Fatal("the vault's history apart")
+	}
+	if !byId[mailbox].Mail || !byId[groupInbox].Mail || byId[files].Mail || byId[vault].Mail {
+		t.Fatal("the mail repos")
+	}
+	if repo := byId[othersRepo]; repo.Admin || repo.AdminDeviceId == nil || *repo.AdminDeviceId != other {
+		t.Fatalf("a repo another device administers: %+v", repo)
+	}
+	if repo := byId[agentsOnly]; repo.Admin || repo.AdminDeviceId != nil {
+		t.Fatalf("a repo no device administers: %+v", repo)
+	}
+}
