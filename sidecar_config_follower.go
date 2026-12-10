@@ -162,6 +162,8 @@ type SidecarConfigFollowerArgs struct {
 	Settings *SidecarConfigFollowerSettings
 	// The host’s file client, used to bind record reads, receipts, writes and erasures before publishing the verified config.
 	RecordEvs func() (*EvsClient, error)
+	// The host's already-built key and file clients for HeadCheck. It reads from memory and does no I/O.
+	HeadCheckClients func() (*GkmGroupClient, *EvsClient)
 }
 
 // One network's config follower on its Sidecar (the file's comment).
@@ -190,6 +192,7 @@ type SidecarConfigFollower struct {
 	networkId *Id
 	// from its start; Client answers it only once the follower stands, the hints reach it before
 	client          *ConfigClient
+	projection      *sidecarConfigFollowerProjection
 	aclEngine       *AclEngine
 	aclFollower     *AclFollower
 	removeAuthority func()
@@ -815,6 +818,13 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		Settings:     settings,
 		beforeWork:   self.sidecar.awaitWorkItem,
 	}
+	if clientArgs.ReportFork == nil && self.args.HeadCheckClients != nil {
+		clientArgs.ReportFork = func(fork HeadFork) {
+			if headCheckStoreMatches(projection.sourceRef(), self.sidecar.headCheckStoreRef()) {
+				self.sidecar.reportHeadFork(fork)
+			}
+		}
+	}
 	if self.gkm != nil {
 		clientArgs.Gkm = self.gkm
 	}
@@ -876,6 +886,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 			return false
 		}
 		self.client = client
+		self.projection = projection
 		self.reason = ""
 		self.state.Set(SidecarConfigFollowerCatchingUp)
 		return true
@@ -885,6 +896,20 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		return nil, ErrSidecarClosed
 	}
 	return client, nil
+}
+
+// Reads the selected store without refreshing it or calling listeners from a HeadCheck source.
+func (self *Sidecar) headCheckStoreRef() StorageStoreRef {
+	tracker := self.storeTracker()
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	return tracker.inUse.clone()
+}
+
+// Compares the holder and verified genesis. A holder's name and the promotion of its own island leave its log intact.
+func headCheckStoreMatches(bound StorageStoreRef, current StorageStoreRef) bool {
+	return storageSameStore(bound, current) && bytes.Equal(bound.GenesisSha256, current.GenesisSha256) &&
+		(storageRefHosted(bound) || len(bound.GenesisSha256) == sha256.Size)
 }
 
 // Waits until the log holds an entry, since no state before one admits anyone, and is at or past the anchor's head,
@@ -1052,6 +1077,13 @@ type sidecarConfigFollowerProjection struct {
 	source    StorageStoreRef
 }
 
+// The selected holder whose Genesis the projection reader has accepted.
+func (self *sidecarConfigFollowerProjection) sourceRef() StorageStoreRef {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.source.clone()
+}
+
 // Opens the selected store where the original anchor still applies. The ConfigClient verifies continuity with its
 // pinned log before applying any state from the replacement transport.
 func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context) (ConfigLogClient, error) {
@@ -1072,21 +1104,23 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 		return nil, fmt.Errorf("%w: the selected store needs its verified anchor", ErrSidecarAnchorMismatch)
 	}
 	client, err := handle.LogClient()
-	if err != nil || sameStore {
-		return client, err
-	}
-	// The destination must serve the anchored Signed Genesis before the follower can use it.
-	proof, err := client.ReadConfigProjection(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
-	if proof == nil || len(proof.SignedGenesis) == 0 || bridge.GenesisChain(proof.SignedGenesis) != self.genesisChain {
-		return nil, fmt.Errorf("%w: the destination did not serve the anchored Genesis", ErrSidecarAnchorMismatch)
-	}
-	if probeHosted {
-		ref, err = self.follower.sidecar.setCurrentStoreGenesis(self.genesisChain[:], handle, true)
+	if !sameStore {
+		// The destination must serve the anchored Signed Genesis before the follower can use it.
+		proof, err := client.ReadConfigProjection(ctx, 0)
 		if err != nil {
 			return nil, err
+		}
+		if proof == nil || len(proof.SignedGenesis) == 0 || bridge.GenesisChain(proof.SignedGenesis) != self.genesisChain {
+			return nil, fmt.Errorf("%w: the destination did not serve the anchored Genesis", ErrSidecarAnchorMismatch)
+		}
+		if probeHosted {
+			ref, err = self.follower.sidecar.setCurrentStoreGenesis(self.genesisChain[:], handle, true)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	self.stateLock.Lock()
