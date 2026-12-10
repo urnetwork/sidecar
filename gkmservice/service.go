@@ -68,6 +68,8 @@ type GkmEngineDeps struct {
 	// Handlers a test serves in place of the table's, by pattern, to hold the guard to rows whose handlers have not
 	// landed.
 	testServes map[string]func(engine *GkmEngine, request *GkmRequest)
+	// Only the local holder shares this with its retention tasks and migration driver.
+	migrationWrites *gkmMigrationWrites
 }
 
 // The engine. See the file header.
@@ -304,6 +306,13 @@ func (self *GkmEngine) guard(route *GkmRoute, serve func(engine *GkmEngine, requ
 		if self.isDraining() {
 			request.Unavailable()
 			return
+		}
+		if writes := self.deps.migrationWrites; route.Write && writes != nil {
+			if !writes.enter() {
+				request.Unavailable()
+				return
+			}
+			defer writes.leave()
 		}
 		if !self.authenticate(request) || !request.parsePath() || !request.admitToken() ||
 			!request.checkStanding() || !request.checkMember() {

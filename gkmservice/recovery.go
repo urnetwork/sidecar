@@ -518,6 +518,9 @@ func (self *GkmEngine) serveRecoveryWrapsDelete(request *GkmRequest) {
 		if wrap.b8 != b8 {
 			continue
 		}
+		if self.deps.migrationWrites != nil && !self.recoveryMigrationWritable(request, wrap) {
+			return
+		}
 		if _, ok := clusterIdKeys[wrap.clusterId]; !ok {
 			clusterIds = append(clusterIds, wrap.clusterId)
 		}
@@ -543,4 +546,32 @@ func (self *GkmEngine) serveRecoveryWrapsDelete(request *GkmRequest) {
 		}
 	}
 	request.Reply(nil)
+}
+
+// The local holder's moving repo is already stopped. Refuse the request before deleting any of the member's
+// wraps so it can retry against the destination after the move.
+func (self *GkmEngine) recoveryMigrationWritable(request *GkmRequest, wrap *gkmFoundRecoveryWrap) bool {
+	cluster, err := self.blobs.Cluster(wrap.clusterId)
+	if err != nil {
+		request.Unavailable()
+		return false
+	}
+	repoId, found, err := self.owners.owner(request.Ctx, cluster, wrap.groupId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return false
+	}
+	if !found {
+		return true
+	}
+	repo, err := self.repos.read(request.Ctx, cluster, repoId)
+	if err != nil && !errors.Is(err, errGkmRepoNotFound) {
+		self.answerStoreError(request, err)
+		return false
+	}
+	if repo.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING {
+		request.Conflict(nil)
+		return false
+	}
+	return true
 }

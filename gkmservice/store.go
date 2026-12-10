@@ -229,6 +229,13 @@ func newGkmRepoCache(clock sidecar.Clock, settings *GkmServiceSettings) *gkmRepo
 	return &gkmRepoCache{clock: clock, settings: settings, repoEntries: map[sidecar.Id]*gkmRepoCacheEntry{}}
 }
 
+// Discards states read by writes before a local migration reached its cut-over.
+func (self *gkmRepoCache) forgetAll() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.repoEntries)
+}
+
 // repo/ from this cache while its answer is under its ttl old, else one GET on cluster: errGkmRepoNotFound for a 404,
 // errGkmStoreFault for bytes that break its shape, which is not cached. An answer its creation moves on from within
 // moments, keying or a 404, is kept only RepoKeyingCacheTtl, so the activation that follows KF1's deliveries is seen
