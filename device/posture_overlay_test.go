@@ -140,8 +140,8 @@ func (self *postureFixture) baseWithHead(signer *postureFixtureSidecar, hasDocum
 func (self *postureFixture) forwardingState(n uint64, hasDocument bool, delegationId []byte) *bridge.BridgeState {
 	state := self.state(n, hasDocument)
 	state.Identities = []*bridge.BridgeIdentity{{
-		SidecarId: self.aliceLaptop.id, IdentityPublicKey: self.aliceLaptop.publicKey(), ForwardDelegationId: delegationId,
-		ForwardPublicKey: bytes.Repeat([]byte{0xf0}, bridge.SigningPublicKeyByteCount),
+		SidecarId: self.aliceLaptop.id, IdentityKeySha256: postureFixtureKeyHash(self.aliceLaptop.publicKey()), ForwardDelegationId: delegationId,
+		ForwardKeySha256: bytes.Repeat([]byte{0xf0}, bridge.SigningKeyHashSize),
 	}}
 	return state
 }

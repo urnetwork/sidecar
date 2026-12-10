@@ -71,7 +71,7 @@ func (self *postureLaterWriterFixture) stateNaming(n uint64, hasDocument bool, s
 	state := self.state(n, hasDocument)
 	for _, sidecar := range sidecars {
 		state.Identities = append(state.Identities, &bridge.BridgeIdentity{
-			SidecarId: sidecar.id, IdentityPublicKey: sidecar.publicKey(), AdmittedAt: 2,
+			SidecarId: sidecar.id, IdentityKeySha256: postureFixtureKeyHash(sidecar.publicKey()), AdmittedAt: 2,
 		})
 	}
 	return state
@@ -99,7 +99,7 @@ func TestALaterWritersBaseWaitsAndTheCompileTakesIt(t *testing.T) {
 	store := newMemoryPostureStore()
 	settings := testPostureSettings()
 	posture := fixture.enforcingAt2(store, settings)
-	if manifest, err := decodePostureManifest(store.record(postureManifestName)); err != nil || manifest.baseSignerPublicKey != nil {
+	if manifest, err := decodePostureManifest(store.record(postureManifestName)); err != nil || manifest.baseSignerKeySha256 != nil {
 		t.Fatalf("base 1's manifest keeps a signer key: %v", err)
 	}
 	saved := fixture.save(fixture.second)
@@ -134,7 +134,7 @@ func TestALaterWritersBaseWaitsAndTheCompileTakesIt(t *testing.T) {
 		t.Errorf("after the state: base %d, waiting %v, overlay %v", posture.held.base.entry.GetN(), decision.Waiting, decision.Overlay)
 	}
 	manifest, err := decodePostureManifest(store.record(postureManifestName))
-	if err != nil || !bytes.Equal(manifest.baseSignerPublicKey, fixture.second.publicKey()) {
+	if err != nil || !bytes.Equal(manifest.baseSignerKeySha256, postureFixtureKeyHash(fixture.second.publicKey())) {
 		t.Fatalf("the manifest keeps no signer key for the save: %v", err)
 	}
 	_, restored = NewPosture(store.survivor(), settings)
@@ -230,7 +230,7 @@ func TestAStateTakesALaterWritersFoldingBaseByItsOwnRows(t *testing.T) {
 	if err != nil || decision.State != PostureEnforcingDocument || posture.held.base.entry.GetN() != folded {
 		t.Fatalf("a state on the folding base: %v, %v, %v", err, decision.State, decision.Alarms)
 	}
-	if manifest, err := decodePostureManifest(store.record(postureManifestName)); err != nil || manifest.baseSignerPublicKey != nil {
+	if manifest, err := decodePostureManifest(store.record(postureManifestName)); err != nil || manifest.baseSignerKeySha256 != nil {
 		t.Errorf("a base its own rows' writer signed keeps a signer key: %v", err)
 	}
 	if _, restored := NewPosture(store.survivor(), settings); len(restored.Alarms) != 0 || restored.State != PostureEnforcingDocument {
@@ -254,7 +254,7 @@ func TestABaseBySidecarNoStateNamesIsRefused(t *testing.T) {
 		t.Fatalf("the stranger's base between states: %v, %v, %v", err, decision.Waiting, decision.Alarms)
 	}
 	impostor := fixture.state(forged, true)
-	impostor.Identities = []*bridge.BridgeIdentity{{SidecarId: stranger.id, IdentityPublicKey: fixture.second.publicKey()}}
+	impostor.Identities = []*bridge.BridgeIdentity{{SidecarId: stranger.id, IdentityKeySha256: postureFixtureKeyHash(fixture.second.publicKey())}}
 	for _, state := range []*bridge.BridgeState{fixture.stateNaming(forged, true, fixture.second), impostor} {
 		decision, err = posture.SetState(state, fixture.log(forged, forged))
 		if !errors.Is(err, ErrPostureRefused) || !postureAlarmed(decision, PostureAlarmBaseRefused) || decision.State != PostureEnforcingNoDocument ||
@@ -454,9 +454,9 @@ func TestTheKeptSignerKeyVerifiesALaterWritersBaseOnRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range [][]byte{nil, fixture.second.publicKey()[:31], fixture.ownerPhone.publicKey()} {
+	for _, key := range [][]byte{nil, postureFixtureKeyHash(fixture.second.publicKey())[:31], postureFixtureKeyHash(fixture.ownerPhone.publicKey())} {
 		changed := *manifest
-		changed.baseSignerPublicKey = key
+		changed.baseSignerKeySha256 = key
 		survivor := store.survivor()
 		survivor.setRecord(postureManifestName, changed.encode())
 		_, restored := NewPosture(survivor, settings)
