@@ -3,10 +3,11 @@
 // for current stream versions. Connect retains the original request and result frames, each with a 32 KiB limit,
 // and separately holds its original-work StoredContract to 16 KiB.
 //
-// A forwarding delegation is about 5.6 KB. A share link's is about 11 KB with its ShareCert and 13 KB when the
-// certificate also carries the pinned ShareKey. The contract reaches the peer in an encrypted H1 head Pack, which
-// Connect checks against the 16 KiB transport limit before opening it. The test counts the head with all presence
-// bits set and the longest sequence and timestamp varints, before any application frame.
+// A forwarding delegation is about 5.6 KB. The share case measures §17.9's 11 KB estimate and the roughly 13 KB
+// encoding for hash-only pins, with the pinned ShareKey in the ShareCert. The contract reaches the peer in an
+// encrypted H1 head Pack, which Connect checks against the 16 KiB transport limit before opening it. The test
+// counts the head with all presence bits set and the longest sequence and timestamp varints, before any application
+// frame.
 
 package sidecar
 
@@ -53,9 +54,9 @@ func testCarryKey(t *testing.T, label string) *bridge.SigningKey {
 	return key
 }
 
-// A double-signed share delegation as specified in §17.9. The outer envelope carries the ShareSigner, and the
-// certificate may also carry the pinned ShareKey. Build the envelopes here so this test can run before the share
-// verifier switches to double signatures.
+// A double-signed share delegation with the ShareSigner in the outer envelope. The hash-only pin requires the
+// ShareKey in the certificate. Omitting it reproduces §17.9's 11 KB estimate. Build the envelopes here so this
+// test can run before the share verifier switches to double signatures.
 func testCarryShareDelegation(t *testing.T, now time.Time, carryShareKey bool) []byte {
 	t.Helper()
 	shareId := NewId()
@@ -304,8 +305,8 @@ func testCarry(t *testing.T, delegation []byte, now time.Time) testCarrySizes {
 	return sizes
 }
 
-// The forwarding delegation and both share encodings fit the CreateContract request and the peer's encrypted H1
-// head. The echoed response fits the original-frame retention bound with both copies of the delegation.
+// The forwarding and share delegations fit the CreateContract request and the peer's encrypted H1 head.
+// The echoed response fits the original-frame retention bound with both copies of the delegation.
 func TestADoubleSignedDelegationFitsTheContractCarry(t *testing.T) {
 	world := newTestForwardingSigner(t)
 	forwarding, err := world.signer.SignWindowDelegation(world.request())
@@ -320,7 +321,7 @@ func TestADoubleSignedDelegationFitsTheContractCarry(t *testing.T) {
 		about      int
 	}{
 		{name: "a forwarding delegation", delegation: forwarding, about: 5600},
-		{name: "a share link's delegation", delegation: testCarryShareDelegation(t, now, false), about: 11000},
+		{name: "a share link's delegation at the design's estimate", delegation: testCarryShareDelegation(t, now, false), about: 11000},
 		{name: "a share link's delegation with the pinned ShareKey", delegation: testCarryShareDelegation(t, now, true), about: 13000},
 	} {
 		if len(c.delegation) < c.about-1000 || c.about+1000 < len(c.delegation) {

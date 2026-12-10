@@ -53,9 +53,9 @@ const (
 // The format's limits, which a signer and a verifier share, so their default lives here and each side's settings
 // carry it.
 type WindowDelegationSettings struct {
-	// A Signed WindowDelegation may take up to 16 KiB. A share link's takes about 11 KB, or 13 KB when its ShareCert
-	// also carries the pinned ShareKey (§17.9 and owner decision 821). Connect bounds the complete contract's H1
-	// envelope separately. A longer delegation is refused unread. Positive.
+	// A Signed WindowDelegation may take up to 16 KiB. A double-signed share delegation takes about 13 KB with the
+	// ShareSigner in the delegation and the pinned ShareKey in its ShareCert (§17.9 and QD-1730). Connect bounds
+	// the complete contract's H1 envelope separately. A longer delegation is refused unread. Positive.
 	MaxByteCount int
 }
 
@@ -195,6 +195,10 @@ func VerifyWindowDelegationAdmission(signedBytes []byte, check *WindowDelegation
 		}
 		publicKey, subjectId, keyAlg = identityKey, signerId, SignedKeyAlgSigning
 	case windowDelegationDigestByteCount:
+		// Section 6.9 permits presence countersignatures only beside an identity signature.
+		if signed.GetWebauthn() != nil {
+			return nil, fmt.Errorf("%w: evidence beside a forwarding signature", ErrSignedEvidence)
+		}
 		keyId := signed.GetKeyId()
 		if len(keyId) != windowDelegationDigestByteCount {
 			return nil, fmt.Errorf("%w: a forwarding signer with a key_id of %d bytes", ErrWindowDelegationMalformed, len(keyId))
