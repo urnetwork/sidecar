@@ -159,6 +159,18 @@ func (self *GenerationRecords) resolveMoved(ctx context.Context, cluster sidecar
 
 // Verifies exactly the bytes the destination form vouches for before using a source-only signer's generation.
 func (self *GenerationRecords) verifyMovedGeneration(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, generation uint64, form *sidecar.GkmGroupFormFacts) (*protocol.GenRotate, error) {
+	repo, _, err := sidecar.ReadEvsRepoObject(ctx, cluster, repoId)
+	if err != nil {
+		return nil, err
+	}
+	if sidecar.EvsRepoMergeArrival(repo.GetState()) {
+		if !bytes.Equal(repo.GetMigrationId(), form.Moved.MigrationId.Bytes()) ||
+			!bytes.Equal(repo.GetMigrationSourceGenesis(), form.Moved.SourceGenesis[:]) {
+			return nil, sidecar.ErrGkmAuthentication
+		}
+	} else if repo.GetMovedGkmFloor() < form.Generation {
+		return nil, sidecar.ErrGkmAuthentication
+	}
 	return sidecar.GkmVerifyMovedGeneration(repoId, form, generation, func(version uint64) ([]byte, error) {
 		return self.readGenerationObject(ctx, cluster, form.GroupId, version)
 	})

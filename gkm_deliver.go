@@ -1281,7 +1281,13 @@ func (self *gkmGroupManager) judgeLateWinner(state GkmAuthView, groupId Id, top 
 		client.alarm(&GkmAlarm{Kind: GkmAlarmRefused, RepoId: self.repoId, Generation: top.generation.Rotate.GetGeneration(), Reason: GkmRefusalDelivery, Detail: "a delivery that does not verify"})
 		return nil
 	}
-	verdict, err := CheckDelivery(state, &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: top.generation, GroupId: groupId, Now: client.clock.Now()})
+	moved, err := client.movedFormFor(self.repoId, groupId, top.generation.Rotate.GetGeneration())
+	if err != nil {
+		return err
+	}
+	verdict, err := CheckDelivery(state, &GkmDeliveryCheckArgs{
+		RepoId: self.repoId, Delivery: delivery, Generation: top.generation, GroupId: groupId, moved: moved, Now: client.clock.Now(),
+	})
 	if err != nil {
 		return err
 	}

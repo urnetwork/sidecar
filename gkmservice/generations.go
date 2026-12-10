@@ -398,6 +398,9 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 	}
 	floor := parent.auth
 	if carry != nil {
+		if !self.checkActiveMovedGroup(request, generation-1) {
+			return
+		}
 		floor = carriedForm.GetAuth()
 		cause := sidecar.GkmCause(rotate.GetCause())
 		if cause != sidecar.GkmCauseRemove && (carry.Cause == sidecar.GkmCauseRemove || cause != sidecar.GkmCauseRequest) {

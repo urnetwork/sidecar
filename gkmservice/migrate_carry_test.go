@@ -83,7 +83,16 @@ func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
 	if code := world.postLadder(world.adminToken, signedGeneration).Code; code != http.StatusOK {
 		t.Fatalf("the carried ladder: %d", code)
 	}
+	reader := world.newReader("destination reader")
+	late := world.readerWrap(world.admin, key, reader.sidecarId, reader.xwingPublicKey, sidecar.GkmDeliveryLate, fakeGkmPin(10), fixture.clock.Now())
+	updateRepo(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+	if code := world.postWrap(world.adminToken, 1, gkmTestC8(key), late); code != http.StatusForbidden {
+		t.Fatalf("a LATE delivery without the verified activation floor: %d", code)
+	}
 	updateRepo(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE, MovedGkmFloor: 1})
+	if code := world.postWrap(world.adminToken, 1, gkmTestC8(key), late); code != http.StatusCreated {
+		t.Fatalf("a LATE delivery at the destination form's pin: %d", code)
+	}
 
 	member, excluded := testId("another reading member"), testId("a source-only member")
 	binding := bytes.Repeat([]byte{3}, 32)

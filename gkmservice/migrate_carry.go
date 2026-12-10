@@ -54,5 +54,19 @@ func (self *GkmEngine) movedGenerationForm(request *GkmRequest, groupId sidecar.
 	if move == nil {
 		return nil, true
 	}
-	return form, true
+	return form, self.checkActiveMovedGroup(request, form.GetGeneration())
+}
+
+// Only activation of a verified carried group establishes a destination pin floor for its writes.
+func (self *GkmEngine) checkActiveMovedGroup(request *GkmRequest, generation uint64) bool {
+	repo, _, err := sidecar.ReadEvsRepoObject(request.Ctx, request.Cluster, request.RepoId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return false
+	}
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || repo.GetMovedGkmFloor() != generation {
+		request.Forbidden()
+		return false
+	}
+	return true
 }
