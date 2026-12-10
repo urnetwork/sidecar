@@ -72,7 +72,7 @@ func TestEvsMovedSignedIsWhatAReaderAccepts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !evsSignedIsMoved(signed) || evsSignedIsMoved([]byte("no Signed")) {
+	if !EvsSignedIsMoved(signed) || EvsSignedIsMoved([]byte("no Signed")) {
 		t.Error("an EvsMoved is not told from other bytes")
 	}
 	if _, err := reader.client.verifier.AcceptMoved(signed, world.repoId, evsTestId("another ref")); !errors.Is(err, ErrEvsStatementRefused) {

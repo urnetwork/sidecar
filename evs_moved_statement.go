@@ -17,9 +17,7 @@
 // DESIGN.md says the signer is "a repo admin judged at the EvsMoved's own pin", but EvsMoved's body carries no auth
 // pin (§11.6's message), so the reader judges it at its newest state, as AcceptReseed judges an EvsReseed.
 //
-// Incomplete, failing closed: evsservice's migrate route answers a moved field 400 INVALID (evsservice/migrate.go is
-// storage-migrate-routes'), which FileMoved reports per ref, and the engine calls no FileMoved between its final round
-// and its activate (storage_migrate.go is the engine's), so no merge activates yet.
+// The migrate route verifies the driver's boundary against the destination's staged head and migration.
 
 package sidecar
 
@@ -221,14 +219,17 @@ func (self *EvsRepo) fileMoved(ctx context.Context, entry *EvsMovedFiled) error 
 	if err := self.client.http.callMessage(ctx, call, reply); err != nil {
 		return err
 	}
-	if version := reply.GetVersion(); version != 0 && version != entry.Version {
+	if version := reply.GetVersion(); version != entry.Version {
 		return fmt.Errorf("%w: at %d, signed over %d", ErrEvsMovedHead, version, entry.Version)
 	}
 	return nil
 }
 
-// Whether signedBytes parse as a Signed EvsMoved, which a read reply's reseed frame may carry in place of an EvsReseed.
-func evsSignedIsMoved(signedBytes []byte) bool {
+// Whether signedBytes carry the Signed EvsMoved type, which a read's reseed frame may carry in place of an EvsReseed.
+func EvsSignedIsMoved(signedBytes []byte) bool {
+	if len(signedBytes) == 0 {
+		return false
+	}
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(signedBytes, signed); err != nil {
 		return false
@@ -263,12 +264,27 @@ func parseEvsMoved(signedBytes []byte) (*bridge.Signed, *EvsMovedBoundary, error
 // Checks a Signed EvsMoved against state: for repoId and refId, by one of the repo's admins there, its signature by
 // that admin's identity key. The boundary it names, or ErrEvsStatementRefused.
 func VerifyEvsMoved(state GkmAuthView, signedBytes []byte, repoId Id, refId Id) (*EvsMovedBoundary, error) {
+	boundary, err := VerifyEvsMovedInRepo(state, signedBytes, repoId)
+	if err != nil {
+		return nil, err
+	}
+	if boundary.RefId != refId {
+		return nil, fmt.Errorf("%w: an EvsMoved of another ref", ErrEvsStatementRefused)
+	}
+	return boundary, nil
+}
+
+// Verifies a repo admin's Signed EvsMoved for repoId, when the signed body is the route's source of the ref id.
+func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*EvsMovedBoundary, error) {
 	signed, boundary, err := parseEvsMoved(signedBytes)
 	if err != nil {
 		return nil, err
 	}
-	if boundary.RepoId != repoId || boundary.RefId != refId {
-		return nil, fmt.Errorf("%w: an EvsMoved of another repo or ref", ErrEvsStatementRefused)
+	if boundary.RepoId != repoId {
+		return nil, fmt.Errorf("%w: an EvsMoved of another repo", ErrEvsStatementRefused)
+	}
+	if state == nil {
+		return nil, fmt.Errorf("%w: an EvsMoved with no destination state", ErrEvsNoConfig)
 	}
 	repo := state.Repo(repoId)
 	if repo == nil || !evsRepoAdmin(state, repo, boundary.SignerId) {

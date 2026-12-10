@@ -130,6 +130,8 @@ type SidecarMigrationRepo struct {
 	Admin         bool                 `json:"admin"`
 	AdminDeviceId *Id                  `json:"admin_device_id,omitempty"`
 	Step          SidecarMigrationStep `json:"step"`
+	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
+	BoundaryFiled bool `json:"boundary_filed,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
 	MismatchKey string `json:"mismatch_key,omitempty"`
 	Error       string `json:"error,omitempty"`

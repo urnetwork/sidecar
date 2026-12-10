@@ -16,9 +16,8 @@
 //	repo     no projection's RepoDelete is read: the arrival is placed only for a repo the destination's projection
 //	         holds a RepoCreate of (in a merge, once the driver has filed it, §7.9's merge row), and a deleted repo's
 //	         migration is the migration engine's, which places it arriving and deletes it again by its own row
-//	moved    field 8, a merge's Signed EvsMoved for one ref (11.13.1's boundary row), answers 400 INVALID, refusing
-//	         nothing: its codec and its verification are the merge's (storage-migrate-engine), not built here, so the
-//	         call fails closed
+//	moved    field 8 carries one repo admin's Signed EvsMoved (11.13.1's boundary row), filed over the arriving copy's
+//	         current head for that migration
 //
 // Everything else is the re-seed mode's, its checks and its records (reseed.go's file header): 5a, the fence, the
 // signature at the statement's own auth pin, the refs table, the pins never falling below the head's, 5e to 5h, and
@@ -27,7 +26,10 @@
 package evsservice
 
 import (
+	"bytes"
 	"net/http"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -73,12 +75,17 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	if !request.ReadMessage(body, self.settings.ReseedBodyMaxByteCount) {
 		return
 	}
-	if !self.migrateArriving(request) {
+	repo := self.migrateArriving(request)
+	if repo == nil {
 		return
 	}
 	if len(body.GetMoved()) != 0 {
-		// the merge's EvsMoved: not built here, so the call fails closed, refusing nothing
-		request.Refuse(newEvsCheckRefusal(EvsCheckReasonInvalid, "a merge's EvsMoved, which this build does not take").Reply(sidecar.Id{}))
+		reseed := migrateReseedRequest(body)
+		if proto.Size(reseed) != 0 {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+		self.serveMovedStatement(request, repo, body.GetMoved())
 		return
 	}
 	reseedBody := migrateReseedRequest(body)
@@ -112,22 +119,47 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	}
 }
 
-// The take row's gate: repo/ read from the cluster, never the cache, arriving. false once it has answered: a placed
+// The take row's gate: repo/ read from the cluster, never the cache, arriving. Nil once it has answered: a placed
 // repo in another state its own refusal, an active one 404 NOT_FOUND.
-func (self *EvsEngine) migrateArriving(request *EvsRequest) bool {
+func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObject {
 	read, err := self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
 	if !self.answerTransition(request, err) {
-		return false
+		return nil
 	}
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
-		return true
+		return read.Object
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		// the destination holds the repo, and no arrival of it: the same-id rule's (§11.12) moves only what the
 		// destination lacks, by a write queue, never by this row
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
-		return false
+		return nil
 	}
 	request.RefuseRepo(repoStateRefusal(read.Object))
-	return false
+	return nil
+}
+
+// Verifies a signed boundary for this repo and migration before filing it over the arrived head.
+func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.EvsRepoObject, signed []byte) {
+	if self.settings.ReseedStatementMaxByteCount < len(signed) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	if self.deps.GateViews == nil {
+		request.Unavailable(nil)
+		return
+	}
+	view, answer := self.deps.GateViews.View(networkIdOf(request.Principal))
+	if answer != EvsAuthAllowed || view == nil {
+		request.Unavailable(nil)
+		return
+	}
+	boundary, err := sidecar.VerifyEvsMovedInRepo(view, signed, request.RepoId)
+	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), repo.GetMigrationId()) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	request.Note("migrate_moved")
+	request.NoteRefIds(boundary.RefId)
+	self.fileReseedStatement(request, boundary.RefId, boundary.Version, boundary.Chain, boundary.Signed)
 }

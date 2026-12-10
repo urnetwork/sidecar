@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -450,6 +451,50 @@ func TestStorageMigrateResumesAfterAKillAtEveryBarrier(t *testing.T) {
 			world.checkMoved(migration, migrateWorldPaths())
 		})
 	}
+}
+
+func TestStorageMigrateFilesMovedBeforeActivationAndResumes(t *testing.T) {
+	world := newMigrateWorld(t)
+	engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierActivate {
+			return sidecar.StorageMigrateKill(barrier)
+		}
+		return nil
+	})
+	sourceGenesis := sha256.Sum256([]byte("source Genesis"))
+	destinationGenesis := sha256.Sum256([]byte("destination Genesis"))
+	_, err := engine.Propose(world.ctx, &sidecar.StorageMigrationProposal{
+		MigrationId: world.migrationId, Reason: sidecar.SidecarMigrationUpgrade,
+		Source: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: sourceGenesis[:]},
+		Destinations: []sidecar.StorageStoreRef{{
+			Mode: sidecar.StorageModeIsland, HolderId: &world.holderId, GenesisSha256: destinationGenesis[:],
+		}},
+		Repos: []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId, Admin: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil ||
+		!strings.Contains(err.Error(), string(sidecar.StorageMigrateBarrierActivate)) {
+		t.Fatalf("the cut-over did not reach the activation barrier: %v", err)
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_MOVING {
+		t.Fatalf("the source before the free is %s", state)
+	}
+	client := world.migrateClient("r", world.destination, NewFakeStore().Root())
+	info, err := client.Repo(world.repoId).ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: "ledger/a"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boundary := client.MovedBoundary(world.repoId, info.RefId); boundary == nil ||
+		boundary.MigrationId != world.migrationId || !bytes.Equal(boundary.SourceGenesisSha256, sourceGenesis[:]) {
+		t.Fatalf("the activated repo did not carry its moved boundary: %+v", boundary)
+	}
+	migration, err := world.engine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
 }
 
 func TestStorageMigratePausesAtTheNextBarrierAndResumes(t *testing.T) {

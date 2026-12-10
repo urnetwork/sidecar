@@ -100,6 +100,7 @@ package evsservice
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -110,6 +111,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The route's template.
@@ -1183,31 +1185,36 @@ func (self *EvsEngine) serveReseedStatement(request *EvsRequest, body *protocol.
 		request.Refuse(newEvsCheckRefusal(EvsCheckReasonSignature, "a reseed's signature").Reply(sidecar.Id{}))
 		return
 	}
-	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, statement.RefId)
+	self.fileReseedStatement(request, statement.RefId, statement.Version, statement.Chain, statement.Bytes)
+}
+
+// Files the verified statement over the head it names, keeping any EvsMoved that already stands.
+func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id, version uint64, chain [sha256.Size]byte, signed []byte) {
+	head, err := self.heads.ReadCluster(request.Ctx, request.Cluster, request.RepoId, refId)
 	if err != nil {
 		request.Unavailable(nil)
 		return
 	}
-	if head.Absent() || head.Version() != statement.Version || !bytes.Equal(head.Head.GetChain(), statement.Chain[:]) {
+	if head.Absent() || head.Version() != version || !bytes.Equal(head.Head.GetChain(), chain[:]) {
 		// it names another head than the one evs serves, which no reader could accept it for
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 		return
 	}
-	grant, ok := self.admitOne(request, WriteOperationOverwrite, int64(len(statement.Bytes)))
+	grant, ok := self.admitOne(request, WriteOperationOverwrite, int64(len(signed)))
 	if !ok {
 		return
 	}
 	defer grant.Close()
-	key := ReseedKey(request.RepoId, statement.RefId)
-	barrierKey := barrierRefKey(request.RepoId, statement.RefId)
+	key := ReseedKey(request.RepoId, refId)
+	barrierKey := barrierRefKey(request.RepoId, refId)
 	for attempt := 0; attempt <= self.settings.ReseedStatementRetryCount; attempt += 1 {
 		testHookBarrier(BarrierReseedStatementPutBefore, barrierKey)
-		_, err := request.Cluster.PutIfNoneMatch(grant.Context(), key, statement.Bytes, nil)
+		_, err := request.Cluster.PutIfNoneMatch(grant.Context(), key, signed, nil)
 		testHookBarrier(BarrierReseedStatementPutAfter, barrierKey)
 		var unknown *sidecar.BlobUnknownError
 		switch {
 		case err == nil:
-			request.Reply(&protocol.EvsPushReply{Version: statement.Version})
+			request.Reply(&protocol.EvsPushReply{Version: version})
 			return
 		case errors.Is(err, sidecar.ErrBlobPrecondition), errors.As(err, &unknown):
 		default:
@@ -1228,18 +1235,30 @@ func (self *EvsEngine) serveReseedStatement(request *EvsRequest, body *protocol.
 			request.Unavailable(nil)
 			return
 		}
-		if bytes.Equal(stored, statement.Bytes) {
-			request.Reply(&protocol.EvsPushReply{Version: statement.Version})
+		if bytes.Equal(stored, signed) {
+			request.Reply(&protocol.EvsPushReply{Version: version})
+			return
+		}
+		if sidecar.EvsSignedIsMoved(stored) {
+			held, offered := &bridge.Signed{}, &bridge.Signed{}
+			if proto.Unmarshal(stored, held) == nil && proto.Unmarshal(signed, offered) == nil &&
+				held.GetType() == offered.GetType() && bytes.Equal(held.GetSignerId(), offered.GetSignerId()) &&
+				bytes.Equal(held.GetBody(), offered.GetBody()) {
+				// A retry may sign the same boundary again with a randomized signature.
+				request.Reply(&protocol.EvsPushReply{Version: version})
+				return
+			}
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 			return
 		}
 		// an earlier statement of the ref: the one naming the head evs serves now replaces it, since a reader accepts
 		// only that one
 		testHookBarrier(BarrierReseedStatementPutBefore, barrierKey)
-		_, err = request.Cluster.PutIfMatch(grant.Context(), key, object.Etag, statement.Bytes, nil)
+		_, err = request.Cluster.PutIfMatch(grant.Context(), key, object.Etag, signed, nil)
 		testHookBarrier(BarrierReseedStatementPutAfter, barrierKey)
 		switch {
 		case err == nil:
-			request.Reply(&protocol.EvsPushReply{Version: statement.Version})
+			request.Reply(&protocol.EvsPushReply{Version: version})
 			return
 		case errors.Is(err, sidecar.ErrBlobPrecondition), errors.As(err, &unknown), errors.Is(err, sidecar.ErrBlobNotFound):
 		default:

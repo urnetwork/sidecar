@@ -178,7 +178,7 @@ type readReply struct {
 	statements []*protocol.EvsReadStatement
 	behind     uint64
 	paths      []*protocol.EvsReadPathReply
-	// the ref's Signed EvsReseed, for a read whose pin is above the head (reseed.go); nil for every other read
+	// The ref's Signed EvsMoved, or its Signed EvsReseed if the head is below the reader's pin.
 	reseed []byte
 }
 
@@ -336,10 +336,11 @@ func (self *readAttempt) readAt() (*readReply, error) {
 		}
 		return reply, nil
 	}
-	if head.GetVersion() < self.body.GetPinVersion() {
+	statement := self.engine.readReseedStatement(self.ctx, self.cluster, self.repoId, self.refId)
+	if head.GetVersion() < self.body.GetPinVersion() || sidecar.EvsSignedIsMoved(statement) {
 		// a head below the reader's pin: the shorter history a site loss left, which the reader accepts only under
-		// the ref's Signed EvsReseed (§11.13; QD-725)
-		reply.reseed = self.engine.readReseedStatement(self.ctx, self.cluster, self.repoId, self.refId)
+		// the ref's Signed EvsReseed (§11.13; QD-725). A moved boundary travels with every nonempty head.
+		reply.reseed = statement
 	}
 	if err := self.readEntries(); err != nil {
 		return nil, err

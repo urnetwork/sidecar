@@ -977,7 +977,7 @@ func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *
 // does not verify is warned of and dropped: the history below it is then judged as any, and refuses where its pins
 // lie in another log.
 func (self *EvsClient) acceptMovedServed(repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply) {
-	if reply.reseed == nil || !evsSignedIsMoved(reply.reseed) {
+	if reply.reseed == nil || !EvsSignedIsMoved(reply.reseed) {
 		return
 	}
 	moved := reply.reseed
