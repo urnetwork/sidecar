@@ -211,10 +211,8 @@ type evsProvenanceReadFunction func(ctx context.Context, repo *EvsRepo, result *
 // the forwarding role's legs, where a read gives no provenance. Written only by init.
 var evsProvenanceRead evsProvenanceReadFunction
 
-// The cache of a store another device holds (§11.11's cache row; D-EVS-76; evs_mirror_cache.go): a version a read
-// verified and reconstructed is kept with what its chain used, where the client's store is another device's. Behind
-// a seam, as the offline reads are, so that the forwarding role's legs, which reach no held store, link neither.
-type evsReadCacheFunction func(repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo)
+// Keeps a verified read with the chain it used, under the cache context captured before the read started.
+type evsReadCacheFunction func(result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo)
 
 // A pass of ReadHead or ReadVersion the store's holder did not answer (§11.11's offline row; evs_read_offline.go):
 // the version from the cache, as verified when fetched and as of the device's pins, else EVS_HOLDER_OFFLINE at once
@@ -225,7 +223,7 @@ type evsReadOfflineFunction func(ctx context.Context, repo *EvsRepo, refId Id, a
 // its init: nil on the forwarding role's legs and the js legs, where a read caches nothing and an offline holder's
 // error reaches the caller as it came. Written only by init.
 var (
-	evsReadCache   evsReadCacheFunction
+	evsReadCache   func(repo *EvsRepo) evsReadCacheFunction
 	evsReadOffline evsReadOfflineFunction
 )
 
@@ -902,6 +900,10 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	if err != nil {
 		return nil, err
 	}
+	var keep evsReadCacheFunction
+	if ruled == nil && evsReadCache != nil {
+		keep = evsReadCache(self)
+	}
 	result, err := self.read(ctx, refId, []string{args.Path}, args.Version, fresh)
 	if err != nil {
 		return nil, err
@@ -947,9 +949,8 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 		}
 		info.Path = args.Path
 		info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
-		if ruled == nil && evsReadCache != nil {
-			// before the read's objects close: a version a prefix rule shows is the walk's, never cached
-			evsReadCache(self, result, verified, args, info)
+		if keep != nil {
+			keep(result, verified, args, info)
 		}
 		return info, nil
 	}
@@ -973,8 +974,8 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	info.Mode, info.GitOid, info.Size = fields.GetMode(), oid, fields.GetSize()
 	info.Path = args.Path
 	info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
-	if ruled == nil && evsReadCache != nil {
-		evsReadCache(self, result, verified, args, info)
+	if keep != nil {
+		keep(result, verified, args, info)
 	}
 	return info, nil
 }
