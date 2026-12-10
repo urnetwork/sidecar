@@ -22,6 +22,7 @@ func (self *Sidecar) EvsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 	return self.evsClientArgs(gkm, config, fileStatement, nil)
 }
 
+// Builds EVS args from the active store, or from a handle the caller already uses for the log.
 func (self *Sidecar) evsClientArgs(gkm GkmClient, config EvsConfigFunction, fileStatement EvsFileStatementFunction, handle *StorageStoreHandle) (*EvsClientArgs, error) {
 	networkId := self.enrolledNetworkId()
 	if networkId == nil {

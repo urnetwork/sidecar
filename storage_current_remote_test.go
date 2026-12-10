@@ -65,6 +65,7 @@ type storageCurrentRemoteTestHolder struct {
 	conns []net.Conn
 }
 
+// Opens the test holder's HTTP listener and hint router.
 func newStorageCurrentRemoteTestHolder(t testing.TB, handler http.Handler) *storageCurrentRemoteTestHolder {
 	t.Helper()
 	settings := DefaultStorageHintRouterSettings()
@@ -116,6 +117,7 @@ func (self *storageCurrentRemoteTestHolder) remoteDial(checked *StorageHolder) S
 	return self.dial
 }
 
+// Opens a local pipe and serves HTTP or hints after verifying the opening frame.
 func (self *storageCurrentRemoteTestHolder) dial(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 	defer func() {
 		select {
@@ -241,6 +243,7 @@ func (self *storageCurrentRemoteTestHolder) awaitServed(t *testing.T, clock *evs
 	}
 }
 
+// Allows new streams after the holder went away.
 func (self *storageCurrentRemoteTestHolder) comeBack() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -324,6 +327,7 @@ func storageCurrentRemoteTestUse(t *testing.T, test *evsTestClient, device *Side
 	return handle
 }
 
+// A typed refusal through either facade can move the selection only where the tier permits it.
 func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) {
 	evsMoved, err := proto.Marshal(&protocol.EvsRefusalReply{
 		Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED,
@@ -398,6 +402,7 @@ func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) 
 	}
 }
 
+// A delayed response from the previous handle leaves the current selection in place.
 func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
@@ -456,6 +461,7 @@ func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *test
 	}
 }
 
+// The standing follower follows a replacement holder only under its existing signed Genesis.
 func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 	signedGenesis := []byte("synthetic signed Genesis")
 	genesis := bridge.GenesisChain(signedGenesis)
@@ -511,6 +517,7 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 	}
 }
 
+// A verified join invalidates the first-use Genesis still in flight from the old store.
 func TestStorageCurrentRemoteFirstUseRejectsGenesisFromBeforeJoin(t *testing.T) {
 	owner := testConfigDevice{sidecarId: NewId(), memberId: NewId(), key: testConfigDeviceKey("first-use storage test")}
 	network := &testConfigNet{t: t}
@@ -641,6 +648,7 @@ func TestStorageCurrentRemoteFirstUseAnchorKeepsItsEnrollment(t *testing.T) {
 	}
 }
 
+// Checks the paid hosted destination's Genesis before following its log or writing a base.
 func TestStorageCurrentRemoteFollowerProbesHostedGenesisBeforeRebinding(t *testing.T) {
 	for _, matched := range []bool{true, false} {
 		name := "matching log"
@@ -745,6 +753,7 @@ func storageCurrentRemoteTestCloseIdle(handle *StorageStoreHandle) {
 	handle.Evs().Transport.(interface{ CloseIdleConnections() }).CloseIdleConnections()
 }
 
+// Member EVS reads over the peer-authenticated store use no bearer token.
 func TestStorageCurrentRemoteReadsOverEvsStoreWithNoToken(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "docs/a.txt", content: []byte("first")})
@@ -858,6 +867,7 @@ func storageCurrentRemoteTestAlarms(reader *evsTestClient) []string {
 	return alarms
 }
 
+// The same EVS checks reject forged entries, heads and content over the remote transport.
 func TestStorageCurrentRemoteRefusesWhatHostedEvsRefuses(t *testing.T) {
 	lie := func(world *evsTestWorld, tell func()) {
 		world.stateLock.Lock()
@@ -992,6 +1002,7 @@ func TestStorageCurrentRemoteRefusesWhatHostedEvsRefuses(t *testing.T) {
 	}
 }
 
+// A member sends its signed EVS push through the holder transport.
 func TestStorageCurrentRemotePushesOverEvsStore(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	holder := newStorageCurrentRemoteTestHolder(t, writer.server)
@@ -1059,6 +1070,7 @@ func TestStorageCurrentRemotePushesOverEvsStore(t *testing.T) {
 	}
 }
 
+// EVS, GKM and log requests report the holder offline and recover after it returns.
 func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
@@ -1202,6 +1214,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	}
 }
 
+// The holder's hints reach the member generation and refresh its subscription leases.
 func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	world := newEvsTestWorld(t)
 	leases := newEvsTestLeases(world)
@@ -1386,6 +1399,7 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	}
 }
 
+// The dial carries a verified Genesis from the selected store or the existing enrollment anchor.
 func TestStorageCurrentRemoteDialsOnlyUnderAGenesisItTrusts(t *testing.T) {
 	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
 	instance, _, _ := enrolledInstance(t)

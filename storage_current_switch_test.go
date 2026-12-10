@@ -78,6 +78,7 @@ type storageCurrentTestHeard struct {
 	refs      []StorageStoreRef
 }
 
+// Records each store selection the device announces.
 func (self *storageCurrentTestHeard) listen(sidecar *Sidecar) {
 	sidecar.AddStoreListener(func(handle *StorageStoreHandle) {
 		self.stateLock.Lock()
@@ -86,6 +87,7 @@ func (self *storageCurrentTestHeard) listen(sidecar *Sidecar) {
 	})
 }
 
+// Returns a copy of the recorded selections.
 func (self *storageCurrentTestHeard) heard() []StorageStoreRef {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -100,6 +102,7 @@ func storageCurrentTestIs(ref StorageStoreRef, mode StorageMode, holderId *Id) b
 	return holderId == nil || *ref.HolderId == *holderId
 }
 
+// Exercises the store tracker rules for a plain refresh.
 func TestStorageCurrentSwitchRefreshMovesNoStore(t *testing.T) {
 	self, holder, other := evsTestId("this device"), evsTestId("holder"), evsTestId("another holder")
 	hosted := StorageStoreRef{Mode: StorageModeHosted}
@@ -152,6 +155,7 @@ func TestStorageCurrentSwitchRefreshMovesNoStore(t *testing.T) {
 	}
 }
 
+// A new designation or tier changes Current while clients stay on InUse.
 func TestStorageCurrentSwitchADesignationOrATierMovesCurrentAlone(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
@@ -194,6 +198,7 @@ func TestStorageCurrentSwitchADesignationOrATierMovesCurrentAlone(t *testing.T) 
 	}
 }
 
+// The first known tier may replace a provisional hosted selection.
 func TestStorageCurrentSwitchFirstKnownModeReplacesHostedForWantOfAnAnswer(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	deviceId := NewId()
@@ -290,6 +295,7 @@ func TestStorageCurrentSwitchQuotaKeepsInUseAcrossRestart(t *testing.T) {
 	}
 }
 
+// A verified join takes the named holder and its Genesis into use.
 func TestStorageCurrentSwitchJoinMovesInUseToTheDesignatedStore(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
@@ -378,6 +384,7 @@ func TestStorageCurrentSwitchJoinChecksTheVerifiedHolder(t *testing.T) {
 	}
 }
 
+// A refresh shares the publication lock with the join that selects a new Genesis.
 func TestStorageCurrentSwitchRefreshSerializesGenesisWithAJoin(t *testing.T) {
 	device, _ := newStorageCurrentTestSidecar(t)
 	device.RefreshCurrentStore()
@@ -422,6 +429,7 @@ func TestStorageCurrentSwitchRefreshSerializesGenesisWithAJoin(t *testing.T) {
 	}
 }
 
+// A local move keeps its existing selection open until completion.
 func TestStorageCurrentSwitchAMoveHoldsInUseUntilItsEnd(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
@@ -526,6 +534,7 @@ func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 	}
 }
 
+// A moved refusal must agree with every destination field the device can verify.
 func TestStorageCurrentSwitchFollowsMovedOnlyToTheNamedStore(t *testing.T) {
 	holderId, listed, zero := evsTestId("indexer"), evsTestId("a holder a listing claims"), Id{}
 	// with no designation the store in use is the one the tier names: whatever the answer names is followed nowhere,
@@ -620,11 +629,13 @@ type storageCurrentTestAnswer struct {
 	body   []byte
 }
 
+// Returns the configured status and response body.
 func (self *storageCurrentTestAnswer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	writer.WriteHeader(self.status)
 	writer.Write(self.body)
 }
 
+// Decodes only complete, typed EVS and authorization-log moved refusals.
 func TestStorageCurrentSwitchReadsTheClaimOfAMovedAnswer(t *testing.T) {
 	ctx := t.Context()
 	// evs's 409 MOVED names the destination's mode
