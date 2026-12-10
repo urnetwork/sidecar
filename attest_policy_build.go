@@ -18,7 +18,11 @@
 // search, services or support line; a provider or its custody; a revocation, or one withdrawn; and what leaves. The
 // builder refuses a version not above the last, a not_after past PolicyMaxLifetime from the signing (the staging
 // policy's StagingPolicyLifetime, §5.4's 7 days), a profile without a review record, and a disclosure whose fact
-// changed without its version raised, or whose version rose with no fact changed.
+// changed without its version raised, or whose version rose with no fact changed: among the facts, a TEE provider's
+// label moving between A1 and AP, which its disclosures state, and the external audit's pending line coming or going
+// (attest_policy_production_release.go). A production release's own rules, the operator's staging-only identifiers,
+// the approved display identities and the audit's line, are checked when a policy is signed (CheckSignable) and
+// published (CheckProductionRelease).
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -241,6 +245,11 @@ type ComputePolicyBuilderArgs struct {
 	Settings *ComputePolicyBuildSettings
 	// The staging policy's pipeline: the staging namespace, compute-policy-staging.json and its 7 days (D-ATTEST-8).
 	Staging bool
+	// What a production release's policy is held to beyond the pipeline's rules: the operator's staging-only
+	// identifiers, the approved display identities and the external audit's state (attest_policy_production_release.go).
+	// Nil keeps the pipeline's rules alone, as tests and fakes build; sidecarctl's production commands always give it.
+	// Staging ignores it.
+	ProductionRelease *ComputePolicyProductionRelease
 	// The release keys what comes back from signing is verified under. Nil takes this build's pins, ComputeReleaseKeys,
 	// as a device of this tree verifies: none until the key ceremony, so every check refuses. A test stands in its own.
 	ReleaseKeys []ssh.PublicKey
@@ -254,6 +263,8 @@ type ComputePolicyBuilder struct {
 	staging  bool
 	verifier *ComputePolicyVerifier
 	clock    Clock
+	// nil for staging's pipeline or a builder given no release
+	production *computePolicyProductionCheck
 }
 
 // A builder over args.
@@ -271,10 +282,11 @@ func NewComputePolicyBuilder(args *ComputePolicyBuilderArgs) *ComputePolicyBuild
 		namespace = ComputePolicyStagingNamespace
 	}
 	return &ComputePolicyBuilder{
-		settings: settings,
-		staging:  args.Staging,
-		verifier: newComputePolicyVerifier(settings.Attest, releaseKeys, namespace, args.Staging),
-		clock:    clockOrReal(args.Clock),
+		settings:   settings,
+		staging:    args.Staging,
+		verifier:   newComputePolicyVerifier(settings.Attest, releaseKeys, namespace, args.Staging),
+		clock:      clockOrReal(args.Clock),
+		production: newComputePolicyProductionCheck(args.ProductionRelease),
 	}
 }
 
@@ -662,7 +674,40 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			note("GPU %s revoked", serial)
 		}
 	}
+	if err := computePolicyCheckLabelMoves(policy, previous, changes); err != nil {
+		return nil, err
+	}
 	return notes, nil
+}
+
+// A TEE provider's label is a fact its disclosures state, in their header and summary (§2.8; DESIGN-SECOND-PASS entry
+// 10's <label> and <trusted>): a label that moved between A1 and AP from the policy before takes a new version of each
+// inference or enclave disclosure of the provider the policy carries, a fact change in the same change set.
+func computePolicyCheckLabelMoves(policy *ComputePolicy, previous *ComputePolicy, changes *ComputePolicyChangeSet) error {
+	if previous == nil {
+		return nil
+	}
+	for _, provider := range policy.Providers {
+		before := previous.Provider(provider.Id)
+		if before == nil || before.Label == provider.Label {
+			continue
+		}
+		for _, family := range []ComputeDisclosureFamily{ComputeDisclosureFamilyInference, ComputeDisclosureFamilyEnclave} {
+			id := string(family) + ":" + provider.Id
+			if policy.Disclosure(id) == nil {
+				continue
+			}
+			restated := slices.ContainsFunc(changes.Disclosures, func(change *ComputePolicyDisclosureChange) bool {
+				return change != nil && change.Change == ComputePolicyDisclosureFact && change.Disclosure != nil && change.Disclosure.Id == id
+			})
+			if !restated {
+				return computePolicyBuildError(errComputePolicyBuildDisclosure,
+					"provider %s's label moved from %s to %s, which %s states: a fact, so a new version of it in the same change set",
+					provider.Id, before.Label, provider.Label, id)
+			}
+		}
+	}
+	return nil
 }
 
 // Puts one disclosure's text, its version and revision held to what changed (§2.8): a fact change raises the version
@@ -714,6 +759,8 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 			return "", refuse("a change of its words takes revision %d, not %d", before.Revision+1, disclosure.Revision)
 		case computePolicyWordsEqual(disclosure.Locales, before.Locales):
 			return "", refuse("revision %d changes no word", disclosure.Revision)
+		case computePolicyCarriesAuditLine(disclosure) != computePolicyCarriesAuditLine(before):
+			return "", refuse("its words alone changed and the external audit's line came or went: the audit's state is a fact, so a new version")
 		}
 		disclosure.SinceMs = before.SinceMs
 		applied = fmt.Sprintf("disclosure %s: revision %d of version %d, its words alone changed", disclosure.Id, disclosure.Revision, disclosure.Version)
@@ -910,12 +957,13 @@ func computePolicyFillLists(value reflect.Value) {
 	}
 }
 
-// document parsed as every device parses it, once it is one the pipeline signs now: not past its not_after, nor past
-// the builder's lifetime from now, so no signature carries a policy further than §5.4 lets one go.
+// document parsed as every device parses it, once it is one the pipeline signs now: a production release's
+// (CheckProductionRelease) where the builder was given one, and not past its not_after, nor past the builder's lifetime
+// from now, so no signature carries a policy further than §5.4 lets one go.
 func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy, error) {
-	policy, err := parseComputePolicy(document, self.settings.Attest)
+	policy, err := self.CheckProductionRelease(document)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+		return nil, err
 	}
 	now := self.clock.Now()
 	lifetime := self.lifetime()
