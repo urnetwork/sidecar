@@ -97,6 +97,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -1140,11 +1141,46 @@ func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, sinc
 		route: "GET /gkm/groups/{group_id}/gen", method: http.MethodGet, path: path,
 		scopes: scopes, replyMaxByteCount: limit, retry: true,
 	}
+	if count > 0 {
+		_, raw, err := self.do(ctx, call)
+		if err != nil {
+			return nil, err
+		}
+		return decodeGkmMovedPage(raw, count)
+	}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
-	if count > 0 && count < len(reply.GetGenerations()) {
-		return nil, fmt.Errorf("%w: too many moved ladder statements", ErrGkmReplyInvalid)
+	return reply, nil
+}
+
+// Decodes at most count signed records, checking the count before allocating the next one.
+func decodeGkmMovedPage(raw []byte, count int) (*protocol.GkmGenerationsReply, error) {
+	reply := &protocol.GkmGenerationsReply{}
+	for len(raw) != 0 {
+		field, wire, tagBytes := protowire.ConsumeTag(raw)
+		if tagBytes < 0 {
+			return nil, ErrGkmReplyInvalid
+		}
+		raw = raw[tagBytes:]
+		if field != 1 {
+			valueBytes := protowire.ConsumeFieldValue(field, wire, raw)
+			if valueBytes < 0 {
+				return nil, ErrGkmReplyInvalid
+			}
+			raw = raw[valueBytes:]
+			continue
+		}
+		if wire != protowire.BytesType || count <= len(reply.GetGenerations()) {
+			return nil, ErrGkmReplyInvalid
+		}
+		body, valueBytes := protowire.ConsumeBytes(raw)
+		signed := &bridge.Signed{}
+		if valueBytes < 0 || proto.Unmarshal(body, signed) != nil {
+			return nil, ErrGkmReplyInvalid
+		}
+		reply.Generations = append(reply.Generations, signed)
+		raw = raw[valueBytes:]
 	}
 	return reply, nil
 }
