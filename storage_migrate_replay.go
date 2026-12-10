@@ -19,8 +19,8 @@
 //	          (KeepBoth) writes the source's newest beside it under its name suffixed with the source's, "report
 //	          (Pixel).txt", and goes on; a repo that extended the destination at its detection stops,
 //	          ErrStorageMergeConflict, which reopens it as diverged
-//	resume    a rerun finds a path the destination holds past the fork and matches its content to the source's
-//	          versions, newest first: one that matches is this replay's own, and it goes on after it
+//	resume    a rerun finds a path the destination holds past the fork and matches its content and mode to the
+//	          source's versions, newest first: one that matches is this replay's own, and it goes on after it
 //	versions  a version this device ignores under the repo's prefix rules, or one evs no longer serves, is passed
 //	          over, so the replay launders nothing a reader would refuse
 //
@@ -234,7 +234,7 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 		}
 		return 0, 0, true, nil
 	}
-	oid, err := storageMergeOid(ctx, args.Destination, ref.name, filePath, newest.Version)
+	held, err := storageMergeFileInfo(ctx, args.Destination, ref.name, filePath, newest.Version)
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -242,11 +242,11 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 		if later[i].Removed {
 			continue
 		}
-		sourceOid, err := storageMergeOid(ctx, args.Source, ref.name, filePath, later[i].Version)
+		source, err := storageMergeFileInfo(ctx, args.Source, ref.name, filePath, later[i].Version)
 		if err != nil {
 			return 0, 0, false, err
 		}
-		if sourceOid == oid {
+		if source.GitOid == held.GitOid && source.Mode == held.Mode {
 			return i + 1, newest.Version, false, nil
 		}
 	}
@@ -316,19 +316,12 @@ func storageMergeReadBlob(ctx context.Context, repo *EvsRepo, store SidecarStore
 	return blob, info, nil
 }
 
-// A file version's git blob oid as its verified read gives it, the content read and dropped: version 0 is the newest.
-func storageMergeOid(ctx context.Context, repo *EvsRepo, refName []byte, filePath string, version uint64) (EvsGitOid, error) {
-	var info *EvsFileInfo
-	var err error
+// A file version's verified metadata, discarding its content. Version 0 reads the head.
+func storageMergeFileInfo(ctx context.Context, repo *EvsRepo, refName []byte, filePath string, version uint64) (*EvsFileInfo, error) {
 	if version == 0 {
-		info, err = repo.ReadHead(ctx, &EvsReadArgs{RefName: refName, Path: filePath}, io.Discard)
-	} else {
-		info, err = repo.ReadVersion(ctx, &EvsReadArgs{RefName: refName, Path: filePath, Version: version}, io.Discard)
+		return repo.ReadHead(ctx, &EvsReadArgs{RefName: refName, Path: filePath}, io.Discard)
 	}
-	if err != nil {
-		return EvsGitOid{}, err
-	}
-	return info.GitOid, nil
+	return repo.ReadVersion(ctx, &EvsReadArgs{RefName: refName, Path: filePath, Version: version}, io.Discard)
 }
 
 // A path's name with the source's suffix before its extension, as a kept-both file is named: "notes/report.txt" with
@@ -343,7 +336,7 @@ func StorageMergeBesideName(filePath string, sourceLabel string) string {
 }
 
 // The source's version of filePath written beside the destination's under its suffixed name, create-only: a rerun
-// finds its own copy there by content; another file of that name refuses the merge.
+// finds its own copy there by content and mode; another file of that name refuses the merge.
 func storageMergeWriteBeside(ctx context.Context, args *StorageMergeArgs, refName []byte, filePath string, version uint64, result *StorageMergeResult) error {
 	if args.SourceLabel == "" {
 		return fmt.Errorf("%w: the source has no name to suffix a kept copy with", ErrStorageMergeRefused)
@@ -377,7 +370,7 @@ const (
 	storageMergeOther
 )
 
-// A create-only write of blob at filePath, judged by the content the destination then holds.
+// A create-only write of blob at filePath, judged by the content and mode the destination then holds.
 func storageMergeCreate(ctx context.Context, args *StorageMergeArgs, refName []byte, filePath string, blob BlobSource, info *EvsFileInfo, versioning string) (storageMergeOutcome, error) {
 	absent := uint64(0)
 	_, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{{
@@ -389,11 +382,11 @@ func storageMergeCreate(ctx context.Context, args *StorageMergeArgs, refName []b
 	if !storageMergeConflicted(err) {
 		return storageMergeOther, err
 	}
-	held, err := storageMergeOid(ctx, args.Destination, refName, filePath, 0)
+	held, err := storageMergeFileInfo(ctx, args.Destination, refName, filePath, 0)
 	if err != nil {
 		return storageMergeOther, err
 	}
-	if held == info.GitOid {
+	if held.GitOid == info.GitOid && held.Mode == info.Mode {
 		return storageMergeSame, nil
 	}
 	return storageMergeOther, nil

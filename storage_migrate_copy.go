@@ -36,7 +36,11 @@ func (self *storageMigrationRun) rename(ctx context.Context, repo *SidecarMigrat
 	if rename == nil {
 		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: no rename on this engine", ErrStorageMergeRefused))
 	}
-	return rename(ctx, self.migration.MigrationId, *self.migration.Destination, repo.RepoId, clash.KeepBothName)
+	err := rename(ctx, self.migration.MigrationId, *self.migration.Destination, repo.RepoId, clash.KeepBothName)
+	if errors.Is(err, ErrStorageMergeRefused) || errors.Is(err, ErrStorageMergeConflict) {
+		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, err)
+	}
+	return err
 }
 
 // The destination's arrival of the repo under the migration: a retry finds its own arrival and answers 200.

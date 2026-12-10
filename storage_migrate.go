@@ -124,6 +124,8 @@ const (
 	// A same-id repo's meeting judged again after its cut, which nothing past it takes, and its forks recorded
 	// (storage_migrate_clash.go's refork).
 	SidecarMigrationStepForked SidecarMigrationStep = "forked"
+	// A refused clash answer whose source still needs to be restored to active.
+	SidecarMigrationStepReopening SidecarMigrationStep = "reopening"
 )
 
 // The barriers a test stops a run at (§11.13.1's resume row): after the inventory, each copy, each verification,
@@ -142,6 +144,8 @@ const (
 	StorageMigrateBarrierDetect  StorageMigrateBarrier = "detect"
 	StorageMigrateBarrierResolve StorageMigrateBarrier = "resolve"
 	StorageMigrateBarrierMerge   StorageMigrateBarrier = "merge"
+	// After restoring the source to active and before recording completion of the reopen.
+	StorageMigrateBarrierReopen StorageMigrateBarrier = "reopen"
 )
 
 // One repo of a migration (§18's SidecarMigrationRepo).
@@ -960,7 +964,7 @@ func (self *storageMigrationRun) drive(ctx context.Context) error {
 		return self.save()
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case errors.Is(err, errStorageMigrateKill):
+	case errors.Is(err, errStorageMigrateKill), errors.Is(err, errStorageMigrateRestorePending):
 		return err
 	}
 	migration.State = SidecarMigrationFailed
@@ -1009,6 +1013,13 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			return err
 		}
 	}
+	for _, repo := range migration.Repos {
+		if repo.Step == SidecarMigrationStepReopening {
+			if err := self.restoreReopenedSource(ctx, repo); err != nil {
+				return err
+			}
+		}
+	}
 	// nothing moves while a detected clash waits (§18's Start)
 	if slices.ContainsFunc(migration.Clashes, func(clash *SidecarMigrationClash) bool { return clash.ClashId != nil && clash.Choice == "" }) {
 		migration.State = SidecarMigrationClashed
@@ -1034,10 +1045,6 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			}
 			var reopened *storageMigrateReopenError
 			if errors.As(err, &reopened) {
-				repo.Error = reopened.Error()
-				if err := self.save(); err != nil {
-					return err
-				}
 				continue
 			}
 			return err

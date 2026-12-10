@@ -27,7 +27,7 @@
 //	          the source lacks moves nothing. After the cut the meeting is judged again (refork) and recorded before
 //	          anything is written, so the replay's forks are the ones a kill resumes from
 //	reopen    an answer's effect that cannot be made, a merge that refuses or a keep both with no rename, reopens the
-//	          clash without that choice, the source moved back to active where the cut had taken it; a same-id repo
+//	          clash without that choice, then restores the source to active where the cut had taken it; a same-id repo
 //	          whose destination moved since its detection reopens as diverged, offering merge where its kind has one
 //
 // Incomplete: the chains compared are the stores' logs as served, each checked against its own head; neither log's
@@ -484,12 +484,13 @@ func storageMigrateSourceCut(step SidecarMigrationStep) bool {
 // See the file header's reopen row: repo's clash reopened without choice, the source back to active where the cut
 // took it; a same-id repo with no clash gets one, diverged where the destination moved since its detection.
 func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrationRepo, choice SidecarMigrationResolution, cause error) error {
-	if storageMigrateSourceCut(repo.Step) {
-		if err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
-			return err
-		}
+	restore := storageMigrateSourceCut(repo.Step)
+	if restore {
+		repo.Step = SidecarMigrationStepReopening
+	} else {
+		repo.Step = SidecarMigrationStepInventoried
 	}
-	repo.Step = SidecarMigrationStepInventoried
+	repo.Error = cause.Error()
 	migration := self.migration
 	clash := migration.clashOfRepo(repo.RepoId)
 	if clash == nil {
@@ -522,5 +523,28 @@ func (self *storageMigrationRun) reopen(ctx context.Context, repo *SidecarMigrat
 	if err := self.save(); err != nil {
 		return err
 	}
+	if restore {
+		if err := self.restoreReopenedSource(ctx, repo); err != nil {
+			return err
+		}
+	}
 	return &storageMigrateReopenError{err: cause}
+}
+
+// The refused answer is on disk, and resuming the run can finish restoring the source.
+var errStorageMigrateRestorePending = errors.New("storage: reopening the clash is incomplete")
+
+// Restores the source after a reopened clash. An abort retried under the same migration holds the source active.
+func (self *storageMigrationRun) restoreReopenedSource(ctx context.Context, repo *SidecarMigrationRepo) error {
+	if err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+		return fmt.Errorf("%w: %w", errStorageMigrateRestorePending, err)
+	}
+	if err := self.barrier(ctx, StorageMigrateBarrierReopen, repo.RepoId); err != nil {
+		return err
+	}
+	repo.Step = SidecarMigrationStepInventoried
+	if err := self.save(); err != nil {
+		return fmt.Errorf("%w: %w", errStorageMigrateRestorePending, err)
+	}
+	return nil
 }

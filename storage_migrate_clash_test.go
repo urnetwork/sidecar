@@ -561,6 +561,54 @@ func TestStorageMigrateClashRefusedMergeReopensWithoutIt(t *testing.T) {
 	}
 }
 
+// Restarting after the source was restored never reruns the refused merge.
+func TestStorageMigrateClashRestartsAfterRestoringTheSource(t *testing.T) {
+	test := newStorageClashTest(t)
+	test.merges = NewStorageMergeRegistry()
+	attempts := 0
+	test.merges.Register(protocol.RepoKind_REPO_KIND_GENERAL, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		attempts++
+		return nil, ErrStorageMergeRefused
+	})
+	notes := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
+	engine := test.engine()
+	test.propose(engine)
+	clash := storageClashTestClashOf(t, test.startClashed(engine), notes)
+	test.kill = StorageMigrateBarrierReopen
+	if _, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed); !errors.Is(err, errStorageMigrateKill) {
+		t.Fatalf("restoring the source: got %v, want a kill at the reopen barrier", err)
+	}
+
+	restarted := test.engine()
+	recorded, err := restarted.Get(test.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step := storageClashTestRepoOf(t, recorded, notes).Step; step != SidecarMigrationStepReopening {
+		t.Fatalf("repo step after the kill: %s", step)
+	}
+	if choice := storageClashTestClashOf(t, recorded, notes).Choice; choice != "" {
+		t.Fatalf("clash answer after the kill: %s", choice)
+	}
+	resumed, err := restarted.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if !errors.Is(err, ErrStorageClashOpen) || resumed.State != SidecarMigrationClashed {
+		t.Fatalf("resuming the reopened clash: %v, %v", resumed, err)
+	}
+	if attempts != 1 {
+		t.Fatalf("the refused merge ran %d times", attempts)
+	}
+	if calls := test.source.callsOf(notes.RepoId); !slices.Equal(calls, []string{
+		"move EVS_REPO_MOVING", "move EVS_REPO_ACTIVE", "move EVS_REPO_ACTIVE",
+	}) {
+		t.Fatalf("the source: %v", calls)
+	}
+	done, err := restarted.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationSkip), SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || done.Repos[0].Step != SidecarMigrationStepSkipped {
+		t.Fatalf("the skip: %v, %v", done, err)
+	}
+}
+
 // Keep both names the source's repo "<name> (<source>)" before its place, an import's source by its export's date;
 // an engine whose rename is gone by the effect reopens the clash without keep both.
 func TestStorageMigrateClashKeepBothRenamesBeforeItsPlace(t *testing.T) {
@@ -843,6 +891,36 @@ func TestStorageMigrateClashSameIdDivergedOffersMergeOrSkip(t *testing.T) {
 	storageSameIdRequire(t, test.destination, "notes/own.txt", "a file the destination made")
 	if calls := test.storageClashTest.source.callsOf(repo.RepoId); !slices.Equal(calls, []string{"move EVS_REPO_MOVING", "move EVS_REPO_MOVED"}) {
 		t.Fatalf("the source: %v", calls)
+	}
+}
+
+// Equal contents with different modes are distinct file versions when a same-id merge replays a clash.
+func TestStorageMigrateClashSameIdKeepsDifferingFileModes(t *testing.T) {
+	const filePath = "tool.sh"
+	const besidePath = "tool (Pixel).sh"
+	const script = "#!/bin/sh\n"
+	test := newStorageSameIdTest(t, map[string]string{filePath: "# original\n"})
+	_, err := test.source.repo.Write(t.Context(), &EvsWriteArgs{
+		Path: filePath, Content: strings.NewReader(script), Size: int64(len(script)), Mode: EvsGitModeExecutable,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.write(test.destination, filePath, []byte(script))
+	test.destination.server.know(besidePath)
+	engine := test.engine()
+	test.propose(engine)
+	migration := test.startClashed(engine)
+	clash := storageClashTestClashOf(t, migration, migration.Repos[0])
+	done, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone {
+		t.Fatalf("the merge: %v, %v", done, err)
+	}
+	for file, mode := range map[string]uint32{filePath: EvsGitModeFile, besidePath: EvsGitModeExecutable} {
+		got, info, err := test.destination.read(t, file)
+		if err != nil || string(got) != script || info.Mode != mode {
+			t.Fatalf("%s reads %q with metadata %+v, %v; wanted %q and mode %o", file, got, info, err, script, mode)
+		}
 	}
 }
 
