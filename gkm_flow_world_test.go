@@ -170,7 +170,7 @@ func (self *gkmFlowDevice) restart() {
 		Settings:   world.settings,
 		Clock:      world.clock,
 	}
-	if len(self.row.GetTagIds()) == 0 {
+	if len(self.row.GetTagIds()) == 0 && self.mls != nil {
 		args.Mls = self.mls
 	}
 	client, err := sidecar.NewGkmGroupClient(args)
