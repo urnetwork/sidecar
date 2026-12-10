@@ -162,6 +162,8 @@ type SidecarConfigFollowerArgs struct {
 	Settings *SidecarConfigFollowerSettings
 	// The host’s file client, used to bind record reads, receipts, writes and erasures before publishing the verified config.
 	RecordEvs func() (*EvsClient, error)
+	// The host's already-built key and file clients for HeadCheck. It reads from memory and does no I/O.
+	HeadCheckClients func() (*GkmGroupClient, *EvsClient)
 }
 
 // One network's config follower on its Sidecar (the file's comment).
@@ -803,6 +805,13 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		Settings:   settings,
 		beforeWork: self.sidecar.awaitWorkItem,
 	}
+	if clientArgs.ReportFork == nil && self.args.HeadCheckClients != nil {
+		clientArgs.ReportFork = func(fork HeadFork) {
+			if headCheckStoreMatches(storeRef, self.sidecar.headCheckStoreRef()) {
+				self.sidecar.reportHeadFork(fork)
+			}
+		}
+	}
 	if self.gkm != nil {
 		clientArgs.Gkm = self.gkm
 	}
@@ -874,6 +883,20 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		return nil, ErrSidecarClosed
 	}
 	return client, nil
+}
+
+// Reads the selected store without refreshing it or calling listeners from a HeadCheck source.
+func (self *Sidecar) headCheckStoreRef() StorageStoreRef {
+	tracker := self.storeTracker()
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	return tracker.inUse.clone()
+}
+
+// Compares the holder and verified genesis. A holder's name and the promotion of its own island leave its log intact.
+func headCheckStoreMatches(bound StorageStoreRef, current StorageStoreRef) bool {
+	return storageSameStore(bound, current) && (storageRefHosted(bound) ||
+		(len(bound.GenesisSha256) == sha256.Size && bytes.Equal(bound.GenesisSha256, current.GenesisSha256)))
 }
 
 // Waits until the log holds an entry, since no state before one admits anyone, and is at or past the anchor's head,

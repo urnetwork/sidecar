@@ -299,6 +299,16 @@ func (self *urNetworkClients) groupBuilt() <-chan struct{} {
 	return self.groupBuiltSignal
 }
 
+// The live clients the daemon's verified follower serves. HeadCheck can ask before either has been built.
+func (self *urNetworkClients) headCheckClients() (*sidecar.GkmGroupClient, *sidecar.EvsClient) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return nil, nil
+	}
+	return self.group, self.evs
+}
+
 // The network's GkmApi, gkm hint intake and key upkeep, built at the first call once the Sidecar knows its network and
 // identity. The upkeep publishes and renews the device's ReaderKey.
 func (self *urNetworkClients) intake() (*sidecar.GkmApi, *sidecar.GkmHints, error) {

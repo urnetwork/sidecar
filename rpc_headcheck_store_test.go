@@ -464,6 +464,38 @@ func TestHeadCheckStoreFollowerMustBeCurrent(t *testing.T) {
 	}
 }
 
+// Native hosts use the attached verified follower and its own file and group clients, without a member replica.
+func TestHeadCheckNativeStoreClientsFollowVerifiedConfig(t *testing.T) {
+	current := newTestConfigNet(t)
+	previous := newTestConfigNet(t)
+	running := &Sidecar{}
+	tracker := running.storeTracker()
+	holderId := NewId()
+	storeRef := StorageStoreRef{Mode: StorageModeIsland, HolderId: &holderId, GenesisSha256: current.log.State().genesisChain[:]}
+	tracker.inUse = storeRef
+	client := &ConfigClient{}
+	client.configLog.Store(current.log)
+	group := &GkmGroupClient{state: previous.log.State()}
+	evs := &EvsClient{}
+	follower := &SidecarConfigFollower{
+		args: &SidecarConfigFollowerArgs{
+			HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return group, evs },
+		},
+		state:          NewMonitorValue(SidecarConfigFollowerStanding),
+		client:         client,
+		clientStoreRef: storeRef,
+	}
+	running.configFollower.Store(follower)
+	sources := newPageWitnessSourcesAtStore(running, &storeRef)
+	if sources.auth() != client || sources.refs() != evs || sources.gens() != nil || sources.groups() != nil {
+		t.Fatal("the native witness disclosed a key head judged by a former log")
+	}
+	group.state = current.log.State()
+	if sources.gens() != group || sources.groups() != group {
+		t.Fatal("the native witness did not use the current log's key client")
+	}
+}
+
 // A new store has its own persisted stops. Returning to the first store picks up its earlier stop again.
 func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
@@ -507,5 +539,16 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	}
 	if err := witness.SealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
 		t.Fatalf("the first store's persisted fork was lost: %v", err)
+	}
+	// The same native component must leave existing hosted behavior in place after a return to hosted storage.
+	witness.localOnly = true
+	tracker.stateLock.Lock()
+	tracker.inUse = StorageStoreRef{Mode: StorageModeHosted}
+	tracker.stateLock.Unlock()
+	if _, err := witness.stopState(identity); !errors.Is(err, errPageWitnessNoReplica) {
+		t.Fatalf("the native witness attached to hosted storage: %v", err)
+	}
+	if err := witness.SealAllowed(groupId); err != nil {
+		t.Fatalf("the native store's stop reached hosted storage: %v", err)
 	}
 }

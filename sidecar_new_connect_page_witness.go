@@ -1,9 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// HeadCheck on ur.io's page Worker (§6.4, §18.8's identity row; owner decisions 129 and 794; HARN-M13-03): with a connect
-// client the page Worker answers HeadCheck and runs its rounds as any member device does, so its views are witnessed
-// and Status shows witnessed_at. pageWitness joins the transport (rpc_headcheck.go) to each client generation's
-// dispatcher, over one HeadStopState a network, which outlives the generations:
+// HeadCheck on the page Worker and native Community holders and devices (§6.4, §18.8's identity row). The witness
+// joins the selected store's HeadStopState to each active dispatcher and keeps it through client generation changes:
 //
 //	sources  the page's own member replica: the config client's log, its key client's generation and epoch pins, its
 //	         EvsClient's ref pins and its state's admissions, each read as a step asks, so a replica that opened again
@@ -76,13 +74,30 @@ func newPageWitnessSources(running *Sidecar) *pageWitnessSources {
 	return newPageWitnessSourcesAtStore(running, nil)
 }
 
-// Reads the standing replica, optionally restricted to the store this transport opened.
+// Reads the standing follower and its clients, optionally restricted to the store this transport opened.
 func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef) *pageWitnessSources {
-	followedReplica := func() (*ConfigClient, *MemberReplica) {
-		return running.followedReplica(boundStore)
+	follower := func() (*ConfigClient, *SidecarConfigFollower) {
+		return running.headCheckFollower(boundStore)
+	}
+	clients := func() (*GkmGroupClient, *EvsClient) {
+		config, followed := follower()
+		if config == nil || followed.args.HeadCheckClients == nil {
+			return nil, nil
+		}
+		group, evs := followed.args.HeadCheckClients()
+		if group != nil {
+			group.stateLock.Lock()
+			state := group.state
+			group.stateLock.Unlock()
+			// An earlier projection may still grant a peer access that the standing follower has withdrawn.
+			if state != config.State() {
+				group = nil
+			}
+		}
+		return group, evs
 	}
 	state := func() *ConfigState {
-		if config, _ := followedReplica(); config != nil {
+		if config, _ := follower(); config != nil {
 			return config.State()
 		}
 		return nil
@@ -90,26 +105,26 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 	return &pageWitnessSources{
 		storeRef: running.headCheckStoreRef,
 		auth: func() HeadCheckAuthSource {
-			if config, _ := followedReplica(); config != nil {
+			if config, _ := follower(); config != nil {
 				return config
 			}
 			return nil
 		},
 		gens: func() HeadCheckGenSource {
-			if _, replica := followedReplica(); replica != nil && replica.group != nil {
-				return replica.group
+			if group, _ := clients(); group != nil {
+				return group
 			}
 			return nil
 		},
 		groups: func() HeadCheckGroupSource {
-			if _, replica := followedReplica(); replica != nil && replica.group != nil {
-				return replica.group
+			if group, _ := clients(); group != nil {
+				return group
 			}
 			return nil
 		},
 		refs: func() HeadCheckRefSource {
-			if _, replica := followedReplica(); replica != nil && replica.evs != nil {
-				return replica.evs
+			if _, evs := clients(); evs != nil {
+				return evs
 			}
 			return nil
 		},
@@ -118,11 +133,11 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 			return pageWitnessPeer(state(), sidecarId)
 		},
 		groupRepo: func(groupId Id) (Id, bool) {
-			_, replica := followedReplica()
-			if replica == nil || replica.group == nil {
+			group, _ := clients()
+			if group == nil {
 				return Id{}, false
 			}
-			_, repoIds, heads := replica.group.heads()
+			_, repoIds, heads := group.heads()
 			for index, head := range heads {
 				if head.pins.groupId == groupId {
 					return repoIds[index], true
@@ -131,7 +146,7 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 			return Id{}, false
 		},
 		fork: func() *HeadFork {
-			config, _ := followedReplica()
+			config, _ := follower()
 			if config == nil {
 				return nil
 			}
@@ -150,25 +165,8 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 	}
 }
 
-// Reads the already selected store without refreshing it or calling listeners from a HeadCheck source.
-func (self *Sidecar) headCheckStoreRef() StorageStoreRef {
-	tracker := self.storeTracker()
-	tracker.stateLock.Lock()
-	defer tracker.stateLock.Unlock()
-	return tracker.inUse.clone()
-}
-
-// Compares store identity and genesis. A holder's name and the promotion of its own island do not change the log.
-func headCheckStoreMatches(bound StorageStoreRef, current StorageStoreRef) bool {
-	return storageSameStore(bound, current) && (storageRefHosted(bound) ||
-		(len(bound.GenesisSha256) == sha256.Size && bytes.Equal(bound.GenesisSha256, current.GenesisSha256)))
-}
-
-// The standing config client of the member replica this host opened, and the replica, whose key and file clients it set
-// before its follower started; nil for both while the config does not stand. Read through the config follower and never
-// through the Sidecar's replica lock: that lock is held for as long as a replica takes to open or to close, and
-// HeadCheck's reads must not wait, least of all a read the close itself waits on.
-func (self *Sidecar) followedReplica(boundStore *StorageStoreRef) (*ConfigClient, *MemberReplica) {
+// Returns the follower only when it has verified the selected log. A source never waits on a host's replica lock.
+func (self *Sidecar) headCheckFollower(boundStore *StorageStoreRef) (*ConfigClient, *SidecarConfigFollower) {
 	follower := self.ConfigFollower()
 	if follower == nil {
 		return nil, nil
@@ -177,13 +175,12 @@ func (self *Sidecar) followedReplica(boundStore *StorageStoreRef) (*ConfigClient
 	config, storeRef := follower.client, follower.clientStoreRef
 	standing := follower.state.Value() == SidecarConfigFollowerStanding
 	follower.stateLock.Unlock()
-	replica, _ := follower.Heads().(*MemberReplica)
 	currentStore := self.headCheckStoreRef()
-	if !standing || config == nil || replica == nil || !headCheckStoreMatches(storeRef, currentStore) ||
+	if !standing || config == nil || !headCheckStoreMatches(storeRef, currentStore) ||
 		(boundStore != nil && !headCheckStoreMatches(*boundStore, currentStore)) {
 		return nil, nil
 	}
-	return config, replica
+	return config, follower
 }
 
 var (
@@ -413,6 +410,8 @@ type pageWitness struct {
 	sidecar  *Sidecar
 	sources  *pageWitnessSources
 	settings *PageWitnessSettings
+	// Native hosts add this witness for local stores. The page also uses it for hosted networks.
+	localOnly bool
 
 	// each generation joined, which close joins
 	workers sync.WaitGroup
@@ -585,6 +584,9 @@ func (self *pageWitness) stopState(identity *SidecarIdentity) (*HeadStopState, e
 	sources := self.sources
 	if self.sources.storeRef != nil {
 		storeRef = self.sources.storeRef()
+		if self.localOnly && storageRefHosted(storeRef) {
+			return nil, errPageWitnessNoReplica
+		}
 		if !storageRefHosted(storeRef) && len(storeRef.GenesisSha256) != sha256.Size {
 			return nil, errPageWitnessNoReplica
 		}
@@ -721,7 +723,16 @@ func (self *pageWitness) currentStop() (stop *HeadStopState, stale bool) {
 		}
 		return self.stop, self.stopStore
 	}()
-	if stop != nil && (stop.ctx.Err() != nil || (self.sources.storeRef != nil && !headCheckStoreMatches(storeRef, self.sources.storeRef()))) {
+	if self.sources.storeRef != nil {
+		currentStore := self.sources.storeRef()
+		if self.localOnly && storageRefHosted(currentStore) {
+			return nil, false
+		}
+		if stop != nil && !headCheckStoreMatches(storeRef, currentStore) {
+			return nil, true
+		}
+	}
+	if stop != nil && stop.ctx.Err() != nil {
 		return nil, true
 	}
 	return stop, false
