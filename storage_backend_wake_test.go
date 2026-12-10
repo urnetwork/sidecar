@@ -319,7 +319,7 @@ func TestStorageWakeRevalidatesBatchedAndRetriedEvsHints(t *testing.T) {
 				return true
 			}
 			clients := storageWakeTestClients(reconnected, expiring, stillAsleep)
-			if err := world.push.HintEvs(t.Context(), clients, hint, hasLiveLease); err != nil {
+			if err := world.push.HintEvs(t.Context(), clients, hint, leases, hasLiveLease); err != nil {
 				t.Fatal(err)
 			}
 			wait := storageWakeTestTimer(t, world.clock)
@@ -395,7 +395,8 @@ func TestStorageWakeRetainsALiveLeaseAfterRouterEviction(t *testing.T) {
 	hasLiveLease := func(_ context.Context, clientId sidecar.Id, sidecarId sidecar.Id) bool {
 		return clientId == peer.ClientId && sidecarId == peer.SidecarId
 	}
-	if err := world.push.HintEvs(t.Context(), storageWakeTestClients(peer), hint, hasLiveLease); err != nil {
+	origins := map[sidecar.Id]sidecar.Id{peer.ClientId: peer.SidecarId}
+	if err := world.push.HintEvs(t.Context(), storageWakeTestClients(peer), hint, origins, hasLiveLease); err != nil {
 		t.Fatal(err)
 	}
 	wait := storageWakeTestTimer(t, world.clock)
@@ -410,6 +411,31 @@ func TestStorageWakeRetainsALiveLeaseAfterRouterEviction(t *testing.T) {
 	storageWakeTestAwait(t, world.wake, "the live lease's wake", func(stats sidecar.StorageWakeStats) bool {
 		return stats.ItemCount == 1
 	})
+}
+
+// Both caches can forget an idle subscriber before a new commit. The authoritative lease still names its sidecar.
+func TestStorageWakeUsesTheLeaseOriginAfterBothCachesForgetTheClient(t *testing.T) {
+	api := &storageWakeTestApi{}
+	world := storageWakeTestNew(t, api, func(hints *sidecar.SidecarStorageHintsSettings) {
+		hints.WakeTargetMaxCount = 1
+	})
+	networkId := sidecar.NewId()
+	peer := world.asleep(t, world.push.OpenStream, networkId)
+	world.asleep(t, world.push.OpenStream, networkId)
+	world.routerForgets(t, 2)
+	origins := map[sidecar.Id]sidecar.Id{peer.ClientId: peer.SidecarId}
+	hasLiveLease := func(_ context.Context, clientId sidecar.Id, sidecarId sidecar.Id) bool {
+		return origins[clientId] == sidecarId
+	}
+	hint := storageTestHint(sidecar.PushTopicEvs(sidecar.NewId()), 4, "delta")
+	if err := world.push.HintEvs(t.Context(), storageWakeTestClients(peer), hint, origins, hasLiveLease); err != nil {
+		t.Fatal(err)
+	}
+	world.sendBatch(t, 1)
+	items := api.call(t, 0)
+	if len(items) != 1 || items[0].SidecarId != peer.SidecarId {
+		t.Fatalf("the forgotten subscriber's wake: %+v", items)
+	}
 }
 
 // A 429 that names no wait waits the rate limit interval; a call that fails any other way waits the retry interval,

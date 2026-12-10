@@ -607,11 +607,11 @@ func TestHintsCoalesceToTheHighestSequence(t *testing.T) {
 
 	// the repo's first hint goes at once and opens the interval
 	notifier.outcomes = host.Metrics.Counter("urnetwork_evs_head_hints_total", "Hint outcomes", "result")
-	notifier.send(repoId, networkId, hint(1), []sidecar.Id{firstClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(1), map[sidecar.Id]sidecar.Id{firstClientId: firstClientId}, clock.Now())
 	requireHints(firstClientId, 1)
 	// sequence 3 arrives ahead of sequence 2
-	notifier.send(repoId, networkId, hint(3), []sidecar.Id{secondClientId}, clock.Now())
-	notifier.send(repoId, networkId, hint(2), []sidecar.Id{thirdClientId}, clock.Now().Add(-settings.HeadHintTarget))
+	notifier.send(repoId, networkId, hint(3), map[sidecar.Id]sidecar.Id{secondClientId: secondClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(2), map[sidecar.Id]sidecar.Id{thirdClientId: thirdClientId}, clock.Now().Add(-settings.HeadHintTarget))
 	requireHints(secondClientId)
 	requireHints(thirdClientId)
 	flush(2)
@@ -620,8 +620,8 @@ func TestHintsCoalesceToTheHighestSequence(t *testing.T) {
 	requireHints(thirdClientId, 3)
 
 	// in sequence order the later hint still takes the waiting one's place
-	notifier.send(repoId, networkId, hint(4), []sidecar.Id{secondClientId}, clock.Now())
-	notifier.send(repoId, networkId, hint(5), []sidecar.Id{thirdClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(4), map[sidecar.Id]sidecar.Id{secondClientId: secondClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(5), map[sidecar.Id]sidecar.Id{thirdClientId: thirdClientId}, clock.Now())
 	flush(3)
 	requireHints(firstClientId, 1)
 	requireHints(secondClientId, 3, 5)

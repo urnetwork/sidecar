@@ -390,6 +390,7 @@ func (self *StorageWake) putBackWithLock(keys []storageWakeKey, wakes []storageW
 // whose life is over (ClientIdleLifetime, an hour, which a lease may outlive). It keeps WakeTargetMaxCount of them,
 // the one named longest ago going first. A client none of the three has named is not woken, the holder knowing no
 // sidecar to ask api for: its next wake or resync covers it.
+// The EVS notifier supplies the original client and sidecar from the matching lease and bypasses these lookups.
 //
 // HintSidecars names the sidecar itself, so an evs hint through it wakes each sidecar no open stream serves, one no
 // stream has named among them. Lock order: this one's, never with the router's held.
@@ -510,22 +511,25 @@ func (self *StorageWakePush) keepTarget(clientId Id, sidecarId Id) {
 
 // See Push and the file header's pick.
 func (self *StorageWakePush) Hint(ctx context.Context, clientIds []connect.Id, hint *ClientHint) error {
-	return self.hint(ctx, clientIds, hint, nil)
+	return self.hint(ctx, clientIds, hint, nil, nil)
 }
 
-// Routes an EVS hint and uses the engine's current lease check on every wake attempt.
-func (self *StorageWakePush) HintEvs(ctx context.Context, clientIds []connect.Id, hint *ClientHint,
+// Routes an EVS hint using the matched leases' bindings and rechecks each lease on every wake attempt.
+func (self *StorageWakePush) HintEvs(ctx context.Context, clientIds []connect.Id, hint *ClientHint, origins map[Id]Id,
 	hasLiveLease func(context.Context, Id, Id) bool,
 ) error {
-	return self.hint(ctx, clientIds, hint, hasLiveLease)
+	return self.hint(ctx, clientIds, hint, origins, hasLiveLease)
 }
 
 // Routes a hint and queues its wake for each sleeping subscriber, if their sidecar is known.
-func (self *StorageWakePush) hint(ctx context.Context, clientIds []connect.Id, hint *ClientHint,
+func (self *StorageWakePush) hint(ctx context.Context, clientIds []connect.Id, hint *ClientHint, origins map[Id]Id,
 	hasLiveLease func(context.Context, Id, Id) bool,
 ) error {
-	// read before the router's call, which forgets the clients whose life is over
-	named := self.keepRouterTargets()
+	var named map[Id]Id
+	if origins == nil {
+		// Read before the router's call, which can forget idle clients.
+		named = self.keepRouterTargets()
+	}
 	if err := self.router.Hint(ctx, clientIds, hint); err != nil {
 		return err
 	}
@@ -533,6 +537,12 @@ func (self *StorageWakePush) hint(ctx context.Context, clientIds []connect.Id, h
 		return nil
 	}
 	for _, clientId := range self.router.streamlessClients(clientIds) {
+		if origins != nil {
+			if sidecarId, ok := origins[clientId]; ok {
+				self.queueWake(clientId, sidecarId, hint, hasLiveLease)
+			}
+			continue
+		}
 		sidecarId, ok := named[clientId]
 		if !ok {
 			sidecarId, ok = self.target(clientId)
@@ -571,10 +581,11 @@ func (self *StorageWakePush) queueWake(clientId Id, sidecarId Id, hint *ClientHi
 	self.wake.queueWake(sidecarId, hint.Topic, storageWakePending{
 		version: hint.Version,
 		stillNeeded: func(ctx context.Context) bool {
-			if hasLiveLease != nil && !hasLiveLease(ctx, clientId, sidecarId) {
-				return false
-			}
-			if !self.isWakeTarget(clientId, sidecarId) {
+			if hasLiveLease != nil {
+				if !hasLiveLease(ctx, clientId, sidecarId) {
+					return false
+				}
+			} else if !self.isWakeTarget(clientId, sidecarId) {
 				return false
 			}
 			currentEpoch, open := self.router.wakeStreamState(clientId, sidecarId)
