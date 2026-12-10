@@ -99,6 +99,8 @@ type budgetLedgerState struct {
 	Version int                  `json:"version"`
 	Tallies []*budgetLedgerTally `json:"tallies"`
 	Holds   []*budgetLedgerHold  `json:"holds"`
+
+	runBudget *budgetLedgerRunState
 }
 
 // A tally's key: its budget's and its window.
@@ -122,19 +124,20 @@ type BudgetLedger struct {
 
 	stateLock sync.Mutex
 	state     *budgetLedgerState
+	// Set only by the private owner of a V2 ledger. The floor comes from outside the ledger file.
+	runBudgetOwner       *budgetLedgerRunOwner
+	runBudgetNeedsCommit bool
+	// Set on an explicit private handoff. Every old alias shares this lock and fence.
+	runBudgetRetired bool
 }
 
 // The ledger its store holds, empty where it holds none; ErrBudgetLedgerUnreadable for a file that does not read,
 // which a caller refuses on rather than start from nothing, so no restart resets a tally.
 func NewBudgetLedger(args *BudgetLedgerArgs) (*BudgetLedger, error) {
-	if args == nil || args.Store == nil || args.Clock == nil {
-		return nil, errors.New("budget ledger: no store or clock")
+	ledger, err := newBudgetLedgerForStore(args)
+	if err != nil {
+		return nil, err
 	}
-	settings := args.Settings
-	if settings == nil {
-		settings = DefaultBudgetSettings()
-	}
-	ledger := &BudgetLedger{store: args.Store, settings: settings, clock: args.Clock}
 	state, err := ledger.load()
 	if err != nil {
 		return nil, err
@@ -143,20 +146,32 @@ func NewBudgetLedger(args *BudgetLedgerArgs) (*BudgetLedger, error) {
 	return ledger, nil
 }
 
-// The file as stored, or an empty ledger where there is none.
+// Sets up the common sealed file owner before choosing the format it may read.
+func newBudgetLedgerForStore(args *BudgetLedgerArgs) (*BudgetLedger, error) {
+	if args == nil || args.Store == nil || args.Clock == nil {
+		return nil, errors.New("budget ledger: no store or clock")
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultBudgetSettings()
+	}
+	return &BudgetLedger{store: args.Store, settings: settings, clock: args.Clock}, nil
+}
+
+// The legacy file as stored, or an empty legacy ledger where there is none.
 func (self *BudgetLedger) load() (*budgetLedgerState, error) {
-	reader, err := self.store.Open(budgetLedgerFileName)
+	data, err := self.readState()
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return &budgetLedgerState{Version: budgetLedgerVersion, Tallies: []*budgetLedgerTally{}, Holds: []*budgetLedgerHold{}}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBudgetLedgerUnreadable, err)
+		return nil, err
 	}
-	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, int64(self.settings.LedgerMaxByteCount)+1))
-	if err != nil || self.settings.LedgerMaxByteCount < len(data) {
-		return nil, fmt.Errorf("%w: the file does not read whole within its bound", ErrBudgetLedgerUnreadable)
-	}
+	return decodeBudgetLedgerLegacy(data)
+}
+
+// Decodes the legacy format with its existing rules.
+func decodeBudgetLedgerLegacy(data []byte) (*budgetLedgerState, error) {
 	state := &budgetLedgerState{}
 	if err := json.Unmarshal(data, state); err != nil || state.Version != budgetLedgerVersion {
 		return nil, fmt.Errorf("%w: the file is not version %d's", ErrBudgetLedgerUnreadable, budgetLedgerVersion)
@@ -170,33 +185,85 @@ func (self *BudgetLedger) load() (*budgetLedgerState, error) {
 	return state, nil
 }
 
+// Reads the complete sealed file before any format-specific parsing.
+func (self *BudgetLedger) readState() ([]byte, error) {
+	return readBudgetLedgerState(self.store, self.settings)
+}
+
+// Reads the sealed budget file within the existing component bound.
+func readBudgetLedgerState(store SidecarStore, settings *BudgetSettings) ([]byte, error) {
+	reader, err := store.Open(budgetLedgerFileName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBudgetLedgerUnreadable, err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, int64(settings.LedgerMaxByteCount)+1))
+	if err != nil || settings.LedgerMaxByteCount < len(data) {
+		return nil, fmt.Errorf("%w: the file does not read whole within its bound", ErrBudgetLedgerUnreadable)
+	}
+	return data, nil
+}
+
 // Writes state whole, then installs it. Under stateLock.
 func (self *BudgetLedger) save(state *budgetLedgerState) error {
-	data, err := json.Marshal(state)
+	var file any = state
+	if self.runBudgetOwner != nil {
+		if err := self.validateRunBudgetState(state); err != nil {
+			return err
+		}
+		file = budgetLedgerRunFile{budgetLedgerState: state, RunBudget: state.runBudget}
+	}
+	data, err := json.Marshal(file)
 	if err != nil {
 		return err
 	}
-	if self.settings.LedgerMaxByteCount < len(data) {
-		return fmt.Errorf("%w: the file would pass its bound", ErrBudgetLedgerFull)
-	}
-	writer, err := self.store.Create(budgetLedgerFileName)
+	committing, err := writeBudgetLedgerState(self.store, self.settings, data, self.runBudgetOwner != nil)
 	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
-		return err
-	}
-	if err := writer.Commit(); err != nil {
+		if committing {
+			// Directory sync can fail after rename. No later V2 write may replace that file from this snapshot.
+			self.runBudgetNeedsCommit = self.runBudgetOwner != nil
+		}
 		return err
 	}
 	self.state = state
+	self.runBudgetNeedsCommit = false
 	return nil
+}
+
+// Replaces the one sealed file. The result reports whether a commit was attempted, including an
+// uncertain rename followed by failed directory sync. V1 retains its existing writer behavior.
+func writeBudgetLedgerState(store SidecarStore, settings *BudgetSettings, data []byte, requireWhole bool) (bool, error) {
+	if settings.LedgerMaxByteCount < len(data) {
+		return false, fmt.Errorf("%w: the file would pass its bound", ErrBudgetLedgerFull)
+	}
+	writer, err := store.Create(budgetLedgerFileName)
+	if err != nil {
+		return false, err
+	}
+	defer writer.Close()
+	written, err := writer.Write(data)
+	if err != nil {
+		return false, err
+	}
+	if requireWhole && written != len(data) {
+		return false, io.ErrShortWrite
+	}
+	return true, writer.Commit()
 }
 
 // A deep copy of the state, which a change edits before it saves. Under stateLock.
 func (self *BudgetLedger) copyState() *budgetLedgerState {
-	state := &budgetLedgerState{Version: budgetLedgerVersion, Tallies: []*budgetLedgerTally{}, Holds: []*budgetLedgerHold{}}
+	state := &budgetLedgerState{Version: self.state.Version, Tallies: []*budgetLedgerTally{}, Holds: []*budgetLedgerHold{}}
+	if self.state.runBudget != nil {
+		runBudget := *self.state.runBudget
+		runBudget.Tallies = slices.Clone(runBudget.Tallies)
+		// Receipt paths are immutable and copied on return to the caller.
+		runBudget.Receipts = slices.Clone(runBudget.Receipts)
+		state.runBudget = &runBudget
+	}
 	for _, tally := range self.state.Tallies {
 		copied := *tally
 		state.Tallies = append(state.Tallies, &copied)
@@ -267,6 +334,9 @@ func (self *budgetLedgerState) check(budgets []*ComputeBudget, worstCase uint64,
 func (self *BudgetLedger) Check(budgets []*ComputeBudget, worstCase uint64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.runBudgetRetired || self.runBudgetNeedsCommit {
+		return ErrBudgetLedgerUnreadable
+	}
 	return self.state.check(budgets, worstCase, self.clock.Now())
 }
 
@@ -274,6 +344,9 @@ func (self *BudgetLedger) Check(budgets []*ComputeBudget, worstCase uint64) erro
 func (self *BudgetLedger) Room(budget *ComputeBudget) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.runBudgetRetired || self.runBudgetNeedsCommit {
+		return 0
+	}
 	if !budget.DeviceCounts {
 		return budget.CapNanoUsd
 	}
@@ -286,6 +359,9 @@ func (self *BudgetLedger) Room(budget *ComputeBudget) uint64 {
 func (self *BudgetLedger) Hold(callId Id, budgets []*ComputeBudget, worstCase uint64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.confirmRunBudgetState(); err != nil {
+		return err
+	}
 	now := self.clock.Now()
 	if err := self.state.check(budgets, worstCase, now); err != nil {
 		return err
@@ -338,6 +414,9 @@ func (self *BudgetLedger) Release(callId Id) error {
 func (self *BudgetLedger) end(callId Id, chargeNanoUsd *uint64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.confirmRunBudgetState(); err != nil {
+		return err
+	}
 	call := hex.EncodeToString(callId.Bytes())
 	index := slices.IndexFunc(self.state.Holds, func(hold *budgetLedgerHold) bool { return hold.Call == call })
 	if index < 0 {
