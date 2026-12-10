@@ -169,12 +169,13 @@ type sidecarDelegationAdmitArgs struct {
 // the Delegation's, and a row with no not_after. The signing seed is erased whatever the outcome; the caller keeps the
 // reader seed (keepDelegationReaderKey) and erases the bundle.
 func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed, error) {
-	bundle := args.bundle
-	if bundle == nil || args.identity == nil || args.delegation == nil || args.at == nil {
+	if args == nil || args.bundle == nil {
 		return nil, ErrSidecarDelegationAdmit
 	}
+	bundle := args.bundle
 	defer clear(bundle.DelegationSigningSeed)
-	if len(bundle.DelegationSigningSeed) != bridge.SigningKeySeedSize {
+	if args.identity == nil || args.delegation == nil || args.at == nil || args.random == nil ||
+		len(bundle.DelegationSigningSeed) != bridge.SigningKeySeedSize {
 		return nil, ErrSidecarDelegationAdmit
 	}
 	testHookSecret("delegation_signing_seed", bundle.DelegationSigningSeed)

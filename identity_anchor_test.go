@@ -195,7 +195,11 @@ func TestDelegationAdmitRefusals(t *testing.T) {
 	}
 
 	for name, edit := range map[string]func(args *sidecarDelegationAdmitArgs){
-		"ended": func(args *sidecarDelegationAdmitArgs) { args.delegation.EndedAt = 3 },
+		"no identity":   func(args *sidecarDelegationAdmitArgs) { args.identity = nil },
+		"no Delegation": func(args *sidecarDelegationAdmitArgs) { args.delegation = nil },
+		"no pin":        func(args *sidecarDelegationAdmitArgs) { args.at = nil },
+		"no randomness": func(args *sidecarDelegationAdmitArgs) { args.random = nil },
+		"ended":         func(args *sidecarDelegationAdmitArgs) { args.delegation.EndedAt = 3 },
 		"another id": func(args *sidecarDelegationAdmitArgs) {
 			id := sha256.Sum256(args.bundle.DelegationId)
 			args.delegation.DelegationId = id[:]
