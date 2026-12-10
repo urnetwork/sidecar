@@ -4,7 +4,7 @@
 
 package sidecar
 
-const supportLogRegistryVersionPrograms = 2
+const supportLogRegistryVersionPrograms = 3
 
 // The programs component.
 const SupportLogComponentPrograms SupportLogComponent = 31
@@ -26,6 +26,8 @@ const (
 	SupportLogCodeProgramsStandingStartNotCovered SupportLogCode = 31006
 	// programs.standing_lookup_uncertain, degraded: request
 	SupportLogCodeProgramsStandingLookupUncertain SupportLogCode = 31007
+	// programs.standing_read_failed, degraded: request
+	SupportLogCodeProgramsStandingReadFailed SupportLogCode = 31008
 )
 
 var supportLogRegistryPartPrograms = supportLogRegistryPart{
@@ -38,5 +40,6 @@ var supportLogRegistryPartPrograms = supportLogRegistryPart{
 		SupportLogCodeProgramsStandingStartUnproved:   {component: SupportLogComponentPrograms, name: "standing_start_unproved", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
 		SupportLogCodeProgramsStandingStartNotCovered: {component: SupportLogComponentPrograms, name: "standing_start_not_covered", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
 		SupportLogCodeProgramsStandingLookupUncertain: {component: SupportLogComponentPrograms, name: "standing_lookup_uncertain", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsStandingReadFailed:      {component: SupportLogComponentPrograms, name: "standing_read_failed", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
 	},
 }

@@ -32,7 +32,8 @@
 //	          (ProgramStandingWidens), and narrowing it needs none
 //	support   the support log (DESIGN-COMPUTE §28.7) takes the programs component's standing codes, each naming the
 //	          approval's request by token alone: a kind 29 waiting for a person, the schedule's version written or
-//	          found again, the effect held, a run's start that does not proceed, and a Lookup that cannot tell
+//	          found again, the effect held, a run's start that does not proceed, a failed vault read, and a Lookup
+//	          that cannot tell
 //
 // The schedule store, its triggers and the scheduler (PROG-M13-11) call Review, File and Check; the scheduled run's
 // start, channel 5's spend and the pause limit (PROG-M13-13) read the scope through its Covers methods. Until they
@@ -325,6 +326,12 @@ func (self *ProgramStanding) open() (*SidecarRecord, *ProgramStore, error) {
 		return nil, nil, err
 	}
 	return record, store, nil
+}
+
+// Records a failed vault read and keeps the error as the caller's answer.
+func (self *ProgramStanding) logReadFailure(approvalId Id, err error) error {
+	self.supportLog.Event(SupportLogCodeProgramsStandingReadFailed, SupportLogFieldRequest(approvalId.Bytes()))
+	return err
 }
 
 // Kind 29's title: the daemon's words around the person's name for the program.
@@ -711,25 +718,25 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	}
 	record, store, err := self.open()
 	if err != nil {
-		return nil, err
+		return nil, self.logReadFailure(approvalId, err)
 	}
 	refs, err := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
 		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
 		if !ok {
-			return nil, ErrProgramVaultUnavailable
+			return nil, self.logReadFailure(approvalId, ErrProgramVaultUnavailable)
 		}
 		versions, _, err := programScheduleVersions(ctx, record, vaultId)
 		if err != nil {
-			return nil, err
+			return nil, self.logReadFailure(approvalId, err)
 		}
 		if found := programScheduleFind(versions, actionId); found != nil {
 			self.supportLog.Event(SupportLogCodeProgramsStandingScheduleFound, SupportLogFieldRequest(approvalId.Bytes()),
 				SupportLogFieldEntry(found.entryId.Bytes()))
 			return []*RecordEntryRef{{LogId: vaultId, EntryId: found.entryId}}, nil
 		}
-		start, err := self.check(ctx, store, approval)
+		start, err := self.check(ctx, store, approvalId, approval)
 		if err != nil {
 			return nil, err
 		}
@@ -1014,9 +1021,9 @@ func (self *ProgramStanding) checkStart(ctx context.Context, approvalId Id, cano
 	}
 	_, store, err := self.open()
 	if err != nil {
-		return nil, err
+		return nil, self.logReadFailure(approvalId, err)
 	}
-	return self.check(ctx, store, approval)
+	return self.check(ctx, store, approvalId, approval)
 }
 
 // Why the schedule's version is not what the approval covers, empty where it is.
@@ -1045,11 +1052,11 @@ func programStandingCovers(approvalId Id, approval *ProgramStandingApproval, sch
 }
 
 // The history row of the file header for approval, over store.
-func (self *ProgramStanding) check(ctx context.Context, store *ProgramStore, approval *ProgramStandingApproval) (*ProgramStandingStart, error) {
+func (self *ProgramStanding) check(ctx context.Context, store *ProgramStore, approvalId Id, approval *ProgramStandingApproval) (*ProgramStandingStart, error) {
 	schedule := &approval.Schedule
 	view, err := store.standingView(ctx, schedule.ProgramId)
 	if err != nil {
-		return nil, err
+		return nil, self.logReadFailure(approvalId, err)
 	}
 	if reason := view.unproved(schedule.ProgramEntryId); reason != "" {
 		return &ProgramStandingStart{Verdict: ProgramStandingUnproved, Reason: reason}, nil

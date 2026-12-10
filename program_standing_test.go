@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -230,20 +231,25 @@ func (self *testStandingGate) spend(ctx context.Context, canonical []byte) conte
 	return sidecar.WithApprovalSpendForTest(ctx, &sidecar.ApprovalSpend{ApprovalId: self.approvalId, Action: bytes.Clone(canonical)})
 }
 
-// A support log that keeps each event's code for a standing test to read back, and passes each event on to next.
+type testStandingSupportEvent struct {
+	code   sidecar.SupportLogCode
+	fields []sidecar.SupportLogField
+}
+
+// A support log that keeps each event for a standing test to read back, and passes it on to next.
 type testStandingSupportLog struct {
 	stateLock sync.Mutex
-	written   []sidecar.SupportLogCode
+	written   []testStandingSupportEvent
 	// where each event goes on to, nil for nowhere
 	next sidecar.SupportLogWriter
 }
 
-// Keeps code and passes the event on.
+// Keeps the event and passes it on.
 func (self *testStandingSupportLog) Event(code sidecar.SupportLogCode, fields ...sidecar.SupportLogField) {
 	next := func() sidecar.SupportLogWriter {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.written = append(self.written, code)
+		self.written = append(self.written, testStandingSupportEvent{code: code, fields: slices.Clone(fields)})
 		return self.next
 	}()
 	if next != nil {
@@ -251,11 +257,21 @@ func (self *testStandingSupportLog) Event(code sidecar.SupportLogCode, fields ..
 	}
 }
 
-// The codes written so far, in order.
-func (self *testStandingSupportLog) codes() []sidecar.SupportLogCode {
+// The events written so far, in order.
+func (self *testStandingSupportLog) events() []testStandingSupportEvent {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.written)
+}
+
+// The codes written so far, in order.
+func (self *testStandingSupportLog) codes() []sidecar.SupportLogCode {
+	events := self.events()
+	codes := make([]sidecar.SupportLogCode, len(events))
+	for i, event := range events {
+		codes[i] = event.code
+	}
+	return codes
 }
 
 // Points the events on at next.
@@ -1098,9 +1114,10 @@ func testStandingSupportLogCanary(t *testing.T, log *sidecar.SupportLog) {
 
 // A standing approval driven through every code its component writes but standing_start_unproved
 // (TestStandingApprovalHoldsWhileHistoryUnproved's): filed and pending, approved and written, retried and found, a
-// run's start the approval does not cover, a Lookup with no spend, and, once the program changed, a paused start and a
-// later approval's held effect. texts[0], [4] and [7] to [10] name the program, the schedule and its scope, and
-// approvalIds[0] and [1] the approvals. Answers the codes the component wrote, each event also passed on to next.
+// run's start the approval does not cover, a Lookup with no spend, a read failure at start and during the effect,
+// and, once the program changed, a paused start and a later approval's held effect. texts[0], [4] and [7] to [10]
+// name the program, the schedule and its scope, and approvalIds[0] and [1] the approvals. Answers the codes the
+// component wrote, each event also passed on to next.
 func testStandingSupportLogDrive(t *testing.T, next sidecar.SupportLogWriter, texts []string, approvalIds []sidecar.Id) []sidecar.SupportLogCode {
 	t.Helper()
 	ctx := t.Context()
@@ -1138,6 +1155,28 @@ func testStandingSupportLogDrive(t *testing.T, next sidecar.SupportLogWriter, te
 	if outcome, err := world.standing.Lookup(ctx, review.Action.Bytes, key[:]); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
 		t.Fatalf("a Lookup with no spend: %+v, %v", outcome, err)
 	}
+	beforeReadFailures := len(world.log.events())
+	world.device.tap.setDown(true)
+	if start, err := world.standing.Check(ctx, approvalIds[0], review.Action.Bytes, schedule); start != nil || err != errTestRecordEvsDown {
+		t.Fatalf("a start whose program history cannot be read: %+v, %v", start, err)
+	}
+	world.gate.approvalId = approvalIds[1]
+	if filed, err := world.standing.File(ctx, review); filed != nil || err != errTestRecordEvsDown {
+		t.Fatalf("an effect whose vault cannot be read: %+v, %v", filed, err)
+	}
+	world.device.tap.setDown(false)
+	readFailures := world.log.events()[beforeReadFailures:]
+	if len(readFailures) != 2 {
+		t.Fatalf("got %d events for two vault read failures", len(readFailures))
+	}
+	for i, event := range readFailures {
+		wantFields := []sidecar.SupportLogField{sidecar.SupportLogFieldRequest(approvalIds[i].Bytes())}
+		if event.code != sidecar.SupportLogCodeProgramsStandingReadFailed || !reflect.DeepEqual(event.fields, wantFields) {
+			t.Errorf("vault read failure %d logged %v with %d fields, want a read failure with its request token", i, event.code, len(event.fields))
+		}
+	}
+	world.schedule(review.Approval.Schedule.ScheduleId)
+
 	world.edit(func(program *sidecar.Program) {
 		agent := program.Agents[0]
 		agent.Spec.Instructions = texts[0] + "\n"
@@ -1147,7 +1186,6 @@ func testStandingSupportLogDrive(t *testing.T, next sidecar.SupportLogWriter, te
 		start.Verdict != sidecar.ProgramStandingChanged {
 		t.Fatalf("a start after the change: %+v, %v", start, err)
 	}
-	world.gate.approvalId = approvalIds[1]
 	if _, err := world.standing.File(ctx, review); !errors.Is(err, sidecar.ErrSidecarEffectNotDone) {
 		t.Fatalf("a later approval of the earlier manifest: %v", err)
 	}
@@ -1155,7 +1193,7 @@ func testStandingSupportLogDrive(t *testing.T, next sidecar.SupportLogWriter, te
 }
 
 // The component writes its codes (DESIGN-COMPUTE §28.7) where a standing approval waits for a person, is written or
-// found again, is held, or does not start, and where a Lookup cannot tell, in the order they happen.
+// found again, is held, or does not start, where a vault read fails, and where a Lookup cannot tell, in order.
 func TestStandingApprovalWritesSupportLogCodes(t *testing.T) {
 	texts := []string{"Example", "", "", "", "ops@example.com", "", "", "Europe/Lisbon", "Laptop", "Described", "Tracker"}
 	codes := testStandingSupportLogDrive(t, nil, texts, []sidecar.Id{sidecar.NewId(), sidecar.NewId()})
@@ -1165,6 +1203,8 @@ func TestStandingApprovalWritesSupportLogCodes(t *testing.T) {
 		sidecar.SupportLogCodeProgramsStandingScheduleFound,
 		sidecar.SupportLogCodeProgramsStandingStartNotCovered,
 		sidecar.SupportLogCodeProgramsStandingLookupUncertain,
+		sidecar.SupportLogCodeProgramsStandingReadFailed,
+		sidecar.SupportLogCodeProgramsStandingReadFailed,
 		sidecar.SupportLogCodeProgramsStandingStartChanged,
 		sidecar.SupportLogCodeProgramsStandingEffectHeld,
 	}

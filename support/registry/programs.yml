@@ -1,5 +1,5 @@
 # programs owns identifiers 31000–31999. Bump version when adding definitions.
-version: 2
+version: 3
 
 codes:
   # standing approvals (program_standing.go): kind 29 filed and waiting for a person
@@ -16,3 +16,5 @@ codes:
   - {code: standing_start_not_covered, number: 31006, severity: degraded, fields: [request]}
   # kind 29's Lookup could not tell whether its effect happened
   - {code: standing_lookup_uncertain, number: 31007, severity: degraded, fields: [request]}
+  # the schedule effect or a run's start failed to read the vault
+  - {code: standing_read_failed, number: 31008, severity: degraded, fields: [request]}
