@@ -226,7 +226,8 @@ func (self *FakeApiSidecarHintRoute) read(writer http.ResponseWriter, request *h
 	return args, true
 }
 
-// Counts items against networkId's window, all or none: 0 when counted, else how long the window still runs, in ms.
+// Counts items against networkId's window, all or none. A late request cannot reset a newer window. Returns 0 when
+// counted or the wait until the next window in ms.
 func (self *FakeApiSidecarHintRoute) count(networkId sidecar.Id, items []*sidecar.SidecarHintItem) int64 {
 	nowMs := self.api.clock.Now().UnixMilli()
 	windowMs := self.settings.Window.Milliseconds()
@@ -234,6 +235,9 @@ func (self *FakeApiSidecarHintRoute) count(networkId sidecar.Id, items []*sideca
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	window := self.windows[networkId]
+	if window != nil && index < window.index {
+		return max(1, (index+1)*windowMs-nowMs)
+	}
 	if window == nil || window.index != index {
 		window = &fakeApiSidecarHintWindow{index: index}
 		self.windows[networkId] = window
