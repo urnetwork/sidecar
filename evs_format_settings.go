@@ -110,7 +110,7 @@ type EvsFormatSettings struct {
 func DefaultEvsFormatSettings() *EvsFormatSettings {
 	return &EvsFormatSettings{
 		StatementMaxByteCount:       4334,
-		LogPageMaxByteCount:         EvsLogPageMaxByteCount,
+		LogPageMaxByteCount:         290 * 1024,
 		FileBaseMaxLag:              63,
 		ReadMaxPathCount:            64,
 		PayloadMaxByteCount:         1024 * 1024,
