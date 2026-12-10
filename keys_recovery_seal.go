@@ -483,8 +483,8 @@ func openRecoveryBindBody(signedType bridge.SignedType, statementBytes []byte, c
 // Learns a binding of this device's member from its record, a RecoveryBind's or RecoveryRebind's statement bytes as
 // the log or the config head carries them, keeping its X-Wing public key for the sealer: what a device that did not
 // sign the binding runs for it, the sealer for each entry it applies and a reader of the config head for one filed
-// before this device followed the log. A binding of another member is ignored. An error leaves the key unknown, and
-// the sealer keeps no copy to a key it does not hold.
+// before this device followed the log. A binding of another member is ignored. Learning a key requires a verified
+// genesis signature. The sealer keeps no copy to a key it does not hold.
 func (self *Sidecar) LearnRecoveryBinding(signedType bridge.SignedType, statementBytes []byte) error {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -498,11 +498,11 @@ func (self *Sidecar) LearnRecoveryBinding(signedType bridge.SignedType, statemen
 	if own == nil || 0 < len(own.TagIds) {
 		return nil
 	}
-	var genesisSha256 []byte
-	if anchor, err := self.Anchor(); err == nil && anchor != nil {
-		genesisSha256 = anchor.GenesisSha256
+	anchor, err := self.Anchor()
+	if err != nil {
+		return fmt.Errorf("read the recovery binding's genesis anchor: %w", err)
 	}
-	memberId, keySha256, body, err := openRecoveryBindBody(signedType, statementBytes, self.configKeys(), identity.NetworkId, genesisSha256)
+	memberId, keySha256, body, err := openRecoveryBindBody(signedType, statementBytes, self.configKeys(), identity.NetworkId, anchor.GenesisSha256)
 	if err != nil {
 		return err
 	}
