@@ -44,7 +44,8 @@ func TestIslandBootstrapHandleNeverApi(t *testing.T) {
 	sidecar := newTestStorageSidecar(t, instance, thisId)
 	sidecar.sidecarApi = &SidecarApi{}
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
-	handle, island, err := sidecar.storageBootstrapHandle()
+	handle := sidecar.CurrentStore()
+	island, err := sidecar.storageBootstrapIsIsland(handle)
 	if err != nil || island || handle.Ref().Mode != StorageModeHosted {
 		t.Fatalf("pro: %v %t %v", handle, island, err)
 	}
@@ -54,12 +55,12 @@ func TestIslandBootstrapHandleNeverApi(t *testing.T) {
 
 	// Community with no service open: refused, and api's client is not answered in its place
 	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-	if handle, _, err := sidecar.storageBootstrapHandle(); !errors.Is(err, ErrStorageIslandNotOwn) || handle != nil {
-		t.Fatalf("an island with no service: %v %v", handle, err)
+	if _, err := sidecar.storageBootstrapIsIsland(sidecar.CurrentStore()); !errors.Is(err, ErrStorageIslandNotOwn) {
+		t.Fatalf("an island with no service: %v", err)
 	}
 	// a network store held elsewhere: no first use of this device's
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
-	if _, _, err := sidecar.storageBootstrapHandle(); !errors.Is(err, ErrStorageIslandNotOwn) {
+	if _, err := sidecar.storageBootstrapIsIsland(sidecar.CurrentStore()); !errors.Is(err, ErrStorageIslandNotOwn) {
 		t.Fatalf("a network store: %v", err)
 	}
 }
@@ -69,6 +70,7 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId := NewId()
 	sidecar := newTestStorageSidecar(t, instance, thisId)
+	sidecar.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
 	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	heard := []StorageStoreRef{}
 	remove := sidecar.AddStoreListener(func(handle *StorageStoreHandle) { heard = append(heard, handle.Ref()) })
@@ -77,7 +79,16 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 		t.Fatalf("before the genesis: %+v", ref)
 	}
 	chain := bytes.Repeat([]byte{0x14}, 32)
-	sidecar.storageIslandGenesisLanded(chain)
+	source, err := sidecar.firstUseStore(testNetworkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.trustFirstUseAtStore(source, chain, nil); err != nil {
+		t.Fatal(err)
+	}
+	if anchor, err := sidecar.Anchor(); err != nil || !bytes.Equal(anchor.GenesisSha256, chain) {
+		t.Fatalf("the island's enrollment anchor: %+v, %v", anchor, err)
+	}
 	_, inUse := sidecar.StorageStoreRefs()
 	if !bytes.Equal(inUse.GenesisSha256, chain) || inUse.HolderId == nil || *inUse.HolderId != thisId {
 		t.Fatalf("the island's store: %+v", inUse)
@@ -85,10 +96,35 @@ func TestIslandGenesisNamesTheStore(t *testing.T) {
 	if len(heard) != 1 || !bytes.Equal(heard[0].GenesisSha256, chain) {
 		t.Fatalf("listeners heard %+v", heard)
 	}
+	source, err = sidecar.firstUseStore(testNetworkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	newGenesis := bytes.Repeat([]byte{0x28}, 32)
+	target := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: newGenesis}
+	if _, err := sidecar.CompleteStoreMoveTo(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.trustFirstUseAtStore(source, chain, nil); !errors.Is(err, ErrStorageMoveUnnamed) {
+		t.Fatalf("a delayed bootstrap commit changed the selected hosted store: %v", err)
+	}
+	if _, inUse := sidecar.StorageStoreRefs(); !inUse.Equal(target) {
+		t.Fatalf("a delayed bootstrap commit replaced the verified selection: %+v", inUse)
+	}
 
-	other := newTestStorageSidecar(t, instance, NewId())
+	otherInstance, _, _ := enrolledInstance(t)
+	otherId := NewId()
+	other := newTestStorageSidecar(t, otherInstance, otherId)
+	other.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: otherId})
 	other.setStorageLimits(&QuotaLimits{Tier: "pro"})
-	other.storageIslandGenesisLanded(chain)
+	otherSource, err := other.firstUseStore(testNetworkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.trustFirstUseAtStore(otherSource, chain, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, inUse := other.StorageStoreRefs(); inUse.GenesisSha256 != nil {
 		t.Fatalf("a hosted device's store took an island genesis: %+v", inUse)
 	}
