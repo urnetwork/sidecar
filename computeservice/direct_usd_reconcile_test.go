@@ -259,6 +259,61 @@ func TestComputeDirectUsdReconcileCallAcrossMidnight(t *testing.T) {
 	}
 }
 
+// Provider ids must be unique across the day's bill and the records looked up for calls billed the next day.
+func TestComputeDirectUsdReconcileDuplicateProviderIdsAcrossMidnight(t *testing.T) {
+	world, day := newTestDirectUsdReconcileWorld(t)
+	world.fixture.clock.AdvanceTo(day.Add(24*time.Hour - 30*time.Second))
+	world.readBalance(1500 * testDirectUsdDollar)
+	world.unbilled = true
+	billed := world.callDay("billed-that-day", 1)[0]
+	lookedUp := world.callDay("billed-next-day", 6)
+	// The broker recorded an extra charge for a request whose usage is also needed to check another request's provider id.
+	world.charges.add(&ComputeDirectUsdCharge{
+		RequestId:   lookedUp[4],
+		Units:       world.units,
+		CostNanoUsd: world.servedNanoUsd,
+		StartTime:   world.fixture.clock.Now(),
+	})
+	bill := func(requestId operator.Id, providerRequestId string) {
+		world.provider.serve(&ComputeDirectUsdUsage{
+			RequestId:         requestId,
+			ProviderRequestId: providerRequestId,
+			State:             ComputeUsageFinished,
+			Units:             world.units,
+			ChargeNanoUsd:     world.servedNanoUsd,
+		}, world.fixture.clock.Now(), 1)
+	}
+	bill(billed, "test-provider-bill-and-lookup")
+	world.fixture.clock.AdvanceTo(day.Add(24*time.Hour + 30*time.Second))
+	bill(lookedUp[0], "test-provider-bill-and-lookup")
+	bill(lookedUp[1], "test-provider-two-lookups")
+	bill(lookedUp[2], "test-provider-two-lookups")
+	bill(lookedUp[3], "test-provider-also-charged-twice")
+	bill(lookedUp[4], "test-provider-also-charged-twice")
+	bill(lookedUp[5], "test-provider-unique")
+
+	world.fixture.clock.AdvanceTo(day.Add(48 * time.Hour))
+	result, err := world.reconciliation().Run(world.fixture.ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDuplicates := append([]operator.Id{billed}, lookedUp[:5]...)
+	if result.MatchedCount != 1 || !slices.Equal(result.DuplicateRequestIds, wantDuplicates) ||
+		len(result.MissingRequestIds) != 0 || len(result.MismatchedRequestIds) != 0 || len(result.UnchargedRequestIds) != 0 {
+		t.Fatalf("want duplicate requests %v and one match, got %+v", wantDuplicates, result)
+	}
+	if !slices.Equal(world.provider.lookups, lookedUp) {
+		t.Fatalf("looked up %v, want %v", world.provider.lookups, lookedUp)
+	}
+	if result.ChargeCount != 8 || result.BilledCount != 1 || result.BilledNanoUsd != world.servedNanoUsd ||
+		result.GapNanoUsd != -7*world.servedNanoUsd {
+		t.Fatalf("the day's statement and charge totals: %+v", result)
+	}
+	if !result.ReviewOpened || world.pages(ComputeAlarmDirectUsdReview) != 1 {
+		t.Fatalf("the day's review: %+v", result)
+	}
+}
+
 // What the reconciliation cannot read refuses: no usage source, a charges store that does not answer, a bill past its
 // bound; and the defaults configure nothing, so a run reads nothing.
 func TestComputeDirectUsdReconcileRefusesWhatItCannotRead(t *testing.T) {

@@ -8,8 +8,8 @@
 //	matched   a charge of the day whose request the bill holds once, finished, with the charge's tokens; a charge the
 //	          bill lacks is looked up by its request id, since the provider may bill it on the day next to it
 //	mismatch  a finished record whose tokens differ from the charge's: a review
-//	duplicate a request billed more than once, charged more than once, or billed under a provider id another request's
-//	          record carries: a review
+//	duplicate a request billed more than once, charged more than once, or sharing a provider id with another request
+//	          in the day's bill or the usage lookups: a review
 //	missing   a charged request the provider has no finished record of a day after it started: a page
 //	uncharged a request the provider billed that URnetwork never charged: a review
 //	gap       the bill's total less the day's charges' cost; past DayGapMaxBasisPoints of that cost, a review
@@ -276,9 +276,18 @@ func (self *ComputeDirectUsdReconcileDay) Run(ctx context.Context, day time.Time
 		return result, fmt.Errorf("compute direct usd: the bill holds more than %d records", maxCount)
 	}
 
-	// the bill, by request and by the provider's own id
+	// The bill and the lookups share an index by request and by the provider's own id.
 	requestIdRecords := map[operator.Id][]*ComputeDirectUsdUsage{}
 	providerRequestIdRequestIds := map[string]map[operator.Id]bool{}
+	indexRecord := func(record *ComputeDirectUsdUsage) {
+		requestIdRecords[record.RequestId] = append(requestIdRecords[record.RequestId], record)
+		if record.ProviderRequestId != "" {
+			if providerRequestIdRequestIds[record.ProviderRequestId] == nil {
+				providerRequestIdRequestIds[record.ProviderRequestId] = map[operator.Id]bool{}
+			}
+			providerRequestIdRequestIds[record.ProviderRequestId][record.RequestId] = true
+		}
+	}
 	for _, record := range billed {
 		if record == nil {
 			return result, errors.New("compute direct usd: the bill holds an empty record")
@@ -287,13 +296,7 @@ func (self *ComputeDirectUsdReconcileDay) Run(ctx context.Context, day time.Time
 		if record.State == ComputeUsageFinished {
 			result.BilledNanoUsd = computeTreasuryAdd(result.BilledNanoUsd, max(record.ChargeNanoUsd, 0))
 		}
-		requestIdRecords[record.RequestId] = append(requestIdRecords[record.RequestId], record)
-		if record.ProviderRequestId != "" {
-			if providerRequestIdRequestIds[record.ProviderRequestId] == nil {
-				providerRequestIdRequestIds[record.ProviderRequestId] = map[operator.Id]bool{}
-			}
-			providerRequestIdRequestIds[record.ProviderRequestId][record.RequestId] = true
-		}
+		indexRecord(record)
 	}
 	// every charge read, the day's edges included, by request; the day's own counted and summed
 	requestIdChargeCounts := map[operator.Id]int{}
@@ -308,38 +311,47 @@ func (self *ComputeDirectUsdReconcileDay) Run(ctx context.Context, day time.Time
 		}
 	}
 
+	// Collect the missing records before classifying any charge. A lookup can expose a duplicate of an earlier charge.
+	for _, charge := range charges {
+		if charge.StartTime.Before(dayStart) || !charge.StartTime.Before(dayEnd) {
+			continue
+		}
+		if _, indexed := requestIdRecords[charge.RequestId]; indexed {
+			continue
+		}
+		record, err := self.usage.RequestUsage(ctx, charge.RequestId)
+		if err != nil {
+			return result, err
+		}
+		if record == nil {
+			// Remember the empty lookup so a duplicate charge does not repeat it.
+			requestIdRecords[charge.RequestId] = nil
+			continue
+		}
+		if record.RequestId != charge.RequestId {
+			return result, fmt.Errorf("compute direct usd: the lookup of %s answered another request's record", charge.RequestId)
+		}
+		indexRecord(record)
+	}
+
 	judged := map[operator.Id]bool{}
 	for _, charge := range charges {
 		if charge.StartTime.Before(dayStart) || !charge.StartTime.Before(dayEnd) || judged[charge.RequestId] {
 			continue
 		}
 		judged[charge.RequestId] = true
-		if 1 < requestIdChargeCounts[charge.RequestId] {
-			result.DuplicateRequestIds = append(result.DuplicateRequestIds, charge.RequestId)
-			continue
-		}
 		records := requestIdRecords[charge.RequestId]
-		var record *ComputeDirectUsdUsage
-		switch len(records) {
-		case 0:
-			// billed on the day next to it, perhaps: the provider's own lookup says
-			record, err = self.usage.RequestUsage(ctx, charge.RequestId)
-			if err != nil {
-				return result, err
-			}
-			if record != nil && record.RequestId != charge.RequestId {
-				return result, fmt.Errorf("compute direct usd: the lookup of %s answered another request's record", charge.RequestId)
-			}
-		case 1:
-			record = records[0]
-		default:
+		if 1 < requestIdChargeCounts[charge.RequestId] || 1 < len(records) {
 			result.DuplicateRequestIds = append(result.DuplicateRequestIds, charge.RequestId)
 			continue
 		}
-		switch {
-		case record == nil || record.State != ComputeUsageFinished:
+		if len(records) == 0 || records[0].State != ComputeUsageFinished {
 			result.MissingRequestIds = append(result.MissingRequestIds, charge.RequestId)
-		case record.ProviderRequestId != "" && 1 < len(providerRequestIdRequestIds[record.ProviderRequestId]):
+			continue
+		}
+		record := records[0]
+		switch {
+		case 1 < len(providerRequestIdRequestIds[record.ProviderRequestId]):
 			result.DuplicateRequestIds = append(result.DuplicateRequestIds, charge.RequestId)
 		case !computeDirectUsdUnitsMatch(record.Units, charge.Units):
 			result.MismatchedRequestIds = append(result.MismatchedRequestIds, charge.RequestId)
