@@ -69,6 +69,13 @@ const (
 	SocketSystemPublishListenName = aclSystemPublishListen
 )
 
+// A peer the store refuses every route: another network's, a client naming none, a binding whose key is not its
+// admission's, or a sidecar whose admission no longer stands.
+var ErrStoragePeerRefused = errors.New("storage peer refused")
+
+// The store's newest verified state is not loaded, so it cannot judge the peer: unavailable, never an allow.
+var ErrStoragePeerUnknown = errors.New("storage peer unknown: the store's state is not loaded")
+
 // The storage service's word on a caller of evs/store at the store's tip (storage_listen.go adapts the service to it):
 // nil when the store reaches the caller at any route, ErrStoragePeerUnknown while the store's state is unloaded,
 // and another error when admission must deny it. The arguments identify the dialer's network, its client, its

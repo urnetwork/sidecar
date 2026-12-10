@@ -39,7 +39,6 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -76,13 +75,6 @@ func (self StoragePeerClass) String() string {
 	}
 	return fmt.Sprintf("StoragePeerClass(%d)", int(self))
 }
-
-// A peer the store refuses every route: another network's, a client naming none, a binding whose key is not its
-// admission's, or a sidecar whose admission no longer stands.
-var ErrStoragePeerRefused = errors.New("storage peer refused")
-
-// The store's newest verified state is not loaded, so it cannot judge the peer: unavailable, never an allow.
-var ErrStoragePeerUnknown = errors.New("storage peer unknown: the store's state is not loaded")
 
 // One caller of a held store: its stream's binding, api's word on its client, and once classified, the store's word.
 // A value: the context holds its own copy.
