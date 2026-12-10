@@ -37,6 +37,8 @@ var errTestCalendarProposalExternal = errors.New("unexpected proposal fixture op
 func newTestCalendarProposalHost(t *testing.T, readOnly bool) *testCalendarProposalHost {
 	t.Helper()
 	host := &testCalendarProposalHost{sidecar: &Sidecar{log: NewNoopLogger()}, enabled: true}
+	net := newTestConfigNet(t)
+	installTestMailCalendarAuthority(host.sidecar, net, net.owner)
 	if readOnly {
 		host.links = []*CalendarLinkEntry{{
 			RepoId: NewId(), Link: &CalendarLink{

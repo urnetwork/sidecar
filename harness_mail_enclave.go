@@ -41,10 +41,7 @@ func (self *Sidecar) mailCalendarAuthority() (Id, *SidecarConfigFollower) {
 // mail or calendar stores cannot establish the role of a host whose current identity has no verified admission.
 func (self *Sidecar) mailCalendarLocalCheck() error {
 	sidecarId, follower := self.mailCalendarAuthority()
-	if sidecarId == (Id{}) {
-		return nil
-	}
-	if follower == nil {
+	if sidecarId == (Id{}) || follower == nil {
 		return errHarnessMailCalendarHostUnavailable
 	}
 	state := follower.VerifiedState()
@@ -112,6 +109,8 @@ func harnessMailCalendarUse(ctx context.Context, call *HarnessCall, hosted *Side
 			}
 			return err
 		}
+	default:
+		return ErrHarnessToolOutsideProfile
 	}
 	return run.Mark(ctx, HarnessMarkPrivate)
 }

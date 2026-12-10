@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// Mail in the local Harness (DESIGN-COMPUTE §23.4, §23.11; R-MAILCAL-1, R-MAILCAL-2, R-MAILCAL-8, D-MAILCAL-1,
-// D-MAILCAL-8, I-9, D-MAIL-8; MAILCAL-M13-08): DESIGN §16.5's mail_list and mail_read as Harness tools run in process,
+// Mail in the native Harness (DESIGN-COMPUTE §23.4, §23.8, §23.11; R-MAILCAL-1, R-MAILCAL-2, R-MAILCAL-8,
+// D-MAILCAL-1, D-MAILCAL-8, I-9, D-MAIL-8; MAILCAL-M13-08 and MAILCAL-M14-01): mail_list and mail_read run in process,
 // as §7.5 runs the evs tools, at tier R, over the network's MailClient (HarnessMailTools, a compute component):
 //
 //	mail_list    mail_list(alias?, unread?, cursor?): the member's mailbox and the group inboxes it reads, newest first,

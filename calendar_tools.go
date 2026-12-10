@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The calendar tools (DESIGN-COMPUTE §23.8, §23.9; R-MAILCAL-2, R-MAILCAL-5, R-MAILCAL-6, D-MAILCAL-6, IC-18, I-7, I-8,
-// I-9; MAILCAL-M13-05): CalendarTools, the core the Harness's four tools run over in the local profile, and MCP's
-// (MAILCAL-M13-11) after it, the calendar's compute component on a Sidecar:
+// I-9; MAILCAL-M13-05 and MAILCAL-M14-01): CalendarTools is the Sidecar's calendar compute component. The local
+// and enclave Harness profiles and the ordinary device's MCP (MAILCAL-M13-11) each use that core:
 //
 //	calendar_list    R: the linked calendars, then each event's model fields between the untrusted-data markers
 //	                 (calendar_tool_list.go); its run tainted, write-ahead, before any calendar is read (Q-MAILCAL-6)

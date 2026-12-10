@@ -60,8 +60,13 @@ func admitTestEnclaveMailCalendar(t *testing.T, hosted *Sidecar) {
 	incarnation := net.incarnation("enclave mail and calendar tools")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
 		net.enclaveAdmission(incarnation, net.member, NewId()))
-	hosted.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: incarnation.sidecarId}
+	installTestMailCalendarAuthority(hosted, net.testConfigNet, incarnation)
 	hosted.clock = &recordTestClock{at: time.UnixMilli(net.timeMs)}
+}
+
+// Binds a test host to a signed admission and its verified config log.
+func installTestMailCalendarAuthority(hosted *Sidecar, net *testConfigNet, device testConfigDevice) {
+	hosted.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: device.sidecarId}
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
 	client.configLog.Store(net.log)
 	hosted.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
@@ -166,39 +171,48 @@ func TestEnclaveLocalProfileRefusesMailAndCalendar(t *testing.T) {
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	run := newHarnessTestRun(t, runs, nil)
 	opened := 0
-	for _, name := range []string{
-		HarnessToolMailList, HarnessToolMailRead, CalendarToolList, CalendarToolAdd, CalendarToolUpdate, CalendarToolDelete,
-	} {
-		spec := harnessToolSpecs[name]
-		tool, err := spec.New(harness)
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch tool := tool.(type) {
-		case *harnessMailTool:
-			tool.tools = func() (*HarnessMailTools, error) {
-				opened += 1
-				return nil, errHarnessMailUnavailable
+	expectRefused := func(want error) {
+		t.Helper()
+		for _, name := range []string{
+			HarnessToolMailList, HarnessToolMailRead, CalendarToolList, CalendarToolAdd, CalendarToolUpdate, CalendarToolDelete,
+		} {
+			spec := harnessToolSpecs[name]
+			tool, err := spec.New(harness)
+			if err != nil {
+				t.Fatal(err)
 			}
-		case *calendarHarnessTool:
-			tool.core = func() (*CalendarTools, error) {
-				opened += 1
-				return nil, ErrCalendarToolsOff
+			switch tool := tool.(type) {
+			case *harnessMailTool:
+				tool.tools = func() (*HarnessMailTools, error) {
+					opened += 1
+					return nil, errHarnessMailUnavailable
+				}
+			case *calendarHarnessTool:
+				tool.core = func() (*CalendarTools, error) {
+					opened += 1
+					return nil, ErrCalendarToolsOff
+				}
+			}
+			call := NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileLocal, ToolName: name})
+			if got, err := harnessRunToolCall(t.Context(), call, spec, tool, nil, nil); got != nil || !errors.Is(err, want) {
+				t.Fatalf("%s on an enclave's local profile: %v, %v, want %v", name, got, err, want)
 			}
 		}
-		call := NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileLocal, ToolName: name})
-		if got, err := harnessRunToolCall(t.Context(), call, spec, tool, nil, nil); got != nil ||
-			!errors.Is(err, errHarnessMailCalendarEnclaveProfile) {
-			t.Fatalf("%s on an enclave's local profile: %v, %v", name, got, err)
+		if marks, err := run.Marks(); marks != 0 || err != nil || opened != 0 {
+			t.Fatalf("denied calls reached %d backends and left marks %v, %v", opened, marks, err)
 		}
 	}
-	if marks, err := run.Marks(); marks != 0 || err != nil || opened != 0 {
-		t.Fatalf("denied calls reached %d backends and left marks %v, %v", opened, marks, err)
-	}
+	expectRefused(errHarnessMailCalendarEnclaveProfile)
 	// A lost verified config must not allow the same identity to reach an already bound store.
-	hosted.configFollower.Load().(*SidecarConfigFollower).state.Set(SidecarConfigFollowerRefused)
-	call := NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileLocal, ToolName: HarnessToolMailList})
-	if err := harnessMailCalendarUse(t.Context(), call, hosted); !errors.Is(err, errHarnessMailCalendarHostUnavailable) {
-		t.Fatalf("local profile after the host lost its standing: %v", err)
+	follower := hosted.ConfigFollower()
+	follower.state.Set(SidecarConfigFollowerRefused)
+	expectRefused(errHarnessMailCalendarHostUnavailable)
+	follower.state.Set(SidecarConfigFollowerStanding)
+	// Logout clears the identity before the generation's stores stop.
+	hosted.identity = nil
+	expectRefused(errHarnessMailCalendarHostUnavailable)
+	call := NewHarnessCall(&HarnessCallArgs{Run: run, ToolName: HarnessToolMailList})
+	if err := harnessMailCalendarUse(t.Context(), call, hosted); !errors.Is(err, ErrHarnessToolOutsideProfile) {
+		t.Fatalf("native call without a profile: %v", err)
 	}
 }
