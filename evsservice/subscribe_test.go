@@ -263,6 +263,28 @@ func TestSubscriptionsSkipAHolderTheProjectionDrops(t *testing.T) {
 	}
 }
 
+// The wake recheck reads the subscription service's leases for the exact originating binding.
+func TestEvsHintWakeRequiresTheOriginalLiveLease(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	fixture.allowSubscribers(1000)
+	check := fixture.check
+	if recorder := fixture.subscribe(http.MethodPost, check.signerId, fixture.leaseRequest()); recorder.Code != http.StatusOK {
+		t.Fatalf("lease answered %d", recorder.Code)
+	}
+	notifier := fixture.engine.notifier.(*EvsHintNotifier)
+	if !notifier.liveWakeLease(fixture.ctx, check.repoId, check.networkId, check.clientId, check.signerId) {
+		t.Fatal("the original live lease could not wake its subscriber")
+	}
+	if notifier.liveWakeLease(fixture.ctx, check.repoId, check.networkId, check.clientId, check.otherId) ||
+		notifier.liveWakeLease(fixture.ctx, check.repoId, check.networkId, check.otherId, check.signerId) {
+		t.Fatal("the lease was used for a different binding")
+	}
+	fixture.clock.Advance(fixture.settings.LeaseLife)
+	if notifier.liveWakeLease(fixture.ctx, check.repoId, check.networkId, check.clientId, check.signerId) {
+		t.Fatal("the expired lease could still wake its subscriber")
+	}
+}
+
 // §11.10's epochs row (QD-953, owner decision 409) end to end, through the lease route and step 8: a lease on every
 // ref with no prefix, the whole repo, names no token, so it is hinted for a commit on any ref whatever that ref's path
 // epoch, while every other lease keeps the epoch rule. The fixture's ref, standing for main, crosses a batched removal
@@ -549,6 +571,7 @@ func TestHintsCoalesceToTheHighestSequence(t *testing.T) {
 	settings := DefaultEvsHintSettings()
 	notifier := NewEvsHintNotifierWithSettings(ctx, clock, host.Redis, host.Push, nil, settings, sidecar.NewNoopLogger())
 	repoId := testId("reordered repo")
+	networkId := testId("reordered network")
 	firstClientId, secondClientId, thirdClientId := testId("first client"), testId("second client"), testId("third client")
 	hint := func(sequence uint64) *sidecar.ClientHint {
 		return &sidecar.ClientHint{
@@ -584,11 +607,11 @@ func TestHintsCoalesceToTheHighestSequence(t *testing.T) {
 
 	// the repo's first hint goes at once and opens the interval
 	notifier.outcomes = host.Metrics.Counter("urnetwork_evs_head_hints_total", "Hint outcomes", "result")
-	notifier.send(repoId, hint(1), []sidecar.Id{firstClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(1), []sidecar.Id{firstClientId}, clock.Now())
 	requireHints(firstClientId, 1)
 	// sequence 3 arrives ahead of sequence 2
-	notifier.send(repoId, hint(3), []sidecar.Id{secondClientId}, clock.Now())
-	notifier.send(repoId, hint(2), []sidecar.Id{thirdClientId}, clock.Now().Add(-settings.HeadHintTarget))
+	notifier.send(repoId, networkId, hint(3), []sidecar.Id{secondClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(2), []sidecar.Id{thirdClientId}, clock.Now().Add(-settings.HeadHintTarget))
 	requireHints(secondClientId)
 	requireHints(thirdClientId)
 	flush(2)
@@ -597,8 +620,8 @@ func TestHintsCoalesceToTheHighestSequence(t *testing.T) {
 	requireHints(thirdClientId, 3)
 
 	// in sequence order the later hint still takes the waiting one's place
-	notifier.send(repoId, hint(4), []sidecar.Id{secondClientId}, clock.Now())
-	notifier.send(repoId, hint(5), []sidecar.Id{thirdClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(4), []sidecar.Id{secondClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(5), []sidecar.Id{thirdClientId}, clock.Now())
 	flush(3)
 	requireHints(firstClientId, 1)
 	requireHints(secondClientId, 3, 5)

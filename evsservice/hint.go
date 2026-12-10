@@ -32,6 +32,7 @@ package evsservice
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -79,6 +80,13 @@ type evsRepoHintState struct {
 	// A coalesced hint covers each of these heads, which retain their own latency deadlines.
 	pendingHeads []time.Time
 	clients      map[sidecar.Id]bool
+}
+
+// A local holder's push can ask API to wake a sleeping subscriber after rechecking its lease.
+type evsWakePush interface {
+	HintEvs(ctx context.Context, clientIds []connect.Id, hint *sidecar.ClientHint,
+		hasLiveLease func(context.Context, sidecar.Id, sidecar.Id) bool,
+	) error
 }
 
 // See the file header.
@@ -172,7 +180,7 @@ func (self *EvsHintNotifier) Notify(ctx context.Context, committed *EvsCommitted
 	if err != nil {
 		return sequence, err
 	}
-	self.send(committed.RepoId, &sidecar.ClientHint{
+	self.send(committed.RepoId, committed.RepoNetworkId, &sidecar.ClientHint{
 		Topic:   sidecar.PushTopicEvs(committed.RepoId),
 		Version: sequence,
 		Kind:    uint32(protocol.MessageType_EVS_HEAD_CHANGED),
@@ -281,7 +289,7 @@ func evsLeaseMatches(prefix sidecar.EvsTokenPath, changed []sidecar.EvsTokenPath
 // were it to take the waiting hint's place, the higher sequence would not be hinted before the repo's next push or
 // the clients' hourly resync. The hint counts as unsent before the waiting hint can see it, and one that joins a
 // waiting hint stops counting only once it has joined, so the count never reads zero while either waits.
-func (self *EvsHintNotifier) send(repoId sidecar.Id, hint *sidecar.ClientHint, clientIds []sidecar.Id, seenAt time.Time) {
+func (self *EvsHintNotifier) send(repoId sidecar.Id, networkId sidecar.Id, hint *sidecar.ClientHint, clientIds []sidecar.Id, seenAt time.Time) {
 	self.unsentCount.Update(func(count int) int { return count + 1 })
 	now := self.clock.Now()
 	sendNow := false
@@ -322,7 +330,7 @@ func (self *EvsHintNotifier) send(repoId sidecar.Id, hint *sidecar.ClientHint, c
 			// for the interval's end itself (QD-1425); the flush runs on its own goroutine, so an end already reached may
 			// start it here
 			sidecar.ClockAfterFuncAt(self.clock, state.lastSent.Add(self.settings.HintPerRepoInterval), func() {
-				go self.flush(repoId)
+				go self.flush(repoId, networkId)
 			})
 		default:
 			state.lastSent = now
@@ -334,12 +342,12 @@ func (self *EvsHintNotifier) send(repoId sidecar.Id, hint *sidecar.ClientHint, c
 		self.unsentCount.Update(func(count int) int { return count - 1 })
 	}
 	if sendNow {
-		self.deliver(hint, clientIds, []time.Time{seenAt})
+		self.deliver(repoId, networkId, hint, clientIds, []time.Time{seenAt})
 	}
 }
 
 // Sends the repo's waiting hint, its interval ended.
-func (self *EvsHintNotifier) flush(repoId sidecar.Id) {
+func (self *EvsHintNotifier) flush(repoId sidecar.Id, networkId sidecar.Id) {
 	var hint *sidecar.ClientHint
 	var pendingHeads []time.Time
 	var clientIds []sidecar.Id
@@ -361,18 +369,25 @@ func (self *EvsHintNotifier) flush(repoId sidecar.Id) {
 		state.lastSent = self.clock.Now()
 	}()
 	if hint != nil {
-		self.deliver(hint, clientIds, pendingHeads)
+		self.deliver(repoId, networkId, hint, clientIds, pendingHeads)
 	}
 }
 
 // One Push.Hint, whose failure is a gap, for one hint send counted unsent: a hint sent at once, or a repo's waiting
 // hint with every hint that joined it.
-func (self *EvsHintNotifier) deliver(hint *sidecar.ClientHint, clientIds []sidecar.Id, heads []time.Time) {
+func (self *EvsHintNotifier) deliver(repoId sidecar.Id, networkId sidecar.Id, hint *sidecar.ClientHint, clientIds []sidecar.Id, heads []time.Time) {
 	connectClientIds := make([]connect.Id, len(clientIds))
 	for i, clientId := range clientIds {
 		connectClientIds[i] = connect.Id(clientId)
 	}
-	err := self.push.Hint(self.ctx, connectClientIds, hint)
+	var err error
+	if waking, ok := self.push.(evsWakePush); ok {
+		err = waking.HintEvs(self.ctx, connectClientIds, hint, func(ctx context.Context, clientId sidecar.Id, sidecarId sidecar.Id) bool {
+			return self.liveWakeLease(ctx, repoId, networkId, clientId, sidecarId)
+		})
+	} else {
+		err = self.push.Hint(self.ctx, connectClientIds, hint)
+	}
 	if err != nil {
 		self.log.Infof("[evs] hints for %s not all sent: %v", hint.Topic, err)
 	}
@@ -393,4 +408,26 @@ func (self *EvsHintNotifier) deliver(hint *sidecar.ClientHint, clientIds []sidec
 	}
 	self.sentCount.Update(func(count int) int { return count + 1 })
 	self.unsentCount.Update(func(count int) int { return count - 1 })
+}
+
+// Checks that the original client and sidecar still hold a live lease and can read the repo.
+func (self *EvsHintNotifier) liveWakeLease(ctx context.Context, repoId sidecar.Id, networkId sidecar.Id, clientId sidecar.Id, sidecarId sidecar.Id) bool {
+	if self.views == nil {
+		return false
+	}
+	view, answer := self.views.View(networkId)
+	if answer != EvsAuthAllowed || view == nil || !slices.Contains(view.RepoReaders(repoId), sidecarId) {
+		return false
+	}
+	leases, err := self.leases(ctx, repoId)
+	if err != nil {
+		return false
+	}
+	now := self.clock.Now()
+	for _, lease := range leases {
+		if lease.ClientId == clientId && lease.SidecarId == sidecarId && now.Before(lease.ExpiresAt) {
+			return true
+		}
+	}
+	return false
 }

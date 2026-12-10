@@ -275,6 +275,94 @@ func TestStorageWakeWaitsRetryAfterOnRateLimit(t *testing.T) {
 	}
 }
 
+// Reconnects and expired leases are dropped from a batch and from a retried call. A reconnect's reset covers the
+// pending hint even if the stream closes again before the send.
+func TestStorageWakeRevalidatesBatchedAndRetriedEvsHints(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		retry bool
+		all   bool
+	}{
+		{name: "batch"},
+		{name: "retry", retry: true},
+		{name: "all expired", all: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			api := &storageWakeTestApi{}
+			if test.retry {
+				api.answers = []storageWakeTestAnswer{storageWakeTestRefusal(http.StatusTooManyRequests, 7000)}
+			}
+			world := storageWakeTestNew(t, api, nil)
+			networkId := sidecar.NewId()
+			reconnected := world.asleep(t, world.push.OpenStream, networkId)
+			expiring := world.asleep(t, world.push.OpenStream, networkId)
+			stillAsleep := world.asleep(t, world.push.OpenStream, networkId)
+			expiresAt := world.clock.Now().Add(time.Second)
+			if test.retry {
+				expiresAt = expiresAt.Add(time.Second)
+			}
+			leases := map[sidecar.Id]sidecar.Id{
+				reconnected.ClientId: reconnected.SidecarId,
+				expiring.ClientId:    expiring.SidecarId,
+				stillAsleep.ClientId: stillAsleep.SidecarId,
+			}
+			hint := storageTestHint(sidecar.PushTopicEvs(sidecar.NewId()), 4, "delta")
+			hasLiveLease := func(_ context.Context, clientId sidecar.Id, sidecarId sidecar.Id) bool {
+				if leases[clientId] != sidecarId {
+					return false
+				}
+				if clientId == expiring.ClientId || test.all {
+					return world.clock.Now().Before(expiresAt)
+				}
+				return true
+			}
+			clients := storageWakeTestClients(reconnected, expiring, stillAsleep)
+			if err := world.push.HintEvs(t.Context(), clients, hint, hasLiveLease); err != nil {
+				t.Fatal(err)
+			}
+			wait := storageWakeTestTimer(t, world.clock)
+			callIndex := 0
+			if test.retry {
+				world.clock.Advance(wait)
+				storageWakeTestAwait(t, world.wake, "the first refusal", func(stats sidecar.StorageWakeStats) bool {
+					return stats.RateLimitedCount == 1
+				})
+				if items := api.call(t, 0); len(items) != 3 {
+					t.Fatalf("first call carries %d items, want 3", len(items))
+				}
+				wait = storageWakeTestTimer(t, world.clock)
+				callIndex = 1
+			}
+
+			stream, err := world.router.OpenStream(reconnected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, err := stream.Next(t.Context())
+			stream.Close()
+			if err != nil || frame == nil || !frame.Reset.GetComplete() {
+				t.Fatalf("reconnect reset: %+v, %v", frame, err)
+			}
+			world.clock.Advance(wait)
+			if test.all {
+				storageWakeTestAwait(t, world.wake, "discarded batch", func(stats sidecar.StorageWakeStats) bool {
+					return stats.SkippedCount == 3
+				})
+				if count := api.callCount(); count != 0 {
+					t.Fatalf("%d API calls for an ineligible batch", count)
+				}
+				return
+			}
+			storageWakeTestAwait(t, world.wake, "eligible wake", func(stats sidecar.StorageWakeStats) bool {
+				return stats.CallCount == 1 && stats.SkippedCount == 2 && stats.ItemCount == 1
+			})
+			if items := api.call(t, callIndex); len(items) != 1 || items[0].SidecarId != stillAsleep.SidecarId {
+				t.Fatalf("the eligible subscriber's wake: %+v", items)
+			}
+		})
+	}
+}
+
 // A 429 that names no wait waits the rate limit interval; a call that fails any other way waits the retry interval,
 // or the wait api named, and goes again with its items; a call api will never take is dropped.
 func TestStorageWakeFailedCallsWaitAndGoAgain(t *testing.T) {

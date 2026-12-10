@@ -9,7 +9,8 @@
 //	pick      StorageWakePush is a held store's Push in its router's place: every hint goes to the router as it
 //	          would alone, and each evs:<repo_id> hint for a client with no open hints stream also goes to the wake
 //	          for that client's sidecar. evs hints only the clients whose lease is live, so those are the
-//	          subscribers whose lease is live and whose stream is closed. No other topic goes this way: a sleeping
+//	          subscribers whose lease is live and whose stream is closed. Each attempt checks the lease and stream
+//	          again. No other topic goes this way: a sleeping
 //	          phone learns of the log, the keys and everything else at its next wake or resync, from its holder
 //	batch     StorageWake keeps the newest version per (repo topic, target sidecar), never lowering one, and sends
 //	          what it keeps WakeBatchInterval after the first of a batch, the oldest first, WakeItemMaxCount items a
@@ -77,6 +78,8 @@ type StorageWakeStats struct {
 	FailedCount      uint64
 	// Wakes dropped: one past WakePendingMaxCount, or one of a call api will never take.
 	DroppedCount uint64
+	// Queued wakes that became unnecessary or ineligible before an API call.
+	SkippedCount uint64
 	// Wakes waiting now.
 	PendingCount int
 }
@@ -85,6 +88,12 @@ type StorageWakeStats struct {
 type storageWakeKey struct {
 	topic     string
 	sidecarId Id
+}
+
+// A version waiting to be sent and its optional last check before each attempt.
+type storageWakePending struct {
+	version     uint64
+	stillNeeded func(context.Context) bool
 }
 
 // See the file header's batch, refused and bound.
@@ -100,7 +109,7 @@ type StorageWake struct {
 
 	stateLock sync.Mutex
 	// the newest version of each wake that waits, and the wakes in the order they first waited
-	pending map[storageWakeKey]uint64
+	pending map[storageWakeKey]storageWakePending
 	order   []storageWakeKey
 	stats   StorageWakeStats
 	// closed and replaced as the wakes or the stats change: the run loop's wait for a first wake, and a test's
@@ -125,7 +134,7 @@ func NewStorageWake(ctx context.Context, args *StorageWakeArgs) (*StorageWake, e
 		send:         args.Send,
 		ownSidecarId: args.OwnSidecarId,
 		done:         make(chan struct{}),
-		pending:      map[storageWakeKey]uint64{},
+		pending:      map[storageWakeKey]storageWakePending{},
 		changed:      make(chan struct{}),
 	}
 	go self.run()
@@ -161,7 +170,12 @@ func (self *StorageWake) changeWithLock() {
 // take, the zero sidecar and version 0 are ignored, so no call ever carries an item the route refuses, and so is the
 // holder's own sidecar (StorageWakeArgs.OwnSidecarId).
 func (self *StorageWake) Wake(sidecarId Id, topic string, version uint64) {
-	if sidecarId == (Id{}) || version == 0 || !ValidSidecarHintTopic(topic) {
+	self.queueWake(sidecarId, topic, storageWakePending{version: version})
+}
+
+// Queues a wake that can be checked again while it waits.
+func (self *StorageWake) queueWake(sidecarId Id, topic string, wake storageWakePending) {
+	if sidecarId == (Id{}) || wake.version == 0 || !ValidSidecarHintTopic(topic) {
 		return
 	}
 	if self.ownSidecarId != nil && sidecarId == self.ownSidecarId() {
@@ -172,21 +186,23 @@ func (self *StorageWake) Wake(sidecarId Id, topic string, version uint64) {
 	if self.ctx.Err() != nil {
 		return
 	}
-	self.keepWithLock(storageWakeKey{topic: topic, sidecarId: sidecarId}, version)
+	self.keepWithLock(storageWakeKey{topic: topic, sidecarId: sidecarId}, wake)
 	self.changeWithLock()
 }
 
 // Keeps version for key, never lowering what waits; false, counted, when key is new and there is no room.
-func (self *StorageWake) keepWithLock(key storageWakeKey, version uint64) bool {
+func (self *StorageWake) keepWithLock(key storageWakeKey, wake storageWakePending) bool {
 	if stored, ok := self.pending[key]; ok {
-		self.pending[key] = max(stored, version)
+		if stored.version <= wake.version {
+			self.pending[key] = wake
+		}
 		return true
 	}
 	if self.settings.WakePendingMaxCount <= len(self.pending) {
 		self.stats.DroppedCount += 1
 		return false
 	}
-	self.pending[key] = version
+	self.pending[key] = wake
 	self.order = append(self.order, key)
 	return true
 }
@@ -210,7 +226,7 @@ func (self *StorageWake) awaitPending() (int, bool) {
 }
 
 // Takes the oldest wakes, at most maxCount and one call's worth, with the version each held.
-func (self *StorageWake) take(maxCount int) ([]storageWakeKey, []uint64) {
+func (self *StorageWake) take(maxCount int) ([]storageWakeKey, []storageWakePending) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	count := min(len(self.order), maxCount, max(1, min(self.settings.WakeItemMaxCount, SidecarHintMaxItemCount)))
@@ -219,13 +235,13 @@ func (self *StorageWake) take(maxCount int) ([]storageWakeKey, []uint64) {
 	}
 	keys := slices.Clone(self.order[:count])
 	self.order = slices.Delete(self.order, 0, count)
-	versions := make([]uint64, count)
+	wakes := make([]storageWakePending, count)
 	for i, key := range keys {
-		versions[i] = self.pending[key]
+		wakes[i] = self.pending[key]
 		delete(self.pending, key)
 	}
 	self.changeWithLock()
-	return keys, versions
+	return keys, wakes
 }
 
 // Waits timeout on the wake's clock; false when the wake ended first.
@@ -254,36 +270,52 @@ func (self *StorageWake) run() {
 			return
 		}
 		for 0 < remaining {
-			keys, versions := self.take(remaining)
+			keys, wakes := self.take(remaining)
 			if len(keys) == 0 {
 				break
 			}
-			retry, sent := self.call(keys, versions)
+			finished, retry := self.call(keys, wakes)
 			if self.ctx.Err() != nil {
 				return
 			}
-			if sent {
-				remaining -= len(keys)
-			} else if !self.wait(retry) {
+			remaining -= finished
+			if retry > 0 && !self.wait(retry) {
 				return
 			}
 		}
 	}
 }
 
-// One call for keys at versions. sent is false when its wakes went back to wait, the next call to be made retry
-// from now; true when api answered it, or will never take it.
-func (self *StorageWake) call(keys []storageWakeKey, versions []uint64) (retry time.Duration, sent bool) {
-	items := make([]*SidecarHintItem, len(keys))
+// Rechecks the batch and sends eligible wakes. Returns how many entries are finished and how long a failed call
+// must wait before retrying its eligible entries.
+func (self *StorageWake) call(keys []storageWakeKey, wakes []storageWakePending) (finished int, retry time.Duration) {
+	testHookBarrier("storage_backend_wake.send.before", "")
+	items := make([]*SidecarHintItem, 0, len(keys))
+	readyKeys, readyWakes := keys[:0], wakes[:0]
 	for i, key := range keys {
-		items[i] = &SidecarHintItem{
+		wake := wakes[i]
+		if wake.stillNeeded != nil && !wake.stillNeeded(self.ctx) {
+			finished += 1
+			continue
+		}
+		readyKeys = append(readyKeys, key)
+		readyWakes = append(readyWakes, wake)
+		items = append(items, &SidecarHintItem{
 			SidecarId: key.sidecarId,
 			Topic:     key.topic,
-			Version:   strconv.FormatUint(versions[i], 10),
+			Version:   strconv.FormatUint(wake.version, 10),
 			Kind:      SidecarHintKindEvsHeadChanged,
-		}
+		})
 	}
-	testHookBarrier("storage_backend_wake.send.before", "")
+	if finished != 0 {
+		self.stateLock.Lock()
+		self.stats.SkippedCount += uint64(finished)
+		self.changeWithLock()
+		self.stateLock.Unlock()
+	}
+	if len(items) == 0 || self.ctx.Err() != nil {
+		return len(keys), 0
+	}
 	results, err := self.send(self.ctx, items)
 	testHookBarrier("storage_backend_wake.send.after", "")
 
@@ -302,20 +334,20 @@ func (self *StorageWake) call(keys []storageWakeKey, versions []uint64) (retry t
 				self.stats.RefusedItemCount += 1
 			}
 		}
-		return 0, true
+		return len(keys), 0
 	}
 	if self.ctx.Err() != nil {
-		return 0, true
+		return len(keys), 0
 	}
 	var apiErr *SidecarApiError
 	refused := errors.As(err, &apiErr)
 	if errors.Is(err, ErrSidecarApiArgs) || (refused && (apiErr.Status == http.StatusBadRequest || apiErr.Status == http.StatusForbidden)) {
 		// api will not take this call however often it is asked
 		self.stats.FailedCount += 1
-		self.stats.DroppedCount += uint64(len(keys))
-		return 0, true
+		self.stats.DroppedCount += uint64(len(items))
+		return len(keys), 0
 	}
-	self.putBackWithLock(keys, versions)
+	self.putBackWithLock(readyKeys, readyWakes)
 	retry = self.settings.WakeRetryInterval
 	if refused && apiErr.Status == http.StatusTooManyRequests {
 		self.stats.RateLimitedCount += 1
@@ -326,21 +358,25 @@ func (self *StorageWake) call(keys []storageWakeKey, versions []uint64) (retry t
 	if refused && 0 < apiErr.RetryAfterMs {
 		retry = time.Duration(apiErr.RetryAfterMs) * time.Millisecond
 	}
-	return retry, false
+	return finished, retry
 }
 
 // Puts a failed call's wakes back in front of those that came since, each keeping the newer of its version and one
 // that came for it meanwhile.
-func (self *StorageWake) putBackWithLock(keys []storageWakeKey, versions []uint64) {
+func (self *StorageWake) putBackWithLock(keys []storageWakeKey, wakes []storageWakePending) {
 	since := self.order
-	sinceVersions := self.pending
+	sinceWakes := self.pending
 	self.order = nil
-	self.pending = map[storageWakeKey]uint64{}
+	self.pending = map[storageWakeKey]storageWakePending{}
 	for i, key := range keys {
-		self.keepWithLock(key, max(versions[i], sinceVersions[key]))
+		wake := wakes[i]
+		if newer, ok := sinceWakes[key]; ok && wake.version <= newer.version {
+			wake = newer
+		}
+		self.keepWithLock(key, wake)
 	}
 	for _, key := range since {
-		self.keepWithLock(key, sinceVersions[key])
+		self.keepWithLock(key, sinceWakes[key])
 	}
 }
 
@@ -474,6 +510,20 @@ func (self *StorageWakePush) keepTarget(clientId Id, sidecarId Id) {
 
 // See Push and the file header's pick.
 func (self *StorageWakePush) Hint(ctx context.Context, clientIds []connect.Id, hint *ClientHint) error {
+	return self.hint(ctx, clientIds, hint, nil)
+}
+
+// Routes an EVS hint and uses the engine's current lease check on every wake attempt.
+func (self *StorageWakePush) HintEvs(ctx context.Context, clientIds []connect.Id, hint *ClientHint,
+	hasLiveLease func(context.Context, Id, Id) bool,
+) error {
+	return self.hint(ctx, clientIds, hint, hasLiveLease)
+}
+
+// Routes a hint and queues its wake for each sleeping subscriber, if their sidecar is known.
+func (self *StorageWakePush) hint(ctx context.Context, clientIds []connect.Id, hint *ClientHint,
+	hasLiveLease func(context.Context, Id, Id) bool,
+) error {
 	// read before the router's call, which forgets the clients whose life is over
 	named := self.keepRouterTargets()
 	if err := self.router.Hint(ctx, clientIds, hint); err != nil {
@@ -488,7 +538,7 @@ func (self *StorageWakePush) Hint(ctx context.Context, clientIds []connect.Id, h
 			sidecarId, ok = self.target(clientId)
 		}
 		if ok {
-			self.wake.Wake(sidecarId, hint.Topic, hint.Version)
+			self.queueWake(clientId, sidecarId, hint, hasLiveLease)
 		}
 	}
 	return nil
@@ -504,9 +554,41 @@ func (self *StorageWakePush) HintSidecars(ctx context.Context, sidecarIds []conn
 		return nil
 	}
 	for _, sidecarId := range self.router.streamlessSidecars(sidecarIds) {
-		self.wake.Wake(sidecarId, hint.Topic, hint.Version)
+		self.queueWake(Id{}, sidecarId, hint, nil)
 	}
 	return nil
+}
+
+// A queued wake still belongs to its original binding and stream epoch when it is sent or retried. A reconnect
+// after it queued gets the router's reset, even if the stream closes again before the next attempt.
+func (self *StorageWakePush) queueWake(clientId Id, sidecarId Id, hint *ClientHint,
+	hasLiveLease func(context.Context, Id, Id) bool,
+) {
+	epoch, open := self.router.wakeStreamState(clientId, sidecarId)
+	if open {
+		return
+	}
+	self.wake.queueWake(sidecarId, hint.Topic, storageWakePending{
+		version: hint.Version,
+		stillNeeded: func(ctx context.Context) bool {
+			if hasLiveLease != nil && !hasLiveLease(ctx, clientId, sidecarId) {
+				return false
+			}
+			if !self.isWakeTarget(clientId, sidecarId) {
+				return false
+			}
+			currentEpoch, open := self.router.wakeStreamState(clientId, sidecarId)
+			return !open && currentEpoch == epoch
+		},
+	})
+}
+
+// Checks whether a current binding contradicts the wake's original client-to-sidecar binding.
+func (self *StorageWakePush) isWakeTarget(clientId Id, sidecarId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	element, found := self.clientTargets[clientId]
+	return !found || element.Value.(*storageWakeTarget).sidecarId == sidecarId
 }
 
 // How many clients' sidecars are kept, and how many evs hints went unasked for a client nothing had named.
@@ -572,6 +654,21 @@ func (self *StorageHintRouter) streamSidecarClients() map[Id]Id {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return maps.Clone(self.sidecarClientIds)
+}
+
+// The newest stream epoch and whether a stream is open for the client or the sidecar's latest client.
+func (self *StorageHintRouter) wakeStreamState(clientId Id, sidecarId Id) (uint64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var epoch uint64
+	open := false
+	for _, id := range [2]Id{clientId, self.sidecarClientIds[sidecarId]} {
+		if client := self.clients[id]; client != nil {
+			epoch = max(epoch, client.lastStreamEpoch)
+			open = open || len(client.streams) != 0
+		}
+	}
+	return epoch, open
 }
 
 // Those of clientIds with no open stream, each once, in the order named.

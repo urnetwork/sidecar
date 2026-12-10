@@ -135,7 +135,8 @@ type storageHintClient struct {
 	// what the table counts for it (TableMaxByteCount)
 	byteCount int64
 	// its open streams, oldest first
-	streams []*StorageHintStream
+	streams         []*StorageHintStream
+	lastStreamEpoch uint64
 	// when a hint last reached it or a stream of its opened or ended, and the router's tick then, for its life and the
 	// table's bound
 	touchedAt   time.Time
@@ -432,6 +433,7 @@ func (self *StorageHintRouter) openStream(peer *StoragePeer, cancel context.Canc
 		stream.resetVersions = append(stream.resetVersions, topicVersions[topic])
 	}
 	client.streams = append(client.streams, stream)
+	client.lastStreamEpoch = stream.resetEpoch
 	self.streamCount += 1
 	if peer.SidecarId != (Id{}) {
 		self.sidecarClientIds[peer.SidecarId] = peer.ClientId
