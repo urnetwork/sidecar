@@ -16,6 +16,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The holder of a network store as a device's dial meets it: a kind 1 stream is served handler over HTTP/1.1 and a
@@ -436,6 +438,61 @@ func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *test
 	}
 	if _, inUse := device.StorageStoreRefs(); !inUse.Equal(active) {
 		t.Fatalf("an earlier selection's response changed InUse: %+v", inUse)
+	}
+}
+
+func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
+	signedGenesis := []byte("synthetic signed Genesis")
+	genesis := bridge.GenesisChain(signedGenesis)
+	body, err := json.Marshal(&sidecarConfigProjectionReply{Genesis: signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := &storageCurrentTestAnswer{status: http.StatusOK, body: body}
+	first := newStorageCurrentRemoteTestHolder(t, answer)
+	first.genesis = genesis[:]
+	continuation := newStorageCurrentRemoteTestHolder(t, answer)
+	continuation.holderId = evsTestId("continuing indexer")
+	continuation.genesis = genesis[:]
+	other := newStorageCurrentRemoteTestHolder(t, answer)
+	other.holderId = evsTestId("different indexer")
+	device := newStorageCurrentRemoteTestDevice(t, first, nil)
+	device.setStorageRemoteDial(func(holder *StorageHolder) StorageHolderDial {
+		switch holder.SidecarId {
+		case first.holderId:
+			return first.remoteDial(holder)
+		case continuation.holderId:
+			return continuation.remoteDial(holder)
+		case other.holderId:
+			return other.remoteDial(holder)
+		default:
+			return nil
+		}
+	})
+	kept := make(chan struct{})
+	close(kept)
+	projection := &sidecarConfigFollowerProjection{
+		follower: &SidecarConfigFollower{sidecar: device}, source: device.RefreshCurrentStore(),
+		genesisChain: genesis, kept: kept,
+	}
+	if _, err := projection.ReadConfigProjection(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	storageCurrentTestDesignate(device, continuation.holderId, "next desk")
+	if _, err := device.completeStoreJoin(continuation.genesis, &continuation.holderId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projection.ReadConfigProjection(t.Context(), 1); err != nil ||
+		!continuation.sawRoute(http.MethodGet, "/network/config/projection") {
+		t.Fatalf("the continuing holder did not serve the follower: %v", err)
+	}
+	storageCurrentTestDesignate(device, other.holderId, "other desk")
+	if _, err := device.completeStoreJoin(other.genesis, &other.holderId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projection.ReadConfigProjection(t.Context(), 1); !errors.Is(err, ErrSidecarAnchorMismatch) ||
+		other.sawRoute(http.MethodGet, "/network/config/projection") {
+		t.Fatalf("the old anchor was used for another log: %v", err)
 	}
 }
 

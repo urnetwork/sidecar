@@ -215,7 +215,9 @@ var storageRemoteStoreHandle func(sidecar *Sidecar, ref StorageStoreRef) *Storag
 func (self *Sidecar) StoreHandle(ref StorageStoreRef) *StorageStoreHandle {
 	switch ref.Mode {
 	case StorageModeHosted, "":
-		return self.hostedStoreHandle()
+		handle := self.hostedStoreHandle()
+		handle.ref.GenesisSha256 = bytes.Clone(ref.GenesisSha256)
+		return handle
 	case StorageModeIsland:
 		identity := self.currentIdentity()
 		if identity == nil || ref.HolderId == nil || *ref.HolderId != identity.SidecarId || storageIslandStoreHandle == nil {
