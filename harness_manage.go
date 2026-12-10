@@ -43,8 +43,11 @@ func (self *Harness) manageListAgents() (HarnessManageListReply, error) {
 		return HarnessManageListReply{}, err
 	}
 	rows := make([]HarnessManageAgent, 0, len(agents))
+	at := clockOrReal(self.clock).Now()
 	for _, agent := range agents {
 		if row, open := agent.manageListRow(); open {
+			member, _, _ := agent.workMember(at)
+			row.Status = member.Busy
 			rows = append(rows, row)
 		}
 	}
@@ -57,19 +60,14 @@ func (self *Harness) manageListAgents() (HarnessManageListReply, error) {
 	return HarnessManageListReply{Agents: rows}, nil
 }
 
-// Samples the open agent's current model and activity under its state lock.
+// Samples the open agent's current model and immutable metadata under its state lock.
 func (self *harnessAgent) manageListRow() (HarnessManageAgent, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed || self.run == nil {
 		return HarnessManageAgent{}, false
 	}
-	row := HarnessManageAgent{Name: self.name, Id: self.id, Model: self.model, Run: self.run.Id(), Status: AgentStateIdle}
-	if self.running {
-		row.Status = AgentStateWorking
-	} else if self.paused != nil {
-		row.Status = AgentStateWaiting
-	}
+	row := HarnessManageAgent{Name: self.name, Id: self.id, Model: self.model, Run: self.run.Id()}
 	if parent := self.parent; parent != nil && parent.harness == self.harness {
 		parentId := parent.id
 		row.Parent = &parentId

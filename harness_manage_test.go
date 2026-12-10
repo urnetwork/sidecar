@@ -95,7 +95,8 @@ func testHarnessManageAgent(h *Harness, id, runId Id, name, model string) *harne
 }
 
 func TestHarnessManageListsSeveralAgentsOnOneLink(t *testing.T) {
-	h := &Harness{settings: DefaultHarnessSettings(), agents: map[Id]*harnessAgent{}}
+	clock := newHarnessTestClock()
+	h := &Harness{settings: DefaultHarnessSettings(), clock: clock, agents: map[Id]*harnessAgent{}}
 	other := &Harness{settings: h.Settings()}
 	root := testHarnessManageAgent(h, Id{2}, Id{11}, "root", "fixture/example")
 	child := testHarnessManageAgent(h, Id{3}, Id{12}, "child", "fixture/child")
@@ -106,6 +107,9 @@ func TestHarnessManageListsSeveralAgentsOnOneLink(t *testing.T) {
 	for _, agent := range []*harnessAgent{root, child, closed, foreign} {
 		h.agents[agent.id] = agent
 	}
+	root.workActivity.setRunning(child.id, true)
+	operation := root.workActivity.begin(child.id, clock, "fixture model", false, nil)
+	defer operation.finish()
 	header := testHarnessManageVerifiedHeader(t, HarnessAttachModeCarried, HarnessPersonOrigin())
 	caller, _, done := testHarnessManageLink(t, t.Context(), h, header, func() error { return nil })
 	testHarnessManageHello(t, caller)
@@ -117,10 +121,8 @@ func TestHarnessManageListsSeveralAgentsOnOneLink(t *testing.T) {
 	if got := testHarnessManageList(t, caller, "list-first"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("listing %+v, want %+v", got, want)
 	}
-	child.stateLock.Lock()
-	child.running = false
-	child.paused = &harnessPause{}
-	child.stateLock.Unlock()
+	endWait := operation.wait("waiting for approval", &AgentWorkAttention{Kind: AgentWorkAttentionApproval, Id: "fixture-approval"}, root.id)
+	defer endWait()
 	want[0].Status = AgentStateWaiting
 	if got := testHarnessManageList(t, caller, "list-again"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("later listing %+v, want %+v", got, want)
