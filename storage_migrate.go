@@ -736,8 +736,8 @@ func (self *StorageMigrationEngine) run(ctx context.Context, migrationId Id) (*S
 	if err != nil {
 		return migration, err
 	}
-	if run.merge != nil && run.merge.Close != nil {
-		defer run.merge.Close()
+	if run.mergeAccess != nil && run.mergeAccess.Close != nil {
+		defer run.mergeAccess.Close()
 	}
 	err = run.drive(ctx)
 	return run.migration.clone(), err
@@ -756,7 +756,7 @@ type storageMigrationRun struct {
 	migration   *SidecarMigration
 	source      *EvsClient
 	destination *EvsClient
-	merge       *StorageMigrationMergeAccess
+	mergeAccess *StorageMigrationMergeAccess
 	keys        *StorageMigrateKeys
 }
 
@@ -806,7 +806,7 @@ func (self *StorageMigrationEngine) newMergeRun(ctx context.Context, migration *
 		return nil, fmt.Errorf("%w: the merge provider did not open both store policies", ErrStorageMigrationIncomplete)
 	}
 	run := &storageMigrationRun{
-		engine: self, migration: migration, source: access.Source, destination: access.Destination, merge: access,
+		engine: self, migration: migration, source: access.Source, destination: access.Destination, mergeAccess: access,
 	}
 	run.keys, err = NewStorageMigrateKeys(self.args.Store, access.Keys, func(at StorageMigrateBarrier, migrationId Id, repoId Id) error {
 		return run.barrier(ctx, at, repoId)

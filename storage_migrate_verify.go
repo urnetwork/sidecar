@@ -27,7 +27,7 @@ var ErrStorageMigrateMismatch = errors.New("storage: the destination's object di
 
 // See the file header.
 func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrationRepo) error {
-	key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, self.merge != nil)
+	key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, self.mergeAccess != nil)
 	if err != nil {
 		return err
 	}
@@ -125,8 +125,8 @@ var errStorageMigrateStop = errors.New("storage: the walk stopped")
 // Files a merge's ref boundaries after verification, then moves the destination's repo/ from arriving to active.
 func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigrationRepo) error {
 	migration := self.migration
-	if self.merge != nil && !migration.AdmissionsPrepared {
-		readmit, err := self.merge.Readmit(ctx)
+	if self.mergeAccess != nil && !migration.AdmissionsPrepared {
+		readmit, err := self.mergeAccess.Readmit(ctx)
 		if err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 			return err
 		}
 	}
-	if self.merge != nil && !repo.BoundaryFiled {
+	if self.mergeAccess != nil && !repo.BoundaryFiled {
 		if err := self.fileMoved(ctx, repo.RepoId); err != nil {
 			return err
 		}
@@ -152,7 +152,7 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 	}
 	destination := self.destination.Repo(repo.RepoId)
 	err := destination.callLifecycle(ctx, evsActivateCall(repo.RepoId))
-	if self.merge == nil || (!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) &&
+	if self.mergeAccess == nil || (!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) &&
 		!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)) {
 		return err
 	}

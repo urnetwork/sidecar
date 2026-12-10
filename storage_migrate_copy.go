@@ -35,7 +35,7 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 	}
 	call := evsPlaceCall(repo.RepoId)
 	id := evsUrlId(self.migration.MigrationId)
-	if self.merge != nil {
+	if self.mergeAccess != nil {
 		call.path += "?migration=merge-" + id + "&source_genesis=" + hex.EncodeToString(self.migration.Source.GenesisSha256)
 	} else {
 		call.path += "?migration=" + id
@@ -45,7 +45,7 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 	}
 	if self.keys != nil {
 		if !repo.GrantsRefiled {
-			if err := self.merge.RefileGrants(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
+			if err := self.mergeAccess.RefileGrants(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
 				return err
 			}
 			repo.GrantsRefiled = true
