@@ -902,6 +902,50 @@ func TestHarnessModeRecordsStageTwoAfterTheCompleteTransition(t *testing.T) {
 	}
 }
 
+// A continuation may attach to a complete native mode change and refuses a partially written parent path.
+func TestHarnessModeContinueRefusesAnInterruptedParent(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.SystemToolByteCount = 1
+	extra := map[string]*HarnessToolSpec{"extra": harnessModeTestWideTool("extra", 1)}
+	world := newHarnessModeTestWorldWith(t, settings, extra)
+	agent := world.agent(t, harnessModeTestLeanModel)
+	if err := agent.SetModel(harnessModeTestGuidedModel); err != nil {
+		t.Fatal(err)
+	}
+	world.journal.stateLock.Lock()
+	world.journal.refuseAt = len(world.journal.nodes) + 3
+	world.journal.stateLock.Unlock()
+	if err := agent.applyPendingModel(t.Context()); !errors.Is(err, errHarnessModeTestJournal) {
+		t.Fatalf("after the first system batch the journal answered %v", err)
+	}
+	partial := world.systems(agent)
+	parent := &HarnessContinuation{ParentRunId: agent.Run().Id(), ParentNodeId: partial[len(partial)-1].Id()}
+	world.harness.journal = world.journal.HarnessContextJournal
+	spec := &HarnessAgentSpec{Model: harnessModeTestGuidedModel, Budget: &HarnessBudget{Id: NewId()}}
+	if continued, err := world.harness.Continue(t.Context(), spec, parent); continued != nil || !errors.Is(err, ErrSessionContinueRefused) {
+		t.Fatalf("continued an interrupted mode change: %v", err)
+	}
+	if runs, err := world.openRuns.List(); len(runs) != 1 || err != nil {
+		t.Fatalf("the registry holds %d runs after the refusal: %v", len(runs), err)
+	}
+
+	if err := agent.SetModel(harnessModeTestGuidedModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.applyPendingModel(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	parent.ParentNodeId = agent.leafNodeId
+	continued, err := world.harness.Continue(t.Context(), spec, parent)
+	if err != nil || continued == nil {
+		t.Fatalf("the completed mode change could not be continued: %v", err)
+	}
+	world.prompt(t, continued.(*harnessAgent), "Name a color.")
+	if calls := world.check.tee.called(); len(calls) != 1 || calls[0].Name != harnessModeTestGuidedModel {
+		t.Fatalf("the continued run reached %d calls on the guided provider", len(calls))
+	}
+}
+
 // Declarations past what one system message carries go in the system messages right after it, each within
 // HarnessSettings.SystemToolByteCount, at a run's start and at a change of mode: the session journal refuses them all in
 // one message and takes the chain, each call renders every declared tool in order, and a restart reads them back.

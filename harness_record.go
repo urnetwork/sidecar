@@ -263,6 +263,24 @@ func (self *harnessSessionJournal) pathWithLock(runId Id, inputKey string) ([]*h
 	return path, nil
 }
 
+// Whether a held continuation parent sits on a path whose mode transition did not complete.
+func (self *harnessSessionJournal) hasInterruptedModeTransition(runId Id, inputKey string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run := self.runs[runId]; run == nil || run.keyNodes[inputKey] == nil {
+		return false
+	}
+	path, err := self.pathWithLock(runId, inputKey)
+	if err != nil {
+		return false
+	}
+	nodes := make([]*HarnessJournalNode, 0, len(path))
+	for _, node := range path {
+		nodes = append(nodes, node.node)
+	}
+	return len(harnessCompleteModePath(nodes)) < len(nodes)
+}
+
 // A path's nodes as a render takes them: live, the entries as the loop journaled them, each with its trust, for the
 // request sent; or as recorded, the journal's items and parts, for the request's hash, a mail tool's result as its
 // reference, which names the hash of the text the model read in the text's place, as a rebuild reads it (§24.9;

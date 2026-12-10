@@ -208,6 +208,10 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 	if continuation == nil || continuation.ParentRunId == (Id{}) || continuation.ParentNodeId == "" {
 		return nil, fmt.Errorf("%w: a continuation names the run and node it continues", ErrHarnessSpecInvalid)
 	}
+	if journal, native := self.journal.(*harnessSessionJournal); native &&
+		journal.hasInterruptedModeTransition(continuation.ParentRunId, continuation.ParentNodeId) {
+		return nil, fmt.Errorf("%w: the parent path has an interrupted Harness mode transition", ErrSessionContinueRefused)
+	}
 	agent, err := self.startAgent(ctx, spec, &harnessAgentStart{continuation: continuation})
 	if err != nil {
 		return nil, err
