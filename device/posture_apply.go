@@ -1475,6 +1475,9 @@ func (self *postureOperation) commit() error {
 	}
 	next.generation = self.generation
 	manifestBytes := next.manifest().encode()
+	if self.posture.settings.ManifestMaxByteCount < len(manifestBytes) {
+		return fmt.Errorf("%w: the manifest is over its bound", ErrPostureStoreFailed)
+	}
 	testHookBarrier("posture.commit.before", "")
 	self.manifestTried = true
 	if err := store.Write(postureManifestName, func(writer io.Writer) error {

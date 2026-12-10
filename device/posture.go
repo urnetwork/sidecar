@@ -278,7 +278,7 @@ type PostureSettings struct {
 	RowMaxByteCount int
 	// The bytes each read of a streamed record takes.
 	ReadByteCount int
-	// The bytes the manifest may take, share certificates, overlay and waiting entries included.
+	// The largest manifest a posture can write or read, including share certificates, overlay and waiting entries.
 	ManifestMaxByteCount int
 	// The bytes the stored BridgeState may take.
 	StateMaxByteCount int
@@ -286,7 +286,7 @@ type PostureSettings struct {
 	// pending until a state at or past that denial, which only a compile brings (the file's comment).
 	OverlayMaxCount int
 	// The share certificates a posture keeps, one a share this host serves, 32. Each is kept verbatim in the manifest,
-	// about 5.4 KB and at most bridge.ShareCertSettings.MaxByteCount since a ShareCert certifies a double key (owner
+	// about 7.4 KB and at most bridge.ShareCertSettings.MaxByteCount since a ShareCert certifies a double key (owner
 	// decision 821), so this many of the largest still fit ManifestMaxByteCount beside the fullest overlay, waiting
 	// list and base entry the other settings allow, and a host that keeps them restarts. Past it a share's first cert is
 	// refused, and with it the contract that carried it.

@@ -1,5 +1,5 @@
 // The manifest's read bound holds the fullest manifest the settings allow: every list at its count and every entry at
-// its largest, a share certificate at bridge.DefaultShareCertSettings' bound, about 5.4 KB a cert since owner
+// its largest, a share certificate at bridge.DefaultShareCertSettings' bound, about 7.4 KB a cert since owner
 // decision 821's double keys, where it was about 170 B. A manifest the posture writes and cannot read back would leave
 // the host unable to restore it after a restart.
 
@@ -7,6 +7,7 @@ package device
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"testing"
@@ -47,5 +48,42 @@ func TestPostureManifestFitsItsReadBoundAtItsFullest(t *testing.T) {
 	}
 	if encoded := manifest.encode(); settings.ManifestMaxByteCount < len(encoded) {
 		t.Fatalf("the fullest manifest takes %d bytes, past its read bound of %d", len(encoded), settings.ManifestMaxByteCount)
+	}
+}
+
+func TestShareCertificateThatWouldExceedManifestBoundIsRefused(t *testing.T) {
+	fixture := newPostureFixture(t)
+	store := newMemoryPostureStore()
+	posture := fixture.enforcing(store, true)
+	shareId := postureFixtureId(0x90)
+	cert := bytes.Repeat([]byte{0x91}, bridge.SigningSignatureSize)
+	if err := posture.RaiseShareCert(shareId, 3, cert); err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := store.record(postureManifestName)
+	settings := testPostureSettings()
+	settings.ManifestMaxByteCount = len(manifest)
+	posture, decision := NewPosture(store, settings)
+	if !decision.State.Enforcing() {
+		t.Fatalf("the manifest at the limit did not restore: %v", decision.Alarms)
+	}
+	largerCert := append(bytes.Clone(cert), 0x92)
+	if err := posture.RaiseShareCert(shareId, 4, largerCert); !errors.Is(err, ErrPostureStoreFailed) {
+		t.Errorf("a certificate over the manifest's limit returned %v", err)
+	}
+	if generation, ok := posture.ShareCertGeneration(shareId); !ok || generation != 3 {
+		t.Errorf("the running posture kept generation %d, present %t", generation, ok)
+	}
+	if !bytes.Equal(store.record(postureManifestName), manifest) {
+		t.Error("the refused certificate changed the manifest")
+	}
+
+	restarted, decision := NewPosture(store.survivor(), settings)
+	if !decision.State.Enforcing() {
+		t.Fatalf("the refused certificate left a manifest that cannot be restored: %v", decision.Alarms)
+	}
+	if generation, ok := restarted.ShareCertGeneration(shareId); !ok || generation != 3 {
+		t.Errorf("restart restored generation %d, present %t", generation, ok)
 	}
 }
