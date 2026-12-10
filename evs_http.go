@@ -401,6 +401,8 @@ type evsHttpEndpoint struct {
 	forgetServiceToken EvsForgetServiceTokenFunction
 	// no token is minted or sent and a 401 re-mints nothing (sidecar_store_handle.go)
 	peerAuthenticated bool
+	// The selection that sent the attempt receives any typed move refusal.
+	observeStoreMove func(error)
 }
 
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
@@ -411,7 +413,7 @@ func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	}
 	self.endpoint.Store(&evsHttpEndpoint{
 		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
-		peerAuthenticated: endpoint.PeerAuthenticated,
+		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
 	})
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -650,8 +652,13 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 		// decides it alone
 		return nil, fmt.Errorf("%w: %s", ErrEvsUnauthorized, call.route)
 	}
-	refusalBody, _ := io.ReadAll(io.LimitReader(response.Body, self.settings.ReplyMaxByteCount))
-	return nil, evsErrorOfAnswer(response, refusalBody)
+	refusalBody, more, readErr := readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
+	refusal := evsErrorOfAnswer(response, refusalBody)
+	if readErr == nil && !more && ctx.Err() == nil && endpoint.observeStoreMove != nil &&
+		refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+		endpoint.observeStoreMove(refusal)
+	}
+	return nil, refusal
 }
 
 // A 200's body, which ends the call's deadline when closed.

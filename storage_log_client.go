@@ -101,6 +101,8 @@ type StorageLogClient struct {
 	transport http.RoundTripper
 	settings  StorageLogClientSettings
 	clock     Clock
+	// The current store selection's typed refusal observer.
+	observeStoreMove func(error)
 }
 
 var _ ConfigLogClient = (*StorageLogClient)(nil)
@@ -142,7 +144,13 @@ func (self *StorageLogClient) send(ctx context.Context, route string, method str
 		return fmt.Errorf("storage log %s: the answer was cut short: %w", route, ErrSidecarApiReply)
 	}
 	if response.StatusCode < 200 || 300 <= response.StatusCode {
-		return storageLogRefusal(newSidecarApiError(route, response, reply, self.clock.Now), reply)
+		refusal := storageLogRefusal(newSidecarApiError(route, response, reply, self.clock.Now), reply)
+		if !more && ctx.Err() == nil && self.observeStoreMove != nil {
+			if _, moved := refusal.(*StorageLogMovedError); moved {
+				self.observeStoreMove(refusal)
+			}
+		}
+		return refusal
 	}
 	if more {
 		return fmt.Errorf("storage log %s: an answer past %d bytes: %w", route, self.settings.ReplyMaxByteCount, ErrSidecarApiReply)

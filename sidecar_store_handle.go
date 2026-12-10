@@ -107,6 +107,8 @@ type StorageEndpoint struct {
 	GrantedToken GkmGrantedServiceTokenFunction
 	// The store judges the caller by the peer its stream carries, not by a token.
 	PeerAuthenticated bool
+	// The active store's observer for a typed move refusal.
+	observeStoreMove func(error)
 }
 
 // The log calls every client of a network's authorization log makes: the follower's reads, a statement's delta, a
@@ -255,7 +257,33 @@ func (self *Sidecar) CurrentStore() *StorageStoreHandle {
 	if err != nil {
 		return unreachableStoreHandle(ref, err)
 	}
-	return self.StoreHandle(ref)
+	return self.activeStoreHandle(ref)
+}
+
+// Binds the active handle's move observer to its selection. Explicit handles for other stores do not change InUse.
+func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle {
+	handle := self.StoreHandle(ref)
+	if handle.Err() != nil {
+		return handle
+	}
+	tracker := self.storeTracker()
+	tracker.stateLock.Lock()
+	active := tracker.initialized && tracker.inUse.Equal(ref)
+	selection := tracker.selection
+	tracker.stateLock.Unlock()
+	if active {
+		observe := func(err error) {
+			claim, ok := StorageMoveClaimOf(err)
+			if sidecar := tracker.sidecar.Value(); ok && sidecar != nil {
+				_, _ = sidecar.followStoreMoved(&selection, claim)
+			}
+		}
+		handle.evs.observeStoreMove = observe
+		if log, ok := handle.logClient.(*StorageLogClient); ok {
+			log.observeStoreMove = observe
+		}
+	}
+	return handle
 }
 
 // The refs Current and InUse, after re-reading Current.
@@ -377,6 +405,8 @@ type storageStoreTracker struct {
 	initialized bool
 	current     StorageStoreRef
 	inUse       StorageStoreRef
+	// Identifies the selection that issued a request, even if a later selection returns to the same ref.
+	selection uint64
 	// InUse was taken while the mode was not known, so the first known Current replaces it (storageRefreshMoves)
 	provisional   bool
 	moving        bool
@@ -412,6 +442,11 @@ func (self *storageStoreTracker) update(current *StorageStoreRef, genesisSha256 
 func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []byte, reason storageSwitchReason, known bool) (StorageStoreRef, bool, error) {
 	self.notifyLock.Lock()
 	defer self.notifyLock.Unlock()
+	return self.moveWithNotifyLock(current, genesisSha256, reason, known)
+}
+
+// Applies a selection while publication is serialized with its caller's source and destination checks.
+func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, genesisSha256 []byte, reason storageSwitchReason, known bool) (StorageStoreRef, bool, error) {
 	self.stateLock.Lock()
 	if reason == storageSwitchNamed && self.moving {
 		inUse := self.inUse.clone()
@@ -473,6 +508,9 @@ func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []
 			}
 		}
 	}
+	if !self.initialized || changed {
+		self.selection += 1
+	}
 	self.initialized = true
 	self.current = nextCurrent
 	self.inUse = inUse.clone()
@@ -498,7 +536,7 @@ func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []
 	self.stateLock.Unlock()
 	if changed {
 		if sidecar != nil {
-			handle := sidecar.StoreHandle(inUse)
+			handle := sidecar.activeStoreHandle(inUse)
 			for _, entry := range listeners {
 				entry.listener(handle)
 			}

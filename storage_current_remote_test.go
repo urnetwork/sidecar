@@ -322,6 +322,123 @@ func storageCurrentRemoteTestUse(t *testing.T, test *evsTestClient, device *Side
 	return handle
 }
 
+func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) {
+	evsMoved, err := proto.Marshal(&protocol.EvsRefusalReply{
+		Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		log  bool
+		paid bool
+		move bool
+		want StorageMode
+	}{
+		{name: "evs", paid: true, want: StorageModeHosted},
+		{name: "log", log: true, paid: true, want: StorageModeHosted},
+		{name: "tier still community", want: StorageModeNetwork},
+		{name: "open move", log: true, paid: true, move: true, want: StorageModeNetwork},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := evsMoved
+			if test.log {
+				body = []byte("{\"code\":\"local_store_moved\"}")
+			}
+			answer := &storageCurrentTestAnswer{status: http.StatusConflict, body: body}
+			holder := newStorageCurrentRemoteTestHolder(t, answer)
+			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+			device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, "{}"))
+			if test.paid {
+				device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			}
+			if test.move {
+				device.BeginStoreMove()
+			}
+			var callErr error
+			if test.log {
+				log, err := device.storeLogClient()
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, callErr = log.ReadConfigProjection(t.Context(), 0)
+			} else {
+				fixture := newEvsTestClient(t, answer, newEvsTestStore(t))
+				args, err := device.EvsClientArgs(fixture.client.args.Gkm, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client, err := NewEvsClient(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				callErr = client.http.callMessage(t.Context(), storeHandleTestReadCall(), nil)
+			}
+			if _, moved := StorageMoveClaimOf(callErr); !moved {
+				t.Fatalf("the caller lost the typed refusal: %v", callErr)
+			}
+			if _, inUse := device.StorageStoreRefs(); inUse.Mode != test.want {
+				t.Fatalf("InUse after MOVED: %+v, want %s", inUse, test.want)
+			}
+		})
+	}
+}
+
+func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	answer := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		close(entered)
+		select {
+		case <-release:
+		case <-request.Context().Done():
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte("{\"code\":\"local_store_moved\"}"))
+	})
+	holder := newStorageCurrentRemoteTestHolder(t, answer)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	log, err := device.storeLogClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), testSocketAwaitTimeout)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := log.ReadConfigProjection(ctx, 0)
+		result <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-result:
+		t.Fatalf("the source did not receive its request: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	storageCurrentTestDesignate(device, holder.holderId, "new name")
+	active := device.RefreshCurrentStore()
+	if active.Name != "new name" {
+		t.Fatalf("the new selection was not made: %+v", active)
+	}
+	device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	unblock()
+	select {
+	case err := <-result:
+		if _, moved := StorageMoveClaimOf(err); !moved {
+			t.Fatalf("the caller lost the typed refusal: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, inUse := device.StorageStoreRefs(); !inUse.Equal(active) {
+		t.Fatalf("an earlier selection's response changed InUse: %+v", inUse)
+	}
+}
+
 // The states device's storage events carry, from now on.
 func storageCurrentRemoteTestStates(device *Sidecar) chan *SidecarStorageState {
 	states := make(chan *SidecarStorageState, 1024)
