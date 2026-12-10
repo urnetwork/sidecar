@@ -602,8 +602,9 @@ func TestStorageJoinComparesThenJoinsOnceAdmitted(t *testing.T) {
 
 	// The verified selection also survives a restart with known limits before the join installs its holder source.
 	restarted = device.restart()
-	if ref := restarted.RefreshCurrentStore(); !ref.Equal(inUse) {
-		t.Fatalf("the selected store with known limits: %+v", ref)
+	selected := restarted.CurrentStore()
+	if !selected.Ref().Equal(inUse) {
+		t.Fatalf("the selected store with known limits: %+v", selected.Ref())
 	}
 	device.listing.lists = 0
 	status = device.pass()
@@ -613,6 +614,9 @@ func TestStorageJoinComparesThenJoinsOnceAdmitted(t *testing.T) {
 	inUse = device.inUse()
 	if !storageCurrentTestIs(inUse, StorageModeNetwork, &holderId) || !bytes.Equal(inUse.GenesisSha256, storageJoinTestGenesis(world.net)) {
 		t.Fatalf("after a restart InUse is %+v", inUse)
+	}
+	if after := restarted.CurrentStore(); after.selection != selected.selection {
+		t.Fatalf("resolving the same holder changed its active selection from %d to %d", selected.selection, after.selection)
 	}
 }
 
