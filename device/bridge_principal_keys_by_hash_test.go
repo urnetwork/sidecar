@@ -34,7 +34,9 @@ func TestVerifyPrincipalTakesTheKeyOnlyFromTheDelegationUnderTheStatesHash(t *te
 	subjectKey := sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(egressTestUntagged))
 	forwardKey := forwardTestKey(egressTestUntagged)
 	forwardDelegationId := forwardTestDelegationId(egressTestUntagged)
+	// a forger of each path's kind of key: the seam's for an identity key, a double key for a forwarding key
 	forger := principalTestOtherKey
+	forwardForger := forwardTestKey(0x77)
 	paths := []struct {
 		name string
 		// the delegation as the subject's key of this path signs and carries it
@@ -42,7 +44,9 @@ func TestVerifyPrincipalTakesTheKeyOnlyFromTheDelegationUnderTheStatesHash(t *te
 		// the delegation as the forger signs it under the subject's ids, carrying the forger's own key, every id and
 		// key_id consistent with that key: the signature verifies under what it carries
 		forged func() []byte
-		key    *bridge.SigningSeamKey
+		// the subject's public key on this path, and the forger's
+		publicKey       []byte
+		forgerPublicKey []byte
 	}{
 		{
 			name:   "the identity key",
@@ -50,16 +54,18 @@ func TestVerifyPrincipalTakesTheKeyOnlyFromTheDelegationUnderTheStatesHash(t *te
 			forged: func() []byte {
 				return principalTestSign(t, principalTestDelegation(), forger, bridge.SignedType_SIGNED_WINDOW_DELEGATION)
 			},
-			key: subjectKey,
+			publicKey:       subjectKey.PublicKey(),
+			forgerPublicKey: forger.PublicKey(),
 		},
 		{
 			name:   "the forwarding key",
 			signed: func() []byte { return forwardTestSigned(t, principalTestDelegation()) },
 			forged: func() []byte {
-				return forwardTestSign(t, principalTestDelegation(), forger, forwardDelegationId, forger.PublicKey(),
+				return forwardTestSign(t, principalTestDelegation(), forwardForger, forwardDelegationId, forwardForger.PublicKey(),
 					bridge.SignedType_SIGNED_WINDOW_DELEGATION)
 			},
-			key: forwardKey,
+			publicKey:       forwardKey.PublicKey(),
+			forgerPublicKey: forwardForger.PublicKey(),
 		},
 	}
 	for _, path := range paths {
@@ -71,14 +77,14 @@ func TestVerifyPrincipalTakesTheKeyOnlyFromTheDelegationUnderTheStatesHash(t *te
 			{name: "its key carried", delegation: path.signed, admits: true},
 			{name: "no key carried", delegation: func() []byte { return principalTestCarrying(t, path.signed(), nil) }},
 			{name: "its key cut short", delegation: func() []byte {
-				return principalTestCarrying(t, path.signed(), path.key.PublicKey()[:bridge.SigningPublicKeyByteCount-1])
+				return principalTestCarrying(t, path.signed(), path.publicKey[:len(path.publicKey)-1])
 			}},
 			{name: "another key carried beside its signature", delegation: func() []byte {
-				return principalTestCarrying(t, path.signed(), forger.PublicKey())
+				return principalTestCarrying(t, path.signed(), path.forgerPublicKey)
 			}},
 			{name: "another key's signature carrying that key", delegation: path.forged},
 			{name: "another key's signature carrying its key", delegation: func() []byte {
-				return principalTestCarrying(t, path.forged(), path.key.PublicKey())
+				return principalTestCarrying(t, path.forged(), path.publicKey)
 			}},
 		}
 		for i, c := range cases {
