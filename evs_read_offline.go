@@ -27,6 +27,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -199,7 +200,7 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	}
 	if pin, ok, err := client.pins.Pin(self.repoId, refId); err != nil {
 		return nil, false, err
-	} else if !ok || pin.Version < cached.headVersion {
+	} else if !ok || !cached.matchesHeadPin(pin) {
 		return nil, false, nil
 	}
 	statement, err := ParseEvsStatement(cached.statement)
@@ -263,4 +264,16 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
 	}
 	return info, true, nil
+}
+
+// A later head can extend this cached history. A reseed can reuse the same version numbers with a different history.
+func (self *evsCachedVersion) matchesHeadPin(pin *EvsPin) bool {
+	if pin.Version < self.headVersion || (pin.Version == self.headVersion && pin.Chain != self.headChain) {
+		return false
+	}
+	var reseedId []byte
+	if pin.Loss != nil {
+		reseedId = pin.Loss.IncidentId
+	}
+	return bytes.Equal(self.reseedId, reseedId)
 }

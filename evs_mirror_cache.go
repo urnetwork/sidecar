@@ -1069,6 +1069,8 @@ type evsCachedVersion struct {
 	version       uint64
 	commitVersion uint64
 	headVersion   uint64
+	headChain     [sha256.Size]byte
+	reseedId      []byte
 	store         evsCacheStoreRef
 	// the statement and entry as evs served them and the read verified them
 	statement []byte
@@ -1088,13 +1090,15 @@ type evsCachedVersion struct {
 
 // A cached version's stored form.
 type evsCachedVersionRecord struct {
-	RefId         string           `json:"ref_id"`
-	Path          string           `json:"path"`
-	Version       uint64           `json:"version"`
-	CommitVersion uint64           `json:"commit_version"`
-	HeadVersion   uint64           `json:"head_version"`
-	Statement     []byte           `json:"statement"`
-	Store         evsCacheStoreRef `json:"store"`
+	RefId         string            `json:"ref_id"`
+	Path          string            `json:"path"`
+	Version       uint64            `json:"version"`
+	CommitVersion uint64            `json:"commit_version"`
+	HeadVersion   uint64            `json:"head_version"`
+	HeadChain     [sha256.Size]byte `json:"head_chain"`
+	ReseedId      []byte            `json:"reseed_id,omitempty"`
+	Statement     []byte            `json:"statement"`
+	Store         evsCacheStoreRef  `json:"store"`
 	// the entry with each inline record's body cut out, Inline saying where each was, and the whole entry's SHA-256
 	Entry          []byte               `json:"entry"`
 	Inline         []evsCachedInline    `json:"inline,omitempty"`
@@ -1139,7 +1143,8 @@ func (self *evsCachedVersion) record() *evsCachedVersionRecord {
 	sum := sha256.Sum256(self.entry)
 	record := &evsCachedVersionRecord{
 		RefId: self.refId.String(), Path: self.path, Version: self.version, CommitVersion: self.commitVersion,
-		HeadVersion: self.headVersion, Statement: self.statement, Entry: entry, Inline: self.inline, EntrySha256: sum[:],
+		HeadVersion: self.headVersion, HeadChain: self.headChain, ReseedId: self.reseedId,
+		Statement: self.statement, Entry: entry, Inline: self.inline, EntrySha256: sum[:],
 		Store: self.store, ErasureVersion: self.erasureVersion, ErasureChain: self.erasureChain,
 		ProvenanceRead: self.provenanceRead, Objects: self.objects, CachedAtMs: self.cachedAt.UnixMilli(),
 	}
@@ -1163,6 +1168,7 @@ func (self *evsCachedVersionRecord) cached() (*evsCachedVersion, error) {
 	}
 	cached := &evsCachedVersion{
 		refId: refId, path: self.Path, version: self.Version, commitVersion: self.CommitVersion, headVersion: self.HeadVersion,
+		headChain: self.HeadChain, reseedId: self.ReseedId,
 		statement: self.Statement, entry: self.Entry, inline: self.Inline, erasureVersion: self.ErasureVersion,
 		store: self.Store, erasureChain: self.ErasureChain, provenanceRead: self.ProvenanceRead, objects: self.Objects,
 		cachedAt: time.UnixMilli(self.CachedAtMs).UTC(),
@@ -1426,8 +1432,12 @@ func (self *EvsClient) cacheRead(
 	}
 	cached := &evsCachedVersion{
 		refId: result.refId, path: args.Path, version: verified.Entry.GetVersion(), commitVersion: verified.CommitVersion,
-		headVersion: result.head.Version, statement: verified.Statement.Bytes, entry: verified.EntryBytes,
+		headVersion: result.head.Version, headChain: result.head.Chain, statement: verified.Statement.Bytes,
+		entry: verified.EntryBytes,
 		store: store, provenanceRead: args.Provenance && evsProvenanceRead != nil, cachedAt: now,
+	}
+	if ask := result.head.ask; ask != nil && ask.pin != nil && ask.pin.Loss != nil {
+		cached.reseedId = ask.pin.Loss.IncidentId
 	}
 	if erasurePin != nil {
 		cached.erasureVersion, cached.erasureChain = erasurePin.Version, &erasurePin.Chain

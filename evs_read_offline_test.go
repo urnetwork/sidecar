@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -324,6 +325,7 @@ func TestEvsReadOfflineKeepsTheErasurePinFromBeforeTheRead(t *testing.T) {
 	if len(content) != 0 {
 		t.Fatalf("offline read returned %d bytes", len(content))
 	}
+	runtime.KeepAlive(device)
 }
 
 // A read that finishes after the selected holder changes cannot warm the replacement's cache.
@@ -337,7 +339,8 @@ func TestEvsReadOfflineDoesNotCacheAReadAcrossAStoreSwap(t *testing.T) {
 	second := newStorageCurrentRemoteTestHolder(t, world)
 	second.holderId = evsTestId("another store indexer")
 	second.genesis = storageCurrentTestGenesis("another network store")
-	replacement := newStorageCurrentRemoteTestDevice(t, second, nil).CurrentStore()
+	replacementDevice := newStorageCurrentRemoteTestDevice(t, second, nil)
+	replacement := replacementDevice.CurrentStore()
 	if err := replacement.Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -358,6 +361,8 @@ func TestEvsReadOfflineDoesNotCacheAReadAcrossAStoreSwap(t *testing.T) {
 	if len(content) != 0 {
 		t.Fatalf("the replacement store's offline read returned %d bytes", len(content))
 	}
+	runtime.KeepAlive(device)
+	runtime.KeepAlive(replacementDevice)
 }
 
 // A holder can serve a different store after a move. The same holder ID alone does not identify cached reads.
@@ -392,6 +397,8 @@ func TestEvsReadOfflineDoesNotServeCacheFromAnotherGenesis(t *testing.T) {
 	if err != nil || info.Offline == nil || string(content) != "from the first store" {
 		t.Fatalf("original store's offline read: %q %+v %v", content, info, err)
 	}
+	runtime.KeepAlive(device)
+	runtime.KeepAlive(replacement)
 }
 
 // An older cache record without store provenance stays on disk and becomes usable after a verified refresh.
@@ -445,6 +452,51 @@ func TestEvsReadOfflineRefreshesACacheEntryWithoutStoreProvenance(t *testing.T) 
 	if err != nil || info.Offline == nil || string(content) != "cached content" {
 		t.Fatalf("refreshed cached read: %q %+v %v", content, info, err)
 	}
+	runtime.KeepAlive(device)
+}
+
+// A discarded version stays unavailable after the reseeded ref grows past its former head.
+func TestEvsReadOfflineRejectsACachedVersionAfterReseedAndRegrowth(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("retained")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	ctx := t.Context()
+	args := &EvsReadArgs{Path: "a.txt", NoWait: true}
+	if _, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args); err != nil {
+		t.Fatal(err)
+	}
+	pins := reader.client.pins
+	retained, ok, err := pins.Pin(world.repoId, world.refId)
+	if err != nil || !ok {
+		t.Fatalf("retained pin: %v, %v", ok, err)
+	}
+	world.push(&evsTestChange{path: "a.txt", content: []byte("discarded")})
+	_, info, err := evsReadOfflineTestRead(ctx, reader, world.repoId, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incidentId := evsTestId("reseed incident")
+	if err := pins.lowerByReseed(retained, incidentId.Bytes(), reader.clock.Now(), 1); err != nil {
+		t.Fatal(err)
+	}
+	regrown := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: info.HeadVersion + 1, Chain: [32]byte{2}}
+	if err := pins.Raise(regrown); err != nil {
+		t.Fatal(err)
+	}
+
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	content, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{
+		Path: args.Path, Version: info.Version, NoWait: true,
+	})
+	evsReadOfflineTestRequireOffline(t, "an explicit version lost in the reseed", err, holder)
+	if len(content) != 0 {
+		t.Fatalf("offline read returned the discarded version: %d bytes", len(content))
+	}
+	runtime.KeepAlive(device)
 }
 
 // Written segments stay cached: a version this device wrote and read back reads away from the holder from the
