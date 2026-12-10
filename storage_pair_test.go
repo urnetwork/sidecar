@@ -1105,6 +1105,34 @@ func TestStoragePairUnpairHandsOffAndRetries(t *testing.T) {
 	}
 }
 
+// Even an Unpaired response leaves the hand-off pending when its stream proves a different key.
+func TestStoragePairUnpairRefusesConfirmationFromAnotherKey(t *testing.T) {
+	peerId := testConfigId("unpair hand-off peer")
+	keySha256 := bridge.SigningKeyHash(bridge.TestSigningKey("admitted hand-off peer").PublicKey())
+	otherKey := bridge.TestSigningKey("other hand-off peer").PublicKey()
+	engine := newIslandPairingEngine(islandPairingDeps{
+		clock: newIslandPairTestClock(),
+		admission: func(Id) islandPairingAdmission {
+			return islandPairingAdmission{revoked: true, identityKeySha256: keySha256}
+		},
+		candidates: func(context.Context) ([]*IslandPairingCandidate, error) {
+			return []*IslandPairingCandidate{{SidecarId: peerId}}, nil
+		},
+		post: func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
+			if candidate.expectedKeySha256 != keySha256 || request.Form != IslandPairingFormUnpair {
+				t.Fatal("the hand-off did not carry the verified admission pin")
+			}
+			return &islandPairingPosted{
+				answer: &IslandPairingAnswer{State: IslandPairingAnswerUnpaired}, identityPublicKey: otherKey,
+			}, nil
+		},
+	})
+	t.Cleanup(engine.close)
+	if outcome := engine.tryHandOff(peerId, []byte("synthetic revocation")); outcome != islandPairingHandOffFailed {
+		t.Fatalf("the unpair response took effect under a different key: %v", outcome)
+	}
+}
+
 // Both persons unpair at once, each device away from the other: each island's store then refuses the device it
 // revoked every stream (here at step 6, SR_DENIED), so neither hand-off can land. From each peer's first refusal on,
 // UnpairRefusedTryCount tries end each hand-off, the first to end leaving evs/store and the other's last tries finding

@@ -133,7 +133,7 @@ func (self *Sidecar) postIslandPairing(ctx context.Context, candidate *IslandPai
 				dialLock.Unlock()
 				return nil, err
 			}
-			clientId, key, err := islandPairingDialedPeer(conn, candidate.SidecarId)
+			clientId, key, err := islandPairingDialedPeer(conn, candidate)
 			if err != nil {
 				conn.Close()
 				return nil, err
@@ -173,8 +173,8 @@ func islandPairingPostErr(err error, dialErr error) error {
 	return err
 }
 
-// The client and identity key the dialed stream's Hello verified, which must be sidecarId's.
-func islandPairingDialedPeer(conn net.Conn, sidecarId Id) (Id, []byte, error) {
+// The client and identity key the dialed stream's Hello verified against the target.
+func islandPairingDialedPeer(conn net.Conn, candidate *IslandPairingCandidate) (Id, []byte, error) {
 	socket, ok := conn.(*SocketConn)
 	if !ok || socket == nil {
 		return Id{}, nil, errors.New("island pairing: the stream names no peer")
@@ -184,8 +184,11 @@ func islandPairingDialedPeer(conn net.Conn, sidecarId Id) (Id, []byte, error) {
 		return Id{}, nil, errors.New("island pairing: the stream names no peer")
 	}
 	identity, ok := stream.stream.Peer()
-	if !ok || identity.SidecarId != sidecarId || len(identity.IdentityPublicKey) == 0 {
+	if !ok || identity.SidecarId != candidate.SidecarId || len(identity.IdentityPublicKey) == 0 {
 		return Id{}, nil, errors.New("island pairing: the stream's peer is not the device named")
+	}
+	if !candidate.acceptsKey(identity.IdentityPublicKey) {
+		return Id{}, nil, errIslandPairingPeerKey
 	}
 	return stream.stream.PeerId(), identity.IdentityPublicKey, nil
 }
@@ -475,6 +478,9 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 			// one stream a form, as the Sidecar's post opens and ends one
 			if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {
 				defer closer.CloseIdleConnections()
+			}
+			if !candidate.acceptsKey(key) {
+				return nil, errIslandPairingPeerKey
 			}
 			answer, err := postIslandPairingForm(ctx, transport, request)
 			if err != nil {

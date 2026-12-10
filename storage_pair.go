@@ -123,6 +123,9 @@ var (
 // ErrIslandPairingOffline.
 var errIslandPairingDenied = errors.New("the other device's store refused this device's stream")
 
+// A hand-off whose dial proves a different identity key from the peer's verified admission.
+var errIslandPairingPeerKey = errors.New("the pairing stream proved a different key than the admission names")
+
 // A pairing error with its reason: one of the sentinels above, why in this code's own words, and the cause, which
 // Error leaves out, so what a person is shown never repeats a peer's or a server's text.
 type islandPairingError struct {
@@ -204,6 +207,14 @@ type IslandPairingCandidate struct {
 	ClientId Id `json:"client_id"`
 	// The SHA-256 of its island's Signed Genesis, under its listing's signed claim: what a dial of it expects.
 	StoreGenesis []byte `json:"store_genesis,omitempty"`
+	// For an unpair hand-off, the locally verified key hash kept by the peer's admission.
+	expectedKeySha256 [bridge.SigningKeyHashSize]byte
+}
+
+// Whether the stream's key matches the admission, when the exchange requires a known peer.
+func (self *IslandPairingCandidate) acceptsKey(peerKey []byte) bool {
+	return self.expectedKeySha256 == ([bridge.SigningKeyHashSize]byte{}) ||
+		self.expectedKeySha256 == bridge.SigningKeyHash(peerKey)
 }
 
 // What storage.pairings answers.
@@ -564,6 +575,9 @@ func (self *islandPairingEngine) post(ctx context.Context, candidate *IslandPair
 	}
 	if posted == nil || posted.answer == nil || len(posted.identityPublicKey) == 0 {
 		return nil, ErrIslandPairingOffline
+	}
+	if !candidate.acceptsKey(posted.identityPublicKey) {
+		return nil, islandPairingErr(ErrIslandPairingOffline, "", errIslandPairingPeerKey)
 	}
 	return posted, nil
 }
@@ -1067,11 +1081,17 @@ func (self *islandPairingEngine) handOff(peerId Id, signed []byte) {
 
 // One try of a hand-off.
 func (self *islandPairingEngine) tryHandOff(peerId Id, signed []byte) islandPairingHandOff {
+	admission := self.admission(peerId)
+	if admission.identityKeySha256 == ([bridge.SigningKeyHashSize]byte{}) || (!admission.standing && !admission.revoked) {
+		return islandPairingHandOffFailed
+	}
 	candidate, err := self.candidate(self.ctx, peerId)
 	if err != nil {
 		return islandPairingHandOffFailed
 	}
-	posted, err := self.post(self.ctx, candidate, &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: signed})
+	target := *candidate
+	target.expectedKeySha256 = admission.identityKeySha256
+	posted, err := self.post(self.ctx, &target, &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: signed})
 	switch {
 	case errors.Is(err, errIslandPairingDenied):
 		return islandPairingHandOffRefused

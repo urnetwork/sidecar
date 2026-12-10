@@ -37,12 +37,29 @@ func TestStoragePairRouteUsesTheDialedStreamsHello(t *testing.T) {
 		identity: &SubprotocolPeerIdentity{SidecarId: sidecarId, IdentityPublicKey: key},
 	})
 	conn := &SocketConn{stream: stream}
-	gotClientId, gotKey, err := islandPairingDialedPeer(conn, sidecarId)
+	candidate := &IslandPairingCandidate{SidecarId: sidecarId, expectedKeySha256: bridge.SigningKeyHash(key)}
+	gotClientId, gotKey, err := islandPairingDialedPeer(conn, candidate)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gotClientId != clientId || !bytes.Equal(gotKey, key) {
 		t.Fatal("the pairing did not use the peer verified by its stream")
+	}
+}
+
+// Unpairing refuses a changed stream key before writing the signed hand-off.
+func TestStoragePairRouteRefusesAChangedHandOffKey(t *testing.T) {
+	sidecarId := testConfigId("unpair dial peer")
+	clientId := testConfigId("unpair dial client")
+	stream := newSubprotocolSocketStream(&SubprotocolStream{
+		peerId:   connect.Id(clientId),
+		identity: &SubprotocolPeerIdentity{SidecarId: sidecarId, IdentityPublicKey: bridge.TestSigningKey("other dial peer").PublicKey()},
+	})
+	candidate := &IslandPairingCandidate{
+		SidecarId: sidecarId, expectedKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("admitted dial peer").PublicKey()),
+	}
+	if _, _, err := islandPairingDialedPeer(&SocketConn{stream: stream}, candidate); !errors.Is(err, errIslandPairingPeerKey) {
+		t.Fatalf("the stream with a changed peer key: %v", err)
 	}
 }
 
