@@ -3,6 +3,7 @@ package evsservice
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"strconv"
 
 	"github.com/urnetwork/sidecar"
@@ -15,16 +16,18 @@ func (self *EvsEngine) serveOpenWholeMigration(request *EvsRequest, arrival *pro
 	query := request.Http.URL.Query()
 	floor, err := strconv.ParseUint(query.Get("source_gkm_floor"), 10, 64)
 	noPrior := query.Has("no_prior")
+	forms, formErr := hex.DecodeString(query.Get("source_group_forms"))
 	if err != nil || len(query["source_gkm_floor"]) != 1 ||
-		(noPrior && (len(query["no_prior"]) != 1 || query.Get("no_prior") != "1" || floor != 0)) ||
+		(noPrior && (len(query["no_prior"]) != 1 || query.Get("no_prior") != "1" || floor != 0 || query.Has("source_group_forms"))) ||
+		(!noPrior && (formErr != nil || len(query["source_group_forms"]) != 1 || len(forms) != sidecar.GkmWholeFormsInventoryByteCount)) ||
 		(arrival.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING && !sidecar.EvsRepoWholeArrival(arrival.GetState())) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
 	_, ok := self.changeWholeArrival(request, arrival, false, func(current *protocol.EvsRepoObject) (*protocol.EvsRepoObject, error) {
 		if sidecar.EvsRepoWholeArrival(current.GetState()) {
-			if current.GetMovedGkmFloor() != floor {
-				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the source generation floor differs")
+			if current.GetMovedGkmFloor() != floor || !bytes.Equal(current.GetMigrationGroupForms(), forms) {
+				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, "the source group expectation differs")
 			}
 			return nil, nil
 		}
@@ -41,6 +44,7 @@ func (self *EvsEngine) serveOpenWholeMigration(request *EvsRequest, arrival *pro
 		next.State = protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
 		next.StateMs = request.Now().UnixMilli()
 		next.MovedGkmFloor = floor
+		next.MigrationGroupForms = forms
 		return next, nil
 	})
 	if ok {
@@ -117,6 +121,7 @@ func (self *EvsEngine) serveActivateWholeMigration(request *EvsRequest, arrival 
 		next.StateMs = request.Now().UnixMilli()
 		next.MigrationId = nil
 		next.MigrationWitnessRevision = 0
+		next.MigrationGroupForms = nil
 		return next, nil
 	})
 	if ok {

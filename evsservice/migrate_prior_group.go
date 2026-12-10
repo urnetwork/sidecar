@@ -2,6 +2,7 @@ package evsservice
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -15,6 +16,7 @@ func (self *EvsEngine) checkWholeMigrationGkmFloor(request *EvsRequest, arrival 
 	var floor uint64
 	var view sidecar.GkmAuthView
 	notReady := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY, "a prior carried GKM ladder did not verify")
+	forms := sidecar.NewGkmWholeFormsInventory(request.RepoId)
 	for after := ""; ; {
 		infos, more, err := request.Cluster.List(request.Ctx, prefix, after, self.settings.ShredListPageCount)
 		if err != nil {
@@ -34,6 +36,9 @@ func (self *EvsEngine) checkWholeMigrationGkmFloor(request *EvsRequest, arrival 
 			}
 			if form == nil {
 				return sidecar.ErrEvsRepoInvalid
+			}
+			if err := forms.Add(info.Key, sha256.Sum256(raw)); err != nil {
+				return notReady
 			}
 			if len(form.GetMoved()) == 0 {
 				continue
@@ -65,7 +70,7 @@ func (self *EvsEngine) checkWholeMigrationGkmFloor(request *EvsRequest, arrival 
 			break
 		}
 	}
-	if floor != arrival.GetMovedGkmFloor() {
+	if floor != arrival.GetMovedGkmFloor() || !bytes.Equal(arrival.GetMigrationGroupForms(), forms.Bytes()) {
 		return notReady
 	}
 	return nil

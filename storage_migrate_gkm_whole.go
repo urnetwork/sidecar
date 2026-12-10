@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -325,6 +326,7 @@ func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId I
 	}
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/migrate?migration=" + evsUrlId(migrationId) +
 		"&prior_witness=open&source_gkm_floor=" + strconv.FormatUint(source.GetMovedGkmFloor(), 10)
+	noPrior := false
 	if source.GetMovedGkmFloor() == 0 {
 		objects, _, more, err := snapshot.List(ctx, "reseed/"+EvsKeyId(self.repoId)+"/", "", 1)
 		if err != nil {
@@ -333,9 +335,36 @@ func (self *EvsRepo) BindWholeMigrationSource(ctx context.Context, migrationId I
 		if more && len(objects) == 0 {
 			return ErrStorageMigrateMismatch
 		}
-		if len(objects) == 0 {
-			path += "&no_prior=1"
+		noPrior = len(objects) == 0
+	}
+	if noPrior {
+		path += "&no_prior=1"
+	} else {
+		prefix := "gkm/repo/" + EvsKeyId(self.repoId) + "/"
+		forms := NewGkmWholeFormsInventory(self.repoId)
+		pageCount := DefaultStorageExportSettings().PageCount
+		for after := ""; ; {
+			objects, next, more, err := snapshot.List(ctx, prefix, after, pageCount)
+			if err != nil {
+				return err
+			}
+			for _, object := range objects {
+				if object == nil || len(object.Sha256) != sha256.Size {
+					return ErrStorageMigrateMismatch
+				}
+				if err := forms.Add(object.Key, [sha256.Size]byte(object.Sha256)); err != nil {
+					return err
+				}
+			}
+			if !more {
+				break
+			}
+			if next <= after {
+				return ErrStorageMigrateMismatch
+			}
+			after = next
 		}
+		path += "&source_group_forms=" + hex.EncodeToString(forms.Bytes())
 	}
 	return self.callLifecycle(ctx, &evsCall{
 		route: "POST /evs/v1/repos/{repo_id}/migrate", method: http.MethodPost,

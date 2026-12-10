@@ -3385,8 +3385,10 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           byte for byte and verifies its original signed pin and exact C_v on the continuing history. A whole
           arrival carrying prior witnesses or a GKM floor stays hidden in its own repo state, which earlier
           builds refuse. Its source floor comes from the frozen source repo and must equal the floor its copied
-          signed GroupForms and ladders prove. Activation seals one registration revision, then fences and
-          rechecks the registered histories before publishing their original witnesses and opening the repo.
+          signed GroupForms and ladders prove. The whole arrival binds the frozen source's count and ordered digest
+          of GroupForms. It accepts each of those form slots create-once and verifies the exact inventory at activation.
+          Activation seals one registration revision, then fences and rechecks the registered histories before
+          publishing their original witnesses and opening the repo.
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no

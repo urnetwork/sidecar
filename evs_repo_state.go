@@ -134,11 +134,12 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 		migrationId, err := IdFromBytes(object.GetMigrationId())
 		if err != nil || migrationId == (Id{}) || len(object.GetMigrationSourceGenesis()) != 0 ||
 			object.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED || len(object.GetDeletionId()) != 0 ||
-			len(object.GetStateSigner()) != 0 || (updateSize != 0 && (state != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING ||
-			updateSize != EvsWholeWitnessUpdateByteCount || object.GetMigrationWitnessRevision() == 0)) {
+			len(object.GetStateSigner()) != 0 || len(object.GetMigrationGroupForms()) != GkmWholeFormsInventoryByteCount ||
+			(updateSize != 0 && (state != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING ||
+				updateSize != EvsWholeWitnessUpdateByteCount || object.GetMigrationWitnessRevision() == 0)) {
 			return nil, fmt.Errorf("%w: an invalid whole arrival", ErrEvsRepoInvalid)
 		}
-	} else if object.GetMigrationWitnessRevision() != 0 {
+	} else if object.GetMigrationWitnessRevision() != 0 || len(object.GetMigrationGroupForms()) != 0 {
 		return nil, fmt.Errorf("%w: a witness registration revision outside a whole arrival", ErrEvsRepoInvalid)
 	} else if EvsRepoMergeArrival(state) {
 		migrationId, err := IdFromBytes(object.GetMigrationId())
@@ -254,6 +255,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			return refuse("an unsettled witness update")
 		}
 		if EvsRepoWholeArrival(from) {
+			if !bytes.Equal(prior.GetMigrationGroupForms(), next.GetMigrationGroupForms()) {
+				return refuse("a changed whole source form inventory")
+			}
 			revision := prior.GetMigrationWitnessRevision()
 			if len(heldUpdate) == 0 && len(nextUpdate) != 0 {
 				revision++
@@ -290,11 +294,12 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) ||
+			!bytes.Equal(prior.GetMigrationGroupForms(), next.GetMigrationGroupForms()) ||
 			prior.GetMigrationWitnessRevision() != next.GetMigrationWitnessRevision() {
 			return refuse("a seal naming another whole arrival or registration")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
-		if next.GetMigrationWitnessRevision() != 0 {
+		if next.GetMigrationWitnessRevision() != 0 || len(next.GetMigrationGroupForms()) != 0 {
 			return refuse("an active repo carrying a whole-arrival revision")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:

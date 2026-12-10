@@ -2,6 +2,8 @@ package evsservice
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strconv"
@@ -120,7 +122,8 @@ func TestMigratePriorWitnessKeepsTheLegacyRecoveryMarker(t *testing.T) {
 	marker := &protocol.EvsMigrateRequest{Statement: raw}
 	token := fixture.token(fixture.adminId, "admin")
 	path := "/migrate?migration=" + sidecar.EvsKeyId(fixture.migrationId) + "&prior_witness="
-	if response := fixture.call(token, http.MethodPost, path+"open&source_gkm_floor=0", &protocol.EvsMigrateRequest{}); response.Code != http.StatusOK {
+	open := fixture.wholeOpenPath("/migrate?migration="+sidecar.EvsKeyId(fixture.migrationId), 0)
+	if response := fixture.call(token, http.MethodPost, open, &protocol.EvsMigrateRequest{}); response.Code != http.StatusOK {
 		t.Fatalf("bind legacy recovery marker: %d", response.Code)
 	}
 	fixture.requireCommitted(fixture.call(token, http.MethodPost, path+"stage", marker), 1)
@@ -132,8 +135,7 @@ func TestMigratePriorWitnessKeepsTheLegacyRecoveryMarker(t *testing.T) {
 
 func (self *mergeArrivalFixture) bindWhole(path string, floor uint64) {
 	self.t.Helper()
-	response := self.call(self.token, http.MethodPost, path+"&prior_witness=open&source_gkm_floor="+strconv.FormatUint(floor, 10),
-		&protocol.EvsMigrateRequest{})
+	response := self.call(self.token, http.MethodPost, self.wholeOpenPath(path, floor), &protocol.EvsMigrateRequest{})
 	if response.Code != http.StatusOK {
 		self.t.Fatalf("bind the source's exact floor: %d", response.Code)
 	}
@@ -148,6 +150,28 @@ func (self *mergeArrivalFixture) bindWhole(path string, floor uint64) {
 	}
 }
 
+// The fixture's group forms model the exact frozen source inventory that the real mover binds.
+func (self *migrateFixture) wholeOpenPath(path string, floor uint64) string {
+	self.t.Helper()
+	repoId := self.check.repoId
+	inventory := sidecar.NewGkmWholeFormsInventory(repoId)
+	infos, more, err := self.cluster.List(self.ctx, evsGkmFormPrefix(repoId), "", self.settings.ShredListPageCount)
+	if err != nil || more {
+		self.t.Fatalf("the fixture's GroupForm inventory: %v", err)
+	}
+	for _, info := range infos {
+		_, raw, err := evsReadGroupForm(self.ctx, self.cluster, repoId, info.Key, self.settings.GenerationRecordMaxByteCount)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		if err := inventory.Add(info.Key, sha256.Sum256(raw)); err != nil {
+			self.t.Fatal(err)
+		}
+	}
+	return path + "&prior_witness=open&source_gkm_floor=" + strconv.FormatUint(floor, 10) +
+		"&source_group_forms=" + hex.EncodeToString(inventory.Bytes())
+}
+
 func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 	for _, wrong := range []uint64{0, 2} {
 		t.Run(strconv.FormatUint(wrong, 10), func(t *testing.T) {
@@ -156,7 +180,7 @@ func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 			world.arriving()
 			path := "/migrate?migration=" + sidecar.EvsKeyId(world.migrationId)
 			world.bindWhole(path, wrong)
-			response := world.call(world.token, http.MethodPost, path+"&prior_witness=open&source_gkm_floor=1", &protocol.EvsMigrateRequest{})
+			response := world.call(world.token, http.MethodPost, world.wholeOpenPath(path, 1), &protocol.EvsMigrateRequest{})
 			requireRefusal(t, response, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 			requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 			if world.repoObject().GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
@@ -209,5 +233,24 @@ func TestMigrateWholeWitnessChecksTheDestinationZeroFloor(t *testing.T) {
 	}
 	if state := fixture.repoObject(); state.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING || state.GetMovedGkmFloor() != 0 {
 		t.Fatalf("the healthy arrival was changed: %v", state)
+	}
+}
+
+func TestMigrateWholeWitnessRequiresTheFrozenFormInventory(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	world.migrationId = testId("whole move with an extra form")
+	world.arriving()
+	world.bindWhole("/migrate?migration="+sidecar.EvsKeyId(world.migrationId), 1)
+	prefix := evsGkmFormPrefix(world.check.repoId)
+	_, raw, err := evsReadGroupForm(world.ctx, world.cluster, world.check.repoId, prefix+keyNumber(1), world.settings.GenerationRecordMaxByteCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.cluster.PutIfNoneMatch(world.ctx, prefix+keyNumber(2), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+		t.Fatalf("the mismatching form inventory reached %s", state)
 	}
 }

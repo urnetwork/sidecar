@@ -132,6 +132,25 @@ func (self *GkmEngine) serveMigrate(request *GkmRequest) {
 		request.BadRequest()
 		return
 	}
+	if named.formSeq != 0 {
+		repo, _, err := sidecar.ReadEvsRepoObject(request.Ctx, request.Cluster, request.RepoId)
+		if err != nil {
+			self.answerStoreError(request, err)
+			return
+		}
+		switch repo.GetState() {
+		case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+		case protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING:
+			if !streamed || named.formSeq > sidecar.GkmWholeFormsCount(repo.GetMigrationGroupForms()) ||
+				query.Get("migration") != sidecar.EvsKeyId(sidecar.Id(repo.GetMigrationId())) {
+				request.Forbidden()
+				return
+			}
+		default:
+			request.Forbidden()
+			return
+		}
+	}
 	if streamed && named.formSeq == 0 && !named.owner {
 		self.serveMigrateStream(request, named, key, digest)
 		return

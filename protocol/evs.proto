@@ -522,6 +522,7 @@ message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of
   bytes migration_witness_update = 14; // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
   uint64 moved_gkm_floor = 15;           // the last carried generation; a hidden whole arrival expects the source's floor
   uint64 migration_witness_revision = 16; // changes on each whole arrival registration; zero outside whole arrival
+  bytes migration_group_forms = 17;    // whole arrival only: frozen source form count and ordered form digest
 }
 
 message EvsRepoPlacement {              // place/<repo_id>, <= 256 B, on the first metadata cluster; written once (11.8)

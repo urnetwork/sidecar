@@ -171,6 +171,48 @@ func TestGkmMigrateStreamsAndChecksTheSnapshotObject(t *testing.T) {
 	}
 }
 
+func TestGkmMigrateWholeFormRangeIsImmutable(t *testing.T) {
+	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ARRIVING)
+	fixture := world.fixture
+	migrationId := testId("whole migration")
+	raw := world.sourceForm()
+	formKey := GkmFormKey(world.repoId, 1)
+	digest := sha256.Sum256(raw)
+	forms := sidecar.NewGkmWholeFormsInventory(world.repoId)
+	if err := forms.Add(formKey, digest); err != nil {
+		t.Fatal(err)
+	}
+	repo := &protocol.EvsRepoObject{
+		RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Format: 1,
+		NetworkId: sidecar.Id(fixture.networkId).Bytes(), MigrationId: migrationId.Bytes(),
+		MigrationGroupForms: forms.Bytes(), State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING,
+	}
+	key := GkmEvsRepoKey(world.repoId)
+	fixture.put("meta-2", key, fixture.marshal(repo))
+	write := func(key string) int {
+		query := url.Values{
+			"migration": {sidecar.EvsKeyId(migrationId)}, "stream_key": {key}, "sha256": {hex.EncodeToString(digest[:])},
+		}
+		path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/migrate?" + query.Encode()
+		return fixture.serve(http.MethodPost, path, world.token, raw).Code
+	}
+	unexpected := GkmFormKey(world.repoId, 2)
+	if status := write(unexpected); status != http.StatusForbidden {
+		t.Fatalf("a form outside the source inventory: %d", status)
+	}
+	if status := write(formKey); status != http.StatusOK {
+		t.Fatalf("the source's form: %d", status)
+	}
+	repo.State = protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED
+	fixture.put("meta-2", key, fixture.marshal(repo))
+	if status := write(unexpected); status != http.StatusForbidden {
+		t.Fatalf("a form after sealing: %d", status)
+	}
+	if held := fixture.object("meta-2", unexpected); held != nil {
+		t.Fatal("a form absent from the frozen inventory was stored")
+	}
+}
+
 func (self *gkmMigrateWorld) setRepoState(state protocol.EvsRepoState, migrationId sidecar.Id) {
 	fixture := self.fixture
 	fixture.t.Helper()

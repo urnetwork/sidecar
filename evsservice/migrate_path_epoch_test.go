@@ -266,7 +266,7 @@ func TestMigratePathMapWholeReplayUsesItsDurableClose(t *testing.T) {
 	if _, err := fixture.cluster.PutIfNoneMatch(t.Context(), migrationPathMapClosedKey(fixture.check.repoId, fixture.repoObject()), []byte{1}, nil); err != nil {
 		t.Fatal(err)
 	}
-	path := "/migrate?migration=" + sidecar.EvsKeyId(fixture.migrationId) + "&prior_witness=open&source_gkm_floor=0"
+	path := fixture.wholeOpenPath("/migrate?migration="+sidecar.EvsKeyId(fixture.migrationId), 0)
 	token := fixture.token(fixture.adminId, "admin")
 	if result := fixture.call(token, http.MethodPost, path, &protocol.EvsMigrateRequest{}); result.Code != http.StatusOK {
 		t.Fatalf("bind the whole arrival: %d", result.Code)
