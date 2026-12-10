@@ -63,7 +63,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"errors"
@@ -419,11 +418,12 @@ type ForwarderReaderKey struct {
 // The component's forwarding key sets as the Forwarder uses them (DESIGN-DETAILS 4.2.2's key store, 4.2.6's slots). The
 // private halves stay behind it: nothing here crosses to the sidecar role (KeysStayPut). Safe for concurrent use.
 type ForwarderKeys interface {
-	// The current slot's forwarding Delegation and the Ed25519 public key it names; false while no key set is
-	// current, which signs nothing.
-	Delegation() (delegationId [sha256.Size]byte, publicKey ed25519.PublicKey, ok bool)
-	// Signs message with the current slot's forwarding private key.
-	Sign(message []byte) ([]byte, error)
+	// The current slot's forwarding Delegation and the public key it names, a double signing key's 1,984 bytes (§6.9;
+	// owner decision 821); false while no key set is current, which signs nothing.
+	Delegation() (delegationId [sha256.Size]byte, publicKey []byte, ok bool)
+	// The current slot's forwarding key's double signature over bridge.SignedBytes(purpose, signedType, body),
+	// bridge.SigningSignatureSize bytes, which the key's holder makes through bridge.SigningKey's Sign.
+	Sign(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error)
 	// The reader keys handed off so far, the current slot's first and then the next slot's, which a newer Delegation
 	// names before it is promoted (4.2.6's C7 to C8). None before the first hand-off.
 	ReaderKeys() ([]ForwarderReaderKey, error)
