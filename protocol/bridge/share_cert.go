@@ -84,6 +84,41 @@ type ShareCertCheck struct {
 // Verifies a ShareCert as a share link's delegation carried it, and returns it only when every check passes (the
 // file's comment).
 func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, error) {
+	cert, err := verifyShareCertSignature(signedBytes, check)
+	if err != nil {
+		return nil, err
+	}
+	settings := check.Settings
+	if settings == nil {
+		settings = DefaultShareCertSettings()
+	}
+	if cert.GetNotAfterMs() <= check.NowMs {
+		return nil, ErrShareCertExpired
+	}
+	if check.NowMs+(settings.Lifetime+settings.Skew).Milliseconds() < cert.GetNotAfterMs() {
+		return nil, ErrShareCertLifetime
+	}
+	if cert.GetConfigGeneration() < check.Generation {
+		return nil, ErrShareCertGeneration
+	}
+	return cert, nil
+}
+
+// Re-verifies the signature and exact generation of evidence a host kept after it admitted a contract.
+// Its generation remains the share's floor even after the certificate expires.
+func VerifyStoredShareCert(signedBytes []byte, check *ShareCertCheck) error {
+	cert, err := verifyShareCertSignature(signedBytes, check)
+	if err != nil {
+		return err
+	}
+	if cert.GetConfigGeneration() != check.Generation {
+		return ErrShareCertGeneration
+	}
+	return nil
+}
+
+// Checks a ShareCert's signed bytes and binding to its independently established share and key.
+func verifyShareCertSignature(signedBytes []byte, check *ShareCertCheck) (*ShareCert, error) {
 	if check == nil || len(check.ShareId) != windowDelegationIdByteCount || !windowDelegationNonZero(check.ShareId) ||
 		len(check.ShareKeySha256) != SigningKeyHashSize {
 		return nil, fmt.Errorf("%w: no share to hold the certificate to", ErrShareCertSigner)
@@ -108,6 +143,9 @@ func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, err
 	if !bytes.Equal(signed.GetKeyId(), check.ShareKeySha256) {
 		return nil, fmt.Errorf("%w: a key_id that is not the pinned ShareKey's", ErrShareCertSigner)
 	}
+	if signed.GetWebauthn() != nil {
+		return nil, fmt.Errorf("%w: %w", ErrShareCertSigner, ErrSignedEvidence)
+	}
 	if err := VerifySigned(signed, SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, SignedKeyAlgDouble, check.ShareKeySha256); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrShareCertSigner, err)
 	}
@@ -124,13 +162,10 @@ func VerifyShareCert(signedBytes []byte, check *ShareCertCheck) (*ShareCert, err
 	if len(cert.GetSignerPublicKey()) != SigningPublicKeySize {
 		return nil, fmt.Errorf("%w: a signer key of %d bytes", ErrShareCertMalformed, len(cert.GetSignerPublicKey()))
 	}
-	if cert.GetNotAfterMs() <= check.NowMs {
-		return nil, ErrShareCertExpired
+	if cert.GetNotAfterMs() <= 0 {
+		return nil, fmt.Errorf("%w: no not_after_ms", ErrShareCertMalformed)
 	}
-	if check.NowMs+(settings.Lifetime+settings.Skew).Milliseconds() < cert.GetNotAfterMs() {
-		return nil, ErrShareCertLifetime
-	}
-	if cert.GetConfigGeneration() < check.Generation {
+	if cert.GetConfigGeneration() == 0 {
 		return nil, ErrShareCertGeneration
 	}
 	return cert, nil
@@ -158,6 +193,8 @@ func shareCertSigned(cert *ShareCert, shareSeed []byte, settings *ShareCertSetti
 		return nil, fmt.Errorf("%w: no share", ErrShareCertMalformed)
 	case len(cert.GetSignerPublicKey()) != SigningPublicKeySize:
 		return nil, fmt.Errorf("%w: a signer key of %d bytes", ErrShareCertMalformed, len(cert.GetSignerPublicKey()))
+	case cert.GetConfigGeneration() == 0:
+		return nil, fmt.Errorf("%w: no config generation", ErrShareCertMalformed)
 	case cert.GetNotAfterMs() <= 0:
 		return nil, fmt.Errorf("%w: no not_after_ms", ErrShareCertMalformed)
 	case len(shareSeed) != SigningKeySeedSize:

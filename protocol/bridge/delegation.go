@@ -275,6 +275,9 @@ func verifyShareWindowDelegation(signed *Signed, check *WindowDelegationCheck) (
 	if len(signed.GetKeyId()) != windowDelegationDigestByteCount {
 		return nil, fmt.Errorf("%w: a share signer with a key_id of %d bytes", ErrWindowDelegationMalformed, len(signed.GetKeyId()))
 	}
+	if signed.GetWebauthn() != nil {
+		return nil, fmt.Errorf("window delegation: %w", ErrSignedEvidence)
+	}
 	delegation := &WindowDelegation{}
 	if err := proto.Unmarshal(signed.GetBody(), delegation); err != nil {
 		return nil, fmt.Errorf("%w: the body does not decode", ErrWindowDelegationMalformed)

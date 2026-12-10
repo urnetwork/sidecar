@@ -124,7 +124,8 @@ func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile
 	// The host verifies the signature under the pinned ShareKey. Here, check the envelope's form and its
 	// consistency with the file.
 	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(file.GetShareCert(), signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_SHARE_CERT) {
+	if err := proto.Unmarshal(file.GetShareCert(), signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_SHARE_CERT) ||
+		signed.GetWebauthn() != nil {
 		return nil, fmt.Errorf("%w: a cert that is no Signed ShareCert", ErrBridgeShareSignerRefused)
 	}
 	if len(signed.GetSignature()) != bridge.SigningSignatureSize || len(signed.GetKeyId()) != bridge.SigningKeyHashSize {

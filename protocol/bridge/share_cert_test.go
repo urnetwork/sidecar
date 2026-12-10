@@ -129,6 +129,18 @@ func TestVerifyShareCertHoldsItsRow(t *testing.T) {
 		signed.KeyId = testShareKeyId(testShareKey.PublicKey())
 		signed.PublicKey = testShareKey.PublicKey()
 	})
+	valid := testShareCert(t, 7, testShareSignerSeed, week)
+	withEvidence := testShareSpoiled(t, valid, func(signed *Signed) {
+		signed.Webauthn = &WebAuthnEvidence{KeyId: testShareId}
+	})
+	zeroGeneration := testShareSpoiled(t, valid, func(signed *Signed) {
+		signed.Body = testDelegationMarshal(t, testShareCertBody(0, testShareSignerKey.PublicKey(), week))
+		signature, err := testShareKey.Sign(SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, signed.GetBody())
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed.Signature = signature
+	})
 	flipped := testShareCert(t, 7, testShareSignerSeed, week)
 	flipped[len(flipped)/2] ^= 0x01
 	small := testShareCertCheck(7)
@@ -154,6 +166,8 @@ func TestVerifyShareCertHoldsItsRow(t *testing.T) {
 		{"not the pinned ShareKey", testShareCert(t, 7, testShareSignerSeed, week), otherKey, ErrShareCertSigner},
 		{"signed by another key under its own name", byOther, testShareCertCheck(7), ErrShareCertSigner},
 		{"signed by another key under the pinned key's name", underPinnedName, testShareCertCheck(7), ErrSignedSignature},
+		{"with identity-only evidence", withEvidence, testShareCertCheck(7), ErrSignedEvidence},
+		{"at generation zero on a fresh host", zeroGeneration, testShareCertCheck(0), ErrShareCertGeneration},
 		{"past the bound", testShareCert(t, 7, testShareSignerSeed, week), small, ErrShareCertMalformed},
 		{"past the bound before the switch", testShareCert(t, 7, testShareSignerSeed, week), pastOldBound, ErrShareCertMalformed},
 		{"a short pin", testShareCert(t, 7, testShareSignerSeed, week), shortPin, ErrShareCertSigner},
@@ -192,6 +206,7 @@ func TestShareCertSignedTakesOnlyDoubleKeys(t *testing.T) {
 		{"a 32-byte signer key", testShareCertBody(7, testShareSignerKey.PublicKey()[:testShareEd25519KeySize], week), testShareSeed},
 		{"a signer key one byte short", testShareCertBody(7, testShareSignerKey.PublicKey()[:SigningPublicKeySize-1], week), testShareSeed},
 		{"a ShareKey seed one byte short", testShareCertBody(7, testShareSignerKey.PublicKey(), week), testShareSeed[:SigningKeySeedSize-1]},
+		{"no generation", testShareCertBody(0, testShareSignerKey.PublicKey(), week), testShareSeed},
 	} {
 		if _, err := ShareCertSigned(c.cert, c.seed, nil); !errors.Is(err, ErrShareCertMalformed) {
 			t.Errorf("%s: %v", c.name, err)
@@ -271,6 +286,12 @@ func TestAShareDelegationVerifiesUnderItsCertifiedSigner(t *testing.T) {
 	})
 	if _, err := VerifyWindowDelegationAdmission(flipped, testShareDelegationCheck(7)); !errors.Is(err, ErrSignedSignature) {
 		t.Errorf("a flipped signature: %v", err)
+	}
+	withEvidence := testShareSpoiled(t, testShareDelegation(t, cert, testShareSignerSeed, nil), func(signed *Signed) {
+		signed.Webauthn = &WebAuthnEvidence{KeyId: testShareId}
+	})
+	if _, err := VerifyWindowDelegationAdmission(withEvidence, testShareDelegationCheck(7)); !errors.Is(err, ErrSignedEvidence) {
+		t.Errorf("a share delegation with identity-only evidence: %v", err)
 	}
 }
 
