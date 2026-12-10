@@ -80,6 +80,36 @@ func harnessSelectionRefusal(selection *InferCatalogResolution, format string, a
 	return &InferError{Code: InferErrorModelRefused, Model: selection.Name, Message: fmt.Sprintf(format, a...)}
 }
 
+// Rechecks the rendered turn against the selection, including retained declarations from a reopened or continued run.
+func (self *harnessAgent) checkRenderedToolBudget(selection *InferCatalogResolution, request *InferRequest) *InferError {
+	if _, binds := self.harness.router.(harnessSelectionRouter); !binds || request.harnessSkillSectionByteCounts == nil {
+		return nil
+	}
+	if 0 < len(request.Tools) && !selection.Entry.Tools {
+		return harnessSelectionRefusal(selection, "the model calls no tools, and the run declares %d", len(request.Tools))
+	}
+	self.stateLock.Lock()
+	guidedSmall := self.mode.effective() == HarnessModeGuided && self.toolSet.small
+	self.stateLock.Unlock()
+	settings := self.harness.settings
+	if guidedSmall && !slices.ContainsFunc(request.Tools, func(tool *InferTool) bool {
+		return !slices.Contains(settings.SmallToolNames, tool.Name)
+	}) {
+		return nil
+	}
+	var tokens int64
+	for _, byteCount := range request.harnessSkillSectionByteCounts {
+		tokens += harnessEstimateTokens(settings, byteCount)
+	}
+	for _, tool := range request.Tools {
+		tokens += harnessEstimateTokens(settings, len(tool.Name)+len(tool.Description)+len(tool.Schema))
+	}
+	if budget := harnessToolBudget(settings, selection.Entry); budget < tokens {
+		return harnessSelectionRefusal(selection, "the run's tools and skill take %d tokens, past the model's tool budget of %d", tokens, budget)
+	}
+	return nil
+}
+
 // Brings the context to the current verified record of its own model before a call on it: a policy change of mode is
 // recorded and applied as changeSelection says.
 func (self *harnessAgent) alignSelection(ctx context.Context, selection *InferCatalogResolution) error {

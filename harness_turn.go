@@ -550,6 +550,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		request.AgentId = &agentId
 		request.Budget = budget
 	}
+	if refused := self.checkRenderedToolBudget(resolution, request); refused != nil {
+		return nil, refused, nil
+	}
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 

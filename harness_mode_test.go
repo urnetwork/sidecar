@@ -371,6 +371,66 @@ func TestHarnessModeCountsTheLeanPromptInTheToolBudget(t *testing.T) {
 	}
 }
 
+// A smaller catalog budget applies to the frozen declarations on both the running and the reopened turn.
+func TestHarnessModeRefusesRetainedToolsPastTheRefreshedBudget(t *testing.T) {
+	const wideTool = "wide"
+	world := newHarnessModeTestWorldWith(t, nil, map[string]*HarnessToolSpec{wideTool: harnessModeTestWideTool(wideTool, 120)})
+	agent := world.agent(t, harnessModeTestGuidedModel)
+	if err := agent.SetModel(harnessModeTestLeanModel); err != nil {
+		t.Fatal(err)
+	}
+	world.prompt(t, agent, "Name a shape.")
+	calls := world.check.direct.called()
+	if len(calls) != 1 || !slices.ContainsFunc(calls[0].Request.Tools, func(tool *InferTool) bool { return tool.Name == wideTool }) {
+		t.Fatal("the lean call did not retain the guided tool declaration")
+	}
+	settings := world.harness.settings
+	selection := testInferHarnessModeResolution(t, world.check, harnessModeTestLeanModel)
+	leanSet, err := newHarnessModeToolSet(settings, world.harness.tools, HarnessModeLean, HarnessProfileLocal, nil,
+		harnessModeTestSkillText, selection.Entry.ToolBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := harnessLeanPrompt + "\n\n" + harnessModeTestSkillText
+	leanTokens, retainedTokens := leanSet.tokens(settings, skill), agent.toolSet.tokens(settings, skill)
+	targetBudget := (leanTokens + retainedTokens) / 2
+	world.check.settings.ToolBudgetWindowDivisor = selection.Entry.ContextWindow / targetBudget
+	selection = testInferHarnessModeResolution(t, world.check, harnessModeTestLeanModel)
+	if budget := selection.Entry.ToolBudget; budget < leanTokens || retainedTokens <= budget {
+		t.Fatalf("fixture budget %d must hold %d lean tokens but fewer than %d with retained declarations", budget, leanTokens, retainedTokens)
+	}
+
+	tools := maps.Clone(world.tools)
+	delete(tools, wideTool)
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
+		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: tools,
+		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	for _, running := range []HarnessAgent{agent, reopened[0]} {
+		log := harnessCollect(t, running)
+		if err := running.Prompt(t.Context(), "Name a color.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		if err := running.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopError {
+			t.Errorf("the over-budget call ended with %q", reason)
+		}
+	}
+	if calls := world.check.direct.called(); len(calls) != 1 {
+		t.Fatalf("the over-budget calls reached the provider %d times", len(calls)-1)
+	}
+}
+
 // A signed same-name repin that lands after the lean context was built and before admission reaches no provider: the
 // turn builds its context once more from the current record, which measures no mode, records the policy's change to
 // guided, and sends the guided prompt on the new pin.
