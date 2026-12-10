@@ -3,8 +3,8 @@
 //
 //	Delegation        an Owner's, Admin's or Network admin's member device that may apply each of its tags (§8's
 //	                    tagOwners), never another Delegation: it never re-delegates; at least one tag, max_admits at
-//	                    least 1, a not_after after the entry's time and at most 90 days on (7.8), an Ed25519 signing
-//	                    key and an X-Wing reader key (§10.5)
+//	                    least 1, a not_after after the entry's time and at most 90 days on (7.8), a double signing key
+//	                    (§6.9: Ed25519 || ML-DSA-65, 1,984 B, both halves) and an X-Wing reader key (§10.5)
 //	DelegationRevoke  an admin's device, the device that signed the Delegation, or a Network admin's that may apply
 //	                    each of its tags; since_n 0, or for a leaked bundle a position before the entry, from which
 //	                    each agent the Delegation admitted parks; a repeat ends nothing twice and parks again
@@ -20,10 +20,12 @@
 // and a compromise revocation of a sidecar it admitted (config_cascade.go); its key drops then too, and before, at a
 // lost or removed revocation or a Suspend of one of its agents, which leaves it admitting, each later agent uncovered.
 //
-// A Delegation signs as §6.9's Signers and protos-bridge-recovery-key-carrier fix it: signer_id its delegation_id and
-// key_id the SHA-256 of its pubkey. Every effect here reads only the statement's body and the state it applies to, so a
-// base's re-application gives every reader the same rows. Nothing here creates, derives or unwraps a key, so nothing
-// calls testHookSecret. On every leg.
+// A Delegation signs as §6.9's Signers fix it: signer_id its delegation_id and key_id its key's hash,
+// bridge.SigningKeyHash, which its row holds as pubkey_sha256 (QD-1729), under a double signature whose two halves
+// must both pass (owner decision 821; D-PROTO-27): its key is the auth key bundle's 32-byte seed's double key (§7.8).
+// Every effect here reads only the statement's body and the state it applies to, so a base's re-application gives
+// every reader the same rows. Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every
+// leg.
 
 package sidecar
 
@@ -31,18 +33,14 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// §7.8's and §10.5's sizes and bounds, which every reader holds alike.
-const (
-	// A Delegation's not_after is at most this long after the entry that carries it (7.8).
-	configDelegationMaxLifetimeMs = int64(90 * 24 * 60 * 60 * 1000)
-	// An X-Wing public key, Delegation.reader_xwing_public_key's size (§10.5).
-	configXwingPublicKeyByteCount = 1216
-)
+// An X-Wing public key, Delegation.reader_xwing_public_key's size (§10.5).
+const configXwingPublicKeyByteCount = 1216
 
 // Registers Delegation's and DelegationRevoke's rules.
 func init() {
@@ -60,15 +58,23 @@ func init() {
 	})
 }
 
-// Verifies a statement a Delegation's key signed: signer_id names a Delegation this state holds and key_id is its
-// pubkey's SHA-256. Only a SidecarAdmit and an AdmissionConfirm take such a signer; whether the Delegation may still
-// sign is the type's rule. A forwarding Delegation's key is no signer of the log at all: it admits nothing
-// (D-TEAM-33), so a statement whose signer resolves to one is refused here, at api and at every reader.
+// Verifies a statement a Delegation's key signed: signer_id names a Delegation this state holds, key_id is its key's
+// hash, which the row holds as pubkey_sha256 (QD-1729), and the double signature passes under that key, both halves
+// (§6.9; owner decision 821), so a signature that lost or swapped a half, or a key_id of any other hash, refuses the
+// signer. The key is the one Signed.public_key carries once its hash is the row's, which the log's store then keeps,
+// or with none carried the store's, found by the row's hash (§6.9's "the key"; SigningKeyStore); with neither there is
+// no key, and the signer is refused. Only a SidecarAdmit and an AdmissionConfirm take such a signer; whether the
+// Delegation may still sign is the type's rule. WebAuthn evidence is reserved for identity signers (§6.9). A forwarding
+// Delegation's key is no signer of the log at all: it admits nothing (D-TEAM-33), so a statement whose signer resolves
+// to one is refused here, at api and at every reader.
 func (self *ConfigState) verifyDelegationSigner(signed *bridge.Signed, purpose string, signedType bridge.SignedType) (ConfigSigner, error) {
 	switch signedType {
 	case bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedType_SIGNED_ADMISSION_CONFIRM:
 	default:
 		return ConfigSigner{}, fmt.Errorf("%w: a Delegation's key signs no %s", ErrConfigSigner, signedType)
+	}
+	if signed.GetWebauthn() != nil {
+		return ConfigSigner{}, fmt.Errorf("%w: %w: a Delegation cannot carry WebAuthn evidence", ErrConfigSigner, bridge.ErrSignedEvidence)
 	}
 	delegation := self.delegations[string(signed.GetSignerId())]
 	if delegation == nil {
@@ -77,14 +83,26 @@ func (self *ConfigState) verifyDelegationSigner(signed *bridge.Signed, purpose s
 	if ConfigDelegationRowForwards(delegation) {
 		return ConfigSigner{}, fmt.Errorf("%w: a forwarding Delegation's key signs no %s: it admits nothing", ErrConfigSigner, signedType)
 	}
-	// the row holds the key's hash (QD-1729): a key the store cannot find is none, and refuses the signer
-	pubkey := self.DelegationKey(delegation.GetDelegationId())
-	pubkeySha256 := bridge.SigningPublicKeyHash(pubkey)
-	if len(pubkey) != bridge.SigningPublicKeyByteCount || !bytes.Equal(pubkeySha256[:], signed.GetKeyId()) {
-		return ConfigSigner{}, fmt.Errorf("%w: key_id is not the Delegation's key", ErrConfigSigner)
+	keyHash := delegation.GetPubkeySha256()
+	if len(keyHash) != bridge.SigningKeyHashSize || !bytes.Equal(signed.GetKeyId(), keyHash) {
+		return ConfigSigner{}, fmt.Errorf("%w: key_id is not the Delegation's key's hash", ErrConfigSigner)
 	}
-	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, pubkey); err != nil {
-		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigSigner, err)
+	if len(signed.GetPublicKey()) != 0 {
+		// the key carried, taken once its hash is the row's, and kept so the next statement needs none
+		carried, err := bridge.VerifySignedByHash(signed, purpose, signedType, bridge.SignedKeyAlgDouble, keyHash)
+		if err != nil {
+			return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigSigner, err)
+		}
+		self.keepSigningKey(carried)
+	} else {
+		// the store's key, held to the row's hash there: a key the store cannot find is none, and refuses the signer
+		pubkey := self.DelegationKey(delegation.GetDelegationId())
+		if len(pubkey) != bridge.SigningPublicKeySize {
+			return ConfigSigner{}, fmt.Errorf("%w: the Delegation's key is not at hand", ErrConfigSigner)
+		}
+		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, pubkey); err != nil {
+			return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigSigner, err)
+		}
 	}
 	return ConfigSigner{Kind: ConfigSignerDelegation, DelegationId: bytes.Clone(signed.GetSignerId())}, nil
 }
@@ -102,9 +120,19 @@ func configDelegationTagIds(tagBytes [][]byte) ([]Id, error) {
 	return tagIds, nil
 }
 
+// The lifetime bound shared by all of this log's states.
+func (self *ConfigState) delegationMaxLifetime() time.Duration {
+	if self.history != nil && self.history.settings != nil && self.history.settings.DelegationMaxLifetime > 0 {
+		return self.history.settings.DelegationMaxLifetime
+	}
+	return DefaultConfigLogSettings().DelegationMaxLifetime
+}
+
 // A Delegation: its fields' forms and bounds, a delegation_id no state held before, and one standing member device of
-// an Owner, Admin or Network admin, not read_only, that may apply each of its tags (§8's tagOwners). One with forward
-// set is judged by §7.9's forwarding row instead, and by none of this (D-TEAM-33).
+// an Owner, Admin or Network admin, not read_only, that may apply each of its tags (§8's tagOwners). Its pubkey is a
+// whole double key, 1,984 B (§6.9): one half alone, the 32-byte Ed25519 key or the 1,952-byte ML-DSA-65 key, or any
+// other length is refused, so no Delegation admits under a single signature. One with forward set is judged by §7.9's
+// forwarding row instead, and by none of this (D-TEAM-33).
 func configCheckDelegation(state *ConfigState, statement *configStatement) error {
 	delegation := statement.body.(*protocol.Delegation)
 	if ConfigDelegationForwards(delegation) {
@@ -118,19 +146,21 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 		return err
 	}
 	notAfter := delegation.GetNotAfter()
+	maxLifetime := state.delegationMaxLifetime()
 	switch {
 	case len(tagIds) == 0:
 		return fmt.Errorf("%w: a Delegation names no tag", ErrConfigRule)
-	case len(delegation.GetPubkey()) != bridge.SigningPublicKeyByteCount:
-		return fmt.Errorf("%w: a signing key of %d bytes", ErrConfigRule, len(delegation.GetPubkey()))
+	case len(delegation.GetPubkey()) != bridge.SigningPublicKeySize:
+		return fmt.Errorf("%w: a signing key of %d bytes, not a double key's %d", ErrConfigRule, len(delegation.GetPubkey()), bridge.SigningPublicKeySize)
 	case len(delegation.GetReaderXwingPublicKey()) != configXwingPublicKeyByteCount:
 		return fmt.Errorf("%w: a reader key of %d bytes", ErrConfigRule, len(delegation.GetReaderXwingPublicKey()))
 	case delegation.GetMaxAdmits() == 0:
 		return fmt.Errorf("%w: a Delegation that admits nothing", ErrConfigRule)
 	case notAfter <= statement.timeMs:
 		return fmt.Errorf("%w: a Delegation needs a not_after to come", ErrConfigRule)
-	case statement.timeMs+configDelegationMaxLifetimeMs < notAfter:
-		return fmt.Errorf("%w: a Delegation's not_after more than 90 days on", ErrConfigRule)
+	case uint64(notAfter)-uint64(statement.timeMs) > uint64(maxLifetime.Milliseconds()):
+		// The timestamps are ordered, so the unsigned difference is their exact elapsed time.
+		return fmt.Errorf("%w: a Delegation's not_after exceeds %s", ErrConfigRule, maxLifetime)
 	case state.delegations[string(statement.id[:])] != nil:
 		return fmt.Errorf("%w: a delegation_id declared before", ErrConfigRule)
 	}
