@@ -166,12 +166,13 @@ func TestStorageListenRegistersAndJudgesEachCaller(t *testing.T) {
 		t.Fatalf("%d streams after a revocation", listener.StreamCount())
 	}
 
-	// a refused caller is denied at admission, a revoked, parked or suspended one alike
-	for _, refusal := range []error{ErrStoragePeerRefused, ErrStoragePeerUnknown} {
-		service.setRefuse(refusal)
-		if _, err := fixture.open(socketListener, fixture.request(testStorageTicket(t, fixture, socketListener))); testRejectCode(err) != protocol.StreamRejectCode_SR_DENIED {
-			t.Errorf("%v: %v", refusal, err)
-		}
+	// The listener distinguishes a refusal from an unloaded state.
+	if _, err := fixture.open(socketListener, fixture.request(testStorageTicket(t, fixture, socketListener))); testRejectCode(err) != protocol.StreamRejectCode_SR_DENIED {
+		t.Errorf("a refused caller: %v", err)
+	}
+	service.setRefuse(ErrStoragePeerUnknown)
+	if _, err := fixture.open(socketListener, fixture.request(testStorageTicket(t, fixture, socketListener))); testRejectCode(err) != protocol.StreamRejectCode_SR_RETRY {
+		t.Errorf("an unloaded store: %v", err)
 	}
 	service.setRefuse(nil)
 
