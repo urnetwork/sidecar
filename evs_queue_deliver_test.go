@@ -301,6 +301,52 @@ func TestEvsQueueRecoversAFinishedOutcomeBeforeDelivery(t *testing.T) {
 	}
 }
 
+// A paused delivery can outlive the usual outcome retention. Restart still needs the predecessor's committed
+// version to deliver the dependent write with its original base.
+func TestEvsQueueKeepsTheOutcomeForAWaitingChange(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	client.settings.QueueOutcomeKeep = time.Minute
+	writer.holder.goAway()
+	firstId := writer.queue(t, "base.txt", []byte("first"), 1, nil)
+	secondId := writer.queue(t, "base.txt", []byte("second"), 2, func(args *EvsWriteArgs) {
+		args.IfQueued = &firstId
+	})
+	deliveries := 0
+	client.writeQueue().killAt = func(point string) error {
+		if point == "deliver" {
+			deliveries += 1
+			if deliveries == 2 {
+				return errors.New("stopped before the dependent change")
+			}
+		}
+		return nil
+	}
+	writer.holder.comeBack()
+	if err := client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueKilled) {
+		t.Fatalf("initial delivery: %v", err)
+	}
+	writer.requireCommitted(t, firstId)
+	if entry := writer.entry(t, secondId); entry.State != EvsQueueWaiting {
+		t.Fatalf("dependent change: %+v", entry)
+	}
+
+	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Second)
+	writer.restart(t)
+	client = writer.test.client
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, firstId, secondId)
+	writer.requireRead(t, "base.txt", []byte("second"))
+
+	// It is now safe to prune the predecessor.
+	writer.restart(t)
+	if _, ok, err := writer.test.client.QueueEntry(firstId); err != nil || ok {
+		t.Fatalf("unreferenced outcome after its retention: %v, %v", ok, err)
+	}
+}
+
 // A change made under one generation is sealed under the one current at its delivery: a REMOVE rotation while the
 // holder was away seals both changes to the new generation.
 func TestEvsQueueSealsToTheGenerationAtDelivery(t *testing.T) {

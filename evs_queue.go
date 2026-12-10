@@ -34,8 +34,8 @@
 //	         an effect key's change; each key an HMAC under the queue's own key (queue/key), so no path or effect key
 //	         shows in a name (I-13). A load rebuilds both from the records
 //	ended    queue/d/<queue_id>: a change's outcome, committed (push id, version, path versions), conflict (PATH_CONFLICT,
-//	         raising evs_conflict) or refused (its code), kept QueueOutcomeKeep for QueueLookup and for a change based
-//	         on it; its content leaves the cache as it ends
+//	         raising evs_conflict) or refused (its code), kept QueueOutcomeKeep for QueueLookup and longer while a
+//	         waiting change still depends on it; its content leaves the cache as it ends
 //	status   QueueStatus: the changes waiting and the holder, "N changes waiting for <holder>", the quiet sync status
 //	         the storage status's Queued carries and never the migration bar; QueueLookup: a change by its effect key
 //
@@ -464,6 +464,7 @@ func (self *evsQueue) loadWithLock() error {
 	lastSeq := uint64(0)
 	var holderId *Id
 	var holder string
+	requiredOutcomes := map[Id]struct{}{}
 	reindex := false
 	for _, entry := range entries {
 		record, err := self.readRecord(store, entry.Name)
@@ -499,6 +500,11 @@ func (self *evsQueue) loadWithLock() error {
 			continue
 		}
 		waiting += 1
+		for _, write := range record.Writes {
+			if write.After != nil {
+				requiredOutcomes[*write.After] = struct{}{}
+			}
+		}
 		if record.HolderId != nil {
 			holderId, holder = record.HolderId, record.Holder
 		}
@@ -513,7 +519,8 @@ func (self *evsQueue) loadWithLock() error {
 		if err != nil {
 			return err
 		}
-		if self.client.settings.QueueOutcomeKeep < now.Sub(time.UnixMilli(record.EndedMs)) {
+		if _, required := requiredOutcomes[record.QueueId]; !required &&
+			self.client.settings.QueueOutcomeKeep < now.Sub(time.UnixMilli(record.EndedMs)) {
 			if err := self.forgetWithLock(store, record, entry.Name); err != nil {
 				return err
 			}
