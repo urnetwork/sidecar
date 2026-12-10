@@ -13,13 +13,14 @@
 //	Fs149Listed        C, a client of N, lists evs/store and finds A's network mark and Genesis hash and B's island,
 //	                   each verifying; lists the token path and finds A alone, D's lease being M's; D finds itself
 //	                   alone; ur/ and a <net>: prefix answer 400; with N's projection unloaded the list still serves,
-//	                   since no tier's list reads one; A removed at api, its token is refused and C lists B alone;
-//	                   past the 45 s lease nothing is listed; and a caller looping lists is shed before any work
+//	                   since no tier's list reads one; through A's K_sock rotation its dual registration is listed
+//	                   under either path, and once the overlap ends under the newest alone; D's unlisten leaves its
+//	                   listing at once; A removed at api, its token is refused and C lists B alone; past the 45 s
+//	                   lease nothing is listed; and a caller looping lists is shed before any work
 //	Fs149ForgedGenesis the twin: the service names A with a store_genesis A's claim does not cover, which the client's
 //	                   check refuses, so a joining device is never pointed at another Genesis
 //
-// The Redis failover case and the K_sock rotation's dual registration are T3's and the review phase's
-// (storage-sockets-server); exhaustive schedules wait on the review phase.
+// The Redis failover case is T3's (storage-sockets-server); exhaustive schedules wait on the review phase.
 
 package fault
 
@@ -50,12 +51,13 @@ var Fs149 = Register("FS-149", "", []Tier{TierT2}, Twin(Fs149ForgedGenesis, Fs14
 // The engine's name on the Net.
 const fs149Engine = "sockets"
 
-// One client: its network, client, sidecar, identity key, api's identity record and its sockets token.
+// One client: its network, client, sidecar, identity key (a seam key, decision 821), api's identity record and its
+// sockets token.
 type fs149Client struct {
 	networkId connect.Id
 	clientId  connect.Id
 	sidecarId connect.Id
-	key       ed25519.PrivateKey
+	key       *bridge.SigningSeamKey
 	record    *sidecar.SidecarIdentityRecord
 	token     string
 }
@@ -71,6 +73,8 @@ type fs149World struct {
 	// N's holder, island and lister, and M's listener
 	a, b, c, d *fs149Client
 	nameToken  []byte
+	// the token path A's K_sock rotation adds, the newest: it sorts after nameToken and before evs/store
+	rotatedToken []byte
 	// the twin: the store names A with another Genesis hash than its claim covers
 	forged bool
 }
@@ -128,6 +132,7 @@ func (self *fs149World) setup(ctx context.Context, net *Net) error {
 	}
 	self.genesis = bytes.Repeat([]byte{0x47}, 32)
 	self.nameToken = bytes.Repeat([]byte{0x5c}, 32)
+	self.rotatedToken = bytes.Repeat([]byte{0x5d}, 32)
 
 	// the store socket's holders, as storage-socket-service's registration writes them
 	storeGenesis := self.genesis
@@ -143,7 +148,7 @@ func (self *fs149World) setup(ctx context.Context, net *Net) error {
 	}
 	// the blinded name, through the engine
 	for _, client := range []*fs149Client{self.a, self.d} {
-		if err := self.registerBlinded(ctx, client); err != nil {
+		if err := self.registerTokens(ctx, client, 2, self.nameToken); err != nil {
 			return err
 		}
 	}
@@ -152,13 +157,17 @@ func (self *fs149World) setup(ctx context.Context, net *Net) error {
 
 // A client of networkId: an identity key from seed, a binding api lists, the gate's key and rule, and a token.
 func (self *fs149World) newClient(networkId connect.Id, seed byte) (*fs149Client, error) {
-	identitySeed := bytes.Repeat([]byte{seed}, ed25519.SeedSize)
+	identitySeed := bytes.Repeat([]byte{seed}, bridge.SigningSeedByteCount)
 	clientSeed := bytes.Repeat([]byte{seed + 100}, ed25519.SeedSize)
+	identityKey, err := bridge.SigningKeyFromSeed(identitySeed)
+	if err != nil {
+		return nil, err
+	}
 	client := &fs149Client{
 		networkId: networkId,
 		clientId:  connect.NewId(),
 		sidecarId: connect.NewId(),
-		key:       ed25519.NewKeyFromSeed(identitySeed),
+		key:       identityKey,
 	}
 	now := self.net.Clock().Now()
 	binding, err := sidecar.NewSidecarIdentityBinding(&sidecar.SidecarIdentityBinding{
@@ -171,7 +180,7 @@ func (self *fs149World) newClient(networkId connect.Id, seed byte) (*fs149Client
 	if err != nil {
 		return nil, err
 	}
-	publicKey := client.key.Public().(ed25519.PublicKey)
+	publicKey := client.key.PublicKey()
 	client.record = &sidecar.SidecarIdentityRecord{
 		SidecarId:         sidecar.Id(client.sidecarId),
 		IdentityPublicKey: publicKey,
@@ -202,7 +211,7 @@ func fs149Claim(client *fs149Client, claim *protocol.SocketRegistrationClaim) ([
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(client.key, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Signature: client.key.Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 	})
 }
@@ -243,38 +252,48 @@ func (self *fs149World) writeStoreLease(ctx context.Context, client *fs149Client
 	return err
 }
 
-// client's registration of the world's token path through the engine, a fresh set version past the store lease's.
-func (self *fs149World) registerBlinded(ctx context.Context, client *fs149Client) error {
+// client's set of blinded names through the engine at setVersion, past the store lease's: nameTokens in name key order,
+// each under its own claim and all under one listen id, as the registrar sends a rotation's dual registration; none
+// unlistens every blinded name client holds, at once.
+func (self *fs149World) registerTokens(ctx context.Context, client *fs149Client, setVersion uint64, nameTokens ...[]byte) error {
 	listenId := connect.NewId()
-	claim, err := fs149Claim(client, &protocol.SocketRegistrationClaim{
-		NetworkId: client.networkId.Bytes(),
-		NameToken: self.nameToken,
-		ListenId:  listenId.Bytes(),
-		Protocol:  "tcp",
-	})
-	if err != nil {
-		return err
+	registrations := []*sidecar.SocketRegistration{}
+	for _, nameToken := range nameTokens {
+		claim, err := fs149Claim(client, &protocol.SocketRegistrationClaim{
+			NetworkId: client.networkId.Bytes(),
+			NameToken: nameToken,
+			ListenId:  listenId.Bytes(),
+			Protocol:  "tcp",
+		})
+		if err != nil {
+			return err
+		}
+		registrations = append(registrations, &sidecar.SocketRegistration{
+			NameToken:  nameToken,
+			SealedName: bytes.Repeat([]byte{0x01}, 152),
+			ListenId:   &listenId,
+			Protocol:   "tcp",
+			Weight:     100,
+			MaxStreams: 256,
+			Serving:    true,
+			Claim:      claim,
+		})
 	}
-	registrations := []*sidecar.SocketRegistration{{
-		NameToken:  self.nameToken,
-		SealedName: bytes.Repeat([]byte{0x01}, 152),
-		ListenId:   &listenId,
-		Protocol:   "tcp",
-		Weight:     100,
-		MaxStreams: 256,
-		Serving:    true,
-		Claim:      claim,
-	}}
-	// the page's range keeps the store lease A holds, whose key sorts after a token path of 0x5c bytes
+	// the page's range keeps the store lease A holds, whose key sorts after a token path of 0x5c or 0x5d bytes
 	result := &sidecar.SocketRegistrationsResult{}
 	code, err := self.call(ctx, http.MethodPost, "/socket/registrations", client.token, &sidecar.SocketRegistrationsArgs{
-		SetVersion: 2, KeyEnd: []byte(sidecar.SocketStoreName), Registrations: registrations,
+		SetVersion: setVersion, KeyEnd: []byte(sidecar.SocketStoreName), Registrations: registrations,
 	}, result)
 	if err != nil {
 		return err
 	}
-	if code != http.StatusOK || result.Error != nil || len(result.Statuses) != 1 || result.Statuses[0] != sidecar.SocketRegistrationStatusOk {
-		return fmt.Errorf("a blinded registration answered %d, %+v", code, result)
+	if code != http.StatusOK || result.Error != nil || len(result.Statuses) != len(registrations) {
+		return fmt.Errorf("a blinded set answered %d, %+v, error %+v", code, result, result.Error)
+	}
+	for _, status := range result.Statuses {
+		if status != sidecar.SocketRegistrationStatusOk {
+			return fmt.Errorf("a blinded set answered %+v", result.Statuses)
+		}
 	}
 	return nil
 }
@@ -359,6 +378,7 @@ func Fs149Listed(_ *Net) *Schedule {
 			{Actor: "setup", Action: world.setup},
 			{Actor: "lister", Action: world.listed},
 			{Actor: "lister", Action: world.refusesOtherNetworks},
+			{Actor: "holder", Action: world.rotated},
 			{Actor: "admin", Action: world.removed},
 			{Advance: socketsservice.DefaultSocketStoreSettings().Lease},
 			{Actor: "lister", Action: world.lapsed},
@@ -395,6 +415,12 @@ func Fs149ForgedGenesis(_ *Net) *Schedule {
 // C finds A's network mark and Genesis hash and B's island on evs/store, and A alone on the token path; D finds only
 // itself there; with N's projection unloaded, the same.
 func (self *fs149World) listed(ctx context.Context, _ *Net) error {
+	// where N's projection stands, so it can return above it once the unloaded listing is done
+	view, err := self.gate.View(self.c.networkId)
+	if err != nil {
+		return err
+	}
+	position := view.Position()
 	for _, unloaded := range []bool{false, true} {
 		if unloaded {
 			self.gate.Unload(self.c.networkId)
@@ -416,6 +442,8 @@ func (self *fs149World) listed(ctx context.Context, _ *Net) error {
 			return fmt.Errorf("the token path listed %d (unloaded %v)", len(listeners), unloaded)
 		}
 	}
+	// N's projection returns, since the registrations that follow read one, as no list does
+	self.gate.LoadAt(self.c.networkId, position+1)
 	listeners, _, err := self.list(ctx, self.d, sidecar.SocketListenersArgs{NameToken: self.nameToken})
 	if err != nil {
 		return err
@@ -436,6 +464,50 @@ func (self *fs149World) refusesOtherNetworks(ctx context.Context, _ *Net) error 
 		if code != http.StatusBadRequest {
 			return fmt.Errorf("a name of another network answered %d", code)
 		}
+	}
+	return nil
+}
+
+// A's K_sock rotation (§9.4, plan-SOCK-ksock-rotation): through the overlap its dual registration is listed under
+// either path, each entry's claim covering the path it is listed by, and once the overlap ends under the newest alone,
+// at once; D's unlisten likewise leaves its own listing at once, no lease having lapsed.
+func (self *fs149World) rotated(ctx context.Context, _ *Net) error {
+	if err := self.registerTokens(ctx, self.a, 3, self.nameToken, self.rotatedToken); err != nil {
+		return err
+	}
+	for _, nameToken := range [][]byte{self.nameToken, self.rotatedToken} {
+		listeners, refused, err := self.list(ctx, self.c, sidecar.SocketListenersArgs{NameToken: nameToken})
+		if err != nil {
+			return err
+		}
+		if refused != 0 || len(listeners) != 1 || listeners[0].SidecarId != sidecar.Id(self.a.sidecarId) {
+			return fmt.Errorf("through the overlap a path listed %d, %d refused", len(listeners), refused)
+		}
+	}
+	if err := self.registerTokens(ctx, self.a, 4, self.rotatedToken); err != nil {
+		return err
+	}
+	for _, want := range []struct {
+		nameToken []byte
+		count     int
+	}{{nameToken: self.nameToken, count: 0}, {nameToken: self.rotatedToken, count: 1}} {
+		listeners, refused, err := self.list(ctx, self.c, sidecar.SocketListenersArgs{NameToken: want.nameToken})
+		if err != nil {
+			return err
+		}
+		if refused != 0 || len(listeners) != want.count {
+			return fmt.Errorf("past the overlap a path listed %d, want %d, %d refused", len(listeners), want.count, refused)
+		}
+	}
+	if err := self.registerTokens(ctx, self.d, 3); err != nil {
+		return err
+	}
+	listeners, _, err := self.list(ctx, self.d, sidecar.SocketListenersArgs{NameToken: self.nameToken})
+	if err != nil {
+		return err
+	}
+	if len(listeners) != 0 {
+		return fmt.Errorf("after its unlisten M's client listed %d", len(listeners))
 	}
 	return nil
 }
@@ -462,7 +534,7 @@ func (self *fs149World) removed(ctx context.Context, _ *Net) error {
 
 // Past the lease nothing is listed.
 func (self *fs149World) lapsed(ctx context.Context, _ *Net) error {
-	for _, args := range []sidecar.SocketListenersArgs{{Name: sidecar.SocketStoreName}, {NameToken: self.nameToken}} {
+	for _, args := range []sidecar.SocketListenersArgs{{Name: sidecar.SocketStoreName}, {NameToken: self.nameToken}, {NameToken: self.rotatedToken}} {
 		listeners, refused, err := self.list(ctx, self.c, args)
 		if err != nil {
 			return err

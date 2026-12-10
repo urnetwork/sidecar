@@ -302,8 +302,9 @@ func TestStorageServiceOpensASecondStoreBesideTheFirst(t *testing.T) {
 	}
 }
 
-// The routes: evs and gkm by prefix, the store's unmounted routes and every unnamed path 404, Authorization and Cookie
-// never reach an engine, a Mount takes the Sidecar's route by its access, and a peer of another network is refused.
+// The routes: evs and gkm by prefix, a local store's own evs routes to evs, the store's unmounted routes and every
+// unnamed path 404, Authorization and Cookie never reach an engine, a Mount takes the Sidecar's route by its access, and
+// a peer of another network is refused.
 func TestStorageServiceRoutesByAccess(t *testing.T) {
 	world := newStorageServiceTestWorld()
 	service := world.open(t, &storageServiceTestEngines{})
@@ -313,7 +314,13 @@ func TestStorageServiceRoutesByAccess(t *testing.T) {
 	if code, reply := storageServiceTestDo(t, client, http.MethodGet, "/evs/v1/anything", nil, header); code != http.StatusOK || reply != `evs /evs/v1/anything auth="" cookie=""` {
 		t.Fatalf("evs: %d %q", code, reply)
 	}
-	for _, path := range []string{"/evs/v1/store/pair", "/mail/v1/remote/inbox", "/other"} {
+	// §11.12's store row: GET /evs/v1/store/objects and /evs/v1/store/object/<key> are evs's on a local store
+	for _, path := range []string{sidecar.StorageStoreObjectsRoute, sidecar.StorageStoreObjectRoutePrefix + "seg/1"} {
+		if code, reply := storageServiceTestDo(t, client, http.MethodGet, path, nil, header); code != http.StatusOK || reply != `evs `+path+` auth="" cookie=""` {
+			t.Fatalf("%s: %d %q", path, code, reply)
+		}
+	}
+	for _, path := range []string{"/evs/v1/store/pair", "/evs/v1/store/objectsx", "/evs/v1/store/object", "/mail/v1/remote/inbox", "/other"} {
 		if code, _ := storageServiceTestDo(t, client, http.MethodGet, path, nil, nil); code != http.StatusNotFound {
 			t.Fatalf("%s unmounted answered %d", path, code)
 		}

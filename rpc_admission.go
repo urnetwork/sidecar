@@ -45,7 +45,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -57,6 +56,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -246,7 +246,7 @@ func (self *admissionIdentityPins) noteKnown(sidecarId Id) {
 // See identityPinSource and the file header: the admission must stand and name the binding's key, and
 // the generation reach the floor, which a higher one raises before this answers.
 func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, identityPublicKey []byte, generation int64) (*identityPinAdmission, error) {
-	if len(identityPublicKey) != ed25519.PublicKeySize || generation < 1 {
+	if len(identityPublicKey) != bridge.SigningPublicKeyByteCount || generation < 1 {
 		return nil, errHelloPinMismatch
 	}
 	authority := self.admissions.Authority()

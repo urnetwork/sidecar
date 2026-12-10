@@ -27,6 +27,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -47,8 +48,11 @@ type RecordOpened struct {
 	SignedBytes []byte
 	Header      *StoredRecordHeader
 	Salt        []byte
-	// The bytes the header's commitment opens with, which Version says how to read.
+	// The bytes the header's commitment opens with, which Version says how to read. Nil where BodySource holds them.
 	Body []byte
+	// The same bytes as a source, from VerifyRecordOpeningSource, so a body past the working set is never whole
+	// here (owner decision 815's follow-up 17). Nil where Body holds them.
+	BodySource BlobSource
 	// Opening.version: RecordEntry.version of the entry the opening was made from, 0 and 1 both reading 1. The
 	// opener's word, which nothing signs.
 	Version uint32
@@ -78,32 +82,85 @@ func recordOpeningVersion(version uint32) uint32 {
 // breaks its kind's rules. The message is the opened entry's own bytes at version 1: a caller copies before it keeps
 // them.
 func (self *RecordOpened) KindBody(identityPublicKey []byte, settings *SidecarAgentSubkeySettings) ([]byte, RecordAgentProvenance, error) {
+	body, provenance, err := self.kindBody(identityPublicKey, settings, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if body == nil {
+		return []byte{}, provenance, nil
+	}
+	if self.Body != nil && self.BodySource == nil {
+		// a view of Body, never read again
+		opened := body.(*blobSection)
+		return self.Body[opened.offset : opened.offset+opened.size], provenance, nil
+	}
+	whole, err := RecordStreamBytes(body)
+	if err != nil {
+		return nil, "", err
+	}
+	return whole, provenance, nil
+}
+
+// KindBody as a source, a view of the opened bytes: its version-3 signature's hash and its kind's caps streamed past
+// read's ReadBodyByteCount, so a body of any size is held whole neither to check nor to return (owner decision 815's
+// follow-up 17; D-RECORD-17). A nil read is the defaults. Errors as KindBody's, and a read that fails, as itself.
+func (self *RecordOpened) KindBodySource(identityPublicKey []byte, settings *SidecarAgentSubkeySettings, read *SidecarRecordSettings) (BlobSource, RecordAgentProvenance, error) {
+	body, provenance, err := self.kindBody(identityPublicKey, settings, read)
+	if err != nil {
+		return nil, "", err
+	}
+	if body == nil {
+		body = BlobOf(nil)
+	}
+	return body, provenance, nil
+}
+
+// KindBody's and KindBodySource's reading: the body a section of the opened bytes.
+func (self *RecordOpened) kindBody(identityPublicKey []byte, settings *SidecarAgentSubkeySettings, read *SidecarRecordSettings) (BlobSource, RecordAgentProvenance, error) {
 	if self.Header == nil || len(self.Salt) == 0 {
 		return nil, "", fmt.Errorf("%w: an opening of the header alone holds no body", ErrRecordBodyInvalid)
 	}
-	body := self.Body
+	if read == nil {
+		read = defaultSidecarRecordSettings()
+	}
+	committed := self.BodySource
+	if committed == nil {
+		committed = BlobOf(self.Body)
+	}
+	body := BlobSection(committed, 0, committed.Size())
 	var provenance RecordAgentProvenance
 	switch version := max(self.Version, recordEntryVersion); {
 	case version == recordEntryVersion:
-	case recordEntryVersionAgentSigned(version) && recordAgentBodyOpener != nil:
+	case recordEntryVersionAgentSigned(version) && recordAgentBodyStreamOpener != nil:
 		if settings == nil {
 			settings = DefaultSidecarAgentSubkeySettings()
 		}
-		inner, opened, err := recordAgentBodyOpener(&recordAgentBodyOpenArgs{
-			header: self.Header, sealed: self.Body, version: version, identityPublicKey: identityPublicKey, settings: settings,
+		opened, err := recordAgentBodyStreamOpener(&recordAgentBodyOpenArgs{
+			header: self.Header, committed: committed, version: version, identityPublicKey: identityPublicKey, settings: settings, read: read,
 		})
 		if err != nil {
 			return nil, "", err
 		}
-		body, provenance = inner, opened
+		body, provenance = opened.Body, opened.Provenance
 	default:
 		return nil, "", fmt.Errorf("%w: version %d", ErrRecordOpeningVersion, version)
 	}
-	if err := RecordBodyValidateStored(self.Header.Kind(), body); err != nil {
+	var err error
+	if body.Size() <= int64(read.ReadBodyByteCount) {
+		var whole []byte
+		whole, err = RecordStreamBytes(body)
+		if err == nil {
+			err = RecordBodyValidateStored(self.Header.Kind(), whole)
+			clear(whole)
+		}
+	} else {
+		err = recordBodyValidateSource(self.Header.Kind(), body, read)
+	}
+	if err != nil && (errors.Is(err, ErrRecordBodyOverCap) || errors.Is(err, ErrRecordBodyInvalid)) {
 		return nil, "", fmt.Errorf("%w: an opening's version-%d body: %v", ErrRecordBodyInvalid, max(self.Version, recordEntryVersion), err)
 	}
-	if body == nil {
-		body = []byte{}
+	if err != nil {
+		return nil, "", err
 	}
 	return body, provenance, nil
 }
@@ -126,6 +183,72 @@ func NewRecordCopyBody(entries []*RecordOpened) (*protocol.CopyBody, error) {
 		body.Entries = append(body.Entries, opening)
 	}
 	return body, nil
+}
+
+// VerifyRecordOpening of an Opening's parts with its body as a source: the commitment recomputed a chunk at a time,
+// and the RecordOpened's BodySource that source, never copied or read whole (owner decision 815's follow-up 17). A
+// header alone is an empty salt and a nil or empty body. The caller keeps body open while it reads the RecordOpened.
+func VerifyRecordOpeningSource(header []byte, salt []byte, body BlobSource, version uint32) (*RecordOpened, error) {
+	opened, err := recordOpeningHeader(header, version)
+	if err != nil {
+		return nil, err
+	}
+	if len(salt) == 0 && (body == nil || body.Size() == 0) {
+		return opened, nil
+	}
+	if len(salt) != recordHashByteCount {
+		return nil, fmt.Errorf("%w: an opening's salt of %d bytes", ErrRecordBodyInvalid, len(salt))
+	}
+	if body == nil {
+		body = BlobOf(nil)
+	}
+	commitment, err := recordBodyCommitmentSource(salt, body)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(commitment, opened.Header.Header.GetBodyCommitment()) {
+		return nil, fmt.Errorf("%w: an opening's body does not open its header's commitment", ErrRecordBodyInvalid)
+	}
+	opened.Salt = bytes.Clone(salt)
+	opened.BodySource = body
+	return opened, nil
+}
+
+// body_commitment of a body read from a source a chunk at a time.
+func recordBodyCommitmentSource(salt []byte, body BlobSource) ([]byte, error) {
+	if len(salt) != RecordSaltByteCount {
+		return nil, fmt.Errorf("%w: a salt of %d bytes", ErrRecordBodyInvalid, len(salt))
+	}
+	commitment := sha256.New()
+	commitment.Write([]byte(recordBodyCommitmentDomain))
+	commitment.Write(salt)
+	reader := NewBlobReader(body)
+	defer reader.Close()
+	chunk := make([]byte, blobChunkByteCount)
+	size := body.Size()
+	for at := int64(0); at < size; {
+		part := chunk[:min(int64(len(chunk)), size-at)]
+		if err := recordReadFull(reader, part, at); err != nil {
+			return nil, err
+		}
+		commitment.Write(part)
+		at += int64(len(part))
+	}
+	clear(chunk)
+	return commitment.Sum(nil), nil
+}
+
+// An Opening's header parsed from the Signed as stored, with its version.
+func recordOpeningHeader(storedSigned []byte, version uint32) (*RecordOpened, error) {
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(storedSigned, signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_RECORD_HEADER) {
+		return nil, fmt.Errorf("%w: an opening's header is no record header's Signed", ErrRecordBodyInvalid)
+	}
+	header, err := ParseStoredRecordHeader(signed.GetBody())
+	if err != nil {
+		return nil, fmt.Errorf("%w: an opening's header: %v", ErrRecordBodyInvalid, err)
+	}
+	return &RecordOpened{SignedBytes: bytes.Clone(storedSigned), Header: header, Version: max(version, recordEntryVersion)}, nil
 }
 
 // The entry an Opening holds: its header parsed from the Signed as stored, and, unless the Opening holds the header

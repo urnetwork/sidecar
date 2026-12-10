@@ -7,6 +7,10 @@
 // costs what the caps allow and no more, and the reservation goes back when the group completes, breaks
 // or sits idle past ReassemblyIdleTimeout. No chunk's bytes are kept: each is copied into the group.
 //
+// A body may carry a bound past these caps (reassemblyBound, §6.5's Hello row): a smaller limit, refused
+// TOO_LARGE at its first chunk, a hold that drops the group a fixed time after its first chunk whatever
+// its later chunks do, and one group of its kind a source at a time, a fresh first chunk replacing it.
+//
 // This layer takes no connect type. A connect-facing caller converts its source with Id(sourceId).
 
 package sidecar
@@ -41,6 +45,29 @@ type reassemblyGroup struct {
 	body      []byte
 	// when the group goes if no chunk arrives first
 	deadline time.Time
+	// when the group goes whatever arrives, zero for no such bound (reassemblyBound.holdTimeout)
+	holdDeadline time.Time
+	// one of its kind a source at a time (reassemblyBound.solitary)
+	solitary bool
+}
+
+// The group's deadline after a chunk at now: the idle timeout, cut to the hold.
+func (self *reassemblyGroup) nextDeadline(now time.Time, idleTimeout time.Duration) time.Time {
+	deadline := now.Add(idleTimeout)
+	if !self.holdDeadline.IsZero() && self.holdDeadline.Before(deadline) {
+		return self.holdDeadline
+	}
+	return deadline
+}
+
+// Bounds one body past the reassembler's own caps (§6.5's Hello row). The zero value bounds nothing more.
+type reassemblyBound struct {
+	// the body's limit under the settings' own, past which the first chunk is refused errEnvelopeTooLarge; 0 for none
+	maxBodyByteCount int64
+	// how long the group may be held after its first chunk, however its chunks come; 0 for no hold
+	holdTimeout time.Duration
+	// the source holds one such group of its type and direction at a time: a first chunk of another replaces it
+	solitary bool
 }
 
 // Whether envelope is the chunk this group waits for, repeating everything the first chunk fixed. Its
@@ -99,6 +126,8 @@ type reassembler struct {
 	stats         reassemblyStats
 	// groups held, which wakes run when the first arrives
 	groupCount *MonitorValue[int]
+	// wakes run when a group's hold may come before the deadline it sleeps to
+	holdWake chan struct{}
 }
 
 // A running reassembler, which ends with ctx or close. A nil log discards. budget and settings are
@@ -124,6 +153,7 @@ func newReassembler(
 		runDone:       make(chan struct{}),
 		sourceIdPeers: map[Id]*reassemblyPeer{},
 		groupCount:    NewMonitorValue(0),
+		holdWake:      make(chan struct{}, 1),
 	}
 	go self.run()
 	return self
@@ -131,8 +161,9 @@ func newReassembler(
 
 // While any group is held, sleeps to the earliest deadline and then drops what is due. A group added
 // during the sleep cannot beat that deadline, since every deadline is its last chunk's time plus one
-// timeout, so only an empty set has to be woken. A group's arrival only wakes run to sleep: every drop
-// follows a wait the clock fired, so whoever moves the clock decides when run drops anything.
+// timeout, unless the group has a hold, which wakes run itself; so only an empty set has to be woken
+// otherwise. A group's arrival only wakes run to sleep: every drop follows a wait the clock fired, so
+// whoever moves the clock decides when run drops anything.
 func (self *reassembler) run() {
 	defer close(self.runDone)
 	defer self.dropAll()
@@ -149,6 +180,9 @@ func (self *reassembler) run() {
 		select {
 		case <-self.ctx.Done():
 			return
+		case <-self.holdWake:
+			// a hold may come first: sleep again to the earliest deadline
+			continue
 		case <-ClockAfterAt(self.clock, self.nextDeadline()):
 		}
 		self.expire()
@@ -236,15 +270,20 @@ func (self *reassembler) removeWithLock(sourceId Id, key reassemblyGroupKey) int
 	return byteCount
 }
 
-// Clears what a first chunk replaces: the group it restarts, and the source's groups past their
-// deadline, so a cap never counts what has already expired.
-func (self *reassembler) clearWithLock(sourceId Id, key reassemblyGroupKey, now time.Time) int64 {
+// Clears what a first chunk replaces: the group it restarts, the source's groups past their deadline, so
+// a cap never counts what has already expired, and for a solitary body its source's other solitary group
+// of its type and direction.
+func (self *reassembler) clearWithLock(sourceId Id, key reassemblyGroupKey, envelope *protocol.Envelope, bound reassemblyBound, now time.Time) int64 {
 	freedByteCount := self.removeWithLock(sourceId, key)
 	if peer := self.sourceIdPeers[sourceId]; peer != nil {
 		for otherKey, group := range peer.keyGroups {
-			if !now.Before(group.deadline) {
+			switch {
+			case !now.Before(group.deadline):
 				freedByteCount += self.removeWithLock(sourceId, otherKey)
 				self.stats.expiredCount += 1
+			case bound.solitary && group.solitary && group.messageType == envelope.Type && otherKey.response == key.response:
+				freedByteCount += self.removeWithLock(sourceId, otherKey)
+				self.stats.droppedCount += 1
 			}
 		}
 	}
@@ -312,6 +351,13 @@ func (self *reassembler) currentStats() reassemblyStats {
 //
 // envelope and its body are borrowed for the call.
 func (self *reassembler) offer(sourceId Id, envelope *protocol.Envelope) (*protocol.Envelope, error) {
+	return self.offerBounded(sourceId, envelope, reassemblyBound{})
+}
+
+// offer with bound on the body envelope starts or extends: a first chunk past bound's limit is
+// errEnvelopeTooLarge, which answers TOO_LARGE, its later chunks dropped as finding no group. bound is
+// read at the first chunk alone, which fixes the group's hold.
+func (self *reassembler) offerBounded(sourceId Id, envelope *protocol.Envelope, bound reassemblyBound) (*protocol.Envelope, error) {
 	if envelope.Chunk == nil {
 		if envelope.Flags&EnvelopeFlagMore != 0 {
 			return nil, self.dropped(sourceId, "more with no chunk")
@@ -334,7 +380,19 @@ func (self *reassembler) offer(sourceId Id, envelope *protocol.Envelope) (*proto
 		return nil, self.dropped(sourceId, "chunk off its layout")
 	}
 	if envelope.Chunk.Index == 0 {
-		return nil, self.begin(sourceId, key, envelope)
+		if 0 < bound.maxBodyByteCount && bound.maxBodyByteCount < int64(envelope.Chunk.TotalByteCount) {
+			// a fresh first chunk still replaces the group it restarts, as begin's would
+			var freedByteCount int64
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				freedByteCount = self.removeWithLock(sourceId, key)
+			}()
+			self.budget.releaseReassembly(freedByteCount)
+			self.refused(sourceId)
+			return nil, errEnvelopeTooLarge
+		}
+		return nil, self.begin(sourceId, key, envelope, bound)
 	}
 	return self.extend(sourceId, key, envelope)
 }
@@ -366,7 +424,7 @@ func chunkFitsLayout(envelope *protocol.Envelope) bool {
 // Starts a group at its first chunk, replacing any group of that key, since a fresh index 0 means the
 // sender resent the whole message. The budget sits outside this lock, so the caps are read, the budget
 // taken, and the caps read again as the group goes in.
-func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *protocol.Envelope) error {
+func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *protocol.Envelope, bound reassemblyBound) error {
 	sourceKey := sourceId.String()
 	testHookBarrier("envelope.reassembly_reserve.before", sourceKey)
 	defer testHookBarrier("envelope.reassembly_reserve.after", sourceKey)
@@ -378,7 +436,7 @@ func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *pr
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		freedByteCount = self.clearWithLock(sourceId, key, now)
+		freedByteCount = self.clearWithLock(sourceId, key, envelope, bound, now)
 		fits = self.fitsWithLock(sourceId, totalByteCount)
 	}()
 	self.budget.releaseReassembly(freedByteCount)
@@ -396,13 +454,17 @@ func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *pr
 		totalByteCount: envelope.Chunk.TotalByteCount,
 		nextIndex:      1,
 		body:           append(make([]byte, 0, totalByteCount), envelope.Body...),
-		deadline:       now.Add(self.settings.ReassemblyIdleTimeout),
+		solitary:       bound.solitary,
 	}
+	if 0 < bound.holdTimeout {
+		group.holdDeadline = now.Add(bound.holdTimeout)
+	}
+	group.deadline = group.nextDeadline(now, self.settings.ReassemblyIdleTimeout)
 	added := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		freedByteCount = self.clearWithLock(sourceId, key, now)
+		freedByteCount = self.clearWithLock(sourceId, key, envelope, bound, now)
 		if !self.fitsWithLock(sourceId, totalByteCount) {
 			return
 		}
@@ -422,6 +484,12 @@ func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *pr
 	if !added {
 		self.budget.releaseReassembly(totalByteCount)
 		return self.refused(sourceId)
+	}
+	if !group.holdDeadline.IsZero() {
+		select {
+		case self.holdWake <- struct{}{}:
+		default:
+		}
 	}
 	return nil
 }
@@ -460,7 +528,7 @@ func (self *reassembler) extend(sourceId Id, key reassemblyGroupKey, envelope *p
 		default:
 			group.body = append(group.body, envelope.Body...)
 			group.nextIndex += 1
-			group.deadline = now.Add(self.settings.ReassemblyIdleTimeout)
+			group.deadline = group.nextDeadline(now, self.settings.ReassemblyIdleTimeout)
 			if final {
 				freedByteCount = self.removeWithLock(sourceId, key)
 				completed = group
