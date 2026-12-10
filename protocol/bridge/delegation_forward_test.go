@@ -57,7 +57,7 @@ func testForwardCheck() *WindowDelegationCheck {
 // and key_id the SHA-256 of keyIdOf.
 func testForwardSign(t testing.TB, key *SigningSeamKey, delegationId []byte, keyIdOf []byte, signedType SignedType, body []byte) []byte {
 	t.Helper()
-	keyId := sha256.Sum256(keyIdOf)
+	keyId := SigningPublicKeyHash(keyIdOf)
 	return testDelegationMarshal(t, &Signed{
 		Body:      body,
 		SignerId:  delegationId,
@@ -390,7 +390,7 @@ func TestWindowDelegationPathIsBySignerLength(t *testing.T) {
 // What WindowDelegationSigned writes for a forwarding signer verifies, and it refuses a signer whose ids no verifier
 // reads.
 func TestWindowDelegationSignedByAForwardingKey(t *testing.T) {
-	keyId := sha256.Sum256(testForwardKey.PublicKey())
+	keyId := SigningPublicKeyHash(testForwardKey.PublicKey())
 	sign := func(signerId []byte, keyId []byte) func(purpose string, signedType SignedType, body []byte) (*Signed, error) {
 		return func(purpose string, signedType SignedType, body []byte) (*Signed, error) {
 			return &Signed{

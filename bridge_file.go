@@ -29,6 +29,10 @@
 //	FindRule      a rule id as the authorization log holds it for this host, read through the ledger: what the
 //	              bridge component's Lookup answers by (§16.6's step 5)
 //
+// On Community (bridge_address_policy.go; §17.4's Community addresses, D-BRIDGE-29, D-BRIDGE-30) a host's address, a
+// map's first or ClaimAddress's or AssignAddress's, is its first free derivation, `ur tun ip <ip>` taking that one
+// alone, and SetBlock refuses: the block is the network's derived one. Pro and Team are unchanged.
+//
 // AppendOwedRoutes appends the route entries a kill left owed, for filings that have since landed (below).
 //
 // An exposure's rule id is §17.8's: under a decision SHA-256("urnetwork-sidecar-v1/bridge-rule" || effect_key) of the
@@ -325,6 +329,8 @@ type bridgeFileView struct {
 	// is refused
 	block *bridge.BridgeBlock
 	self  Id
+	// how this device's tier takes the block and addresses: hosted, or Community's derived (bridge_address_policy.go)
+	policy bridgeAddressPolicy
 }
 
 // The view at the newest verified state. ErrBridgeFileNoState before a state, for another network's, or for a base that
@@ -341,7 +347,7 @@ func (self *BridgeFiler) view(ctx context.Context) (*bridgeFileView, error) {
 	if state.NetworkId() != identity.NetworkId {
 		return nil, fmt.Errorf("%w: the config is another network's", ErrBridgeFileNoState)
 	}
-	view := &bridgeFileView{state: state, self: identity.SidecarId}
+	view := &bridgeFileView{state: state, self: identity.SidecarId, policy: self.args.Sidecar.bridgeAddressPolicy(identity.NetworkId)}
 	if base := state.Base(); base != nil {
 		if self.args.Heads != nil {
 			head, err := self.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
@@ -1372,7 +1378,7 @@ func (self *bridgeRuleEffect) hostAddress(ctx context.Context, view *bridgeFileV
 		if err != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
-		proposed, err := AllocateBridgeAddress(plan, filer.random)
+		proposed, err := view.policy.claim(plan, view.self, filer.random)
 		if err != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
@@ -2113,10 +2119,10 @@ func (self *BridgeFiler) fileAddress(ctx context.Context, origin *BridgeFileOrig
 		if ipv4, ok = bridgeIpv4Of(address); !ok {
 			return nil, fmt.Errorf("%w: %w: an address that is no IPv4", ErrBridgeFileRefused, ErrBridgeAddressInvalid)
 		}
-		if err := ValidateBridgeAddress(plan, ipv4); err != nil {
+		if err := view.policy.mayChooseAddress(plan, sidecarId, ipv4); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 		}
-	} else if ipv4, err = AllocateBridgeAddress(plan, self.random); err != nil {
+	} else if ipv4, err = view.policy.claim(plan, sidecarId, self.random); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
 	next, err := self.claimAddress(ctx, origin, view, sidecarId, ipv4)
@@ -2398,10 +2404,11 @@ func (self *Sidecar) postSignedAgain(ctx context.Context, signedBytes []byte) (*
 	if pending != nil {
 		return self.postPendingInOrder(ctx, pending)
 	}
-	if self.sidecarApi == nil {
-		return nil, errors.New("no api to post the statement again")
+	logClient, err := self.storeLogClient()
+	if err != nil {
+		return nil, fmt.Errorf("no log to post the statement again: %w", err)
 	}
-	pin, err := self.sidecarApi.PostConfigDelta(ctx, signedBytes)
+	pin, err := logClient.PostConfigDelta(ctx, signedBytes)
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
@@ -2620,6 +2627,10 @@ func (self *BridgeFiler) SetBlock(ctx context.Context, origin *BridgeFileOrigin,
 	view, err := self.view(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// D-BRIDGE-30: on Community the block stays the derived one, `ur bridge block` refused (QD-1681)
+	if err := view.policy.mayChooseBlock(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
 	current := view.block.GetIpv4Prefix()
 	var prefix *bridge.BridgeIpv4Prefix

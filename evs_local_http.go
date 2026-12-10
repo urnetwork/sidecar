@@ -257,11 +257,11 @@ func evsServeCgi(ctx context.Context, writer http.ResponseWriter, input io.Reade
 	return command.Wait()
 }
 
-// A self-signed TLS server certificate for hosts, ECDSA P-256 and valid a year, and its SHA-256 fingerprint in hex:
-// what an off-loopback listener serves when the device holds no §13 certificate, `ur mount` printing the fingerprint so
-// a client pins it.
+// A self-signed TLS server certificate for hosts, ECDSA P-384 as the §13 certificate it stands in for (D-TLS-17) and
+// valid a year, and its SHA-256 fingerprint in hex: what an off-loopback listener serves when the device holds no §13
+// certificate, `ur mount` printing the fingerprint so a client pins it.
 func EvsGitSelfSignedTls(hosts []string, now time.Time) (*tls.Config, string, []byte, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		return nil, "", nil, err
 	}

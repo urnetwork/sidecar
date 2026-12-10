@@ -12,7 +12,6 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"errors"
-	"github.com/urnetwork/sidecar/sidecartest"
 	"testing"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A dns_set action as the daemon builds it.

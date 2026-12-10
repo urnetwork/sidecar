@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -50,4 +51,31 @@ func TestUrSupportFormsNeedAHostedNetwork(t *testing.T) {
 	if stdout.Len() != 0 {
 		t.Fatalf("stdout: %s", stdout.String())
 	}
+}
+
+// Reads the hosted client's release gate from the daemon's registered method.
+func TestUrSupportStateReadsTheHostedClientsReleaseGate(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	running := world.host(world.networks[0], nil)
+	for _, method := range urSupportConversationMethods(nil) {
+		if method.Name != urMethodSupportState {
+			continue
+		}
+		if !method.Network || method.Confirm {
+			t.Fatalf("support.state registration: %+v", method)
+		}
+		answer, err := method.Handler(world.ctx, &sidecar.DaemonCall{Sidecar: running})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(encoded); got != `{"v":1,"open":false,"reason":"release_off","reached":false,"reached_at_ms":0}` {
+			t.Fatalf("support.state: %s", got)
+		}
+		return
+	}
+	t.Fatal("support.state is not registered")
 }
