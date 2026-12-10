@@ -426,6 +426,20 @@ func (self *gkmFakeApi) Forms(ctx context.Context, repoId sidecar.Id) (*protocol
 	return reply, err
 }
 
+// Returns the newest form independently of the ordinary forms list.
+func (self *gkmFakeApi) LatestMigrationForm(ctx context.Context, repoId sidecar.Id) (*bridge.Signed, error) {
+	var latest *bridge.Signed
+	err := self.call("LatestMigrationForm", func() error {
+		forms := self.store.repoForms[repoId]
+		if len(forms) == 0 {
+			return gkmFakeRefusal(http.StatusNotFound, nil)
+		}
+		latest = forms[len(forms)-1]
+		return nil
+	})
+	return latest, err
+}
+
 func (self *gkmFakeApi) Epochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
 	reply := &protocol.GkmEpochsReply{}
 	err := self.call("Epochs", func() error {

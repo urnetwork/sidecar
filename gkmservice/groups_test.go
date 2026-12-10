@@ -52,6 +52,32 @@ func newGkmGroupWorld(t *testing.T) *gkmGroupWorld {
 	return world
 }
 
+func TestGkmLatestMigrationFormBypassesTheFormsCacheAndRefusesAClosingGroup(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	if response := world.postCreate(world.createRequest(world.groupId)); response.Code != http.StatusOK {
+		t.Fatalf("form create: %d", response.Code)
+	}
+	path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
+	if response := fixture.serve(http.MethodGet, path, world.adminToken, nil); response.Code != http.StatusOK {
+		t.Fatalf("cache first form: %d", response.Code)
+	}
+	nextGroup := testId("source-reformed-group")
+	nextForm := world.form(world.admin, nextGroup, &world.groupId, 1)
+	fixture.put("meta-2", GkmFormKey(world.repoId, 2), fixture.marshal(nextForm))
+	response := fixture.serve(http.MethodGet, path+"/latest", world.adminToken, nil)
+	served := &bridge.Signed{}
+	if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), served) != nil || !proto.Equal(served, nextForm) {
+		t.Fatalf("latest form with an old cached list: %d %v", response.Code, served)
+	}
+
+	closingForm := world.form(world.admin, testId("source-closing-group"), &nextGroup, 1)
+	fixture.put("meta-2", GkmGroupClosedKey(nextGroup), fixture.marshal(closingForm))
+	if response := fixture.serve(http.MethodGet, path+"/latest", world.adminToken, nil); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("latest group still closing: %d", response.Code)
+	}
+}
+
 // A Signed GroupForm of the world's repo by signer, signed at the fake log's position 10.
 func (self *gkmGroupWorld) form(signer *gkmTestSidecar, groupId sidecar.Id, previousGroupId *sidecar.Id, generation uint64) *bridge.Signed {
 	self.t.Helper()

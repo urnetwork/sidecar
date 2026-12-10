@@ -148,6 +148,7 @@ var gkmRoutes = []*GkmRoute{
 	{Pattern: "POST /gkm/groups", Scope: gkmScopeAdmin, Target: gkmTargetBody, Write: true, RepoState: gkmRepoStateKeying, Serve: (*GkmEngine).serveGroupCreate},
 	{Pattern: "GET /gkm/groups/{group_id}", Scope: gkmScopeRead, Target: gkmTargetPathGroup, Serve: (*GkmEngine).serveGroupRead},
 	{Pattern: "GET /gkm/repos/{repo_id}/forms", Scope: gkmScopeRead, Target: gkmTargetPathRepo, Serve: (*GkmEngine).serveFormsRead},
+	{Pattern: "GET /gkm/repos/{repo_id}/forms/latest", Scope: gkmScopeRead, Target: gkmTargetPathRepo, Serve: (*GkmEngine).serveLatestMigrationForm},
 	{Pattern: "POST /gkm/repos/{repo_id}/forms", Scope: gkmScopeAdmin, Target: gkmTargetPathRepo, Write: true, RepoState: gkmRepoStateMigration, Serve: (*GkmEngine).serveReform},
 	{DraftMls: true, Pattern: "GET /gkm/groups/{group_id}/epochs", Scope: gkmScopeRead, Target: gkmTargetPathGroup, Serve: (*GkmEngine).serveEpochsRead},
 	{DraftMls: true, Pattern: "POST /gkm/groups/{group_id}/epochs/{n}", Scope: gkmScopeLeaf, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateActive, Serve: (*GkmEngine).serveEpochCommit},

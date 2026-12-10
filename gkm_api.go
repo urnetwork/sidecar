@@ -1058,6 +1058,24 @@ func (self *GkmApi) Forms(ctx context.Context, repoId Id) (*protocol.GkmFormsRep
 	return reply, nil
 }
 
+// Reads the newest stored GroupForm from the frozen source without the ordinary forms cache.
+func (self *GkmApi) LatestMigrationForm(ctx context.Context, repoId Id) (*bridge.Signed, error) {
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
+	if err != nil {
+		return nil, err
+	}
+	reply := &bridge.Signed{}
+	call := &gkmCall{
+		route: "GET /gkm/repos/{repo_id}/forms/latest", method: http.MethodGet,
+		path: "/gkm/repos/" + gkmUrlId(repoId) + "/forms/latest", scopes: scopes,
+		replyMaxByteCount: self.settings.MovedLadderReplyMaxByteCount, retry: true,
+	}
+	if err := self.callMessage(ctx, call, reply); err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
 // POST /gkm/repos/<id>/forms: a re-form's GroupForm and the new group's epoch 0 (§10.8).
 func (self *GkmApi) Reform(ctx context.Context, repoId Id, request *protocol.GkmGroupReformRequest) error {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleAdmin)

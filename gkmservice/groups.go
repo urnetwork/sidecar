@@ -35,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -569,6 +570,46 @@ func (self *GkmEngine) serveFormsRead(request *GkmRequest) {
 		reply.Forms = append(reply.Forms, form.Signed)
 	}
 	request.Reply(reply)
+}
+
+// Reads the last form directly from the source store. An unfinished re-form invalidates a frozen carry.
+func (self *GkmEngine) serveLatestMigrationForm(request *GkmRequest) {
+	prefix := GkmFormPrefix(request.RepoId)
+	forms, err := listGkmKeys(request.Ctx, request.Cluster, prefix, self.settings.ListPageCount, self.settings.FormMaxCount)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
+	}
+	if len(forms) == 0 {
+		request.NotFound()
+		return
+	}
+	key := forms[len(forms)-1].Key
+	seq, ok := parseGkmKeyNumber(strings.TrimPrefix(key, prefix))
+	if !ok || seq == 0 {
+		request.Unavailable()
+		return
+	}
+	raw, _, err := readGkmObject(request.Ctx, request.Cluster, key, self.settings.StatementMaxByteCount)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
+	}
+	form, err := parseGkmForm(request.RepoId, seq, raw)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
+	}
+	closing, err := self.readGroupClosing(request.Ctx, request.Cluster, form.GroupId)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return
+	}
+	if closing.closes() {
+		request.Unavailable()
+		return
+	}
+	request.Reply(form.Signed)
 }
 
 // A stored epoch object, held to its shape: errGkmStoreFault for bytes that do not parse or carry no header.
