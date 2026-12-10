@@ -1133,6 +1133,8 @@ var testFenceAdditions = []struct {
 	{message: "EvsRepoObject", field: testFenceField{name: "migration_source_genesis", number: 13, typeName: "bytes"}, question: "storage-plan-merge-unverified-statements (QD-1555)"},
 	// A cross-log arrival remains hidden while a witness replacement has an unsettled If-Match.
 	{message: "EvsRepoObject", field: testFenceField{name: "migration_witness_update", number: 14, typeName: "bytes"}, question: "storage-plan-merge-unverified-statements (QD-1555)"},
+	// An active merge cannot write under a generation from the source log (§10.5, D-KEYS-29).
+	{message: "EvsRepoObject", field: testFenceField{name: "moved_gkm_floor", number: 15, typeName: "uint64"}, question: "the GKM merge rule in §10.5"},
 	// §11.9 judges the boundary's signer at its own destination pin (owner decision 816).
 	{message: "EvsMoved", field: testFenceField{name: "auth", number: 7, typeName: "AuthPin"}, question: "the EvsMoved signer rule in §11.9"},
 	// A moved GroupForm vouches for its carried ladder and the required first rotation (§10.5, D-KEYS-29).

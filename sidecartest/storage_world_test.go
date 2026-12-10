@@ -137,6 +137,7 @@ type migrateWorld struct {
 type migrateWorldKeys struct {
 	world                     *migrateWorld
 	holder                    sidecar.GkmHolder
+	sourceGenesis             [sha256.Size]byte
 	sourceUnavailable         bool
 	wait                      bool
 	forms, grants, deliveries int
@@ -155,7 +156,49 @@ func (self *migrateWorldKeys) DestinationHolders(ctx context.Context, repoId sid
 
 func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error {
 	self.forms++
-	return self.world.copyGroups(ctx, self.world.migrationId, sidecar.StorageStoreRef{}, sidecar.StorageStoreRef{}, repoId)
+	world := self.world
+	sourceGroup, top, ok := world.gkm.Newest(repoId)
+	if !ok {
+		return errors.New("the fixture has no source group")
+	}
+	destinationGroup := sidecar.NewId()
+	ladder := sidecar.NewGkmMovedLadderFold(repoId)
+	for generation := uint64(1); generation <= top; generation++ {
+		object, err := world.source.cluster.Get(ctx, sidecar.GkmGenerationPath(sourceGroup, generation))
+		if err != nil {
+			return err
+		}
+		raw, err := readAllAndClose(object)
+		if err != nil {
+			return err
+		}
+		if err := ladder.Add(raw); err != nil {
+			return err
+		}
+		if _, err := world.destination.cluster.PutIfNoneMatch(ctx, sidecar.GkmGenerationPath(destinationGroup, generation), raw, nil); err != nil {
+			return err
+		}
+	}
+	move := &sidecar.GkmMovedLadder{
+		MigrationId: world.migrationId, SourceGenesis: self.sourceGenesis, Digest: ladder.Digest(), Cause: sidecar.GkmCauseRequest,
+	}
+	body, err := proto.Marshal(&protocol.GroupForm{
+		RepoId: repoId.Bytes(), GroupId: destinationGroup.Bytes(), PreviousGroupId: sourceGroup.Bytes(),
+		Generation: top, Auth: world.currentView().Pin(), Moved: move.Bytes(),
+	})
+	if err != nil {
+		return err
+	}
+	signed, err := world.signers["w"].Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, body, nil)
+	if err != nil {
+		return err
+	}
+	raw, err := proto.Marshal(signed)
+	if err != nil {
+		return err
+	}
+	_, err = world.destination.cluster.PutIfNoneMatch(ctx, gkmservice.GkmFormKey(repoId, 1), raw, nil)
+	return err
 }
 
 func (self *migrateWorldKeys) Deliver(ctx context.Context, repoId sidecar.Id, holder sidecar.GkmHolder) error {
@@ -527,9 +570,11 @@ func TestStorageMigrateResumesAfterAKillAtEveryBarrier(t *testing.T) {
 
 func TestStorageMigrateFilesMovedBeforeActivationAndResumes(t *testing.T) {
 	world := newMigrateWorld(t)
+	sourceGenesis := sha256.Sum256([]byte("source Genesis"))
 	world.keys = &migrateWorldKeys{
 		world: world, wait: true,
-		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
+		sourceGenesis: sourceGenesis,
+		holder:        sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
 	}
 	engine := world.engine(func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
 		if barrier == sidecar.StorageMigrateBarrierActivate {
@@ -537,7 +582,6 @@ func TestStorageMigrateFilesMovedBeforeActivationAndResumes(t *testing.T) {
 		}
 		return nil
 	})
-	sourceGenesis := sha256.Sum256([]byte("source Genesis"))
 	destinationGenesis := sha256.Sum256([]byte("destination Genesis"))
 	_, err := engine.Propose(world.ctx, &sidecar.StorageMigrationProposal{
 		MigrationId: world.migrationId, Reason: sidecar.SidecarMigrationUpgrade,

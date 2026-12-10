@@ -18,11 +18,11 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest, arrival *protocol
 	if !self.finishMergeWitnessUpdate(request, arrival) {
 		return
 	}
-	groupReady, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount)
+	floor, err := self.mergeGkmFloor(request, arrival)
 	if !self.answerTransition(request, err) {
 		return
 	}
-	if !groupReady {
+	if floor == 0 {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 		return
 	}
@@ -30,7 +30,7 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest, arrival *protocol
 		if !self.verifyMergeHeads(request, arrival, false) {
 			return
 		}
-		arrival = self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED)
+		arrival = self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED, 0)
 		if arrival == nil {
 			return
 		}
@@ -39,13 +39,13 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest, arrival *protocol
 			return
 		}
 	}
-	if self.verifyMergeHeads(request, arrival, true) && self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_ACTIVE) != nil {
+	if self.verifyMergeHeads(request, arrival, true) && self.advanceMergeArrival(request, arrival, protocol.EvsRepoState_EVS_REPO_ACTIVE, floor) != nil {
 		request.Reply(nil)
 	}
 }
 
 // Advances exactly this arrival. A concurrent successful activation has already performed the fenced check.
-func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protocol.EvsRepoObject, to protocol.EvsRepoState) *protocol.EvsRepoObject {
+func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protocol.EvsRepoObject, to protocol.EvsRepoState, floor uint64) *protocol.EvsRepoObject {
 	raw, err := sidecar.MarshalEvsRepoObject(arrival)
 	if !self.answerTransition(request, err) {
 		return nil
@@ -77,6 +77,7 @@ func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protoco
 			if to == protocol.EvsRepoState_EVS_REPO_ACTIVE {
 				next.MigrationId = nil
 				next.MigrationSourceGenesis = nil
+				next.MovedGkmFloor = floor
 			}
 			return next, nil
 		})
@@ -84,6 +85,51 @@ func (self *EvsEngine) advanceMergeArrival(request *EvsRequest, arrival *protoco
 		return nil
 	}
 	return read.Object
+}
+
+// Authenticates the exact move's signed GKM form, then verifies every carried generation against its ladder digest
+// before any ref becomes visible. Only one generation's bytes are held at a time.
+func (self *EvsEngine) mergeGkmFloor(request *EvsRequest, arrival *protocol.EvsRepoObject) (uint64, error) {
+	limit := self.settings.GenerationRecordMaxByteCount
+	form, raw, err := evsNewestGroupForm(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, limit)
+	if err != nil || len(form.GetMoved()) == 0 {
+		return 0, err
+	}
+	if self.deps.GateViews == nil {
+		return 0, sidecar.ErrEvsNoConfig
+	}
+	view, answer := self.deps.GateViews.View(networkIdOf(request.Principal))
+	if answer != EvsAuthAllowed || view == nil {
+		return 0, sidecar.ErrEvsNoConfig
+	}
+	form, move, err := sidecar.GkmVerifyMovedGroupForm(view, request.RepoId, raw)
+	if err != nil || !bytes.Equal(move.MigrationId.Bytes(), arrival.GetMigrationId()) ||
+		!bytes.Equal(move.SourceGenesis[:], arrival.GetMigrationSourceGenesis()) {
+		return 0, nil
+	}
+	groupId := sidecar.Id(form.GetGroupId())
+	fold := sidecar.NewGkmMovedLadderFold(request.RepoId)
+	for generation := uint64(1); generation != 0 && generation <= form.GetGeneration(); generation++ {
+		object, err := request.Cluster.Get(request.Ctx, sidecar.GkmGenerationPath(groupId, generation))
+		if errors.Is(err, sidecar.ErrBlobNotFound) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		raw, err := readAllLimited(object, limit)
+		object.Body.Close()
+		if err != nil {
+			return 0, err
+		}
+		if err := fold.Add(raw); err != nil {
+			return 0, nil
+		}
+	}
+	if err := fold.CheckForm(form); err != nil {
+		return 0, nil
+	}
+	return form.GetGeneration(), nil
 }
 
 // The scan includes placeholders: a first-version writer can still hold a prior head of version zero.

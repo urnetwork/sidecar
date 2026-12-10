@@ -180,6 +180,10 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		return refuse("format %d after %d", next.GetFormat(), prior.GetFormat())
 	}
 	from, to := prior.GetState(), next.GetState()
+	if prior.GetMovedGkmFloor() != next.GetMovedGkmFloor() && (from != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED ||
+		to != protocol.EvsRepoState_EVS_REPO_ACTIVE || next.GetMovedGkmFloor() < prior.GetMovedGkmFloor()) {
+		return refuse("a change of the moved generation floor")
+	}
 	deletionFields := func() error {
 		switch to {
 		case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE:
@@ -246,6 +250,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			return refuse("a seal naming another cross-log arrival")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
+		if next.GetMovedGkmFloor() == 0 {
+			return refuse("a merged repo with no carried generation")
+		}
 	case from == protocol.EvsRepoState_EVS_REPO_ACTIVE && to == protocol.EvsRepoState_EVS_REPO_MOVING:
 	case from == protocol.EvsRepoState_EVS_REPO_MOVING && to == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 	case from == protocol.EvsRepoState_EVS_REPO_MOVING && to == protocol.EvsRepoState_EVS_REPO_MOVED:

@@ -274,6 +274,7 @@ type GkmGroupFormFacts struct {
 	GroupId         Id
 	PreviousGroupId Id
 	Generation      uint64
+	Moved           *GkmMovedLadder
 }
 
 // A Signed GroupForm of repoId, its stored bytes verified under its signer's admitted key in state and held to their
@@ -289,7 +290,7 @@ func GkmVerifyGroupForm(state GkmAuthView, repoId Id, signedBytes []byte) (*GkmG
 	if err != nil {
 		return nil, err
 	}
-	return &GkmGroupFormFacts{GroupId: form.groupId, PreviousGroupId: form.previousGroupId, Generation: form.generation}, nil
+	return &GkmGroupFormFacts{GroupId: form.groupId, PreviousGroupId: form.previousGroupId, Generation: form.generation, Moved: form.moved}, nil
 }
 
 // §10.6's GroupForm signer rule judged at the auth pin the form carries (QD-643; R1's judged row): at the state of

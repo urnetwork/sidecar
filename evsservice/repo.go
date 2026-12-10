@@ -170,7 +170,7 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	}
 	defer grant.Close()
 	groupReady := func() (bool, error) {
-		return evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount)
+		return evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
 	}
 	_, err = transitionRepo(grant.Context(), request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
 		func(ctx context.Context, objectByteCount int) context.Context { return ctx }, decideActivate(groupReady, request.Now()))
@@ -189,14 +189,31 @@ func evsGkmFormPrefix(repoId sidecar.Id) string {
 // Whether a repo's group has formed (plan-EVS1-repo-activate-route): its newest GroupForm, the last of
 // gkm/repo/<repo_id>/ by key, names a group whose gen/1 exists. A form that does not parse as a Signed GroupForm of
 // this repo is a fault, ErrEvsRepoInvalid's kind, which never activates.
-func evsRepoGroupReady(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, pageCount int) (bool, error) {
+func evsRepoGroupReady(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, pageCount int, maxByteCount int64) (bool, error) {
+	form, _, err := evsNewestGroupForm(ctx, cluster, repoId, pageCount, maxByteCount)
+	if err != nil || form == nil {
+		return false, err
+	}
+	groupId := sidecar.Id(form.GetGroupId())
+	_, err = cluster.Head(ctx, sidecar.GkmGenerationPath(groupId, 1))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sidecar.ErrBlobNotFound):
+		return false, nil
+	}
+	return false, err
+}
+
+// The newest signed GroupForm as a holder stored it, bounded by the generation-record limit.
+func evsNewestGroupForm(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, pageCount int, maxByteCount int64) (*protocol.GroupForm, []byte, error) {
 	prefix := evsGkmFormPrefix(repoId)
 	newestKey := ""
 	startAfter := ""
 	for {
 		infos, more, err := cluster.List(ctx, prefix, startAfter, pageCount)
 		if err != nil {
-			return false, err
+			return nil, nil, err
 		}
 		for _, info := range infos {
 			if newestKey < info.Key {
@@ -209,38 +226,31 @@ func evsRepoGroupReady(ctx context.Context, cluster sidecar.BlobCluster, repoId 
 		startAfter = infos[len(infos)-1].Key
 	}
 	if newestKey == "" {
-		return false, nil
+		return nil, nil, nil
 	}
 	object, err := cluster.Get(ctx, newestKey)
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
-		return false, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
 	defer object.Body.Close()
-	var formBytes bytes.Buffer
-	if _, err := formBytes.ReadFrom(object.Body); err != nil {
-		return false, err
+	formBytes, err := readAllLimited(object, maxByteCount)
+	if err != nil {
+		return nil, nil, err
 	}
 	signed := &bridge.Signed{}
 	form := &protocol.GroupForm{}
-	if err := proto.Unmarshal(formBytes.Bytes(), signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GROUP_FORM) ||
+	if err := proto.Unmarshal(formBytes, signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GROUP_FORM) ||
 		proto.Unmarshal(signed.GetBody(), form) != nil || !bytes.Equal(form.GetRepoId(), repoId.Bytes()) {
-		return false, errors.Join(sidecar.ErrEvsRepoInvalid, errors.New("a GroupForm that is not this repo's"))
+		return nil, nil, errors.Join(sidecar.ErrEvsRepoInvalid, errors.New("a GroupForm that is not this repo's"))
 	}
 	groupId, err := sidecar.IdFromBytes(form.GetGroupId())
 	if err != nil || groupId == (sidecar.Id{}) {
-		return false, errors.Join(sidecar.ErrEvsRepoInvalid, errors.New("a GroupForm naming no group"))
+		return nil, nil, errors.Join(sidecar.ErrEvsRepoInvalid, errors.New("a GroupForm naming no group"))
 	}
-	_, err = cluster.Head(ctx, sidecar.GkmGenerationPath(groupId, 1))
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, sidecar.ErrBlobNotFound):
-		return false, nil
-	}
-	return false, err
+	return form, formBytes, nil
 }
 
 // A transition's ctx, P0 of kind on cluster at an overwrite of its bytes' price, issued at once (owner decision 186).

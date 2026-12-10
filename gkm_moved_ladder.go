@@ -145,3 +145,36 @@ func (self *GkmMovedLadderFold) CheckForm(form *protocol.GroupForm) error {
 	}
 	return nil
 }
+
+// Authenticates the signed generation in the carried ladder, using the verified destination form's digest. The reader
+// returns one bounded original GenRotate at a time. Only the requested statement is kept after the fold.
+func GkmVerifyMovedGeneration(repoId Id, form *GkmGroupFormFacts, generation uint64, read func(generation uint64) ([]byte, error)) (*protocol.GenRotate, error) {
+	if form == nil || form.Moved == nil || generation == 0 || form.Generation < generation {
+		return nil, ErrGkmMalformed
+	}
+	fold := NewGkmMovedLadderFold(repoId)
+	var selected *protocol.GenRotate
+	for version := uint64(1); version != 0 && version <= form.Generation; version++ {
+		raw, err := read(version)
+		if err != nil {
+			return nil, err
+		}
+		if err := fold.Add(raw); err != nil {
+			return nil, err
+		}
+		if generation == version {
+			signed := &bridge.Signed{}
+			if err := proto.Unmarshal(raw, signed); err != nil {
+				return nil, err
+			}
+			selected, err = parseGkmGenRotateBody(signed)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if fold.Digest() != form.Moved.Digest {
+		return nil, fmt.Errorf("%w: the generation is in a different moved ladder", ErrGkmAuthentication)
+	}
+	return selected, nil
+}

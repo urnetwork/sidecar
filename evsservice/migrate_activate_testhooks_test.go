@@ -68,6 +68,7 @@ func TestMigrateActivationSettlesAPausedWitnessReplacement(t *testing.T) {
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
 	current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	world.retainGroupForm()
 	world.check.authLog.Retain(current.Pin().GetVersion())
 	replacement := world.fileBoundary(world.genesis[:])
 	reached := atBarrierOnce(t, BarrierMigrateWitnessPutBefore, barrierRefKey(repoId, refId), func() {

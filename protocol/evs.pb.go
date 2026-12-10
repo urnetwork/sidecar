@@ -4179,6 +4179,7 @@ type EvsRepoObject struct {
 	MovedTo                EvsStoreMode `protobuf:"varint,12,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"`           // moved: the destination's mode, which every route's 409 MOVED names
 	MigrationSourceGenesis []byte       `protobuf:"bytes,13,opt,name=migration_source_genesis,json=migrationSourceGenesis,proto3" json:"migration_source_genesis,omitempty"` // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
 	MigrationWitnessUpdate []byte       `protobuf:"bytes,14,opt,name=migration_witness_update,json=migrationWitnessUpdate,proto3" json:"migration_witness_update,omitempty"` // hidden arrival only: ref id, replacement witness SHA-256, and prior witness ETag
+	MovedGkmFloor          uint64       `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                           // a merge's last carried generation; later writes must name a higher one
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -4309,6 +4310,13 @@ func (x *EvsRepoObject) GetMigrationWitnessUpdate() []byte {
 		return x.MigrationWitnessUpdate
 	}
 	return nil
+}
+
+func (x *EvsRepoObject) GetMovedGkmFloor() uint64 {
+	if x != nil {
+		return x.MovedGkmFloor
+	}
+	return 0
 }
 
 type EvsRepoPlacement struct {
@@ -8960,7 +8968,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x06ref_id\x18\x01 \x01(\fR\x05refId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x14\n" +
 	"\x05chain\x18\x03 \x01(\fR\x05chain\x12\x17\n" +
-	"\apush_id\x18\x04 \x01(\fR\x06pushId\"\xc2\x04\n" +
+	"\apush_id\x18\x04 \x01(\fR\x06pushId\"\xea\x04\n" +
 	"\rEvsRepoObject\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.urnetwork.sidecar.RepoKindR\x04kind\x12&\n" +
@@ -8979,7 +8987,8 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\fmigration_id\x18\v \x01(\fR\vmigrationId\x12:\n" +
 	"\bmoved_to\x18\f \x01(\x0e2\x1f.urnetwork.sidecar.EvsStoreModeR\amovedTo\x128\n" +
 	"\x18migration_source_genesis\x18\r \x01(\fR\x16migrationSourceGenesis\x128\n" +
-	"\x18migration_witness_update\x18\x0e \x01(\fR\x16migrationWitnessUpdate\"_\n" +
+	"\x18migration_witness_update\x18\x0e \x01(\fR\x16migrationWitnessUpdate\x12&\n" +
+	"\x0fmoved_gkm_floor\x18\x0f \x01(\x04R\rmovedGkmFloor\"_\n" +
 	"\x10EvsRepoPlacement\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12,\n" +

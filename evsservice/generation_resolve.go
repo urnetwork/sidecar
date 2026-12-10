@@ -36,6 +36,7 @@
 package evsservice
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -93,6 +94,19 @@ func (self *GenerationRecords) Read(ctx context.Context, cluster sidecar.BlobClu
 // The own and carried rows, for the object gkm holds at gkm/<groupId>/gen/<generation>: the root's
 // GkmParseServedGeneration, the repo's forms read only for a statement of another group.
 func (self *GenerationRecords) resolveStanding(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id, generation uint64, objectBytes []byte, view sidecar.GkmAuthView) (*protocol.GenRotate, error) {
+	namedGroupId, err := sidecar.GkmGenerationNamedGroup(objectBytes)
+	if err != nil {
+		return nil, err
+	}
+	if namedGroupId != groupId {
+		form, err := self.formMaking(ctx, cluster, repoId, groupId, view)
+		if err != nil {
+			return nil, err
+		}
+		if form != nil && form.Moved != nil {
+			return self.verifyMovedGeneration(ctx, cluster, repoId, generation, form)
+		}
+	}
 	parsed, err := sidecar.GkmParseServedGeneration(objectBytes, repoId, groupId, generation, func() (*sidecar.GkmGroupFormFacts, error) {
 		return self.formMaking(ctx, cluster, repoId, groupId, view)
 	}, sidecar.GkmIdentityKeys(view))
@@ -123,6 +137,16 @@ func (self *GenerationRecords) resolveMoved(ctx context.Context, cluster sidecar
 		// the ladder holds another group's statement there: the statement's group never held gen/<generation>
 		return nil, nil
 	}
+	if newest.Moved != nil {
+		verified, err := self.verifyMovedGeneration(ctx, cluster, repoId, generation, newest)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(verified.GetGroupId(), groupId.Bytes()) {
+			return nil, nil
+		}
+		return verified, nil
+	}
 	// the newest group's ladder carried it, under that group's form
 	parsed, err := sidecar.GkmParseServedGeneration(objectBytes, repoId, newest.GroupId, generation, func() (*sidecar.GkmGroupFormFacts, error) {
 		return newest, nil
@@ -131,6 +155,13 @@ func (self *GenerationRecords) resolveMoved(ctx context.Context, cluster sidecar
 		return nil, err
 	}
 	return parsed.Rotate, nil
+}
+
+// Verifies exactly the bytes the destination form vouches for before using a source-only signer's generation.
+func (self *GenerationRecords) verifyMovedGeneration(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, generation uint64, form *sidecar.GkmGroupFormFacts) (*protocol.GenRotate, error) {
+	return sidecar.GkmVerifyMovedGeneration(repoId, form, generation, func(version uint64) ([]byte, error) {
+		return self.readGenerationObject(ctx, cluster, form.GroupId, version)
+	})
 }
 
 // Keeps a resolved record for the process's life, evicting one past GenerationCacheCount.
