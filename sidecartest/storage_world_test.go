@@ -1,16 +1,22 @@
+//go:build !ios_extension && !sidecar_http
+
 // The migration engine end to end (storage-migrate-engine; §11.13.1's moves, copy, verify and resume rows; FS-132's
 // M2 direction on T2): the epoch world's repo, on a source evs, moved by a repo admin's sidecar.StorageMigrationEngine
 // to a second, empty evs (the destination store) through its place, /migrate, list and /move routes. The history
 // arrives under its own chain and a fresh reader reads it from the destination; the source ends moved; a write the
 // source took mid-run moves before the free; a kill at every barrier resumes from the record to the same end; a pause
-// stops at the next barrier and Resume finishes; only a confirmed act runs it.
+// stops at the next barrier and Resume finishes; only a confirmed act runs it. FI-33's oracle is bound to every run
+// here (migrateWorld.engine): at each barrier the source keeps every segment it held when the run began, byte for
+// byte, and a repo reaches its free only once its verification has passed.
 
 package sidecartest
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,6 +126,9 @@ type migrateWorld struct {
 	records     sidecar.SidecarStore
 	migrationId sidecar.Id
 	holderId    sidecar.Id
+	// FI-33's oracle: the source's segments when the first engine was made, and the repos verified since
+	held     map[string][sha256.Size]byte
+	verified map[sidecar.Id]bool
 }
 
 func newMigrateWorld(t *testing.T) *migrateWorld {
@@ -129,6 +138,7 @@ func newMigrateWorld(t *testing.T) *migrateWorld {
 	migrate := &migrateWorld{
 		epochWorld: world, writer: writer, source: world.currentStore(), destination: world.destinationStore(),
 		records: NewFakeStore().Root(), migrationId: sidecar.NewId(), holderId: sidecar.NewId(),
+		verified: map[sidecar.Id]bool{},
 	}
 	migrate.formGroup()
 	return migrate
@@ -186,9 +196,77 @@ func (self *migrateWorld) formGroup() {
 	}
 }
 
-// A mover's engine over the world's records, as a restarted device's: fresh clients, the same records.
+// The source's segments of the repo, by key, each with its bytes' SHA-256.
+func (self *migrateWorld) sourceSegments() map[string][sha256.Size]byte {
+	t := self.t
+	t.Helper()
+	cluster, err := self.source.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	segments := map[string][sha256.Size]byte{}
+	prefix := "seg/" + sidecar.EvsKeyId(self.repoId) + "/"
+	for startAfter := ""; ; {
+		objects, more, err := cluster.List(self.ctx, prefix, startAfter, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, info := range objects {
+			object, err := cluster.Get(self.ctx, info.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := readAllAndClose(object)
+			if err != nil {
+				t.Fatal(err)
+			}
+			segments[info.Key] = sha256.Sum256(body)
+			startAfter = info.Key
+		}
+		if !more {
+			return segments
+		}
+	}
+}
+
+// FI-33's oracle at a barrier (§22's FI-33; D-TEST-19): the source keeps every segment it held when the run began,
+// byte for byte, until its repo's free moves it, and the free's barrier comes only after the repo's verification.
+func (self *migrateWorld) fi33(at sidecar.StorageMigrateBarrier, repoId sidecar.Id) error {
+	if at == sidecar.StorageMigrateBarrierVerify {
+		self.verified[repoId] = true
+	}
+	if at == sidecar.StorageMigrateBarrierFree && !self.verified[repoId] {
+		return fmt.Errorf("FI-33: repo %s reached its free unverified", repoId)
+	}
+	segments := self.sourceSegments()
+	for key, sum := range self.held {
+		if got, ok := segments[key]; !ok || got != sum {
+			return fmt.Errorf("FI-33: at %s the source no longer holds %s as it was", at, key)
+		}
+	}
+	return nil
+}
+
+// A mover's engine over the world's records, as a restarted device's: fresh clients, the same records. Each barrier
+// checks FI-33's oracle before barrier's own hook.
 func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sidecar.Id, sidecar.Id) error) *sidecar.StorageMigrationEngine {
 	self.t.Helper()
+	if self.held == nil {
+		self.held = self.sourceSegments()
+		if len(self.held) == 0 {
+			self.t.Fatal("FI-33's oracle: the source holds no segment of the repo to keep")
+		}
+	}
+	checked := func(at sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if err := self.fi33(at, repoId); err != nil {
+			self.t.Error(err)
+			return err
+		}
+		if barrier == nil {
+			return nil
+		}
+		return barrier(at, migrationId, repoId)
+	}
 	sourceClient := self.migrateClient("w", self.source, NewFakeStore().Root())
 	destinationClient := self.migrateClient("w", self.destination, NewFakeStore().Root())
 	engine, err := sidecar.NewStorageMigrationEngine(&sidecar.StorageMigrationEngineArgs{
@@ -201,7 +279,7 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 		},
 		Room:    func(ctx context.Context, ref sidecar.StorageStoreRef) (int64, error) { return 1 << 40, nil },
 		Groups:  self.copyGroups,
-		Barrier: barrier,
+		Barrier: checked,
 	})
 	if err != nil {
 		self.t.Fatal(err)

@@ -258,8 +258,9 @@ func (self *EvsEngine) reseedRepo(request *EvsRequest) (*EvsRepoDeletionFacts, b
 		}
 		return deletion, true
 	}
-	// keying, shredding or shredded: nothing is taken
-	request.RefuseCode(repoStateRefusal(object).Code)
+	// keying, arriving, moving, moved, shredding or shredded: nothing is taken, a moved repo's refusal naming its
+	// destination's mode
+	request.RefuseRepo(repoStateRefusal(object))
 	return nil, false
 }
 

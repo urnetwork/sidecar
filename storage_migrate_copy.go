@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // A repo's copy (§11.13.1's copy row; §11.12's Migration's place and take rows): the destination placed arriving
 // under the migration (PUT /evs/v1/repos/<id>?migration=), then rounds of the source's history into this device's
 // mirror of the repo (EvsMirror.Sync, which streams segments a range at a time) and from it to the destination through

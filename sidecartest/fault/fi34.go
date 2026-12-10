@@ -1,5 +1,6 @@
 // FI-34's T2 log custody check. Store and gate placement on api's actual
 // wrapper are tested on T3 once it delegates to the same sequencer.
+
 package fault
 
 import (

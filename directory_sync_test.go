@@ -553,7 +553,7 @@ func (self *testDirectoryWriter) sign(purpose string, signedType bridge.SignedTy
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecartest.SigningKeyOf(self.key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }

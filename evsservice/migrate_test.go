@@ -131,7 +131,8 @@ func TestMigrateKeepsTheQuotaGate(t *testing.T) {
 
 // The same-id rule's server half (FS-132, FS-133): a destination takes a migration's history only into an arrival of
 // the repo. One that holds the repo active refuses the take 404 NOT_FOUND and leaves its history as it was; one that
-// never placed it answers 404 from the guard; a moved tombstone answers 409 MOVED naming its mode.
+// never placed it answers 404 from the guard; a moved tombstone answers 409 MOVED naming its mode, to the take and to
+// a recovery's re-seed alike.
 func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
 	fixture := newMigrateFixture(t)
 	written := fixture.plan()
@@ -149,6 +150,13 @@ func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
 	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
 	if refusalOf(t, recorder).GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND {
 		t.Fatalf("MOVED names %s", refusalOf(t, recorder).GetMovedTo())
+	}
+	// a recovery's re-seed of the tombstone, with sidecar.yml's reseed on, answers the same and takes nothing
+	fixture.gate(true)
+	recorder = fixture.reseed(body)
+	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if refusalOf(t, recorder).GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND || fixture.head().Version() != 1 {
+		t.Fatalf("a re-seed of a moved repo: MOVED names %s, head at %d", refusalOf(t, recorder).GetMovedTo(), fixture.head().Version())
 	}
 
 	unplaced := newEvsFixture(t)

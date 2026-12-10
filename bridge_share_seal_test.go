@@ -4,7 +4,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -41,7 +40,7 @@ func testBridgeShareTargets(lengths ...uint32) *bridge.BridgeShareTargets {
 		}
 		targets.Targets = append(targets.Targets, &bridge.BridgeShareTarget{
 			Index: uint32(i), HostSidecarId: testConfigId("share host").Bytes(),
-			HostIdentityPublicKey: bytes.Repeat([]byte{byte(0x40 + i)}, ed25519.PublicKeySize),
+			HostIdentityPublicKey: bytes.Repeat([]byte{byte(0x40 + i)}, bridge.SigningPublicKeyByteCount),
 			Prefix:                &bridge.BridgeIpv4Prefix{Address: address, Length: length},
 		})
 	}
@@ -55,7 +54,7 @@ func TestBridgeShareSealRoundTripsEachLabel(t *testing.T) {
 	for label, body := range map[BridgeShareLabel]proto.Message{
 		BridgeShareLabelTargets:   testBridgeShareTargets(24, 32),
 		BridgeShareLabelAliases:   &bridge.BridgeShareAliases{Aliases: []*bridge.BridgeShareAlias{{Index: 0, AliasHostBits: 0x8000, Length: 24}}},
-		BridgeShareLabelShareKey:  &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{7}, ed25519.PublicKeySize)},
+		BridgeShareLabelShareKey:  &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeyByteCount)},
 		BridgeShareLabelShortfall: &bridge.BridgeShareShortfall{Index: 2, Length: 18, FreeAddressCount: 900, LargestFreeLength: 23},
 	} {
 		accepting := y
@@ -201,7 +200,7 @@ func testBridgeShareVectorInputs() []struct {
 	}{
 		{label: BridgeShareLabelTargets, body: testBridgeShareTargets(24, 32)},
 		{label: BridgeShareLabelAliases, body: &bridge.BridgeShareAliases{Aliases: []*bridge.BridgeShareAlias{{Index: 0, AliasHostBits: 0x8000, Length: 24}, {Index: 1, AliasHostBits: 0x8101, Length: 32}}}},
-		{label: BridgeShareLabelShareKey, body: &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{7}, ed25519.PublicKeySize)}},
+		{label: BridgeShareLabelShareKey, body: &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeyByteCount)}},
 		{label: BridgeShareLabelShortfall, body: &bridge.BridgeShareShortfall{Index: 2, Length: 18, FreeAddressCount: 900, LargestFreeLength: 23}},
 	}
 }

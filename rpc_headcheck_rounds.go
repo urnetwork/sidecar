@@ -257,7 +257,8 @@ func (self *Subprotocol) headCheckOnExchange(clientId connect.Id, messageType pr
 		return
 	}
 	peer, ok := self.PeerIdentity(Id(clientId))
-	if !ok {
+	if !ok || peer.Restricted {
+		// a restricted peer is never a witness (D-PROTO-25)
 		return
 	}
 	now := self.clock.Now()

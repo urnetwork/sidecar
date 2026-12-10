@@ -218,6 +218,15 @@ func testTokenSocketTicket(segmentCount int) *protocol.SocketTicket {
 	return ticket
 }
 
+// As testSocketTicket, naming evs/store and marked direct-only, as a spent network's Find signs it (D-SOCK-17;
+// storage-plan-spent-direct-path, QD-1573).
+func testStoreSocketTicket() *protocol.SocketTicket {
+	ticket := testSocketTicket()
+	ticket.Name = SocketStoreName
+	ticket.DirectOnly = true
+	return ticket
+}
+
 // As testSocketTicket, naming ur/smtpedge and the dialer's sidecar, as a ur/ Find signs it (QD-989).
 func testUrSocketTicket() *protocol.SocketTicket {
 	ticket := testSocketTicket()
@@ -579,10 +588,11 @@ func TestVerifySocketTicketLeavesTheTicketsExpiryToItsCaller(t *testing.T) {
 	}
 }
 
-// Between a named, a ur/ and a tokened ticket every field of the message is set, and each comes back whole.
+// Between a named, a ur/, a tokened and a direct-only evs/store ticket every field of the message is set, and each
+// comes back whole.
 func TestSocketTicketEveryFieldRoundTrips(t *testing.T) {
 	seenNumbers := map[protoreflect.FieldNumber]bool{}
-	for _, ticket := range []*protocol.SocketTicket{testNamedSocketTicket(), testUrSocketTicket(), testTokenSocketTicket(2)} {
+	for _, ticket := range []*protocol.SocketTicket{testNamedSocketTicket(), testUrSocketTicket(), testTokenSocketTicket(2), testStoreSocketTicket()} {
 		verified, err := VerifySocketTicket(testSignedSocketTicketBytes(t, ticket), testSocketTicketPublicKeys(), testSocketTicketNow)
 		if err != nil {
 			t.Fatal(err)
@@ -686,6 +696,28 @@ func TestSocketTicketShapeRefusals(t *testing.T) {
 			ticket.Name = "ur/smtpedge"
 			ticket.DialerSidecarId = bytes.Repeat([]byte{0x09}, socketTicketIdByteCount+1)
 		}},
+		// D-SOCK-17: evs/store is its namespace's one name, and names no dialer sidecar
+		{name: "an evs/ name other than evs/store", change: func(ticket *protocol.SocketTicket) { ticket.Name = "evs/secret" }},
+		{name: "a dialer sidecar on evs/store", change: func(ticket *protocol.SocketTicket) {
+			ticket.Name = SocketStoreName
+			ticket.DialerSidecarId = bytes.Repeat([]byte{0x09}, socketTicketIdByteCount)
+		}},
+		// QD-1573: only an evs/store ticket is direct-only
+		{name: "a direct-only tls/ ticket", change: func(ticket *protocol.SocketTicket) { ticket.DirectOnly = true }},
+		{name: "a direct-only smtp/ ticket", change: func(ticket *protocol.SocketTicket) {
+			ticket.Name = "smtp/25/mx"
+			ticket.DirectOnly = true
+		}},
+		{name: "a direct-only ur/ ticket", change: func(ticket *protocol.SocketTicket) {
+			ticket.Name = "ur/smtpedge"
+			ticket.DialerSidecarId = bytes.Repeat([]byte{0x09}, socketTicketIdByteCount)
+			ticket.DirectOnly = true
+		}},
+		{name: "a direct-only token path", change: func(ticket *protocol.SocketTicket) {
+			ticket.Name = ""
+			ticket.NameToken = bytes.Repeat([]byte{0x08}, socketTokenByteCount)
+			ticket.DirectOnly = true
+		}},
 	}
 	for _, c := range cases {
 		ticket := testNamedSocketTicket()
@@ -733,6 +765,22 @@ func TestSocketTicketCarriesADialerSidecarOnUr(t *testing.T) {
 	}
 	if len(verified.GetDialerSidecarId()) != 0 {
 		t.Fatalf("a ticket naming no sidecar came back naming %x", verified.GetDialerSidecarId())
+	}
+}
+
+// evs/store reaches a ticket in the clear (D-SOCK-17), unmarked or, for a spent network, marked direct-only
+// (storage-plan-spent-direct-path, QD-1573), and the mark comes back as it was signed.
+func TestSocketTicketTakesEvsStore(t *testing.T) {
+	for _, directOnly := range []bool{false, true} {
+		ticket := testStoreSocketTicket()
+		ticket.DirectOnly = directOnly
+		verified, err := VerifySocketTicket(testSignedSocketTicketBytes(t, ticket), testSocketTicketPublicKeys(), testSocketTicketNow)
+		if err != nil {
+			t.Fatalf("direct-only %v: %v", directOnly, err)
+		}
+		if verified.GetName() != SocketStoreName || verified.GetDirectOnly() != directOnly {
+			t.Fatalf("direct-only %v came back as %v", directOnly, verified)
+		}
 	}
 }
 
@@ -866,7 +914,9 @@ func TestSocketRegistrationClaimRoundTrips(t *testing.T) {
 		},
 	}
 	seenNumbers := map[protoreflect.FieldNumber]bool{}
-	publicKey := testSocketTicketPrivateKey.Public().(ed25519.PublicKey)
+	// a claim is signed by the sidecar's identity key, through the signing seam
+	identityKey := testSigningKeyFromSeed(testSocketTicketPrivateKey.Seed())
+	publicKey := identityKey.PublicKey()
 	claimType := bridge.SignedType_SIGNED_SOCKET_REGISTRATION
 	for _, claim := range claims {
 		body, err := proto.Marshal(claim)
@@ -875,7 +925,7 @@ func TestSocketRegistrationClaimRoundTrips(t *testing.T) {
 		}
 		encoded, err := proto.Marshal(&bridge.Signed{
 			Body:      body,
-			Signature: ed25519.Sign(testSocketTicketPrivateKey, bridge.SignedBytes(SocketRegistrationPurpose, claimType, body)),
+			Signature: identityKey.Sign(SocketRegistrationPurpose, claimType, body),
 			Type:      uint32(claimType),
 		})
 		if err != nil {
@@ -886,7 +936,7 @@ func TestSocketRegistrationClaimRoundTrips(t *testing.T) {
 		if err := proto.Unmarshal(encoded, signed); err != nil {
 			t.Fatal(err)
 		}
-		if err := bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+		if err := bridge.VerifySigned(signed, SocketRegistrationPurpose, claimType, bridge.SignedKeyAlgSigning, publicKey); err != nil {
 			t.Fatal(err)
 		}
 		parsed := &protocol.SocketRegistrationClaim{}

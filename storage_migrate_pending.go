@@ -1,6 +1,16 @@
+//go:build !ios_extension && !sidecar_http
+
 // The bar's pending state (§11.13.1's bar row; FS-141): every repo of a migration not done, with its migration's
-// state, which the apps show as the storage bar until the repo's free. A repo the person skipped, or one past its
-// free, shows nothing.
+// state, which the apps show as the storage bar until the repo's free, and every repo a person skipped, which stays
+// where it is with its bar standing (question storage-plan-skipped-repos, QD-1572; FS-133) until a later migration
+// frees it. A repo past its free shows nothing.
+//
+// The engine fills the bar's fields of §5.4's SidecarStorageState as one of its sources ("migrate";
+// FillStorageStatus), a Sidecar's own engine registering it when it is built (Sidecar.StorageMigrations), so `ur
+// storage status` and every app's Storage() read the same bar.
+//
+// Incomplete: a skipped repo deleted at its source still shows until a later migration names it: the source's
+// deletion is read by the routing that keeps a skipped repo at its old store (storage-moves).
 
 package sidecar
 
@@ -18,13 +28,31 @@ func (self *StorageMigrationEngine) Pending() []*SidecarMigrationBarRepo {
 	if err != nil {
 		return nil
 	}
-	pending := []*SidecarMigrationBarRepo{}
-	for _, migration := range migrations {
-		if migration.State == SidecarMigrationDone {
-			continue
-		}
+	return storageMigrationPending(migrations)
+}
+
+// The bar's repos of migrations, listed oldest id first.
+func storageMigrationPending(migrations []*SidecarMigration) []*SidecarMigrationBarRepo {
+	// a repo a later migration freed shows no bar for an earlier one's skip
+	freedAfter := map[Id]int{}
+	for i, migration := range migrations {
 		for _, repo := range migration.Repos {
-			if repo.Finished() {
+			if repo.Step == SidecarMigrationStepFreed {
+				freedAfter[repo.RepoId] = i
+			}
+		}
+	}
+	pending := []*SidecarMigrationBarRepo{}
+	for i, migration := range migrations {
+		for _, repo := range migration.Repos {
+			switch {
+			case repo.Step == SidecarMigrationStepFreed:
+				continue
+			case repo.Step == SidecarMigrationStepSkipped:
+				if freed, ok := freedAfter[repo.RepoId]; ok && i < freed {
+					continue
+				}
+			case migration.State == SidecarMigrationDone:
 				continue
 			}
 			pending = append(pending, &SidecarMigrationBarRepo{
@@ -33,4 +61,30 @@ func (self *StorageMigrationEngine) Pending() []*SidecarMigrationBarRepo {
 		}
 	}
 	return pending
+}
+
+// The bar's fields of §5.4's SidecarStorageState, a StorageStatusSource: MigrationBytes, the bytes of every repo the bar
+// shows (0 before a migration's inventory counts them); Migrations, the migrations not done or holding a repo the bar
+// shows, never fewer than another source counted; and Migration, the newest's state. Records that cannot be read fill
+// nothing.
+func (self *StorageMigrationEngine) FillStorageStatus(state *SidecarStorageState) {
+	migrations, err := self.List()
+	if err != nil || len(migrations) == 0 {
+		return
+	}
+	shown := map[Id]bool{}
+	byteCount := int64(0)
+	for _, repo := range storageMigrationPending(migrations) {
+		byteCount += repo.Repo.ByteCount
+		shown[repo.MigrationId] = true
+	}
+	for _, migration := range migrations {
+		if migration.State != SidecarMigrationDone {
+			shown[migration.MigrationId] = true
+		}
+	}
+	state.MigrationBytes = byteCount
+	state.Migrations = max(state.Migrations, len(shown))
+	// ids grow with their time (id.go), so the last listed is the newest
+	state.Migration = string(migrations[len(migrations)-1].State)
 }

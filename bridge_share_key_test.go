@@ -5,7 +5,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	mathrand "math/rand/v2"
 	"testing"
@@ -108,7 +107,7 @@ func TestCertifyMakesANewSeedEachCert(t *testing.T) {
 		if cert.GetConfigGeneration() != 7 || file.GetConfigGeneration() != 7 || cert.GetNotAfterMs() != nowMs+(168*time.Hour).Milliseconds() {
 			t.Errorf("the cert: %v", cert)
 		}
-		if !bytes.Equal(cert.GetSignerPublicKey(), ed25519.NewKeyFromSeed(file.GetSignerSeed()).Public().(ed25519.PublicKey)) {
+		if !bytes.Equal(cert.GetSignerPublicKey(), bridgeTestSeamKey(file.GetSignerSeed()).PublicKey()) {
 			t.Error("the cert certifies another key than the file's seed")
 		}
 	}

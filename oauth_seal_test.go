@@ -155,7 +155,8 @@ func (self *testDeviceSealWorld) device(args *testDeviceSealDeviceArgs) *testDev
 	if args == nil {
 		args = &testDeviceSealDeviceArgs{}
 	}
-	seed := make([]byte, ed25519.SeedSize)
+	// the device's identity seed, sized by the signing seam; gkmTestSigner holds the key it makes
+	seed := make([]byte, bridge.SigningSeedByteCount)
 	if _, err := rand.Read(seed); err != nil {
 		self.t.Fatal(err)
 	}

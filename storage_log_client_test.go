@@ -1,8 +1,9 @@
 //go:build sidecar_testhooks && !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // The log over a store handle's transport (storage_log_client.go; FS-128's island: the log sequenced by the device's
-// own service): the client reads the same projection the sequencer serves, posts a statement and gets its entry, and
-// carries a refusal as a *SidecarApiError with the routes' code, never sending a credential.
+// own service): the client reads the same projection the sequencer serves, posts a statement and gets its entry,
+// publishes a base and posts a site loss's re-seed upload as the routes take them, and carries a refusal as a
+// *SidecarApiError with the routes' code, never sending a credential.
 package sidecar_test
 
 import (
@@ -96,4 +97,121 @@ func TestStorageLogClientReadsPostsAndRefusesWithNoCredential(t *testing.T) {
 	if len(transport.headers) != 4 {
 		t.Fatalf("%d requests, not 4", len(transport.headers))
 	}
+}
+
+// Holds that no request transport carried held a credential, and that it carried count.
+func storageLogClientTestNoCredential(t *testing.T, transport *storageLogClientTestTransport, count int) {
+	t.Helper()
+	transport.stateLock.Lock()
+	defer transport.stateLock.Unlock()
+	for _, header := range transport.headers {
+		if header.Get("Authorization") != "" || header.Get("DPoP") != "" || header.Get("Cookie") != "" {
+			t.Fatalf("a credential went to the store: %v", header)
+		}
+	}
+	if len(transport.headers) != count {
+		t.Fatalf("%d requests, not %d", len(transport.headers), count)
+	}
+}
+
+// POST /network/config/projection over the transport, with no credential: on an empty store another sidecar in process
+// may not bootstrap the log, its 403 read as ErrConfigRefused with the routes' code, and the Genesis owner's own sidecar
+// in process lands base 1, which a second post of the same base answers with the same pin and a read then serves.
+func TestStorageLogClientPublishesABaseWithNoCredential(t *testing.T) {
+	ctx := t.Context()
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	cluster, err := sidecartest.NewFakeBlobs(clock, nil, nil, nil).FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := sidecartest.NewConfigLogSuiteWorld(ctx, cluster)
+	core := sidecartest.NewConfigLogFixtureSequencer(world.Clock(), cluster, &sidecartest.ConfigLogMemoryControl{}, nil)
+	routes := sidecar.NewConfigLogRoutes(core, world.NetworkId(), nil)
+	transport := &storageLogClientTestTransport{routes: routes, peer: &sidecar.StoragePeer{
+		NetworkId: world.NetworkId(), SidecarId: sidecar.NewId(), InProcess: true,
+	}}
+	client := sidecar.NewStorageLogClient(sidecar.StorageServiceUrl, transport, nil)
+	header, rows, genesis, pushes := world.BaseOne()
+	base := &sidecar.ConfigBasePublish{SignedHeader: header, Rows: rows, Genesis: genesis, ConfigPushes: pushes}
+
+	_, err = client.PublishConfigBase(ctx, base)
+	apiErr := &sidecar.SidecarApiError{}
+	if !errors.Is(err, sidecar.ErrConfigRefused) || !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden ||
+		apiErr.Code != "config_unadmitted" {
+		t.Fatalf("another sidecar's base 1: %v", err)
+	}
+	if tip, err := core.Tip(ctx, world.NetworkId()); err != nil || tip != nil {
+		t.Fatalf("the refused base left a tip: %v %v", tip, err)
+	}
+
+	transport.peer = &sidecar.StoragePeer{NetworkId: world.NetworkId(), SidecarId: world.OwnerSidecarId(), InProcess: true}
+	pin, err := client.PublishConfigBase(ctx, base)
+	if err != nil || pin.GetVersion() != 1 {
+		t.Fatalf("the owner's base 1: %v %v", pin, err)
+	}
+	again, err := client.PostConfigProjection(ctx, base)
+	if err != nil || again.GetVersion() != pin.GetVersion() || !bytes.Equal(again.GetChain(), pin.GetChain()) {
+		t.Fatalf("the same base again answered %v, %v, not %v", again, err, pin)
+	}
+	read, err := client.ReadConfigProjection(ctx, 0)
+	if err != nil || !bytes.Equal(read.SignedGenesis, genesis) || read.Tip.GetVersion() != pin.GetVersion() ||
+		!bytes.Equal(read.Tip.GetChain(), pin.GetChain()) {
+		t.Fatalf("the log after base 1: %v, %v", read, err)
+	}
+	storageLogClientTestNoCredential(t, transport, 4)
+}
+
+// POST /network/config/reseed over the transport, with no credential (§7.9's site loss, the upload a device makes to a
+// store it holds): a holder that must restore refuses an append with 409 restore_required, the owner's upload restores
+// the pinned run, the same upload again answers the same, and the log then continues past it.
+func TestStorageLogClientPostsAReseedWithNoCredential(t *testing.T) {
+	ctx := t.Context()
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	source, err := sidecartest.NewFakeBlobs(clock, nil, nil, nil).FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := sidecartest.NewConfigLogAdoptFixture(ctx, source, sidecartest.NewConfigLogFixtureSequencer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination, err := sidecartest.NewFakeBlobs(clock, nil, nil, nil).FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := fixture.Projection
+	prefix, err := sidecar.VerifyConfigHandoff(read.SignedGenesis, read.Entries[:1], read.Rows, fixture.Pushes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fixture.World.NetworkId()
+	holder := sidecartest.NewConfigLogFixtureSequencer(fixture.World.Clock(), destination, &sidecartest.ConfigLogMemoryControl{}, nil)
+	if err := holder.WriteRun(ctx, id, prefix); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.RequireRestore(ctx, id, read.Tip); err != nil {
+		t.Fatal(err)
+	}
+	transport := &storageLogClientTestTransport{routes: sidecar.NewConfigLogRoutes(holder, id, nil), peer: &sidecar.StoragePeer{
+		NetworkId: id, SidecarId: fixture.World.OwnerSidecarId(), InProcess: true,
+	}}
+	client := sidecar.NewStorageLogClient(sidecar.StorageServiceUrl, transport, nil)
+
+	_, err = client.PostConfigDelta(ctx, fixture.World.MemberAdmit())
+	apiErr := &sidecar.SidecarApiError{}
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusConflict || apiErr.Code != "restore_required" {
+		t.Fatalf("the holder that must restore took an append: %v", err)
+	}
+	for range 2 {
+		answer, err := client.PostConfigReseed(ctx, fixture.RestoreUpload().Upload)
+		if err != nil || answer == nil || !answer.Written || answer.Tip.GetVersion() != read.Tip.GetVersion() ||
+			!bytes.Equal(answer.Tip.GetChain(), read.Tip.GetChain()) {
+			t.Fatalf("the reseed answered %v, %v, not the pinned run to %v", answer, err, read.Tip)
+		}
+	}
+	pin, err := client.PostConfigDelta(ctx, fixture.World.MemberAdmit())
+	if err != nil || pin.GetVersion() != read.Tip.GetVersion()+1 {
+		t.Fatalf("the restored log did not continue past the run: %v %v", pin, err)
+	}
+	storageLogClientTestNoCredential(t, transport, 4)
 }
