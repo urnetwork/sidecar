@@ -582,6 +582,87 @@ func TestStorageJoinListsOnForeground(t *testing.T) {
 	}
 }
 
+func TestStorageJoinAdvertisesOnlyTheReadyVerifiedHolder(t *testing.T) {
+	ctx := t.Context()
+	store := newStorageJoinTestNet(t, "advertised network", "store owner")
+	signer := newTestSocketSigner("listener")
+	holder := testConfigDevice{sidecarId: signer.sidecarId, memberId: store.ownerMemberId, key: signer.privateKey}
+	store.admitDevice(store.owner, holder, 0)
+	store.mustPost(store.owner, bridge.SignedType_SIGNED_INDEXER_SET, store.storeIndexerSet(holder))
+
+	device := newStorageJoinTestDevice(t, store.networkId, holder)
+	sidecar := device.sidecar
+	socket := newTestListenFixtureIn(t, store.networkId)
+	identity := socket.generation.identity
+	sidecar.setIdentity(nil, identity)
+	component := newTestStorageComponent(t, sidecar, false)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component, socket.component}}
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &holder.sidecarId, "", true })
+	component.Opened(&SidecarStoreEnv{NetworkId: store.networkId})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the network service did not open")
+	}
+	sequencer := service.ConfigSequencer()
+	put := func(key string, body []byte) {
+		t.Helper()
+		if err := sequencer.putImmutable(ctx, store.networkId, key, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(ConfigEntryKey(store.networkId, 0), store.signedGenesis)
+	for digest, rows := range store.source.rows {
+		put(ConfigRowsKey(store.networkId, digest[:]), rows)
+	}
+	for i, entry := range store.entries {
+		put(ConfigEntryKey(store.networkId, uint64(i)+1), entry)
+	}
+
+	listen := func() bool {
+		sidecar.storageJoinPass(ctx)
+		return sidecar.storageJoin().networkListener != nil
+	}
+	if listen() {
+		t.Fatal("a service whose gate is not ready advertised")
+	}
+	gate := &storageAuthTestStates{}
+	var source AclContractStateSource = gate
+	service.states.source.Store(&source)
+	other := newStorageJoinTestNet(t, "advertised network", "another store owner")
+	other.admitDevice(other.owner, holder, 0)
+	other.mustPost(other.owner, bridge.SignedType_SIGNED_INDEXER_SET, other.storeIndexerSet(holder))
+	gate.install(t, other.log.State())
+	if listen() {
+		t.Fatal("a gate from another Genesis advertised")
+	}
+
+	gate.install(t, store.log.State())
+	wrong := identity.clone()
+	wrong.IdentityPublicKey = store.owner.publicKey()
+	sidecar.setIdentity(nil, wrong)
+	if listen() {
+		t.Fatal("a holder under another identity key advertised")
+	}
+	sidecar.setIdentity(nil, identity)
+	if !listen() {
+		t.Fatal("the ready, designated network store did not advertise")
+	}
+	listener := sidecar.storageJoin().networkListener
+	page := testSocketAwait(t, socket.service.pages, "the network store registration")
+	if len(page.Registrations) != 1 || page.Registrations[0].Name != SocketStoreName ||
+		page.Registrations[0].AppMode != SocketStoreAppModeNetwork ||
+		!bytes.Equal(page.Registrations[0].StoreGenesis, storageJoinTestGenesis(store)) {
+		t.Fatalf("the registered store: %+v", page.Registrations)
+	}
+
+	component.Locked()
+	testAwait(t, listener.served, "the storage listener to stop with the closed service")
+	page = testSocketAwait(t, socket.service.pages, "the unregistered network store")
+	if len(page.Registrations) != 0 {
+		t.Fatalf("the closed service's registration: %+v", page.Registrations)
+	}
+}
+
 // A number that is not the one this device shows for the store declines it, whichever holder lists it: nothing is
 // joined, even once the store admits the device; the person may decline a store outright too.
 func TestStorageJoinMismatchDeclines(t *testing.T) {

@@ -43,9 +43,11 @@
 //	          it with the Genesis the person compared, InUse moves to the network store under that Genesis
 //	          (completeStoreJoin), then the status shows it joined, and the storage component reconciles
 //
-// Not here, each its own track's: the holder's own evs/store registration marked network (NewStorageListener, which no
-// host starts yet), the admission request's delivery to the store's device and its first config key (§10.5's late
-// delivery; the migration wizard), the island's move into the store and the island's close at the move's end rather
+//	listen    a held network service lists its verified Genesis on evs/store while its own identity and the store's
+//	          signed designation agree. Its socket registration ends when the service closes.
+//
+// Not here, each its own track's: the admission request's delivery to the store's device and its first config key
+// (§10.5's late delivery; the migration wizard), the island's move into the store and the island's close at the move's end rather
 // than the join's (storage-moves; the storage component closes a store it no longer holds), the config follower's
 // anchor on the joined store's Genesis (it anchors once on Sidecar.Anchor, which is never replaced, so a joined device's
 // follower still reads its island's log), a paired device's full admission in place of its bit-5 one (QD-1570's
@@ -211,6 +213,9 @@ type storageJoin struct {
 	wake chan struct{}
 	// one pass at a time
 	passLock sync.Mutex
+	// guarded by passLock
+	networkListener     *StorageListener
+	stopNetworkListener func() bool
 
 	stateLock sync.Mutex
 	started   bool
@@ -319,6 +324,11 @@ func (self *Sidecar) startStorageJoin() {
 
 // The loop: a pass, then a wait for its answer's time or a wake, until ctx ends or the Sidecar is gone.
 func (self *storageJoin) run(ctx context.Context, clock Clock) {
+	defer func() {
+		self.passLock.Lock()
+		defer self.passLock.Unlock()
+		self.closeNetworkListener()
+	}()
 	for {
 		sidecar := self.sidecar.Value()
 		if sidecar == nil || ctx.Err() != nil {
@@ -686,6 +696,7 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		// Discovery waits for the tier. A verified join can use the last saved network mode.
 		return join.nextRetry(settings, interval)
 	case limits.Tier != storageTierCommunity:
+		join.closeNetworkListener()
 		self.storageJoinKeep()
 		join.resetRetry()
 		return interval
@@ -698,6 +709,9 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	self.storageJoinRestore()
 	self.storageJoinObserve()
 	self.storageJoinKeep()
+	if !self.storageJoinListen(ctx, settings, device.JoinReadTimeout) {
+		return join.nextRetry(settings, interval)
+	}
 	if !self.storageJoinHoldsIsland() {
 		if askLimits {
 			retryCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
@@ -722,6 +736,89 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	self.storageJoinObserve()
 	self.storageJoinKeep()
 	return wait
+}
+
+// Advertises the open network store under the Genesis its sequencer verified. Closed stores and islands
+// use no network listener. A network store that is still becoming ready is checked again at the retry interval.
+func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarStorageSettings, timeout time.Duration) bool {
+	join := self.storageJoin()
+	component := self.storageComponent()
+	if component == nil {
+		join.closeNetworkListener()
+		return true
+	}
+	component.stateLock.Lock()
+	service, network := component.service, component.network
+	component.stateLock.Unlock()
+	if service == nil || !network || service.ctx.Err() != nil {
+		join.closeNetworkListener()
+		return true
+	}
+
+	listenCtx, cancel := context.WithTimeout(ctx, timeout)
+	stop := context.AfterFunc(service.ctx, cancel)
+	defer stop()
+	defer cancel()
+	state, err := service.ConfigSequencer().State(listenCtx, service.networkId)
+	identity := self.currentIdentity()
+	now := self.clock.Now()
+	genesis := storageJoinListenGenesis(state, identity, now)
+	if err != nil || genesis == nil || !service.evs.Ready() || !service.gkm.Ready() {
+		join.closeNetworkListener()
+		return false
+	}
+	gate, err := service.classifier.snapshot()
+	if err != nil || !state.OnChain(gate.Pin) || !bytes.Equal(genesis, storageJoinListenGenesis(gate.Config, identity, now)) {
+		join.closeNetworkListener()
+		return false
+	}
+	if listener := join.networkListener; listener != nil && listener.service == service {
+		select {
+		case <-listener.served:
+		default:
+			listener.StoreChanged()
+			return true
+		}
+	}
+	join.closeNetworkListener()
+	socket := self.socketComponent()
+	if socket == nil {
+		return false
+	}
+	generation, _, _ := socket.current()
+	if generation == nil || generation.identity == nil || generation.identity.NetworkId != service.networkId ||
+		generation.identity.SidecarId != identity.SidecarId ||
+		!bytes.Equal(generation.identity.IdentityPublicKey, identity.IdentityPublicKey) {
+		return false
+	}
+	listener, err := NewStorageListener(listenCtx, &StorageListenerArgs{
+		Sidecar: self, Service: service, Mark: SocketStoreAppModeNetwork, StoreGenesis: genesis, Settings: settings,
+	})
+	if err != nil {
+		return false
+	}
+	join.networkListener = listener
+	join.stopNetworkListener = context.AfterFunc(service.ctx, func() { _ = listener.Close() })
+	return true
+}
+
+func (self *storageJoin) closeNetworkListener() {
+	if self.networkListener != nil {
+		self.stopNetworkListener()
+		_ = self.networkListener.Close()
+		self.networkListener, self.stopNetworkListener = nil, nil
+	}
+}
+
+func storageJoinListenGenesis(state *ConfigState, identity *SidecarIdentity, now time.Time) []byte {
+	if state == nil || identity == nil || state.NetworkId() != identity.NetworkId || !storageJoinAdmits(state, identity, now) {
+		return nil
+	}
+	indexer, ok := state.StoreIndexer()
+	if !ok || indexer.SidecarId != identity.SidecarId {
+		return nil
+	}
+	return state.genesisChain[:]
 }
 
 // Ends a retry's doubling.
@@ -951,15 +1048,15 @@ func storageJoinPairedWith(state *ConfigState, genesis *bridge.Genesis, now time
 		return false
 	}
 	row, standing := state.standingSidecar(ownerId, max(state.timeMs, now.UnixMilli()))
-	return standing && configRowPaired(row) && len(row.GetIdentityPublicKey()) != 0 &&
-		bytes.Equal(row.GetIdentityPublicKey(), genesis.GetOwnerIdentityPublicKey())
+	key := state.IdentityKey(ownerId)
+	return standing && configRowPaired(row) && len(key) != 0 && bytes.Equal(key, genesis.GetOwnerIdentityPublicKey())
 }
 
 // Whether state admits this device standing, unpaired, unsuspended and under its identity key.
 func storageJoinAdmits(state *ConfigState, identity *SidecarIdentity, now time.Time) bool {
 	row, standing := state.standingSidecar(identity.SidecarId, max(state.timeMs, now.UnixMilli()))
 	return standing && !configRowPaired(row) && !state.Suspended(identity.SidecarId) &&
-		len(identity.IdentityPublicKey) != 0 && bytes.Equal(row.GetIdentityPublicKey(), identity.IdentityPublicKey)
+		len(identity.IdentityPublicKey) != 0 && bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey)
 }
 
 // The join verified (the file header's admission row): the holder source names its holder, storage.join and
@@ -1337,7 +1434,7 @@ func storageJoinVerify(settings *ConfigLogSettings, networkId Id, entry *SocketL
 		return nil, storageJoinRefused("the store's log designates another store indexer, or none")
 	}
 	if row := state.SidecarRow(entry.SidecarId); len(entry.IdentityPublicKey) != 0 &&
-		(row == nil || !bytes.Equal(row.GetIdentityPublicKey(), entry.IdentityPublicKey)) {
+		(row == nil || !bytes.Equal(state.IdentityKey(entry.SidecarId), entry.IdentityPublicKey)) {
 		return nil, storageJoinRefused("the store's log admits its holder under another identity key")
 	}
 	return &storageJoinVerified{genesis: genesis, genesisSha256: genesisSha256, state: state}, nil
