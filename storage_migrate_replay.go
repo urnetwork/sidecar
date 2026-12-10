@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // A same-id repo's later versions, replayed as writes under version checks (§11.12's same-id row, §11.11's queue row,
 // D-TEST-20; FS-133): the source's history past each ref's fork goes into the destination's repo as this device's

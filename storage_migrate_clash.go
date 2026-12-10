@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // A migration's clashes (§11.12's clash rows, D-EVS-78, D-UI-5, D-UI-6, D-TEST-20, FS-133; owner decision 816): after
 // the inventory and before any repo moves, each source repo meets the destination's, and a meeting is a clash the

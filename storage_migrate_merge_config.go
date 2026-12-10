@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The config merge (§11.12's config row, DESIGN-UI ST9, D-EVS-78; FS-133): the source's device names, tags and rules
 // offered to a config writer for review, and only what it approves signed into the destination's config.

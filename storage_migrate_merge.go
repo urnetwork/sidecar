@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Merges by kind (§11.12's merge table, D-EVS-78, D-UI-6; FS-133): a clash's merge writes the source's content into
 // the destination's repo through this device, which reads both stores.
