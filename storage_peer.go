@@ -38,7 +38,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -206,12 +205,10 @@ func (self *StoragePeerClassifier) classifyAt(snapshot *AclGateSnapshot, peer *S
 	state := snapshot.Config
 	if peer.SidecarId != (Id{}) && state.SidecarRow(peer.SidecarId) != nil {
 		row := state.SidecarRow(peer.SidecarId)
-		// a remote peer's Hello proves a key, which must be the one the store admits; only the holder's own sidecar,
-		// in process, may come with none
-		if !(peer.InProcess && len(peer.IdentityPublicKey) == 0) {
-			if key := state.IdentityKey(peer.SidecarId); len(key) == 0 || !bytes.Equal(key, peer.IdentityPublicKey) {
-				return 0, fmt.Errorf("%w: a binding whose key is not the admission's", ErrStoragePeerRefused)
-			}
+		// A remote peer's Hello supplies the key to match against the projected hash. The holder's in-process
+		// caller may omit the key.
+		if !(peer.InProcess && len(peer.IdentityPublicKey) == 0) && !state.IdentityKeyMatches(peer.SidecarId, peer.IdentityPublicKey) {
+			return 0, fmt.Errorf("%w: a binding whose key is not the admission's", ErrStoragePeerRefused)
 		}
 		if !storageSidecarStanding(state, snapshot.Acl, peer.SidecarId, now) {
 			return 0, fmt.Errorf("%w: an admission that no longer stands", ErrStoragePeerRefused)
