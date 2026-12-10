@@ -79,9 +79,13 @@ func IdentityKey(i int) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(Digest("identity", i))
 }
 
-// Device i's forwarding key, which its forwarding Delegation names.
-func ForwardKey(i int) ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(Digest("forward", i))
+// Device i's forwarding key, which its forwarding Delegation names: a double signing key (§6.9; owner decision 821).
+func ForwardKey(i int) *bridge.SigningKey {
+	key, err := bridge.NewSigningKey(Digest("forward", i))
+	if err != nil {
+		panic(err)
+	}
+	return key
 }
 
 // Device i's forwarding Delegation's id.
@@ -193,7 +197,7 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 			DelegationId:        DelegationId(i),
 			Signer:              sidecarId,
 			At:                  uint64(deviceCount + 2 + i),
-			PubkeySha256:        rowsKeyHash(ForwardKey(i).Public().(ed25519.PublicKey)),
+			PubkeySha256:        rowsKeyHash(ForwardKey(i).PublicKey()),
 			ForwardSidecarId:    sidecarId,
 			HostClientId:        HostClientId(i),
 			HostClientPublicKey: HostClientKey(i).Public().(ed25519.PublicKey),
@@ -223,7 +227,7 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 	return rows, nil
 }
 
-// The seam key of an identity or forwarding key still held as an ed25519.PrivateKey; byte-identical to signing with key.
+// The seam key of an identity key still held as an ed25519.PrivateKey; byte-identical to signing with key.
 func signingKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
 	seamKey, err := bridge.SigningKeyFromSeed(key.Seed())
 	if err != nil {

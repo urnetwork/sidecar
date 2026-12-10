@@ -31,7 +31,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -505,12 +504,11 @@ func TestGkmAuthStateJudgesATokenByTheGatesState(t *testing.T) {
 	}
 
 	// a forwarding Delegation of the phone: its key facts from its row, and its reach the config alone while it lives
-	forwardingSeed := sha256.Sum256([]byte("gkm state forwarding key"))
-	forwardingKey := ed25519.NewKeyFromSeed(forwardingSeed[:])
 	readerKey := bytes.Repeat([]byte{0x5a}, 1216)
 	forwarding := admission.Sign(phone, bridge.SignedType_SIGNED_DELEGATION, &protocol.Delegation{
-		Header:               admission.Header(),
-		Pubkey:               forwardingKey.Public().(ed25519.PublicKey),
+		Header: admission.Header(),
+		// a double signing key (§6.9; owner decision 821)
+		Pubkey:               TestForwardingKey("gkm state forwarding key").PublicKey(),
 		ReaderXwingPublicKey: readerKey,
 		Forward:              &bridge.ForwardScope{ForwardSidecarId: phone.SidecarId.Bytes()},
 	})

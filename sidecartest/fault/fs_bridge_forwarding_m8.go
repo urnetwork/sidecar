@@ -32,7 +32,6 @@ package fault
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -65,7 +64,7 @@ func fsForwardingCompiled(world *fsBridgeWorld, forwarding *sidecartest.BridgeNe
 			continue
 		}
 		if !bytes.Equal(identity.GetForwardDelegationId(), forwarding.DelegationId) ||
-			!bytes.Equal(identity.GetForwardKeySha256(), sidecartest.SigningKeyHashOf(forwarding.Key.Public().(ed25519.PublicKey))) {
+			!bytes.Equal(identity.GetForwardKeySha256(), sidecartest.SigningKeyHashOf(forwarding.Key.PublicKey())) {
 			return fmt.Errorf("the host's state lists %x as %s's forwarding Delegation, not %x", identity.GetForwardDelegationId(),
 				forwarding.Subject.Name, forwarding.DelegationId)
 		}
@@ -86,10 +85,12 @@ func fsForwardingWindow(world *fsBridgeWorld, name string, subject *sidecartest.
 	})
 }
 
-// A forwarding Delegation no log holds: a key and a 32-byte id of the operator's.
+// A forwarding Delegation no log holds: a forwarding key, a double signing key as every forwarding key is, and a
+// 32-byte id of the operator's.
 func fsForwardingForged(subject *sidecartest.BridgeNetDevice) *sidecartest.BridgeNetForwarding {
 	delegationId := sha256.Sum256([]byte("fs38 a forwarding Delegation no log holds"))
-	return &sidecartest.BridgeNetForwarding{Subject: subject, DelegationId: delegationId[:], Key: fsBridgeOperatorKey()}
+	key := sidecartest.TestForwardingKey("fs38 the operator's forwarding key")
+	return &sidecartest.BridgeNetForwarding{Subject: subject, DelegationId: delegationId[:], Key: key}
 }
 
 // FS-38's forwarding twin: the subject files its forwarding Delegation, the host compiles it, and a window whose
