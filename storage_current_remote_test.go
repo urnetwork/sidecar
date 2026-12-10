@@ -1296,12 +1296,6 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	if change := listened.last(); change.Version != version || !slices.Equal(change.Paths, []string{"docs"}) || change.SignerSidecarId != world.signer.sidecarId {
 		t.Fatalf("the hinted change %+v", change)
 	}
-	if got := test.client.hintedVersion(world.repoId, world.refId); got != version {
-		t.Fatalf("the client was hinted %d", got)
-	}
-	if got := pushClient.Version(topic); got != 1 {
-		t.Fatalf("the feed holds the repo's topic at %d", got)
-	}
 	if _, credentials, _ := holder.seen(); len(credentials) != 0 || storageCurrentRemoteTestMinted(test) != 0 {
 		t.Fatalf("the subscription showed the holder %q", credentials)
 	}
@@ -1324,6 +1318,19 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	if wake, err := gkmHintWakeOf(gkmNotice); err != nil || wake == nil || wake.Kind != protocol.GkmHintKind_GKM_HINT_COMMIT ||
 		wake.GroupId == nil || *wake.GroupId != groupId || wake.Generation != 3 {
 		t.Fatalf("the gkm wake %+v of %+v: %v", wake, gkmNotice, err)
+	}
+	// The sequential holder stream dispatched the EVS notice before this GKM wake.
+	// Wait for the EVS queue to consume it even if the initial resync delivered the change first.
+	evsQueueDrained := make(chan struct{})
+	if !queue.offer(0, func(context.Context) { close(evsQueueDrained) }) {
+		t.Fatal("the generation refused the EVS hint barrier")
+	}
+	testSocketAwait(t, evsQueueDrained, "the EVS hint queue barrier")
+	if got := test.client.hintedVersion(world.repoId, world.refId); got != version {
+		t.Fatalf("the client was hinted %d", got)
+	}
+	if got := pushClient.Version(topic); got != 1 {
+		t.Fatalf("the feed holds the repo's topic at %d", got)
 	}
 
 	// the client's store swaps away: the holder's stream closes, and none stands to a store the client left
