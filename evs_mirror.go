@@ -64,6 +64,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"sort"
@@ -503,6 +504,23 @@ func (self *evsMirrorRun) syncRef(ctx context.Context, summary *protocol.EvsHead
 	if summary.GetVersion() == fromVersion {
 		// the head held: only the time moves
 		return refState, mirror.store.RaiseRef(&EvsMirrorRef{RefId: refId, Version: fromVersion, Chain: fromChain, MirroredAt: client.clock.Now()})
+	}
+	if client.MovedBoundary(mirror.repoId, refId) == nil {
+		// A fresh mirror needs the signed boundary before it judges the first statement of a moved history.
+		// Asking above the head serves its marker without sending any statements or objects.
+		reply, objects, err := client.postRead(ctx, mirror.repoId, &protocol.EvsReadRequest{
+			RefId: refId.Bytes(), PinVersion: math.MaxUint64, Fresh: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		objects.close()
+		if reply.head.GetVersion() < summary.GetVersion() {
+			return nil, ErrEvsReadStale
+		}
+		if reply.head.GetVersion() == summary.GetVersion() && !bytes.Equal(reply.head.GetChain(), headChain[:]) {
+			return nil, fmt.Errorf("%w: the source changed the chain of its listed head", ErrEvsChainBroken)
+		}
 	}
 	statements, err := client.readLog(ctx, mirror.repoId, refId, fromVersion+1, summary.GetVersion())
 	if err != nil {

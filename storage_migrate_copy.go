@@ -105,6 +105,9 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	if 0 < synced.MissingCount {
 		return 0, fmt.Errorf("%w: the source did not serve %d objects its pushes name", ErrStorageMigrateCopy, synced.MissingCount)
 	}
+	if len(synced.LowerRefIds) != 0 {
+		return 0, fmt.Errorf("%w: ref %s no longer reaches its verified mirror", ErrStorageMigrateCopy, synced.LowerRefIds[0])
+	}
 	result, err := self.destination.Repo(repo.RepoId).Reseed(ctx, &EvsReseedArgs{MigrationId: self.migration.MigrationId, Mirror: mirror.Store()})
 	if err != nil {
 		return 0, err

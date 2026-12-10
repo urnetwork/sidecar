@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -26,7 +27,7 @@ var ErrStorageMigrateMismatch = errors.New("storage: the destination's object di
 
 // See the file header.
 func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrationRepo) error {
-	key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId)
+	key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, self.merge != nil)
 	if err != nil {
 		return err
 	}
@@ -41,8 +42,9 @@ func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrat
 	return &storageMigrateClashError{reason: SidecarMigrationClashMismatch, err: fmt.Errorf("%w: %s", ErrStorageMigrateMismatch, key)}
 }
 
-// The first key of the source's list the destination lacks or holds with another SHA-256, "" when every one matches.
-func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id) (string, error) {
+// The first key whose copy differs. A fresh cross-log arrival must match in both directions. The destination
+// admin files a new boundary for each copied ref, which replaces its old source reseed marker.
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool) (string, error) {
 	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
 	type listed struct {
 		object *protocol.EvsListedObject
@@ -54,6 +56,9 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 	go func() {
 		defer close(destinationObjects)
 		err := storageMigrateListObjects(compareCtx, destination, repoId, func(object *protocol.EvsListedObject) error {
+			if merge && strings.HasPrefix(object.GetKey(), "reseed/") {
+				return nil
+			}
 			select {
 			case destinationObjects <- listed{object: object}:
 				return nil
@@ -87,8 +92,15 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 	}
 	mismatch := ""
 	err := storageMigrateListObjects(ctx, source, repoId, func(object *protocol.EvsListedObject) error {
-		// destination objects below the source's key are the destination's own (none in a fresh arrival): skipped
+		if merge && strings.HasPrefix(object.GetKey(), "reseed/") {
+			return nil
+		}
 		for !ended && held.GetKey() < object.GetKey() {
+			if merge {
+				mismatch = held.GetKey()
+				return errStorageMigrateStop
+			}
+			// A whole continuation can already hold objects of its own.
 			if err := next(); err != nil {
 				return err
 			}
@@ -101,6 +113,9 @@ func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *
 	})
 	if err != nil && !errors.Is(err, errStorageMigrateStop) {
 		return "", err
+	}
+	if mismatch == "" && merge && !ended {
+		mismatch = held.GetKey()
 	}
 	return mismatch, nil
 }
@@ -127,27 +142,89 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 		}
 	}
 	if self.merge != nil && !repo.BoundaryFiled {
-		mirror, err := self.mirror(repo.RepoId)
-		if err != nil {
+		if err := self.fileMoved(ctx, repo.RepoId); err != nil {
 			return err
-		}
-		filed, err := self.destination.Repo(repo.RepoId).FileMoved(ctx, &EvsMovedFileArgs{
-			MigrationId: migration.MigrationId, SourceGenesisSha256: migration.Source.GenesisSha256, Mirror: mirror.Store(),
-		})
-		if err != nil {
-			return err
-		}
-		for _, ref := range filed {
-			if ref.Refused != nil {
-				return fmt.Errorf("file boundary for ref %s: %w", ref.RefId, ref.Refused)
-			}
 		}
 		repo.BoundaryFiled = true
 		if err := self.save(); err != nil {
 			return err
 		}
 	}
-	return self.destination.Repo(repo.RepoId).callLifecycle(ctx, evsActivateCall(repo.RepoId))
+	destination := self.destination.Repo(repo.RepoId)
+	err := destination.callLifecycle(ctx, evsActivateCall(repo.RepoId))
+	if self.merge == nil || (!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) &&
+		!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)) {
+		return err
+	}
+	key, compareErr := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, true)
+	if compareErr != nil {
+		return compareErr
+	}
+	if key != "" {
+		repo.MismatchKey = key
+		return &storageMigrateClashError{reason: SidecarMigrationClashMismatch, err: fmt.Errorf("%w: %s", ErrStorageMigrateMismatch, key)}
+	}
+	if err := self.fileMoved(ctx, repo.RepoId); err != nil {
+		return err
+	}
+	return destination.callLifecycle(ctx, evsActivateCall(repo.RepoId))
+}
+
+// Signs the stopped source's exact refs once their heads agree with the verified mirror. A stale mirror can
+// hold longer history or additional refs from an earlier attempt.
+func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) error {
+	mirror, err := self.mirror(repoId)
+	if err != nil {
+		return err
+	}
+	heads, err := mirror.listHeads(ctx)
+	if err != nil {
+		return err
+	}
+	refs, err := mirror.Store().Refs()
+	if err != nil {
+		return err
+	}
+	if err := storageMigrateCheckSourceRefs(heads, refs); err != nil {
+		return err
+	}
+	filed, err := self.destination.Repo(repoId).FileMoved(ctx, &EvsMovedFileArgs{
+		MigrationId: self.migration.MigrationId, SourceGenesisSha256: self.migration.Source.GenesisSha256, Mirror: mirror.Store(),
+	})
+	if err != nil {
+		return err
+	}
+	for _, ref := range filed {
+		if ref.Refused != nil {
+			return fmt.Errorf("file boundary for ref %s: %w", ref.RefId, ref.Refused)
+		}
+	}
+	return nil
+}
+
+// Checks every head against the verified mirror, including heads absent from either list.
+func storageMigrateCheckSourceRefs(heads []*protocol.EvsHeadSummary, refs []*EvsMirrorRef) error {
+	held := make(map[Id]*EvsMirrorRef, len(refs))
+	for _, ref := range refs {
+		if ref.Version != 0 {
+			held[ref.RefId] = ref
+		}
+	}
+	for _, head := range heads {
+		refId, err := IdFromBytes(head.GetRefId())
+		if err != nil {
+			return err
+		}
+		ref := held[refId]
+		if ref == nil || ref.Version != head.GetVersion() || !bytes.Equal(ref.Chain[:], head.GetChain()) {
+			return fmt.Errorf("%w: ref %s differs from the verified source mirror", ErrStorageMigrateCopy, refId)
+		}
+		delete(held, refId)
+	}
+	if len(held) != 0 {
+		return fmt.Errorf("%w: the mirror holds refs the source did not serve", ErrStorageMigrateCopy)
+	}
+	return nil
 }
 
 // The source's repo/ to moved naming the destination's mode, which frees its objects.
