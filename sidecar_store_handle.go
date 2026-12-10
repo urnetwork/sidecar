@@ -385,12 +385,18 @@ func (self *storageStoreTracker) update(current *StorageStoreRef, genesisSha256 
 
 // Sets Current, and its Genesis where one is given, and moves InUse to it where reason allows
 // (storage_current_switch.go's rules): tells the listeners where InUse changed, closes the remote stores InUse no
-// longer names, and answers InUse with whether it is Current now. current is Current as currentStoreRef read it, under
-// the Genesis kept so far. known is whether the mode Current was read from is known (storageModeKnown).
+// longer names, and answers InUse with whether it is Current now. An open move refuses a named switch without
+// updating either ref. current is Current as currentStoreRef read it, under the Genesis kept so far. known is whether
+// the mode Current was read from is known (storageModeKnown).
 func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []byte, reason storageSwitchReason, known bool) (StorageStoreRef, bool) {
 	self.notifyLock.Lock()
 	defer self.notifyLock.Unlock()
 	self.stateLock.Lock()
+	if reason == storageSwitchNamed && self.moving {
+		inUse := self.inUse.clone()
+		self.stateLock.Unlock()
+		return inUse, false
+	}
 	self.current = current.clone()
 	// the Genesis the follower read is the store in use's: Current's only where Current names that store
 	inUseAlone := false

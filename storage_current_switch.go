@@ -34,7 +34,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -195,16 +194,21 @@ func (self *Sidecar) FollowStoreMoved(claim StorageMoveClaim) (StorageStoreRef, 
 // A join verified (the file header's join row): InUse becomes the network store Current names, dialed under
 // genesisSha256, the SHA-256 of the store's Signed Genesis that the join held the listing's store_genesis and the
 // safety number to. The answer is InUse after the call. ErrStorageMoveUnnamed where no network store is designated,
-// or the digest is not one; ErrStorageMoveOpen while a move this device runs is open, whose completion moves InUse.
+// or the digest is not one; ErrStorageMoveOpen while a move this device runs is open.
 func (self *Sidecar) CompleteStoreJoin(genesisSha256 []byte) (StorageStoreRef, error) {
+	return self.completeStoreJoin(genesisSha256, nil)
+}
+
+// Completes a verified join only if holderId still names the designated holder. A nil holderId uses Current.
+func (self *Sidecar) completeStoreJoin(genesisSha256 []byte, holderId *Id) (StorageStoreRef, error) {
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
 	tracker := self.storeTracker()
-	if len(genesisSha256) != sha256.Size || !known || current.Mode != StorageModeNetwork || current.HolderId == nil {
+	if len(genesisSha256) != sha256.Size || !known || current.Mode != StorageModeNetwork || current.HolderId == nil ||
+		(holderId != nil && *holderId != *current.HolderId) {
 		inUse, _ := tracker.move(&current, nil, storageSwitchRefresh, known)
-		return inUse, fmt.Errorf("%w: a join needs a designated network store and its Genesis", ErrStorageMoveUnnamed)
+		return inUse, fmt.Errorf("%w: a join needs the designated network store and its Genesis", ErrStorageMoveUnnamed)
 	}
-	current.GenesisSha256 = bytes.Clone(genesisSha256)
 	inUse, atCurrent := tracker.move(&current, genesisSha256, storageSwitchNamed, known)
 	if !atCurrent {
 		return inUse, ErrStorageMoveOpen

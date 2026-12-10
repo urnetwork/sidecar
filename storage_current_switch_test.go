@@ -292,10 +292,41 @@ func TestStorageCurrentSwitchJoinMovesInUseToTheDesignatedStore(t *testing.T) {
 	if refs := heard.heard(); len(refs) != 1 {
 		t.Fatalf("the listeners heard %d changes", len(refs))
 	}
+	sidecar.BeginStoreMove()
+	if again, err := sidecar.completeStoreJoin(genesis, &holderId); !errors.Is(err, ErrStorageMoveOpen) || !again.Equal(ref) {
+		t.Fatalf("a join to the store in use during a move: %+v, %v", again, err)
+	}
+	sidecar.CompleteStoreMove()
 	// an upgrade after the join: Current is hosted, and the device keeps the network store until its migration
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
 	if after := sidecar.RefreshCurrentStore(); !after.Equal(ref) {
 		t.Fatalf("InUse after an upgrade: %+v", after)
+	}
+}
+
+// The verified Genesis belongs to the holder the join checked, even if the designation changed before completion.
+func TestStorageCurrentSwitchJoinChecksTheVerifiedHolder(t *testing.T) {
+	sidecar, _ := newStorageCurrentTestSidecar(t)
+	before := sidecar.RefreshCurrentStore()
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+	previousHolder, holderId := evsTestId("old indexer"), evsTestId("new indexer")
+	storageCurrentTestDesignate(sidecar, holderId, "new desk")
+	current, _ := sidecar.StorageStoreRefs()
+	wrongGenesis := storageCurrentTestGenesis("old indexer")
+	if ref, err := sidecar.completeStoreJoin(wrongGenesis, &previousHolder); !errors.Is(err, ErrStorageMoveUnnamed) || !ref.Equal(before) {
+		t.Fatalf("the old holder's join: %+v, %v", ref, err)
+	}
+	if after, inUse := sidecar.StorageStoreRefs(); !after.Equal(current) || !inUse.Equal(before) {
+		t.Fatalf("after a refused join: Current %+v, InUse %+v", after, inUse)
+	}
+	if refs := heard.heard(); len(refs) != 0 {
+		t.Fatalf("a refused join told the listeners %+v", refs)
+	}
+	genesis := storageCurrentTestGenesis("new indexer")
+	ref, err := sidecar.completeStoreJoin(genesis, &holderId)
+	if err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, genesis) {
+		t.Fatalf("the designated holder's join: %+v, %v", ref, err)
 	}
 }
 
@@ -315,14 +346,18 @@ func TestStorageCurrentSwitchAMoveHoldsInUseUntilItsEnd(t *testing.T) {
 		!storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
 		t.Fatalf("a moved answer during the move: %+v, %v", ref, err)
 	}
+	current, inUse := sidecar.StorageStoreRefs()
 	if ref, err := sidecar.CompleteStoreJoin(genesis); !errors.Is(err, ErrStorageMoveOpen) || !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
 		t.Fatalf("a join during the move: %+v, %v", ref, err)
+	}
+	if after, stillInUse := sidecar.StorageStoreRefs(); !after.Equal(current) || !stillInUse.Equal(inUse) {
+		t.Fatalf("the refused join changed Current %+v or InUse %+v", after, stillInUse)
 	}
 	if refs := heard.heard(); len(refs) != 0 {
 		t.Fatalf("the listeners heard %+v during the move", refs)
 	}
 	ref := sidecar.CompleteStoreMove()
-	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, genesis) {
+	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !ref.Equal(current) {
 		t.Fatalf("InUse at the move's end: %+v", ref)
 	}
 	if refs := heard.heard(); len(refs) != 1 || !refs[0].Equal(ref) {
@@ -336,8 +371,7 @@ func TestStorageCurrentSwitchAMoveHoldsInUseUntilItsEnd(t *testing.T) {
 }
 
 // The Genesis the follower reads is the one of the store in use, whose log it follows: Current's too only where
-// Current names that store, so a store that waits for its join's move or its migration keeps the Genesis its own
-// join gave it.
+// Current names that store. While InUse is held by a move, Current keeps its prior Genesis.
 func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
@@ -356,14 +390,11 @@ func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 		t.Fatalf("the listeners heard %d changes", len(refs))
 	}
 
-	// a move is open and the network store is joined: its Genesis is Current's, and InUse waits on the island
+	// a move is open and the network store is designated: Current moves and InUse waits on the island
 	sidecar.BeginStoreMove()
 	holderId := evsTestId("indexer")
 	storageCurrentTestDesignate(sidecar, holderId, "desk")
-	networkGenesis := storageCurrentTestGenesis("network store")
-	if _, err := sidecar.CompleteStoreJoin(networkGenesis); !errors.Is(err, ErrStorageMoveOpen) {
-		t.Fatalf("a join during the move: %v", err)
-	}
+	destination, _ := sidecar.StorageStoreRefs()
 	// the follower reads the island's log again, here under a Genesis rebuilt: the island's alone
 	rebuilt := storageCurrentTestGenesis("island rebuilt")
 	ref := sidecar.SetCurrentStoreGenesis(rebuilt)
@@ -371,8 +402,8 @@ func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 		t.Fatalf("InUse after the island's Genesis changed: %+v", ref)
 	}
 	current, inUse := sidecar.StorageStoreRefs()
-	if !storageCurrentTestIs(current, StorageModeNetwork, &holderId) || !bytes.Equal(current.GenesisSha256, networkGenesis) {
-		t.Fatalf("Current lost its join's Genesis: %+v", current)
+	if !storageCurrentTestIs(current, StorageModeNetwork, &holderId) || !current.Equal(destination) {
+		t.Fatalf("the follower changed Current: %+v", current)
 	}
 	if !inUse.Equal(ref) {
 		t.Fatalf("InUse %+v, want %+v", inUse, ref)
@@ -384,9 +415,9 @@ func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 	if again := sidecar.SetCurrentStoreGenesis(rebuilt); !again.Equal(ref) || len(heard.heard()) != 2 {
 		t.Fatalf("the same Genesis again: %+v, %d changes heard", again, len(heard.heard()))
 	}
-	// the move's end: the network store under the Genesis its join verified, not the island's
+	// the move's end uses Current's existing Genesis
 	ref = sidecar.CompleteStoreMove()
-	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, networkGenesis) {
+	if !ref.Equal(destination) {
 		t.Fatalf("InUse at the move's end: %+v", ref)
 	}
 
