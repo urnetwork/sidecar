@@ -543,6 +543,10 @@ func (self *testForwardingWorld) pair() {
 		self.t.Fatal(err)
 	}
 	identity := self.sidecar.currentIdentity()
+	// Pairing opens the network's keychain before recording the enrollment.
+	if _, err := instance.createKeychain(identity.NetworkId); err != nil {
+		self.t.Fatal(err)
+	}
 	if err := instance.RecordNetwork(SidecarNetworkRecord{
 		NetworkId: identity.NetworkId, ClientId: identity.ClientId, SidecarId: identity.SidecarId, ConnectInstanceId: NewId(), Child: true,
 	}); err != nil {
