@@ -91,6 +91,8 @@ func (self *testConfigNet) chain0() []byte {
 // position asked, pageSize entries a page; or the refusal set.
 type storageJoinTestStore struct {
 	pageSize int
+	padding  int
+	sample   func()
 
 	stateLock     sync.Mutex
 	signedGenesis []byte
@@ -179,8 +181,14 @@ func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request 
 		reply.Entries = self.entries[after:end]
 		reply.More = end < uint64(len(self.entries))
 	}
+	if self.padding > 0 {
+		reply.Rows = append(slices.Clone(reply.Rows), make([]byte, self.padding))
+	}
 	body, _ := json.Marshal(reply)
 	self.stateLock.Unlock()
+	if self.sample != nil {
+		self.sample()
+	}
 	writer.Header().Set("Content-Type", "application/json")
 	if refusal != nil {
 		writer.WriteHeader(refusal.Status)
@@ -1355,27 +1363,96 @@ func TestStorageJoinReadsBoundedPages(t *testing.T) {
 	if candidate := status.Candidate(world.holder.sidecarId); candidate == nil || !candidate.Verified {
 		t.Fatalf("a log in pages: %+v", candidate)
 	}
+	device.sidecar.settings.Storage.Device.JoinReadPageByteCount = 64
+	if candidate := device.pass().Candidate(world.holder.sidecarId); candidate == nil || candidate.Verified {
+		t.Fatalf("a projection page over the wire bound verified: %+v", candidate)
+	}
 
 	// pages that do not run forward
-	stuck := &storageJoinTestStuckReader{page: &ConfigProjection{SignedGenesis: world.net.signedGenesis, Entries: world.net.entries[:1], More: true}}
-	if _, err := storageJoinPages(context.Background(), stuck, 8); err == nil || !strings.Contains(err.Error(), "do not run forward") {
+	base := world.net.baseHeader(world.net.entries[0])
+	projection := &ConfigProjection{
+		SignedGenesis: world.net.signedGenesis, Entries: world.net.entries[:1], More: true,
+		Rows: [][]byte{world.net.source.rows[[sha256.Size]byte(base.GetRowsSha256())]},
+	}
+	limits := DefaultSidecarStorageSettings().Device
+	entry := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net))
+	stuck := &storageJoinTestStuckReader{page: projection}
+	if _, err := storageJoinVerify(context.Background(), testConfigLogSettings(), world.net.networkId, entry, stuck, limits); err == nil ||
+		!strings.Contains(err.Error(), "do not run forward") {
 		t.Fatalf("a stuck log: %v", err)
 	}
 	empty := &storageJoinTestStuckReader{page: &ConfigProjection{SignedGenesis: world.net.signedGenesis, More: true}}
-	if _, err := storageJoinPages(context.Background(), empty, 8); err == nil || !strings.Contains(err.Error(), "empty page") {
+	if _, err := storageJoinVerify(context.Background(), testConfigLogSettings(), world.net.networkId, entry, empty, limits); err == nil ||
+		!strings.Contains(err.Error(), "empty page") {
 		t.Fatalf("an empty page with more: %v", err)
 	}
 
-	// another network's Genesis under the listed digest
 	other := newStorageJoinTestNet(t, "another network", "designating device")
-	entry := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(other))
-	if _, err := storageJoinVerify(testConfigLogSettings(), world.net.networkId, entry, []*ConfigProjection{{SignedGenesis: other.signedGenesis, Entries: other.entries}}); err == nil ||
+	otherEntry := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(other))
+	otherReader := &storageJoinTestStuckReader{page: &ConfigProjection{SignedGenesis: other.signedGenesis, Entries: other.entries}}
+	if _, err := storageJoinVerify(context.Background(), testConfigLogSettings(), world.net.networkId, otherEntry, otherReader, limits); err == nil ||
 		!strings.Contains(err.Error(), "another network") {
 		t.Fatalf("another network's store: %v", err)
 	}
-	if _, err := storageJoinVerify(testConfigLogSettings(), world.net.networkId, entry, []*ConfigProjection{{}}); err == nil {
+	if _, err := storageJoinVerify(context.Background(), testConfigLogSettings(), world.net.networkId, entry, &storageJoinTestStuckReader{page: &ConfigProjection{}}, limits); err == nil {
 		t.Fatal("no Genesis verified")
 	}
+}
+
+func TestStorageJoinVerifiesRetainedPrefixAndFinalPin(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	log.admitDevice(log.owner, log.device("admitted in retained tail", log.ownerMemberId), 0)
+	if verdict := log.fold(log.owner, 3, 2); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	log.admitDevice(log.owner, log.device("admitted after retained base", log.ownerMemberId), 0)
+	entry := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log))
+	reader := &storageJoinTestPagedReader{net: log, start: 4}
+	limits := DefaultSidecarStorageSettings().Device
+	verified, err := storageJoinVerify(t.Context(), testConfigLogSettings(), log.networkId, entry, reader, limits)
+	if err != nil || verified == nil || !proto.Equal(verified.state.Pin(), log.log.Pin()) {
+		t.Fatalf("a retained log spanning pages did not verify: %v, %v", verified, err)
+	}
+	reader.wrongTip = true
+	if verified, err := storageJoinVerify(t.Context(), testConfigLogSettings(), log.networkId, entry, reader, limits); verified != nil || err == nil ||
+		!strings.Contains(err.Error(), "reported tip") {
+		t.Fatalf("a page claiming another final tip verified: %v, %v", verified, err)
+	}
+}
+
+type storageJoinTestPagedReader struct {
+	net      *testConfigNet
+	start    uint64
+	wrongTip bool
+}
+
+func (self *storageJoinTestPagedReader) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	position := after + 1
+	if after == 0 {
+		position = max(position, self.start)
+	}
+	body := self.net.entries[position-1]
+	more := position < uint64(len(self.net.entries))
+	page := &ConfigProjection{Entries: [][]byte{body}, Tip: self.net.statesAt[position].Pin(), More: more}
+	if after == 0 {
+		page.SignedGenesis = self.net.signedGenesis
+	}
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(body, entry); err != nil {
+		return nil, err
+	}
+	if entry.GetKind() == bridge.AuthEntryKindBase {
+		_, header, err := configParseBase(entry)
+		if err != nil {
+			return nil, err
+		}
+		page.Rows = append(page.Rows, self.net.source.rows[[sha256.Size]byte(header.GetRowsSha256())])
+	}
+	if !more && self.wrongTip {
+		page.Tip = &bridge.AuthPin{Version: page.Tip.GetVersion(), Chain: make([]byte, sha256.Size)}
+	}
+	return page, nil
 }
 
 // A reader that answers one page whatever is asked.

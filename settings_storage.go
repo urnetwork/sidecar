@@ -127,9 +127,10 @@ type SidecarStorageDeviceSettings struct {
 	// 10 min: how often a Community device holding its island lists evs/store for its network store's holder, beside
 	// each start and each foreground (§7.9's discover and join rows; storage-network-store's join, storage_join.go).
 	ListenersListInterval time.Duration
-	// 64: the most projection pages a join reads of one listed holder's log in one pass, each at most the log client's
-	// answer bound; a longer log is refused that pass, so a forged store's endless log costs the device no more.
+	// 64: the most projection pages a join reads from one holder per pass.
 	JoinReadPageCount int
+	// 16 MiB, like the log client: the largest wire page, also the limit on the entry prefix needed to start at a retained base.
+	JoinReadPageByteCount int64
 	// 60 s: how long one pass's read of one listed holder's log may take, its dial included.
 	JoinReadTimeout time.Duration
 }
@@ -163,6 +164,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			LimitsRefreshInterval: 15 * time.Minute,
 			ListenersListInterval: 10 * time.Minute,
 			JoinReadPageCount:     64,
+			JoinReadPageByteCount: 16 * 1024 * 1024,
 			JoinReadTimeout:       60 * time.Second,
 		},
 	}

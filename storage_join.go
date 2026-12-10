@@ -662,6 +662,9 @@ func (self *Sidecar) storageJoinSettings() (*SidecarStorageSettings, *SidecarSto
 		if 0 < settings.Device.JoinReadPageCount {
 			device.JoinReadPageCount = settings.Device.JoinReadPageCount
 		}
+		if 0 < settings.Device.JoinReadPageByteCount {
+			device.JoinReadPageByteCount = settings.Device.JoinReadPageByteCount
+		}
 		if 0 < settings.Device.JoinReadTimeout {
 			device.JoinReadTimeout = settings.Device.JoinReadTimeout
 		}
@@ -1367,12 +1370,9 @@ func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *S
 	}()
 	clientSettings := DefaultStorageLogClientSettings()
 	clientSettings.Clock = self.clock
+	clientSettings.ReplyMaxByteCount = device.JoinReadPageByteCount
 	client := NewStorageLogClient(StorageServiceUrl, transport, clientSettings)
-	pages, err := storageJoinPages(ctx, client, device.JoinReadPageCount)
-	if err != nil {
-		return nil, err
-	}
-	return storageJoinVerify(self.storageJoinLogSettings(), networkId, entry, pages)
+	return storageJoinVerify(ctx, self.storageJoinLogSettings(), networkId, entry, client, device)
 }
 
 // The settings a listed store's log is verified under: this device's follower's, which its own log's reader runs, else
@@ -1386,99 +1386,137 @@ func (self *Sidecar) storageJoinLogSettings() *ConfigLogSettings {
 	return settings
 }
 
-// The log's pages from the Genesis on, at most pageCount, each after the last entry of the one before.
-func storageJoinPages(ctx context.Context, reader ConfigProjectionReader, pageCount int) ([]*ConfigProjection, error) {
-	pages := []*ConfigProjection{}
-	after := uint64(0)
-	for {
-		if pageCount <= len(pages) {
-			return nil, storageJoinRefused("the log is longer than a join reads")
-		}
+// Verifies each page in a private log. Once a page is applied, its envelopes and unused rows can be released.
+// A retained run may begin before its first usable base, so only that bounded entry prefix is held across reads.
+func storageJoinVerify(ctx context.Context, settings *ConfigLogSettings, networkId Id, entry *SocketListenerInfo,
+	reader ConfigProjectionReader, device *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
+	var log *ConfigLog
+	var signedGenesis []byte
+	var genesisSha256 [sha256.Size]byte
+	var prefix [][]byte
+	var prefixBytes int64
+	var after uint64
+	for pageIndex := 0; pageIndex < device.JoinReadPageCount; pageIndex++ {
 		page, err := reader.ReadConfigProjection(ctx, after)
 		if err != nil {
 			return nil, err
 		}
-		pages = append(pages, page)
-		if !page.More {
-			return pages, nil
+		if page == nil {
+			return nil, storageJoinRefused("the log answered no page")
 		}
-		if len(page.Entries) == 0 {
-			return nil, storageJoinRefused("the log answered an empty page with more to come")
+		if pageIndex == 0 {
+			if len(page.SignedGenesis) == 0 {
+				return nil, storageJoinRefused("the log carries no Signed Genesis")
+			}
+			signedGenesis = page.SignedGenesis
+			genesisSha256 = bridge.GenesisChain(signedGenesis)
+			if !bytes.Equal(genesisSha256[:], entry.StoreGenesis) {
+				return nil, storageJoinRefused("the store's Signed Genesis does not match its listing")
+			}
+			genesis, err := configParseGenesis(signedGenesis)
+			if err != nil {
+				return nil, storageJoinRefused("the store's Genesis does not verify")
+			}
+			if !bytes.Equal(genesis.GetNetworkId(), networkId.Bytes()) {
+				return nil, storageJoinRefused("the store's Genesis names another network")
+			}
+		} else if len(page.SignedGenesis) != 0 && bridge.GenesisChain(page.SignedGenesis) != genesisSha256 {
+			return nil, storageJoinRefused("the store's pages changed Signed Genesis")
+		}
+		first, err := configProjectionFirst(page)
+		if err != nil {
+			return nil, storageJoinRefused("the store's log does not parse")
+		}
+		if first == 0 {
+			if page.More {
+				return nil, storageJoinRefused("the log answered an empty page with more to come")
+			}
+			return nil, storageJoinRefused("the store's log holds no base")
+		}
+		if pageIndex != 0 && first != after+1 {
+			return nil, storageJoinRefused("the log's pages do not run forward")
 		}
 		last := &bridge.AuthEntry{}
-		if err := proto.Unmarshal(page.Entries[len(page.Entries)-1], last); err != nil || last.GetN() <= after {
+		if err := proto.Unmarshal(page.Entries[len(page.Entries)-1], last); err != nil || last.GetN() < first {
 			return nil, storageJoinRefused("the log's pages do not run forward")
 		}
 		after = last.GetN()
+		rows := make(map[[sha256.Size]byte][]byte, len(page.Rows))
+		for _, body := range page.Rows {
+			rows[sha256.Sum256(body)] = body
+		}
+		source := ConfigRowsOnlySource(func(_ Id, digest []byte) ([]byte, error) {
+			if len(digest) == sha256.Size {
+				if body, ok := rows[[sha256.Size]byte(digest)]; ok {
+					return body, nil
+				}
+			}
+			return nil, ErrConfigRowsUnavailable
+		})
+		if first == 1 {
+			log, err = NewConfigLogRowsOnly(settings, signedGenesis)
+			if err != nil {
+				return nil, storageJoinRefused("the store's log did not verify")
+			}
+		}
+		if log != nil {
+			_, err = log.ApplyRun(page.Entries, source)
+		} else {
+			for _, body := range page.Entries {
+				if device.JoinReadPageByteCount-prefixBytes < int64(len(body)) {
+					return nil, storageJoinRefused("the retained log starts too far before its usable base")
+				}
+				prefixBytes += int64(len(body))
+			}
+			prefix = append(prefix, page.Entries...)
+			if storageJoinPageHasBase(page.Entries, rows) {
+				log, err = restoreConfigLogRowsOnly(settings, &ConfigRetained{SignedGenesis: signedGenesis, Entries: prefix}, source, nil, &networkId)
+				prefix = nil
+			}
+		}
+		if err != nil || (log != nil && log.Fork() != nil) {
+			return nil, storageJoinRefused("the store's log did not verify")
+		}
+		if page.More {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if log == nil || log.State().Base() == nil {
+			return nil, storageJoinRefused("the store's log holds no base")
+		}
+		state := log.State()
+		if !proto.Equal(page.Tip, state.Pin()) {
+			return nil, storageJoinRefused("the store's log does not reach its reported tip")
+		}
+		indexer, ok := state.StoreIndexer()
+		if !ok || indexer.SidecarId != entry.SidecarId {
+			return nil, storageJoinRefused("the store's log designates another store indexer, or none")
+		}
+		if len(entry.IdentityPublicKey) != 0 && !bytes.Equal(state.IdentityKey(entry.SidecarId), entry.IdentityPublicKey) {
+			return nil, storageJoinRefused("the store's log admits its holder under another identity key")
+		}
+		return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: genesisSha256, state: state}, nil
 	}
+	return nil, storageJoinRefused("the log is longer than a join reads")
 }
 
-// The read's verdict (the file header's read row): the Signed Genesis hashes to the entry's store_genesis and names
-// networkId; the log verifies rows-only, from its base when its entries start past 1; and its state designates the
-// listed holder the store indexer, under the identity key the listing verified, where the listing names one.
-func storageJoinVerify(settings *ConfigLogSettings, networkId Id, entry *SocketListenerInfo, pages []*ConfigProjection) (*storageJoinVerified, error) {
-	if len(pages) == 0 || len(pages[0].SignedGenesis) == 0 {
-		return nil, storageJoinRefused("the log carries no Signed Genesis")
-	}
-	signedGenesis := pages[0].SignedGenesis
-	genesisSha256 := bridge.GenesisChain(signedGenesis)
-	if !bytes.Equal(genesisSha256[:], entry.StoreGenesis) {
-		return nil, storageJoinRefused("the store's Signed Genesis does not match its listing")
-	}
-	genesis, err := configParseGenesis(signedGenesis)
-	if err != nil {
-		return nil, storageJoinRefused("the store's Genesis does not parse")
-	}
-	if !bytes.Equal(genesis.GetNetworkId(), networkId.Bytes()) {
-		return nil, storageJoinRefused("the store's Genesis names another network")
-	}
-	entries := [][]byte{}
-	rows := map[[sha256.Size]byte][]byte{}
-	for _, page := range pages {
-		entries = append(entries, page.Entries...)
-		for _, oneRows := range page.Rows {
-			rows[sha256.Sum256(oneRows)] = oneRows
+// A retained run starts at the newest base it holds. That base's signed rows must arrive on the same page.
+func storageJoinPageHasBase(entries [][]byte, rows map[[sha256.Size]byte][]byte) bool {
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := &bridge.AuthEntry{}
+		if err := proto.Unmarshal(entries[i], entry); err != nil || entry.GetKind() != bridge.AuthEntryKindBase {
+			continue
 		}
-	}
-	if len(entries) == 0 {
-		return nil, storageJoinRefused("the store's log holds no base")
-	}
-	source := ConfigRowsOnlySource(func(rowsNetworkId Id, rowsSha256 []byte) ([]byte, error) {
-		if len(rowsSha256) != sha256.Size {
-			return nil, ErrConfigRowsUnavailable
+		_, header, err := configParseBase(entry)
+		if err != nil || len(header.GetRowsSha256()) != sha256.Size {
+			return false
 		}
-		found, ok := rows[[sha256.Size]byte(rowsSha256)]
-		if !ok {
-			return nil, ErrConfigRowsUnavailable
-		}
-		return found, nil
-	})
-	first := &bridge.AuthEntry{}
-	if err := proto.Unmarshal(entries[0], first); err != nil {
-		return nil, storageJoinRefused("the store's log does not parse")
+		_, ok := rows[[sha256.Size]byte(header.GetRowsSha256())]
+		return ok
 	}
-	var log *ConfigLog
-	if first.GetN() == 1 {
-		log, err = NewConfigLogRowsOnly(settings, signedGenesis)
-		if err == nil {
-			_, err = log.ApplyRun(entries, source)
-		}
-	} else {
-		log, err = restoreConfigLogRowsOnly(settings, &ConfigRetained{SignedGenesis: signedGenesis, Entries: entries, Rows: rows}, source, nil, &networkId)
-	}
-	if err != nil || log.Fork() != nil {
-		return nil, storageJoinRefused("the store's log did not verify")
-	}
-	state := log.State()
-	indexer, ok := state.StoreIndexer()
-	if !ok || indexer.SidecarId != entry.SidecarId {
-		return nil, storageJoinRefused("the store's log designates another store indexer, or none")
-	}
-	if row := state.SidecarRow(entry.SidecarId); len(entry.IdentityPublicKey) != 0 &&
-		(row == nil || !bytes.Equal(state.IdentityKey(entry.SidecarId), entry.IdentityPublicKey)) {
-		return nil, storageJoinRefused("the store's log admits its holder under another identity key")
-	}
-	return &storageJoinVerified{genesis: genesis, genesisSha256: genesisSha256, state: state}, nil
+	return false
 }
 
 // A test's list in place of the socket's; nil lists the socket again.
