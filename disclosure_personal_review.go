@@ -36,6 +36,7 @@ type ComputePersonalDisclosureReview struct {
 	shown      map[string]personalDisclosureShown
 }
 
+// Retains one disclosure's displayed tuple, signed text, compute label and acknowledgment requirement.
 type personalDisclosureShown struct {
 	text  *ComputePolicyDisclosureText
 	tuple ComputeDisclosureShown

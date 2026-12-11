@@ -18,7 +18,7 @@ var (
 	ErrSafetyApprovalSettingsUnconfirmed = errors.New("the submitted automatic approval settings could not be confirmed")
 )
 
-// SafetyApprovalSettingsReview binds one proposed mode to the native owner and vault version reviewed.
+// Binds a proposed approval mode to the native owner and the reviewed vault version.
 type SafetyApprovalSettingsReview struct {
 	owner        *Sidecar
 	scope        safetyApprovalScope
@@ -32,14 +32,14 @@ type SafetyApprovalSettingsReview struct {
 	acknowledged bool
 }
 
-// SafetyApprovalSettingsReviewView is the information an app shows before confirming the proposed change.
+// Carries the stored preference, proposed mode and any signed disclosure for confirmation.
 type SafetyApprovalSettingsReviewView struct {
 	SafetyApprovalSettings
 	TargetMode string                 `json:"target_mode"`
 	Disclosure *ComputeDisclosureView `json:"disclosure,omitempty"`
 }
 
-// View returns the stored preference and, for Auto, the exact signed disclosure selected for the review.
+// Returns the stored preference and, for Auto, the exact signed disclosure selected for the review.
 func (self *SafetyApprovalSettingsReview) View() SafetyApprovalSettingsReviewView {
 	view := SafetyApprovalSettingsReviewView{
 		SafetyApprovalSettings: SafetyApprovalSettings{Preference: self.preference, Acknowledged: self.acknowledged},
@@ -57,7 +57,7 @@ func (self *SafetyApprovalSettingsReview) View() SafetyApprovalSettingsReviewVie
 	return view
 }
 
-// ReviewSafetyApprovalSettings reads one expected member's native vault for a proposed mode change.
+// Reads the expected member's native vault for a proposed mode change.
 // Auto includes the current signed disclosure. Ask can be reviewed independently of the compute policy.
 func (self *Sidecar) ReviewSafetyApprovalSettings(ctx context.Context, expectedNetworkId, expectedMemberId Id, mode, locale string) (*SafetyApprovalSettingsReview, error) {
 	if expectedNetworkId == (Id{}) || expectedMemberId == (Id{}) || (mode != safetyApprovalModeAsk && mode != safetyApprovalModeAuto) {
@@ -118,7 +118,7 @@ func (self *Sidecar) ReviewSafetyApprovalSettings(ctx context.Context, expectedN
 	return review, nil
 }
 
-// CheckSafetyApprovalSettingsReviewCurrent checks the native scope and signed Auto policy at publication.
+// Checks the native scope and signed Auto policy before the review is published.
 // The conditional write checks the vault predecessor again when the person confirms.
 func (self *Sidecar) CheckSafetyApprovalSettingsReviewCurrent(ctx context.Context, review *SafetyApprovalSettingsReview) error {
 	if review == nil || review.owner != self {
@@ -142,7 +142,7 @@ func (self *SafetyApprovalSettingsReview) recordConfig(config *MemberHarnessConf
 	return nil
 }
 
-// SetSafetyApprovalSettingsIfCurrent applies the reviewed mode to its original actor's vault. It reports whether
+// Applies the reviewed mode to its original actor's vault. It reports whether
 // the write committed, including when the scope expired before publication. withOwner may guard a local signature
 // or, when given nil, verify the opening SDK sign-in and owner without doing any network work.
 func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, args *MemberHarnessConfigUpdateArgs, review *SafetyApprovalSettingsReview, withOwner func(func() error) error) (bool, error) {
@@ -194,6 +194,7 @@ type safetyApprovalConfigVersion struct {
 	digest  [sha256.Size]byte
 }
 
+// Captures the vault path head and the authorized configuration's version, writer, source and digest.
 func safetyApprovalVersionOf(config *MemberHarnessConfigRead) safetyApprovalConfigVersion {
 	return safetyApprovalConfigVersion{
 		base: config.base, version: config.Version, writer: config.WriterSidecarId,
@@ -208,6 +209,7 @@ type safetyApprovalPolicyReview struct {
 	disclosure *ComputeDisclosure
 }
 
+// Captures the current verified policy and its Auto disclosure when the disclosure asks for acknowledgment.
 func (self *Sidecar) safetyApprovalPolicyReview() (*safetyApprovalPolicyReview, error) {
 	registry, err := self.ComputeDisclosureRegistry()
 	if err != nil {
