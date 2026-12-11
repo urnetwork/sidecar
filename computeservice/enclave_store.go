@@ -233,26 +233,22 @@ func enclaveRunWindowQuery(ctx context.Context, db operator.DbQuerier, ref Encla
 		}
 		state := protocol.EnclaveState(event.state)
 		before := protocol.EnclaveState(previous.state)
+		cause := EnclaveTransitionCause(event.cause)
 		if event.sequence != previous.sequence+1 || head.sequence < event.sequence || event.at.IsZero() {
 			return nil, ErrEnclaveInvalid
 		}
 		if previous.sequence == 0 {
-			if state != enclaveRequested || !event.at.Equal(window.CreatedTime) {
+			if state != enclaveRequested || cause != EnclaveCauseNone || !event.at.Equal(window.CreatedTime) {
 				return nil, ErrEnclaveInvalid
 			}
-		} else if !enclaveTransitionAllowed(before, state) || event.at.Before(previous.at) {
+		} else if !enclaveTransitionAllowed(before, state, cause) || event.at.Before(previous.at) {
 			return nil, ErrEnclaveInvalid
 		}
 
 		switch state {
 		case enclaveRunning:
 			window.RunningFrom = event.at.UTC()
-		case enclaveFailed:
-			if before == enclaveRunning && EnclaveTransitionCause(event.cause) != EnclaveCauseProviderLost {
-				return nil, ErrEnclaveInvalid
-			}
-			fallthrough
-		case enclaveStopped, enclaveDeleted:
+		case enclaveFailed, enclaveStopped, enclaveDeleted:
 			if !window.RunningFrom.IsZero() && window.RunningUntil.IsZero() {
 				window.RunningUntil = event.at.UTC()
 			}

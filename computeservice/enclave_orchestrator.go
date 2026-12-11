@@ -395,7 +395,7 @@ func (self *EnclaveOrchestrator) move(record *EnclaveRecord, to protocol.Enclave
 	if record.State == to {
 		return nil
 	}
-	if !enclaveTransitionAllowed(record.State, to) {
+	if !enclaveTransitionAllowed(record.State, to, cause) {
 		return ErrEnclaveConflict
 	}
 	record.State, record.StateCause = to, cause
@@ -403,10 +403,27 @@ func (self *EnclaveOrchestrator) move(record *EnclaveRecord, to protocol.Enclave
 	return nil
 }
 
-// The state machine of one incarnation. A start creates a new row, never resets this one.
-func enclaveTransitionAllowed(from, to protocol.EnclaveState) bool {
+// The states and causes that lifecycle actions can commit for one incarnation.
+func enclaveTransitionAllowed(from, to protocol.EnclaveState, cause EnclaveTransitionCause) bool {
+	if to == enclaveFailed {
+		switch cause {
+		case EnclaveCauseProvider:
+			return from == enclaveCreating
+		case EnclaveCauseTimeout, EnclaveCauseProvisioningRefused:
+			return enclaveRequested <= from && from <= enclaveJoining
+		case EnclaveCauseProviderLost:
+			return enclaveCreating <= from && from <= enclaveRunning
+		case EnclaveCauseFirstHold:
+			return from == enclaveRequested
+		default:
+			return false
+		}
+	}
+	if cause != EnclaveCauseNone {
+		return false
+	}
 	if from >= enclaveRequested && from <= enclaveRunning {
-		return to == enclaveFailed || to == enclaveStopping || to == enclaveDeleting ||
+		return to == enclaveStopping || to == enclaveDeleting ||
 			from < enclaveRunning && to == from+1
 	}
 	switch from {

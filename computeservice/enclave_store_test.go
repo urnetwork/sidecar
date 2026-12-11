@@ -297,6 +297,69 @@ func TestEnclaveRunWindowNeverReady(t *testing.T) {
 	testReadEnclaveRunWindow(t, store, deleted, time.Time{}, time.Time{})
 }
 
+func TestEnclaveRunWindowRejectsInvalidTransitionCauses(t *testing.T) {
+	orchestrator, lifecycle, _, _, _, request := newTestEnclaveLifecycle(t)
+	store := NewEnclaveStore(&testEnclaveWindowEnv{db: &testEnclaveWindowDb{t: t, lifecycle: lifecycle}})
+	created, err := orchestrator.Create(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := testEnclaveAdvanceMilestones(t, orchestrator, created, enclaveRunning)
+	stopped, err := orchestrator.Stop(t.Context(), running.Ref)
+	if err != nil || stopped == nil || stopped.State != enclaveStopped {
+		t.Fatalf("stop the room: %+v, %v", stopped, err)
+	}
+	deleted, err := orchestrator.Delete(t.Context(), stopped.Ref)
+	if err != nil || deleted == nil || deleted.State != enclaveDeleted {
+		t.Fatalf("remove the room: %+v, %v", deleted, err)
+	}
+
+	ref := deleted.Ref
+	events := lifecycle.events[ref]
+	read := func(history []enclaveRunWindowState) (*EnclaveRunWindow, error) {
+		event := history[len(history)-1]
+		head := *deleted
+		head.stateSequence = event.sequence
+		head.State = protocol.EnclaveState(event.state)
+		head.StateCause = EnclaveTransitionCause(event.cause)
+		head.StateTime = event.at
+		lifecycle.records[ref] = &head
+		lifecycle.events[ref] = history
+		return store.ReadRunWindow(t.Context(), ref)
+	}
+	for index, event := range events {
+		history := append([]enclaveRunWindowState(nil), events[:index+1]...)
+		state := protocol.EnclaveState(event.state)
+		if window, err := read(history); window == nil || err != nil {
+			t.Fatalf("valid %v snapshot: %+v, %v", state, window, err)
+		}
+		history[index].cause = int16(EnclaveCauseProvisioningRefused)
+		if window, err := read(history); window != nil || !errors.Is(err, ErrEnclaveInvalid) {
+			t.Fatalf("%v with a failure cause: %+v, %v", state, window, err)
+		}
+	}
+	for _, invalid := range []struct {
+		from  protocol.EnclaveState
+		cause EnclaveTransitionCause
+	}{
+		{enclaveRequested, EnclaveCauseNone},
+		{enclaveRequested, EnclaveCauseProvider},
+		{enclaveRequested, EnclaveCauseProviderLost},
+		{enclaveCreating, EnclaveCauseFirstHold},
+		{enclaveRunning, EnclaveCauseTimeout},
+	} {
+		// This fixture follows every state in order through deletion, with requested at sequence 1.
+		history := append([]enclaveRunWindowState(nil), events[:int(invalid.from)]...)
+		last := history[len(history)-1]
+		history = append(history, enclaveRunWindowState{
+			sequence: last.sequence + 1, state: int16(enclaveFailed), cause: int16(invalid.cause), at: last.at,
+		})
+		if window, err := read(history); window != nil || !errors.Is(err, ErrEnclaveInvalid) {
+			t.Fatalf("failure with cause %v after %v: %+v, %v", invalid.cause, invalid.from, window, err)
+		}
+	}
+}
+
 func TestEnclaveRunWindowRejectsInconsistentHistory(t *testing.T) {
 	orchestrator, lifecycle, provider, _, clock, request := newTestEnclaveLifecycle(t)
 	db := &testEnclaveWindowDb{t: t, lifecycle: lifecycle}
