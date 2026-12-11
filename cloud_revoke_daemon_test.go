@@ -211,7 +211,13 @@ func newNativeCloudRevokeTestWorld(t *testing.T) (*revokeTestWorld, *ConfigClien
 	world.otherId = target.sidecarId
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, ctx: ctx, cancel: cancel}
+	// Authority installation subscribes to entries on this client while the fixture keeps the verified log fixed.
+	client := &ConfigClient{
+		args:      &ConfigClientArgs{NetworkId: net.networkId},
+		ctx:       ctx,
+		cancel:    cancel,
+		callbacks: NewCallbackList[SidecarAuthorityEntryFunction](),
+	}
 	client.configLog.Store(net.log)
 	t.Cleanup(core.InstallAuthority(client.Authority()))
 	return world, client, landed.Pin
