@@ -81,20 +81,47 @@ func cloudRevokeTestWriteBinding(t *testing.T, sidecar *Sidecar, identity *Sidec
 	return bound
 }
 
-type cloudRevokeTestAuthority struct {
+type cloudRevokeTestBoundAuthority struct {
 	*revokeTestAuthority
 	networkId Id
 }
 
-func (self *cloudRevokeTestAuthority) NetworkId() Id {
+func (self *cloudRevokeTestBoundAuthority) NetworkId() Id {
 	return self.networkId
+}
+
+type cloudRevokeTestAuthority struct {
+	*cloudRevokeTestBoundAuthority
+}
+
+func (self *cloudRevokeTestAuthority) CloudRevokeSnapshot(signerId, targetId Id, retryPresence *SidecarStatement) CloudRevokeAuthoritySnapshot {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.approvalCapableWithLock(signerId) {
+		return CloudRevokeAuthoritySnapshot{}
+	}
+	if self.cloudSnapshotInvalidated == nil {
+		self.cloudSnapshotInvalidated = make(chan struct{})
+	}
+	return CloudRevokeAuthoritySnapshot{
+		NetworkId:         self.networkId,
+		Pin:               proto.Clone(self.pin).(*bridge.AuthPin),
+		Target:            configCloneAclSidecar(self.sidecars[targetId]),
+		SignerIdentityKey: bytes.Clone(self.sidecars[signerId].Row.GetIdentityPublicKey()),
+		ApprovalCapable:   true,
+		PresenceRequired:  retryPresence != nil && 0 < len(self.liveKeys) && self.covered[retryPresence.Type],
+		Invalidated:       self.cloudSnapshotInvalidated,
+	}
 }
 
 func cloudRevokeTestInstallAuthority(t *testing.T, world *revokeTestWorld) {
 	t.Helper()
-	t.Cleanup(world.sidecar.InstallAuthority(&cloudRevokeTestAuthority{
-		revokeTestAuthority: world.authority, networkId: world.sidecar.currentIdentity().NetworkId,
-	}))
+	identity := world.sidecar.currentIdentity()
+	world.editRow(identity.SidecarId, func(row *bridge.SidecarRow) {
+		row.IdentityPublicKey = bytes.Clone(identity.IdentityPublicKey)
+	})
+	authority := &cloudRevokeTestBoundAuthority{revokeTestAuthority: world.authority, networkId: identity.NetworkId}
+	t.Cleanup(world.sidecar.InstallAuthority(&cloudRevokeTestAuthority{authority}))
 }
 
 func newCloudRevokeTestWorld(t *testing.T) *revokeTestWorld {
@@ -229,6 +256,41 @@ func TestCloudRevokeRemovesIdentityInSameAct(t *testing.T) {
 		}
 	}
 	cloudRevokeTestPreview(t, world, false)
+}
+
+// A network-bound authority with the ordinary revoke reads can still land a local revoke.
+func TestCloudRevokeAuthorityWithoutSnapshotKeepsCloudOpen(t *testing.T) {
+	world := newCloudRevokeTestWorld(t)
+	core := world.sidecar
+	networkId := core.currentIdentity().NetworkId
+	t.Cleanup(core.InstallAuthority(&cloudRevokeTestBoundAuthority{revokeTestAuthority: world.authority, networkId: networkId}))
+	local := newRevokeTestEffects()
+	var reads, removals int
+	t.Cleanup(core.InstallRevokeEffects(&cloudRevokeTestEffects{
+		revokeTestEffects: local,
+		localCommit:       func(sidecarId Id, pin *bridge.AuthPin) { cloudRevokeTestApply(t, world, sidecarId, pin) },
+		confirmation: func(attempt CloudRevokeAttempt) (CloudRevokeAttempt, error) {
+			reads++
+			return attempt, nil
+		},
+		remove: func(CloudRevokeAttempt) error {
+			removals++
+			return nil
+		},
+	}))
+	plan := cloudRevokeTestPreview(t, world, true)
+	revocation, err := core.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil)
+	if err != nil || revocation == nil || revocation.Entry == nil {
+		t.Fatalf("local revocation = %+v, %v", revocation, err)
+	}
+	if calls, positions := local.snapshot(); !slices.Equal(calls, []string{"commit", "track"}) ||
+		!slices.Equal(positions, []uint64{revocation.Entry.GetVersion()}) {
+		t.Fatalf("local effects = %v at %v", calls, positions)
+	}
+	cloudRevokeTestPreview(t, world, true)
+	if reads != 0 || removals != 0 {
+		t.Fatalf("authority without a snapshot reached %d confirmation reads and %d removals", reads, removals)
+	}
 }
 
 // A failure or an acknowledgement without current evidence keeps cloud access open. The standing entry allows a

@@ -32,6 +32,9 @@ type revokeTestAuthority struct {
 	entryTimes map[uint64]time.Time
 	// the types that need more than one counted signer, beside SidecarRevokes of a target with signatures > 1
 	proposalTypes map[bridge.SignedType]bool
+
+	// Created by a cloud snapshot and closed before these facts change, under stateLock.
+	cloudSnapshotInvalidated chan struct{}
 }
 
 var (
@@ -98,6 +101,10 @@ func (self *revokeTestAuthority) ProposedSince(lostAt time.Time) (uint64, time.T
 func (self *revokeTestAuthority) ApprovalCapable(sidecarId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.approvalCapableWithLock(sidecarId)
+}
+
+func (self *revokeTestAuthority) approvalCapableWithLock(sidecarId Id) bool {
 	admission := self.sidecars[sidecarId]
 	if admission == nil || 0 < len(admission.TagIds) || admission.Ephemeral || admission.Row.GetRevokedAt() != 0 ||
 		admission.Row.GetParkedAt() != 0 || sidecarIsPageWorker(admission.Row.GetCapabilities()) {
@@ -157,7 +164,19 @@ func (self *revokeTestAuthority) ProposalRequired(statement *SidecarStatement) b
 func (self *revokeTestAuthority) edit(change func()) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.cloudSnapshotInvalidated != nil {
+		close(self.cloudSnapshotInvalidated)
+		self.cloudSnapshotInvalidated = nil
+	}
 	change()
+}
+
+// Applies an entry under the same lock as edits, then reports it to subscribers.
+func (self *revokeTestAuthority) apply(entry *SidecarAuthorityEntry) {
+	self.edit(func() { self.pin = proto.Clone(entry.Pin).(*bridge.AuthPin) })
+	for _, callback := range self.callbacks.Get() {
+		callback(entry)
+	}
 }
 
 // A sidecar past enrollment, its member's consented device, beside another device of the member, on the revoke

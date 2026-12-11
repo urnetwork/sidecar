@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,124 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// The authority can withdraw standing without a reinstall while the final admission verifies the keychain.
+func TestCloudRevokeRechecksAlternateAuthorityAtFinalAdmission(t *testing.T) {
+	suspendSigner := func(world *revokeTestWorld) {
+		world.authority.edit(func() { world.authority.suspended[world.selfId] = true })
+	}
+	for _, scenario := range []struct {
+		name        string
+		readReceipt bool
+		change      func(*revokeTestWorld)
+		wantCalls   int32
+	}{
+		{name: "unchanged snapshot", wantCalls: 1},
+		{name: "signer suspended", change: suspendSigner},
+		{name: "target revocation changes", change: func(world *revokeTestWorld) {
+			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt-- })
+		}},
+		{name: "retry requires presence", change: func(world *revokeTestWorld) {
+			world.authority.edit(func() {
+				world.authority.liveKeys = []*bridge.KeyRow{{Signer: world.selfId.Bytes(), Purpose: bridge.KeyPurpose_KEY_PURPOSE_PRESENCE}}
+				world.authority.covered[bridge.SignedType_SIGNED_KEY_REVOKE] = true
+			})
+		}},
+		{name: "signer suspended during receipt recheck", readReceipt: true, change: suspendSigner},
+	} {
+		func() {
+			world := newCloudRevokeTestWorld(t)
+			core := world.sidecar
+			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = world.n })
+			networkId := core.currentIdentity().NetworkId
+			authority, version := core.revokeAuthority()
+			var checking atomic.Bool
+			var calls atomic.Int32
+			effects := &cloudRevokeTestEffects{
+				revokeTestEffects: newRevokeTestEffects(),
+				remove: func(CloudRevokeAttempt) error {
+					calls.Add(1)
+					return nil
+				},
+			}
+			if scenario.readReceipt {
+				effects.confirmation = func(attempt CloudRevokeAttempt) (CloudRevokeAttempt, error) {
+					checking.Store(true)
+					return attempt, nil
+				}
+			}
+			t.Cleanup(core.InstallRevokeEffects(effects))
+			var plan *DeviceRevokePlan
+			if !scenario.readReceipt {
+				plan = cloudRevokeTestPreview(t, world, true)
+			}
+			wait := cloudRevokeTestWait(t)
+			atBinding, advance := make(chan struct{}, 1), make(chan struct{})
+			var release sync.Once
+			resume := func() { release.Do(func() { close(advance) }) }
+			defer resume()
+			SetTestHooks(&TestHooks{Barrier: func(name, key string) {
+				if name == "identity.revoke.cloud.before" && key == world.otherId.String() {
+					checking.Store(true)
+				}
+				if name == "identity.revoke.cloud.binding.before" && key == networkId.String() && checking.CompareAndSwap(true, false) {
+					atBinding <- struct{}{}
+					select {
+					case <-advance:
+					case <-wait.Done():
+					}
+				}
+			}})
+			defer SetTestHooks(nil)
+			type result struct {
+				plan       *DeviceRevokePlan
+				revocation *DeviceRevocation
+				err        error
+			}
+			done := make(chan result, 1)
+			go func() {
+				if scenario.readReceipt {
+					preview, err := core.PreviewDeviceRevoke(wait, world.otherId, DeviceRevokeLost, time.Time{}, 0)
+					done <- result{plan: preview, err: err}
+				} else {
+					revocation, err := core.RevokeDevicePlan(wait, plan.PlanId, nil, SidecarActConfirmed, nil)
+					done <- result{revocation: revocation, err: err}
+				}
+			}()
+			select {
+			case <-atBinding:
+			case answer := <-done:
+				t.Fatalf("%s: operation completed before the final binding check: %+v", scenario.name, answer)
+			case <-wait.Done():
+				t.Fatalf("%s: operation did not reach the final binding check", scenario.name)
+			}
+			if scenario.change != nil {
+				scenario.change(world)
+			}
+			if current, currentVersion := core.revokeAuthority(); current != authority || currentVersion != version || current.Pin().GetVersion() != world.n {
+				t.Fatalf("%s: fixture changed the installed authority or its pin", scenario.name)
+			}
+			resume()
+			select {
+			case answer := <-done:
+				if answer.err != nil || calls.Load() != scenario.wantCalls {
+					t.Fatalf("%s: operation returned %v and made %d removal calls, want %d", scenario.name, answer.err, calls.Load(), scenario.wantCalls)
+				}
+				if scenario.readReceipt {
+					if answer.plan == nil || !slices.ContainsFunc(answer.plan.Items, func(item DeviceRevokeItem) bool {
+						return item.Kind == DeviceRevokeKindCloudAccess && item.Position == world.n
+					}) {
+						t.Fatalf("%s: the stale authority hid cloud access: %+v", scenario.name, answer.plan)
+					}
+				} else if answer.revocation == nil || answer.revocation.Entry.GetVersion() != world.n {
+					t.Fatalf("%s: the standing revocation changed: %+v", scenario.name, answer.revocation)
+				}
+			case <-wait.Done():
+				t.Fatalf("%s: operation did not finish after the authority check resumed", scenario.name)
+			}
+		}()
+	}
+}
 
 // A client can close while the revocation is queued to take the still-standing follower's lock.
 func TestCloudRevokeNativeAuthorityRechecksAfterFollowerLockWait(t *testing.T) {
