@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -13,13 +14,26 @@ import (
 
 func testMemberDeviceScope(t *testing.T) (*Sidecar, *MemberReplica, *testConfigNet, *MemberDeviceScope) {
 	t.Helper()
-	core, replica, net, _ := newTestMemberTeamScope(t)
+	net := newTestConfigNet(t)
+	core, replica, scope := testMemberDeviceScopeFor(t, net, net.owner)
+	return core, replica, net, scope
+}
+
+func testMemberDeviceScopeFor(t *testing.T, net *testConfigNet, acting testConfigDevice) (*Sidecar, *MemberReplica, *MemberDeviceScope) {
+	t.Helper()
+	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{running: true}, net, acting.memberId, acting)
+	follower := replica.follower
+	client := follower.client
+	client.cancel()
+	follower.sidecar, follower.log = core, core.log
+	follower.ctx, follower.cancel = context.WithCancel(replica.ctx)
+	client.ctx, client.cancel = context.WithCancel(follower.ctx)
 	core.lifecycle.state = SidecarStateOffline
-	scope, err := core.CaptureMemberDeviceScope(t.Context(), net.networkId, net.ownerMemberId, net.owner.sidecarId)
+	scope, err := core.CaptureMemberDeviceScope(t.Context(), net.networkId, acting.memberId, acting.sidecarId)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return core, replica, net, scope
+	return core, replica, scope
 }
 
 func TestMemberDeviceScopeListsTheSignedMember(t *testing.T) {
@@ -203,5 +217,60 @@ func TestMemberDeviceScopeRefusesAnUnavailableLifecycle(t *testing.T) {
 	if fresh, err := core.CaptureMemberDeviceScope(t.Context(), net.networkId, net.ownerMemberId, net.owner.sidecarId); fresh != nil ||
 		!errors.Is(err, ErrMemberDeviceScopeUnavailable) {
 		t.Fatal("a locked Core opened a new reader")
+	}
+}
+
+func TestMemberDeviceScopeSurvivesVerifiedCompaction(t *testing.T) {
+	_, _, net, scope := testMemberDeviceScope(t)
+	target := net.device("a spare offered before compaction", net.ownerMemberId)
+	net.admitDevice(net.owner, target, 0)
+	inventory, err := scope.Devices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	net.fold(net.owner, net.n, 2)
+	net.fold(net.owner, net.n, 3)
+	if net.log.State().OnChain(inventory.source.state.Pin()) {
+		t.Fatal("the fixture did not compact the non-base read pin")
+	}
+	if inventory.Current() || scope.Retired() {
+		t.Fatal("ordinary same-log compaction retained a stale result or retired the enrollment")
+	}
+	review, err := inventory.PreviewRevoke(t.Context(), target.sidecarId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := review.Plan(); err != nil || plan.SidecarId != target.sidecarId {
+		t.Fatalf("the original offered admission could not be reviewed after compaction: %v, %v", plan, err)
+	}
+}
+
+func TestMemberDeviceScopeRefusesAnUnobservedParkAndLift(t *testing.T) {
+	net := newTestConfigNet(t)
+	memberId, stolen := net.consentedMember("member of the parked actor")
+	spare := net.device("member's unaffected device", memberId)
+	acting := net.device("member's temporarily parked device", memberId)
+	net.admitDevice(stolen, spare, 0)
+	since := net.n + 1
+	net.admitDevice(stolen, acting, 0)
+	core, _, scope := testMemberDeviceScopeFor(t, net, acting)
+	oldAdmission := scope.admission
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(stolen, since))
+	if !net.log.State().Parked(acting.sidecarId) {
+		t.Fatal("the fixture did not park the acting device")
+	}
+	net.mustPost(spare, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(acting))
+	state := net.log.State()
+	acl, err := state.Acl()
+	admission, found := memberDeviceAdmissionOf(state, acting.sidecarId, memberId)
+	if err != nil || !acl.ConsentedFor(acting.sidecarId, memberId) || !found || admission != oldAdmission {
+		t.Fatal("the fixture did not restore the original consented admission")
+	}
+	if !scope.Retired() {
+		t.Fatal("the original reader missed a park and lift within one follow")
+	}
+	if fresh, err := core.CaptureMemberDeviceScope(t.Context(), net.networkId, memberId, acting.sidecarId); err != nil || fresh.Retired() {
+		t.Fatalf("a new opening could not read after the lift: %v", err)
 	}
 }

@@ -27,6 +27,7 @@ type MemberDeviceScope struct {
 
 	stateLock sync.Mutex
 	pin       *bridge.AuthPin
+	log       *ConfigLog
 	retired   bool
 }
 
@@ -59,7 +60,10 @@ func (self *Sidecar) CaptureMemberDeviceScope(ctx context.Context, networkId, me
 		!memberDeviceSourceCurrent(opening) || ctx.Err() != nil {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
-	return &MemberDeviceScope{opening: opening, memberId: memberId, admission: admission, pin: opening.state.Pin()}, nil
+	return &MemberDeviceScope{
+		opening: opening, memberId: memberId, admission: admission,
+		pin: opening.state.Pin(), log: opening.log,
+	}, nil
 }
 
 // ActingSidecarId is the sidecar whose signed admission opened this review.
@@ -109,6 +113,10 @@ func (self *MemberDeviceScope) enrollmentEnded() bool {
 	if host.configFollower.Load() != opening.follower {
 		return true
 	}
+	if network, keychain := cachedMemberTeamNetwork(host.instance, identity.NetworkId); keychain != nil &&
+		(network != opening.network || keychain != opening.keychain) {
+		return true
+	}
 	if host.authorities.stateLock.TryLock() {
 		ended := host.authorities.changes != opening.authorityEpoch
 		host.authorities.stateLock.Unlock()
@@ -147,14 +155,49 @@ func (self *MemberDeviceScope) admissionEnded() bool {
 	if rederiving || state == nil {
 		return false
 	}
-	id := self.ActingSidecarId()
-	admission, ok := memberDeviceAdmissionOf(state, id, self.memberId)
 	acl, err := state.Acl()
-	if !ok || admission != self.admission || err != nil || !acl.ConsentedFor(id, self.memberId) || !state.OnChain(self.pin) {
+	if !self.sameAdmission(state) || err != nil || !acl.ConsentedFor(self.ActingSidecarId(), self.memberId) ||
+		!memberDeviceConfigContinues(log, state, self.log, self.pin) {
 		return true
 	}
 	self.pin = state.Pin()
+	self.log = log
 	return false
+}
+
+func (self *MemberDeviceScope) sameAdmission(state *ConfigState) bool {
+	id := self.ActingSidecarId()
+	admission, ok := memberDeviceAdmissionOf(state, id, self.memberId)
+	if !ok || admission != self.admission {
+		return false
+	}
+	// A cascade span remains on the signed admission after a confirmation
+	// lifts a park. This also observes a park and lift in the same follow.
+	for _, span := range state.SidecarRow(id).GetCascades() {
+		if self.opening.state.n < span.GetUntil() {
+			return false
+		}
+	}
+	return true
+}
+
+// A confirmed ConfigLog applies only successive verified entries. While that
+// same object advances, normal compaction may bury the prior pin. A replacement
+// log needs positive ancestry and a retained contradictory pin always refuses.
+func memberDeviceConfigContinues(log *ConfigLog, state *ConfigState, previousLog *ConfigLog, previousPin *bridge.AuthPin) bool {
+	if state.OnChain(previousPin) {
+		return true
+	}
+	position := previousPin.GetVersion()
+	if log != previousLog || state.n <= position || state.chainsFrom <= position {
+		return false
+	}
+	for _, base := range state.basePins {
+		if base.n == position {
+			return false
+		}
+	}
+	return true
 }
 
 func (self *MemberDeviceScope) read(ctx context.Context) (*MemberTeamScope, error) {
@@ -175,8 +218,7 @@ func (self *MemberDeviceScope) advance(current *MemberTeamScope) bool {
 		return false
 	}
 	opening := self.opening
-	admission, ok := memberDeviceAdmissionOf(current.state, self.ActingSidecarId(), self.memberId)
-	if !ok || admission != self.admission ||
+	if !self.sameAdmission(current.state) ||
 		!opening.owner.matches(current.owner) || opening.generation != current.generation ||
 		opening.instanceChanged != current.instanceChanged || opening.network != current.network ||
 		opening.keychain != current.keychain || opening.identityHash != current.identityHash ||
@@ -190,11 +232,12 @@ func (self *MemberDeviceScope) advance(current *MemberTeamScope) bool {
 	if current.state.n < self.pin.GetVersion() {
 		return false
 	}
-	if !current.state.OnChain(self.pin) {
+	if !memberDeviceConfigContinues(current.log, current.state, self.log, self.pin) {
 		self.retired = true
 		return false
 	}
 	self.pin = current.state.Pin()
+	self.log = current.log
 	return true
 }
 
@@ -324,7 +367,8 @@ func (self *MemberDeviceInventory) PreviewRevoke(ctx context.Context, targetId I
 	if err != nil {
 		return nil, err
 	}
-	if !source.state.OnChain(self.source.state.Pin()) || !source.client.followLock.TryLock() {
+	if !memberDeviceConfigContinues(source.log, source.state, self.source.log, self.source.state.Pin()) ||
+		!source.client.followLock.TryLock() {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
 	defer source.client.followLock.Unlock()
