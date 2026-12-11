@@ -13,6 +13,7 @@ import (
 
 	operator "github.com/urnetwork/operator-core"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -154,6 +155,167 @@ func TestEnclaveFirstIntervalRejectsUnverifiedAttribution(t *testing.T) {
 	}
 }
 
+func TestEnclaveRetainedFirstIntervalAcceptsZeroDuration(t *testing.T) {
+	fixture := newTestEnclaveFirstInterval(t)
+	joining := fixture.joining(t)
+	fixture.clock.Advance(3 * time.Second)
+	running := testEnclaveAdvanceMilestones(t, fixture.orchestrator, joining, enclaveRunning)
+	removed, retained := fixture.remove(t, running)
+	testReadEnclaveRunWindow(t, fixture.accounting.store, removed, running.StateTime, running.StateTime)
+	key, start := fixture.slot(t, fixture.requestedAt)
+	if firstRunningKey, _ := fixture.slot(t, running.StateTime); firstRunningKey != key {
+		t.Fatal("same-slot fixture crossed the grid")
+	}
+	txs := fixture.db.transactions
+	firstFence := retained.data.fences[removed.Ref]
+	if answer, err := fixture.orchestrator.TransferFirstInterval(t.Context(), removed.Ref); answer != nil ||
+		!errors.Is(err, ErrEnclaveNotFound) || fixture.db.transactions != txs {
+		t.Fatalf("ordinary transfer on removed incarnation: %+v, %v", answer, err)
+	}
+	answer, err := fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+	if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalTransferred ||
+		answer.OpKey != key || !answer.StartTime.Equal(start) || answer.HoldNanoUsd != testEnclaveFirstReserve ||
+		fixture.db.transactions != txs+1 || fixture.db.inserts != 1 || retained.data.fences[removed.Ref] != firstFence+1 ||
+		fixture.provider.createCount != 1 || fixture.provider.deleteCount != 1 {
+		t.Fatalf("retained transfer with a zero-duration run: %+v, %v", answer, err)
+	}
+}
+
+func TestEnclaveRetainedFirstIntervalRejectsOtherScopes(t *testing.T) {
+	fixture := newTestEnclaveFirstInterval(t)
+	joining := fixture.joining(t)
+	fixture.attachRetention(joining.Ref)
+	resolve := fixture.accounting.attribution
+	refused := func(context.Context, EnclaveIncarnation, time.Time) (controller.ComputeEnclaveChargeSource, error) {
+		t.Fatal("an ineligible retained incarnation reached attribution")
+		return controller.ComputeEnclaveChargeSource{}, nil
+	}
+	fixture.accounting.attribution = refused
+	txs := fixture.db.transactions
+	if answer, err := fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), joining.Ref); answer != nil ||
+		!errors.Is(err, ErrEnclaveNotFound) || fixture.db.transactions != txs {
+		t.Fatalf("retained transfer on live incarnation: %+v, %v", answer, err)
+	}
+	fixture.accounting.attribution = resolve
+	removed, retained := fixture.remove(t, joining)
+	ref := removed.Ref
+	wrongNetwork, wrongIncarnation := ref, ref
+	wrongNetwork.NetworkId = sidecar.Id{5}
+	wrongIncarnation.Incarnation++
+	fixture.accounting.attribution = refused
+	txs = fixture.db.transactions
+	firstFence := retained.data.fences[ref]
+	for _, test := range []struct {
+		ref  EnclaveIncarnation
+		want error
+	}{
+		{wrongNetwork, ErrEnclaveNotFound},
+		{wrongIncarnation, ErrEnclaveNotFound},
+		{ref, ErrEnclaveConflict},
+	} {
+		if answer, err := fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), test.ref); answer != nil ||
+			!errors.Is(err, test.want) || fixture.db.transactions != txs || retained.data.fences[ref] != firstFence {
+			t.Fatalf("retained transfer on ineligible incarnation %v: %+v, %v", test.ref, answer, err)
+		}
+	}
+}
+
+func TestEnclaveRetainedFirstIntervalReturnsHeldAndReplays(t *testing.T) {
+	fixture := newTestEnclaveFirstInterval(t)
+	joining := fixture.joining(t)
+	fixture.clock.Advance(8 * time.Second)
+	running := testEnclaveAdvanceMilestones(t, fixture.orchestrator, joining, enclaveRunning)
+	removed, _ := fixture.remove(t, running)
+	sourceKey, _ := fixture.slot(t, fixture.requestedAt)
+	destKey, destStart := fixture.slot(t, running.StateTime)
+	if sourceKey == destKey {
+		t.Fatal("cross-slot fixture did not cross the grid")
+	}
+
+	fixture.projection.missing = true
+	txs := fixture.db.transactions
+	answer, err := fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+	if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalHeld ||
+		answer.OpKey != destKey || !answer.StartTime.Equal(destStart) || answer.RetryAfter != fixture.settings.HeldRetry ||
+		fixture.db.transactions != txs+1 || fixture.db.ops[sourceKey][3] != int16(model.ComputeOpStateOpen) ||
+		fixture.db.ops[destKey] != nil {
+		t.Fatalf("held retained transfer: %+v, %v", answer, err)
+	}
+
+	// Model a previous owner's committed move whose acknowledgement was lost.
+	original := fixture.db.ops[sourceKey]
+	destination := slices.Clone(original)
+	destination[0], destination[19] = destKey, destStart
+	fixture.db.ops[destKey] = destination
+	original[3] = int16(model.ComputeOpStateVoid)
+	fixture.projection.missing = false
+	answer, err = fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+	if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalTransferred ||
+		answer.OpKey != destKey || !answer.StartTime.Equal(destStart) || answer.HoldNanoUsd != testEnclaveFirstReserve {
+		t.Fatalf("retained move replay: %+v, %v", answer, err)
+	}
+	destination[3] = int16(model.ComputeOpStateVoid)
+	answer, err = fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+	if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalFinished ||
+		answer.OpKey != destKey || !answer.StartTime.Equal(destStart) || fixture.db.inserts != 1 {
+		t.Fatalf("retained terminal replay: %+v, %v", answer, err)
+	}
+}
+
+func TestEnclaveRetainedFirstIntervalChecksFenceAfterAttribution(t *testing.T) {
+	fixture := newTestEnclaveFirstInterval(t)
+	running := testEnclaveAdvanceMilestones(t, fixture.orchestrator, fixture.joining(t), enclaveRunning)
+	removed, retained := fixture.remove(t, running)
+	resolve := fixture.accounting.attribution
+	var resolutions int
+	fixture.accounting.attribution = func(ctx context.Context, ref EnclaveIncarnation, at time.Time) (controller.ComputeEnclaveChargeSource, error) {
+		resolutions++
+		source, err := resolve(ctx, ref, at)
+		if !retained.mu.TryLock() {
+			return source, errors.New("attribution ran inside the retention transaction")
+		}
+		retained.data.fences[removed.Ref]++
+		retained.mu.Unlock()
+		return source, err
+	}
+	txs := fixture.db.transactions
+	answer, err := fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+	if answer != nil || !errors.Is(err, ErrEnclaveLease) || resolutions != 1 || fixture.db.transactions != txs {
+		t.Fatalf("fenced resolver reached BAL: %+v, %v, %d resolutions", answer, err, resolutions)
+	}
+}
+
+func TestEnclaveRetainedFirstIntervalDiscardsUnfencedResult(t *testing.T) {
+	for _, name := range []string{"lease lost", "BAL error"} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newTestEnclaveFirstInterval(t)
+			running := testEnclaveAdvanceMilestones(t, fixture.orchestrator, fixture.joining(t), enclaveRunning)
+			removed, _ := fixture.remove(t, running)
+			key, start := fixture.slot(t, running.StateTime)
+			want := ErrEnclaveLease
+			if name == "lease lost" {
+				fixture.projection.onVerify = func(ctx context.Context) error {
+					return fixture.orchestrator.redis.Delete(ctx, []string{ComputeEnclaveRedisKey(removed.Ref.EnclaveId) + ":lease"})
+				}
+			} else {
+				want = errors.New("synthetic BAL verification error")
+				fixture.projection.onVerify = func(context.Context) error { return want }
+			}
+			txs := fixture.db.transactions
+			answer, err := fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+			if answer != nil || !errors.Is(err, want) || fixture.db.transactions != txs+1 {
+				t.Fatalf("failed retained transfer: %+v, %v, %d BAL attempts", answer, err, fixture.db.transactions-txs)
+			}
+			fixture.projection.onVerify = nil
+			answer, err = fixture.orchestrator.TransferRetainedFirstInterval(t.Context(), removed.Ref)
+			if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalTransferred ||
+				answer.OpKey != key || !answer.StartTime.Equal(start) || fixture.db.transactions != txs+2 || fixture.db.inserts != 1 {
+				t.Fatalf("explicit retained retry: %+v, %v", answer, err)
+			}
+		})
+	}
+}
+
 const testEnclaveFirstReserve int64 = 4_000_000
 
 type testEnclaveFirstIntervalFixture struct {
@@ -216,6 +378,26 @@ func (self *testEnclaveFirstIntervalFixture) joining(t *testing.T) *EnclaveRecor
 	return testEnclaveAdvanceMilestones(t, self.orchestrator, record, enclaveJoining)
 }
 
+func (self *testEnclaveFirstIntervalFixture) attachRetention(ref EnclaveIncarnation) *testEnclaveRetentionDb {
+	db := &testEnclaveRetentionDb{data: testEnclaveRetentionData{
+		lifecycle: *self.lifecycle,
+		fences:    map[EnclaveIncarnation]int64{ref: self.lifecycle.fence},
+	}}
+	self.orchestrator.retention = NewEnclaveStore(&testEnclaveWindowEnv{db: db})
+	return db
+}
+
+func (self *testEnclaveFirstIntervalFixture) remove(t *testing.T, record *EnclaveRecord) (*EnclaveRecord, *testEnclaveRetentionDb) {
+	t.Helper()
+	removed, err := self.orchestrator.Delete(t.Context(), record.Ref)
+	if err != nil || removed == nil || removed.State != enclaveDeleted || removed.RemovedTime.IsZero() {
+		t.Fatalf("remove fixture incarnation: %+v, %v", removed, err)
+	}
+	db := self.attachRetention(removed.Ref)
+	self.orchestrator.store = self.orchestrator.retention
+	return removed, db
+}
+
 func (self *testEnclaveFirstIntervalFixture) slot(t *testing.T, at time.Time) (operator.Id, time.Time) {
 	t.Helper()
 	key, start, err := controller.ComputeOpKeyForInterval(self.settings, self.source.EnclaveId, self.source.Incarnation, at)
@@ -240,11 +422,13 @@ func (self *testEnclaveFirstIntervalEnv) Clock() (operator.Clock, error) { retur
 type testEnclaveFirstIntervalDb struct {
 	*testEnclaveWindowDb
 	operator.DbTx
-	ops     map[operator.Id][]any
-	inserts int
+	ops          map[operator.Id][]any
+	inserts      int
+	transactions int
 }
 
 func (self *testEnclaveFirstIntervalDb) Tx(_ context.Context, run func(operator.DbTx) error, _ ...operator.DbOption) error {
+	self.transactions++
 	return run(self)
 }
 
@@ -318,9 +502,10 @@ type testEnclaveFirstIntervalRedis struct {
 	verifyArgs  []string
 	missing     bool
 	holdRefused bool
+	onVerify    func(context.Context) error
 }
 
-func (self *testEnclaveFirstIntervalRedis) RunScript(_ context.Context, script *operator.RedisScript, keys, args []string) (*operator.RedisReply, error) {
+func (self *testEnclaveFirstIntervalRedis) RunScript(ctx context.Context, script *operator.RedisScript, keys, args []string) (*operator.RedisReply, error) {
 	self.calls = append(self.calls, script.Name)
 	if len(keys) == 0 || keys[0] != self.key {
 		self.t.Fatalf("wrong network projection for %s: %v", script.Name, keys)
@@ -346,6 +531,11 @@ func (self *testEnclaveFirstIntervalRedis) RunScript(_ context.Context, script *
 		}
 	case "compute-interval-transfer-verify":
 		self.verifyArgs = slices.Clone(args)
+		if self.onVerify != nil {
+			if err := self.onVerify(ctx); err != nil {
+				return nil, err
+			}
+		}
 		values = []string{"confirmed"}
 	default:
 		self.t.Fatalf("unexpected accounting script: %s", script.Name)

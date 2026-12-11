@@ -119,8 +119,9 @@ type enclaveAccountingLease struct {
 }
 
 // Runs an idempotent accounting operation using the committed window of a retained incarnation.
+// The callback can recheck the lease immediately before it calls BAL.
 // Lease loss can leave a BAL operation committed, so a retry needs the same operation identity.
-func (self *EnclaveOrchestrator) withRetainedAccounting(ctx context.Context, ref EnclaveIncarnation, run func(context.Context, EnclaveRunWindow) error) error {
+func (self *EnclaveOrchestrator) withRetainedAccounting(ctx context.Context, ref EnclaveIncarnation, run func(context.Context, EnclaveRunWindow, func() error) error) error {
 	if !ref.valid() || run == nil {
 		return ErrEnclaveInvalid
 	}
@@ -142,11 +143,12 @@ func (self *EnclaveOrchestrator) withRetainedAccounting(ctx context.Context, ref
 	}
 	leaseCtx, stop := self.renewLease(ctx, redisLease)
 	defer stop()
-	if err := self.checkAccountingLease(leaseCtx, lease); err != nil {
+	check := func() error { return self.checkAccountingLease(leaseCtx, lease) }
+	if err := check(); err != nil {
 		return errors.Join(err, context.Cause(leaseCtx))
 	}
-	err = run(leaseCtx, window)
-	return errors.Join(err, self.checkAccountingLease(leaseCtx, lease), context.Cause(leaseCtx))
+	err = run(leaseCtx, window, check)
+	return errors.Join(err, check(), context.Cause(leaseCtx))
 }
 
 func (self *EnclaveOrchestrator) checkAccountingLease(ctx context.Context, lease *enclaveAccountingLease) error {

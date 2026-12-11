@@ -140,11 +140,42 @@ func (self *EnclaveOrchestrator) TransferFirstInterval(ctx context.Context, ref 
 	return answer, nil
 }
 
+// Transfers the first reservation after removal using the incarnation's verified closed window.
+// Held requests another attempt with the same reference.
+func (self *EnclaveOrchestrator) TransferRetainedFirstInterval(ctx context.Context, ref EnclaveIncarnation) (*controller.ComputeFirstIntervalTransferAnswer, error) {
+	accounting, ok := self.firstHold.(*EnclaveFirstIntervalAccounting)
+	if !ok || accounting == nil {
+		return nil, ErrEnclaveFirstHold
+	}
+	var answer *controller.ComputeFirstIntervalTransferAnswer
+	err := self.withRetainedAccounting(ctx, ref, func(ctx context.Context, window EnclaveRunWindow, check func() error) error {
+		var err error
+		answer, err = accounting.transferWindow(ctx, &window, check)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
 func (self *EnclaveFirstIntervalAccounting) transfer(ctx context.Context, lease *enclaveLease) (*controller.ComputeFirstIntervalTransferAnswer, error) {
 	window, err := self.store.ReadRunWindow(ctx, lease.ref)
 	if err != nil {
 		return nil, err
 	}
+	check := func() error { return lease.check(ctx) }
+	answer, err := self.transferWindow(ctx, window, check)
+	if err != nil {
+		return nil, err
+	}
+	if err := check(); err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+func (self *EnclaveFirstIntervalAccounting) transferWindow(ctx context.Context, window *EnclaveRunWindow, check func() error) (*controller.ComputeFirstIntervalTransferAnswer, error) {
 	if window.RunningFrom.IsZero() {
 		return nil, ErrEnclaveConflict
 	}
@@ -152,17 +183,10 @@ func (self *EnclaveFirstIntervalAccounting) transfer(ctx context.Context, lease 
 	if err != nil {
 		return nil, err
 	}
-	if err := lease.check(ctx); err != nil {
+	if err := check(); err != nil {
 		return nil, err
 	}
-	answer, err := controller.ComputeTransferFirstInterval(self.store.env, ctx, self.settings, &controller.ComputeFirstIntervalTransferRequest{
+	return controller.ComputeTransferFirstInterval(self.store.env, ctx, self.settings, &controller.ComputeFirstIntervalTransferRequest{
 		Source: source, RequestedAt: window.CreatedTime, RunningFrom: window.RunningFrom,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if err := lease.check(ctx); err != nil {
-		return nil, err
-	}
-	return answer, nil
 }

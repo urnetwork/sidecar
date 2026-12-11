@@ -307,7 +307,7 @@ func TestEnclaveRetainedAccountingUsesExactClosedWindow(t *testing.T) {
 		before := *db.data.lifecycle.records[ref]
 		events := slices.Clone(db.data.lifecycle.events[ref])
 		var window EnclaveRunWindow
-		err := orchestrator.withRetainedAccounting(t.Context(), ref, func(_ context.Context, value EnclaveRunWindow) error {
+		err := orchestrator.withRetainedAccounting(t.Context(), ref, func(_ context.Context, value EnclaveRunWindow, _ func() error) error {
 			if !db.mu.TryLock() {
 				return errors.New("accounting callback holds a SQL connection")
 			}
@@ -372,7 +372,7 @@ func TestEnclaveRetainedAccountingRejectsWrongScope(t *testing.T) {
 				acquired = true
 				return nil
 			}}
-			err := orchestrator.withRetainedAccounting(t.Context(), target, func(context.Context, EnclaveRunWindow) error {
+			err := orchestrator.withRetainedAccounting(t.Context(), target, func(context.Context, EnclaveRunWindow, func() error) error {
 				t.Fatal("an ineligible target reached accounting")
 				return nil
 			})
@@ -402,7 +402,7 @@ func TestEnclaveRetainedAccountingLeaseTakeoverCancelsCallback(t *testing.T) {
 	firstStarted, secondStarted := make(chan struct{}), make(chan struct{})
 	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
 	go func() {
-		firstDone <- orchestrator.withRetainedAccounting(ctx, target, func(leaseCtx context.Context, _ EnclaveRunWindow) error {
+		firstDone <- orchestrator.withRetainedAccounting(ctx, target, func(leaseCtx context.Context, _ EnclaveRunWindow, _ func() error) error {
 			close(firstStarted)
 			<-leaseCtx.Done()
 			return context.Cause(leaseCtx)
@@ -423,7 +423,7 @@ func TestEnclaveRetainedAccountingLeaseTakeoverCancelsCallback(t *testing.T) {
 	}
 	finishSecond := make(chan struct{})
 	go func() {
-		secondDone <- orchestrator.withRetainedAccounting(ctx, target, func(leaseCtx context.Context, _ EnclaveRunWindow) error {
+		secondDone <- orchestrator.withRetainedAccounting(ctx, target, func(leaseCtx context.Context, _ EnclaveRunWindow, _ func() error) error {
 			close(secondStarted)
 			select {
 			case <-leaseCtx.Done():
@@ -438,7 +438,7 @@ func TestEnclaveRetainedAccountingLeaseTakeoverCancelsCallback(t *testing.T) {
 	if err := testEnclaveRetentionReceive(t, ctx, firstDone); !errors.Is(err, ErrEnclaveLease) {
 		t.Fatalf("superseded callback returned %v", err)
 	}
-	if err := orchestrator.withRetainedAccounting(ctx, target, func(context.Context, EnclaveRunWindow) error {
+	if err := orchestrator.withRetainedAccounting(ctx, target, func(context.Context, EnclaveRunWindow, func() error) error {
 		t.Fatal("stale release removed the successor's key")
 		return nil
 	}); !errors.Is(err, ErrEnclaveLease) {
@@ -453,7 +453,7 @@ func TestEnclaveRetainedAccountingLeaseTakeoverCancelsCallback(t *testing.T) {
 func TestEnclaveRetainedAccountingRechecksDurableFence(t *testing.T) {
 	orchestrator, db, _, anchor, target := newTestEnclaveRetention(t)
 	operationErr := errors.New("synthetic accounting result unavailable")
-	err := orchestrator.withRetainedAccounting(t.Context(), target, func(context.Context, EnclaveRunWindow) error {
+	err := orchestrator.withRetainedAccounting(t.Context(), target, func(context.Context, EnclaveRunWindow, func() error) error {
 		db.mu.Lock()
 		db.data.fences[anchor]++
 		db.mu.Unlock()
@@ -471,7 +471,7 @@ func TestEnclaveSweepSkipsRetainedAccountingOwner(t *testing.T) {
 	started, finish := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- orchestrator.withRetainedAccounting(ctx, target, func(leaseCtx context.Context, _ EnclaveRunWindow) error {
+		done <- orchestrator.withRetainedAccounting(ctx, target, func(leaseCtx context.Context, _ EnclaveRunWindow, _ func() error) error {
 			close(started)
 			select {
 			case <-leaseCtx.Done():
@@ -523,7 +523,7 @@ func TestEnclaveSweepContinuesPastBusyCandidates(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err := orchestrator.withRetainedAccounting(t.Context(), oldest, func(ctx context.Context, _ EnclaveRunWindow) error {
+			err := orchestrator.withRetainedAccounting(t.Context(), oldest, func(ctx context.Context, _ EnclaveRunWindow, _ func() error) error {
 				if busyCount == 2 {
 					count, err := orchestrator.SweepRemoved(ctx)
 					if err != nil || count != 0 || db.data.lifecycle.records[unrelated] == nil {
