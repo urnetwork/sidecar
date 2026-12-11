@@ -193,6 +193,11 @@ func (self *ComputePolicyStore) Offer(document []byte, signature []byte) (*Compu
 	if err != nil {
 		return nil, err
 	}
+	return self.offerVerified(policy, now)
+}
+
+// Persists a policy already verified by the store's caller.
+func (self *ComputePolicyStore) offerVerified(policy *ComputePolicy, now time.Time) (*ComputePolicy, error) {
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	if err := self.loadWithWriteLock(); err != nil {
