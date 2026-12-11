@@ -133,11 +133,22 @@ func (self *ComputePersonalDisclosureReview) read(ctx context.Context, locale st
 	if err := self.withCurrent(ctx, snapshot, nil); err != nil {
 		return nil, err
 	}
-	versions := map[string]uint32{}
+	var versions map[string]uint32
+	completeCoverage := false
 	if self.place != nil {
 		config, err := self.store.readAt(ctx, self.place)
 		if err == nil {
-			versions = readComputeDisclosureAcks(config).Versions
+			acks := readComputeDisclosureAcks(config)
+			versions = acks.Versions
+			completeCoverage = acks.Gap == "" &&
+				(acks.Source == MemberHarnessConfigSourceFile || acks.Source == MemberHarnessConfigSourceMissing)
+			if completeCoverage && len(versions) == 0 {
+				// A malformed compute object also makes the lookup of its disclosures key return empty.
+				if compute, held := config.Key(computeDisclosureAckKeyCompute); held {
+					_, err := parseHarnessJsonObject(compute, 0, len(compute))
+					completeCoverage = err == nil
+				}
+			}
 		} else if self.scope.host.log.V(1).Enabled() {
 			self.scope.host.log.Infof("[disclosure]the member's acknowledgments do not read: %s", err)
 		}
@@ -159,9 +170,14 @@ func (self *ComputePersonalDisclosureReview) read(ctx context.Context, locale st
 	now := self.component.check.now()
 	for i, view := range list.Disclosures {
 		disclosure := snapshot.disclosures[i]
-		view.Scope = ComputeDisclosureScopePerson
-		view.Acknowledged, view.Changed = versions[view.Id], changed[view.Id]
-		view.Covered, _ = computeDisclosureCovered(view.Acknowledged, disclosure, now)
+		view.Changed = changed[view.Id]
+		acknowledged := versions[view.Id]
+		// A partial read can confirm the displayed version. Reporting an older or missing version requires a complete read.
+		if completeCoverage || view.Version <= acknowledged {
+			view.Scope = ComputeDisclosureScopePerson
+			view.Acknowledged = acknowledged
+			view.Covered, _ = computeDisclosureCovered(acknowledged, disclosure, now)
+		}
 		view.Covered = !view.Asks || view.Covered
 		self.shown[view.Id] = personalDisclosureShown{
 			text: disclosure.Text(locale), label: view.Label, asks: view.Asks,
