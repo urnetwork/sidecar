@@ -13,16 +13,20 @@ import (
 )
 
 type enclaveLease struct {
-	ref   EnclaveIncarnation
+	ref EnclaveIncarnation
+	*enclaveRedisLease
+	fence int64
+}
+
+type enclaveRedisLease struct {
 	redis sidecar.Redis
 	key   string
 	value [sha256.Size]byte
 	ttl   time.Duration
-	fence int64
 }
 
 // Renews only this lease, never the current owner's if it has changed.
-func (self *enclaveLease) check(ctx context.Context) error {
+func (self *enclaveRedisLease) check(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -33,32 +37,33 @@ func (self *enclaveLease) check(ctx context.Context) error {
 	return nil
 }
 
-// Takes ownership for an operation. Its provider calls and database work stop on failed renewal.
-func (self *EnclaveOrchestrator) own(ctx context.Context, ref EnclaveIncarnation, run func(context.Context, *enclaveLease) (*EnclaveRecord, error)) (*EnclaveRecord, error) {
-	if !ref.valid() {
-		return nil, ErrEnclaveInvalid
-	}
-	lease := &enclaveLease{
-		ref: ref, redis: self.redis, key: ComputeEnclaveRedisKey(ref.EnclaveId) + ":lease",
+// A nil lease with no error means another owner holds the key.
+func (self *EnclaveOrchestrator) tryLease(ctx context.Context, enclaveId sidecar.Id) (*enclaveRedisLease, error) {
+	lease := &enclaveRedisLease{
+		redis: self.redis, key: ComputeEnclaveRedisKey(enclaveId) + ":lease",
 		ttl: self.settings.LeaseLifetime,
 	}
 	if _, err := rand.Read(lease.value[:]); err != nil {
 		return nil, err
 	}
 	acquired, err := self.redis.SetIfAbsent(ctx, lease.key, lease.value[:], lease.ttl)
-	if err != nil || !acquired {
+	if err != nil {
 		return nil, errors.Join(ErrEnclaveLease, err)
 	}
-	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.LeaseRenewInterval)
-		defer cancel()
-		// If Redis is unavailable, the key expires on its own.
-		_, _ = self.redis.CompareAndDelete(releaseCtx, lease.key, lease.value[:])
-	}()
-	if err := self.store.claimFence(ctx, lease); err != nil {
-		return nil, err
+	if !acquired {
+		return nil, nil
 	}
+	return lease, nil
+}
 
+func (self *EnclaveOrchestrator) releaseLease(ctx context.Context, lease *enclaveRedisLease) {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.LeaseRenewInterval)
+	defer cancel()
+	// If Redis is unavailable, the key expires on its own.
+	_, _ = lease.redis.CompareAndDelete(releaseCtx, lease.key, lease.value[:])
+}
+
+func (self *EnclaveOrchestrator) renewLease(ctx context.Context, lease *enclaveRedisLease) (context.Context, func()) {
 	leaseCtx, cancel := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -78,10 +83,76 @@ func (self *EnclaveOrchestrator) own(ctx context.Context, ref EnclaveIncarnation
 			}
 		}
 	}()
-	defer func() {
+	return leaseCtx, func() {
 		cancel(nil)
 		<-done
-	}()
+	}
+}
+
+// Takes ownership for an operation. Its provider calls and database work stop on failed renewal.
+func (self *EnclaveOrchestrator) own(ctx context.Context, ref EnclaveIncarnation, run func(context.Context, *enclaveLease) (*EnclaveRecord, error)) (*EnclaveRecord, error) {
+	if !ref.valid() {
+		return nil, ErrEnclaveInvalid
+	}
+	redisLease, err := self.tryLease(ctx, ref.EnclaveId)
+	if err != nil {
+		return nil, err
+	}
+	if redisLease == nil {
+		return nil, ErrEnclaveLease
+	}
+	defer self.releaseLease(ctx, redisLease)
+	lease := &enclaveLease{ref: ref, enclaveRedisLease: redisLease}
+	if err := self.store.claimFence(ctx, lease); err != nil {
+		return nil, err
+	}
+	leaseCtx, stop := self.renewLease(ctx, redisLease)
+	defer stop()
 	record, err := run(leaseCtx, lease)
 	return record, errors.Join(err, context.Cause(leaseCtx))
+}
+
+type enclaveAccountingLease struct {
+	ref EnclaveIncarnation
+	*enclaveRedisLease
+	fence int64
+}
+
+// Runs an idempotent accounting operation using the committed window of a retained incarnation.
+// Lease loss can leave a BAL operation committed, so a retry needs the same operation identity.
+func (self *EnclaveOrchestrator) withRetainedAccounting(ctx context.Context, ref EnclaveIncarnation, run func(context.Context, EnclaveRunWindow) error) error {
+	if !ref.valid() || run == nil {
+		return ErrEnclaveInvalid
+	}
+	if _, err := self.retention.readRetainedFence(ctx, ref); err != nil {
+		return err
+	}
+	redisLease, err := self.tryLease(ctx, ref.EnclaveId)
+	if err != nil {
+		return err
+	}
+	if redisLease == nil {
+		return ErrEnclaveLease
+	}
+	defer self.releaseLease(ctx, redisLease)
+	lease := &enclaveAccountingLease{ref: ref, enclaveRedisLease: redisLease}
+	window, err := self.retention.claimAccountingFence(ctx, lease)
+	if err != nil {
+		return err
+	}
+	leaseCtx, stop := self.renewLease(ctx, redisLease)
+	defer stop()
+	if err := self.checkAccountingLease(leaseCtx, lease); err != nil {
+		return errors.Join(err, context.Cause(leaseCtx))
+	}
+	err = run(leaseCtx, window)
+	return errors.Join(err, self.checkAccountingLease(leaseCtx, lease), context.Cause(leaseCtx))
+}
+
+func (self *EnclaveOrchestrator) checkAccountingLease(ctx context.Context, lease *enclaveAccountingLease) error {
+	fence, err := self.retention.readRetainedFence(ctx, lease.ref)
+	if err != nil || fence <= 0 || fence != lease.fence {
+		return errors.Join(ErrEnclaveLease, err)
+	}
+	return lease.check(ctx)
 }

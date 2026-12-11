@@ -156,5 +156,27 @@ func (self *EnclaveOrchestrator) cleanup(ctx context.Context, lease *enclaveLeas
 // Removes an expired batch of already-removed incarnations and their events.
 func (self *EnclaveOrchestrator) SweepRemoved(ctx context.Context) (int64, error) {
 	before := self.clock.Now().UTC().Add(-self.settings.RemovedRetention)
-	return self.store.sweep(ctx, before, self.settings.SweepMaxCount)
+	refs, err := self.retention.expiredIncarnations(ctx, before, self.settings.SweepMaxCount)
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	for _, ref := range refs {
+		lease, err := self.tryLease(ctx, ref.EnclaveId)
+		if err != nil {
+			return count, err
+		}
+		if lease == nil {
+			continue
+		}
+		deleted, err := self.retention.sweep(ctx, ref, lease, before)
+		self.releaseLease(ctx, lease)
+		if err != nil {
+			return count, err
+		}
+		if deleted {
+			count++
+		}
+	}
+	return count, nil
 }

@@ -115,10 +115,6 @@ func (self *testEnclaveLifecycleStore) Read(ctx context.Context, ref EnclaveInca
 	return &copy, nil
 }
 
-func (self *testEnclaveLifecycleStore) sweep(context.Context, time.Time, int) (int64, error) {
-	return 0, nil
-}
-
 type testEnclaveLifecycleProvider struct {
 	ComputeProviderBase
 	state         ComputeVmState

@@ -6,6 +6,7 @@ package computeservice
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
@@ -412,6 +413,103 @@ func (self *EnclaveStore) claimFence(ctx context.Context, lease *enclaveLease) e
 	return err
 }
 
+// Reads the exact removed incarnation and its retained anchor together.
+func (self *EnclaveStore) readRetainedFence(ctx context.Context, ref EnclaveIncarnation) (int64, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return 0, err
+	}
+	var fence int64
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		var err error
+		fence, err = enclaveRetainedFenceQuery(ctx, conn, ref)
+		return err
+	}, operator.DbReadOnly, operator.DbRetryNone)
+	return fence, err
+}
+
+func enclaveRetainedFenceQuery(ctx context.Context, db operator.DbQuerier, ref EnclaveIncarnation) (int64, error) {
+	return enclaveFenceQuery(ctx, db, `
+		SELECT anchor.lease_fence
+		FROM compute_enclave AS target JOIN compute_enclave AS anchor
+			ON anchor.enclave_id = target.enclave_id AND anchor.incarnation = 1
+			AND anchor.network_id = target.network_id
+		WHERE target.enclave_id = $1 AND target.incarnation = $2 AND target.network_id = $3
+			AND target.removed_time IS NOT NULL AND anchor.removed_time IS NOT NULL
+			AND NOT EXISTS (
+				SELECT 1 FROM compute_enclave AS live
+				WHERE live.enclave_id = target.enclave_id AND live.removed_time IS NULL
+			)
+	`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId)
+}
+
+// Claims a removed incarnation's verified closed window under the anchor lock. The caller
+// uses the returned window after this transaction ends.
+func (self *EnclaveStore) claimAccountingFence(ctx context.Context, lease *enclaveAccountingLease) (EnclaveRunWindow, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return EnclaveRunWindow{}, err
+	}
+	ref := lease.ref
+	var fence int64
+	var window *EnclaveRunWindow
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		fence, err = enclaveAdvanceRemovedFence(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		if _, err := enclaveRetainedFenceQuery(ctx, tx, ref); err != nil {
+			return err
+		}
+		window, err = enclaveRunWindowQuery(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		switch window.State {
+		case enclaveStopped, enclaveFailed, enclaveDeleted:
+		default:
+			return ErrEnclaveConflict
+		}
+		if window.RunningFrom.IsZero() || window.RunningUntil.IsZero() {
+			return ErrEnclaveConflict
+		}
+		return lease.check(ctx)
+	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
+	if err != nil {
+		return EnclaveRunWindow{}, err
+	}
+	lease.fence = fence
+	return *window, nil
+}
+
+func enclaveAdvanceRemovedFence(ctx context.Context, tx operator.DbTx, ref EnclaveIncarnation) (int64, error) {
+	return enclaveFenceQuery(ctx, tx, `
+		UPDATE compute_enclave SET lease_fence = lease_fence + 1
+		WHERE enclave_id = $1 AND incarnation = 1 AND network_id = $2 AND removed_time IS NOT NULL
+		RETURNING lease_fence
+	`, ref.EnclaveId, ref.NetworkId)
+}
+
+func enclaveFenceQuery(ctx context.Context, db operator.DbQuerier, sql string, args ...any) (int64, error) {
+	rows, err := db.Query(ctx, sql, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+		return 0, ErrEnclaveNotFound
+	}
+	var fence int64
+	if err := rows.Scan(&fence); err != nil {
+		return 0, err
+	}
+	return fence, rows.Err()
+}
+
 // Holds the fence row while the callback runs. The transaction cannot retry an external dispatch.
 // The callback uses the supplied transaction for every write.
 func (self *EnclaveStore) withRecord(ctx context.Context, lease *enclaveLease, run func(operator.DbTx, *EnclaveRecord) error) (*EnclaveRecord, error) {
@@ -517,31 +615,107 @@ func (self *EnclaveStore) change(ctx context.Context, lease *enclaveLease, chang
 	})
 }
 
-// Deletes an expired batch of removed enclaves, with their incarnation events. A live lease's row is
-// skipped and the retention deadline is rechecked in the deleting transaction.
-func (self *EnclaveStore) sweep(ctx context.Context, before time.Time, limit int) (int64, error) {
+// Discovers removed candidates in retention order in a read-only snapshot.
+func (self *EnclaveStore) expiredIncarnations(ctx context.Context, before time.Time, limit int) ([]EnclaveIncarnation, error) {
 	db, err := self.env.Db()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	var count int64
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		result, err := tx.Exec(ctx, `WITH expired AS (
-			SELECT enclave_id, incarnation FROM compute_enclave AS candidate
-			WHERE removed_time <= $1 AND (incarnation > 1 OR NOT EXISTS (
+	var refs []EnclaveIncarnation
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		rows, err := conn.Query(ctx, `
+			SELECT candidate.network_id, candidate.enclave_id, candidate.incarnation
+			FROM compute_enclave AS candidate JOIN compute_enclave AS anchor
+				ON anchor.enclave_id = candidate.enclave_id AND anchor.incarnation = 1
+				AND anchor.network_id = candidate.network_id
+			WHERE candidate.removed_time <= $1 AND anchor.removed_time <= $1
+			AND NOT EXISTS (
+				SELECT 1 FROM compute_enclave AS live
+				WHERE live.enclave_id = candidate.enclave_id AND live.removed_time IS NULL
+			) AND (candidate.incarnation > 1 OR NOT EXISTS (
 				SELECT 1 FROM compute_enclave AS other
 				WHERE other.enclave_id = candidate.enclave_id AND other.incarnation > 1
 			))
-			ORDER BY removed_time, enclave_id, incarnation LIMIT $2 FOR UPDATE SKIP LOCKED
-		)
-		DELETE FROM compute_enclave USING expired
-		WHERE compute_enclave.enclave_id = expired.enclave_id AND compute_enclave.incarnation = expired.incarnation`, before, limit)
-		if err == nil {
-			count = result.RowsAffected
+			ORDER BY candidate.removed_time, candidate.enclave_id, candidate.incarnation LIMIT $2
+		`, before, limit)
+		if err != nil {
+			return err
 		}
-		return err
+		defer rows.Close()
+		for rows.Next() {
+			var ref EnclaveIncarnation
+			var incarnation int64
+			if err := rows.Scan(&ref.NetworkId, &ref.EnclaveId, &incarnation); err != nil {
+				return err
+			}
+			ref.Incarnation = uint64(incarnation)
+			if !ref.valid() {
+				return ErrEnclaveInvalid
+			}
+			refs = append(refs, ref)
+		}
+		return rows.Err()
+	}, operator.DbReadOnly, operator.DbRetryNone)
+	if err != nil {
+		return nil, err
+	}
+	return refs, nil
+}
+
+// Rechecks the candidate and its anchor after acquiring the enclave's lease. Deleting a child
+// leaves the anchor fence advanced. The anchor can be deleted once its last child is gone.
+func (self *EnclaveStore) sweep(ctx context.Context, ref EnclaveIncarnation, lease *enclaveRedisLease, before time.Time) (bool, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return false, err
+	}
+	var deleted bool
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		_, err := enclaveFenceQuery(ctx, tx, `
+			SELECT lease_fence FROM compute_enclave
+			WHERE enclave_id = $1 AND incarnation = 1 AND network_id = $2 AND removed_time <= $3
+			FOR UPDATE SKIP LOCKED
+		`, ref.EnclaveId, ref.NetworkId, before)
+		if errors.Is(err, ErrEnclaveNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := lease.check(ctx); err != nil {
+			return err
+		}
+		result, err := tx.Exec(ctx, `
+			WITH expired AS (
+				SELECT enclave_id, incarnation FROM compute_enclave AS candidate
+				WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3 AND removed_time <= $4
+				AND NOT EXISTS (
+					SELECT 1 FROM compute_enclave AS live
+					WHERE live.enclave_id = candidate.enclave_id AND live.removed_time IS NULL
+				) AND (candidate.incarnation > 1 OR NOT EXISTS (
+					SELECT 1 FROM compute_enclave AS other
+					WHERE other.enclave_id = candidate.enclave_id AND other.incarnation > 1
+				))
+				FOR UPDATE SKIP LOCKED
+			)
+			DELETE FROM compute_enclave USING expired
+			WHERE compute_enclave.enclave_id = expired.enclave_id AND compute_enclave.incarnation = expired.incarnation
+		`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, before)
+		if err != nil || result.RowsAffected == 0 {
+			return err
+		}
+		if ref.Incarnation > 1 {
+			if _, err := enclaveAdvanceRemovedFence(ctx, tx, ref); err != nil {
+				return err
+			}
+		}
+		if err := lease.check(ctx); err != nil {
+			return err
+		}
+		deleted = true
+		return nil
 	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
-	return count, err
+	return deleted && err == nil, err
 }
 
 // Appends a committed transition using the incarnation's sequence under its fence.

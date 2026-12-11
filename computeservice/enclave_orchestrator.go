@@ -96,12 +96,12 @@ type enclaveLifecycleStore interface {
 	claimFence(context.Context, *enclaveLease) error
 	change(context.Context, *enclaveLease, func(*EnclaveRecord) error) (*EnclaveRecord, error)
 	Read(context.Context, EnclaveIncarnation) (*EnclaveRecord, error)
-	sweep(context.Context, time.Time, int) (int64, error)
 }
 
 // Acts on authenticated, authorized broker work. Safe for concurrent use.
 type EnclaveOrchestrator struct {
 	store     enclaveLifecycleStore
+	retention *EnclaveStore
 	redis     sidecar.Redis
 	provider  ComputeProvider
 	firstHold EnclaveFirstHold
@@ -130,8 +130,9 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
+	store := NewEnclaveStore(args.Env)
 	return &EnclaveOrchestrator{
-		store: NewEnclaveStore(args.Env), redis: args.Redis, provider: args.Provider,
+		store: store, retention: store, redis: args.Redis, provider: args.Provider,
 		firstHold: args.FirstHold, clock: clock, settings: settings,
 	}, nil
 }
