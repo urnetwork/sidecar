@@ -170,17 +170,21 @@ func (self *GammaHotkeySigner) SignBtauth(ctx context.Context, provider ComputeP
 	if policy == nil || policy.Version == 0 || !policy.Current(now) || !binding.allows(policy, provider, request) {
 		return nil, self.refuse(GammaSignerPolicyRefused)
 	}
+	policyVersion := policy.Version
 	if !self.nonceCurrent(request.nonce, now) {
 		return nil, self.refuse(GammaSignerNonceRefused)
 	}
-	attemptedAt, taken := binding.takeAttempt(self.clock)
+	reservedAt, taken := binding.takeAttempt(self.clock)
 	if !taken {
 		return nil, self.refuse(GammaSignerRateLimited)
 	}
-	if !policy.Current(attemptedAt) {
+	// The policy may have changed while this request waited for its signing slot.
+	current := self.policy()
+	startedAt := self.clock.Now()
+	if current == nil || current.Version != policyVersion || !current.Current(startedAt) {
 		return nil, self.refuse(GammaSignerPolicyRefused)
 	}
-	if attemptedAt.Before(now) || !self.nonceCurrent(request.nonce, attemptedAt) {
+	if reservedAt.Before(now) || startedAt.Before(reservedAt) || !self.nonceCurrent(request.nonce, startedAt) {
 		return nil, self.refuse(GammaSignerNonceRefused)
 	}
 	if ctx.Err() != nil {
@@ -194,12 +198,12 @@ func (self *GammaHotkeySigner) SignBtauth(ctx context.Context, provider ComputeP
 		return nil, self.refuse(GammaSignerBackendFailed)
 	}
 	// A backend may take long enough for the policy or nonce to expire while it signs.
-	current := self.policy()
-	finished := self.clock.Now()
-	if current == nil || current.Version != policy.Version || !current.Current(finished) {
+	current = self.policy()
+	finishedAt := self.clock.Now()
+	if current == nil || current.Version != policyVersion || !current.Current(finishedAt) {
 		return nil, self.refuse(GammaSignerPolicyRefused)
 	}
-	if finished.Before(attemptedAt) || !self.nonceCurrent(request.nonce, finished) {
+	if finishedAt.Before(startedAt) || !self.nonceCurrent(request.nonce, finishedAt) {
 		return nil, self.refuse(GammaSignerNonceRefused)
 	}
 	if ctx.Err() != nil {

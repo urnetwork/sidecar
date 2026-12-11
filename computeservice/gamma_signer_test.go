@@ -267,6 +267,51 @@ func TestSignerGammaConcurrentCap(t *testing.T) {
 	}
 }
 
+func TestSignerGammaPolicyRotatesBeforeBackend(t *testing.T) {
+	fixture := newTestGammaSignerFixture(t)
+	provider := ComputeProviderIdEngy
+	message := fixture.message(t, provider, fixture.clock.Now())
+	nextPolicy := *fixture.policy
+	nextPolicy.Version++
+	var latest atomic.Pointer[sidecar.ComputePolicy]
+	latest.Store(fixture.policy)
+	initialRead := make(chan struct{})
+	var firstRead sync.Once
+	fixture.args.Policy = func() *sidecar.ComputePolicy {
+		policy := latest.Load()
+		firstRead.Do(func() { close(initialRead) })
+		return policy
+	}
+	signer := fixture.signer(t)
+	binding := signer.provider(provider)
+	type result struct {
+		signature []byte
+		err       error
+	}
+	done := make(chan result, 1)
+	binding.lock.Lock()
+	go func() {
+		signature, err := signer.SignBtauth(context.Background(), provider, message)
+		done <- result{signature: signature, err: err}
+	}()
+	select {
+	case <-initialRead:
+		latest.Store(&nextPolicy)
+	case early := <-done:
+		binding.lock.Unlock()
+		t.Fatalf("signing finished before reading policy: %v", early.err)
+	}
+	binding.lock.Unlock()
+	got := <-done
+	if len(binding.attempts) != 1 {
+		t.Fatal("the policy recheck did not follow a signing slot reservation")
+	}
+	if got.signature != nil || !errors.Is(got.err, GammaSignerPolicyRefused) ||
+		signer.RefusalCount(GammaSignerPolicyRefused) != 1 || fixture.calls.Load() != 0 {
+		t.Fatalf("a superseded policy reached the backend or returned the wrong result: %v", got.err)
+	}
+}
+
 func TestSignerGammaNonceAndPolicyAtCompletion(t *testing.T) {
 	fixture := newTestGammaSignerFixture(t)
 	provider := ComputeProviderIdEngy
@@ -288,6 +333,58 @@ func TestSignerGammaNonceAndPolicyAtCompletion(t *testing.T) {
 	requireGammaSignerRefusal(t, signer, provider, fixture.message(t, provider, now), GammaSignerPolicyRefused)
 	if fixture.calls.Load() != 1 {
 		t.Fatal("a fresh nonce did not reach the backend before the policy changed")
+	}
+}
+
+func TestSignerGammaRejectsBackendResult(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		finish func(*testGammaSignerFixture, context.CancelFunc, []byte) []byte
+		want   GammaSignerRefusal
+	}{
+		{
+			name: "policy expires during signing",
+			finish: func(fixture *testGammaSignerFixture, _ context.CancelFunc, signature []byte) []byte {
+				fixture.clock.Advance(time.Millisecond)
+				return signature
+			},
+			want: GammaSignerPolicyRefused,
+		},
+		{
+			name: "request canceled during signing",
+			finish: func(_ *testGammaSignerFixture, cancel context.CancelFunc, signature []byte) []byte {
+				cancel()
+				return signature
+			},
+			want: GammaSignerCanceled,
+		},
+		{
+			name: "backend reports success with a short signature",
+			finish: func(_ *testGammaSignerFixture, _ context.CancelFunc, signature []byte) []byte {
+				return signature[:len(signature)-1]
+			},
+			want: GammaSignerBackendFailed,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newTestGammaSignerFixture(t)
+			fixture.policy.NotAfterMs = fixture.clock.Now().Add(time.Millisecond).UnixMilli()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			provider := ComputeProviderIdEngy
+			binding := fixture.args.Bindings[provider]
+			originalSign := binding.Sign
+			binding.Sign = func(ctx context.Context, message []byte) ([]byte, error) {
+				signature, err := originalSign(ctx, message)
+				return test.finish(fixture, cancel, signature), err
+			}
+			fixture.args.Bindings[provider] = binding
+			signer := fixture.signer(t)
+			signature, err := signer.SignBtauth(ctx, provider, fixture.message(t, provider, fixture.clock.Now()))
+			if signature != nil || !errors.Is(err, test.want) || signer.RefusalCount(test.want) != 1 || fixture.calls.Load() != 1 {
+				t.Fatalf("backend result did not refuse as %v: %v", test.want, err)
+			}
+		})
 	}
 }
 
