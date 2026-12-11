@@ -261,6 +261,17 @@ func (self *ComputeNetworkDisclosureReview) ackWithWriterLock(ctx context.Contex
 	actor.writer = scoped
 	actor.now = self.scope.host.clock.Now()
 	actor.sign = func(body []byte) (*bridge.Signed, error) {
+		// A push can advance the ref before its BASE reaches the enrollment's verified config.
+		if err := check(); err != nil {
+			return nil, err
+		}
+		head, version, chain, err := writer.args.Heads.CurrentConfigHead(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if head == nil || version != actor.tip.Version || chain != actor.tip.Chain {
+			return nil, fmt.Errorf("%w: the reviewed config head changed", ErrDisclosureChanged)
+		}
 		return signNetworkDisclosureAs(identity, check, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, func() (*bridge.Signed, error) {
 			return self.actor.sign(body)
 		})

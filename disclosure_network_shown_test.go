@@ -447,6 +447,41 @@ func TestNetworkDisclosureReviewReplacesUnverifiedNewerAck(t *testing.T) {
 	world.assertRecorded(shown, false)
 }
 
+// A newer acknowledgment may commit to the ref after the review opens and before BASE follows it.
+func TestNetworkDisclosureReviewRefusesNewerAckCommittedBeforeSigning(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	world.showVersionFour()
+	newer := ComputeDisclosureShown{Id: "inference:directtest", Version: 5, Locale: "en"}
+	review, shown := world.open(newer.Id, "en")
+	if shown.Version != 4 {
+		t.Fatalf("the older displayed text version was %d", shown.Version)
+	}
+	base := world.net.log.State().Base()
+	world.ref.tip.Head = world.headWithAcknowledgment(newer, false, true)
+	world.ref.tip.Version++
+	world.ref.tip.Chain = sha256.Sum256([]byte("newer acknowledgment commits before confirmation"))
+	if err := review.Current(t.Context()); err != nil {
+		t.Fatalf("the review's enrollment and BASE must still look current: %v", err)
+	}
+	acknowledgmentSignatures := 0
+	sign := review.actor.sign
+	review.actor.sign = func(body []byte) (*bridge.Signed, error) {
+		acknowledgmentSignatures++
+		return sign(body)
+	}
+	pin, err := review.AckShown(t.Context(), shown, SidecarActConfirmed, func() bool { return true })
+	if acknowledgmentSignatures != 0 {
+		t.Errorf("the stale acknowledgment reached its signer %d times", acknowledgmentSignatures)
+	}
+	if pin != nil || !errors.Is(err, ErrDisclosureChanged) {
+		t.Errorf("confirmation on a moved ref returned %v, %v", pin, err)
+	}
+	if world.ref.prepared != 0 || world.ref.committed != nil || world.transport.requestCount() != 0 || world.net.log.State().Base() != base {
+		t.Fatal("the stale acknowledgment prepared an edit or changed the verified BASE")
+	}
+	world.assertRecorded(newer, false)
+}
+
 // The signed exact-head comparison preserves an acknowledgment that wins the ref while an earlier push starts.
 func TestNetworkDisclosureReviewKeepsNewerAckCommittedAtPush(t *testing.T) {
 	world := newTestNetworkDisclosureReview(t, false)
