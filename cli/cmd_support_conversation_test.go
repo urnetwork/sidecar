@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -78,4 +79,160 @@ func TestUrSupportStateReadsTheHostedClientsReleaseGate(t *testing.T) {
 		return
 	}
 	t.Fatal("support.state is not registered")
+}
+
+// A network support policy for the hosted client's control-method fixture.
+type testUrSupportNetwork sidecar.SupportNetworkSettings
+
+// Reads the fixture's network policy.
+func (self *testUrSupportNetwork) SupportNetwork() (*sidecar.SupportNetworkSettings, error) {
+	return (*sidecar.SupportNetworkSettings)(self), nil
+}
+
+// The daemon serves the hosted client's settings and passive wake as network-scoped reads.
+func TestUrSupportSettingsAndPassiveWakeUseTheHostedClient(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	running := world.host(world.networks[0], nil)
+	client, err := running.Support()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetSources(&sidecar.SupportSources{
+		Network: &testUrSupportNetwork{Egress: sidecar.SupportEgressOn, Agents: true},
+	})
+	if err := client.SetPersonKey(&sidecar.SupportPersonKey{Agents: false, AgentLogs: true}); err != nil {
+		t.Fatal(err)
+	}
+	methods := map[string]*sidecar.DaemonMethod{}
+	for _, method := range urDaemonMethods("default", &testUrDaemonTarget{}, osKeyStoreKeyFile, nil) {
+		methods[method.Name] = method
+	}
+	for _, name := range []string{urMethodSupportSettings, urMethodSupportWake} {
+		if method := methods[name]; method == nil || !method.Network || method.Confirm {
+			t.Fatalf("%s registration = %+v", name, method)
+		}
+	}
+	call := &sidecar.DaemonCall{Sidecar: running}
+	settings, err := methods[urMethodSupportSettings].Handler(world.ctx, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(encoded); got != `{"agents":false,"agent_logs":true,"network_agents":true,"network_logs":false}` {
+		t.Fatalf("support.settings: %s", got)
+	}
+	wake, err := methods[urMethodSupportWake].Handler(world.ctx, call)
+	want := sidecar.SupportWakeView{Code: sidecar.SupportStateReleaseOff, Message: sidecar.ErrSupportUnavailable.Error()}
+	if got, ok := wake.(*sidecar.SupportWakeView); err != nil || !ok || got == nil || *got != want {
+		t.Fatalf("support.wake = %+v, %v, want %+v", wake, err, want)
+	}
+}
+
+// support.state_watch, the apps' long poll, answers the hosted client's change at once to a caller with none, once the
+// revision moves to a caller with the last, and unmoved when the caller's session ends first.
+func TestUrSupportStateWatchLongPollsTheHostedClient(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	running := world.host(world.networks[0], nil)
+	client, err := running.Support()
+	if err != nil {
+		t.Fatal(err)
+	}
+	methods := map[string]*sidecar.DaemonMethod{}
+	for _, method := range urDaemonMethods("default", &testUrDaemonTarget{}, osKeyStoreKeyFile, nil) {
+		methods[method.Name] = method
+	}
+	method := methods[urMethodSupportStateWatch]
+	if method == nil || !method.Network || method.Confirm {
+		t.Fatalf("support.state_watch registration = %+v", method)
+	}
+	// the call alone, so a goroutine may make it
+	call := func(revision uint64, sessionDone <-chan struct{}) (any, error) {
+		params, err := json.Marshal(map[string]uint64{"revision": revision})
+		if err != nil {
+			return nil, err
+		}
+		return method.Handler(world.ctx, &sidecar.DaemonCall{Sidecar: running, Params: params, SessionDone: sessionDone})
+	}
+	check := func(revision uint64, answer any, err error) *sidecar.SupportStateChange {
+		t.Helper()
+		change, ok := answer.(*sidecar.SupportStateChange)
+		if err != nil || !ok || change == nil {
+			t.Fatalf("support.state_watch after %d: %+v, %v", revision, answer, err)
+		}
+		return change
+	}
+	poll := func(revision uint64, sessionDone <-chan struct{}) *sidecar.SupportStateChange {
+		t.Helper()
+		answer, err := call(revision, sessionDone)
+		return check(revision, answer, err)
+	}
+	first := poll(0, nil)
+	encoded, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Revision == 0 || !strings.Contains(string(encoded), `"state":{"v":1,"open":false,"reason":"release_off","reached":false,"reached_at_ms":0}`) {
+		t.Fatalf("the first poll: %s", encoded)
+	}
+	type polledAnswer struct {
+		answer any
+		err    error
+	}
+	polled := make(chan polledAnswer, 1)
+	go func() {
+		answer, err := call(first.Revision, nil)
+		polled <- polledAnswer{answer: answer, err: err}
+	}()
+	if err := client.SetPersonKey(&sidecar.SupportPersonKey{Agents: false, AgentLogs: false}); err != nil {
+		t.Fatal(err)
+	}
+	var moved *sidecar.SupportStateChange
+	select {
+	case answered := <-polled:
+		moved = check(first.Revision, answered.answer, answered.err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the poll never answered the change")
+	}
+	if moved.Revision == first.Revision || moved.Settings == nil || moved.Settings.Agents || moved.Settings.AgentLogs {
+		t.Fatalf("the poll answered %+v %+v", moved, moved.Settings)
+	}
+	ended := make(chan struct{})
+	close(ended)
+	if unmoved := poll(moved.Revision, ended); unmoved.Revision != moved.Revision {
+		t.Fatalf("a poll whose session ended answered %+v", unmoved)
+	}
+}
+
+// With the release's switch off a harness process's message and report are refused release_off, State's reason, as a
+// reply carrying the code, the words ur prints and the fields the apps read, never as the call's error.
+func TestUrSupportAgentSendAndReportAnswerReleaseOff(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	running := world.host(world.networks[0], nil)
+	methods := map[string]*sidecar.DaemonMethod{}
+	for _, method := range urDaemonMethods("default", &testUrDaemonTarget{}, osKeyStoreKeyFile, nil) {
+		methods[method.Name] = method
+	}
+	want := `{"refusal":"release_off","detail":"support is not available in this release: reach support through the app's form",` +
+		`"refused":{"code":"release_off","reason":"release_off"}}`
+	for name, params := range map[string]string{
+		urMethodSupportAgentSend:   `{"text":"the build fails"}`,
+		urMethodSupportAgentReport: `{"code":"support.token_failed"}`,
+	} {
+		answer, err := methods[name].Handler(world.ctx, &sidecar.DaemonCall{Sidecar: running, Params: json.RawMessage(params)})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		encoded, err := json.Marshal(answer)
+		if err != nil || string(encoded) != want {
+			t.Fatalf("%s answered %s, %v", name, encoded, err)
+		}
+		reply := &urSupportSendReply{}
+		if err := json.Unmarshal(encoded, reply); err != nil || reply.Refusal != string(sidecar.SupportRefusalReleaseOff) ||
+			reply.Detail != sidecar.ErrSupportUnavailable.Error() {
+			t.Fatalf("%s's reply as ur reads it: %+v, %v", name, reply, err)
+		}
+	}
 }

@@ -54,13 +54,18 @@ func (self *testUrHarnessConsoleInput) checkIntents(t *testing.T, want ...urHarn
 
 // Holds each printable scalar, key and paste until complete across all read partitions.
 func TestUrHarnessConsoleInputIsIndependentOfReadBoundaries(t *testing.T) {
-	pasted := "界\r\n/guide\rX\t\x03\x04"
-	stream := "a界e\u0301\x1b[D\x1bOC\x1b[5~\x1b[6~\x1b\r\n\x1b[200~" + pasted + urHarnessPasteEnd + "\r\n"
+	pasted := "界\r\n/guide\rX\t\x03\x04\x08\x7f\x1b[3~"
+	stream := "\x1b[3~a界e\u0301X\x7fY\x08\x1b[D\x1bOC\x1b[5~\x1b[6~\x1b\r\n\x1b[200~" + pasted + urHarnessPasteEnd + "\r\n"
 	wantEvents := []urHarnessConsoleInputEvent{
+		{key: urHarnessKeyDelete},
 		{key: urHarnessKeyText, text: "a"},
 		{key: urHarnessKeyText, text: "界"},
 		{key: urHarnessKeyText, text: "e"},
 		{key: urHarnessKeyText, text: "\u0301"},
+		{key: urHarnessKeyText, text: "X"},
+		{key: urHarnessKeyBackspace},
+		{key: urHarnessKeyText, text: "Y"},
+		{key: urHarnessKeyBackspace},
 		{key: urHarnessKeyLeft},
 		{key: urHarnessKeyRight},
 		{key: urHarnessKeyPageUp},
@@ -69,11 +74,11 @@ func TestUrHarnessConsoleInputIsIndependentOfReadBoundaries(t *testing.T) {
 		{key: urHarnessKeyPaste, text: pasted},
 		{key: urHarnessKeyEnter},
 	}
-	wantDraft := "a界e\u0301\n界\n/guide\nX Z"
+	wantDraft := "a界e\u0301\n界\n/guide\nX [3~Z"
 	wantCursor := utf8.RuneCountInString(wantDraft) - 1
 
 	check := func(parts []string) {
-		setup := newTestUrHarnessConsoleInput("Z", 0, 128)
+		setup := newTestUrHarnessConsoleInput("先Z", 0, 128)
 		var events []urHarnessConsoleInputEvent
 		for _, part := range parts {
 			setup.decoder.feed([]byte(part), func(event *urHarnessConsoleInputEvent) {
@@ -173,24 +178,25 @@ func TestUrHarnessConsoleInputExpiresOnlyCurrentEscape(t *testing.T) {
 
 // Unsupported control strings and overlong sequences consume their own payload before valid input resumes.
 func TestUrHarnessConsoleInputConsumesUnsupportedControls(t *testing.T) {
-	setup := newTestUrHarnessConsoleInput("held", 4, 8)
+	setup := newTestUrHarnessConsoleInput("held", 2, 8)
 	parts := []string{
-		"\x1b", "]caption", "\r\x04\x03", "\x1b", "\\",
+		"\x1b", "]caption", "\r\x04\x03\x08\x7f\x1b[3~", "\x1b", "\\",
 		"\x1bPdevice", "\x07\r\x04\x03", "\x1b", "\\",
-		"\x1b[", strings.Repeat("1;", 4096), "\r\x04", "x",
+		"\x1b[", strings.Repeat("1;", 4096), "\r\x04\x08\x7f", "x",
 		"\x9dmore", "\r\x04\x03", "\x9c",
+		"\x1bO3~", "\x9b3~", "\u009b3~", "\x1b[3;2~", "\x1b[1\x1b[3~",
 	}
 	for i, part := range parts {
 		setup.feed(part)
-		if setup.view.frame.draft != "held" || setup.view.frame.draftCursor != 4 || setup.decoder.lifetime.closed || len(setup.intents) != 0 {
+		if setup.view.frame.draft != "held" || setup.view.frame.draftCursor != 2 || setup.decoder.lifetime.closed || len(setup.intents) != 0 {
 			t.Fatalf("unsupported control part %d affected the view", i)
 		}
 	}
 	setup.feed("!\r")
-	if setup.view.frame.draft != "held!" {
+	if setup.view.frame.draft != "he!ld" {
 		t.Fatalf("fresh input left draft %q", setup.view.frame.draft)
 	}
-	setup.checkIntents(t, urHarnessConsoleIntent{kind: urHarnessIntentPrompt, text: "held!", cursor: 5})
+	setup.checkIntents(t, urHarnessConsoleIntent{kind: urHarnessIntentPrompt, text: "he!ld", cursor: 3})
 }
 
 // Recognizes raw and encoded C1 terminators only at the boundary of the corresponding encoding.
@@ -267,6 +273,7 @@ func TestUrHarnessConsoleInputClosesPartialFrames(t *testing.T) {
 	for _, complete := range []string{
 		"\x1b[200~界\r\n\x03\x04" + urHarnessPasteEnd,
 		"\x1b[D",
+		"\x1b[3~",
 		"界",
 		"\x1b]name\r\x04\x1b\\",
 	} {
@@ -284,6 +291,92 @@ func TestUrHarnessConsoleInputClosesPartialFrames(t *testing.T) {
 			}
 			setup.checkIntents(t)
 		}
+	}
+}
+
+// Edits either side of the rune cursor in the prompt and full-screen editor.
+func TestUrHarnessConsoleInputDeletesDraftRunes(t *testing.T) {
+	for _, focus := range []urHarnessConsoleFocus{urHarnessFocusPrompt, urHarnessFocusEditor} {
+		for _, c := range []struct {
+			draft      string
+			cursor     int
+			keys       string
+			wantDraft  string
+			wantCursor int
+		}{
+			{draft: "a界𝄞z", cursor: 2, keys: "\x7f", wantDraft: "a𝄞z", wantCursor: 1},
+			{draft: "a界𝄞z", cursor: 2, keys: "\x1b[3~", wantDraft: "a界z", wantCursor: 2},
+			{draft: "a界\nz", cursor: 3, keys: "\x08", wantDraft: "a界z", wantCursor: 2},
+			{draft: "e\u0301z", cursor: 1, keys: "\x1b[3~", wantDraft: "ez", wantCursor: 1},
+			{draft: "界", cursor: 0, keys: "\x08", wantDraft: "界", wantCursor: 0},
+			{draft: "界", cursor: 1, keys: "\x1b[3~", wantDraft: "界", wantCursor: 1},
+			{keys: "\x7f\x1b[3~"},
+		} {
+			setup := newTestUrHarnessConsoleInput(c.draft, c.cursor, 8)
+			if focus == urHarnessFocusEditor {
+				setup.feed("\x07")
+			}
+			setup.feed(c.keys)
+			if setup.view.focus != focus || setup.view.frame.draft != c.wantDraft || setup.view.frame.draftCursor != c.wantCursor {
+				t.Fatalf("focus %d with %q at %d and keys %q gave %+v", focus, c.draft, c.cursor, c.keys, setup.view)
+			}
+			setup.checkIntents(t)
+			if focus == urHarnessFocusEditor {
+				setup.feed("\x1b")
+				setup.decoder.expireEscape(setup.decoder.escape, setup.receive)
+			}
+			setup.feed("\t")
+			setup.checkIntents(t, urHarnessConsoleIntent{kind: urHarnessIntentComplete, text: c.wantDraft, cursor: c.wantCursor})
+		}
+	}
+}
+
+// Backspace requests the shortened query and clears the selection while keeping the draft.
+func TestUrHarnessConsoleInputBackspaceRefinesSearch(t *testing.T) {
+	setup := newTestUrHarnessConsoleInput("held界", 2, 8)
+	view := &setup.view
+	setup.feed("\x12a界")
+	setup.checkIntents(t,
+		urHarnessConsoleIntent{kind: urHarnessIntentSearch},
+		urHarnessConsoleIntent{kind: urHarnessIntentSearch, text: "a"},
+		urHarnessConsoleIntent{kind: urHarnessIntentSearch, text: "a界"},
+	)
+	choice := urHarnessConsoleChoiceId{subject: "run", choice: "match"}
+	view.search = urHarnessConsoleSearchResults{
+		query: "a界",
+		rows:  []urHarnessConsoleChoice{{id: choice, text: "matched prompt"}},
+	}
+	setup.feed("\x1b[B\x1b[3~")
+	if view.query != "a界" || view.selection != choice {
+		t.Fatalf("forward Delete at the end of the query gave %+v", view)
+	}
+	setup.checkIntents(t)
+	setup.feed("\x7f")
+	setup.checkIntents(t, urHarnessConsoleIntent{kind: urHarnessIntentSearch, text: "a"})
+	if view.query != "a" || view.selection != (urHarnessConsoleChoiceId{}) {
+		t.Fatalf("Backspace left the wrong query or result selection %+v", view)
+	}
+	setup.feed("\x1b[B\r\x08\x7f\x1b[3~")
+	setup.checkIntents(t, urHarnessConsoleIntent{kind: urHarnessIntentSearch})
+	if view.focus != urHarnessFocusSearch || view.query != "" || view.selection != (urHarnessConsoleChoiceId{}) ||
+		view.frame.draft != "held界" || view.frame.draftCursor != 2 {
+		t.Fatalf("deleting the search query gave %+v", view)
+	}
+}
+
+// Deletion keeps the draft and selection while focus is on a read-only region.
+func TestUrHarnessConsoleInputKeepsDraftInReadOnlyFocus(t *testing.T) {
+	for _, focus := range []urHarnessConsoleFocus{urHarnessFocusHistory, urHarnessFocusPills, urHarnessFocusTakeover} {
+		setup := newTestUrHarnessConsoleInput("a界z", 1, 8)
+		view := &setup.view
+		view.focus = focus
+		view.selection = urHarnessConsoleChoiceId{subject: "console", choice: "highlighted"}
+		selection := view.selection
+		setup.feed("\x7f\x08\x1b[3~")
+		if view.focus != focus || view.selection != selection || view.frame.draft != "a界z" || view.frame.draftCursor != 1 {
+			t.Fatalf("deletion in focus %d gave %+v", focus, view)
+		}
+		setup.checkIntents(t)
 	}
 }
 
