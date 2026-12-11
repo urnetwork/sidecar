@@ -57,8 +57,10 @@ func (self *Sidecar) OpenPersonalComputeDisclosureReview(ctx context.Context, ar
 		return nil, nil, err
 	}
 	identity := scope.owner.identity
+	// The replica keeps its admitted signing identity across child client rotation. Its active identity is the
+	// current committed enrollment used for EVS plans, including the new client ID and generation.
 	if identity.NetworkId != args.NetworkId || identity.Generation != args.Generation ||
-		!connectionStatusIdentityMatches(identity, &scope.owner.replica.identity) {
+		!connectionStatusIdentityMatches(identity, scope.owner.replica.activeIdentity()) {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	component, err := self.computeDisclosures()

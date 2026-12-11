@@ -138,13 +138,6 @@ func TestPersonalDisclosureReviewAcknowledgesTheOrdinaryMembersExactText(t *test
 	if review, list, err := world.core.OpenPersonalComputeDisclosureReview(ctx, args); review != nil || list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("another enrollment generation opened the review: %v", err)
 	}
-	replica := world.core.MemberReplica()
-	replica.identity.Generation--
-	review, list, err := world.core.OpenPersonalComputeDisclosureReview(ctx, world.args("de-DE"))
-	replica.identity.Generation++
-	if review != nil || list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
-		t.Fatalf("a replica from an earlier enrollment opened the review: %v", err)
-	}
 	review, shown := world.open(t, "de-DE")
 	if shown.Locale != "de" {
 		t.Fatalf("the requested locale did not choose the signed translation: %s", shown.Locale)
@@ -166,6 +159,75 @@ func TestPersonalDisclosureReviewAcknowledgesTheOrdinaryMembersExactText(t *test
 	config, err := review.store.readAt(ctx, review.place)
 	if err != nil || readComputeDisclosureAcks(config).Versions[shown.Id] != shown.Version || len(world.server.postedStatements) != 1 {
 		t.Fatalf("the member's vault did not record the version: %v", err)
+	}
+}
+
+func TestPersonalDisclosureReviewReopensAfterSameDeviceClientRotation(t *testing.T) {
+	world := newTestPersonalDisclosureWorld(t)
+	ctx := t.Context()
+	old, shown := world.open(t, "en")
+	core := world.core
+	replica := core.MemberReplica()
+	identity := core.Identity()
+	secrets := core.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace)
+	record, err := loadSidecarIdentity(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer record.keys.erase()
+	keys := &sidecarIdentityKeys{
+		identitySeed: record.keys.identitySeed, clientKeySeed: testConfigDeviceKey("replacement disclosure client").Seed(),
+	}
+	defer keys.erase()
+	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, ClientId: NewId(),
+		Generation: identity.Generation + 1, IssuedAt: core.clock.Now(),
+	}, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := persistSidecarIdentity(secrets, keys, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok := core.networkRecordOf(identity.NetworkId)
+	if !ok {
+		t.Fatal("the fixture lost its original network row")
+	}
+	row.ClientId, row.Generation, row.Child = next.ClientId, next.Generation, true
+	if err := core.instance.RecordNetwork(row); err != nil {
+		t.Fatal(err)
+	}
+	core.generationRefused(identity.Generation)
+	core.generation.cancel()
+	core.generation = nil
+	if err := core.adoptIdentity(secrets); err != nil {
+		t.Fatal(err)
+	}
+	reused, err := core.OpenMemberReplica(ctx)
+	if err != nil || reused != replica || reused.identity.Generation != identity.Generation ||
+		!connectionStatusIdentityMatches(reused.activeIdentity(), next) {
+		t.Fatalf("the original replica did not adopt the new active client: %v", err)
+	}
+	if err := old.OpenShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("the original client could still mark the text opened: %v", err)
+	}
+	if err := old.AckShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("the original client could still acknowledge the text: %v", err)
+	}
+	if len(world.server.postedStatements) != 0 {
+		t.Fatal("the ended client submitted an acknowledgment")
+	}
+	fresh, current := world.open(t, "en")
+	if err := fresh.AckShown(ctx, current, SidecarActConfirmed); err != nil {
+		t.Fatalf("the new client could not acknowledge the current text: %v", err)
+	}
+	if len(world.server.postedStatements) != 1 {
+		t.Fatal("the new client did not make one write")
+	}
+	statement, err := ParseEvsStatement(world.server.postedStatements[0])
+	if err != nil || Id(statement.Push.GetClientId()) != next.ClientId {
+		t.Fatalf("the acknowledgment did not use the new client: %v", err)
 	}
 }
 
