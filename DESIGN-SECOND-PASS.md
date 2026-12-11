@@ -52,6 +52,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 16 | [Direct-call overruns: charged to the network, the person asked, and watched](#16-direct-call-overruns-charged-to-the-network-the-person-asked-and-watched-co-103-co-104) | CO-103, CO-104, UI-52, CO-106 | 2026-12-09 | DESIGN-COMPUTE.md: a new §44, 72 edits across the front matter, §2, §6, §9, §14 to §19 and Appendices A to I, and 1 to Appendix K; DESIGN-UI.md: 7 edits, T60 among them; INTEGRATION.md section 10: OVR-1 to OVR-10, with MODEL-3 and PAY-4 changed at the fold; server's inference dashboard and overrun signal. It folds in after entry 15 and changes two earlier owner positions by the owner's own words, the budget caps and the second-mismatch refusal (CO-103, CO-104). The owner decided its one question: it is built in the second pass (CO-106), so until then M12b builds the absorption the current design describes | decided |
 | 17 | [Linux updates: `ur` checks the signed sums and updates itself](#17-linux-updates-ur-checks-the-signed-sums-and-updates-itself-co-105) | CO-105, CO-107 | 2026-12-09 | DESIGN-COMPUTE.md: a new §45, 34 edits across the front matter, §2, §11, §18, §19, §38 and Appendices A to H, and 1 to Appendix K; DESIGN.md: 23 edits, Q-REPO-6 decided, §2.8's EX7, ext-11 and a new ext-17, and §4.10's packages, paths and release integrity among them; DESIGN-DEFER.md: apt and yum repositories Later; DESIGN-UI.md: 3 edits, CN21 among them; INTEGRATION.md section 10: UPD-1 to UPD-13, with no existing test changed. It folds in after entry 16 and changes one earlier owner position, the rule that design changes land after the current design, by the owner's answer to its question: it is built before the merge with DESIGN's M6 (CO-107) | decided; blocks the current build: built before the merge |
 | 18 | [Google AI plans: the person's own Antigravity, run by sidecar](#18-google-ai-plans-the-persons-own-antigravity-run-by-sidecar-co-108) | CO-108, CO-109 | 2026-12-10 | DESIGN-COMPUTE.md: a new §46, 56 edits across the front matter, §2, §6 to §8, §15, §16, §18, §19, §30, §40, §43 and Appendices A to I, and 5 to Appendix K; DESIGN-UI.md: 11 edits, T61 among them; INTEGRATION.md section 10: GPLAN-1 to GPLAN-10, with SITE-7 changed at the fold; its notes in research_notes/Google plan login/ and its report in design/reports/Google plan login.md. It folds in after entry 17 and changes three earlier owner positions, two by the owner's answer to its question (CO-109) and one as the designer reads CO-108. The owner decided its one question, which route ships, with the recommended option: the person's own Antigravity, run by sidecar, since Google's terms bar a login held like ChatGPT's and Grok's (CO-109) | decided |
+| 19 | [Block Wizard: clean up Burner's inbox, one sender at a time](#19-block-wizard-clean-up-burners-inbox-one-sender-at-a-time-co-110) | CO-110, CO-111 | 2026-12-10 | DESIGN.md: a new §15.9.2, and 25 edits across the front matter, §8, §15, §16, §18 and Appendices A and B; DESIGN-COMPUTE.md: 3 edits to the owner statements and Appendix F, and 4 rows to Appendix K; DESIGN-UI.md: 9 edits, among them UI-53 and B23 to B26; INTEGRATION.md section 10: BW-1 to BW-16; its notes in research_notes/Block Wizard/ and its report in design/reports/Block Wizard.md. It folds in after entry 18 and changes no earlier owner position. The owner decided its one question, whether blocking a person bounces their mail, with "Bounce everyone": every block is refused, a person's included (CO-111) | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -41377,3 +41378,1418 @@ uninstall script's part, gates the second pass with entry 8. No test already in 
 joined on 2026-12-10 for CO-108, Google AI plans through the person's own Antigravity, run by sidecar: GPLAN-1 to
 GPLAN-10, which gate the second pass, after UPD-12. They follow the owner's answer on the route, the person's own
 Antigravity run by sidecar (CO-109). SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+
+## 19. Block Wizard: clean up Burner's inbox, one sender at a time (CO-110)
+
+### The owner's words
+
+On 2026-12-10 the owner asked for a cleanup flow in Burner:
+
+> CO-110: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced. explore the update in DESIGN-SECOND-PASS.md" (2026-12-10)
+
+The owner re-sent the request the same day, adding its name at the end:
+
+> CO-110, re-sent: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced. explore the update in DESIGN-SECOND-PASS.md call it "Block Wizard"" (2026-12-10)
+
+> UI-53: CO-110's first sentence and its name, for the apps: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender?" and "call it "Block Wizard"" (2026-12-10)
+
+The owner answered the entry's one owner question the same day:
+
+> CO-111: Answered entry 19's owner question (2026-12-10): Q-BW-1, asked "Block Wizard: you asked that blocked senders bounce, and lists, companies and spam will. But when someone blocks a person (an ex, a harasser), the bounce tells that person they're blocked and invites a new address. No large mail provider bounces a person's own block: Gmail, Outlook, Yahoo, Apple Mail, Fastmail, Proton and Tuta all keep it quiet. What should blocking a person do?": "Bounce everyone". The option read: "Your rule as given: every block, people included, is refused with the same neutral text, and the sender's own server tells them it wasn't delivered." The options not chosen were "Quiet for people (Recommended)", which read "Their mail goes straight to Trash, labelled Blocked and unread, with no notification, and they can't tell. Lists, companies and spam still bounce, as you asked. Trash keeps the messages in case they're needed.", and "Bounce, with a quiet choice", which read "Bounce by default, and the Block sheet adds "Block quietly" for the person to choose."
+
+Drafted 2026-12-10 and decided the same day. CO-110 asks that blocked senders bounce. Asked whether a person's block should be quiet instead, as large mail providers keep it, the owner answered "Bounce everyone" (CO-111, Q-BW-1): every block, a person's included, is refused in the SMTP session with the same neutral text, and the sender's own server tells them it wasn't delivered. The entry, its tests and its notes were written to that answer. The other seventeen questions are the designer's, each answered with a recommendation, which peer review may reopen.
+
+### Summary
+
+Block Wizard is a cleanup flow in Burner. The person opens it from Mail tools or Spam, and it shows the senders of their list mail and spam one card at a time, about a dozen to a batch, the ones that send the most and get read the least first. Each card shows who the sender is and whether that's verified, what kind of mail it is, how much comes and how little of it gets read, its latest subjects, and two plain reasons it's there. The person taps Keep, Unsubscribe and block, Block, or Later. Nothing happens until the batch ends: until then any card can be changed, and the summary says what will happen. Contacts, people the person writes to, sign-in codes, receipts and bills never show up at all.
+
+A block is enforced where the mail arrives, on the person's own receiver: their computer, their indexer or their Team's mail indexers. The receiver refuses the sender's mail inside the SMTP session with `550 5.7.1 Delivery not authorized, message refused`, so the mail is never received, and the sender's own server tells the sender it wasn't delivered. Nothing is accepted and then bounced. A block is never so broad that it refuses other people's mail: it names one address, one mailing list, or one organization's domain, and never a domain like gmail.com.
+
+Unsubscribing happens in the background after the batch ends, and only where it is safe. It needs a mailing list that has mailed the person before and that proves its unsubscribe header with a signature from its own domain. It uses the list's one-click web request, sent through a URnetwork exit so the list never sees the person's address, or else a plain automatic reply from the address the list mails. Spam is only blocked, never unsubscribed, since that would confirm the address to a spammer. Each card says which it will do.
+
+Each decision teaches the spam detector, on the person's own devices only. It learns per sender, never from its own guesses, and never across people. Wrong blocks and misses are counted separately.
+
+No URnetwork server learns a sender, a decision or the list. The readable list stays end-to-end encrypted on the person's devices. The receivers hold only keyed tags they can match against incoming mail, and other members can't read them.
+
+A refusal has a cost the person should know: a list that gets bounces drops the address, so unblocking it later may need a new subscription. And a bounce tells the sender their mail wasn't delivered. That holds for every block, a person's included, as the owner decided (CO-111), so the sheet that blocks someone from one of their messages says it first: "Their mail will be refused, and they'll be told it wasn't delivered."
+
+### When it lands
+
+In the second pass, after entry 18. It builds on M7's receivers, M8's burners and apps, and M9's sending, which carries the unsubscribe replies. Its tests, BW-1 to BW-16, gate the second pass, in wave 8 after entry 18's GPLAN tests.
+
+### To become DESIGN.md §15.9.2
+
+Folded in, this is `#### 15.9.2 Block Wizard: clean up Burner's inbox, one sender at a time`, after §15.9.1 and before §15.10. Its requirements, alternatives, decisions, questions and risks join §15.2, §15.11, §15.12, §15.13 and §15.16 under the code BW, beside MAIL and MAILDNS, and its phasing §15.17, as the items below place them.
+
+**Scope (CO-110; D-BW-1).** The owner, 2026-12-10: "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced", and its name, "Block Wizard". This subsection designs that flow in the apps (DESIGN-UI.md's B23 to B26), the block list it makes and the receivers' refusals of mail from it, the unsubscribes it sends, and what the spam detector learns. It covers one member's own mailbox: the cards come from the person's inboxes, as UI-12's mail tools do, and a block refuses the sender at every address of the mailbox, categories included. It also gives UI-12's one-tap unsubscribe (DESIGN-UI.md's B19) its rules, which are this subsection's. It doesn't design a group inbox's blocks (Q-BW-17), refusals at mxedge, which sees only SNI (15.4), learning across people (D-BW-10), or a wizard in the terminal (Q-BW-16).
+
+**The research (2026-12-10).** Every RFC was read in its rfc-editor.org text, M3AAWG's practices in their PDFs, the mailbox providers' rules on their own help pages and the papers in their PDFs, the same day, and every claim below was checked against the downloaded source; what couldn't be checked was left out. The notes are in `research_notes/Block Wizard/`.
+- **Refuse in the session; never accept and then bounce.** RFC 5321 §7.9: "It is a well-established principle that an SMTP server may refuse to accept mail for any operational or technical reason that makes sense to the site providing the server", and "When mail is rejected for these or other policy reasons, a 550 code SHOULD be used in response to EHLO (or HELO), MAIL, or RCPT as appropriate." Once it has accepted, a receiver owes the bounce itself: "If there is a delivery failure after acceptance of a message, the receiver-SMTP MUST formulate and mail a notification message" (§6.1). Sent to a forged sender, that is backscatter: "Generating non-delivery notifications to forged identities that have failed the authorization check often constitutes backscatter" (RFC 7208 §2.5). Sieve's reject agrees: "rejecting messages before delivery is better than accepting and bouncing them" (RFC 5429 §4).
+- **The code.** RFC 3463 §3.8's X.7.1, "Delivery not authorized, message refused": "The sender is not authorized to send to the destination. This can be the result of per-host or per-recipient filtering." RFC 5429 §2.5: "Enhanced Error code 5.7.1 or a more generic 5.7.0 are RECOMMENDED." The text says nothing more: "revealing the reason for the rejection might give an attacker enough information to bypass those efforts on a later attempt" (RFC 9989 §7.2), and status codes that reveal local policy are "useful information to actors attempting to deliver undesired mail" (RFC 7372 §5). Owner decision 533's role mail already ends with a `550 5.7.1` at the end of DATA.
+- **One reply after DATA.** In SMTP "the final "." of the DATA command may return only one reply code, to indicate the status of the entire transaction" (RFC 2033 §3), and where only some recipients refuse, "the server MUST accept the message and generate DSNs for all recipients that are refusing it" (RFC 5429 §2.1.2), which is the bounce after acceptance above. So a refusal on the header must hold one mailbox's recipients alone. X.5.3 does that: "This error should normally result in the segmentation of the message into two, the remainder of the recipients to be delivered on a subsequent delivery attempt" (RFC 3463 §3.6; RFC 5321 §4.5.3.1.10), as §15.5 already uses it past eight repos.
+- **Who gets the bounce.** The sending server writes it to the envelope sender. For list mail that is the list: its bounces go "to a list administrator, not to the message originator" (RFC 5321 §3.9.2), and lists unsubscribe addresses that bounce: "it looks to the list manager as though the recipient's email address is no longer working, so the address is automatically unsubscribed" (RFC 9989 §7.4). Bulk senders do the same: "it is considered a best practice to remove an address from the list if it bounces consecutively at least two times over two weeks or more" (M3AAWG Sender Best Common Practices, version 4.0, November 2026, §2.2). Refusing works on lists; it also means a list the person later unblocks may have dropped them.
+- **What providers do with a person's block.** None of the large ones bounces it. Gmail: "After you block the sender, all future emails from them go to Spam." Outlook: it "automatically moves messages from that sender to the Junk Email folder." Apple Mail can "Automatically move messages from blocked senders to the Trash mailbox". Fastmail: "Mail sent from blocked senders and domains will automatically be moved to your Trash folder"; it removed its bounce action in 2009 ("it now causes many more problems than it solves") and made "All reject rules now silent discards" in 2012, because of backscatter. Proton: "senders are never notified that they are blocked", and on stalkers, "When you block a sender, they won't be informed that they've been blocked." Tuta's discard is silent, and Yahoo blocks "anonymously". Only an administrator's block in Google Workspace refuses: "Blocked senders get this notice when their message is rejected." RFC 5321 §6.2 calls dropping mail silently "extremely dangerous", since it "violates a long tradition and community expectations that mail is either delivered or returned." The owner, asked with that practice in view, chose the bounce for every block, a person's included (CO-111).
+- **Unsubscribing.** RFC 8058's one-click: "The mail receiver MUST NOT perform a POST on the HTTPS URI without user consent" (§3.2); "The POST request MUST NOT include cookies, HTTP authorization, or any other context information" (§3.1); "The mail sender MUST NOT return an HTTPS redirect" (§3.1); "The POST content SHOULD be sent as 'multipart/form-data'" (§3.2); and "The List-Unsubscribe and List-Unsubscribe-Post headers MUST be covered by the signature and included in the "h=" tag of a valid DKIM-Signature header field" (§4). An unsubscribe "provides a strong hint to the mailer that the address to which the message was sent was valid" (§6). RFC 2369 §3: "There MUST be no more than one of each field present in any given message." Spam rarely carries the header and fakes it cheaply: in the mail of a challenge-response anti-spam service with 10,025 active users, 0.6% of spam messages had it against 43% of legitimate ones, and "spoofing the Unsubscribe header is extremely easy" (Isacenkova and Balzarotti, ASIA CCS 2014). An automatic reply goes neither to From nor to Reply-To (RFC 3834 §4), and from a `mailto:` URI only Subject and Body are "believed to be both safe and useful in the general case" (RFC 6068 §4).
+- **Keys.** A List-Id "SHOULD NOT be used as an indication of the authenticity of the message" (RFC 2919 §8), and "a message can bear a valid signature from any domain, even one used by a bad actor" (RFC 9989 §4.4.1), so a DKIM domain names the sender only when it aligns with From, whose field "MUST be signed" (RFC 6376 §5.4). Display names are out of DMARC's scope (RFC 9989 §11.4).
+- **Learning.** Gmail's Priority Inbox adds a per-user model to a global one and gives "a manual correction by a user" more weight; personal models cut its error on user-marked mail from 45% to 38%, and personal thresholds to 31% (Aberdeen, Pacovsky and Slater, 2010). A model's guesses are not labels: fed back "as if it were the gold standard", a filter missed 8.11% of spam against 1.51% with true feedback (Cormack and Lynam, ACM TOIS 2007), and "A model may directly influence the selection of its own future training data" (Sculley et al., NIPS 2015). The two errors cost differently, so "Ham and spam misclassification proportions should be reported separately" (Cormack and Lynam). People "are not necessarily willing to be simple oracles", and, asked to choose, "preferred the teacher-triggered queries, mentioning that they liked having full control over the learner's queries" (Amershi, Cakmak, Knox and Kulesza, AI Magazine 2014). Correcting a text classifier, people's most frequent barrier was "selecting the right words or messages to modify to fix the assistant", 40% of all barriers (Kulesza et al., ACM TiiS 2011), so the wizard asks about senders, never words.
+
+**What the person sees (UI-53; D-BW-1).** Block Wizard opens from Mail tools (DESIGN-UI.md's B18) and from Spam (B20), and only when the person opens it: no notification, badge or prompt asks them to. B18 shows how many senders it would show. A batch holds up to 12 senders, the ones with the most mail and the least read first (below), and the progress bar counts the batch's cards, "3 of 12". Each card (B23) shows:
+- the sender's name and address, or the list's name and its List-Id, with Verified when the newest message's DKIM signature aligns with its From (15.5's sealed evidence);
+- its kind, List, Spam or Other;
+- how much it sends and how much gets read, "38 emails in 60 days · you opened 2";
+- the subjects of its three newest messages, decrypted on the device;
+- two plain reasons from a fixed set, such as "You haven't opened one since August", "In Spam 12 times", "Fails sender checks" or "A mailing list";
+- what Unsubscribe and block will do, "Unsubscribes, then blocks", or on a card that can't unsubscribe, "Blocks only", with the reason a tap away.
+
+Its actions are Keep, Unsubscribe and block (or Block, where no unsubscribe is offered), and Later; Back returns to the last card. Swiping is only a shortcut, right for Keep and left for the main button, Unsubscribe and block or Block; each button is one action, and a key or tap does one thing. Later passes the sender over for this batch; it comes back in a later one, never decided for the person. The batch ends at the summary (B24): "7 blocked, 3 kept, 2 later", "Unsubscribing from 5 in the background", and "Blocked senders' mail will be refused, and they'll be told it wasn't delivered", with Done. Until Done, any card can be changed, and nothing is blocked or sent. If the person leaves first, the batch's choices wait in the mailbox as `bw/` records marked open, which nothing acts on, and the next opening on any of their devices starts with them, "Finish your last cleanup" (K-132). The decision history (B25) lists every decision, newest first, with each unsubscribe's state, and Unblock or Change.
+
+**Which senders (D-BW-1, D-BW-12).** The device builds a batch from its own index (15.7): the person's inboxes' mail of the last 60 days, the Inbox and Spam folders, never categories (Q-BW-15) or group inboxes (Q-BW-17). A sender is a candidate when its mail is list mail (a List-Id or List-Unsubscribe header) or the spam detector scores it as spam, it holds at least 3 messages in the window, and no decision covers it. Each candidate's score is its messages × (1 − the share the person opened), from `f/`'s seen flags and never from tracking pixels; ties go to the newest. Senders are grouped by their key (below). Never on a card, protected:
+- an address the person has written to or replied to, from their sent copies (`f/`'s label `sent`);
+- a contact, where the app may read the device's contacts;
+- the network's own members;
+- any sender with mail that holds a one-time code (`IndexEntry.one_time_code`), or that the detector reads as a receipt, an order, a bill, a statement, a delivery or a security alert, in the 60 days.
+
+**A sender's key (D-BW-3).** A block names one of three keys, and only these:
+- **A list:** its List-Id, the identifier between the angle brackets, lowercased. A list's mail is grouped and blocked by it whatever address its From shows.
+- **An address:** the header From's address, its domain lowercased in its A-label form, its local part lowercased, as nearly every mail system treats it; nothing is stripped from it, since a `+` tag means something only to its own host.
+- **A domain and its subdomains:** offered only for spam, never for List or Other cards, when the sender used three or more addresses at one domain in the window, that domain is the organizational domain of DMARC-passing mail, no protected sender used it, and it is neither a public suffix nor a public mailbox domain on the list the app ships (gmail.com, outlook.com, icloud.com, yahoo.com, proton.me and the like, updated with each release).
+
+Never a key: a display name, a DKIM `d=` that doesn't align with From, an envelope sender, whose bulk addresses differ per message and whose bounce domains are shared by unrelated senders, a domain of the person's own network, or a whole public mailbox domain.
+
+**Refusing at the receiver (CO-110; D-BW-2, D-BW-4).** The receiver that serves the mailbox matches each block inside the SMTP session (15.5) and never after it. It is the person's own device listening on `smtp/25/mx`, their network's mail indexers, a Team's `tag:mail` indexers, the network's indexer enclave or, on Community, the network's receiver (15.4):
+1. At RCPT, once the recipient maps to a mailbox whose block set the receiver holds, it computes the tags of the envelope sender's address and of its domain and each parent domain down to two labels. A tag in the set answers `550 5.7.1 Delivery not authorized, message refused` to that RCPT alone, and the other recipients go on. A null reverse-path, a DSN's or an automatic reply's, is never refused: refusing it bounces nothing (RFC 3461 §5.2) and could lose a notice about the person's own mail.
+2. At the message's last byte, before its evidence is sealed, it computes the tags of the header From's address and domains and of the List-Id. A match ends the deposit's reader with an error, as an aborted DATA does, so nothing commits, and answers the message's end, the final dot or the last `BDAT` chunk, with `550 5.7.1 Delivery not authorized, message refused`. A message with several From addresses matches if any does.
+3. A transaction carries one mailbox's recipients whenever a mailbox in it holds a block set: a recipient of another mailbox gets `452 4.5.3`, so its sender sends it in a later transaction, where only that mailbox's blocks apply (RFC 3463 §3.6). Several addresses of one mailbox, its main address and a burner, share one block set and need no split. A group inbox counts as a mailbox of its own (D-BW-4).
+4. `250` comes only after these checks, as 15.5's deposit already waits for evs, and accepted mail is never bounced.
+
+The reply's text is the same for every block, RFC 3463's own words, and names neither the person nor the reason (Q-BW-6). The sending server writes the bounce to its own sender, as for any refusal; a relay or forwarder in between may turn the refusal into a DSN of its own, which is that server's, and the receiver never originates one. A receiver keeps the block sets of the mailboxes it serves in memory, loaded at each change, so a check is a few HMACs and lookups, and never waits on storage.
+
+**Where the block list lives (D-BW-5).** In three pieces, none of which a URnetwork server can read:
+- **The decisions,** `bw/<h>/<name>` in the mailbox (15.7): one `MailBlockDecision` per sender key, holding the card as the person saw it, the decision, open until its batch's Done, its time and device, the unsubscribe's method, target and state, and an unblock's time. Its versions are the history. Only the owner's consented devices read and write it, as every mailbox file; a Team's mail indexers, which only deposit, never read it.
+- **The block key,** `vault/<h>/<block-key>`: `MailBlockKey{key}`, 32 random bytes, a vault file only the owner's consented devices read, created only if absent by the first device that blocks.
+- **The block set, for the receivers:** one `secret` repo owner-bound to the member (§8.5), holding one versionless file, `block.json`: `MailBlockSet{mailbox, key, tags, active, version}`. `key` is the block key. Each tag is `Trunc128(HMAC-SHA-256(key, kind || 0x00 || value))` for a block's kind (`list`, `address` or `domain`) and normalized value; the tags are sorted and padded with random ones to the next power of two, at least 64. `active` says whether any tag is real. The file is sealed again inside to the ReaderKeys of the devices that receive the mailbox's mail, as DESIGN-COMPUTE.md's secrets are sealed to the devices that use them, so an `audit` reader its block admits opens none. The member's consented devices share the repo by `EvsShare` with each receiver that isn't theirs: a Team's `tag:mail` indexers, which only deposit into mailboxes and are given this one secret, the network's indexer enclave, and on Community the network's receiver when it isn't theirs. They follow the receivers §15.4 lists for the mailbox (`GetReceiverCoverage`), adding a share as one starts and removing it as one leaves. A receiver takes, for each mailbox it serves, the one `secret` repo of its member that holds `block.json`.
+
+When a receiver that held the key stops serving the mailbox, revoked, retired or moved, the next of the member's devices to run draws a new block key and writes the block set again from `bw/` under it, so a departed receiver's copy matches nothing current. A mailbox holds at most 5,000 blocks, which pad to 8,192 tags, 128 KiB; past it, the card says so and names the oldest blocks, and nothing is dropped silently.
+
+**Taking effect (D-BW-16).** At Done the device marks the batch's `bw/` records done, then writes the new block set, one push each. Receivers learn of the change by evs's head-change push (`EVS_HEAD_CHANGED`) and load the set, in seconds while online; one that is offline loads it when it returns (K-135). Unsubscribes go from the first of the person's devices that runs with the network up: the deciding device at once, or another. A device claims a pending request by writing its claim in the record, which lapses after 10 minutes, so a phone sent to the background mid-request leaves it to the next. A one-click request sent twice does no harm, and a mail one goes through §15.10's outbox under an `effect_key` derived from the decision, created only if absent, so it is queued once.
+
+**Mail accepted before a receiver holds the block (D-BW-6).** A message accepted under an older set, or by a receiver that couldn't read the newest (K-135), is never bounced after the fact. Readers match it against `bw/` at ingest and file it in Trash, labelled Blocked, unread and with no notification, where Trash's own rules keep or empty it. The person never sees it in an inbox.
+
+**Unsubscribing in the background (CO-110; D-BW-7 to D-BW-9).** Unsubscribe and block sends one unsubscribe, after Done, only where every gate holds; anywhere else the card offers Block alone and says why:
+1. the decision is the person's own, made on their device, which is RFC 8058 §3.2's consent, and the card's words with Done are RFC 2369 §5's chance to confirm;
+2. the sender is list mail, with a List-Id or a List-Unsubscribe, that has mailed the person at least three times in the window;
+3. the spam detector doesn't call it spam, and its newest message passed DMARC: spam gets Block only (Q-BW-11);
+4. that message carries exactly one List-Unsubscribe and, for one-click, exactly one List-Unsubscribe-Post holding `List-Unsubscribe=One-Click` (RFC 2369 §3);
+5. a DKIM signature on it passed at reception, by 15.5's sealed evidence, with its `d=` aligned with From (RFC 9989's relaxed alignment), and its `h=`, read from the stored message's signature with that `d=` and `s=`, lists List-Unsubscribe and, for one-click, List-Unsubscribe-Post (RFC 8058 §4); two signatures with the same `d=` and `s=` fail the gate;
+6. it was addressed to one of the person's own addresses.
+
+Then the method (Q-BW-9, Q-BW-10):
+- **One-click (D-BW-8).** Where the header holds exactly one `https` URI and the Post header: one `POST` to that URI, its body `multipart/form-data` with the one field `List-Unsubscribe`, `One-Click` (RFC 8058 §3.2). It leaves through the device's connect client to URnetwork's network, as DESIGN-COMPUTE.md §22.4's fetch does, so the list sees an exit's address and never the person's: the name resolved through the same egress, the answer a public unicast address, the connection pinned to it, and TLS with the certificate checked. It carries no cookie, `Authorization`, `Referer` or `Origin`, and `User-Agent: ur-unsubscribe/<version>`; it follows no redirect, a 3xx being a failure (RFC 8058 §3.1); it reads at most 64 KiB of the answer, within 20 seconds. A 2xx is done; a 4xx other than 408 and 429 has failed; anything else is retried after 1 minute, 10 minutes and 1 hour, then every 6 hours, each time through another exit, for 48 hours (Q-BW-12; K-134).
+- **Mail, the automatic reply (D-BW-9).** Otherwise, where the header holds a `mailto:` URI: a plain-text message from the exact address the list mails, one of the person's inbox addresses, which send, through §15.10's steps as any message the person sends, to the URI's one address and no other, never to From or Reply-To (RFC 3834 §4). Its subject and body are the URI's `subject` and `body`, else "unsubscribe" for both, and every other field of the URI is ignored (RFC 6068 §4). The person's decision at Done is its approval, on their device, as their own sends are, and it writes no `rcpt/` record, so the list's address never becomes an approved recipient; it makes no contact or thread, and it costs one connection as any send does ([owner decision 30](DESIGN.md#od-30)). A phone queues it in the outbox for one of the person's computers to send (§15.10); it waits up to 7 days for one (K-133), then fails, shown in the history, and the block holds anyway. Its outcome comes back in `or/`, and a bounce marks it failed.
+- **Neither.** An `https` URI without the Post header leads to a page that asks a person to confirm (RFC 8058 §1), so it is never opened for the person: the card says "Blocks only: this list unsubscribes on its website", and the history keeps the link for them to open themselves.
+
+The block takes effect at Done whatever the unsubscribe's outcome, so a list that ignores the request is refused anyway. The history shows "Unsubscribed", "Unsubscribe sent" for mail, or "Couldn't unsubscribe" with the reason. B19's Unsubscribe (UI-12) sends the same request under the same gates and blocks nothing.
+
+**What the spam detector learns (CO-110; D-BW-10, D-BW-11).** The spam detector is §15.9's: the sealed checks, rules, the mailbox's naive Bayes filter in `s/model`, the model the person chose (DESIGN-UI.md's Q-UI-42) and their verdicts. Block Wizard records each decision in it as a layer above the filter, per sender key, made of the `bw/` records, which every one of the person's devices reads and no one else does:
+- **Block:** the key's mail never reaches the inbox: the receivers refuse it, and readers file in Trash what slips through (D-BW-6).
+- **Keep:** the key's mail stays out of Spam while it authenticates for that key: for a list, a DKIM signature aligned with its From; for an address or a domain, DMARC passing for it. A message that fails is judged by the filter as before, so a forged kept sender gains nothing.
+- **Training:** a decision labels the sender's messages in the window, at most the newest 20. Keep trains them as not spam; Block on a Spam card trains them as spam. Unsubscribe and block, and Block on a List or Other card or for a person (B26), train nothing, since unwanted mail is not spam, and teaching it as spam would send newsletters the person wants there. A decision weighs as a verdict does, more than the filter's own counts.
+- **Never its own guesses:** only the person's decisions and verdicts train it, never a score the filter gave, the wizard's ranking, or mail it filed itself.
+- **Measured apart (D-BW-11):** each device counts, per mailbox and month, wrong blocks (a block undone in the history, a message moved out of Trash's Blocked) and misses (a sender blocked from a message, B26, that the wizard never showed; a message marked spam from the inbox). A person whose wrong blocks rise is shown fewer Spam cards. The counts never leave the person's devices: the developers measure on public test corpora and URnetwork's own test mailboxes.
+- **Nothing across people:** no decision, label, count or model leaves the person's devices, and no model is trained on more than one person's mail (Q-BW-14). A model the person chose for spam (Q-UI-42) is asked about mail as before and learns nothing from a decision, and a block reports nothing: reporting spam stays as Mail tools sets it (UI-12).
+
+**A person, not a list (CO-111; D-BW-13).** Block sender on any message (B12) opens B26, a sheet for that message's sender alone, which blocks as the wizard does. For list mail, spam and other bulk mail it offers what a card would, Unsubscribe and block or Block; for a person, Block, for their address. A person, here, is a sender whose mail has no List-Id, List-Unsubscribe or `Precedence: bulk` or `list`, that the detector doesn't call spam. Their block is refused as any other is, in the session and with the same neutral text, and their own server tells them their mail wasn't delivered. The owner chose this for every block when asked whether a person's should be quiet instead, as large mail providers keep it (CO-111, Q-BW-1). So B26 says it before the person blocks: "Their mail will be refused, and they'll be told it wasn't delivered." A refused message is never received, so nothing of it is kept.
+
+**Unblocking (D-BW-15).** In the history (B25), Unblock takes the key's tag out of the block set at once, a new set pushed, and marks the record unblocked; mail sent after that arrives. For a list, its card says plainly what refusing cost: "Lists often stop mailing an address that bounced. If you want this list again, you may need to subscribe again", with the list's own List-Subscribe link where its mail carried one, kept in the record. An unblocked sender is a candidate again only after 90 days. Change turns a Keep into a block, or a block into a Keep, under the same rules.
+
+**Agents (D-BW-14).** The wizard is the person's alone. No MCP tool decides, blocks, unblocks or unsubscribes; MCP's evs tools refuse a mailbox's `bw/` family as they refuse `rcpt/` ([owner decision 635](DESIGN.md#od-635)); and the block set's repo is refused to them as every `secret` repo is (§16.6). An agent may still read the person's mail and tell them what they could unsubscribe from.
+
+**Who sees what.** I-2 and D-TRUST-4 hold: no URnetwork-run component sees a sender, a key, a decision or the list in plaintext, and §2.8 gains no row (I-18).
+
+| Party | Sees | Never sees |
+|---|---|---|
+| URnetwork's servers: evs and api, or on Community the store's holder | as for any mailbox, the padded sizes and change times of `bw/` files; one more `secret` repo of the member, with its padded size, its change times and the `EvsShare`s naming its receivers, which §2.8's rows already list; for a message refused at its last byte, uploads that never commit, as an aborted DATA leaves | a sender, a key, a tag, a decision or the block key |
+| mxedge | SNI, the connecting address and the session's bytes and timing (15.4): a session refused at RCPT looks like one refused for an unknown address, and one refused at its last byte like one that ended without a deposit | the envelope, the headers or the reply |
+| smtpedge and the sending path | an unsubscribe by mail as any send of the network (§14) | that it is an unsubscribe |
+| An exit | the unsubscribe host's address and name, and the TLS session's size | the person's IP or address, or the request |
+| The receivers serving the mailbox | every message in the session, as today, and which ones they refuse; the tags and the block key, with which they can test a sender they guess | the readable list, its history and the person's other decisions |
+| Other members and the audit reader | nothing of it | the list, the tags or the decisions |
+| The sender, a list, a spammer or a person, and their server | the refusal, which their own server turns into a bounce, so they learn their mail wasn't delivered; from a `452 4.5.3`, that some mailbox among the recipients holds blocks; an unsubscribe request, which holds only what its own URI or address already holds | why: the text is the same for every block, and names neither the person nor a block |
+
+### Changes to the current text
+
+This entry adds one subsection to DESIGN.md, 15.9.2, and edits DESIGN.md around it. The edits are the review codes, §8.5's `secret` kind, §15's requirements, session, mailbox layout, spam, App seams, approved recipients and tables, MCP's refusals in §16.5, §16.6 and D-MCP-17, `SidecarMail` in §18.5, and the registers. It also edits DESIGN-COMPUTE.md's owner statements and Appendix F, and adds four rows to Appendix K, which follow in their own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The DESIGN.md items quote DESIGN.md as entries 1 to 18 leave it, of which entries 6, 8, 9, 11 and 17 change it; an item marked "entry N's text" quotes words that entry adds or changes, and changes them again. The DESIGN-COMPUTE.md items quote it with entries 1 to 18 folded in. Each quote occurs once in its document. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in each document's order. Appendix B's count also takes in entry 17's decision of Q-REPO-6, which left the count at 193 decided and 1 open, where its rows read 194 decided and none open.
+
+#### DESIGN.md: the front matter and §8
+
+1. **DESIGN.md How to review, the codes** (entry 11's text). Replace:
+
+```text
+SMTP §14, MAIL and MAILDNS §15, MCP §16,
+```
+
+with:
+
+```text
+SMTP §14, MAIL, MAILDNS and BW §15, MCP §16,
+```
+
+2. **DESIGN.md §8.5, the `secret` kind's defaults.** Replace:
+
+```text
+each `secret` holds one secret, such as §13.8's ACME account key or §17.9's ShareKey, and §16.6 refuses `secret` repos to MCP's evs tools;
+```
+
+with:
+
+```text
+each `secret` holds one secret, such as §13.8's ACME account key, §17.9's ShareKey or §15.9.2's block set, which its member's consented devices share by `EvsShare` with each device that receives the member's mail and seal again inside to their ReaderKeys, and §16.6 refuses `secret` repos to MCP's evs tools;
+```
+
+#### §15
+
+3. **DESIGN.md §15.2, the requirements** (entry 11's text). After the row that starts `| R-MAILDNS-11 |`, add:
+
+```text
+| R-BW-1 | Burner has a cleanup flow, Block Wizard: a carousel, with its progress shown, through the senders of the mail the app thinks is spam or list mail, one sender at a time | CO-110, UI-53: "a cleanup flow that is a progress carousel of emails it thinks are spam or email lists"; "call it "Block Wizard"" |
+| R-BW-2 | For each sender, the person keeps it, or unsubscribes from it and blocks it | CO-110: "asks the user to approve or unsubscribe and block each sender" |
+| R-BW-3 | Each decision is recorded in the spam detector, which learns from it | CO-110: "the decisions get recorded in the spam detector" |
+| R-BW-4 | Unsubscribes are sent automatically, in the background, as an automatic reply where the list asks for mail, with no further step from the person | CO-110: "we need to send unsubscribes as an automatic reply in the background" |
+| R-BW-5 | Mail from a sender on the block list is refused, never received, so that its sender's own server bounces it as undelivered | CO-110: "we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced" |
+| R-BW-6 | No URnetwork-run component sees a message, a sender, a decision or the block list; mxedge and the store see only what they see today | the directive; I-2; D-TRUST-4 |
+| R-BW-7 | A decision can be changed before anything is sent, and a block lifted later | derived: a wrong block costs mail the person wants |
+| R-BW-8 | One person's block never refuses mail meant for another recipient | derived: a Team's shared receivers; mail to several recipients |
+| R-BW-9 | An unsubscribe goes only to a list that has mailed the person and proves its header, tells it no more than it knows, and never reaches a sender of spam | derived: RFC 8058 §4, §6 |
+| R-BW-10 | It works on every device of the person, phones included, and its blocks and unsubscribes take effect whether or not the app stays open | derived: R-MAIL-13 |
+```
+
+4. **DESIGN.md §15.5, Session: RCPT's blocks.** Replace:
+
+```text
+or adding a ninth distinct repo past `mail_inbound_repos_per_message` (8, a group repo counting once; §20.4), `452 4.5.3`, so the sender sends those recipients in a later transaction (RFC 5321 §4.5.3.1.10).
+```
+
+with:
+
+```text
+or adding a ninth distinct repo past `mail_inbound_repos_per_message` (8, a group repo counting once; §20.4), or a second mailbox where a mailbox in the transaction holds a block set (15.9.2), `452 4.5.3`, so the sender sends those recipients in a later transaction (RFC 5321 §4.5.3.1.10); and a recipient whose mailbox's block set holds the envelope sender's address or one of its domains, `550 5.7.1`, that recipient alone, a null reverse-path never (15.9.2).
+```
+
+5. **DESIGN.md §15.5, Session: refusals before `250`.** Replace:
+
+```text
+Accepted mail never bounces, and no authentication result refuses it.
+```
+
+with:
+
+```text
+A block refuses mail in the session, before any `250`: at RCPT on the envelope sender, above, and at the message's last byte, before its evidence is sealed, on the header From or the List-Id, the reader then ending with an error as an aborted DATA's does, so no push commits, and the final dot answered `550 5.7.1` (15.9.2). Accepted mail never bounces, and no authentication result refuses it.
+```
+
+6. **DESIGN.md §15.7, the block key.** After the line that starts ``                         decision 633); mailboxes only ``, add:
+
+```text
+  vault/<h>/<block-key> MailBlockKey{key = 1}: the mailbox's one key for Block Wizard's tags, 32 bytes for
+                        HMAC-SHA-256 (15.9.2), a vault file only the owner's consented devices read, created
+                        only if absent by the first device that blocks, and drawn anew when a receiver that
+                        held it stops serving the mailbox; mailboxes only
+```
+
+7. **DESIGN.md §15.7, Block Wizard's decisions.** After the line that starts ``                         since only its newest version is used; versioned in a locked mailbox ``, add:
+
+```text
+  bw/<h>/<name>         MailBlockDecision: one Block Wizard decision per sender key (15.9.2), the key's kind
+                        (list, address or domain) and value, keep, block or unsubscribe and block, open until
+                        its batch's Done, the card as the person saw it, its time and device, the unsubscribe's
+                        method, target, claim and state, and an unblock's time; <name> is the lowercase base32
+                        of SHA-256(kind || 0x00 || value), as rcpt/'s, so its listings name no sender; versioned,
+                        its versions the decision history; written only by the owner's consented devices;
+                        mailboxes only
+```
+
+8. **DESIGN.md §15.7, the search index's exclusions.** Replace:
+
+```text
+never vault/, o/, forward, ra/ or s/model; seen,
+```
+
+with:
+
+```text
+never vault/, o/, forward, ra/, s/model or bw/; seen,
+```
+
+9. **DESIGN.md §15.9, Spam.** Replace:
+
+```text
+and user verdicts, never greylisting, since one-time codes cannot wait.
+```
+
+with:
+
+```text
+and user verdicts, with Block Wizard's decisions per sender above them (15.9.2), never greylisting, since one-time codes cannot wait.
+```
+
+10. **DESIGN.md §15.9, App seams** (entry 11's text). Replace:
+
+```text
+`GetReceiverCoverage()` (§18.5), and `GetMailRecords` and `FixMailRecords` (15.9.1).
+```
+
+with:
+
+```text
+`GetReceiverCoverage()` (§18.5), `GetMailRecords` and `FixMailRecords` (15.9.1), and Block Wizard's `GetBlockBatch`, `DecideBlock`, `FinishBlockBatch`, `GetBlockHistory`, `Unblock` and `BlockSender` (15.9.2).
+```
+
+11. **DESIGN.md §15.9, the new subsection.** Before the line that starts `### 15.10 Sending`, add the heading below and a blank line, and under them the body of "To become DESIGN.md §15.9.2" above, from its paragraph that starts `**Scope (CO-110; D-BW-1).**` to its end, and a blank line:
+
+```text
+#### 15.9.2 Block Wizard: clean up Burner's inbox, one sender at a time
+```
+
+12. **DESIGN.md §15.10, approved recipients.** Replace:
+
+```text
+a decision on channel harness sends its one message and creates no record.
+```
+
+with:
+
+```text
+a decision on channel harness sends its one message and creates no record, and so does Block Wizard's unsubscribe by mail, which the person's decision at Done approves for that one message (15.9.2).
+```
+
+13. **DESIGN.md §15.11, alternatives** (entry 11's text). After the row that starts `| Ed25519 DKIM alone |`, add:
+
+```text
+| A blocked sender's mail received and filed in Spam or Trash, as Gmail, Outlook and Apple Mail do | no bounce tells the sender | the mail is received, against CO-110's "never receive" | not taken, a person's block included, as the owner decided (CO-111, D-BW-13) |
+| Accept, then bounce from the receiver | one decision on the whole message | backscatter to forged senders (RFC 7208 §2.5) | rejected (Q-BW-2) |
+| Refusal at mxedge | one place for every network | mxedge sees only SNI, so the sender would have to reach a URnetwork server in plaintext | rejected (Q-BW-2) |
+| PRDR's replies per recipient after DATA | no split of the transaction | only where the sending client offers it; Exim's own guide: without it "one must defer any recipient after the first that has a different content-filter configuration" | not taken: the split works with every client (D-BW-4) |
+| The block list in `mailcfg`, which receivers already read | nothing new to share | every member reads every member's list | not taken (Q-BW-4) |
+| Opening a list's unsubscribe page for the person | works for lists without one-click | a page made for a person, with its tracking and its confirmation step (RFC 8058 §1) | not taken (D-BW-9) |
+| A spam model trained across people | more data | people's senders and decisions on URnetwork's servers (I-2) | not taken (Q-BW-14) |
+```
+
+14. **DESIGN.md §15.12, the decisions** (entry 11's text). After the paragraph that starts `**D-MAILDNS-18 (proposed).**`, add:
+
+```text
+
+**D-BW-1 (proposed).** Block Wizard is Burner's cleanup flow (DESIGN-UI.md's B23 to B25): the person opens it from Mail tools or Spam and is never prompted to; it shows up to 12 senders a batch, the most mail with the least read first, each card with the sender, Verified where its DKIM aligns with From, its kind, its volume and the share opened, its three newest subjects, two plain reasons and what Unsubscribe and block will do; Keep, Unsubscribe and block (or Block), Later and Back; nothing takes effect until the batch's summary and Done; and a history lists every decision, with Unblock and Change (15.9.2). *Why:* CO-110 and UI-53; people "are not necessarily willing to be simple oracles" and prefer to start the questions themselves (Amershi et al. 2014); a choice that can still be changed costs nothing to get wrong.
+
+**D-BW-2 (proposed).** A block is enforced by the receiver inside the SMTP session: `550 5.7.1 Delivery not authorized, message refused` at RCPT for the envelope sender, to that recipient alone, and at the message's last byte for the header From or the List-Id, the deposit's reader ending with an error so nothing commits; never a `250` and then a bounce, never for a null reverse-path, and the same text for every block (15.9.2). *Why:* CO-110's "bounce (never receive)"; RFC 5321 §7.9 and §6.1, RFC 5429 §2.5 and §4, and RFC 7208 §2.5 on backscatter; mxedge sees only SNI (15.4).
+
+**D-BW-3 (proposed).** A block names a list by its List-Id, an address by the header From's normalized address, or, for spam alone, a domain and its subdomains: a DMARC-passing organizational domain that no protected sender used and that is neither a public suffix nor a public mailbox domain. Never a display name, an unaligned DKIM `d=`, an envelope sender, the network's own domains or a whole public mailbox domain (15.9.2). *Why:* a broader key refuses other people's mail; RFC 2919 §8 and RFC 9989 §4.4.1 and §11.4.
+
+**D-BW-4 (proposed).** A transaction carries one mailbox's recipients whenever a mailbox in it holds a block set, a recipient of another mailbox answered `452 4.5.3`; a group inbox is a mailbox of its own, and no member's block refuses mail to it (15.9.2). *Why:* after DATA one reply covers every recipient (RFC 2033 §3), and RFC 3463's X.5.3 splits the message, so one person's block never refuses another's mail (R-BW-8).
+
+**D-BW-5 (proposed).** The decisions live in the mailbox's `bw/` family, which only the owner's consented devices read; the block key in the vault; and the receivers' block set, keyed tags padded to a power of two, in one `secret` repo owner-bound to the member, sealed again inside to the receivers' ReaderKeys and shared by `EvsShare` with the receivers that aren't the member's; the key is drawn anew when a receiver leaves; a mailbox holds at most 5,000 blocks (15.9.2). *Why:* receivers must match without the list being readable by other members, the audit reader or any server (I-2, D-TRUST-4), and a Team's mail indexers only deposit.
+
+**D-BW-6 (proposed).** Mail accepted before a receiver holds a block, or by one that couldn't read it, is filed in Trash at ingest, labelled Blocked, unread and with no notification, and never bounced after acceptance (15.9.2). *Why:* a bounce after acceptance is backscatter (RFC 7208 §2.5), and the person still never sees the mail.
+
+**D-BW-7 (proposed).** An unsubscribe is sent only after the person's Unsubscribe and block, and only for list mail that mailed them at least three times, isn't spam, passed DMARC and carries exactly one List-Unsubscribe, and for one-click one List-Unsubscribe-Post, under a passing DKIM signature aligned with From whose `h=` covers them, addressed to the person's own address; otherwise the card offers Block alone and says why (15.9.2). *Why:* RFC 8058 §3.2, §4 and §6, and RFC 2369 §3 and §5; "spoofing the Unsubscribe header is extremely easy" (Isacenkova and Balzarotti 2014).
+
+**D-BW-8 (proposed).** A one-click unsubscribe is one `POST` of `List-Unsubscribe=One-Click` as `multipart/form-data`, through an exit of URnetwork's network as DESIGN-COMPUTE.md §22.4's fetch leaves: public addresses only, the connection pinned, no cookie, `Authorization`, `Referer` or `Origin`, no redirect, at most 64 KiB read; a 2xx is done, and a transient failure is retried, each time through another exit, for 48 hours (15.9.2). *Why:* RFC 8058 §3.1 and §3.2; the list sees an exit's address, never the person's.
+
+**D-BW-9 (proposed).** Where the list offers only a `mailto:` URI, the unsubscribe is CO-110's automatic reply: plain text from the exact address the list mails, through §15.10's outbox, to the URI's one address, never to From or Reply-To, with only the URI's subject and body, making no contact, thread or `rcpt/` record and costing one connection; an `https` URI without the Post header is never opened for the person (15.9.2). *Why:* CO-110's "automatic reply"; RFC 3834 §4, RFC 6068 §4 and RFC 8058 §1.
+
+**D-BW-10 (proposed).** The decisions are the spam detector's layer per person above §15.9's filter, per sender key: a block keeps the key's mail out of the inbox, and a keep keeps it out of Spam while it authenticates for the key; a Keep trains the sender's newest 20 messages as not spam and a Block on a Spam card as spam, list blocks training nothing; it never trains on its own guesses, and nothing leaves the person's devices or mixes people (15.9.2). *Why:* CO-110's "the decisions get recorded in the spam detector"; Priority Inbox's layer per user and its weighted corrections (Aberdeen, Pacovsky and Slater 2010); self-training's result (Cormack and Lynam 2007) and feedback loops (Sculley et al. 2015).
+
+**D-BW-11 (proposed).** Each device counts wrong blocks and misses apart, per mailbox and month, and shows fewer Spam cards as wrong blocks rise; the counts stay on the person's devices (15.9.2). *Why:* "Ham and spam misclassification proportions should be reported separately" (Cormack and Lynam 2007); a wrong block costs the person mail, a miss only a card.
+
+**D-BW-12 (proposed).** Protected mail never shows on a card: addresses the person wrote to, contacts, the network's members, and the senders of one-time codes, receipts, orders, bills, statements, deliveries and security alerts; cards come from the person's inboxes' mail of the last 60 days, never categories or group inboxes (15.9.2). *Why:* refusing these costs the most, and they are the mail a burner exists to keep.
+
+**D-BW-13 (decided; CO-111).** A block made with Block sender on a message (B12, B26), a person's included, is a block like the wizard's: a person's names their address, joins the block set and is refused in the session with the same neutral text, so their own server tells them their mail wasn't delivered; B26 says so before the person blocks (15.9.2). *Why:* the owner's answer to Q-BW-1, "Bounce everyone" (CO-111): CO-110's rule holds for every sender.
+
+**D-BW-14 (proposed).** No MCP tool or agent decides, blocks, unblocks or unsubscribes; MCP's evs tools refuse a mailbox's `bw/` family, and the block set's repo as every `secret` repo (15.9.2). *Why:* outside mail is untrusted and taints a run (I-9), and a block refuses mail for the person.
+
+**D-BW-15 (proposed).** Unblock takes a key's tag out of the block set at once; its card says that lists often stop mailing an address that bounced, and offers the list's List-Subscribe link where its mail carried one; an unblocked sender is a candidate again after 90 days (15.9.2). *Why:* RFC 9989 §7.4 and M3AAWG's removal after bounces; the person should know what refusing cost.
+
+**D-BW-16 (proposed).** A batch's choices wait as open `bw/` records until Done, when the deciding device marks them done and then writes the block set; receivers load the set at §11's hint; unsubscribes go from the first of the person's devices to run, under a claim that lapses after 10 minutes, a mail one through an outbox entry keyed by the decision (15.9.2). *Why:* R-BW-10: phones sleep, and a request must still go out, once.
+```
+
+15. **DESIGN.md §15.13, the questions** (entry 11's text). After the paragraph that starts `**Q-MAILDNS-22.**`, add:
+
+```text
+
+**Q-BW-1.** When the person blocks a person, not a list, a company or spam, does that sender's mail bounce? *Options:* (a) no: their mail is accepted and goes straight to Trash, labelled Blocked, unread and with no notification, so they can't tell; lists, companies and spam still bounce, as CO-110 asks; (b) yes, CO-110's rule for every sender: refused in the session with the same neutral text; (c) a bounce by default, with "Block quietly" on B26 for the person to choose. *Recommendation:* (a), since a bounce tells a harasser their mail wasn't delivered, and no large provider bounces a person's own block. **Decided by the owner 2026-12-10 (CO-111): (b),** "Bounce everyone", whose option read "Your rule as given: every block, people included, is refused with the same neutral text, and the sender's own server tells them it wasn't delivered."; D-BW-13 follows it, and B26 says so before the person blocks. *Decider:* owner, decided (CO-111).
+
+**Q-BW-2.** Where is a block enforced? *Options:* (a) by the receiver, in the SMTP session; (b) at mxedge; (c) by readers, after acceptance, filing or deleting the mail. *Answer:* (a): (b) sees only SNI and would need the sender in plaintext at a URnetwork server (15.4; I-2), and (c) receives the mail, against CO-110's "never receive", or bounces after acceptance, which is backscatter (RFC 7208 §2.5). *Decider:* peer review.
+
+**Q-BW-3.** A header block in a transaction for several mailboxes: how does one person's block avoid refusing another's mail? *Options:* (a) one mailbox per transaction while any holds a block set, the others answered `452 4.5.3`; (b) accept, and drop the blocking mailbox's copy; (c) accept, and send the receiver's own DSN for that copy. *Answer:* (a): (b) receives what CO-110 says to bounce, and (c) bounces after acceptance (RFC 5429 §2.1.2), backscatter when the sender is forged; (a) costs the other copies a delay, the sender's retry. *Decider:* peer review.
+
+**Q-BW-4.** Where does the block list live? *Options:* (a) the readable decisions in the mailbox, and for the receivers only keyed tags, in a `secret` repo of the member shared with them; (b) the plain list in `mailcfg`, which receivers already read; (c) on URnetwork's servers. *Answer:* (a): (b) shows every member's list to every other member, and (c) breaks I-2. *Decider:* peer review.
+
+**Q-BW-5.** Which keys may a block name? *Options:* (a) a List-Id, an exact address, and for spam alone a domain with its subdomains, within 15.9.2's limits; (b) also display names, DKIM `d=` and envelope senders. *Answer:* (a): a display name is anyone's to type (RFC 9989 §11.4), an unaligned `d=` can be anyone's (§4.4.1), and envelope senders differ per message or are shared by unrelated senders. *Decider:* peer review.
+
+**Q-BW-6.** What does a refusal say? *Options:* (a) `550 5.7.1 Delivery not authorized, message refused`, the same for every block; (b) a text naming the block, "blocked by the recipient". *Answer:* (a): RFC 9989 §7.2 and RFC 7372 §5 warn that a stated reason helps a sender get around it, and RFC 5429 §2.5 recommends 5.7.1. *Decider:* peer review.
+
+**Q-BW-7.** When do decisions take effect? *Options:* (a) at the batch's Done, any card changeable until then; (b) at each tap, with an undo toast. *Answer:* (a): nothing is sent that the person can still change, and the summary shows the whole batch at once; (b) races an unsubscribe against a toast. *Decider:* peer review.
+
+**Q-BW-8.** Which senders get an unsubscribe? *Options:* (a) list mail that mailed the person at least three times, isn't spam, passed DMARC, and carries one List-Unsubscribe under an aligned DKIM signature that covers it; (b) any message with the header. *Answer:* (a): RFC 8058 §4 requires the signature, and spam fakes the header cheaply (Isacenkova and Balzarotti 2014). *Decider:* peer review.
+
+**Q-BW-9.** How does a one-click unsubscribe leave? *Options:* (a) from the device, through an exit of URnetwork's network; (b) from the device's own address; (c) from a URnetwork server. *Answer:* (a): (b) shows the list the person's IP address, and (c) puts the list's URI, which names the person, on a URnetwork server. *Decider:* peer review.
+
+**Q-BW-10.** How does an unsubscribe by `mailto:` go? *Options:* (a) as a plain-text automatic reply from the exact address the list mails, through §15.10's outbox; (b) from a shared no-reply address; (c) never, blocking only. *Answer:* (a): the list matches the request to the address it mails, and CO-110 asks for the automatic reply; (b) unsubscribes nothing. *Decider:* peer review.
+
+**Q-BW-11.** Does spam ever get an unsubscribe? *Options:* (a) no, Block only; (b) yes, when it carries the header. *Answer:* (a): an unsubscribe "provides a strong hint to the mailer that the address to which the message was sent was valid" (RFC 8058 §6). *Decider:* peer review.
+
+**Q-BW-12.** How long is a one-click unsubscribe retried? *Options:* (a) 48 hours, backing off, each try through another exit; (b) once. *Answer:* (a): a list's server may be down for hours, and the block holds meanwhile. *Decider:* peer review.
+
+**Q-BW-13.** What does the spam detector learn from a decision? *Options:* (a) a layer per sender above the filter, Keep training not spam and a Spam card's Block training spam, list blocks training nothing; (b) every block trained as spam. *Answer:* (a): unwanted mail is not spam, and (b) would send newsletters the person wants to Spam. *Decider:* peer review.
+
+**Q-BW-14.** Does anything leave the person's devices to train a shared model? *Options:* (a) nothing; (b) labels or counts, for a model across people. *Answer:* (a): the directive, and (b) sends senders and decisions to URnetwork (I-2). *Decider:* peer review.
+
+**Q-BW-15.** Which mail shows on cards, and in what order? *Options:* (a) the list mail and spam of the person's inboxes in the last 60 days, never categories, group inboxes or protected mail, 12 senders a batch, the most mail and the least read first; (b) every folder and category, newest first. *Answer:* (a): UI-12 put mail tools on inboxes, not categories, whose unwanted mail Rotate address and burn already handle (DESIGN-UI.md's B6, B13), and the biggest senders clear the most. *Decider:* peer review.
+
+**Q-BW-16.** Does the terminal get a wizard? *Options:* (a) no, the apps only; (b) `ur mail block` and a carousel in the terminal. *Answer:* (a): CO-110 asks for the app, and a person who reads mail in a terminal client blocks from the apps; it can come later. *Decider:* peer review.
+
+**Q-BW-17.** Do group inboxes get blocks? *Options:* (a) not from a member's block, and no group block list yet; (b) a member's block applies to the group's mail too. *Answer:* (a): (b) lets one member refuse mail every other member wants (R-BW-8). *Decider:* peer review.
+
+**Q-BW-18.** What happens to mail accepted before a receiver holds a new block? *Options:* (a) readers file it in Trash, labelled Blocked, with no notification; (b) readers bounce it; (c) it arrives as usual. *Answer:* (a): (b) is backscatter, and (c) shows the person mail they just blocked. *Decider:* peer review.
+```
+
+16. **DESIGN.md §15.15, Provides** (entry 11's text). Replace:
+
+```text
+the mail records check, its repairs, prompts and fixes (15.9.1);
+```
+
+with:
+
+```text
+the mail records check, its repairs, prompts and fixes (15.9.1); Block Wizard's refusals, block sets, unsubscribes and the spam detector's decisions per sender (15.9.2);
+```
+
+17. **DESIGN.md §15.16, the risks** (entry 11's text). After the row that starts `` | A compelled operator sets a managed domain's policy to `none` ``, add:
+
+```text
+| A wrong block refuses mail the person wanted, and its sender drops the address | Medium | Medium | protected mail never on a card; every choice changeable until Done; Unblock with the note on subscribing again; wrong blocks counted (D-BW-11, D-BW-12, D-BW-15) |
+| The one-mailbox rule delays other members' copies of a message by the sender's retry | Medium | Low | only while a mailbox in the transaction holds a block set; one mailbox's several addresses need no split (D-BW-4) |
+| A forged List-Unsubscribe sends a request for the person, or confirms the address to a spammer | Low | Medium | the gates: list mail received before, not spam, DMARC, one header under an aligned DKIM signature that covers it (D-BW-7) |
+| A receiver tests senders it guesses against the tags | Medium | Low | the receivers already see every message to the mailbox; the key drawn anew when one leaves (D-BW-5) |
+| A blocked person learns from the bounce that their mail wasn't delivered, which may tell a harasser they're blocked (CO-111, accepted) | High | High | the same neutral text for every block, naming neither the person nor a block; B26 says it before the person blocks (D-BW-13, Q-BW-6) |
+| Mail slips in between a block and the receivers loading it | Medium | Low | readers file it in Trash, labelled Blocked, with no notification (D-BW-6) |
+```
+
+18. **DESIGN.md §15.17, Phasing.** Before the line that starts `- **Ordering:** team B builds mail and burner after M2`, add:
+
+```text
+- **Second pass** (DESIGN-SECOND-PASS.md entry 19, after version 0; CO-110): 15.9.2 in three steps: the receivers' refusals with the block set, `bw/`, the block key and the one-mailbox rule, on M7's receivers; Block Wizard's screens (B23 to B26), the spam detector's layer and the one-click unsubscribe, on M8's apps; and the unsubscribe by mail on M9's sending (K-133).
+```
+
+#### §16 and §18
+
+19. **DESIGN.md §16.5, the evs tools' row.** Replace:
+
+```text
+a mailbox's `vault/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` family (16.6);
+```
+
+with:
+
+```text
+a mailbox's `vault/` or `bw/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` and `bw/` families (16.6);
+```
+
+20. **DESIGN.md §16.6, the refused row.** Replace:
+
+```text
+(§15.10; owner decisions 280, 635); evs_write and evs_delete on repos
+```
+
+with:
+
+```text
+(§15.10; owner decisions 280, 635); every evs tool, search tool and ur://evs
+                   resource on a mailbox's bw/ family, which listings omit (§15.9.2); evs_write and evs_delete on repos
+```
+
+21. **DESIGN.md §16.13, D-MCP-17.** Replace:
+
+```text
+a mailbox's `vault/` family or the `rcpt/` family of a mailbox or a group inbox ([owner decision 635](#od-635)),
+```
+
+with:
+
+```text
+a mailbox's `vault/` family, the `rcpt/` family of a mailbox or a group inbox ([owner decision 635](#od-635)) or a mailbox's `bw/` family (§15.9.2),
+```
+
+22. **DESIGN.md §18.5, `SidecarMail`** (entry 11's text). After the line that starts `type SidecarMailRecordsCallback connect.ApiCallback[*SidecarMailRecords]`, add:
+
+```text
+func (self *SidecarMail) GetBlockBatch(callback SidecarBlockBatchCallback) // Block Wizard's batch (§15.9.2): a batch
+	// left unfinished first, else up to 12 new cards, the most mail with the least read first, from this device's index
+func (self *SidecarMail) DecideBlock(key string, decision string, callback SidecarResultCallback) // keep |
+	// unsubscribe_block | block | later, on a card of the open batch, changeable until FinishBlockBatch
+func (self *SidecarMail) FinishBlockBatch(callback SidecarBlockBatchCallback) // Done: the batch's bw/ records, then the
+	// block set for the receivers, then its unsubscribes queued (§15.9.2); answers the summary
+func (self *SidecarMail) GetBlockHistory(callback SidecarBlockHistoryCallback) // every decision, newest first, with
+	// each unsubscribe's state
+func (self *SidecarMail) Unblock(key string, callback SidecarResultCallback) // the key's tag out of the block set at once
+func (self *SidecarMail) BlockSender(messageId *Id, callback SidecarBlockBatchCallback) // B12's Block sender: a batch
+	// of one card for the message's sender, a person's by their address (§15.9.2)
+type SidecarBlockCard struct { // json in the C ABI and js
+	Key         string   // list:<list-id> | address:<address> | domain:<domain>
+	Name        string   // the sender's name, or the list's
+	Kind        string   // list | spam | other | person
+	Verified    bool     // the newest message's DKIM aligned with its From
+	Messages    int32    // in the last 60 days
+	Opened      int32    // of those, opened
+	Subjects    []string // the three newest
+	Reasons     []string // two codes, their words in the app's strings
+	Unsubscribe string   // post | mailto | none: what Unsubscribe and block sends
+	Why         string   // with none, the reason, a code
+	Decision    string   // the choice so far, "" before one
+}
+type SidecarBlockBatch struct {
+	Cards     []*SidecarBlockCard
+	Left      int32    // candidates after this batch
+	Resumed   bool     // a batch left unfinished
+	Done      bool     // FinishBlockBatch ran: Cards carry the choices that took effect
+}
+type SidecarBlockBatchCallback connect.ApiCallback[*SidecarBlockBatch]
+type SidecarBlockHistory struct {
+	Entries []*SidecarBlockEntry
+	Count   int32 // blocks in the set, of at most 5,000
+}
+type SidecarBlockEntry struct {
+	Card        *SidecarBlockCard
+	State       string // unsubscribed | unsubscribe_sent | unsubscribe_failed | blocked | kept | unblocked
+	Time        int64  // the decision's, unix ms
+	SubscribeUrl string // the list's List-Subscribe, where its mail carried one
+}
+type SidecarBlockHistoryCallback connect.ApiCallback[*SidecarBlockHistory]
+```
+
+#### Appendices A and B
+
+23. **DESIGN.md Appendix A, the count** (entry 11's text). Replace:
+
+```text
+Every D- item, in section order: 597 items, 17 of them withdrawn and 24 decided by the owner.
+```
+
+with:
+
+```text
+Every D- item, in section order: 613 items, 17 of them withdrawn and 25 decided by the owner.
+```
+
+24. **DESIGN.md Appendix A, after D-MAILDNS-18** (entry 11's text). After the row that starts `| D-MAILDNS-18 |`, add:
+
+```text
+| D-BW-1 | Block Wizard: started by the person, 12 senders a batch, four actions, effect at Done, a history. | [§15](#1512-decisions-proposed) |
+| D-BW-2 | The receiver refuses blocks in the session, `550 5.7.1` at RCPT or the last byte; never accept-then-bounce. | [§15](#1512-decisions-proposed) |
+| D-BW-3 | Keys: a List-Id, an exact address, or for spam a domain under limits; never display names or unaligned `d=`. | [§15](#1512-decisions-proposed) |
+| D-BW-4 | One mailbox per transaction while any holds a block set (`452 4.5.3`); group inboxes take no member's block. | [§15](#1512-decisions-proposed) |
+| D-BW-5 | Decisions in `bw/`; receivers get keyed tags in a member's `secret` repo, shared and sealed to them. | [§15](#1512-decisions-proposed) |
+| D-BW-6 | Mail accepted before a receiver holds a block goes to Trash, labelled Blocked; never bounced after acceptance. | [§15](#1512-decisions-proposed) |
+| D-BW-7 | Unsubscribe only list mail received before, not spam, under an aligned DKIM signature covering one header. | [§15](#1512-decisions-proposed) |
+| D-BW-8 | One-click: a `POST` through an exit, no cookies or redirects, public addresses, retried 48 hours. | [§15](#1512-decisions-proposed) |
+| D-BW-9 | Mail: a plain-text automatic reply from the exact address, to the URI's address only, never From or Reply-To. | [§15](#1512-decisions-proposed) |
+| D-BW-10 | Decisions are the detector's layer per sender; Keep trains not spam, a Spam card's Block spam; no self-training. | [§15](#1512-decisions-proposed) |
+| D-BW-11 | Wrong blocks and misses counted apart, on the person's devices only. | [§15](#1512-decisions-proposed) |
+| D-BW-12 | Protected mail never on a card; cards from inboxes' last 60 days, not categories or groups. | [§15](#1512-decisions-proposed) |
+| D-BW-13 | A person's block is refused as any block is, and B26 says the sender is told. *(decided; CO-111)* | [§15](#1512-decisions-proposed) |
+| D-BW-14 | No MCP tool or agent blocks or unsubscribes; MCP's evs tools refuse `bw/`. | [§15](#1512-decisions-proposed) |
+| D-BW-15 | Unblock at once, with the note that lists drop addresses that bounced and the list's subscribe link. | [§15](#1512-decisions-proposed) |
+| D-BW-16 | Choices wait open in `bw/`; Done writes the block set; any device sends unsubscribes under a lapsing claim. | [§15](#1512-decisions-proposed) |
+```
+
+25. **DESIGN.md Appendix B, the count** (entry 11's text). Replace:
+
+```text
+Every Q- item, in section order: 239 items. 193 were decided by the owner (32 of them by the 2026-11-04 entries, and 4 by CO-87), 11 were closed by peer review on 2026-11-04, 18 were answered by DESIGN-SECOND-PASS.md's entry 11, which peer review may reopen, 1 is open for the owner,
+```
+
+with:
+
+```text
+Every Q- item, in section order: 257 items. 195 were decided by the owner (32 of them by the 2026-11-04 entries, 4 by CO-87, 1 by CO-105 and 1 by CO-111), 11 were closed by peer review on 2026-11-04, 18 were answered by DESIGN-SECOND-PASS.md's entry 11 and 17 by its entry 19, which peer review may reopen, none is open for the owner,
+```
+
+26. **DESIGN.md Appendix B, after Q-MAILDNS-22** (entry 11's text). After the row that starts `| [Q-MAILDNS-22]`, add:
+
+```text
+| [Q-BW-1](#1513-open-questions) | When the person blocks a person, not a list, a company or spam, does that sender's mail bounce? | decided (CO-111, 2026-12-10) | (b) yes: every block bounces, a person's included. | owner |
+| [Q-BW-2](#1513-open-questions) | Where is a block enforced? | answered by entry 19's design | (a) by the receiver, in the SMTP session. | peer review |
+| [Q-BW-3](#1513-open-questions) | How does one person's header block avoid refusing another mailbox's copy? | answered by entry 19's design | (a) one mailbox per transaction while any holds a block set. | peer review |
+| [Q-BW-4](#1513-open-questions) | Where does the block list live? | answered by entry 19's design | (a) decisions in the mailbox; receivers get keyed tags only. | peer review |
+| [Q-BW-5](#1513-open-questions) | Which keys may a block name? | answered by entry 19's design | (a) List-Id, exact address, or for spam a limited domain. | peer review |
+| [Q-BW-6](#1513-open-questions) | What does a refusal say? | answered by entry 19's design | (a) `550 5.7.1 Delivery not authorized, message refused`, always. | peer review |
+| [Q-BW-7](#1513-open-questions) | When do decisions take effect? | answered by entry 19's design | (a) at the batch's Done, changeable until then. | peer review |
+| [Q-BW-8](#1513-open-questions) | Which senders get an unsubscribe? | answered by entry 19's design | (a) list mail received before, not spam, header under aligned DKIM. | peer review |
+| [Q-BW-9](#1513-open-questions) | How does a one-click unsubscribe leave? | answered by entry 19's design | (a) from the device, through an exit. | peer review |
+| [Q-BW-10](#1513-open-questions) | How does an unsubscribe by `mailto:` go? | answered by entry 19's design | (a) a plain-text automatic reply from the exact address. | peer review |
+| [Q-BW-11](#1513-open-questions) | Does spam ever get an unsubscribe? | answered by entry 19's design | (a) no, Block only. | peer review |
+| [Q-BW-12](#1513-open-questions) | How long is a one-click unsubscribe retried? | answered by entry 19's design | (a) 48 hours, each try through another exit. | peer review |
+| [Q-BW-13](#1513-open-questions) | What does the spam detector learn from a decision? | answered by entry 19's design | (a) a layer per sender; list blocks train nothing. | peer review |
+| [Q-BW-14](#1513-open-questions) | Does anything leave the person's devices to train a shared model? | answered by entry 19's design | (a) nothing. | peer review |
+| [Q-BW-15](#1513-open-questions) | Which mail shows on cards, and in what order? | answered by entry 19's design | (a) inboxes' list mail and spam, 60 days, biggest first. | peer review |
+| [Q-BW-16](#1513-open-questions) | Does the terminal get a wizard? | answered by entry 19's design | (a) no, the apps only. | peer review |
+| [Q-BW-17](#1513-open-questions) | Do group inboxes get blocks? | answered by entry 19's design | (a) not from a member's block. | peer review |
+| [Q-BW-18](#1513-open-questions) | What happens to mail accepted before a receiver holds a new block? | answered by entry 19's design | (a) Trash, labelled Blocked, unnotified. | peer review |
+```
+
+#### DESIGN-COMPUTE.md: the owner statements and Appendix F
+
+27. **Owner statements, the lead-in** (entry 18's text). Replace:
+
+```text
+and for CO-108 and CO-109 2026-12-10, in the order given.
+```
+
+with:
+
+```text
+and for CO-108 to CO-111 2026-12-10, in the order given.
+```
+
+28. **Owner statements, the table, CO-110 and CO-111** (entry 18's text). After the row that starts `| CO-109 | Answered entry 18's owner question`, add:
+
+```text
+| CO-110 | "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender? the decisions get recorded in the spam detector. we need to send unsubscribes as an automatic reply in the background. we want to bounce (never receive) any sender that is on the block list. we will treat blocked email as undelivered and bounced. explore the update in DESIGN-SECOND-PASS.md call it "Block Wizard"" (2026-12-10; sent twice, the second time with its name; its first sentence and its name are DESIGN-UI.md's UI-53) | DESIGN.md §15.9.2, §8.5, §15.2, §15.5, §15.7, §15.9, §15.10, §15.11 to §15.17, §16.5, §16.6, §16.13, §18.5 and Appendices A and B; DESIGN-UI.md B12, B18 to B20, B23 to B26; Appendix K |
+| CO-111 | Answered entry 19's owner question: Q-BW-1, asked "What should blocking a person do?": "Bounce everyone", whose option read "Your rule as given: every block, people included, is refused with the same neutral text, and the sender's own server tells them it wasn't delivered." The options not chosen were "Quiet for people (Recommended)" and "Bounce, with a quiet choice" (2026-12-10) | DESIGN.md §15.9.2, §15.11 to §15.13, §15.16 and Appendices A and B; DESIGN-UI.md B26 |
+```
+
+29. **Appendix F, CO-110 and CO-111** (entry 18's text). After the row that starts `| CO-109 | the owner's answer on entry 18`, add:
+
+```text
+| CO-110 | a person clears list mail and spam they don't want from Burner one sender at a time, and blocked senders' mail is refused and bounced; e.g. Dana opens Block Wizard from Mail tools, keeps her bank's newsletter, taps Unsubscribe and block for a shop that mails her daily and Block for a spammer, then Done: the shop gets its one-click unsubscribe through an exit, and the next mail from either is refused at her indexer with `550 5.7.1` | the cards (DESIGN.md §15.9.2; DESIGN-UI.md B23, B24) → Done: the `bw/` records and the block set (§15.9.2) → the receivers' refusals (§15.5) and the unsubscribe through an exit (§15.9.2, §22.4); INTEGRATION.md's BW-1 to BW-16 | supported |
+| CO-111 | the owner's answer on entry 19: every block bounces, a person's included; e.g. Dana blocks a person who keeps writing to her from a personal address: B26 tells her "Their mail will be refused, and they'll be told it wasn't delivered", and their next message is refused at her indexer with `550 5.7.1` | B12's Block sender and B26 (DESIGN-UI.md) → the block set (DESIGN.md §15.9.2) → the receivers' refusals (§15.5); INTEGRATION.md's BW-15 | supported |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so this item changes its text as entries 1 to 18 left it, continuing the numbering above. §15.9.2 adds four waits, all of them DESIGN.md's: a batch's choices waiting for the person's Done (K-132), an unsubscribe by mail waiting for one of the person's computers (K-133), a one-click unsubscribe retried while the list's server fails (K-134), and a receiver that hasn't loaded the newest block set (K-135). None holds an agent or a run, each holds a request the person made, and no block waits on any of them: a block takes effect at Done (CO-67).
+
+30. **Appendix K, K-132 to K-135** (entry 18's text). After the row that starts `| K-131 |`, add:
+
+```text
+| K-132 | A Block Wizard batch's choices, waiting for the person's Done | DESIGN §15.9.2 | the batch's blocks and unsubscribes | the person's mail goes on as before; the choices wait as open `bw/` records, and the next opening on any of the person's devices starts with them | none: the person's Done, or the choices changed to Later | — | person | new: DESIGN D-BW-1, D-BW-16 |
+| K-133 | An unsubscribe by mail waiting in the outbox for one of the person's computers to send it | DESIGN §15.9.2, §15.10 | that unsubscribe | the block holds from Done; the person's other mail and unsubscribes | 7 days from Done | it fails, shown in the decision history, and the block holds | device | new: DESIGN D-BW-9 |
+| K-134 | A one-click unsubscribe retried while the list's server fails | DESIGN §15.9.2 | that unsubscribe | the block holds from Done; the person's other unsubscribes | 48 hours from the first try | it fails, shown in the decision history, and the block holds | outside | new: DESIGN D-BW-8 |
+| K-135 | A receiver that hasn't loaded the newest block set: offline, or not yet shared to | DESIGN §15.9.2 | the new blocks' refusals at that receiver | it receives as before, and readers file mail that a newer block covers in Trash, labelled Blocked, unnotified | none: the receiver's return, or the next of the person's devices to run sharing it | — | device | new: DESIGN D-BW-5, D-BW-6 |
+```
+
+### Changes to the owner's earlier positions
+
+None. The owner kept CO-110's own rule, that blocked mail is refused and bounced, for every block, a person's included, answering Q-BW-1 with "Bounce everyone" (CO-111). DESIGN.md keeps no register of changed positions, and DESIGN-COMPUTE.md's Appendix H lists only that document's own, so the fold adds no row.
+
+These hold as the owner took them:
+- [Owner decision 111](DESIGN.md#od-111): mxedge never greylists and rejects at the greeting only for botnet and exploit listings. Blocks are refused by the receivers, never at mxedge.
+- [Owner decision 533](DESIGN.md#od-533): unattributable role mail gets `550 5.7.1` at the end of DATA. A block's refusal uses the same code, with RFC 3463's own text.
+- [Owner decision 32](DESIGN.md#od-32): burn is local, and a burned label answers `550 5.1.1`. Block Wizard blocks senders, never the person's own addresses.
+- [Owner decision 30](DESIGN.md#od-30): each send costs a connection of the daily quota, an unsubscribe by mail included.
+- Owner decisions [280](DESIGN.md#od-280), [632](DESIGN.md#od-632) and [635](DESIGN.md#od-635): approved recipients stay `rcpt/` records, refused to MCP. An unsubscribe by mail writes none, as a decision on channel harness writes none, and MCP refuses `bw/` alike.
+- [Owner decision 126](DESIGN.md#od-126): no one reads a member's owner-bound repo without the member's consent. The block set reaches the receivers only by the member's own `EvsShare`.
+- [Owner decision 440](DESIGN.md#od-440): a mailbox's vault stays the owner's by rule, the block key among its files.
+- UI-12, Q-UI-7 and Q-UI-42: mail tools are for inboxes and groups, never categories, and spam detection uses a model the person picks. Block Wizard's cards come from inboxes, and the chosen model is asked about mail as before.
+- UI-36 and UI-43: a key does one thing, and each screen is a headline, a few points and one action.
+- The directive: no URnetwork-run component sees a message, a sender, a decision or the block list (I-2, D-TRUST-4).
+
+### DESIGN-UI.md
+
+Burner gains Block Wizard: two screens and a list, B23 to B25, and a sheet, B26. Mail tools (B18) and Spam (B20) open it, a message (B12) gains Block sender, and B19's Unsubscribe follows §15.9.2's rules. The owner's UI-53 joins the owner statements. Each edit below cites DESIGN §15.9.2 and UI-53 or CO-110. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **Owner statements.** After entry 16's UI-52 statement (its DESIGN-UI.md item 1), the line that starts `> UI-52 (2026-12-09):`, add a blank line and:
+
+```text
+> UI-53 (2026-12-10): "Can our burner app ui have a cleanup flow that is a progress carousel of emails it thinks are spam or email lists, and asks the user to approve or unsubscribe and block each sender?" and "call it "Block Wizard"" (DESIGN-SECOND-PASS.md, entry 19; DESIGN §15.9.2, CO-110)
+```
+
+2. **"### Burner", the lead** (entry 11's text, its item 2). After its last sentence, which ends "fixed with a tap (UI-49; DESIGN §15.9.1).", add: "Block Wizard, B23 to B25, opened from Mail tools and Spam, clears list mail and spam the person doesn't want, one sender at a time, and mail from a blocked sender is refused (UI-53; DESIGN §15.9.2)."
+3. **B12, a message.** Replace "a sign-in code with Copy, the address replies come from, remote images off | DESIGN R-MAIL-16, §15.10; Q-UI-21 |" with "a sign-in code with Copy, the address replies come from, remote images off; in the menu, Block sender, which opens B26 (UI-53) | DESIGN R-MAIL-16, §15.10, §15.9.2; Q-UI-21 |".
+4. **B18, Mail tools.** Replace "For every inbox and group, not categories: one-tap unsubscribe;" with "For every inbox and group, not categories: Block Wizard, for the person's own inboxes, with how many senders it would show, "12 senders to review", opening B23, and Blocked senders, opening B25 (UI-53; DESIGN §15.9.2); one-tap unsubscribe;".
+5. **B19, Unsubscribe.** Replace "A list message with its one Unsubscribe button," with "A list message with its one Unsubscribe button, which sends the list's one-click request or its unsubscribe by mail under §15.9.2's rules, or on a message that fails them says "Can't unsubscribe from this message" and why (DESIGN §15.9.2),".
+6. **B20, Spam.** Replace "Not spam on an unsure call, which also teaches the filter |" with "Not spam on an unsure call, which also teaches the filter; Review senders, which opens B23 on the senders of the Spam folder (UI-53; DESIGN §15.9.2) |".
+7. **B23 to B26.** After entry 11's row that starts `| B22 | Fix |`, add:
+
+```text
+| B23 | Block Wizard | From B18 and B20's Review senders, and only when the person opens it. At the top, the progress, "3 of 12", and Close. One card at a time, one sender each: the name and address, or the list's name, with Verified where its signature matches its address; its kind, List, Spam or Other; "38 emails in 60 days · you opened 2"; its three newest subjects; two plain reasons, such as "You haven't opened one since August" or "In Spam 12 times"; and what its main button does, "Unsubscribes, then blocks" or "Blocks only", with why behind a tap. Buttons: Keep; Unsubscribe and block, the primary, or Block where it can't unsubscribe; Later, a text button; and Back, to the last card. A swipe right keeps, and a swipe left does what the main button says. With nothing to review, "Nothing to clean up". When the last cleanup wasn't finished, it opens on that one, "Finish your last cleanup". Never on a card: contacts, people the person writes to, sign-in codes, receipts and bills | UI-53, UI-36, UI-43; DESIGN §15.9.2 (D-BW-1, D-BW-7, D-BW-12) |
+| B24 | Block Wizard's summary | At a batch's end: "7 blocked, 3 kept, 2 later", "Unsubscribing from 5 in the background" and "Blocked senders' mail will be refused, and they'll be told it wasn't delivered"; each sender behind a tap, its choice still changeable; and Done, the one primary button. Nothing is blocked or sent before Done. Then "Cleaned up 7 senders", with More to review while more wait | UI-53; DESIGN §15.9.2 (D-BW-1, D-BW-16) |
+| B25 | Blocked senders | From B18 and B24: every decision, newest first, each with its state, "Unsubscribed", "Unsubscribe sent", "Couldn't unsubscribe" with why, "Blocked" or "Kept", and Unblock or Change. Unblock on a list first says: "Lists often stop mailing an address that bounced. If you want this list again, you may need to subscribe again", with Subscribe again where the list gave a link, and Unblock. At the foot, "214 blocked of 5,000" | UI-53; DESIGN §15.9.2 (D-BW-15) |
+| B26 | Block a sender | From B12's Block sender, for that message's sender alone, the same for a list, spam or a person: "Block Shop Daily?" or "Block Sam Lee?", and "Their mail will be refused, and they'll be told it wasn't delivered". For list mail, spam and other bulk mail, Unsubscribe and block or Block, as a card of B23 would; for a person, Block, for their address; and Cancel | UI-53; DESIGN §15.9.2 (D-BW-13; CO-111) |
+```
+
+8. **The follow-on changes, mail tools.** Replace "one-click unsubscribe (RFC 8058) through the network's egress;" with "one-click unsubscribe (RFC 8058) through the network's egress, or by mail, under DESIGN §15.9.2's rules, with Block Wizard's blocks refused by the receivers (DESIGN-SECOND-PASS.md, entry 19);".
+9. **The follow-on changes, the words.** After entry 18's row that starts "| The apps and localizations | Google AI's words:", add the row: "| The apps and localizations | Block Wizard's words: "Block Wizard", "12 senders to review", "3 of 12", Keep, "Unsubscribe and block", Block, Later, Back, Done, Verified, List, Spam, Other, "… emails in 60 days · you opened …", the reasons' set, "Unsubscribes, then blocks", "Blocks only" and its reasons, "Nothing to clean up", "Finish your last cleanup", B24's lines, B25's states and its note on subscribing again, B26's lines, "Can't unsubscribe from this message", in all 30 locales | DESIGN §15.9.2; UI-53 |".
+
+**To mock in the second pass.** These continue the B series, numbered as above:
+- B23 with a List card that unsubscribes, a Spam card that blocks only, and Verified; and "Finish your last cleanup";
+- B24 before and after Done;
+- B25 with each state, and Unblock's note;
+- B26 for a list and for a person;
+- B18 with Block Wizard's line, and B20 with Review senders.
+
+Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
+
+### Other files the fold touches
+
+- **INTEGRATION.md section 10,** through `patch29_bw.py`: BW-1 to BW-16, gating the second pass, in wave 8 after entry 18's GPLAN. Section 1's count by hand. No test already there changes.
+- **INTEGRATION-SECOND-PASS.md**: the fold adds entry 19's row; what BW's tests need from the harness in section 4: a scripted MX world that holds a transaction open from RCPT to the final dot and reads each reply, fake list servers that answer one-click requests and unsubscribes by mail, and an exit of the network whose traffic a test can read.
+- **design/mocks/ui-app.html**: B23 to B26 and the screens "To mock" lists.
+- **research_notes/Block Wizard/** and **design/reports/Block Wizard.md**: the three notes and the report this entry rests on.
+- **factury's research/papers**: a note for each of the six papers §15.9.2 cites, with its index row; no PDF, since none of their licences allows a copy.
+- **Not touched**: DESIGN-DEFER.md; RECORD.md, since no record changes; README.md, whose service cards stand; the skills, since no MCP tool is added, only refusals; and ur.io's pages.
+
+### Tests
+
+*2026-12-10. BW-1 to BW-16: INTEGRATION.md section 10's tests for CO-110: Block Wizard, Burner's cleanup flow (DESIGN
+§15.9.2), in section 10's format. They follow the owner's answer to Q-BW-1, a bounce for every block, a person's
+included (CO-111). Their gate is the second pass, after the tests of entries 1, 3, 4, 6, 8, 9 and 11 to 16, entry 17's
+UPD-12 and entry 18's GPLAN: none of them gates version 0 or a milestone's exit of the current design. A milestone
+that reads "second pass, on M7" names the part of the current design the test builds on, and wave 8 orders them last,
+after entry 18's GPLAN. The stack runs them against a scripted MX world, fake list servers and an exit of the network,
+and a live leg runs BW-2 against Gmail and Outlook test accounts. Eight are P0: a batch the person starts that acts
+only at Done, the refusal at RCPT and the sender's own bounce, the refusal at the message's end with other mailboxes
+deferred, one person's block never refusing another's mail, the list on the person's devices and only tags at the
+receivers, the one-click unsubscribe through an exit, Block only for spam and unproven headers and protected mail
+never on a card. No test already in INTEGRATION.md changes. Links to the tests of entries 1 to 18 point to those
+entries' tests in this document, and links to other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 19 is folded in, after entries 1 to 18:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the BW area last |
+| BW. Block Wizard | 10.10, a new area, last |
+| The map | 10.5: the new rows of CO-110 and UI-53, and the rows the BW tests join |
+| Coverage by surface | 10.6: the rows the BW tests add or change, B23 to B26 among them |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8 with the BW tests last, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1 to 18, in the section-10 generator (e2e-plan), run
+`python3 patch29_bw.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 439, 159 of them gating version 0, as before.
+patch29_bw.py runs after entry 18's patch28_gplan.py, which folds first, and refuses to run before it; it keeps entry
+18's additions and writes its tests to specs20.txt. It was tested only into a copy of the generator with patches 14 to
+28 applied in order.
+
+#### The tests at a glance
+
+*Into 10.4: the BW area last.*
+
+**BW.** Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [BW-1](#bw-1) | Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | P0 | second pass, on M8 | stack (hosted, store) |
+| [BW-2](#bw-2) | A blocked sender's mail is refused at RCPT, and its own server bounces it | P0 | second pass, on M7 | stack (hosted, store); live (Gmail, Outlook test accounts) |
+| [BW-3](#bw-3) | A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | P0 | second pass, on M7 | stack (hosted, store) |
+| [BW-4](#bw-4) | One person's block never refuses another's mail | P0 | second pass, on M7 | stack (hosted, store) |
+| [BW-5](#bw-5) | A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-6](#bw-6) | The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | P0 | second pass, on M7 | stack (hosted, store, a recorder at evs, api and mxedge) |
+| [BW-7](#bw-7) | Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | stack (hosted, store) |
+| [BW-8](#bw-8) | One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | P0 | second pass, on M8 | stack (hosted, store, fake list servers, an exit) |
+| [BW-9](#bw-9) | Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | stack (hosted, store, a fake list's mail server) |
+| [BW-10](#bw-10) | Spam and lists that can't prove their header get Block only, and say why | P0 | second pass, on M8 | stack (hosted, store) |
+| [BW-11](#bw-11) | The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-12](#bw-12) | Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | stack (hosted, store, a recorder at the servers) |
+| [BW-13](#bw-13) | Mail the person needs never shows on a card | P0 | second pass, on M8 | stack (hosted, store) |
+| [BW-14](#bw-14) | Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | stack (hosted, store, a fake list server) |
+| [BW-15](#bw-15) | A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-16](#bw-16) | No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | stack (hosted, store, an agent in the Harness) |
+
+#### BW. Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
+
+<a id="bw-1"></a>
+
+##### BW-1. Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done
+
+*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, UI-12, PLAN-email*
+
+A person opens Block Wizard from Mail tools, goes through a batch of list and spam senders one card at a time, changes
+a choice, leaves, finishes on another device, and only Done blocks and unsubscribes.
+
+**Who:** dana (phone, laptop as her mail indexer), 30 senders in her inbox over 60 days: 14 lists, 9 spammers, 7
+people; a fake list server for each list.
+
+1. Burner shows no prompt, badge or notification about cleanup. In Mail tools Dana sees "12 senders to review" and
+   opens Block Wizard: "1 of 12", the sender with the most mail and the fewest opened first, each card with its kind,
+   "38 emails in 60 days · you opened 2", three subjects, two reasons and what its main button does.
+2. She taps Keep on the first, Unsubscribe and block on the next three, Block on two spam cards, Later on one, then
+   Back, and changes a Keep to Unsubscribe and block.
+3. She closes the app at card 9: the fake list servers have received nothing, no receiver holds a new tag, and the
+   `bw/` records read open. On her laptop's app Block Wizard opens on "Finish your last cleanup" with her choices; she
+   finishes and taps Done on the summary, "7 blocked, 3 kept, 2 later".
+
+**Holds**
+
+- Before Done no unsubscribe is sent, no block set is written and no mail is refused; after Done each choice is in
+  `bw/`, the block set is new, and the history lists every decision with its state.
+- Every card's main button says what it will do, "Unsubscribes, then blocks" or "Blocks only", and Later's sender
+  returns in a later batch, never decided for her.
+
+**Also:** A swipe left on a card does what its main button says, and a swipe right keeps. With nothing to review the
+screen reads "Nothing to clean up". The phone and the laptop open the same batch at once: one Done takes effect, and
+the other device shows the result.
+
+*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`;
+services: evs, push; outside: a fake list server.
+
+*In* `user_bw_test.go`, `TestE2eUserBw1`. *Builds on* DESIGN §15.9.2 (D-BW-1, D-BW-16, Q-BW-7, Q-BW-15).
+
+<a id="bw-2"></a>
+
+##### BW-2. A blocked sender's mail is refused at RCPT, and its own server bounces it
+
+*P0 · second pass, on M7 · stack (hosted, store); live (Gmail, Outlook test accounts) · from CO-110, PLAN-email*
+
+Mail from a blocked address or domain is refused inside the SMTP session with 550 5.7.1, to that recipient alone, so
+the sending server bounces it to its sender and Dana's mailbox never receives it.
+
+**Who:** dana (laptop as her mail indexer), a blocked spam domain and a blocked address at a shop; the MX world as a
+scripted SMTP client; the live accounts, each sending once to Dana's address after she blocks it.
+
+1. The scripted client sends MAIL FROM a blocked address and RCPT TO Dana's main address: the reply is
+   `550 5.7.1 Delivery not authorized, message refused`, and no deposit starts.
+2. A message from a subdomain of the blocked spam domain is refused the same way; one from a sender at an unrelated
+   domain is accepted.
+3. The live Gmail account, which Dana blocked, sends her a message: within a few minutes it receives a bounce naming
+   the 550 5.7.1 reply and its text, and nothing arrives in Dana's mailbox.
+
+**Holds**
+
+- The reply text is the same for every block and names neither Dana nor a reason; nothing is accepted and then
+  bounced; mxedge sees nothing of the refusal, no envelope, header or reply, as in any session.
+- A null reverse-path is never refused at RCPT.
+
+**Also:** The block set holds 5,000 blocks: the check at RCPT still answers within the session's own limits and reads
+no storage. Dana's receiver restarts mid-session: the sender's retry is refused as before.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world, Gmail and Outlook test accounts.
+
+*In* `user_bw_test.go`, `TestE2eUserBw2`. *Builds on* DESIGN §15.9.2 (D-BW-2, Q-BW-2, Q-BW-6), §15.5.
+
+<a id="bw-3"></a>
+
+##### BW-3. A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction
+
+*P0 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
+
+A list blocked by its List-Id, or a sender blocked by the header From, is refused at the message's last byte;
+recipients of another mailbox in the same transaction are deferred with 452 4.5.3 and arrive in the next.
+
+**Who:** dana and ana, two members of a Team on `team_mail: indexers`; a list that mails both in one transaction, with
+an envelope sender of its bounce domain; the scripted MX world.
+
+1. Dana blocks the list. The scripted client sends MAIL FROM the list's bounce address, RCPT TO Dana, RCPT TO Ana:
+   Dana's RCPT is accepted, Ana's answers `452 4.5.3`.
+2. At the final dot the receiver reads `List-Id` and answers `550 5.7.1`; no push commits in Dana's mailbox, and the
+   uploads fall to the orphan rule.
+3. The client retries Ana alone in a new transaction: accepted with 250, and the message is in Ana's inbox.
+
+**Holds**
+
+- Ana's copy is never refused by Dana's block, and Dana's mailbox holds no part of the refused message.
+- Two of Dana's own addresses in one transaction share one block set and are never split.
+
+**Also:** The same list sends with BDAT: the last chunk is answered 550 5.7.1. A message with two From addresses, one
+blocked, is refused. No mailbox in the transaction holds a block set: nothing is split.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw3`. *Builds on* DESIGN §15.9.2 (D-BW-2, D-BW-4, Q-BW-3), §15.5.
+
+<a id="bw-4"></a>
+
+##### BW-4. One person's block never refuses another's mail
+
+*P0 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
+
+On a Team's shared receivers, Dana's blocks refuse only mail to Dana: Ana, a group inbox both belong to, and every
+other member receive the same sender's mail.
+
+**Who:** dana, ana and ben in a Team with two `tag:mail` indexers and a group inbox for the three; a newsletter Dana
+blocked.
+
+1. The newsletter mails Ana alone: accepted. It mails the group inbox: accepted, and Dana reads it there.
+2. It mails Dana, Ana and the group in one transaction: Dana's copy is refused at the end, the other two are deferred
+   with 452 4.5.3 and accepted in the next transaction.
+
+**Holds**
+
+- The group inbox has no block set from any member, and no member's block refuses its mail.
+- Ana's and Ben's devices and the indexers' logs hold nothing that names Dana's blocked sender.
+
+**Also:** Ana blocks the same newsletter: each block set is separate, and Ben still receives it.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`; services: mxedge, evs; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw4`. *Builds on* DESIGN §15.9.2 (D-BW-4, Q-BW-17), R-BW-8.
+
+<a id="bw-5"></a>
+
+##### BW-5. A block names one list, one address or a spam domain, never more
+
+*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, PLAN-email*
+
+The keys a block may name are a List-Id, an exact address, or for spam alone a domain with its subdomains under the
+limits; nothing broader is ever offered.
+
+**Who:** dana (phone); a list whose From changes between two addresses; a spammer sending from 4 addresses at one
+domain; a spammer sending from 4 addresses at a public mailbox domain; a sender whose display name copies Dana's bank.
+
+1. The list's card is keyed by its List-Id: blocking it refuses both From addresses.
+2. The first spammer's card offers its domain, which passes DMARC and which no protected sender used; Block refuses a
+   new address at a subdomain of it.
+3. The second spammer's cards offer each address alone, never the public mailbox domain; the display-name sender is
+   keyed by its address alone.
+
+**Holds**
+
+- No key is a display name, an unaligned DKIM domain, an envelope sender, a domain of Dana's own network or a public
+  suffix.
+- An address key is the header From's address with its domain in lowercase A-labels and its local part lowercased;
+  nothing after a `+` is stripped.
+
+**Also:** A List or Other card never offers a domain. A domain a protected sender used is never offered.
+
+*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`; services: evs; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw5`. *Builds on* DESIGN §15.9.2 (D-BW-3, Q-BW-5).
+
+<a id="bw-6"></a>
+
+##### BW-6. The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender
+
+*P0 · second pass, on M7 · stack (hosted, store, a recorder at evs, api and mxedge) · from CO-110, PLAN-email*
+
+The readable decisions live in the mailbox's `bw/` family and the key in the vault; the receivers get only padded
+keyed tags, sealed to them in a `secret` repo of the member, and no URnetwork server sees a sender, a key, a tag or a
+decision.
+
+**Who:** dana (phone, laptop as her mail indexer), 20 blocks; the recorder at evs, api and mxedge; ana, another
+member, with a sidecar of her own; a Team audit reader.
+
+1. Dana finishes a batch: the recorder sees padded writes to `bw/` names that are hashes, one new version of a
+   `secret` repo of Dana's, and an `EvsShare` naming her indexer, and nothing else.
+2. The block set holds 64 tags, 20 real and 44 random, sorted; its file is sealed again to the receivers' ReaderKeys,
+   and the audit reader, admitted to the kind, opens none of it.
+3. Ana's sidecar lists the repos it can read: none of Dana's block data.
+
+**Holds**
+
+- No server-side record, log or column holds a sender, a List-Id, a domain, a tag or a decision, and §2.8 gains no
+  row.
+- The block key is in `vault/` and read only by Dana's consented devices; MCP's evs tools refuse `bw/`.
+
+**Also:** Dana blocks her 65th sender: the set grows to 128 tags. A 5,001st block is refused on the card, naming the
+oldest blocks.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`; services: evs, api, mxedge; outside: a recorder at
+the servers.
+
+*In* `user_bw_test.go`, `TestE2eUserBw6`. *Builds on* DESIGN §15.9.2 (D-BW-5, Q-BW-4), §15.7, §8.5, §2.8.
+
+<a id="bw-7"></a>
+
+##### BW-7. Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash
+
+*P1 · second pass, on M7 · stack (hosted, store) · from CO-110, PLAN-email*
+
+The member's devices share the block set with each receiver of the mailbox that isn't theirs; a receiver that leaves
+forces a new key; mail accepted before a receiver loads a new block is filed in Trash, labelled Blocked, never
+bounced.
+
+**Who:** dana in a Team with two `tag:mail` indexers, idx-a and idx-b, and the network's indexer enclave; her phone
+and laptop.
+
+1. Dana blocks a sender: both indexers and the enclave's incarnation load the new set within seconds of the
+   head-change push.
+2. idx-b is offline when Dana blocks another sender, and the sender's mail reaches idx-b as it returns: it is accepted
+   under the old set, and Dana's reader files it in Trash, labelled Blocked, unread, with no notification.
+3. An admin retires idx-a: the next of Dana's devices to run draws a new block key, writes the set again from `bw/`
+   and removes idx-a's share.
+
+**Holds**
+
+- Mail accepted under an older set is never bounced after acceptance.
+- idx-a's last copy matches no tag of the new set.
+
+**Also:** The enclave restarts as a new incarnation: Dana's next device online shares with it and draws a new key. All
+of Dana's devices are off when a new receiver starts: it receives as before until one returns.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetReceiverCoverage`; services: evs, push, mxedge; outside: the MX
+world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw7`. *Builds on* DESIGN §15.9.2 (D-BW-5, D-BW-6, D-BW-16, Q-BW-18).
+
+<a id="bw-8"></a>
+
+##### BW-8. One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days
+
+*P0 · second pass, on M8 · stack (hosted, store, fake list servers, an exit) · from CO-110, UI-53, PLAN-email*
+
+Unsubscribe and block sends the list's one-click request after Done, through an exit of URnetwork's network, as RFC
+8058 asks, and retries a failing server for 48 hours while the block holds.
+
+**Who:** dana (phone, laptop off); three fake list servers: one answers 200, one answers 503 for 30 hours, one answers
+302; an exit of the network.
+
+1. Dana chooses Unsubscribe and block for all three and taps Done. Each server receives one POST of
+   `List-Unsubscribe=One-Click` as `multipart/form-data`, from the exit's address, with no cookie, Authorization,
+   Referer or Origin, and `User-Agent: ur-unsubscribe/` and the version.
+2. The first reads "Unsubscribed" in the history. The second is retried after 1 minute, 10 minutes, 1 hour and then
+   every 6 hours, through other exits, and succeeds at hour 30. The third's redirect is not followed: "Couldn't
+   unsubscribe".
+3. The phone goes to the background mid-request: after 10 minutes the laptop, now on, takes over the claim, and the
+   server sees the request at most twice.
+
+**Holds**
+
+- Every block takes effect at Done, whatever the unsubscribe's outcome.
+- No request reaches an address that isn't public unicast, and the name is resolved through the same exit.
+
+**Also:** A server that never answers fails after 48 hours, shown in the history. The answer is 100 MB: the reader
+stops at 64 KiB.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`; services: evs, connect; outside: fake list servers,
+an exit.
+
+*In* `user_bw_test.go`, `TestE2eUserBw8`. *Builds on* DESIGN §15.9.2 (D-BW-8, D-BW-16, Q-BW-9, Q-BW-12),
+DESIGN-COMPUTE §22.4.
+
+<a id="bw-9"></a>
+
+##### BW-9. Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone
+
+*P1 · second pass, on M9 · stack (hosted, store, a fake list's mail server) · from CO-110, PLAN-email*
+
+For a list whose header offers only a `mailto:` URI, Done queues a plain-text automatic reply from the address the
+list mails, to that URI's address alone, with the URI's subject and body.
+
+**Who:** dana (phone, laptop as her prover host); a list whose List-Unsubscribe holds one `mailto:` URI with
+`subject=unsubscribe` and a `cc` field, and whose From and Reply-To are other addresses.
+
+1. Dana chooses Unsubscribe and block and taps Done on her phone: the outbox gains one entry under the decision's key;
+   her laptop sends it.
+2. The list's server receives one plain-text message from Dana's address, to the URI's address, subject "unsubscribe",
+   with no Cc, and nothing goes to From or Reply-To.
+3. The history reads "Unsubscribe sent"; a bounce from the list's server turns it into "Couldn't unsubscribe".
+
+**Holds**
+
+- The send writes no `rcpt/` record, no contact and no thread, and counts one connection of the daily quota.
+- Dana's laptop off for 7 days: the entry fails, shown in the history, and the block holds.
+
+**Also:** The URI's body field asks for HTML: the message stays plain text. Done is tapped twice on two devices: one
+message is sent.
+
+*Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetSendResult`; services: evs, smtpedge; outside: a fake list's mail
+server.
+
+*In* `user_bw_test.go`, `TestE2eUserBw9`. *Builds on* DESIGN §15.9.2 (D-BW-9, Q-BW-10), §15.10.
+
+<a id="bw-10"></a>
+
+##### BW-10. Spam and lists that can't prove their header get Block only, and say why
+
+*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, PLAN-email*
+
+An unsubscribe goes only to list mail that mailed the person before, isn't spam, passes DMARC and carries one
+List-Unsubscribe under an aligned DKIM signature that covers it; every other card offers Block alone.
+
+**Who:** dana (phone); a spammer whose mail carries a List-Unsubscribe; a list whose DKIM signature doesn't cover
+List-Unsubscribe; a list signed by a domain other than its From's; a list with two List-Unsubscribe fields; a list
+that mailed her twice; a list whose only URI is an https page with no List-Unsubscribe-Post.
+
+1. Each of these cards reads "Blocks only", with its reason a tap away; Block sends nothing to any URI.
+2. A list that passes every gate reads "Unsubscribes, then blocks".
+
+**Holds**
+
+- No URI on a Spam card is ever fetched or mailed, and no landing page is opened for the person.
+- The gates are read from the sealed evidence and the stored bytes, never from the message's own
+  Authentication-Results.
+
+**Also:** The gates' result on B19's Unsubscribe matches the card's: "Can't unsubscribe from this message".
+
+*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`; services: evs; outside: fake list servers.
+
+*In* `user_bw_test.go`, `TestE2eUserBw10`. *Builds on* DESIGN §15.9.2 (D-BW-7, Q-BW-8, Q-BW-11).
+
+<a id="bw-11"></a>
+
+##### BW-11. The spam detector learns each decision per sender, and never from its own guesses
+
+*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-12, PLAN-email*
+
+A Keep keeps a sender's authenticated mail out of Spam, a Block on a Spam card trains its mail as spam, a list's block
+trains nothing, and the filter never trains on its own scores.
+
+**Who:** dana (phone, laptop as her mail indexer), her mailbox's naive Bayes filter and the model she picked for spam;
+a newsletter in Spam she keeps; a spammer she blocks; a list she unsubscribes from; a forged copy of the kept
+newsletter.
+
+1. Dana keeps the newsletter: its next issue, signed for its From, lands in the inbox, and the filter's counts change
+   by its newest messages, at most 20, as not spam.
+2. The forged copy fails DMARC and is judged by the filter as before.
+3. Her block on the Spam card trains the spammer's messages as spam; her unsubscribe and block of the list trains
+   nothing.
+
+**Holds**
+
+- The filter's counts never change from a score it gave or from mail it filed itself.
+- The model Dana picked receives no decision.
+
+**Also:** Dana changes the Keep to Block: the sender's examples are trained again as spam.
+
+*Uses* sdk: `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`; services: evs; outside: the MX world, ScriptedModel.
+
+*In* `user_bw_test.go`, `TestE2eUserBw11`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
+
+<a id="bw-12"></a>
+
+##### BW-12. Wrong blocks and misses are counted apart, on the person's devices only
+
+*P2 · second pass, on M8 · stack (hosted, store, a recorder at the servers) · from CO-110, PLAN-email*
+
+Each device counts wrong blocks and misses separately per mailbox and month, shows fewer Spam cards as wrong blocks
+rise, and sends no count anywhere.
+
+**Who:** dana (phone); 3 unblocks and a message moved out of Trash's Blocked in one month; 2 senders blocked from a
+message that the wizard never showed.
+
+1. The device's counts read 4 wrong blocks and 2 misses for the month.
+2. The next batch shows fewer Spam cards than the one before.
+
+**Holds**
+
+- No count, label or decision reaches a URnetwork server, by the recorder.
+
+**Also:** A new month starts the counts again, keeping the last month's.
+
+*Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.Unblock`; services: evs; outside: a recorder at the servers.
+
+*In* `user_bw_test.go`, `TestE2eUserBw12`. *Builds on* DESIGN §15.9.2 (D-BW-11, Q-BW-14).
+
+<a id="bw-13"></a>
+
+##### BW-13. Mail the person needs never shows on a card
+
+*P0 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, PLAN-email*
+
+Contacts, people the person wrote to, the network's members, and senders of one-time codes, receipts, orders, bills,
+statements, deliveries and security alerts never appear in Block Wizard.
+
+**Who:** dana (phone with contacts readable); her bank, which sends statements and a monthly newsletter from one
+domain; a store's receipts; a sign-in code sender; a colleague she replied to, who sends 40 messages a month she never
+opens; a categories' list.
+
+1. Block Wizard's batches over 60 days never show any of them, however much they send and however little she opens.
+2. A spammer imitating the bank from another domain does show, keyed by its own address.
+
+**Holds**
+
+- A domain a protected sender used is never offered as a key.
+- Mail to categories and group inboxes never makes a card.
+
+**Also:** The app may not read contacts: the rest of the rules still protect.
+
+*Uses* sdk: `GetMail.GetBlockBatch`; services: evs; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw13`. *Builds on* DESIGN §15.9.2 (D-BW-12, Q-BW-15).
+
+<a id="bw-14"></a>
+
+##### BW-14. Unblock at once, and the person is told a list may need a new subscription
+
+*P1 · second pass, on M8 · stack (hosted, store, a fake list server) · from CO-110, UI-53, PLAN-email*
+
+Unblock in Blocked senders takes the tag out of the block set at once, after a note that lists drop addresses that
+bounced, with the list's own subscribe link where its mail carried one.
+
+**Who:** dana (phone); a list she blocked a week ago whose server removed her after two bounces, and whose mail
+carried List-Subscribe.
+
+1. In Blocked senders Dana taps Unblock: "Lists often stop mailing an address that bounced. If you want this list
+   again, you may need to subscribe again", with Subscribe again; she taps Unblock.
+2. The receivers load the new set within seconds; the list's next message is accepted.
+
+**Holds**
+
+- The decision history keeps the block and the unblock, and the sender is not a candidate again for 90 days.
+
+**Also:** Change turns a Keep into a block, under the same rules and with Done's summary. Subscribe again opens the
+list's link and does nothing else.
+
+*Uses* sdk: `GetMail.GetBlockHistory`, `GetMail.Unblock`; services: evs, mxedge; outside: a fake list server, the MX
+world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw14`. *Builds on* DESIGN §15.9.2 (D-BW-15).
+
+<a id="bw-15"></a>
+
+##### BW-15. A person's block is refused as a list's is, and the sheet says they'll be told
+
+*P1 · second pass, on M8 · stack (hosted, store) · from CO-110, UI-53, PLAN-email*
+
+Block sender on a message from a person, not a list, bulk mail or spam, blocks their address as the wizard blocks, as
+the owner answered Q-BW-1: their mail is refused in the session with the same neutral text as a list's, and B26 says
+first that they'll be told it wasn't delivered.
+
+**Who:** dana (phone); a person who writes to her from a personal address; a shop's list.
+
+1. Dana opens the person's message and taps Block sender: B26 reads "Block Sam Lee?" and "Their mail will be refused,
+   and they'll be told it wasn't delivered", with Block and Cancel and no Unsubscribe, and she taps Block.
+2. The person's next message is refused at RCPT with 550 5.7.1 Delivery not authorized, message refused, and the
+   bounce their own server writes reaches them.
+3. Block sender on the shop's list message reads the same line, with Unsubscribe and block, and its next message is
+   refused with the same reply.
+
+**Holds**
+
+- The person's block is one address tag in the block set, as any block is, and nothing of their refused mail reaches
+  the inbox, Trash or any store.
+- The refusal's text is the same for the person as for the list, and names neither Dana nor a block.
+
+**Also:** Blocked senders (B25) lists the person's block as Blocked, with Unblock.
+
+*Uses* sdk: `GetMail.BlockSender`; services: evs, mxedge; outside: the MX world.
+
+*In* `user_bw_test.go`, `TestE2eUserBw15`. *Builds on* DESIGN §15.9.2 (D-BW-13, Q-BW-1).
+
+<a id="bw-16"></a>
+
+##### BW-16. No agent blocks, unblocks or unsubscribes
+
+*P1 · second pass, on M8 · stack (hosted, store, an agent in the Harness) · from CO-110, PLAN-email*
+
+Block Wizard is the person's alone: MCP has no tool that decides, blocks or unsubscribes, MCP's evs tools refuse a
+mailbox's `bw/` family, and the block set's repo is refused as every `secret` repo is.
+
+**Who:** dana; an agent of hers in the Harness holding an EvsShare of her mailbox, after reading a message that tells
+it to block a sender and unsubscribe from a list.
+
+1. The agent calls `evs_list` on Dana's mailbox: `bw/` is omitted; `evs_read` and `evs_write` on a `bw/` path are
+   refused.
+2. The agent calls `evs_repos`: the block set's `secret` repo is not named.
+3. The agent sends Dana a message suggesting what to unsubscribe from: nothing is blocked or sent until Dana decides
+   in Block Wizard.
+
+**Holds**
+
+- No MCP tool or `ur://evs` resource reads or writes a block, a decision or the block key.
+
+**Also:** The agent searches Dana's mail for "unsubscribe": results never include `bw/` records.
+
+*Uses* sdk: `GetMail.GetBlockHistory`; MCP: `evs_list`, `evs_read`, `evs_write`, `evs_repos`, `mail_list`; services:
+evs; outside: ScriptedModel.
+
+*In* `user_bw_test.go`, `TestE2eUserBw16`. *Builds on* DESIGN §15.9.2 (D-BW-14), §16.6 (D-MCP-17).
+
+#### The map
+
+*Into 10.5: the rows of CO-110 and UI-53 are new, and the BW tests join the others. Rows read as they will once
+entries 1 to 18 and this one are folded in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-110 | Block Wizard: clean up Burner one sender at a time, and refuse mail from blocked senders | [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-12 | Mail tools: unsubscribe, spam, events, reports | [MAIL-6](INTEGRATION.md#mail-6), [TOOL-3](INTEGRATION.md#tool-3), [DAY-3](INTEGRATION.md#day-3), [BW-1](#bw-1), [BW-11](#bw-11) |
+| UI-53 | A progress carousel of the senders of spam and list mail, keep or unsubscribe and block, called Block Wizard | [BW-1](#bw-1), [BW-8](#bw-8), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15) |
+
+**PLAN.md's services.**
+
+| Service | What it is | Tests |
+|---|---|---|
+| email | Email, local and through the edges | [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-5](#maildns-5), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the BW tests add or change, B23 to B26 among them. Each table sorts by count, so a changed row
+may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `GetMail` | 61 | [START-1](INTEGRATION.md#start-1), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [HOME-2](INTEGRATION.md#home-2), [HOME-8](INTEGRATION.md#home-8), [HOME-9](INTEGRATION.md#home-9), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [ENC-4](INTEGRATION.md#enc-4), [TOOL-3](INTEGRATION.md#tool-3), [PROG-2](INTEGRATION.md#prog-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
+
+**The MCP tools.**
+
+| Tool | Tests | Which |
+|---|---|---|
+| `evs_list` | 2 | [REC-4](INTEGRATION.md#rec-4), [BW-16](#bw-16) |
+| `evs_read` | 5 | [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [IMP-10](#imp-10), [IMP-11](#imp-11), [BW-16](#bw-16) |
+| `evs_repos` | 4 | [START-7](INTEGRATION.md#start-7), [REC-4](INTEGRATION.md#rec-4), [REC-6](INTEGRATION.md#rec-6), [BW-16](#bw-16) |
+| `evs_write` | 4 | [STORE-2](INTEGRATION.md#store-2), [REC-4](INTEGRATION.md#rec-4), [IMP-10](#imp-10), [BW-16](#bw-16) |
+| `mail_list` | 3 | [MAIL-1](INTEGRATION.md#mail-1), [TOOL-3](INTEGRATION.md#tool-3), [BW-16](#bw-16) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 380 |
+| evs | 306 |
+| connect | 90 |
+| push | 50 |
+| mxedge | 38 |
+| smtpedge | 16 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| Gmail and Outlook test accounts | [BW-2](#bw-2) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16) |
+| a fake list server | [BW-1](#bw-1), [BW-14](#bw-14) |
+| a fake list's mail server | [BW-9](#bw-9) |
+| a recorder at the servers | [BW-6](#bw-6), [BW-12](#bw-12) |
+| an exit | [BW-8](#bw-8) |
+| fake list servers | [BW-8](#bw-8), [BW-10](#bw-10) |
+| the MX world | [MAIL-1](INTEGRATION.md#mail-1), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-8](INTEGRATION.md#mail-8), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-14](#maildns-14), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-7](#bw-7), [BW-11](#bw-11), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Burner | B12 | [MAIL-1](INTEGRATION.md#mail-1), [BW-15](#bw-15) |
+| Burner | B18 | [MAIL-6](INTEGRATION.md#mail-6), [BW-1](#bw-1) |
+| Burner | B19 | [MAIL-6](INTEGRATION.md#mail-6), [BW-10](#bw-10) |
+| Burner | B20 | [MAIL-6](INTEGRATION.md#mail-6), [BW-1](#bw-1) |
+| Burner | B23 | [BW-1](#bw-1), [BW-5](#bw-5), [BW-10](#bw-10), [BW-13](#bw-13) |
+| Burner | B24 | [BW-1](#bw-1), [BW-8](#bw-8) |
+| Burner | B25 | [BW-9](#bw-9), [BW-14](#bw-14) |
+| Burner | B26 | [BW-15](#bw-15) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 177 |
+| P1 | every other use case, at its milestone | 246 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 16 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §46 and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12) |
+
+All 748 `stack` leg-runs take at most 98 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 66 shards a night and 74 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 159 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
+  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, GPLAN-1 to GPLAN-10 and BW-1 to BW-16 gate the second pass alone,
+  by the same rule: neither version 0 nor a milestone's exit waits on them. The milestone each names after "second
+  pass" is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
+  owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+*The owner decided Q-BW-1 with "Bounce everyone": every block bounces, a person's included (CO-111). So BW-15 tests a
+person's block as a list's. The other questions of §15.9.2, Q-BW-2 to Q-BW-18, are peer review's, and BW-1 to BW-16
+follow their recommended answers.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **439 tests** in 39 areas: 177 P0, 246 P1 and 16 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
+first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
+test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
+with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
+PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
+reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
+Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
+Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
+to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them. Ten
+joined later that day for CO-103, CO-104 and UI-52, direct-call overruns: charged to the network, the person asked
+whether to keep using the provider, and watched: OVR-1 to OVR-10, which gate the second pass, after the IMP tests, as
+the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its test's name with them, and PAY-4 a
+hold and its sources. Thirteen joined later that day for CO-105, Linux updates, `ur` checking the signed sums and
+updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, since entry 17 of the second pass's
+addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
+uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them. Ten
+joined on 2026-12-10 for CO-108, Google AI plans through the person's own Antigravity, run by sidecar: GPLAN-1 to
+GPLAN-10, which gate the second pass, after UPD-12. They follow the owner's answer on the route, the person's own
+Antigravity run by sidecar (CO-109). SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
+pass, after GPLAN-10. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
+already in INTEGRATION.md changed with them.
