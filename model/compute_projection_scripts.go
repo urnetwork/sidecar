@@ -680,10 +680,13 @@ return {'dropped', cmp_str(dropped), applied}
 	// Reply: {rebuilt}.
 	computeProjectionRebuildScript = &operator.RedisScript{
 		Name: "compute-projection-rebuild",
-		Source: computeHoldPrelude + `
+		Source: computeHoldPrelude + computeIntervalTransferMarkLua + `
 local version = ARGV[1]
 if not string.match(version, '^%d+$') or (1 < #version and string.sub(version, 1, 1) == '0') then
 	return error('compute: the version is no decimal string')
+end
+if cmp_interval_transfer_mark(redis.call('HGET', KEYS[1], 'rebuild')) then
+	return {'held'}
 end
 for i = 1, #KEYS do
 	redis.call('DEL', KEYS[i])
@@ -774,8 +777,15 @@ return {'rebuilt'}
 	// KEYS: the projection. Reply: {marked}.
 	computeProjectionMarkScript = &operator.RedisScript{
 		Name: "compute-projection-mark",
-		Source: `
-redis.call('HSET', KEYS[1], 'rebuild', '1')
+		Source: computeIntervalTransferMarkLua + `
+local mark = redis.call('HGET', KEYS[1], 'rebuild')
+if cmp_interval_transfer_mark(mark) then
+	if string.sub(mark, 1, 2) ~= '1:' then
+		redis.call('HSET', KEYS[1], 'rebuild', '1:' .. mark)
+	end
+else
+	redis.call('HSET', KEYS[1], 'rebuild', '1')
+end
 return {'marked'}
 `,
 	}

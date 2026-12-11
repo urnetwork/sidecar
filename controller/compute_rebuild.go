@@ -62,14 +62,20 @@ func ComputeRebuild(env operator.Env, ctx context.Context, settings *model.Compu
 		return false, err
 	}
 	rebuilt := false
+	var transfer *model.ComputeIntervalTransfer
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		rebuilt = false
+		transfer = nil
 		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
 			return err
 		}
 		projection, err := model.ComputeProjectionRead(env, ctx, networkId)
 		if err != nil {
 			return err
+		}
+		if projection.IntervalTransfer != nil {
+			transfer = projection.IntervalTransfer
+			return nil
 		}
 		if projection.Present && !projection.Marked {
 			return nil
@@ -113,6 +119,11 @@ func ComputeRebuild(env operator.Env, ctx context.Context, settings *model.Compu
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return false, err
+	}
+	if transfer != nil {
+		// The targeted repair locks an open source before reacquiring the fence. A whole rebuild would
+		// discard unrelated running holds whose SQL rows are still pending.
+		return model.ComputeReconcileIntervalTransfer(env, ctx, settings, networkId, transfer)
 	}
 	return rebuilt, nil
 }

@@ -895,6 +895,7 @@ type ComputeProjection struct {
 	Present bool
 	// A rebuild is due: it admits nothing.
 	Marked           bool
+	IntervalTransfer *ComputeIntervalTransfer
 	SettledNanoUsd   int64
 	UnsettledNanoUsd int64
 	HoldsNanoUsd     int64
@@ -935,6 +936,10 @@ func ComputeProjectionRead(env operator.Env, ctx context.Context, networkId oper
 		return nil, fmt.Errorf("%w: a read answers 9 values", ErrComputeProjectionReply)
 	}
 	projection := &ComputeProjection{Present: values[0] != "", Marked: values[1] != "", Version: values[0]}
+	projection.IntervalTransfer, err = computeIntervalTransferMarker(values[1])
+	if err != nil {
+		return nil, err
+	}
 	for i, target := range []*int64{
 		&projection.SettledNanoUsd, &projection.UnsettledNanoUsd, &projection.HoldsNanoUsd, &projection.PromoNanoUsd,
 		&projection.FloorNanoUsd, &projection.AccruedNanoUsd,
