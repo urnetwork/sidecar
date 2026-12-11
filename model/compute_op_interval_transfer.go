@@ -146,7 +146,7 @@ func ComputeOpTransferFirstInterval(env operator.Env, ctx context.Context, setti
 				return fmt.Errorf("%w: the original interval does not match its incarnation", ErrComputeOpArgs)
 			}
 			if source.OpKey == destinationKey {
-				result, err = computeExistingFirstInterval(env, ctx, settings, from)
+				result, err = computeExistingFirstInterval(env, ctx, from)
 				return err
 			}
 			to, err := readComputeIntervalClaim(env, ctx, tx, source.NetworkId, destinationKey, destinationStart)
@@ -165,6 +165,11 @@ func ComputeOpTransferFirstInterval(env operator.Env, ctx context.Context, setti
 					return fmt.Errorf("%w: an interval transfer is past charge retention", ErrComputeOpArgs)
 				}
 				return computeStageFirstInterval(env, ctx, tx, settings, from.op, &destination)
+			case from.state() == ComputeOpStateVoid && to.state() == 0:
+				if err := computeRepairCanceledFirstInterval(env, ctx, tx, settings, from, &destination); err != nil {
+					return err
+				}
+				return fmt.Errorf("%w: the requested interval was canceled before transfer", ErrComputeOpArgs)
 			default:
 				return fmt.Errorf("%w: first interval transfer has conflicting durable claims", ErrComputeOpArgs)
 			}
@@ -193,6 +198,25 @@ func computeStageFirstInterval(env operator.Env, ctx context.Context, tx operato
 	if !transfer.valid() || source.ReserveNanoUsd != source.HoldNanoUsd || source.Outcome != nil {
 		return fmt.Errorf("%w: the original interval has no exact reservation", ErrComputeOpArgs)
 	}
+	projection, err := ComputeProjectionRead(env, ctx, source.NetworkId)
+	if err != nil {
+		return err
+	}
+	if !projection.Present {
+		return errComputeFirstIntervalHeld
+	}
+	previous := ""
+	if active := projection.IntervalTransfer; active != nil {
+		if !active.matchesPair(source, &newOp) || active.HoldNanoUsd != transfer.HoldNanoUsd {
+			return errComputeFirstIntervalHeld
+		}
+		previous = active.rawMarker()
+	} else if projection.Marked {
+		return errComputeFirstIntervalHeld
+	}
+	if err := transfer.newGeneration(); err != nil {
+		return err
+	}
 	args, err := computeOpInsertArgs(settings, &newOp)
 	if err != nil {
 		return err
@@ -214,30 +238,32 @@ func computeStageFirstInterval(env operator.Env, ctx context.Context, tx operato
 	if update.RowsAffected != 1 {
 		return fmt.Errorf("%w: the original interval changed during transfer", ErrComputeOpArgs)
 	}
-	swapped, err := computeProjectionIntervalTransfer(env, ctx, settings, source.NetworkId, transfer, computeProjectionIntervalSwapScript)
+	swapped, err := computeProjectionIntervalTransfer(env, ctx, settings, source.NetworkId, transfer, computeProjectionIntervalSwapScript, previous)
 	if err == nil && !swapped {
 		return errComputeFirstIntervalHeld
 	}
 	return err
 }
 
-func computeExistingFirstInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, claim computeIntervalClaim) (*ComputeFirstIntervalTransferResult, error) {
+func computeExistingFirstInterval(env operator.Env, ctx context.Context, claim computeIntervalClaim) (*ComputeFirstIntervalTransferResult, error) {
 	if claim.state() != ComputeOpStateOpen {
 		return &ComputeFirstIntervalTransferResult{State: ComputeFirstIntervalFinished}, nil
 	}
-	op := claim.op
-	if op.HoldNanoUsd != op.ReserveNanoUsd {
+	if claim.op.HoldNanoUsd != claim.op.ReserveNanoUsd {
 		return nil, fmt.Errorf("%w: the original interval has no exact reservation", ErrComputeOpArgs)
 	}
-	outcome, err := ComputeProjectionConfirmInterval(env, ctx, settings, op.NetworkId, op.OpKey,
-		ComputeIntervalHoldRunning, op.ReserveNanoUsd, true)
+	return computeVerifyOpenFirstInterval(env, ctx, nil, claim.op)
+}
+
+func computeVerifyOpenFirstInterval(env operator.Env, ctx context.Context, source, destination *ComputeOp) (*ComputeFirstIntervalTransferResult, error) {
+	verified, err := computeProjectionVerifyFirstInterval(env, ctx, source, destination)
 	if err != nil {
 		return nil, err
 	}
-	if outcome != ComputeScriptConfirmed {
+	if !verified {
 		return &ComputeFirstIntervalTransferResult{State: ComputeFirstIntervalHeld}, nil
 	}
-	return &ComputeFirstIntervalTransferResult{State: ComputeFirstIntervalTransferred, HoldNanoUsd: op.HoldNanoUsd}, nil
+	return &ComputeFirstIntervalTransferResult{State: ComputeFirstIntervalTransferred, HoldNanoUsd: destination.HoldNanoUsd}, nil
 }
 
 func computeTransferredFirstInterval(env operator.Env, ctx context.Context, tx operator.DbTx, settings *ComputeLedgerSettings,
@@ -248,29 +274,17 @@ func computeTransferredFirstInterval(env operator.Env, ctx context.Context, tx o
 	}
 	transfer := projection.IntervalTransfer
 	if transfer != nil {
-		if transfer.SourceKey != from.op.OpKey || transfer.DestinationKey != destination.OpKey ||
-			!transfer.SourceStart.Equal(from.op.StartTime) || !transfer.DestinationStart.Equal(destination.StartTime) {
+		if !transfer.matchesPair(from.op, destination) {
 			return &ComputeFirstIntervalTransferResult{State: ComputeFirstIntervalHeld}, nil
 		}
 		if err := computeRepairFirstInterval(env, ctx, tx, settings, destination.NetworkId, transfer, from, to); err != nil {
 			return nil, err
 		}
 	} else if to.state() == ComputeOpStateOpen {
-		transfer = &ComputeIntervalTransfer{
-			SourceKey: from.op.OpKey, DestinationKey: to.op.OpKey, SourceStart: from.op.StartTime,
-			DestinationStart: to.op.StartTime, HoldNanoUsd: to.op.HoldNanoUsd,
-		}
 		if (from.op.HoldNanoUsd != 0 && from.op.HoldNanoUsd != to.op.HoldNanoUsd) || to.op.ReserveNanoUsd != to.op.HoldNanoUsd {
 			return nil, fmt.Errorf("%w: the first running interval's reservation changed", ErrComputeOpArgs)
 		}
-		repaired, err := computeProjectionIntervalTransfer(env, ctx, settings, destination.NetworkId, transfer,
-			computeProjectionIntervalRepairScript, "committed-open")
-		if err != nil {
-			return nil, err
-		}
-		if !repaired {
-			return &ComputeFirstIntervalTransferResult{State: ComputeFirstIntervalHeld}, nil
-		}
+		return computeVerifyOpenFirstInterval(env, ctx, from.op, to.op)
 	}
 	if to.state() == ComputeOpStateOpen {
 		return &ComputeFirstIntervalTransferResult{State: ComputeFirstIntervalTransferred, HoldNanoUsd: to.op.HoldNanoUsd}, nil
@@ -278,11 +292,26 @@ func computeTransferredFirstInterval(env operator.Env, ctx context.Context, tx o
 	return &ComputeFirstIntervalTransferResult{State: ComputeFirstIntervalFinished}, nil
 }
 
+// A canceled source can leave the swapped reservation after SQL rolls back. The direct retry can
+// discard that exact staged reservation using the fence it already holds.
+func computeRepairCanceledFirstInterval(env operator.Env, ctx context.Context, tx operator.DbTx, settings *ComputeLedgerSettings,
+	from computeIntervalClaim, destination *ComputeOp) error {
+	projection, err := ComputeProjectionRead(env, ctx, destination.NetworkId)
+	if err != nil {
+		return err
+	}
+	transfer := projection.IntervalTransfer
+	if transfer == nil || !transfer.matchesPair(from.op, destination) {
+		return nil
+	}
+	return computeRepairFirstInterval(env, ctx, tx, settings, destination.NetworkId, transfer, from, computeIntervalClaim{})
+}
+
 // Recovers an abandoned move from the projection's mark. Checks the pair under the same locks as the mover
 // and touches only their reservation or committed debit.
 func ComputeReconcileIntervalTransfer(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings,
 	networkId operator.Id, transfer *ComputeIntervalTransfer) (bool, error) {
-	if transfer == nil || !transfer.valid() {
+	if transfer == nil || !transfer.valid() || transfer.generation == "" {
 		return false, fmt.Errorf("%w: invalid interval transfer mark", ErrComputeOpArgs)
 	}
 	db, err := env.Db()

@@ -109,6 +109,83 @@ func TestComputeFirstIntervalTransferRecoversAmbiguousWrites(t *testing.T) {
 	}
 }
 
+func TestComputeFirstIntervalTransferRejectsDelayedRollbackAfterTakeover(t *testing.T) {
+	env, settings, request := newTestFirstInterval(t)
+	ctx := context.Background()
+	env.projection.loseSwapReply = true
+	if _, err := ComputeTransferFirstInterval(env, ctx, settings, request); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("initial swap: %v", err)
+	}
+	firstOwner := env.projection.mark
+	projection, err := model.ComputeProjectionRead(env, ctx, request.Source.NetworkId)
+	if err != nil || projection.IntervalTransfer == nil {
+		t.Fatalf("initial transfer ownership: %+v, %v", projection, err)
+	}
+	env.projection.delayRepair = true
+	repaired, err := model.ComputeReconcileIntervalTransfer(env, ctx, settings, request.Source.NetworkId, projection.IntervalTransfer)
+	if repaired || !errors.Is(err, context.DeadlineExceeded) || env.projection.delayedRepair == nil {
+		t.Fatalf("delayed rollback: repaired %v, %v", repaired, err)
+	}
+
+	env.projection.beforeSwap = func() {
+		if err := model.ComputeProjectionMarkRebuild(env, ctx, request.Source.NetworkId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, err := ComputeTransferFirstInterval(env, ctx, settings, request)
+	if err != nil || held == nil || held.State != model.ComputeFirstIntervalHeld ||
+		env.projection.mark != "1:"+firstOwner || env.sql.rows[env.destinationKey] != nil {
+		t.Fatalf("takeover ignored a changed mark: %+v, %v, Redis %+v", held, err, env.projection)
+	}
+	env.sql.afterTransferCommit = func() {
+		if env.sql.rows[env.sourceKey][3] != int16(model.ComputeOpStateVoid) || env.sql.rows[env.destinationKey] == nil {
+			t.Fatalf("SQL move did not commit before delayed rollback: %v", env.sql.rows)
+		}
+		owner := env.projection.mark
+		if !strings.HasPrefix(owner, "1:interval:") || owner == "1:"+firstOwner {
+			t.Fatalf("adoption did not rotate the queued owner: %q", owner)
+		}
+		if env.projection.delayedRepair() || env.projection.mark != owner || env.projection.amount(env.sourceKey) != 0 ||
+			!env.projection.exact(env.destinationKey, 6000) {
+			t.Fatalf("a stale rollback changed the committed move: Redis %+v", env.projection)
+		}
+	}
+	retry, err := ComputeTransferFirstInterval(env, ctx, settings, request)
+	if err != nil || retry == nil || retry.State != model.ComputeFirstIntervalTransferred || env.projection.mark != "1" ||
+		!env.projection.exact(env.destinationKey, 6000) || !env.projection.exact(env.pendingKey, 2000) || env.projection.available() != 0 {
+		t.Fatalf("verified retry: %+v, %v, Redis %+v", retry, err, env.projection)
+	}
+}
+
+func TestComputeFirstIntervalTransferMarkerFreeReplayDoesNotRestoreMissingHold(t *testing.T) {
+	for _, sameSlot := range []bool{false, true} {
+		env, settings, request := newTestFirstInterval(t)
+		ctx := context.Background()
+		key := env.destinationKey
+		if sameSlot {
+			request.RunningFrom = request.RequestedAt.Add(time.Second)
+			key = env.sourceKey
+		}
+		answer, err := ComputeTransferFirstInterval(env, ctx, settings, request)
+		if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalTransferred || env.projection.mark != "" {
+			t.Fatalf("initial transfer, same slot %v: %+v, %v", sameSlot, answer, err)
+		}
+
+		// Let the script reach Redis after the observed open claim was booked and its Redis memo expired.
+		env.projection.beforeVerify = func() {
+			delete(env.sql.rows, key)
+			delete(env.projection.holds, testFirstIntervalKey(key))
+			env.projection.settled = 7400
+		}
+		answer, err = ComputeTransferFirstInterval(env, ctx, settings, request)
+		if err != nil || answer == nil || answer.State != model.ComputeFirstIntervalHeld ||
+			env.projection.amount(key) != 0 || env.projection.mark != "" ||
+			!env.projection.exact(env.pendingKey, 2000) || env.projection.available() != 5400 {
+			t.Fatalf("marker-free replay, same slot %v: %+v, %v, Redis %+v", sameSlot, answer, err, env.projection)
+		}
+	}
+}
+
 func TestComputeFirstIntervalTransferRepairsBeforeGenericRebuild(t *testing.T) {
 	env, settings, request := newTestFirstInterval(t)
 	ctx := context.Background()
@@ -202,11 +279,11 @@ func TestComputeFirstIntervalTransferRepairsCanceledSourceAfterRollback(t *testi
 		!env.projection.exact(env.destinationKey, 6000) || env.projection.available() != 0 {
 		t.Fatalf("source cancellation bypassed repair: %s, %v, Redis %+v", released, err, env.projection)
 	}
-	budgets := func(context.Context, *ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error) { return nil, nil }
-	repaired, err := ComputeRebuild(env, ctx, settings, request.Source.NetworkId, budgets)
-	if err != nil || !repaired || env.projection.mark != "" || env.projection.amount(env.destinationKey) != 0 ||
+	answer, err := ComputeTransferFirstInterval(env, ctx, settings, request)
+	if answer != nil || !errors.Is(err, model.ErrComputeOpArgs) || env.sql.rows[env.destinationKey] != nil ||
+		env.projection.mark != "" || env.projection.amount(env.destinationKey) != 0 ||
 		!env.projection.exact(env.pendingKey, 2000) || env.projection.available() != 6000 {
-		t.Fatalf("canceled source left the staged reservation: repaired %v, %v, Redis %+v", repaired, err, env.projection)
+		t.Fatalf("canceled source left the staged reservation: %+v, %v, Redis %+v", answer, err, env.projection)
 	}
 }
 
@@ -258,10 +335,11 @@ func newTestFirstInterval(t *testing.T) (*testFirstIntervalEnv, *model.ComputeLe
 // Commits or discards SQL stages independently of Redis. Transfer statements are traced in their lock order.
 type testFirstIntervalStore struct {
 	*testEnclaveStore
-	destination   operator.Id
-	commitFault   string
-	trace         []string
-	transferOrder []string
+	destination         operator.Id
+	commitFault         string
+	trace               []string
+	transferOrder       []string
+	afterTransferCommit func()
 }
 
 func (self *testFirstIntervalStore) Tx(ctx context.Context, callback func(operator.DbTx) error, options ...operator.DbOption) error {
@@ -287,6 +365,9 @@ func (self *testFirstIntervalStore) Tx(ctx context.Context, callback func(operat
 			return context.DeadlineExceeded
 		}
 		self.transferOrder = append(slices.Clone(self.trace), "commit")
+		if self.afterTransferCommit != nil {
+			self.afterTransferCommit()
+		}
 	}
 	return nil
 }
@@ -330,7 +411,11 @@ type testFirstIntervalProjection struct {
 	debits              map[string]int64
 	mark                string
 	loseSwapReply       bool
+	beforeSwap          func()
 	afterSwap           func()
+	beforeVerify        func()
+	delayRepair         bool
+	delayedRepair       func() bool
 	destructiveRebuilds int
 }
 
@@ -398,31 +483,61 @@ func (self *testFirstIntervalProjection) RunScript(ctx context.Context, script *
 		replies[script.Name] = []string{"rebuilt"}
 	case "compute-interval-transfer-swap":
 		self.sql.trace = append(self.sql.trace, "swap")
+		if before := self.beforeSwap; before != nil {
+			self.beforeSwap = nil
+			before()
+		}
 		amount, err := strconv.ParseInt(args[4], 10, 64)
 		if err != nil {
 			return nil, err
 		}
-		if self.mark == "" && self.holds[args[1]] == amount && self.holds[args[2]] == 0 {
-			self.holds[args[2]] = amount
-			delete(self.holds, args[1])
-			self.mark = args[0]
-			if self.afterSwap != nil {
-				self.afterSwap()
+		token, source, destination, previous := args[0], args[1], args[2], args[8]
+		staged := self.holds[source] == 0 && self.holds[destination] == amount
+		if self.mark == previous && (self.mark == "" || staged) {
+			switch {
+			case staged && self.mark != "":
+				if strings.HasPrefix(self.mark, "1:") {
+					token = "1:" + token
+				}
+				self.mark = token
+			case self.mark == "" && self.holds[source] == amount && self.holds[destination] == 0:
+				self.holds[destination] = amount
+				delete(self.holds, source)
+				self.mark = token
+				if self.afterSwap != nil {
+					self.afterSwap()
+				}
 			}
 		}
-		owned := strings.TrimPrefix(self.mark, "1:") == args[0]
 		replies[script.Name] = []string{"held"}
-		if owned && self.holds[args[1]] == 0 && self.holds[args[2]] == amount {
+		if strings.TrimPrefix(self.mark, "1:") == args[0] && self.holds[source] == 0 && self.holds[destination] == amount {
 			if self.loseSwapReply {
 				self.loseSwapReply = false
 				return nil, context.DeadlineExceeded
 			}
 			replies[script.Name] = []string{"confirmed"}
 		}
+	case "compute-interval-transfer-verify":
+		if before := self.beforeVerify; before != nil {
+			self.beforeVerify = nil
+			before()
+		}
+		destination, source := args[0], args[3]
+		replies[script.Name] = []string{"held"}
+		if self.mark == "" && strconv.FormatInt(self.holds[destination], 10) == args[2] &&
+			self.debits[destination] == 0 && self.holds[source] == 0 && self.debits[source] == 0 {
+			replies[script.Name] = []string{"confirmed"}
+		}
 	case "compute-interval-transfer-repair":
 		amount, err := strconv.ParseInt(args[4], 10, 64)
 		if err != nil {
 			return nil, err
+		}
+		if self.delayRepair {
+			self.delayRepair = false
+			delayed := slices.Clone(args)
+			self.delayedRepair = func() bool { return self.repair(delayed, amount) }
+			return nil, context.DeadlineExceeded
 		}
 		if self.repair(args, amount) {
 			replies[script.Name] = []string{"confirmed"}
@@ -455,11 +570,6 @@ func (self *testFirstIntervalProjection) RunScript(ctx context.Context, script *
 
 func (self *testFirstIntervalProjection) repair(args []string, amount int64) bool {
 	token, source, destination, action := args[0], args[1], args[2], args[8]
-	if action == "committed-open" && self.mark == "" {
-		delete(self.holds, source)
-		self.holds[destination] = amount
-		return true
-	}
 	if strings.TrimPrefix(self.mark, "1:") != token || self.holds[source] != 0 {
 		return false
 	}
