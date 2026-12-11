@@ -8,9 +8,9 @@
 //	                     committed open in PostgreSQL; the hold confirmed; then the provider's capacity where a caller
 //	                     sets one (§10.4; none does since QD-1638). Only
 //	                     an admitted answer lets the caller forward, since the row precedes the liability. A
-//	                     PostgreSQL that cannot take the row voids the hold and answers capacity with a retry, so
-//	                     nothing reaches a provider without its row; a caller stopped between the hold and its row
-//	                     strands no room, since a hold unconfirmed past the settings' 60 s is dropped by the
+//	                     PostgreSQL that cannot take the row answers capacity with a retry, so nothing reaches a
+//	                     provider without its row. A requested interval keeps the reservation while the row's
+//	                     commit is uncertain. A hold unconfirmed past the settings' 60 s is dropped by the
 //	                     network's next script. A projection lost or marked after a failover is rebuilt first, under
 //	                     the network's fence, where the caller gives its budget lines (ComputeRebuild); until then
 //	                     its calls answer held with the settings' one-second retry
@@ -310,9 +310,9 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	case model.ComputeHoldHeld:
 		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: result.RetryAfter}), nil
 	case model.ComputeHoldBalance:
-		if request.intervalMode == model.ComputeIntervalHoldRunning {
-			// A running interval's durable charge may outlive its Redis memo and consume the room that
-			// this replay asks for. Its replay cannot schedule a second stop.
+		if request.Path == model.ComputeHoldPathInterval {
+			// An interval's durable claim may outlive its Redis memo. Check for a cancellation or charge
+			// before treating the slot as a new request or scheduling a stop.
 			lookupCtx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
 			defer cancel()
 			claim, err := model.ComputeEnclaveOpClaim(env, lookupCtx,
@@ -353,12 +353,13 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		return nil, fmt.Errorf("%w: a requested enclave's reservation differs from its pinned price", ErrComputeLedgerArgs)
 	}
 	effective := request
+	interval := request.Path == model.ComputeHoldPathInterval
 	running := request.intervalMode == model.ComputeIntervalHoldRunning
-	if request.Path == model.ComputeHoldPathInterval {
+	if interval {
 		// A partial interval's row records the hold the script took, including on replay.
-		interval := *request
-		interval.HoldNanoUsd = reserve
-		effective = &interval
+		adjusted := *request
+		adjusted.HoldNanoUsd = reserve
+		effective = &adjusted
 	}
 	// the row, before anything can bind URnetwork to a provider for the call; bounded well inside the unconfirmed
 	// hold's age, so the confirm below follows its hold
@@ -371,19 +372,25 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	}()
 	rowPending := err != nil
 	if rowPending && (!running || errors.Is(err, model.ErrComputeOpArgs)) {
-		// a PostgreSQL that cannot take the row refuses the call: the hold is voided now where Redis answers, and
-		// dropped at its age by the network's next script where it does not
-		computeHoldUndo(env, ctx, settings, request, opKey)
+		// An interval retry may have found a confirmed hold, or its SQL commit may have succeeded.
+		// Leave its hold available to the same key. The sweep reclaims an unconfirmed hold at its age.
+		if !interval {
+			computeHoldUndo(env, ctx, settings, request, opKey)
+		}
 		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry}), nil
 	}
 	if !rowPending && !inserted {
 		// a derived key's repeat: the first admission's row stands
 		if stands.State != model.ComputeOpStateOpen {
-			if request.Path == model.ComputeHoldPathInterval {
-				// A booked interval can outlive its Redis memo. Drop a hold a late replay took for it.
+			if interval && stands.State == model.ComputeOpStateVoid {
 				computeHoldUndo(env, ctx, settings, request, opKey)
 			}
+			// Settlement and booking own the reservation for a settled or applied interval. A new
+			// tentative hold for an already booked slot ages out through the ordinary sweep.
 			return &ComputeHoldAnswer{OpKey: opKey, Finished: true}, nil
+		}
+		if interval && (stands.HoldNanoUsd != reserve || stands.ReserveNanoUsd != reserve) {
+			return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: settings.HeldRetry}), nil
 		}
 		start = stands.StartTime
 		reserve = stands.ReserveNanoUsd
@@ -392,9 +399,9 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	confirmed, err := model.ComputeProjectionConfirm(env, ctx, settings, request.NetworkId, opKey, computeHoldSubjects(request))
 	testHookBarrier("compute_ledger.confirm.after", opKey.String())
 	if err != nil || confirmed != model.ComputeScriptConfirmed {
-		// the room is not held for certain: dropped past its age, lost with the projection, or unanswered. Nothing is
-		// forwarded, and the row goes to void so nothing is booked for it
-		if !running {
+		// An interval confirmation can succeed without an answer. Its row remains authoritative
+		// for a retry or rebuild, even when a prior request already received admission.
+		if !interval {
 			computeHoldReleaseRow(env, ctx, settings, request.NetworkId, opKey)
 		}
 		if err == nil && confirmed == model.ComputeScriptAbsent {

@@ -211,11 +211,40 @@ func computeEnclaveIntervalOutcome(env operator.Env, ctx context.Context, reques
 
 // Releases the hold keyed to the incarnation's immutable requested timestamp when it never became ready.
 func ComputeReleaseInterval(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, source ComputeEnclaveChargeSource, at time.Time) (ComputeReleaseState, error) {
-	opKey, _, err := computeEnclaveIntervalKey(settings, source, at)
+	opKey, start, err := computeEnclaveIntervalKey(settings, source, at)
 	if err != nil {
 		return "", err
 	}
-	return ComputeRelease(env, ctx, settings, source.NetworkId, opKey)
+	op := &model.ComputeOp{
+		OpKey:          opKey,
+		NetworkId:      source.NetworkId,
+		State:          model.ComputeOpStateVoid,
+		Kind:           model.ComputeChargeKindEnclaveRun,
+		SubjectRef:     source.EnclaveId,
+		SidecarId:      source.SidecarId,
+		MemberId:       source.MemberId,
+		EnclaveId:      &source.EnclaveId,
+		CatalogId:      &source.CatalogId,
+		CatalogVersion: source.CatalogVersion,
+		Provider:       source.Provider,
+		PriceRead:      source.PriceRead,
+		StartTime:      start,
+	}
+	_, stands, err := model.ComputeOpInsertEnclaveVoid(env, ctx, settings, op)
+	if err != nil {
+		return "", err
+	}
+	if stands != nil {
+		switch stands.State {
+		case model.ComputeOpStateOpen, model.ComputeOpStateVoid:
+			return ComputeRelease(env, ctx, settings, source.NetworkId, opKey)
+		default:
+			return ComputeReleaseSettled, nil
+		}
+	}
+	// A cancellation may win before the admission writes its row. Any reservation it made is still tentative.
+	model.ComputeProjectionVoid(env, ctx, settings, source.NetworkId, opKey, op.SubjectIds())
+	return ComputeReleaseReleased, nil
 }
 
 // The provider's report for a completed hour of direct egress. ProviderBilled is set from the agreed charge

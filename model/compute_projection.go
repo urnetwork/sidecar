@@ -500,8 +500,9 @@ type ComputeSettleRequest struct {
 	SubjectIds []operator.Id
 }
 
-// Turns request's hold into an unsettled charge of its amount (§9.7). A TEE call, a search and an interval are held at
-// their worst case, so the charge is never above the hold, nor any counter's past the reservation, which is the hold.
+// Turns request's hold into an unsettled charge of its amount (§9.7). A TEE call and a search cap the charge and its
+// counters at the Redis reservation. An interval's committed outcome was already capped by its durable operation
+// and it has no budget counters.
 // A direct call is charged the provider's whole charge, past its hold and past its budget reservation where it runs
 // over (BAL-M12-21; Q-BAL-16 by the owner, QD-1678): the unsettled charge and every counter take the whole amount, so a
 // budget the overrun passes is spent past its cap and refuses the calls after it.
@@ -511,6 +512,9 @@ func ComputeProjectionSettle(env operator.Env, ctx context.Context, settings *Co
 		if request.Kind != ComputeChargeKindInference {
 			return "", fmt.Errorf("%w: a direct call settles as inference, not %s", ErrComputeProjectionArgs, request.Kind)
 		}
+		capAtHold = "0"
+	}
+	if request.Path == ComputeHoldPathInterval {
 		capAtHold = "0"
 	}
 	if !request.Kind.Written() || request.Kind == ComputeChargeKindAdjustment {

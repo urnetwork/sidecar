@@ -24,7 +24,7 @@ const (
 
 // The interval path's hold. Running enclaves may use grace. Temporary competition for funds and a missing or
 // rebuilding projection answer held, so neither can cause a balance stop. A partial hold carries its actual amount
-// on every replay. An unconfirmed reservation reclaimed by the sweep is retryable once its memo expires.
+// on every replay. An unconfirmed reservation reclaimed by the sweep can be taken again by the same slot.
 //
 // KEYS: the projection and the unconfirmed set.
 // ARGV: op, kind, amount, mode, unconfirmed max age ms, memo ttl ms, held retry ms, rebuild retry ms.
@@ -48,12 +48,11 @@ if first then
 	local value = redis.call('HGET', KEYS[1], 'h:' .. op)
 	if value then
 		first[4] = cmp_str(cmp_hold_parse(value).amount)
-	elseif redis.call('HGET', KEYS[1], 'x:' .. op) == 's' then
-		return {'held', ARGV[7], cmp_str(now), '0'}
-	else
+		return first
+	elseif first[1] ~= 'void' or redis.call('HGET', KEYS[1], 'x:' .. op) ~= 's' then
 		first[4] = '0'
+		return first
 	end
-	return first
 end
 local state = cmp_get(1, 'state')
 if state ~= 1 and state ~= 2 and (not running or state ~= 3) then
@@ -67,6 +66,9 @@ local wanted = math.min(amount, free)
 local room = free - cmp_get(1, 'holds')
 if room < wanted then
 	return {'held', ARGV[7], cmp_str(now), '0'}
+end
+if first then
+	redis.call('HDEL', KEYS[1], 'x:' .. op)
 end
 cmp_take(op, kind, wanted, wanted, {}, {}, now)
 return {'taken', '0', cmp_str(now), cmp_str(wanted)}

@@ -755,9 +755,9 @@ func ComputeOpListUndropped(env operator.Env, ctx context.Context, shard int16, 
 	return ops, err
 }
 
-// Up to limit void rows started before before, oldest first, but a search's, which its purge deletes: what
-// compute_op_recover drops from Redis again and deletes.
-func ComputeOpListVoid(env operator.Env, ctx context.Context, before time.Time, limit int) ([]*ComputeOp, error) {
+// Up to limit void rows for compute_op_recover, oldest first. The search purge handles search rows. Reconciled
+// void intervals keep their keys until the charge retention cutoff.
+func ComputeOpListVoid(env operator.Env, ctx context.Context, before time.Time, intervalBefore time.Time, limit int) ([]*ComputeOp, error) {
 	db, err := env.Db()
 	if err != nil {
 		return nil, err
@@ -768,27 +768,43 @@ func ComputeOpListVoid(env operator.Env, ctx context.Context, before time.Time, 
 		ops, err = computeOpQuery(ctx, conn, `
 			SELECT `+computeOpColumns+` FROM compute_op
 			WHERE state = $1 AND kind <> $2 AND start_time < $3
+				AND (kind <> $4 OR hold_nano_usd > 0 OR start_time < $5)
 			ORDER BY start_time, op_key
-			LIMIT $4
-		`, int16(ComputeOpStateVoid), int16(ComputeChargeKindWebSearch), before.UTC(), limit)
+			LIMIT $6
+		`, int16(ComputeOpStateVoid), int16(ComputeChargeKindWebSearch), before.UTC(),
+			int16(ComputeChargeKindEnclaveRun), intervalBefore.UTC(), limit)
 		return err
 	})
 	return ops, err
 }
 
-// Deletes opKeys' void rows.
-func ComputeOpDeleteVoid(env operator.Env, ctx context.Context, opKeys []operator.Id) error {
+// Finishes void recovery once the Redis reservation is gone. A retained interval has zero reservation and
+// remains an exact cancellation claim until its slot is too old for admission.
+func ComputeOpFinishVoidRecovery(env operator.Env, ctx context.Context, opKeys []operator.Id, intervalBefore time.Time) (int, error) {
 	if len(opKeys) == 0 {
-		return nil
+		return 0, nil
 	}
 	db, err := env.Db()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return db.Db(ctx, func(conn operator.DbConn) error {
-		_, err := conn.Exec(ctx, `DELETE FROM compute_op WHERE op_key = ANY($1::uuid[]) AND state = $2`, computeIdTexts(opKeys), int16(ComputeOpStateVoid))
+	var deleted int64
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		result, err := conn.Exec(ctx, `
+			WITH retained AS (
+				UPDATE compute_op SET hold_nano_usd = 0, reserve_nano_usd = 0
+				WHERE op_key = ANY($1::uuid[]) AND state = $2 AND kind = $3 AND start_time >= $4 AND hold_nano_usd > 0
+			)
+			DELETE FROM compute_op
+			WHERE op_key = ANY($1::uuid[]) AND state = $2 AND (kind <> $3 OR start_time < $4)
+		`, computeIdTexts(opKeys), int16(ComputeOpStateVoid), int16(ComputeChargeKindEnclaveRun), intervalBefore.UTC())
+		deleted = result.RowsAffected
 		return err
 	}, operator.DbReadWrite)
+	if err != nil {
+		return 0, err
+	}
+	return int(deleted), nil
 }
 
 // A network's open and settled rows, in one statement, so one snapshot holds both: a row moving between them is in

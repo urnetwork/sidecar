@@ -202,6 +202,22 @@ func ComputeOpInsertSettled(env operator.Env, ctx context.Context, settings *Com
 	if op.Outcome.AbsorbedNanoUsd != 0 {
 		return false, nil, fmt.Errorf("%w: a settled write absorbs nothing (QD-1678)", ErrComputeOpArgs)
 	}
+	if op.Kind == ComputeChargeKindEnclaveHostEgress && computeLuaMaxExactInteger < op.Outcome.AmountNanoUsd {
+		return false, nil, fmt.Errorf("%w: a host egress charge exceeds the projection's amount range", ErrComputeOpArgs)
+	}
+	if err := ComputeOpCheck(settings, op); err != nil {
+		return false, nil, err
+	}
+	return computeOpInsert(env, ctx, settings, op)
+}
+
+// Claims a canceled interval that has no operation row or booked charge. If an operation stands, the caller
+// can release its open row through ComputeOpVoid.
+func ComputeOpInsertEnclaveVoid(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, op *ComputeOp) (bool, *ComputeOp, error) {
+	if op.Kind != ComputeChargeKindEnclaveRun || op.State != ComputeOpStateVoid || op.Outcome != nil ||
+		op.HoldNanoUsd != 0 || op.ReserveNanoUsd != 0 {
+		return false, nil, fmt.Errorf("%w: a canceled interval starts with a void row and no reservation", ErrComputeOpArgs)
+	}
 	if err := ComputeOpCheck(settings, op); err != nil {
 		return false, nil, err
 	}
@@ -212,13 +228,12 @@ func ComputeOpInsertSettled(env operator.Env, ctx context.Context, settings *Com
 func computeOpInsert(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, op *ComputeOp) (bool, *ComputeOp, error) {
 	enclaveClaim := (op.Kind == ComputeChargeKindEnclaveRun || op.Kind == ComputeChargeKindEnclaveHostEgress) &&
 		(op.Outcome == nil || op.Outcome.AmountNanoUsd >= 0)
+	var clock operator.Clock
 	if enclaveClaim {
-		clock, err := env.Clock()
+		var err error
+		clock, err = env.Clock()
 		if err != nil {
 			return false, nil, err
-		}
-		if settings.ChargeRetention <= 0 || op.StartTime.Before(clock.Now().Add(-settings.ChargeRetention)) {
-			return false, nil, fmt.Errorf("%w: an enclave claim is past charge retention", ErrComputeOpArgs)
 		}
 	}
 	db, err := env.Db()
@@ -239,6 +254,10 @@ func computeOpInsert(env operator.Env, ctx context.Context, settings *ComputeLed
 			stands, err = computeEnclaveOpClaimInTx(env, ctx, tx, op)
 			if err != nil || stands != nil {
 				return err
+			}
+			// A cancellation marker or booked charge may have aged out during this attempt.
+			if settings.ChargeRetention <= 0 || op.StartTime.Before(clock.Now().Add(-settings.ChargeRetention)) {
+				return fmt.Errorf("%w: an enclave claim is past charge retention", ErrComputeOpArgs)
 			}
 		}
 		result, err := tx.Exec(ctx, computeOpInsertSql, args...)
