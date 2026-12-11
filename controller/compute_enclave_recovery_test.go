@@ -217,6 +217,51 @@ func TestComputeBookedRunningIntervalClearsConfirmedReplayHold(t *testing.T) {
 	}
 }
 
+func TestComputeCanceledRunningIntervalClearsConfirmedReplayHold(t *testing.T) {
+	env := newTestEnclaveStoreEnv()
+	projection := env.useReplayProjection(6000)
+	ctx := context.Background()
+	settings := model.DefaultComputeLedgerSettings()
+	request := testEnclaveIntervalHold(env.clock.now, model.ComputeIntervalHoldRequested)
+	first, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || first == nil || !first.Admitted {
+		t.Fatalf("first hold: %+v, %v", first, err)
+	}
+	if state, err := ComputeReleaseInterval(env, ctx, settings, request.Source, request.At); err != nil ||
+		state != ComputeReleaseReleased || projection.held != 0 {
+		t.Fatalf("initial cancellation did not drop the hold: %s, %v, Redis %+v", state, err, projection)
+	}
+	env.clock.now = first.StartTime.Add(settings.ProjectionMemoTtl + time.Second)
+	recovered, err := ComputeRecover(env, ctx, settings)
+	if err != nil || recovered == nil || recovered.VoidDeletedCount != 0 ||
+		env.store.rows[first.OpKey][16] != int64(0) {
+		t.Fatalf("void claim did not survive recovery: %+v, %v", recovered, err)
+	}
+
+	projection.memo = ""
+	request.Mode = model.ComputeIntervalHoldRunning
+	env.store.claimError = context.DeadlineExceeded
+	pending, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || pending == nil || !pending.Admitted || !pending.IntervalRowPending ||
+		pending.OpKey != first.OpKey || !projection.confirmed || projection.held != 6000 {
+		t.Fatalf("initial replay during outage: %+v, %v, Redis %+v", pending, err, projection)
+	}
+	env.store.claimError = nil
+	projection.voidUnavailable = true
+	retry, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || retry == nil || retry.Finished || retry.Admitted || retry.Refusal == nil ||
+		retry.Refusal.Reason != ComputeRefusalCapacity || projection.held != 6000 {
+		t.Fatalf("outage during the void must retry: %+v, %v, Redis %+v", retry, err, projection)
+	}
+	projection.voidUnavailable = false
+	finished, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || finished == nil || !finished.Finished || finished.Admitted || projection.held != 0 ||
+		projection.confirmed || projection.balance != 6000 || env.store.inserts != 1 ||
+		env.store.rows[first.OpKey][3] != int16(model.ComputeOpStateVoid) {
+		t.Fatalf("canceled retry left an outstanding hold: %+v, %v, Redis %+v", finished, err, projection)
+	}
+}
+
 func TestComputeRequestedIntervalCancelCanPrecedeAdmissionRow(t *testing.T) {
 	env := newTestEnclaveStoreEnv()
 	ctx := context.Background()
@@ -427,11 +472,17 @@ type testEnclaveReplayProjection struct {
 	confirmed          bool
 	confirmUnavailable bool
 	dropUnavailable    bool
+	voidUnavailable    bool
+	memo               string
 }
 
 func (self *testEnclaveReplayProjection) RunScript(ctx context.Context, script *operator.RedisScript, keys, args []string) (*operator.RedisReply, error) {
 	switch script.Name {
 	case "compute-hold-interval":
+		if self.memo != "" {
+			self.replies[script.Name] = []string{self.memo, "0", "0", "0"}
+			break
+		}
 		if self.held == 0 {
 			amount, err := strconv.ParseInt(args[2], 10, 64)
 			if err != nil {
@@ -459,7 +510,7 @@ func (self *testEnclaveReplayProjection) RunScript(ctx context.Context, script *
 		}
 		self.held = amount
 		self.confirmed = true
-		if restore && args[3] == "requested" && self.balance < amount {
+		if args[3] == "requested" && self.balance < amount {
 			self.replies[script.Name] = []string{"held"}
 		} else {
 			self.replies[script.Name] = []string{"confirmed"}
@@ -480,7 +531,15 @@ func (self *testEnclaveReplayProjection) RunScript(ctx context.Context, script *
 		self.balance = balance
 		self.held = 0
 		self.confirmed = false
+		self.memo = "dropped"
 		self.replies[script.Name] = []string{"dropped", "0", "0"}
+	case "compute-projection-void":
+		if self.voidUnavailable {
+			return nil, context.DeadlineExceeded
+		}
+		self.held = 0
+		self.confirmed = false
+		self.memo = "void"
 	}
 	return self.testLedgerRedis.RunScript(ctx, script, keys, args)
 }

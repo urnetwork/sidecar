@@ -124,7 +124,7 @@ redis.call('ZREM', KEYS[2], op)
 if memo then
 	redis.call('HDEL', KEYS[1], 'x:' .. op)
 end
-if restore and not running and (room < amount or (state ~= 1 and state ~= 2)) then
+if not running and (room < amount or (state ~= 1 and state ~= 2)) then
 	return {'held'}
 end
 return {'confirmed'}
