@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -144,15 +145,160 @@ func TestComputeRebuildKeepsUnresolvedPendingAndLegacyEvidenceHeld(t *testing.T)
 			t.Fatalf("%s: unresolved authority admitted the rebuilt projection: %v, %v, %+v", fault, rebuilt, err, env.projection)
 		}
 		if fault == "lost-after-read" {
+			_, witness, _ := strings.Cut(env.projection.mark, "|")
 			if err := model.ComputeProjectionMarkRebuild(env, ctx, request.Source.NetworkId); err != nil {
 				t.Fatal(err)
 			}
 			rebuilt, err = ComputeRebuild(env, ctx, settings, request.Source.NetworkId, testPendingRebuildBudgets)
-			if rebuilt || !errors.Is(err, model.ErrComputeRebuildHeld) || env.projection.mark != "interval-recovery" {
+			_, witnessAfter, _ := strings.Cut(env.projection.mark, "|")
+			if rebuilt || !errors.Is(err, model.ErrComputeRebuildHeld) || witness == "" || witnessAfter != witness {
 				t.Fatalf("a later generic dirty mark erased lost evidence: %v, %v", rebuilt, err)
 			}
 		}
 	}
+}
+
+func TestComputeAdmissionKeepsLostPendingWitnessAcrossRebuildTakeover(t *testing.T) {
+	ctx := context.Background()
+	for _, dirtyAgain := range []bool{false, true} {
+		env, settings, request := newTestPendingRebuild()
+		interval := testHoldWithUnknownRow(t, env, settings, request, false)
+		key := pendingRebuildHex(interval.OpKey)
+		if err := model.ComputeProjectionMarkRebuild(env, ctx, request.Source.NetworkId); err != nil {
+			t.Fatal(err)
+		}
+		env.projection.delayPublish = true
+		if rebuilt, err := ComputeRebuild(env, ctx, settings, request.Source.NetworkId, testPendingRebuildBudgets); rebuilt || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected unresolved first publisher: %v, %v", rebuilt, err)
+		}
+		owner, witness, _ := strings.Cut(env.projection.mark, "|")
+		delete(env.projection.holds, key)
+		if dirtyAgain {
+			if err := model.ComputeProjectionMarkRebuild(env, ctx, request.Source.NetworkId); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		call := testPendingRebuildCall(settings, request.Source.NetworkId)
+		answer, err := ComputeHold(env, ctx, settings, call)
+		ownerAfter, witnessAfter, _ := strings.Cut(env.projection.mark, "|")
+		if err != nil || answer == nil || answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalHeld ||
+			env.projection.publishes != 0 || owner == ownerAfter || !strings.Contains(witness, key) || witnessAfter != witness {
+			t.Fatalf("dirty again %v: successor lost the captured pending witness: %+v, %v, mark %q",
+				dirtyAgain, answer, err, env.projection.mark)
+		}
+	}
+}
+
+func TestComputeAdmissionReconcilesLostWitnessWithDurableIntervalVoid(t *testing.T) {
+	ctx := context.Background()
+	env, settings, request := newTestPendingRebuild()
+	interval := testHoldWithUnknownRow(t, env, settings, request, true)
+	key := pendingRebuildHex(interval.OpKey)
+	if err := model.ComputeProjectionMarkRebuild(env, ctx, request.Source.NetworkId); err != nil {
+		t.Fatal(err)
+	}
+	env.projection.delayPublish = true
+	if rebuilt, err := ComputeRebuild(env, ctx, settings, request.Source.NetworkId, testPendingRebuildBudgets); rebuilt || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected unresolved first publisher: %v, %v", rebuilt, err)
+	}
+	env.projection.unattributedHolds = pendingRebuildAmount(env.projection.holds[key])
+	delete(env.projection.holds, key)
+	released, err := ComputeRelease(env, ctx, settings, request.Source.NetworkId, interval.OpKey)
+	if err != nil || released != ComputeReleaseReleased {
+		t.Fatalf("could not cancel the exact interval: %s, %v", released, err)
+	}
+
+	call := testPendingRebuildCall(settings, request.Source.NetworkId)
+	answer, err := ComputeHold(env, ctx, settings, call)
+	if err != nil || answer == nil || !answer.Admitted || env.projection.mark != "" ||
+		env.projection.publishes != 1 || env.projection.holds[key] != "" || env.projection.available() != 5000 {
+		t.Fatalf("exact cancellation failed to reconcile the captured hold: %+v, %v, projection %+v", answer, err, env.projection)
+	}
+}
+
+func TestComputeAdmissionKeepsUnexplainedHoldsAndOpaqueIntervalsHeld(t *testing.T) {
+	ctx := context.Background()
+	for _, fault := range []string{"unwitnessed-loss", "opaque", "invalid-tentative", "tentative"} {
+		env, settings, request := newTestPendingRebuild()
+		interval := testHoldWithUnknownRow(t, env, settings, request, false)
+		key := pendingRebuildHex(interval.OpKey)
+		value := env.projection.holds[key]
+		switch fault {
+		case "unwitnessed-loss":
+			env.projection.unattributedHolds = pendingRebuildAmount(value)
+			delete(env.projection.holds, key)
+		case "opaque":
+			env.projection.holds[key] = "q" + value[1:]
+		case "invalid-tentative":
+			env.projection.holds[key] = "u" + value[1:] + "|1"
+		case "tentative":
+			env.projection.holds[key] = "u" + value[1:]
+		}
+		if err := model.ComputeProjectionMarkRebuild(env, ctx, request.Source.NetworkId); err != nil {
+			t.Fatal(err)
+		}
+
+		call := testPendingRebuildCall(settings, request.Source.NetworkId)
+		answer, err := ComputeHold(env, ctx, settings, call)
+		if err != nil || answer == nil {
+			t.Fatalf("%s: ordinary admission did not return an answer: %+v, %v", fault, answer, err)
+		}
+		if fault == "tentative" {
+			if !answer.Admitted || env.projection.mark != "" || env.projection.publishes != 1 {
+				t.Fatalf("known tentative hold blocked authoritative rebuild: %+v, projection %+v", answer, env.projection)
+			}
+		} else if answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalHeld ||
+			env.projection.mark == "" || env.projection.publishes != 0 {
+			t.Fatalf("%s: ordinary admission cleared ambiguous evidence: %+v, projection %+v", fault, answer, env.projection)
+		}
+	}
+}
+
+func TestComputeVoidRecoveryRetriesHeldProjection(t *testing.T) {
+	ctx := context.Background()
+	for _, interval := range []bool{false, true} {
+		env, settings, request := newTestPendingRebuild()
+		call := testPendingRebuildCall(settings, request.Source.NetworkId)
+		var opKey operator.Id
+		if interval {
+			opKey = testHoldWithUnknownRow(t, env, settings, request, true).OpKey
+		} else {
+			answer, err := ComputeHold(env, ctx, settings, call)
+			if err != nil || answer == nil || !answer.Admitted {
+				t.Fatalf("could not admit TEE control: %+v, %v", answer, err)
+			}
+			opKey = answer.OpKey
+		}
+		key := pendingRebuildHex(opKey)
+		row := env.sql.rows[opKey]
+		row[3] = int16(model.ComputeOpStateVoid)
+		env.clock.now = row[19].(time.Time).Add(settings.ProjectionMemoTtl + time.Second)
+		env.projection.memos[key] = "d"
+
+		outcome, err := model.ComputeProjectionVoid(env, ctx, settings, request.Source.NetworkId, opKey, nil)
+		if err != nil || outcome != model.ComputeScriptHeld {
+			t.Fatalf("interval %v: held void reply was misclassified: %s, %v", interval, outcome, err)
+		}
+		if _, err := ComputeRecover(env, ctx, settings); err != nil || env.sql.rows[opKey] == nil ||
+			env.sql.rows[opKey][16] == int64(0) || env.projection.holds[key] == "" {
+			t.Fatalf("interval %v: void recovery retired unresolved work: %v, row %v", interval, err, env.sql.rows[opKey])
+		}
+		delete(env.projection.memos, key)
+		if _, err := ComputeRecover(env, ctx, settings); err != nil || env.projection.holds[key] != "" {
+			t.Fatalf("interval %v: resolved void was still reserved: %v", interval, err)
+		}
+		if row := env.sql.rows[opKey]; (interval && (row == nil || row[16] != int64(0))) || (!interval && row != nil) {
+			t.Fatalf("interval %v: resolved void did not finish recovery: %v", interval, row)
+		}
+	}
+}
+
+func testPendingRebuildCall(settings *model.ComputeLedgerSettings, networkId operator.Id) *ComputeHoldRequest {
+	call := testLedgerTeeRequest(settings)
+	call.NetworkId, call.HoldNanoUsd, call.ReserveNanoUsd = networkId, 1000, 1000
+	call.Lines, call.Budgets = nil, testPendingRebuildBudgets
+	return call
 }
 
 func TestComputeLateRebuildCannotUndoIntervalVoidOrBooking(t *testing.T) {
@@ -301,31 +447,34 @@ func (self *testPendingRebuildDb) Query(ctx context.Context, query string, args 
 
 type testPendingRebuildRedis struct {
 	*testLedgerRedis
-	version          string
-	mark             string
-	settled          int64
-	holds            map[string]string
-	debits           map[string]int64
-	memos            map[string]string
-	publishes        int
-	beforePublish    func()
-	delayPublish     bool
-	losePublishReply bool
-	delayedScript    *operator.RedisScript
-	delayedArgs      []string
+	version           string
+	mark              string
+	settled           int64
+	unattributedHolds int64
+	holds             map[string]string
+	debits            map[string]int64
+	memos             map[string]string
+	publishes         int
+	beforePublish     func()
+	delayPublish      bool
+	losePublishReply  bool
+	delayedScript     *operator.RedisScript
+	delayedArgs       []string
 }
 
 func pendingRebuildHex(id operator.Id) string { return fmt.Sprintf("%x", id[:]) }
 
 func pendingRebuildAmount(value string) int64 {
-	if value == "" {
+	parts := strings.Split(value, "|")
+	if len(parts) < 3 {
 		return 0
 	}
-	amount, _ := strconv.ParseInt(strings.Split(value, "|")[2], 10, 64)
+	amount, _ := strconv.ParseInt(parts[2], 10, 64)
 	return amount
 }
 
 func (self *testPendingRebuildRedis) liabilities() (held, unsettled int64) {
+	held = self.unattributedHolds
 	for _, hold := range self.holds {
 		held += pendingRebuildAmount(hold)
 	}
@@ -393,21 +542,15 @@ func (self *testPendingRebuildRedis) RunScript(ctx context.Context, script *oper
 		reply = []string{self.version, self.mark, strconv.FormatInt(self.settled, 10),
 			strconv.FormatInt(unsettled, 10), strconv.FormatInt(held, 10), "0", "0", "0", "1"}
 	case "compute-projection-mark":
-		if self.mark != "interval-recovery" {
-			self.mark = "1"
+		if !strings.HasPrefix(self.mark, "interval-recovery") {
+			self.changeMark("1")
 		}
 		reply = []string{"marked"}
 	case "compute-projection-begin-rebuild":
-		if self.mark == "interval-recovery" || (self.mark == "" && self.version != "") {
-			reply = []string{"held"}
-		} else {
-			self.mark = args[0]
-			reply = []string{"marked"}
-			for key, hold := range self.holds {
-				if strings.HasPrefix(hold, "p|") || strings.HasPrefix(hold, "c|"+args[1]+"|") {
-					reply = append(reply, "h:"+key, hold)
-				}
-			}
+		var err error
+		reply, err = self.beginRebuild(args)
+		if err != nil {
+			return nil, err
 		}
 	case "compute-projection-rebuild":
 		if self.delayPublish {
@@ -429,6 +572,10 @@ func (self *testPendingRebuildRedis) RunScript(ctx context.Context, script *oper
 		}
 		reply = []string{result}
 	case "compute-projection-void":
+		if self.memos[args[0]] == "d" && self.holds[args[0]] != "" {
+			reply = []string{"held"}
+			break
+		}
 		self.invalidateRebuild(script)
 		delete(self.holds, args[0])
 		self.memos[args[0]] = "v"
@@ -455,8 +602,69 @@ func (self *testPendingRebuildRedis) RunScript(ctx context.Context, script *oper
 func (self *testPendingRebuildRedis) invalidateRebuild(script *operator.RedisScript) {
 	// Require a call in the script body, beyond the definition shared by the prelude.
 	if strings.HasPrefix(self.mark, "r:") && strings.Count(script.Source, "cmp_invalidate_rebuild()") > 1 {
-		self.mark = "1"
+		self.changeMark("1")
 	}
+}
+
+func (self *testPendingRebuildRedis) changeMark(tag string) {
+	_, witnesses, haveWitnesses := strings.Cut(self.mark, "|")
+	self.mark = tag
+	if haveWitnesses {
+		self.mark += "|" + witnesses
+	}
+}
+
+func (self *testPendingRebuildRedis) beginRebuild(args []string) ([]string, error) {
+	tag, prior, _ := strings.Cut(self.mark, "|")
+	if (tag == "" && self.version != "") || (tag != "" && tag != "1" && !strings.HasPrefix(tag, "r:")) {
+		return []string{"held"}, nil
+	}
+	var witnesses []string
+	if prior != "" {
+		if err := json.Unmarshal([]byte(prior), &witnesses); err != nil {
+			return nil, err
+		}
+	}
+	seen := map[string]bool{}
+	for at := 0; at < len(witnesses); at += 2 {
+		seen[witnesses[at][2:]] = true
+	}
+	for key, hold := range self.holds {
+		parts := strings.Split(hold, "|")
+		knownTentative := len(parts) == 6 && parts[0] == "u" && parts[2] == parts[3] && parts[5] == "0"
+		if !seen[key] && (parts[0] == "p" || (len(parts) >= 2 && parts[1] == args[1] && !knownTentative)) {
+			witnesses = append(witnesses, "h:"+key, hold)
+		}
+	}
+	self.mark = args[0]
+	if len(witnesses) != 0 {
+		encoded, err := json.Marshal(witnesses)
+		if err != nil {
+			return nil, err
+		}
+		self.mark += "|" + string(encoded)
+	}
+	reply := []string{"marked", self.mark}
+	var witnessedMissing int64
+	for at := 0; at < len(witnesses); at += 2 {
+		field, witness := witnesses[at], witnesses[at+1]
+		value, present := self.holds[field[2:]]
+		if present && value != witness {
+			self.changeMark("interval-recovery")
+			return []string{"held"}, nil
+		}
+		if present {
+			reply = append(reply, field, witness, "1")
+		} else {
+			witnessedMissing += pendingRebuildAmount(witness)
+			reply = append(reply, field, witness, "0")
+		}
+	}
+	if self.unattributedHolds > witnessedMissing {
+		self.changeMark("interval-recovery")
+		return []string{"held"}, nil
+	}
+	return reply, nil
 }
 
 func (self *testPendingRebuildRedis) publish(args []string) (string, error) {
@@ -471,7 +679,7 @@ func (self *testPendingRebuildRedis) publish(args []string) (string, error) {
 	holds := map[string]string{}
 	for i := generationAt + 1; i < len(args)-1; i += 3 {
 		if self.holds[args[i]] != args[i+1] {
-			self.mark = "interval-recovery"
+			self.changeMark("1")
 			return "held", nil
 		}
 		if args[i+2] == "1" {
@@ -510,6 +718,7 @@ func (self *testPendingRebuildRedis) publish(args []string) (string, error) {
 		return "", err
 	}
 	self.holds, self.debits = holds, debits
+	self.unattributedHolds = 0
 	self.mark, self.version, self.settled = "", args[0], settled
 	self.publishes++
 	return "rebuilt", nil

@@ -584,7 +584,7 @@ func ComputeProjectionVoid(env operator.Env, ctx context.Context, settings *Comp
 	if err != nil {
 		return "", err
 	}
-	return computeScriptOutcome(reply, ComputeScriptVoid, ComputeScriptSettled, ComputeScriptDropped, ComputeScriptAbsent)
+	return computeScriptOutcome(reply, ComputeScriptVoid, ComputeScriptSettled, ComputeScriptDropped, ComputeScriptAbsent, ComputeScriptHeld)
 }
 
 // The committed account a booked batch leaves (§9.7): what the drop takes when its version is newer.

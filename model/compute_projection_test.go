@@ -365,7 +365,7 @@ func TestComputeProjectionScriptsReadOnlyDeclaredKeys(t *testing.T) {
 	for _, script := range []*operator.RedisScript{
 		computeProjectionHoldScript, computeProjectionConfirmScript, computeProjectionSettleScript, computeProjectionVoidScript,
 		computeProjectionDropScript, computeProjectionRebuildScript, computeProjectionMarkScript, computeProjectionReadScript,
-		computeHoldIntervalScript,
+		computeProjectionBeginRebuildScript, computeHoldIntervalScript, computeConfirmIntervalScript,
 	} {
 		if strings.Contains(script.Source, "{cmp") || strings.Contains(script.Source, ":b:' .. ARGV") {
 			t.Errorf("%s builds a key from a literal", script.Name)

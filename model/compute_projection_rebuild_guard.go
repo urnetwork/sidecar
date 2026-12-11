@@ -31,32 +31,116 @@ type computeRebuildIntervalEvidence struct {
 	start   time.Time
 	pending bool
 	value   string
+	present bool
 }
 
 var computeProjectionBeginRebuildScript = &operator.RedisScript{
 	Name: "compute-projection-begin-rebuild",
 	Source: computeHoldPrelude + `
 local mark = redis.call('HGET', KEYS[1], 'rebuild')
-if (cmp_present() and not mark) or (mark and mark ~= '1' and string.sub(mark, 1, 2) ~= 'r:') then
+local tag = cmp_rebuild_mark_tag(mark)
+if (cmp_present() and not mark) or (tag and tag ~= '1' and string.sub(tag, 1, 2) ~= 'r:') then
 	return {'held'}
 end
-redis.call('HSET', KEYS[1], 'rebuild', ARGV[1])
-local reply = {'marked'}
-local confirmed_prefix = 'c|' .. ARGV[2] .. '|'
+local manifest = {}
+local witnessed = {}
+local separator = mark and string.find(mark, '|', 1, true)
+if separator then
+	local ok, prior = pcall(cjson.decode, string.sub(mark, separator + 1))
+	if not ok or type(prior) ~= 'table' or #prior == 0 or #prior % 2 ~= 0 then
+		return {'held'}
+	end
+	for i = 1, #prior, 2 do
+		local field, value = prior[i], prior[i + 1]
+		if type(field) ~= 'string' or type(value) ~= 'string' or string.sub(field, 1, 2) ~= 'h:' or witnessed[field] then
+			return {'held'}
+		end
+		witnessed[field] = value
+	end
+	manifest = prior
+end
+
+local max = cmp_int(ARGV[3], 'the maximum exact integer')
+local enclave_kind = tonumber(ARGV[2])
+local function amount_of(value)
+	local amount = string.match(value, '^[^|]*|[^|]*|(%d+)|')
+	if amount and #amount <= 16 and tonumber(amount) <= max then
+		return tonumber(amount)
+	end
+end
+local function tentative_interval(field, value)
+	local amount, reserve, at = string.match(value, '^u|' .. ARGV[2] .. '|([1-9]%d*)|([1-9]%d*)|([1-9]%d*)|0$')
+	return amount and amount == reserve and #amount <= 16 and tonumber(amount) <= max
+		and #at <= 16 and tonumber(at) <= max and #field == 34 and string.match(field, '^h:[0-9a-f]+$')
+end
+
+local observed = {}
+local observed_total = 0
+local inconsistent = false
 local fields = redis.call('HGETALL', KEYS[1])
 for i = 1, #fields, 2 do
 	local field, value = fields[i], fields[i + 1]
-	if string.sub(field, 1, 2) == 'h:' and (value == 'p' or string.sub(value, 1, 2) == 'p|'
-		or string.sub(value, 1, #confirmed_prefix) == confirmed_prefix) then
-		table.insert(reply, field)
-		table.insert(reply, value)
+	if string.sub(field, 1, 2) == 'h:' then
+		local amount = amount_of(value)
+		if not amount or max - observed_total < amount then
+			inconsistent = true
+		else
+			observed_total = observed_total + amount
+		end
+		local _, kind = string.match(value, '^([^|]*)|(%d+)')
+		local enclave = kind and tonumber(kind) == enclave_kind
+		local pending = value == 'p' or string.sub(value, 1, 2) == 'p|'
+		if witnessed[field] then
+			if witnessed[field] ~= value then
+				inconsistent = true
+			end
+			observed[field] = true
+		elseif pending or (enclave and not tentative_interval(field, value)) then
+			table.insert(manifest, field)
+			table.insert(manifest, value)
+			observed[field] = true
+		end
 	end
 end
+
+local next_mark = ARGV[1]
+if #manifest > 0 then
+	next_mark = next_mark .. '|' .. cjson.encode(manifest)
+end
+local reply = {'marked', next_mark}
+local witnessed_missing = 0
+for i = 1, #manifest, 2 do
+	local field, value = manifest[i], manifest[i + 1]
+	table.insert(reply, field)
+	table.insert(reply, value)
+	table.insert(reply, observed[field] and '1' or '0')
+	if not observed[field] then
+		local amount = amount_of(value)
+		if not amount or max - witnessed_missing < amount then
+			inconsistent = true
+		else
+			witnessed_missing = witnessed_missing + amount
+		end
+	end
+end
+local stored = redis.call('HGET', KEYS[1], 'holds')
+if stored or cmp_present() or observed_total > 0 then
+	local total = stored and #stored <= 16 and string.match(stored, '^%d+$') and tonumber(stored)
+	-- The surviving aggregate can expose lost fields for which no exact witness was ever captured.
+	if not total or max < total or total < observed_total or total - observed_total > witnessed_missing then
+		inconsistent = true
+	end
+end
+if inconsistent then
+	redis.call('HSET', KEYS[1], 'rebuild', cmp_rebuild_mark('interval-recovery', next_mark))
+	return {'held'}
+end
+redis.call('HSET', KEYS[1], 'rebuild', next_mark)
 return reply
 `,
 }
 
-// Takes rebuild ownership before reading SQL. A new owner displaces any unacknowledged predecessor. The caller
+// Takes rebuild ownership before reading SQL and inherits any predecessor's interval witnesses. The caller
 // holds the network fence through publication.
 func ComputeProjectionBeginRebuild(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id) (*ComputeProjectionRebuildGeneration, error) {
 	var nonce [16]byte
@@ -73,7 +157,7 @@ func ComputeProjectionBeginRebuild(env operator.Env, ctx context.Context, settin
 	}
 	key := ComputeProjectionKey(networkId)
 	reply, err := redis.RunScript(ctx, computeProjectionBeginRebuildScript, []string{key},
-		[]string{generation.mark, strconv.Itoa(int(ComputeChargeKindEnclaveRun))})
+		[]string{generation.mark, strconv.Itoa(int(ComputeChargeKindEnclaveRun)), strconv.FormatInt(computeLuaMaxExactInteger, 10)})
 	if err != nil {
 		return nil, err
 	}
@@ -81,13 +165,25 @@ func ComputeProjectionBeginRebuild(env operator.Env, ctx context.Context, settin
 	if err != nil {
 		return nil, err
 	}
-	if len(values) == 0 || len(values)%2 != 1 || values[0] != "marked" {
+	if len(values) < 2 || (len(values)-2)%3 != 0 || values[0] != "marked" {
 		return nil, ErrComputeRebuildHeld
 	}
-	for at := 1; at < len(values); at += 2 {
+	tag, _, _ := strings.Cut(values[1], "|")
+	if tag != generation.mark {
+		return nil, ErrComputeRebuildHeld
+	}
+	generation.mark = values[1]
+	for at := 2; at < len(values); at += 3 {
 		evidence, err := computeRebuildIntervalField(settings, values[at], values[at+1])
 		if err != nil {
 			return nil, err
+		}
+		switch values[at+2] {
+		case "1":
+			evidence.present = true
+		case "0":
+		default:
+			return nil, ErrComputeRebuildHeld
 		}
 		generation.intervals = append(generation.intervals, *evidence)
 	}
@@ -110,7 +206,8 @@ func computeRebuildIntervalField(settings *ComputeLedgerSettings, field, value s
 	opKey, keyErr := hex.DecodeString(field[2:])
 	amount, amountErr := strconv.ParseInt(parts[2], 10, 64)
 	at, timeErr := strconv.ParseInt(parts[4], 10, 64)
-	if keyErr != nil || len(opKey) != 16 || amountErr != nil || amount <= 0 || amount > computeLuaMaxExactInteger ||
+	if keyErr != nil || len(opKey) != 16 || hex.EncodeToString(opKey) != field[2:] ||
+		amountErr != nil || amount <= 0 || amount > computeLuaMaxExactInteger ||
 		timeErr != nil || at <= 0 || at > computeLuaMaxExactInteger {
 		return nil, fmt.Errorf("%w: invalid interval key, amount or time", ErrComputeRebuildHeld)
 	}
@@ -125,8 +222,8 @@ func computeRebuildIntervalField(settings *ComputeLedgerSettings, field, value s
 	return evidence, nil
 }
 
-// Confirms which captured intervals lack a durable claim. In-window pending evidence stays reserved. Unresolved
-// legacy holds and aged pending evidence stay held until an exact lifecycle or terminal claim can adjudicate them.
+// Confirms which witnessed intervals lack a durable claim. Intact in-window pending evidence stays reserved.
+// Missing, legacy, and aged pending evidence require an exact durable claim before publication.
 func ComputeRebuildPendingIntervalsInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *ComputeLedgerSettings,
 	generation *ComputeProjectionRebuildGeneration, operations []*ComputeOp, now time.Time) error {
 	if generation == nil || generation.mark == "" {
@@ -180,7 +277,7 @@ func ComputeRebuildPendingIntervalsInTx(env operator.Env, ctx context.Context, t
 			grid := settings.EnclaveInterval.Milliseconds()
 			if op.NetworkId != generation.networkId || op.Kind != ComputeChargeKindEnclaveRun || !op.State.Valid() ||
 				grid <= 0 || op.StartTime.UnixMilli() <= 0 || op.StartTime.UnixMilli()%grid != 0 ||
-				(interval.pending && !op.StartTime.Equal(interval.start)) {
+				op.StartTime.Nanosecond()%int(time.Millisecond) != 0 || (interval.pending && !op.StartTime.Equal(interval.start)) {
 				return fmt.Errorf("%w: a durable operation differs from its interval hold", ErrComputeRebuildHeld)
 			}
 		}
@@ -191,6 +288,9 @@ func ComputeRebuildPendingIntervalsInTx(env operator.Env, ctx context.Context, t
 		for _, interval := range check {
 			if booked[interval.opKey] {
 				continue
+			}
+			if !interval.present {
+				return fmt.Errorf("%w: missing pending interval lacks a durable claim", ErrComputeRebuildHeld)
 			}
 			if settings.ChargeRetention <= 0 || interval.start.Before(now.Add(-settings.ChargeRetention)) {
 				return fmt.Errorf("%w: an aged pending interval lacks a terminal claim", ErrComputeRebuildHeld)
@@ -227,7 +327,11 @@ func computeRebuildGuardArgs(snapshot *ComputeProjectionSnapshot) ([]string, err
 		if generation.keep[interval.opKey] {
 			keep = "1"
 		}
-		args = append(args, hex.EncodeToString(interval.opKey[:]), interval.value, keep)
+		value := ""
+		if interval.present {
+			value = interval.value
+		}
+		args = append(args, hex.EncodeToString(interval.opKey[:]), value, keep)
 	}
 	return append(args, strconv.Itoa(len(generation.intervals))), nil
 }

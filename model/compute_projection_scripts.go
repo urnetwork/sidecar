@@ -57,7 +57,22 @@ import (
 // the refusal names its budget and period (§6.6); cmp_budget_room gives a line's room, before and after the open
 // reservations, which the direct path's reservation is cut to (compute_hold_direct.go). A direct call's hold carries
 // its costliest worst case, which cmp_take adds to dx and ds and every release takes back out (cmp_direct_add).
-const computeHoldPrelude = `
+// A rebuild mark keeps its captured interval witnesses across ownership and dirty-state changes.
+const computeRebuildMarkPrelude = `
+local function cmp_rebuild_mark_tag(mark)
+	return mark and string.match(mark, '^([^|]*)')
+end
+
+local function cmp_rebuild_mark(tag, previous)
+	local separator = previous and string.find(previous, '|', 1, true)
+	if separator then
+		return tag .. string.sub(previous, separator)
+	end
+	return tag
+end
+`
+
+const computeHoldPrelude = computeRebuildMarkPrelude + `
 local function cmp_int(value, what)
 	if type(value) ~= 'string' or 16 < #value or not string.match(value, '^%-?%d+$') then
 		return error('compute: ' .. what .. ' is no integer')
@@ -268,7 +283,7 @@ end
 local function cmp_invalidate_rebuild()
 	local mark = redis.call('HGET', KEYS[1], 'rebuild')
 	if mark and string.sub(mark, 1, 2) == 'r:' then
-		redis.call('HSET', KEYS[1], 'rebuild', '1')
+		redis.call('HSET', KEYS[1], 'rebuild', cmp_rebuild_mark('1', mark))
 	end
 end
 
@@ -573,7 +588,7 @@ return {'settled'}
 	// KEYS: the projection, the unconfirmed set, the counters of every subject the hold may name.
 	// ARGV: op, unconfirmed max age ms, memo ttl ms.
 	// Reply: {outcome}: void (a repeat too, and one with no hold), settled (its charge stands: a settled operation
-	// is never voided), dropped, absent (no projection).
+	// is never voided), dropped, absent (no projection) or held (unresolved projection evidence).
 	computeProjectionVoidScript = &operator.RedisScript{
 		Name: "compute-projection-void",
 		Source: computeHoldPrelude + `
@@ -698,8 +713,8 @@ return {'dropped', cmp_str(dropped), applied}
 	}
 
 	// A lost cache's rebuild (§9.7, D-BAL-13): the whole projection, its holds, unsettled charges and counters,
-	// written from a snapshot read under the network's fence, every key the call declares deleted first, and the
-	// mark cleared, so the network admits again.
+	// written from a snapshot read under the network's fence. Reset the declared projection data while keeping
+	// the mark and its witnesses until publication finishes.
 	//
 	// KEYS: the projection, the unconfirmed set, the counters of every subject the snapshot names or the projection
 	// listed.
@@ -709,7 +724,7 @@ return {'dropped', cmp_str(dropped), applied}
 	// count, then per charge its key, kind and amount; the counter count, then per counter its subject, budget,
 	// period (d:YYYYMMDD or m:YYYYMM) and charged amount; the raise count, then per raise in force its subject, period
 	// and raised cap (BAL-M12-16); the web search clause's version accepted, then the rebuild generation followed by
-	// each captured interval's key, exact hold value and keep bit, and the interval count.
+	// each witnessed interval's key, current hold value (empty for missing) and keep bit, and the interval count.
 	// Reply: {rebuilt} or {held}.
 	computeProjectionRebuildScript = &operator.RedisScript{
 		Name: "compute-projection-rebuild",
@@ -733,30 +748,38 @@ for i = 0, evidence_count - 1 do
 	local at = generation_at + 1 + 3 * i
 	local field = 'h:' .. ARGV[at]
 	local value = ARGV[at + 1]
-	if redis.call('HGET', KEYS[1], field) ~= value then
-		-- The same owner lost evidence. A later ordinary rebuild cannot treat the missing hold as empty.
-		redis.call('HSET', KEYS[1], 'rebuild', 'interval-recovery')
+	local expected = value ~= '' and value or false
+	if redis.call('HGET', KEYS[1], field) ~= expected then
+		-- Keep the witnesses available for the next fenced SQL adjudication.
+		redis.call('HSET', KEYS[1], 'rebuild', cmp_rebuild_mark('1', generation))
 		return {'held'}
 	end
 	if ARGV[at + 2] == '1' then
 		local hold = cmp_hold_parse(value)
 		if hold.state ~= 'p' or redis.call('HEXISTS', KEYS[1], 'c:' .. ARGV[at]) == 1
 			or redis.call('HEXISTS', KEYS[1], 'x:' .. ARGV[at]) == 1 then
-			redis.call('HSET', KEYS[1], 'rebuild', 'interval-recovery')
+			redis.call('HSET', KEYS[1], 'rebuild', cmp_rebuild_mark('1', generation))
 			return {'held'}
 		end
 		table.insert(survivors, {field = field, value = value, amount = hold.amount})
 	end
 end
-for i = 1, #KEYS do
-	redis.call('DEL', KEYS[i])
-end
 local incomplete = '1'
 if evidence_count > 0 then
-	incomplete = 'interval-recovery'
+	incomplete = cmp_rebuild_mark('interval-recovery', generation)
+end
+redis.call('HSET', KEYS[1], 'rebuild', incomplete)
+redis.call('PERSIST', KEYS[1])
+for _, field in ipairs(redis.call('HKEYS', KEYS[1])) do
+	if field ~= 'rebuild' then
+		redis.call('HDEL', KEYS[1], field)
+	end
+end
+for i = 2, #KEYS do
+	redis.call('DEL', KEYS[i])
 end
 redis.call('HSET', KEYS[1], 'version', version, 'settled', ARGV[2], 'promo', ARGV[3], 'floor', ARGV[4], 'state', ARGV[5],
-	'accrued', ARGV[6], 'unsettled', '0', 'holds', '0', 'rebuild', incomplete)
+	'accrued', ARGV[6], 'unsettled', '0', 'holds', '0')
 local ttl = cmp_int(ARGV[7], 'the counter ttl')
 local at = 8
 local count = cmp_int(ARGV[at], 'the hold count')
@@ -846,9 +869,11 @@ return {'rebuilt'}
 	// KEYS: the projection. Reply: {marked}.
 	computeProjectionMarkScript = &operator.RedisScript{
 		Name: "compute-projection-mark",
-		Source: `
-if redis.call('HGET', KEYS[1], 'rebuild') ~= 'interval-recovery' then
-	redis.call('HSET', KEYS[1], 'rebuild', '1')
+		Source: computeRebuildMarkPrelude + `
+local mark = redis.call('HGET', KEYS[1], 'rebuild')
+local tag = cmp_rebuild_mark_tag(mark)
+if not tag or tag == '1' or string.sub(tag, 1, 2) == 'r:' then
+	redis.call('HSET', KEYS[1], 'rebuild', cmp_rebuild_mark('1', mark))
 end
 return {'marked'}
 `,

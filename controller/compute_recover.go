@@ -163,7 +163,7 @@ func ComputeRecover(env operator.Env, ctx context.Context, settings *model.Compu
 			continue
 		}
 		outcome, err := computeProjectOpVoid(env, ctx, settings, op)
-		if err != nil {
+		if err != nil || outcome == model.ComputeScriptHeld {
 			continue
 		}
 		if op.Kind == model.ComputeChargeKindEnclaveRun &&
