@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -650,8 +651,8 @@ type testTeePathWorld struct {
 	received  []*testTeeReceived
 }
 
-// The world, with change made to its providers before the policy is signed over them.
-func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *testTeePathWorld {
+// The synthetic endpoints, with change made to the providers before the policy is signed over them.
+func newTestTeePathEndpoints(t *testing.T, change func(world *testTeePathWorld)) *testTeePathWorld {
 	t.Helper()
 	world := &testTeePathWorld{
 		t:          t,
@@ -697,6 +698,14 @@ func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *te
 	tdx.serve()
 
 	world.dialer = newTestAttestDialer(t, http.HandlerFunc(world.serve))
+	return world
+}
+
+// The endpoints and a router with test-owned path and check sources.
+func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *testTeePathWorld {
+	t.Helper()
+	world := newTestTeePathEndpoints(t, change)
+	tdx := world.chutes.tdx
 	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
 		Policy:     func() (*ComputePolicy, error) { return world.gate.PolicyCurrent() },
 		Collateral: tdx.client,
@@ -739,8 +748,29 @@ func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *te
 		t.Fatal(err)
 	}
 
+	paths := &inferRemotePaths{
+		paths: map[InferCatalogKind]InferRemotePath{InferCatalogKindTee: path, InferCatalogKindDirect: world.direct},
+		errs:  map[InferCatalogKind]error{},
+	}
+	router, err := newInferRouter(&inferRouterArgs{
+		Settings:      world.settings,
+		Manifest:      testInferManifest(),
+		RemotePaths:   paths,
+		RemoteCatalog: &testInferRemoteCatalog{entries: world.catalogEntries()},
+		Checker:       newInferSourceChecker(world.settings, testTeeCheckSources(world.gate), nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.setLocalEngine(world.engine)
+	world.router = router
+	return world
+}
+
+// The catalog models joined with their signed policy.
+func (self *testTeePathWorld) catalogEntries() []*InferCatalogEntry {
 	entries := []*InferCatalogEntry{}
-	for _, provider := range world.providers {
+	for _, provider := range self.providers {
 		model := &protocol.InferCatalogModel{
 			Provider:        provider.id,
 			Model:           testTeePathModel,
@@ -753,34 +783,22 @@ func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *te
 			Modalities:      []string{string(InferModalityText)},
 			ProviderModelId: "unsigned-catalog-id",
 		}
-		entries = append(entries, inferJoinCatalogEntry(&InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}, world.policy))
+		entries = append(entries, inferJoinCatalogEntry(&InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}, self.policy))
 	}
-	checker := newInferSourceChecker(world.settings, &InferCheckSources{
-		Policy:          world.gate,
+	return entries
+}
+
+// The account and network facts for test calls under policy.
+func testTeeCheckSources(policy InferPolicySource) *InferCheckSources {
+	return &InferCheckSources{
+		Policy:          policy,
 		ModelsKey:       &testInferModelsKey{read: &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}},
 		ComputeBlock:    &testInferComputeBlock{network: DefaultComputeNetworkModels()},
 		Budgets:         &testInferBudgets{},
 		Acknowledgments: &testInferAcknowledgments{scope: InferAcknowledgmentPerson, versions: map[string]uint32{}},
 		Marks:           &testInferMarks{runs: map[Id][]string{}, bindings: map[string][]string{}},
 		Asker:           &testInferAsker{attached: map[Id]bool{}},
-	}, nil)
-	paths := &inferRemotePaths{
-		paths: map[InferCatalogKind]InferRemotePath{InferCatalogKindTee: path, InferCatalogKindDirect: world.direct},
-		errs:  map[InferCatalogKind]error{},
 	}
-	router, err := newInferRouter(&inferRouterArgs{
-		Settings:      world.settings,
-		Manifest:      testInferManifest(),
-		RemotePaths:   paths,
-		RemoteCatalog: &testInferRemoteCatalog{entries: entries},
-		Checker:       checker,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	router.setLocalEngine(world.engine)
-	world.router = router
-	return world
 }
 
 // The provider of id, or nil.
@@ -1325,6 +1343,184 @@ func TestTeePathDoesNotConstructWithoutABrokerClient(t *testing.T) {
 	path, refused := newInferRemotePaths(nil, DefaultInferSettings(), registrations).path(InferCatalogKindTee)
 	if path != nil || refused == nil || refused.Code != InferErrorModelRefused || !strings.Contains(refused.Message, errInferTeeNoBroker.Error()) {
 		t.Fatalf("the router's TEE kind answered %v", refused)
+	}
+}
+
+// A budget fixture can move the clock between the router's check and dispatch.
+type testTeeBudgetFunc func(context.Context, *InferCall) error
+
+// See InferBudgetGate.
+func (self testTeeBudgetFunc) Admit(ctx context.Context, call *InferCall) error {
+	return self(ctx, call)
+}
+
+// An unstarted Sidecar with its registered inference components serves a sealed fixture answer through its public
+// router. A ticket that lapses between the router's check and dispatch must stop the registered path before evidence.
+func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	world := newTestTeePathEndpoints(t, nil)
+	provider := world.providers[0]
+	tdx := world.chutes.tdx
+	attest := &testAttestGateWorld{testAttestStoreWorld: newTestAttestStoreWorld(t)}
+	attest.clock = tdx.clock
+	attest.reopen(t)
+	policy, err := attest.policyStore.Offer(world.policy.document, world.policy.signature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.policy = policy
+	ticket := attest.batch(t, testAttestSitting, policy.Version, false)[0]
+	attest.clock.Set(ticket.ticket.NotBefore)
+	attest.keep(t, ticket)
+
+	sidecar := testComputeSidecar()
+	sidecar.ctx = ctx
+	sidecar.clock = attest.clock
+	sidecar.settings.Infer = world.settings
+	index := slices.IndexFunc(inferRemotePathRegistrations, func(registration *inferRemotePathRegistration) bool {
+		return registration.kind == InferCatalogKindTee
+	})
+	if index < 0 || reflect.ValueOf(inferRemotePathRegistrations[index].construct).Pointer() != reflect.ValueOf(newSidecarInferTeePath).Pointer() {
+		t.Fatal("the router did not register the Sidecar TEE constructor")
+	}
+
+	// Keep these registrations confined to this nonparallel test.
+	previousBroker := inferTeeBrokerRegistration
+	t.Cleanup(func() { inferTeeBrokerRegistration = previousBroker })
+	inferTeeBrokerRegistration = nil
+	brokerConstructions := 0
+	registerInferTeeBroker(func(gotSidecar *Sidecar, settings *InferSettings) inferTeeBroker {
+		if gotSidecar != sidecar || settings != world.settings {
+			t.Fatal("the TEE broker constructor received another Sidecar or settings")
+		}
+		brokerConstructions++
+		return world.broker
+	})
+	registerInferProviderHalf(provider.id, func(settings *InferSettings) (InferProviderHalf, error) {
+		return world.half(provider.id, settings)
+	})
+	t.Cleanup(func() { delete(inferProviderHalfRegistrations, provider.id) })
+
+	registrations := slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations), func(registration *sidecarComputeRegistration) bool {
+		return registration.name != computeInferComponentName && registration.name != inferRunSaltsComponentName &&
+			registration.name != inferChargeWatchComponentName
+	})
+	registrations = append(registrations,
+		newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
+			return &ComputeAttest{store: attest.policyStore, gate: attest.gate}, nil
+		}, nil),
+		newSidecarComputeRegistration(attestVerifierComponentName, func(sidecar *Sidecar) (*AttestVerifier, error) {
+			return NewAttestVerifier(&AttestVerifierArgs{
+				Policy:     (&inferSidecarPolicy{sidecar: sidecar}).PolicyCurrent,
+				Collateral: tdx.client,
+				Dialer:     world.dialer,
+				Settings:   tdx.settings,
+				Clock:      tdx.clock,
+			})
+		}, nil),
+	)
+	sidecar.compute.Store(newSidecarComputeComponents(sidecar, registrations))
+	t.Cleanup(sidecar.closeComputeComponents)
+	router, err := sidecar.InferRouter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	internalRouter := router.(*inferRouter)
+	path, pathRefusal := internalRouter.remotePaths.path(InferCatalogKindTee)
+	tee, ok := path.(*inferTeePath)
+	if pathRefusal != nil || !ok || tee.broker != world.broker || brokerConstructions != 1 {
+		t.Fatalf("registered path %T, refusal %v, broker constructions %d", path, pathRefusal, brokerConstructions)
+	}
+
+	// Supply the catalog and account facts locally. The checker reads the Sidecar's real policy gate.
+	internalRouter.remoteCatalog, internalRouter.remoteCatalogErr = &testInferRemoteCatalog{entries: world.catalogEntries()}, nil
+	checker := internalRouter.checker.(*inferSourceChecker)
+	checker.sources = testTeeCheckSources(checker.sources.Policy)
+	salts, err := sidecar.InferRunSalts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runId := Id{0x1}
+	request := world.request(provider.id)
+	request.RunId = &runId
+	saltLine := testInferSaltLineOf(t, salts, request)
+
+	stream, err := router.Infer(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := testInferDrain(t, stream)
+	if len(events) == 0 || events[len(events)-1].Kind != InferEventEnd || testInferText(events) != strings.Join(provider.answer, "") {
+		t.Fatalf("the fixture answer did not complete: %v", testInferKinds(events))
+	}
+	attestations := testTeeEventsOf(events, InferEventAttestation)
+	texts := testTeeEventsOf(events, InferEventText)
+	if len(attestations) != 1 || len(texts) == 0 || slices.Index(events, attestations[0]) >= slices.Index(events, texts[0]) {
+		t.Fatal("the verified attestation did not precede the fixture text")
+	}
+	usage := testTeeEventsOf(events, InferEventUsage)
+	if len(usage) != 1 || usage[0].Usage.InputTokens != provider.sealedUsage.InputTokens ||
+		usage[0].Usage.OutputTokens != provider.sealedUsage.OutputTokens {
+		t.Fatal("the fixture answer did not show its sealed usage")
+	}
+	prepares, invokes := world.broker.asked()
+	if len(prepares) != 1 || len(invokes) != 1 {
+		t.Fatalf("the fixture broker received %d prepares and %d invokes", len(prepares), len(invokes))
+	}
+	prepare, invoke := prepares[0], invokes[0]
+	instance := provider.instance(invoke.InstanceId)
+	result := attestations[0].Attest
+	if instance == nil || result.GetInstanceId() != invoke.InstanceId || result.GetProvider() != provider.id ||
+		result.GetProviderModelId() != provider.modelId || result.GetPolicyVersion() != policy.Version {
+		t.Fatal("the attestation did not identify the fixture instance on the signed selection")
+	}
+	key := sha256.Sum256(instance.publicKey())
+	if !bytes.Equal(result.GetKeySha256(), key[:]) || prepare.RequestId != invoke.RequestId ||
+		prepare.ProviderModelId != provider.modelId || invoke.ProviderModelId != provider.modelId ||
+		invoke.Route != provider.transport.Invoke || !slices.Equal(invoke.Headers, provider.transport.InvokeHeaders) {
+		t.Fatal("the invoke did not use the attested key and signed selection")
+	}
+	opened := provider.openedBodies()
+	var body testTeeBody
+	if len(opened) != 1 || json.Unmarshal([]byte(opened[0]), &body) != nil || len(body.Messages) != 2 ||
+		body.Messages[0].Content != saltLine || body.Messages[1].Content != testTeePathPrompt {
+		t.Fatal("the fixture instance did not open the prompt with the Sidecar's run salt")
+	}
+	if got := world.endpointsOf(provider.id); !slices.Equal(got, []string{"evidence", "instances", "invoke"}) ||
+		len(world.requests()) != len(got) {
+		t.Fatalf("the fixture did not use only the evidence, instance and invoke routes: %v", got)
+	}
+	if got := world.dialer.asked(); !slices.Equal(got, []string{provider.transport.Evidence.Host + ":443"}) {
+		t.Fatalf("the device evidence tunnel addressed %v", got)
+	}
+	world.requireNoPromptOutside(t)
+
+	checker.sources.Budgets = testTeeBudgetFunc(func(context.Context, *InferCall) error {
+		attest.clock.Set(ticket.ticket.NotAfter)
+		return nil
+	})
+	stream, err = router.Infer(ctx, request)
+	if err != nil {
+		t.Fatalf("the second call did not dispatch past the router's check: %v", err)
+	}
+	events = testInferDrain(t, stream)
+	if len(events) != 1 || events[0].Kind != InferEventError {
+		t.Fatalf("a lapsed ticket produced %v", testInferKinds(events))
+	}
+	refused := testInferErrorOf(t, events[0].Error, InferErrorModelRefused)
+	gateErr := attest.gate.RemoteWork(ctx, ComputeRemoteModelCallTee)
+	var lapse *ComputeRemoteLapsedError
+	if !errors.As(gateErr, &lapse) || lapse.Reason != ComputeRemoteLapseTicketExpired ||
+		refused.Reason != InferRefusedRulePolicy || refused.Message != gateErr.Error() {
+		t.Fatalf("the registered path refused %v with gate lapse %v", refused, gateErr)
+	}
+	prepares, invokes = world.broker.asked()
+	if len(prepares) != 1 || len(invokes) != 1 || len(world.requests()) != 3 || len(world.dialer.asked()) != 1 {
+		t.Fatal("a call with a lapsed ticket reached the fixture endpoints")
+	}
+	if sharedRouter, err := sidecar.InferRouter(); err != nil || sharedRouter != router || brokerConstructions != 1 {
+		t.Fatalf("router lookup returned %v after %d broker constructions", err, brokerConstructions)
 	}
 }
 
