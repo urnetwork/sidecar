@@ -56,6 +56,21 @@ type EnclaveRecord struct {
 	tryCount      int
 }
 
+// The committed billing window and the price pinned when this incarnation was requested.
+// RunningFrom is zero until readiness commits. A nonzero RunningFrom with a zero
+// RunningUntil is an open window. A closed window can have zero duration.
+type EnclaveRunWindow struct {
+	Ref                 EnclaveIncarnation
+	SponsorSidecarId    sidecar.Id
+	ShapeId             string
+	Provider            ComputeProviderId
+	CreatedTime         time.Time
+	PricePerHourNanoUsd int64
+	State               protocol.EnclaveState
+	RunningFrom         time.Time
+	RunningUntil        time.Time
+}
+
 // The Postgres store over the broker's granted Env. Safe for concurrent use.
 type EnclaveStore struct {
 	env operator.Env
@@ -151,6 +166,117 @@ func (self *EnclaveStore) Read(ctx context.Context, ref EnclaveIncarnation) (*En
 		err = ErrEnclaveNotFound
 	}
 	return record, err
+}
+
+// Reads the committed window for BAL in one statement snapshot of the incarnation and its journal.
+// An absent or swept incarnation gives ErrEnclaveNotFound. An inconsistent journal gives ErrEnclaveInvalid.
+func (self *EnclaveStore) ReadRunWindow(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRunWindow, error) {
+	if !ref.valid() {
+		return nil, ErrEnclaveInvalid
+	}
+	db, err := self.env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var window *EnclaveRunWindow
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		var err error
+		window, err = enclaveRunWindowQuery(ctx, conn, ref)
+		return err
+	}, operator.DbReadOnly, operator.DbRetryNone)
+	if err != nil {
+		return nil, err
+	}
+	return window, nil
+}
+
+// A state journal entry or its incarnation's head, in their shared database representation.
+type enclaveRunWindowState struct {
+	sequence int64
+	state    int16
+	cause    int16
+	at       time.Time
+}
+
+// Replays the bounded state sequence. State times can tie, including when the clock steps back.
+func enclaveRunWindowQuery(ctx context.Context, db operator.DbQuerier, ref EnclaveIncarnation) (*EnclaveRunWindow, error) {
+	// An incarnation visits each lifecycle state at most once. The extra row lets the read refuse an
+	// oversized journal rather than accepting its prefix.
+	rows, err := db.Query(ctx, `
+		SELECT enclave.sponsor_sidecar_id, enclave.shape, enclave.provider, enclave.create_time,
+			enclave.price_per_hour_nano_usd, enclave.state_sequence, enclave.state, enclave.state_cause, enclave.state_time,
+			COALESCE(event.state_sequence, 0), COALESCE(event.state, 0::smallint),
+			COALESCE(event.cause, 0::smallint), COALESCE(event.state_time, enclave.create_time)
+		FROM compute_enclave AS enclave
+		LEFT JOIN LATERAL (
+			SELECT state_sequence, state, cause, state_time FROM compute_enclave_event
+			WHERE enclave_id = enclave.enclave_id AND incarnation = enclave.incarnation
+			ORDER BY state_sequence LIMIT $4
+		) AS event ON true
+		WHERE enclave.enclave_id = $1 AND enclave.incarnation = $2 AND enclave.network_id = $3
+		ORDER BY event.state_sequence
+	`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, int(enclaveFailed)+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	window := &EnclaveRunWindow{Ref: ref}
+	var provider int16
+	var head, previous enclaveRunWindowState
+	for rows.Next() {
+		var event enclaveRunWindowState
+		if err := rows.Scan(&window.SponsorSidecarId, &window.ShapeId, &provider, &window.CreatedTime,
+			&window.PricePerHourNanoUsd, &head.sequence, &head.state, &head.cause, &head.at,
+			&event.sequence, &event.state, &event.cause, &event.at); err != nil {
+			return nil, err
+		}
+		state := protocol.EnclaveState(event.state)
+		before := protocol.EnclaveState(previous.state)
+		if event.sequence != previous.sequence+1 || head.sequence < event.sequence || event.at.IsZero() {
+			return nil, ErrEnclaveInvalid
+		}
+		if previous.sequence == 0 {
+			if state != enclaveRequested || !event.at.Equal(window.CreatedTime) {
+				return nil, ErrEnclaveInvalid
+			}
+		} else if !enclaveTransitionAllowed(before, state) || event.at.Before(previous.at) {
+			return nil, ErrEnclaveInvalid
+		}
+
+		switch state {
+		case enclaveRunning:
+			window.RunningFrom = event.at.UTC()
+		case enclaveFailed:
+			if before == enclaveRunning && EnclaveTransitionCause(event.cause) != EnclaveCauseProviderLost {
+				return nil, ErrEnclaveInvalid
+			}
+			fallthrough
+		case enclaveStopped, enclaveDeleted:
+			if !window.RunningFrom.IsZero() && window.RunningUntil.IsZero() {
+				window.RunningUntil = event.at.UTC()
+			}
+		}
+		previous = event
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if previous.sequence == 0 {
+		return nil, ErrEnclaveNotFound
+	}
+	if head.sequence != previous.sequence || head.state != previous.state || head.cause != previous.cause ||
+		!head.at.Equal(previous.at) {
+		return nil, ErrEnclaveInvalid
+	}
+	window.Provider, _ = ComputeProviderIdOf(ComputeProviderCode(provider))
+	if window.Provider != ComputeProviderIdCathedral || window.SponsorSidecarId == (sidecar.Id{}) ||
+		window.ShapeId == "" || window.PricePerHourNanoUsd <= 0 {
+		return nil, ErrEnclaveInvalid
+	}
+	window.CreatedTime = window.CreatedTime.UTC()
+	window.State = protocol.EnclaveState(head.state)
+	return window, nil
 }
 
 // Checks and records a requested incarnation under the network's transaction fence. An exact

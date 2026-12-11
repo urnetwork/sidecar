@@ -18,6 +18,7 @@ import (
 type testEnclaveLifecycleStore struct {
 	record        *EnclaveRecord
 	records       map[EnclaveIncarnation]*EnclaveRecord
+	events        map[EnclaveIncarnation][]enclaveRunWindowState
 	fence         int64
 	afterAccept   func(*EnclaveRecord)
 	afterCreating func(*enclaveLease)
@@ -45,8 +46,10 @@ func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *En
 	self.record = &copy
 	if self.records == nil {
 		self.records = map[EnclaveIncarnation]*EnclaveRecord{}
+		self.events = map[EnclaveIncarnation][]enclaveRunWindowState{}
 	}
 	self.records[copy.Ref] = &copy
+	self.appendEvent(&copy)
 	if self.afterAccept != nil {
 		self.afterAccept(&copy)
 	}
@@ -78,6 +81,10 @@ func (self *testEnclaveLifecycleStore) change(ctx context.Context, lease *enclav
 		return nil, err
 	}
 	before := previous.State
+	if before != next.State {
+		next.stateSequence++
+		self.appendEvent(&next)
+	}
 	self.records[lease.ref] = &next
 	if self.record.Ref == next.Ref {
 		self.record = &next
@@ -87,6 +94,16 @@ func (self *testEnclaveLifecycleStore) change(ctx context.Context, lease *enclav
 	}
 	copy := next
 	return &copy, nil
+}
+
+// Records the state at the same point that the fixture publishes the changed incarnation.
+func (self *testEnclaveLifecycleStore) appendEvent(record *EnclaveRecord) {
+	self.events[record.Ref] = append(self.events[record.Ref], enclaveRunWindowState{
+		sequence: record.stateSequence,
+		state:    int16(record.State),
+		cause:    int16(record.StateCause),
+		at:       record.StateTime,
+	})
 }
 
 func (self *testEnclaveLifecycleStore) Read(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
@@ -104,12 +121,13 @@ func (self *testEnclaveLifecycleStore) sweep(context.Context, time.Time, int) (i
 
 type testEnclaveLifecycleProvider struct {
 	ComputeProviderBase
-	state       ComputeVmState
-	createErr   error
-	idOnError   bool
-	createCount int
-	deleteCount int
-	onCreate    func()
+	state         ComputeVmState
+	createErr     error
+	idOnError     bool
+	createCount   int
+	deleteCount   int
+	deletePending bool
+	onCreate      func()
 }
 
 func (self *testEnclaveLifecycleProvider) CreateVm(ctx context.Context, spec *ComputeVmSpec) (*ComputeVm, error) {
@@ -134,7 +152,9 @@ func (self *testEnclaveLifecycleProvider) VmStatus(ctx context.Context, vmId str
 
 func (self *testEnclaveLifecycleProvider) DeleteVm(ctx context.Context, vmId string) error {
 	self.deleteCount++
-	self.state = ComputeVmDeleted
+	if !self.deletePending {
+		self.state = ComputeVmDeleted
+	}
 	return nil
 }
 
