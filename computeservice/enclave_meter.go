@@ -1,0 +1,168 @@
+package computeservice
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar/controller"
+	"github.com/urnetwork/sidecar/model"
+)
+
+// EnclaveFirstIntervalAttribution supplies the verified BAL attribution pinned at admission.
+// It must return the same attribution for the exact incarnation and requested time on every
+// replay, including when membership or catalog data has changed.
+type EnclaveFirstIntervalAttribution func(context.Context, EnclaveIncarnation, time.Time) (controller.ComputeEnclaveChargeSource, error)
+
+// EnclaveFirstIntervalAccounting implements EnclaveFirstHold over the orchestrator's granted Env.
+// It leaves rebuild publication to the ledger's separately configured recovery path.
+type EnclaveFirstIntervalAccounting struct {
+	store       *EnclaveStore
+	settings    *model.ComputeLedgerSettings
+	attribution EnclaveFirstIntervalAttribution
+}
+
+// NewEnclaveFirstIntervalAccounting binds the first hold and transfer to the same ledger settings
+// and immutable attribution source.
+func NewEnclaveFirstIntervalAccounting(env operator.Env, settings *model.ComputeLedgerSettings, attribution EnclaveFirstIntervalAttribution) (*EnclaveFirstIntervalAccounting, error) {
+	if env == nil || settings == nil || attribution == nil {
+		return nil, ErrEnclaveInvalid
+	}
+	return &EnclaveFirstIntervalAccounting{
+		store: NewEnclaveStore(env), settings: settings, attribution: attribution,
+	}, nil
+}
+
+// Hold reserves the entire first interval before the orchestrator can dispatch the provider call.
+func (self *EnclaveFirstIntervalAccounting) Hold(ctx context.Context, record *EnclaveRecord) error {
+	window, err := self.readRecordWindow(ctx, record)
+	if err != nil {
+		return err
+	}
+	if window.State != enclaveRequested {
+		return ErrEnclaveConflict
+	}
+	source, err := self.chargeSource(ctx, window)
+	if err != nil {
+		return err
+	}
+	answer, err := controller.ComputeHoldInterval(self.store.env, ctx, self.settings, &controller.ComputeIntervalHoldRequest{
+		Source: source, At: window.CreatedTime, PricePerHourNanoUsd: window.PricePerHourNanoUsd,
+		Mode: model.ComputeIntervalHoldRequested,
+	})
+	if err != nil {
+		return err
+	}
+	if answer == nil || answer.ComputeHoldAnswer == nil || !answer.Admitted || answer.Finished ||
+		answer.IntervalRowPending || answer.AffordableSeconds != int64(self.settings.EnclaveInterval/time.Second) {
+		return fmt.Errorf("%w: the requested reservation is unconfirmed", ErrEnclaveFirstHold)
+	}
+	return nil
+}
+
+// Release closes the original key after a committed stop or failure that precedes readiness.
+func (self *EnclaveFirstIntervalAccounting) Release(ctx context.Context, record *EnclaveRecord) error {
+	window, err := self.readRecordWindow(ctx, record)
+	if err != nil {
+		return err
+	}
+	if !window.RunningFrom.IsZero() {
+		return ErrEnclaveConflict
+	}
+	switch window.State {
+	case enclaveStopping, enclaveStopped, enclaveDeleting, enclaveDeleted, enclaveFailed:
+	default:
+		return ErrEnclaveConflict
+	}
+	source, err := self.chargeSource(ctx, window)
+	if err != nil {
+		return err
+	}
+	state, err := controller.ComputeReleaseInterval(self.store.env, ctx, self.settings, source, window.CreatedTime)
+	if err != nil {
+		return err
+	}
+	if state != controller.ComputeReleaseReleased {
+		return fmt.Errorf("%w: the requested reservation could not be closed", ErrEnclaveConflict)
+	}
+	return nil
+}
+
+func (self *EnclaveFirstIntervalAccounting) readRecordWindow(ctx context.Context, record *EnclaveRecord) (*EnclaveRunWindow, error) {
+	if record == nil {
+		return nil, ErrEnclaveInvalid
+	}
+	window, err := self.store.ReadRunWindow(ctx, record.Ref)
+	if err != nil {
+		return nil, err
+	}
+	if !window.CreatedTime.Equal(record.CreatedTime) {
+		return nil, ErrEnclaveConflict
+	}
+	return window, nil
+}
+
+func (self *EnclaveFirstIntervalAccounting) chargeSource(ctx context.Context, window *EnclaveRunWindow) (controller.ComputeEnclaveChargeSource, error) {
+	source, err := self.attribution(ctx, window.Ref, window.CreatedTime)
+	if err != nil {
+		return controller.ComputeEnclaveChargeSource{}, err
+	}
+	ref := window.Ref
+	if window.Provider != ComputeProviderIdCathedral || source.Provider != int16(ComputeProviderCodeCathedral) ||
+		source.NetworkId != ref.NetworkId || source.EnclaveId != ref.EnclaveId || source.Incarnation != int64(ref.Incarnation) ||
+		source.SidecarId != window.SponsorSidecarId || source.MemberId == nil || *source.MemberId == (operator.Id{}) ||
+		source.CatalogId != window.ShapeId {
+		return controller.ComputeEnclaveChargeSource{}, fmt.Errorf("%w: first interval attribution differs from the verified incarnation", ErrEnclaveConflict)
+	}
+	return source, nil
+}
+
+// TransferFirstInterval makes one attempt after committed readiness, including recovery of a stopped
+// incarnation. Held requests a retry. Transferred confirms the original reserve at the running slot,
+// and Finished recognizes that slot's terminal claim. Retry with the original reference while the
+// ledger retains its claims and the ordinary lifecycle lease remains available.
+func (self *EnclaveOrchestrator) TransferFirstInterval(ctx context.Context, ref EnclaveIncarnation) (*controller.ComputeFirstIntervalTransferAnswer, error) {
+	accounting, ok := self.firstHold.(*EnclaveFirstIntervalAccounting)
+	if !ok || accounting == nil {
+		return nil, ErrEnclaveFirstHold
+	}
+	var answer *controller.ComputeFirstIntervalTransferAnswer
+	_, err := self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+		var err error
+		answer, err = accounting.transfer(ctx, lease)
+		return nil, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+func (self *EnclaveFirstIntervalAccounting) transfer(ctx context.Context, lease *enclaveLease) (*controller.ComputeFirstIntervalTransferAnswer, error) {
+	window, err := self.store.ReadRunWindow(ctx, lease.ref)
+	if err != nil {
+		return nil, err
+	}
+	if window.RunningFrom.IsZero() {
+		return nil, ErrEnclaveConflict
+	}
+	source, err := self.chargeSource(ctx, window)
+	if err != nil {
+		return nil, err
+	}
+	if err := lease.check(ctx); err != nil {
+		return nil, err
+	}
+	answer, err := controller.ComputeTransferFirstInterval(self.store.env, ctx, self.settings, &controller.ComputeFirstIntervalTransferRequest{
+		Source: source, RequestedAt: window.CreatedTime, RunningFrom: window.RunningFrom,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := lease.check(ctx); err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
