@@ -1,0 +1,200 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+type testPersonalDisclosureWorld struct {
+	core     *Sidecar
+	net      *testConfigNet
+	memberId Id
+	vault    *evsTestWorld
+	server   *evsTestPushServer
+	attest   *testAttestStoreWorld
+	policy   *ComputePolicyStore
+	epoch    uint64
+}
+
+func newTestPersonalDisclosureWorld(t *testing.T) *testPersonalDisclosureWorld {
+	t.Helper()
+	net := newTestConfigNet(t)
+	memberId, device := net.consentedMember("personal disclosure member")
+	vault := newEvsTestWorld(t)
+	net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: vault.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	state := net.log.State()
+	pin := state.Pin()
+	vault.signer = &evsTestSigner{sidecarId: device.sidecarId, privateKey: device.key}
+	vault.authVersion, vault.authChain = pin.GetVersion(), pin.GetChain()
+	vault.config.repo = state.Repo(vault.repoId)
+	vault.config.identityKeys = map[Id][]byte{device.sidecarId: state.IdentityKey(device.sidecarId)}
+	vault.config.writers, vault.config.readers = []Id{device.sidecarId}, []Id{device.sidecarId}
+	vault.push(
+		&evsTestChange{path: "harness", children: []string{"config.json"}},
+		&evsTestChange{path: MemberHarnessConfigPath, content: []byte("{\"version\":1}")},
+	)
+
+	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{running: true}, net, memberId, device)
+	follower := replica.follower
+	client := follower.client
+	client.cancel()
+	follower.sidecar, follower.log = core, core.log
+	follower.ctx, follower.cancel = context.WithCancel(replica.ctx)
+	client.ctx, client.cancel = context.WithCancel(follower.ctx)
+	server := newEvsTestPushServer(t, vault)
+	server.know(MemberHarnessConfigPath)
+	reader := vault.reader(t, device.sidecarId).client
+	reader.args.NetworkId = net.networkId
+	reader.args.Identity = replica.activeIdentity
+	reader.args.Config = func() GkmAuthView { return client.State() }
+	reader.args.Sign = core.Sign
+	reader.args.Gkm = newEvsTestWriteGkm()
+	reader.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: server})
+	replica.evs = reader
+
+	attest := newTestAttestStoreWorld(t)
+	policy := attest.open(t, 0)
+	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{Store: policy, Verifier: attest.verifier, Settings: DefaultAttestSettings()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(sidecarModelsComponentName, newSidecarModels, nil),
+		newSidecarComputeRegistration(computeDisclosureComponentName, newComputeDisclosureComponent, nil),
+		newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
+			return &ComputeAttest{store: policy, gate: gate}, nil
+		}, nil),
+	}))
+	world := &testPersonalDisclosureWorld{
+		core: core, net: net, memberId: memberId, vault: vault, server: server, attest: attest, policy: policy,
+	}
+	world.offer(t, 3, func(*ComputePolicyDisclosure) {})
+	return world
+}
+
+func (self *testPersonalDisclosureWorld) offer(t *testing.T, version int, edit func(*ComputePolicyDisclosure)) {
+	t.Helper()
+	if _, err := self.policy.Offer(self.attest.policyWithLocalDisclosure(t, version, edit)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (self *testPersonalDisclosureWorld) args(locale string) *ComputePersonalDisclosureReviewArgs {
+	epoch := self.epoch
+	return &ComputePersonalDisclosureReviewArgs{
+		NetworkId: self.net.networkId, MemberId: self.memberId, Generation: self.core.Identity().Generation, Locale: locale,
+		WithSignIn: func(use func() error) error {
+			if self.epoch != epoch {
+				return ErrMemberTeamScopeRefused
+			}
+			if use != nil {
+				return use()
+			}
+			return nil
+		},
+	}
+}
+
+func (self *testPersonalDisclosureWorld) open(t *testing.T, locale string) (*ComputePersonalDisclosureReview, ComputeDisclosureShown) {
+	t.Helper()
+	review, list, err := self.core.OpenPersonalComputeDisclosureReview(t.Context(), self.args(locale))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, view := range list.Disclosures {
+		if view.Id == "inference:local" && view.Scope == ComputeDisclosureScopePerson {
+			return review, testShownFromView(view)
+		}
+	}
+	t.Fatal("the ordinary member did not receive their personal disclosure")
+	return nil, ComputeDisclosureShown{}
+}
+
+func TestPersonalDisclosureReviewAcknowledgesTheOrdinaryMembersExactText(t *testing.T) {
+	world := newTestPersonalDisclosureWorld(t)
+	ctx := t.Context()
+	args := world.args("de-DE")
+	args.MemberId = world.net.ownerMemberId
+	if review, list, err := world.core.OpenPersonalComputeDisclosureReview(ctx, args); review != nil || list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("another signed member opened the review: %v", err)
+	}
+	args = world.args("de-DE")
+	args.Generation++
+	if review, list, err := world.core.OpenPersonalComputeDisclosureReview(ctx, args); review != nil || list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("another enrollment generation opened the review: %v", err)
+	}
+	review, shown := world.open(t, "de-DE")
+	if shown.Locale != "de" {
+		t.Fatalf("the requested locale did not choose the signed translation: %s", shown.Locale)
+	}
+	_, english := world.open(t, "en")
+	if err := review.OpenShown(ctx, english, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("another review's locale opened this text: %v", err)
+	}
+	if err := review.AckShown(ctx, english, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("another review's locale acknowledged this text: %v", err)
+	}
+	world.offer(t, 4, func(*ComputePolicyDisclosure) {})
+	if err := review.OpenShown(ctx, shown, SidecarActConfirmed); err != nil {
+		t.Fatalf("the unchanged translated text did not open under an unrelated policy version: %v", err)
+	}
+	if err := review.AckShown(ctx, shown, SidecarActConfirmed); err != nil {
+		t.Fatalf("the ordinary member could not acknowledge their exact text: %v", err)
+	}
+	config, err := review.store.readAt(ctx, review.place)
+	if err != nil || readComputeDisclosureAcks(config).Versions[shown.Id] != shown.Version || len(world.server.postedStatements) != 1 {
+		t.Fatalf("the member's vault did not record the version: %v", err)
+	}
+}
+
+func TestPersonalDisclosureReviewRefusesARevisedOrRemovedTranslation(t *testing.T) {
+	world := newTestPersonalDisclosureWorld(t)
+	ctx := t.Context()
+	review, shown := world.open(t, "de")
+	world.offer(t, 4, func(disclosure *ComputePolicyDisclosure) {
+		disclosure.Revision++
+		disclosure.Locales = disclosure.Locales[:1]
+	})
+	if err := review.OpenShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("opening the removed translation: %v", err)
+	}
+	if err := review.AckShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("acknowledging the removed translation: %v", err)
+	}
+	if len(world.server.postedStatements) != 0 {
+		t.Fatal("the stale text submitted a vault write")
+	}
+}
+
+func TestPersonalDisclosureAckStopsAtTheGuardAfterEVSTokenRenewal(t *testing.T) {
+	world := newTestPersonalDisclosureWorld(t)
+	review, shown := world.open(t, "en")
+	client := world.core.MemberReplica().evs
+	world.server.pushRefusals = []*evsTestRefusal{{
+		status: http.StatusUnauthorized,
+		reply:  &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED},
+	}}
+	token := client.http.serviceToken
+	client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+		if len(world.server.postedStatements) == 1 {
+			world.epoch += 2
+		}
+		return token(ctx, resource, scopes)
+	}
+	base, _ := world.vault.head()
+	if err := review.AckShown(t.Context(), shown, SidecarActConfirmed); !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("the restored member passed the renewal guard: %v", err)
+	}
+	if head, _ := world.vault.head(); head != base || len(world.server.postedStatements) != 1 {
+		t.Fatal("the old acknowledgment sent a second request or changed the vault")
+	}
+}

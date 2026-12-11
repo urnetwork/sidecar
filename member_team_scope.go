@@ -232,39 +232,48 @@ func memberTeamFollowerClientWithLock(follower *SidecarConfigFollower) (*ConfigC
 
 // Rechecks the pinned enrollment and config without waiting on a busy owner or opening storage.
 func (self *MemberTeamScope) Current() bool {
-	if self == nil || self.host == nil {
-		return false
+	return self.withCurrent(nil) == nil
+}
+
+// Holds the enrollment and verified configuration across a local action that takes none of their locks itself.
+func (self *MemberTeamScope) withCurrent(use func() error) error {
+	if self == nil || self.host == nil || !self.host.enrollLock.TryLock() {
+		return ErrMemberTeamScopeRefused
 	}
+	defer self.host.enrollLock.Unlock()
+	return self.withCurrentEnrollment(use)
+}
+
+// Checks the scope with the owner's enrollment lock already held.
+func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	host, identity := self.host, self.owner.identity
 	instance := host.instance
-	if host.ctx == nil || host.ctx.Err() != nil || instance.ctx.Err() != nil || !host.enrollLock.TryLock() {
-		return false
-	}
-	defer host.enrollLock.Unlock()
-	if !instance.operationLock.TryLock() {
-		return false
+	if host.ctx == nil || host.ctx.Err() != nil || instance.ctx.Err() != nil || !instance.operationLock.TryLock() {
+		return ErrMemberTeamScopeRefused
 	}
 	defer instance.operationLock.Unlock()
 	network, opened := cachedMemberTeamNetwork(instance, identity.NetworkId)
 	if network != self.network || opened != self.keychain || !opened.persistLock.TryLock() {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
 	defer opened.persistLock.Unlock()
 	if !opened.stateLock.TryLock() {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
-	defer opened.stateLock.Unlock()
 	record, found := opened.records[memberTeamIdentityRecord]
-	if opened.closed || !found || sha256.Sum256(record) != self.identityHash {
-		return false
+	sameRecord := !opened.closed && found && sha256.Sum256(record) == self.identityHash
+	opened.stateLock.Unlock()
+	// The instance and persistence gates keep the checked record installed while a local action uses the keychain.
+	if !sameRecord {
+		return ErrMemberTeamScopeRefused
 	}
 
 	if !host.memberReplicaLock.TryLock() {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
 	defer host.memberReplicaLock.Unlock()
 	if !host.stateLock.TryLock() {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
 	defer host.stateLock.Unlock()
 	replica := self.owner.replica
@@ -273,33 +282,39 @@ func (self *MemberTeamScope) Current() bool {
 		host.generation != self.generation || replica.ctx.Err() != nil ||
 		replica.identity.NetworkId != identity.NetworkId || replica.identity.SidecarId != identity.SidecarId ||
 		!bytes.Equal(replica.identity.IdentityPublicKey, identity.IdentityPublicKey) {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
 	if generation := self.generation; generation != nil && (generation.ctx.Err() != nil ||
 		generation.generation != identity.Generation || !connectionStatusIdentityMatches(generation.identity, identity)) {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
 	if !host.authorities.stateLock.TryLock() {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
 	defer host.authorities.stateLock.Unlock()
 	if host.authorities.authority != self.authority || host.authorities.changes != self.authorityEpoch ||
 		host.configFollower.Load() != self.follower || !self.follower.stateLock.TryLock() {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
 	defer self.follower.stateLock.Unlock()
 	client, changed := memberTeamFollowerClientWithLock(self.follower)
 	if client != self.client || changed != self.followerChanged || !self.log.stateLock.TryLock() {
-		return false
+		return ErrMemberTeamScopeRefused
 	}
 	defer self.log.stateLock.Unlock()
 	select {
 	case <-self.instanceChanged:
-		return false
+		return ErrMemberTeamScopeRefused
 	default:
-		return host.ctx.Err() == nil && replica.ctx.Err() == nil && instance.ctx.Err() == nil &&
-			self.follower.ctx.Err() == nil && client.ctx.Err() == nil && client.startFork.Load() == nil &&
-			client.unconfirmed.Load() == nil && client.configLog.Load() == self.log && self.log.fork == nil &&
-			self.log.rederive == nil && self.log.State() == self.state
 	}
+	if host.ctx.Err() != nil || replica.ctx.Err() != nil || instance.ctx.Err() != nil ||
+		self.follower.ctx.Err() != nil || client.ctx.Err() != nil || client.startFork.Load() != nil ||
+		client.unconfirmed.Load() != nil || client.configLog.Load() != self.log || self.log.fork != nil ||
+		self.log.rederive != nil || self.log.State() != self.state {
+		return ErrMemberTeamScopeRefused
+	}
+	if use != nil {
+		return use()
+	}
+	return nil
 }
