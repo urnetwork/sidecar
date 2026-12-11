@@ -342,14 +342,19 @@ func TestComputeTransferRetainsExactDestinationAfterRequestedSlotExpires(t *test
 			t.Fatalf("transfer with lost commit reply: %v", err)
 		}
 		source := env.sql.rows[env.sourceKey]
-		destination := env.sql.rows[env.destinationKey]
 		env.clock.now = source[19].(time.Time).Add(settings.ChargeRetention)
 		delete(env.sql.rows, env.sourceKey)
 		if rebuilt, err := ComputeRebuild(env, ctx, settings, request.Source.NetworkId, testPendingRebuildBudgets); rebuilt || err != nil ||
 			env.projection.mark == "" || !env.projection.exact(env.destinationKey, 6000) {
-			t.Fatalf("an exactly retained missing source lost its reservation: %v, %v, Redis %+v", rebuilt, err, env.projection)
+			t.Fatalf("source cutoff for destination state %d produced rebuild %t, error %v, mark %q, available %d, destination hold %d",
+				state, rebuilt, err, env.projection.mark, env.projection.available(), env.projection.amount(env.destinationKey))
 		}
 		env.clock.now = env.clock.now.Add(time.Millisecond)
+		// The held transaction rolls back to cloned rows. Stage the outcome on the live destination.
+		destination := env.sql.rows[env.destinationKey]
+		if destination == nil {
+			t.Fatalf("missing live destination after source cutoff for state %d", state)
+		}
 		switch state {
 		case model.ComputeOpStateSettled:
 			testTransferOutcome(t, destination, state, 0)
@@ -367,17 +372,28 @@ func TestComputeTransferRetainsExactDestinationAfterRequestedSlotExpires(t *test
 		case model.ComputeOpStateVoid:
 			destination[3] = int16(state)
 		}
+		live := env.sql.rows[env.destinationKey]
+		if state == model.ComputeOpStateApplied {
+			if live != nil || env.sql.bookedCharge == nil {
+				t.Fatalf("booked destination setup left live row %v and retained charge %v", live, env.sql.bookedCharge)
+			}
+		} else if live == nil || live[3] != int16(state) {
+			t.Fatalf("destination setup for state %d left live row %v", state, live)
+		}
 		answer, err := ComputeTransferFirstInterval(env, ctx, settings, request)
-		expectedState, expectedAvailable := model.ComputeFirstIntervalFinished, int64(6000)
+		expectedState, expectedAvailable, expectedHold := model.ComputeFirstIntervalFinished, int64(6000), int64(0)
 		switch state {
 		case model.ComputeOpStateOpen:
-			expectedState, expectedAvailable = model.ComputeFirstIntervalTransferred, 0
+			expectedState, expectedAvailable, expectedHold = model.ComputeFirstIntervalTransferred, 0, 6000
 		case model.ComputeOpStateApplied:
 			expectedAvailable = 5400
 		}
 		if err != nil || answer == nil || answer.State != expectedState || env.projection.mark != "" ||
-			env.projection.available() != expectedAvailable || !env.projection.exact(env.pendingKey, 2000) {
-			t.Fatalf("durable destination %d: %+v, %v, Redis %+v", state, answer, err, env.projection)
+			env.projection.available() != expectedAvailable || !env.projection.exact(env.pendingKey, 2000) ||
+			!env.projection.exact(env.destinationKey, expectedHold) || env.projection.amount(env.sourceKey) != 0 {
+			t.Fatalf("durable destination %d gave answer %+v (want %s), error %v, mark %q, available %d (want %d), source hold %d, destination hold %d (want %d), pending hold %d",
+				state, answer, expectedState, err, env.projection.mark, env.projection.available(), expectedAvailable,
+				env.projection.amount(env.sourceKey), env.projection.amount(env.destinationKey), expectedHold, env.projection.amount(env.pendingKey))
 		}
 		if state == model.ComputeOpStateSettled {
 			if debit, exists := env.projection.debits[testFirstIntervalKey(env.destinationKey)]; !exists || debit != 0 {
