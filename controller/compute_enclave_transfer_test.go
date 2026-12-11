@@ -418,6 +418,62 @@ func TestComputeTransferExpiredPairAppliesAccountOnlyWithExactProjection(t *test
 	}
 }
 
+func TestComputeTransferTerminalAdmissionRequiresDurableAccount(t *testing.T) {
+	cases := []struct {
+		name        string
+		version     string
+		settled     int64
+		accountGone bool
+		admitted    bool
+	}{
+		{name: "missing account", version: "1", settled: 10_000, accountGone: true},
+		{name: "same version conflicting balance", version: "2", settled: 10_000},
+		{name: "projection ahead of durable account", version: "3", settled: 10_000},
+		{name: "same version matching balance", version: "2", settled: 7400, admitted: true},
+		{name: "older projection version", version: "1", settled: 10_000, admitted: true},
+	}
+	for _, terminal := range []string{"booked", "expired"} {
+		for _, test := range cases {
+			t.Run(terminal+"/"+test.name, func(t *testing.T) {
+				env, settings, request := newTestFirstInterval(t)
+				ctx := context.Background()
+				env.sql.commitFault = "sql-commit-reply"
+				if _, err := ComputeTransferFirstInterval(env, ctx, settings, request); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("transfer with lost commit reply: %v", err)
+				}
+				destination := env.sql.rows[env.destinationKey]
+				if terminal == "booked" {
+					env.sql.bookedCharge = testTransferChargeRow(destination, 600)
+				} else {
+					env.clock.now = destination[19].(time.Time).Add(settings.ChargeRetention + time.Millisecond)
+					delete(env.sql.rows, env.sourceKey)
+				}
+				delete(env.sql.rows, env.destinationKey)
+				env.sql.account = []any{int64(2), int64(7400), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
+				if test.accountGone {
+					env.sql.account = nil
+				}
+				env.projection.version, env.projection.settled = test.version, test.settled
+				mark, before := env.projection.mark, env.projection.available()
+				answer, err := ComputeHold(env, ctx, settings, testPendingRebuildCall(settings, request.Source.NetworkId))
+				if err != nil || answer == nil || answer.Admitted != test.admitted || !env.projection.exact(env.pendingKey, 2000) {
+					t.Fatalf("ordinary admission: %+v, %v, Redis %+v", answer, err, env.projection)
+				}
+				if test.admitted {
+					if env.projection.mark != "" || env.projection.version != "2" ||
+						env.projection.available() != 4400 || env.projection.amount(env.destinationKey) != 0 {
+						t.Fatalf("retirement did not apply the exact committed account: %+v", env.projection)
+					}
+				} else if answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalHeld ||
+					env.projection.mark != mark || env.projection.version != test.version ||
+					env.projection.available() != before || !env.projection.exact(env.destinationKey, 6000) {
+					t.Fatalf("unreconciled account released the transfer ownership: %+v, Redis %+v", answer, env.projection)
+				}
+			})
+		}
+	}
+}
+
 func TestComputeTransferRejectsConflictingOpenAndBookedEvidence(t *testing.T) {
 	env, settings, request := newTestFirstInterval(t)
 	env.sql.bookedCharge = testTransferChargeRow(env.sql.rows[env.sourceKey], 600)
@@ -614,6 +670,9 @@ type testFirstIntervalProjection struct {
 	beforeReconcileRead func()
 	delayRepair         bool
 	delayedRepair       func() bool
+	repairError         error
+	heldDropReadError   error
+	readError           error
 	other               map[string]*testPendingRebuildRedis
 }
 
@@ -652,6 +711,10 @@ func (self *testFirstIntervalProjection) RunScript(ctx context.Context, script *
 		}
 		reply = []string{"marked"}
 	case "compute-projection-read":
+		if err := self.readError; err != nil {
+			self.readError = nil
+			return nil, err
+		}
 		if before := self.beforeReconcileRead; before != nil && slices.Contains(self.sql.trace, "lock open source") {
 			self.beforeReconcileRead = nil
 			before()
@@ -665,6 +728,7 @@ func (self *testFirstIntervalProjection) RunScript(ctx context.Context, script *
 	case "compute-projection-drop":
 		for at := 9; at < len(args)-1; at += 3 {
 			if guardsPair && transferFixtureOwns(self.mark, args[at]) {
+				self.readError, self.heldDropReadError = self.heldDropReadError, nil
 				self.replies[script.Name] = []string{"held", "0", "0"}
 				return self.testLedgerRedis.RunScript(ctx, script, keys, args)
 			}
@@ -735,6 +799,10 @@ func (self *testFirstIntervalProjection) RunScript(ctx context.Context, script *
 			reply = []string{"confirmed"}
 		}
 	case "compute-interval-transfer-repair":
+		if err := self.repairError; err != nil {
+			self.repairError = nil
+			return nil, err
+		}
 		if self.delayRepair {
 			self.delayRepair = false
 			delayed := slices.Clone(args)
@@ -774,6 +842,20 @@ func (self *testFirstIntervalProjection) repair(args []string) bool {
 	if (to != "" && (pendingRebuildAmount(to) != amount || charged)) || self.unattributedHolds != 0 {
 		return false
 	}
+	applyAccount := false
+	if action == "booked" || action == "expired" {
+		version := args[11]
+		if len(version) < len(self.version) || (len(version) == len(self.version) && version < self.version) {
+			return false
+		}
+		if version == self.version {
+			if args[12] != strconv.FormatInt(self.settled, 10) || args[14] != "0" || args[15] != "1" {
+				return false
+			}
+		} else {
+			applyAccount = true
+		}
+	}
 	switch action {
 	case "open":
 		if to == "" {
@@ -795,12 +877,9 @@ func (self *testFirstIntervalProjection) repair(args []string) bool {
 	case "void", "booked", "expired":
 		delete(self.holds, destination)
 		delete(self.debits, target)
-		if action != "void" {
-			version := args[11]
-			if len(self.version) < len(version) || (len(self.version) == len(version) && self.version < version) {
-				self.version = version
-				self.settled, _ = strconv.ParseInt(args[12], 10, 64)
-			}
+		if applyAccount {
+			self.version = args[11]
+			self.settled, _ = strconv.ParseInt(args[12], 10, 64)
 		}
 		if action == "void" {
 			self.memos[target] = "v"

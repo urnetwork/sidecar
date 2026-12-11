@@ -295,7 +295,21 @@ if action == 'booked' or action == 'expired' then
 		return error('compute: the account version is no decimal string')
 	end
 	local present = redis.call('HGET', KEYS[1], 'version')
-	apply_account = #present < #version or (#present == #version and present < version)
+	if not present or not string.match(present, '^%d+$') or (1 < #present and string.sub(present, 1, 1) == '0') then
+		return {'held'}
+	end
+	if #version < #present or (#version == #present and version < present) then
+		return {'held'}
+	end
+	if present == version then
+		-- Promo is evaluated at the reader's time. These three fields are tied to the version.
+		local account = redis.call('HMGET', KEYS[1], 'settled', 'floor', 'state')
+		if account[1] ~= ARGV[13] or account[2] ~= ARGV[15] or account[3] ~= ARGV[16] then
+			return {'held'}
+		end
+	else
+		apply_account = true
+	end
 end
 
 if action == 'open' then

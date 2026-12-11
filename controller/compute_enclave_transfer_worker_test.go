@@ -16,68 +16,88 @@ import (
 )
 
 func TestComputeBookContinuesPastHeldEnclaveIntervalTransfer(t *testing.T) {
-	for _, phase := range []model.ComputeOpState{model.ComputeOpStateApplied, model.ComputeOpStateSettled} {
-		env, settings, request := newTestFirstInterval(t)
-		ctx := context.Background()
-		env.sql.commitFault = "sql-commit-reply"
-		if _, err := ComputeTransferFirstInterval(env, ctx, settings, request); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("transfer with lost commit reply: %v", err)
-		}
-		destination := env.sql.rows[env.destinationKey]
-		testTransferOutcome(t, destination, phase, 600)
-		delete(env.projection.holds, testFirstIntervalKey(env.destinationKey))
-		env.projection.unattributedHolds = 6000
+	ownerReadError := errors.New("transfer owner read failed")
+	cases := []struct {
+		name  string
+		phase model.ComputeOpState
+		fault error
+	}{
+		{name: "unresolved redrop", phase: model.ComputeOpStateApplied},
+		{name: "unresolved new booking", phase: model.ComputeOpStateSettled},
+		{name: "redrop owner read failure", phase: model.ComputeOpStateApplied, fault: ownerReadError},
+		{name: "new booking repair timeout", phase: model.ComputeOpStateSettled, fault: context.DeadlineExceeded},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			env, settings, request := newTestFirstInterval(t)
+			ctx := context.Background()
+			env.sql.commitFault = "sql-commit-reply"
+			if _, err := ComputeTransferFirstInterval(env, ctx, settings, request); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("transfer with lost commit reply: %v", err)
+			}
+			destination := env.sql.rows[env.destinationKey]
+			testTransferOutcome(t, destination, test.phase, 600)
+			delete(env.projection.holds, testFirstIntervalKey(env.destinationKey))
+			env.projection.unattributedHolds = 6000
 
-		secondNetwork := testOpKeyId(0x70)
-		refundKey, oldKey, localRefund := testOpKeyId(0x77), testOpKeyId(0x78), testOpKeyId(0x79)
-		refund := slices.Clone(destination)
-		// The refund has the service kind but its own off-grid booking time.
-		refund[0], refund[1], refund[2], refund[5] = refundKey, secondNetwork, destination[2], testOpKeyId(0x75)
-		refund[16], refund[17], refund[19] = int64(0), int64(0), env.clock.now
-		testTransferOutcome(t, refund, model.ComputeOpStateSettled, -500)
-		env.sql.rows[refundKey] = refund
-		// A separate retained booking on the marked network must also use its ordinary drop.
-		sameNetwork := slices.Clone(refund)
-		sameNetwork[0], sameNetwork[1], sameNetwork[5] = localRefund, request.Source.NetworkId, testOpKeyId(0x76)
-		testTransferOutcome(t, sameNetwork, model.ComputeOpStateSettled, -200)
-		env.sql.rows[localRefund] = sameNetwork
-		secondRedis := &testPendingRebuildRedis{
-			testLedgerRedis: &testLedgerRedis{replies: map[string][]string{}},
-			version:         "1", settled: 1000, holds: map[string]string{}, debits: map[string]int64{}, memos: map[string]string{},
-		}
-		env.projection.other = map[string]*testPendingRebuildRedis{model.ComputeProjectionKey(secondNetwork): secondRedis}
-		env.sql.booking = &testTransferBookingStore{
-			accounts: map[operator.Id][]any{
-				request.Source.NetworkId: env.sql.account,
-				secondNetwork:            {int64(1), int64(1000), int64(0), int16(model.ComputeAccountStateActive), int64(0)},
-			},
-			charges: map[operator.Id][]any{},
-		}
-		if phase == model.ComputeOpStateApplied {
-			env.sql.account[0], env.sql.account[1] = int64(2), int64(7400)
-			env.sql.booking.charges[env.destinationKey] = testTransferChargeRow(destination, 600)
-			// A second already-applied group must be reached before the newly committed refund.
-			unrelated := slices.Clone(refund)
-			unrelated[0], unrelated[5], unrelated[19] = oldKey, destination[5], destination[19]
-			unrelated[16], unrelated[17] = int64(50), int64(50)
-			testTransferOutcome(t, unrelated, model.ComputeOpStateApplied, 50)
-			env.sql.rows[oldKey] = unrelated
-			secondRedis.debits[testFirstIntervalKey(oldKey)] = 50
-		}
-		result, err := ComputeBook(env, ctx, settings, destination[2].(int16))
-		if err != nil || result == nil || env.projection.mark == "" || env.sql.rows[env.destinationKey] == nil ||
-			env.sql.rows[env.destinationKey][3] != int16(model.ComputeOpStateApplied) ||
-			env.sql.rows[refundKey][3] != int16(model.ComputeOpStateApplied) || secondRedis.available() != 1500 ||
-			env.sql.rows[localRefund][3] != int16(model.ComputeOpStateApplied) || env.projection.settled != 7600 ||
-			env.sql.rows[oldKey] != nil || result.NetworkCount < 1 {
-			t.Fatalf("booking phase %d: %+v, %v, first %+v, second %+v", phase, result, err, env.projection, secondRedis)
-		}
-		if phase == model.ComputeOpStateApplied && result.RedroppedCount != 1 {
-			t.Fatalf("deferred transfer was counted as a completed redrop: %+v", result)
-		}
-		if phase == model.ComputeOpStateSettled && result.NetworkCount != 1 {
-			t.Fatalf("deferred transfer was counted as a successful network: %+v", result)
-		}
+			secondNetwork := testOpKeyId(0x70)
+			refundKey, oldKey, localRefund := testOpKeyId(0x77), testOpKeyId(0x78), testOpKeyId(0x79)
+			refund := slices.Clone(destination)
+			// The refund has the service kind but its own off-grid booking time.
+			refund[0], refund[1], refund[2], refund[5] = refundKey, secondNetwork, destination[2], testOpKeyId(0x75)
+			refund[16], refund[17], refund[19] = int64(0), int64(0), env.clock.now
+			testTransferOutcome(t, refund, model.ComputeOpStateSettled, -500)
+			env.sql.rows[refundKey] = refund
+			// A separate retained booking on the marked network must also use its ordinary drop.
+			sameNetwork := slices.Clone(refund)
+			sameNetwork[0], sameNetwork[1], sameNetwork[5] = localRefund, request.Source.NetworkId, testOpKeyId(0x76)
+			testTransferOutcome(t, sameNetwork, model.ComputeOpStateSettled, -200)
+			env.sql.rows[localRefund] = sameNetwork
+			secondRedis := &testPendingRebuildRedis{
+				testLedgerRedis: &testLedgerRedis{replies: map[string][]string{}},
+				version:         "1", settled: 1000, holds: map[string]string{}, debits: map[string]int64{}, memos: map[string]string{},
+			}
+			env.projection.other = map[string]*testPendingRebuildRedis{model.ComputeProjectionKey(secondNetwork): secondRedis}
+			env.sql.booking = &testTransferBookingStore{
+				accounts: map[operator.Id][]any{
+					request.Source.NetworkId: env.sql.account,
+					secondNetwork:            {int64(1), int64(1000), int64(0), int16(model.ComputeAccountStateActive), int64(0)},
+				},
+				charges: map[operator.Id][]any{},
+			}
+			if test.phase == model.ComputeOpStateApplied {
+				env.sql.account[0], env.sql.account[1] = int64(2), int64(7400)
+				env.sql.booking.charges[env.destinationKey] = testTransferChargeRow(destination, 600)
+				// A second already-applied group must be reached before the newly committed refund.
+				unrelated := slices.Clone(refund)
+				unrelated[0], unrelated[5], unrelated[19] = oldKey, destination[5], destination[19]
+				unrelated[16], unrelated[17] = int64(50), int64(50)
+				testTransferOutcome(t, unrelated, model.ComputeOpStateApplied, 50)
+				env.sql.rows[oldKey] = unrelated
+				secondRedis.debits[testFirstIntervalKey(oldKey)] = 50
+			}
+			switch test.fault {
+			case ownerReadError:
+				env.projection.heldDropReadError = test.fault
+			case context.DeadlineExceeded:
+				env.projection.repairError = test.fault
+			}
+			result, err := ComputeBook(env, ctx, settings, destination[2].(int16))
+			if !errors.Is(err, test.fault) || errors.Is(err, model.ErrComputeIntervalTransferHeld) ||
+				result == nil || env.projection.mark == "" || env.sql.rows[env.destinationKey] == nil ||
+				env.sql.rows[env.destinationKey][3] != int16(model.ComputeOpStateApplied) ||
+				env.sql.rows[refundKey][3] != int16(model.ComputeOpStateApplied) || secondRedis.available() != 1500 ||
+				env.sql.rows[localRefund][3] != int16(model.ComputeOpStateApplied) || env.projection.settled != 7600 ||
+				env.sql.rows[oldKey] != nil || result.NetworkCount < 1 {
+				t.Fatalf("booking phase %d: %+v, %v, first %+v, second %+v", test.phase, result, err, env.projection, secondRedis)
+			}
+			if test.phase == model.ComputeOpStateApplied && result.RedroppedCount != 1 {
+				t.Fatalf("deferred transfer was counted as a completed redrop: %+v", result)
+			}
+			if test.phase == model.ComputeOpStateSettled && result.NetworkCount != 1 {
+				t.Fatalf("deferred transfer was counted as a successful network: %+v", result)
+			}
+		})
 	}
 }
 

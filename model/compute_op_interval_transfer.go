@@ -467,9 +467,12 @@ func computeRepairFirstInterval(env operator.Env, ctx context.Context, tx operat
 	}
 	extra := []string{action, target, strconv.FormatInt(amount, 10)}
 	if action == "booked" || action == "expired" {
-		account, err := ComputeAccountProjectionInTx(env, ctx, tx, networkId, now)
+		account, err := computeAccountProjectionReadInTx(ctx, tx, networkId, now)
 		if err != nil {
 			return err
+		}
+		if account == nil {
+			return errComputeFirstIntervalHeld
 		}
 		args, err := account.args()
 		if err != nil {
