@@ -1,0 +1,104 @@
+// ENC's part of MG-C3 (DESIGN-COMPUTE §11.6, §14.4; CONTRACTS C-30). The broker keeps an incarnation's room id and
+// authorization even after it advances to a new incarnation. The first row also fences lease owners of the whole
+// enclave. Its state and the corresponding event commit together. The rows hold compute-4 metadata.
+
+package model
+
+import operator "github.com/urnetwork/operator-core"
+
+func init() {
+	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, computeEnclaveMigrations())
+}
+
+// Additive statements in the order server's pending migrations apply them.
+func computeEnclaveMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_enclave",
+			Sql: `
+				CREATE TABLE compute_enclave (
+					enclave_id uuid NOT NULL,
+					incarnation bigint NOT NULL CHECK (incarnation > 0),
+					network_id uuid NOT NULL,
+					sponsor_sidecar_id uuid NOT NULL,
+					shape text NOT NULL,
+					provider smallint NOT NULL,
+					provider_vm_id text,
+					vm_gone boolean NOT NULL DEFAULT false,
+					role smallint NOT NULL CHECK (role BETWEEN 1 AND 2),
+					label text NOT NULL,
+					egress_mode text NOT NULL,
+					price_per_hour_nano_usd bigint NOT NULL CHECK (price_per_hour_nano_usd > 0),
+					bootstrap_sha256 bytea NOT NULL CHECK (octet_length(bootstrap_sha256) = 32),
+					approval_id uuid,
+					approval_use integer CHECK (approval_use >= 0),
+					effect_key bytea CHECK (octet_length(effect_key) = 32),
+					lease_fence bigint NOT NULL DEFAULT 0 CHECK (lease_fence >= 0),
+					state smallint NOT NULL CHECK (state BETWEEN 1 AND 11),
+					state_sequence bigint NOT NULL DEFAULT 1 CHECK (state_sequence > 0),
+					state_cause smallint NOT NULL DEFAULT 0 CHECK (state_cause BETWEEN 0 AND 5),
+					try_count integer NOT NULL CHECK (try_count > 0),
+					state_time timestamptz NOT NULL,
+					create_time timestamptz NOT NULL,
+					last_seen_time timestamptz,
+					catalog_out boolean NOT NULL DEFAULT false,
+					removed_time timestamptz,
+					PRIMARY KEY (enclave_id, incarnation),
+					CHECK ((approval_id IS NULL) = (approval_use IS NULL)),
+					CHECK ((approval_id IS NULL) = (effect_key IS NULL))
+				)
+			`,
+		},
+		{
+			Id: "compute_enclave_effect_key",
+			Sql: `
+				CREATE UNIQUE INDEX compute_enclave_effect_key ON compute_enclave (network_id, effect_key)
+				WHERE effect_key IS NOT NULL
+			`,
+		},
+		{
+			Id: "compute_enclave_approval_use",
+			Sql: `
+				CREATE UNIQUE INDEX compute_enclave_approval_use ON compute_enclave (approval_id, approval_use)
+				WHERE approval_id IS NOT NULL
+			`,
+		},
+		{
+			Id: "compute_enclave_provider_vm",
+			Sql: `
+				CREATE UNIQUE INDEX compute_enclave_provider_vm ON compute_enclave (provider, provider_vm_id)
+				WHERE provider_vm_id IS NOT NULL
+			`,
+		},
+		{
+			Id:  "compute_enclave_network_state",
+			Sql: `CREATE INDEX compute_enclave_network_state ON compute_enclave (network_id, state)`,
+		},
+		{
+			Id: "compute_enclave_removed",
+			Sql: `
+				CREATE INDEX compute_enclave_removed ON compute_enclave (removed_time, enclave_id, incarnation)
+				WHERE removed_time IS NOT NULL
+			`,
+		},
+		{
+			Id: "compute_enclave_event",
+			Sql: `
+				CREATE TABLE compute_enclave_event (
+					enclave_id uuid NOT NULL,
+					incarnation bigint NOT NULL,
+					state_sequence bigint NOT NULL CHECK (state_sequence > 0),
+					state smallint NOT NULL CHECK (state BETWEEN 1 AND 11),
+					cause smallint NOT NULL CHECK (cause BETWEEN 0 AND 5),
+					state_time timestamptz NOT NULL,
+					PRIMARY KEY (enclave_id, incarnation, state_sequence),
+					FOREIGN KEY (enclave_id, incarnation) REFERENCES compute_enclave (enclave_id, incarnation) ON DELETE CASCADE
+				)
+			`,
+		},
+		{
+			Id:  "compute_enclave_event_time",
+			Sql: `CREATE INDEX compute_enclave_event_time ON compute_enclave_event (state, state_time)`,
+		},
+	}
+}
