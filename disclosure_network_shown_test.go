@@ -34,6 +34,13 @@ type testNetworkDisclosureReview struct {
 func newTestNetworkDisclosureReview(t *testing.T, document bool) *testNetworkDisclosureReview {
 	t.Helper()
 	core, replica, net, _ := newTestMemberTeamScope(t)
+	// The read fixture opens and commits the keychain without running Core's lifecycle.
+	// Start its synthetic enrollment so the real signer can use the committed key.
+	identity := core.Identity()
+	if !core.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) ||
+		!core.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: identity.Generation}) {
+		t.Fatal("the fixture could not start its unlocked enrollment")
+	}
 	features := &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureComputePolicy)}
 	net.source.settings[[sha256.Size]byte(testConfigHeadSha256(2))] = features
 	if verdict := net.fold(net.owner, 1, 2); !verdict.Accepted() {
@@ -93,7 +100,6 @@ func newTestNetworkDisclosureReview(t *testing.T, document bool) *testNetworkDis
 		return syntheticResponse(request, http.StatusOK, string(reply), nil), nil
 	}}
 	api := newTestSidecarApi(t, transport)
-	identity := core.Identity()
 	api.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, identity.NetworkId.String(), identity.ClientId.String())))
 	writer := newConfigWriter(client.ctx, &ConfigWriterArgs{
 		SidecarId: net.owner.sidecarId, Client: client, Heads: ref, Publisher: api,
@@ -329,6 +335,9 @@ func TestNetworkDisclosureReviewRefusesLockBeforePush(t *testing.T) {
 	world.ref.beforeSend = world.core.instance.Lock
 	if _, err := review.AckShown(t.Context(), shown, SidecarActConfirmed, func() bool { return true }); !errors.Is(err, ErrNetworkDisclosureRefused) {
 		t.Fatalf("the enrollment lock returned %v", err)
+	}
+	if state, _ := world.core.instance.State(); state != SidecarInstanceLocked {
+		t.Fatal("the write did not reach the lock at EVS admission")
 	}
 	if world.ref.prepared != 1 || world.ref.committed != nil || world.transport.requestCount() != 0 {
 		t.Fatal("an edit from the locked enrollment reached the config ref or API")
