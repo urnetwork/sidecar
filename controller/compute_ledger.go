@@ -290,6 +290,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		}
 	}
 	shortfallMax := computeHoldShortfallMax(settings, request)
+	interval := request.Path == model.ComputeHoldPathInterval
 	result, err := computeHoldScript(env, ctx, settings, request, opKey, shortfallMax)
 	if err != nil {
 		return nil, err
@@ -307,25 +308,23 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		}
 	}
 	switch result.Outcome {
-	case model.ComputeHoldHeld:
-		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: result.RetryAfter}), nil
-	case model.ComputeHoldBalance:
-		if request.Path == model.ComputeHoldPathInterval {
+	case model.ComputeHoldHeld, model.ComputeHoldBalance:
+		if interval {
 			// An interval's durable claim may outlive its Redis memo. Check for a cancellation or charge
-			// before treating the slot as a new request or scheduling a stop.
+			// or a reservation that needs restoration.
 			lookupCtx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
-			defer cancel()
 			claim, err := model.ComputeEnclaveOpClaim(env, lookupCtx,
 				computeHoldRow(request, opKey, request.StartTime, request.ReserveNanoUsd))
-			if err != nil {
+			cancel()
+			if err != nil && result.Outcome == model.ComputeHoldBalance {
 				return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry}), nil
 			}
 			if claim != nil {
-				if claim.State != model.ComputeOpStateOpen {
-					return &ComputeHoldAnswer{OpKey: opKey, Finished: true}, nil
-				}
-				return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: settings.HeldRetry}), nil
+				return computeIntervalClaimAnswer(env, ctx, settings, request, claim), nil
 			}
+		}
+		if result.Outcome == model.ComputeHoldHeld {
+			return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: result.RetryAfter}), nil
 		}
 		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalBalance}), nil
 	case model.ComputeHoldBudget:
@@ -353,7 +352,6 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		return nil, fmt.Errorf("%w: a requested enclave's reservation differs from its pinned price", ErrComputeLedgerArgs)
 	}
 	effective := request
-	interval := request.Path == model.ComputeHoldPathInterval
 	running := request.intervalMode == model.ComputeIntervalHoldRunning
 	if interval {
 		// A partial interval's row records the hold the script took, including on replay.
@@ -363,12 +361,13 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	}
 	// the row, before anything can bind URnetwork to a provider for the call; bounded well inside the unconfirmed
 	// hold's age, so the confirm below follows its hold
+	row := computeHoldRow(effective, opKey, start, reserve)
 	inserted, stands, err := func() (bool, *model.ComputeOp, error) {
 		testHookBarrier("compute_ledger.row.before", opKey.String())
 		defer testHookBarrier("compute_ledger.row.after", opKey.String())
 		rowCtx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
 		defer cancel()
-		return model.ComputeOpInsertOpen(env, rowCtx, settings, computeHoldRow(effective, opKey, start, reserve))
+		return model.ComputeOpInsertOpen(env, rowCtx, settings, row)
 	}()
 	rowPending := err != nil
 	if rowPending && (!running || errors.Is(err, model.ErrComputeOpArgs)) {
@@ -379,18 +378,21 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		}
 		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry}), nil
 	}
+	if interval {
+		if stands != nil {
+			return computeIntervalClaimAnswer(env, ctx, settings, request, stands), nil
+		}
+		if rowPending {
+			if err := computeIntervalRetentionCheck(env, settings, row.StartTime); err != nil {
+				return nil, err
+			}
+		}
+		return computeIntervalConfirm(env, ctx, settings, request.intervalMode, row, false, rowPending), nil
+	}
 	if !rowPending && !inserted {
 		// a derived key's repeat: the first admission's row stands
 		if stands.State != model.ComputeOpStateOpen {
-			if interval && stands.State == model.ComputeOpStateVoid {
-				computeHoldUndo(env, ctx, settings, request, opKey)
-			}
-			// Settlement and booking own the reservation for a settled or applied interval. A new
-			// tentative hold for an already booked slot ages out through the ordinary sweep.
 			return &ComputeHoldAnswer{OpKey: opKey, Finished: true}, nil
-		}
-		if interval && (stands.HoldNanoUsd != reserve || stands.ReserveNanoUsd != reserve) {
-			return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: settings.HeldRetry}), nil
 		}
 		start = stands.StartTime
 		reserve = stands.ReserveNanoUsd
@@ -399,11 +401,8 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	confirmed, err := model.ComputeProjectionConfirm(env, ctx, settings, request.NetworkId, opKey, computeHoldSubjects(request))
 	testHookBarrier("compute_ledger.confirm.after", opKey.String())
 	if err != nil || confirmed != model.ComputeScriptConfirmed {
-		// An interval confirmation can succeed without an answer. Its row remains authoritative
-		// for a retry or rebuild, even when a prior request already received admission.
-		if !interval {
-			computeHoldReleaseRow(env, ctx, settings, request.NetworkId, opKey)
-		}
+		// The room is not held for certain, so the call is not forwarded and the row is released.
+		computeHoldReleaseRow(env, ctx, settings, request.NetworkId, opKey)
 		if err == nil && confirmed == model.ComputeScriptAbsent {
 			return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: settings.ProjectionRebuildRetry}), nil
 		}

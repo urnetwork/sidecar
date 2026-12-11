@@ -235,6 +235,9 @@ func computeOpInsert(env operator.Env, ctx context.Context, settings *ComputeLed
 		if err != nil {
 			return false, nil, err
 		}
+		if settings.ChargeRetention <= 0 || op.StartTime.Before(clock.Now().Add(-settings.ChargeRetention)) {
+			return false, nil, fmt.Errorf("%w: an enclave claim is past charge retention", ErrComputeOpArgs)
+		}
 	}
 	db, err := env.Db()
 	if err != nil {

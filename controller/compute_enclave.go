@@ -58,6 +58,9 @@ func ComputeHoldInterval(env operator.Env, ctx context.Context, settings *model.
 	if err != nil {
 		return nil, err
 	}
+	if err := computeIntervalRetentionCheck(env, settings, start); err != nil {
+		return nil, err
+	}
 	intervalSeconds := int64(settings.EnclaveInterval / time.Second)
 	amount, err := computeEnclaveUnitPrice(request.PricePerHourNanoUsd, intervalSeconds, int64(time.Hour/time.Second))
 	if err != nil {
@@ -99,6 +102,95 @@ func ComputeHoldInterval(env operator.Env, ctx context.Context, settings *model.
 			answer.Refusal != nil && answer.Refusal.Reason == ComputeRefusalBalance
 	}
 	return result, nil
+}
+
+// Rejects an expired slot before it can leave a reservation that has no durable claim.
+func computeIntervalRetentionCheck(env operator.Env, settings *model.ComputeLedgerSettings, start time.Time) error {
+	clock, err := env.Clock()
+	if err != nil {
+		return err
+	}
+	if settings.ChargeRetention <= 0 || start.Before(clock.Now().Add(-settings.ChargeRetention)) {
+		return fmt.Errorf("%w: the interval is past charge retention", ErrComputeLedgerArgs)
+	}
+	return nil
+}
+
+// Confirms the same amount the row records. Only a durable row being read under the network fence can restore
+// a missing or changed reservation.
+func computeIntervalConfirm(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, mode model.ComputeIntervalHoldMode, op *model.ComputeOp, restore, pending bool) *ComputeHoldAnswer {
+	testHookBarrier("compute_ledger.confirm.before", op.OpKey.String())
+	outcome, err := model.ComputeProjectionConfirmInterval(env, ctx, settings, op.NetworkId, op.OpKey, mode, op.ReserveNanoUsd, restore)
+	testHookBarrier("compute_ledger.confirm.after", op.OpKey.String())
+	if err != nil {
+		return computeHoldRefused(op.OpKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry})
+	}
+	switch outcome {
+	case model.ComputeScriptConfirmed:
+		return &ComputeHoldAnswer{
+			Admitted: true, OpKey: op.OpKey, StartTime: op.StartTime, ReserveNanoUsd: op.ReserveNanoUsd,
+			IntervalRowPending: pending,
+		}
+	case model.ComputeScriptSettled, model.ComputeScriptVoid, model.ComputeScriptDropped:
+		return &ComputeHoldAnswer{OpKey: op.OpKey, Finished: true}
+	case model.ComputeScriptHeld:
+		return computeHoldRefused(op.OpKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: settings.HeldRetry})
+	default:
+		return computeHoldRefused(op.OpKey, &ComputeRefusal{Reason: ComputeRefusalHeld, RetryAfter: settings.ProjectionRebuildRetry})
+	}
+}
+
+// Resolves a replay by its SQL row. An open interval is restored under the network fence. Booking's drop
+// reconciles an applied interval with the committed account even if a replay took a new hold after memo expiry.
+func computeIntervalClaimAnswer(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest, claim *model.ComputeOp) *ComputeHoldAnswer {
+	refused := computeHoldRefused(claim.OpKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry})
+	ctx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
+	defer cancel()
+	if claim.State == model.ComputeOpStateOpen {
+		db, err := env.Db()
+		if err != nil {
+			return refused
+		}
+		var current *model.ComputeOp
+		var answer *ComputeHoldAnswer
+		err = db.Tx(ctx, func(tx operator.DbTx) error {
+			answer = nil
+			if err := model.ComputeFenceInTx(env, ctx, tx, claim.NetworkId); err != nil {
+				return err
+			}
+			current, err = model.ComputeOpGetInTx(env, ctx, tx, claim.NetworkId, claim.OpKey)
+			if err != nil || current.State != model.ComputeOpStateOpen {
+				return err
+			}
+			if current.ReserveNanoUsd != current.HoldNanoUsd || current.HoldNanoUsd > request.HoldNanoUsd ||
+				(request.intervalMode == model.ComputeIntervalHoldRequested && current.HoldNanoUsd != request.HoldNanoUsd) {
+				return fmt.Errorf("%w: the interval's open row has a different reservation", ErrComputeLedgerArgs)
+			}
+			answer = computeIntervalConfirm(env, ctx, settings, request.intervalMode, current, true, false)
+			return nil
+		}, operator.DbIsolationReadCommitted)
+		if err != nil {
+			return refused
+		}
+		if answer != nil {
+			return answer
+		}
+		claim = current
+	}
+	switch claim.State {
+	case model.ComputeOpStateVoid:
+		outcome, err := model.ComputeProjectionVoid(env, ctx, settings, claim.NetworkId, claim.OpKey, claim.SubjectIds())
+		if err != nil || outcome == model.ComputeScriptSettled {
+			return refused
+		}
+	case model.ComputeOpStateApplied:
+		clock, err := env.Clock()
+		if err != nil || computeBookDrop(env, ctx, settings, claim.NetworkId, []*model.ComputeOp{claim}, clock.Now()) != nil {
+			return refused
+		}
+	}
+	// A settled row's existing reservation remains in place until its debit is projected.
+	return &ComputeHoldAnswer{OpKey: claim.OpKey, Finished: true}
 }
 
 // The clipped, committed billable time in one grid interval and the price that its hold carried.

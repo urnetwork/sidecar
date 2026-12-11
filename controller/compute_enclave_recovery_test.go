@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,13 +49,13 @@ func TestComputeRequestedIntervalRetriesAmbiguousStores(t *testing.T) {
 
 	// Losing the confirm reply also leaves the original SQL row open and the hold reusable.
 	env.store.claimError = nil
-	delete(env.redis.replies, "compute-projection-confirm")
+	delete(env.redis.replies, "compute-confirm-interval")
 	retry, err = ComputeHoldInterval(env, ctx, settings, request)
 	if err != nil || retry == nil || retry.Admitted || retry.Finished || retry.Refusal == nil ||
 		retry.Refusal.Reason != ComputeRefusalCapacity || env.store.rows[first.OpKey][3] != int16(model.ComputeOpStateOpen) {
 		t.Fatalf("ambiguous confirmation: %+v, %v, row %v", retry, err, env.store.rows[first.OpKey])
 	}
-	env.redis.replies["compute-projection-confirm"] = []string{"confirmed"}
+	env.redis.replies["compute-confirm-interval"] = []string{"confirmed"}
 	again, err := ComputeHoldInterval(env, ctx, settings, request)
 	if err != nil || again == nil || !again.Admitted || again.OpKey != first.OpKey || env.store.inserts != 1 {
 		t.Fatalf("retry after recovery: %+v, %v, inserts %d", again, err, env.store.inserts)
@@ -102,8 +103,117 @@ func TestComputeCanceledIntervalRemainsTerminalPastMemoExpiry(t *testing.T) {
 		t.Fatalf("expired cancellation retained: %+v, %v", recovered, err)
 	}
 	expired, err := ComputeHoldInterval(env, ctx, settings, request)
-	if err != nil || expired == nil || expired.Admitted || env.store.inserts != 1 {
+	if !errors.Is(err, ErrComputeLedgerArgs) || expired != nil || env.store.inserts != 1 {
 		t.Fatalf("expired slot reopened: %+v, %v, inserts %d", expired, err, env.store.inserts)
+	}
+}
+
+func TestComputeExpiredRunningIntervalCannotConfirmDuringSqlOutage(t *testing.T) {
+	env := newTestEnclaveStoreEnv()
+	ctx := context.Background()
+	settings := model.DefaultComputeLedgerSettings()
+	request := testEnclaveIntervalHold(env.clock.now, model.ComputeIntervalHoldRunning)
+	env.clock.now = env.clock.now.Add(settings.ChargeRetention + time.Second)
+	env.store.claimError = context.DeadlineExceeded
+	answer, err := ComputeHoldInterval(env, ctx, settings, request)
+	if !errors.Is(err, ErrComputeLedgerArgs) || answer != nil || len(env.redis.calls) != 0 {
+		t.Fatalf("past-retention interval reached Redis: %+v, %v, calls %v", answer, err, env.redis.calls)
+	}
+}
+
+func TestComputeRunningIntervalRestoresDurablePartialAfterSweep(t *testing.T) {
+	for _, balance := range []int64{6000, 0} {
+		t.Run(strconv.FormatInt(balance, 10), func(t *testing.T) {
+			env := newTestEnclaveStoreEnv()
+			projection := env.useReplayProjection(3901)
+			ctx := context.Background()
+			settings := model.DefaultComputeLedgerSettings()
+			request := testEnclaveIntervalHold(env.clock.now, model.ComputeIntervalHoldRunning)
+			projection.confirmUnavailable = true
+			first, err := ComputeHoldInterval(env, ctx, settings, request)
+			if err != nil || first == nil || first.Admitted || env.store.inserts != 1 ||
+				projection.held != 3901 || projection.confirmed {
+				t.Fatalf("first partial hold: %+v, %v, Redis %+v", first, err, projection)
+			}
+
+			projection.held = 0 // The original tentative reservation aged out before the retry.
+			projection.balance = balance
+			projection.confirmUnavailable = false
+			replayed, err := ComputeHoldInterval(env, ctx, settings, request)
+			if err != nil || replayed == nil || !replayed.Admitted || replayed.IntervalRowPending ||
+				!replayed.BalanceLimited || replayed.AffordableSeconds != 390 || replayed.ReserveNanoUsd != 3901 ||
+				projection.held != 3901 || !projection.confirmed || env.store.inserts != 1 {
+				t.Fatalf("durable partial was lost after room changed: %+v, %v, Redis %+v", replayed, err, projection)
+			}
+		})
+	}
+}
+
+func TestComputeRequestedIntervalRestoresLiabilityAndWaitsForRoom(t *testing.T) {
+	env := newTestEnclaveStoreEnv()
+	projection := env.useReplayProjection(6000)
+	ctx := context.Background()
+	settings := model.DefaultComputeLedgerSettings()
+	request := testEnclaveIntervalHold(env.clock.now, model.ComputeIntervalHoldRequested)
+	projection.confirmUnavailable = true
+	first, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || first == nil || first.Admitted || env.store.inserts != 1 {
+		t.Fatalf("first requested hold: %+v, %v", first, err)
+	}
+	projection.held = 0
+	projection.balance = 0
+	projection.confirmUnavailable = false
+	retained, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || retained == nil || retained.Admitted || retained.Refusal == nil ||
+		retained.Refusal.Reason != ComputeRefusalHeld || projection.held != 6000 || !projection.confirmed {
+		t.Fatalf("requested liability not restored with forwarding held: %+v, %v, Redis %+v", retained, err, projection)
+	}
+	projection.balance = 6000
+	funded, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || funded == nil || !funded.Admitted || env.store.inserts != 1 || projection.held != 6000 {
+		t.Fatalf("funded retry: %+v, %v, Redis %+v", funded, err, projection)
+	}
+}
+
+func TestComputeBookedRunningIntervalClearsConfirmedReplayHold(t *testing.T) {
+	env := newTestEnclaveStoreEnv()
+	projection := env.useReplayProjection(7500)
+	ctx := context.Background()
+	settings := model.DefaultComputeLedgerSettings()
+	request := testEnclaveIntervalHold(env.clock.now, model.ComputeIntervalHoldRunning)
+	source := request.Source
+	opKey, start, err := computeEnclaveIntervalKey(settings, source, request.At)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := start.Add(settings.EnclaveInterval)
+	env.store.bookedCharge = []any{
+		opKey, source.NetworkId, int16(model.ComputeChargeKindEnclaveRun), source.EnclaveId,
+		source.SidecarId, (*operator.Id)(nil), source.MemberId, &source.EnclaveId, &source.CatalogId,
+		source.Provider, `{"seconds":600}`, int64(6000), int64(0), int64(0), int64(0), start, end, end,
+	}
+	env.store.account = []any{int64(2), int64(7500), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
+	env.clock.now = end.Add(settings.ProjectionMemoTtl + time.Second)
+	env.store.claimError = context.DeadlineExceeded
+	pending, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || pending == nil || !pending.Admitted || !pending.IntervalRowPending ||
+		pending.OpKey != opKey || !projection.confirmed || projection.held != 6000 || env.store.inserts != 0 {
+		t.Fatalf("initial replay during outage: %+v, %v, Redis %+v", pending, err, projection)
+	}
+
+	env.store.claimError = nil
+	projection.dropUnavailable = true
+	retry, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || retry == nil || retry.Finished || retry.Admitted || retry.Refusal == nil ||
+		retry.Refusal.Reason != ComputeRefusalCapacity || projection.held != 6000 {
+		t.Fatalf("failed booked drop must retry: %+v, %v, Redis %+v", retry, err, projection)
+	}
+	projection.dropUnavailable = false
+	finished, err := ComputeHoldInterval(env, ctx, settings, request)
+	if err != nil || finished == nil || !finished.Finished || finished.Admitted || projection.held != 0 ||
+		projection.confirmed || projection.droppedAmount != 6000 || projection.balance != 7500 ||
+		env.store.inserts != 0 || len(env.store.rows) != 0 {
+		t.Fatalf("booked retry left a hold or duplicate operation: %+v, %v, Redis %+v", finished, err, projection)
 	}
 }
 
@@ -146,20 +256,33 @@ func TestComputeEgressHourFitsProjectionAmount(t *testing.T) {
 // A PostgreSQL stand-in for interval operation rows, in the column order used by the insert and readers.
 type testEnclaveStoreEnv struct {
 	*testLedgerEnv
-	store *testEnclaveStore
+	store      *testEnclaveStore
+	projection *testEnclaveReplayProjection
 }
 
 func (self *testEnclaveStoreEnv) Db() (operator.Db, error) {
 	return self.store, nil
 }
 
+func (self *testEnclaveStoreEnv) Redis() (operator.Redis, error) {
+	if self.projection != nil {
+		return self.projection, nil
+	}
+	return self.testLedgerEnv.Redis()
+}
+
+func (self *testEnclaveStoreEnv) useReplayProjection(balance int64) *testEnclaveReplayProjection {
+	self.projection = &testEnclaveReplayProjection{testLedgerRedis: self.redis, balance: balance}
+	return self.projection
+}
+
 func newTestEnclaveStoreEnv() *testEnclaveStoreEnv {
 	env := newTestLedgerEnv()
 	env.redis.replies = map[string][]string{
-		"compute-hold-interval":      {"taken", "0", "1764000000000", "6000"},
-		"compute-projection-confirm": {"confirmed"},
-		"compute-projection-void":    {"void"},
-		"compute-projection-settle":  {"settled"},
+		"compute-hold-interval":     {"taken", "0", "1764000000000", "6000"},
+		"compute-confirm-interval":  {"confirmed"},
+		"compute-projection-void":   {"void"},
+		"compute-projection-settle": {"settled"},
 	}
 	return &testEnclaveStoreEnv{
 		testLedgerEnv: env,
@@ -170,6 +293,8 @@ func newTestEnclaveStoreEnv() *testEnclaveStoreEnv {
 type testEnclaveStore struct {
 	operator.DbTx
 	rows            map[operator.Id][]any
+	bookedCharge    []any
+	account         []any
 	inserts         int
 	lostCommitReply bool
 	claimError      error
@@ -214,7 +339,15 @@ func (self *testEnclaveStore) Query(ctx context.Context, sql string, args ...any
 				rows.values = append(rows.values, row)
 			}
 		}
-	case strings.Contains(sql, "WHERE state = $1 AND start_time < $2"), strings.Contains(sql, "FROM compute_charge"):
+	case strings.Contains(sql, "FROM compute_charge"):
+		if self.bookedCharge != nil && args[0] == self.bookedCharge[0] {
+			rows.values = append(rows.values, self.bookedCharge)
+		}
+	case strings.Contains(sql, "FROM compute_account a WHERE"):
+		if self.account != nil {
+			rows.values = append(rows.values, self.account)
+		}
+	case strings.Contains(sql, "WHERE state = $1 AND start_time < $2"):
 	default:
 		return nil, fmt.Errorf("unexpected interval query %s", sql)
 	}
@@ -235,6 +368,12 @@ func (self *testEnclaveStore) Exec(ctx context.Context, sql string, args ...any)
 		}
 		outcome := args[3].(string)
 		row[3], row[20] = args[2], &outcome
+	case strings.Contains(sql, "DELETE FROM compute_op") && args[1] == int16(model.ComputeOpStateApplied):
+		for key, row := range self.rows {
+			if row[3] == args[1] && slices.Contains(args[0].([]string), key.String()) {
+				delete(self.rows, key)
+			}
+		}
 	case strings.Contains(sql, "DELETE FROM compute_op"):
 		if !strings.Contains(sql, "kind <> $3 OR start_time < $4") || !strings.Contains(sql, "SET hold_nano_usd = 0, reserve_nano_usd = 0") {
 			return operator.DbResult{}, fmt.Errorf("void recovery would discard a retained interval")
@@ -278,3 +417,70 @@ func (self *testEnclaveStoreRows) Scan(dest ...any) error {
 func (self *testEnclaveStoreRows) Err() error { return nil }
 
 func (self *testEnclaveStoreRows) Close() {}
+
+// Tracks one Redis interval through a sweep or lost memo so the caller must repair its actual reservation.
+type testEnclaveReplayProjection struct {
+	*testLedgerRedis
+	balance            int64
+	held               int64
+	droppedAmount      int64
+	confirmed          bool
+	confirmUnavailable bool
+	dropUnavailable    bool
+}
+
+func (self *testEnclaveReplayProjection) RunScript(ctx context.Context, script *operator.RedisScript, keys, args []string) (*operator.RedisReply, error) {
+	switch script.Name {
+	case "compute-hold-interval":
+		if self.held == 0 {
+			amount, err := strconv.ParseInt(args[2], 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			if self.balance <= 0 || (args[3] == "requested" && self.balance < amount) {
+				self.replies[script.Name] = []string{"balance", "0", "1764000000000", "0"}
+				break
+			}
+			self.held = min(amount, self.balance)
+		}
+		self.replies[script.Name] = []string{"taken", "0", "1764000000000", strconv.FormatInt(self.held, 10)}
+	case "compute-confirm-interval":
+		if self.confirmUnavailable {
+			return nil, context.DeadlineExceeded
+		}
+		amount, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		restore := args[4] == "1"
+		if !restore && self.held != amount {
+			self.replies[script.Name] = []string{"absent"}
+			break
+		}
+		self.held = amount
+		self.confirmed = true
+		if restore && args[3] == "requested" && self.balance < amount {
+			self.replies[script.Name] = []string{"held"}
+		} else {
+			self.replies[script.Name] = []string{"confirmed"}
+		}
+	case "compute-projection-drop":
+		if self.dropUnavailable {
+			return nil, context.DeadlineExceeded
+		}
+		dropped, err := strconv.ParseInt(args[10], 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		balance, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		self.droppedAmount = dropped
+		self.balance = balance
+		self.held = 0
+		self.confirmed = false
+		self.replies[script.Name] = []string{"dropped", "0", "0"}
+	}
+	return self.testLedgerRedis.RunScript(ctx, script, keys, args)
+}

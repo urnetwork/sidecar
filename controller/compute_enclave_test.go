@@ -34,8 +34,8 @@ func TestComputeEnclaveIntervalRowOutageDistinguishesHoldModes(t *testing.T) {
 			amount = "3901"
 		}
 		env.redis.replies = map[string][]string{
-			"compute-hold-interval":      {"taken", "0", "1764000000000", amount},
-			"compute-projection-confirm": {"confirmed"},
+			"compute-hold-interval":    {"taken", "0", "1764000000000", amount},
+			"compute-confirm-interval": {"confirmed"},
 		}
 		answer, err := ComputeHoldInterval(env, context.Background(), settings, testEnclaveIntervalHold(env.clock.now, mode))
 		if err != nil || answer == nil || env.db.callCount != 1 || answer.BalanceLimited {
@@ -47,7 +47,7 @@ func TestComputeEnclaveIntervalRowOutageDistinguishesHoldModes(t *testing.T) {
 				t.Fatalf("first hold decided or released during a row outage: %+v, %v", answer.ComputeHoldAnswer, env.redis.calls)
 			}
 		} else if !answer.Admitted || !answer.IntervalRowPending || answer.AffordableSeconds != 390 ||
-			!slices.Equal(env.redis.calls, []string{"compute-hold-interval", "compute-projection-confirm"}) {
+			!slices.Equal(env.redis.calls, []string{"compute-hold-interval", "compute-confirm-interval"}) {
 			t.Fatalf("running hold lost or affordable time rounded up: %+v, seconds %d, %v",
 				answer.ComputeHoldAnswer, answer.AffordableSeconds, env.redis.calls)
 		}

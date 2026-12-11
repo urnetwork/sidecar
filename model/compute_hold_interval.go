@@ -75,6 +75,95 @@ return {'taken', '0', cmp_str(now), cmp_str(wanted)}
 `,
 }
 
+// Confirms the exact interval reservation. A durable claim may restore a swept hold or replace a tentative
+// amount from a retry. A requested interval that cannot cover its restored liability remains held.
+var computeConfirmIntervalScript = &operator.RedisScript{
+	Name: "compute-confirm-interval",
+	Source: computeHoldPrelude + `
+local op = ARGV[1]
+local kind = ARGV[2]
+local amount = cmp_int(ARGV[3], 'the interval amount')
+local running = ARGV[4] == 'running'
+local restore = ARGV[5] == '1'
+local now = cmp_now()
+if not cmp_admits() then
+	return {'absent'}
+end
+cmp_sweep(now, cmp_int(ARGV[6], 'the unconfirmed age'), cmp_int(ARGV[7], 'the memo ttl'))
+if redis.call('HEXISTS', KEYS[1], 'c:' .. op) == 1 then
+	return {'settled'}
+end
+local memo = redis.call('HGET', KEYS[1], 'x:' .. op)
+if memo == 'd' then
+	return {'dropped'}
+end
+if memo == 'v' then
+	return {'void'}
+end
+local current = 0
+local taken = now
+local value = redis.call('HGET', KEYS[1], 'h:' .. op)
+if value then
+	local hold = cmp_hold_parse(value)
+	if hold.kind ~= kind or hold.costliest or #hold.lines ~= 0 or hold.amount ~= hold.reserve then
+		return error('compute: the reservation is not an interval')
+	end
+	current = hold.amount
+	taken = hold.time
+end
+if not restore and current ~= amount then
+	return {'absent'}
+end
+local state = cmp_get(1, 'state')
+local room = cmp_get(1, 'settled') - cmp_get(1, 'unsettled') + cmp_get(1, 'floor') - cmp_get(1, 'holds') + current
+cmp_add(1, 'holds', amount - current)
+redis.call('HSET', KEYS[1], 'h:' .. op, cmp_hold_format({
+	state = 'c', kind = kind, amount = amount, reserve = amount, time = taken, lines = {}
+}))
+redis.call('ZREM', KEYS[2], op)
+if memo then
+	redis.call('HDEL', KEYS[1], 'x:' .. op)
+end
+if restore and not running and (room < amount or (state ~= 1 and state ~= 2)) then
+	return {'held'}
+end
+return {'confirmed'}
+`,
+}
+
+// Confirms an interval reservation, with restoration available to the caller holding the SQL fence for its open row.
+func ComputeProjectionConfirmInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool) (ComputeScriptOutcome, error) {
+	if mode != ComputeIntervalHoldRequested && mode != ComputeIntervalHoldRunning {
+		return "", ErrComputeHoldPathUnbuilt
+	}
+	if amount <= 0 || computeLuaMaxExactInteger < amount {
+		return "", fmt.Errorf("%w: the interval amount is out of range", ErrComputeProjectionArgs)
+	}
+	redis, err := computeProjectionRedis(env)
+	if err != nil {
+		return "", err
+	}
+	restoreArg := "0"
+	if restore {
+		restoreArg = "1"
+	}
+	reply, err := redis.RunScript(ctx, computeConfirmIntervalScript,
+		[]string{ComputeProjectionKey(networkId), computeUnconfirmedKey(networkId)}, []string{
+			hex.EncodeToString(opKey[:]),
+			strconv.Itoa(int(ComputeChargeKindEnclaveRun)),
+			strconv.FormatInt(amount, 10),
+			string(mode),
+			restoreArg,
+			computeMillis(settings.UnconfirmedHoldMaxAge),
+			computeMillis(settings.ProjectionMemoTtl),
+		})
+	if err != nil {
+		return "", err
+	}
+	return computeScriptOutcome(reply, ComputeScriptConfirmed, ComputeScriptHeld, ComputeScriptVoid,
+		ComputeScriptSettled, ComputeScriptDropped, ComputeScriptAbsent)
+}
+
 // Reserves the interval in one network slot and returns the amount that actually stands there.
 func computeProjectionHoldInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, request *ComputeHoldRequest) (*ComputeHoldResult, error) {
 	switch request.IntervalMode {

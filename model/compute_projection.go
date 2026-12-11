@@ -440,6 +440,7 @@ const (
 	ComputeScriptSettled   ComputeScriptOutcome = "settled"
 	ComputeScriptVoid      ComputeScriptOutcome = "void"
 	ComputeScriptDropped   ComputeScriptOutcome = "dropped"
+	ComputeScriptHeld      ComputeScriptOutcome = "held"
 	// No projection, or, for a confirm, no hold of this key: a rebuild from the rows restores what is due.
 	ComputeScriptAbsent ComputeScriptOutcome = "absent"
 )
@@ -515,6 +516,9 @@ func ComputeProjectionSettle(env operator.Env, ctx context.Context, settings *Co
 		capAtHold = "0"
 	}
 	if request.Path == ComputeHoldPathInterval {
+		if (request.Kind != ComputeChargeKindEnclaveRun && request.Kind != ComputeChargeKindEnclaveHostEgress) || len(request.Lines) != 0 {
+			return "", fmt.Errorf("%w: the interval path settles enclave charges without budget lines", ErrComputeProjectionArgs)
+		}
 		capAtHold = "0"
 	}
 	if !request.Kind.Written() || request.Kind == ComputeChargeKindAdjustment {
