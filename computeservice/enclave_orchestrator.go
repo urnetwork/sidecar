@@ -1,0 +1,438 @@
+// The broker's lifecycle for Cathedral rooms (DESIGN-COMPUTE §11.6; QD-1689). Admission, the create
+// claim and transitions are persistent. Provider boot status never moves an incarnation into running.
+// The caller supplies verified authorization and device readiness. The guest relay belongs to ENC-M14-05.
+package computeservice
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"math"
+	"time"
+
+	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+var (
+	ErrEnclaveInvalid     = errors.New("invalid enclave operation")
+	ErrEnclaveNotFound    = errors.New("enclave incarnation not found")
+	ErrEnclaveConflict    = errors.New("enclave authorization or state conflict")
+	ErrEnclaveLimit       = errors.New("enclave limit reached")
+	ErrEnclaveLease       = errors.New("enclave lease unavailable or superseded")
+	ErrEnclaveProvider    = errors.New("enclave provider operation failed")
+	ErrEnclaveFirstHold   = errors.New("enclave first interval hold failed")
+	ErrEnclaveRoomUnknown = errors.New("the provider may have created an unidentified room")
+	ErrEnclaveTimeout     = errors.New("enclave provisioning timed out")
+)
+
+const (
+	enclaveRequested   = protocol.EnclaveState_ENCLAVE_STATE_REQUESTED
+	enclaveCreating    = protocol.EnclaveState_ENCLAVE_STATE_CREATING
+	enclaveAttesting   = protocol.EnclaveState_ENCLAVE_STATE_ATTESTING
+	enclaveProvisioned = protocol.EnclaveState_ENCLAVE_STATE_PROVISIONED
+	enclaveJoining     = protocol.EnclaveState_ENCLAVE_STATE_JOINING
+	enclaveRunning     = protocol.EnclaveState_ENCLAVE_STATE_RUNNING
+	enclaveStopping    = protocol.EnclaveState_ENCLAVE_STATE_STOPPING
+	enclaveStopped     = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+	enclaveDeleting    = protocol.EnclaveState_ENCLAVE_STATE_DELETING
+	enclaveDeleted     = protocol.EnclaveState_ENCLAVE_STATE_DELETED
+	enclaveFailed      = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+)
+
+// The cause classes retained with the state event. A person's or run's reason for a stop belongs
+// to the device's record.
+type EnclaveTransitionCause int16
+
+const (
+	EnclaveCauseNone EnclaveTransitionCause = iota
+	EnclaveCauseProvider
+	EnclaveCauseTimeout
+	EnclaveCauseProvisioningRefused
+	EnclaveCauseProviderLost
+	EnclaveCauseFirstHold
+)
+
+// The first interval from requested. Both operations are idempotent for the record's incarnation
+// and requested time. Release closes the key even if its hold never completed. A late hold for a
+// closed key cannot reopen it.
+type EnclaveFirstHold interface {
+	Hold(ctx context.Context, record *EnclaveRecord) error
+	Release(ctx context.Context, record *EnclaveRecord) error
+}
+
+// A create or start prepared by a caller that checked the request's device, disclosure, approval,
+// catalog and account allowance. The raw bootstrap and token stay in the call.
+type EnclaveLaunchRequest struct {
+	NetworkId           sidecar.Id
+	SidecarId           sidecar.Id
+	Role                protocol.EnclaveRole
+	Egress              sidecar.EnclaveEgressMode
+	Shape               *ComputeProviderShape
+	PricePerHourNanoUsd int64
+	Authorization       *EnclaveAuthorization
+	Spec                *ComputeVmSpec
+	Tier                string
+	// Zero means the bank's new-account CPU cap no longer applies.
+	AccountCpuMaxCount int
+}
+
+// The broker's granted stores, clock and resolved Cathedral adapter.
+type EnclaveOrchestratorArgs struct {
+	Env       operator.Env
+	Redis     sidecar.Redis
+	Provider  ComputeProvider
+	FirstHold EnclaveFirstHold
+	Clock     sidecar.Clock
+	Settings  *EnclaveOrchestratorSettings
+}
+
+// The store checks its lease on each mutation. change never retries its callback.
+type enclaveLifecycleStore interface {
+	accept(context.Context, *EnclaveRecord, bool, enclaveLaunchLimits) (*EnclaveRecord, error)
+	claimFence(context.Context, *enclaveLease) error
+	change(context.Context, *enclaveLease, func(*EnclaveRecord) error) (*EnclaveRecord, error)
+	Read(context.Context, EnclaveIncarnation) (*EnclaveRecord, error)
+	sweep(context.Context, time.Time, int) (int64, error)
+}
+
+// Acts on authenticated, authorized broker work. Safe for concurrent use.
+type EnclaveOrchestrator struct {
+	store     enclaveLifecycleStore
+	redis     sidecar.Redis
+	provider  ComputeProvider
+	firstHold EnclaveFirstHold
+	clock     sidecar.Clock
+	settings  *EnclaveOrchestratorSettings
+}
+
+// Constructs the Cathedral orchestrator. Creation requires a first-hold implementation.
+func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator, error) {
+	if args == nil || args.Env == nil || args.Redis == nil || args.Provider == nil ||
+		args.Provider.Id() != ComputeProviderIdCathedral || args.FirstHold == nil {
+		return nil, ErrEnclaveInvalid
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultEnclaveOrchestratorSettings()
+	}
+	if settings.Enclave == nil || settings.Enclave.Formats == nil || settings.Enclave.Tiers == nil ||
+		settings.Enclave.Tiers.Community == nil || settings.Enclave.Tiers.Pro == nil || settings.Enclave.Tiers.Team == nil ||
+		settings.Enclave.TryMaxCount <= 0 || settings.LeaseRenewInterval <= 0 ||
+		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
+		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 {
+		return nil, ErrEnclaveInvalid
+	}
+	clock := args.Clock
+	if clock == nil {
+		clock = sidecar.RealClock{}
+	}
+	return &EnclaveOrchestrator{
+		store: NewEnclaveStore(args.Env), redis: args.Redis, provider: args.Provider,
+		firstHold: args.FirstHold, clock: clock, settings: settings,
+	}, nil
+}
+
+// A supported durable incarnation and the network that owns it.
+func (self EnclaveIncarnation) valid() bool {
+	return self.NetworkId != (sidecar.Id{}) && self.EnclaveId != (sidecar.Id{}) &&
+		0 < self.Incarnation && self.Incarnation <= math.MaxInt64
+}
+
+// Accepts the first incarnation under its one verified effect. A matching replay can continue a
+// request that has not claimed its provider call.
+func (self *EnclaveOrchestrator) Create(ctx context.Context, request *EnclaveLaunchRequest) (*EnclaveRecord, error) {
+	return self.launch(ctx, request, false)
+}
+
+// Accepts a device-authorized next incarnation of an enclave whose previous room is gone. An exact
+// retransmission uses that incarnation's existing row.
+func (self *EnclaveOrchestrator) Start(ctx context.Context, request *EnclaveLaunchRequest) (*EnclaveRecord, error) {
+	return self.launch(ctx, request, true)
+}
+
+// Checks the bootstrap against the prepared authorization, and claims its one provider call after
+// the requested row and its hold stand.
+func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLaunchRequest, start bool) (*EnclaveRecord, error) {
+	if request == nil || request.Spec == nil || request.Shape == nil {
+		return nil, ErrEnclaveInvalid
+	}
+	spec := *request.Spec
+	spec.Bootstrap = bytes.Clone(spec.Bootstrap)
+	spec.BootstrapSha256 = bytes.Clone(spec.BootstrapSha256)
+	spec.VmToken = bytes.Clone(spec.VmToken)
+	defer clear(spec.VmToken)
+	defer clear(spec.Bootstrap)
+	ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: spec.EnclaveId, Incarnation: spec.Incarnation}
+	if !ref.valid() || request.SidecarId == (sidecar.Id{}) || start != (1 < ref.Incarnation) ||
+		(!start && request.Authorization == nil) || request.AccountCpuMaxCount < 0 || request.PricePerHourNanoUsd <= 0 ||
+		request.Shape.ShapeId == "" || spec.ShapeId != request.Shape.ShapeId || request.Shape.GpuCount != 0 ||
+		request.Shape.Label != sidecar.ComputeLabelNone || len(spec.SetupSshPublicKey) != 0 ||
+		len(spec.VmToken) == 0 || bytes.IndexFunc(spec.VmToken, func(c rune) bool { return c <= ' ' || '~' < c }) >= 0 {
+		return nil, ErrEnclaveInvalid
+	}
+	var authorization *EnclaveAuthorization
+	if request.Authorization != nil {
+		copied := *request.Authorization
+		if copied.ApprovalId == (sidecar.Id{}) || copied.Use < 0 || copied.EffectKey == ([sha256.Size]byte{}) {
+			return nil, ErrEnclaveInvalid
+		}
+		authorization = &copied
+	}
+	egress := request.Egress
+	switch egress {
+	case "":
+		egress = sidecar.EnclaveEgressAuto
+	case sidecar.EnclaveEgressAuto, sidecar.EnclaveEgressExits, sidecar.EnclaveEgressNone:
+	default:
+		return nil, ErrEnclaveInvalid
+	}
+	bootstrap, err := sidecar.ParseEnclaveBootstrap(spec.Bootstrap, self.settings.Enclave.Formats)
+	bootstrapSha256 := sidecar.EnclaveBootstrapSha256(spec.Bootstrap)
+	if err != nil || !bytes.Equal(bootstrapSha256[:], spec.BootstrapSha256) ||
+		!bytes.Equal(bootstrap.GetEnclaveId(), ref.EnclaveId.Bytes()) ||
+		!bytes.Equal(bootstrap.GetNetworkId(), ref.NetworkId.Bytes()) ||
+		!bytes.Equal(bootstrap.GetSidecarId(), request.SidecarId.Bytes()) ||
+		bootstrap.GetIncarnation() != ref.Incarnation || bootstrap.GetRole() != request.Role ||
+		bootstrap.GetImageVersion() != spec.ImageVersion {
+		return nil, ErrEnclaveInvalid
+	}
+
+	now := self.clock.Now().UTC()
+	record, err := self.store.accept(ctx, &EnclaveRecord{
+		Ref: ref, SponsorSidecarId: request.SidecarId, ShapeId: spec.ShapeId, Provider: ComputeProviderIdCathedral,
+		Role: request.Role, Egress: egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd,
+		BootstrapSha256: bootstrapSha256, Authorization: authorization, State: enclaveRequested, StateTime: now,
+		CreatedTime: now, stateSequence: 1, tryCount: 1,
+	}, start, enclaveLaunchLimits{
+		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
+		tryMaxCount: self.settings.Enclave.TryMaxCount,
+	})
+	if err != nil || record.State != enclaveRequested {
+		return record, err
+	}
+
+	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+		// Another owner could have made progress between accepting this replay and taking the lease.
+		expired := false
+		current, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			if record.State != enclaveRequested {
+				return nil
+			}
+			var err error
+			expired, err = self.expire(record)
+			return err
+		})
+		if err != nil {
+			return current, err
+		}
+		if expired {
+			failed, err := self.cleanup(ctx, lease, current)
+			return failed, errors.Join(ErrEnclaveTimeout, err)
+		}
+		if current.State != enclaveRequested {
+			return current, nil
+		}
+		if err := self.firstHold.Hold(ctx, current); err != nil {
+			failed, failErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+				if record.State != enclaveRequested {
+					return ErrEnclaveConflict
+				}
+				record.VmGone = true
+				return self.move(record, enclaveFailed, EnclaveCauseFirstHold)
+			})
+			if failErr == nil {
+				failErr = self.firstHold.Release(ctx, failed)
+			}
+			return failed, errors.Join(ErrEnclaveFirstHold, failErr)
+		}
+
+		creating, claimErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			if record.State != enclaveRequested {
+				return ErrEnclaveConflict
+			}
+			if expired, err := self.expire(record); expired || err != nil {
+				return err
+			}
+			return self.move(record, enclaveCreating, EnclaveCauseNone)
+		})
+		if claimErr != nil {
+			return creating, claimErr
+		}
+		if creating.State == enclaveFailed {
+			failed, err := self.cleanup(ctx, lease, creating)
+			return failed, errors.Join(ErrEnclaveTimeout, err)
+		}
+
+		// Only this call has committed the requested to creating transition. A takeover may clean up,
+		// but has no path that retries this provider create, even if the answer is lost.
+		created, createErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			if record.State != enclaveCreating || record.VmId != "" {
+				return ErrEnclaveConflict
+			}
+			if expired, err := self.expire(record); expired || err != nil {
+				// This owner has not dispatched the provider call yet.
+				record.VmGone = true
+				return err
+			}
+			callCtx, cancel := context.WithTimeout(ctx, self.settings.ProviderTimeout)
+			defer cancel()
+			vm, err := self.provider.CreateVm(callCtx, &spec)
+			if vm != nil {
+				if _, pathErr := computeCathedralRoomPath(vm.VmId); pathErr == nil {
+					record.VmId = vm.VmId
+				}
+			}
+			if err != nil || record.VmId == "" || vm.State != ComputeVmCreating && vm.State != ComputeVmRunning {
+				record.VmGone = record.VmId == "" && (errors.Is(err, ErrCathedralRefused) || errors.Is(err, ErrComputeEnclaveCapacity))
+				return self.move(record, enclaveFailed, EnclaveCauseProvider)
+			}
+			return nil
+		})
+		if createErr != nil || created.State != enclaveFailed {
+			return created, createErr
+		}
+		cleaned, cleanupErr := self.cleanup(ctx, lease, created)
+		if created.StateCause == EnclaveCauseTimeout {
+			return cleaned, errors.Join(ErrEnclaveTimeout, cleanupErr)
+		}
+		return cleaned, errors.Join(ErrEnclaveProvider, cleanupErr)
+	})
+}
+
+// Records a protocol milestone from the authenticated relay or a device whose readiness was
+// verified. The provider alone cannot enter running.
+func (self *EnclaveOrchestrator) Transition(ctx context.Context, ref EnclaveIncarnation, to protocol.EnclaveState) (*EnclaveRecord, error) {
+	switch to {
+	case enclaveAttesting, enclaveProvisioned, enclaveJoining, enclaveRunning, enclaveFailed:
+	default:
+		return nil, ErrEnclaveInvalid
+	}
+
+	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+		record, err := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			if expired, err := self.expire(record); expired || err != nil {
+				return err
+			}
+			if to != enclaveFailed && (record.VmId == "" || record.VmGone) {
+				return ErrEnclaveConflict
+			}
+			cause := EnclaveCauseNone
+			if to == enclaveFailed {
+				if record.State >= enclaveRunning && record.State != enclaveFailed {
+					return ErrEnclaveConflict
+				}
+				if record.State == enclaveRequested {
+					record.VmGone = true
+				}
+				cause = EnclaveCauseProvisioningRefused
+			}
+			if err := self.move(record, to, cause); err != nil {
+				return err
+			}
+			if to == enclaveRunning {
+				record.LastSeenTime = maxEnclaveTime(record.StateTime, record.LastSeenTime)
+			}
+			return nil
+		})
+		if err == nil && record.State == enclaveFailed {
+			record, err = self.cleanup(ctx, lease, record)
+			if record.StateCause == EnclaveCauseTimeout && to != enclaveFailed {
+				err = errors.Join(ErrEnclaveTimeout, err)
+			}
+		}
+		return record, err
+	})
+}
+
+// Updates a running incarnation's liveness from its authenticated device.
+func (self *EnclaveOrchestrator) Observe(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
+	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+		return self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			if record.State != enclaveRunning {
+				return ErrEnclaveConflict
+			}
+			record.LastSeenTime = maxEnclaveTime(self.clock.Now().UTC(), record.LastSeenTime)
+			return nil
+		})
+	})
+}
+
+// The effect's stored row, including its time for liveness. A silent running room stays charged.
+func (self *EnclaveOrchestrator) Read(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
+	return self.store.Read(ctx, ref)
+}
+
+// The card's liveness indication. Silence by itself never changes the durable state.
+func (self *EnclaveOrchestrator) Unreachable(record *EnclaveRecord) bool {
+	return record != nil && record.State == enclaveRunning &&
+		!self.clock.Now().Before(record.LastSeenTime.Add(self.settings.Enclave.UnreachableAfter))
+}
+
+// A verified provider catalog change. An out-of-catalog room stays in its current state and can be stopped.
+func (self *EnclaveOrchestrator) SetCatalogOut(ctx context.Context, ref EnclaveIncarnation, out bool) (*EnclaveRecord, error) {
+	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
+		return self.store.change(ctx, lease, func(record *EnclaveRecord) error {
+			record.CatalogOut = out
+			return nil
+		})
+	})
+}
+
+// Keeps the later observation when the broker's clock steps back.
+func maxEnclaveTime(first, second time.Time) time.Time {
+	if first.Before(second) {
+		return second
+	}
+	return first
+}
+
+// Changes a state under its existing fence. The store commits the transition and event together.
+func (self *EnclaveOrchestrator) move(record *EnclaveRecord, to protocol.EnclaveState, cause EnclaveTransitionCause) error {
+	if record.State == to {
+		return nil
+	}
+	if !enclaveTransitionAllowed(record.State, to, cause) {
+		return ErrEnclaveConflict
+	}
+	record.State, record.StateCause = to, cause
+	record.StateTime = maxEnclaveTime(self.clock.Now().UTC(), record.StateTime)
+	return nil
+}
+
+// The states and causes that lifecycle actions can commit for one incarnation.
+func enclaveTransitionAllowed(from, to protocol.EnclaveState, cause EnclaveTransitionCause) bool {
+	if to == enclaveFailed {
+		switch cause {
+		case EnclaveCauseProvider:
+			return from == enclaveCreating
+		case EnclaveCauseTimeout, EnclaveCauseProvisioningRefused:
+			return enclaveRequested <= from && from <= enclaveJoining
+		case EnclaveCauseProviderLost:
+			return enclaveCreating <= from && from <= enclaveRunning
+		case EnclaveCauseFirstHold:
+			return from == enclaveRequested
+		default:
+			return false
+		}
+	}
+	if cause != EnclaveCauseNone {
+		return false
+	}
+	if from >= enclaveRequested && from <= enclaveRunning {
+		return to == enclaveStopping || to == enclaveDeleting ||
+			from < enclaveRunning && to == from+1
+	}
+	switch from {
+	case enclaveStopping:
+		return to == enclaveStopped || to == enclaveDeleting
+	case enclaveStopped, enclaveFailed:
+		return to == enclaveDeleting
+	case enclaveDeleting:
+		return to == enclaveDeleted
+	}
+	return false
+}
