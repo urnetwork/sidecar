@@ -1291,6 +1291,124 @@ func TestProgramStoreSkipsUnreadableVersion(t *testing.T) {
 	}
 }
 
+// Keeps the sampled consent answer stable while the caller's current authority changes.
+type testProgramReadConsent struct {
+	sidecar.RecordAuthView
+	onConsented func()
+}
+
+// Advances the fixture after the vault check has sampled consent from the old view.
+func (self *testProgramReadConsent) Consented(repoId, sidecarId sidecar.Id) bool {
+	consented := self.RecordAuthView.Consented(repoId, sidecarId)
+	if consented {
+		self.onConsented()
+	}
+	return consented
+}
+
+// Admission samples consent first, followed by the post-sync sample and the final sample.
+const (
+	testProgramPostSyncConsentCheck = 2
+	testProgramFinalConsentCheck    = 3
+)
+
+// A new authority tip can withdraw vault consent after the post-sync check sampled the prior tip.
+func TestProgramStoreReadRefusesRevokedConsent(t *testing.T) {
+	testProgramReadRetirement(t, testProgramPostSyncConsentCheck, sidecar.ErrProgramVaultUnavailable,
+		func(world *testRecordWorld, _ context.CancelFunc) {
+			world.fixture.Repos[world.vaultId].Consented = nil
+			world.publish()
+		})
+}
+
+// A new readable vault must not release a version selected from the member's previous vault.
+func TestProgramStoreReadRefusesVaultChange(t *testing.T) {
+	testProgramReadRetirement(t, testProgramPostSyncConsentCheck, sidecar.ErrProgramVaultUnavailable,
+		func(world *testRecordWorld, _ context.CancelFunc) {
+			newVaultId := sidecar.NewId()
+			world.fixture.Repos[newVaultId] = world.fixture.Repos[world.vaultId]
+			world.fixture.Vaults[world.memberId] = newVaultId
+			world.publish()
+		})
+}
+
+// Cancellation during the final authority lookup must discard the assembled result.
+func TestProgramStoreReadRefusesCancellation(t *testing.T) {
+	testProgramReadRetirement(t, testProgramFinalConsentCheck, context.Canceled, func(_ *testRecordWorld, cancel context.CancelFunc) {
+		cancel()
+	})
+}
+
+// Exercises populated and empty results from both entry points before and after interrupting the read.
+func testProgramReadRetirement(t *testing.T, retireOnConsentCheck int, wantErr error, retire func(*testRecordWorld, context.CancelFunc)) {
+	t.Helper()
+	list := func(ctx context.Context, store *sidecar.ProgramStore, _ sidecar.Id) ([]*sidecar.ProgramVersion, error) {
+		return store.List(ctx)
+	}
+	get := func(ctx context.Context, store *sidecar.ProgramStore, programId sidecar.Id) ([]*sidecar.ProgramVersion, error) {
+		version, err := store.Get(ctx, programId)
+		if version == nil {
+			return nil, err
+		}
+		return []*sidecar.ProgramVersion{version}, err
+	}
+	reads := []struct {
+		name          string
+		hasDefinition bool
+		emptyErr      error
+		call          func(context.Context, *sidecar.ProgramStore, sidecar.Id) ([]*sidecar.ProgramVersion, error)
+	}{
+		{name: "populated list", hasDefinition: true, call: list},
+		{name: "existing definition", hasDefinition: true, call: get},
+		{name: "empty list", call: list},
+		{name: "missing definition", emptyErr: sidecar.ErrProgramNotFound, call: get},
+	}
+	for _, read := range reads {
+		world := newTestRecordWorld(t)
+		record := world.device(true).open()
+		store := testOpenProgramStore(t, record)
+		program := testVaultProgram()
+		var entryId sidecar.Id
+		if read.hasDefinition {
+			ref := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+			entryId = ref.EntryId
+			if err := record.Flush(t.Context()); err != nil {
+				t.Fatalf("%s flush: %v", read.name, err)
+			}
+		}
+		versions, err := read.call(t.Context(), store, program.Id)
+		if read.hasDefinition {
+			if err != nil || len(versions) != 1 || versions[0] == nil || versions[0].EntryId != entryId {
+				t.Fatalf("%s verified version: %+v, %v", read.name, versions, err)
+			}
+		} else if len(versions) != 0 || !errors.Is(err, read.emptyErr) {
+			t.Fatalf("%s authorized empty result: %+v, %v", read.name, versions, err)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		consentChecks := 0
+		record.Bind(nil, func() sidecar.RecordAuthView {
+			return &testProgramReadConsent{
+				RecordAuthView: world.auth.Tip(),
+				onConsented: func() {
+					consentChecks++
+					if consentChecks == retireOnConsentCheck {
+						retire(world, cancel)
+					}
+				},
+			}
+		})
+		versions, err = read.call(ctx, store, program.Id)
+		cancel()
+		if consentChecks < retireOnConsentCheck {
+			t.Errorf("%s reached %d consent checks, want at least %d", read.name, consentChecks, retireOnConsentCheck)
+		}
+		if versions != nil || !errors.Is(err, wantErr) {
+			t.Errorf("%s released versions or returned the wrong refusal: %+v, %v", read.name, versions, err)
+		}
+	}
+}
+
 func TestProgramStoreListenerReadsSyncedVersion(t *testing.T) {
 	world := newTestRecordWorld(t)
 	writer, reader := world.device(true).open(), world.device(true).open()
