@@ -349,6 +349,9 @@ type sidecarApiRequest struct {
 	refusal func(status int, body []byte) error
 }
 
+// An operation-scoped native API admission check receives the selected bearer.
+type sidecarApiBeforeSendKey struct{}
+
 // Sends request and returns the body of its 2xx answer. A refusal is a *SidecarApiError, and a
 // failure before any answer is the transport's error, named by the route and without the url.
 //
@@ -443,6 +446,11 @@ func (self *SidecarApi) sendOnce(ctx context.Context, request *sidecarApiRequest
 	}
 	testHookBarrier("api.send.before", request.operation)
 	sentAt := self.now()
+	if beforeSend, ok := ctx.Value(sidecarApiBeforeSendKey{}).(func(string) error); ok {
+		if err := beforeSend(byJwt); err != nil {
+			return nil, err
+		}
+	}
 	response, err := client.Do(httpRequest)
 	receivedAt := self.now()
 	testHookBarrier("api.send.after", request.operation)
