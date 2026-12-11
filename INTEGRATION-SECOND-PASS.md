@@ -2,7 +2,7 @@
 
 [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) holds every design change made since 2026-12-06, and each entry's tests. This file gathers those tests for the integration test developer: what each entry adds or changes, when it is built, the order and gates it runs under, what the harness needs, and an index of every test. [INTEGRATION.md](INTEGRATION.md) stays as it is until the second pass folds each entry in; its tests then join section 10, and the entry's row here becomes one line naming that commit.
 
-As of 2026-12-10: 287 new tests in eighteen entries, 124 of them P0, 159 P1 and 4 P2. The 11 TEEP tests and 12 of the UPD tests, UPD-1 to UPD-11 and UPD-13, gate version 0 and are built now. The other 264 gate the second pass. Twelve tests already in INTEGRATION.md change: MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3, SITE-7, BOT-11, BOT-7, BOT-8, MODEL-3 and PAY-4 when their entries fold in; MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes. Entry 10 also changes entry 1's PAR-14, and entry 14 changes entry 1's PAR-17 and entry 3's DUE-3 and renames the modes in 15 more tests of entries 1, 3, 4 and 9. Once all eighteen entries are folded, section 10 plans 423 tests, 159 of them gating version 0.
+As of 2026-12-10: 303 new tests in nineteen entries, 132 of them P0, 166 P1 and 5 P2. The 11 TEEP tests and 12 of the UPD tests, UPD-1 to UPD-11 and UPD-13, gate version 0 and are built now. The other 280 gate the second pass. Twelve tests already in INTEGRATION.md change: MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3, SITE-7, BOT-11, BOT-7, BOT-8, MODEL-3 and PAY-4 when their entries fold in; MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes. Entry 10 also changes entry 1's PAR-14, and entry 14 changes entry 1's PAR-17 and entry 3's DUE-3 and renames the modes in 15 more tests of entries 1, 3, 4 and 9. Once all nineteen entries are folded, section 10 plans 439 tests, 159 of them gating version 0.
 
 ## Contents
 
@@ -44,17 +44,18 @@ As of 2026-12-10: 287 new tests in eighteen entries, 124 of them P0, 159 P1 and 
 | [16](DESIGN-SECOND-PASS.md#16-direct-call-overruns-charged-to-the-network-the-person-asked-and-watched-co-103-co-104) | Direct-call overruns (CO-103, CO-104, UI-52, CO-106) | OVR-1 to OVR-10 (10) | 7 | second pass, wave 8 | [MODEL-3](INTEGRATION.md#model-3) and [PAY-4](INTEGRATION.md#pay-4), at the fold: a hold each, with MODEL-3's step, sources and test name and PAY-4's sources | `patch26_ovr.py` |
 | [17](DESIGN-SECOND-PASS.md#17-linux-updates-ur-checks-the-signed-sums-and-updates-itself-co-105) | Linux updates (CO-105, CO-107) | UPD-1 to UPD-13 (13) | 8 | version 0, M6, wave 3; UPD-12 the second pass, wave 8 | none | `patch27_upd.py` |
 | [18](DESIGN-SECOND-PASS.md#18-google-ai-plans-the-persons-own-antigravity-run-by-sidecar-co-108) | Google AI plans through the person's own Antigravity (CO-108) | GPLAN-1 to GPLAN-10 (10) | 4 | second pass, wave 8 | [SITE-7](INTEGRATION.md#site-7): a hold and its sources, at the fold, for Antigravity in "Works with" | `patch28_gplan.py` |
-| **All** | | **287** | **124** | | | |
+| [19](DESIGN-SECOND-PASS.md#19-block-wizard-clean-up-burners-inbox-one-sender-at-a-time-co-110) | Block Wizard, Burner's cleanup flow (CO-110, UI-53, CO-111) | BW-1 to BW-16 (16) | 8 | second pass, wave 8 | none | `patch29_bw.py` |
+| **All** | | **303** | **132** | | | |
 
 Entries 2, 5 and 7 add no test: each adds one point to ur.io/cli, which [SITE-7](INTEGRATION.md#site-7) checks once entry 4's or entry 6's patch changes it.
 
 ## 3. Order, gates and priorities
 
-- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS, then PICK, then TMPL, then HSTR, then IMP, then OVR, then UPD-12, then GPLAN. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
+- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS, then PICK, then TMPL, then HSTR, then IMP, then OVR, then UPD-12, then GPLAN, then BW. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
 - **Wave 5, version 0.** TEEP, with the other models' tests.
 - **Wave 3, version 0.** UPD-1 to UPD-11 and UPD-13, with M6's release channels.
-- **The current design they build on.** M3: 24; M5: 3; M6: 12; M7: 1; M8: 5; M9: 16; M11: 110; M12a: 22; M12b: 23; M13a: 19; M13b: 1; M14: 51. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; PICK mostly on M11 and M12a; TMPL mostly on M14's enclaves, where templates run; HSTR mostly on M11; IMP on M14's enclaves; OVR on M12b; TEEP on M12b; UPD on M6, UPD-12 on M3; GPLAN mostly on M12a, with M13a's programs and M14's enclaves.
-- **Priorities.** 124 P0, 159 P1, 4 P2. The P0 tests are each entry's core promise; section 7 marks them.
+- **The current design they build on.** M3: 24; M5: 3; M6: 12; M7: 6; M8: 15; M9: 17; M11: 110; M12a: 22; M12b: 23; M13a: 19; M13b: 1; M14: 51. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; PICK mostly on M11 and M12a; TMPL mostly on M14's enclaves, where templates run; HSTR mostly on M11; IMP on M14's enclaves; OVR on M12b; TEEP on M12b; UPD on M6, UPD-12 on M3; GPLAN mostly on M12a, with M13a's programs and M14's enclaves; BW on M7's receivers, M8's burners and apps and M9's sending.
+- **Priorities.** 132 P0, 166 P1, 5 P2. The P0 tests are each entry's core promise; section 7 marks them.
 
 ## 4. What the harness needs
 
@@ -77,6 +78,7 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 | OVR-1 to OVR-10 | FakeInferenceProvider standing for SayGM and engy, set to overrun on chosen calls; the compute service's metrics endpoint and the pinned promtool; **the monitor** (new to the world), with a read-only PostgreSQL role and **a fake Slack** (new); a pseudo-terminal |
 | UPD-1 to UPD-13 | **Linux containers** with install.sh's layout and each package manager, **a stand-in for ur.io** (new) serving a test release's signed `latest.json`, sums and key statements, and sending without end where a test asks, **a stand-in GitHub release** (new), **the test release keys** (new), a test clock, a pseudo-terminal and recorded harnesses; UPD-6 also on a Mac and a Windows computer |
 | GPLAN-1 to GPLAN-10 | **a fake Antigravity CLI** (new) speaking ACP version 1 as each pinned release does, with headless mode, `agy usage --json` and the sign-in for a machine with no browser; **a fake Google sign-in page** (new); **a fake of Google's API that records addresses** (new); a recorder at Antigravity's stdio, files and network; FakeEnclaveProvider; and before each release a live leg against Antigravity with a test account |
+| BW-1 to BW-16 | **a scripted MX world** (new) that holds a transaction open from RCPT to the final dot or last `BDAT` chunk and records every reply; **fake list servers** (new) answering one-click POSTs, with redirects, failures and oversized answers, and a fake list's mail server for unsubscribes by mail; an exit of the network whose traffic a test reads; a recorder at evs, api and mxedge; and before each release a live leg sending from Gmail and Outlook test accounts to a blocked address |
 
 ## 5. Rules that bind these tests
 
@@ -90,10 +92,10 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 
 Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Each entry with tests has a patch that adds them:
 
-1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, `patch21_maildns.py`, `patch22_pick.py`, `patch23_tmpl.py`, `patch24_hstr.py`, `patch25_imp.py`, `patch26_ovr.py`, `patch27_upd.py`, `patch28_gplan.py`, in that order.
+1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, `patch21_maildns.py`, `patch22_pick.py`, `patch23_tmpl.py`, `patch24_hstr.py`, `patch25_imp.py`, `patch26_ovr.py`, `patch27_upd.py`, `patch28_gplan.py`, `patch29_bw.py`, in that order.
 2. Run each, in order, with `--into DIR` on a copy of e2e-plan. Each refuses to run before the patch it follows, a second time, or without `--into`.
 3. Run `render.py`, then `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10 at the entry's fold.
-4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 423 once all eighteen entries are folded.
+4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 439 once all nineteen entries are folded.
 5. Never run `insert.py`.
 
 ## 7. Every test
@@ -461,3 +463,24 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | [GPLAN-8](DESIGN-SECOND-PASS.md#gplan-8) | A program on the Google plan, on a schedule | P1 | second pass, on M13a | stack (the fake Antigravity) |
 | [GPLAN-9](DESIGN-SECOND-PASS.md#gplan-9) | What connecting risks, read first | P1 | second pass, on M12a | stack (the fake Antigravity) |
 | [GPLAN-10](DESIGN-SECOND-PASS.md#gplan-10) | Antigravity changes: each release checked, the least version, and the read-only fallback | P1 | second pass, on M12a | stack (recorded releases of the fake Antigravity) |
+
+### Entry 19: Block Wizard, Burner's cleanup flow (CO-110, UI-53, CO-111)
+
+| Test | What it checks | Priority | Gate and milestone | Runs on |
+|---|---|---|---|---|
+| [BW-1](DESIGN-SECOND-PASS.md#bw-1) | Block Wizard: the person starts it, sees a dozen senders, and nothing happens before Done | **P0** | second pass, on M8 | stack (hosted, store) |
+| [BW-2](DESIGN-SECOND-PASS.md#bw-2) | A blocked sender's mail is refused at RCPT, and its own server bounces it | **P0** | second pass, on M7 | stack (hosted, store); live (Gmail, Outlook test accounts) |
+| [BW-3](DESIGN-SECOND-PASS.md#bw-3) | A blocked list is refused at the message's end, and other mailboxes' copies come in a later transaction | **P0** | second pass, on M7 | stack (hosted, store) |
+| [BW-4](DESIGN-SECOND-PASS.md#bw-4) | One person's block never refuses another's mail | **P0** | second pass, on M7 | stack (hosted, store) |
+| [BW-5](DESIGN-SECOND-PASS.md#bw-5) | A block names one list, one address or a spam domain, never more | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-6](DESIGN-SECOND-PASS.md#bw-6) | The block list stays on the person's devices; receivers hold keyed tags, and no server learns a sender | **P0** | second pass, on M7 | stack (hosted, store, a recorder at evs, api and mxedge) |
+| [BW-7](DESIGN-SECOND-PASS.md#bw-7) | Every receiver gets the newest block set, a departed one's copy matches nothing, and mail in between goes to Trash | P1 | second pass, on M7 | stack (hosted, store) |
+| [BW-8](DESIGN-SECOND-PASS.md#bw-8) | One-click unsubscribe: one POST through an exit, no cookies or redirects, retried for two days | **P0** | second pass, on M8 | stack (hosted, store, fake list servers, an exit) |
+| [BW-9](DESIGN-SECOND-PASS.md#bw-9) | Unsubscribe by mail: the automatic reply from the exact address, to the URI's address alone | P1 | second pass, on M9 | stack (hosted, store, a fake list's mail server) |
+| [BW-10](DESIGN-SECOND-PASS.md#bw-10) | Spam and lists that can't prove their header get Block only, and say why | **P0** | second pass, on M8 | stack (hosted, store) |
+| [BW-11](DESIGN-SECOND-PASS.md#bw-11) | The spam detector learns each decision per sender, and never from its own guesses | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-12](DESIGN-SECOND-PASS.md#bw-12) | Wrong blocks and misses are counted apart, on the person's devices only | P2 | second pass, on M8 | stack (hosted, store, a recorder at the servers) |
+| [BW-13](DESIGN-SECOND-PASS.md#bw-13) | Mail the person needs never shows on a card | **P0** | second pass, on M8 | stack (hosted, store) |
+| [BW-14](DESIGN-SECOND-PASS.md#bw-14) | Unblock at once, and the person is told a list may need a new subscription | P1 | second pass, on M8 | stack (hosted, store, a fake list server) |
+| [BW-15](DESIGN-SECOND-PASS.md#bw-15) | A person's block is refused as a list's is, and the sheet says they'll be told | P1 | second pass, on M8 | stack (hosted, store) |
+| [BW-16](DESIGN-SECOND-PASS.md#bw-16) | No agent blocks, unblocks or unsubscribes | P1 | second pass, on M8 | stack (hosted, store, an agent in the Harness) |
