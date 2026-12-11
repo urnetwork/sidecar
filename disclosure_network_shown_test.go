@@ -140,9 +140,10 @@ func newTestNetworkDisclosureReview(t *testing.T, document bool) *testNetworkDis
 func (self *testNetworkDisclosureReview) open(id string, locale string) (*ComputeNetworkDisclosureReview, ComputeDisclosureShown) {
 	self.t.Helper()
 	identity := self.core.Identity()
+	policyVersion := self.policies.Newest().Version
 	review, list, err := self.core.CaptureNetworkDisclosureReview(self.t.Context(), identity.NetworkId, self.net.ownerMemberId,
 		identity.Generation, locale)
-	if err != nil || list.PolicyVersion != 3 {
+	if err != nil || list.PolicyVersion != policyVersion {
 		self.t.Fatalf("opening the verified review: %v", err)
 	}
 	for _, view := range list.Disclosures {
@@ -152,6 +153,59 @@ func (self *testNetworkDisclosureReview) open(id string, locale string) (*Comput
 	}
 	self.t.Fatalf("the review did not render %s", id)
 	return nil, ComputeDisclosureShown{}
+}
+
+// Presents version four on this device, independently of the network's exact config head.
+func (self *testNetworkDisclosureReview) showVersionFour() {
+	self.t.Helper()
+	document, _ := self.attest.policy(self.t, 4)
+	before := []byte("\"id\": \"inference:directtest\",\n      \"version\": 2,")
+	after := []byte("\"id\": \"inference:directtest\",\n      \"version\": 4,")
+	changed := bytes.Replace(document, before, after, 1)
+	if bytes.Equal(document, changed) {
+		self.t.Fatal("the fixture did not find the disclosure to advance")
+	}
+	signed := testAttestSign(self.t, self.attest.keys.policy, ComputePolicyNamespace, changed)
+	if _, err := self.policies.Offer(changed, signed); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Seeds a disclosure statement in one of the two head layouts. Its signature can be spoiled
+// to show that an unverified higher version does not block an authorized replacement.
+func (self *testNetworkDisclosureReview) headWithAcknowledgment(shown ComputeDisclosureShown, document, accepted bool) *ConfigHead {
+	self.t.Helper()
+	identity := self.core.Identity()
+	body := testConfigMarshal(self.t, &protocol.DisclosureAck{
+		NetworkId: identity.NetworkId.Bytes(), DisclosureId: shown.Id, Version: shown.Version,
+		Revision: shown.Revision, Locale: shown.Locale, MemberId: self.net.ownerMemberId.Bytes(),
+		SidecarId: identity.SidecarId.Bytes(), AuthPin: self.net.log.Pin(),
+	})
+	signed, err := self.core.Sign(ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, body, nil)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if !accepted {
+		signed.Signature[0] ^= 1
+	}
+	statement, err := encodeComputeDisclosureAckStatement(signed)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	path := ConfigHeadComputePath
+	if document {
+		path = ConfigHeadPolicyPath
+	}
+	head := self.ref.tip.Head
+	source, err := SetComputeBlockDisclosure(head.File(path), shown.Id, statement)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	next, err := head.WithFile(path, source)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return next
 }
 
 // Verifies the recorded acknowledgment against the same reader used for ordinary disclosure entries.
@@ -249,6 +303,9 @@ func (self *testNetworkDisclosureReviewRef) CommitConfigHead(ctx context.Context
 	if err := push.deliver(ctx, Id{}, Id{}); err != nil {
 		return err
 	}
+	if !push.extends(self.tip.Version, self.tip.Chain) {
+		return ErrConfigHeadConflict
+	}
 	self.committed = push
 	self.tip.Head, self.tip.Version, self.tip.Chain = push.Head, push.Version, push.Chain
 	return nil
@@ -326,6 +383,124 @@ func TestNetworkDisclosureReviewRefusesChangedPolicy(t *testing.T) {
 	if world.ref.prepared != 0 || world.transport.requestCount() != 0 {
 		t.Fatal("the stale policy attempted to write")
 	}
+}
+
+// A device that displays the old text cannot sign over a verified newer block-only acknowledgment.
+func TestNetworkDisclosureReviewRefusesOlderThanRecordedAck(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	world.showVersionFour()
+	newer := ComputeDisclosureShown{Id: "inference:directtest", Version: 5, Locale: "en"}
+	world.ref.tip.Head = world.headWithAcknowledgment(newer, false, true)
+	world.refuseDowngrade(newer, false)
+}
+
+// A newer acknowledgment in a pending ACL document also prevents signing the older text.
+func TestNetworkDisclosureReviewRefusesOlderThanPendingDocumentAck(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, true)
+	world.showVersionFour()
+	newer := ComputeDisclosureShown{Id: "inference:directtest", Version: 5, Locale: "en"}
+	world.ref.tip.Head = world.headWithAcknowledgment(newer, true, true)
+	world.ref.tip.Version++
+	world.ref.tip.Chain = sha256.Sum256([]byte("pending acknowledgment in ACL document"))
+	world.refuseDowngrade(newer, true)
+}
+
+// A revision in the same version must not replace the newer recorded text.
+func TestNetworkDisclosureReviewRefusesOlderRecordedRevision(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	world.showVersionFour()
+	newer := ComputeDisclosureShown{Id: "inference:directtest", Version: 4, Revision: 2, Locale: "en"}
+	world.ref.tip.Head = world.headWithAcknowledgment(newer, false, true)
+	world.refuseDowngrade(newer, false)
+}
+
+// Confirms that the refusal takes place before even the acknowledgment signature is made.
+func (self *testNetworkDisclosureReview) refuseDowngrade(newer ComputeDisclosureShown, document bool) {
+	self.t.Helper()
+	review, shown := self.open(newer.Id, "en")
+	if shown.Version != 4 {
+		self.t.Fatalf("the older displayed text version was %d", shown.Version)
+	}
+	review.actor.sign = func([]byte) (*bridge.Signed, error) {
+		self.t.Fatal("a downgrade reached the acknowledgment signer")
+		return nil, ErrDisclosureChanged
+	}
+	if pin, err := review.AckShown(self.t.Context(), shown, SidecarActConfirmed, func() bool { return true }); pin != nil || !errors.Is(err, ErrDisclosureChanged) {
+		self.t.Fatalf("confirmation of an older text returned %v, %v", pin, err)
+	}
+	if self.ref.prepared != 0 || self.ref.committed != nil || self.transport.requestCount() != 0 {
+		self.t.Fatal("the downgrade reached the config writer")
+	}
+	self.assertRecorded(newer, document)
+}
+
+// A forged higher version cannot prevent this Owner from recording the verified local text.
+func TestNetworkDisclosureReviewReplacesUnverifiedNewerAck(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	world.showVersionFour()
+	newer := ComputeDisclosureShown{Id: "inference:directtest", Version: 5, Locale: "en"}
+	world.ref.tip.Head = world.headWithAcknowledgment(newer, false, false)
+	review, shown := world.open(newer.Id, "en")
+	if _, err := review.AckShown(t.Context(), shown, SidecarActConfirmed, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	world.assertRecorded(shown, false)
+}
+
+// A newer acknowledgment may commit to the ref after the review opens and before BASE follows it.
+func TestNetworkDisclosureReviewRefusesNewerAckCommittedBeforeSigning(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	world.showVersionFour()
+	newer := ComputeDisclosureShown{Id: "inference:directtest", Version: 5, Locale: "en"}
+	review, shown := world.open(newer.Id, "en")
+	if shown.Version != 4 {
+		t.Fatalf("the older displayed text version was %d", shown.Version)
+	}
+	base := world.net.log.State().Base()
+	world.ref.tip.Head = world.headWithAcknowledgment(newer, false, true)
+	world.ref.tip.Version++
+	world.ref.tip.Chain = sha256.Sum256([]byte("newer acknowledgment commits before confirmation"))
+	if err := review.Current(t.Context()); err != nil {
+		t.Fatalf("the review's enrollment and BASE must still look current: %v", err)
+	}
+	acknowledgmentSignatures := 0
+	sign := review.actor.sign
+	review.actor.sign = func(body []byte) (*bridge.Signed, error) {
+		acknowledgmentSignatures++
+		return sign(body)
+	}
+	pin, err := review.AckShown(t.Context(), shown, SidecarActConfirmed, func() bool { return true })
+	if acknowledgmentSignatures != 0 {
+		t.Errorf("the stale acknowledgment reached its signer %d times", acknowledgmentSignatures)
+	}
+	if pin != nil || !errors.Is(err, ErrDisclosureChanged) {
+		t.Errorf("confirmation on a moved ref returned %v, %v", pin, err)
+	}
+	if world.ref.prepared != 0 || world.ref.committed != nil || world.transport.requestCount() != 0 || world.net.log.State().Base() != base {
+		t.Fatal("the stale acknowledgment prepared an edit or changed the verified BASE")
+	}
+	world.assertRecorded(newer, false)
+}
+
+// The signed exact-head comparison preserves an acknowledgment that wins the ref while an earlier push starts.
+func TestNetworkDisclosureReviewKeepsNewerAckCommittedAtPush(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	world.showVersionFour()
+	newer := ComputeDisclosureShown{Id: "inference:directtest", Version: 5, Locale: "en"}
+	review, shown := world.open(newer.Id, "en")
+	rival := world.headWithAcknowledgment(newer, false, true)
+	world.ref.beforeSend = func() {
+		world.ref.tip.Head = rival
+		world.ref.tip.Version++
+		world.ref.tip.Chain = sha256.Sum256([]byte("newer acknowledgment wins the ref"))
+	}
+	if _, err := review.AckShown(t.Context(), shown, SidecarActConfirmed, func() bool { return true }); !errors.Is(err, ErrNetworkDisclosureUnconfirmed) {
+		t.Fatalf("the concurrent exact commit returned %v", err)
+	}
+	if world.ref.prepared != 1 || world.ref.committed != nil || world.transport.requestCount() != 0 {
+		t.Fatal("the old acknowledgment overrode the ref")
+	}
+	world.assertRecorded(newer, false)
 }
 
 // Losing the committed enrollment at the EVS admission edge cannot record the signed edit.

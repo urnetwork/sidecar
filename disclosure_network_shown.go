@@ -181,7 +181,52 @@ func (self *ComputeNetworkDisclosureReview) AckShown(ctx context.Context, shown 
 	if err := check(); err != nil {
 		return nil, err
 	}
+	if err := self.checkRecordedDisclosure(shown); err != nil {
+		return nil, err
+	}
 	return self.ackWithWriterLock(ctx, shown, check)
+}
+
+// Refuses to replace a verified newer acknowledgment with this device's older text. The
+// opening ref can already contain a pending config edit, so read the exact head the writer
+// will compare and save against, including when the verified base has not followed it yet.
+func (self *ComputeNetworkDisclosureReview) checkRecordedDisclosure(shown ComputeDisclosureShown) error {
+	head := self.actor.tip.Head
+	document, err := head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return err
+	}
+	var block *AclComputeBlock
+	if document == nil {
+		record, err := head.ReadFile(ConfigHeadComputePath)
+		if err != nil || record == nil {
+			return err
+		}
+		block, err = ParseAclComputeRecord(record)
+		if err != nil {
+			return err
+		}
+	} else {
+		policy, err := ParseAclPolicy(document)
+		if err != nil {
+			return err
+		}
+		block = policy.Compute
+	}
+	if block == nil {
+		return nil
+	}
+	for _, entry := range block.Disclosures {
+		if entry.Id == shown.Id {
+			recorded := computeNetworkDisclosureJudge(self.actor.view, entry, self.actor.registry.Settings())
+			if recorded.Taken && (recorded.Version > shown.Version ||
+				(recorded.Version == shown.Version && recorded.Revision > shown.Revision)) {
+				return fmt.Errorf("%w: the network already acknowledged version %d revision %d", ErrDisclosureChanged, recorded.Version, recorded.Revision)
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // Uses a private copy of the writer's arguments while holding the original writer's publication lock.
@@ -216,6 +261,17 @@ func (self *ComputeNetworkDisclosureReview) ackWithWriterLock(ctx context.Contex
 	actor.writer = scoped
 	actor.now = self.scope.host.clock.Now()
 	actor.sign = func(body []byte) (*bridge.Signed, error) {
+		// A push can advance the ref before its BASE reaches the enrollment's verified config.
+		if err := check(); err != nil {
+			return nil, err
+		}
+		head, version, chain, err := writer.args.Heads.CurrentConfigHead(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if head == nil || version != actor.tip.Version || chain != actor.tip.Chain {
+			return nil, fmt.Errorf("%w: the reviewed config head changed", ErrDisclosureChanged)
+		}
 		return signNetworkDisclosureAs(identity, check, ComputeDisclosureAckPurpose, bridge.SignedType_SIGNED_DISCLOSURE_ACK, func() (*bridge.Signed, error) {
 			return self.actor.sign(body)
 		})
