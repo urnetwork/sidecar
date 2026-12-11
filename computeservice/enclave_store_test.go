@@ -17,7 +17,7 @@ import (
 // Grants the snapshot fixture as the store's database.
 type testEnclaveWindowEnv struct {
 	operator.Env
-	db *testEnclaveWindowDb
+	db operator.Db
 }
 
 func (self *testEnclaveWindowEnv) Db() (operator.Db, error) {
