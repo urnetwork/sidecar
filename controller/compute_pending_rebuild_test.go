@@ -83,7 +83,10 @@ func TestComputePendingRebuildUsesDurableIntervalClaims(t *testing.T) {
 		key := pendingRebuildHex(interval.OpKey)
 		row := env.sql.rows[interval.OpKey]
 		if state == 0 {
-			env.sql.bookedCharge = []any{interval.OpKey, request.Source.NetworkId, int16(model.ComputeChargeKindEnclaveRun), interval.StartTime}
+			env.sql.bookedInterval = &model.ComputeCharge{
+				ChargeId: interval.OpKey, NetworkId: request.Source.NetworkId, Kind: model.ComputeChargeKindEnclaveRun,
+				StartTime: interval.StartTime, AmountNanoUsd: 600,
+			}
 			delete(env.sql.rows, interval.OpKey)
 		} else {
 			row[3] = int16(state)
@@ -329,7 +332,8 @@ func TestComputeLateRebuildCannotUndoIntervalVoidOrBooking(t *testing.T) {
 			row[3] = int16(model.ComputeOpStateApplied)
 			env.sql.account = []any{int64(2), int64(5400), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
 			op := &model.ComputeOp{OpKey: interval.OpKey, NetworkId: request.Source.NetworkId, State: model.ComputeOpStateApplied,
-				Kind: model.ComputeChargeKindEnclaveRun, StartTime: interval.StartTime, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: 600}}
+				Kind: model.ComputeChargeKindEnclaveRun, SubjectRef: request.Source.EnclaveId, EnclaveId: &request.Source.EnclaveId,
+				StartTime: interval.StartTime, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: 600}}
 			if err := computeBookDrop(env, ctx, settings, request.Source.NetworkId, []*model.ComputeOp{op}, env.clock.now); err != nil {
 				t.Fatal(err)
 			}
@@ -344,8 +348,23 @@ func TestComputeLateRebuildCannotUndoIntervalVoidOrBooking(t *testing.T) {
 
 func TestComputeAdmissionRebuildsAfterConfirmedIntervalBooking(t *testing.T) {
 	ctx := context.Background()
-	for _, lostReply := range []bool{false, true} {
+	cases := []struct {
+		chargeEvidence string
+		lostReply      bool
+		amount         int64
+		expectHeld     bool
+	}{
+		{chargeEvidence: "matches", amount: 600},
+		{chargeEvidence: "expired", lostReply: true, amount: 600},
+		{chargeEvidence: "matches", amount: 0},
+		{chargeEvidence: "wrong-network", amount: 600, expectHeld: true},
+		{chargeEvidence: "wrong-kind", amount: 600, expectHeld: true},
+		{chargeEvidence: "refund", amount: 600, expectHeld: true},
+		{chargeEvidence: "missing", amount: 600, expectHeld: true},
+	}
+	for _, test := range cases {
 		env, settings, request := newTestPendingRebuild()
+		source := request.Source
 		interval, err := ComputeHoldInterval(env, ctx, settings, request)
 		if err != nil || interval == nil || !interval.Admitted || interval.IntervalRowPending {
 			t.Fatalf("could not confirm the durable interval: %+v, %v", interval, err)
@@ -354,42 +373,108 @@ func TestComputeAdmissionRebuildsAfterConfirmedIntervalBooking(t *testing.T) {
 		if hold := env.projection.holds[key]; !strings.HasPrefix(hold, "c|") || strings.Split(hold, "|")[4] == strconv.FormatInt(interval.StartTime.UnixMilli(), 10) {
 			t.Fatalf("expected a confirmed hold with Redis time: %q", hold)
 		}
-		testDelayPendingRebuildPublish(t, env, settings, request.Source.NetworkId)
+		testDelayPendingRebuildPublish(t, env, settings, source.NetworkId)
 
 		// The booking transaction has committed. Its drop uses the committed account and deletes the applied row.
+		settled := int64(6000) - test.amount
 		env.sql.rows[interval.OpKey][3] = int16(model.ComputeOpStateApplied)
-		env.sql.account = []any{int64(2), int64(5400), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
-		op := &model.ComputeOp{OpKey: interval.OpKey, NetworkId: request.Source.NetworkId, State: model.ComputeOpStateApplied,
-			Kind: model.ComputeChargeKindEnclaveRun, StartTime: interval.StartTime, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: 600}}
-		env.projection.loseDropReply = lostReply
-		err = computeBookDrop(env, ctx, settings, request.Source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
-		if lostReply {
+		env.sql.account = []any{int64(2), settled, int64(0), int16(model.ComputeAccountStateActive), int64(0)}
+		op := &model.ComputeOp{OpKey: interval.OpKey, NetworkId: source.NetworkId, State: model.ComputeOpStateApplied,
+			Kind: model.ComputeChargeKindEnclaveRun, SubjectRef: source.EnclaveId, EnclaveId: &source.EnclaveId,
+			StartTime: interval.StartTime, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: test.amount}}
+		env.projection.loseDropReply = test.lostReply
+		err = computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
+		if test.lostReply {
 			if !errors.Is(err, context.DeadlineExceeded) || env.sql.rows[interval.OpKey] == nil || env.projection.holds[key] != "" {
 				t.Fatalf("unacknowledged drop did not preserve its retry row: %v, row %v", err, env.sql.rows[interval.OpKey])
 			}
-			err = computeBookDrop(env, ctx, settings, request.Source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
+			err = computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
 		}
 		if err != nil || env.sql.rows[interval.OpKey] != nil || env.projection.holds[key] != "" {
 			t.Fatalf("committed booking was not dropped: %v, row %v", err, env.sql.rows[interval.OpKey])
 		}
-		env.clock.now = interval.StartTime.Add(settings.ChargeRetention + time.Second)
-
-		call := testPendingRebuildCall(settings, request.Source.NetworkId)
-		answer, err := ComputeHold(env, ctx, settings, call)
-		if err != nil || answer == nil || !answer.Admitted || env.projection.publishes != 1 || env.projection.mark != "" ||
-			env.projection.holds[key] != "" || env.projection.available() != 4400 {
-			t.Fatalf("lost reply %v: booking proof failed to reconcile admission: %+v, %v, projection %+v",
-				lostReply, answer, err, env.projection)
+		charge := &model.ComputeCharge{ChargeId: interval.OpKey, NetworkId: source.NetworkId, Kind: model.ComputeChargeKindEnclaveRun,
+			StartTime: interval.StartTime, AmountNanoUsd: test.amount}
+		switch test.chargeEvidence {
+		case "wrong-network":
+			charge.NetworkId = testOpKeyId(0x70)
+		case "wrong-kind":
+			charge.Kind = model.ComputeChargeKindInference
+		case "refund":
+			charge.AmountNanoUsd = -test.amount
+		case "expired":
+			env.clock.now = interval.StartTime.Add(settings.ChargeRetention + time.Second)
+			charge = nil
+		case "missing":
+			charge = nil
 		}
+		env.sql.bookedInterval = charge
+
+		call := testPendingRebuildCall(settings, source.NetworkId)
+		answer, err := ComputeHold(env, ctx, settings, call)
+		if err != nil || answer == nil {
+			t.Fatalf("%s: normal admission failed to answer: %+v, %v", test.chargeEvidence, answer, err)
+		}
+		if test.expectHeld {
+			if answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalHeld ||
+				env.projection.publishes != 0 || env.projection.mark == "" {
+				t.Fatalf("%s: admission discarded unresolved receipt evidence: %+v, projection %+v", test.chargeEvidence, answer, env.projection)
+			}
+		} else if !answer.Admitted || env.projection.publishes != 1 || env.projection.mark != "" ||
+			env.projection.holds[key] != "" || env.projection.available() != settled-1000 {
+			t.Fatalf("%s: booking proof failed to reconcile admission: %+v, projection %+v", test.chargeEvidence, answer, env.projection)
+		}
+	}
+}
+
+func TestComputeBookedEnclaveRefundUpdatesProjectionAtWallClockTime(t *testing.T) {
+	ctx := context.Background()
+	env, settings, request := newTestPendingRebuild()
+	source := request.Source
+	chargeId, start, err := computeEnclaveIntervalKey(settings, source, request.At)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := start.Add(settings.EnclaveInterval)
+	env.sql.bookedCharge = []any{
+		chargeId, source.NetworkId, int16(model.ComputeChargeKindEnclaveRun), source.EnclaveId,
+		source.SidecarId, (*operator.Id)(nil), source.MemberId, &source.EnclaveId, &source.CatalogId,
+		source.Provider, `{"seconds":600}`, int64(6000), int64(0), int64(0), int64(0), start, end, end,
+	}
+	env.clock.now = end.Add(time.Second)
+
+	refund, err := ComputeRefundCharge(env, ctx, settings, &ComputeRefundChargeRequest{
+		NetworkId: &source.NetworkId, ChargeId: chargeId, AmountNanoUsd: 500,
+	})
+	if err != nil || refund == nil || refund.Write == nil || !refund.Write.Written ||
+		!refund.Write.StartTime.Equal(env.clock.now) || refund.Write.Outcome.AmountNanoUsd != -500 {
+		t.Fatalf("could not write the off-grid refund: %+v, %v", refund, err)
+	}
+	key := ComputeOpKeyForRefund(chargeId)
+	env.sql.rows[key][3] = int16(model.ComputeOpStateApplied)
+	env.sql.account = []any{int64(2), int64(6500), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
+	op, err := model.ComputeOpGet(env, ctx, source.NetworkId, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := computeBookDrop(env, ctx, settings, source.NetworkId, []*model.ComputeOp{op}, env.clock.now); err != nil {
+		t.Fatalf("committed refund failed to reach the projection: %v", err)
+	}
+	if env.sql.rows[key] == nil || env.projection.version != "2" || env.projection.available() != 6500 || env.projection.mark != "" {
+		t.Fatalf("refund cleanup or account projection differed: row %v, projection %+v", env.sql.rows[key], env.projection)
 	}
 }
 
 func TestComputeAdmissionRebuildsAfterAgedIntervalVoidCleanup(t *testing.T) {
 	ctx := context.Background()
-	for _, pending := range []bool{false, true} {
+	cases := []struct {
+		pending      bool
+		bookedCharge bool
+	}{{}, {pending: true}, {pending: true, bookedCharge: true}}
+	for _, test := range cases {
 		env, settings, request := newTestPendingRebuild()
 		var interval *ComputeIntervalHoldAnswer
-		if pending {
+		if test.pending {
 			interval = testHoldWithUnknownRow(t, env, settings, request, true)
 		} else {
 			var err error
@@ -410,12 +495,23 @@ func TestComputeAdmissionRebuildsAfterAgedIntervalVoidCleanup(t *testing.T) {
 			t.Fatalf("void cleanup: %+v, %v, row %v", result, err, env.sql.rows[interval.OpKey])
 		}
 
+		if test.bookedCharge {
+			env.sql.bookedInterval = &model.ComputeCharge{ChargeId: interval.OpKey, NetworkId: request.Source.NetworkId,
+				Kind: model.ComputeChargeKindEnclaveRun, StartTime: interval.StartTime, AmountNanoUsd: 600}
+		}
 		call := testPendingRebuildCall(settings, request.Source.NetworkId)
 		answer, err := ComputeHold(env, ctx, settings, call)
-		if err != nil || answer == nil || !answer.Admitted || env.projection.publishes != 1 || env.projection.mark != "" ||
+		if err != nil || answer == nil {
+			t.Fatalf("normal admission failed to answer: %+v, %v", answer, err)
+		}
+		if test.bookedCharge {
+			if answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalHeld ||
+				env.projection.publishes != 0 || env.projection.mark == "" {
+				t.Fatalf("void receipt bypassed a conflicting booked charge: %+v, projection %+v", answer, env.projection)
+			}
+		} else if !answer.Admitted || env.projection.publishes != 1 || env.projection.mark != "" ||
 			env.projection.holds[key] != "" || env.projection.available() != 5000 {
-			t.Fatalf("pending %v: void proof failed to reconcile admission: %+v, %v, projection %+v",
-				pending, answer, err, env.projection)
+			t.Fatalf("pending %v: void proof failed to reconcile admission: %+v, projection %+v", test.pending, answer, env.projection)
 		}
 	}
 }
@@ -518,6 +614,7 @@ func testHoldWithUnknownRow(t *testing.T, env *testPendingRebuildEnv, settings *
 
 type testPendingRebuildDb struct {
 	*testEnclaveStore
+	bookedInterval *model.ComputeCharge
 }
 
 func (self *testPendingRebuildDb) Tx(ctx context.Context, callback func(operator.DbTx) error, options ...operator.DbOption) error {
@@ -540,10 +637,10 @@ func (self *testPendingRebuildDb) Query(ctx context.Context, query string, args 
 			}
 		}
 	case strings.Contains(query, "JOIN compute_charge AS charge") && strings.Contains(query, "charge.start_time = requested.start_time"):
-		if claim := self.bookedCharge; claim != nil {
+		if charge := self.bookedInterval; charge != nil {
 			for i, key := range args[0].([]string) {
-				if key == claim[0].(operator.Id).String() && args[1].([]string)[i] == claim[3].(time.Time).Format(time.RFC3339Nano) {
-					rows.values = append(rows.values, claim[:3])
+				if key == charge.ChargeId.String() && args[1].([]string)[i] == charge.StartTime.Format(time.RFC3339Nano) {
+					rows.values = append(rows.values, []any{charge.ChargeId, charge.NetworkId, int16(charge.Kind), charge.AmountNanoUsd})
 				}
 			}
 		}

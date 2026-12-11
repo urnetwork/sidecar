@@ -394,9 +394,13 @@ func computeBookDrop(env operator.Env, ctx context.Context, settings *model.Comp
 		if op.Outcome != nil {
 			amount = max(op.Outcome.AmountNanoUsd, 0)
 		}
+		kept := model.ComputeOpKeptOnceBooked(op)
 		drop := &model.ComputeDropOp{OpKey: op.OpKey, AmountNanoUsd: amount}
-		if op.Kind == model.ComputeChargeKindEnclaveRun {
-			if op.NetworkId != networkId || op.StartTime.IsZero() ||
+		// Refunds carry the service's kind and their own booking time. Only an interval's debit or zero outcome
+		// supplies a grid start for its reservation.
+		if op.Kind == model.ComputeChargeKindEnclaveRun && !kept {
+			if op.NetworkId != networkId || op.StartTime.IsZero() || op.Outcome == nil ||
+				op.EnclaveId == nil || *op.EnclaveId != op.SubjectRef ||
 				(op.State != model.ComputeOpStateApplied && op.State != model.ComputeOpStateSettled) {
 				return fmt.Errorf("%w: the booking needs its exact interval operation", model.ErrComputeOpArgs)
 			}
@@ -408,7 +412,7 @@ func computeBookDrop(env operator.Env, ctx context.Context, settings *model.Comp
 				subjectIds = append(subjectIds, subjectId)
 			}
 		}
-		if !model.ComputeOpKeptOnceBooked(op) {
+		if !kept {
 			deleteKeys = append(deleteKeys, op.OpKey)
 		}
 	}

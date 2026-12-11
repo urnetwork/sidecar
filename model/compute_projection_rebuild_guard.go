@@ -270,10 +270,7 @@ func ComputeRebuildPendingIntervalsInTx(env operator.Env, ctx context.Context, t
 		for _, interval := range batch {
 			op := byKey[interval.opKey]
 			if op == nil {
-				if interval.terminal.Valid() {
-					continue
-				}
-				if !interval.pending {
+				if !interval.pending && !interval.terminal.Valid() {
 					return fmt.Errorf("%w: a confirmed enclave interval has no operation claim", ErrComputeRebuildHeld)
 				}
 				check = append(check, interval)
@@ -283,8 +280,11 @@ func ComputeRebuildPendingIntervalsInTx(env operator.Env, ctx context.Context, t
 			if op.NetworkId != generation.networkId || op.Kind != ComputeChargeKindEnclaveRun || !op.State.Valid() ||
 				grid <= 0 || op.StartTime.UnixMilli() <= 0 || op.StartTime.UnixMilli()%grid != 0 ||
 				op.StartTime.Nanosecond()%int(time.Millisecond) != 0 || (!interval.start.IsZero() && !op.StartTime.Equal(interval.start)) ||
-				(interval.terminal.Valid() && interval.terminal != op.State) {
+				(op.Outcome != nil && op.Outcome.AmountNanoUsd < 0) || (interval.terminal.Valid() && interval.terminal != op.State) {
 				return fmt.Errorf("%w: a durable operation differs from its interval hold", ErrComputeRebuildHeld)
+			}
+			if interval.terminal.Valid() {
+				check = append(check, interval)
 			}
 		}
 		booked, err := computeRebuildBookedIntervals(ctx, tx, generation.networkId, check)
@@ -292,13 +292,24 @@ func ComputeRebuildPendingIntervalsInTx(env operator.Env, ctx context.Context, t
 			return err
 		}
 		for _, interval := range check {
-			if booked[interval.opKey] {
+			hasCharge := booked[interval.opKey]
+			pastRetention := settings.ChargeRetention > 0 && interval.start.Before(now.Add(-settings.ChargeRetention))
+			if interval.terminal.Valid() {
+				if interval.terminal == ComputeOpStateVoid && hasCharge {
+					return fmt.Errorf("%w: a canceled interval has a booked charge", ErrComputeRebuildHeld)
+				}
+				if !hasCharge && byKey[interval.opKey] == nil && !pastRetention {
+					return fmt.Errorf("%w: a terminal receipt lacks retained SQL evidence", ErrComputeRebuildHeld)
+				}
+				continue
+			}
+			if hasCharge {
 				continue
 			}
 			if !interval.present {
 				return fmt.Errorf("%w: missing pending interval lacks a durable claim", ErrComputeRebuildHeld)
 			}
-			if settings.ChargeRetention <= 0 || interval.start.Before(now.Add(-settings.ChargeRetention)) {
+			if settings.ChargeRetention <= 0 || pastRetention {
 				return fmt.Errorf("%w: an aged pending interval lacks a terminal claim", ErrComputeRebuildHeld)
 			}
 			keep[interval.opKey] = true
@@ -353,7 +364,7 @@ func computeRebuildBookedIntervals(ctx context.Context, tx operator.DbTx, networ
 		starts = append(starts, interval.start.Format(time.RFC3339Nano))
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT charge.charge_id, charge.network_id, charge.kind
+		SELECT charge.charge_id, charge.network_id, charge.kind, charge.amount_nano_usd
 		FROM unnest($1::uuid[], $2::timestamptz[]) AS requested(op_key, start_time)
 		JOIN compute_charge AS charge ON charge.charge_id = requested.op_key AND charge.start_time = requested.start_time
 	`, computeIdTexts(keys), starts)
@@ -365,11 +376,12 @@ func computeRebuildBookedIntervals(ctx context.Context, tx operator.DbTx, networ
 	for rows.Next() {
 		var opKey, chargeNetworkId operator.Id
 		var kind int16
-		if err := rows.Scan(&opKey, &chargeNetworkId, &kind); err != nil {
+		var amount int64
+		if err := rows.Scan(&opKey, &chargeNetworkId, &kind, &amount); err != nil {
 			return nil, err
 		}
-		if chargeNetworkId != networkId || ComputeChargeKind(kind) != ComputeChargeKindEnclaveRun {
-			return nil, fmt.Errorf("%w: a booked charge differs from its pending interval", ErrComputeRebuildHeld)
+		if chargeNetworkId != networkId || ComputeChargeKind(kind) != ComputeChargeKindEnclaveRun || amount < 0 {
+			return nil, fmt.Errorf("%w: a booked charge differs from its interval witness", ErrComputeRebuildHeld)
 		}
 		booked[opKey] = true
 	}
