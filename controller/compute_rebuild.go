@@ -74,9 +74,16 @@ func ComputeRebuild(env operator.Env, ctx context.Context, settings *model.Compu
 		if projection.Present && !projection.Marked {
 			return nil
 		}
+		generation, err := model.ComputeProjectionBeginRebuild(env, ctx, settings, networkId)
+		if err != nil {
+			return err
+		}
 		now := clock.Now()
 		ops, err := model.ComputeRebuildOpsInTx(env, ctx, tx, networkId)
 		if err != nil {
+			return err
+		}
+		if err := model.ComputeRebuildPendingIntervalsInTx(env, ctx, tx, settings, generation, ops, now); err != nil {
 			return err
 		}
 		account, err := model.ComputeAccountProjectionInTx(env, ctx, tx, networkId, now)
@@ -91,6 +98,7 @@ func ComputeRebuild(env operator.Env, ctx context.Context, settings *model.Compu
 		if err != nil {
 			return err
 		}
+		snapshot.RebuildGeneration = generation
 		raises, err := model.ComputeBudgetRaisesInForceInTx(env, ctx, tx, networkId, now)
 		if err != nil {
 			return err

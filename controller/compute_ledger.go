@@ -630,8 +630,30 @@ func ComputeRelease(env operator.Env, ctx context.Context, settings *model.Compu
 	}
 	// the row is void, so nothing is booked for it whatever the script does; where Redis does not answer, the hold is
 	// dropped by a later release, or by a rebuild, which reads no void row
-	model.ComputeProjectionVoid(env, ctx, settings, networkId, opKey, moved.Op.SubjectIds())
+	computeProjectOpVoid(env, ctx, settings, moved.Op)
 	return ComputeReleaseReleased, nil
+}
+
+// Drops an operation's reservation after its void row stands. An interval release follows any rebuild that
+// captured the earlier open row, before recovery can clear its retry marker.
+func computeProjectOpVoid(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, op *model.ComputeOp) (model.ComputeScriptOutcome, error) {
+	if op.Kind != model.ComputeChargeKindEnclaveRun {
+		return model.ComputeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds())
+	}
+	db, err := env.Db()
+	if err != nil {
+		return "", err
+	}
+	var outcome model.ComputeScriptOutcome
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		if err := model.ComputeFenceInTx(env, ctx, tx, op.NetworkId); err != nil {
+			return err
+		}
+		var err error
+		outcome, err = model.ComputeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds())
+		return err
+	}, operator.DbIsolationReadCommitted)
+	return outcome, err
 }
 
 // One operation written already settled (§9.7): a host egress hour, a refund or a support adjustment.

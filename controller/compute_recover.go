@@ -162,8 +162,12 @@ func ComputeRecover(env operator.Env, ctx context.Context, settings *model.Compu
 		if released[op.OpKey] {
 			continue
 		}
-		outcome, err := model.ComputeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds())
-		if err != nil || (op.Kind == model.ComputeChargeKindEnclaveRun && outcome == model.ComputeScriptSettled) {
+		outcome, err := computeProjectOpVoid(env, ctx, settings, op)
+		if err != nil {
+			continue
+		}
+		if op.Kind == model.ComputeChargeKindEnclaveRun &&
+			outcome != model.ComputeScriptVoid && outcome != model.ComputeScriptDropped && outcome != model.ComputeScriptAbsent {
 			continue
 		}
 		reconciled = append(reconciled, op.OpKey)

@@ -119,8 +119,14 @@ func computeIntervalRetentionCheck(env operator.Env, settings *model.ComputeLedg
 // Confirms the same amount the row records. Only a durable row being read under the network fence can restore
 // a missing or changed reservation.
 func computeIntervalConfirm(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, mode model.ComputeIntervalHoldMode, op *model.ComputeOp, restore, pending bool) *ComputeHoldAnswer {
+	var outcome model.ComputeScriptOutcome
+	var err error
 	testHookBarrier("compute_ledger.confirm.before", op.OpKey.String())
-	outcome, err := model.ComputeProjectionConfirmInterval(env, ctx, settings, op.NetworkId, op.OpKey, mode, op.ReserveNanoUsd, restore)
+	if pending {
+		outcome, err = model.ComputeProjectionConfirmPendingInterval(env, ctx, settings, op.NetworkId, op.OpKey, op.ReserveNanoUsd, op.StartTime)
+	} else {
+		outcome, err = model.ComputeProjectionConfirmInterval(env, ctx, settings, op.NetworkId, op.OpKey, mode, op.ReserveNanoUsd, restore)
+	}
 	testHookBarrier("compute_ledger.confirm.after", op.OpKey.String())
 	if err != nil {
 		return computeHoldRefused(op.OpKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry})
@@ -179,8 +185,8 @@ func computeIntervalClaimAnswer(env operator.Env, ctx context.Context, settings 
 	}
 	switch claim.State {
 	case model.ComputeOpStateVoid:
-		outcome, err := model.ComputeProjectionVoid(env, ctx, settings, claim.NetworkId, claim.OpKey, claim.SubjectIds())
-		if err != nil || outcome == model.ComputeScriptSettled {
+		outcome, err := computeProjectOpVoid(env, ctx, settings, claim)
+		if err != nil || (outcome != model.ComputeScriptVoid && outcome != model.ComputeScriptDropped && outcome != model.ComputeScriptAbsent) {
 			return refused
 		}
 	case model.ComputeOpStateApplied:
@@ -335,7 +341,7 @@ func ComputeReleaseInterval(env operator.Env, ctx context.Context, settings *mod
 		}
 	}
 	// A cancellation may win before the admission writes its row. Any reservation it made is still tentative.
-	model.ComputeProjectionVoid(env, ctx, settings, source.NetworkId, opKey, op.SubjectIds())
+	computeProjectOpVoid(env, ctx, settings, op)
 	return ComputeReleaseReleased, nil
 }
 

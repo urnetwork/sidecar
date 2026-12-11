@@ -91,10 +91,12 @@ var (
 		Name: "compute-projection-search-clause",
 		Source: computeHoldPrelude + `
 if not cmp_present() then
+	cmp_invalidate_rebuild()
 	return {'absent'}
 end
 local version = cmp_int(ARGV[1], 'the clause version')
 if cmp_get(1, 'search_clause') < version then
+	cmp_invalidate_rebuild()
 	redis.call('HSET', KEYS[1], 'search_clause', cmp_str(version))
 end
 return {'set'}

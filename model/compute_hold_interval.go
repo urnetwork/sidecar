@@ -85,8 +85,12 @@ local kind = ARGV[2]
 local amount = cmp_int(ARGV[3], 'the interval amount')
 local running = ARGV[4] == 'running'
 local restore = ARGV[5] == '1'
+local pending_start = cmp_int(ARGV[8], 'the pending interval start')
 local now = cmp_now()
 if not cmp_admits() then
+	if pending_start == 0 then
+		cmp_invalidate_rebuild()
+	end
 	return {'absent'}
 end
 cmp_sweep(now, cmp_int(ARGV[6], 'the unconfirmed age'), cmp_int(ARGV[7], 'the memo ttl'))
@@ -102,23 +106,34 @@ if memo == 'v' then
 end
 local current = 0
 local taken = now
+local hold_state = 'u'
 local value = redis.call('HGET', KEYS[1], 'h:' .. op)
 if value then
 	local hold = cmp_hold_parse(value)
-	if hold.kind ~= kind or hold.costliest or #hold.lines ~= 0 or hold.amount ~= hold.reserve then
+	if hold.kind ~= kind or hold.costliest or #hold.lines ~= 0 or hold.amount ~= hold.reserve
+		or (hold.state ~= 'u' and hold.state ~= 'c' and hold.state ~= 'p') then
 		return error('compute: the reservation is not an interval')
 	end
 	current = hold.amount
 	taken = hold.time
+	hold_state = hold.state
+	if hold_state == 'p' and pending_start > 0 and taken ~= pending_start then
+		return {'absent'}
+	end
 end
 if not restore and current ~= amount then
 	return {'absent'}
 end
 local state = cmp_get(1, 'state')
 local room = cmp_get(1, 'settled') - cmp_get(1, 'unsettled') + cmp_get(1, 'floor') - cmp_get(1, 'holds') + current
+local confirmed_state = 'c'
+if pending_start > 0 and hold_state ~= 'c' then
+	confirmed_state = 'p'
+	taken = pending_start
+end
 cmp_add(1, 'holds', amount - current)
 redis.call('HSET', KEYS[1], 'h:' .. op, cmp_hold_format({
-	state = 'c', kind = kind, amount = amount, reserve = amount, time = taken, lines = {}
+	state = confirmed_state, kind = kind, amount = amount, reserve = amount, time = taken, lines = {}
 }))
 redis.call('ZREM', KEYS[2], op)
 if memo then
@@ -131,8 +146,22 @@ return {'confirmed'}
 `,
 }
 
-// Confirms an interval reservation, with restoration available to the caller holding the SQL fence for its open row.
+// Confirms an interval reservation. A durable open row can restore its hold under the SQL fence.
 func ComputeProjectionConfirmInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool) (ComputeScriptOutcome, error) {
+	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, mode, amount, restore, 0)
+}
+
+// Confirms a running interval whose SQL commit could not be verified, preserving its grid start across a rebuild.
+func ComputeProjectionConfirmPendingInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, amount int64, start time.Time) (ComputeScriptOutcome, error) {
+	grid := settings.EnclaveInterval.Milliseconds()
+	millis := start.UnixMilli()
+	if grid <= 0 || millis <= 0 || computeLuaMaxExactInteger < millis || millis%grid != 0 || start.Nanosecond()%int(time.Millisecond) != 0 {
+		return "", fmt.Errorf("%w: a pending hold needs its running interval's grid start", ErrComputeProjectionArgs)
+	}
+	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, ComputeIntervalHoldRunning, amount, false, millis)
+}
+
+func computeProjectionConfirmInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool, pendingMillis int64) (ComputeScriptOutcome, error) {
 	if mode != ComputeIntervalHoldRequested && mode != ComputeIntervalHoldRunning {
 		return "", ErrComputeHoldPathUnbuilt
 	}
@@ -156,6 +185,7 @@ func ComputeProjectionConfirmInterval(env operator.Env, ctx context.Context, set
 			restoreArg,
 			computeMillis(settings.UnconfirmedHoldMaxAge),
 			computeMillis(settings.ProjectionMemoTtl),
+			strconv.FormatInt(pendingMillis, 10),
 		})
 	if err != nil {
 		return "", err

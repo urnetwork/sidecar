@@ -748,6 +748,8 @@ type ComputeProjectionSnapshot struct {
 	// The compute terms' web search clause's version the network accepted (compute_terms, §21.9), which the broker
 	// admits a search under; zero for none (BAL-M13-03).
 	SearchClauseVersion int64
+	// Ownership and evidence checked under the network fence. Nil initializes an absent hash.
+	RebuildGeneration *ComputeProjectionRebuildGeneration
 }
 
 // Writes snapshot's projection whole and clears the mark (§9.7): every counter the projection listed is deleted with
@@ -833,6 +835,11 @@ func ComputeProjectionRebuild(env operator.Env, ctx context.Context, settings *C
 		return err
 	}
 	args = append(args, strconv.FormatInt(snapshot.SearchClauseVersion, 10))
+	guard, err := computeRebuildGuardArgs(snapshot)
+	if err != nil {
+		return err
+	}
+	args = append(args, guard...)
 	// the subjects the projection listed, whose counters go with it
 	key := ComputeProjectionKey(snapshot.NetworkId)
 	fieldValues, err := redis.HashGetAll(ctx, key)
@@ -860,6 +867,9 @@ func ComputeProjectionRebuild(env operator.Env, ctx context.Context, settings *C
 	values, err := computeReplyStrings(reply)
 	if err != nil {
 		return err
+	}
+	if len(values) == 1 && values[0] == "held" {
+		return ErrComputeRebuildHeld
 	}
 	if len(values) != 1 || values[0] != "rebuilt" {
 		return fmt.Errorf("%w: %v", ErrComputeProjectionReply, values)
