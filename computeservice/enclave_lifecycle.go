@@ -5,6 +5,7 @@ package computeservice
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -156,27 +157,51 @@ func (self *EnclaveOrchestrator) cleanup(ctx context.Context, lease *enclaveLeas
 // Removes an expired batch of already-removed incarnations and their events.
 func (self *EnclaveOrchestrator) SweepRemoved(ctx context.Context) (int64, error) {
 	before := self.clock.Now().UTC().Add(-self.settings.RemovedRetention)
-	refs, err := self.retention.expiredIncarnations(ctx, before, self.settings.SweepMaxCount)
-	if err != nil {
-		return 0, err
-	}
+	limit := self.settings.SweepMaxCount
+	from := self.sweepCursor.Load()
+	cursor := from
+	defer func() { self.sweepCursor.CompareAndSwap(from, cursor) }()
+
 	var count int64
-	for _, ref := range refs {
-		lease, err := self.tryLease(ctx, ref.EnclaveId)
+	// Bound each pass to two candidate pages and continue from its last attempt next time.
+	for range 2 {
+		candidates, err := self.retention.expiredIncarnations(ctx, before, limit, cursor)
 		if err != nil {
 			return count, err
 		}
-		if lease == nil {
+		if len(candidates) == 0 {
+			if cursor == nil {
+				break
+			}
+			cursor = nil
 			continue
 		}
-		deleted, err := self.retention.sweep(ctx, ref, lease, before)
-		self.releaseLease(ctx, lease)
-		if err != nil {
-			return count, err
+		for _, candidate := range candidates {
+			deleted, err := self.sweepCandidate(ctx, candidate, before)
+			if err != nil {
+				return count, err
+			}
+			cursor = &candidate
+			if deleted {
+				count++
+				if count == int64(limit) {
+					return count, nil
+				}
+			}
 		}
-		if deleted {
-			count++
+		if len(candidates) < limit {
+			cursor = nil
+			break
 		}
 	}
 	return count, nil
+}
+
+func (self *EnclaveOrchestrator) sweepCandidate(ctx context.Context, candidate enclaveSweepCandidate, before time.Time) (bool, error) {
+	lease, err := self.tryLease(ctx, candidate.ref.EnclaveId)
+	if err != nil || lease == nil {
+		return false, err
+	}
+	defer self.releaseLease(ctx, lease)
+	return self.retention.sweep(ctx, candidate.ref, lease, before)
 }

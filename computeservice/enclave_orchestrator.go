@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"math"
+	"sync/atomic"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
@@ -100,13 +101,14 @@ type enclaveLifecycleStore interface {
 
 // Acts on authenticated, authorized broker work. Safe for concurrent use.
 type EnclaveOrchestrator struct {
-	store     enclaveLifecycleStore
-	retention *EnclaveStore
-	redis     sidecar.Redis
-	provider  ComputeProvider
-	firstHold EnclaveFirstHold
-	clock     sidecar.Clock
-	settings  *EnclaveOrchestratorSettings
+	store       enclaveLifecycleStore
+	retention   *EnclaveStore
+	sweepCursor *atomic.Pointer[enclaveSweepCandidate]
+	redis       sidecar.Redis
+	provider    ComputeProvider
+	firstHold   EnclaveFirstHold
+	clock       sidecar.Clock
+	settings    *EnclaveOrchestratorSettings
 }
 
 // Constructs the Cathedral orchestrator. Creation requires a first-hold implementation.
@@ -132,7 +134,8 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	}
 	store := NewEnclaveStore(args.Env)
 	return &EnclaveOrchestrator{
-		store: store, retention: store, redis: args.Redis, provider: args.Provider,
+		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
+		redis: args.Redis, provider: args.Provider,
 		firstHold: args.FirstHold, clock: clock, settings: settings,
 	}, nil
 }

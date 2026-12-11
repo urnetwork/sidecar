@@ -507,6 +507,7 @@ func enclaveFenceQuery(ctx context.Context, db operator.DbQuerier, sql string, a
 	if err := rows.Scan(&fence); err != nil {
 		return 0, err
 	}
+	rows.Close()
 	return fence, rows.Err()
 }
 
@@ -615,51 +616,62 @@ func (self *EnclaveStore) change(ctx context.Context, lease *enclaveLease, chang
 	})
 }
 
-// Discovers removed candidates in retention order in a read-only snapshot.
-func (self *EnclaveStore) expiredIncarnations(ctx context.Context, before time.Time, limit int) ([]EnclaveIncarnation, error) {
+type enclaveSweepCandidate struct {
+	ref         EnclaveIncarnation
+	removedTime time.Time
+}
+
+// Discovers one page of removed candidates in retention order in a read-only snapshot.
+func (self *EnclaveStore) expiredIncarnations(ctx context.Context, before time.Time, limit int, after *enclaveSweepCandidate) ([]enclaveSweepCandidate, error) {
 	db, err := self.env.Db()
 	if err != nil {
 		return nil, err
 	}
-	var refs []EnclaveIncarnation
+	sql := `
+		SELECT candidate.network_id, candidate.enclave_id, candidate.incarnation, candidate.removed_time
+		FROM compute_enclave AS candidate JOIN compute_enclave AS anchor
+			ON anchor.enclave_id = candidate.enclave_id AND anchor.incarnation = 1
+			AND anchor.network_id = candidate.network_id
+		WHERE candidate.removed_time <= $1 AND anchor.removed_time <= $1
+		AND NOT EXISTS (
+			SELECT 1 FROM compute_enclave AS live
+			WHERE live.enclave_id = candidate.enclave_id AND live.removed_time IS NULL
+		) AND (candidate.incarnation > 1 OR NOT EXISTS (
+			SELECT 1 FROM compute_enclave AS other
+			WHERE other.enclave_id = candidate.enclave_id AND other.incarnation > 1
+		))
+	`
+	args := []any{before, limit}
+	if after != nil {
+		sql += ` AND (candidate.removed_time, candidate.enclave_id, candidate.incarnation) > ($3, $4, $5)`
+		args = append(args, after.removedTime, after.ref.EnclaveId, int64(after.ref.Incarnation))
+	}
+	sql += ` ORDER BY candidate.removed_time, candidate.enclave_id, candidate.incarnation LIMIT $2`
+	var candidates []enclaveSweepCandidate
 	err = db.Db(ctx, func(conn operator.DbConn) error {
-		rows, err := conn.Query(ctx, `
-			SELECT candidate.network_id, candidate.enclave_id, candidate.incarnation
-			FROM compute_enclave AS candidate JOIN compute_enclave AS anchor
-				ON anchor.enclave_id = candidate.enclave_id AND anchor.incarnation = 1
-				AND anchor.network_id = candidate.network_id
-			WHERE candidate.removed_time <= $1 AND anchor.removed_time <= $1
-			AND NOT EXISTS (
-				SELECT 1 FROM compute_enclave AS live
-				WHERE live.enclave_id = candidate.enclave_id AND live.removed_time IS NULL
-			) AND (candidate.incarnation > 1 OR NOT EXISTS (
-				SELECT 1 FROM compute_enclave AS other
-				WHERE other.enclave_id = candidate.enclave_id AND other.incarnation > 1
-			))
-			ORDER BY candidate.removed_time, candidate.enclave_id, candidate.incarnation LIMIT $2
-		`, before, limit)
+		rows, err := conn.Query(ctx, sql, args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var ref EnclaveIncarnation
+			var candidate enclaveSweepCandidate
 			var incarnation int64
-			if err := rows.Scan(&ref.NetworkId, &ref.EnclaveId, &incarnation); err != nil {
+			if err := rows.Scan(&candidate.ref.NetworkId, &candidate.ref.EnclaveId, &incarnation, &candidate.removedTime); err != nil {
 				return err
 			}
-			ref.Incarnation = uint64(incarnation)
-			if !ref.valid() {
+			candidate.ref.Incarnation = uint64(incarnation)
+			if !candidate.ref.valid() || candidate.removedTime.IsZero() {
 				return ErrEnclaveInvalid
 			}
-			refs = append(refs, ref)
+			candidates = append(candidates, candidate)
 		}
 		return rows.Err()
 	}, operator.DbReadOnly, operator.DbRetryNone)
 	if err != nil {
 		return nil, err
 	}
-	return refs, nil
+	return candidates, nil
 }
 
 // Rechecks the candidate and its anchor after acquiring the enclave's lease. Deleting a child

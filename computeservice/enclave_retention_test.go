@@ -86,26 +86,28 @@ func (self *testEnclaveRetentionConn) Query(_ context.Context, sql string, args 
 			return nil, self.db.discoveryError
 		}
 		before, limit := args[0].(time.Time), args[1].(int)
-		var refs []EnclaveIncarnation
-		for ref := range self.data.lifecycle.records {
+		var after *enclaveSweepCandidate
+		if len(args) == 5 && strings.Contains(sql, "(candidate.removed_time, candidate.enclave_id, candidate.incarnation) > ($3, $4, $5)") {
+			after = &enclaveSweepCandidate{
+				ref:         EnclaveIncarnation{EnclaveId: args[3].(sidecar.Id), Incarnation: uint64(args[4].(int64))},
+				removedTime: args[2].(time.Time),
+			}
+		} else if len(args) != 2 {
+			return nil, fmt.Errorf("unexpected sweep cursor in %q", sql)
+		}
+		var candidates []enclaveSweepCandidate
+		for ref, record := range self.data.lifecycle.records {
 			anchor := ref
 			anchor.Incarnation = 1
 			parent := self.data.lifecycle.records[anchor]
+			candidate := enclaveSweepCandidate{ref: ref, removedTime: record.RemovedTime}
 			if parent != nil && !parent.RemovedTime.IsZero() && !parent.RemovedTime.After(before) &&
-				self.data.expired(ref, before) {
-				refs = append(refs, ref)
+				self.data.expired(ref, before) && (after == nil || testEnclaveSweepOrder(candidate, *after) > 0) {
+				candidates = append(candidates, candidate)
 			}
 		}
-		slices.SortFunc(refs, func(a, b EnclaveIncarnation) int {
-			if order := self.data.lifecycle.records[a].RemovedTime.Compare(self.data.lifecycle.records[b].RemovedTime); order != 0 {
-				return order
-			}
-			if order := a.EnclaveId.Cmp(b.EnclaveId); order != 0 {
-				return order
-			}
-			return cmp.Compare(a.Incarnation, b.Incarnation)
-		})
-		return &testEnclaveProjectionKeyRows{refs: refs[:min(limit, len(refs))], onClose: func() {}}, nil
+		slices.SortFunc(candidates, testEnclaveSweepOrder)
+		return &testEnclaveSweepRows{candidates: candidates[:min(limit, len(candidates))]}, nil
 	case strings.HasPrefix(sql, "SELECT anchor.lease_fence"):
 		if !strings.Contains(sql, "target.enclave_id = $1 AND target.incarnation = $2 AND target.network_id = $3") ||
 			!strings.Contains(sql, "target.removed_time IS NOT NULL AND anchor.removed_time IS NOT NULL") ||
@@ -201,6 +203,38 @@ func (self *testEnclaveRetentionData) hasLiveIncarnation(enclaveId sidecar.Id) b
 	}
 	return false
 }
+
+func testEnclaveSweepOrder(a, b enclaveSweepCandidate) int {
+	if order := a.removedTime.Compare(b.removedTime); order != 0 {
+		return order
+	}
+	if order := a.ref.EnclaveId.Cmp(b.ref.EnclaveId); order != 0 {
+		return order
+	}
+	return cmp.Compare(a.ref.Incarnation, b.ref.Incarnation)
+}
+
+type testEnclaveSweepRows struct {
+	candidates []enclaveSweepCandidate
+	index      int
+}
+
+func (self *testEnclaveSweepRows) Next() bool {
+	self.index++
+	return self.index <= len(self.candidates)
+}
+
+func (self *testEnclaveSweepRows) Scan(dest ...any) error {
+	candidate := self.candidates[self.index-1]
+	*dest[0].(*sidecar.Id) = candidate.ref.NetworkId
+	*dest[1].(*sidecar.Id) = candidate.ref.EnclaveId
+	*dest[2].(*int64) = int64(candidate.ref.Incarnation)
+	*dest[3].(*time.Time) = candidate.removedTime
+	return nil
+}
+
+func (self *testEnclaveSweepRows) Err() error { return nil }
+func (self *testEnclaveSweepRows) Close()     {}
 
 type testEnclaveFenceRows struct {
 	fence   int64
@@ -464,6 +498,53 @@ func TestEnclaveSweepSkipsRetainedAccountingOwner(t *testing.T) {
 	count, err = orchestrator.SweepRemoved(ctx)
 	if err != nil || count != 1 || len(db.data.lifecycle.records) != 0 || len(db.data.lifecycle.events) != 0 {
 		t.Fatalf("sweep did not delete the now-childless anchor: count %d, error %v", count, err)
+	}
+}
+
+func TestEnclaveSweepContinuesPastBusyCandidates(t *testing.T) {
+	for _, busyCount := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d busy enclaves", busyCount), func(t *testing.T) {
+			orchestrator, db, _, oldest, child := newTestEnclaveRetention(t)
+			history := &db.data.lifecycle
+			delete(history.records, child)
+			delete(history.events, child)
+			orchestrator.settings.SweepMaxCount = 1
+			unrelated := oldest
+			for i := range busyCount {
+				unrelated.EnclaveId = sidecar.Id{byte(3 + i)}
+				record := *history.records[oldest]
+				record.Ref = unrelated
+				history.records[unrelated] = &record
+				history.events[unrelated] = slices.Clone(history.events[oldest])
+			}
+			if busyCount == 2 {
+				key := ComputeEnclaveRedisKey(sidecar.Id{3}) + ":lease"
+				if err := orchestrator.redis.Set(t.Context(), key, []byte("synthetic-owner"), orchestrator.settings.LeaseLifetime); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := orchestrator.withRetainedAccounting(t.Context(), oldest, func(ctx context.Context, _ EnclaveRunWindow) error {
+				if busyCount == 2 {
+					count, err := orchestrator.SweepRemoved(ctx)
+					if err != nil || count != 0 || db.data.lifecycle.records[unrelated] == nil {
+						return fmt.Errorf("sweep exceeded two busy candidate pages: count %d, error %v", count, err)
+					}
+				}
+				count, err := orchestrator.SweepRemoved(ctx)
+				if err != nil || count != 1 || db.data.lifecycle.records[oldest] == nil ||
+					db.data.lifecycle.records[unrelated] != nil || db.data.lifecycle.events[unrelated] != nil {
+					return fmt.Errorf("sweep did not progress while the oldest lease held: count %d, error %v", count, err)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			count, err := orchestrator.SweepRemoved(t.Context())
+			if err != nil || count != 1 || db.data.lifecycle.records[oldest] != nil {
+				t.Fatalf("sweep did not return to the skipped oldest enclave: count %d, error %v", count, err)
+			}
+		})
 	}
 }
 
