@@ -5,11 +5,14 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"math"
 	"mime"
 	"net/http"
+	"strconv"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -102,14 +105,22 @@ func parseEnclaveView(enclaveId Id, body []byte) (*protocol.EnclaveView, error) 
 		role != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
 		return nil, ErrComputeServiceAnswer
 	}
+	bootstrapHashByteCount := len(view.GetBootstrapSha256())
+	if (bootstrapHashByteCount != 0 && bootstrapHashByteCount != sha256.Size) || math.MaxUint16 < view.GetSetupPort() {
+		return nil, ErrComputeServiceAnswer
+	}
 	return view, nil
 }
 
 // Mirror the read route's common refusals in computeservice/engine_refusal.go. The compute broker defines no reason
 // words for these codes. A closed gate or missing handler carries no information about available enclave shapes.
 func enclaveViewRefusal(status int, body []byte) *ComputeServiceError {
-	var refusal computeServiceRefusalBody
-	if err := jsonv2.Unmarshal(body, &refusal, jsonv2.RejectUnknownMembers(true)); err != nil || refusal.Reason != "" {
+	// Keep a supplied retry time as raw JSON until it has been checked as a positive integer.
+	var refusal struct {
+		Code         string         `json:"code"`
+		RetryAfterMs jsontext.Value `json:"retry_after_ms"`
+	}
+	if err := jsonv2.Unmarshal(body, &refusal, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return nil
 	}
 	var expectedStatus int
@@ -127,16 +138,22 @@ func enclaveViewRefusal(status int, body []byte) *ComputeServiceError {
 	default:
 		return nil
 	}
-	retryAfterMs := refusal.RetryAfterMs
-	if status != expectedStatus || retryAfterMs < 0 || math.MaxInt64/int64(time.Millisecond) < retryAfterMs ||
-		(retryAfterMs != 0 && refusal.Code != "unavailable") {
+	if status != expectedStatus {
 		return nil
+	}
+	var retryAfter time.Duration
+	if refusal.RetryAfterMs != nil {
+		milliseconds, err := strconv.ParseInt(string(bytes.TrimSpace(refusal.RetryAfterMs)), 10, 64)
+		if refusal.Code != "unavailable" || err != nil || milliseconds <= 0 || math.MaxInt64/int64(time.Millisecond) < milliseconds {
+			return nil
+		}
+		retryAfter = time.Duration(milliseconds) * time.Millisecond
 	}
 	return &ComputeServiceError{
 		Route:      enclaveViewRoute,
 		Status:     status,
 		Code:       refusal.Code,
-		RetryAfter: time.Duration(retryAfterMs) * time.Millisecond,
+		RetryAfter: retryAfter,
 	}
 }
 

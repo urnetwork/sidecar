@@ -131,6 +131,10 @@ func TestEnclaveClientRenewsOnlyAfterTypedUnauthenticated(t *testing.T) {
 	}{
 		{body: `{"code":"unauthenticated"}`, wantRequests: 2, wantErr: &ComputeServiceError{Code: "unauthenticated"}},
 		{body: `{"code":"scope"}`, wantRequests: 1, wantErr: ErrComputeServiceAnswer},
+		{body: `{"code":"unauthenticated","reason":null}`, wantRequests: 1, wantErr: ErrComputeServiceAnswer},
+		{body: `{"code":"unauthenticated","reason":""}`, wantRequests: 1, wantErr: ErrComputeServiceAnswer},
+		{body: `{"code":"unauthenticated","retry_after_ms":null}`, wantRequests: 1, wantErr: ErrComputeServiceAnswer},
+		{body: `{"code":"unauthenticated","retry_after_ms":0}`, wantRequests: 1, wantErr: ErrComputeServiceAnswer},
 	}
 	for _, test := range cases {
 		tokens := []string{"synthetic-compute-token-one", "synthetic-compute-token-two"}
@@ -165,6 +169,8 @@ func TestEnclaveClientRejectsUnreviewedRefusals(t *testing.T) {
 		{name: "duplicate code", status: http.StatusForbidden, contentType: "application/json", body: `{"code":"synthetic_secret","code":"scope"}`},
 		{name: "wrong content type", status: http.StatusForbidden, contentType: "application/json-more", body: `{"code":"scope"}`},
 		{name: "plain proxy error", status: http.StatusServiceUnavailable, contentType: "text/plain", body: "synthetic_secret"},
+		{name: "null retry duration", status: http.StatusServiceUnavailable, contentType: "application/json", body: `{"code":"unavailable","retry_after_ms":null}`},
+		{name: "zero retry duration", status: http.StatusServiceUnavailable, contentType: "application/json", body: `{"code":"unavailable","retry_after_ms":0}`},
 		{name: "retry duration overflow", status: http.StatusServiceUnavailable, contentType: "application/json", body: `{"code":"unavailable","retry_after_ms":9223372036854775807}`},
 	}
 	for _, test := range cases {
@@ -180,11 +186,19 @@ func TestEnclaveClientRejectsUnreviewedRefusals(t *testing.T) {
 }
 
 func TestEnclaveClientRejectsInvalidViews(t *testing.T) {
-	view := testEnclaveClientView()
-	body, err := proto.Marshal(view)
-	if err != nil {
-		t.Fatal(err)
+	marshalView := func(view *protocol.EnclaveView) []byte {
+		t.Helper()
+		body, err := proto.Marshal(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
 	}
+	body := marshalView(testEnclaveClientView())
+	shortDigestView := testEnclaveClientView()
+	shortDigestView.BootstrapSha256 = []byte{0x01}
+	outOfRangePortView := testEnclaveClientView()
+	outOfRangePortView.SetupPort = 65536
 	for _, test := range []struct {
 		name        string
 		enclaveId   Id
@@ -196,6 +210,8 @@ func TestEnclaveClientRejectsInvalidViews(t *testing.T) {
 		{name: "different id", enclaveId: Id{0: 0x12}, contentType: "application/x-protobuf", body: body},
 		{name: "unknown field", enclaveId: testEnclaveClientId, contentType: "application/x-protobuf", body: append(bytes.Clone(body), 0x80, 0x01, 0x01)},
 		{name: "unknown state", enclaveId: testEnclaveClientId, contentType: "application/x-protobuf", body: append(bytes.Clone(body), 0x18, 0x7f)},
+		{name: "short bootstrap hash", enclaveId: testEnclaveClientId, contentType: "application/x-protobuf", body: marshalView(shortDigestView)},
+		{name: "out of range setup port", enclaveId: testEnclaveClientId, contentType: "application/x-protobuf", body: marshalView(outOfRangePortView)},
 		{name: "invalid protobuf", enclaveId: testEnclaveClientId, contentType: "application/x-protobuf", body: []byte{0x00}},
 	} {
 		credentials := &testComputeCredentials{tokens: []string{"synthetic-compute-token"}}
