@@ -69,7 +69,11 @@ func (self *EnclaveClient) Get(ctx context.Context, enclaveId Id) (*protocol.Enc
 		if err != nil {
 			return nil, enclaveReadError(ctx, err)
 		}
-		mediaType, _, err := mime.ParseMediaType(header.Get("Content-Type"))
+		contentTypes := header.Values("Content-Type")
+		if len(contentTypes) != 1 {
+			return nil, ErrComputeServiceAnswer
+		}
+		mediaType, _, err := mime.ParseMediaType(contentTypes[0])
 		if err != nil {
 			return nil, ErrComputeServiceAnswer
 		}

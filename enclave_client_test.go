@@ -154,6 +154,47 @@ func TestEnclaveClientRenewsOnlyAfterTypedUnauthenticated(t *testing.T) {
 	}
 }
 
+func TestEnclaveClientRejectsAmbiguousContentType(t *testing.T) {
+	viewBody, err := proto.Marshal(testEnclaveClientView())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		status           int
+		contentType      string
+		extraContentType string
+		body             []byte
+	}{
+		{
+			status:           http.StatusOK,
+			contentType:      "application/x-protobuf",
+			extraContentType: "application/json",
+			body:             viewBody,
+		},
+		{
+			status:           http.StatusUnauthorized,
+			contentType:      "application/json",
+			extraContentType: "application/x-protobuf",
+			body:             []byte(`{"code":"unauthenticated"}`),
+		},
+	}
+	for _, test := range cases {
+		credentials := &testComputeCredentials{tokens: []string{"synthetic-compute-token"}}
+		var requests int
+		client := newTestEnclaveClient(t, testEnclaveClientBrokerUrl, credentials, func(*http.Request) (*http.Response, error) {
+			requests++
+			reply := testEnclaveClientReply(test.status, test.contentType, test.body)
+			reply.Header.Add("Content-Type", test.extraContentType)
+			return reply, nil
+		})
+		view, err := client.Get(t.Context(), testEnclaveClientId)
+		if view != nil || err != ErrComputeServiceAnswer || requests != 1 || credentials.forgotten != 0 {
+			t.Errorf("status %d: got %v, %v after %d requests and %d invalidations",
+				test.status, view, err, requests, credentials.forgotten)
+		}
+	}
+}
+
 func TestEnclaveClientRejectsUnreviewedRefusals(t *testing.T) {
 	cases := []struct {
 		name        string
