@@ -1,0 +1,253 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+)
+
+var (
+	// The approval mode must be reviewed again for the current actor or vault version.
+	ErrSafetyApprovalSettingsChanged = errors.New("automatic approval settings changed since review")
+	// The original vault committed the edit before the reviewing scope ended.
+	ErrSafetyApprovalSettingsCommitted = errors.New("automatic approval settings were saved before the review ended")
+	// A submitted edit's answer was lost. Read the original scope again to reconcile it.
+	ErrSafetyApprovalSettingsUnconfirmed = errors.New("the submitted automatic approval settings could not be confirmed")
+)
+
+// SafetyApprovalSettingsReview binds one proposed mode to the native owner and vault version reviewed.
+type SafetyApprovalSettingsReview struct {
+	owner        *Sidecar
+	scope        safetyApprovalScope
+	store        *MemberHarnessConfig
+	place        *memberHarnessConfigPlace
+	predecessor  safetyApprovalConfigVersion
+	preference   string
+	target       string
+	policy       *safetyApprovalPolicyReview
+	locale       string
+	acknowledged bool
+}
+
+// SafetyApprovalSettingsReviewView is the information an app shows before confirming the proposed change.
+type SafetyApprovalSettingsReviewView struct {
+	SafetyApprovalSettings
+	TargetMode string                 `json:"target_mode"`
+	Disclosure *ComputeDisclosureView `json:"disclosure,omitempty"`
+}
+
+// View returns the stored preference and, for Auto, the exact signed disclosure selected for the review.
+func (self *SafetyApprovalSettingsReview) View() SafetyApprovalSettingsReviewView {
+	view := SafetyApprovalSettingsReviewView{
+		SafetyApprovalSettings: SafetyApprovalSettings{Preference: self.preference, Acknowledged: self.acknowledged},
+		TargetMode:             self.target,
+	}
+	if self.policy != nil {
+		view.Disclosure = NewComputeDisclosureView(self.policy.disclosure, self.locale)
+		view.DisclosureVersion = view.Disclosure.Version
+		view.Disclosure.Scope = ComputeDisclosureScopePerson
+		if self.acknowledged {
+			view.Disclosure.Acknowledged = view.DisclosureVersion
+			view.Disclosure.Covered = true
+		}
+	}
+	return view
+}
+
+// ReviewSafetyApprovalSettings reads one expected member's native vault for a proposed mode change.
+// Auto includes the current signed disclosure. Ask can be reviewed independently of the compute policy.
+func (self *Sidecar) ReviewSafetyApprovalSettings(ctx context.Context, expectedNetworkId, expectedMemberId Id, mode, locale string) (*SafetyApprovalSettingsReview, error) {
+	if expectedNetworkId == (Id{}) || expectedMemberId == (Id{}) || (mode != safetyApprovalModeAsk && mode != safetyApprovalModeAuto) {
+		return nil, fmt.Errorf("%w: network and member IDs and an ask or auto mode are required", ErrHarnessConfigEdit)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	scope, err := self.safetyApprovalScope()
+	if err != nil {
+		return nil, err
+	}
+	if scope.identity.NetworkId != expectedNetworkId {
+		return nil, ErrSafetyApprovalSettingsChanged
+	}
+	store, err := self.MemberHarnessConfig()
+	if err != nil {
+		return nil, err
+	}
+	place, _, err := store.place()
+	if err != nil {
+		return nil, err
+	}
+	if !scope.owns(place) {
+		return nil, ErrHarnessConfigUnavailable
+	}
+	if place.memberId != expectedMemberId {
+		return nil, ErrSafetyApprovalSettingsChanged
+	}
+	if !place.authority.ApprovalCapable(place.sidecarId) {
+		return nil, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
+	}
+
+	readCtx, cancel := self.safetyApprovalOperationContext(ctx, scope)
+	defer cancel()
+	if err := self.withSafetyApprovalWriteBinding(readCtx, scope, nil, nil); err != nil {
+		return nil, err
+	}
+	review := &SafetyApprovalSettingsReview{owner: self, scope: scope, store: store, place: place, target: mode}
+	if mode == safetyApprovalModeAuto {
+		review.policy, err = self.safetyApprovalPolicyReview()
+		if err != nil {
+			return nil, err
+		}
+		review.locale = review.policy.disclosure.Text(locale).Locale
+	}
+
+	config, readErr := store.readAt(readCtx, place)
+	if readErr == nil {
+		readErr = review.recordConfig(config)
+	}
+	if err := self.CheckSafetyApprovalSettingsReviewCurrent(readCtx, review); err != nil {
+		return nil, err
+	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	return review, nil
+}
+
+// CheckSafetyApprovalSettingsReviewCurrent checks the native scope and signed Auto policy at publication.
+// The conditional write checks the vault predecessor again when the person confirms.
+func (self *Sidecar) CheckSafetyApprovalSettingsReviewCurrent(ctx context.Context, review *SafetyApprovalSettingsReview) error {
+	if review == nil || review.owner != self {
+		return ErrSafetyApprovalSettingsChanged
+	}
+	return self.withSafetyApprovalWriteBinding(ctx, review.scope, review.withCurrentPolicy, nil)
+}
+
+// Records the preference and disclosure acknowledgment of one authorized vault read.
+func (self *SafetyApprovalSettingsReview) recordConfig(config *MemberHarnessConfigRead) error {
+	if config.Source == MemberHarnessConfigSourceUnreadable || config.Gap != "" {
+		return ErrHarnessConfigUnreadable
+	}
+	preference, err := safetyApprovalMode(config)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
+	}
+	self.predecessor = safetyApprovalVersionOf(config)
+	self.preference = preference
+	self.acknowledged = self.policy != nil && safetyApprovalAcknowledged(config, self.policy.disclosure.Version())
+	return nil
+}
+
+// SetSafetyApprovalSettingsIfCurrent applies the reviewed mode to its original actor's vault. It reports whether
+// the write committed, including when the scope expired before publication. withOwner may guard a local signature
+// or, when given nil, verify the opening SDK sign-in and owner without doing any network work.
+func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, args *MemberHarnessConfigUpdateArgs, review *SafetyApprovalSettingsReview, withOwner func(func() error) error) (bool, error) {
+	if err := checkHarnessConfigConfirmation(args); err != nil {
+		return false, err
+	}
+	if review == nil || review.owner != self {
+		return false, ErrSafetyApprovalSettingsChanged
+	}
+	withReview := review.withCurrentPolicy
+	if withOwner != nil {
+		withReview = func(use func() error) error {
+			return review.withCurrentPolicy(func() error { return withOwner(use) })
+		}
+	}
+	changeMode := safetyApprovalModeChange(review.target)
+	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, withReview,
+		func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+			// The CAS holds this read's path head, even when an ignored version stands above the authorized file.
+			if review.predecessor != safetyApprovalVersionOf(config) {
+				return nil, ErrSafetyApprovalSettingsChanged
+			}
+			if review.policy != nil && !safetyApprovalAcknowledged(config, review.policy.disclosure.Version()) {
+				return nil, fmt.Errorf("%w: %s", ErrDisclosureRequired, safetyApprovalDisclosureId)
+			}
+			return changeMode(config)
+		})
+}
+
+// Checks the signed Auto policy before a local review step. Ask does not have a policy dependency.
+func (self *SafetyApprovalSettingsReview) withCurrentPolicy(use func() error) error {
+	if self.policy != nil {
+		if err := self.policy.checkCurrent(); err != nil {
+			return err
+		}
+	}
+	if use != nil {
+		return use()
+	}
+	return nil
+}
+
+// The path CAS head and the exact authorized configuration read beneath it.
+type safetyApprovalConfigVersion struct {
+	base    uint64
+	version uint64
+	writer  Id
+	source  MemberHarnessConfigSource
+	digest  [sha256.Size]byte
+}
+
+func safetyApprovalVersionOf(config *MemberHarnessConfigRead) safetyApprovalConfigVersion {
+	return safetyApprovalConfigVersion{
+		base: config.base, version: config.Version, writer: config.WriterSidecarId,
+		source: config.Source, digest: sha256.Sum256(config.data),
+	}
+}
+
+// The verified policy and its exact disclosure, retained for an Auto review.
+type safetyApprovalPolicyReview struct {
+	gate       *ComputePolicyGate
+	policy     *ComputePolicy
+	disclosure *ComputeDisclosure
+}
+
+func (self *Sidecar) safetyApprovalPolicyReview() (*safetyApprovalPolicyReview, error) {
+	registry, err := self.ComputeDisclosureRegistry()
+	if err != nil {
+		return nil, err
+	}
+	gate, err := self.ComputePolicyGate()
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := registry.current()
+	if err != nil {
+		return nil, err
+	}
+	disclosure, err := snapshot.disclosure(safetyApprovalDisclosureId)
+	if err != nil {
+		return nil, err
+	}
+	if !disclosure.Asks {
+		return nil, ErrComputeDisclosurePolicyUnavailable
+	}
+	review := &safetyApprovalPolicyReview{gate: gate, policy: snapshot.policy, disclosure: disclosure}
+	if err := review.checkCurrent(); err != nil {
+		return nil, err
+	}
+	return review, nil
+}
+
+// Checks the in-memory policy while the enrollment lock may be held. The registry has already loaded the policy.
+func (self *safetyApprovalPolicyReview) checkCurrent() error {
+	store := self.gate.store
+	now := store.clock.Now()
+	state := store.snapshot()
+	if state.newest != self.policy || state.highestSeen != self.policy.Version {
+		return ErrDisclosureChanged
+	}
+	if now.Before(state.clockFloor) {
+		now = state.clockFloor
+	}
+	if !now.Before(self.gate.policyNotAfter(self.policy, state.acceptedMs)) {
+		return ErrComputePolicyNotCurrent
+	}
+	return nil
+}
