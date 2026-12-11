@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -112,17 +113,123 @@ func (self *testPersonalDisclosureWorld) args(locale string) *ComputePersonalDis
 
 func (self *testPersonalDisclosureWorld) open(t *testing.T, locale string) (*ComputePersonalDisclosureReview, ComputeDisclosureShown) {
 	t.Helper()
+	review, view := self.openView(t, locale, "inference:local")
+	if view.Scope != ComputeDisclosureScopePerson {
+		t.Fatal("the ordinary member did not receive their personal disclosure")
+	}
+	return review, testShownFromView(view)
+}
+
+func (self *testPersonalDisclosureWorld) openView(t *testing.T, locale string, id string) (*ComputePersonalDisclosureReview, *ComputeDisclosureView) {
+	t.Helper()
 	review, list, err := self.core.OpenPersonalComputeDisclosureReview(t.Context(), self.args(locale))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, view := range list.Disclosures {
-		if view.Id == "inference:local" && view.Scope == ComputeDisclosureScopePerson {
-			return review, testShownFromView(view)
+		if view.Id == id {
+			return review, view
 		}
 	}
-	t.Fatal("the ordinary member did not receive their personal disclosure")
-	return nil, ComputeDisclosureShown{}
+	t.Fatalf("the signed fixture did not show %s", id)
+	return nil, nil
+}
+
+func TestPersonalDisclosureReviewKeepsCoverageUnknownAfterALostAcknowledgmentReply(t *testing.T) {
+	world := newTestPersonalDisclosureWorld(t)
+	review, initial := world.openView(t, "en", "inference:directtest")
+	if !initial.Asks || initial.Scope != ComputeDisclosureScopePerson || initial.Acknowledged != 0 || initial.Covered {
+		t.Fatal("the verified empty acknowledgment should let the member acknowledge the required text")
+	}
+	client := world.core.MemberReplica().Evs()
+	transport := client.http.transport
+	defer func() { client.http.transport = transport }()
+	lostReply := errors.New("synthetic acknowledgment reply lost")
+	vaultUnavailable := errors.New("synthetic vault read unavailable")
+	lost := false
+	client.http.transport = wrapSidecarApiTransport(evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(request.URL.Path, "/push") {
+			if lost {
+				return nil, vaultUnavailable
+			}
+			return transport.RoundTrip(request)
+		}
+		response, err := transport.RoundTrip(request)
+		if err != nil || response.StatusCode != http.StatusOK {
+			return response, err
+		}
+		response.Body.Close()
+		lost = true
+		return nil, lostReply
+	}))
+	base, _ := world.vault.head()
+	shown := testShownFromView(initial)
+	if err := review.AckShown(t.Context(), shown, SidecarActConfirmed); !errors.Is(err, lostReply) {
+		t.Fatalf("the committed acknowledgment did not lose its reply: %v", err)
+	}
+	if head, _ := world.vault.head(); head != base+1 {
+		t.Fatalf("the uncertain save moved the vault head from %d to %d", base, head)
+	}
+
+	_, unknown := world.openView(t, "en", shown.Id)
+	wire, err := json.Marshal(unknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unknown.Scope != "" || unknown.Acknowledged != 0 || unknown.Covered || strings.Contains(string(wire), `"scope":`) {
+		t.Fatalf("the failed reconciliation read reported known coverage: %s", wire)
+	}
+
+	client.http.transport = transport
+	_, recovered := world.openView(t, "en", shown.Id)
+	if recovered.Scope != ComputeDisclosureScopePerson || recovered.Acknowledged != shown.Version || !recovered.Covered {
+		t.Fatal("the vault read after recovery did not confirm the committed acknowledgment")
+	}
+}
+
+func TestPersonalDisclosureReviewDistinguishesVerifiedAndUnreadableConfig(t *testing.T) {
+	world := newTestPersonalDisclosureWorld(t)
+	for _, test := range []struct {
+		name         string
+		config       string
+		scope        ComputeDisclosureScope
+		acknowledged uint32
+		covered      bool
+	}{
+		{name: "absent key", config: `{"version":1,"compute":{}}`, scope: ComputeDisclosureScopePerson},
+		{name: "verified older version", config: `{"version":1,"compute":{"disclosures":{"inference:directtest":1}}}`,
+			scope: ComputeDisclosureScopePerson, acknowledged: 1},
+		{name: "unreadable file", config: `{"version":2}`},
+		{name: "malformed compute", config: `{"version":1,"compute":false}`},
+		{name: "ambiguous compute", config: `{"version":1,"compute":{"disclosures":{},"disclosures":{}}}`},
+		{name: "malformed disclosures", config: `{"version":1,"compute":{"disclosures":[]}}`},
+		{name: "malformed version", config: `{"version":1,"compute":{"disclosures":{"inference:directtest":"2"}}}`},
+		{name: "missing version in partial read", config: `{"version":1,"compute":{"disclosures":{"inference:local":"1"}}}`},
+		{name: "older version in partial read", config: `{"version":1,"compute":{"disclosures":{"inference:local":"1","inference:directtest":1}}}`},
+		{name: "current version in partial read", config: `{"version":1,"compute":{"disclosures":{"inference:local":"1","inference:directtest":2}}}`,
+			scope: ComputeDisclosureScopePerson, acknowledged: 2, covered: true},
+	} {
+		world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(test.config)})
+		_, view := world.openView(t, "en", "inference:directtest")
+		if view.Scope != test.scope || view.Acknowledged != test.acknowledged || view.Covered != test.covered {
+			t.Errorf("%s: scope %q, acknowledgment %d, covered %t", test.name, view.Scope, view.Acknowledged, view.Covered)
+		}
+	}
+
+	world.vault.push(&evsTestChange{path: MemberHarnessConfigPath})
+	_, absent := world.openView(t, "en", "inference:directtest")
+	if absent.Scope != ComputeDisclosureScopePerson || absent.Acknowledged != 0 || absent.Covered {
+		t.Fatal("the verified removal should show no acknowledgment")
+	}
+
+	replica := world.core.MemberReplica()
+	evs := replica.evs
+	replica.evs = nil
+	defer func() { replica.evs = evs }()
+	_, unknown := world.openView(t, "en", "inference:directtest")
+	if unknown.Scope != "" || unknown.Acknowledged != 0 || unknown.Covered {
+		t.Fatal("a review without a vault client reported known coverage")
+	}
 }
 
 func TestPersonalDisclosureReviewAcknowledgesTheOrdinaryMembersExactText(t *testing.T) {
