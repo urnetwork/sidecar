@@ -650,7 +650,7 @@ func computeProjectOpVoid(env operator.Env, ctx context.Context, settings *model
 			return err
 		}
 		var err error
-		outcome, err = model.ComputeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds())
+		outcome, err = model.ComputeProjectionVoidInterval(env, ctx, settings, op)
 		return err
 	}, operator.DbIsolationReadCommitted)
 	return outcome, err

@@ -567,6 +567,23 @@ func ComputeProjectionSettle(env operator.Env, ctx context.Context, settings *Co
 
 // Releases opKey's hold at no charge (§9.7); subjectIds as for ComputeProjectionConfirm.
 func ComputeProjectionVoid(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id, opKey operator.Id, subjectIds []operator.Id) (ComputeScriptOutcome, error) {
+	return computeProjectionVoid(env, ctx, settings, networkId, opKey, subjectIds, 0)
+}
+
+// Releases the hold of a committed void interval while the caller holds its network's fence.
+func ComputeProjectionVoidInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, op *ComputeOp) (ComputeScriptOutcome, error) {
+	if op == nil || op.Kind != ComputeChargeKindEnclaveRun || op.State != ComputeOpStateVoid {
+		return "", fmt.Errorf("%w: the interval needs its committed void operation", ErrComputeProjectionArgs)
+	}
+	start, err := computeProjectionIntervalStart(settings, op.StartTime)
+	if err != nil {
+		return "", err
+	}
+	return computeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds(), start)
+}
+
+func computeProjectionVoid(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id, opKey operator.Id,
+	subjectIds []operator.Id, intervalStartMs int64) (ComputeScriptOutcome, error) {
 	redis, err := computeProjectionRedis(env)
 	if err != nil {
 		return "", err
@@ -580,6 +597,8 @@ func ComputeProjectionVoid(env operator.Env, ctx context.Context, settings *Comp
 		hex.EncodeToString(opKey[:]),
 		computeMillis(settings.UnconfirmedHoldMaxAge),
 		computeMillis(settings.ProjectionMemoTtl),
+		strconv.FormatInt(intervalStartMs, 10),
+		strconv.Itoa(int(ComputeChargeKindEnclaveRun)),
 	})
 	if err != nil {
 		return "", err
@@ -626,6 +645,8 @@ func (self *ComputeProjectionAccount) args() ([]string, error) {
 type ComputeDropOp struct {
 	OpKey         operator.Id
 	AmountNanoUsd int64
+	// Grid start of an exact committed enclave interval, supplied under the network fence.
+	IntervalStart time.Time
 }
 
 // A booked batch's drop for one network.
@@ -669,8 +690,16 @@ func ComputeProjectionDrop(env operator.Env, ctx context.Context, settings *Comp
 		if err := computeProjectionAmount("a booked amount", op.AmountNanoUsd); err != nil {
 			return nil, err
 		}
-		args = append(args, hex.EncodeToString(op.OpKey[:]), strconv.FormatInt(op.AmountNanoUsd, 10))
+		start := int64(0)
+		if !op.IntervalStart.IsZero() {
+			start, err = computeProjectionIntervalStart(settings, op.IntervalStart)
+			if err != nil {
+				return nil, err
+			}
+		}
+		args = append(args, hex.EncodeToString(op.OpKey[:]), strconv.FormatInt(op.AmountNanoUsd, 10), strconv.FormatInt(start, 10))
 	}
+	args = append(args, strconv.Itoa(int(ComputeChargeKindEnclaveRun)))
 	projectionKey := ComputeProjectionKey(request.NetworkId)
 	keys := []string{projectionKey, computeUnconfirmedKey(request.NetworkId)}
 	for _, subjectId := range computeSubjectsOnce(request.SubjectIds) {

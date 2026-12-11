@@ -27,11 +27,12 @@ type ComputeProjectionRebuildGeneration struct {
 }
 
 type computeRebuildIntervalEvidence struct {
-	opKey   operator.Id
-	start   time.Time
-	pending bool
-	value   string
-	present bool
+	opKey    operator.Id
+	start    time.Time
+	pending  bool
+	value    string
+	present  bool
+	terminal ComputeOpState
 }
 
 var computeProjectionBeginRebuildScript = &operator.RedisScript{
@@ -42,22 +43,13 @@ local tag = cmp_rebuild_mark_tag(mark)
 if (cmp_present() and not mark) or (tag and tag ~= '1' and string.sub(tag, 1, 2) ~= 'r:') then
 	return {'held'}
 end
-local manifest = {}
+local manifest = cmp_rebuild_manifest(mark)
+if not manifest then
+	return {'held'}
+end
 local witnessed = {}
-local separator = mark and string.find(mark, '|', 1, true)
-if separator then
-	local ok, prior = pcall(cjson.decode, string.sub(mark, separator + 1))
-	if not ok or type(prior) ~= 'table' or #prior == 0 or #prior % 2 ~= 0 then
-		return {'held'}
-	end
-	for i = 1, #prior, 2 do
-		local field, value = prior[i], prior[i + 1]
-		if type(field) ~= 'string' or type(value) ~= 'string' or string.sub(field, 1, 2) ~= 'h:' or witnessed[field] then
-			return {'held'}
-		end
-		witnessed[field] = value
-	end
-	manifest = prior
+for i = 1, #manifest, 3 do
+	witnessed[manifest[i]] = manifest[i + 1]
 end
 
 local max = cmp_int(ARGV[3], 'the maximum exact integer')
@@ -68,12 +60,6 @@ local function amount_of(value)
 		return tonumber(amount)
 	end
 end
-local function tentative_interval(field, value)
-	local amount, reserve, at = string.match(value, '^u|' .. ARGV[2] .. '|([1-9]%d*)|([1-9]%d*)|([1-9]%d*)|0$')
-	return amount and amount == reserve and #amount <= 16 and tonumber(amount) <= max
-		and #at <= 16 and tonumber(at) <= max and #field == 34 and string.match(field, '^h:[0-9a-f]+$')
-end
-
 local observed = {}
 local observed_total = 0
 local inconsistent = false
@@ -95,25 +81,24 @@ for i = 1, #fields, 2 do
 				inconsistent = true
 			end
 			observed[field] = true
-		elseif pending or (enclave and not tentative_interval(field, value)) then
+		elseif pending or (enclave and cmp_enclave_hold_state(field, value, ARGV[2]) ~= 'u') then
 			table.insert(manifest, field)
 			table.insert(manifest, value)
+			table.insert(manifest, '')
 			observed[field] = true
 		end
 	end
 end
 
-local next_mark = ARGV[1]
-if #manifest > 0 then
-	next_mark = next_mark .. '|' .. cjson.encode(manifest)
-end
+local next_mark = cmp_rebuild_mark_with_manifest(ARGV[1], manifest)
 local reply = {'marked', next_mark}
 local witnessed_missing = 0
-for i = 1, #manifest, 2 do
+for i = 1, #manifest, 3 do
 	local field, value = manifest[i], manifest[i + 1]
 	table.insert(reply, field)
 	table.insert(reply, value)
 	table.insert(reply, observed[field] and '1' or '0')
+	table.insert(reply, manifest[i + 2])
 	if not observed[field] then
 		local amount = amount_of(value)
 		if not amount or max - witnessed_missing < amount then
@@ -165,7 +150,7 @@ func ComputeProjectionBeginRebuild(env operator.Env, ctx context.Context, settin
 	if err != nil {
 		return nil, err
 	}
-	if len(values) < 2 || (len(values)-2)%3 != 0 || values[0] != "marked" {
+	if len(values) < 2 || (len(values)-2)%4 != 0 || values[0] != "marked" {
 		return nil, ErrComputeRebuildHeld
 	}
 	tag, _, _ := strings.Cut(values[1], "|")
@@ -173,8 +158,8 @@ func ComputeProjectionBeginRebuild(env operator.Env, ctx context.Context, settin
 		return nil, ErrComputeRebuildHeld
 	}
 	generation.mark = values[1]
-	for at := 2; at < len(values); at += 3 {
-		evidence, err := computeRebuildIntervalField(settings, values[at], values[at+1])
+	for at := 2; at < len(values); at += 4 {
+		evidence, err := computeRebuildIntervalField(settings, values[at], values[at+1], values[at+3])
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +178,7 @@ func ComputeProjectionBeginRebuild(env operator.Env, ctx context.Context, settin
 	return generation, nil
 }
 
-func computeRebuildIntervalField(settings *ComputeLedgerSettings, field, value string) (*computeRebuildIntervalEvidence, error) {
+func computeRebuildIntervalField(settings *ComputeLedgerSettings, field, value, receipt string) (*computeRebuildIntervalEvidence, error) {
 	parts := strings.Split(value, "|")
 	pending := parts[0] == "p"
 	kind := strconv.Itoa(int(ComputeChargeKindEnclaveRun))
@@ -212,12 +197,29 @@ func computeRebuildIntervalField(settings *ComputeLedgerSettings, field, value s
 		return nil, fmt.Errorf("%w: invalid interval key, amount or time", ErrComputeRebuildHeld)
 	}
 	evidence := &computeRebuildIntervalEvidence{opKey: operator.Id(opKey), pending: pending, value: value}
+	grid := settings.EnclaveInterval.Milliseconds()
 	if pending {
-		grid := settings.EnclaveInterval.Milliseconds()
 		if grid <= 0 || at%grid != 0 {
 			return nil, fmt.Errorf("%w: pending interval is off its grid", ErrComputeRebuildHeld)
 		}
 		evidence.start = time.UnixMilli(at).UTC()
+	}
+	if receipt == "" {
+		return evidence, nil
+	}
+	state, start, _ := strings.Cut(receipt, "|")
+	ms, err := strconv.ParseInt(start, 10, 64)
+	if grid <= 0 || err != nil || ms <= 0 || ms > computeLuaMaxExactInteger || ms%grid != 0 || (pending && ms != at) {
+		return nil, fmt.Errorf("%w: invalid terminal interval receipt", ErrComputeRebuildHeld)
+	}
+	evidence.start = time.UnixMilli(ms).UTC()
+	switch state {
+	case "b":
+		evidence.terminal = ComputeOpStateApplied
+	case "v":
+		evidence.terminal = ComputeOpStateVoid
+	default:
+		return nil, fmt.Errorf("%w: unknown terminal interval receipt", ErrComputeRebuildHeld)
 	}
 	return evidence, nil
 }
@@ -268,6 +270,9 @@ func ComputeRebuildPendingIntervalsInTx(env operator.Env, ctx context.Context, t
 		for _, interval := range batch {
 			op := byKey[interval.opKey]
 			if op == nil {
+				if interval.terminal.Valid() {
+					continue
+				}
 				if !interval.pending {
 					return fmt.Errorf("%w: a confirmed enclave interval has no operation claim", ErrComputeRebuildHeld)
 				}
@@ -277,7 +282,8 @@ func ComputeRebuildPendingIntervalsInTx(env operator.Env, ctx context.Context, t
 			grid := settings.EnclaveInterval.Milliseconds()
 			if op.NetworkId != generation.networkId || op.Kind != ComputeChargeKindEnclaveRun || !op.State.Valid() ||
 				grid <= 0 || op.StartTime.UnixMilli() <= 0 || op.StartTime.UnixMilli()%grid != 0 ||
-				op.StartTime.Nanosecond()%int(time.Millisecond) != 0 || (interval.pending && !op.StartTime.Equal(interval.start)) {
+				op.StartTime.Nanosecond()%int(time.Millisecond) != 0 || (!interval.start.IsZero() && !op.StartTime.Equal(interval.start)) ||
+				(interval.terminal.Valid() && interval.terminal != op.State) {
 				return fmt.Errorf("%w: a durable operation differs from its interval hold", ErrComputeRebuildHeld)
 			}
 		}

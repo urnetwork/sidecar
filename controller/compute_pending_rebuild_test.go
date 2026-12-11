@@ -328,8 +328,8 @@ func TestComputeLateRebuildCannotUndoIntervalVoidOrBooking(t *testing.T) {
 			row := env.sql.rows[interval.OpKey]
 			row[3] = int16(model.ComputeOpStateApplied)
 			env.sql.account = []any{int64(2), int64(5400), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
-			op := &model.ComputeOp{OpKey: interval.OpKey, NetworkId: request.Source.NetworkId,
-				Kind: model.ComputeChargeKindEnclaveRun, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: 600}}
+			op := &model.ComputeOp{OpKey: interval.OpKey, NetworkId: request.Source.NetworkId, State: model.ComputeOpStateApplied,
+				Kind: model.ComputeChargeKindEnclaveRun, StartTime: interval.StartTime, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: 600}}
 			if err := computeBookDrop(env, ctx, settings, request.Source.NetworkId, []*model.ComputeOp{op}, env.clock.now); err != nil {
 				t.Fatal(err)
 			}
@@ -339,6 +339,115 @@ func TestComputeLateRebuildCannotUndoIntervalVoidOrBooking(t *testing.T) {
 			env.projection.holds[pendingRebuildHex(interval.OpKey)] != "" || env.projection.publishes != 0 {
 			t.Fatalf("%s: stale publication changed credit without a successor rebuild: %v, %v, %+v", mutation, reply, err, env.projection)
 		}
+	}
+}
+
+func TestComputeAdmissionRebuildsAfterConfirmedIntervalBooking(t *testing.T) {
+	ctx := context.Background()
+	for _, lostReply := range []bool{false, true} {
+		env, settings, request := newTestPendingRebuild()
+		interval, err := ComputeHoldInterval(env, ctx, settings, request)
+		if err != nil || interval == nil || !interval.Admitted || interval.IntervalRowPending {
+			t.Fatalf("could not confirm the durable interval: %+v, %v", interval, err)
+		}
+		key := pendingRebuildHex(interval.OpKey)
+		if hold := env.projection.holds[key]; !strings.HasPrefix(hold, "c|") || strings.Split(hold, "|")[4] == strconv.FormatInt(interval.StartTime.UnixMilli(), 10) {
+			t.Fatalf("expected a confirmed hold with Redis time: %q", hold)
+		}
+		testDelayPendingRebuildPublish(t, env, settings, request.Source.NetworkId)
+
+		// The booking transaction has committed. Its drop uses the committed account and deletes the applied row.
+		env.sql.rows[interval.OpKey][3] = int16(model.ComputeOpStateApplied)
+		env.sql.account = []any{int64(2), int64(5400), int64(0), int16(model.ComputeAccountStateActive), int64(0)}
+		op := &model.ComputeOp{OpKey: interval.OpKey, NetworkId: request.Source.NetworkId, State: model.ComputeOpStateApplied,
+			Kind: model.ComputeChargeKindEnclaveRun, StartTime: interval.StartTime, Outcome: &model.ComputeOpOutcome{AmountNanoUsd: 600}}
+		env.projection.loseDropReply = lostReply
+		err = computeBookDrop(env, ctx, settings, request.Source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
+		if lostReply {
+			if !errors.Is(err, context.DeadlineExceeded) || env.sql.rows[interval.OpKey] == nil || env.projection.holds[key] != "" {
+				t.Fatalf("unacknowledged drop did not preserve its retry row: %v, row %v", err, env.sql.rows[interval.OpKey])
+			}
+			err = computeBookDrop(env, ctx, settings, request.Source.NetworkId, []*model.ComputeOp{op}, env.clock.now)
+		}
+		if err != nil || env.sql.rows[interval.OpKey] != nil || env.projection.holds[key] != "" {
+			t.Fatalf("committed booking was not dropped: %v, row %v", err, env.sql.rows[interval.OpKey])
+		}
+		env.clock.now = interval.StartTime.Add(settings.ChargeRetention + time.Second)
+
+		call := testPendingRebuildCall(settings, request.Source.NetworkId)
+		answer, err := ComputeHold(env, ctx, settings, call)
+		if err != nil || answer == nil || !answer.Admitted || env.projection.publishes != 1 || env.projection.mark != "" ||
+			env.projection.holds[key] != "" || env.projection.available() != 4400 {
+			t.Fatalf("lost reply %v: booking proof failed to reconcile admission: %+v, %v, projection %+v",
+				lostReply, answer, err, env.projection)
+		}
+	}
+}
+
+func TestComputeAdmissionRebuildsAfterAgedIntervalVoidCleanup(t *testing.T) {
+	ctx := context.Background()
+	for _, pending := range []bool{false, true} {
+		env, settings, request := newTestPendingRebuild()
+		var interval *ComputeIntervalHoldAnswer
+		if pending {
+			interval = testHoldWithUnknownRow(t, env, settings, request, true)
+		} else {
+			var err error
+			interval, err = ComputeHoldInterval(env, ctx, settings, request)
+			if err != nil || interval == nil || !interval.Admitted || interval.IntervalRowPending {
+				t.Fatalf("could not confirm the durable interval: %+v, %v", interval, err)
+			}
+		}
+		testDelayPendingRebuildPublish(t, env, settings, request.Source.NetworkId)
+		key := pendingRebuildHex(interval.OpKey)
+		if answer, err := ComputeRelease(env, ctx, settings, request.Source.NetworkId, interval.OpKey); err != nil || answer != ComputeReleaseReleased {
+			t.Fatalf("could not cancel the interval: %s, %v", answer, err)
+		}
+		env.clock.now = interval.StartTime.Add(settings.ChargeRetention + time.Second)
+		delete(env.projection.memos, key)
+		if result, err := ComputeRecover(env, ctx, settings); err != nil || result.VoidDeletedCount != 1 ||
+			env.sql.rows[interval.OpKey] != nil || env.projection.holds[key] != "" {
+			t.Fatalf("void cleanup: %+v, %v, row %v", result, err, env.sql.rows[interval.OpKey])
+		}
+
+		call := testPendingRebuildCall(settings, request.Source.NetworkId)
+		answer, err := ComputeHold(env, ctx, settings, call)
+		if err != nil || answer == nil || !answer.Admitted || env.projection.publishes != 1 || env.projection.mark != "" ||
+			env.projection.holds[key] != "" || env.projection.available() != 5000 {
+			t.Fatalf("pending %v: void proof failed to reconcile admission: %+v, %v, projection %+v",
+				pending, answer, err, env.projection)
+		}
+	}
+}
+
+func TestComputePendingRebuildIgnoresVoidMemoWithoutDurableProof(t *testing.T) {
+	ctx := context.Background()
+	env, settings, request := newTestPendingRebuild()
+	interval := testHoldWithUnknownRow(t, env, settings, request, false)
+	testDelayPendingRebuildPublish(t, env, settings, request.Source.NetworkId)
+	outcome, err := model.ComputeProjectionVoid(env, ctx, settings, request.Source.NetworkId, interval.OpKey, nil)
+	if err != nil || outcome != model.ComputeScriptVoid {
+		t.Fatalf("raw void did not set the temporary memo: %s, %v", outcome, err)
+	}
+	env.clock.now = interval.StartTime.Add(settings.ChargeRetention + time.Second)
+
+	call := testPendingRebuildCall(settings, request.Source.NetworkId)
+	answer, err := ComputeHold(env, ctx, settings, call)
+	if err != nil || answer == nil || answer.Admitted || answer.Refusal == nil || answer.Refusal.Reason != ComputeRefusalHeld ||
+		env.projection.mark == "" || env.projection.publishes != 0 {
+		t.Fatalf("raw void memo supplied terminal proof: %+v, %v, projection %+v", answer, err, env.projection)
+	}
+}
+
+func testDelayPendingRebuildPublish(t *testing.T, env *testPendingRebuildEnv, settings *model.ComputeLedgerSettings, networkId operator.Id) {
+	t.Helper()
+	ctx := context.Background()
+	if err := model.ComputeProjectionMarkRebuild(env, ctx, networkId); err != nil {
+		t.Fatal(err)
+	}
+	env.projection.delayPublish = true
+	if rebuilt, err := ComputeRebuild(env, ctx, settings, networkId, testPendingRebuildBudgets); rebuilt || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected unresolved first publisher: %v, %v", rebuilt, err)
 	}
 }
 
@@ -458,6 +567,7 @@ type testPendingRebuildRedis struct {
 	beforePublish     func()
 	delayPublish      bool
 	losePublishReply  bool
+	loseDropReply     bool
 	delayedScript     *operator.RedisScript
 	delayedArgs       []string
 }
@@ -576,20 +686,33 @@ func (self *testPendingRebuildRedis) RunScript(ctx context.Context, script *oper
 			reply = []string{"held"}
 			break
 		}
+		if err := self.recordTerminal(args[0], args[3], "v", args[4]); err != nil {
+			reply = []string{"held"}
+			break
+		}
 		self.invalidateRebuild(script)
 		delete(self.holds, args[0])
 		self.memos[args[0]] = "v"
 		reply = []string{"void"}
 	case "compute-projection-drop":
+		for at := 9; at < len(args)-1; at += 3 {
+			if err := self.recordTerminal(args[at], args[at+2], "b", args[len(args)-1]); err != nil {
+				return nil, err
+			}
+		}
 		self.invalidateRebuild(script)
 		settled, err := strconv.ParseInt(args[1], 10, 64)
 		if err != nil {
 			return nil, err
 		}
 		self.version, self.settled = args[0], settled
-		for at := 9; at < len(args); at += 2 {
+		for at := 9; at < len(args)-1; at += 3 {
 			delete(self.holds, args[at])
 			delete(self.debits, args[at])
+		}
+		if self.loseDropReply {
+			self.loseDropReply = false
+			return nil, context.DeadlineExceeded
 		}
 		reply = []string{"dropped", "0", "1"}
 	default:
@@ -615,38 +738,30 @@ func (self *testPendingRebuildRedis) changeMark(tag string) {
 }
 
 func (self *testPendingRebuildRedis) beginRebuild(args []string) ([]string, error) {
-	tag, prior, _ := strings.Cut(self.mark, "|")
+	tag, witnesses, err := self.rebuildWitnesses()
+	if err != nil {
+		return nil, err
+	}
 	if (tag == "" && self.version != "") || (tag != "" && tag != "1" && !strings.HasPrefix(tag, "r:")) {
 		return []string{"held"}, nil
 	}
-	var witnesses []string
-	if prior != "" {
-		if err := json.Unmarshal([]byte(prior), &witnesses); err != nil {
-			return nil, err
-		}
-	}
 	seen := map[string]bool{}
-	for at := 0; at < len(witnesses); at += 2 {
+	for at := 0; at < len(witnesses); at += 3 {
 		seen[witnesses[at][2:]] = true
 	}
 	for key, hold := range self.holds {
 		parts := strings.Split(hold, "|")
 		knownTentative := len(parts) == 6 && parts[0] == "u" && parts[2] == parts[3] && parts[5] == "0"
 		if !seen[key] && (parts[0] == "p" || (len(parts) >= 2 && parts[1] == args[1] && !knownTentative)) {
-			witnesses = append(witnesses, "h:"+key, hold)
+			witnesses = append(witnesses, "h:"+key, hold, "")
 		}
 	}
-	self.mark = args[0]
-	if len(witnesses) != 0 {
-		encoded, err := json.Marshal(witnesses)
-		if err != nil {
-			return nil, err
-		}
-		self.mark += "|" + string(encoded)
+	if err := self.setRebuildWitnesses(args[0], witnesses); err != nil {
+		return nil, err
 	}
 	reply := []string{"marked", self.mark}
 	var witnessedMissing int64
-	for at := 0; at < len(witnesses); at += 2 {
+	for at := 0; at < len(witnesses); at += 3 {
 		field, witness := witnesses[at], witnesses[at+1]
 		value, present := self.holds[field[2:]]
 		if present && value != witness {
@@ -654,10 +769,10 @@ func (self *testPendingRebuildRedis) beginRebuild(args []string) ([]string, erro
 			return []string{"held"}, nil
 		}
 		if present {
-			reply = append(reply, field, witness, "1")
+			reply = append(reply, field, witness, "1", witnesses[at+2])
 		} else {
 			witnessedMissing += pendingRebuildAmount(witness)
-			reply = append(reply, field, witness, "0")
+			reply = append(reply, field, witness, "0", witnesses[at+2])
 		}
 	}
 	if self.unattributedHolds > witnessedMissing {
@@ -665,6 +780,57 @@ func (self *testPendingRebuildRedis) beginRebuild(args []string) ([]string, erro
 		return []string{"held"}, nil
 	}
 	return reply, nil
+}
+
+func (self *testPendingRebuildRedis) recordTerminal(key, start, terminal, kind string) error {
+	if start == "0" || self.mark == "" {
+		return nil
+	}
+	tag, witnesses, err := self.rebuildWitnesses()
+	if err != nil {
+		return err
+	}
+	for at := 0; at < len(witnesses); at += 3 {
+		if witnesses[at] != "h:"+key {
+			continue
+		}
+		value := witnesses[at+1]
+		hold := strings.Split(value, "|")
+		receipt := terminal + "|" + start
+		if (self.holds[key] != "" && self.holds[key] != value) || len(hold) != 6 || hold[1] != kind ||
+			(hold[0] != "c" && (hold[0] != "p" || hold[4] != start)) ||
+			(witnesses[at+2] != "" && witnesses[at+2] != receipt) {
+			return fmt.Errorf("terminal interval differs from its witness")
+		}
+		witnesses[at+2] = receipt
+		if strings.HasPrefix(tag, "r:") {
+			tag = "1"
+		}
+		return self.setRebuildWitnesses(tag, witnesses)
+	}
+	return nil
+}
+
+func (self *testPendingRebuildRedis) rebuildWitnesses() (string, []string, error) {
+	tag, encoded, _ := strings.Cut(self.mark, "|")
+	if encoded == "" {
+		return tag, nil, nil
+	}
+	var witnesses []string
+	err := json.Unmarshal([]byte(encoded), &witnesses)
+	return tag, witnesses, err
+}
+
+func (self *testPendingRebuildRedis) setRebuildWitnesses(tag string, witnesses []string) error {
+	self.mark = tag
+	if len(witnesses) > 0 {
+		encoded, err := json.Marshal(witnesses)
+		if err != nil {
+			return err
+		}
+		self.mark += "|" + string(encoded)
+	}
+	return nil
 }
 
 func (self *testPendingRebuildRedis) publish(args []string) (string, error) {

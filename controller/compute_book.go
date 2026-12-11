@@ -31,6 +31,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -393,7 +394,15 @@ func computeBookDrop(env operator.Env, ctx context.Context, settings *model.Comp
 		if op.Outcome != nil {
 			amount = max(op.Outcome.AmountNanoUsd, 0)
 		}
-		dropOps = append(dropOps, &model.ComputeDropOp{OpKey: op.OpKey, AmountNanoUsd: amount})
+		drop := &model.ComputeDropOp{OpKey: op.OpKey, AmountNanoUsd: amount}
+		if op.Kind == model.ComputeChargeKindEnclaveRun {
+			if op.NetworkId != networkId || op.StartTime.IsZero() ||
+				(op.State != model.ComputeOpStateApplied && op.State != model.ComputeOpStateSettled) {
+				return fmt.Errorf("%w: the booking needs its exact interval operation", model.ErrComputeOpArgs)
+			}
+			drop.IntervalStart = op.StartTime
+		}
+		dropOps = append(dropOps, drop)
 		for _, subjectId := range op.SubjectIds() {
 			if !slices.Contains(subjectIds, subjectId) {
 				subjectIds = append(subjectIds, subjectId)

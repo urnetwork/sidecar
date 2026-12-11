@@ -153,12 +153,20 @@ func ComputeProjectionConfirmInterval(env operator.Env, ctx context.Context, set
 
 // Confirms a running interval whose SQL commit could not be verified, preserving its grid start across a rebuild.
 func ComputeProjectionConfirmPendingInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, amount int64, start time.Time) (ComputeScriptOutcome, error) {
+	millis, err := computeProjectionIntervalStart(settings, start)
+	if err != nil {
+		return "", err
+	}
+	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, ComputeIntervalHoldRunning, amount, false, millis)
+}
+
+func computeProjectionIntervalStart(settings *ComputeLedgerSettings, start time.Time) (int64, error) {
 	grid := settings.EnclaveInterval.Milliseconds()
 	millis := start.UnixMilli()
 	if grid <= 0 || millis <= 0 || computeLuaMaxExactInteger < millis || millis%grid != 0 || start.Nanosecond()%int(time.Millisecond) != 0 {
-		return "", fmt.Errorf("%w: a pending hold needs its running interval's grid start", ErrComputeProjectionArgs)
+		return 0, fmt.Errorf("%w: an interval needs its exact grid start", ErrComputeProjectionArgs)
 	}
-	return computeProjectionConfirmInterval(env, ctx, settings, networkId, opKey, ComputeIntervalHoldRunning, amount, false, millis)
+	return millis, nil
 }
 
 func computeProjectionConfirmInterval(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId, opKey operator.Id, mode ComputeIntervalHoldMode, amount int64, restore bool, pendingMillis int64) (ComputeScriptOutcome, error) {
