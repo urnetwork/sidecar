@@ -56,7 +56,9 @@ func (self *Sidecar) OpenPersonalComputeDisclosureReview(ctx context.Context, ar
 	if err != nil {
 		return nil, nil, err
 	}
-	if scope.NetworkId() != args.NetworkId || scope.owner.identity.Generation != args.Generation {
+	identity := scope.owner.identity
+	if identity.NetworkId != args.NetworkId || identity.Generation != args.Generation ||
+		!connectionStatusIdentityMatches(identity, &scope.owner.replica.identity) {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	component, err := self.computeDisclosures()

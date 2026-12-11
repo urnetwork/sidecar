@@ -138,6 +138,13 @@ func TestPersonalDisclosureReviewAcknowledgesTheOrdinaryMembersExactText(t *test
 	if review, list, err := world.core.OpenPersonalComputeDisclosureReview(ctx, args); review != nil || list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("another enrollment generation opened the review: %v", err)
 	}
+	replica := world.core.MemberReplica()
+	replica.identity.Generation--
+	review, list, err := world.core.OpenPersonalComputeDisclosureReview(ctx, world.args("de-DE"))
+	replica.identity.Generation++
+	if review != nil || list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		t.Fatalf("a replica from an earlier enrollment opened the review: %v", err)
+	}
 	review, shown := world.open(t, "de-DE")
 	if shown.Locale != "de" {
 		t.Fatalf("the requested locale did not choose the signed translation: %s", shown.Locale)
