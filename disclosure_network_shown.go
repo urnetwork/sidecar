@@ -181,7 +181,52 @@ func (self *ComputeNetworkDisclosureReview) AckShown(ctx context.Context, shown 
 	if err := check(); err != nil {
 		return nil, err
 	}
+	if err := self.checkRecordedDisclosure(shown); err != nil {
+		return nil, err
+	}
 	return self.ackWithWriterLock(ctx, shown, check)
+}
+
+// Refuses to replace a verified newer acknowledgment with this device's older text. The
+// opening ref can already contain a pending config edit, so read the exact head the writer
+// will compare and save against, including when the verified base has not followed it yet.
+func (self *ComputeNetworkDisclosureReview) checkRecordedDisclosure(shown ComputeDisclosureShown) error {
+	head := self.actor.tip.Head
+	document, err := head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return err
+	}
+	var block *AclComputeBlock
+	if document == nil {
+		record, err := head.ReadFile(ConfigHeadComputePath)
+		if err != nil || record == nil {
+			return err
+		}
+		block, err = ParseAclComputeRecord(record)
+		if err != nil {
+			return err
+		}
+	} else {
+		policy, err := ParseAclPolicy(document)
+		if err != nil {
+			return err
+		}
+		block = policy.Compute
+	}
+	if block == nil {
+		return nil
+	}
+	for _, entry := range block.Disclosures {
+		if entry.Id == shown.Id {
+			recorded := computeNetworkDisclosureJudge(self.actor.view, entry, self.actor.registry.Settings())
+			if recorded.Taken && (recorded.Version > shown.Version ||
+				(recorded.Version == shown.Version && recorded.Revision > shown.Revision)) {
+				return fmt.Errorf("%w: the network already acknowledged version %d revision %d", ErrDisclosureChanged, recorded.Version, recorded.Revision)
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // Uses a private copy of the writer's arguments while holding the original writer's publication lock.
