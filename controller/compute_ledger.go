@@ -645,14 +645,35 @@ func computeProjectOpVoid(env operator.Env, ctx context.Context, settings *model
 		return "", err
 	}
 	var outcome model.ComputeScriptOutcome
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		if err := model.ComputeFenceInTx(env, ctx, tx, op.NetworkId); err != nil {
+	var transfer *model.ComputeIntervalTransfer
+	project := func() error {
+		return db.Tx(ctx, func(tx operator.DbTx) error {
+			transfer = nil
+			if err := model.ComputeFenceInTx(env, ctx, tx, op.NetworkId); err != nil {
+				return err
+			}
+			var err error
+			outcome, err = model.ComputeProjectionVoidInterval(env, ctx, settings, op)
+			if err != nil || outcome != model.ComputeScriptHeld {
+				return err
+			}
+			projection, err := model.ComputeProjectionRead(env, ctx, op.NetworkId)
+			if err == nil && projection.IntervalTransfer != nil && projection.IntervalTransfer.Contains(op.OpKey) {
+				transfer = projection.IntervalTransfer
+			}
 			return err
+		}, operator.DbIsolationReadCommitted)
+	}
+	if err := project(); err != nil || outcome != model.ComputeScriptHeld {
+		return outcome, err
+	}
+	if transfer != nil {
+		if _, err := model.ComputeReconcileIntervalTransfer(env, ctx, settings, op.NetworkId, transfer); err != nil {
+			return outcome, err
 		}
-		var err error
-		outcome, err = model.ComputeProjectionVoidInterval(env, ctx, settings, op)
-		return err
-	}, operator.DbIsolationReadCommitted)
+	}
+	// An older repair can win before we see its owner. Only the ordinary terminal script acknowledges cleanup.
+	err = project()
 	return outcome, err
 }
 

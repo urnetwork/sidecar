@@ -71,6 +71,27 @@ local function cmp_rebuild_mark(tag, previous)
 	return tag
 end
 
+-- Transfer ownership can also queue an independent whole rebuild.
+local function cmp_interval_transfer_tag(mark)
+	local tag = cmp_rebuild_mark_tag(mark)
+	if tag and string.sub(tag, 1, 2) == '1:' then
+		tag = string.sub(tag, 3)
+	end
+	if tag and string.sub(tag, 1, 9) == 'interval:' then
+		return tag
+	end
+end
+
+local function cmp_interval_transfer_contains(mark, op)
+	local tag = cmp_interval_transfer_tag(mark)
+	if not tag then
+		return false
+	end
+	local from, to = string.match(tag, '^interval:([0-9a-f]+):([0-9a-f]+):')
+	-- An unreadable owner provides no safe terminal acknowledgment.
+	return not from or #from ~= 32 or #to ~= 32 or op == from or op == to
+end
+
 -- The manifest keeps each raw witness with an optional receipt of an exact durable terminal claim.
 local function cmp_rebuild_manifest(mark)
 	local separator = mark and string.find(mark, '|', 1, true)
@@ -621,6 +642,9 @@ return {'confirmed'}
 local op = ARGV[1]
 local kind = ARGV[2]
 local amount = cmp_int(ARGV[3], 'the amount')
+if cmp_interval_transfer_contains(redis.call('HGET', KEYS[1], 'rebuild'), op) then
+	return {'held'}
+end
 local now = cmp_now()
 if not cmp_present() then
 	cmp_invalidate_rebuild()
@@ -693,6 +717,9 @@ return {'settled'}
 		Name: "compute-projection-void",
 		Source: computeHoldPrelude + `
 local op = ARGV[1]
+if cmp_interval_transfer_contains(redis.call('HGET', KEYS[1], 'rebuild'), op) then
+	return {'held'}
+end
 local now = cmp_now()
 local starts = {}
 if ARGV[4] ~= '0' then
@@ -762,9 +789,13 @@ if not string.match(version, '^%d+$') or (1 < #version and string.sub(version, 1
 	return error('compute: the version is no decimal string')
 end
 local count = cmp_int(ARGV[9], 'the operation count')
+local mark = redis.call('HGET', KEYS[1], 'rebuild')
 local starts = {}
 for i = 0, count - 1 do
 	local at = 10 + 3 * i
+	if cmp_interval_transfer_contains(mark, ARGV[at]) then
+		return {'held', '0', '0'}
+	end
 	if ARGV[at + 2] ~= '0' then
 		starts['h:' .. ARGV[at]] = ARGV[at + 2]
 	end
@@ -859,11 +890,15 @@ local evidence_count = cmp_int(ARGV[#ARGV], 'the interval evidence count')
 local generation_at = #ARGV - 3 * evidence_count - 1
 local generation = ARGV[generation_at]
 local survivors = {}
+local mark = redis.call('HGET', KEYS[1], 'rebuild')
+if cmp_interval_transfer_tag(mark) then
+	return {'held'}
+end
 if generation == '' then
 	if redis.call('EXISTS', KEYS[1]) == 1 then
 		return {'held'}
 	end
-elseif redis.call('HGET', KEYS[1], 'rebuild') ~= generation then
+elseif mark ~= generation then
 	return {'held'}
 end
 for i = 0, evidence_count - 1 do
@@ -994,7 +1029,12 @@ return {'rebuilt'}
 		Source: computeRebuildMarkPrelude + `
 local mark = redis.call('HGET', KEYS[1], 'rebuild')
 local tag = cmp_rebuild_mark_tag(mark)
-if not tag or tag == '1' or string.sub(tag, 1, 2) == 'r:' then
+local transfer = cmp_interval_transfer_tag(mark)
+if transfer then
+	if tag == transfer then
+		redis.call('HSET', KEYS[1], 'rebuild', cmp_rebuild_mark('1:' .. transfer, mark))
+	end
+elseif not tag or tag == '1' or string.sub(tag, 1, 2) == 'r:' then
 	redis.call('HSET', KEYS[1], 'rebuild', cmp_rebuild_mark('1', mark))
 end
 return {'marked'}

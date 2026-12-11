@@ -505,6 +505,14 @@ func ComputeAccountGet(env operator.Env, ctx context.Context, networkId operator
 // promo, the unexpired promotional credit left at now. A network with no account reads version 0, nothing settled,
 // active: every hold of it is refused balance.
 func ComputeAccountProjectionInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeProjectionAccount, error) {
+	account, err := computeAccountProjectionReadInTx(ctx, tx, networkId, now)
+	if err == nil && account == nil {
+		account = &ComputeProjectionAccount{State: ComputeAccountStateActive}
+	}
+	return account, err
+}
+
+func computeAccountProjectionReadInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, now time.Time) (*ComputeProjectionAccount, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT a.version, a.settled_nano_usd, a.negative_floor_nano_usd, a.state,
 			(SELECT coalesce(sum(remaining_nano_usd), 0)::bigint FROM compute_lot
@@ -515,14 +523,15 @@ func ComputeAccountProjectionInTx(env operator.Env, ctx context.Context, tx oper
 		return nil, err
 	}
 	defer rows.Close()
-	account := &ComputeProjectionAccount{State: ComputeAccountStateActive}
-	if rows.Next() {
-		var state int16
-		if err := rows.Scan(&account.Version, &account.SettledNanoUsd, &account.FloorNanoUsd, &state, &account.PromoNanoUsd); err != nil {
-			return nil, err
-		}
-		account.State = ComputeAccountState(state)
+	if !rows.Next() {
+		return nil, rows.Err()
 	}
+	account := &ComputeProjectionAccount{}
+	var state int16
+	if err := rows.Scan(&account.Version, &account.SettledNanoUsd, &account.FloorNanoUsd, &state, &account.PromoNanoUsd); err != nil {
+		return nil, err
+	}
+	account.State = ComputeAccountState(state)
 	return account, rows.Err()
 }
 

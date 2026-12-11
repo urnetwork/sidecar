@@ -31,6 +31,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -76,6 +77,14 @@ func ComputeBook(env operator.Env, ctx context.Context, settings *model.ComputeL
 		return nil, err
 	}
 	result := &ComputeBookResult{}
+	var dropErrors []error
+	dropNetwork := func(networkId operator.Id, ops []*model.ComputeOp) bool {
+		err := computeBookDrop(env, ctx, settings, networkId, ops, clock.Now())
+		if err != nil && err != model.ErrComputeIntervalTransferHeld {
+			dropErrors = append(dropErrors, fmt.Errorf("compute book: drop for %s: %w", networkId, err))
+		}
+		return err == nil
+	}
 	// 1. what a run before left between its booking and its drop
 	undropped, err := model.ComputeOpListUndropped(env, ctx, shard, settings.SettleBatchRowCount)
 	if err != nil {
@@ -83,35 +92,32 @@ func ComputeBook(env operator.Env, ctx context.Context, settings *model.ComputeL
 	}
 	networkIds, networkIdOps := computeBookByNetwork(undropped)
 	for _, networkId := range networkIds {
-		if err := computeBookDrop(env, ctx, settings, networkId, networkIdOps[networkId], clock.Now()); err != nil {
-			return nil, err
+		if dropNetwork(networkId, networkIdOps[networkId]) {
+			result.RedroppedCount += len(networkIdOps[networkId])
 		}
-		result.RedroppedCount += len(networkIdOps[networkId])
 	}
 	// 2. the batch, its days' partitions made first
 	days, err := model.ComputeBookDays(env, ctx, shard)
 	if err != nil {
-		return nil, err
+		return result, errors.Join(append(dropErrors, err)...)
 	}
 	if err := model.ComputeChargePartitionsEnsure(env, ctx, days); err != nil {
-		return nil, err
+		return result, errors.Join(append(dropErrors, err)...)
 	}
 	applied, bookedCount, err := computeBookBatch(env, ctx, settings, shard, clock.Now())
 	if err != nil {
-		return nil, err
+		return result, errors.Join(append(dropErrors, err)...)
 	}
 	result.AppliedCount = len(applied)
 	result.BookedCount = bookedCount
 	// 3. each network's drop
 	networkIds, networkIdOps = computeBookByNetwork(applied)
 	for _, networkId := range networkIds {
-		if err := computeBookDrop(env, ctx, settings, networkId, networkIdOps[networkId], clock.Now()); err != nil {
-			// the rows stay applied and undropped, and the next run drops them first
-			return result, err
+		if dropNetwork(networkId, networkIdOps[networkId]) {
+			result.NetworkCount += 1
 		}
-		result.NetworkCount += 1
 	}
-	return result, nil
+	return result, errors.Join(dropErrors...)
 }
 
 // Step 2's transaction: the rows it moved to applied and how many charges it inserted.
@@ -416,21 +422,74 @@ func computeBookDrop(env operator.Env, ctx context.Context, settings *model.Comp
 			deleteKeys = append(deleteKeys, op.OpKey)
 		}
 	}
-	return db.Tx(ctx, func(tx operator.DbTx) error {
-		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
+	drop := func(ops []*model.ComputeDropOp, deletes []operator.Id) (*model.ComputeIntervalTransfer, bool, error) {
+		var transfer *model.ComputeIntervalTransfer
+		var held bool
+		err := db.Tx(ctx, func(tx operator.DbTx) error {
+			transfer, held = nil, false
+			if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
+				return err
+			}
+			account, err := model.ComputeAccountProjectionInTx(env, ctx, tx, networkId, now)
+			if err != nil {
+				return err
+			}
+			testHookBarrier("compute_book.drop.before", networkId.String())
+			_, err = model.ComputeProjectionDrop(env, ctx, settings, &model.ComputeDropRequest{
+				NetworkId: networkId, Account: account, Ops: ops, SubjectIds: subjectIds,
+			})
+			if errors.Is(err, model.ErrComputeIntervalTransferHeld) {
+				held = true
+				projection, err := model.ComputeProjectionRead(env, ctx, networkId)
+				if err != nil {
+					return err
+				}
+				if active := projection.IntervalTransfer; active != nil &&
+					slices.ContainsFunc(ops, func(op *model.ComputeDropOp) bool { return active.Contains(op.OpKey) }) {
+					transfer = active
+				}
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			testHookBarrier("compute_book.drop.after", networkId.String())
+			return model.ComputeOpDeleteAppliedInTx(env, ctx, tx, deletes)
+		}, operator.DbIsolationReadCommitted)
+		return transfer, held, err
+	}
+
+	transfer, held, err := drop(dropOps, deleteKeys)
+	if err != nil || !held {
+		return err
+	}
+
+	if transfer != nil {
+		// Reconciliation takes the row lock before reacquiring the network fence.
+		_, err = model.ComputeReconcileIntervalTransfer(env, ctx, settings, networkId, transfer)
+	}
+	if err == nil {
+		var current *model.ComputeIntervalTransfer
+		current, held, err = drop(dropOps, deleteKeys)
+		if !held {
 			return err
 		}
-		account, err := model.ComputeAccountProjectionInTx(env, ctx, tx, networkId, now)
-		if err != nil {
-			return err
+		if current != nil {
+			transfer = current
 		}
-		testHookBarrier("compute_book.drop.before", networkId.String())
-		if _, err := model.ComputeProjectionDrop(env, ctx, settings, &model.ComputeDropRequest{
-			NetworkId: networkId, Account: account, Ops: dropOps, SubjectIds: subjectIds,
-		}); err != nil {
-			return err
+	}
+
+	if transfer != nil {
+		// Retained bookings do not all appear in the undropped scan. Apply disjoint drops while the pair waits.
+		disjointOps := slices.DeleteFunc(slices.Clone(dropOps), func(op *model.ComputeDropOp) bool { return transfer.Contains(op.OpKey) })
+		disjointDeletes := slices.DeleteFunc(slices.Clone(deleteKeys), transfer.Contains)
+		if len(disjointOps) != 0 {
+			_, _, dropErr := drop(disjointOps, disjointDeletes)
+			err = errors.Join(err, dropErr)
 		}
-		testHookBarrier("compute_book.drop.after", networkId.String())
-		return model.ComputeOpDeleteAppliedInTx(env, ctx, tx, deleteKeys)
-	}, operator.DbIsolationReadCommitted)
+	}
+	if err != nil {
+		return err
+	}
+	return model.ErrComputeIntervalTransferHeld
 }
