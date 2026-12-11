@@ -14,6 +14,7 @@ import (
 func testMemberDeviceScope(t *testing.T) (*Sidecar, *MemberReplica, *testConfigNet, *MemberDeviceScope) {
 	t.Helper()
 	core, replica, net, _ := newTestMemberTeamScope(t)
+	core.lifecycle.state = SidecarStateOffline
 	scope, err := core.CaptureMemberDeviceScope(t.Context(), net.networkId, net.ownerMemberId, net.owner.sidecarId)
 	if err != nil {
 		t.Fatal(err)
@@ -184,5 +185,23 @@ func TestMemberDeviceScopeRefusesAuthorityABA(t *testing.T) {
 	}
 	if inventory, err := scope.Devices(t.Context()); inventory != nil || !errors.Is(err, ErrMemberDeviceScopeUnavailable) {
 		t.Fatal("the ended enrollment published an inventory")
+	}
+}
+
+func TestMemberDeviceScopeRefusesAnUnavailableLifecycle(t *testing.T) {
+	core, _, net, scope := testMemberDeviceScope(t)
+	inventory, err := scope.Devices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	core.stateLock.Lock()
+	core.lifecycle.state = SidecarStateLocked
+	core.stateLock.Unlock()
+	if !scope.Retired() || inventory.Current() {
+		t.Fatal("a locked Core retained a usable inventory")
+	}
+	if fresh, err := core.CaptureMemberDeviceScope(t.Context(), net.networkId, net.ownerMemberId, net.owner.sidecarId); fresh != nil ||
+		!errors.Is(err, ErrMemberDeviceScopeUnavailable) {
+		t.Fatal("a locked Core opened a new reader")
 	}
 }

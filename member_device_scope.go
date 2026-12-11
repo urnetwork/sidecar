@@ -100,7 +100,7 @@ func (self *MemberDeviceScope) enrollmentEnded() bool {
 	}
 	if host.stateLock.TryLock() {
 		ended := host.closed || host.endedGeneration >= identity.Generation || host.generation != opening.generation ||
-			!connectionStatusIdentityMatches(host.identity, identity)
+			!memberDeviceEnrollmentReady(host.lifecycle.state) || !connectionStatusIdentityMatches(host.identity, identity)
 		host.stateLock.Unlock()
 		if ended {
 			return true
@@ -208,11 +208,24 @@ func memberDeviceSourceCurrent(source *MemberTeamScope) bool {
 
 func memberDeviceSourceCurrentWithFollowLock(source *MemberTeamScope) bool {
 	client := source.client
-	if source.log.rowsOnly || client.starting.Load() != nil || !source.Current() || !client.stateLock.TryLock() {
+	if source.log.rowsOnly || client.starting.Load() != nil || !source.Current() {
+		return false
+	}
+	host := source.host
+	if !host.stateLock.TryLock() {
+		return false
+	}
+	ready := memberDeviceEnrollmentReady(host.lifecycle.state)
+	host.stateLock.Unlock()
+	if !ready || !client.stateLock.TryLock() {
 		return false
 	}
 	defer client.stateLock.Unlock()
 	return client.withheldSince.IsZero() && max(client.hinted, client.floor.GetVersion()) <= source.state.n
+}
+
+func memberDeviceEnrollmentReady(state SidecarState) bool {
+	return state == SidecarStateOffline || state == SidecarStateOnline
 }
 
 // MemberDeviceInventory holds the exact offers returned to one reader. Its
