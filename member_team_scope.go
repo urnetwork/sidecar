@@ -241,6 +241,13 @@ func (self *MemberTeamScope) withCurrent(use func() error) error {
 		return ErrMemberTeamScopeRefused
 	}
 	defer self.host.enrollLock.Unlock()
+	if use != nil {
+		// The native client publishes configuration states under followLock, including the log's atomic state swap.
+		if !self.client.followLock.TryLock() {
+			return ErrMemberTeamScopeRefused
+		}
+		defer self.client.followLock.Unlock()
+	}
 	return self.withCurrentEnrollment(use)
 }
 

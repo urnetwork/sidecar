@@ -39,6 +39,8 @@ type ComputePersonalDisclosureReview struct {
 type personalDisclosureShown struct {
 	text  *ComputePolicyDisclosureText
 	tuple ComputeDisclosureShown
+	label ComputeLabel
+	asks  bool
 }
 
 // Reads the personal disclosure list for the signed member of this native Core. The review owns only the shown
@@ -106,7 +108,16 @@ func personalDisclosureVault(scope *MemberTeamScope, memberId Id) (*MemberHarnes
 
 // Reports whether the opening app and enrolled member still own this review.
 func (self *ComputePersonalDisclosureReview) Current() bool {
-	return self != nil && self.withSignIn != nil && self.withSignIn(func() error { return self.scope.withCurrent(nil) }) == nil
+	return self.WithCurrent(nil) == nil
+}
+
+// Selects a result or its recipients while the original app and member still own the review. Use may take
+// no locks belonging to the Core or app sign-in, and must return before any external callback is invoked.
+func (self *ComputePersonalDisclosureReview) WithCurrent(use func() error) error {
+	if self == nil || self.withSignIn == nil {
+		return ErrMemberTeamScopeRefused
+	}
+	return self.withSignIn(func() error { return self.scope.withCurrent(use) })
 }
 
 // Reads against the captured vault and signed policy, seeding any new marks under the same actor.
@@ -149,7 +160,7 @@ func (self *ComputePersonalDisclosureReview) read(ctx context.Context, locale st
 		view.Covered, _ = computeDisclosureCovered(view.Acknowledged, disclosure, now)
 		view.Covered = !view.Asks || view.Covered
 		self.shown[view.Id] = personalDisclosureShown{
-			text:  disclosure.Text(locale),
+			text: disclosure.Text(locale), label: view.Label, asks: view.Asks,
 			tuple: ComputeDisclosureShown{Id: view.Id, Version: view.Version, Revision: view.Revision, Locale: view.Locale},
 		}
 	}
@@ -171,7 +182,8 @@ func (self *ComputePersonalDisclosureReview) checkShown(shown ComputeDisclosureS
 	}
 	disclosure, _ := snapshot.disclosure(shown.Id)
 	text := disclosure.Text(shown.Locale)
-	if text.Summary != row.text.Summary || !slices.Equal(text.Exposed, row.text.Exposed) ||
+	if disclosure.Label != row.label || disclosure.Asks != row.asks ||
+		text.Summary != row.text.Summary || !slices.Equal(text.Exposed, row.text.Exposed) ||
 		!slices.Equal(text.Private, row.text.Private) {
 		return nil, ErrDisclosureChanged
 	}
@@ -180,16 +192,14 @@ func (self *ComputePersonalDisclosureReview) checkShown(shown ComputeDisclosureS
 
 // Admits the action under the captured app sign-in, enrolled device and the currently checked policy.
 func (self *ComputePersonalDisclosureReview) withCurrent(ctx context.Context, snapshot *computeDisclosureSnapshot, use func() error) error {
-	return self.withSignIn(func() error {
-		return self.scope.withCurrent(func() error { return self.withPolicy(ctx, snapshot, use) })
-	})
+	return self.WithCurrent(func() error { return self.withPolicy(ctx, snapshot, use) })
 }
 
 // Excludes policy changes across a local action. The snapshot was obtained before taking any proof locks.
 func (self *ComputePersonalDisclosureReview) withPolicy(ctx context.Context, snapshot *computeDisclosureSnapshot, use func() error) error {
 	self.policy.stateLock.Lock()
 	defer self.policy.stateLock.Unlock()
-	if self.policy.state.newest != snapshot.policy {
+	if self.policy.state.newest != snapshot.policy || self.policy.state.highestSeen > snapshot.policy.Version {
 		return ErrDisclosureChanged
 	}
 	if err := ctx.Err(); err != nil || use == nil {
@@ -257,7 +267,11 @@ func (self *ComputePersonalDisclosureReview) OpenShown(ctx context.Context, show
 	}
 	file := self.readMarksWithLock()
 	file.opened(shown.Id, shown.Version)
-	return self.writeMarksWithLock(ctx, file, keepIds, snapshot, &shown)
+	if err := self.writeMarksWithLock(ctx, file, keepIds, snapshot, &shown); err != nil {
+		return err
+	}
+	testHookBarrier("disclosure.personal.open.after", shown.Id)
+	return nil
 }
 
 // Records the member's confirmed acknowledgment via the vault's path CAS under the original actor and signed config.
@@ -343,6 +357,10 @@ func (self *ComputePersonalDisclosureReview) sign(ctx context.Context, shown Com
 			return ErrMemberTeamScopeRefused
 		}
 		defer host.enrollLock.Unlock()
+		if !self.scope.client.followLock.TryLock() {
+			return ErrMemberTeamScopeRefused
+		}
+		defer self.scope.client.followLock.Unlock()
 		check := func() error {
 			return self.scope.withCurrentEnrollment(func() error { return self.withPolicy(ctx, snapshot, nil) })
 		}

@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -44,6 +45,11 @@ func newTestPersonalDisclosureWorld(t *testing.T) *testPersonalDisclosureWorld {
 	)
 
 	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{running: true}, net, memberId, device)
+	// The replica fixture commits an identity without running the lifecycle. Start it for the real vault signer.
+	if !core.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) ||
+		!core.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: core.Identity().Generation}) {
+		t.Fatal("the fixture could not start its unlocked enrollment")
+	}
 	follower := replica.follower
 	client := follower.client
 	client.cancel()
@@ -172,6 +178,74 @@ func TestPersonalDisclosureReviewRefusesARevisedOrRemovedTranslation(t *testing.
 	}
 	if len(world.server.postedStatements) != 0 {
 		t.Fatal("the stale text submitted a vault write")
+	}
+}
+
+func TestPersonalDisclosureReviewRefusesAChangedProviderLabel(t *testing.T) {
+	world := newTestPersonalDisclosureWorld(t)
+	ctx := t.Context()
+	review, list, err := world.core.OpenPersonalComputeDisclosureReview(ctx, world.args("en"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown ComputeDisclosureShown
+	for _, view := range list.Disclosures {
+		if view.Id == "inference:teetest" && view.Label == ComputeLabelAp {
+			shown = testShownFromView(view)
+		}
+	}
+	if shown.Id == "" {
+		t.Fatal("the signed fixture did not show the provider's label")
+	}
+
+	var policy map[string]json.RawMessage
+	if err := json.Unmarshal(testAttestPolicyVersion(t, 4), &policy); err != nil {
+		t.Fatal(err)
+	}
+	var providers []map[string]json.RawMessage
+	if err := json.Unmarshal(policy["providers"], &providers); err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range providers {
+		if string(provider["id"]) == `"teetest"` {
+			provider["label"] = json.RawMessage(`"A1"`)
+		}
+	}
+	policy["providers"], err = json.Marshal(providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := world.policy.Offer(document, testAttestSign(t, world.attest.keys.policy, ComputePolicyNamespace, document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider := signed.Provider("teetest"); provider == nil || provider.Label != ComputeLabelA1 {
+		t.Fatal("the signed fixture did not update the provider label")
+	}
+	if err := review.OpenShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("the older header still opened: %v", err)
+	}
+	if err := review.AckShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("the older header still acknowledged: %v", err)
+	}
+}
+
+func TestPersonalDisclosureReviewRefusesWhenTheKnownPolicyHasNotArrived(t *testing.T) {
+	world := newTestPersonalDisclosureWorld(t)
+	ctx := t.Context()
+	review, shown := world.open(t, "en")
+	if err := world.policy.noteVersionSeen(4); err != nil {
+		t.Fatal(err)
+	}
+	if err := review.OpenShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("the obsolete policy still allowed opening: %v", err)
+	}
+	if err := review.AckShown(ctx, shown, SidecarActConfirmed); !errors.Is(err, ErrDisclosureChanged) {
+		t.Fatalf("the obsolete policy still allowed acknowledging: %v", err)
 	}
 }
 

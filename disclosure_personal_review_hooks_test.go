@@ -58,4 +58,22 @@ func TestPersonalDisclosureReviewFencesFirstSeenAndOpenedMarksAtCommit(t *testin
 	if !bytes.Equal(original, readFile()) {
 		t.Fatal("the superseded Open replaced the committed marks")
 	}
+
+	SetTestHooks(nil)
+	review, shown = world.open(t, "en")
+	follow := &review.scope.client.followLock
+	reached = new(bool)
+	SetTestHooks(&TestHooks{Barrier: func(name, key string) {
+		if name == "state.commit.before" && key == world.net.networkId.String() {
+			follow.Lock()
+			*reached = true
+		}
+	}})
+	err = review.OpenShown(ctx, shown, SidecarActConfirmed)
+	if *reached {
+		follow.Unlock()
+	}
+	if !*reached || !errors.Is(err, ErrMemberTeamScopeRefused) || !bytes.Equal(original, readFile()) {
+		t.Fatalf("a configuration follow underway admitted the staged Open: %v", err)
+	}
 }
