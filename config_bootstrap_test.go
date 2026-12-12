@@ -242,7 +242,7 @@ func (self *testBootstrapImplicitTagFixture) checkSignedGenesis(signed *bridge.S
 		t.Fatal("the attempt's Genesis does not name its expected network and Owner")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_GENESIS,
-		bridge.SignedKeyAlgSigning, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("the attempt did not sign its own Genesis: %v", err)
 	}
 	record := &bridge.Signed{}
@@ -253,7 +253,7 @@ func (self *testBootstrapImplicitTagFixture) checkSignedGenesis(signed *bridge.S
 		t.Fatal("the supplied settings were not signed by that Genesis Owner")
 	}
 	if err := bridge.VerifySigned(record, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgSigning, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("the supplied settings signature does not verify: %v", err)
 	}
 	message, err := sidecar.ParseConfigStatement(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS, record.GetBody())

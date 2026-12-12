@@ -10,11 +10,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The seam key of key's seed: byte-identical to signing with key itself while the seam means Ed25519.
+// The seam key of key's seed: the double key a fixture's identity or approver seed holds, deterministic
+// (testSigningKeyFromSeed).
 func testRecordSigningKey(key ed25519.PrivateKey) *bridge.SigningSeamKey {
-	seamKey, err := bridge.SigningKeyFromSeed(key.Seed())
-	if err != nil {
-		panic(err)
-	}
-	return seamKey
+	return testSigningKeyFromSeed(key.Seed())
 }

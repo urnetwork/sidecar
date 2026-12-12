@@ -54,7 +54,8 @@ var (
 type EnclaveAdmitProposal struct {
 	// §7.9's 32-byte proposal_id, which the cosign names.
 	ProposalId []byte
-	// The incarnation's sidecar, and the SHA-256 of the identity key its evidence bound.
+	// The incarnation's sidecar, and the hash of the identity key its evidence bound (bridge.SigningKeyHash, the
+	// 32 bytes EnclavePublicKeys and its row hold; QD-1736).
 	SidecarId               Id
 	IdentityPublicKeySha256 []byte
 	// The sponsor: the member the admission names, whose device the incarnation becomes.
@@ -112,7 +113,7 @@ func deriveEnclaveAdmitProposal(authority SidecarAuthority, identity *SidecarIde
 	if err != nil || !ok || !enclave.Agents {
 		return nil, fmt.Errorf("%w: it admits no agents' enclave", ErrEnclaveAdmitProposalUnknown)
 	}
-	identityKeySha256 := bridge.SigningPublicKeyHash(admit.GetIdentityPublicKey())
+	identityKeySha256 := bridge.SigningKeyHash(admit.GetIdentityPublicKey())
 	card := &EnclaveAdmitProposal{
 		ProposalId:              bytes.Clone(row.GetProposalId()),
 		SidecarId:               admission.sidecarId,
@@ -133,7 +134,7 @@ func deriveEnclaveAdmitProposal(authority SidecarAuthority, identity *SidecarIde
 		proposer = hex.EncodeToString(card.Signers[0])
 	}
 	card.Text = fmt.Sprintf("Admit sidecar %s, an agents' enclave of member %s under its tag %s, until %s, as one of the member's devices: "+
-		"it reads and writes what their devices reach and holds none of their authority. Its identity key's SHA-256 is %s. "+
+		"it reads and writes what their devices reach and holds none of their authority. Its identity key's hash is %s. "+
 		"The member's device %s proposed it; this cosign by an Owner's, Admin's or IT admin's device admits it, before %s",
 		hex.EncodeToString(card.SidecarId.Bytes()), hex.EncodeToString(card.SponsorMemberId.Bytes()), hex.EncodeToString(card.EnclaveTagId.Bytes()),
 		card.NotAfter.UTC().Format(time.RFC3339), hex.EncodeToString(card.IdentityPublicKeySha256), proposer,

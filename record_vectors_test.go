@@ -107,7 +107,7 @@ func testRecordFreezeLoad(t *testing.T) *testRecordFreezeVectors {
 func TestRecordFreezeVectorsVerifyOnThisLeg(t *testing.T) {
 	vectors := testRecordFreezeLoad(t)
 	key := ed25519.NewKeyFromSeed(testRecordFreezeHex(t, vectors.IdentitySeed))
-	publicKey := key.Public().(ed25519.PublicKey)
+	publicKey := testIdentityPublicKey(key)
 	writer := testRecordFreezeHex(t, vectors.WriterSidecarId)
 	logId := testRecordFreezeHex(t, vectors.LogId)
 	slotId := testRecordFreezeHex(t, vectors.SlotId)
@@ -130,7 +130,8 @@ func TestRecordFreezeVectorsVerifyOnThisLeg(t *testing.T) {
 		if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, publicKey); err != nil {
 			t.Errorf("%s: %v", c.Kind, err)
 		}
-		// Ed25519 signs deterministically: this leg signs the stored header to the stored signature
+		// a test key signs deterministically, both halves (bridge.TestSigningKeyFromSeed): this leg signs the stored
+		// header to the stored signature
 		if again := testRecordSigningKey(key).Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, headerBytes); !bytes.Equal(again, signed.GetSignature()) {
 			t.Errorf("%s: this leg signs the header to another signature", c.Kind)
 		}
@@ -297,7 +298,7 @@ func TestRecordFreezeDecisionOnThisLeg(t *testing.T) {
 	if err := proto.Unmarshal(stored, signed); err != nil {
 		t.Fatal(err)
 	}
-	if err := bridge.VerifySigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bridge.SignedKeyAlgSigning, approverKey.Public().(ed25519.PublicKey)); err != nil {
+	if err := bridge.VerifySigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bridge.SignedKeyAlgSigning, testIdentityPublicKey(approverKey)); err != nil {
 		t.Fatal(err)
 	}
 	decision := &protocol.ApprovalDecision{}
@@ -414,7 +415,7 @@ func TestRecordFreezeReencodingChangesNothingAVerifierChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	signed.Body = swapped
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key.Public().(ed25519.PublicKey)); err == nil {
+	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, testIdentityPublicKey(key)); err == nil {
 		t.Fatal("a re-encoded header verifies under the old signature")
 	}
 }
@@ -461,7 +462,7 @@ func TestRecordFreezeReaderKeepsAnUnknownFieldAndKind(t *testing.T) {
 		Signature: testRecordSigningKey(key).Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, later),
 		Type:      uint32(bridge.SignedType_SIGNED_RECORD_HEADER),
 	}
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key.Public().(ed25519.PublicKey)); err != nil {
+	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, testIdentityPublicKey(key)); err != nil {
 		t.Fatal(err)
 	}
 }

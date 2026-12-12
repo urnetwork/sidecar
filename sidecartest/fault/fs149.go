@@ -184,7 +184,7 @@ func (self *fs149World) newClient(networkId connect.Id, seed byte) (*fs149Client
 	client.record = &sidecar.SidecarIdentityRecord{
 		SidecarId:         sidecar.Id(client.sidecarId),
 		IdentityPublicKey: publicKey,
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		Status:            "active",
 		Binding:           binding,
 	}

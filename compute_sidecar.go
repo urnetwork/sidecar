@@ -88,6 +88,48 @@ func registerComputeComponent[T any](name string, construct func(sidecar *Sideca
 	sidecarComputeRegistrations = append(sidecarComputeRegistrations, newSidecarComputeRegistration(name, construct, close))
 }
 
+// Compute components' listeners run on the follower's goroutine after the alarms. They must return promptly.
+// The owning files register them during package initialization.
+var sidecarEntryListeners = []func(sidecar *Sidecar, entry *SidecarAuthorityEntry){}
+
+func registerSidecarEntryListener(listener func(sidecar *Sidecar, entry *SidecarAuthorityEntry)) {
+	sidecarEntryListeners = append(sidecarEntryListeners, listener)
+}
+
+// A nil entry tells listeners that the authority was installed.
+func (self *Sidecar) notifySidecarEntryListeners(entry *SidecarAuthorityEntry) {
+	for _, listener := range sidecarEntryListeners {
+		listener(self, entry)
+	}
+}
+
+// Device-sealed values, including connection and calendar link secrets, can keep their ReaderKeys in upkeep.
+// The owning files register their holds during package initialization.
+var gkmReaderKeyHolds = []func(sidecar *Sidecar, keySha256 []byte) (bool, error){}
+
+func registerGkmReaderKeyHold(hold func(sidecar *Sidecar, keySha256 []byte) (bool, error)) {
+	if hold == nil {
+		panic("a ReaderKey hold registered without a function")
+	}
+	gkmReaderKeyHolds = append(gkmReaderKeyHolds, hold)
+}
+
+// Implements GkmUpkeepArgs.Held for the registered holds. An error keeps the key when no hold could be confirmed.
+func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
+	errs := []error{}
+	for _, hold := range gkmReaderKeyHolds {
+		held, err := hold(self, keySha256)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if held {
+			return true, nil
+		}
+	}
+	return false, errors.Join(errs...)
+}
+
 // What one registration came to on one Sidecar: its component, or why there is none.
 type sidecarComputeEntry struct {
 	registration *sidecarComputeRegistration

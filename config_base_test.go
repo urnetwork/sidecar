@@ -498,7 +498,7 @@ func TestConfigSignedLegacySettingsField12Preserved(t *testing.T) {
 	}
 	genesis, _ := head.Genesis()
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgSigning, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) {

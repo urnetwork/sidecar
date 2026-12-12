@@ -322,7 +322,7 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			self.revokeSigns++
 			attempt := self.revokeSigns
 			self.stateLock.Unlock()
-			return islandPairTestSignRevokeWithHeader(world.t, self.key, peerId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED,
+			return islandPairTestSignRevokeWithHeader(world.t, self.key, self.sidecarId, peerId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED,
 				&bridge.StatementHeader{
 					NetworkId: world.networkId.Bytes(), Nonce: bytes.Repeat([]byte{byte(attempt)}, 16),
 					NotAfterMs: world.clock.Now().Add(7 * 24 * time.Hour).UnixMilli(),
@@ -353,8 +353,8 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			self.revokes[peerId] = bytes.Clone(signed)
 			return self.applyReplyErr
 		},
-		verifyRevoke: func(signedBytes []byte, peerKey []byte) error {
-			return verifyIslandPairingRevoke(signedBytes, peerKey, world.networkId, self.sidecarId)
+		verifyRevoke: func(signedBytes []byte, peerId Id, peerKey []byte) error {
+			return verifyIslandPairingRevoke(signedBytes, peerKey, world.networkId, peerId, self.sidecarId)
 		},
 		post: func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
 			peer := world.islands[candidate.SidecarId]
@@ -388,7 +388,7 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			}
 			switch refusal {
 			case islandPairTestDenied:
-				return nil, &SocketCodeError{Err: ErrSocketDenied}
+				return nil, islandPairTestDeniedStream()
 			case islandPairTestRefused:
 				// as postIslandPairingForm reads the store's own 403
 				return &islandPairingPosted{answer: &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}, clientId: peer.clientId, identityPublicKey: verified}, nil
@@ -470,7 +470,7 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 
 // This island's Signed SidecarRevoke{unpaired} of peerId, under its identity key.
 func (self *islandPairTestIsland) signUnpaired(peerId Id) []byte {
-	return islandPairTestSignRevoke(self.world.t, self.key, self.world.networkId, peerId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+	return islandPairTestSignRevoke(self.world.t, self.key, self.world.networkId, self.sidecarId, peerId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
 }
 
 // A copy of this island's saved unpairing record for the peer.
@@ -481,18 +481,18 @@ func (self *islandPairTestIsland) unpairRecord(prefix string, peer *islandPairTe
 }
 
 // A Signed SidecarRevoke of sidecarId in networkId under key.
-func islandPairTestSignRevoke(t *testing.T, key *bridge.SigningSeamKey, networkId Id, sidecarId Id, reason bridge.SidecarRevokeReason) []byte {
+func islandPairTestSignRevoke(t *testing.T, key *bridge.SigningSeamKey, networkId, signerId, targetId Id, reason bridge.SidecarRevokeReason) []byte {
 	t.Helper()
-	return islandPairTestSignRevokeWithHeader(t, key, sidecarId, reason,
+	return islandPairTestSignRevokeWithHeader(t, key, signerId, targetId, reason,
 		&bridge.StatementHeader{NetworkId: networkId.Bytes(), Nonce: bytes.Repeat([]byte{3}, 16)})
 }
 
 // Signs a revoke with the test's chosen header.
-func islandPairTestSignRevokeWithHeader(t *testing.T, key *bridge.SigningSeamKey, sidecarId Id, reason bridge.SidecarRevokeReason, header *bridge.StatementHeader) []byte {
+func islandPairTestSignRevokeWithHeader(t *testing.T, key *bridge.SigningSeamKey, signerId, targetId Id, reason bridge.SidecarRevokeReason, header *bridge.StatementHeader) []byte {
 	t.Helper()
 	body, err := proto.Marshal(&bridge.SidecarRevoke{
 		Header:    header,
-		SidecarId: sidecarId.Bytes(),
+		SidecarId: targetId.Bytes(),
 		Reason:    reason,
 	})
 	if err != nil {
@@ -501,6 +501,8 @@ func islandPairTestSignRevokeWithHeader(t *testing.T, key *bridge.SigningSeamKey
 	purpose, _ := sidecarIdentitySignedPurpose(bridge.SignedType_SIGNED_SIDECAR_REVOKE)
 	signed, err := proto.Marshal(&bridge.Signed{
 		Body:      body,
+		SignerId:  signerId.Bytes(),
+		PublicKey: key.PublicKey(),
 		Signature: key.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_REVOKE, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE),
 	})
@@ -1344,10 +1346,10 @@ func TestStoragePairUnpairFormIsVerified(t *testing.T) {
 	for name, revoke := range map[string][]byte{
 		"none":            nil,
 		"not a Signed":    []byte("not a Signed"),
-		"another reason":  islandPairTestSignRevoke(t, a.key, world.networkId, b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED),
-		"another device":  islandPairTestSignRevoke(t, a.key, world.networkId, u.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
-		"another network": islandPairTestSignRevoke(t, a.key, NewId(), b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
-		"another key":     islandPairTestSignRevoke(t, u.key, world.networkId, b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
+		"another reason":  islandPairTestSignRevoke(t, a.key, world.networkId, a.sidecarId, b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED),
+		"another device":  islandPairTestSignRevoke(t, a.key, world.networkId, a.sidecarId, u.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
+		"another network": islandPairTestSignRevoke(t, a.key, NewId(), a.sidecarId, b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
+		"another key":     islandPairTestSignRevoke(t, u.key, world.networkId, a.sidecarId, b.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
 	} {
 		if answer := b.engine.serve(ctx, paired, &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: revoke}); answer.Refusal != IslandPairingRefusalRefused {
 			t.Errorf("%s: the unpair form answered %+v", name, answer)
@@ -1853,10 +1855,10 @@ func TestStoragePairRevokeIsSignedBeforeFiling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, peerId); err != nil {
+	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, identity.SidecarId, peerId); err != nil {
 		t.Fatalf("the peer does not verify the unpairing: %v", err)
 	}
-	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, NewId()); err == nil {
+	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, identity.SidecarId, NewId()); err == nil {
 		t.Fatal("the unpairing verified for another device")
 	}
 	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
@@ -1947,7 +1949,7 @@ func TestStoragePairSidecarReadsItsModeAndConfig(t *testing.T) {
 	}
 	// the peer hands its unpairing: refused here at once, it leaves the paired peers, which reach reads, though this
 	// island's own revocation waits for its person and the config still admits it
-	revoke := islandPairTestSignRevoke(t, bridge.TestSigningKey("pair-test-config"), identity.NetworkId, identity.SidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
+	revoke := islandPairTestSignRevoke(t, bridge.TestSigningKey("pair-test-config"), identity.NetworkId, paired, identity.SidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED)
 	answer := sidecar.islandPairings().serve(context.Background(), &islandPairingPeer{clientId: NewId(), sidecarId: paired, identityPublicKey: key},
 		&IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: revoke})
 	if answer.State != IslandPairingAnswerUnpaired {

@@ -106,9 +106,10 @@ func NewSigningKeyStore(args *SigningKeyStoreArgs) (*SigningKeyStore, error) {
 	return self, nil
 }
 
-// Whether publicKey has a signing key's length: the seam's Ed25519 key today, the double key once its kind switches.
+// Whether publicKey has a signing key's length: the double key's 1,984 bytes, every kind of decision 821's keys being
+// a double key since identity keys switched.
 func isSigningKeyLength(publicKey []byte) bool {
-	return len(publicKey) == bridge.SigningPublicKeyByteCount || len(publicKey) == bridge.SigningPublicKeySize
+	return len(publicKey) == bridge.SigningPublicKeySize
 }
 
 // keys/<hex hash>, the config repo's file of a key with that hash.

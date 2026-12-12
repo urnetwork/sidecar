@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -310,25 +312,44 @@ func TestStoragePairRouteGivesAPairedDeviceReachAndUnpair(t *testing.T) {
 	if status, answer := pairRouteTestForm(t, d, posing, &IslandPairingRequest{Form: IslandPairingFormReach}); status != http.StatusForbidden || answer.Reach != nil {
 		t.Fatalf("the paired id under another key: %d %+v", status, answer)
 	}
-	// an unpair form that is not the peer's own revocation of this device changes nothing
+	validRevoke := e.signUnpaired(d.sidecarId)
+	withEnvelope := func(signerId, keyId []byte) []byte {
+		var signed bridge.Signed
+		if err := proto.Unmarshal(validRevoke, &signed); err != nil {
+			t.Fatal(err)
+		}
+		signed.SignerId = signerId
+		signed.KeyId = keyId
+		encoded, err := proto.Marshal(&signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
 	for name, revoke := range map[string][]byte{
 		"none":               nil,
 		"not a statement":    []byte("unpair"),
 		"another signer's":   u.signUnpaired(d.sidecarId),
+		"no signer id":       withEnvelope(nil, nil),
+		"the target's id":    withEnvelope(d.sidecarId.Bytes(), nil),
+		"a key id":           withEnvelope(e.sidecarId.Bytes(), make([]byte, bridge.SigningKeyHashSize)),
 		"of another device":  e.signUnpaired(u.sidecarId),
-		"for another reason": islandPairTestSignRevoke(t, e.key, world.networkId, d.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE),
-		"of another network": islandPairTestSignRevoke(t, e.key, NewId(), d.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
+		"for another reason": islandPairTestSignRevoke(t, e.key, world.networkId, e.sidecarId, d.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE),
+		"of another network": islandPairTestSignRevoke(t, e.key, NewId(), e.sidecarId, d.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
 	} {
 		status, answer := pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: revoke})
 		if status != http.StatusForbidden || answer.State == IslandPairingAnswerUnpaired {
 			t.Errorf("an unpair form with %s: %d %+v", name, status, answer)
 		}
 	}
-	if d.engine.peerRefused(e.sidecarId) {
-		t.Fatal("a form that verified nothing refused the peer")
+	if d.engine.peerRefused(e.sidecarId) || d.unpairRecord(sidecarUnpairedByPrefix, e) != nil {
+		t.Fatal("a refused form recorded an unpairing")
+	}
+	if status, answer := pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormReach}); status != http.StatusOK || answer.Reach == nil {
+		t.Fatalf("reach after the refused forms: %d %+v", status, answer)
 	}
 	// the peer's own: taken, the peer refused here at once, its reach answered no more
-	status, answer = pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: e.signUnpaired(d.sidecarId)})
+	status, answer = pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: validRevoke})
 	if status != http.StatusOK || answer.State != IslandPairingAnswerUnpaired {
 		t.Fatalf("the peer's unpairing: %d %+v", status, answer)
 	}
@@ -339,7 +360,7 @@ func TestStoragePairRouteGivesAPairedDeviceReachAndUnpair(t *testing.T) {
 		t.Fatalf("reach after the unpairing: %d %+v", status, answer)
 	}
 	// handed again, as a retry whose answer was lost hands it: the same answer
-	if status, answer := pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: e.signUnpaired(d.sidecarId)}); status != http.StatusOK || answer.State != IslandPairingAnswerUnpaired {
+	if status, answer := pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: validRevoke}); status != http.StatusOK || answer.State != IslandPairingAnswerUnpaired {
 		t.Fatalf("the unpairing handed again: %d %+v", status, answer)
 	}
 }

@@ -88,7 +88,7 @@ func TestBrowserApprovalsMakeTheExpectedReposReadableOnTheVerifiedLog(t *testing
 			t.Fatalf("%s identity: %v", mode, err)
 		}
 		running.sidecarApi.setTransport(&testBrowserLookup{mode: mode, fallback: world.api, reply: &sidecarIdentityReply{SidecarId: &target, Status: "active",
-			IdentityAlg: configIdentityAlgEd25519, IdentityPublicKey: identity.IdentityPublicKey, Binding: signed, BrowserAdmission: mode}})
+			IdentityAlg: configIdentityAlgDouble, IdentityPublicKey: identity.IdentityPublicKey, Binding: signed, BrowserAdmission: mode}})
 		terms := BrowserAdmissionTerms{Mode: mode}
 		now := running.clock.Now()
 		if mode == BrowserAdmissionBurner {
@@ -196,7 +196,7 @@ func testBrowserApproval(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	api := &testBrowserLookup{mode: mode, delta: &testDeltaApi{}, reply: &sidecarIdentityReply{SidecarId: &target,
-		Status: "active", IdentityAlg: configIdentityAlgEd25519, IdentityPublicKey: verified.IdentityPublicKey, Binding: keys}}
+		Status: "active", IdentityAlg: configIdentityAlgDouble, IdentityPublicKey: verified.IdentityPublicKey, Binding: keys}}
 	api.landAdmission = func(signed *bridge.Signed) {
 		var admit protocol.SidecarAdmit
 		if err := proto.Unmarshal(signed.GetBody(), &admit); err != nil {

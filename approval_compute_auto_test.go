@@ -12,7 +12,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -396,7 +395,7 @@ func TestAutoCapableEnclaveOwnRunsOnly(t *testing.T) {
 	// through the spend check, its decisions answering from the predicate above
 	enclaveKey := testConfigDeviceKey("auto test enclave")
 	fixture := world.state()
-	fixture.identityKeys[enclaveId] = enclaveKey.Public().(ed25519.PublicKey)
+	fixture.identityKeys[enclaveId] = testIdentityPublicKey(enclaveKey)
 	states := &testAutoStates{
 		ApprovalStates: &testApprovalStates{testSpendFixtureState: fixture, approvers: []Id{world.member}},
 		capable: func(sidecarId Id, memberId Id) bool {

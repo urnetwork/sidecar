@@ -54,7 +54,7 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		NetworkId:         identity.NetworkId.Bytes(),
 		SidecarId:         request.SidecarId.Bytes(),
 		IdentityPublicKey: request.IdentityPublicKey,
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          request.MemberId.Bytes(),
 		Capabilities:      request.Capabilities,
 	}, confirm)

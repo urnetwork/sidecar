@@ -1512,10 +1512,11 @@ func TestDirectoryDecodeRequestKeepsItsApprovalAsReceived(t *testing.T) {
 // A decision's ApprovalDecision verifies over its body as received, however it was encoded, and a re-marshal of what
 // was parsed would not.
 func TestDirectoryDecodeDecisionVerifiesOverReceivedBytes(t *testing.T) {
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	publicKey := testIdentityPublicKey(key)
 	decision := testDirectoryReachApproval(t, key)
 	// the decision's version written first: valid, and no deterministic marshal writes it
 	decision.ApprovalDecision = testDirectoryApprovalDecision(t, key, decision.RequestId, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, func(approval *protocol.ApprovalDecision) []byte {

@@ -47,6 +47,9 @@ func TestStorageModeFollowsTheTier(t *testing.T) {
 	if mode := sidecar.StorageMode(); mode != StorageModeHosted {
 		t.Fatalf("no limits and no last mode: %s", mode)
 	}
+	if mode := sidecar.PairedBridgeStorageMode(); mode != "" {
+		t.Fatalf("no tier evidence gave the paired bridge mode %s", mode)
+	}
 	if _, ok := sidecar.StorageLimits(); ok {
 		t.Fatal("limits before any answer")
 	}
@@ -71,6 +74,9 @@ func TestStorageModeFollowsTheTier(t *testing.T) {
 		if state := sidecar.StorageStatus(); state.Mode != "hosted" || state.HolderId != nil || state.Holder != "" {
 			t.Fatalf("%s: %+v", tier, state)
 		}
+		if mode := sidecar.PairedBridgeStorageMode(); mode != StorageModeHosted {
+			t.Fatalf("%s gave the paired bridge mode %s", tier, mode)
+		}
 	}
 
 	// the last answer's mode is kept for an offline start
@@ -79,5 +85,13 @@ func TestStorageModeFollowsTheTier(t *testing.T) {
 	restarted.setStorageHolderSource(nil)
 	if state := restarted.StorageStatus(); state.Mode != "network" || state.HolderId == nil || *state.HolderId != indexerId {
 		t.Fatalf("offline start: %+v", state)
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	otherNetwork := NewId()
+	sidecar.stateLock.Lock()
+	sidecar.networkId = &otherNetwork
+	sidecar.stateLock.Unlock()
+	if mode := sidecar.PairedBridgeStorageMode(); mode != "" {
+		t.Fatalf("an earlier enrollment's limits supplied mode %s", mode)
 	}
 }

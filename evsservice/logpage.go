@@ -1,6 +1,6 @@
 // Log pages (§11.8's objects row and step 6; §11.7's lag row): log/<repo>/<ref>/<n> holds versions 64n to 64n+63,
 // page 0 from version 1, as one EvsLogPage: their 64 B window entries and Signed EvsPush statements as received, C
-// before its first version and C at its last, at most ~70 KiB. A page-out at step 6 writes one once the window would
+// before its first version and C at its last, at most ~290 KiB. A page-out at step 6 writes one once the window would
 // pass 127 versions, after folding any of its versions still unfolded, and step 7's head then drops its entries from
 // the window and moves window_base_chain to the page's last chain (EvsPageOut.Apply). Every writer builds a page alike
 // from what the head names, so its create is If-None-Match and equal bytes on a 412 are success (PutImmutable).
@@ -111,6 +111,11 @@ func (self *LogPage) At(version uint64) (*sidecar.EvsWindowEntry, []byte, bool) 
 // holds them and their statements as received: checked as ParseLogPage checks a page read back, and encoded
 // deterministically, so every writer builds equal bytes.
 func BuildLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, firstChain [sha256.Size]byte, window []byte, statements [][]byte) (*LogPage, error) {
+	return buildLogPage(repoId, refId, page, firstChain, window, statements, sidecar.DefaultEvsFormatSettings().LogPageMaxByteCount)
+}
+
+// Builds a page within the folder's configured limit.
+func buildLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, firstChain [sha256.Size]byte, window []byte, statements [][]byte, maxByteCount int64) (*LogPage, error) {
 	entries, lastChain, err := checkLogPageChain(repoId, refId, page, firstChain, window, statements)
 	if err != nil {
 		return nil, err
@@ -126,7 +131,7 @@ func BuildLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, firstChain [
 	if err != nil {
 		return nil, err
 	}
-	if sidecar.EvsLogPageMaxByteCount < len(pageBytes) {
+	if maxByteCount < int64(len(pageBytes)) {
 		return nil, fmt.Errorf("%w: a page of %d bytes", ErrEvsLogPageInvalid, len(pageBytes))
 	}
 	return &LogPage{
@@ -141,7 +146,12 @@ func BuildLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, firstChain [
 
 // A page's bytes read back, held to its number, shape and chain before use.
 func ParseLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, pageBytes []byte) (*LogPage, error) {
-	if sidecar.EvsLogPageMaxByteCount < len(pageBytes) {
+	return parseLogPage(repoId, refId, page, pageBytes, sidecar.DefaultEvsFormatSettings().LogPageMaxByteCount)
+}
+
+// Holds the page to the caller's settings before decoding.
+func parseLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, pageBytes []byte, maxByteCount int64) (*LogPage, error) {
+	if maxByteCount < int64(len(pageBytes)) {
 		return nil, fmt.Errorf("%w: %d bytes", ErrEvsLogPageInvalid, len(pageBytes))
 	}
 	message := &protocol.EvsLogPage{}
@@ -248,7 +258,7 @@ func (self *LogPageCache) Get(clusterId string, repoId sidecar.Id, refId sidecar
 
 // Keeps a page that was checked, read or written.
 func (self *LogPageCache) Put(clusterId string, repoId sidecar.Id, refId sidecar.Id, page *LogPage) {
-	if self.settings.LogPageCacheByteCount < int64(len(page.Bytes)) {
+	if int64(len(page.Bytes)) > min(self.settings.LogPageCacheByteCount, self.settings.logPageMaxByteCount()) {
 		return
 	}
 	self.stateLock.Lock()
@@ -272,27 +282,46 @@ func (self *LogPageCache) Put(clusterId string, repoId sidecar.Id, refId sidecar
 // Page n of repoId's refId: this process's cache, else one GET, held to ParseLogPage before it is kept.
 // ErrEvsRecordEvacuated for a page that 404s, which a pack holds (§11.13; EVSB-M2-10's pidx/ lookup).
 func ReadLogPage(ctx context.Context, cache *LogPageCache, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, page uint64) (*LogPage, error) {
+	maxByteCount := cache.settings.logPageMaxByteCount()
 	if cached, ok := cache.Get(cluster.ClusterId(), repoId, refId, page); ok {
+		if maxByteCount < int64(len(cached.Bytes)) {
+			return nil, fmt.Errorf("%w: %d bytes", ErrEvsLogPageInvalid, len(cached.Bytes))
+		}
 		return cached, nil
 	}
-	object, err := cluster.Get(ctx, LogPageKey(repoId, refId, page))
+	logPage, err := readStoredLogPage(ctx, cluster, repoId, refId, page, maxByteCount)
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
 		return nil, fmt.Errorf("%w: log page %d", ErrEvsRecordEvacuated, page)
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer object.Body.Close()
-	pageBytes, err := io.ReadAll(io.LimitReader(object.Body, sidecar.EvsLogPageMaxByteCount+1))
-	if err != nil {
-		return nil, err
-	}
-	logPage, err := ParseLogPage(repoId, refId, page, pageBytes)
-	if err != nil {
-		return nil, err
-	}
 	cache.Put(cluster.ClusterId(), repoId, refId, logPage)
 	return logPage, nil
+}
+
+// Reads and checks the current direct copy of a log page.
+func readStoredLogPage(ctx context.Context, cluster sidecar.BlobCluster, repoId, refId sidecar.Id, page uint64, maxByteCount int64) (*LogPage, error) {
+	object, err := cluster.Get(ctx, LogPageKey(repoId, refId, page))
+	if err != nil {
+		return nil, err
+	}
+	defer object.Body.Close()
+	pageBytes, err := io.ReadAll(io.LimitReader(object.Body, maxByteCount+1))
+	if err != nil {
+		return nil, err
+	}
+	return parseLogPage(repoId, refId, page, pageBytes, maxByteCount)
+}
+
+// Reads a packed page within the same bound as a page in log/.
+func (self *LogPageCache) readPackedLogPage(ctx context.Context, locator *RecordLocator, cluster sidecar.BlobCluster, repoId, refId sidecar.Id, page uint64) (*LogPage, error) {
+	maxByteCount := self.settings.logPageMaxByteCount()
+	pageBytes, err := locator.readLogPage(ctx, cluster, repoId, refId, page, maxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	return parseLogPage(repoId, refId, page, pageBytes, maxByteCount)
 }
 
 // What a page-out is asked at step 6.
@@ -421,7 +450,7 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 		statements = append(statements, statement.Bytes)
 	}
 	pageEntryCount := int(pageLast - pageFirst + 1)
-	logPage, err := BuildLogPage(request.RepoId, request.RefId, page, firstChain, head.GetWindow()[:pageEntryCount*sidecar.EvsWindowEntryByteCount], statements)
+	logPage, err := buildLogPage(request.RepoId, request.RefId, page, firstChain, head.GetWindow()[:pageEntryCount*sidecar.EvsWindowEntryByteCount], statements, self.settings.logPageMaxByteCount())
 	if err != nil {
 		self.log.Errorf("[evs] alarm log_page: repo %s ref %s page %d: %v", sidecar.EvsKeyId(request.RepoId), sidecar.EvsKeyId(request.RefId), page, err)
 		return behind(err)

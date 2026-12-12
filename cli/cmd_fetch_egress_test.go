@@ -243,7 +243,7 @@ func TestUrFetchExitLinkRefusesWhatItCannotOpen(t *testing.T) {
 	exitId := sidecar.NewId()
 	exitLink := &bridge.BridgeRuleLink{
 		TargetClientId: sidecar.NewId().Bytes(), TargetSidecarId: exitId.Bytes(),
-		TargetIdentityPublicKey: bridge.TestSigningKey("refused exit").PublicKey(), Weight: 1,
+		TargetIdentityKeySha256: sidecartest.SigningKeyHashOf(bridge.TestSigningKey("refused exit").PublicKey()), Weight: 1,
 	}
 	selector := "sidecar:" + exitId.String()
 	enforcing := device.PostureDecision{State: device.PostureEnforcingDocument, NetworkId: sidecar.NewId().Bytes(), SidecarId: sidecar.NewId().Bytes()}

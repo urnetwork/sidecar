@@ -25,7 +25,7 @@ func TestSidecarDirectoryNilOutsideATeamNetwork(t *testing.T) {
 	}
 	networkId := testNetworkId
 	sidecar.networkId = &networkId
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeyByteCount)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
 	client, err := sidecar.DirectoryClient()
 	if err != nil {
 		t.Fatal(err)

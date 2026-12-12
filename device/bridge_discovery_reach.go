@@ -25,7 +25,9 @@ import (
 // Whether the host's hook would pass, or map, a flow of protocol (TCP or UDP) from viewer, a sidecar of this network,
 // to address: what §17.7.1's answer row reads for each instance (BridgeEgressPolicy.DiscoveryReach).
 func (self *Bridge) DiscoveryReach(viewer connect.Id, address netip.AddrPort, ipProtocol connect.IpProtocol) bool {
-	return self.policy.DiscoveryReach(viewer, address, ipProtocol)
+	limit := self.localReach.Load()
+	return (limit == nil || !limit.pending && !limit.refused[viewer]) &&
+		self.policy.DiscoveryReach(viewer, address, ipProtocol) && limit.sameRefusals(self.localReach.Load())
 }
 
 // Whether ResolveEgress would pass, map or deliver a flow of protocol (TCP or UDP) from viewer's verified principal over
@@ -64,18 +66,29 @@ func (self *BridgeEgressPolicy) DiscoveryReach(viewer connect.Id, address netip.
 // and share links left out; none where no link entry holds it, a carve, a service, an unassigned range, a held reject
 // or the default route. What §17.7.1's checks row reads.
 func (self *Bridge) RouteTargets(address netip.Addr) []connect.Id {
-	state := self.routeState.Load()
+	targets := slices.Clone(self.routeState.Load().targetsAt(address))
+	if limit := self.localReach.Load(); limit != nil {
+		if limit.pending {
+			return nil
+		}
+		targets = slices.DeleteFunc(targets, func(sidecarId connect.Id) bool { return limit.refused[sidecarId] })
+	}
+	return targets
+}
+
+// Targets in this route snapshot. The result belongs to the snapshot and must not be changed.
+func (self *bridgeRouteState) targetsAt(address netip.Addr) []connect.Id {
 	address = address.Unmap()
-	if state == nil || !address.Is4() {
+	if self == nil || !address.Is4() {
 		return nil
 	}
-	entry := state.table.Lookup(bridgeIpv4Value(address))
-	if entry == nil || entry.RuleIndex < 0 || len(state.entries) <= entry.RuleIndex {
+	entry := self.table.Lookup(bridgeIpv4Value(address))
+	if entry == nil || entry.RuleIndex < 0 || len(self.entries) <= entry.RuleIndex {
 		return nil
 	}
-	routeEntry := state.entries[entry.RuleIndex]
+	routeEntry := self.entries[entry.RuleIndex]
 	if routeEntry.state == nil {
 		return nil
 	}
-	return slices.Clone(routeEntry.targets)
+	return routeEntry.targets
 }

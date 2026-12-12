@@ -141,7 +141,7 @@ func (self *Sidecar) applyIslandPairingRevoke(ctx context.Context, peerId Id, si
 	if service == nil || network || service.networkId != identity.NetworkId {
 		return ErrStorageStoreUnreachable
 	}
-	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, peerId); err != nil {
+	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, identity.SidecarId, peerId); err != nil {
 		return err
 	}
 	pin, err := service.logRoutes.PostConfigDelta(ctx, ConfigLogCaller{SidecarId: identity.SidecarId, InProcess: true}, signed)
@@ -420,7 +420,7 @@ func (self *pairReachSource) answer(askerId Id) ([]string, []*PairReachSocket) {
 	asker := AclSidecarSubject(askerId)
 	if self.engine != nil {
 		via := AclSidecarSubject(self.self)
-		for _, prefix := range self.engine.servedRoutes.Load().Prefixes(self.self) {
+		for _, prefix := range self.engine.effectiveServedRoutes().Prefixes(self.self) {
 			if self.engine.AllowRoute(asker, prefix.Addr(), 0, 0, via, self.now).Allowed &&
 				self.engine.AllowRoute(asker, pairReachLastAddress(prefix), 0, 0, via, self.now).Allowed {
 				routes = append(routes, prefix.String())
@@ -560,9 +560,9 @@ func NewIslandPairingHarness(clock Clock, settings *SidecarStoragePairingSetting
 			return host.SignUnpair(peerId), nil
 		},
 		applyRevoke: host.ApplyUnpair,
-		verifyRevoke: func(signedBytes []byte, peerKey []byte) error {
+		verifyRevoke: func(signedBytes []byte, peerId Id, peerKey []byte) error {
 			networkId, sidecarId, _ := host.Identity()
-			return verifyIslandPairingRevoke(signedBytes, peerKey, networkId, sidecarId)
+			return verifyIslandPairingRevoke(signedBytes, peerKey, networkId, peerId, sidecarId)
 		},
 		post: func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
 			transport, clientId, key, err := host.Dial(ctx, candidate)

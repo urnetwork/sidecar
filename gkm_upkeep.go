@@ -43,6 +43,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -531,8 +532,12 @@ func clearGkmReaderKeySeeds(records []*gkmReaderKeyRecord) {
 	}
 }
 
-// Writes a record.
+// Writes a record that upkeep can decode again under the same settings.
 func (self *GkmUpkeep) putReaderKeyRecord(record *gkmReaderKeyRecord) error {
+	maxByteCount := min(uint64(max(0, self.settings.ReaderKeySignedMaxByteCount)), math.MaxUint32)
+	if maxByteCount < uint64(len(record.signed)) {
+		return fmt.Errorf("%w: a ReaderKey record's Signed is %d bytes, limit %d", ErrGkmMalformed, len(record.signed), maxByteCount)
+	}
 	encoded := record.encode()
 	defer clear(encoded)
 	return self.args.Secrets.Put(gkmReaderKeyRecordName(record.keySha256), encoded)
@@ -892,34 +897,4 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 		Log:        self.log,
 		beforeWork: self.awaitWorkItem,
 	}, nil
-}
-
-// The holds on a sidecar's ReaderKeys that the files whose values are sealed to them register from their init
-// functions (registerGkmReaderKeyHold): CONN's device seal (oauth_seal_ask.go). Written only during the package's
-// init, so read without a lock after it.
-var gkmReaderKeyHolds = []func(sidecar *Sidecar, keySha256 []byte) (bool, error){}
-
-// Registers a hold. A nil one is a build error, which panics.
-func registerGkmReaderKeyHold(hold func(sidecar *Sidecar, keySha256 []byte) (bool, error)) {
-	if hold == nil {
-		panic("a ReaderKey hold registered without a function")
-	}
-	gkmReaderKeyHolds = append(gkmReaderKeyHolds, hold)
-}
-
-// GkmUpkeepArgs.Held over every registered hold: true where one holds the key, an error where none does and one
-// could not say.
-func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
-	errs := []error{}
-	for _, hold := range gkmReaderKeyHolds {
-		held, err := hold(self, keySha256)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if held {
-			return true, nil
-		}
-	}
-	return false, errors.Join(errs...)
 }

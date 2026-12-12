@@ -2,6 +2,7 @@ package device
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -50,6 +51,48 @@ func postureOtherSidecar(fixture *postureFixture, sidecar *postureFixtureSidecar
 		return fixture.agent
 	}
 	return fixture.aliceLaptop
+}
+
+// The streaming posture reader only takes identity keys from rows that name the switched algorithm.
+func TestPostureIdentityRowsRequireTheirAlgorithm(t *testing.T) {
+	fixture := newPostureFixture(t)
+	settings := testPostureSettings()
+	var rows bridge.ProjectionRows
+	if err := proto.Unmarshal(fixture.rows(true), &rows); err != nil {
+		t.Fatal(err)
+	}
+	var ownerRow *bridge.SidecarRow
+	for _, row := range rows.GetSidecars() {
+		if bytes.Equal(row.GetSidecarId(), fixture.ownerPhone.id) {
+			ownerRow = row
+			break
+		}
+	}
+	if ownerRow == nil {
+		t.Fatal("the owner's device has no row")
+	}
+	ownerId := [postureIdByteCount]byte(fixture.ownerPhone.id)
+	roles := map[[postureIdByteCount]byte]bridge.MemberRole{
+		[postureIdByteCount]byte(fixture.owner.id): bridge.MemberRole_MEMBER_ROLE_OWNER,
+	}
+	ids := map[[postureIdByteCount]byte]bool{ownerId: true}
+	for _, alg := range []string{postureIdentityAlg, "", "ed25519"} {
+		ownerRow.IdentityAlg = alg
+		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(&rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(encoded)
+		want := alg == postureIdentityAlg
+		writers, err := readPostureWriters(bytes.NewReader(encoded), settings, digest, roles)
+		if err != nil || (writers[ownerId] != nil) != want {
+			t.Errorf("writer row with algorithm %q: %v, %v", alg, writers[ownerId], err)
+		}
+		identities, err := readPostureSidecars(bytes.NewReader(encoded), settings, digest, ids)
+		if err != nil || (identities[ownerId] != nil) != want {
+			t.Errorf("sidecar row with algorithm %q: %v, %v", alg, identities[ownerId], err)
+		}
+	}
 }
 
 // The posture holds its sidecar's identity key by hash alone (Pending.identity_key_sha256; D-TEAM-44), and a restart
