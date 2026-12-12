@@ -517,7 +517,7 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	if !request.checkRevocation() {
 		return false
 	}
-	caller, answer := state.Caller(principal)
+	caller, features, answer := computeCallerAndFeatures(request.Ctx, state, principal)
 	switch answer {
 	case ComputeAuthAllowed:
 	case ComputeAuthDenied:
@@ -529,11 +529,6 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	}
 	if caller == nil {
 		// an allow with no caller is the state's fault, which refuses
-		request.Unavailable()
-		return false
-	}
-	features, answer := state.Features(caller.NetworkId)
-	if answer != ComputeAuthAllowed {
 		request.Unavailable()
 		return false
 	}

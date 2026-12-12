@@ -206,14 +206,15 @@ func (self *urBridgeDiscovery) onView(view []*sidecar.BridgeDiscoveryViewInstanc
 	instances := make([]*device.BridgeDiscoveryInstance, 0, len(view))
 	for _, instance := range view {
 		instances = append(instances, &device.BridgeDiscoveryInstance{
-			Name:       instance.Name,
-			Service:    instance.Service,
-			Subtypes:   instance.Subtypes,
-			Port:       instance.Port,
-			Txt:        instance.Txt,
-			HostLabel:  instance.HostLabel,
-			ClientName: instance.HostName,
-			Ipv4:       instance.Address,
+			HostSidecarId: connect.Id(instance.HostSidecarId),
+			Name:          instance.Name,
+			Service:       instance.Service,
+			Subtypes:      instance.Subtypes,
+			Port:          instance.Port,
+			Txt:           instance.Txt,
+			HostLabel:     instance.HostLabel,
+			ClientName:    instance.HostName,
+			Ipv4:          instance.Address,
 		})
 	}
 	if droppedCount := self.bridge.SetDiscoveryView(instances); 0 < droppedCount && self.log != nil {

@@ -20,9 +20,10 @@
 //
 // Readings and gaps. What PairingNet stands in is its file's comment: the evs/store stream and its Hello (the
 // in-process stream stack as the calling device), the listeners list, api's tagged word, and the reach answer's
-// policy half. D reaching E's services, bridge entries and maps under E's policy (FS-139's refusal by the receiving
-// AclEngine) is storage-bridge-paired's and the bridge lane's; the mail, app-host and send cases, the listeners part
-// and the remote Harness attach are their own cases and milestones; T3 is not registered here. I-4 and I-15 are
+// policy half. The bridge compile takes D's verified config and E's reach answer and uses a fixture for E's client
+// binding and D's held block. The bridge lane exercises live flows and the receiving policy. The mail, app-host and
+// send cases, the listeners part and the remote Harness attach are their own cases and milestones. T3 is not
+// registered here. I-4 and I-15 are
 // checked as this schedule's own invariant after every step, a bit-5 admission standing in a log only under the
 // admitted device's own key and only where both persons confirmed; FI-11's and FI-34's oracles are not bound for
 // islands (fault.FI fails closed), so the schedule states what it holds itself. Exhaustive schedules are the review
@@ -33,14 +34,18 @@ package fault
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -591,6 +596,69 @@ func (self *fs148PairWorld) policy(ctx context.Context, net *Net) error {
 	return nil
 }
 
+// Compiles the reach the pairing route gave, using the asking island's verified log. The /32 and policy's subnet
+// appear together on the peer's client only while the pairing stands.
+func (self *fs148PairWorld) bridgeReach(from string, to string, routed bool) func(context.Context, *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		island, peer := self.islands[from], self.islands[to]
+		peerId := peer.SidecarId()
+		reach, err := island.Pairing().Reach(ctx, peerId)
+		if (routed && (err != nil || reach == nil)) || (!routed && !errors.Is(err, sidecar.ErrIslandPairingUnknown)) {
+			return fmt.Errorf("bridge reach from %s to %s: %+v, %v", from, to, reach, err)
+		}
+		networkId := self.pairing.NetworkId()
+		state, err := island.Service().ConfigSequencer().State(ctx, networkId)
+		if err != nil {
+			return err
+		}
+		view, err := sidecar.NewBridgeConfigView(state, nil, nil, nil, nil)
+		if err != nil {
+			return err
+		}
+		bindings := sidecar.NewBridgeBindingCache(time.Hour, 1)
+		bindings.Record(&sidecar.BridgeBinding{SidecarId: peerId, ClientId: peer.ClientId(),
+			IdentityPublicKey: peer.IdentityPublicKey(), Generation: 1}, net.Clock().Now())
+		local := &sidecar.BridgeCompileLocal{SidecarId: island.SidecarId(), Community: true, Bindings: bindings.Snapshot(),
+			PreviousBlock: &bridge.BridgeBlock{Ipv4Prefix: sidecar.CommunityBridgeBlock(networkId)}}
+		if routed {
+			local.PairedPeers = []*sidecar.BridgePairedPeer{sidecar.BridgePairedPeerOf(peerId, reach)}
+		}
+		compiled, err := sidecar.CompileBridgeState(view, local, nil)
+		if err != nil {
+			return err
+		}
+		rules := &bridge.BridgeRules{}
+		if err := proto.Unmarshal(compiled.State.GetRules(), rules); err != nil {
+			return err
+		}
+		var linked []string
+		for _, entry := range rules.GetEntries() {
+			for _, link := range entry.GetLinks() {
+				if !bytes.Equal(link.GetTargetSidecarId(), peerId.Bytes()) {
+					continue
+				}
+				if !bytes.Equal(link.GetTargetClientId(), peer.ClientId().Bytes()) ||
+					!bytes.Equal(link.GetTargetIdentityKeySha256(), sidecartest.SigningKeyHashOf(peer.IdentityPublicKey())) {
+					return fmt.Errorf("%s's bridge linked %s to a different client or key", from, to)
+				}
+				var ipv4 [4]byte
+				binary.BigEndian.PutUint32(ipv4[:], entry.GetPrefix().GetAddress())
+				linked = append(linked, netip.PrefixFrom(netip.AddrFrom4(ipv4), int(entry.GetPrefix().GetLength())).String())
+			}
+		}
+		var want []string
+		if routed {
+			want = []string{reach.Address + "/32", "192.0.2.0/24"}
+			slices.Sort(want)
+		}
+		slices.Sort(linked)
+		if !slices.Equal(linked, want) {
+			return fmt.Errorf("%s's bridge links to %s are %v, want %v", from, to, linked, want)
+		}
+		return nil
+	}
+}
+
 // See the file header.
 func Fs148UnpairedIslandReachesNothing(net *Net) *Schedule {
 	world := newFs148PairWorld()
@@ -600,6 +668,7 @@ func Fs148UnpairedIslandReachesNothing(net *Net) *Schedule {
 	steps = append(steps,
 		&Step{Actor: "check", Action: world.policy},
 		&Step{Actor: "deviceD", Action: world.reaches("d", "e", []string{"192.0.2.0/24"}, []string{"app/db1"})},
+		&Step{Actor: "deviceD", Action: world.bridgeReach("d", "e", true)},
 		&Step{Actor: "deviceE", Action: world.reaches("e", "d", []string{}, []string{})},
 		// a bit-5 device at the other island's store
 		&Step{Actor: "deviceD", Action: world.noOtherRoute("d", "e")},
@@ -607,6 +676,7 @@ func Fs148UnpairedIslandReachesNothing(net *Net) *Schedule {
 		// U, unpaired: no reach at either, no route, and pairing closed on D once its window ended
 		&Step{Actor: "deviceU", Action: world.reachRefused("u", "d")},
 		&Step{Actor: "deviceU", Action: world.reachRefused("u", "e")},
+		&Step{Actor: "deviceU", Action: world.bridgeReach("u", "e", false)},
 		&Step{Actor: "deviceU", Action: world.noOtherRoute("u", "d")},
 		&Step{Actor: "check", Action: world.closeWindows},
 		&Step{Actor: "deviceU", Action: world.open("u")},
@@ -623,6 +693,7 @@ func Fs148UnpairedIslandReachesNothing(net *Net) *Schedule {
 		&Step{Actor: "deviceD", Action: world.handOffLands("d", "e")},
 		&Step{Actor: "deviceE", Action: world.reachRefused("e", "d")},
 		&Step{Actor: "deviceD", Action: world.reachRefused("d", "e")},
+		&Step{Actor: "deviceD", Action: world.bridgeReach("d", "e", false)},
 		&Step{Actor: "deviceE", Action: world.answersUnpair("e", "d")},
 		&Step{Actor: "check", Action: world.admitted("d", "e", false, 3)},
 		&Step{Actor: "deviceE", Action: world.reachRefused("e", "d")},
@@ -642,6 +713,7 @@ func Fs148PairedIslandsReach(net *Net) *Schedule {
 	steps = append(steps,
 		&Step{Actor: "check", Action: world.policy},
 		&Step{Actor: "deviceD", Action: world.reaches("d", "e", []string{"192.0.2.0/24"}, []string{"app/db1"})},
+		&Step{Actor: "deviceD", Action: world.bridgeReach("d", "e", true)},
 		&Step{Actor: "deviceE", Action: world.reaches("e", "d", []string{}, []string{})},
 		// the refused act made legal: pairing is pairwise, so U pairs with D to reach it
 		&Step{Actor: "check", Action: world.closeWindows},

@@ -161,7 +161,7 @@ func (self *Bridge) Route(packet []byte) connect.UserNatClient {
 		}
 		return self.routeLink(routeEntry.state, packet)
 	case bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_SERVICE:
-		if state.resolves(packet) {
+		if local := self.localReach.Load(); (local == nil || !local.pending) && state.resolves(packet) {
 			return self.resolver
 		}
 		return self.reject
@@ -178,6 +178,12 @@ func (self *Bridge) routeLink(entryState *BridgeEntryState, packet []byte) conne
 	linkId := self.pins.Pick(entryState, packet)
 	if linkId == 0 {
 		return self.reject
+	}
+	if limit := self.localReach.Load(); limit != nil && (limit.pending || len(limit.refused) != 0) {
+		link := (*self.links.links.Load())[linkId]
+		if limit.pending || link == nil || limit.refused[link.target.SidecarId] {
+			return self.reject
+		}
 	}
 	client, route := self.links.route(linkId, self.clock.Now())
 	switch route {

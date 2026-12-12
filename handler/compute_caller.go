@@ -23,6 +23,12 @@
 //
 // compute:buy is CACL's grant check (C§16.2), which RegisterComputeBuyGrant takes; until CACL registers it, Owners and
 // Billing admins alone buy, and a Member's grant is never read (fails closed).
+//
+// On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the mount
+// resolves no sidecar's member, role or consent: the routes that ask for one, and the charges and spend views, take
+// the network credential, the owner's own sign-in, which names the network's one member, its owner, whom every charge
+// there counts to and who pays (ComputeApiCaller.Community). A sidecar's token there is a client of the network and
+// no person's surface, so it reads the balance alone. Pro and Team keep the table above.
 
 package handler
 
@@ -67,6 +73,10 @@ type ComputeApiCaller struct {
 	DelegationAdmitted bool
 	// Consented for its member (DESIGN §8.5's consented(d, M)).
 	Consented bool
+	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
+	Community bool
+	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.
+	CommunityOwnerSignedIn bool
 }
 
 // The roles that see the network's charges and spend view (§9.10).
