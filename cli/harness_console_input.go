@@ -3,6 +3,7 @@
 package main
 
 import (
+	"slices"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
@@ -39,6 +40,8 @@ const (
 	urHarnessKeyPageUp
 	urHarnessKeyPageDown
 	urHarnessKeyNewline
+	urHarnessKeyBackspace
+	urHarnessKeyDelete
 )
 
 // A decoded gesture tagged with the input lifetime that received its bytes.
@@ -196,6 +199,8 @@ func (self *urHarnessConsoleDecoder) textByte(b byte, receive func(*urHarnessCon
 		self.emit(receive, urHarnessKeyEnter, "")
 	case '\t':
 		self.emit(receive, urHarnessKeyComplete, "")
+	case '\x08', '\x7f':
+		self.emit(receive, urHarnessKeyBackspace, "")
 	default:
 		switch {
 		case ' ' <= b && b <= '~':
@@ -296,6 +301,10 @@ func (self *urHarnessConsoleDecoder) controlByte(b byte, receive func(*urHarness
 		self.emit(receive, urHarnessKeyRight, "")
 	case "D":
 		self.emit(receive, urHarnessKeyLeft, "")
+	case "3~":
+		if self.controlStart == '[' {
+			self.emit(receive, urHarnessKeyDelete, "")
+		}
 	case "5~":
 		if self.controlStart == '[' {
 			self.emit(receive, urHarnessKeyPageUp, "")
@@ -501,6 +510,15 @@ func (self *urHarnessConsoleInputView) draftRequest(kind urHarnessConsoleIntentK
 	return intent
 }
 
+// Requests results for the query and clears the previous selection.
+func (self *urHarnessConsoleInputView) searchRequest(query string) urHarnessConsoleIntent {
+	self.query = query
+	self.selection = urHarnessConsoleChoiceId{}
+	intent := self.request(urHarnessIntentSearch)
+	intent.text = query
+	return intent
+}
+
 // Returns to the draft and leaves any transient selection behind.
 func (self *urHarnessConsoleInputView) prompt() {
 	self.focus = urHarnessFocusPrompt
@@ -525,11 +543,22 @@ func (self *urHarnessConsoleInputView) apply(event *urHarnessConsoleInputEvent) 
 		if self.editing() {
 			self.frame.insertPaste(event.text)
 		} else if self.focus == urHarnessFocusSearch {
-			self.query += sidecar.HarnessSanitizeLine(event.text)
-			self.selection = urHarnessConsoleChoiceId{}
-			intent := self.request(urHarnessIntentSearch)
-			intent.text = self.query
-			return intent
+			return self.searchRequest(self.query + sidecar.HarnessSanitizeLine(event.text))
+		}
+	case urHarnessKeyBackspace, urHarnessKeyDelete:
+		if self.editing() {
+			draft := []rune(self.frame.draft)
+			cursor := min(max(0, self.frame.draftCursor), len(draft))
+			if event.key == urHarnessKeyBackspace {
+				cursor--
+			}
+			if 0 <= cursor && cursor < len(draft) {
+				self.frame.draft = string(slices.Delete(draft, cursor, cursor+1))
+				self.frame.draftCursor = cursor
+			}
+		} else if self.focus == urHarnessFocusSearch && event.key == urHarnessKeyBackspace && self.query != "" {
+			_, size := utf8.DecodeLastRuneInString(self.query)
+			return self.searchRequest(self.query[:len(self.query)-size])
 		}
 	case urHarnessKeyPaste:
 		self.frame.insertPaste(event.text)
@@ -543,9 +572,7 @@ func (self *urHarnessConsoleInputView) apply(event *urHarnessConsoleInputEvent) 
 		return self.draftRequest(urHarnessIntentDetach)
 	case urHarnessKeySearch:
 		self.focus = urHarnessFocusSearch
-		self.query = ""
-		self.selection = urHarnessConsoleChoiceId{}
-		return self.request(urHarnessIntentSearch)
+		return self.searchRequest("")
 	case urHarnessKeyEditor:
 		self.focus = urHarnessFocusEditor
 		self.selection = urHarnessConsoleChoiceId{}

@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The app's account of whether a person can write to support, read from the release's switch and the support
-// client's sources. It reports contact with the service from the ordinary conversation read. Safe for concurrent use.
+// client's sources. It reports contact with the service from the ordinary conversation read. The state watch
+// (support_state_watch.go) reads it again at each change and tells an app's listeners. Safe for concurrent use.
 
 package sidecar
 
@@ -68,6 +69,7 @@ func (self *SupportClient) recordSupportReach(generation uint64, host string, re
 	if reach != self.reach {
 		self.reach = reach
 		self.stateObservationRevision += 1
+		self.markState()
 	}
 }
 
@@ -122,4 +124,69 @@ func (self *SupportClient) State() (*SupportStateView, error) {
 		}
 	}
 	return view, nil
+}
+
+// The person's switches and the separate restrictions imposed by verified network policy.
+type SupportSettingsView struct {
+	SupportPersonKey
+	NetworkAgents bool `json:"network_agents"`
+	NetworkLogs   bool `json:"network_logs"`
+}
+
+// The person's switches and the effective agent permissions. Unavailable network policy leaves those permissions closed.
+func (self *SupportClient) PersonSettings() (*SupportSettingsView, error) {
+	key, err := self.PersonKey()
+	if err != nil {
+		return nil, err
+	}
+	view := &SupportSettingsView{SupportPersonKey: *key}
+	sources := self.currentSources()
+	if sources.Network == nil {
+		return view, nil
+	}
+	network, err := sources.networkSettings()
+	if err != nil {
+		return view, nil
+	}
+	self.sourcesLock.Lock()
+	defer self.sourcesLock.Unlock()
+	if sources.generation == self.sources.generation && self.ctx.Err() == nil {
+		view.NetworkAgents = network.sendRefusal(false, false) == ""
+		view.NetworkLogs = network.sendRefusal(false, true) == ""
+	}
+	return view, nil
+}
+
+// A control wake's result, with the state view's readiness code when a gate is closed.
+type SupportWakeView struct {
+	Notifications int64              `json:"notifications"`
+	Code          SupportStateReason `json:"code,omitempty"`
+	Message       string             `json:"message,omitempty"`
+}
+
+// When the gates are open, a control wake has no read-only operation to run.
+const SupportWakeReadUnsupported SupportStateReason = "wake_read_unsupported"
+
+// The reply to an unconfirmed daemon wake. Reads readiness without fetching a token or scheduling the outbound pass.
+func (self *SupportClient) PassiveWakeView() *SupportWakeView {
+	state, err := self.State()
+	if err != nil {
+		return &SupportWakeView{Message: err.Error()}
+	}
+	view := &SupportWakeView{Code: state.Reason}
+	switch state.Reason {
+	case SupportStateReleaseOff:
+		view.Message = ErrSupportUnavailable.Error()
+	case SupportStateNoHost:
+		view.Message = supportRefused(SupportRefusalNoHost).Error()
+	case SupportStateNoToken:
+		view.Message = (&supportServiceError{result: SupportLogPostResultUnauthorized}).Error()
+	case SupportStateOff:
+		view.Message = supportRefused(SupportRefusalSupportOff).Error()
+	case SupportStatePaused:
+		view.Message = supportRefused(SupportRefusalPaused).Error()
+	case "":
+		view.Code = SupportWakeReadUnsupported
+	}
+	return view
 }
