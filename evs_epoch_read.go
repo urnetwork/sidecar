@@ -1249,6 +1249,17 @@ func (self *EvsRepo) finishRead(ctx context.Context, refId Id, keys *evsReadKeys
 		round.objects.close()
 		return nil, err
 	}
+	if evsObserveReadDrop != nil {
+		for i, path := range paths {
+			verified := verifiedPaths[i]
+			if path.token == nil && verified.Drop != nil {
+				if err := evsObserveReadDrop(self, round.reply.endpoint, head, path.path, verified); err != nil {
+					round.objects.close()
+					return nil, err
+				}
+			}
+		}
+	}
 	self.client.noteVerifiedHead(self.repoId, refId, head.Head)
 	if err := self.client.pins.DropReadRecords(self.repoId, dropped); err != nil {
 		round.objects.close()

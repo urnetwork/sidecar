@@ -56,6 +56,16 @@ type SidecarStoreBackend interface {
 	OpenAppend(path string) (SidecarStoreBackendAppendFile, bool, error)
 }
 
+// Optional on a SidecarStore or SidecarStoreBackend. Visits just the file names immediately
+// inside directory in bounded batches, without holding a store lock during the visit.
+// A missing directory is empty. The first read or visitor error stops the walk.
+type SidecarStoreDirectFileWalker interface {
+	WalkDirectFiles(directory string, visit func(name string) error) error
+}
+
+// Directory entries held at once by the bounded walkers.
+const sidecarStoreDirectFileBatch = 64
+
 // A backend that can durably remove a subtree without listing its files.
 type sidecarStoreDirectoryRemover interface {
 	RemoveDirectory(path string) error
@@ -241,6 +251,40 @@ func (self *memoryStoreBackend) List(prefix string) ([]SidecarStoreEntry, error)
 		return strings.Compare(a.Name, b.Name)
 	})
 	return entries, nil
+}
+
+// Walks one directory a bounded page at a time and visits it outside the map lock.
+func (self *memoryStoreBackend) WalkDirectFiles(directory string, visit func(string) error) error {
+	prefix, after := directory+"/", ""
+	page := make([]string, 0, sidecarStoreDirectFileBatch)
+	for {
+		page = page[:0]
+		self.stateLock.Lock()
+		for path := range self.pathContents {
+			name, ok := strings.CutPrefix(path, prefix)
+			if !ok || name <= after || strings.Contains(name, "/") {
+				continue
+			}
+			index, _ := slices.BinarySearch(page, name)
+			if index == sidecarStoreDirectFileBatch {
+				continue
+			}
+			if len(page) == sidecarStoreDirectFileBatch {
+				page = page[:len(page)-1]
+			}
+			page = slices.Insert(page, index, name)
+		}
+		self.stateLock.Unlock()
+		for _, name := range page {
+			if err := visit(name); err != nil {
+				return err
+			}
+		}
+		if len(page) < sidecarStoreDirectFileBatch {
+			return nil
+		}
+		after = page[len(page)-1]
+	}
 }
 
 // Counts a flat directory directly in the map, retaining no names.

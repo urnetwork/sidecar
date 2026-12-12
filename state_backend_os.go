@@ -308,6 +308,38 @@ func (self *osStoreBackend) List(prefix string) ([]SidecarStoreEntry, error) {
 	return entries, nil
 }
 
+// Walks just one directory, reading a bounded batch of names at a time.
+func (self *osStoreBackend) WalkDirectFiles(directory string, visit func(string) error) error {
+	target, err := self.osPath(directory)
+	if err != nil {
+		return err
+	}
+	dir, err := os.Open(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return storeFault(err)
+	}
+	defer dir.Close()
+	for {
+		entries, err := dir.ReadDir(sidecarStoreDirectFileBatch)
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				if err := visit(entry.Name()); err != nil {
+					return err
+				}
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return storeFault(err)
+		}
+	}
+}
+
 // Empties <state>/tmp, each file one a writer never finished, nothing having renamed it out, and takes
 // away each network's scratch directory, whose files no restart reads. Nothing is synced: a power cut
 // that puts a file back leaves one the next start sweeps again.

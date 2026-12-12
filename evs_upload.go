@@ -465,6 +465,9 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 		return fmt.Errorf("%w: a receipt for another segment", ErrEvsReplyInvalid)
 	}
 	segment.Receipt = receipt
+	// written segments stay cached where the store is another device's, clean, the holder holding them (§11.11's
+	// cache row; evs_mirror_cache.go)
+	self.client.cacheWrittenSegment(self.repoId, segment.Id[:], content)
 	return nil
 }
 

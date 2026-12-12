@@ -1142,10 +1142,11 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the three clients' calls, each needing the holder
+	// the three clients' calls, each needing the holder: the evs read asks the holder's head, which no cache answers,
+	// and will not wait for the holder (storage-cache's evs_read_offline.go)
 	calls := map[string]func() error{
 		"evs": func() error {
-			_, _, err := evsTestRead(t, reader, world, "a.txt")
+			_, err := reader.client.Repo(world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
 			return err
 		},
 		"gkm": func() error {

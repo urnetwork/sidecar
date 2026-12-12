@@ -11,7 +11,8 @@
 //	       reader walks them (EvsVerifier), so a mirror never holds a statement that does not chain
 //	rec    the push's record, part 0, and for a push in parts its seal record and every part record, a re-seeded
 //	       push's parts reseed records (QD-818), each held to its statement (§11.6's checks row)
-//	seg    every segment a push's new-objects section names, its SHA-256 its id
+//	seg    every segment a push's new-objects section names, its SHA-256 its id; one the cache holds whole moves in
+//	       from the cache rather than be read again (evs_mirror_cache.go)
 //	slot   every slot a push's new-objects section names, as the wrapped bytes evs holds (fek-wrapped or
 //	       drop-HPKE): the mirror never opens a slot
 //	pmap   a PATH_EPOCH push's map parts, held to its path_map_sha256
@@ -297,7 +298,7 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	heads, err := self.listHeads(ctx)
+	heads, endpoint, err := self.listHeadsFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +336,7 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	refStates := []*EvsMirrorRefState{}
 	for _, head := range heads {
 		refId, _ := IdFromBytes(head.GetRefId())
-		refState, err := run.syncRefAgain(ctx, head, asks.of(refId))
+		refState, err := run.syncRefAgain(ctx, head, asks.of(refId), endpoint)
 		if err != nil {
 			return nil, err
 		}
@@ -384,8 +385,14 @@ func evsMirrorSortedKeys(set map[string]bool) []string {
 // Every ref evs lists for the repo, the erasure ref first, then by ref id, so ERASEs apply before any other ref's
 // slots are read.
 func (self *EvsMirror) listHeads(ctx context.Context) ([]*protocol.EvsHeadSummary, error) {
+	heads, _, err := self.listHeadsFrom(ctx)
+	return heads, err
+}
+
+// Returns the listed heads and the endpoint that answered, so DROP evidence stays with its source.
+func (self *EvsMirror) listHeadsFrom(ctx context.Context) ([]*protocol.EvsHeadSummary, *evsHttpEndpoint, error) {
 	reply := &protocol.EvsRefsReply{}
-	err := self.client.http.callMessage(ctx, &evsCall{
+	endpoint, err := self.client.http.callMessageFrom(ctx, &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/refs",
 		method: http.MethodGet,
 		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/refs",
@@ -394,17 +401,17 @@ func (self *EvsMirror) listHeads(ctx context.Context) ([]*protocol.EvsHeadSummar
 		retry:  true,
 	}, reply)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if reply.GetFormat() == 2 && self.client.format2Reader() == nil {
 		// a format-2 repo is mirrored by a format-2 reader alone (evs_mirror_format2.go)
-		return nil, fmt.Errorf("%w: a format-2 repo's mirror needs the format-2 reader", ErrEvsFormatUnsupported)
+		return nil, nil, fmt.Errorf("%w: a format-2 repo's mirror needs the format-2 reader", ErrEvsFormatUnsupported)
 	}
 	erasureRefId := EvsErasureRefId(self.repoId)
 	heads := []*protocol.EvsHeadSummary{}
 	for _, head := range reply.GetRefs() {
 		if _, err := IdFromBytes(head.GetRefId()); err != nil {
-			return nil, fmt.Errorf("%w: a listed ref's id", ErrEvsReplyInvalid)
+			return nil, nil, fmt.Errorf("%w: a listed ref's id", ErrEvsReplyInvalid)
 		}
 		heads = append(heads, head)
 	}
@@ -420,7 +427,7 @@ func (self *EvsMirror) listHeads(ctx context.Context) ([]*protocol.EvsHeadSummar
 		}
 		return bytes.Compare(heads[i].GetRefId(), heads[j].GetRefId()) < 0
 	})
-	return heads, nil
+	return heads, endpoint, nil
 }
 
 // One sync's work across refs.
@@ -444,25 +451,27 @@ type evsMirrorRun struct {
 
 // syncRef, again from a fresh listing's head where this device's pin of the ref moved in a way nothing places while
 // the sync walked it, at most ReadStaleRetryCount times (see the file header).
-func (self *evsMirrorRun) syncRefAgain(ctx context.Context, summary *protocol.EvsHeadSummary, ask *evsPinAsk) (*EvsMirrorRefState, error) {
+func (self *evsMirrorRun) syncRefAgain(
+	ctx context.Context, summary *protocol.EvsHeadSummary, ask *evsPinAsk, endpoint *evsHttpEndpoint,
+) (*EvsMirrorRefState, error) {
 	mirror := self.mirror
 	refId, _ := IdFromBytes(summary.GetRefId())
 	for staleCount := 0; ; staleCount += 1 {
-		refState, err := self.syncRef(ctx, summary, ask)
+		refState, err := self.syncRef(ctx, summary, ask, endpoint)
 		if !errors.Is(err, ErrEvsReadStale) || mirror.client.settings.ReadStaleRetryCount <= staleCount {
 			return refState, err
 		}
 		if ask, err = mirror.client.pins.ask(mirror.repoId, refId); err != nil {
 			return nil, err
 		}
-		heads, err := mirror.listHeads(ctx)
+		heads, source, err := mirror.listHeadsFrom(ctx)
 		if err != nil {
 			return nil, err
 		}
 		listed := false
 		for _, head := range heads {
 			if bytes.Equal(head.GetRefId(), refId.Bytes()) {
-				summary, listed = head, true
+				summary, endpoint, listed = head, source, true
 			}
 		}
 		if !listed {
@@ -473,7 +482,9 @@ func (self *evsMirrorRun) syncRefAgain(ctx context.Context, summary *protocol.Ev
 
 // One ref to its head, held to this device's pin of it at ask: the statements past what the mirror holds, walked and
 // verified, then each version's objects, the ref raised to the last version held whole.
-func (self *evsMirrorRun) syncRef(ctx context.Context, summary *protocol.EvsHeadSummary, ask *evsPinAsk) (*EvsMirrorRefState, error) {
+func (self *evsMirrorRun) syncRef(
+	ctx context.Context, summary *protocol.EvsHeadSummary, ask *evsPinAsk, endpoint *evsHttpEndpoint,
+) (*EvsMirrorRefState, error) {
 	mirror := self.mirror
 	client := mirror.client
 	refId, _ := IdFromBytes(summary.GetRefId())
@@ -501,8 +512,15 @@ func (self *evsMirrorRun) syncRef(ctx context.Context, summary *protocol.EvsHead
 	if err := client.verifier.checkAsked(mirror.repoId, refId, ask, summary.GetVersion(), headChain); err != nil {
 		return nil, err
 	}
-	if summary.GetVersion() == fromVersion {
-		// the head held: only the time moves
+	head := &EvsVerifiedHead{
+		RepoId: mirror.repoId, RefId: refId, Head: summary, Version: summary.GetVersion(), Chain: headChain,
+		FromVersion: fromVersion, ask: ask, fromChain: fromChain, ownStart: true,
+	}
+	if head.Version == fromVersion {
+		// A compatible store can attest the held head even if its cache has never seen that history's DROPs.
+		if err := self.reconcileCacheDrops(ctx, head, fromVersion, true, endpoint); err != nil {
+			return nil, err
+		}
 		return refState, mirror.store.RaiseRef(&EvsMirrorRef{RefId: refId, Version: fromVersion, Chain: fromChain, MirroredAt: client.clock.Now()})
 	}
 	if client.MovedBoundary(mirror.repoId, refId) == nil {
@@ -522,56 +540,56 @@ func (self *evsMirrorRun) syncRef(ctx context.Context, summary *protocol.EvsHead
 			return nil, fmt.Errorf("%w: the source changed the chain of its listed head", ErrEvsChainBroken)
 		}
 	}
-	statements, err := client.readLog(ctx, mirror.repoId, refId, fromVersion+1, summary.GetVersion())
+	statements, err := client.readLog(ctx, mirror.repoId, refId, fromVersion+1, head.Version)
 	if err != nil {
 		return nil, err
 	}
-	walked, err := client.verifier.walk(ctx, mirror.repoId, refId, fromVersion, fromChain, statements, summary.GetVersion())
+	walked, err := client.verifier.walk(ctx, mirror.repoId, refId, fromVersion, fromChain, statements, head.Version)
 	if err != nil {
 		return nil, err
 	}
-	if len(walked) == 0 || walked[len(walked)-1].Version != summary.GetVersion() || walked[len(walked)-1].Chain != headChain {
+	if len(walked) == 0 || walked[len(walked)-1].Version != head.Version || walked[len(walked)-1].Chain != headChain {
 		return nil, fmt.Errorf("%w: the log does not chain to the head", ErrEvsChainBroken)
 	}
-	head := &EvsVerifiedHead{
-		RepoId: mirror.repoId, RefId: refId, Head: summary, Version: summary.GetVersion(), Chain: headChain, Statements: walked,
-		FromVersion: fromVersion, ask: ask, fromChain: fromChain, ownStart: true,
-	}
+	head.Statements = walked
 	wholes := make([]bool, len(walked))
+	recordsThrough := fromVersion
 	for i, statement := range walked {
-		whole, err := self.mirrorVersion(ctx, head, statement)
+		whole, records, err := self.mirrorVersion(ctx, head, statement)
 		if err != nil {
 			return nil, err
 		}
 		wholes[i] = whole
+		if records && recordsThrough+1 == statement.Version {
+			recordsThrough = statement.Version
+		}
 	}
 	// format 2: what evs no longer serves of a replaced or dropped version, judged once the walk holds what follows it,
 	// the head read again once when a replacement may have landed past it (evs_mirror_format2.go)
-	reread, err := self.resolvePending(ctx, head, walked, wholes)
+	reread, source, err := self.resolvePending(ctx, head, walked, wholes)
 	if err != nil {
 		return nil, err
 	}
 	if reread != nil {
-		return self.syncRef(ctx, reread, ask)
+		return self.syncRef(ctx, reread, ask, source)
 	}
-	raised := false
-	for i, statement := range walked {
-		if !wholes[i] {
-			if refState.FirstMissingMs == 0 {
-				refState.FirstMissingMs = statement.Statement.Push.GetTimeMs()
-			}
-			continue
-		}
-		if refState.FirstMissingMs != 0 {
-			// a version past a hole is held, and the ref stays below the hole
-			continue
-		}
+	complete := len(walked)
+	if missing := slices.Index(wholes, false); missing >= 0 {
+		complete = missing
+		refState.FirstMissingMs = walked[missing].Statement.Push.GetTimeMs()
+	}
+	if err := self.reconcileCacheDrops(ctx, head, recordsThrough, complete == len(walked), endpoint); err != nil {
+		return nil, err
+	}
+	if err := self.reconcileCacheCancels(ctx, head, recordsThrough, endpoint); err != nil {
+		return nil, err
+	}
+	for _, statement := range walked[:complete] {
 		if err := mirror.store.RaiseRef(&EvsMirrorRef{RefId: refId, Version: statement.Version, Chain: statement.Chain, MirroredAt: client.clock.Now()}); err != nil {
 			return nil, err
 		}
-		raised = true
 	}
-	if raised && refState.FirstMissingMs == 0 {
+	if complete == len(walked) && !head.pinned {
 		if err := client.verifier.Pin(head); err != nil {
 			return nil, err
 		}
@@ -691,24 +709,25 @@ func (self *evsMirrorRun) judgeRef(ctx context.Context, summary *protocol.EvsHea
 	return aclPrefixWriteStoreFile(mirror.store.store, evsMirrorFoldName(refId), data)
 }
 
-// One version's statement and every object its push names, put into the mirror; false when evs did not serve one,
-// which is named missing.
-func (self *evsMirrorRun) mirrorVersion(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (bool, error) {
+// Holds a version's statement, records, and objects. Reports complete content and complete signed records separately.
+func (self *evsMirrorRun) mirrorVersion(
+	ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement,
+) (whole bool, records bool, err error) {
 	mirror := self.mirror
 	push := statement.Statement.Push
 	refId := head.RefId
 	if err := mirror.store.Put(EvsMirrorStatementKey(refId, statement.Version), bytes.NewReader(statement.Statement.Bytes)); err != nil {
-		return false, err
+		return false, false, err
 	}
 	self.result.VersionCount += 1
 	self.noteGeneration(ctx, push.GetGeneration())
-	checked, whole, err := self.mirrorRecords(ctx, head, statement)
-	if err != nil || !whole {
-		return whole, err
+	checked, records, err := self.mirrorRecords(ctx, head, statement)
+	if err != nil || !records {
+		return false, records, err
 	}
 	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 && refId == EvsErasureRefId(mirror.repoId) {
 		if err := self.applyErasure(statement, checked); err != nil {
-			return false, err
+			return false, records, err
 		}
 	}
 	segments := []*EvsNewObject{}
@@ -722,10 +741,10 @@ func (self *evsMirrorRun) mirrorVersion(ctx context.Context, head *EvsVerifiedHe
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
 			// format 2's staged segment rides in its push's record, which the mirror holds whole
 			if mirror.client.format2Reader() == nil {
-				return false, fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
+				return false, records, fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
 			}
 		default:
-			return false, fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
+			return false, records, fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
 		}
 	}
 	// format 2: what judges a segment evs does not serve at the walk's end (evs_mirror_format2.go)
@@ -733,26 +752,26 @@ func (self *evsMirrorRun) mirrorVersion(ctx context.Context, head *EvsVerifiedHe
 	names := self.segmentNames(statement, checked)
 	segmentsWhole, err := self.mirrorSegments(ctx, head, statement, segments, names)
 	if err != nil {
-		return false, err
+		return false, records, err
 	}
 	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds)
 	if err != nil {
-		return false, err
+		return false, records, err
 	}
 	mapWhole := true
 	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 && 0 < len(push.GetPathMapSha256()) {
 		mapWhole, err = self.mirrorMap(ctx, head, statement)
 		if err != nil {
-			return false, err
+			return false, records, err
 		}
 	}
 	if segmentsWhole && slotsWhole && mapWhole {
 		// format 2's newest-version rule and drops (evs_mirror_format2.go)
 		if err := self.holdFormat2(ctx, head, statement, checked); err != nil {
-			return false, err
+			return false, records, err
 		}
 	}
-	return segmentsWhole && slotsWhole && mapWhole, nil
+	return segmentsWhole && slotsWhole && mapWhole, records, nil
 }
 
 // Asks gkm for a generation's key, which its keychain keeps as the RK ladder; the mirror keeps no key itself.
@@ -1073,6 +1092,19 @@ func (self *evsMirrorRun) mirrorSegments(ctx context.Context, head *EvsVerifiedH
 		held, err := mirror.store.Has(EvsMirrorSegmentKey(segment.Id))
 		if err != nil {
 			return false, err
+		}
+		if !held {
+			// a segment the cache holds whole moves into the family rather than be read again, and leaves the cache,
+			// so what the sync holds is held once and never evicted (evs_mirror_cache.go)
+			key := EvsMirrorSegmentKey(segment.Id)
+			if held, err = mirror.client.cacheMoveSegment(mirror.repoId, segment.Id, func(body io.Reader) error {
+				return mirror.store.Put(key, body)
+			}); err != nil {
+				return false, err
+			}
+			if held {
+				self.result.ObjectCount += 1
+			}
 		}
 		if !held {
 			needed = append(needed, segment)

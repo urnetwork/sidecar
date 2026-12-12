@@ -16,6 +16,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
 )
@@ -190,6 +192,23 @@ func (self *sealedStore) List(prefix string) ([]SidecarStoreEntry, error) {
 		base = networkScratchPath(base)
 	}
 	return keychain.listSealed(base, prefix)
+}
+
+// Walks immediate sealed file names where the backend can do so without materializing a full listing.
+func (self *sealedStore) WalkDirectFiles(directory string, visit func(string) error) error {
+	keychain, path, err := self.resolve(directory)
+	if err != nil {
+		return err
+	}
+	if err := keychain.requireOpen(); err != nil {
+		return err
+	}
+	walker, ok := self.instance.backend.(SidecarStoreDirectFileWalker)
+	if !ok {
+		return fmt.Errorf("%w: no bounded directory walk: %w", ErrSidecarStoreFailed, errors.ErrUnsupported)
+	}
+	self.instance.touch()
+	return walker.WalkDirectFiles(networkFilePath(*self.networkId, path), visit)
 }
 
 // Counts files without materializing an unbounded directory. The normal store resolution and lock checks

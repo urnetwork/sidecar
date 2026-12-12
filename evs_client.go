@@ -253,7 +253,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			settings:           args.Settings,
 			clock:              clock,
 		},
-		pins:           NewEvsPinStore(args.Store, args.Settings),
+		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
 		gateRefusals:   map[evsRefKey]*evsGateRefusal{},
 		refEpochs:      map[evsRefKey]*evsRefEpoch{},

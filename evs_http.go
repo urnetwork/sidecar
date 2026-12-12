@@ -422,6 +422,12 @@ type evsHttpEndpoint struct {
 	observeStoreMove func(error)
 }
 
+// A successful response and the endpoint that sent its request, including after a retry.
+type evsHttpResponse struct {
+	*http.Response
+	endpoint *evsHttpEndpoint
+}
+
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
 func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
 	transport := endpoint.Transport
@@ -479,12 +485,22 @@ func evsCallScopes(call *evsCall) []string {
 
 // Sends call and answers the 200's body, at most limit bytes, or an *EvsError for any other answer.
 func (self *evsHttp) do(ctx context.Context, call *evsCall, limit int64) ([]byte, error) {
+	body, _, err := self.doFrom(ctx, call, limit)
+	return body, err
+}
+
+// The bounded body and the endpoint whose request got it.
+func (self *evsHttp) doFrom(ctx context.Context, call *evsCall, limit int64) ([]byte, *evsHttpEndpoint, error) {
 	response, err := self.send(ctx, call)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer response.Body.Close()
-	return readEvsResponseBody(response.Body, call.route, limit)
+	body, err := readEvsResponseBody(response.Body, call.route, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	return body, response.endpoint, nil
 }
 
 // Reads a bounded success body after any headers specific to its route have been checked.
@@ -513,23 +529,28 @@ func (self *evsHttp) callMessage(ctx context.Context, call *evsCall, reply proto
 		log.Statements, log.NextVersion = page.Statements, page.NextVersion
 		return nil
 	}
-	body, err := self.do(ctx, call, self.settings.ReplyMaxByteCount)
+	_, err := self.callMessageFrom(ctx, call, reply)
+	return err
+}
+
+// A protobuf call that also identifies the endpoint that answered.
+func (self *evsHttp) callMessageFrom(ctx context.Context, call *evsCall, reply proto.Message) (*evsHttpEndpoint, error) {
+	body, endpoint, err := self.doFrom(ctx, call, self.settings.ReplyMaxByteCount)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if reply == nil {
-		return nil
+	if reply != nil {
+		if err := proto.Unmarshal(body, reply); err != nil {
+			return nil, fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
+		}
 	}
-	if err := proto.Unmarshal(body, reply); err != nil {
-		return fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
-	}
-	return nil
+	return endpoint, nil
 }
 
 // Sends call, retrying as call.retry allows, and answers a 200's response with its body unread, or an *EvsError.
 // The first 401 of a call takes a new token (sendWithNewToken); a second is ErrEvsUnauthorized. The caller closes the
 // body.
-func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, error) {
+func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
 	attempts := 1
 	if call.retry {
 		attempts += self.settings.ReadRetryCount
@@ -570,7 +591,7 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 // Nothing was refused, so the same request, a push's same push id and bytes included, goes as it went. A token that
 // cannot be minted, as for a client, sidecar or member a rev/ object voids, whose exchange api refuses, ends the call
 // as the 401 did: ErrEvsUnauthorized, with the reason.
-func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*http.Response, error) {
+func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
 	if endpoint := self.currentEndpoint(); endpoint.forgetServiceToken != nil {
 		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(call))
 	}
@@ -584,7 +605,7 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*http
 // One attempt. A raw body goes as a fresh reader of its source, its count stated, and a local failure reading it is
 // the attempt's answer whatever came back (the file's comment); its readers close with the attempt but for a 200's,
 // which close themselves once read.
-func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Response, error) {
+func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
 	var body []byte
 	if call.body != nil {
 		var err error
@@ -664,7 +685,7 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed
 		response.Body = &evsHttpBody{ReadCloser: response.Body, done: func() { stop(); cancel() }}
-		return response, nil
+		return &evsHttpResponse{Response: response, endpoint: endpoint}, nil
 	}
 	defer func() {
 		response.Body.Close()
