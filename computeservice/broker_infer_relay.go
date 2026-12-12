@@ -1,0 +1,182 @@
+// Relays the complete SSE frames from a TEE provider through an already open ComputeStream (§6.6). The provider's
+// ciphertext is opaque. The broker owns ur_usage and the stream's writer owns its keepalives.
+package computeservice
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+)
+
+// The broker's settlement event (§6.6).
+const computeInferUsageEvent = "ur_usage"
+
+// The relay's framing contract for a policy-pinned codec.
+type computeInferSseWireFormat uint8
+
+// Chutes' encrypted SSE uses LF-delimited frames without a leading UTF-8 BOM
+// (chutes 08d79872854a664de16b32b14cd0bf947e427517, chutes/entrypoint/run.py).
+const computeInferChutesSseLf computeInferSseWireFormat = 1
+
+const computeInferSseBom = "\xef\xbb\xbf"
+
+var (
+	errComputeInferFrameTooLarge  = errors.New("provider SSE frame exceeds its byte limit")
+	errComputeInferReservedEvent  = errors.New("provider SSE frame names the broker's usage event")
+	errComputeInferSseFormat      = errors.New("provider SSE must use LF endings and omit the leading BOM")
+	errComputeInferSseUnsupported = errors.New("unsupported provider SSE wire format")
+)
+
+// Takes ownership of the provider's body. Its Close must unblock a concurrent Read. The caller supplies the pinned
+// codec's wire format and a positive byte limit for a frame with its delimiters. The caller owns the destination
+// stream and must bound stalled writes and flushes with a downstream deadline or interruption mechanism before
+// joining its writer. Clean EOF leaves the stream open for settlement.
+func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.ReadCloser, wireFormat computeInferSseWireFormat, maxFrameByteCount int) error {
+	if body == nil {
+		return errors.New("missing provider inference stream body")
+	}
+	var validationError error
+	switch {
+	case stream == nil || stream.request == nil:
+		validationError = ErrComputeStreamEnded
+	case wireFormat != computeInferChutesSseLf:
+		validationError = errComputeInferSseUnsupported
+	case maxFrameByteCount <= 0:
+		validationError = errors.New("provider SSE frame byte limit must be positive")
+	}
+	if validationError != nil {
+		body.Close()
+		return validationError
+	}
+
+	requestDone := stream.request.Ctx.Done()
+	streamDone := stream.Done()
+	relayDone := make(chan struct{})
+	bodyClosed := make(chan struct{})
+	go func() {
+		defer close(bodyClosed)
+		select {
+		case <-ctx.Done():
+		case <-requestDone:
+		case <-stream.closed:
+		case <-streamDone:
+		case <-relayDone:
+		}
+		body.Close()
+	}()
+	defer func() {
+		close(relayDone)
+		<-bodyClosed
+	}()
+
+	endError := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		select {
+		case <-requestDone:
+		case <-stream.closed:
+		case <-streamDone:
+		default:
+			return nil
+		}
+		return ErrComputeStreamEnded
+	}
+	reader := &computeInferFrameReader{
+		input:             bufio.NewReader(body),
+		maxFrameByteCount: maxFrameByteCount,
+		firstFrame:        true,
+	}
+	for {
+		if err := endError(); err != nil {
+			return err
+		}
+		frameBytes, readErr := reader.readFrame()
+		if err := endError(); err != nil {
+			return err
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
+
+		frame := &computeStreamFrame{bytes: frameBytes, result: make(chan error, 1)}
+		select {
+		case stream.frames <- frame:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-requestDone:
+			return ErrComputeStreamEnded
+		case <-stream.closed:
+			return ErrComputeStreamEnded
+		case <-streamDone:
+			return ErrComputeStreamEnded
+		}
+		// The writer owns this frame through Write and Flush. Its buffered result can receive an acknowledgment
+		// after the relay returns on cancellation.
+		select {
+		case err := <-frame.result:
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-requestDone:
+			return ErrComputeStreamEnded
+		case <-stream.closed:
+			return ErrComputeStreamEnded
+		}
+	}
+}
+
+// Holds at most one frame within the caller's wire bound, plus the buffered reader's bounded read-ahead.
+type computeInferFrameReader struct {
+	input             *bufio.Reader
+	maxFrameByteCount int
+	firstFrame        bool
+}
+
+// Reads one LF-delimited frame through its blank line. Framing violations and reserved event fields stop the
+// relay before it submits the frame. EOF between frames is clean.
+func (self *computeInferFrameReader) readFrame() ([]byte, error) {
+	firstFrame := self.firstFrame
+	self.firstFrame = false
+	var frameBytes []byte
+	lineStart := 0
+	for {
+		nextByte, err := self.input.ReadByte()
+		if err != nil {
+			if err == io.EOF && 0 < len(frameBytes) {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+		if nextByte == '\r' {
+			return nil, errComputeInferSseFormat
+		}
+		if len(frameBytes) == self.maxFrameByteCount {
+			return nil, errComputeInferFrameTooLarge
+		}
+		frameBytes = append(frameBytes, nextByte)
+		if firstFrame && len(frameBytes) == len(computeInferSseBom) && bytes.Equal(frameBytes, []byte(computeInferSseBom)) {
+			return nil, errComputeInferSseFormat
+		}
+		if nextByte != '\n' {
+			continue
+		}
+
+		lineBytes := frameBytes[lineStart : len(frameBytes)-1]
+		if len(lineBytes) == 0 {
+			return frameBytes, nil
+		}
+		if value, ok := bytes.CutPrefix(lineBytes, []byte("event:")); ok &&
+			bytes.Equal(bytes.TrimPrefix(value, []byte(" ")), []byte(computeInferUsageEvent)) {
+			return nil, errComputeInferReservedEvent
+		}
+		lineStart = len(frameBytes)
+	}
+}
