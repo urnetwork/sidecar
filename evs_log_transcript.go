@@ -14,11 +14,53 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One write pass in the client's sealed store. Flush only complete ranges. Every partial page and every
-// unsuccessful seal releases the writer's chunks. The caller closes a returned blob after its last pass.
-func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since uint64, limits evsLogPageLimits, headRead bool) (*Blob, bool, error) {
-	writer := NewBlobWriter(self.args.Store, NewBlobBudget(0))
-	defer writer.Abort()
+// A head has its own window to continue a cached page. A range asks for the next version.
+// Config additionally requires strict order before its first chain placement.
+type evsLogReadMode int
+
+const (
+	evsLogRange evsLogReadMode = iota
+	evsLogHead
+	evsLogConfig
+)
+
+// One transcript's scratch store. Removal is idempotent. Retry once per chunk, including when
+// BlobWriter.Abort drops a partial write without returning a cleanup error.
+type evsLogScratchStore struct {
+	SidecarStore
+	removeFailed bool
+}
+
+// The owner closes the blob after its last reader. Abort and close never run concurrently.
+func (self *evsLogScratchStore) Remove(name string) error {
+	if err := self.SidecarStore.Remove(name); err != nil {
+		if err := self.SidecarStore.Remove(name); err != nil {
+			self.removeFailed = true
+			return err
+		}
+	}
+	return nil
+}
+
+// Report cleanup trouble separately from the verified result. A removal cannot undo a durable
+// pin. The network's normal startup sweep also covers abandoned sealed scratch chunks.
+func (self *EvsClient) closeLogTranscript(blob *Blob) {
+	if err := blob.Close(); err != nil {
+		self.log.Warningf("[evs]could not remove all sealed log scratch chunks")
+	}
+}
+
+// One write pass in the client's sealed store. Flush only complete ranges. The caller closes a
+// returned blob after its last pass. An abort reports any removal failure once for the entire range.
+func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since uint64, limits evsLogPageLimits, mode evsLogReadMode) (*Blob, bool, error) {
+	scratch := &evsLogScratchStore{SidecarStore: blobStoreOf(self.args.Store)}
+	writer := NewBlobWriter(scratch, NewBlobBudget(0))
+	defer func() {
+		writer.Abort()
+		if scratch.removeFailed {
+			self.log.Warningf("[evs]could not remove all partial log scratch chunks")
+		}
+	}()
 	write := func(statement *protocol.EvsReadStatement) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -36,9 +78,6 @@ func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since 
 		_, err := writer.Write(data)
 		return err
 	}
-	// A head's own window can carry on from a cached end. Other readers ask again from the next
-	// version, as readLog does. A config read has no catch-up allowance, so require each version in
-	// order before writing it to scratch.
 	expected := since
 	for since <= limits.through {
 		if limits.remaining != nil && *limits.remaining <= 0 {
@@ -53,7 +92,7 @@ func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since 
 			break
 		}
 		for _, statement := range page {
-			if limits.remaining == nil && statement.GetVersion() != expected {
+			if mode == evsLogConfig && statement.GetVersion() != expected {
 				return nil, false, fmt.Errorf("%w: the log holds version %d where %d was due", ErrEvsChainBroken, statement.GetVersion(), expected)
 			}
 			if err := write(statement); err != nil {
@@ -64,7 +103,7 @@ func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since 
 		next := reply.GetNextVersion()
 		if next == 0 {
 			end := page[len(page)-1].GetVersion()
-			if headRead || limits.through <= end {
+			if mode == evsLogHead || limits.through <= end {
 				break
 			}
 			next = end + 1

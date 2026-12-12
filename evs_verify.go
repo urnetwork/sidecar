@@ -820,7 +820,7 @@ func (self *EvsVerifier) VerifyHead(ctx context.Context, read *EvsHeadRead) (*Ev
 		if gap {
 			return self.judgeHead(self.gapHead(ctx, verified, read))
 		}
-		defer paged.Close()
+		defer self.client.closeLogTranscript(paged)
 		cursor := newEvsLogCursor(paged)
 		defer cursor.reader.Close()
 		input = &evsWalkInput{cursor: cursor, ctx: ctx, memory: read.Statements, fromVersion: read.FromVersion}
@@ -919,14 +919,25 @@ func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead,
 // fromChain, as a replaying reader walks them: what §16.8's stream chains and §7.9's config replay call. The caller
 // compares the last statement's Chain with the C it expects at throughVersion, and pins as it decides.
 func (self *EvsVerifier) Walk(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, error) {
+	return self.walkRange(ctx, repoId, refId, fromVersion, fromChain, throughVersion, false)
+}
+
+// Verify a paged range through a private sealed transcript. A caller using only the checked pushes,
+// changes and chains can drop each signed envelope as soon as its signature passes.
+func (self *EvsVerifier) walkRange(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64, compact bool) ([]*EvsVerifiedStatement, error) {
 	if throughVersion <= fromVersion {
 		return nil, nil
 	}
-	statements, err := self.client.readLog(ctx, repoId, refId, fromVersion+1, throughVersion)
+	limits := evsLogPageLimits{through: throughVersion}
+	blob, _, err := self.client.spoolLog(ctx, repoId, refId, fromVersion+1, limits, evsLogRange)
 	if err != nil {
 		return nil, err
 	}
-	return self.walk(ctx, repoId, refId, fromVersion, fromChain, statements, throughVersion)
+	defer self.client.closeLogTranscript(blob)
+	cursor := newEvsLogCursor(blob)
+	defer cursor.reader.Close()
+	input := &evsWalkInput{ctx: ctx, cursor: cursor, compact: compact}
+	return self.walkInput(ctx, repoId, refId, fromVersion, fromChain, input, throughVersion)
 }
 
 // The whole log of a verified head. Its signed statements must reach that head's chain.
@@ -1026,7 +1037,7 @@ func evsSignerOf(statementBytes []byte) *Id {
 func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentByteCount int64) (*Blob, bool, error) {
 	remaining := self.client.settings.CatchUpByteCount - spentByteCount
 	limits := evsLogPageLimits{through: read.Head.GetVersion(), remaining: &remaining}
-	return self.client.spoolLog(ctx, read.RepoId, read.RefId, read.FromVersion+1, limits, true)
+	return self.client.spoolLog(ctx, read.RepoId, read.RefId, read.FromVersion+1, limits, evsLogHead)
 }
 
 // head_alarm's fork (plan-EVS1-evs-events): SidecarId nil, Evidence this device's RefHead and evs's.

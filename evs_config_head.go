@@ -375,11 +375,11 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 
 	// the log after the replay, through the version asked and the trusted point, chained as received
 	through := max(version, trustedVersion)
-	blob, _, err := client.spoolLog(ctx, repo.repoId, refId, replay.version+1, evsLogPageLimits{through: through}, false)
+	blob, _, err := client.spoolLog(ctx, repo.repoId, refId, replay.version+1, evsLogPageLimits{through: through}, evsLogConfig)
 	if err != nil {
 		return nil, unavailable("the main ref's log", err)
 	}
-	defer blob.Close()
+	defer client.closeLogTranscript(blob)
 	cursor := newEvsLogCursor(blob)
 	defer cursor.reader.Close()
 	// Keep the checked push and chain for version rules, the pin and its subscribers. The two copies

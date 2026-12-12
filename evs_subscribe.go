@@ -1591,11 +1591,11 @@ func (self *evsSubscriber) owedChanges(ctx context.Context, key evsRefKey, mark 
 func (self *evsSubscriber) walkLog(ctx context.Context, key evsRefKey, version uint64, chain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, bool, error) {
 	remaining := self.client.settings.CatchUpByteCount
 	limits := evsLogPageLimits{through: throughVersion, remaining: &remaining}
-	blob, gap, err := self.client.spoolLog(ctx, key.repoId, key.refId, version+1, limits, false)
+	blob, gap, err := self.client.spoolLog(ctx, key.repoId, key.refId, version+1, limits, evsLogRange)
 	if err != nil || gap {
 		return nil, gap, err
 	}
-	defer blob.Close()
+	defer self.client.closeLogTranscript(blob)
 	cursor := newEvsLogCursor(blob)
 	defer cursor.reader.Close()
 	input := &evsWalkInput{cursor: cursor, ctx: ctx, compact: true}

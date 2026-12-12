@@ -111,4 +111,121 @@ func TestEvsLogTranscriptReleasesPartialAndCompleteRanges(t *testing.T) {
 	if err := blob.Close(); err != nil || evsTestTranscriptChunks(t, client) != before {
 		t.Fatalf("closing transcript: %v", err)
 	}
+	// Lose the abort's removals after the first full chunk. Preserve the original gap and report
+	// cleanup once, even if several independent files could not be removed.
+	fault := &evsLogRemoveFault{SidecarStore: blobStoreOf(client.args.Store), persistent: true}
+	log := &evsLogCleanupLogger{Logger: client.log}
+	client.args.Store, client.log = fault, log
+	blob, gap, err = client.verifier.pageLog(t.Context(), read, client.settings.CatchUpByteCount-total+1)
+	entries, listErr := fault.List(blobDirectory)
+	if err != nil || listErr != nil || !gap || blob != nil || len(entries) == 0 || fault.calls != 2*len(entries) || log.count != 1 {
+		t.Fatalf("abort, gap %t, %d removals, %d warnings, %d chunks, errors %v %v", gap, fault.calls, log.count, len(entries), err, listErr)
+	}
+	for _, entry := range entries {
+		if err := fault.SidecarStore.Remove(entry.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A public walk keeps each exact statement. A private witness walk raises the same chain and
+// delivers the checked changes, including after a retry of a previously incomplete range.
+func TestEvsLogTranscriptWitnessAndPublicWalk(t *testing.T) {
+	world := newEvsTestWorld(t)
+	for i := range 3 {
+		world.push(&evsTestChange{path: fmt.Sprint("file", i), content: []byte("one")})
+	}
+	client := world.reader(t, evsTestId("reader")).client
+	client.settings.LogRequestStatementCount = 1
+	start := EvsChainStart(world.repoId, world.refId)
+	version, chain := world.head()
+	before := evsTestTranscriptChunks(t, client)
+	walked, err := client.verifier.Walk(t.Context(), world.repoId, world.refId, 0, start, version)
+	if err != nil || len(walked) != 3 || world.logPageCount != 3 || evsTestTranscriptChunks(t, client) != before {
+		t.Fatalf("walk, %d statements, %d pages, error %v", len(walked), world.logPageCount, err)
+	}
+	id := evsTestId("witness observer")
+	key := evsRefKey{repoId: world.repoId, refId: world.refId}
+	client.subscriber.subscriptions[id] = &evsSubscriptionState{id: id, repoId: world.repoId}
+	through := &protocol.RefHead{RepoId: world.repoId.Bytes(), RefId: world.refId.Bytes(), Version: version, Chain: chain[:]}
+	world.omitVersion = 2
+	if result, err := client.CatchUpRef(t.Context(), through); result != HeadCheckCatchUpForked || !errors.Is(err, ErrEvsChainBroken) {
+		t.Fatalf("incomplete witness result %v, error %v", result, err)
+	}
+	if _, ok, err := client.pins.Pin(world.repoId, world.refId); err != nil || ok || client.subscriber.refMarks[key] != nil || evsTestTranscriptChunks(t, client) != before {
+		t.Fatalf("incomplete witness left a pin, mark, scratch or error %v", err)
+	}
+	world.omitVersion = 0
+	if result, err := client.CatchUpRef(t.Context(), through); result != HeadCheckCaughtUp || err != nil {
+		t.Fatalf("complete witness result %v, error %v", result, err)
+	}
+	mark := client.subscriber.refMarks[key]
+	if mark == nil || !mark.owed || evsTestTranscriptChunks(t, client) != before {
+		t.Fatal("complete witness lost the delivery or kept scratch")
+	}
+	for i, full := range walked {
+		if !bytes.Equal(full.Statement.Bytes, world.commits[i].statement) || full.Statement.Verify(world.signer.publicKey()) != nil {
+			t.Fatalf("public envelope lost at version %d", full.Version)
+		}
+		held := mark.versionStatements[full.Version]
+		if held == nil || held.Statement.Signed != nil || held.Statement.Bytes != nil ||
+			held.Chain != full.Chain || !proto.Equal(held.Statement.Push, full.Statement.Push) {
+			t.Fatalf("witness delivery mismatch at version %d", full.Version)
+		}
+	}
+}
+
+// Force an idempotent removal to fail once or until the read finishes.
+type evsLogRemoveFault struct {
+	SidecarStore
+	persistent bool
+	calls      int
+}
+
+func (self *evsLogRemoveFault) Remove(name string) error {
+	self.calls++
+	if self.calls == 1 || self.persistent {
+		return ErrSidecarStoreFailed
+	}
+	return self.SidecarStore.Remove(name)
+}
+
+// Only this test client's synchronous transcript cleanup emits a warning.
+type evsLogCleanupLogger struct {
+	Logger
+	count int
+}
+
+func (self *evsLogCleanupLogger) Warningf(format string, args ...any) {
+	self.count++
+}
+
+// Retrying one removal is safe. A persistent removal failure reports the abandoned sealed chunk
+// without discarding the verified result or changing the history pinned by a successful witness.
+func TestEvsLogTranscriptRemovalRetryKeepsWitnessPin(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "file", content: []byte("one")})
+	version, chain := world.head()
+	through := &protocol.RefHead{RepoId: world.repoId.Bytes(), RefId: world.refId.Bytes(), Version: version, Chain: chain[:]}
+	for _, persistent := range []bool{false, true} {
+		client := world.reader(t, evsTestId("reader")).client
+		fault := &evsLogRemoveFault{SidecarStore: blobStoreOf(client.args.Store), persistent: persistent}
+		log := &evsLogCleanupLogger{Logger: client.log}
+		client.args.Store, client.log = fault, log
+		if result, err := client.CatchUpRef(t.Context(), through); err != nil || result != HeadCheckCaughtUp || fault.calls != 2 {
+			t.Fatalf("persistent %t, %d removals, result %v, error %v", persistent, fault.calls, result, err)
+		}
+		if pin, ok, err := client.pins.Pin(world.repoId, world.refId); err != nil || !ok || pin.Version != version || pin.Chain != chain {
+			t.Fatalf("persistent %t, lost the pin, error %v", persistent, err)
+		}
+		entries, err := fault.List(blobDirectory)
+		if err != nil || len(entries) != log.count || persistent && log.count != 1 || !persistent && log.count != 0 {
+			t.Fatalf("persistent %t, %d warnings, %d abandoned chunks, error %v", persistent, log.count, len(entries), err)
+		}
+		for _, entry := range entries {
+			if err := fault.SidecarStore.Remove(entry.Name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 }

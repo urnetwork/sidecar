@@ -173,7 +173,7 @@ func TestEvsConfigHeadTranscriptChecksEveryPage(t *testing.T) {
 	}
 	start := EvsChainStart(repoId, refId)
 	before := evsTestTranscriptChunks(t, client)
-	blob, gap, err := client.spoolLog(t.Context(), repoId, refId, 1, evsLogPageLimits{through: 3}, false)
+	blob, gap, err := client.spoolLog(t.Context(), repoId, refId, 1, evsLogPageLimits{through: 3}, evsLogConfig)
 	if err != nil || gap || world.logPageCount != 3 {
 		t.Fatalf("fetch, gap %t, pages %d, error %v", gap, world.logPageCount, err)
 	}
