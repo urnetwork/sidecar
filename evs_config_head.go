@@ -136,11 +136,11 @@ type EvsConfigHeadReaderArgs struct {
 type evsConfigHeadPath struct {
 	names     [][]byte
 	directory bool
-	// a file's standing version, nil until a push writes it and again once it is kept (file): its entry as its
-	// statement signed it, the statement, the ref version it committed at and the token path its statement names it by
+	// A standing file needs its signed entry and checked push until reconstruction. Keeping only
+	// the push releases both copies of its signature at the end of each payload batch.
 	entry         *protocol.EvsEntryVersion
 	entryBytes    []byte
-	statement     *EvsStatement
+	push          *protocol.EvsPush
 	commitVersion uint64
 	tokenPath     EvsTokenPath
 	// the standing version as kept on disk once read, nil before (owner decision 815)
@@ -234,7 +234,7 @@ func (self *EvsConfigHeadReader) CurrentConfigHeadTip(ctx context.Context) (*Con
 	if err != nil {
 		return nil, err
 	}
-	tip, err := self.repo.readHeadAlone(ctx, refId, true)
+	tip, err := self.repo.readHeadSummary(ctx, refId, true)
 	if err != nil {
 		return nil, err
 	}
@@ -842,7 +842,7 @@ func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, s
 				return fmt.Errorf("%w: a file's version at a directory's name", ErrEvsEntryRefused)
 			}
 			path.entry, path.entryBytes = entry, change.EntryVersion
-			path.statement, path.commitVersion = statement.Statement, statement.Version
+			path.push, path.commitVersion = push, statement.Version
 			path.tokenPath = slices.Clone(change.TokenPath)
 			path.file = nil
 		default:
@@ -885,7 +885,7 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 				defer result.objects.close()
 				verified := &EvsVerifiedPath{
 					TokenPath: path.tokenPath, EntryBytes: path.entryBytes, Entry: path.entry,
-					Statement: path.statement, CommitVersion: path.commitVersion,
+					Statement: &EvsStatement{Push: path.push}, CommitVersion: path.commitVersion,
 				}
 				blob, fields, _, err := repo.reconstructContent(ctx, result, verified, nil)
 				if err != nil {
@@ -906,7 +906,7 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 			// the version is its blob's now: its entry, which carries a file of up to EvsInlineMaxByteCount sealed
 			// inline, and its push's payload it slices are let go (owner decision 815)
 			path.file = file
-			path.entry, path.entryBytes, path.statement, path.tokenPath = nil, nil, nil, nil
+			path.entry, path.entryBytes, path.push, path.tokenPath = nil, nil, nil, nil
 		}
 		byteCount += path.file.size
 		if self.settings.HeadMaxByteCount < byteCount {

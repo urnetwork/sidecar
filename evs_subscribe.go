@@ -1598,7 +1598,7 @@ func (self *evsSubscriber) walkLog(ctx context.Context, key evsRefKey, version u
 	defer self.client.closeLogTranscript(blob)
 	cursor := newEvsLogCursor(blob)
 	defer cursor.reader.Close()
-	input := &evsWalkInput{cursor: cursor, ctx: ctx, compact: true}
+	input := &evsWalkInput{cursor: cursor, ctx: ctx, retain: evsKeepChanges}
 	walked, err := self.client.verifier.walkInput(ctx, key.repoId, key.refId, version, chain, input, throughVersion)
 	return walked, false, err
 }

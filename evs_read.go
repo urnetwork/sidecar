@@ -412,6 +412,8 @@ func (self *evsReadKeys) tokenPathIn(ctx context.Context, names [][]byte, epoch 
 type evsReadPath struct {
 	path  string
 	names [][]byte
+	// A private file read keeps the exact wire statement for proofs but can release its decoded envelope.
+	wireOnly bool
 	// 0 the newest version, else that older version; the ref version its push committed at when known (history's
 	// prev_commit_version), and the push the newer version names as its predecessor, which E4 reads
 	version       uint64
@@ -549,7 +551,11 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 			return self.readRoundFromPin(ctx, refId, keys, paths, true, false, budget)
 		}
 	}
-	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask)
+	retain := evsKeepEnvelopes
+	if len(paths) == 1 && paths[0].wireOnly {
+		retain = evsKeepWire
+	}
+	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask, retain)
 	if err != nil {
 		objects.close()
 		return nil, err
@@ -585,8 +591,8 @@ func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, requ
 
 // VerifyHead over a reply of postReadSeeingOwnPushes, read from fromVersion and C there at the pin ask holds, and,
 // the head verified, what it shows of this device's own pushes noted (noteOwnPushesShown).
-func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsReadReply, fromVersion uint64, fromChain [sha256.Size]byte, ask *evsPinAsk) (*EvsVerifiedHead, error) {
-	head, err := self.client.verifier.VerifyHead(ctx, &EvsHeadRead{
+func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsReadReply, fromVersion uint64, fromChain [sha256.Size]byte, ask *evsPinAsk, retain evsWalkRetention) (*EvsVerifiedHead, error) {
+	head, err := self.client.verifier.verifyHead(ctx, &EvsHeadRead{
 		RepoId:      self.repoId,
 		RefId:       refId,
 		Head:        reply.head,
@@ -595,7 +601,7 @@ func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsRe
 		Statements:  reply.statements,
 		Behind:      reply.behind,
 		ask:         ask,
-	})
+	}, retain)
 	if err != nil {
 		return nil, err
 	}
@@ -872,7 +878,8 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 	if err != nil {
 		return nil, err
 	}
-	result, err := self.read(ctx, refId, []string{args.Path}, args.Version, fresh)
+	path := &evsReadPath{path: args.Path, version: args.Version, wireOnly: true}
+	result, err := self.readPaths(ctx, refId, []*evsReadPath{path}, fresh)
 	if err != nil {
 		return nil, err
 	}

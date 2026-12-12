@@ -229,3 +229,60 @@ func TestEvsLogTranscriptRemovalRetryKeepsWitnessPin(t *testing.T) {
 		}
 	}
 }
+
+// Public verification leaves a checkable envelope. A private file read still has the original wire
+// bytes for DROP proofs and caching. Metadata reads keep the verified push through the pin only.
+func TestEvsLogTranscriptPrivateHeadRetention(t *testing.T) {
+	world := newEvsTestWorld(t)
+	for i := range 3 {
+		world.push(&evsTestChange{path: fmt.Sprint("file", i), content: []byte("one")})
+	}
+	world.window = 1
+	client := world.reader(t, evsTestId("reader")).client
+	client.settings.LogRequestStatementCount = 1
+	before := evsTestTranscriptChunks(t, client)
+	version, chain := world.head()
+	last := world.commits[version-1].statement
+	read := &EvsHeadRead{
+		RepoId: world.repoId, RefId: world.refId, Head: world.headSummaryWithLock(),
+		FromChain: EvsChainStart(world.repoId, world.refId), Behind: 1,
+		Statements: []*protocol.EvsReadStatement{{Version: version, Statement: bytes.Clone(last)}},
+	}
+	budget := client.settings.CatchUpByteCount
+	for _, gap := range []bool{false, true} {
+		count := len(world.commits)
+		if gap {
+			client.settings.CatchUpByteCount = int64(len(last))
+			count = 1
+		}
+		for _, keep := range []evsWalkRetention{evsKeepEnvelopes, evsKeepWire, evsKeepChanges} {
+			head, err := client.verifier.verifyHead(t.Context(), read, keep)
+			if err != nil || head.Gap != gap || head.Chain != chain || len(head.Statements) != count {
+				t.Fatalf("retention %d, gap %t, error %v", keep, gap, err)
+			}
+			for _, held := range head.Statements {
+				commit := world.commits[held.Version-1]
+				statement := held.Statement
+				if !proto.Equal(statement.Push, commit.parsed.Push) || statement.Sha256 != commit.parsed.Sha256 ||
+					(statement.Signed != nil) != (keep == evsKeepEnvelopes) ||
+					keep == evsKeepChanges && statement.Bytes != nil || keep != evsKeepChanges && !bytes.Equal(statement.Bytes, commit.statement) {
+					t.Fatalf("retention %d, gap %t, wrong fields at %d", keep, gap, held.Version)
+				}
+			}
+			if !bytes.Equal(read.Statements[0].GetStatement(), last) || evsTestTranscriptChunks(t, client) != before {
+				t.Fatal("verification changed the caller's window or left scratch")
+			}
+		}
+	}
+	client.settings.CatchUpByteCount = budget
+	id := evsTestId("metadata observer")
+	client.subscriber.subscriptions[id] = &evsSubscriptionState{id: id, repoId: world.repoId}
+	head, err := client.Repo(world.repoId).readHeadSummary(t.Context(), world.refId, true)
+	if err != nil || head.Statements != nil || head.Version != version || head.Chain != chain || !head.pinned || head.Gap {
+		t.Fatalf("private head, error %v", err)
+	}
+	mark := client.subscriber.refMarks[evsRefKey{repoId: world.repoId, refId: world.refId}]
+	if mark == nil || !mark.owed || len(mark.versionStatements) != len(world.commits) {
+		t.Fatal("the metadata read did not hand the verified changes to the subscriber before releasing them")
+	}
+}

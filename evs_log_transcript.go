@@ -183,14 +183,33 @@ func (self *evsLogCursor) restore(ctx context.Context, placed evsLogPlacement) (
 	return &EvsVerifiedStatement{Version: placed.version, Chain: placed.chain, Statement: full}, nil
 }
 
-// Input to the common walk. A public walk returns both signed forms. A private subscriber or config
-// pass only needs the checked change, push and chain after each signature has passed.
+// Keep both signed forms for public results. A private file read needs exact bytes for DROP
+// proofs, alarms and holder caching. A pin or delivery needs only the checked push and changes.
+type evsWalkRetention int
+
+const (
+	evsKeepEnvelopes evsWalkRetention = iota
+	evsKeepWire
+	evsKeepChanges
+)
+
+// This parse belongs to this walk. The signed bytes from the caller's own window stay untouched.
+func (self evsWalkRetention) apply(statement *EvsStatement) {
+	switch self {
+	case evsKeepWire:
+		statement.Signed = nil
+	case evsKeepChanges:
+		statement.Signed, statement.Bytes = nil, nil
+	}
+}
+
+// Input to the common walk. The zero value retains the complete verified statement.
 type evsWalkInput struct {
 	memory      []*protocol.EvsReadStatement
 	fromVersion uint64
 	cursor      *evsLogCursor
 	ctx         context.Context
-	compact     bool
+	retain      evsWalkRetention
 	// When checking previously placed config statements, stop at their end and confirm each digest.
 	placed []*EvsVerifiedStatement
 	err    error

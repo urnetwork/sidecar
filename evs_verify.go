@@ -770,6 +770,11 @@ func evsCheckRefRulesWalked(statement *EvsStatement, changes evsChangeWalk, path
 // of this client passed while this one was in flight answers ErrEvsReadStale where the store cannot place it, so the
 // caller reads again before it reads any path (see the file header).
 func (self *EvsVerifier) VerifyHead(ctx context.Context, read *EvsHeadRead) (*EvsVerifiedHead, error) {
+	return self.verifyHead(ctx, read, evsKeepEnvelopes)
+}
+
+// The same verification for a private consumer that needs fewer fields after each signature passes.
+func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, retain evsWalkRetention) (*EvsVerifiedHead, error) {
 	head := read.Head
 	if head == nil {
 		return nil, fmt.Errorf("%w: a read with no head", ErrEvsReplyInvalid)
@@ -806,7 +811,7 @@ func (self *EvsVerifier) VerifyHead(ctx context.Context, read *EvsHeadRead) (*Ev
 	if head.GetVersion() < read.FromVersion {
 		return nil, fmt.Errorf("%w: a head below the version read from", ErrEvsHeadForked)
 	}
-	input := &evsWalkInput{memory: read.Statements}
+	input := &evsWalkInput{memory: read.Statements, retain: retain}
 	byteCount := int64(0)
 	for _, statement := range read.Statements {
 		byteCount += int64(len(statement.GetStatement()))
@@ -818,15 +823,15 @@ func (self *EvsVerifier) VerifyHead(ctx context.Context, read *EvsHeadRead) (*Ev
 			return nil, err
 		}
 		if gap {
-			return self.judgeHead(self.gapHead(ctx, verified, read))
+			return self.judgeHead(self.gapHead(ctx, verified, read, retain))
 		}
 		defer self.client.closeLogTranscript(paged)
 		cursor := newEvsLogCursor(paged)
 		defer cursor.reader.Close()
-		input = &evsWalkInput{cursor: cursor, ctx: ctx, memory: read.Statements, fromVersion: read.FromVersion}
+		input.cursor, input.ctx, input.fromVersion = cursor, ctx, read.FromVersion
 	}
 	if byteCount > self.client.settings.CatchUpByteCount {
-		return self.judgeHead(self.gapHead(ctx, verified, read))
+		return self.judgeHead(self.gapHead(ctx, verified, read, retain))
 	}
 	walked, err := self.walkInput(ctx, read.RepoId, read.RefId, read.FromVersion, read.FromChain, input, head.GetVersion())
 	if err != nil {
@@ -882,7 +887,7 @@ func (self *EvsVerifier) alarmHeadAgainst(verified *EvsVerifiedHead, mine *EvsPi
 // chain to the head is not checked, since C before the first of them is not known here. One pinned before what the
 // reader retains is checked on its signature and on the ref rules that need no state at its pin (QD-1178;
 // VerifyStatement), as evs's word the gap already is: a reply carrying none of them would be taken as the head alone.
-func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead, read *EvsHeadRead) (*EvsVerifiedHead, error) {
+func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead, read *EvsHeadRead, retain evsWalkRetention) (*EvsVerifiedHead, error) {
 	verified.Gap = true
 	verified.Statements = nil
 	verified.FromVersion = verified.Version
@@ -909,6 +914,7 @@ func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead,
 		if err := evsCheckExactHeadVersion(parsed.Push, statement.GetVersion()); err != nil {
 			return nil, err
 		}
+		retain.apply(parsed)
 		verified.Statements = append(verified.Statements, &EvsVerifiedStatement{Version: statement.GetVersion(), Statement: parsed})
 	}
 	verified.FromVersion = first - 1
@@ -919,12 +925,12 @@ func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead,
 // fromChain, as a replaying reader walks them: what §16.8's stream chains and §7.9's config replay call. The caller
 // compares the last statement's Chain with the C it expects at throughVersion, and pins as it decides.
 func (self *EvsVerifier) Walk(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, error) {
-	return self.walkRange(ctx, repoId, refId, fromVersion, fromChain, throughVersion, false)
+	return self.walkRange(ctx, repoId, refId, fromVersion, fromChain, throughVersion, evsKeepEnvelopes)
 }
 
 // Verify a paged range through a private sealed transcript. A caller using only the checked pushes,
 // changes and chains can drop each signed envelope as soon as its signature passes.
-func (self *EvsVerifier) walkRange(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64, compact bool) ([]*EvsVerifiedStatement, error) {
+func (self *EvsVerifier) walkRange(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64, retain evsWalkRetention) ([]*EvsVerifiedStatement, error) {
 	if throughVersion <= fromVersion {
 		return nil, nil
 	}
@@ -936,7 +942,7 @@ func (self *EvsVerifier) walkRange(ctx context.Context, repoId Id, refId Id, fro
 	defer self.client.closeLogTranscript(blob)
 	cursor := newEvsLogCursor(blob)
 	defer cursor.reader.Close()
-	input := &evsWalkInput{ctx: ctx, cursor: cursor, compact: compact}
+	input := &evsWalkInput{ctx: ctx, cursor: cursor, retain: retain}
 	return self.walkInput(ctx, repoId, refId, fromVersion, fromChain, input, throughVersion)
 }
 
@@ -993,9 +999,8 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 		if input.placed != nil {
 			// Its digest matched the original config pass. Reuse the same parsed push for the rule pass.
 			statement = input.placed[len(walked)].Statement
-		} else if input.compact {
-			// The parse belongs to this private walk. No public head shares it.
-			statement.Signed, statement.Bytes = nil, nil
+		} else {
+			input.retain.apply(statement)
 		}
 		pushId, _ := IdFromBytes(statement.Push.GetPushId())
 		chain = EvsChainNext(chain, pushId, statement.Sha256)

@@ -215,7 +215,7 @@ func (self *EvsRepo) standingDeposits(ctx context.Context, depositorId Id) ([]*e
 	if err := self.resumeConsume(ctx, refId); err != nil {
 		return nil, err
 	}
-	head, err := self.readHeadAlone(ctx, refId, true)
+	head, err := self.readHeadSummary(ctx, refId, true)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (self *EvsRepo) standingDeposits(ctx context.Context, depositorId Id) ([]*e
 				return nil, fmt.Errorf("%w: a deposit cursor's chain", ErrSidecarStoreFailed)
 			}
 		}
-		walked, err := self.client.verifier.walkRange(ctx, self.repoId, refId, cursor.Version, chain, head.Version, true)
+		walked, err := self.client.verifier.walkRange(ctx, self.repoId, refId, cursor.Version, chain, head.Version, evsKeepChanges)
 		if err != nil {
 			return nil, err
 		}
