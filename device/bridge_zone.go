@@ -135,7 +135,7 @@ func (self *BridgeZone) clientName(name string) bool {
 
 // Whether relative, a name below a zone, lowercase with no trailing dot, is of §12.9.1's forms
 // (bridge_discovery.go's bridgeDnsSdForm), read from its last two labels without allocating.
-func (self *BridgeZone) discoveryForm(relative string) bool {
+func (self *BridgeZone) discoveryForm(relative string, view *BridgeDiscoveryView) bool {
 	lastDot := strings.LastIndexByte(relative, '.')
 	if lastDot < 0 {
 		return false
@@ -150,7 +150,7 @@ func (self *BridgeZone) discoveryForm(relative string) bool {
 		bridgeDnsLdhLabel(last[1:]) {
 		return true
 	}
-	return self.clientName(transport)
+	return self.clientName(transport) || view.hasTarget(before, transport)
 }
 
 // A name as the zone keys it: lowercase, with no trailing dot. Allocates only for a name that needs either.
@@ -169,6 +169,10 @@ func bridgeZoneNormal(name string) string {
 // interface carries addresses alone (owner decision 778); any other name is not owned. Callers must not change what it
 // returns.
 func (self *BridgeZone) Answer(host string, qtype uint16) (addrs []netip.Addr, ttl uint32, owned bool) {
+	return self.answer(host, nil)
+}
+
+func (self *BridgeZone) answer(host string, view *BridgeDiscoveryView) (addrs []netip.Addr, ttl uint32, owned bool) {
 	host = bridgeZoneNormal(host)
 	for _, suffix := range self.suffixes {
 		if len(host) <= len(suffix) || !strings.HasSuffix(host, suffix) {
@@ -178,7 +182,7 @@ func (self *BridgeZone) Answer(host string, qtype uint16) (addrs []netip.Addr, t
 		if addrs, found := self.addrs[relative]; found {
 			return addrs, self.ttl, true
 		}
-		if self.discoveryForm(relative) {
+		if self.discoveryForm(relative, view) {
 			return nil, self.discoveryTtl, true
 		}
 	}
@@ -207,7 +211,7 @@ func (self *bridgeZoneView) Answer(host string, qtype uint16) (addrs []netip.Add
 // Answers an installed private name without publishing an address whose local reach is held. The zone still owns
 // the name while its packet route is refused.
 func (self *Bridge) localZoneAnswer(zone *BridgeZone, host string, qtype uint16) ([]netip.Addr, uint32, bool) {
-	addrs, ttl, owned := zone.Answer(host, qtype)
+	addrs, ttl, owned := zone.answer(host, self.discovery.Load())
 	if !owned || len(addrs) == 0 {
 		return addrs, ttl, owned
 	}
@@ -228,7 +232,7 @@ type bridgeDnsReachTarget struct {
 }
 
 // The snapshots a DNS reply reads. A cached discovery record must still reach its verified host by the installed
-// packet route. A private name uses the zone's installed /32 targets to check the current reach refusal.
+// packet route. A remote private name needs a live, permitted target from its installed /32.
 func (self *Bridge) zoneReach(zone *BridgeZone) (allows func(netip.Addr, connect.Id) bool, current func() bool) {
 	local := self.localReach.Load()
 	routes := self.routeState.Load()
@@ -246,18 +250,19 @@ func (self *Bridge) zoneReach(zone *BridgeZone) (allows func(netip.Addr, connect
 		if local != nil && local.pending {
 			return false
 		}
-		if host != (connect.Id{}) {
-			if local != nil && local.refused[host] || !slices.Contains(routes.targetsAt(addr), host) {
+		live := routes.targetsAt(addr)
+		permitted := func(peer connect.Id) bool {
+			if local != nil && local.refused[peer] || !slices.Contains(live, peer) {
 				return false
 			}
-			checked = append(checked, bridgeDnsReachTarget{addr: addr, host: host})
+			checked = append(checked, bridgeDnsReachTarget{addr: addr, host: peer})
 			return true
 		}
-		if local.sameRefusals(nil) {
-			return true
+		if host != (connect.Id{}) {
+			return permitted(host)
 		}
 		targets := zone.nameTargets[addr]
-		return len(targets) == 0 || slices.ContainsFunc(targets, func(peer connect.Id) bool { return !local.refused[peer] })
+		return len(targets) == 0 || slices.ContainsFunc(targets, permitted)
 	}, current
 }
 

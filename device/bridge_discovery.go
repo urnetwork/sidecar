@@ -160,6 +160,15 @@ func (self *BridgeDiscoveryView) InstanceCount() int {
 	return len(self.instances)
 }
 
+// A target stays private until the discovery refresh retires it, even if the installed client name has gone.
+func (self *BridgeDiscoveryView) hasTarget(label string, client string) bool {
+	if self == nil {
+		return false
+	}
+	_, found := self.targets[[2]string{bridgeDnsFold(label), bridgeDnsFold(client)}]
+	return found
+}
+
 // Whether instance has the view's shape: see BridgeDiscoveryInstance's fields.
 func bridgeDiscoveryInstanceShaped(instance *BridgeDiscoveryInstance) bool {
 	if instance == nil || instance.Port == 0 || !instance.Ipv4.Unmap().Is4() {
@@ -295,6 +304,10 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 	clientName func(name string) bool, allows func(netip.Addr, connect.Id) bool) bridgeDnsSdAnswer {
 	answer := bridgeDnsSdAnswer{zone: zone}
 	if !bridgeDnsSdForm(relative, clientName) {
+		if len(relative) == 2 && self.hasTarget(relative[0], relative[1]) {
+			answer.owned = true
+			answer.rcode = bridgeDnsCodeNameError
+		}
 		return answer
 	}
 	answer.owned = true
@@ -320,10 +333,13 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 	}
 	visible := func(index int) bool {
 		instance := view.instances[index]
+		if clientName != nil && !clientName(bridgeDnsFold(instance.ClientName)) {
+			return false
+		}
 		return allows == nil || allows(instance.Ipv4, instance.HostSidecarId)
 	}
 	anyVisible := func(indices []int) bool {
-		return len(indices) != 0 && (allows == nil || slices.ContainsFunc(indices, visible))
+		return slices.ContainsFunc(indices, visible)
 	}
 	// below _dns-sd._udp
 	if folded[count-2] == bridgeDnsSdLabel && folded[count-1] == bridgeDnsSdUdpLabel {

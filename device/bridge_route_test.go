@@ -176,8 +176,9 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 		t.Helper()
 		checkPrivate("peer")
 		for _, query := range asks {
-			if response := discoveryTestRead(t, ask(query.name, query.kind)); len(response.answers) != 0 || len(response.additionals) != 0 {
-				t.Fatalf("the refused peer answered %v: %+v", query.name, response)
+			response := discoveryTestRead(t, ask(query.name, query.kind))
+			if response.flags&0x0400 == 0 || response.rcode != 3 || len(response.answers) != 0 || len(response.additionals) != 0 {
+				t.Fatalf("%v needed a local denial, got %+v", query.name, response)
 			}
 		}
 		if addrs, _, owned := test.bridge.LocalZone().Answer("peer.acme.ur.example", 1); owned != nameOwned || len(addrs) != 0 {
@@ -206,6 +207,11 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 	}
 	checkRefusal(true)
 
+	// Revocation alone must also suppress private A and reverse PTR while the old names are still installed.
+	test.bridge.SetLocalReachRefusals(2, nil, false)
+	checkRefusal(true)
+	test.bridge.SetLocalReachRefusals(3, []connect.Id{peer}, false)
+
 	// The verified routes and names were replaced, but the async discovery refresh has not run yet.
 	fixture.Entries = slices.DeleteFunc(fixture.Entries, func(entry sidecartest.BridgeRulesFixtureEntry) bool {
 		return entry.Prefix == "100.80.1.4" || entry.Prefix == "198.51.100.0/24"
@@ -216,8 +222,19 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 	if err := test.bridge.SetState(replacement, nil); err != nil || test.bridge.Decision().BridgeState != replacement {
 		t.Fatalf("the test's corrective state was not installed: %v", err)
 	}
-	test.bridge.SetLocalReachRefusals(2, nil, false)
+	test.bridge.SetLocalReachRefusals(4, nil, false)
 	checkRefusal(false)
+	zone := test.bridge.LocalZone()
+	if addrs, ttl, owned := zone.Answer("Printer.Peer.acme.ur.example.", 1); !owned || len(addrs) != 0 || ttl != 10 {
+		t.Fatalf("the cached target needs local NODATA, got %v, ttl %d, owned %v", addrs, ttl, owned)
+	}
+	if _, _, owned := zone.Answer("other.peer.acme.ur.example", 1); owned {
+		t.Fatal("the withdrawn client name captured an unrelated target")
+	}
+	test.bridge.SetDiscoveryView(nil)
+	if _, _, owned := zone.Answer("printer.peer.acme.ur.example", 1); owned {
+		t.Fatal("the refreshed view still owns the withdrawn target")
+	}
 }
 
 // A bridge enforcing fixture's rules, as the route tests drive it.
