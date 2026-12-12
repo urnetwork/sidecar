@@ -17,6 +17,8 @@
 //	model     for a model an untrusted writer's match is agent_list's stub unless untrusted: include, which taints
 //	          the run first, write-ahead
 //	scope     mine, the member's agents repo; team (other members' announced runs, §16.10) is SKILL-M13-02's, refused
+//	island    on a Community island mine is that island's agents repo alone, so the answer names the island it covers
+//	          (AgentsIsland, agents_list.go's island row; D-SKILL-13)
 //
 // On the compute legs. Safe for concurrent use.
 
@@ -118,6 +120,8 @@ type AgentFindResult struct {
 	Untrusted bool `json:"untrusted"`
 	// Whether the search index answered.
 	Indexed bool `json:"indexed"`
+	// The island the answer covers alone, nil off an island.
+	Island *AgentsIsland `json:"island,omitempty"`
 }
 
 // The words of text agent_find ranks by: lowercase runs of letters and digits, each at least FindTermMinCharCount
@@ -243,7 +247,7 @@ func (self *AgentsClient) Find(ctx context.Context, args *AgentFindArgs) (*Agent
 		}
 		args = &copied
 	}
-	result := &AgentFindResult{Terms: terms, Matches: []*AgentFindMatch{}, Confirm: true}
+	result := &AgentFindResult{Terms: terms, Matches: []*AgentFindMatch{}, Confirm: true, Island: self.island()}
 	if place.agentsRepo != nil {
 		if err := self.rankAgents(ctx, place, args, result); err != nil {
 			return nil, err
@@ -446,11 +450,15 @@ func agentsUntrustedWriter(read *AgentRead) Id {
 }
 
 // The find as a model reads it: the clear match where there is one, else the matches for the person to choose from,
-// each with the texts it rests on and whether they are trusted; an untrusted writer's match as its stub.
+// each with the texts it rests on and whether they are trusted; an untrusted writer's match as its stub; last, on an
+// island, the island it covers.
 func (self *AgentFindResult) ModelText(fence func(sender string, text string) string) string {
 	builder := strings.Builder{}
 	switch {
 	case len(self.Matches) == 0 && self.Team == nil:
+		if self.Island != nil {
+			return "No agent's status, summary or name matches: " + strings.Join(self.Terms, " ") + ". " + self.Island.Note()
+		}
 		return "No agent's status, summary or name matches: " + strings.Join(self.Terms, " ") + "."
 	case self.Clear != "":
 		builder.WriteString("One clear match, on trusted text: " + self.Clear + ". You may message it with agent_send.\n")
@@ -500,6 +508,9 @@ func (self *AgentFindResult) ModelText(fence func(sender string, text string) st
 		if !self.Team.Complete {
 			builder.WriteString("\nTeam search is incomplete.\n")
 		}
+	}
+	if self.Island != nil {
+		builder.WriteString("\n" + self.Island.Note() + "\n")
 	}
 	return strings.TrimRight(builder.String(), "\n")
 }
