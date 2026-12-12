@@ -72,7 +72,7 @@ func (r *StandingRestartForTest) Reopen(t *testing.T, previous *Sidecar, clock C
 		t.Fatalf("expected one reservation and a failed outcome append, got %d opens", opens)
 	}
 	before := previous.Identity()
-	previous.compute.Load().close()
+	previous.closeComputeComponents()
 	previous.instance.Close()
 	if previous.effectLookup(SidecarActionProgramSchedule) != nil {
 		t.Fatal("the old schedule lookup survived closure")
