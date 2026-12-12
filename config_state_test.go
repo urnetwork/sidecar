@@ -526,7 +526,7 @@ func TestConfigIdentityRowsRequireTheirAlgorithm(t *testing.T) {
 	device := net.device("identity algorithm device", net.ownerMemberId)
 	net.admitDevice(net.owner, device, 0)
 	kind := bridge.SignedType_SIGNED_REPO_CREATE
-	purpose := bridge.SignedPurposeAuthority
+	purpose := bridge.SignedPurposeAcl
 	var signed bridge.Signed
 	body := &protocol.RepoCreate{
 		Header: net.header(),
