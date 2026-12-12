@@ -14,7 +14,8 @@ import (
 
 // Read the admitted operation by its pre-dispatch lookup. The response stream is never an input.
 func (self *testTeeRelay) authenticate(ctx context.Context, op computeTeeOperation) (computeTeeRecord, error) {
-	if _, bounded := ctx.Deadline(); !bounded || op != self.operations.op || op.lookupId != "recovery" || self.fault == "unauthenticated" {
+	if _, bounded := ctx.Deadline(); !bounded || op.dispatch() != self.submitted || self.submitted != self.confirmed ||
+		op.lookupId != "recovery" || self.fault == "unauthenticated" {
 		return computeTeeRecord{}, errTestTeeUnavailable
 	}
 	terms := op.grant.pick.terms
@@ -47,10 +48,17 @@ func TestComputeTeeRelaySettlesOnceAtAdmittedPrices(t *testing.T) {
 	w := newTestTeeRelay(t)
 	w.prepare(t)
 	w.broker.settings.AnswerMaxByteCount = int64(len(w.body))
+	w.onInvoke = func() {
+		exposure, held := w.accountStore.exposure()
+		if !w.operations.dispatched || w.operations.decision != nil || w.operations.op.holdNanoUsd != 1400 ||
+			exposure.heldUnits != 8 || held != 1 || w.confirmed != w.operations.op.dispatch() {
+			t.Fatal("dispatch preceded the confirmed operation, recovery binding or account hold")
+		}
+	}
 	result, err := w.run(t)
 	op := w.operations.op
 	if err != nil || result == nil || result.opKey != op.opKey || result.chargeNanoUsd != 110 ||
-		len(w.calls) != 1 || !w.operations.finished || w.operations.decision.release ||
+		len(w.calls) != 1 || w.submitted != w.confirmed || !w.operations.finished || w.operations.decision.release ||
 		w.response.closeCount.Load() != 1 {
 		t.Fatalf("single successful dispatch or charge missing: %v", err)
 	}
@@ -84,8 +92,14 @@ func TestComputeTeeRelayDefaultEngineRefuses(t *testing.T) {
 // A stale price, changed policy, crossed caller, different instance or different nonce never sends.
 func TestComputeTeeRelayRefusesCrossedGrantAndRoute(t *testing.T) {
 	for i, change := range []func(*testTeeRelay){
-		func(w *testTeeRelay) { w.terms.request.networkId[0]++ },
-		func(w *testTeeRelay) { w.terms.request.sidecarId[0]++ },
+		func(w *testTeeRelay) {
+			w.terms.request.networkId[0]++
+			w.caller.NetworkId = w.terms.request.networkId
+		},
+		func(w *testTeeRelay) {
+			w.terms.request.sidecarId[0]++
+			w.caller.SidecarId = w.terms.request.sidecarId
+		},
 		func(w *testTeeRelay) { w.header.RequestId[0]++ },
 		func(w *testTeeRelay) { w.header.AgentId = nil },
 		func(w *testTeeRelay) { w.header.CatalogVersion++ },
@@ -267,5 +281,142 @@ func TestComputeTeeRelayReplaysOnlyIdenticalRecordedCharge(t *testing.T) {
 		if err != nil || result == nil || !w.operations.finished || exposure.unreflectedUnits != 5 || held != 0 {
 			t.Fatalf("reconciliation failed after %s", fault)
 		}
+	}
+}
+
+// The generic stream must belong to the very network and device named by the grant. Recheck
+// it before dispatch as well as at the hold boundary.
+func TestComputeTeeRelayBindsAuthenticatedStreamCaller(t *testing.T) {
+	for _, change := range []func(*testTeeRelay){
+		func(w *testTeeRelay) { w.caller = nil },
+		func(w *testTeeRelay) { w.caller.NetworkId[0]++ },
+		func(w *testTeeRelay) { w.caller.SidecarId[0]++ },
+		func(w *testTeeRelay) { w.onAuthorize = func() { w.caller.NetworkId[0]++ } },
+	} {
+		w := newTestTeeRelay(t)
+		w.prepare(t)
+		change(w)
+		if result, err := w.run(t); result != nil || !errors.Is(err, errComputeTeeRefused) ||
+			w.operations.op != (computeTeeOperation{}) || len(w.calls) != 0 {
+			t.Fatal("missing or crossed stream caller reached the hold")
+		}
+	}
+	w := newTestTeeRelay(t)
+	w.prepare(t)
+	w.operations.onBegin = func() { w.caller.SidecarId[0]++ }
+	if result, err := w.run(t); result != nil || !errors.Is(err, errComputeTeeRefused) ||
+		len(w.calls) != 0 || w.accountStore.releases != 1 || !w.operations.finished {
+		t.Fatal("caller changed during admission without releasing both holds")
+	}
+}
+
+// The preflight acknowledgment and the submitted effect independently bind the lookup identity.
+func TestComputeTeeRelayRequiresExactDispatchIdentity(t *testing.T) {
+	w := newTestTeeRelay(t)
+	w.prepare(t)
+	w.fault = "crossed-lookup"
+	if result, err := w.run(t); result != nil || !errors.Is(err, errComputeTeeRefused) ||
+		len(w.calls) != 0 || !w.operations.finished {
+		t.Fatal("a crossed recovery lookup authorized submission")
+	}
+	w = newTestTeeRelay(t)
+	w.prepare(t)
+	w.fault = "crossed-submission"
+	if result, err := w.run(t); result != nil || !errors.Is(err, errComputeTeePending) ||
+		len(w.calls) != 1 || w.response.closeCount.Load() != 1 || w.operations.decision != nil {
+		t.Fatal("an off-scope submission produced a terminal decision or escaped closure")
+	}
+	if result, err := w.broker.settle(context.Background(), w.operations.op, ""); result != nil ||
+		!errors.Is(err, errComputeTeePending) || w.operations.decision != nil {
+		t.Fatal("recovery accepted another submission's usage")
+	}
+}
+
+// Lose both the account's release acknowledgment and the final customer ledger acknowledgment.
+// A fresh broker can resume from the exact committed records without a second account write.
+func TestComputeTeeRelayResumesReleasedAccountAfterLostFinish(t *testing.T) {
+	w := newTestTeeRelay(t)
+	w.prepare(t)
+	w.fault = "transport"
+	if _, err := w.run(t); !errors.Is(err, errComputeTeePending) {
+		t.Fatal("missing synthetic transport failure")
+	}
+	w.editRecord = func(record *computeTeeRecord) {
+		*record = computeTeeRecord{operation: record.operation, unserved: true}
+	}
+	w.operations.failFinish = true
+	w.accountStore.lostReleaseAck = true
+	op := w.operations.op
+	ctx := context.Background()
+	if _, err := w.broker.settle(ctx, op, ""); !errors.Is(err, errComputeTeePending) || w.operations.finished ||
+		w.operations.decision == nil || !w.operations.decision.release || !w.accountStore.releasedRequestIds[op.opKey] ||
+		w.accountStore.releases != 1 {
+		t.Fatal("fixture failed to interrupt after the account committed its release")
+	}
+	w.operations.failFinish = false
+	recovered := w.broker
+	w.accountStore.readFails = true
+	if err := recovered.resumeRelease(ctx, op); !errors.Is(err, errComputeTeePending) || w.operations.finished {
+		t.Fatal("an unavailable disposition was treated as a confirmed release")
+	}
+	w.accountStore.readFails = false
+	for _, edit := range []func(*computeTeeReservation){
+		func(r *computeTeeReservation) { r.requestId[0]++ },
+		func(r *computeTeeReservation) { r.account.provider = ComputeProviderIdReference },
+		func(r *computeTeeReservation) { r.account.accountId = "other" },
+		func(r *computeTeeReservation) { r.account.unitId = "other" },
+		func(r *computeTeeReservation) { r.reserveUnits++ },
+		func(r *computeTeeReservation) { r.state = "served" },
+		func(r *computeTeeReservation) { *r = computeTeeReservation{} },
+	} {
+		w.accountStore.edit = edit
+		if err := recovered.resumeRelease(ctx, op); !errors.Is(err, errComputeTeePending) ||
+			w.operations.finished || w.accountStore.releases != 1 {
+			t.Fatal("an unconfirmed account release finished the ledger or mutated a different row")
+		}
+	}
+	w.accountStore.edit = nil
+	w.fault = "unauthenticated"
+	if err := recovered.resumeRelease(ctx, op); err != nil || !w.operations.finished ||
+		w.accountStore.releases != 1 || len(w.calls) != 1 {
+		t.Fatal("lost finish was not recoverable from the durable release and exact account row")
+	}
+}
+
+// A failure before assignment of a recovery id may still have a frozen, definite release. No
+// release may be inferred from the absence of that id, the absence of an account hold or a guess.
+func TestComputeTeeRelayRecoversPreSendDecisionWithoutLookup(t *testing.T) {
+	w := newTestTeeRelay(t)
+	w.prepare(t)
+	w.operations.fault = "no-lookup"
+	w.operations.failFinish = true
+	if _, err := w.run(t); !errors.Is(err, errComputeTeePending) || w.operations.finished ||
+		w.operations.decision == nil || !w.operations.decision.release || w.operations.decision.accountHeld ||
+		w.operations.op.lookupId != "" || len(w.calls) != 0 {
+		t.Fatal("fixture failed to interrupt a definite no-lookup release")
+	}
+	op := w.operations.op
+	recovered := w.broker
+	ctx := context.Background()
+	w.operations.failFinish = false
+	decision := w.operations.decision
+	w.operations.decision = nil
+	if _, err := recovered.settle(ctx, op, ""); !errors.Is(err, errComputeTeePending) || w.operations.finished {
+		t.Fatal("missing lookup and missing decision licensed release")
+	}
+	w.operations.decision = decision
+	other := op
+	other.grant.pick.terms.request.networkId[0]++
+	if _, err := recovered.settle(ctx, other, ""); !errors.Is(err, errComputeTeePending) || w.operations.finished {
+		t.Fatal("recovery released another caller's operation")
+	}
+	w.operations.fault = "read"
+	if _, err := recovered.settle(ctx, op, ""); !errors.Is(err, errComputeTeePending) || w.operations.finished {
+		t.Fatal("missing durable proof authorized release")
+	}
+	w.operations.fault = ""
+	if _, err := recovered.settle(ctx, op, ""); !errors.Is(err, errComputeTeeUnserved) ||
+		!w.operations.finished || len(w.calls) != 0 || w.accountStore.releases != 0 {
+		t.Fatal("a prior definite pre-send release did not complete exactly once")
 	}
 }

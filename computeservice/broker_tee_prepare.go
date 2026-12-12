@@ -89,7 +89,7 @@ type computeTeeTerms struct {
 // Only the billing verifier can establish an outcome by the pre-dispatch recovery identity.
 type computeTeeAuthority interface {
 	authorize(context.Context, computeTeeRequest) (computeTeeTerms, error)
-	canRecover(context.Context, computeTeeOperation) error
+	canRecover(context.Context, computeTeeOperation) (computeTeeDispatch, error)
 	authenticate(context.Context, computeTeeOperation) (computeTeeRecord, error)
 	priceUnits(context.Context, computeTeeTerms, ComputeUsage) (computeUsdcUnits, error)
 }
@@ -100,7 +100,7 @@ type computeTeeAuthority interface {
 type computeTeeAdapter interface {
 	route() computeTeeRoute
 	instanceKeys(context.Context, computeTeeRoute, time.Time, computePrepareInstanceLimits) ([]*ComputeInstanceKey, time.Time, error)
-	invoke(context.Context, computeTeeRoute, time.Time, ComputeInvoke) (*ComputeInvokeStream, error)
+	invoke(context.Context, computeTeeDispatch, time.Time, ComputeInvoke) (*ComputeInvokeStream, computeTeeDispatch, error)
 }
 
 // No clear provider nonce or key in a grant. The same nonce text on two instances is distinct.
@@ -128,6 +128,30 @@ type computeTeeOperation struct {
 	holdNanoUsd int64
 }
 
+// Internal identity of one provider effect. The approved adapter must bind this identity to the
+// submission before sending anything and confirm the same identity on the returned stream.
+// No caller or network identifier is passed to the adapter. These are not wire fields.
+type computeTeeDispatch struct {
+	opKey        sidecar.Id
+	lookupId     string
+	account      computeUsdcAccountRef
+	billingScope string
+	route        computeTeeRoute
+	instance     string
+	keyHash      [sha256.Size]byte
+	nonceHash    [sha256.Size]byte
+}
+
+// Project only the provider and account binding from the committed grant.
+func (self computeTeeOperation) dispatch() computeTeeDispatch {
+	pick := self.grant.pick
+	return computeTeeDispatch{
+		opKey: self.opKey, lookupId: self.lookupId, account: pick.terms.account,
+		billingScope: pick.terms.billingScope, route: pick.terms.route, instance: pick.instance,
+		keyHash: self.grant.keyHash, nonceHash: pick.nonceHash,
+	}
+}
+
 // Every operation is durable and shared across replicas. Issue commits all grants or none, refusing
 // reissue by (provider, instance, nonce digest) even across requests. Consume validates the locked
 // exact grant on the store clock, atomically spends it and the network's request id, and commits
@@ -138,11 +162,14 @@ type computeTeeOperation struct {
 // Record fixes one outcome before account mutation. Its bool is true only for an identical,
 // already finished decision. Finish commits that outcome to the customer ledger. Both refuse
 // conflicting or unknown operations. No caller treats an error as a successful confirmation.
+// Recorded reads that immutable decision and its entire admission from durable storage by opKey.
+// It returns no decision for a missing or still undecided operation.
 type computeTeeOperations interface {
 	issue(context.Context, []computeTeeGrant) error
 	consumeAndHold(context.Context, computeTeePick, int64, func(computeTeeGrant, time.Time) bool) (computeTeeOperation, error)
 	beginDispatch(context.Context, computeTeeOperation) error
 	record(context.Context, computeTeeOperation, computeTeeOutcome) (bool, error)
+	recorded(context.Context, sidecar.Id) (computeTeeOperation, computeTeeOutcome, error)
 	finish(context.Context, computeTeeOperation, computeTeeOutcome) error
 }
 
@@ -180,6 +207,9 @@ func (self *computeTeeBroker) ready() bool {
 	if self == nil || self.now == nil || self.account == nil || self.account.policy == nil ||
 		self.account.store == nil || self.account.settings == nil || self.authority == nil ||
 		self.adapter == nil || self.operations == nil {
+		return false
+	}
+	if _, ok := self.account.store.(computeTeeAccountHistory); !ok {
 		return false
 	}
 	s := self.settings

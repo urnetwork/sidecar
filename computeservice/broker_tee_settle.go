@@ -40,6 +40,39 @@ type computeTeeCharge struct {
 	chargeNanoUsd int64
 }
 
+// A read-only extension supplied by the account owner. It must read a committed account row,
+// including its original reservation amount after release. An absent row, a served request or a
+// failed lookup cannot prove release. No existing store is assumed to provide this capability.
+type computeTeeAccountHistory interface {
+	disposition(context.Context, computeUsdcAccountRef, sidecar.Id) (computeTeeReservation, error)
+}
+
+// The account's own identity includes provider, configured account and unit. Unknown states refuse.
+type computeTeeReservation struct {
+	account      computeUsdcAccountRef
+	requestId    sidecar.Id
+	reserveUnits computeUsdcUnits
+	state        string
+}
+
+const (
+	computeTeeReservationHeld     = "held"
+	computeTeeReservationReleased = "released"
+)
+
+// The actual guarded request owns its stream. A separately supplied subject cannot redirect an
+// admitted operation's ciphertext to another device.
+func (self computeTeeRequest) owns(stream *ComputeStream) bool {
+	if stream == nil || stream.request == nil || stream.request.stream != stream ||
+		stream.request.writer == nil || stream.request.Ctx == nil || stream.request.Ctx.Err() != nil {
+		return false
+	}
+	caller := stream.request.Caller
+	writer, ok := stream.request.writer.ResponseWriter.(*computeInferWriter)
+	return ok && writer != nil && writer.request == stream.request && caller != nil &&
+		caller.NetworkId == self.networkId && caller.SidecarId == self.sidecarId
+}
+
 // The caller's authenticated selection must match the existing nine-field header. Informational
 // token maxima can never reduce a hold. Only the streaming codec has a bounded relay here.
 func (self computeTeeRequest) matches(header *protocol.ComputeInferHeader) bool {
@@ -70,7 +103,11 @@ func (self *computeTeeBroker) consume(ctx context.Context, pick computeTeePick) 
 		return empty, errComputeTeePending
 	}
 	if !computePrepareTokenValid(op.lookupId, self.settings.IdMaxByteCount) || !pick.valid(locked, self.now()) ||
-		ctx.Err() != nil || self.authority.canRecover(ctx, op) != nil {
+		ctx.Err() != nil {
+		return empty, self.beforeSend(ctx, op, false)
+	}
+	confirmed, err := self.authority.canRecover(ctx, op)
+	if err != nil || confirmed != op.dispatch() {
 		return empty, self.beforeSend(ctx, op, false)
 	}
 	return op, nil
@@ -98,11 +135,52 @@ func (self *computeTeeBroker) release(ctx context.Context, op computeTeeOperatio
 	if finished {
 		return nil
 	}
-	if (accountHeld && self.account.release(ctx, op.opKey) != nil) ||
+	if (accountHeld && !self.released(ctx, op)) ||
 		self.operations.finish(ctx, op, outcome) != nil {
 		return errComputeTeePending
 	}
 	return nil
+}
+
+// Do not repeat an account release after a lost finish acknowledgment. If the release itself
+// lost its reply, only an exact durable released row can confirm it. Missing is never released.
+func (self *computeTeeBroker) released(ctx context.Context, op computeTeeOperation) bool {
+	terms := op.grant.pick.terms
+	history, ok := self.account.store.(computeTeeAccountHistory)
+	if !ok || terms.account != self.account.account() || terms.reserveUnits <= 0 || op.opKey == (sidecar.Id{}) {
+		return false
+	}
+	want := computeTeeReservation{account: terms.account, requestId: op.opKey, reserveUnits: terms.reserveUnits}
+	row, err := history.disposition(ctx, want.account, want.requestId)
+	if err != nil || ctx.Err() != nil {
+		return false
+	}
+	want.state = computeTeeReservationHeld
+	if row == want {
+		// A failed write acknowledgment does not establish either disposition. Read the primary.
+		_ = self.account.release(ctx, op.opKey)
+		row, err = history.disposition(ctx, want.account, want.requestId)
+	}
+	want.state = computeTeeReservationReleased
+	return err == nil && ctx.Err() == nil && row == want
+}
+
+// Resume a frozen release by exact operation identity, including a definite failure *before* a
+// usable provider lookup was assigned. A blank lookup alone never authorizes a refund. The store
+// must have committed this release decision and must confirm it again on the idempotent record.
+func (self *computeTeeBroker) resumeRelease(ctx context.Context, op computeTeeOperation) error {
+	if !self.ready() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) ||
+		op.grant.pick.terms.account != self.account.account() {
+		return errComputeTeePending
+	}
+	ctx, cancel := context.WithTimeout(ctx, self.settings.SettleTimeout)
+	defer cancel()
+	stored, decision, err := self.operations.recorded(ctx, op.opKey)
+	if err != nil || ctx.Err() != nil || stored != op ||
+		decision != (computeTeeOutcome{release: true, accountHeld: decision.accountHeld}) {
+		return errComputeTeePending
+	}
+	return self.release(ctx, op, decision.accountHeld)
 }
 
 // The relay must observe a real EOF. At the exact bound, probe one byte without ever forwarding
@@ -136,10 +214,7 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 	if !self.ready() || !request.matches(header) || len(envelope) == 0 || len(envelope) > self.settings.EnvelopeMaxByteCount ||
 		!computePrepareTokenValid(header.InstanceId, self.settings.Instances.InstanceIdMaxByteCount) ||
 		!computePrepareTokenValid(header.E2ENonce, self.settings.Instances.NonceMaxByteCount) ||
-		stream == nil || stream.request == nil || stream.request.writer == nil {
-		return nil, errComputeTeeRefused
-	}
-	if _, ok := stream.request.writer.ResponseWriter.(*computeInferWriter); !ok {
+		!request.owns(stream) {
 		return nil, errComputeTeeRefused
 	}
 	ctx, cancel := context.WithTimeout(ctx, self.settings.InvokeTimeout)
@@ -147,7 +222,7 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 	call := ComputeInvoke{InstanceId: header.InstanceId, E2eNonce: header.E2ENonce,
 		Envelope: slices.Clone(envelope), Stream: true}
 	terms, ok := self.authorized(ctx, request)
-	if !ok {
+	if !ok || !request.owns(stream) {
 		return nil, errComputeTeeRefused
 	}
 	call.ModelId = terms.route.modelId
@@ -156,7 +231,7 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 	if err != nil {
 		return nil, err
 	}
-	if ctx.Err() != nil || !pick.valid(op.grant, self.now()) {
+	if ctx.Err() != nil || !pick.valid(op.grant, self.now()) || !request.owns(stream) {
 		return nil, self.beforeSend(ctx, op, false)
 	}
 	if refused := self.account.admit(ctx, op.opKey, terms.reserveUnits); refused != nil {
@@ -169,7 +244,7 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 		return nil, errComputeTeePending
 	}
 	deadline := self.sendUntil(ctx, terms, op.grant.expires)
-	if deadline.IsZero() || !pick.valid(op.grant, self.now()) || stream.request.Ctx.Err() != nil {
+	if deadline.IsZero() || !pick.valid(op.grant, self.now()) || !request.owns(stream) {
 		return nil, self.beforeSend(ctx, op, true)
 	}
 	select {
@@ -181,8 +256,10 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 		return nil, self.beforeSend(ctx, op, true)
 	default:
 	}
-	reply, err := self.adapter.invoke(ctx, terms.route, deadline, call)
-	if err != nil || reply == nil || reply.Body == nil || !computePrepareTokenValid(reply.RequestId, self.settings.IdMaxByteCount) {
+	dispatch := op.dispatch()
+	reply, submitted, err := self.adapter.invoke(ctx, dispatch, deadline, call)
+	if err != nil || submitted != dispatch || !request.owns(stream) || reply == nil || reply.Body == nil ||
+		!computePrepareTokenValid(reply.RequestId, self.settings.IdMaxByteCount) {
 		if reply != nil && reply.Body != nil {
 			reply.Body.Close()
 		}
@@ -199,8 +276,13 @@ func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequ
 // additional cross-check, never the recovery authority. Reconciliation may have no reply id.
 // The ledger compares the entire operation to its committed admission before recording a decision.
 func (self *computeTeeBroker) settle(ctx context.Context, op computeTeeOperation, replyId string) (*computeTeeCharge, error) {
-	if !self.ready() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) ||
-		!computePrepareTokenValid(op.lookupId, self.settings.IdMaxByteCount) {
+	if !self.ready() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) {
+		return nil, errComputeTeePending
+	}
+	if !computePrepareTokenValid(op.lookupId, self.settings.IdMaxByteCount) {
+		if replyId == "" && self.resumeRelease(ctx, op) == nil {
+			return nil, errComputeTeeUnserved
+		}
 		return nil, errComputeTeePending
 	}
 	ctx, cancel := context.WithTimeout(ctx, self.settings.SettleTimeout)

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	operator "github.com/urnetwork/operator-core"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -29,6 +31,7 @@ type testTeeOperations struct {
 	dispatched bool
 	decision   *computeTeeOutcome
 	finished   bool
+	failFinish bool
 	fault      string
 	onBegin    func()
 }
@@ -116,18 +119,95 @@ func (self *testTeeOperations) record(ctx context.Context, op computeTeeOperatio
 func (self *testTeeOperations) finish(ctx context.Context, op computeTeeOperation, outcome computeTeeOutcome) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if ctx.Err() != nil || self.fault == "finish" || op != self.op || self.decision == nil || *self.decision != outcome {
+	if ctx.Err() != nil || self.failFinish || self.fault == "finish" || op != self.op || self.decision == nil || *self.decision != outcome {
 		return errTestTeeUnavailable
 	}
 	self.finished = true
 	return nil
 }
 
+// Recover only an existing decision. Reading an uncommitted release can never create it.
+func (self *testTeeOperations) recorded(ctx context.Context, opKey sidecar.Id) (computeTeeOperation, computeTeeOutcome, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ctx.Err() != nil || self.fault == "read" || self.op.opKey != opKey || self.decision == nil {
+		return computeTeeOperation{}, computeTeeOutcome{}, errTestTeeUnavailable
+	}
+	return self.op, *self.decision, nil
+}
+
+// Extend the synthetic account ledger with committed original reservation amounts. The account
+// itself owns release state. Never infer release from a missing hold or an attempted call.
+type testTeeAccountHistory struct {
+	*testChutesUsdcStore
+	stateLock      sync.Mutex
+	reservations   map[operator.Id]computeUsdcUnits
+	releases       int
+	lostReleaseAck bool
+	readFails      bool
+	edit           func(*computeTeeReservation)
+}
+
+// Keep the original units under the same lock as the fixture's admission.
+func (self *testTeeAccountHistory) reserve(ctx context.Context, account computeUsdcAccountRef, requestId operator.Id,
+	units computeUsdcUnits, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.testChutesUsdcStore.reserve(ctx, account, requestId, units, check); err != nil {
+		return err
+	}
+	self.reservations[requestId] = units
+	return nil
+}
+
+// Preserve the existing store's non-idempotent release. Optionally lose a successful acknowledgment.
+func (self *testTeeAccountHistory) release(ctx context.Context, account computeUsdcAccountRef, requestId operator.Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.releases++
+	err := self.testChutesUsdcStore.release(ctx, account, requestId)
+	if err == nil && self.lostReleaseAck {
+		return errTestTeeUnavailable
+	}
+	return err
+}
+
+// Report only a committed, matching account row. The caller must verify every field.
+func (self *testTeeAccountHistory) disposition(ctx context.Context, account computeUsdcAccountRef,
+	requestId sidecar.Id) (computeTeeReservation, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	store := self.testChutesUsdcStore
+	store.stateLock.Lock()
+	defer store.stateLock.Unlock()
+	units, ok := self.reservations[requestId]
+	if self.readFails || !ok || account != store.ledger.ref {
+		return computeTeeReservation{}, errTestTeeUnavailable
+	}
+	row := computeTeeReservation{requestId: requestId, account: account, reserveUnits: units}
+	switch {
+	case store.releasedRequestIds[requestId]:
+		row.state = computeTeeReservationReleased
+	case store.ledger.heldRequestIdUnits[requestId] == units:
+		row.state = computeTeeReservationHeld
+	default:
+		return computeTeeReservation{}, errTestTeeUnavailable
+	}
+	if self.edit != nil {
+		self.edit(&row)
+	}
+	return row, ctx.Err()
+}
+
 // One synthetic approved provider, two eligible instances and two distinct settlement authorities.
 type testTeeRelay struct {
 	broker       computeTeeBroker
 	operations   testTeeOperations
-	accountStore *testChutesUsdcStore
+	accountStore *testTeeAccountHistory
+	confirmed    computeTeeDispatch
+	submitted    computeTeeDispatch
+	caller       *ComputeCaller
+	onInvoke     func()
 	checks       testChutesUsdcAuthorities
 	policy       *sidecar.ComputePolicy
 	now          time.Time
@@ -156,11 +236,15 @@ func (self *testTeeRelay) authorize(ctx context.Context, request computeTeeReque
 }
 
 // Recovery must work before dispatch, even if the adapter never returns a request id.
-func (self *testTeeRelay) canRecover(ctx context.Context, op computeTeeOperation) error {
+func (self *testTeeRelay) canRecover(ctx context.Context, op computeTeeOperation) (computeTeeDispatch, error) {
 	if self.fault == "recovery" || op.lookupId != "recovery" {
-		return errTestTeeUnavailable
+		return computeTeeDispatch{}, errTestTeeUnavailable
 	}
-	return ctx.Err()
+	self.confirmed = op.dispatch()
+	if self.fault == "crossed-lookup" {
+		self.confirmed.lookupId = "different"
+	}
+	return self.confirmed, ctx.Err()
 }
 
 // The adapter's immutable endpoint and codec contract.
@@ -178,25 +262,32 @@ func (self *testTeeRelay) instanceKeys(ctx context.Context, route computeTeeRout
 	return self.keys, self.until, ctx.Err()
 }
 
-// Check the two holds and dispatch fence at the very point the ciphertext would leave the broker.
-func (self *testTeeRelay) invoke(ctx context.Context, route computeTeeRoute, until time.Time, call ComputeInvoke) (*ComputeInvokeStream, error) {
+// The adapter sees the explicit confirmed identity and provider call. It cannot discover a
+// missing lookup id, operation key or grant by consulting the broker's store.
+func (self *testTeeRelay) invoke(ctx context.Context, dispatch computeTeeDispatch, until time.Time,
+	call ComputeInvoke) (*ComputeInvokeStream, computeTeeDispatch, error) {
 	self.calls = append(self.calls, call)
-	op := self.operations.op
-	balance, _ := self.accountStore.exposure()
-	if _, bounded := ctx.Deadline(); !bounded || route != self.pinned || until.After(op.grant.expires) ||
+	if self.onInvoke != nil {
+		self.onInvoke()
+	}
+	if _, bounded := ctx.Deadline(); !bounded || dispatch != self.confirmed || dispatch.route != self.pinned ||
+		dispatch.opKey == (sidecar.Id{}) || dispatch.lookupId != "recovery" || until.After(self.until) ||
 		until.After(self.checks.technicalExpires) || until.After(self.checks.accountExpires) ||
-		!self.now.Before(until) || !self.operations.dispatched || self.operations.decision != nil ||
-		op.holdNanoUsd != 1400 || balance.heldUnits != 8 || call.ModelId != route.modelId ||
-		call.InstanceId != op.grant.pick.instance || sha256.Sum256([]byte(call.E2eNonce)) != op.grant.pick.nonceHash ||
+		!self.now.Before(until) || call.ModelId != dispatch.route.modelId ||
+		call.InstanceId != dispatch.instance || sha256.Sum256([]byte(call.E2eNonce)) != dispatch.nonceHash ||
 		!call.Stream || !slices.Equal(call.Envelope, []byte{255, 0, 1}) {
-		return nil, errTestTeeUnavailable
+		return nil, computeTeeDispatch{}, errTestTeeUnavailable
+	}
+	self.submitted = dispatch
+	if self.fault == "crossed-submission" {
+		self.submitted.opKey[0]++
 	}
 	self.response = &computeInferRelayTestBody{Reader: strings.NewReader(self.body)}
 	reply := &ComputeInvokeStream{Body: self.response, RequestId: "served"}
 	if self.fault == "transport" {
-		return reply, errTestTeeUnavailable
+		return reply, self.submitted, errTestTeeUnavailable
 	}
-	return reply, ctx.Err()
+	return reply, self.submitted, ctx.Err()
 }
 
 // No live authorities. All dates, prices, ids and account units are synthetic.
@@ -215,7 +306,10 @@ func newTestTeeRelay(t *testing.T) *testTeeRelay {
 	}
 	self := &testTeeRelay{
 		now: now, policy: testChutesUsdcTeePolicy(now), pinned: route,
-		accountStore: newTestChutesUsdcStore(ledger), until: now.Add(time.Minute),
+		caller: &ComputeCaller{NetworkId: request.networkId, SidecarId: request.sidecarId},
+		accountStore: &testTeeAccountHistory{testChutesUsdcStore: newTestChutesUsdcStore(ledger),
+			reservations: map[operator.Id]computeUsdcUnits{}},
+		until: now.Add(time.Minute),
 		terms: computeTeeTerms{request: request, policyVersion: 1, route: route, account: ledger.ref,
 			contractId: "prices", billingScope: "billing", until: now.Add(time.Hour),
 			contextWindow: 1000, maxOutput: 200, inputPrice: 1_000_000, cachedPrice: 500_000,
@@ -261,6 +355,7 @@ func (self *testTeeRelay) run(t *testing.T) (*computeTeeCharge, error) {
 	var result *computeTeeCharge
 	var err error
 	withComputeInferRelayTestStream(t, ctx, recorder, func(stream *ComputeStream) {
+		stream.request.Caller = self.caller
 		result, err = self.broker.invoke(ctx, self.terms.request, self.header, []byte{255, 0, 1}, stream)
 	})
 	if err == nil && recorder.Body.String() != self.body {
@@ -288,6 +383,7 @@ func TestComputeTeePrepareRequiresCompleteTrustedBatch(t *testing.T) {
 	for _, change := range []func(*testTeeRelay){
 		func(w *testTeeRelay) { w.broker.operations = nil },
 		func(w *testTeeRelay) { w.broker.account.store = nil },
+		func(w *testTeeRelay) { w.broker.account.store = w.accountStore.testChutesUsdcStore },
 		func(w *testTeeRelay) { w.broker.settings.PrepareTimeout = 0 },
 		func(w *testTeeRelay) { w.broker.settings.Instances.InstanceMaxCount = 1 },
 		func(w *testTeeRelay) { w.checks.technicalFail = true },
