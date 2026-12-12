@@ -125,7 +125,7 @@ func TestCarriedRecordsNameASignatureThatDoesNotVerify(t *testing.T) {
 		return testConfigMarshal(t, &bridge.Signed{
 			Body:      body,
 			KeyId:     testConfigId("a recovery key").Bytes(),
-			Signature: testIdentitySign(net.owner.key, purpose, signedType, body),
+			Signature: net.owner.signingKey().Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		})
 	}

@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -259,6 +260,27 @@ func TestADelegationsShapeAndSigners(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
+func TestDelegationChecksItsConfiguredMaximumLifetime(t *testing.T) {
+	settings := testConfigLogSettings()
+	settings.DelegationMaxLifetime = 2 * time.Hour
+	net := newTestConfigNetWith(t, "delegation lifetime", settings)
+	tag := testConfigId("lifetime test tag")
+	net.withTagOwner(tag, net.ownerMemberId)
+
+	for _, extra := range []time.Duration{time.Millisecond, 0} {
+		entryTime := net.timeMs + time.Second.Milliseconds()
+		statement, _ := net.delegationStatement("lifetime", []Id{tag}, 1, entryTime+(settings.DelegationMaxLifetime+extra).Milliseconds())
+		verdict := net.post(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement)
+		if extra == 0 {
+			if !verdict.Accepted() {
+				t.Fatalf("the configured lifetime was refused: %v", verdict.Refusal)
+			}
+		} else if !errors.Is(verdict.Refusal, ErrConfigRule) {
+			t.Fatalf("a lifetime over the configured bound was not refused: %v", verdict.Refusal)
+		}
+	}
+}
+
 // Owner decision 821: a Delegation's key is double and what it signs passes only whole. A Delegation naming one half of
 // its key, the 32-byte Ed25519 key or the 1,952-byte ML-DSA-65 key, or a key a byte long or short, is refused; so is an
 // admission by its key whose signature dropped a half, holds a half another key made or a spoiled half, or is another
@@ -363,6 +385,21 @@ func TestAHalfDroppedDelegationIsRefused(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
+func TestADelegationAdmissionRefusesWebAuthnEvidence(t *testing.T) {
+	net, ci, _ := newTestConfigTagNet(t)
+	day := int64(24 * 60 * 60 * 1000)
+	delegation := net.delegate(net.owner, "runner", []Id{ci}, 1, net.timeMs+day)
+	agent := net.device("runner", Id{})
+	admit := net.agentAdmission(delegation, agent, false, delegation.notAfter)
+	signed := net.signedByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	signed.PublicKey = delegation.signingKey.PublicKey()
+	signed.Webauthn = &bridge.WebAuthnEvidence{KeyId: bytes.Repeat([]byte{0x31}, bridge.SigningKeyHashSize)}
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, signed))); !errors.Is(verdict.Refusal, bridge.ErrSignedEvidence) {
+		t.Fatalf("a Delegation admission with WebAuthn evidence: %v", verdict.Refusal)
+	}
+	net.everyReaderAgrees()
+}
+
 // §6.9's "the key" for a Delegation: a reader whose rows name a Delegation by its key's hash alone, its store never
 // having held the key, refuses an admission that carries none as having no key, and takes one whose Signed.public_key
 // is the key, held to the row's hash and kept, so the next admission needs none; a carried key of another hash is
@@ -405,8 +442,22 @@ func TestADelegationsKeyRidesInSignedWhereAReaderHoldsOnlyItsHash(t *testing.T) 
 	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, first, false, delegation.notAfter)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
 		t.Errorf("an admission carrying no key the reader holds: %v", verdict.Refusal)
 	}
-	carrying := net.signedByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, first, false, delegation.notAfter))
-	carrying.PublicKey = key.PublicKey()
+	carrying, err := newDelegationSidecarAdmit(&sidecarDelegationAdmitArgs{
+		networkId: net.networkId,
+		identity:  &SidecarIdentity{SidecarId: first.sidecarId, IdentityPublicKey: first.publicKey()},
+		bundle: &AuthKeyBundle{
+			DelegationId:          bytes.Clone(delegation.id),
+			DelegationSigningSeed: bytes.Clone(seed),
+			TagIds:                [][]byte{ci.Bytes()},
+		},
+		delegation:          net.log.State().Delegation(delegation.id),
+		at:                  net.log.State().Pin(),
+		statementNotAfterMs: net.timeMs + day,
+		random:              bytes.NewReader(countingBytes(1, configNonceByteCount)),
+	})
+	if err != nil {
+		t.Fatalf("creating the bundle's self-admission: %v", err)
+	}
 	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, carrying))); !verdict.Accepted() {
 		t.Fatalf("an admission carrying its key: %v", verdict.Refusal)
 	}

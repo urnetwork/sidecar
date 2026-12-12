@@ -82,7 +82,7 @@ func newEvsConfigPushWorld(t *testing.T, sidecarId Id) *evsConfigPushWorld {
 			return &bridge.Signed{
 				Body:      body,
 				SignerId:  owner.sidecarId.Bytes(),
-				Signature: evsTestSeamKeyOf(owner.key).Sign(purpose, signedType, body),
+				Signature: owner.signingKey().Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
 			}, nil
 		},

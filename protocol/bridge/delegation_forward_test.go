@@ -345,6 +345,11 @@ func TestVerifyForwardingDelegationRefusesEachMismatchAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	edOnly.Signature = edOnly.Signature[:ed25519.SignatureSize]
+	withEvidence := &Signed{}
+	if err := proto.Unmarshal(valid, withEvidence); err != nil {
+		t.Fatal(err)
+	}
+	withEvidence.Webauthn = &WebAuthnEvidence{KeyId: bytes.Repeat([]byte{1}, SigningKeyHashSize)}
 	cases := []struct {
 		name    string
 		signed  []byte
@@ -431,6 +436,11 @@ func TestVerifyForwardingDelegationRefusesEachMismatchAlone(t *testing.T) {
 			name:    "the Ed25519 half of the signature alone",
 			signed:  testDelegationMarshal(t, edOnly),
 			refusal: ErrSignedSignature,
+		},
+		{
+			name:    "presence evidence beside a forwarding signature",
+			signed:  testDelegationMarshal(t, withEvidence),
+			refusal: ErrSignedEvidence,
 		},
 	}
 	for _, testCase := range cases {

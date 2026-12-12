@@ -127,7 +127,7 @@ func TestAdminSettingsFeatureConfirmed(t *testing.T) {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  team.owner.sidecarId.Bytes(),
-			Signature: testIdentitySign(team.owner.key, purpose, signedType, body),
+			Signature: team.owner.signingKey().Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}

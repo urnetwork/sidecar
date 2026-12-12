@@ -264,7 +264,7 @@ func verifyP256Signature(publicKey []byte, digest []byte, signature []byte) erro
 // no binding, refuses.
 //
 // Which statements a recovery key may sign, and whether the binding may still act, are the caller's, as a signer's
-// role is for VerifySigned. Its statements need no presence countersignature, so a nil says nothing of one.
+// role is for VerifySigned. WebAuthn evidence is reserved for a presence key's own proof or an identity signer.
 func VerifyRecoverySigned(signed *Signed, purpose string, expectedType SignedType, recoveryKeySha256 []byte) error {
 	if signed == nil {
 		return ErrSignedMissing
@@ -274,6 +274,9 @@ func VerifyRecoverySigned(signed *Signed, purpose string, expectedType SignedTyp
 	}
 	if !bytes.Equal(signed.GetKeyId(), recoveryKeySha256) {
 		return fmt.Errorf("%w: not the member's recovery key", ErrSignedKey)
+	}
+	if signed.GetWebauthn() != nil {
+		return fmt.Errorf("%w: evidence beside a recovery signature", ErrSignedEvidence)
 	}
 	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgDouble, recoveryKeySha256)
 }

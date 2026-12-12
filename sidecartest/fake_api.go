@@ -153,7 +153,8 @@ type FakeApi struct {
 	// clients removed or reaped, whose tokens no longer authenticate
 	removedClientIds map[sidecar.Id]bool
 	// §7.9's log per network, fake_api_config.go's
-	configLogs map[sidecar.Id]*fakeApiConfigLog
+	configSequencer *sidecar.ConfigSequencer
+	configDropped   map[sidecar.Id]map[uint64]bool
 	// §16.6's spend check in each log's verifier (SetConfigLogSpendCheck); nil for none
 	configLogSpendCheck sidecar.AclSpendCheck
 	// the signing keys this api's verifiers applied, by hash (GET /sidecar/signing-key), made on first use
@@ -248,7 +249,7 @@ func newFakeApi(ctx context.Context, clock Clock, faults *FaultQueue, barriers *
 		authenticator:    authenticator,
 		bearerClients:    map[string]*fakeApiClient{},
 		removedClientIds: map[sidecar.Id]bool{},
-		configLogs:       map[sidecar.Id]*fakeApiConfigLog{},
+		configDropped:    make(map[sidecar.Id]map[uint64]bool),
 		exchange:         newFakeApiExchangeState(),
 		core:             newFakeApiCoreState(),
 		lease:            newFakeApiLeaseState(),

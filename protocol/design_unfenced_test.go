@@ -213,7 +213,7 @@ message BridgeRuleEgress {
 // QD-670), landing with BridgeRules' shares; §17.9's fences write X's pin and the share seal's bodies. In-process
 // rows: none reaches a server.
 message BridgeRuleShare {
-  bytes share_id = 1; bytes accepting_network_id = 2; bytes share_public_key = 3; bytes grant_id = 4;
+  bytes share_id = 1; bytes accepting_network_id = 2; bytes share_key_sha256 = 3; bytes grant_id = 4;
   int64 expires = 5; repeated BridgeRuleShareTarget targets = 6;
 }
 message BridgeRuleShareTarget {
@@ -1146,6 +1146,8 @@ var testFenceAdditions = []struct {
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "schedule_id", number: 14, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
+	// §20.6's spent Community device reaching its store's holder on a direct path alone: Find marks its evs/store ticket
+	{message: "SocketTicket", field: testFenceField{name: "direct_only", number: 17, typeName: "bool"}, question: "storage-plan-spent-direct-path (QD-1573)"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the

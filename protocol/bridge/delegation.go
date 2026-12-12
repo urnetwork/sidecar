@@ -23,7 +23,7 @@
 // ShareSigner is a double signing key (§6.9, owner decision 821; share_cert.go), so its delegation's signature is
 // Ed25519 and ML-DSA-65 together, both of which must verify, and its Signed carries the 1,984-byte key in public_key,
 // which must be the certified one. Its signing key rides its own body, so this one path reads the body before the
-// signature: the body names the share, the check's Share answers that share's pinned ShareKey and ratchet,
+// signature: the body names the share, the check's Share answers that share's ShareKey hash and ratchet,
 // VerifyShareCert holds the cert to them, and only then is the delegation verified under the cert's signer key. A
 // share delegation names no subject the host can check: the host verifies that a current reader of the accepting
 // network's config signed, never which (§17.12). A check with no Share admits none.
@@ -55,18 +55,16 @@ const (
 // The format's limits, which a signer and a verifier share, so their default lives here and each side's settings
 // carry it.
 type WindowDelegationSettings struct {
-	// The most bytes a Signed WindowDelegation takes: 12 KiB, where one under a forwarding key is about 5.6 KB, its
-	// Signed carrying the double key's 1,984-byte public key and 3,373-byte signature, and a share link's about 11 KB,
-	// its ShareCert and the ShareSigner's double signature and key among it (§17.9's cost row; owner decision 821),
-	// with room for the encoding's overhead. A longer one is refused unread. Positive. At most what a contract's head
-	// Pack carries in connect's 16 KiB transport message beside the rest of a contract (bridge_forward_carry_test.go).
+	// A Signed WindowDelegation may take up to 16 KiB. A double-signed share delegation takes about 13 KB with the
+	// ShareSigner in the delegation and the pinned ShareKey in its ShareCert (§17.9 and QD-1730). Connect bounds
+	// the complete contract's H1 envelope separately. A longer delegation is refused unread. Positive.
 	MaxByteCount int
 }
 
 // The format's own values.
 func DefaultWindowDelegationSettings() *WindowDelegationSettings {
 	return &WindowDelegationSettings{
-		MaxByteCount: 12 * 1024,
+		MaxByteCount: 16 * 1024,
 	}
 }
 
@@ -110,7 +108,7 @@ type WindowDelegationCheck struct {
 	// answers the key the delegation carries in Signed.public_key once its SigningKeyHash is that hash. Nil admits no
 	// forwarding key. Called at most once, before the signature is checked.
 	ForwardingKey func(delegationId []byte) (sidecarId []byte, publicKey []byte, ok bool)
-	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey and its ratchet,
+	// A share this host serves, by the share_id a share link's delegation names: its pinned ShareKey hash and ratchet,
 	// and false for a share the verifier's state did not compile. Nil admits no share. Called at most once, before
 	// any signature is checked.
 	Share func(shareId []byte) (share *WindowDelegationShare, ok bool)
@@ -120,8 +118,8 @@ type WindowDelegationCheck struct {
 
 // What a host holds of a share it serves, for a share link's delegation (§17.9's admit row).
 type WindowDelegationShare struct {
-	// The pinned ShareKey, its 1,984 bytes (ShareCertCheck.SharePublicKey).
-	SharePublicKey []byte
+	// The pinned ShareKey hash (ShareCertCheck.ShareKeySha256).
+	ShareKeySha256 []byte
 	// The newest generation this host verified and kept for the share; 0 before any.
 	Generation uint64
 	// The ShareCert's limits; nil is DefaultShareCertSettings.
@@ -199,6 +197,10 @@ func VerifyWindowDelegationAdmission(signedBytes []byte, check *WindowDelegation
 		}
 		publicKey, subjectId, keyAlg = identityKey, signerId, SignedKeyAlgSigning
 	case windowDelegationDigestByteCount:
+		// Section 6.9 permits presence countersignatures only beside an identity signature.
+		if signed.GetWebauthn() != nil {
+			return nil, fmt.Errorf("%w: evidence beside a forwarding signature", ErrSignedEvidence)
+		}
 		keyId := signed.GetKeyId()
 		if len(keyId) != windowDelegationDigestByteCount {
 			return nil, fmt.Errorf("%w: a forwarding signer with a key_id of %d bytes", ErrWindowDelegationMalformed, len(keyId))
@@ -285,6 +287,9 @@ func verifyShareWindowDelegation(signed *Signed, check *WindowDelegationCheck) (
 	if len(signed.GetKeyId()) != windowDelegationDigestByteCount {
 		return nil, fmt.Errorf("%w: a share signer with a key_id of %d bytes", ErrWindowDelegationMalformed, len(signed.GetKeyId()))
 	}
+	if signed.GetWebauthn() != nil {
+		return nil, fmt.Errorf("window delegation: %w", ErrSignedEvidence)
+	}
 	delegation := &WindowDelegation{}
 	if err := proto.Unmarshal(signed.GetBody(), delegation); err != nil {
 		return nil, fmt.Errorf("%w: the body does not decode", ErrWindowDelegationMalformed)
@@ -300,7 +305,7 @@ func verifyShareWindowDelegation(signed *Signed, check *WindowDelegationCheck) (
 		return nil, fmt.Errorf("%w: a share this host does not serve", ErrWindowDelegationShare)
 	}
 	cert, err := VerifyShareCert(delegation.GetShareCert(), &ShareCertCheck{
-		ShareId: delegation.GetShareId(), SharePublicKey: share.SharePublicKey, NowMs: check.NowMs, Generation: share.Generation,
+		ShareId: delegation.GetShareId(), ShareKeySha256: share.ShareKeySha256, NowMs: check.NowMs, Generation: share.Generation,
 		Settings: share.CertSettings,
 	})
 	if err != nil {

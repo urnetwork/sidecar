@@ -160,10 +160,11 @@ func (self BridgeRulesFixtureShare) keySeed() byte {
 
 // The share as a row.
 func (self BridgeRulesFixtureShare) rule() *bridge.BridgeRuleShare {
+	shareKeyHash := bridge.SigningKeyHash(BridgeFixtureShareKey(self.keySeed()).PublicKey())
 	share := &bridge.BridgeRuleShare{
 		ShareId:            BridgeFixtureShareId(self.Share),
 		AcceptingNetworkId: BridgeFixtureNetworkId(self.Network),
-		SharePublicKey:     BridgeFixtureShareKey(self.keySeed()).PublicKey(),
+		ShareKeySha256:     shareKeyHash[:],
 		GrantId:            BridgeFixtureGrantId(self.Grant),
 		Expires:            self.Expires,
 	}

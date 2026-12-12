@@ -246,7 +246,7 @@ func TestParseBridgeRulesHoldsSharesToTheirForm(t *testing.T) {
 		"a target index twice":   func(rules *bridge.BridgeRules) { rules.Shares[0].Targets[1].Index = 0 },
 		"a share twice":          func(rules *bridge.BridgeRules) { rules.Shares[1].ShareId = rules.Shares[0].ShareId },
 		"a share with no target": func(rules *bridge.BridgeRules) { rules.Shares[1].Targets = nil },
-		"a short ShareKey":       func(rules *bridge.BridgeRules) { rules.Shares[0].SharePublicKey = rules.Shares[0].SharePublicKey[:16] },
+		"a short ShareKey hash":  func(rules *bridge.BridgeRules) { rules.Shares[0].ShareKeySha256 = rules.Shares[0].ShareKeySha256[:16] },
 		"a zero network":         func(rules *bridge.BridgeRules) { rules.Shares[0].AcceptingNetworkId = make([]byte, 16) },
 		"ports with no protocol": func(rules *bridge.BridgeRules) {
 			rules.Shares[0].Targets[1].Ports = []*bridge.BridgePortRange{{First: 1, Last: 2}}

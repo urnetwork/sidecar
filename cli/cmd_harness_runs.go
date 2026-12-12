@@ -43,6 +43,7 @@ func init() {
 // it.
 type urHarnessRunsTarget interface {
 	harnessRuns(ctx context.Context, params *sidecar.HarnessRunsParams) (*sidecar.SessionSizes, error)
+	harnessRunsUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool
 	harnessRunsExpire(ctx context.Context, params *sidecar.HarnessRunsExpireParams, pid int, confirmed bool) (*sidecar.SessionExpired, error)
 	harnessRunsAutoExpire(ctx context.Context, params *sidecar.HarnessRunsAutoExpireParams, pid int, confirmed bool) error
 }
@@ -66,6 +67,11 @@ func (self *urDaemonNetwork) harnessRuns(ctx context.Context, params *sidecar.Ha
 		return nil, err
 	}
 	return storage.Sizes(ctx, &params.SessionSizesFilter)
+}
+
+// The session search is for the person alone, regardless of which hosted network a harness is using.
+func (self *urDaemonNetwork) harnessRunsUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool {
+	return self.daemon == nil || urSupportUnderHarness(ctx, self.daemon, call)
 }
 
 func (self *urDaemonNetwork) harnessRunsExpire(ctx context.Context, params *sidecar.HarnessRunsExpireParams, pid int, confirmed bool) (*sidecar.SessionExpired, error) {
@@ -101,6 +107,7 @@ func urHarnessRunsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return runs.harnessRuns(ctx, params)
 			},
 		},
+		sidecar.HarnessRunsSearchDaemonMethod(runs.harnessRunsUnderHarness),
 		{
 			Name:    sidecar.HarnessDaemonMethodRunsExpire,
 			Confirm: true,

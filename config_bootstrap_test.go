@@ -24,7 +24,6 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A publisher whose every base is lost before api takes it: a bootstrap cut short before base 1.
@@ -52,7 +51,7 @@ func (self *testBootstrapSeams) args(device testWriterDevice, publisher sidecar.
 		NetworkId:         world.networkId,
 		OwnerMemberId:     device.memberId,
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
+		IdentityPublicKey: device.publicKey(),
 		Sign:              device.sign(),
 		ConfigRepoId:      world.repoId,
 		First: &sidecar.ConfigFirstHead{
