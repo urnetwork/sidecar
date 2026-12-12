@@ -477,6 +477,12 @@ type evsReadRound struct {
 // the head and every path, checks the read records, pins the head and raises the records, all before the caller
 // decrypts anything. A path's own failure fails the read: the caller asked for it.
 func (self *EvsRepo) read(ctx context.Context, refId Id, paths []string, version uint64, fresh bool) (*evsReadResult, error) {
+	// A single private path uses the exact bytes for proofs, provenance and holder caching.
+	// Plans that can return an EvsGitHeadMovedError call readWithin directly and keep both forms.
+	if len(paths) == 1 {
+		path := &evsReadPath{path: paths[0], version: version, wireOnly: true}
+		return self.readPaths(ctx, refId, []*evsReadPath{path}, fresh)
+	}
 	return self.readWithin(ctx, refId, paths, version, fresh, nil)
 }
 
@@ -878,8 +884,7 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 	if err != nil {
 		return nil, err
 	}
-	path := &evsReadPath{path: args.Path, version: args.Version, wireOnly: true}
-	result, err := self.readPaths(ctx, refId, []*evsReadPath{path}, fresh)
+	result, err := self.read(ctx, refId, []string{args.Path}, args.Version, fresh)
 	if err != nil {
 		return nil, err
 	}

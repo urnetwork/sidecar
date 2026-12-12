@@ -286,3 +286,34 @@ func TestEvsLogTranscriptPrivateHeadRetention(t *testing.T) {
 		t.Fatal("the metadata read did not hand the verified changes to the subscriber before releasing them")
 	}
 }
+
+// Public file info needs only the verified metadata. Its private path still carries the exact wire
+// statement for holder caching. A write plan can return its head publicly and keeps both signed forms.
+func TestEvsLogTranscriptPathReadAndPlan(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "file", content: []byte("one")})
+	reader := world.reader(t, evsTestId("reader"))
+	if got, _, err := evsTestRead(t, reader, world, "file"); err != nil || string(got) != "one" {
+		t.Fatalf("first read %q, error %v", got, err)
+	}
+	repo := reader.client.Repo(world.repoId)
+	for _, plan := range []bool{false, true} {
+		version := world.push(&evsTestChange{path: "file", content: []byte(fmt.Sprint("next", plan))})
+		var result *evsReadResult
+		var err error
+		if plan {
+			result, err = repo.readWithin(t.Context(), world.refId, []string{"file"}, 0, true, reader.client.newBlobBudget())
+		} else {
+			result, err = repo.read(t.Context(), world.refId, []string{"file"}, 0, true)
+		}
+		if err != nil {
+			t.Fatalf("plan %t, error %v", plan, err)
+		}
+		result.objects.close()
+		held, ok := result.head.StatementAt(version)
+		if !ok || held.Statement != result.replies[0].Statement ||
+			!bytes.Equal(held.Statement.Bytes, world.commits[version-1].statement) || (held.Statement.Signed != nil) != plan {
+			t.Fatalf("plan %t, wrong envelope at version %d", plan, version)
+		}
+	}
+}
