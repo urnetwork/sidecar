@@ -53,6 +53,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 17 | [Linux updates: `ur` checks the signed sums and updates itself](#17-linux-updates-ur-checks-the-signed-sums-and-updates-itself-co-105) | CO-105, CO-107 | 2026-12-09 | DESIGN-COMPUTE.md: a new §45, 34 edits across the front matter, §2, §11, §18, §19, §38 and Appendices A to H, and 1 to Appendix K; DESIGN.md: 23 edits, Q-REPO-6 decided, §2.8's EX7, ext-11 and a new ext-17, and §4.10's packages, paths and release integrity among them; DESIGN-DEFER.md: apt and yum repositories Later; DESIGN-UI.md: 3 edits, CN21 among them; INTEGRATION.md section 10: UPD-1 to UPD-13, with no existing test changed. It folds in after entry 16 and changes one earlier owner position, the rule that design changes land after the current design, by the owner's answer to its question: it is built before the merge with DESIGN's M6 (CO-107) | decided; blocks the current build: built before the merge |
 | 18 | [Google AI plans: the person's own Antigravity, run by sidecar](#18-google-ai-plans-the-persons-own-antigravity-run-by-sidecar-co-108) | CO-108, CO-109 | 2026-12-10 | DESIGN-COMPUTE.md: a new §46, 56 edits across the front matter, §2, §6 to §8, §15, §16, §18, §19, §30, §40, §43 and Appendices A to I, and 5 to Appendix K; DESIGN-UI.md: 11 edits, T61 among them; INTEGRATION.md section 10: GPLAN-1 to GPLAN-10, with SITE-7 changed at the fold; its notes in research_notes/Google plan login/ and its report in design/reports/Google plan login.md. It folds in after entry 17 and changes three earlier owner positions, two by the owner's answer to its question (CO-109) and one as the designer reads CO-108. The owner decided its one question, which route ships, with the recommended option: the person's own Antigravity, run by sidecar, since Google's terms bar a login held like ChatGPT's and Grok's (CO-109) | decided |
 | 19 | [Block Wizard: clean up Burner's inbox, one sender at a time](#19-block-wizard-clean-up-burners-inbox-one-sender-at-a-time-co-110) | CO-110, CO-111 | 2026-12-10 | DESIGN.md: a new §15.9.2, and 25 edits across the front matter, §8, §15, §16, §18 and Appendices A and B; DESIGN-COMPUTE.md: 3 edits to the owner statements and Appendix F, and 4 rows to Appendix K; DESIGN-UI.md: 9 edits, among them UI-53 and B23 to B26; INTEGRATION.md section 10: BW-1 to BW-16; its notes in research_notes/Block Wizard/ and its report in design/reports/Block Wizard.md. It folds in after entry 18 and changes no earlier owner position. The owner decided its one question, whether blocking a person bounces their mail, with "Bounce everyone": every block is refused, a person's included (CO-111) | decided |
+| 20 | [Frontier labs: every route named first, and TEE only closing them](#20-frontier-labs-every-route-named-first-and-tee-only-closing-them-co-112) | CO-112, CO-115 | 2026-12-11 | DESIGN-COMPUTE.md: a new §47, 58 edits across the front matter, §2, §3, §6, §7, §15, §16, §18, §19, §28, §30, §38, §40, §46 and Appendices A to G and I, and 1 to Appendix K; DESIGN.md: 2 edits to §16.5 and §16.7; DESIGN-UI.md: 7 edits, T4, T22, T49 and CN12 among them; INTEGRATION.md section 10: FL-1 to FL-10, with no existing test changed; its notes in research_notes/Frontier labs and data use/. It folds in after entry 19 and changes no earlier owner position. The owner decided its five questions with the recommended options (CO-115): TEE only and a Team's floor close every route sidecar opens to a frontier lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names the setting that stops its training, and `ur install <binary>`'s line and the labs' texts are built before the merge, so the Team launch's frontier-labs follow-up can name who reads first (mmm/outbound/PLAN.md Q-OB-55) | decided; blocks the current build: two pieces built before the merge |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -42793,3 +42794,1670 @@ Antigravity run by sidecar (CO-109). SITE-7 changed a hold and its sources with 
 Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
 pass, after GPLAN-10. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
 already in INTEGRATION.md changed with them.
+
+## 20. Frontier labs: every route named first, and TEE only closing them (CO-112)
+
+### The owner's words
+
+On 2026-12-11 the owner asked for a seventh answer to the Team launch email's one-tap question, and said where it goes:
+
+> CO-112: "i want to include this option as a choice in the what the user cases about path: `Disconnect your data from front the frontier labs with true privacy` I hear people are concerned with frontier models taking their ip and killing their business." then: "The "what you care about" screen in in the mmm/outreach plan. It's the first email step" (2026-12-11)
+
+The owner answered the entry's five questions the same day, each with its recommended option, and the outbound plan's four:
+
+> CO-115: Answered entry 20's owner questions (2026-12-11), each with its recommended option: Q-FL-1, "Everything (Recommended)": TEE only and a Team floor keep everything sidecar hands the labs: no tasks to the person's own lab harness sessions, MCP gives files, mail and history only to harnesses whose model calls go through ur's gateway, and an agent's message to support asks the person first; Q-FL-2, "A line per harness (Recommended)": ur install's one preview names the company that reads what each harness reads through sidecar; Q-FL-3, "Two rows (Recommended)": "Your own plans" and "Your own harnesses" on the Bot page and the security page; Q-FL-4, "Yes, checked (Recommended)": each lab disclosure names the lab's training setting, where it is and its default ("not stated" where the lab doesn't say), re-read before each release; Q-FL-5, "Two small now (Recommended)": the ur install line (M3) and the training lines (M11) before the merge; the rest in the second pass; and, for the outbound plan, Q-OB-56, "As a headache (Recommended)": the answer reads "Frontier labs taking our IP"; the owner's words open its follow-up; Q-OB-57, "Its own (Recommended)": team_2_follow/labs; Q-OB-58, "A person only (Recommended)": replies go to a mailbox only a person reads; until a per-variant reply-to exists, these readers skip step 3; and Q-OB-59, "Its own diagnostic (Recommended)": read beside kill signals 2 and 9, not counted toward kill signal 1.
+
+The screen is the launch email's one-tap answer in mmm/outbound/PLAN.md, "What's your biggest headache with AI right now?" (Q-OB-54); mmm/outreach is mmm/outbound, as the plan read the same word on 2026-12-09 (Q-OB-54). The answer, its follow-up and their copy are the plan's: Q-OB-55 records the owner's words there, and Q-OB-56 to Q-OB-59 ask how the answer reads, whether it gets a follow-up of its own, where these readers' replies go and how the answer counts. This entry is sidecar's side: what sidecar must make true so that the follow-up's promise holds, "A frontier lab sees your work only if you choose to send it there, and you're told who reads it first", and so that the owner's "Disconnect your data" and "true privacy" are true wherever copy says them.
+
+Drafted 2026-12-11 and decided the same day. Its five questions, Q-FL-1 to Q-FL-5, were the owner's, and the owner answered each with its recommended option (CO-115); the entry, its tests and its notes were written to those answers, and its decisions, D-FL-1 to D-FL-7, are decided. The research, in `research_notes/Frontier labs and data use/`, read each lab's own help pages, terms and privacy policies, the surveys and the incidents on 2026-12-11, and its four papers' notes are ready for factury's research/papers. The entry changes no earlier owner position. Two small pieces of it are built before the merge, as the owner decided (Q-FL-5), so that the launch's follow-up can go out with them: the line `ur install <binary>` prints, and the labs' disclosure texts. The rest lands in the second pass.
+
+### Summary
+
+The owner's answer is for people who fear that the frontier labs, OpenAI, Anthropic, Google, SpaceXSI and GitHub among them, will take their work and use it against them. Most of sidecar already keeps work away from them. No model in sidecar's catalog is a lab's own, a run with no pick takes the free model the device runs, and URnetwork's servers never see a prompt or a file. A lab reads work only where the person sends it: their own ChatGPT, Grok or Google AI plan, a reviewer on one, a task they send their own Claude Code or Codex session, or support. Each of those says who reads it before its first use.
+
+Two gaps keep that promise from holding everywhere. `ur install` attaches sidecar's tools to the person's harnesses, so the harness's company reads whatever its model asks those tools for, the person's files and mail among them, and nothing says so. And TEE only, the person's switch for models in verified hardware, doesn't stop the runs sidecar sends to their own harness sessions, though the picker hides them.
+
+This entry closes both, and says what each lab does with what it's sent:
+- **TEE only, and a Team's floor, close every route sidecar opens to a lab.** With it on, sidecar sends no run to the person's own harness sessions, gives a harness their files, mail and history only when its model calls go through ur's gateway, which keeps them in verified hardware, and asks before an agent writes to support, whose AI agent runs on a lab's model. What the person types into a harness themselves stays theirs.
+- **`ur install` says who reads.** Its preview names, for each harness, its company and what it reads through ur's tools.
+- **Each lab's disclosure names its training setting**, such as ChatGPT's "Improve the model for everyone", on by default on Free, Plus and Pro: its name, where it is and its default, and plainly what the lab's own pages leave out.
+- **Where your words go gains two rows**, your own plans and your own harnesses, each naming who reads, on the Bot page and ur.io's security page.
+
+"True privacy", the owner's words, holds only for a model on the person's own device, where nothing it reads leaves it. Verified hardware still trusts its provider (Q-OB-10), so copy ties the words to the device alone (47.10).
+
+### When it lands
+
+In the second pass, after entry 19's fold, its items quoting the text entries 1 to 19 leave. It builds on M3's `ur install`, M11's attached sessions, disclosures and MCP server, M12a's gateway, M13a's site pages and M13b's support. As the owner decided (CO-115, Q-FL-5), two pieces are built before the merge: the line `ur install <binary>` prints (DESIGN §16.7, M3), and the labs' disclosure texts, which ride the signed policy (§2.8): the harnesses' with M11, the plans' with M12a. Their tests, FL-7 and FL-9, gate version 0. The other FL tests gate the second pass, in wave 8 after entry 19's BW.
+
+### To become DESIGN-COMPUTE.md §47
+
+Folded in, this is `## 47. Frontier labs: every route named first, and TEE only closing them`, after §46 and before Appendix A, each `####` heading below becoming `###`. Entry 18, which adds §46, folds first; entry 19 adds no section to this document.
+
+#### 47.1 Purpose and scope
+
+The owner asked for an answer in the Team launch email, "Disconnect your data from front the frontier labs with true privacy", because "people are concerned with frontier models taking their ip and killing their business" (CO-112). The email and its follow-up are mmm/outbound/PLAN.md's (Q-OB-55 to Q-OB-59). The follow-up tells its reader three things:
+- their agents can work on a model on their own device, and nothing it reads leaves it;
+- when a job needs more, a stronger model in verified hardware steps in and checks the work, at a small cost;
+- a frontier lab sees their work only if they choose to send it there, and they're told who reads it first.
+
+This section makes sidecar keep that promise wherever its routes reach a lab, and gives the person, and their Team, one switch that closes every route sidecar opens to one. A frontier lab, here, is a company that serves its own frontier models under its own terms, Claude, GPT and Gemini, which Q-PROV-7 keeps out of the catalog, and Grok: OpenAI, Anthropic, Google and SpaceXSI, which publishes xAI's Grok, and GitHub, whose Copilot serves them.
+
+It designs:
+- every route by which a person's work reaches a lab through sidecar, and what each says first (47.5);
+- what TEE only and a network's floor keep from the labs: the runs sidecar sends a harness, what its tools give one, and an agent's message to support (47.6);
+- the line `ur install` shows for each harness: its company, and what it reads through ur's tools (47.7);
+- each lab's training setting, named in its disclosure (47.8);
+- Where your words go's rows for the person's own plans and harnesses (47.9);
+- what copy may say about it, and what it may not (47.10).
+
+It doesn't design:
+- the email, its answer and its follow-up, which are the outbound plan's;
+- what a person types into their own harness, or what that harness reads on its own device without ur: those are between them and its company, and 47.7's line says so;
+- web search, whose provider is no lab and whose disclosure is its own (§21.6);
+- which model support's triage uses (§28.13);
+- a `none` provider's upstreams (§2.8's `inference:saygm`), which TEE only already refuses.
+
+#### 47.2 Requirements
+
+| Id | Requirement | Source |
+|---|---|---|
+| R-FL-1 | A frontier lab reads a person's work through sidecar only where the person sends it there: their own plan, a reviewer on one, their own harness, or support | CO-112: "Disconnect your data from front the frontier labs"; "concerned with frontier models taking their ip" |
+| R-FL-2 | Every route by which a person's work reaches a lab says who reads what before its first use, the route through sidecar's own tools included | derived: the follow-up's "you're told who reads it first" (mmm/outbound/PLAN.md Q-OB-55); CO-33, CO-34 |
+| R-FL-3 | The person's TEE only, and a network's floor in verified hardware, close every route sidecar opens to a lab | CO-112: "Disconnect your data"; CO-18: "let the user choose if they want to limit inference to only tee" |
+| R-FL-4 | Where a lab may train on what it's sent, the person can see in sidecar which setting stops it, where it is, and its default where the lab states one | CO-112: "taking their ip" |
+| R-FL-5 | "True privacy" is said only of what never leaves the person's device | CO-112: "with true privacy"; Q-OB-10; mmm/outbound/PLAN.md section 6 |
+| R-FL-6 | No URnetwork-run component sees what any of these routes carries | the directive; I-2; D-TRUST-4 |
+
+#### 47.3 What exists (2026-12-11)
+
+- **The catalog** holds no frontier lab's model: "Their frontier models, served with miners' own upstream keys, stay out (Q-PROV-7)" (§4.4; D-PROV-6). Its remote models are open-weight models at Bittensor providers and at Partner P, in a TEE or labeled `none` (§2.3).
+- **The defaults.** "A run with no pick takes the free model the device fits, or asks" (§40.14, CO-92), and no reviewer is paired by default (Q-AMP-4). A local model's line reads "On this device: the model runs here, and no server takes part in a call" (§2.8).
+- **The routes that reach a lab** are each the person's own act, with a disclosure before its first use: a ChatGPT or Grok plan (§30, `plan:chatgpt`, `plan:grok`); a Google AI plan (§46, `plan:google`); a reviewer or fallback on a plan's model (§31.10, a reviewer of another label acknowledged once when paired, DESIGN-UI.md T28); a run sent to an attached session (§7.12, `harness:<binary>`); and support, whose triage uses Anthropic's Claude (§28.13, `support:urnetwork`).
+- **TEE only** is the person's own floor of AP (§16.4). It refuses a plan's model and every `none` one (§30.7), and so does a network floor above `none`; the picker hides plan, `none` and harness rows under either (§40.13). But "no budget, floor, provider list or `models` key binds" a run on an attached session's model (§16.4's Harness models, D-CACL-10), so `ur run` and `harness_run` still send one, even from a run under TEE only. A managed Antigravity is bound, since "Sidecar starts the process that sends the work" (Q-GPLAN-6).
+- **The MCP route.** `ur install <binary>` writes sidecar's MCP entry into the harness (DESIGN §16.7), which gives its sessions DESIGN §16.5's tools, `evs_read`, `mail_read` and `search` among them. What they return goes into the harness's context, which its company reads. Two kinds of data are held back already: a `limited_use` service's results reach only a session whose harness process holds a run handle at the gateway, "where the router checks each of that process's calls" (§25.10, DESIGN §16.5), and sign-in mail returns withheld (§23.4). Nothing tells the person who reads the rest: `harness:<binary>`'s text covers the runs sidecar sends, and the install's preview names no company (§38.8).
+- **The training lines.** `harness:<binary>`, `plan:chatgpt` and `plan:grok` say only that the company's terms and the person's settings "decide what is kept or used for training" (§2.8, §30.13). `plan:google` names its setting already: "Unless you turn off Enable Telemetry in Antigravity's settings, Google uses these conversations to improve its models" (§46.14).
+- **Where your words go**, the Bot page's table (DESIGN-UI.md's Bot page; the site mockup), has the rows On your device, In a TEE, Direct, Web search and URnetwork. It predates the plans and the attached harnesses (CO-52, CO-54), so it has neither.
+
+#### 47.4 What the labs do with what they're sent (2026-12-11)
+
+The notes in `research_notes/Frontier labs and data use/` read each lab's own help pages, terms and privacy policies on 2026-12-11, each with its page's date, and the surveys and incidents behind the concern. In short:
+- **Personal plans train by default at most labs.** OpenAI: "On personal workspaces with ChatGPT Free, Plus, or Pro, data sharing is enabled by default", and "When you use Codex with a personal ChatGPT account, your ChatGPT model-training preference applies to your Codex conversations." Google's Gemini app: "'Chat content including text & attachments' is on by default if you are over 18." GitHub, from 24 Apr 2026, uses Copilot Free, Pro and Pro+ interaction data "to train and improve our AI models unless you opt out". Anthropic trains on Free, Pro, Max and Ultra accounts "when this setting is on (including when you use Claude Code from these accounts)", a choice each user has had to make since 8 Oct 2025, and keeps that data up to 5 years. SpaceXSI "may use your content and interactions with Grok ... to train our models" unless "Improve the model" is off, its default not stated. Antigravity's Enable Telemetry gives Google its Interactions "to evaluate, develop, and improve" its models, read by "Google employees and contractors", its default for a person not stated.
+- **Business plans and APIs don't train by default**, with two qualifications: since about 23 Nov 2026 OpenAI may use "API content from a limited subset of API customers for safety-classifier training", and Anthropic keeps its Covered Models' prompts 30 days "on every platform where these models are offered", zero-retention customers included.
+- **What a lab keeps can outlive a deletion.** Flagged chats are kept up to 2 years at Anthropic, and Gemini chats that people reviewed up to 3 years. A court kept OpenAI from deleting consumer and non-zero-retention API output logs from 13 May to 26 Sep 2025.
+- **What the labs' pages leave out.** Whether ChatGPT's setting covers apps that use a plan through Sign in with ChatGPT, the route `plan:chatgpt` takes, since only Codex's rule is documented; where Grok Build keeps its choice, and whether Grok's starts on; and whether Antigravity's telemetry starts on for a person (K-136).
+- **Why it matters for a company's work.** A production model has given back what it trained on: "we recover over ten thousand examples from ChatGPT's training dataset at a query cost of $200 USD" (Nasr et al. 2023, p. 1). And work does reach personal plans: about half of employees who use AI at work "have uploaded sensitive company information ... into public AI tools", and 70% use free public tools (University of Melbourne and KPMG 2025, pp. 70, 75).
+- **What no source shows.** Nothing the notes found shows a lab training on a named company's data, or using a customer's data to compete with it. So sidecar's words claim nothing about the labs, only what sidecar does (47.10).
+
+#### 47.5 Every route to a frontier lab
+
+| Route | Who reads it | Opened by | Said first by | Under TEE only or a floor above `none` |
+|---|---|---|---|---|
+| The person's ChatGPT or Grok plan (§30) | OpenAI or xAI: every conversation, in plaintext, under the person's account | connecting it, the person's act (§30.5) | `plan:chatgpt`, `plan:grok`, before connecting, naming the training setting (47.8) | refused (§30.7), as before |
+| A reviewer or fallback on a plan's model (§31.10) | that plan's company, for what it reviews | pairing, the person's act | the pair's row, "OpenAI sees what it reviews", and the plan's disclosure | refused with its worker's row (§40.13), as before |
+| The person's Google AI plan (§46) | Google, and Anthropic for a Claude model there | connecting it | `plan:google`, before connecting | refused (D-GPLAN-11), as before |
+| A run sent to an attached session (§7.12) | the harness's company: Anthropic for `claude`, OpenAI for `codex`, SpaceXSI for `grok`, Google for `agy` and `gemini`, GitHub for `copilot`, and the company whose model it runs | the person's run, or an agent's `harness_run`, a tainted run's by kind 24 | `harness:<binary>`, before the first run, once a network (DESIGN-UI.md T22), naming the training setting | refused on the asking device and by the session's daemon (D-FL-1); before, nothing bound it (D-CACL-10) |
+| What a harness reads through sidecar's MCP tools, in any of its sessions | the harness's company | `ur install <binary>` | `ur install`'s line for that harness, and `harness:<binary>`'s text (D-FL-4); before, nothing | given only to a session whose model calls go through ur's gateway (D-FL-2) |
+| Another harness using a plan through the gateway (§30.10) | the plan's company | the person's switch, per plan and harness | the switch's warning, and the plan's disclosure | refused, as a plan's model is |
+| Support (§28) | URnetwork's support, and Anthropic for its triage | the person's message, or an agent's | `support:urnetwork`, before the first message | an agent's message asks the person every time (D-FL-3); the person's own are theirs |
+
+Outside these, a person can still give a lab their work through sidecar's neighbors on their own computer: what they type into their own harness, and what that harness reads on the computer by itself. Sidecar neither sees nor stops those, and says so where it attaches to the harness (47.7).
+
+#### 47.6 TEE only and the floor: everything sidecar hands a model
+
+Whatever sidecar hands to a model passes the person's `tee_only` and `allow` and the network's `assurance_floor` and `providers`, as its own model calls do (§6.4): a run it sends a harness (D-FL-1), what its tools give a harness's session (D-FL-2), and what its agents send to support (D-FL-3). Q-GPLAN-6 bound a managed Antigravity because "Sidecar starts the process that sends the work, so the policy that governs what sidecar sends governs it"; the same reason binds every way sidecar sends. A Team's floor binds its members as the person's TEE only binds them, and the stricter of the two holds.
+
+**A run sent to an attached session** (D-FL-1). Before it opens the run's thread (§7.12's Asking), the asking device checks the run as the router checks a plan's model (§30.7):
+
+```text
+allow      the person's allow list admits it where it names harness:<binary>, harness:* or *
+providers  the network's providers list admits it where it names harness:<binary> or *
+floor      an attached session's label is none, so the person's tee_only, or a network floor of AP, A1 or
+           A2, refuses it
+refusal    model_refused, naming the rule and its fix: "TEE only is on", or "Your team allows models in a
+           TEE or on your device", or "Your team doesn't allow Codex"; a person at `ur run` or the bot tab
+           reads it at once, an agent gets it as harness_run's error, and nothing leaves the device
+again      the session's daemon checks the same before it delivers, from its network's policy and its
+           person's vault, and a queued run again when it starts, refusing with `refused` naming the rule,
+           so a run from a device on an older release, or one queued before the switch, doesn't pass
+budget     none binds it: the person's plan pays (§7.12)
+```
+
+**What MCP gives a harness's session** (D-FL-2). An external harness's own model has no router in its path, so the floor binds what the daemon gives it, as `limited_use` already binds marked data (§25.10):
+
+```text
+when      the person's tee_only is on, or the network's assurance_floor is above none
+what      every R tool's result and every ur:// resource read (DESIGN §16.5): what the person and their
+          network hold, files, mail, history, search hits, the record, the directory, the team,
+          calendars, services and support; W and O tools keep their own gates, and their results name
+          only what they did
+given to  a session whose harness process holds a run handle at the gateway (§8.9), where the router
+          checks each of that process's calls against the floor before it leaves, as before
+others    model_refused, naming the rule and the fix: run the harness through ur's gateway, `ur claude`,
+          `codex --profile ur` or `ur gateway run`, or turn TEE only off; `ur status` names each such
+          session with the same; a harness that has no gateway form yet (§8.8) gets none of it while the
+          floor holds
+stays     the session's hooks and transcript still reach the record (DESIGN §16.7), and the server's
+          instructions and the integration skills still load: they bring work in and send nothing out
+```
+
+**An agent's message to support** (D-FL-3). While the person's TEE only is on, or the network's floor is above `none`, an agent's message to support is kind 27 every time, rule `floor`, which only the person decides: support's triage gives what it reads to Anthropic's model (§28.13). The card says so first. The person's own messages are theirs, as before.
+
+**Its words.** The TEE only switch, beside the picker and in Settings › Models (DESIGN-UI.md T4, T49), says what it keeps: "Only models on your devices and in verified hardware read your work through sidecar. Your plans aren't used, no task goes to your own harnesses, your harnesses get your files and mail through ur only when their model calls go through ur, and your agents ask before they write to support." A Team's floor reads the same in the person's lists, under "Your team allows models in a TEE or on your device".
+
+**What stays the person's.** What a person types into their own harness, and what that harness reads on its own computer, reach its company whatever TEE only says. Sidecar sees neither, and 47.7's line says so where sidecar attaches to the harness.
+
+#### 47.7 Who reads it, said at `ur install`
+
+`ur install` attaches sidecar's MCP server to each harness it sets up (DESIGN §16.7), so from then on the harness's company reads what the harness reads through it. The install says so before it writes (D-FL-4):
+
+```text
+where     §38.8's one preview, above its one approval, a line for each harness picked; and `ur install
+          <binary>`, with one name, after its diff and above its own question; with §38.9's --yes and
+          --dry-run, from the second pass, printed to standard output too, so a log keeps it
+line      "<vendor> reads what <harness> reads through ur: the files, mail and history it opens with ur's
+          tools, under your <vendor> account's terms. <harness> also reads this computer's files without
+          ur." <vendor> and <harness> are §2.8's fills by binary; where <readers> names more than the
+          vendor, the line names them too: "SpaceXSI, and for another company's model, that company"
+floor     where the person's tee_only or the network's floor holds (47.6), a second line, from the second
+          pass with D-FL-2: "With TEE only on, ur gives it none of them until its model calls go through ur:
+          ur install <binary> --gateway", or, for a harness with no gateway form yet, "none of them while TEE
+          only is on"
+approval  the install's own: y writes the entries, and nothing asks again when a session first calls one
+          of ur's tools; it acknowledges no disclosure, and `harness:<binary>` still asks before the first
+          run sidecar sends there (§7.12)
+```
+
+`harness:<binary>`'s text says the same in one line (47.8), so the disclosure a person reads in Settings covers both what sidecar sends the harness and what the harness reads through sidecar.
+
+#### 47.8 Each lab's training setting, named
+
+Each disclosure of a route whose reader is a lab names the setting that keeps the person's work out of that lab's training: its name in the lab's own words, where it is, and its default where the lab states one; where the lab's pages don't say, the text says that (D-FL-6). The names and defaults are the labs' own, as their pages read on 2026-12-11 (47.4). §18's conformance run reads them again before each release. A changed name or default is a changed fact, so a new version: one in which a lab starts training by default widens what is kept, so its grace is 0 (§2.8). Where a lab's pages leave a point out, K-136 waits for its word, and the text ships saying the point isn't stated.
+
+`harness:<binary>`'s form gains `<training>`, filled by binary, and two lines, one on what the harness reads through ur's tools and one on what TEE only keeps from it:
+
+```text
+- The task, and everything the session reads, writes and runs for it, goes to <readers>, as your own
+  use of <harness> does. <vendor>'s terms and your account's settings decide what is kept or used for
+  training. <training>
+- <harness> also reads your files, mail and history through ur's tools whenever it asks for them, in
+  any of its sessions, so they reach <readers> too.
+
+Private
+- With TEE only on, ur sends <harness> no task, and gives it none of your files, mail or history
+  unless its model calls go through ur.
+
+<training>, by harness:
+- claude: On a Free, Pro, Max or Ultra plan, Anthropic trains on your sessions while "Help Improve our
+  AI models" is on, under Settings › Privacy, and keeps them up to 5 years; on Team, Enterprise or an
+  API key it doesn't, by default.
+- codex: On a personal ChatGPT plan, OpenAI trains on your tasks while "Improve the model for
+  everyone" is on, under ChatGPT's Settings › Data controls, as it is by default on Free, Plus and
+  Pro; on Business, Enterprise or an API key it doesn't, by default.
+- grok: On a personal plan, SpaceXSI may train its models, and others', on what you send unless you
+  opt out: in Grok that's "Improve the model", under Settings › Data Controls, its default not
+  stated, and SpaceXSI doesn't say where Grok Build's choice is. Enterprise isn't trained on.
+- agy: Unless you turn off Enable Telemetry, under Antigravity's Settings › Account, Google uses these
+  conversations to improve its models, and its staff and contractors may read them; Google doesn't
+  say whether it starts on. Its CLI keeps it off for a business account.
+- gemini: On Gemini Code Assist Standard or Enterprise, or a paid API key, Google doesn't train on
+  your prompts or its answers; a free API key's are used to improve Google's products, and people
+  may read them.
+- copilot: On Copilot Free, Pro, Pro+ or Max, GitHub trains on your sessions unless "Allow GitHub to
+  use my data for AI model training" is set to Disabled, in your Copilot settings; Business and
+  Enterprise aren't trained on.
+```
+
+The line under Private comes with D-FL-1 and D-FL-2, in the second pass, as a new version of each text, since it states a fact those decisions make true; built before the merge, the texts carry the rest (47.16).
+
+`plan:chatgpt`'s and `plan:grok`'s first lines change the same way:
+
+```text
+plan:chatgpt
+- Everything in the conversation, your prompts and files, the tools' results, and the mail and
+  calendar items the agent reads, goes in plaintext to OpenAI, under your account. Your plan's terms
+  and your ChatGPT settings decide what is kept or used for training. On Free, Plus and Pro, OpenAI
+  trains on your chats while "Improve the model for everyone" is on, under Settings › Data controls,
+  as it is by default; it doesn't say whether that covers apps that use your plan, as this one does.
+  On Business it doesn't train on your workspace's data.
+
+plan:grok
+- Everything in the conversation, your prompts and files, the tools' results, and the mail and
+  calendar items the agent reads, goes in plaintext to xAI, under your account. Your plan's terms and
+  your Grok settings decide what is kept or used for training. xAI may train its models, and others',
+  on what you send unless you turn off "Improve the model", under Settings › Data Controls; it doesn't
+  say whether that starts on, or whether it covers apps that sign in as Grok Build, as this one does.
+```
+
+`plan:google` names its setting already (§46.14). `support:urnetwork` names none, since URnetwork's own agreement with Anthropic bars training on what support gives it (§28.13). `inference:saygm`'s text already says an upstream "may keep or train on what it is sent, as its terms allow".
+
+#### 47.9 Where your words go
+
+The table that says where a prompt goes, on the Bot page (DESIGN-UI.md) and on ur.io's security page, the trust page, gains two rows between Direct and Web search (D-FL-5):
+
+| Model | What happens to your prompt | Who could read it |
+|---|---|---|
+| Your own plans | Runs on your ChatGPT, Grok or Google AI plan, which you connect yourself, after its disclosure, which names the setting that keeps your work out of training. TEE only stops it. | The plan's company: OpenAI, xAI or Google |
+| Your own harnesses | A task you send your own Claude Code, Codex or other harness session, after its disclosure, and what that harness reads through ur's tools, which `ur install` names. TEE only stops both. | The harness's company: Anthropic, OpenAI, SpaceXSI, Google or GitHub, and the company whose model it runs |
+
+The page names the companies, as its Web search row names Parallel and Vercel; the emails name none (mmm/outbound/PLAN.md section 6). On the security page the table ends with Create a team, where the follow-up's button lands.
+
+#### 47.10 What copy may say
+
+What the design supports, for every page and email that speaks of the labs (mmm/outbound/PLAN.md Q-OB-55, section 6):
+- **"A frontier lab sees your work only if you choose to send it there, and you're told who reads it first."** Every route of 47.5 is the person's act and says who reads before its first use (47.5, 47.7).
+- **"True privacy"** only of a model on the person's own device, where nothing it reads leaves it (`inference:local`). Verified hardware trusts its provider (Q-OB-10), and plans and harnesses send work to their companies by design.
+- **"Disconnect your data from the frontier labs"**, the owner's words, only of what does so: a model on the person's device, which sends nothing anywhere, and TEE only, which closes every route sidecar opens to a lab (47.6). Never "nothing reaches a lab", since what the person types into a harness isn't sidecar's to close.
+- **Never** that a lab trains on the reader's data, or uses it against them, which no source shows (47.4); "free" for models in verified hardware, which the compute balance pays (Q-OB-17); or "private" for web search (§21.6).
+
+#### 47.11 Who sees what
+
+| Party | Sees |
+|---|---|
+| URnetwork's servers | nothing new: every check runs on the person's devices and in their sessions' daemons; the texts ride the signed policy, as every disclosure does; `ur install`'s line is printed on the computer |
+| A lab, while TEE only or a floor holds | no run sidecar sends; nothing from sidecar's tools, but through a harness on ur's gateway, which then sends its calls only to local and TEE models; an agent's message to support only after the person's yes |
+| A lab, otherwise | as before: what the person sends it, each route saying who reads it first |
+
+§2.8 gains no row, and I-2 and D-TRUST-4 hold.
+
+#### 47.12 Alternatives considered
+
+| Option | Pros | Cons | Verdict |
+|---|---|---|---|
+| TEE only as it stands, the picker alone hiding harness rows | nothing to build | the switch says more than it does: `ur run`, or `harness_run` from a run under TEE only, still sends its context to a lab | rejected (Q-FL-1) |
+| Runs refused under TEE only, but MCP's results given to every session | a harness keeps all of ur's tools | the harness's company reads the person's files and mail under the switch meant to keep them in verified hardware | not taken (Q-FL-1) |
+| MCP refused to every harness session under TEE only, gateway or not | simplest | a harness on ur's gateway runs under the floor already, so refusing it takes work from a private setup | rejected (D-FL-2) |
+| A disclosure of its own for the MCP route, read in full and acknowledged at install | an acknowledgment on record | a second acknowledgment for a company the person already uses, and a longer preview than the owner's "One preview, one approval" (CO-79) | not taken (Q-FL-2) |
+| A link to each lab's page in place of naming its setting | never out of date | the person reads the lab's whole page to find the switch | not taken (Q-FL-4) |
+| Words that say a lab "trains on your data" | strong | true only of personal plans with the setting on, and not stated for some routes | rejected: each text says what the lab's own pages say (47.8) |
+
+#### 47.13 Decisions
+
+**D-FL-1 (decided; CO-115).** A run sidecar sends to an attached session passes a plan's checks, on the asking device and again in the session's daemon before delivery, a queued run when it starts: the person's `allow`, which may name `harness:<binary>`; the network's `providers`, which may name `harness:<binary>`; and the person's `tee_only` and the network's `assurance_floor`, which refuse it, its label being `none`. A refusal is `model_refused`, naming the rule; no budget binds it (47.6). *Why:* CO-18's "limit inference to only tee"; CO-112; Q-GPLAN-6's reason, that what sidecar sends, the policy governs; Q-FL-1, decided by the owner (CO-115).
+
+**D-FL-2 (decided; CO-115).** While the person's `tee_only` is on, or the network's floor is above `none`, MCP gives every R tool's result and `ur://` resource read only to a session whose harness process holds a gateway run handle, where the router checks each of its calls against the floor; any other session gets `model_refused` naming the rule and the fix, and `ur status` names it (47.6). *Why:* an external harness's own model has no router in its path, as `limited_use` already found (§25.10); Q-FL-1, decided by the owner (CO-115).
+
+**D-FL-3 (decided; CO-115).** While the person's `tee_only` is on, or the network's floor is above `none`, an agent's message to support is kind 27, rule `floor`, decided only by the person, its card saying first that support's triage gives it to Anthropic's model (47.6). *Why:* support's triage reads with a frontier lab's model (§28.13); Q-FL-1, decided by the owner (CO-115).
+
+**D-FL-4 (decided; CO-115).** `ur install`'s one preview, and `ur install <binary>`'s own question, carry a line for each harness naming its company and what it reads through ur's tools, and a second where TEE only or a floor holds; `harness:<binary>`'s text says the same (47.7). *Why:* R-FL-2; CO-79's one preview, one approval; Q-FL-2, decided by the owner (CO-115).
+
+**D-FL-5 (decided; CO-115).** Where your words go, on the Bot page and ur.io's security page, has a row for the person's own plans and one for their own harnesses, each naming who reads and what TEE only does (47.9). *Why:* the follow-up's button opens it; Q-FL-3, decided by the owner (CO-115).
+
+**D-FL-6 (decided; CO-115).** Each disclosure of a route whose reader is a lab, `plan:chatgpt`, `plan:grok`, `plan:google` and the six `harness:<binary>`, names the setting that keeps the person's work out of the lab's training, where it is, and its default where the lab states one, and says plainly what the lab doesn't state; §18's conformance run reads them again before each release, and a lab that starts training by default takes a new version with grace 0 (47.8). *Why:* R-FL-4; Q-FL-4, decided by the owner (CO-115).
+
+**D-FL-7 (decided; CO-115).** D-FL-4's first line in `ur install <binary>`, and D-FL-6's texts but for their line on what TEE only keeps, are built before the merge, with M3's install and the disclosures of M11's attached sessions and M12a's plans, and the rest of this section in the second pass, after entry 19 (47.16). *Why:* the launch's follow-up names who reads before first use, and the two cost a printed line and policy text; Q-FL-5, decided by the owner (CO-115).
+
+#### 47.14 Questions
+
+**Q-FL-1.** What should TEE only, and a Team's floor, keep from the frontier labs? *Options:* (a) everything sidecar hands them: no task sent to the person's own Claude Code, Codex or other harness session, their files, mail and history given to a harness only when its model calls go through ur, and an agent's message to support asking the person first, since support's AI agent runs on a lab's model; what the person types into a harness themselves stays theirs; (b) only the tasks sidecar sends to the person's harnesses, which the picker already hides; (c) as the design stands, sidecar's own model calls and the plans. *Answer:* (a), **decided by the owner 2026-12-11 (CO-115)**: "Everything (Recommended)". It makes the switch mean what its name says, so "Disconnect your data from the frontier labs" holds of it; it uses the rule `limited_use` already has, so a harness on ur's gateway keeps every tool; and a person who wants a harness on its own plan beside ur's tools turns TEE only off. *Decider:* owner.
+
+**Q-FL-2.** How does `ur install` say who reads what a harness reads through ur? *Options:* (a) a line for each harness in its one preview, above the approval: "Anthropic reads what Claude Code reads through ur: the files, mail and history it opens with ur's tools, under your Anthropic account's terms", the approval covering it, and the harness's disclosure saying it too; (b) a disclosure of its own, read in full and acknowledged at install, as a plan's is; (c) the docs alone. *Answer:* (a), **decided by the owner 2026-12-11 (CO-115)**: "A line per harness (Recommended)". It's said at the act that opens the route, in one line, and keeps the owner's one preview and one approval (CO-79); the harness's company is one the person already uses. *Decider:* owner.
+
+**Q-FL-3.** Which rows does Where your words go gain? *Options:* (a) two, "Your own plans" and "Your own harnesses", each naming who reads and what TEE only does, on the Bot page and ur.io's security page; (b) one, "Your own AI accounts", for both; (c) none: a link to each disclosure. *Answer:* (a), **decided by the owner 2026-12-11 (CO-115)**: "Two rows (Recommended)". A plan's company reads whole conversations, and a harness's each task and what the harness reads through ur, so each needs its own words; and the follow-up's button opens this table. *Decider:* owner.
+
+**Q-FL-4.** Should each lab's disclosure name the setting that stops it training on the person's work? *Options:* (a) yes: its name, where it is, and its default where the lab says, such as ChatGPT's "Improve the model for everyone", on by default on Free, Plus and Pro, and plainly where a lab doesn't say, read again before each release; (b) a link to each lab's own page; (c) as now, "your account's settings decide what is kept or used for training". *Answer:* (a), **decided by the owner 2026-12-11 (CO-115)**: "Yes, checked (Recommended)". A person who fears for their IP gets the one step that matters, in sidecar, before the first use. *Decider:* owner.
+
+**Q-FL-5.** When does it land? *Options:* (a) `ur install <binary>`'s line and the disclosure texts before the merge, with M3 and M11, so the launch's frontier-labs follow-up can say "you're told who reads it first"; TEE only's wider reach, the lines that state it and the checklist's line in the second pass; (b) all of it in the second pass, readers who tap the answer getting the security follow-up until then; (c) all of it before the merge. *Answer:* (a), **decided by the owner 2026-12-11 (CO-115)**: "Two small now (Recommended)". The two cost a printed line and policy text, and the owner put the answer in the launch's first email. *Decider:* owner.
+
+#### 47.15 Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| A person with TEE only on loses ur's tools in a harness on its own plan, and doesn't know why | High | Low | the refusal names the switch and the fix; `ur status` names the session; `ur install`'s second line says it first (D-FL-2, D-FL-4) |
+| A lab renames its setting or changes its default between two releases' reads | Medium | Medium | §18's conformance run reads the pages before each release; a lab that starts training by default takes a new version with grace 0 (D-FL-6) |
+| A harness on the gateway still sends some calls to its own company | Low | Medium | only a harness process holding a run handle counts, its every call bound to it (§8.9); §18's conformance run checks that no model call of a gateway-set harness leaves for its own company (D-FL-2) |
+| A person types their work into a harness themselves, which no switch of sidecar's can stop | High | Medium | accepted: it's their own act; `ur install`'s line says the harness reads the computer's files without ur too (47.7) |
+| Copy outruns the design, "Turn on TEE only and nothing reaches a lab" | Medium | High | 47.10's words: what TEE only closes, and never "nothing reaches a lab" |
+
+#### 47.16 Phasing
+
+- **Before the merge** (D-FL-7, as the owner decided, CO-115): the texts of 47.8, which ride the signed policy as drafts until a release first shows them (§2.8), `harness:<binary>`'s with M11's attached sessions and `plan:chatgpt`'s and `plan:grok`'s with M12a's plans, but for the line on what TEE only keeps; and `ur install <binary>`'s first line of 47.7 above its question, with M3's install (DESIGN §16.7), and Antigravity's, Gemini CLI's and Copilot CLI's with theirs, by M10's exit. FL-7 and FL-9 gate version 0.
+- **The second pass, after entry 19's fold:** D-FL-1 on M11's attached sessions; D-FL-2 on M11's MCP server and M12a's gateway; D-FL-3 on M13b's support; the checklist's line with entry 8's one preview (§38.8), and on standard output with its `--yes` and `--dry-run` (§38.9); and with D-FL-1 and D-FL-2, the texts' line on what TEE only keeps and the install's second line, each text in a new version, whose grace is 14 days since it narrows what is read (§2.8). FL-1 to FL-6, FL-8 and FL-10 gate it.
+- **ur.io:** the rows of 47.9 with the security page, which the outbound plan's footprint fixes publish before any send (Q-OB-1), and on the Bot page with Bot's.
+- **Effort:** about 1 to 1.5 engineer-months by inference, track H's and the apps', none of it waiting on another company: the asking device's and the session's checks 0.15-0.25; MCP's gate by run handle and `ur status`'s line 0.25-0.4; support's rule 0.05-0.1; the install's line 0.05-0.1; the texts and the conformance run's reading of the labs' pages 0.1-0.2; the FL tests 0.25-0.5.
+
+### Changes to the current text
+
+This entry adds one section to DESIGN-COMPUTE.md, §47, and edits DESIGN-COMPUTE.md around it: the front matter, the owner statements and How to read; §2's who sees what, invariants, threats and disclosures, the harnesses' texts gaining their training lines; CF-23; §6.3's harness entries; the run tools in §7.5 and §15.2; §7.12's asking, its session's check, its `refused` and its billing; §16.4's `providers`, `tee_only` and harness models, and D-CACL-10; §18's and §19's rows; §28.8's approvals and §28.13's text; the plans' texts in §30.13; §38.8's preview; §40.13 and §40.16; §46.8 and Q-GPLAN-6; and Appendices A to G and I. It edits DESIGN.md's §16.5 and §16.7, and adds one row to Appendix K, which follows in its own section.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The DESIGN.md items quote DESIGN.md as entries 1 to 19 leave it, of which entries 6, 8, 9, 11, 17 and 19 change it. The DESIGN-COMPUTE.md items quote it with entries 1 to 19 folded in; an item marked "entry N's text" quotes words that entry adds or changes, and changes them again. Each quote occurs once in its document. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in each document's order. They follow the owner's answers to Q-FL-1 to Q-FL-5, each its recommended option (CO-115).
+
+#### DESIGN.md: §16
+
+1. **DESIGN.md §16.5, TEE only and the floor.** After the line that starts `- **Limited use** (`, add:
+
+```text
+- **TEE only and the floor** (DESIGN-COMPUTE.md §47.6, §16.4): while the person's `tee_only` is on, or the network's `assurance_floor` is above `none`, every R tool's result and every `ur://` resource read is served only to a session whose harness process holds a gateway run handle, so that the router checks each of its calls against the floor; any other session gets `model_refused`, naming the rule and the fix, and `ur status` names it. W and O tools keep their own gates, and the hooks, the transcript, the instructions and the skills are as before.
+```
+
+2. **DESIGN.md §16.7, the install's line.** Replace:
+
+```text
+shows a diff, then writes the MCP entry, the O-tool ask rule,
+```
+
+with:
+
+```text
+shows a diff and, above its question, a line naming the harness's company and what it reads through `ur`'s tools (DESIGN-COMPUTE.md §47.7), then writes the MCP entry, the O-tool ask rule,
+```
+
+#### DESIGN-COMPUTE.md: the front matter, §2, §3, §6 and §7
+
+3. **Item 1 of the list of additions.** Replace:
+
+```text
+every person or network may limit inference to TEEs or to chosen providers, and every model has one canonical name
+```
+
+with:
+
+```text
+every person or network may limit inference to TEEs or to chosen providers, a limit that also binds the runs sidecar sends to the person's own harnesses and what its tools give them (CO-112, §47), and every model has one canonical name
+```
+
+4. **The disclosures' paragraph.** Replace:
+
+```text
+carries an honest disclosure of what is private and what could be exposed, shown before first use where CO-31, CO-33, CO-34 and CO-52 ask (§2.8).
+```
+
+with:
+
+```text
+carries an honest disclosure of what is private and what could be exposed, shown before first use where CO-31, CO-33, CO-34 and CO-52 ask (§2.8). A frontier lab's names the setting that keeps the person's work out of its training, and `ur install` says who reads what a harness reads through sidecar's tools (CO-112, §47).
+```
+
+5. **Owner statements, the lead-in** (entry 19's text). Replace:
+
+```text
+and for CO-108 to CO-111 2026-12-10, in the order given.
+```
+
+with:
+
+```text
+and for CO-108 to CO-111 2026-12-10, and for CO-112 and CO-115 2026-12-11, in the order given.
+```
+
+6. **Owner statements, the table, CO-112 and CO-115** (entry 19's text). After the row that starts `| CO-111 | Answered entry 19's owner question`, add:
+
+```text
+| CO-112 | "i want to include this option as a choice in the what the user cases about path: `Disconnect your data from front the frontier labs with true privacy` I hear people are concerned with frontier models taking their ip and killing their business." then: "The "what you care about" screen in in the mmm/outreach plan. It's the first email step" (2026-12-11; the answer and its follow-up are mmm/outbound/PLAN.md's, Q-OB-55 to Q-OB-59) | §47; §2.3, §2.4, §2.7, §2.8, §3.4, §6.3, §7.5, §7.12, §15.2, §16.4, §16.7, §18, §19, §28.8, §28.13, §30.13, §38.8, §40.13, §40.16, §46.8, §46.18 and Appendices A to G and I; DESIGN.md §16.5, §16.7; DESIGN-UI.md T4, T22, T49, CN12 and the Bot page; Appendix K |
+| CO-115 | Answered entry 20's owner questions, each with its recommended option: Q-FL-1, "Everything (Recommended)": TEE only and a Team floor keep everything sidecar hands the labs: no tasks to the person's own lab harness sessions, MCP gives files, mail and history only to harnesses whose model calls go through ur's gateway, and an agent's message to support asks the person first; Q-FL-2, "A line per harness (Recommended)": ur install's one preview names the company that reads what each harness reads through sidecar; Q-FL-3, "Two rows (Recommended)": "Your own plans" and "Your own harnesses" on the Bot page and the security page; Q-FL-4, "Yes, checked (Recommended)": each lab disclosure names the lab's training setting, where it is and its default ("not stated" where the lab doesn't say), re-read before each release; Q-FL-5, "Two small now (Recommended)": the ur install line (M3) and the training lines (M11) before the merge; the rest in the second pass; and, for the outbound plan, Q-OB-56 "As a headache (Recommended)", Q-OB-57 "Its own (Recommended)", Q-OB-58 "A person only (Recommended)" and Q-OB-59 "Its own diagnostic (Recommended)" (2026-12-11) | §47.6 to §47.9, §47.13, §47.14, §47.16 and Appendices A, B and G; mmm/outbound/PLAN.md Q-OB-56 to Q-OB-59 |
+```
+
+7. **How to read, Codes and the invariants** (entry 18's text). Replace:
+
+```text
+GPLAN §46 (Google AI plans). Compute invariants are IC-1 to IC-42 (§2.4).
+```
+
+with:
+
+```text
+GPLAN §46 (Google AI plans), FL §47 (frontier labs). Compute invariants are IC-1 to IC-43 (§2.4).
+```
+
+8. **How to read, the second pass: built before the merge** (entry 17's text). Replace:
+
+```text
+and entry 17 (CO-105, CO-107), Linux updates, built before the merge with DESIGN's M6 (§19.1).
+```
+
+with:
+
+```text
+and entry 17 (CO-105, CO-107), Linux updates, built before the merge with DESIGN's M6 (§19.1), and two pieces of entry 20 (CO-112, CO-115), `ur install <binary>`'s line and the labs' disclosure texts, built before the merge with M3, M11 and M12a, as the owner decided (§47.16).
+```
+
+9. **How to read, the second pass: the sections added** (entry 18's text). Replace:
+
+```text
+entry 17 (CO-105) adds §45, and entry 18 (CO-108) adds §46.
+```
+
+with:
+
+```text
+entry 17 (CO-105) adds §45, entry 18 (CO-108) adds §46, and entry 20 (CO-112) adds §47.
+```
+
+10. **Contents.** Before the line that starts `- [Appendix A. Decision register]`, add:
+
+```text
+- [47. Frontier labs: every route named first, and TEE only closing them](#47-frontier-labs-every-route-named-first-and-tee-only-closing-them)
+```
+
+11. **§2.3, attached harnesses and sidecar's tools.** Replace:
+
+```text
+No other member sees a harness model or can send it a task (CO-52).
+```
+
+with:
+
+```text
+No other member sees a harness model or can send it a task (CO-52). The harness's company also reads what the harness reads through sidecar's MCP tools in any of its sessions, which `ur install` says before it writes them; the person's TEE only and a network's floor refuse the runs, and give those tools' results only to a harness whose model calls go through the gateway (§47.6, §47.7).
+```
+
+12. **§2.4, IC-43** (entry 18's text). After the paragraph that starts `- **IC-42.** Sidecar never reads`, add:
+
+```text
+- **IC-43.** While the person's `tee_only` is on, or the network's `assurance_floor` is above `none`, nothing sidecar hands a model reaches one the floor refuses: no model call (§6.4); no run sent to an attached session, checked on the asking device and by the session's daemon; no MCP result to a session whose harness process holds no gateway run handle; and no agent's message to support without the person's own approval (§47.6).
+```
+
+13. **§2.7, the harness's company.** Replace:
+
+```text
+| The harness's company | reads, keeps or trains on the task and the session's work | the person's own account and terms, as for their own use of the harness; `harness:<binary>`'s disclosure before the first run (§2.8) | what the person sends |
+```
+
+with:
+
+```text
+| The harness's company | reads, keeps or trains on the task and the session's work, and what the harness reads through sidecar's MCP tools | the person's own account and terms, as for their own use of the harness; `harness:<binary>`'s disclosure before the first run, naming the setting that keeps work out of training, and `ur install`'s line before the tools are attached (§2.8, §47.7, §47.8); TEE only and a network's floor refuse the runs, and the tools' results to a harness off the gateway (§47.6) | what the person sends, or types into the harness themselves |
+```
+
+14. **§2.8, what servers learn** (entry 18's text). After the paragraph that starts `Google AI plans (§46) add nothing to these lists.`, add:
+
+```text
+
+Frontier labs (§47) add nothing to these lists. TEE only's checks run on the person's devices and in their sessions' daemons, the labs' texts ride the signed policy as every disclosure does, and `ur install`'s line is printed on the computer (§47.11).
+```
+
+15. **§2.8, the disclosures' table, `harness:<binary>`.** Replace:
+
+```text
+| runs sent to an attached session of that harness (§7.12), whose company reads them under the person's own plan, `none` |
+```
+
+with:
+
+```text
+| runs sent to an attached session of that harness (§7.12), and what the harness reads through sidecar's tools (§47.7), whose company reads them under the person's own plan, `none` |
+```
+
+16. **§2.8, `harness:<binary>`'s text: training and sidecar's tools.** Replace:
+
+```text
+- The task, and everything the session reads, writes and runs for it, goes to <readers>, as your own
+  use of <harness> does. <vendor>'s terms and your account's settings decide what is kept or used for
+  training.
+```
+
+with:
+
+```text
+- The task, and everything the session reads, writes and runs for it, goes to <readers>, as your own
+  use of <harness> does. <vendor>'s terms and your account's settings decide what is kept or used for
+  training. <training>
+- <harness> also reads your files, mail and history through ur's tools whenever it asks for them, in
+  any of its sessions, so they reach <readers> too.
+```
+
+17. **§2.8, `harness:<binary>`'s text: TEE only.** Replace:
+
+```text
+- Nothing is approved for you: the session's permission prompts come to the device you sent the run
+  from, or wait on the device where it runs.
+```
+
+with:
+
+```text
+- Nothing is approved for you: the session's permission prompts come to the device you sent the run
+  from, or wait on the device where it runs.
+- With TEE only on, ur sends <harness> no task, and gives it none of your files, mail or history
+  unless its model calls go through ur.
+```
+
+18. **§2.8, `<training>`, by harness.** After the line that starts `- copilot: GitHub, and for another company's model, that company`, add:
+
+```text
+
+<training>, by harness:
+- claude: On a Free, Pro, Max or Ultra plan, Anthropic trains on your sessions while "Help Improve our
+  AI models" is on, under Settings › Privacy, and keeps them up to 5 years; on Team, Enterprise or an
+  API key it doesn't, by default.
+- codex: On a personal ChatGPT plan, OpenAI trains on your tasks while "Improve the model for
+  everyone" is on, under ChatGPT's Settings › Data controls, as it is by default on Free, Plus and
+  Pro; on Business, Enterprise or an API key it doesn't, by default.
+- grok: On a personal plan, SpaceXSI may train its models, and others', on what you send unless you
+  opt out: in Grok that's "Improve the model", under Settings › Data Controls, its default not
+  stated, and SpaceXSI doesn't say where Grok Build's choice is. Enterprise isn't trained on.
+- agy: Unless you turn off Enable Telemetry, under Antigravity's Settings › Account, Google uses these
+  conversations to improve its models, and its staff and contractors may read them; Google doesn't
+  say whether it starts on. Its CLI keeps it off for a business account.
+- gemini: On Gemini Code Assist Standard or Enterprise, or a paid API key, Google doesn't train on
+  your prompts or its answers; a free API key's are used to improve Google's products, and people
+  may read them.
+- copilot: On Copilot Free, Pro, Pro+ or Max, GitHub trains on your sessions unless "Allow GitHub to
+  use my data for AI model training" is set to Disabled, in your Copilot settings; Business and
+  Enterprise aren't trained on.
+```
+
+19. **§2.8, the harnesses' texts.** Replace:
+
+```text
+Each `harness:<binary>` id takes the fence's `harness:<binary>` form, filled with its harness's lines by binary (CO-52, §7.12).
+```
+
+with:
+
+```text
+Each `harness:<binary>` id takes the fence's `harness:<binary>` form, filled with its harness's lines by binary (CO-52, §7.12), its `<training>` the lab's own words on training as its pages read before each release, and what they don't state said plainly (§47.8, K-136).
+```
+
+20. **§3.4, CF-23.** Replace:
+
+```text
+→ `harness:<binary>`'s disclosure; kind 24 when the asking run is tainted →
+```
+
+with:
+
+```text
+→ the person's and the network's model settings, which TEE only and a floor above `none` refuse (§47.6); `harness:<binary>`'s disclosure; kind 24 when the asking run is tainted →
+```
+
+21. **§6.3, harness entries.** Replace:
+
+```text
+The policy's floor, provider list and budgets do not bind one, since a harness model makes no call through URnetwork; its disclosure does (§2.8).
+```
+
+with:
+
+```text
+No budget binds one, since a harness model makes no call through URnetwork; the person's `allow` and `tee_only` and the network's floor and provider list do, on the asking device and in the session's daemon, as for a plan's model, and so does its disclosure (§2.8, §47.6).
+```
+
+22. **§7.5, the run tools.** Replace:
+
+```text
+`harness_run` and `harness_run_steer` W, O (kind 24) in a tainted run;
+```
+
+with:
+
+```text
+`harness_run` and `harness_run_steer` W, O (kind 24) in a tainted run, and refused, `model_refused`, under TEE only or a floor above `none` (§47.6);
+```
+
+23. **§7.12, Asking.** Replace:
+
+```text
+1. checks `harness:<binary>`'s disclosure (§2.8): a person at the bot tab or at `ur run` on /dev/tty is shown it, and any other caller gets `disclosure_required`;
+2. files kind 24 when the asking run is tainted (Who may ask, below);
+3. opens a §20.7 thread with the session's agent, whose card names it (§20.5), carrying a message of kind `run`.
+```
+
+with:
+
+```text
+1. checks the run against the person's `allow` and `tee_only` and the network's `providers` and `assurance_floor`, as the router checks a plan's model (§30.7): a session's model is labeled `none`, so `tee_only` and a floor above `none` refuse it, `model_refused` naming the rule, and nothing leaves the device (§47.6);
+2. checks `harness:<binary>`'s disclosure (§2.8): a person at the bot tab or at `ur run` on /dev/tty is shown it, and any other caller gets `disclosure_required`;
+3. files kind 24 when the asking run is tainted (Who may ask, below);
+4. opens a §20.7 thread with the session's agent, whose card names it (§20.5), carrying a message of kind `run`.
+```
+
+24. **§7.12, the floor at the session.** After the paragraph that starts `**Who may ask** (Q-HARN-15).`, add:
+
+```text
+
+**The floor, at the session** (CO-112). The session's daemon checks a run against its person's `allow` and `tee_only` and its network's `providers` and `assurance_floor` before it delivers it, and a queued run again when it starts, and refuses it, `refused` naming the rule, so a run from a device on an older release, or one queued before the person turned TEE only on, doesn't pass (§47.6).
+```
+
+25. **§7.12, the lifecycle's `refused`.** Replace:
+
+```text
+         disclosure not acknowledged, the queue full
+```
+
+with:
+
+```text
+         disclosure not acknowledged, the queue full, the person's or the network's model settings (§47.6)
+```
+
+26. **§7.12, billing and limits.** Replace:
+
+```text
+No compute budget applies, since no call passes the router or the broker (§16.4), and URnetwork charges nothing.
+```
+
+with:
+
+```text
+No compute budget applies, since no call passes the router or the broker, and URnetwork charges nothing; the person's and the network's model settings do, as for a plan's model (§16.4, §47.6).
+```
+
+#### §15 to §19
+
+27. **§15.2, the run tools over MCP.** Replace:
+
+```text
+; `disclosure_required` until the person acknowledges `harness:<binary>` |
+```
+
+with:
+
+```text
+; `disclosure_required` until the person acknowledges `harness:<binary>`; `model_refused` under the person's TEE only or a network floor above `none`, naming the rule (§47.6) |
+```
+
+28. **§16.4, `providers`.** Replace:
+
+```text
+`providers` names the remote inference providers allowed, `*` for all;
+```
+
+with:
+
+```text
+`providers` names the remote inference providers allowed, and the person's own harnesses as `harness:<binary>` (§47.6), `*` for all;
+```
+
+29. **§16.4, `tee_only`.** Replace:
+
+```text
+`tee_only` is the person's own floor of AP. It narrows, never widens, what the policy grants; the gateway renders it into each harness's settings (§8.8).
+```
+
+with:
+
+```text
+`tee_only` is the person's own floor of AP. It narrows, never widens, what the policy grants; the gateway renders it into each harness's settings (§8.8). It binds everything sidecar hands a model, as a network floor above `none` does: the runs sidecar sends an attached session, what MCP gives a harness's session, and an agent's message to support, which then asks the person (§47.6).
+```
+
+30. **§16.4, Harness models** (entry 18's text). Replace:
+
+```text
+**Harness models** (CO-52). A run on an attached session's model (§7.12) spends nothing of the compute balance: the harness's own plan pays. So no budget, floor, provider list or `models` key binds it, and the broker sees nothing of it. What bounds it is the person's own: their own devices only, `harness:<binary>`'s disclosure, kind 24 for a tainted run's request, §20.7's wake limits, the session's own permission prompts, which only the person answers, and the plan's own limits. A Google AI plan's runs differ: sidecar starts the Antigravity that does them, so they are bound as a plan's model is (§46.8).
+```
+
+with:
+
+```text
+**Harness models** (CO-52, CO-112). A run on an attached session's model (§7.12) spends nothing of the compute balance: the harness's own plan pays. So no budget binds it, and the broker sees nothing of it. The person's `allow` and `tee_only` and the network's floor and `providers` do, as for a plan's model, checked on the asking device and in the session's daemon, since sidecar sends the work: a session's model is labeled `none`, and `allow` and `providers` admit it where they name `harness:<binary>` (§47.6). The rest that bounds it is the person's own: their own devices only, `harness:<binary>`'s disclosure, kind 24 for a tainted run's request, §20.7's wake limits, the session's own permission prompts, which only the person answers, and the plan's own limits. A Google AI plan's runs are bound the same way, and by the Team's `compute.egress` too (§46.8).
+```
+
+31. **§16.7, D-CACL-10.** Replace:
+
+```text
+**D-CACL-10 (proposed).** A run on an attached harness's model spends nothing of the compute balance, and no budget, floor, provider list or `models` key binds it.
+```
+
+with:
+
+```text
+**D-CACL-10 (proposed).** A run on an attached harness's model spends nothing of the compute balance, and no budget binds it; the person's `allow` and `tee_only` and the network's floor and provider list do, on the asking device and in the session's daemon (§47.6, D-FL-1).
+```
+
+32. **§16.7, D-CACL-10's reason.** Replace:
+
+```text
+*Why:* CO-52: the person's plan pays, and the session's tools act on the person's device outside every gate of sidecar's.
+```
+
+with:
+
+```text
+*Why:* CO-52: the person's plan pays, and the session's tools act on the person's device outside every gate of sidecar's; CO-18 and CO-112: what sidecar sends, the person's and the network's limits govern (Q-FL-1).
+```
+
+33. **§18, the frontier labs' tests** (entry 18's text). After the row that starts `| Google AI plans (CO-108) |`, add:
+
+```text
+| Frontier labs (CO-112) | INTEGRATION.md's FL-1 to FL-10, with recorded harnesses, fixture homes and a fake of each lab's settings page: TEE only and a Team's floor and provider list refusing runs sent to attached sessions, on the asking device and in the session's daemon, a queued run among them; MCP's results given under the floor only to a session on the gateway; an agent's message to support asking under it; `ur install`'s line, with one name and in the checklist's preview; each lab's training line, the conformance run's reading of the labs' pages, and a changed default asking again with grace 0; and Where your words go's rows on the site |
+```
+
+34. **§19.1, frontier labs** (entry 18's text). After the paragraph that starts `**Google AI plans** (CO-108). In the second pass`, add:
+
+```text
+
+**Frontier labs** (CO-112). In the second pass, after entry 19's fold (§47.16): the checks of a run sent to an attached session, on the asking device and in the session's daemon, on M11's attached sessions; MCP's gate by run handle under the floor, on M11's MCP server and M12a's gateway; support's rule, on M13b's support; and the checklist's line, with §38's preview. As the owner decided (CO-115, Q-FL-5), two pieces come before the merge instead: `ur install <binary>`'s first line, with DESIGN's M3, and the labs' disclosure texts but for their line on TEE only, `harness:<binary>`'s with M11's attached sessions and the plans' with M12a's, whose exits then add INTEGRATION.md's FL-7 and FL-9 passing. FL-1 to FL-6, FL-8 and FL-10 gate the second pass.
+```
+
+35. **§19.4, frontier labs' effort** (entry 18's text). After the paragraph that starts `Google AI plans (CO-108) add about 1.5 to 2.5 engineer-months`, add:
+
+```text
+
+Frontier labs (CO-112) add about 1 to 1.5 engineer-months by inference, track H's and the apps' engineers', none of it waiting on another company: the asking device's and the session's checks 0.15-0.25; MCP's gate by run handle and `ur status`'s line 0.25-0.4; support's rule 0.05-0.1; the install's line 0.05-0.1; the texts and the conformance run's reading of the labs' pages 0.1-0.2; the FL tests 0.25-0.5. So the whole goes from 190 to 274.5 to 191 to 276.
+```
+
+#### §28, §30, §38, §40 and §46
+
+36. **§28.8, no approval.** Replace:
+
+```text
+**No approval** (CO-45): a Harness run's message, when the run has read nothing untrusted (I-9), carries no `private` mark (§7.8) and names no file;
+```
+
+with:
+
+```text
+**No approval** (CO-45): a Harness run's message, when the run has read nothing untrusted (I-9), carries no `private` mark (§7.8), names no file, and goes while neither the person's TEE only nor a network floor above `none` holds (§47.6);
+```
+
+37. **§28.8, the floor's row.** After the row that starts `| A message naming a file (Q-SUP-5) |`, add:
+
+```text
+| A message while the person's TEE only is on, or the network's floor is above `none` (CO-112) | the person, rule `floor`: support's triage gives what it reads to Anthropic's model (28.13, §47.6) |
+```
+
+38. **§28.13, the text: agents under TEE only.** Replace:
+
+```text
+  first, or you do. A message with a file, or from work that read your mail, calendar, accounts or files,
+  always asks you.
+```
+
+with:
+
+```text
+  first, or you do. A message with a file, or from work that read your mail, calendar, accounts or files,
+  always asks you, and while TEE only is on, every message does.
+```
+
+39. **§30.13, `plan:chatgpt`'s training line.** Replace:
+
+```text
+  calendar items the agent reads, goes in plaintext to OpenAI, under your account. Your plan's terms
+  and your ChatGPT settings decide what is kept or used for training.
+```
+
+with:
+
+```text
+  calendar items the agent reads, goes in plaintext to OpenAI, under your account. Your plan's terms
+  and your ChatGPT settings decide what is kept or used for training. On Free, Plus and Pro, OpenAI
+  trains on your chats while "Improve the model for everyone" is on, under Settings › Data controls,
+  as it is by default; it doesn't say whether that covers apps that use your plan, as this one does.
+  On Business it doesn't train on your workspace's data.
+```
+
+40. **§30.13, `plan:grok`'s training line.** Replace:
+
+```text
+  calendar items the agent reads, goes in plaintext to xAI, under your account. Your plan's terms and
+  your Grok settings decide what is kept or used for training.
+```
+
+with:
+
+```text
+  calendar items the agent reads, goes in plaintext to xAI, under your account. Your plan's terms and
+  your Grok settings decide what is kept or used for training. xAI may train its models, and others',
+  on what you send unless you turn off "Improve the model", under Settings › Data Controls; it doesn't
+  say whether that starts on, or whether it covers apps that sign in as Grok Build, as this one does.
+```
+
+41. **§38.8, the readers' line** (entry 15's text). Before the line that starts `approval  one question on /dev/tty`, add:
+
+```text
+readers   above the approval, for each harness picked, a line naming its company and what it reads through
+          ur's tools, and a second where TEE only or the network's floor holds (§47.7): "Anthropic reads
+          what Claude Code reads through ur: the files, mail and history it opens with ur's tools, under
+          your Anthropic account's terms. Claude Code also reads this computer's files without ur."
+```
+
+42. **§38.8, one name** (entry 8's text). Replace:
+
+```text
+named     `ur install <binary>`, one name, works as today, with its own diff and question; several names act
+```
+
+with:
+
+```text
+named     `ur install <binary>`, one name, works as today, with its own diff, its readers' line and its question; several names act
+```
+
+43. **§40.13, TEE only and the floor** (entry 12's text). Replace:
+
+```text
+With TEE only on, or a network floor of AP, plan and `none` rows, and pairs with such a mentor, leave the list and the recommendations together.
+```
+
+with:
+
+```text
+With TEE only on, or a network floor of AP, plan and `none` rows, attached sessions' among them, and pairs with such a mentor, leave the list and the recommendations together, and the asking device refuses a run to any of them (§47.6).
+```
+
+44. **§40.16, attached sessions** (entry 12's text). Replace:
+
+```text
+- **Attached sessions.** Their models show in every list, untagged, as runs in their own harness's loop (Q-PICK-19).
+```
+
+with:
+
+```text
+- **Attached sessions.** Their models show in every list, untagged, as runs in their own harness's loop (Q-PICK-19), and leave it under TEE only or a floor above `none`, as the asking device refuses them (§47.6).
+```
+
+45. **§46.8, the rules** (entry 18's text). Replace:
+
+```text
+These bind a managed Antigravity, unlike an attached session, because sidecar starts the process that sends the work (Q-GPLAN-6).
+```
+
+with:
+
+```text
+These bind a managed Antigravity, as they bind the runs sidecar sends an attached session, because sidecar sends the work (Q-GPLAN-6, §47.6).
+```
+
+46. **§46.18, Q-GPLAN-6's answer** (entry 18's text). Replace:
+
+```text
+an attached session is a program the person started themselves. *Decider:* peer review.
+```
+
+with:
+
+```text
+an attached session is a program the person started themselves, though since §47 the runs sidecar sends one are bound the same way (D-FL-1). *Decider:* peer review.
+```
+
+#### Appendices A to G and I
+
+47. **Appendix A, the count** (entry 18's text). Replace:
+
+```text
+Every D- item, 565 in all, all proposed but D-IMP-4, which the owner deferred (CO-99, item 1);
+```
+
+with:
+
+```text
+Every D- item, 572 in all, all proposed but D-IMP-4, which the owner deferred (CO-99, item 1), and D-FL-1 to D-FL-7, which the owner decided (CO-115);
+```
+
+48. **Appendix A, D-CACL-10.** Replace:
+
+```text
+| D-CACL-10 | §16 | A run on an attached harness's model spends nothing of the compute balance, and no budget, floor, provider list or `models` key binds it;
+```
+
+with:
+
+```text
+| D-CACL-10 | §16 | A run on an attached harness's model spends nothing of the compute balance, and no budget binds it; the person's `allow` and `tee_only` and the network's floor and provider list do (D-FL-1);
+```
+
+49. **Appendix A, D-FL-1 to D-FL-7** (entry 18's text). After the row that starts `| D-GPLAN-14 | §46 |`, add:
+
+```text
+| D-FL-1 | §47 | A run sidecar sends an attached session passes a plan's checks on the asking device and in the session's daemon: `allow` and `providers` naming `harness:<binary>`, and `tee_only` and the floor, which refuse it. *(decided; CO-115)* |
+| D-FL-2 | §47 | Under TEE only or a floor above `none`, MCP's results go only to a session holding a gateway run handle; others get `model_refused`. *(decided; CO-115)* |
+| D-FL-3 | §47 | Under TEE only or a floor above `none`, an agent's message to support is kind 27, rule `floor`, the person's alone. *(decided; CO-115)* |
+| D-FL-4 | §47 | `ur install` names each harness's company and what it reads through ur's tools, above its approval. *(decided; CO-115)* |
+| D-FL-5 | §47 | Where your words go gains rows for the person's own plans and harnesses, naming who reads. *(decided; CO-115)* |
+| D-FL-6 | §47 | Each lab route's disclosure names the setting that stops its training, its place and default, and what isn't stated. *(decided; CO-115)* |
+| D-FL-7 | §47 | The install's line and the texts before the merge, with M3, M11 and M12a; the rest in the second pass. *(decided; CO-115)* |
+```
+
+50. **Appendix B, the count** (entry 18's text). Replace:
+
+```text
+Every Q- item, 535 in all,
+```
+
+with:
+
+```text
+Every Q- item, 540 in all,
+```
+
+51. **Appendix B, Q-FL-1 to Q-FL-5** (entry 18's text). After the row that starts `| Q-GPLAN-17 | §46 |`, add:
+
+```text
+| Q-FL-1 | §47 | What should TEE only, and a Team's floor, keep from the frontier labs? | (a), decided by the owner (CO-115): everything sidecar hands them; what the person types into a harness stays theirs. | owner, decided (CO-115) |
+| Q-FL-2 | §47 | How does `ur install` say who reads what a harness reads through ur? | (a), decided by the owner (CO-115): a line per harness in its one preview. | owner, decided (CO-115) |
+| Q-FL-3 | §47 | Which rows does Where your words go gain? | (a), decided by the owner (CO-115): two rows, your own plans and your own harnesses. | owner, decided (CO-115) |
+| Q-FL-4 | §47 | Should each lab's disclosure name the setting that stops it training on the person's work? | (a), decided by the owner (CO-115): yes, with where it is and its default, read again before each release. | owner, decided (CO-115) |
+| Q-FL-5 | §47 | When does it land? | (a), decided by the owner (CO-115): the install's line and the texts before the merge; the rest in the second pass. | owner, decided (CO-115) |
+```
+
+52. **Appendix C, Frontier lab** (entry 14's text). After the row that starts `| Frontier-class |`, add:
+
+```text
+| Frontier lab | a company that serves its own frontier models under its own terms, through its plans, harnesses and APIs: OpenAI, Anthropic, Google, SpaceXSI and, through Copilot, GitHub; no model of one is in the catalog (Q-PROV-7, §47.1) |
+```
+
+53. **Appendix D, MCP under the floor, and the install's line.** After the row that starts `` | §16.5 MCP results under `limited_use` | ``, add:
+
+```text
+| §16.5 MCP results under `tee_only` and the floor | — | while the person's `tee_only` is on, or the network's floor is above `none`, every R tool's result and `ur://` resource read served only to a session whose harness process holds a gateway run handle; any other gets `model_refused` (CO-112) | §47.6 |
+| §16.7 `ur install` | a diff, then the write | above its question, a line naming the harness's company and what it reads through `ur`'s tools (CO-112) | §47.7 |
+```
+
+54. **Appendix E, frontier labs** (entry 15's text). After the paragraph that starts `**Import and Featured skills (2026-12-09).**`, add:
+
+```text
+
+**Frontier labs (2026-12-11).** For §47: research_notes/Frontier labs and data use/, read 2026-12-11: what OpenAI and Anthropic, and Google, SpaceXSI, Microsoft, GitHub and Meta, do with what their plans, harnesses and APIs are sent, each claim with its page, quote and date and a list of what wasn't verified; 38 surveys and reports, 2023 to 2026; about 95 incidents; and what this design lets copy promise, with its routes. Four notes in factury's research/papers: scalable-extraction-training-data-2023, trust-attitudes-use-of-ai-2025, genai-divide-2025 and ai-neutrality-2026.
+```
+
+55. **Appendix F, CO-112 and CO-115** (entry 19's text). After the row that starts `| CO-111 | the owner's answer on entry 19`, add:
+
+```text
+| CO-112 | a person who fears the frontier labs keeps their work from them: told who reads it before every route's first use, and able to close every route sidecar opens to a lab with TEE only; e.g. Dana, who writes code for a startup, turns on TEE only: her `ur run` to her own Claude Code is refused with the reason, Claude Code on her own Claude plan gets none of her mail through ur until she starts it with `ur claude`, and her ChatGPT plan's disclosure names "Improve the model for everyone" | `ur install`'s line (§47.7) → TEE only beside the picker (§40.13, §47.6) → the asking device's and the session daemon's checks (§7.12) → MCP's gate by run handle (DESIGN §16.5) → the labs' training lines (§2.8, §30.13, §47.8); INTEGRATION.md's FL-1 to FL-10 | supported |
+| CO-115 | the owner's answers on entry 20, each the recommended option: TEE only and a Team's floor close every route sidecar opens to a frontier lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names its training setting, and two small pieces are built before the merge; e.g. Dana's TEE only refuses her `ur run` to her own Claude Code, and `ur install claude` named Anthropic before it wrote anything | the switch's checks (§47.6, §7.12; DESIGN §16.5) → `ur install`'s line (§47.7) → the labs' texts (§2.8, §30.13, §47.8) → the rows (§47.9; DESIGN-UI.md the Bot page); INTEGRATION.md's FL-1 to FL-10 | supported |
+```
+
+56. **Appendix G, the count** (entry 18's text). Replace:
+
+```text
+Of the questions whose decider is the owner, 99 are open; the owner has already settled 145 others, in
+```
+
+with:
+
+```text
+Of the questions whose decider is the owner, 99 are open; the owner has already settled 150 others, in
+```
+
+57. **Appendix G, settled in** (entry 18's text). Replace:
+
+```text
+CO-106, CO-107 and CO-109 (
+```
+
+with:
+
+```text
+CO-106, CO-107, CO-109 and CO-115 (
+```
+
+58. **Appendix G, the settled list** (entry 18's text). Replace:
+
+```text
+Q-OVR-1, Q-UPD-1, Q-GPLAN-1).
+```
+
+with:
+
+```text
+Q-OVR-1, Q-UPD-1, Q-GPLAN-1, Q-FL-1, Q-FL-2, Q-FL-3, Q-FL-4, Q-FL-5).
+```
+
+59. **Appendix G.1, the engineers** (entry 18's text). Replace:
+
+```text
+190 to 274.5 with Google AI plans (CO-108); fewer engineers move every date
+```
+
+with:
+
+```text
+190 to 274.5 with Google AI plans (CO-108), 191 to 276 with frontier labs (CO-112); fewer engineers move every date
+```
+
+60. **Appendix I, frontier labs** (entry 15's text). After the row that starts `| A pack's prompt injection in plain Markdown passes the scanners |`, add:
+
+```text
+| What a person types into their own harness, and what it reads on its computer without ur, reach its company whatever TEE only says | the harness's company | the person's own use of the harness | that work, under the person's own account and terms | §47.6, §47.7 | the design: `ur install`'s line says so |
+| A lab changes its training setting's name or default between two releases' reads | the lab | nothing | a disclosure's line out of date until the next release's read, which asks again, with grace 0 where the lab now trains by default | §47.8 | the design |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so this item changes its text as entries 1 to 19 left it, continuing the numbering above. §47 adds one wait, of cause `outside`: a lab's word on what its own pages leave out about training (K-136). It holds no agent, run or call, only those points of four texts, and nothing waits on it: each text ships saying the point isn't stated (CO-67).
+
+61. **Appendix K, K-136** (entry 19's text). After the row that starts `| K-135 |`, add:
+
+```text
+| K-136 | A lab's word on what its own pages leave out: whether ChatGPT's "Improve the model for everyone" covers apps that use a plan through Sign in with ChatGPT; where Grok Build keeps its training choice, and whether Grok's "Improve the model" starts on; and whether Antigravity's Enable Telemetry starts on for a person's account | §47.8, §2.8, §30.13 | those points of `plan:chatgpt`'s, `plan:grok`'s, `harness:grok`'s and `harness:agy`'s texts | every text ships saying the point isn't stated, beside what the lab does state; the person's own settings at the lab work as the lab has them | each release's cut, when §18's conformance run reads the labs' pages again | the text ships as it reads, and the point is looked at again for the next release | outside | new: D-FL-6 |
+```
+
+### Changes to the owner's earlier positions
+
+None. The owner answered the entry's five questions with their recommended options (CO-115). The entry carries the owner's CO-18, "let the user choose if they want to limit inference to only tee", to the runs sidecar sends a harness and to what its tools give one, which D-CACL-10, a decision of the design's own, had left out (D-FL-1, D-FL-2). It narrows support's no-approval path only while the person's TEE only or the network's floor holds, as Q-SUP-6 already narrows it for a run with the `private` mark (D-FL-3). Neither is a position the owner took, so Appendix H gains no row.
+
+These hold as the owner took them:
+- CO-18: every model in one namespace, and the person or network free to limit inference to TEEs or to chosen providers. TEE only and the floor now limit every way sidecar hands a model the person's work.
+- CO-34: the first use of a model without a TEE asks first. Each lab's route still asks before its first use; `ur install`'s line adds the one route that didn't say, and acknowledges nothing.
+- CO-52 and its answers (Q-HARN-14 to Q-HARN-17): runs on the person's own harness sessions, from their own devices only, each harness's disclosure saying the person's own plan's terms apply. A run still goes there wherever the person's and the network's settings allow it.
+- CO-45 and CO-46: agents write to support and hear back, read by its triage model, which the disclosure names. Under TEE only an agent's message asks first.
+- CO-79's "One preview, one approval (Recommended)": `ur install`'s line sits in that one preview, under that one approval.
+- Q-PICK-6, "Your setting + a private row (Recommended)" (CO-90): the picker follows the person's and the network's own setting, which now binds what the picker already hid.
+- Q-OB-10: verified hardware "proves the machine, not the code that reads your words". "True privacy" is said only of a model on the person's device (47.10).
+- The directive: no URnetwork-run component sees what any route carries (I-2, D-TRUST-4).
+
+### DESIGN-UI.md
+
+TEE only's switch says what it keeps, a harness's disclosure names the setting that keeps work out of its company's training, `ur install`'s checklist names each harness's company, and the Bot page's Where your words go gains two rows. No screen joins the series. Each edit below cites COMPUTE §47 and CO-112. An edit that builds on an earlier entry's edit to the same place says so. CO-112's words are for an email, not the apps, so no owner statement joins DESIGN-UI.md.
+
+1. **T4, TEE only** (entry 12's text, its item 5). Replace "Beside the list, TEE only;" with "Beside the list, TEE only, whose line says what it keeps: every route sidecar opens to a lab, no task to the person's own harnesses and their files and mail to a harness only through ur's gateway among them (COMPUTE §47.6; CO-112);".
+2. **T22, a harness's disclosure.** Replace "that the session's tools act on its device with its own permissions, and that URnetwork sees only ciphertext;" with "that the session's tools act on its device with its own permissions, that the harness also reads the person's files, mail and history through ur's tools, the setting that keeps the work out of its company's training, where it is and its default, or that the company doesn't say (COMPUTE §47.8), what TEE only keeps from it (COMPUTE §47.6), and that URnetwork sees only ciphertext;".
+3. **T49, Settings › Models** (entry 12's text, its item 9). Replace `a run with no pick, "Uses Gemma 4 E4B, Local · free"; TEE only; Leaves from (T24);` with `a run with no pick, "Uses Gemma 4 E4B, Local · free"; TEE only, with its line: "Only models on your devices and in verified hardware read your work through sidecar. Your plans aren't used, no task goes to your own harnesses, your harnesses get your files and mail through ur only when their model calls go through ur, and your agents ask before they write to support." (COMPUTE §47.6; CO-112); Leaves from (T24);`.
+4. **CN12, setting up harnesses** (entry 15's text, its item 14). Replace "then the one preview, grouped by harness, each featured skill picked under its name with its values and price," with "then the one preview, grouped by harness, each harness with its line naming its company and what it reads through ur's tools, and with TEE only on a second line saying ur gives it none of them until its model calls go through ur (COMPUTE §47.7; CO-112), each featured skill picked under its name with its values and price,".
+5. **The Bot page, where your words go.** Replace "where a prompt goes for each kind of model;" with "where a prompt goes for each kind of model, Where your words go: on your device, in a TEE, direct, your own plans and your own harnesses, the last two naming the plan's or the harness's company, the setting their disclosures name and that TEE only stops them, then web search and URnetwork (COMPUTE §47.9; CO-112);".
+6. **The follow-on changes, the security page.** After entry 19's row that starts "| The apps and localizations | Block Wizard's words:", add the row: "| The trust page (mmm), ur.io/security, and the Bot page (mmm/ur.io) | Where your words go, as COMPUTE §47.9 has it: the Bot page's rows and two more, Your own plans, read by OpenAI, xAI or Google, and Your own harnesses, read by Anthropic, OpenAI, SpaceXSI, Google or GitHub, each saying its disclosure names the setting that keeps work out of training and that TEE only stops it; on the security page, ending with Create a team, where the Team launch's frontier-labs follow-up lands (mmm/outbound/PLAN.md Q-OB-55). "True privacy" is said only of On your device (COMPUTE §47.10) | CO-112 |".
+7. **The follow-on changes, the words.** After the row item 6 adds, add the row: "| The apps and localizations | TEE only's line, "Only models on your devices and in verified hardware read your work through sidecar. …"; the refusals, "TEE only is on", "Your team allows models in a TEE or on your device" and "Your team doesn't allow Codex", with their fixes, "Start it with ur claude"; `ur install`'s and `ur status`'s lines; and the `harness:<binary>`, `plan:chatgpt` and `plan:grok` texts with their training lines, in all 30 locales | COMPUTE §47.6 to §47.8; CO-112 |".
+
+**To mock in the second pass:**
+- T4 and T49 with TEE only's line, and Show all greying a harness's row, "TEE only is on";
+- T22 for `claude` and for `codex`, each with its training line;
+- CN12 with its readers' lines, with TEE only off and on;
+- the Bot page's Where your words go with its two new rows, in design/mocks/ui-site.html, and the same table on the security page, once the trust page is mocked.
+
+Each quoted Find occurs once in DESIGN-UI.md, or in the earlier entry that adds it, as the entries named leave it.
+
+### Other files the fold touches
+
+- **INTEGRATION.md section 10,** through `patch30_fl.py`, written from this entry's tests, after entry 19's `patch29_bw.py`: FL-1 to FL-10, FL-7 and FL-9 gating version 0 in waves 1 and 5 and the rest the second pass, in wave 8 after entry 19's BW. Section 1's count by hand. No test already there changes.
+- **INTEGRATION-SECOND-PASS.md**: the fold adds entry 20's row, with "Now: FL-7 and FL-9", which the owner decided are built before the merge (CO-115); what FL's tests need from the harness in section 4: recorded harness sessions with and without a gateway run handle, fixture homes for `ur install`, a fake of each lab's settings page for the conformance run's reading, and Node and a headless browser for the site's table.
+- **research_notes/Frontier labs and data use/**: the notes this entry rests on, the researchers' five notes and their README, their pointers to local copies of the sources replaced by "kept with the research, outside the repository", and the claims the checks couldn't verify marked as such; their downloads stay out.
+- **factury's research/papers**: the four notes §47.4 and the research notes cite, scalable-extraction-training-data-2023, trust-attitudes-use-of-ai-2025, genai-divide-2025 and ai-neutrality-2026, each with its index row; no PDF, since none of their licences allows a copy.
+- **design/mocks/ui-site.html and design/mocks/ui-app.html**: the rows and screens "To mock" lists.
+- **mmm/outbound** (another repository): the Team launch's seventh answer, its follow-up `team_2_follow/labs`, and PLAN.md's Q-OB-55 to Q-OB-59, on their own branch; its matrix's `sources` line names this entry's research notes.
+- **Not touched**: DESIGN-DEFER.md; RECORD.md, since no record changes; README.md and the CLI page, whose points stand (47.10); and the skills, since no MCP tool is added, only refusals under the floor.
+
+### Tests
+
+*2026-12-11. FL-1 to FL-10: INTEGRATION.md section 10's tests for CO-112, frontier labs: every route that reaches one
+named before its first use, and TEE only closing every route sidecar opens to one (DESIGN-COMPUTE §47), in section
+10's format. They follow the owner's answers to Q-FL-1 to Q-FL-5, each its recommended option (CO-115). FL-7 and FL-9
+gate version 0, as entry 10's TEEP and entry 17's UPD tests do: `ur install <binary>`'s line and the labs' texts are
+built before the merge, so their milestones are M3 and M11, the later three harnesses joining FL-7 by M10 and the
+plans' texts FL-9 at M12a, and waves 1 and 5 order them. FL-1 to FL-6, FL-8 and FL-10 gate the second pass, after
+entry 19's BW in wave 8; a milestone that reads "second pass, on M11" names the part of the current design the test
+builds on. The stack runs them against recorded harnesses, fixture homes, fakes of the labs' pages, fakes of
+Anthropic's and OpenAI's APIs that record each request, FakeInferenceProvider's TEE half and FakeSupport, and a
+headless browser for the site. Five are P0: a task to the person's own harness refused under TEE only, a Team's floor
+and provider list binding members' tasks, ur's tools withheld from a harness off the gateway, `ur install`'s line and
+each lab's training line. No test already in INTEGRATION.md changes. Links to the tests of entries 1 to 19 point to
+those entries' tests in this document, and links to other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 20 is folded in, after entries 1 to 19:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the FL area last |
+| FL. Frontier labs | 10.10, a new area, last |
+| The map | 10.5: the new row of CO-112, and the rows the FL tests join |
+| Coverage by surface | 10.6: the rows the FL tests add or change, T4, T22, T49 and CN12 among them |
+| Order, cadence and gates | 10.7: the priorities' counts, waves 1, 5 and 8, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1 to 19, in the section-10 generator (e2e-plan), run
+`python3 patch30_fl.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 449, 161 of them gating version 0. patch30_fl.py
+is written from these tests, which follow the owner's answers (CO-115), runs after entry 19's patch29_bw.py and
+refuses to run before it, and writes its tests to specs21.txt; the blocks below were counted by the generator's own
+rules against entry 19's render, without running it. FL-7 and FL-9 gate version 0, so they are built from this text
+before the fold puts them into section 10, as entry 10's and entry 17's are.
+
+#### The tests at a glance
+
+*Into 10.4: the FL area last.*
+
+**FL.** Frontier labs: every route named first, and TEE only closing them
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [FL-1](#fl-1) | TEE only keeps tasks off my own harness sessions, and the picker agrees | P0 | second pass, on M11 | stack (hosted) |
+| [FL-2](#fl-2) | A Team's floor and provider list bind its members' tasks to their own harnesses | P0 | second pass, on M11 | stack (hosted) |
+| [FL-3](#fl-3) | A task waiting on a busy session is checked again when it starts | P1 | second pass, on M11 | stack (hosted) |
+| [FL-4](#fl-4) | With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything | P0 | second pass, on M12a | stack (hosted, store) |
+| [FL-5](#fl-5) | A Team's floor holds back what its members' harnesses read through ur | P1 | second pass, on M12a | stack (hosted, store) |
+| [FL-6](#fl-6) | With TEE only on, an agent's message to support asks every time | P1 | second pass, on M13b | stack (hosted) |
+| [FL-7](#fl-7) | `ur install claude` says who reads what Claude Code reads through ur | P0 | M3; agy, gemini and copilot on M10 | stack (fixture homes) |
+| [FL-8](#fl-8) | The checklist's one preview names each harness's company | P1 | second pass, on M3 | stack (fixture homes) |
+| [FL-9](#fl-9) | Each lab's disclosure names the setting that keeps work out of its training | P0 | M11; plans at M12a | stack (hosted) |
+| [FL-10](#fl-10) | Where your words go names your own plans and your own harnesses | P2 | second pass, on M13a | stack (Node, headless) |
+
+#### FL. Frontier labs: every route named first, and TEE only closing them
+
+<a id="fl-1"></a>
+
+##### FL-1. TEE only keeps tasks off my own harness sessions, and the picker agrees
+
+*P0 · second pass, on M11 · stack (hosted) · from CO-112, CO-18, CO-52*
+
+A person with TEE only on can't send a task to their own Claude Code or Codex session, from `ur run`, the bot tab or
+an agent's `harness_run`; the picker hides those sessions' models, and nothing leaves the device.
+
+**Who:** dana (laptop with a Claude Code and a Codex session open, each with sidecar attached; phone); recorded
+harnesses; ScriptedModel as an agent of hers on a Chutes TEE model.
+
+1. Dana turns on TEE only beside the picker. In your harnesses leaves the list, and Show all greys "Opus 5.5 · Claude
+   Code · sidecar on dana-laptop" with "TEE only is on".
+2. On her phone she runs `ur run "on opus 5.5 max, fix the flaky test"`: refused at once, `model_refused`, naming TEE
+   only and how to turn it off; no thread opens, and the laptop's session receives nothing.
+3. Her agent calls `harness_run` for the same model: the tool answers `model_refused`, and the run goes on with what
+   doesn't need it.
+4. She turns TEE only off: `ur run` shows `harness:claude`'s disclosure once, and the task starts in the session.
+
+**Holds**
+
+- With TEE only on, no run's thread opens and no push names a run; the session's recorded transcript holds no task
+  from sidecar.
+- The picker never lists a row the asking device would refuse, and `harness:claude`'s text says what TEE only keeps
+  from Claude Code.
+
+**Also:** The bot tab's composer, its model pill holding a harness model when TEE only turns on, says why it can't
+send and offers the device's own local model. The broker sees no request of any of it.
+
+*Uses* sdk: `Models` (Picker, SetSettings), `HarnessRuns`; CLI: `ur run`, `ur models set`; MCP: `harness_run`;
+services: evs, push; outside: recorded harnesses, ScriptedModel.
+
+*In* `user_fl_test.go`, `TestE2eUserFl1`. *Builds on* DESIGN-COMPUTE §47.6 (D-FL-1, Q-FL-1), §7.12, §16.4, §40.13;
+DESIGN-UI.md T4, T49.
+
+<a id="fl-2"></a>
+
+##### FL-2. A Team's floor and provider list bind its members' tasks to their own harnesses
+
+*P0 · second pass, on M11 · stack (hosted) · from CO-112, CO-18, CO-52, PLAN-team*
+
+An Owner's floor of AP, or a provider list that leaves a harness out, stops members' tasks to those harnesses, on the
+asking device and again in the session's daemon.
+
+**Who:** ana (Owner of acme); bob (laptop with a Claude Code and a Codex session open, phone, and an old laptop on a
+release before the check); recorded harnesses.
+
+1. Ana sets the network's `assurance_floor` to AP. Bob, his own TEE only off, runs `ur run` to his Claude Code from
+   his phone: refused, "Your team allows models in a TEE or on your device".
+2. Ana sets the floor back to `none` and `providers` to `["chutes", "harness:claude"]`: Bob's task to Claude Code
+   starts; one to Codex is refused, "Your team doesn't allow Codex".
+3. Ana raises the floor again, and Bob's old laptop, which doesn't check, sends a task to the session: the session's
+   daemon refuses it, `refused` naming the floor, and the session receives nothing.
+
+**Holds**
+
+- The stricter of the person's and the network's settings holds, on the asking device and in the session's daemon.
+- A refused task leaves nothing in the session, and nothing in the run's thread but the refusal.
+
+**Also:** `providers` of `["*"]` admits every harness, as before. A tagged CI runner's task is refused as before,
+`not_own_device`, whatever the floor.
+
+*Uses* sdk: `HarnessRuns`, `Models` (Catalog); CLI: `ur run`, `ur acl push`; services: api, evs, push; outside:
+recorded harnesses.
+
+*In* `user_fl_test.go`, `TestE2eUserFl2`. *Builds on* DESIGN-COMPUTE §47.6 (D-FL-1), §7.12, §16.4 (D-CACL-4,
+D-CACL-10).
+
+<a id="fl-3"></a>
+
+##### FL-3. A task waiting on a busy session is checked again when it starts
+
+*P1 · second pass, on M11 · stack (hosted) · from CO-112, CO-52, CO-67*
+
+A task queued before the person turned TEE only on is refused when its session frees, and the asker is told why.
+
+**Who:** dana (laptop with a busy Claude Code session; phone); recorded harnesses.
+
+1. Dana sends a task from her phone; it waits, "queued on dana-laptop · sidecar; starts when that session next
+   finishes a turn".
+2. She turns on TEE only on the phone.
+3. The session's turn ends: its daemon refuses the waiting task, `refused` naming TEE only, and the phone's card says
+   so.
+
+**Holds**
+
+- The session never receives the task.
+
+**Also:** With TEE only off again, a new task starts when the session is idle, as before.
+
+*Uses* sdk: `HarnessRuns`, `Models` (SetSettings); services: evs, push; outside: recorded harnesses.
+
+*In* `user_fl_test.go`, `TestE2eUserFl3`. *Builds on* DESIGN-COMPUTE §47.6 (D-FL-1), §7.12, §34.11.
+
+<a id="fl-4"></a>
+
+##### FL-4. With TEE only on, ur's tools give a harness on its own plan nothing, and one on ur's gateway everything
+
+*P0 · second pass, on M12a · stack (hosted, store) · from CO-112, CO-18, CO-52, PLAN-record*
+
+Under TEE only, Claude Code on Dana's own Claude plan gets `model_refused` from ur's read tools; started with
+`ur claude`, its model calls go through the gateway to models in a TEE, and the same tools answer.
+
+**Who:** dana (laptop: Claude Code attached by `ur install claude --gateway`; her mail in Burner and her repos in
+EVS); recorded harnesses; a fake of Anthropic's API that records each request; FakeInferenceProvider's TEE half.
+
+1. Dana turns on TEE only. In a Claude Code session started as `claude`, on her own plan, the session calls
+   `evs_read`, `mail_read` and `search`: each answers `model_refused`, naming TEE only and "Start it with ur claude".
+2. `ur status` names the session, with the same fix.
+3. She starts Claude Code with `ur claude`. The same calls return the file, the message and the hits, and each of the
+   session's model calls goes through the gateway to a TEE model.
+
+**Holds**
+
+- In step 1 the fake of Anthropic's API receives no byte of the file, the message or the hits; in step 3 it receives
+  no request at all.
+- `evs_write` works in step 1 under its own gate, and the hooks record both sessions.
+
+**Also:** With TEE only off, the step-1 session gets the tools again at its next call. A sign-in code in a message
+stays withheld in step 3 unless Dana's `sign_in_mail` allows it.
+
+*Uses* CLI: `ur install`, `ur claude`, `ur status`, `ur models set`; MCP: `evs_read`, `mail_read`, `search`,
+`evs_write`; services: evs, compute; outside: recorded harnesses, a fake of Anthropic's API, FakeInferenceProvider's
+TEE half.
+
+*In* `user_fl_test.go`, `TestE2eUserFl4`. *Builds on* DESIGN-COMPUTE §47.6 (D-FL-2, Q-FL-1), §8.8, §8.9, §25.10;
+DESIGN §16.5.
+
+<a id="fl-5"></a>
+
+##### FL-5. A Team's floor holds back what its members' harnesses read through ur
+
+*P1 · second pass, on M12a · stack (hosted, store) · from CO-112, CO-18, PLAN-record, PLAN-team*
+
+With the network's floor at AP, a member's harness off the gateway gets nothing of the team's repos or the member's
+mail through ur's tools, whatever the member's own setting.
+
+**Who:** ana (Owner of acme); bob (laptop with Codex attached, on his own ChatGPT plan, and set up for the gateway); a
+team repo; recorded harnesses; a fake of OpenAI's API.
+
+1. Ana sets the floor to AP. Bob, his TEE only off, runs Codex on his own plan: `evs_read` of the team repo answers
+   `model_refused`, "Your team allows models in a TEE or on your device".
+2. Bob runs `codex --profile ur`: the same read answers, and the gateway sends the session's calls only to TEE models.
+
+**Holds**
+
+- The fake of OpenAI's API receives nothing of the team repo.
+
+**Also:** Ana lowers the floor to `none`: Bob's own-plan session gets the read again.
+
+*Uses* CLI: `ur install`, `ur acl push`; MCP: `evs_read`; services: api, evs, compute; outside: recorded harnesses, a
+fake of OpenAI's API.
+
+*In* `user_fl_test.go`, `TestE2eUserFl5`. *Builds on* DESIGN-COMPUTE §47.6 (D-FL-2), §16.4, §8.9; DESIGN §16.5.
+
+<a id="fl-6"></a>
+
+##### FL-6. With TEE only on, an agent's message to support asks every time
+
+*P1 · second pass, on M13b · stack (hosted) · from CO-112, CO-45*
+
+A clean run's message to support, which goes without asking otherwise, waits for the person while TEE only is on, its
+card saying first that support's AI agent reads it with a lab's model.
+
+**Who:** dana; an agent of hers in a clean Harness run; ScriptedModel; FakeSupport.
+
+1. With TEE only off, the agent's `support_send` goes at once, as before.
+2. Dana turns TEE only on. The agent's next message is kind 27, rule `floor`; its card says first that support's
+   triage gives it to Anthropic's model, and the classifier doesn't decide it.
+3. Dana approves it, and it goes; the agent's next message asks again.
+
+**Holds**
+
+- Under TEE only no agent's message reaches FakeSupport without Dana's yes, and her own messages from the composer go
+  as before.
+
+**Also:** A network floor of AP does the same for every member's agents.
+
+*Uses* sdk: `Support`, `GetApprovals`; MCP: `support_send`; services: api, evs; outside: FakeSupport, ScriptedModel.
+
+*In* `user_fl_test.go`, `TestE2eUserFl6`. *Builds on* DESIGN-COMPUTE §47.6 (D-FL-3), §28.8, §28.13.
+
+<a id="fl-7"></a>
+
+##### FL-7. `ur install claude` says who reads what Claude Code reads through ur
+
+*P0 · M3; agy, gemini and copilot on M10 · stack (fixture homes) · from CO-112, CO-77*
+
+With one name, `ur install` prints after its diff, above its question, a line naming the harness's company and what it
+reads through ur's tools, and writes nothing before the person's y.
+
+**Who:** dana, in a fixture home with Claude Code, Codex and Grok Build; a pseudo-terminal.
+
+1. `ur install claude`: above its question the line reads "Anthropic reads what Claude Code reads through ur: the
+   files, mail and history it opens with ur's tools, under your Anthropic account's terms. Claude Code also reads this
+   computer's files without ur."
+2. `ur install grok`: its line names SpaceXSI, "and for another company's model, that company".
+3. `ur install codex`: OpenAI's line is above the question, and Dana answers n.
+
+**Holds**
+
+- Each line names `harness:<binary>`'s `<vendor>` and `<readers>` for its binary.
+- Nothing is written before the person's y: after the n, Codex's files are as they were, and the next
+  `ur install codex` shows the line again.
+
+**Also:** Antigravity, Gemini CLI and Copilot CLI print Google's, Google's and GitHub's lines as each joins
+`ur install`, by M10's exit. Without a terminal, `ur install codex` writes nothing; entry 8's `--yes` and `--dry-run`
+print the line in the second pass (FL-8).
+
+*Uses* CLI: `ur install`; outside: fixture homes, a pseudo-terminal.
+
+*In* `user_fl_test.go`, `TestE2eUserFl7`. *Builds on* DESIGN-COMPUTE §47.7 (D-FL-4, Q-FL-2), §2.8; DESIGN §16.7.
+
+<a id="fl-8"></a>
+
+##### FL-8. The checklist's one preview names each harness's company
+
+*P1 · second pass, on M3 · stack (fixture homes) · from CO-112, CO-77, CO-79*
+
+With no name, `ur install`'s one preview carries a line for each harness picked, above its one approval, and a second
+where TEE only holds; `--yes` and `--dry-run` print them to standard output.
+
+**Who:** dana, in a fixture home with Claude Code, Codex and Gemini CLI; a pseudo-terminal.
+
+1. `ur install` shows the checklist; Dana keeps Claude Code and Codex checked and Gemini CLI unchecked.
+2. The preview shows each harness's files with its line, Anthropic's and OpenAI's, then asks "Write these changes to 2
+   harnesses' files and seal them? [y/N]".
+3. Dana turns on TEE only and runs it again: each line gains "With TEE only on, ur gives it none of them until its
+   model calls go through ur".
+4. `ur install codex --yes` with no terminal: OpenAI's two lines are on standard output with the preview, before the
+   write.
+
+**Holds**
+
+- One line for each harness picked and none for one left unchecked, under one approval.
+- Nothing is written before the person's y or `--yes`.
+
+**Also:** `--dry-run` prints the lines and writes nothing; `ur setup`'s second step shows the same lines.
+
+*Uses* CLI: `ur install`, `ur setup`, `ur models set`; outside: fixture homes, a pseudo-terminal.
+
+*In* `user_fl_test.go`, `TestE2eUserFl8`. *Builds on* DESIGN-COMPUTE §47.7 (D-FL-4), §38.8, §38.9; DESIGN-UI.md CN12.
+
+<a id="fl-9"></a>
+
+##### FL-9. Each lab's disclosure names the setting that keeps work out of its training
+
+*P0 · M11; plans at M12a · stack (hosted) · from CO-112, CO-33, CO-34, CO-52, CO-54*
+
+`harness:<binary>` for all six harnesses, and from M12a `plan:chatgpt` and `plan:grok`, name the lab's training
+setting, where it is and its default, or say that the lab doesn't; the first task to a harness shows its text though
+`ur install` named its company, and the conformance run reads the labs' pages again before each release.
+
+**Who:** dana, who set up Claude Code and Codex with `ur install`; the release's signed policy with the texts; a
+static check over the policy's `disclosures` line; the stack's fakes of the labs' pages the texts rest on; recorded
+harnesses.
+
+1. Dana's first task to Claude Code shows `harness:claude` whole, though its install showed its line: its training
+   line names "Help Improve our AI models", under Settings › Privacy, and says Anthropic keeps sessions up to 5 years
+   while it's on.
+2. Settings lists the six harnesses' texts, and from M12a the plans': `harness:codex`'s names "Improve the model for
+   everyone", on by default on Free, Plus and Pro; `harness:grok`'s says its default isn't stated; `harness:agy`'s
+   names Enable Telemetry; `plan:chatgpt`'s says OpenAI doesn't say whether the setting covers apps that use a plan.
+3. The static check reads every text of a route whose reader is a lab.
+4. The conformance run reads each lab's page from its fake and passes; with the fake of OpenAI's page renaming its
+   setting, it names `harness:codex`'s text, and from M12a `plan:chatgpt`'s, with the words it no longer finds.
+
+**Holds**
+
+- Each such text names the lab's setting, or says the lab names none, and says so where a default isn't stated.
+- Each harness's text says what the harness reads through ur's tools, and `ur install`'s line acknowledged none of
+  them.
+
+**Also:** A new policy whose `harness:codex` text changes its default's fact raises the version with grace 0, and
+Dana's next task to Codex asks again. In the second pass, with entry 18, `plan:google`'s text is checked the same way.
+
+*Uses* sdk: `Disclosures`, `AckDisclosure`; CLI: `ur install`, `ur disclosures`, `ur run`; services: api, evs;
+outside: recorded harnesses, fakes of the labs' pages.
+
+*In* `user_fl_test.go`, `TestE2eUserFl9`. *Builds on* DESIGN-COMPUTE §47.8 (D-FL-6, Q-FL-4), §47.7, §2.8, §30.13,
+§46.14; DESIGN-UI.md T22.
+
+<a id="fl-10"></a>
+
+##### FL-10. Where your words go names your own plans and your own harnesses
+
+*P2 · second pass, on M13a · stack (Node, headless) · from CO-112, UI-1, CO-52, CO-54*
+
+The Bot page's table and the security page's carry two more rows, each naming who reads and that TEE only stops it;
+the security page's ends with Create a team.
+
+**Who:** a headless browser on ur.io's Bot page and security page, built from the release's strings.
+
+1. The Bot page's Where your words go lists On your device, In a TEE, Direct, Your own plans, Your own harnesses, Web
+   search and URnetwork, in that order.
+2. Your own plans names OpenAI, xAI and Google, and Your own harnesses Anthropic, OpenAI, SpaceXSI, Google and GitHub;
+   each says TEE only stops it.
+3. The security page shows the same table, then Create a team.
+
+**Holds**
+
+- No row but On your device says that nothing leaves the device.
+
+**Also:** Each of the site's languages has the two rows.
+
+*Uses* services: api; outside: a headless browser.
+
+*In* `user_fl_test.go`, `TestE2eUserFl10`. *Builds on* DESIGN-COMPUTE §47.9 (D-FL-5, Q-FL-3), §47.10; DESIGN-UI.md the
+Bot page.
+
+#### The map
+
+*Into 10.5: the row of CO-112 is new, and the FL tests join the others. Rows read as they will once entries 1 to 19
+and this one are folded in.*
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1), [OVR-1](#ovr-1), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4), [FL-5](#fl-5) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| CO-34 | The first call to a model without a TEE asks | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [PICK-6](#pick-6), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| CO-45 | The support skill: agents report with logs and hear back | [HELP-1](INTEGRATION.md#help-1), [FL-6](#fl-6) |
+| CO-52 | Run on an attached harness's model | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [FILE-3](#file-3), [OPEN-7](#open-7), [IMP-6](#imp-6), [IMP-7](#imp-7), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-9](#fl-9), [FL-10](#fl-10) |
+| CO-54 | Sign in to ChatGPT and Grok once, use them on your own devices | [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [GATE-4](INTEGRATION.md#gate-4), [PICK-5](#pick-5), [PICK-12](#pick-12), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-4](#gplan-4), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8), [FL-9](#fl-9), [FL-10](#fl-10) |
+| CO-67 | Minimize dependencies and work in parallel; never a bottleneck or a blocker | [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-3](#due-3), [DUE-8](#due-8), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-21](#due-21), [DUE-22](#due-22), [THR-5](#thr-5), [THR-11](#thr-11), [INST-6](#inst-6), [TMPL-6](#tmpl-6), [TMPL-11](#tmpl-11), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-17](#hstr-17), [IMP-10](#imp-10), [FL-3](#fl-3) |
+| CO-77 | Getting started: `ur setup`, harnesses found and set up from one checklist, `ur uninstall` and the uninstall script | [SITE-7](INTEGRATION.md#site-7), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-11](#inst-11), [INST-12](#inst-12), [INST-13](#inst-13), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [INST-20](#inst-20), [INST-27](#inst-27), [TMPL-2](#tmpl-2), [IMP-18](#imp-18), [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-7](#fl-7), [FL-8](#fl-8) |
+| CO-112 | Frontier labs: each route to one named before its first use, and TEE only closing every route sidecar opens to one | [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-6](#fl-6), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9), [FL-10](#fl-10) |
+
+**DESIGN-UI, the owner's statements.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| UI-1 | The app's tabs and ur.io's sections | [START-1](INTEGRATION.md#start-1), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-5](INTEGRATION.md#mail-5), [FIND-2](INTEGRATION.md#find-2), [MODEL-1](INTEGRATION.md#model-1), [BOT-1](INTEGRATION.md#bot-1), [ENC-4](INTEGRATION.md#enc-4), [HELP-1](INTEGRATION.md#help-1), [DAY-3](INTEGRATION.md#day-3), [MAILDNS-8](#maildns-8), [PICK-1](#pick-1), [HSTR-2](#hstr-2), [IMP-1](#imp-1), [FL-10](#fl-10) |
+
+**PLAN.md's services.**
+
+| Service | What it is | Tests |
+|---|---|---|
+| record | The record, MCP and agents | [START-7](INTEGRATION.md#start-7), [TEAM-6](INTEGRATION.md#team-6), [TEAM-8](INTEGRATION.md#team-8), [REC-1](INTEGRATION.md#rec-1), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-5](INTEGRATION.md#rec-5), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [FIND-1](INTEGRATION.md#find-1), [LIFE-3](INTEGRATION.md#life-3), [DAY-1](INTEGRATION.md#day-1), [FL-4](#fl-4), [FL-5](#fl-5) |
+| team | Teams and access control | [START-1](INTEGRATION.md#start-1), [START-3](INTEGRATION.md#start-3), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [SITE-5](INTEGRATION.md#site-5), [LIFE-4](INTEGRATION.md#life-4), [DAY-2](INTEGRATION.md#day-2), [FL-2](#fl-2), [FL-5](#fl-5) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the FL tests add or change, T4, T22, T49 and CN12 among them. Each table sorts by count, so a
+changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `GetApprovals` | 98 | [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [HOME-10](INTEGRATION.md#home-10), [HOME-11](INTEGRATION.md#home-11), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-3](INTEGRATION.md#team-3), [TEAM-4](INTEGRATION.md#team-4), [TEAM-5](INTEGRATION.md#team-5), [TEAM-6](INTEGRATION.md#team-6), [TEAM-7](INTEGRATION.md#team-7), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [WEB-1](INTEGRATION.md#web-1), [WEB-2](INTEGRATION.md#web-2), [WEB-4](INTEGRATION.md#web-4), [WEB-6](INTEGRATION.md#web-6), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [PAY-4](INTEGRATION.md#pay-4), [PAY-6](INTEGRATION.md#pay-6), [BOT-5](INTEGRATION.md#bot-5), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-3](INTEGRATION.md#safe-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-3](INTEGRATION.md#site-3), [SITE-5](INTEGRATION.md#site-5), [LIFE-1](INTEGRATION.md#life-1), [LIFE-4](INTEGRATION.md#life-4), [LIFE-7](INTEGRATION.md#life-7), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-6](#par-6), [PAR-13](#par-13), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-19](#due-19), [DUE-26](#due-26), [THR-5](#thr-5), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-6](#scrub-6), [SCRUB-14](#scrub-14), [HUMAN-8](#human-8), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-14](#inst-14), [INST-15](#inst-15), [INST-16](#inst-16), [INST-17](#inst-17), [INST-18](#inst-18), [INST-19](#inst-19), [MAILDNS-9](#maildns-9), [MAILDNS-14](#maildns-14), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [HSTR-17](#hstr-17), [IMP-1](#imp-1), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-22](#imp-22), [FL-6](#fl-6) |
+| `Models` | 70 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3) |
+| `Disclosures` | 18 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-6](INTEGRATION.md#model-6), [MODEL-7](INTEGRATION.md#model-7), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-6](#pick-6), [PICK-12](#pick-12), [IMP-1](#imp-1), [IMP-11](#imp-11), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| `AckDisclosure` | 17 | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [MODEL-7](INTEGRATION.md#model-7), [BOT-2](INTEGRATION.md#bot-2), [BOT-6](INTEGRATION.md#bot-6), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-2](INTEGRATION.md#safe-2), [HELP-1](INTEGRATION.md#help-1), [PICK-6](#pick-6), [IMP-1](#imp-1), [GPLAN-1](#gplan-1), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| `HarnessRuns` | 17 | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [PICK-1](#pick-1), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-6](#gplan-6), [GPLAN-8](#gplan-8), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3) |
+| `Support` | 2 | [HELP-1](INTEGRATION.md#help-1), [FL-6](#fl-6) |
+
+**The MCP tools.**
+
+| Tool | Tests | Which |
+|---|---|---|
+| `evs_read` | 7 | [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [IMP-10](#imp-10), [IMP-11](#imp-11), [BW-16](#bw-16), [FL-4](#fl-4), [FL-5](#fl-5) |
+| `evs_write` | 5 | [STORE-2](INTEGRATION.md#store-2), [REC-4](INTEGRATION.md#rec-4), [IMP-10](#imp-10), [BW-16](#bw-16), [FL-4](#fl-4) |
+| `harness_run` | 6 | [BOT-6](INTEGRATION.md#bot-6), [SAFE-2](INTEGRATION.md#safe-2), [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-9](#gplan-9), [FL-1](#fl-1) |
+| `mail_read` | 5 | [MAIL-1](INTEGRATION.md#mail-1), [TOOL-3](INTEGRATION.md#tool-3), [IMP-10](#imp-10), [IMP-11](#imp-11), [FL-4](#fl-4) |
+| `search` | 5 | [START-7](INTEGRATION.md#start-7), [FIND-1](INTEGRATION.md#find-1), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [FL-4](#fl-4) |
+| `support_send` | 2 | [HELP-1](INTEGRATION.md#help-1), [FL-6](#fl-6) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur acl` | 6 | [HOME-10](INTEGRATION.md#home-10), [TEAM-4](INTEGRATION.md#team-4), [MODEL-5](INTEGRATION.md#model-5), [GPLAN-7](#gplan-7), [FL-2](#fl-2), [FL-5](#fl-5) |
+| `ur claude` | 1 | [FL-4](#fl-4) |
+| `ur disclosures` | 8 | [MODEL-3](INTEGRATION.md#model-3), [MODEL-6](INTEGRATION.md#model-6), [TOOL-1](INTEGRATION.md#tool-1), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-10](#teep-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9) |
+| `ur install` | 32 | [REC-1](INTEGRATION.md#rec-1), [REC-4](INTEGRATION.md#rec-4), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-4](INTEGRATION.md#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18), [UPD-11](#upd-11), [FL-4](#fl-4), [FL-5](#fl-5), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9) |
+| `ur models` | 49 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8) |
+| `ur run` | 9 | [BOT-6](INTEGRATION.md#bot-6), [PAR-12](#par-12), [GPLAN-1](#gplan-1), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6), [GPLAN-10](#gplan-10), [FL-1](#fl-1), [FL-2](#fl-2), [FL-9](#fl-9) |
+| `ur setup` | 10 | [SITE-7](INTEGRATION.md#site-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-10](#inst-10), [INST-20](#inst-20), [INST-24](#inst-24), [INST-27](#inst-27), [IMP-18](#imp-18), [UPD-11](#upd-11), [FL-8](#fl-8) |
+| `ur status` | 15 | [START-2](INTEGRATION.md#start-2), [START-3](INTEGRATION.md#start-3), [START-6](INTEGRATION.md#start-6), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [REC-6](INTEGRATION.md#rec-6), [LIFE-5](INTEGRATION.md#life-5), [LIFE-6](INTEGRATION.md#life-6), [INST-27](#inst-27), [MAILDNS-17](#maildns-17), [OVR-3](#ovr-3), [OVR-9](#ovr-9), [UPD-1](#upd-1), [UPD-3](#upd-3), [FL-4](#fl-4) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 385 |
+| evs | 313 |
+| compute | 166 |
+| push | 53 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeInferenceProvider's TEE half | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4), [FL-4](#fl-4) |
+| FakeSupport | [HELP-1](INTEGRATION.md#help-1), [FL-6](#fl-6) |
+| ScriptedModel | [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-10](INTEGRATION.md#model-10), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-7](INTEGRATION.md#enc-7), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-4](INTEGRATION.md#safe-4), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-14](#due-14), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-29](#due-29), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-7](#thr-7), [THR-8](#thr-8), [THR-9](#thr-9), [THR-10](#thr-10), [THR-11](#thr-11), [THR-12](#thr-12), [THR-13](#thr-13), [THR-14](#thr-14), [THR-15](#thr-15), [THR-16](#thr-16), [THR-17](#thr-17), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17), [SCRUB-18](#scrub-18), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-1](#file-1), [FILE-2](#file-2), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-6](#file-6), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-11](#file-11), [OPEN-1](#open-1), [OPEN-2](#open-2), [OPEN-3](#open-3), [OPEN-5](#open-5), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-12](#pick-12), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [HSTR-19](#hstr-19), [IMP-8](#imp-8), [IMP-10](#imp-10), [BW-11](#bw-11), [BW-16](#bw-16), [FL-1](#fl-1), [FL-6](#fl-6) |
+| a fake of Anthropic's API | [HSTR-13](#hstr-13), [FL-4](#fl-4) |
+| a fake of OpenAI's API | [MODEL-9](INTEGRATION.md#model-9), [GATE-4](INTEGRATION.md#gate-4), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-12](#pick-12), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4), [FL-5](#fl-5) |
+| a headless browser | [SITE-7](INTEGRATION.md#site-7), [INST-20](#inst-20), [FL-10](#fl-10) |
+| a pseudo-terminal | [BOT-13](INTEGRATION.md#bot-13), [PAR-12](#par-12), [DUE-22](#due-22), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14), [SCRUB-9](#scrub-9), [SCRUB-12](#scrub-12), [HUMAN-5](#human-5), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-9](#inst-9), [INST-11](#inst-11), [INST-12](#inst-12), [INST-22](#inst-22), [INST-24](#inst-24), [INST-26](#inst-26), [INST-27](#inst-27), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-10](#open-10), [OPEN-11](#open-11), [MAILDNS-17](#maildns-17), [PICK-10](#pick-10), [PICK-13](#pick-13), [PICK-18](#pick-18), [TMPL-18](#tmpl-18), [IMP-3](#imp-3), [IMP-14](#imp-14), [IMP-18](#imp-18), [IMP-19](#imp-19), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-9](#ovr-9), [UPD-10](#upd-10), [UPD-12](#upd-12), [FL-7](#fl-7), [FL-8](#fl-8) |
+| fakes of the labs' pages | [FL-9](#fl-9) |
+| fixture homes | [INST-1](#inst-1), [INST-2](#inst-2), [INST-5](#inst-5), [INST-6](#inst-6), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-25](#inst-25), [IMP-18](#imp-18), [IMP-21](#imp-21), [FL-7](#fl-7), [FL-8](#fl-8) |
+| recorded harnesses | [THR-4](#thr-4), [THR-6](#thr-6), [THR-10](#thr-10), [THR-11](#thr-11), [SCRUB-1](#scrub-1), [SCRUB-7](#scrub-7), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-22](#inst-22), [FILE-3](#file-3), [FILE-8](#file-8), [OPEN-7](#open-7), [OPEN-8](#open-8), [PICK-1](#pick-1), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-9](#fl-9) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T4 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [BOT-6](INTEGRATION.md#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [GPLAN-1](#gplan-1), [GPLAN-7](#gplan-7), [FL-1](#fl-1) |
+| Bot | T22 | [BOT-6](INTEGRATION.md#bot-6), [FL-9](#fl-9) |
+| Bot | T49 | [PICK-7](#pick-7), [FL-1](#fl-1) |
+| Console | CN12 | [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-8](#inst-8), [IMP-18](#imp-18), [FL-8](#fl-8) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, waves 1, 5 and 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 182 |
+| P1 | every other use case, at its milestone | 250 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 17 |
+
+**The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
+features a test needs, P0 before P1 before P2:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 1 | M0 to M3: people, storage, git, the record | **P0** [START-1](INTEGRATION.md#start-1), [START-2](INTEGRATION.md#start-2), [START-5](INTEGRATION.md#start-5), [STORE-1](INTEGRATION.md#store-1), [HOME-1](INTEGRATION.md#home-1), [REC-1](INTEGRATION.md#rec-1), [REC-2](INTEGRATION.md#rec-2), [SAFE-3](INTEGRATION.md#safe-3), [LIFE-6](INTEGRATION.md#life-6), [FL-7](#fl-7); **P1** [START-6](INTEGRATION.md#start-6), [START-7](INTEGRATION.md#start-7), [STORE-2](INTEGRATION.md#store-2), [STORE-5](INTEGRATION.md#store-5), [WEB-5](INTEGRATION.md#web-5), [REC-3](INTEGRATION.md#rec-3), [REC-4](INTEGRATION.md#rec-4), [REC-5](INTEGRATION.md#rec-5), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7), [LIFE-5](INTEGRATION.md#life-5); **P2** [STORE-3](INTEGRATION.md#store-3) |
+| 5 | M11 to M13: models, TEE models among them, gateway, balance, agents, tools | **P0** [NET-6](INTEGRATION.md#net-6), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-7](INTEGRATION.md#model-7), [MODEL-9](INTEGRATION.md#model-9), [GATE-1](INTEGRATION.md#gate-1), [PAY-1](INTEGRATION.md#pay-1), [PAY-4](INTEGRATION.md#pay-4), [BOT-1](INTEGRATION.md#bot-1), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-6](INTEGRATION.md#bot-6), [BOT-10](INTEGRATION.md#bot-10), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-4](#teep-4), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [FL-9](#fl-9); **P1** [MAIL-6](INTEGRATION.md#mail-6), [FIND-3](INTEGRATION.md#find-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-6](INTEGRATION.md#model-6), [MODEL-8](INTEGRATION.md#model-8), [MODEL-10](INTEGRATION.md#model-10), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [GATE-4](INTEGRATION.md#gate-4), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-4](INTEGRATION.md#tool-4), [SAFE-2](INTEGRATION.md#safe-2), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [HELP-1](INTEGRATION.md#help-1), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [TEEP-3](#teep-3), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-11](#teep-11); **P2** [MODEL-2](INTEGRATION.md#model-2), [SITE-7](INTEGRATION.md#site-7) |
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §34 to §47 and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10) |
+
+All 761 `stack` leg-runs take at most 100 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 67 shards a night and 75 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 161 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
+  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, GPLAN-1 to GPLAN-10, BW-1 to BW-16 and FL-1 to FL-6, FL-8 and
+  FL-10 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on them. The
+  milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
+  owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
+- FL-7 and FL-9 gate version 0 with the rest: entry 20's `ur install <binary>` line and the labs' disclosure texts are
+  built before the merge with M3, M11 and M12a, as the owner decided (CO-115, Q-FL-5).
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+*The owner decided Q-FL-1 to Q-FL-5 with their recommended options (CO-115), and FL-1 to FL-10 follow them; with
+Q-FL-5's, FL-7 and FL-9 gate version 0.*
+
+The owner answered these on 2026-12-02, one at a time. An answer in quotation marks is the owner's words or the option
+the owner chose. Two were settled without asking. The owner said more on decision 3 on 2026-12-03, asked whether it
+also dropped CTEST-M13-07's Playwright suite.
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8 and FL-10, added on 2026-12-11, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph.*
+
+This section plans **449 tests** in 40 areas: 182 P0, 250 P1 and 17 P2. It assumes the first version is all of
+DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
+person's first act to the result they see. None of it is written yet. A test's "Builds on" line names what exists.
+
+Six tests joined on 2026-12-03, for owner decision 821 and CO-53 to CO-55: MODEL-7 to MODEL-9, GATE-4, PAY-7 and
+SAFE-3. Three joined on 2026-12-04, for CO-56, CO-57, UI-27 and UI-28: BOT-7, BOT-8 and PROG-3, and ENC-2 gained a
+hold for `bash`'s `timeout_s`. Seven more joined later that day, for the amplifiers (CO-58 to CO-60, UI-29 to UI-31):
+BOT-9 to BOT-12, MODEL-10, ENC-7 and SAFE-4. Two more joined that evening, for the console and the CLI page (CO-61 to
+CO-63, UI-32 to UI-36): BOT-13 and SITE-7. Three joined on 2026-12-05, for ripgrep over EVS and the intent amplifiers
+(CO-64, CO-65): FIND-3 and FIND-4, which the owner asked for that day ("I want to add searching files with rg, and
+making sure updates get reflected in the local searches, to the INTEGRATION.md cases"), and BOT-14. Seventeen joined
+on 2026-12-06 for CO-67, parallel by default, and CO-68: PAR-1 to PAR-17. They gate the second pass, not version 0
+(10.7), as the owner asked that day: "this design change will be implemented after the current design lands. Can we
+mark design changes going forward in an addendum of changes to land in the second pass?" BOT-6 and PROG-3 each changed
+a step with them, for CO-68 and D-PAR-12. Thirty more joined later that day for CO-69 and CO-70, deadlines, the
+critical first pass and every host's resources: DUE-1 to DUE-30, which gate the second pass too, after the PAR tests.
+Seventeen joined on 2026-12-07 for CO-72 and UI-45, no work left behind: THR-1 to THR-17, which gate the second pass
+too, after the DUE tests. SITE-7 changed a step and its sources with them, for UI-44 and UI-46, the CLI page's seventh
+and eighth points. Twenty-eight joined later that day for CO-74 and CO-76, redaction and human-only input: SCRUB-1 to
+SCRUB-18 and HUMAN-1 to HUMAN-10, which gate the second pass too, after the THR tests. SITE-7 changed a step and its
+sources with them, for UI-47, the CLI page's ninth point. Twenty-seven joined later that day for CO-77 and CO-81,
+getting started and `ur doctor`: INST-1 to INST-27, which gate the second pass too, after the SCRUB and HUMAN tests.
+SITE-7 changed a hold, its surfaces and its sources with them, for the install box's `ur setup` (CO-79). Twenty-two
+joined later that day for CO-78 and UI-48, files: names indexed, mentions linked, and `open`: FILE-1 to FILE-11 and
+OPEN-1 to OPEN-11, which gate the second pass too, after the INST tests. Eleven joined later that day for CO-82 and
+CO-84, TEE inference at launch, a second TEE provider and Chutes at its gate: TEEP-1 to TEEP-11, which gate version 0,
+since entry 10 of the second pass's addendum is built before the merge. MODEL-4 moved from M15 to M12b with them, and
+GATE-1's, MAIL-6's and BOT-2's TEE parts too; PAR-14 changed a hold. Twenty-three joined on 2026-12-08 for CO-86 and
+UI-49, burner mail's email-security records checked, with tap to fix, with the owner's answers in CO-87, which added
+Team custom domains, and CO-88, which added Manage for me for a Team's DMARC: MAILDNS-1 to MAILDNS-23, which gate the
+second pass, after the FILE and OPEN tests. Eighteen joined later that day for CO-89, UI-50, CO-91 and CO-92, the
+model picker, with recommended combinations and their N× tags, projected until the bench measures them, as the owner
+answered in CO-90, and the device's own local model in every listing, marked local and free: PICK-1 to PICK-18, which
+gate the second pass, after the MAILDNS tests. BOT-11 changed its "also" with them, its unmeasured pair now showing
+its projected tag, and SITE-7 its steps and holds, the CLI page's number now projected, and labeled so, until the
+bench measures it. Nineteen joined later that day for CO-93, program templates whose checks carry the judgment, the
+first six as the owner chose them in CO-94: TMPL-1 to TMPL-19, which gate the second pass, after the PICK tests. No
+test already in INTEGRATION.md changed with them. Nineteen more joined that day for CO-95, strong and weak harnesses,
+with the owner's answers in CO-96: HSTR-1 to HSTR-19, which gate the second pass, after the TMPL tests. BOT-7, BOT-8,
+PAR-17 and DUE-3 changed with them, for a weak harness's tools, the default of a model the bench hasn't measured, step
+reviews and who orders the work, and 23 other tests now call the Harness's two modes the strong and the weak harness.
+Twenty-three joined on 2026-12-09 for CO-98, CO-100, CO-102 and UI-51, import: skill repos in their own enclave, and
+Featured skills, with the owner's answers on the first version's scope in CO-99 and on its questions in CO-101: IMP-1
+to IMP-23, which gate the second pass, after the HSTR tests. No test already in INTEGRATION.md changed with them. Ten
+joined later that day for CO-103, CO-104 and UI-52, direct-call overruns: charged to the network, the person asked
+whether to keep using the provider, and watched: OVR-1 to OVR-10, which gate the second pass, after the IMP tests, as
+the owner decided (CO-106). MODEL-3 changed a step, a hold, its sources and its test's name with them, and PAY-4 a
+hold and its sources. Thirteen joined later that day for CO-105, Linux updates, `ur` checking the signed sums and
+updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, since entry 17 of the second pass's
+addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
+uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them. Ten
+joined on 2026-12-10 for CO-108, Google AI plans through the person's own Antigravity, run by sidecar: GPLAN-1 to
+GPLAN-10, which gate the second pass, after UPD-12. They follow the owner's answer on the route, the person's own
+Antigravity run by sidecar (CO-109). SITE-7 changed a hold and its sources with them, for Antigravity in "Works with".
+Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
+pass, after GPLAN-10. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
+already in INTEGRATION.md changed with them. Ten joined on 2026-12-11 for CO-112, frontier labs: every route that
+reaches one named before its first use, and TEE only closing every route sidecar opens to one: FL-1 to FL-10. FL-7 and
+FL-9 gate version 0, since entry 20 of the second pass's addendum builds `ur install <binary>`'s line and the labs'
+disclosure texts before the merge, as the owner decided; the other eight gate the second pass, after BW-16. They
+follow the owner's answers to the entry's questions, each the recommended option (CO-115). No test already in
+INTEGRATION.md changed with them.
