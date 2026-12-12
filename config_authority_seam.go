@@ -173,6 +173,19 @@ func (self *ConfigAuthority) LiveKeys(sidecarId Id) []*bridge.KeyRow {
 	return keys
 }
 
+// The member's keys of purpose live at the newest state, by key_id: the state's LiveMemberKeys.
+func (self *ConfigAuthority) LiveMemberKeys(memberId Id, purpose bridge.KeyPurpose) []*bridge.KeyRow {
+	keys := []*bridge.KeyRow{}
+	state := self.client.State()
+	if state == nil {
+		return keys
+	}
+	for _, key := range state.LiveMemberKeys(memberId, purpose) {
+		keys = append(keys, proto.Clone(key).(*bridge.KeyRow))
+	}
+	return keys
+}
+
 // What a compromise revocation of targetId from sinceN parks and voids, and what stands: the state's CascadePlan.
 func (self *ConfigAuthority) Cascade(targetId Id, sinceN uint64) ([]DeviceRevokeItem, error) {
 	state := self.client.State()

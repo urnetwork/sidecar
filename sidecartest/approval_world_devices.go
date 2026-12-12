@@ -6,8 +6,9 @@
 //	          harness_ok's alone clause and the spend check's signer clause read the pairing a test names
 //	evidence  SetEvidence: the governing evidence list, and whether a requests rule of its own names harness, which
 //	          alone lets harness evidence count in a tainted run (owner decision 142)
-//	presence  SetPresenceKeys: the member's presence keys live at P, and SignPresenceDecision, a decision a fixture
-//	          key signs under its §16.6 profile, as the daemon's prompt signs this sidecar's own request
+//	presence  SetPresenceKeys: the member's presence keys live at P, and SignPresenceDecision, a decision the laptop's
+//	          identity key signs with a fixture key's countersignature beside it, as the daemon's prompt has this
+//	          sidecar's own request signed (D-MCP-43)
 //	daemon    ApprovalWorldOptions: standing grants, the harness evidence the gate asks at its step 4, built again at
 //	          each start since a daemon keeps it in memory, and what runs once the daemon has started; Runs and
 //	          LocalStore are the running daemon's, every write of them taken at the Net's fault queue, for the hooks
@@ -179,8 +180,9 @@ func (self *ApprovalWorld) CorruptRun(runId sidecar.Id) error {
 }
 
 // A presence decision approving the request filed under approvalId, as stored: one use, until notAfter, under P's
-// pin, the member its approver, signed by key under its §16.6 profile over §6.9's bytes, as the daemon's prompt signs
-// this sidecar's own request.
+// pin, the member its approver, signed by the laptop's identity key with key's countersignature over the decision's act
+// of one beside it (§16.6's countersign row), as the daemon's prompt has this sidecar's own request signed: the presence
+// key never signs alone (D-MCP-43).
 func (self *ApprovalWorld) SignPresenceDecision(approvalId sidecar.Id, notAfter time.Time, key *FixturePresenceKey) ([]byte, error) {
 	request := self.log.Request(approvalId)
 	if request == nil {
@@ -191,7 +193,17 @@ func (self *ApprovalWorld) SignPresenceDecision(approvalId sidecar.Id, notAfter 
 	if err != nil {
 		return nil, err
 	}
-	return proto.Marshal(key.Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body))
+	signed := &bridge.Signed{
+		Body:      body,
+		SignerId:  self.Laptop.SidecarId.Bytes(),
+		Signature: SigningKeyOf(self.Laptop.Key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
+		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
+	}
+	statement := &FixturePresenceStatement{Purpose: sidecar.ApprovalPurpose, Signed: signed}
+	if err := key.Countersign(self.Laptop.SidecarId.Bytes(), []*FixturePresenceStatement{statement}); err != nil {
+		return nil, err
+	}
+	return proto.Marshal(signed)
 }
 
 // Each decision the ledger keeps for approvalId, parsed, as the running daemon reads them.

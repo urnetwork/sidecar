@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"strings"
 	"sync"
@@ -208,7 +209,8 @@ func TestDeviceDecisionSignedAndFiled(t *testing.T) {
 }
 
 // §16.6's host table: this sidecar's own request is never signed as device. With no presence check it is refused and
-// nothing is filed; with one it is signed by the member's live presence key, which a check that fails signs nothing.
+// nothing is filed; with one it is signed by this device's identity key with the countersignature of the member's live
+// presence key over the decision's act beside it (D-MCP-43), and a check that fails signs nothing.
 func TestOwnRequestRefusedAsDevice(t *testing.T) {
 	world := newTestApproverWorld(t)
 	identity := world.sidecar.currentIdentity()
@@ -242,11 +244,30 @@ func TestOwnRequestRefusedAsDevice(t *testing.T) {
 	if decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) {
 		t.Errorf("channel %d", decision.Decision.GetChannel())
 	}
-	if err := VerifyPresenceUse(decision.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, row, nil); err != nil {
+	err := VerifyPresenceSigned(decision.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, identity.IdentityPublicKey, row)
+	if err != nil {
 		t.Errorf("the presence decision does not verify: %v", err)
 	}
-	if !bytes.Equal(seen, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, decision.Bytes)) {
-		t.Error("the prompt was asked over other bytes than the decision's")
+	if len(decision.Signed.GetKeyId()) != 0 || !bytes.Equal(decision.Signed.GetWebauthn().GetKeyId(), keyId) {
+		t.Errorf("signed by key %x, countersigned by %x", decision.Signed.GetKeyId(), decision.Signed.GetWebauthn().GetKeyId())
+	}
+	// the key's signature alone, as the decision's, decides nothing
+	alone := proto.Clone(decision.Signed).(*bridge.Signed)
+	alone.Signature = bytes.Clone(alone.GetWebauthn().GetSignature())
+	alone.KeyId = bytes.Clone(keyId)
+	alone.Webauthn = nil
+	err = VerifyPresenceSigned(alone, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, identity.IdentityPublicKey, row)
+	if !errors.Is(err, bridge.ErrSignedKey) {
+		t.Errorf("the key's signature alone: %v", err)
+	}
+	root, err := bridge.PresenceActRoot([][sha256.Size]byte{
+		bridge.SignedBytesSha256(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, decision.Bytes),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(seen, bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root)) {
+		t.Error("the prompt was asked over other bytes than the decision's act of one")
 	}
 }
 

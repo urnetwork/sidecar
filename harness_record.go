@@ -1111,45 +1111,47 @@ func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*Harness
 	return nodes, nil
 }
 
+func init() {
+	RegisterHarnessSources("session", installHarnessSessionSources)
+}
+
 // Wires the session journal and the recorder into every Sidecar's Harness, each reading the network's journal, record,
 // spool and catalog at use.
-func init() {
-	RegisterHarnessSources("session", func(sidecar *Sidecar, sources *HarnessSources) error {
-		journal := newHarnessSessionJournal(func() (harnessSessionStore, error) {
-			journal, err := sidecar.SessionJournal()
+func installHarnessSessionSources(sidecar *Sidecar, sources *HarnessSources) error {
+	journal := newHarnessSessionJournal(func() (harnessSessionStore, error) {
+		journal, err := sidecar.SessionJournal()
+		if err != nil {
+			return nil, err
+		}
+		return journal, nil
+	})
+	newHarnessRecorder(&harnessRecorderArgs{
+		Writer: func() (RecordWriter, error) {
+			record, err := sidecar.Record()
 			if err != nil {
 				return nil, err
 			}
-			return journal, nil
-		})
-		newHarnessRecorder(&harnessRecorderArgs{
-			Writer: func() (RecordWriter, error) {
-				record, err := sidecar.Record()
-				if err != nil {
-					return nil, err
-				}
-				return record.Writer(), nil
-			},
-			Redactor: func() (*Redactor, error) {
-				spool, err := sidecar.Spool()
-				if err != nil {
-					return nil, err
-				}
-				return spool.Redactor(), nil
-			},
-			Runs:    &harnessSidecarRuns{sidecar: sidecar},
-			Version: sidecar.settings.AppVersion,
-			Clock:   sidecar.settings.ClockOrReal(),
-			Log:     sidecar.log,
-			Catalog: func(ctx context.Context) (*InferCatalog, error) {
-				router, err := sidecar.InferRouter()
-				if err != nil {
-					return nil, err
-				}
-				return router.Catalog(ctx)
-			},
-		}, journal)
-		sources.Journal = journal
-		return nil
-	})
+			return record.Writer(), nil
+		},
+		Redactor: func() (*Redactor, error) {
+			spool, err := sidecar.Spool()
+			if err != nil {
+				return nil, err
+			}
+			return spool.Redactor(), nil
+		},
+		Runs:    &harnessSidecarRuns{sidecar: sidecar},
+		Version: sidecar.settings.AppVersion,
+		Clock:   sidecar.settings.ClockOrReal(),
+		Log:     sidecar.log,
+		Catalog: func(ctx context.Context) (*InferCatalog, error) {
+			router, err := sidecar.InferRouter()
+			if err != nil {
+				return nil, err
+			}
+			return router.Catalog(ctx)
+		},
+	}, journal)
+	sources.Journal = journal
+	return nil
 }

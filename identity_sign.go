@@ -1,7 +1,8 @@
-// Sidecar.Sign (§5.4, §6.9, D-CORE-6): the identity key signs every statement the server stores or verifies, and
-// approvals unless a presence key does (§16.6). Sign builds §6.9's typed Signed with signer_id the sidecar_id, and
-// takes only a (purpose, type) pair the identity key signs, so no caller can sign one type's body under another's
-// purpose or a body the identity key is not the signer of.
+// Sidecar.Sign (§5.4, §6.9, D-CORE-6): the identity key signs every statement the server stores or verifies, and every
+// approval, a presence decision with a presence key's countersignature beside it, since a presence key never signs
+// alone (§16.6; D-MCP-43). Sign builds §6.9's typed Signed with signer_id the sidecar_id, and takes only a (purpose,
+// type) pair the identity key signs, so no caller can sign one type's body under another's purpose or a body the
+// identity key is not the signer of.
 //
 // The ClientKey signs only the binding and §7.4's DPoP proofs (D-CORE-6), so nothing here reaches it: Sign reads
 // the identity seed alone, and the binding's purposes are refused, since NewSidecarIdentityBinding signs those with

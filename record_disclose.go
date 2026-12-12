@@ -24,9 +24,9 @@
 //	erased      an erased entry goes as a header alone, showing it existed and is gone
 //	no keys     a packet holds salts and bodies of what it opens, never an entry key, slot row or log key
 //
-// A packet states each signer's key with a label, which is the team's statement and never a person's proof. A
-// decision signed by a presence key is not packed yet: RecordAuthView resolves identity keys alone, so such a packet
-// is refused rather than built to fail its verification.
+// A packet states each signer's key with a label, which is the team's statement and never a person's proof.
+// RecordAuthView resolves only identity keys. A packet cannot yet open a presence decision because the reader
+// also needs the registered key that countersigned the act (D-MCP-43).
 //
 // Safe for concurrent use.
 
@@ -461,6 +461,18 @@ func recordDisclosedIdentityKey(auth RecordAuthView, sidecarId Id) (*protocol.Di
 	return &protocol.DisclosedKey{SidecarId: sidecarId.Bytes(), Alg: uint32(bridge.SignedKeyAlgSigning), PublicKey: bytes.Clone(publicKey), Label: label}, nil
 }
 
+// Both the sender and the offline reader must be able to check the channel with an identity key alone. A presence
+// decision leaves Signed.key_id empty like every device signature, even when the countersignature is missing.
+func recordDisclosureDecisionKey(decision *StoredApprovalDecision) error {
+	if protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
+		return fmt.Errorf("%w: the packet cannot verify a presence countersignature", ErrRecordDisclosureKey)
+	}
+	if len(decision.Signed.GetKeyId()) != 0 || len(decision.Signed.GetSignerId()) != recordIdByteCount {
+		return fmt.Errorf("%w: the decision names no sidecar identity key", ErrRecordDisclosureKey)
+	}
+	return nil
+}
+
 // Files section 11's record of an act in logId and waits for it to land: a disclosure entry from a device that
 // writes or deposits there, read receipts from a receipt-only reader. True when receipts alone stand as the record.
 func (self *RecordDisclosure) recordAct(ctx context.Context, logId Id, body *protocol.DisclosureBody, purpose RecordReadPurpose, objectIds [][]byte, confirmed bool) (bool, error) {
@@ -605,8 +617,8 @@ func (self *RecordDisclosure) Disclose(ctx context.Context, args *RecordDisclose
 			if err != nil {
 				return nil, err
 			}
-			if len(decision.Signed.GetKeyId()) != 0 || len(decision.Signed.GetSignerId()) != recordIdByteCount {
-				return nil, fmt.Errorf("%w: the decision in entry %s is signed by a key that is no sidecar's identity key", ErrRecordDisclosureKey, entry.EntryId)
+			if err := recordDisclosureDecisionKey(decision); err != nil {
+				return nil, fmt.Errorf("entry %s: %w", entry.EntryId, err)
 			}
 			if err := stateKey(Id(decision.Signed.GetSignerId())); err != nil {
 				return nil, err

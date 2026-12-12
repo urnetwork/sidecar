@@ -34,6 +34,13 @@ const (
 	testOtherPurpose = "acl"
 )
 
+// The one place a presence key signs alone, its KeyRegister's own proof (D-MCP-43): every test of a presence key's
+// signature profile signs there, since VerifySigned refuses one anywhere else.
+const (
+	testProofPurpose = SignedPurposeKeyProof
+	testProofType    = SignedType_SIGNED_KEY_REGISTER
+)
+
 var (
 	testBody       = []byte("a synthetic statement body")
 	testEd25519Key = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x11}, ed25519.SeedSize))
@@ -226,41 +233,82 @@ func TestSignedBytesLayout(t *testing.T) {
 }
 
 // Fixed vectors, so a change to the layout or a primitive cannot pass by changing signer and verifier
-// together.
+// together. An Ed25519 key signs a statement, and a presence key, of either profile, its KeyRegister's own proof, the
+// one statement it signs alone; the same presence keys' signatures over a statement, valid as signatures, are refused
+// (D-MCP-43).
 func TestVerifySignedFixedVectors(t *testing.T) {
 	origins := testFixtureOrigins(t)
+	p256Public := "04d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3" +
+		"50185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285"
 	cases := []struct {
-		alg       SignedKeyAlg
-		publicKey string
-		signature string
-		evidence  *WebAuthnEvidence
+		name       string
+		alg        SignedKeyAlg
+		publicKey  string
+		purpose    string
+		signedType SignedType
+		signature  string
+		evidence   *WebAuthnEvidence
+		want       error
 	}{
 		{
-			alg:       SignedKeyAlgEd25519,
-			publicKey: "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+			name:       "ed25519 over a statement",
+			alg:        SignedKeyAlgEd25519,
+			publicKey:  "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+			purpose:    testPurpose,
+			signedType: SignedType_SIGNED_BRIDGE_WITHDRAW,
 			signature: "7be88830ddc0cb0462f0f79f11c92a5204d570662387dde958194a071905f4f5" +
 				"3012e611406a373ca8561dd39419b960f3bbbbfca14153e5a22e9e65685bec0c",
 		},
 		{
-			alg: SignedKeyAlgEcdsaP256,
-			publicKey: "04d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3" +
-				"50185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285",
-			signature: "3045022066287e1ad9db490faa0f181d3023c99829363da0dade5434d9989b887470bd38" +
-				"022100f2e90469fb031b3464e663c8778437b07d04f8dde95b02fc404d577d8447c182",
+			name:       "ecdsa-p256-sha256 over its KeyRegister's proof",
+			alg:        SignedKeyAlgEcdsaP256,
+			publicKey:  p256Public,
+			purpose:    testProofPurpose,
+			signedType: testProofType,
+			signature: "3044022074de7b56b4d781f00f9ce7baa85282a90fef1adfcef46817600f6b24a9a92cd6" +
+				"022002694e3af3cad8b03a0e5f3074700944a6585fcb06300c95ab6bb9c1037dabaa",
 		},
 		{
-			alg: SignedKeyAlgWebAuthnEs256,
-			publicKey: "04d65a93977caa3d1b081852ff57a79e465f1660577304baead505dd3a48589cf3" +
-				"50185e895372df6221ea3a137557e473fddb6755f05bd507c3c533fce9c91285",
-			signature: "3045022100bfb5b55ea81ac12b531db8cea944c9e092c703a7036b4ce5ca463a4b4cad7ff5" +
-				"022058a36f868c21fc42f9fc0b50e4286df7cecd6562926d0e66a7e97cf84da2dd0f",
+			name:       "webauthn-es256 over its KeyRegister's proof",
+			alg:        SignedKeyAlgWebAuthnEs256,
+			publicKey:  p256Public,
+			purpose:    testProofPurpose,
+			signedType: testProofType,
+			signature: "304402202bd6358b92b273ee241ac92c0433b83dfb0856738f0ed6fb6687adbe363b6fc6" +
+				"0220045b5d67a9d9cfc3c15df1da739fbe82f5f29200cec088fd7407a5b8f29dcc80",
 			evidence: &WebAuthnEvidence{
 				AuthenticatorData: testFromHex(t, "b70e6f0e528a7b4e942210fb178091e069f512f53fb3ea0c8eb1702ddefcec7d0500000007"),
 				// the first of testdata/signed/origins.json's
 				ClientDataJson: []byte(`{"type":"webauthn.get",` +
+					`"challenge":"allBKZYZrwriQ2tKxaNGaESoRGyOf-dmAmFduczZx-s",` +
+					`"origin":"https://presence.example"}`),
+			},
+		},
+		{
+			name:       "ecdsa-p256-sha256 over a statement",
+			alg:        SignedKeyAlgEcdsaP256,
+			publicKey:  p256Public,
+			purpose:    testPurpose,
+			signedType: SignedType_SIGNED_BRIDGE_WITHDRAW,
+			signature: "3045022066287e1ad9db490faa0f181d3023c99829363da0dade5434d9989b887470bd38" +
+				"022100f2e90469fb031b3464e663c8778437b07d04f8dde95b02fc404d577d8447c182",
+			want: ErrSignedKey,
+		},
+		{
+			name:       "webauthn-es256 over a statement",
+			alg:        SignedKeyAlgWebAuthnEs256,
+			publicKey:  p256Public,
+			purpose:    testPurpose,
+			signedType: SignedType_SIGNED_BRIDGE_WITHDRAW,
+			signature: "3045022100bfb5b55ea81ac12b531db8cea944c9e092c703a7036b4ce5ca463a4b4cad7ff5" +
+				"022058a36f868c21fc42f9fc0b50e4286df7cecd6562926d0e66a7e97cf84da2dd0f",
+			evidence: &WebAuthnEvidence{
+				AuthenticatorData: testFromHex(t, "b70e6f0e528a7b4e942210fb178091e069f512f53fb3ea0c8eb1702ddefcec7d0500000007"),
+				ClientDataJson: []byte(`{"type":"webauthn.get",` +
 					`"challenge":"Wgf1L4DyViZmREZLUP7fKmjcUFWB9BsnogEEUW0v6fs",` +
 					`"origin":"https://presence.example"}`),
 			},
+			want: ErrSignedKey,
 		},
 	}
 	for _, c := range cases {
@@ -268,18 +316,58 @@ func TestVerifySignedFixedVectors(t *testing.T) {
 			Body:      testBody,
 			Signature: testFromHex(t, c.signature),
 			Webauthn:  c.evidence,
-			Type:      uint32(SignedType_SIGNED_BRIDGE_WITHDRAW),
+			Type:      uint32(c.signedType),
 		}
-		err := verifySigned(
-			signed,
-			testPurpose,
-			SignedType_SIGNED_BRIDGE_WITHDRAW,
-			c.alg,
-			testFromHex(t, c.publicKey),
-			origins,
-		)
-		if err != nil {
-			t.Errorf("alg %d: %v", c.alg, err)
+		err := verifySigned(signed, c.purpose, c.signedType, c.alg, testFromHex(t, c.publicKey), origins)
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, err, c.want)
+		}
+	}
+}
+
+// A presence key never signs alone (D-MCP-43; owner decision 821's answer 2): a signature of either profile that is
+// valid over its bytes verifies at its KeyRegister's own proof alone, purpose key-proof and type SIGNED_KEY_REGISTER,
+// and is refused, ErrSignedKey and before its evidence or signature is read, at every other type under that purpose, at
+// that type under every other purpose, and as a decision or a cancel, a passkey's approval alone.
+func TestVerifySignedTakesAPresenceKeyOnlyForItsProof(t *testing.T) {
+	origins := testFixtureOrigins(t)
+	p256Key, p256Public := testP256Key(t)
+	sign := func(alg SignedKeyAlg, purpose string, signedType SignedType) *Signed {
+		if alg == SignedKeyAlgEcdsaP256 {
+			return testSignP256(t, p256Key, purpose, signedType, testBody)
+		}
+		return testGoodWebAuthnAssertion(t, purpose, signedType, testBody).sign(t, p256Key, purpose, signedType, testBody)
+	}
+	positions := []struct {
+		purpose    string
+		signedType SignedType
+	}{
+		{purpose: "approval", signedType: SignedType_SIGNED_APPROVAL_DECISION},
+		{purpose: "approval", signedType: SignedType_SIGNED_APPROVAL_CANCEL},
+		{purpose: SignedPurposeAuthority, signedType: SignedType_SIGNED_KEY_REGISTER},
+		{purpose: SignedPurposeAuthority, signedType: SignedType_SIGNED_KEY_REVOKE},
+		{purpose: SignedPurposeAcl, signedType: SignedType_SIGNED_GRANT_ACTIVATE},
+		{purpose: testPurpose, signedType: SignedType_SIGNED_BRIDGE_WITHDRAW},
+		{purpose: testProofPurpose, signedType: SignedType_SIGNED_KEY_REVOKE},
+		{purpose: testProofPurpose, signedType: SignedType_SIGNED_SIDECAR_ADMIT},
+	}
+	for _, alg := range []SignedKeyAlg{SignedKeyAlgEcdsaP256, SignedKeyAlgWebAuthnEs256} {
+		proof := sign(alg, testProofPurpose, testProofType)
+		if err := verifySigned(proof, testProofPurpose, testProofType, alg, p256Public, origins); err != nil {
+			t.Errorf("alg %d over its proof: %v", alg, err)
+		}
+		for _, position := range positions {
+			signed := sign(alg, position.purpose, position.signedType)
+			err := verifySigned(signed, position.purpose, position.signedType, alg, p256Public, origins)
+			if !errors.Is(err, ErrSignedKey) {
+				t.Errorf("alg %d as %s %s: %v", alg, position.purpose, position.signedType, err)
+			}
+		}
+		// and through VerifySigned, the release's own table, which a caller reaches
+		decision := sign(alg, "approval", SignedType_SIGNED_APPROVAL_DECISION)
+		err := VerifySigned(decision, "approval", SignedType_SIGNED_APPROVAL_DECISION, alg, p256Public)
+		if !errors.Is(err, ErrSignedKey) {
+			t.Errorf("alg %d, a decision through VerifySigned: %v", alg, err)
 		}
 	}
 }
@@ -437,21 +525,30 @@ func TestVerifySignedRefusesNilSigned(t *testing.T) {
 	}
 }
 
-// Every bit of the body and of the signature is covered, on both plain algorithms.
+// Every bit of the body and of the signature is covered, on both plain algorithms: Ed25519 over a statement, and
+// ecdsa-p256-sha256 over its KeyRegister's own proof, the one place it signs alone.
 func TestVerifySignedRefusesEveryBitFlip(t *testing.T) {
 	origins := testFixtureOrigins(t)
-	purpose := testPurpose
-	signedType := SignedType_SIGNED_BRIDGE_WITHDRAW
 	p256Key, p256Public := testP256Key(t)
 	cases := []struct {
-		alg       SignedKeyAlg
-		publicKey []byte
-		signed    *Signed
+		alg        SignedKeyAlg
+		publicKey  []byte
+		purpose    string
+		signedType SignedType
+		signed     *Signed
 	}{
-		{alg: SignedKeyAlgEd25519, publicKey: testEd25519Public(), signed: testSignEd25519(purpose, signedType, testBody)},
-		{alg: SignedKeyAlgEcdsaP256, publicKey: p256Public, signed: testSignP256(t, p256Key, purpose, signedType, testBody)},
+		{
+			alg: SignedKeyAlgEd25519, publicKey: testEd25519Public(), purpose: testPurpose,
+			signedType: SignedType_SIGNED_BRIDGE_WITHDRAW,
+			signed:     testSignEd25519(testPurpose, SignedType_SIGNED_BRIDGE_WITHDRAW, testBody),
+		},
+		{
+			alg: SignedKeyAlgEcdsaP256, publicKey: p256Public, purpose: testProofPurpose, signedType: testProofType,
+			signed: testSignP256(t, p256Key, testProofPurpose, testProofType, testBody),
+		},
 	}
 	for _, c := range cases {
+		purpose, signedType := c.purpose, c.signedType
 		if err := verifySigned(c.signed, purpose, signedType, c.alg, c.publicKey, origins); err != nil {
 			t.Fatalf("alg %d: %v", c.alg, err)
 		}
@@ -494,10 +591,11 @@ func TestVerifySignedRefusesAnotherKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a presence key's signature, over its KeyRegister's own proof, the one place it signs alone
 	err = VerifySigned(
-		testSignP256(t, p256Key, purpose, signedType, testBody),
-		purpose,
-		signedType,
+		testSignP256(t, p256Key, testProofPurpose, testProofType, testBody),
+		testProofPurpose,
+		testProofType,
 		SignedKeyAlgEcdsaP256,
 		otherP256Public,
 	)
@@ -523,11 +621,12 @@ func TestVerifySignedRefusesMalformedEd25519Keys(t *testing.T) {
 	}
 }
 
-// Anything but an uncompressed point on the curve is a refusal for both P-256 algorithms, before any signature runs.
+// Anything but an uncompressed point on the curve is a refusal for both P-256 algorithms, before any signature runs,
+// at the KeyRegister proof a presence key signs.
 func TestVerifySignedRefusesMalformedP256Keys(t *testing.T) {
 	origins := testFixtureOrigins(t)
-	purpose := testPurpose
-	signedType := SignedType_SIGNED_BRIDGE_WITHDRAW
+	purpose := testProofPurpose
+	signedType := testProofType
 	p256Key, p256Public := testP256Key(t)
 
 	compressed := elliptic.MarshalCompressed(elliptic.P256(), p256Key.X, p256Key.Y)
@@ -568,8 +667,8 @@ func TestVerifySignedRefusesUnknownAlg(t *testing.T) {
 
 // §16.6 fixes DER. A raw r || s, or DER with anything after it, is not a signature here.
 func TestVerifySignedRefusesNonDerEcdsaSignatures(t *testing.T) {
-	purpose := testPurpose
-	signedType := SignedType_SIGNED_BRIDGE_WITHDRAW
+	purpose := testProofPurpose
+	signedType := testProofType
 	p256Key, p256Public := testP256Key(t)
 	good := testSignP256(t, p256Key, purpose, signedType, testBody)
 
@@ -587,11 +686,12 @@ func TestVerifySignedRefusesNonDerEcdsaSignatures(t *testing.T) {
 }
 
 // §6.9's rule: evidence without its key_id only for a webauthn-es256 signer, and with it, a
-// countersignature, only beside an identity key's signature.
+// countersignature, only beside an identity key's signature. Every case signs at a KeyRegister's own proof, the one
+// position a presence key signs at alone (D-MCP-43), so each algorithm's evidence rule is in reach.
 func TestVerifySignedEvidenceMustFit(t *testing.T) {
 	origins := testFixtureOrigins(t)
-	purpose := testPurpose
-	signedType := SignedType_SIGNED_BRIDGE_WITHDRAW
+	purpose := testProofPurpose
+	signedType := testProofType
 	p256Key, p256Public := testP256Key(t)
 	ed25519Signed := func(evidence *WebAuthnEvidence) *Signed {
 		signed := testSignEd25519(purpose, signedType, testBody)
@@ -756,13 +856,14 @@ func TestVerifySignedLeavesCountersignatureUnchecked(t *testing.T) {
 	}
 }
 
-// Every clause of §16.6's per-use profile that needs no state, each spoiled before signing, so the
-// signature itself stays valid and only the clause can refuse it. The origin is one of them (QD-073): it
-// must equal a listed one exactly, and a refused origin names itself.
+// Every clause of §16.6's webauthn-es256 profile that needs no state, over a KeyRegister's own proof, the one
+// statement a presence key signs alone (D-MCP-43), each spoiled before signing, so the signature itself stays valid
+// and only the clause can refuse it. The origin is one of them (QD-073): it must equal a listed one exactly, and a
+// refused origin names itself.
 func TestVerifySignedWebAuthnProfile(t *testing.T) {
-	purpose := "approval"
-	signedType := SignedType_SIGNED_APPROVAL_DECISION
-	otherBytes := sha256.Sum256(SignedBytes(purpose, SignedType_SIGNED_APPROVAL_CANCEL, testBody))
+	purpose := testProofPurpose
+	signedType := testProofType
+	otherBytes := sha256.Sum256(SignedBytes(purpose, SignedType_SIGNED_KEY_REVOKE, testBody))
 	body := sha256.Sum256(testBody)
 	good := testGoodWebAuthnAssertion(t, purpose, signedType, testBody)
 	origins := testFixtureOrigins(t)
@@ -979,14 +1080,14 @@ func TestVerifySignedWebAuthnProfile(t *testing.T) {
 	}
 }
 
-// WebAuthn §6.1's fixed head is the rp id hash's 32 bytes, a flags byte and a 4-byte counter, and §16.6's caller reads
-// signCount at bytes 33 to 37, so 37 is the least that passes. The sizes are written here, not read from the constant
-// under test, and every assertion is validly signed, so only the size can refuse it. What follows the counter is
-// extension data, which nothing here reads.
+// WebAuthn §6.1's fixed head is the rp id hash's 32 bytes, a flags byte and a 4-byte counter, signCount at bytes 33 to
+// 37, so 37 is the least that passes, whether or not anything reads the count. The sizes are written here, not read
+// from the constant under test, and every assertion is validly signed, so only the size can refuse it. What follows
+// the counter is extension data, which nothing here reads.
 func TestVerifySignedWebAuthnAuthenticatorDataFloor(t *testing.T) {
 	origins := testFixtureOrigins(t)
-	purpose := "approval"
-	signedType := SignedType_SIGNED_APPROVAL_DECISION
+	purpose := testProofPurpose
+	signedType := testProofType
 	p256Key, p256Public := testP256Key(t)
 	signedOfSize := func(size int) *Signed {
 		assertion := testGoodWebAuthnAssertion(t, purpose, signedType, testBody)
@@ -1013,8 +1114,8 @@ func TestVerifySignedWebAuthnAuthenticatorDataFloor(t *testing.T) {
 // the challenge in it is what ties it to this statement.
 func TestVerifySignedWebAuthnEvidenceIsSigned(t *testing.T) {
 	origins := testFixtureOrigins(t)
-	purpose := "approval"
-	signedType := SignedType_SIGNED_APPROVAL_DECISION
+	purpose := testProofPurpose
+	signedType := testProofType
 	p256Key, p256Public := testP256Key(t)
 	signed := testGoodWebAuthnAssertion(t, purpose, signedType, testBody).sign(t, p256Key, purpose, signedType, testBody)
 
@@ -1036,17 +1137,17 @@ func TestVerifySignedWebAuthnEvidenceIsSigned(t *testing.T) {
 	}
 }
 
-// §6.9: WebAuthn's challenge is the SHA-256 of the signed bytes, so it covers the type. A statement
-// rewritten to another type carries a challenge for the wrong bytes.
+// §6.9: WebAuthn's challenge is the SHA-256 of the signed bytes, so it covers the type. An assertion an authenticator
+// made over another type's bytes under purpose key-proof, rewritten to a KeyRegister's proof, carries a challenge for
+// the wrong bytes.
 func TestVerifySignedWebAuthnChallengeCoversType(t *testing.T) {
 	origins := testFixtureOrigins(t)
-	purpose := "approval"
-	signedType := SignedType_SIGNED_APPROVAL_DECISION
-	otherType := SignedType_SIGNED_APPROVAL_CANCEL
+	purpose := testProofPurpose
+	signedType := SignedType_SIGNED_KEY_REVOKE
 	p256Key, p256Public := testP256Key(t)
 	signed := testGoodWebAuthnAssertion(t, purpose, signedType, testBody).sign(t, p256Key, purpose, signedType, testBody)
-	signed.Type = uint32(otherType)
-	err := verifySigned(signed, purpose, otherType, SignedKeyAlgWebAuthnEs256, p256Public, origins)
+	signed.Type = uint32(testProofType)
+	err := verifySigned(signed, purpose, testProofType, SignedKeyAlgWebAuthnEs256, p256Public, origins)
 	if !errors.Is(err, ErrSignedEvidence) {
 		t.Fatal(err)
 	}
@@ -1124,7 +1225,8 @@ func TestSignedBytesSha256FixedVector(t *testing.T) {
 // One RepoGrant written every way a relay can write it. Each form encodes apart and verifies, so a replay check
 // keyed on the hash of what arrived, §7.9's as written, takes each for a statement it has not seen, and a server
 // could carry the grant again after its RepoRevoke. The signed bytes' hash is the same for all of them, so a check
-// keyed on it refuses every one after the first.
+// keyed on it refuses every one after the first. ECDSA's (r, n - s) is one more form, which only a presence key's
+// signature has, so it is written of the one statement such a key signs alone, its KeyRegister's own proof (D-MCP-43).
 func TestSignedBytesSha256NamesEveryRewrittenSigned(t *testing.T) {
 	origins := testFixtureOrigins(t)
 	purpose := testOtherPurpose
@@ -1146,7 +1248,7 @@ func TestSignedBytesSha256NamesEveryRewrittenSigned(t *testing.T) {
 	otherIds := testSignEd25519(purpose, signedType, testBody)
 	otherIds.SignerId, otherIds.KeyId = otherIds.KeyId, otherIds.SignerId
 
-	p256Signed := testSignP256(t, p256Key, purpose, signedType, testBody)
+	p256Signed := testSignP256(t, p256Key, testProofPurpose, testProofType, testBody)
 	var rs struct{ R, S *big.Int }
 	if _, err := asn1.Unmarshal(p256Signed.Signature, &rs); err != nil {
 		t.Fatal(err)
@@ -1156,46 +1258,67 @@ func TestSignedBytesSha256NamesEveryRewrittenSigned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p256Other := &Signed{Body: testBody, Signature: otherSignature, Type: uint32(signedType)}
+	p256Other := &Signed{Body: testBody, Signature: otherSignature, Type: uint32(testProofType)}
 
-	cases := []struct {
+	type form struct {
 		name      string
 		encoded   []byte
 		alg       SignedKeyAlg
 		publicKey []byte
+	}
+	statements := []struct {
+		purpose    string
+		signedType SignedType
+		forms      []form
 	}{
-		{name: "as signed", encoded: plain, alg: SignedKeyAlgEd25519, publicKey: testEd25519Public()},
-		{name: "an unknown field", encoded: unknownField, alg: SignedKeyAlgEd25519, publicKey: testEd25519Public()},
-		{name: "the body twice", encoded: repeatedBody, alg: SignedKeyAlgEd25519, publicKey: testEd25519Public()},
 		{
-			name:      "a countersignature no row asks for",
-			encoded:   marshal(countersigned),
-			alg:       SignedKeyAlgEd25519,
-			publicKey: testEd25519Public(),
+			purpose:    purpose,
+			signedType: signedType,
+			forms: []form{
+				{name: "as signed", encoded: plain, alg: SignedKeyAlgEd25519, publicKey: testEd25519Public()},
+				{name: "an unknown field", encoded: unknownField, alg: SignedKeyAlgEd25519, publicKey: testEd25519Public()},
+				{name: "the body twice", encoded: repeatedBody, alg: SignedKeyAlgEd25519, publicKey: testEd25519Public()},
+				{
+					name:      "a countersignature no row asks for",
+					encoded:   marshal(countersigned),
+					alg:       SignedKeyAlgEd25519,
+					publicKey: testEd25519Public(),
+				},
+				{name: "other ids", encoded: marshal(otherIds), alg: SignedKeyAlgEd25519, publicKey: testEd25519Public()},
+			},
 		},
-		{name: "other ids", encoded: marshal(otherIds), alg: SignedKeyAlgEd25519, publicKey: testEd25519Public()},
-		{name: "ecdsa's (r, s)", encoded: marshal(p256Signed), alg: SignedKeyAlgEcdsaP256, publicKey: p256Public},
-		{name: "ecdsa's (r, n - s)", encoded: marshal(p256Other), alg: SignedKeyAlgEcdsaP256, publicKey: p256Public},
+		{
+			purpose:    testProofPurpose,
+			signedType: testProofType,
+			forms: []form{
+				{name: "ecdsa's (r, s)", encoded: marshal(p256Signed), alg: SignedKeyAlgEcdsaP256, publicKey: p256Public},
+				{name: "ecdsa's (r, n - s)", encoded: marshal(p256Other), alg: SignedKeyAlgEcdsaP256, publicKey: p256Public},
+			},
+		},
 	}
 
-	want := SignedBytesSha256(purpose, signedType, testBody)
-	encodingNames := map[[sha256.Size]byte]string{}
-	for _, c := range cases {
-		decoded := &Signed{}
-		if err := proto.Unmarshal(c.encoded, decoded); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if err := verifySigned(decoded, purpose, signedType, c.alg, c.publicKey, origins); err != nil {
-			t.Errorf("%s: %v", c.name, err)
-		}
-		// Two forms alike would prove less than this claims.
-		encoding := sha256.Sum256(c.encoded)
-		if other, ok := encodingNames[encoding]; ok {
-			t.Errorf("%s encodes as %s does", c.name, other)
-		}
-		encodingNames[encoding] = c.name
-		if got := SignedBytesSha256(purpose, SignedType(decoded.GetType()), decoded.GetBody()); got != want {
-			t.Errorf("%s: got %x, want %x", c.name, got, want)
+	for _, statement := range statements {
+		want := SignedBytesSha256(statement.purpose, statement.signedType, testBody)
+		encodingNames := map[[sha256.Size]byte]string{}
+		for _, c := range statement.forms {
+			decoded := &Signed{}
+			if err := proto.Unmarshal(c.encoded, decoded); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			err := verifySigned(decoded, statement.purpose, statement.signedType, c.alg, c.publicKey, origins)
+			if err != nil {
+				t.Errorf("%s: %v", c.name, err)
+			}
+			// Two forms alike would prove less than this claims.
+			encoding := sha256.Sum256(c.encoded)
+			if other, ok := encodingNames[encoding]; ok {
+				t.Errorf("%s encodes as %s does", c.name, other)
+			}
+			encodingNames[encoding] = c.name
+			got := SignedBytesSha256(statement.purpose, SignedType(decoded.GetType()), decoded.GetBody())
+			if got != want {
+				t.Errorf("%s: got %x, want %x", c.name, got, want)
+			}
 		}
 	}
 }
@@ -1475,8 +1598,25 @@ type testFuzzSeed struct {
 	want     error
 }
 
-// The statement every fuzz input is judged against.
+// The statement every fuzz input is judged against, under an identity key's algorithm.
 const testFuzzType = SignedType_SIGNED_BRIDGE_WITHDRAW
+
+// Where FuzzVerifySigned judges an input under each algorithm: a presence key's signature verifies only as its
+// KeyRegister's own proof (D-MCP-43), so its inputs are judged there, and every other algorithm's at testPurpose.
+func testFuzzPurpose(alg SignedKeyAlg) string {
+	if alg == SignedKeyAlgEcdsaP256 || alg == SignedKeyAlgWebAuthnEs256 {
+		return testProofPurpose
+	}
+	return testPurpose
+}
+
+// The one type each algorithm's fuzz input may verify as: a presence key's proof, and the fixed statement otherwise.
+func testFuzzVerifiedType(alg SignedKeyAlg) SignedType {
+	if testFuzzPurpose(alg) == testProofPurpose {
+		return testProofType
+	}
+	return testFuzzType
+}
 
 // The key FuzzVerifySigned verifies under for each algorithm, so each algorithm's checks are in reach of an input.
 func testFuzzPublicKeys(t testing.TB) map[SignedKeyAlg][]byte {
@@ -1489,7 +1629,8 @@ func testFuzzPublicKeys(t testing.TB) map[SignedKeyAlg][]byte {
 }
 
 // A statement that verifies on each algorithm, and one that stops at each kind of check after it, so the corpus starts
-// past every branch rather than hoping a mutation finds a valid signature.
+// past every branch rather than hoping a mutation finds a valid signature. A presence key's seeds sign its KeyRegister's
+// own proof, where testFuzzPurpose judges them, and one of each signs another statement, which is refused unread.
 func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 	purpose := testPurpose
 	p256Key, _ := testP256Key(t)
@@ -1501,26 +1642,33 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 		return encoded
 	}
 	ed25519Good := marshal(testSignEd25519(purpose, testFuzzType, testBody))
+	ed25519Proof := marshal(testSignEd25519(testProofPurpose, testProofType, testBody))
 	countersigned := testSignEd25519(purpose, testFuzzType, testBody)
 	countersigned.Webauthn = &WebAuthnEvidence{KeyId: []byte("synthetic-presence-key")}
 
-	p256Signed := testSignP256(t, p256Key, purpose, testFuzzType, testBody)
+	p256Signed := testSignP256(t, p256Key, testProofPurpose, testProofType, testBody)
 	p256Good := marshal(p256Signed)
 	p256Signed.Signature[len(p256Signed.Signature)-1] ^= 0x01
 	p256Spoiled := marshal(p256Signed)
+	p256Statement := marshal(testSignP256(t, p256Key, testProofPurpose, testFuzzType, testBody))
 
 	webAuthn := func(mutate func(assertion *testWebAuthnAssertion)) []byte {
-		assertion := testGoodWebAuthnAssertion(t, purpose, testFuzzType, testBody)
+		assertion := testGoodWebAuthnAssertion(t, testProofPurpose, testProofType, testBody)
 		if mutate != nil {
 			mutate(assertion)
 		}
-		return marshal(assertion.sign(t, p256Key, purpose, testFuzzType, testBody))
+		return marshal(assertion.sign(t, p256Key, testProofPurpose, testProofType, testBody))
 	}
 	webAuthnGood := webAuthn(nil)
+	webAuthnStatement := marshal(
+		testGoodWebAuthnAssertion(t, testProofPurpose, testFuzzType, testBody).
+			sign(t, p256Key, testProofPurpose, testFuzzType, testBody),
+	)
 	withAssertion := testSignEd25519(purpose, testFuzzType, testBody)
 	withAssertion.Webauthn = &WebAuthnEvidence{AuthenticatorData: []byte("not an assertion")}
 	webAuthnEvidence := func(mutate func(evidence *WebAuthnEvidence)) []byte {
-		signed := testGoodWebAuthnAssertion(t, purpose, testFuzzType, testBody).sign(t, p256Key, purpose, testFuzzType, testBody)
+		signed := testGoodWebAuthnAssertion(t, testProofPurpose, testProofType, testBody).
+			sign(t, p256Key, testProofPurpose, testProofType, testBody)
 		mutate(signed.Webauthn)
 		return marshal(signed)
 	}
@@ -1551,38 +1699,52 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 		{name: "no algorithm", encoded: ed25519Good, expected: testFuzzType, want: ErrSignedKey},
 		{
 			name:     "ed25519 as ecdsa",
-			encoded:  ed25519Good,
-			expected: testFuzzType,
+			encoded:  ed25519Proof,
+			expected: testProofType,
 			alg:      SignedKeyAlgEcdsaP256,
 			want:     ErrSignedSignature,
 		},
 		{
 			name:     "ed25519 as webauthn",
-			encoded:  ed25519Good,
-			expected: testFuzzType,
+			encoded:  ed25519Proof,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
-		{name: "ecdsa", encoded: p256Good, expected: testFuzzType, alg: SignedKeyAlgEcdsaP256},
+		{name: "ecdsa", encoded: p256Good, expected: testProofType, alg: SignedKeyAlgEcdsaP256},
 		{
 			name:     "ecdsa, spoiled",
 			encoded:  p256Spoiled,
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgEcdsaP256,
 			want:     ErrSignedSignature,
 		},
 		{
+			name:     "ecdsa over a statement",
+			encoded:  p256Statement,
+			expected: testFuzzType,
+			alg:      SignedKeyAlgEcdsaP256,
+			want:     ErrSignedKey,
+		},
+		{
 			name:     "ecdsa as ed25519",
 			encoded:  p256Good,
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgEd25519,
 			want:     ErrSignedSignature,
 		},
-		{name: "webauthn", encoded: webAuthnGood, expected: testFuzzType, alg: SignedKeyAlgWebAuthnEs256},
+		{name: "webauthn", encoded: webAuthnGood, expected: testProofType, alg: SignedKeyAlgWebAuthnEs256},
+		{
+			name:     "webauthn over a statement",
+			encoded:  webAuthnStatement,
+			expected: testFuzzType,
+			alg:      SignedKeyAlgWebAuthnEs256,
+			want:     ErrSignedKey,
+		},
 		{
 			name:     "webauthn as ecdsa",
 			encoded:  webAuthnGood,
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgEcdsaP256,
 			want:     ErrSignedEvidence,
 		},
@@ -1591,7 +1753,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthnEvidence(func(evidence *WebAuthnEvidence) {
 				evidence.KeyId = []byte("synthetic-presence-key")
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1600,7 +1762,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthnEvidence(func(evidence *WebAuthnEvidence) {
 				evidence.ActSize = 1
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1611,7 +1773,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 					return authenticatorData[:len(authenticatorData)-1]
 				}
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1620,7 +1782,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthn(func(assertion *testWebAuthnAssertion) {
 				assertion.rpId = "rp.example"
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1629,7 +1791,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthn(func(assertion *testWebAuthnAssertion) {
 				assertion.flags = webAuthnFlagUserPresent
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1638,7 +1800,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthn(func(assertion *testWebAuthnAssertion) {
 				assertion.clientDataJson = []byte(`{"type":"webauthn.get"`)
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1647,7 +1809,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthn(func(assertion *testWebAuthnAssertion) {
 				assertion.clientType = "webauthn.create"
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1656,7 +1818,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthn(func(assertion *testWebAuthnAssertion) {
 				assertion.challenge = "c3ludGhldGlj"
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1665,7 +1827,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthn(func(assertion *testWebAuthnAssertion) {
 				assertion.origin = testDebugBuildOrigin()
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedEvidence,
 		},
@@ -1674,7 +1836,7 @@ func testFuzzSeeds(t testing.TB) []testFuzzSeed {
 			encoded: webAuthn(func(assertion *testWebAuthnAssertion) {
 				assertion.signSignedBytes = true
 			}),
-			expected: testFuzzType,
+			expected: testProofType,
 			alg:      SignedKeyAlgWebAuthnEs256,
 			want:     ErrSignedSignature,
 		},
@@ -1691,7 +1853,7 @@ func TestFuzzSeedsReachEveryCheck(t *testing.T) {
 		if err := proto.Unmarshal(seed.encoded, signed); err != nil {
 			t.Fatalf("%s: %v", seed.name, err)
 		}
-		err := verifySigned(signed, testPurpose, seed.expected, seed.alg, publicKeys[seed.alg], origins)
+		err := verifySigned(signed, testFuzzPurpose(seed.alg), seed.expected, seed.alg, publicKeys[seed.alg], origins)
 		if !errors.Is(err, seed.want) {
 			t.Errorf("%s: got %v, want %v", seed.name, err, seed.want)
 		}
@@ -1699,7 +1861,8 @@ func TestFuzzSeedsReachEveryCheck(t *testing.T) {
 }
 
 // Decoding and verifying are total on arbitrary input under every algorithm, and only the fixed statement's own bytes
-// pass: whatever a mutation does to a Signed, a nil result means the body and type are the ones that were signed.
+// pass: whatever a mutation does to a Signed, a nil result means the body and type are the ones that were signed, a
+// presence key's being its KeyRegister's own proof, and no presence key's signature passes at any other purpose.
 func FuzzVerifySigned(f *testing.F) {
 	origins := testFixtureOrigins(f)
 	seeds := testFuzzSeeds(f)
@@ -1718,14 +1881,20 @@ func FuzzVerifySigned(f *testing.F) {
 		}
 		expectedType := SignedType(expected)
 		keyAlg := SignedKeyAlg(alg)
+		purpose := testFuzzPurpose(keyAlg)
 		// A key record is input too, so this must not panic, whatever it answers: an input may hold its own key.
-		_ = verifySigned(signed, testPurpose, expectedType, keyAlg, signed.GetKeyId(), origins)
+		_ = verifySigned(signed, purpose, expectedType, keyAlg, signed.GetKeyId(), origins)
 
-		err := verifySigned(signed, testPurpose, expectedType, keyAlg, publicKeys[keyAlg], origins)
+		if keyAlg == SignedKeyAlgEcdsaP256 || keyAlg == SignedKeyAlgWebAuthnEs256 {
+			if verifySigned(signed, testPurpose, expectedType, keyAlg, publicKeys[keyAlg], origins) == nil {
+				t.Fatalf("a presence key's signature verified as type %d under %q", expected, testPurpose)
+			}
+		}
+		err := verifySigned(signed, purpose, expectedType, keyAlg, publicKeys[keyAlg], origins)
 		if err != nil {
 			return
 		}
-		if expectedType != testFuzzType || !bytes.Equal(signed.GetBody(), testBody) {
+		if expectedType != testFuzzVerifiedType(keyAlg) || !bytes.Equal(signed.GetBody(), testBody) {
 			t.Fatalf("verified type %d with body %x", expected, signed.GetBody())
 		}
 	})
