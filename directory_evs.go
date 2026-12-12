@@ -318,7 +318,7 @@ func (self *DirectoryEvsCards) chainAt(ctx context.Context, repoId Id, refId Id,
 		return pin.Chain, nil
 	}
 	start := EvsChainStart(repoId, refId)
-	walked, err := self.client.verifier.walkRange(ctx, repoId, refId, 0, start, version, evsKeepChanges)
+	walked, err := self.client.verifier.walkRange(ctx, repoId, refId, 0, start, version)
 	if err != nil {
 		return [sha256.Size]byte{}, recordEvsRefusal(err)
 	}

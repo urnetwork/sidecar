@@ -237,7 +237,7 @@ func (self *EvsRepo) standingDeposits(ctx context.Context, depositorId Id) ([]*e
 				return nil, fmt.Errorf("%w: a deposit cursor's chain", ErrSidecarStoreFailed)
 			}
 		}
-		walked, err := self.client.verifier.walkRange(ctx, self.repoId, refId, cursor.Version, chain, head.Version, evsKeepChanges)
+		walked, err := self.client.verifier.walkRange(ctx, self.repoId, refId, cursor.Version, chain, head.Version)
 		if err != nil {
 			return nil, err
 		}

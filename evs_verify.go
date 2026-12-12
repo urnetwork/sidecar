@@ -925,12 +925,19 @@ func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead,
 // fromChain, as a replaying reader walks them: what §16.8's stream chains and §7.9's config replay call. The caller
 // compares the last statement's Chain with the C it expects at throughVersion, and pins as it decides.
 func (self *EvsVerifier) Walk(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, error) {
-	return self.walkRange(ctx, repoId, refId, fromVersion, fromChain, throughVersion, evsKeepEnvelopes)
+	if throughVersion <= fromVersion {
+		return nil, nil
+	}
+	statements, err := self.client.readLog(ctx, repoId, refId, fromVersion+1, throughVersion)
+	if err != nil {
+		return nil, err
+	}
+	return self.walk(ctx, repoId, refId, fromVersion, fromChain, statements, throughVersion)
 }
 
-// Verify a paged range through a private sealed transcript. A caller using only the checked pushes,
-// changes and chains can drop each signed envelope as soon as its signature passes.
-func (self *EvsVerifier) walkRange(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64, retain evsWalkRetention) ([]*EvsVerifiedStatement, error) {
+// Private witness, chain and deposit checks need only the checked pushes, changes and chains.
+// Public Walk already returns every envelope and does not depend on scratch being writable.
+func (self *EvsVerifier) walkRange(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, error) {
 	if throughVersion <= fromVersion {
 		return nil, nil
 	}
@@ -942,7 +949,7 @@ func (self *EvsVerifier) walkRange(ctx context.Context, repoId Id, refId Id, fro
 	defer self.client.closeLogTranscript(blob)
 	cursor := newEvsLogCursor(blob)
 	defer cursor.reader.Close()
-	input := &evsWalkInput{ctx: ctx, cursor: cursor, retain: retain}
+	input := &evsWalkInput{ctx: ctx, cursor: cursor, retain: evsKeepChanges}
 	return self.walkInput(ctx, repoId, refId, fromVersion, fromChain, input, throughVersion)
 }
 

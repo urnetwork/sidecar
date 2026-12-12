@@ -401,3 +401,46 @@ func TestEvsLogTranscriptSinglePathGapAndDrop(t *testing.T) {
 		}
 	}
 }
+
+// Simulate a full scratch store without affecting the pin store or transport.
+type evsLogNoScratch struct {
+	SidecarStore
+	attempts int
+}
+
+func (self *evsLogNoScratch) Create(name string) (SidecarStoreWriter, error) {
+	self.attempts++
+	return nil, ErrSidecarStoreFailed
+}
+
+// Public Walk necessarily returns both complete forms. It can still run when the sealed scratch
+// area is unavailable. A private transcript failure must withhold the witness and preserve its pin.
+func TestEvsLogTranscriptPublicResultsWithoutScratch(t *testing.T) {
+	world := newEvsTestWorld(t)
+	for i := range 3 {
+		world.push(&evsTestChange{path: fmt.Sprint("file", i), content: []byte("one")})
+	}
+	client := world.reader(t, evsTestId("reader")).client
+	blocked := &evsLogNoScratch{SidecarStore: blobStoreOf(client.args.Store)}
+	client.args.Store = blocked
+	client.settings.LogRequestStatementCount = 1
+	version, chain := world.head()
+	start := EvsChainStart(world.repoId, world.refId)
+	walked, err := client.verifier.Walk(t.Context(), world.repoId, world.refId, 0, start, version)
+	if err != nil || len(walked) != 3 || blocked.attempts != 0 {
+		t.Fatalf("walk, %d statements, %d scratch attempts, error %v", len(walked), blocked.attempts, err)
+	}
+	for i, held := range walked {
+		if !bytes.Equal(held.Statement.Bytes, world.commits[i].statement) || held.Statement.Verify(world.signer.publicKey()) != nil {
+			t.Fatalf("changed public statement at %d", held.Version)
+		}
+	}
+	through := &protocol.RefHead{RepoId: world.repoId.Bytes(), RefId: world.refId.Bytes(), Version: version, Chain: chain[:]}
+	if result, err := client.CatchUpRef(t.Context(), through); result != HeadCheckCatchUpUnserved ||
+		!errors.Is(err, ErrSidecarStoreFailed) || blocked.attempts == 0 {
+		t.Fatalf("private transcript, result %v, %d scratch attempts, error %v", result, blocked.attempts, err)
+	}
+	if _, held, err := client.pins.Pin(world.repoId, world.refId); held || err != nil {
+		t.Fatalf("witness advanced a pin on scratch failure, error %v", err)
+	}
+}
