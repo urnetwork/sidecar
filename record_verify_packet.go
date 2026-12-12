@@ -19,9 +19,10 @@
 //	5 content    each content Opening's own header verifies, its entry_id and body_commitment equal a ContentRef's,
 //	             and its body reads as its version says
 //	6 approval   approval: its request parses. approval_decision: VerifySigned(approval, SIGNED_APPROVAL_DECISION)
-//	             under a key in keys; beside its approval entry, request_sha256 is SHA-256 of that body and
-//	             payload_sha256 of its canonical_action. Both from the kind's message as its version gives it, and
-//	             an opened one that is not read fails
+//	             under its device's identity key. An opened presence decision fails because the packet cannot
+//	             verify its countersignature (D-MCP-43). Beside its approval entry, request_sha256 is SHA-256 of
+//	             that body and payload_sha256 of its canonical_action. Both from the kind's message as its version
+//	             gives it, and an opened one that is not read fails
 //	7 ssh        not checked: the owner dropped SSHSIGs from v0 (plan-MCP-risk-classifier#1), so an sshsig field is
 //	             ignored and never trusted, and asking for the check is refused rather than passed
 //	8 report     for each entry what passed, and each key's label marked as the team's statement
@@ -488,12 +489,16 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 				failEntry("entry %s: its decision does not parse", reportEntry.EntryId)
 				continue
 			}
-			key := recordDisclosedKeyFor(packet.GetKeys(), decision.Signed)
-			if key == nil {
-				failEntry("entry %s: the packet states no key for its decision's signer", reportEntry.EntryId)
+			if err := recordDisclosureDecisionKey(decision); err != nil {
+				failEntry("entry %s: %v", reportEntry.EntryId, err)
 				continue
 			}
-			if err := decision.Verify(bridge.SignedKeyAlg(key.GetAlg()), key.GetPublicKey()); err != nil {
+			key := recordDisclosedKeyFor(packet.GetKeys(), decision.Signed)
+			if key == nil || bridge.SignedKeyAlg(key.GetAlg()) != bridge.SignedKeyAlgSigning {
+				failEntry("entry %s: the packet states no identity key for its decision's signer", reportEntry.EntryId)
+				continue
+			}
+			if err := decision.Verify(bridge.SignedKeyAlgSigning, key.GetPublicKey()); err != nil {
 				failEntry("entry %s: its decision's signature does not verify", reportEntry.EntryId)
 				continue
 			}

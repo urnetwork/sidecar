@@ -9,17 +9,22 @@
 // In §16.6's order, each refusal a SpendRefusal with its code:
 //
 //	forked     P is a projection the spender knows forked (AD3), checked first
-//	signer     d's signer resolves to a key P holds for d.channel: device, the identity key of signer_id, a sidecar
-//	           and not s; presence, the presence key key_id names, registered to d.approver_member_id; harness and
-//	           auto, s's own identity key
+//	signer     d's signer resolves to the identity key P holds for signer_id on every channel, a sidecar's and never a
+//	           presence key's (D-MCP-43): device, a sidecar other than s; harness and auto, s's own; presence, any
+//	           sidecar, s included
 //	signature  d verifies over its bytes as received, never a re-marshal (§6.9, SIGNED_APPROVAL_DECISION, purpose
-//	           approval), a presence key by its §16.6 profile with no counter
+//	           approval), the identity key's double signature first; for presence, then the countersignature beside it
+//	           of the presence key its evidence's key_id names, registered to d.approver_member_id and live at P, over
+//	           the signer's act (VerifyPresenceCountersignature; owner decision 821's answer 2), so a presence key's
+//	           signature alone decides nothing
 //	verdict    d.decision is approve
 //	signer     the signer fits d.channel: device, an approval-capable device of d.approver_member_id other than s;
 //	           harness, s itself, an approval-capable device of that member, since harness_ok's requester is the
-//	           approver's own untagged consented sidecar and a read_only one signs no decision; presence, the key
-//	           above; auto, s itself, auto_capable for that member (DESIGN-COMPUTE §16.6), which only a state that
-//	           answers SpendAutoState can say. A harness decision's other conditions, taint included, are the signing
+//	           approver's own untagged consented sidecar and a read_only one signs no decision; presence, an
+//	           approval-capable device of that member, s included, the countersignature showing only that a person
+//	           was there, so a presence decision decides what its signing device may and nothing more; auto, s
+//	           itself, auto_capable for that member (DESIGN-COMPUTE §16.6), which only a state that answers
+//	           SpendAutoState can say. A harness decision's other conditions, taint included, are the signing
 //	           daemon's, which no gate sees, so nothing here re-derives them
 //	auto       channel 4's own rules (approval_compute_auto.go): d at version 3; a at version 5 of kinds 23 to 27,
 //	           field 70 saying basis taint and naming no rule, no requests rule naming it. That its request was filed
@@ -51,9 +56,9 @@
 // A gate adds the field comparison (SpendableAtGate): a carries only fields its kind's server column lets a server path
 // see (QD-064), and those equal the gate's own request.
 //
-// A presence decision's signCount is never compared here, as a gate's and a reader's never are: a decision is spent
-// many times over (its uses, its retries, each reader's check), so the spending daemon compares the count once, when
-// the decision arrives (MCP-M3-05), with its PresenceCounter.
+// A presence decision's countersignature compares no signCount, here or anywhere (§16.6's countersign row): each
+// statement carries its own nonce, and a decision is spent many times over (its uses, its retries, each reader's
+// check).
 //
 // Nothing here creates, derives or unwraps a key, and nothing linearizes, so nothing calls testHookSecret or
 // testHookBarrier. Package-level functions are safe for concurrent use, and so is a SpendCheck. On every leg but the
@@ -331,37 +336,13 @@ func spendCheckInputs(decision *StoredApprovalDecision, input *SpendInput, state
 // spendable's steps before "under P": signer, signature, verdict, requester, payload, template, expiry and pin.
 func spendDecision(decision *StoredApprovalDecision, input *SpendInput, state SpendState, skew time.Duration) *SpendRefusal {
 	body := decision.Decision
-	signed := decision.Signed
 	approver := recordIdOf(body.GetApproverMemberId())
 	channel := protocol.ApprovalChannel(body.GetChannel())
 
-	// the signer's key, by channel, then the signature over the bytes as received
-	var signerId Id
-	switch channel {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
-		protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
-		id, err := IdFromBytes(signed.GetSignerId())
-		if err != nil || len(signed.GetKeyId()) != 0 {
-			return spendRefuse(SpendRefusalSigner, errors.New("no sidecar's identity key signs it"))
-		}
-		signerId = id
-		identityKey := state.IdentityKey(signerId)
-		if identityKey == nil {
-			return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s has no identity key at P", signerId))
-		}
-		if err := decision.Verify(bridge.SignedKeyAlgSigning, identityKey); err != nil {
-			return spendRefuse(SpendRefusalSignature, err)
-		}
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-		key := state.PresenceKey(signed.GetKeyId(), approver)
-		if key == nil {
-			return spendRefuse(SpendRefusalSigner, fmt.Errorf("no live presence key of member %s under its key_id", approver))
-		}
-		if err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key, nil); err != nil {
-			return spendRefuse(SpendRefusalSignature, err)
-		}
-	default:
-		return spendRefuse(SpendRefusalSigner, fmt.Errorf("channel %d", body.GetChannel()))
+	// the signer's identity key, then the signatures over the bytes as received
+	signerId, refusal := spendDecisionSigner(decision, state)
+	if refusal != nil {
+		return refusal
 	}
 	if protocol.ApprovalVerdict(body.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 		return spendRefuse(SpendRefusalVerdict, nil)
@@ -380,6 +361,11 @@ func spendDecision(decision *StoredApprovalDecision, input *SpendInput, state Sp
 		if signerId != input.Spender {
 			return spendRefuse(SpendRefusalSigner, errors.New("a harness decision another sidecar signed"))
 		}
+		if !state.ApprovalCapable(signerId, approver) {
+			return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s is no approval-capable device of member %s", signerId, approver))
+		}
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+		// the countersignature adds that a person was there, never what the device may decide (D-MCP-43)
 		if !state.ApprovalCapable(signerId, approver) {
 			return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s is no approval-capable device of member %s", signerId, approver))
 		}
@@ -458,9 +444,10 @@ func spendUnderRuleAt(decision *StoredApprovalDecision, rule SpendRule, action *
 
 // The ApprovalCancel a server gate (POST /approval/cancel) or the requesting daemon takes for decision (§16.6's cancel
 // row): the decision verifies under its signer as the spend check resolves it, and the cancel is §6.9's Signed of type
-// SIGNED_APPROVAL_CANCEL under purpose approval, naming the decision's approval_id, signed by its approver, an
-// approval-capable device of d.approver_member_id at P or a presence key registered to that member. A cancel only takes
-// uses away, so neither expiry, the pin nor the approver's eligibility bars one. nil, or a *SpendRefusal.
+// SIGNED_APPROVAL_CANCEL under purpose approval, naming the decision's approval_id, signed by its approver, the
+// identity key of an approval-capable device of d.approver_member_id at P. A presence key signs no cancel (D-MCP-43),
+// and a countersignature beside one is ignored. A cancel only takes uses away, so neither expiry, the pin nor the
+// approver's eligibility bars one. nil, or a *SpendRefusal.
 func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision, state SpendState) error {
 	if cancel == nil || decision == nil || decision.Decision == nil || decision.Signed == nil || state == nil {
 		return spendRefuse(SpendRefusalState, errors.New("nothing to judge"))
@@ -479,18 +466,9 @@ func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision
 		return spendRefuse(SpendRefusalCancel, errors.New("a cancel of another approval"))
 	}
 	approver := recordIdOf(decision.Decision.GetApproverMemberId())
-	if len(cancel.GetKeyId()) != 0 {
-		key := state.PresenceKey(cancel.GetKeyId(), approver)
-		if key == nil {
-			return spendRefuse(SpendRefusalSigner, fmt.Errorf("no live presence key of member %s under its key_id", approver))
-		}
-		if err := VerifyPresenceUse(cancel, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, key, nil); err != nil {
-			return spendRefuse(SpendRefusalSignature, err)
-		}
-		return nil
-	}
 	signerId, err := IdFromBytes(cancel.GetSignerId())
-	if err != nil {
+	if err != nil || len(cancel.GetKeyId()) != 0 {
+		// a presence key's signature alone, among others, cancels nothing (D-MCP-43)
 		return spendRefuse(SpendRefusalSigner, errors.New("no sidecar's identity key signs the cancel"))
 	}
 	if !state.ApprovalCapable(signerId, approver) {
@@ -506,36 +484,51 @@ func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision
 	return nil
 }
 
-// That a decision verifies under the key its channel names, as spendDecision resolves it, nothing more: a channel-4
+// That a decision verifies under the keys its channel names, as spendDecision resolves them, nothing more: a channel-4
 // decision under its signer's identity key, so the person's device may cancel one, which only takes uses away.
 func spendVerifyDecision(decision *StoredApprovalDecision, state SpendState) *SpendRefusal {
+	_, refusal := spendDecisionSigner(decision, state)
+	return refusal
+}
+
+// The sidecar that signed a decision, once its signatures verify as its channel names them: on every channel the
+// identity key P admits for signer_id, a double signature over the bytes as received, checked first; for presence,
+// then the countersignature beside it of the presence key its evidence's key_id names, registered to
+// d.approver_member_id and live at P, over that signer's act, as VerifyPresenceSigned reads the two (D-MCP-43, owner
+// decision 821's answer 2). A Signed that carries a key_id is a presence key's own signature, which decides nothing
+// alone. Whether the signer fits the channel is the caller's. The *SpendRefusal of the step that failed, or nil.
+func spendDecisionSigner(decision *StoredApprovalDecision, state SpendState) (Id, *SpendRefusal) {
 	signed := decision.Signed
-	switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
+	channel := protocol.ApprovalChannel(decision.Decision.GetChannel())
+	switch channel {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
-		protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
-		signerId, err := IdFromBytes(signed.GetSignerId())
-		if err != nil || len(signed.GetKeyId()) != 0 {
-			return spendRefuse(SpendRefusalSigner, errors.New("no sidecar's identity key signs it"))
-		}
-		identityKey := state.IdentityKey(signerId)
-		if identityKey == nil {
-			return spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s has no identity key at P", signerId))
-		}
-		if err := decision.Verify(bridge.SignedKeyAlgSigning, identityKey); err != nil {
-			return spendRefuse(SpendRefusalSignature, err)
-		}
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-		key := state.PresenceKey(signed.GetKeyId(), recordIdOf(decision.Decision.GetApproverMemberId()))
-		if key == nil {
-			return spendRefuse(SpendRefusalSigner, errors.New("no live presence key of the approver under its key_id"))
-		}
-		if err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key, nil); err != nil {
-			return spendRefuse(SpendRefusalSignature, err)
-		}
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 	default:
-		return spendRefuse(SpendRefusalSigner, fmt.Errorf("channel %d", decision.Decision.GetChannel()))
+		return Id{}, spendRefuse(SpendRefusalSigner, fmt.Errorf("channel %d", decision.Decision.GetChannel()))
 	}
-	return nil
+	signerId, err := IdFromBytes(signed.GetSignerId())
+	if err != nil || len(signed.GetKeyId()) != 0 {
+		return Id{}, spendRefuse(SpendRefusalSigner, errors.New("no sidecar's identity key signs it"))
+	}
+	identityKey := state.IdentityKey(signerId)
+	if identityKey == nil {
+		return Id{}, spendRefuse(SpendRefusalSigner, fmt.Errorf("sidecar %s has no identity key at P", signerId))
+	}
+	if err := decision.Verify(bridge.SignedKeyAlgSigning, identityKey); err != nil {
+		return Id{}, spendRefuse(SpendRefusalSignature, err)
+	}
+	if channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
+		return signerId, nil
+	}
+	approver := recordIdOf(decision.Decision.GetApproverMemberId())
+	key := state.PresenceKey(signed.GetWebauthn().GetKeyId(), approver)
+	if key == nil {
+		return Id{}, spendRefuse(SpendRefusalSigner, fmt.Errorf("no live presence key of member %s countersigns it", approver))
+	}
+	if err := VerifyPresenceCountersignature(signed, ApprovalPurpose, key); err != nil {
+		return Id{}, spendRefuse(SpendRefusalSignature, err)
+	}
+	return signerId, nil
 }
 
 // What a server gate's own request shows of the action it acts on, which the action's fields must equal (§16.6's gate

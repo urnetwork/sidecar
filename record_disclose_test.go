@@ -25,6 +25,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -57,6 +58,9 @@ type testDiscloseOptions struct {
 	agentId *sidecar.Id
 	// Runs on the member's device before its record opens, to bind a signer for its agents' entries.
 	prepareMember func(member *testRecordDevice)
+	// The decision claims presence. A nil key leaves the device's signature alone.
+	presence    bool
+	presenceKey *sidecartest.FixturePresenceKey
 }
 
 func newTestDiscloseWorldWith(t *testing.T, options *testDiscloseOptions, witnesses ...*testLogWitness) *testDiscloseWorld {
@@ -79,6 +83,11 @@ func newTestDiscloseWorldWith(t *testing.T, options *testDiscloseOptions, witnes
 
 	request := testRecordParsedRequest(t, world.approvalRequest(world.member, testRecordDnsSet(t, "198.51.100.7").Bytes, "set the app's address", nil))
 	world.approvalId = request.ApprovalId()
+	channel := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
+	if options.presence {
+		channel = protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE
+	}
+	decision := world.member.decideOn(request, channel, options.presenceKey)
 	payload := request.Action.PayloadSha256()
 	effectKey := sidecar.ApprovalEffectKey(request.ApprovalId(), request.Action.ActionId(request.ApprovalId()))
 	sha := bytes.Repeat([]byte{0x42}, sha256.Size)
@@ -91,7 +100,7 @@ func newTestDiscloseWorldWith(t *testing.T, options *testDiscloseOptions, witnes
 			Paths: []*protocol.ChangedPath{{Path: "internal/limiter.go", BeforeSha256: sha, AfterSha256: sha, Attribution: 1}},
 		}},
 		{Kind: sidecar.RecordKindApproval, Source: sidecar.RecordSourceObserved, RunId: &world.runId, StoredBody: request.Bytes},
-		{Kind: sidecar.RecordKindApprovalDecision, Source: sidecar.RecordSourceApprover, NoSession: true, StoredBody: world.member.decide(request)},
+		{Kind: sidecar.RecordKindApprovalDecision, Source: sidecar.RecordSourceApprover, NoSession: true, StoredBody: decision},
 		{Kind: sidecar.RecordKindApprovalUse, Source: sidecar.RecordSourceObserved, RunId: &world.runId, Body: &protocol.ApprovalUseBody{
 			ApprovalId: request.Request.GetApprovalId(), PayloadSha256: payload[:], EffectKey: effectKey[:], State: 1,
 		}},
@@ -310,6 +319,68 @@ func TestRecordDiscloseDecisionProfileKeepsTheRequestClosed(t *testing.T) {
 	for _, entry := range report.Entries {
 		if entry.Opened != (entry.Kind == sidecar.RecordKindApprovalDecision) {
 			t.Errorf("a %s entry opened: %t", entry.Kind, entry.Opened)
+		}
+	}
+}
+
+// A presence decision needs more than the device's signature (D-MCP-43). The sender cannot yet state its registered
+// presence key. Even a packet made directly from the log must fail the offline approval step.
+func TestRecordDisclosePresenceDecisionNeedsItsRegisteredKey(t *testing.T) {
+	for _, countersigned := range []bool{false, true} {
+		options := &testDiscloseOptions{presence: true}
+		if countersigned {
+			options.presenceKey = sidecartest.NewFixturePresenceKey("disclosure", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+		}
+		world := newTestDiscloseWorldWith(t, options)
+		disclosed, err := world.adminRecord.Disclosure().Disclose(t.Context(), world.approvalArgs())
+		if !errors.Is(err, sidecar.ErrRecordDisclosureKey) || disclosed != nil || len(world.entriesOf(sidecar.RecordKindDisclosure)) != 0 {
+			t.Fatalf("countersigned %t, expected a refusal with no packet or disclosure entry, got %v", countersigned, err)
+		}
+
+		entries := world.entriesOf(sidecar.RecordKindApprovalDecision)
+		if len(entries) != 1 {
+			t.Fatalf("got %d decisions", len(entries))
+		}
+		entry := entries[0]
+		decision, err := sidecar.ParseStoredApprovalDecision(entry.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity := sidecartest.IdentityPublicKeyOf(world.member.key)
+		if err := decision.Verify(bridge.SignedKeyAlgSigning, identity); err != nil {
+			t.Fatal(err)
+		}
+		if len(decision.Signed.GetKeyId()) != 0 || (decision.Signed.GetWebauthn() != nil) != countersigned {
+			t.Fatalf("unexpected evidence for countersigned %t", countersigned)
+		}
+		if countersigned {
+			row := options.presenceKey.KeyRow(world.memberId.Bytes(), world.member.sidecarId.Bytes(), 1)
+			if err := sidecar.VerifyPresenceCountersignature(decision.Signed, sidecar.ApprovalPurpose, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		proof, err := world.adminRecord.Log().Proof(world.teamRecordId, entry.Leaf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		packet := &protocol.DisclosurePacket{
+			Version: sidecar.RecordDisclosurePacketVersion, LogId: world.teamRecordId.Bytes(), Origin: sidecar.RecordLogOrigin(world.teamRecordId),
+			Checkpoints: [][]byte{proof.Checkpoint},
+			Entries: []*protocol.DisclosedEntry{{
+				Opening:   &protocol.Opening{Header: entry.SignedBytes, Salt: entry.Salt, Body: entry.CommittedBody()},
+				LeafIndex: proof.LeafIndex, InclusionPath: proof.InclusionPath,
+			}},
+			Keys: []*protocol.DisclosedKey{{
+				SidecarId: world.member.sidecarId.Bytes(), Alg: uint32(bridge.SignedKeyAlgSigning), PublicKey: identity,
+			}},
+		}
+		args := &sidecar.RecordVerifyArgs{LogKeys: world.logKeys}
+		report := testVerifyPacket(t, testRecordMarshal(t, packet), args)
+		verified := report.Entries[0]
+		if report.Ok || verified.Approval || len(testVerifyFailures(report)) != 1 ||
+			len(verified.Failures) != 1 || !strings.Contains(verified.Failures[0], "presence") ||
+			!verified.Inclusion || !verified.Header || !verified.Body || !verified.Message {
+			t.Fatalf("countersigned %t, expected only the approval step to fail, got %v", countersigned, testVerifyFailures(report))
 		}
 	}
 }

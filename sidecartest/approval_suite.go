@@ -632,7 +632,6 @@ func (self *ApprovalWorld) open(ctx context.Context, instance string) (any, erro
 		States: func() (sidecar.ApprovalStates, error) {
 			return self.State(), nil
 		},
-		Counter:  NewFakePresenceCounter(),
 		Clock:    clock,
 		Settings: settings,
 	}

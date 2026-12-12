@@ -906,8 +906,6 @@ barrier record.outcome.after record_gate_spend.go
 barrier record.outcome.before record_gate_spend.go
 barrier record.plan.after record_slot.go
 barrier record.plan.before record_slot.go
-barrier record.presence_count.after record_presence.go
-barrier record.presence_count.before record_presence.go
 barrier record.push.after record_batch.go
 barrier record.push.before record_batch.go
 barrier record.read.after record_reader.go

@@ -1276,26 +1276,6 @@ func testOwner821WireFences(fences *testFences) (*testFences, []string) {
 		current.messages[gap.message] = &copy
 	}
 
-	// sig-presence adds the SSH key algorithms, at the exact numbers owner decision 821 writes.
-	if enum := current.enums["KeyAlg"]; enum != nil {
-		copy := *enum
-		copy.values = maps.Clone(enum.values)
-		for _, future := range []struct {
-			name   string
-			number int32
-		}{{"KEY_ALG_SSH_RSA", 4}, {"KEY_ALG_SSH_MLDSA44_ED25519", 5}} {
-			if copy.values[future.name] != future.number {
-				findings = append(findings, fmt.Sprintf("owner decision 821: KeyAlg.%s differs from the planned value %d (sig-presence)",
-					future.name, future.number))
-				continue
-			}
-			delete(copy.values, future.name)
-		}
-		current.enums["KeyAlg"] = &copy
-	} else {
-		findings = append(findings, "owner decision 821: the fence for KeyAlg is missing (sig-presence)")
-	}
-
 	// sig-session-proof adds the entire SessionProof declaration.
 	proofFields := []testFenceField{
 		{name: "network_id", number: 1, typeName: "bytes"},

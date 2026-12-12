@@ -217,10 +217,12 @@ func (SidecarCapability) EnumDescriptor() ([]byte, []int) {
 type KeyAlg int32
 
 const (
-	KeyAlg_KEY_ALG_UNSPECIFIED       KeyAlg = 0
-	KeyAlg_KEY_ALG_WEBAUTHN_ES256    KeyAlg = 1 // webauthn-es256
-	KeyAlg_KEY_ALG_ECDSA_P256_SHA256 KeyAlg = 2 // ecdsa-p256-sha256
-	KeyAlg_KEY_ALG_SSH_ED25519       KeyAlg = 3 // ssh-ed25519
+	KeyAlg_KEY_ALG_UNSPECIFIED         KeyAlg = 0
+	KeyAlg_KEY_ALG_WEBAUTHN_ES256      KeyAlg = 1 // webauthn-es256
+	KeyAlg_KEY_ALG_ECDSA_P256_SHA256   KeyAlg = 2 // ecdsa-p256-sha256
+	KeyAlg_KEY_ALG_SSH_ED25519         KeyAlg = 3 // ssh-ed25519, resting on a 256-bit curve (§2.6)
+	KeyAlg_KEY_ALG_SSH_RSA             KeyAlg = 4 // ssh-rsa of 3,072 bits or more (owner decision 821): sshsig evidence alone
+	KeyAlg_KEY_ALG_SSH_MLDSA44_ED25519 KeyAlg = 5 // OpenSSH's ML-DSA-44 with Ed25519 composite (owner decision 821): sshsig
 )
 
 // Enum value maps for KeyAlg.
@@ -230,12 +232,16 @@ var (
 		1: "KEY_ALG_WEBAUTHN_ES256",
 		2: "KEY_ALG_ECDSA_P256_SHA256",
 		3: "KEY_ALG_SSH_ED25519",
+		4: "KEY_ALG_SSH_RSA",
+		5: "KEY_ALG_SSH_MLDSA44_ED25519",
 	}
 	KeyAlg_value = map[string]int32{
-		"KEY_ALG_UNSPECIFIED":       0,
-		"KEY_ALG_WEBAUTHN_ES256":    1,
-		"KEY_ALG_ECDSA_P256_SHA256": 2,
-		"KEY_ALG_SSH_ED25519":       3,
+		"KEY_ALG_UNSPECIFIED":         0,
+		"KEY_ALG_WEBAUTHN_ES256":      1,
+		"KEY_ALG_ECDSA_P256_SHA256":   2,
+		"KEY_ALG_SSH_ED25519":         3,
+		"KEY_ALG_SSH_RSA":             4,
+		"KEY_ALG_SSH_MLDSA44_ED25519": 5,
 	}
 )
 
@@ -1687,7 +1693,7 @@ func (x *RecoveryBindingRow) GetReason() RecoveryRebindReason {
 	return RecoveryRebindReason_RECOVERY_REBIND_REASON_UNSPECIFIED
 }
 
-// The fields §7.9 lists, then the admission's identity key, member or keyed tag ids and ephemeral flag,
+// The fields §7.9 lists, then the hash of the admission's identity key, member or keyed tag ids and ephemeral flag,
 // which api-7 shows and protos-bridge-row-fields #1 numbers, so a reader holding only rows knows what
 // each admission names.
 type SidecarRow struct {
@@ -1708,11 +1714,13 @@ type SidecarRow struct {
 	LiveSince          uint64                 `protobuf:"varint,14,opt,name=live_since,json=liveSince,proto3" json:"live_since,omitempty"`                          // the config leaf rank (leaves)
 	NotAfter           int64                  `protobuf:"varint,15,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`                             // ms since the epoch: a revoked row stays a tombstone until it
 	IdentityKeySha256  []byte                 `protobuf:"bytes,16,opt,name=identity_key_sha256,json=identityKeySha256,proto3" json:"identity_key_sha256,omitempty"` // bridge.SigningKeyHash of the key: its SidecarAdmit's, or for the first device
-	IdentityAlg        string                 `protobuf:"bytes,17,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                     // "mldsa65-ed25519", the one value
-	MemberId           []byte                 `protobuf:"bytes,18,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`                              // an untagged admission's member; or tag_ids
-	TagIds             [][]byte               `protobuf:"bytes,19,rep,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`                                    // a tagged admission's keyed tag ids, 16 B each
-	Ephemeral          bool                   `protobuf:"varint,20,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
-	Confirmations      []*ConfirmationRow     `protobuf:"bytes,21,rep,name=confirmations,proto3" json:"confirmations,omitempty"` // every AdmissionConfirm and OwnerConfirm that took effect, in
+	//   the Genesis's; the whole key is the admission's and keys/<hex hash>'s
+	//   (D-TEAM-44, owner decision 821)
+	IdentityAlg   string             `protobuf:"bytes,17,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"` // "mldsa65-ed25519", the one value
+	MemberId      []byte             `protobuf:"bytes,18,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`          // an untagged admission's member; or tag_ids
+	TagIds        [][]byte           `protobuf:"bytes,19,rep,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`                // a tagged admission's keyed tag ids, 16 B each
+	Ephemeral     bool               `protobuf:"varint,20,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
+	Confirmations []*ConfirmationRow `protobuf:"bytes,21,rep,name=confirmations,proto3" json:"confirmations,omitempty"` // every AdmissionConfirm and OwnerConfirm that took effect, in
 	//   position order, for the sidecar's life; 5-8 the newest of each
 	//   (DESIGN-DETAILS 5.2.2)
 	Cascades       []*CascadeSpanRow `protobuf:"bytes,22,rep,name=cascades,proto3" json:"cascades,omitempty"`                                      // each compromise cascade that held it in P, in position order
@@ -1912,21 +1920,22 @@ func (x *SidecarRow) GetAdmittedTimeMs() int64 {
 	return 0
 }
 
-// The fields §7.9 lists, then the Delegation's signing and reader public keys and max_admits, which api-7
+// The fields §7.9 lists, then the Delegation's signing key's hash, reader public key and max_admits, which api-7
 // shows and protos-bridge-row-fields #2 numbers.
 type DelegationRow struct {
-	state                protoimpl.MessageState `protogen:"open.v1"`
-	DelegationId         []byte                 `protobuf:"bytes,1,opt,name=delegation_id,json=delegationId,proto3" json:"delegation_id,omitempty"`
-	Signer               []byte                 `protobuf:"bytes,2,opt,name=signer,proto3" json:"signer,omitempty"`
-	At                   uint64                 `protobuf:"varint,3,opt,name=at,proto3" json:"at,omitempty"`
-	TagAtoms             [][]byte               `protobuf:"bytes,4,rep,name=tag_atoms,json=tagAtoms,proto3" json:"tag_atoms,omitempty"`
-	NotAfter             int64                  `protobuf:"varint,5,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`               // ms since the epoch
-	KeyDroppedAt         uint64                 `protobuf:"varint,6,opt,name=key_dropped_at,json=keyDroppedAt,proto3" json:"key_dropped_at,omitempty"` // §10.5
-	EndedAt              uint64                 `protobuf:"varint,7,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`
-	Admissions           uint32                 `protobuf:"varint,8,opt,name=admissions,proto3" json:"admissions,omitempty"`                                                     // those it has made, counted in log order for its life
-	PubkeySha256         []byte                 `protobuf:"bytes,9,opt,name=pubkey_sha256,json=pubkeySha256,proto3" json:"pubkey_sha256,omitempty"`                              // bridge.SigningKeyHash of the key that signs its SidecarAdmits; the whole
-	ReaderXwingPublicKey []byte                 `protobuf:"bytes,10,opt,name=reader_xwing_public_key,json=readerXwingPublicKey,proto3" json:"reader_xwing_public_key,omitempty"` // §10.5; empty on a forwarding Delegation's row, its digest in 16
-	MaxAdmits            uint32                 `protobuf:"varint,11,opt,name=max_admits,json=maxAdmits,proto3" json:"max_admits,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	DelegationId []byte                 `protobuf:"bytes,1,opt,name=delegation_id,json=delegationId,proto3" json:"delegation_id,omitempty"`
+	Signer       []byte                 `protobuf:"bytes,2,opt,name=signer,proto3" json:"signer,omitempty"`
+	At           uint64                 `protobuf:"varint,3,opt,name=at,proto3" json:"at,omitempty"`
+	TagAtoms     [][]byte               `protobuf:"bytes,4,rep,name=tag_atoms,json=tagAtoms,proto3" json:"tag_atoms,omitempty"`
+	NotAfter     int64                  `protobuf:"varint,5,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`               // ms since the epoch
+	KeyDroppedAt uint64                 `protobuf:"varint,6,opt,name=key_dropped_at,json=keyDroppedAt,proto3" json:"key_dropped_at,omitempty"` // §10.5
+	EndedAt      uint64                 `protobuf:"varint,7,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`
+	Admissions   uint32                 `protobuf:"varint,8,opt,name=admissions,proto3" json:"admissions,omitempty"`                        // those it has made, counted in log order for its life
+	PubkeySha256 []byte                 `protobuf:"bytes,9,opt,name=pubkey_sha256,json=pubkeySha256,proto3" json:"pubkey_sha256,omitempty"` // bridge.SigningKeyHash of the key that signs its SidecarAdmits; the whole
+	//   key is the Delegation's, found by delegation_id (QD-1729)
+	ReaderXwingPublicKey []byte `protobuf:"bytes,10,opt,name=reader_xwing_public_key,json=readerXwingPublicKey,proto3" json:"reader_xwing_public_key,omitempty"` // §10.5; empty on a forwarding Delegation's row, its digest in 16
+	MaxAdmits            uint32 `protobuf:"varint,11,opt,name=max_admits,json=maxAdmits,proto3" json:"max_admits,omitempty"`
 	// A forwarding Delegation's row (D-TEAM-33, owner decision 197; DESIGN-DETAILS 4.2.2): tag_atoms empty,
 	// not_after 0, max_admits 0, admissions 0. Each is empty or 0 on any other Delegation's row. Once superseded or
 	// ended it leaves the rows at the first base whose retention point passes the later of superseded_at and
@@ -3106,12 +3115,14 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x1aSIDECAR_CAPABILITY_INVITED\x10\x04\x12\x1e\n" +
 	"\x1aSIDECAR_CAPABILITY_ENCLAVE\x10\b\x12&\n" +
 	"\"SIDECAR_CAPABILITY_PERSISTENT_DISK\x10\x10\x12\x1d\n" +
-	"\x19SIDECAR_CAPABILITY_PAIRED\x10 *u\n" +
+	"\x19SIDECAR_CAPABILITY_PAIRED\x10 *\xab\x01\n" +
 	"\x06KeyAlg\x12\x17\n" +
 	"\x13KEY_ALG_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16KEY_ALG_WEBAUTHN_ES256\x10\x01\x12\x1d\n" +
 	"\x19KEY_ALG_ECDSA_P256_SHA256\x10\x02\x12\x17\n" +
-	"\x13KEY_ALG_SSH_ED25519\x10\x03*p\n" +
+	"\x13KEY_ALG_SSH_ED25519\x10\x03\x12\x13\n" +
+	"\x0fKEY_ALG_SSH_RSA\x10\x04\x12\x1f\n" +
+	"\x1bKEY_ALG_SSH_MLDSA44_ED25519\x10\x05*p\n" +
 	"\n" +
 	"KeyPurpose\x12\x1b\n" +
 	"\x17KEY_PURPOSE_UNSPECIFIED\x10\x00\x12\x18\n" +
