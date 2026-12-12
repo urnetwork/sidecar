@@ -27,6 +27,7 @@
 package computeservice
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"time"
@@ -49,15 +50,15 @@ const (
 // results rather than verifying anew, within ctx's bound. Safe for concurrent use.
 type ComputeCatalogTeeEligibility func(ctx context.Context, policy *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider) time.Time
 
-// What one catalog boundary judges its rows by, read once: the policy its callback gave, the verified one among it,
-// whether production gates apply, each gate's answer, and the clock read after all of them, which can take time to
-// return. Immutable once read.
+// The policy, gate results and clock for one catalog boundary. Immutable once read.
 type computeCatalogPolicyView struct {
-	// the policy as its callback gave it, which names one of two colliding ids; nil for none
+	// the policy that names one of two colliding ids. After a gate call only a verified confirmation can name one.
 	given *sidecar.ComputePolicy
-	// given where a verifier attached its signature, else nil: every TEE row needs it
+	// the latest policy where a verifier attached its signature, else nil
 	verified *sidecar.ComputePolicy
-	// whether verified was signed under any namespace but staging's, so each TEE provider's gate must pass
+	// the earlier policy if confirmation failed. Neither policy can approve a TEE row, but both reserve their ids.
+	prior *sidecar.ComputePolicy
+	// whether the initial verified policy requires a production gate for each TEE provider
 	production bool
 	// under a production policy, the instant each pinned provider's gate stops passing, by provider id; a provider
 	// absent here does not pass
@@ -119,8 +120,18 @@ func (self *ComputeEngine) computeCatalogTeeRefusal(ctx context.Context, row *pr
 	return computeCatalogReadPolicyView(ctx, self.deps.Policy, self.catalog.teeEligibility(), self.clock.Now).refusal(row)
 }
 
-// The view a boundary judges by: read's policy, then under a production policy each pinned provider's gate through
-// eligibility, nil answering none, then now. A nil read gives no policy.
+// Two verified, immutable snapshots may be separate parses of the same signed policy. A version alone cannot
+// identify the signed bytes or the signer that authorized them.
+func computeCatalogSamePolicy(first *sidecar.ComputePolicy, last *sidecar.ComputePolicy) bool {
+	if first == nil || last == nil {
+		return false
+	}
+	return first == last || first.Signer() == last.Signer() &&
+		bytes.Equal(first.Document(), last.Document()) && bytes.Equal(first.Signature(), last.Signature())
+}
+
+// A gate can take time to answer. Confirm its policy once after all the gates return, then sample the clock.
+// If the policy changed, disappeared or could not be confirmed within ctx, leave approval to a later boundary.
 func computeCatalogReadPolicyView(ctx context.Context, read func() *sidecar.ComputePolicy, eligibility ComputeCatalogTeeEligibility, now func() time.Time) *computeCatalogPolicyView {
 	view := &computeCatalogPolicyView{eligibleUntils: map[string]time.Time{}}
 	if read != nil {
@@ -129,12 +140,23 @@ func computeCatalogReadPolicyView(ctx context.Context, read func() *sidecar.Comp
 	view.verified = computeCatalogVerifiedPolicy(view.given)
 	if view.verified != nil && view.verified.Signer().Namespace != sidecar.ComputePolicyStagingNamespace {
 		view.production = true
+		asked := false
 		for _, provider := range view.verified.Providers {
 			if provider == nil || eligibility == nil {
 				continue
 			}
+			asked = true
 			if until := eligibility(ctx, view.verified, provider); !until.IsZero() {
 				view.eligibleUntils[provider.Id] = until
+			}
+		}
+		if asked {
+			first := view.verified
+			view.verified = computeCatalogVerifiedPolicy(read())
+			view.given = view.verified
+			if ctx.Err() != nil || !computeCatalogSamePolicy(first, view.verified) {
+				view.prior = first
+				clear(view.eligibleUntils)
 			}
 		}
 	}
@@ -142,12 +164,18 @@ func computeCatalogReadPolicyView(ctx context.Context, read func() *sidecar.Comp
 	return view
 }
 
-// The TEE provider the verified policy pins for provider, nil for none.
+// Either verified snapshot reserves a TEE provider's id against Direct fallback and keeps its names out of
+// normalization diagnostics. Only teeLabel can approve a TEE row.
 func (self *computeCatalogPolicyView) teeProvider(provider ComputeProviderId) *sidecar.ComputePolicyProvider {
-	if self.verified == nil {
-		return nil
+	if self.verified != nil {
+		if pinned := self.verified.Provider(string(provider)); pinned != nil {
+			return pinned
+		}
 	}
-	return self.verified.Provider(string(provider))
+	if self.prior != nil {
+		return self.prior.Provider(string(provider))
+	}
+	return nil
 }
 
 // The label a TEE row of provider's model part, under its provider's id, takes from the verified policy, or where it
@@ -156,7 +184,7 @@ func (self *computeCatalogPolicyView) teeProvider(provider ComputeProviderId) *s
 func (self *computeCatalogPolicyView) teeLabel(provider *sidecar.ComputePolicyProvider, part string, id string) (sidecar.ComputeLabel, string) {
 	policy := self.verified
 	now := self.now
-	if policy == nil || provider == nil || id == "" || provider.ProviderModelId(part) != id || now.IsZero() || !policy.Current(now) {
+	if self.prior != nil || policy == nil || provider == nil || id == "" || provider.ProviderModelId(part) != id || now.IsZero() || !policy.Current(now) {
 		return "", computeCatalogTeePolicyReason
 	}
 	if provider.Label != sidecar.ComputeLabelA1 && provider.Label != sidecar.ComputeLabelAp {

@@ -280,6 +280,106 @@ func TestCatalogTeeSuppressesContradictoryDirectRows(t *testing.T) {
 	}
 }
 
+// A production gate's answer belongs to the exact policy it saw. A second copy of the same verified snapshot
+// works. A different signed document at the same version, a namespace change or a missing confirmation does not.
+func TestCatalogTeeGateConfirmsPolicyIdentity(t *testing.T) {
+	at := sidecartest.DefaultClockStart()
+	first := testCatalogVerifiedTeePolicy(t, at, nil)
+	same := *first
+	updated := testCatalogVerifiedTeePolicy(t, at, func(policy *sidecar.ComputePolicy, _ *sidecar.ComputePolicyProvider) {
+		policy.NotAfterMs = at.Add(7 * time.Hour).UnixMilli()
+	})
+	staging := testCatalogSignedTeePolicy(t, at, true, nil)
+	var unsigned sidecar.ComputePolicy
+	if err := json.Unmarshal(first.Document(), &unsigned); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		next   *sidecar.ComputePolicy
+		expiry bool
+		cancel bool
+		want   sidecar.ComputeLabel
+	}{
+		{name: "same policy", next: first, want: sidecar.ComputeLabelAp},
+		{name: "same signed bytes", next: &same, want: sidecar.ComputeLabelAp},
+		{name: "same version, different document", next: updated},
+		{name: "different namespace", next: staging},
+		{name: "unsigned", next: &unsigned},
+		{name: "unavailable"},
+		{name: "canceled during confirmation", next: first, cancel: true},
+		{name: "gate expires during confirmation", next: first, expiry: true},
+	} {
+		reads := 0
+		asked := map[string]bool{}
+		until := at.Add(time.Hour)
+		now := at
+		current := first
+		ctx, cancel := context.WithCancel(context.Background())
+		view := computeCatalogReadPolicyView(ctx, func() *sidecar.ComputePolicy {
+			reads++
+			if tc.expiry && reads == 2 {
+				now = until
+			}
+			if tc.cancel && reads == 2 {
+				cancel()
+			}
+			return current
+		}, func(_ context.Context, policy *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider) time.Time {
+			if reads != 1 || policy != first || provider != first.Provider(provider.Id) || asked[provider.Id] {
+				t.Fatalf("%s: expected one gate per provider from the initial snapshot", tc.name)
+			}
+			asked[provider.Id] = true
+			current = tc.next
+			return until
+		}, func() time.Time { return now })
+		cancel()
+		label, _ := view.teeLabel(view.teeProvider(testCatalogTeeProvider), testCatalogTeePart, testCatalogTeeId)
+		if reads != 2 || len(asked) != len(first.Providers) || label != tc.want || view.given != computeCatalogVerifiedPolicy(tc.next) {
+			t.Fatalf("%s: got %d reads, %d gates and label %q", tc.name, reads, len(asked), label)
+		}
+		if tc.want == "" && !tc.expiry && len(view.eligibleUntils) != 0 {
+			t.Fatalf("%s: retained gate results after a policy change", tc.name)
+		}
+		direct := &protocol.InferCatalogModel{Provider: string(testCatalogTeeProvider), Kind: protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT}
+		if view.refusal(direct) != computeCatalogDirectTeeReason {
+			t.Fatalf("%s: the original TEE provider was eligible for Direct fallback", tc.name)
+		}
+	}
+}
+
+// A policy transition reserves the TEE ids from both snapshots in a build and in an existing catalog. Neither
+// provider's model names may appear in normalization diagnostics.
+func TestCatalogTeeGateReservesProvidersFromBothPolicies(t *testing.T) {
+	at := sidecartest.DefaultClockStart()
+	current := testCatalogVerifiedTeePolicy(t, at, nil)
+	next := testCatalogVerifiedTeePolicy(t, at, func(policy *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider) {
+		policy.Version++
+		provider.Id = string(ComputeProviderIdChutes)
+	})
+	view := computeCatalogReadPolicyView(context.Background(), func() *sidecar.ComputePolicy { return current },
+		func(context.Context, *sidecar.ComputePolicy, *sidecar.ComputePolicyProvider) time.Time {
+			current = next
+			return at.Add(time.Hour)
+		}, func() time.Time { return at })
+	args := &computeCatalogBuildArgs{Policy: view, Settings: DefaultComputeBrokerSettings(), InferSettings: sidecar.DefaultInferSettings()}
+	for _, provider := range []ComputeProviderId{testCatalogTeeProvider, ComputeProviderIdChutes} {
+		read := testCatalogCheckedRead(t, provider,
+			testCatalogProviderModel("Private_Model", sidecar.ComputeLabelNone, 1, 2, 1),
+			testCatalogProviderModel("private-model", sidecar.ComputeLabelNone, 1, 2, 1),
+			testCatalogProviderModel("other-model", sidecar.ComputeLabelNone, 1, 2, 1))
+		rows, faults := computeCatalogProviderModels(read, args, view)
+		if len(rows) != 0 || len(faults) != 3 || faults[0] != computeCatalogTeeNameReason ||
+			faults[1] != computeCatalogTeeNameReason || faults[2] != computeCatalogDirectTeeReason {
+			t.Fatal("expected two redacted collisions and a Direct refusal for each TEE provider")
+		}
+		row := &protocol.InferCatalogModel{Provider: string(provider), Kind: protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT}
+		if view.refusal(row) != computeCatalogDirectTeeReason {
+			t.Fatal("a TEE provider in one of the snapshots was allowed a Direct row")
+		}
+	}
+}
+
 func TestCatalogTeePrunesFailedReadsAgainstCurrentPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -343,8 +443,14 @@ func TestCatalogTeePrunesFailedReadsAgainstCurrentPolicy(t *testing.T) {
 				versions[1].Version != first.Version || !proto.Equal(versions[1].Answer, first.Answer) {
 				t.Fatalf("%s: the prune changed unrelated prices, Search or the previous version", tc.name)
 			}
-			if calls != 5 {
-				t.Fatalf("%s: policy callback ran %d times for three runs and two publications", tc.name, calls)
+			// Three runs and two publications. Each gate adds a confirmation, except when the final run and
+			// publication see no policy and ask no gate.
+			wantCalls := 10
+			if policy == nil {
+				wantCalls = 8
+			}
+			if calls != wantCalls {
+				t.Fatalf("%s: policy callback ran %d times, want %d", tc.name, calls, wantCalls)
 			}
 		}()
 	}
@@ -460,11 +566,13 @@ func TestCatalogTeeBuildRedactsWithheldModelNames(t *testing.T) {
 
 func TestCatalogTeePublicationRechecksPolicyAndClock(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		expiry bool
+		name       string
+		expiry     bool
+		duringGate bool
 	}{
 		{name: "revocation after build"},
 		{name: "expiry after build", expiry: true},
+		{name: "revocation during the publication gate", duringGate: true},
 	} {
 		func() {
 			at := sidecartest.DefaultClockStart()
@@ -491,7 +599,7 @@ func TestCatalogTeePublicationRechecksPolicyAndClock(t *testing.T) {
 				if !args.Now.Equal(at) {
 					t.Fatalf("%s: section time differs from the price read", tc.name)
 				}
-				if !sidecartest.HooksLinked {
+				if !sidecartest.HooksLinked && !tc.duringGate {
 					change()
 				}
 				return []byte(section), nil
@@ -502,7 +610,15 @@ func TestCatalogTeePublicationRechecksPolicyAndClock(t *testing.T) {
 				calls++
 				return policy
 			}
-			if sidecartest.HooksLinked {
+			if tc.duringGate {
+				job.job.args.TeeEligibility = func(ctx context.Context, initial *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider) time.Time {
+					// Reads one and two enclose the build gates. Read three starts the publication gates.
+					if calls == 3 && provider.Id == string(testCatalogTeeProvider) {
+						change()
+					}
+					return testCatalogTeeGatesPass(ctx, initial, provider)
+				}
+			} else if sidecartest.HooksLinked {
 				remove, err := sidecartest.InstallTestHooks(nil, func(name string, key string) {
 					if name == BarrierComputeCatalogPublishBefore && key == "1" {
 						change()
@@ -517,7 +633,7 @@ func TestCatalogTeePublicationRechecksPolicyAndClock(t *testing.T) {
 				testCatalogCheckedRead(t, ComputeProviderIdSaygm, testCatalogProviderModel("plain-model", sidecar.ComputeLabelNone, 1, 2, 1)))
 			version := job.store.newest(t)
 			answer := version.Answer
-			if !changed || calls != 2 || len(answer.GetModels()) != 1 || testCatalogModel(answer, string(ComputeProviderIdSaygm), "plain-model") == nil {
+			if !changed || calls != 4 || len(answer.GetModels()) != 1 || testCatalogModel(answer, string(ComputeProviderIdSaygm), "plain-model") == nil {
 				t.Fatalf("%s: publication missed the final policy or clock sample", tc.name)
 			}
 			if !version.PublishedTime.Equal(at) || !version.ExposureTime.Equal(at) || answer.GetPublishedMs() != at.UnixMilli() ||
@@ -584,11 +700,13 @@ func TestCatalogTeeFailedRebuildPublishesOnlySafeRemovals(t *testing.T) {
 
 func TestCatalogTeeRouteFiltersCachedAndStoredReplies(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		expiry  bool
-		missing bool
+		name       string
+		expiry     bool
+		missing    bool
+		duringGate bool
 	}{
 		{name: "latest policy revoked the profile"},
+		{name: "policy refreshed during eligibility", duringGate: true},
 		{name: "profile expires during policy callback", expiry: true},
 		{name: "no current policy", missing: true},
 	} {
@@ -660,6 +778,11 @@ func TestCatalogTeeRouteFiltersCachedAndStoredReplies(t *testing.T) {
 			}
 			before := readCount()
 			switch {
+			case tc.duringGate:
+				fixture.engine.SetCatalogTeeEligibility(func(ctx context.Context, initial *sidecar.ComputePolicy, provider *sidecar.ComputePolicyProvider) time.Time {
+					policy = revoked
+					return testCatalogTeeGatesPass(ctx, initial, provider)
+				})
 			case tc.expiry:
 				duringRead = func() { fixture.clock.AdvanceTo(expires) }
 			case tc.missing:
