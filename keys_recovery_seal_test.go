@@ -276,13 +276,10 @@ func TestSealerFollowsTheCurrentBinding(t *testing.T) {
 }
 
 // A device that did not sign a binding learns its X-Wing key from the record's sealed body, checked against the
-// record's own key hash and this network's genesis, and seals to it; a body sealed for another genesis is not learned.
+// record's own key hash and this network's anchored genesis, and seals to it.
 func TestSealerLearnsABindingFromItsRecord(t *testing.T) {
 	world := newRevokeTestWorld(t)
 	genesisSha256 := sha256.Sum256([]byte("a synthetic Signed Genesis"))
-	if err := world.sidecar.TrustFirstUse(genesisSha256[:]); err != nil {
-		t.Fatal(err)
-	}
 	configKeys := &testConfigKeys{key: testConfigSealKey(3)}
 	t.Cleanup(world.sidecar.InstallConfigKeys(configKeys))
 	networkId := world.sidecar.currentIdentity().NetworkId
@@ -308,8 +305,29 @@ func TestSealerLearnsABindingFromItsRecord(t *testing.T) {
 	}
 	forged := testRecoveryKeys(t, 0x50)
 	otherGenesisSha256 := sha256.Sum256([]byte("another genesis"))
+	forgedRecord := record(forged, otherGenesisSha256[:])
+	if err := world.sidecar.LearnRecoveryBinding(bridge.SignedType_SIGNED_RECOVERY_BIND, forgedRecord); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Errorf("learning a binding before the genesis is anchored: %v", err)
+	}
+	secrets := world.sidecar.currentCoreSecrets()
+	if err := secrets.Put(sidecarAnchorRecordName, []byte("malformed synthetic anchor")); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.LearnRecoveryBinding(bridge.SignedType_SIGNED_RECOVERY_BIND, forgedRecord); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Errorf("learning a binding with an unreadable anchor: %v", err)
+	}
+	sealRecord, err := world.sidecar.loadRecoverySealRecord()
+	if err != nil || len(sealRecord.PublicKeys) != 0 {
+		t.Fatalf("learning a binding without verifying its signature changed the seal record: %v", err)
+	}
+	if err := secrets.Delete(sidecarAnchorRecordName); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.TrustFirstUse(genesisSha256[:]); err != nil {
+		t.Fatal(err)
+	}
 	world.bind(forged, func(entry *SidecarAuthorityEntry) {
-		entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_RECOVERY_BIND, Body: record(forged, otherGenesisSha256[:])}}
+		entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_RECOVERY_BIND, Body: forgedRecord}}
 	})
 	if sealedTo := world.sealedTo(t); sealedTo != "" {
 		t.Fatalf("sealed to a binding whose genesis_sig fails: %q", sealedTo)
@@ -393,6 +411,18 @@ func TestARecoveryRecordRefusesEveryWrongHash(t *testing.T) {
 	} {
 		if err := world.sidecar.LearnRecoveryBinding(bridge.SignedType_SIGNED_RECOVERY_BIND, record(edit)); !errors.Is(err, ErrRecoveryKeys) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, signature := range map[string][]byte{
+		"no signature":          nil,
+		"only the Ed25519 half": genesisSig[:64],
+		"only the ML-DSA half":  genesisSig[64:],
+		"a trailing byte":       append(bytes.Clone(genesisSig), 0),
+	} {
+		statement := record(func(_ *protocol.RecoveryBind, body *protocol.RecoveryBindBody) { body.GenesisSig = signature })
+		_, _, body, err := openRecoveryBindBody(bridge.SignedType_SIGNED_RECOVERY_BIND, statement, configKeys, networkId, nil)
+		if !errors.Is(err, ErrRecoveryGenesisSig) || body != nil {
+			t.Errorf("%s before the genesis is known: %v", name, err)
 		}
 	}
 	sealRecord, err := world.sidecar.loadRecoverySealRecord()

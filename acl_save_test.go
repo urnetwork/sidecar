@@ -164,7 +164,7 @@ func TestAclSaveFromANonWriterIsRefused(t *testing.T) {
 	device := testWriterDeviceOf("plain device", member)
 	_, err := world.api.AppendStatement(world.ctx, world.networkId, world.statement(world.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header: world.header(), NetworkId: world.networkId.Bytes(), SidecarId: device.sidecarId.Bytes(),
-		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key), IdentityAlg: "mldsa65-ed25519", MemberId: member.Bytes(),
+		IdentityPublicKey: device.publicKey(), IdentityAlg: "ed25519", MemberId: member.Bytes(),
 	}))
 	if err != nil {
 		t.Fatal(err)

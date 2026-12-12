@@ -64,6 +64,16 @@ func testFixtureRounds(expected Provenance, through int, firstTaskLeanMisses int
 	return rounds
 }
 
+// The fourth pair's charge alone favors guided, while the entire accepted prefix favors lean.
+func testFixtureRoundsWithCostlyExtension(expected Provenance) []Round {
+	rounds := testFixtureRounds(expected, 4, 1)
+	extraLeanCharge := uint64(400)
+	for index := range rounds[7].Tasks {
+		rounds[7].Tasks[index].ChargeNanoUsd = &extraLeanCharge
+	}
+	return rounds
+}
+
 // Resolves the exact newly requested slice from the fake's original rows.
 func testFixtureBatch(rounds []Round, request fixtureBatchRequest) ([]Round, error) {
 	start := 2 * (request.firstRound - 1)
@@ -94,11 +104,7 @@ func TestFixtureRunnerStopsOnDecisiveInitialBatch(t *testing.T) {
 // A fourth pair can resolve noninferiority while its costs remain part of the entire prefix.
 func TestFixtureRunnerUsesWholePrefixAfterExtraPair(t *testing.T) {
 	expected := testProvenance(MilestoneM11, BillingMetered)
-	rounds := testFixtureRounds(expected, 4, 1)
-	extraLeanCharge := uint64(400)
-	for index := range rounds[7].Tasks {
-		rounds[7].Tasks[index].ChargeNanoUsd = &extraLeanCharge
-	}
+	rounds := testFixtureRoundsWithCostlyExtension(expected)
 	var requests []fixtureBatchRequest
 	got, err := runFixturePairs(t.Context(), expected, testFixtureControls(expected), func(_ context.Context, request fixtureBatchRequest) ([]Round, error) {
 		requests = append(requests, request)
@@ -393,6 +399,175 @@ func TestFixtureRunnerRefusesShellFreePartialPreflight(t *testing.T) {
 		return testFixtureBatch(rounds, request)
 	})
 	assertFixtureRejection(t, "shell-free preflight", got, err, "covers 21 tasks")
+}
+
+// The resumed source receives only the fourth pair and produces the complete uninterrupted comparison.
+func TestFixtureRunnerResumesWithOnlyAuthorizedPair(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	controls := testFixtureControls(expected)
+	rounds := testFixtureRoundsWithCostlyExtension(expected)
+	fresh, err := runFixturePairs(t.Context(), expected, controls, func(_ context.Context, request fixtureBatchRequest) ([]Round, error) {
+		return testFixtureBatch(rounds, request)
+	})
+	if err != nil || fresh.roundCount != 4 || !fresh.leanEligible ||
+		fresh.guided.TotalChargeNanoUsd != 38400 || fresh.lean.TotalChargeNanoUsd != 22400 {
+		t.Fatalf("uninterrupted comparison %+v, error %v", fresh, err)
+	}
+
+	retained := slices.Clone(rounds[:6])
+	slices.Reverse(retained)
+	var requests []fixtureBatchRequest
+	got, err := resumeFixturePairs(t.Context(), expected, controls, retained, func(_ context.Context, request fixtureBatchRequest) ([]Round, error) {
+		requests = append(requests, request)
+		return testFixtureBatch(rounds, request)
+	})
+	wantRequests := []fixtureBatchRequest{{provenance: expected, firstRound: 4, roundCount: 1}}
+	if err != nil || got != fresh || !slices.Equal(requests, wantRequests) {
+		t.Fatalf("resumed comparison %+v, requests %+v, error %v; want %+v and %+v", got, requests, err, fresh, wantRequests)
+	}
+}
+
+// A decided initial look and the exhausted look can be replayed without asking for another batch.
+func TestFixtureRunnerReturnsTerminalPrefixWithoutDispatch(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	controls := testFixtureControls(expected)
+	for _, test := range []struct {
+		name   string
+		rounds []Round
+	}{
+		{name: "decided", rounds: testFixtureRounds(expected, 3, 0)},
+		{name: "exhausted", rounds: testFixtureRounds(expected, 6, 3)},
+	} {
+		want := mustComparePaired(t, expected, test.rounds)
+		if want.nextRound != 0 {
+			t.Fatalf("%s fixture needs another pair", test.name)
+		}
+		requested := false
+		got, err := resumeFixturePairs(t.Context(), expected, controls, test.rounds, func(_ context.Context, _ fixtureBatchRequest) ([]Round, error) {
+			requested = true
+			return nil, fmt.Errorf("terminal fixture requested another pair")
+		})
+		if err != nil || requested || got != want {
+			t.Errorf("%s: comparison %+v, requested %t, error %v, want %+v", test.name, got, requested, err, want)
+		}
+		got, err = resumeFixturePairs(t.Context(), expected, controls, test.rounds, nil)
+		if err != nil || got != want {
+			t.Errorf("%s without source: comparison %+v, error %v, want %+v", test.name, got, err, want)
+		}
+	}
+
+	unresolved := testFixtureRounds(expected, 3, 1)
+	got, err := resumeFixturePairs(t.Context(), expected, controls, unresolved, nil)
+	assertFixtureRejection(t, "unresolved without source", got, err, "fixture source is required")
+}
+
+// Checks the retained rows and current controls before any source call, including for a terminal look.
+func TestFixtureRunnerRejectsMalformedRetainedPrefixBeforeDispatch(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	for _, test := range []struct {
+		name   string
+		change func([]Round, []fixtureControlResult) []Round
+		detail string
+	}{
+		{name: "absent prefix", change: func(_ []Round, _ []fixtureControlResult) []Round { return nil }, detail: "complete pairs"},
+		{name: "one missing arm", change: func(rounds []Round, _ []fixtureControlResult) []Round { return rounds[:5] }, detail: "complete pairs"},
+		{name: "stale provenance", change: func(rounds []Round, _ []fixtureControlResult) []Round {
+			rounds[0].Provenance.FixtureVersion = "old-fixture"
+			return rounds[:6]
+		}, detail: "provenance differs"},
+		{name: "reused run id", change: func(rounds []Round, _ []fixtureControlResult) []Round {
+			rounds[1].Tasks[0].RunId = rounds[0].Tasks[0].RunId
+			return rounds[:6]
+		}, detail: "duplicate run id"},
+		{name: "extra pair after stop", change: func(rounds []Round, _ []fixtureControlResult) []Round { return rounds }, detail: "already stopped"},
+		{name: "stale oracle", change: func(rounds []Round, controls []fixtureControlResult) []Round {
+			controls[1].fixtureVersion = "old-fixture"
+			return rounds[:6]
+		}, detail: "control has a different fixture revision"},
+	} {
+		rounds := testFixtureRounds(expected, 4, 0)
+		controls := testFixtureControls(expected)
+		retained := test.change(rounds, controls)
+		requested := false
+		got, err := resumeFixturePairs(t.Context(), expected, controls, retained, func(_ context.Context, request fixtureBatchRequest) ([]Round, error) {
+			requested = true
+			return testFixtureBatch(rounds, request)
+		})
+		assertFixtureRejection(t, test.name, got, err, test.detail)
+		if requested {
+			t.Errorf("%s: invalid resume called the batch source", test.name)
+		}
+	}
+}
+
+// The extension callback can reuse the retained storage after the runner has taken its copy.
+func TestFixtureRunnerOwnsRetainedPrefix(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	want := mustComparePaired(t, expected, testFixtureRounds(expected, 4, 1))
+	retained := testFixtureRounds(expected, 3, 1)
+	extension := testFixtureRounds(expected, 4, 1)[6:]
+	requests := 0
+	got, err := resumeFixturePairs(t.Context(), expected, testFixtureControls(expected), retained, func(_ context.Context, request fixtureBatchRequest) ([]Round, error) {
+		requests++
+		if request.firstRound != 4 || request.roundCount != 1 {
+			return nil, fmt.Errorf("unexpected extension request %+v", request)
+		}
+		task := &retained[0].Tasks[0]
+		*task.ChargeNanoUsd = 0
+		*task.Turns = -1
+		*task.Elapsed = -time.Second
+		task.TaskId = "HB-5"
+		retained[0].Tasks = retained[0].Tasks[1:]
+		retained[0].Mode = ModeLean
+		return extension, nil
+	})
+	if err != nil || requests != 1 || got != want {
+		t.Fatalf("resumed comparison %+v, requests %d, error %v, want %+v", got, requests, err, want)
+	}
+}
+
+// Run identities must remain unique across the retained and newly returned pairs.
+func TestFixtureRunnerRefusesDuplicateRunInResumedExtension(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	rounds := testFixtureRounds(expected, 4, 1)
+	rounds[6].Tasks[0].RunId = rounds[0].Tasks[0].RunId
+	var requests []fixtureBatchRequest
+	got, err := resumeFixturePairs(t.Context(), expected, testFixtureControls(expected), rounds[:6], func(_ context.Context, request fixtureBatchRequest) ([]Round, error) {
+		requests = append(requests, request)
+		return testFixtureBatch(rounds, request)
+	})
+	assertFixtureRejection(t, "reused retained run id", got, err, "duplicate run id")
+	want := []fixtureBatchRequest{{provenance: expected, firstRound: 4, roundCount: 1}}
+	if !slices.Equal(requests, want) {
+		t.Fatalf("requests %+v, want %+v", requests, want)
+	}
+}
+
+// Cancellation with otherwise valid extension rows releases no comparison and makes no retry.
+func TestFixtureRunnerCancelsResumedPair(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	controls := testFixtureControls(expected)
+	rounds := testFixtureRounds(expected, 4, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var requests []fixtureBatchRequest
+	source := func(callCtx context.Context, request fixtureBatchRequest) ([]Round, error) {
+		requests = append(requests, request)
+		if callCtx != ctx {
+			return nil, fmt.Errorf("fixture source did not receive the caller context")
+		}
+		cancel()
+		return testFixtureBatch(rounds, request)
+	}
+	got, err := resumeFixturePairs(ctx, expected, controls, rounds[:6], source)
+	want := []fixtureBatchRequest{{provenance: expected, firstRound: 4, roundCount: 1}}
+	if got != (pairedComparison{}) || !errors.Is(err, context.Canceled) || !slices.Equal(requests, want) {
+		t.Fatalf("canceled resume returned %+v, %v with requests %+v", got, err, requests)
+	}
+	got, err = resumeFixturePairs(ctx, expected, controls, rounds[:6], source)
+	if got != (pairedComparison{}) || !errors.Is(err, context.Canceled) || !slices.Equal(requests, want) {
+		t.Fatalf("pre-canceled resume returned %+v, %v with requests %+v", got, err, requests)
+	}
 }
 
 // A rejected fixture invocation cannot expose a comparison from any earlier look.

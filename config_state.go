@@ -74,6 +74,9 @@ type ConfigLogSettings struct {
 	// §7.9's Recovery values, the window an activation waits out (config_recovery.go). Nil is
 	// DefaultConfigRecoverySettings.
 	Recovery *ConfigRecoverySettings
+	// Maximum lifetime of a new ordinary Delegation from its entry time (§7.8). All readers of a log use the same
+	// value. A non-positive value uses the default of 90 days.
+	DelegationMaxLifetime time.Duration
 	// The client-checked prefix write rules' settings, whose Enabled says whether the log takes a RepoPrefixRules
 	// (acl_statement.go): off at launch, where the log refuses each at its position as a type whose rule this release
 	// does not carry (QD-1032). Every verifier of one network's log, api's included, must hold the same switch. Nil is
@@ -94,6 +97,7 @@ func DefaultConfigLogSettings() *ConfigLogSettings {
 		StateAtCheckpointInterval: 64,
 		StateAtCacheCount:         8,
 		Recovery:                  DefaultConfigRecoverySettings(),
+		DelegationMaxLifetime:     90 * 24 * time.Hour,
 		AclPrefix:                 DefaultAclPrefixSettings(),
 	}
 }
@@ -105,7 +109,7 @@ type ConfigSignerKind int
 const (
 	// a sidecar's identity key: signer_id is its sidecar_id
 	ConfigSignerSidecar ConfigSignerKind = iota + 1
-	// a member's recovery key: signer_id is the member_id, key_id the raw Ed25519 key
+	// a member's recovery key: signer_id is the member_id and key_id is the double key's hash
 	ConfigSignerRecovery
 	// a Delegation's key: signer_id is the delegation_id, key_id the SHA-256 of Delegation.pubkey
 	ConfigSignerDelegation
@@ -370,11 +374,20 @@ func (self *ConfigState) SidecarRow(sidecarId Id) *bridge.SidecarRow {
 // AclAuthView's admission of a sidecar: its row and what the row says it names. Nil when the state never admitted
 // it, or holds a row whose member or tag ids are malformed, which a base refuses to carry.
 func (self *ConfigState) Sidecar(sidecarId Id) *AclSidecar {
+	sidecar := self.sidecarAdmission(sidecarId)
+	if sidecar != nil {
+		sidecar.IdentityKey = self.IdentityKey(sidecarId)
+	}
+	return sidecar
+}
+
+// Reads the admission and its subject fields from the verified row.
+func (self *ConfigState) sidecarAdmission(sidecarId Id) *AclSidecar {
 	row := self.sidecars[sidecarId]
 	if row == nil {
 		return nil
 	}
-	sidecar := &AclSidecar{Row: row, Ephemeral: row.GetEphemeral(), IdentityKey: self.IdentityKey(sidecarId)}
+	sidecar := &AclSidecar{Row: row, Ephemeral: row.GetEphemeral()}
 	if len(row.GetMemberId()) != 0 {
 		memberId, err := IdFromBytes(row.GetMemberId())
 		if err != nil {
@@ -441,6 +454,24 @@ func (self *ConfigState) IdentityKey(sidecarId Id) []byte {
 		return self.genesis.GetOwnerIdentityPublicKey()
 	}
 	return nil
+}
+
+// Whether publicKey is the identity key the log admits sidecarId under, judged by its row's hash alone
+// (identity_key_sha256; D-TEAM-44), so a caller that presents its key needs no look-up and no store: the key is the
+// row's when it hashes to it. A Genesis owner's row that holds no hash, and the owner's device before base 1, take
+// the Genesis's key, as IdentityKey does. False for an empty key or a sidecar the state does not know.
+func (self *ConfigState) IdentityKeyMatches(sidecarId Id, publicKey []byte) bool {
+	if len(publicKey) == 0 {
+		return false
+	}
+	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityKeySha256()) != 0 {
+		keyHash := bridge.SigningKeyHash(publicKey)
+		return bytes.Equal(row.GetIdentityKeySha256(), keyHash[:])
+	}
+	if self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
+		return bytes.Equal(self.genesis.GetOwnerIdentityPublicKey(), publicKey)
+	}
+	return false
 }
 
 // The signing key of a Delegation's row, by its pubkey_sha256 (QD-1729), as IdentityKey finds an admission's; nil

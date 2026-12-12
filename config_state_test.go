@@ -64,9 +64,32 @@ func testConfigDeviceKey(label string) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed[:])
 }
 
+// A signing key of decision 821 (identity, recovery, Delegation, forwarding) from its label, through the seam: the
+// same seed, and so the same bytes, as testConfigDeviceKey's. Keys outside decision 821 (ssh, the ClientKey) keep
+// testConfigDeviceKey.
+func testConfigSigningKey(label string) *bridge.SigningSeamKey {
+	seed := sha256.Sum256([]byte("config test key " + label))
+	return testConfigSigningKeyOfSeed(seed[:])
+}
+
+// The seam key of a signing key the fixtures still hold as an ed25519.PrivateKey; byte-identical to signing with key.
+func testConfigSigningKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	return testConfigSigningKeyOfSeed(key.Seed())
+}
+
+// The deterministic seam key of a fixture's seed. A seed of another length is the fixture's mistake.
+func testConfigSigningKeyOfSeed(seed []byte) *bridge.SigningSeamKey {
+	return testSigningKeyFromSeed(seed)
+}
+
+// The identity key's seam key.
+func (self testConfigDevice) signingKey() *bridge.SigningSeamKey {
+	return testConfigSigningKeyOf(self.key)
+}
+
 // The identity key.
 func (self testConfigDevice) publicKey() []byte {
-	return testIdentityPublicKey(self.key)
+	return self.signingKey().PublicKey()
 }
 
 // A rows source over what the test published, whose head check records what it was given and answers each head's
@@ -205,7 +228,7 @@ func (self *testConfigNet) sign(signer testConfigDevice, signedType bridge.Signe
 	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: testIdentitySign(signer.key, purpose, signedType, bodyBytes),
+		Signature: signer.signingKey().Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
 	if SignedCarriesSignerKey(signedType) {

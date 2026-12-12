@@ -212,7 +212,17 @@ func TestCompileNamesTheKeyItsNewestBaseVerifiedUnder(t *testing.T) {
 // An admin's device admitted after the last fold saves an ACL document no rule of which lets it reach the host: every
 // reader's state names the key the save verified under.
 func TestCompileNamesALaterAdminsKeyThatNoRuleLetsReachTheHost(t *testing.T) {
-	newTestBridgeCompileLaterAdminSave(t).compileOnEveryReader(t)
+	save := newTestBridgeCompileLaterAdminSave(t)
+	save.compileOnEveryReader(t)
+
+	// The signed base carries the writer's key even when the compiler has only its authenticated hash.
+	view := save.net.view()
+	view.state = configCopyState(view.state)
+	view.state.signingKeys = nil
+	compiled, _ := testBridgeCompile(t, view, save.net.local())
+	if keyHash := compiled.State.GetBaseSignerIdentityKeySha256(); !bytes.Equal(keyHash, testSigningKeyHash(save.signer.publicKey())) {
+		t.Fatalf("with an empty key store the state names %x", keyHash)
+	}
 }
 
 // A personal network's second device saves an ACL document and is revoked before the next compile: every reader's state

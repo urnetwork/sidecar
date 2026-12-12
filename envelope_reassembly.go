@@ -10,6 +10,7 @@
 // A body may carry a bound past these caps (reassemblyBound, §6.5's Hello row): a smaller limit, refused
 // TOO_LARGE at its first chunk, a hold that drops the group a fixed time after its first chunk whatever
 // its later chunks do, and one group of its kind a source at a time, a fresh first chunk replacing it.
+// A solicited HeadCheckProof (§6.5) can reserve one larger group per peer within the same process budget.
 //
 // This layer takes no connect type. A connect-facing caller converts its source with Id(sourceId).
 
@@ -49,6 +50,8 @@ type reassemblyGroup struct {
 	holdDeadline time.Time
 	// one of its kind a source at a time (reassemblyBound.solitary)
 	solitary bool
+	// this group needed the proof allowance in addition to the ordinary peer byte count
+	largeProof bool
 }
 
 // The group's deadline after a chunk at now: the idle timeout, cut to the hold.
@@ -62,12 +65,14 @@ func (self *reassemblyGroup) nextDeadline(now time.Time, idleTimeout time.Durati
 
 // Bounds one body past the reassembler's own caps (§6.5's Hello row). The zero value bounds nothing more.
 type reassemblyBound struct {
-	// the body's limit under the settings' own, past which the first chunk is refused errEnvelopeTooLarge; 0 for none
+	// Past this body limit the first chunk is refused errEnvelopeTooLarge. Zero applies the general limits.
 	maxBodyByteCount int64
 	// how long the group may be held after its first chunk, however its chunks come; 0 for no hold
 	holdTimeout time.Duration
 	// the source holds one such group of its type and direction at a time: a first chunk of another replaces it
 	solitary bool
+	// a solicited HeadCheckProof may exceed the general body and peer byte caps
+	headCheckProof bool
 }
 
 // Whether envelope is the chunk this group waits for, repeating everything the first chunk fixed. Its
@@ -87,7 +92,9 @@ func (self *reassemblyGroup) extendedByWithLock(envelope *protocol.Envelope) boo
 // went cost nothing.
 type reassemblyPeer struct {
 	keyGroups map[reassemblyGroupKey]*reassemblyGroup
-	byteCount int64
+	// The ordinary groups' total. A large proof is still counted in the process budget.
+	byteCount  int64
+	largeProof bool
 }
 
 // What a reassembler has done, for a host's stats.
@@ -161,8 +168,9 @@ func newReassembler(
 
 // While any group is held, sleeps to the earliest deadline and then drops what is due. A group added
 // during the sleep cannot beat that deadline, since every deadline is its last chunk's time plus one
-// timeout, so only an empty set has to be woken, and a group with a hold, which wakes run itself. A group's arrival only wakes run to sleep: every drop
-// follows a wait the clock fired, so whoever moves the clock decides when run drops anything.
+// timeout, unless the group has a hold, which wakes run itself; so only an empty set has to be woken
+// otherwise. A group's arrival only wakes run to sleep: every drop follows a wait the clock fired, so
+// whoever moves the clock decides when run drops anything.
 func (self *reassembler) run() {
 	defer close(self.runDone)
 	defer self.dropAll()
@@ -259,7 +267,11 @@ func (self *reassembler) removeWithLock(sourceId Id, key reassemblyGroupKey) int
 	}
 	delete(peer.keyGroups, key)
 	byteCount := int64(group.totalByteCount)
-	peer.byteCount -= byteCount
+	if group.largeProof {
+		peer.largeProof = false
+	} else {
+		peer.byteCount -= byteCount
+	}
 	if len(peer.keyGroups) == 0 {
 		delete(self.sourceIdPeers, sourceId)
 	}
@@ -290,20 +302,28 @@ func (self *reassembler) clearWithLock(sourceId Id, key reassemblyGroupKey, enve
 }
 
 // Whether one more body of totalByteCount fits the source's caps and its own.
-func (self *reassembler) fitsWithLock(sourceId Id, totalByteCount int64) bool {
+func (self *reassembler) fitsWithLock(sourceId Id, totalByteCount int64, largeProof bool) bool {
 	if self.closed {
 		return false
 	}
-	maxBodyByteCount := min(self.settings.ReassemblyMaxBodyByteCount, MaxReassemblyBodyByteCount)
-	if maxBodyByteCount < totalByteCount {
+	if !largeProof && self.ordinaryBodyByteLimit() < totalByteCount {
 		return false
 	}
 	peer := self.sourceIdPeers[sourceId]
 	if peer == nil {
-		return totalByteCount <= self.settings.ReassemblyPeerByteCount
+		return true
 	}
-	return len(peer.keyGroups) < self.settings.ReassemblyPeerCount &&
-		totalByteCount <= self.settings.ReassemblyPeerByteCount-peer.byteCount
+	if self.settings.ReassemblyPeerCount <= len(peer.keyGroups) {
+		return false
+	}
+	if largeProof {
+		return !peer.largeProof
+	}
+	return totalByteCount <= self.settings.ReassemblyPeerByteCount-peer.byteCount
+}
+
+func (self *reassembler) ordinaryBodyByteLimit() int64 {
+	return min(self.settings.ReassemblyMaxBodyByteCount, MaxReassemblyBodyByteCount, self.settings.ReassemblyPeerByteCount)
 }
 
 // Counts a chunk dropped, says why at a level that shows it, and hands back what offer returns.
@@ -430,13 +450,14 @@ func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *pr
 
 	now := self.clock.Now()
 	totalByteCount := int64(envelope.Chunk.TotalByteCount)
+	largeProof := bound.headCheckProof && self.ordinaryBodyByteLimit() < totalByteCount
 	var freedByteCount int64
 	fits := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		freedByteCount = self.clearWithLock(sourceId, key, envelope, bound, now)
-		fits = self.fitsWithLock(sourceId, totalByteCount)
+		fits = self.fitsWithLock(sourceId, totalByteCount, largeProof)
 	}()
 	self.budget.releaseReassembly(freedByteCount)
 	if !fits || !self.budget.reserveReassembly(totalByteCount) {
@@ -454,6 +475,7 @@ func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *pr
 		nextIndex:      1,
 		body:           append(make([]byte, 0, totalByteCount), envelope.Body...),
 		solitary:       bound.solitary,
+		largeProof:     largeProof,
 	}
 	if 0 < bound.holdTimeout {
 		group.holdDeadline = now.Add(bound.holdTimeout)
@@ -464,7 +486,7 @@ func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *pr
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		freedByteCount = self.clearWithLock(sourceId, key, envelope, bound, now)
-		if !self.fitsWithLock(sourceId, totalByteCount) {
+		if !self.fitsWithLock(sourceId, totalByteCount, largeProof) {
 			return
 		}
 		peer := self.sourceIdPeers[sourceId]
@@ -473,7 +495,11 @@ func (self *reassembler) begin(sourceId Id, key reassemblyGroupKey, envelope *pr
 			self.sourceIdPeers[sourceId] = peer
 		}
 		peer.keyGroups[key] = group
-		peer.byteCount += totalByteCount
+		if largeProof {
+			peer.largeProof = true
+		} else {
+			peer.byteCount += totalByteCount
+		}
 		self.groupCount.Update(func(groupCount int) int {
 			return groupCount + 1
 		})

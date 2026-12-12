@@ -278,18 +278,16 @@ type PostureSettings struct {
 	RowMaxByteCount int
 	// The bytes each read of a streamed record takes.
 	ReadByteCount int
-	// The bytes the manifest may take, share certificates, overlay and waiting entries included.
+	// The largest manifest a posture can write or read, including certificate references, overlay and waiting entries.
 	ManifestMaxByteCount int
 	// The bytes the stored BridgeState may take.
 	StateMaxByteCount int
 	// The overlay entries a posture holds between states, 4,096. Past this a denial it verified and cannot hold makes it
 	// pending until a state at or past that denial, which only a compile brings (the file's comment).
 	OverlayMaxCount int
-	// The share certificates a posture keeps, one a share this host serves, 32. Each is kept verbatim in the manifest,
-	// about 5.4 KB and at most bridge.ShareCertSettings.MaxByteCount since a ShareCert certifies a double key (owner
-	// decision 821), so this many of the largest still fit ManifestMaxByteCount beside the fullest overlay, waiting
-	// list and base entry the other settings allow, and a host that keeps them restarts. Past it a share's first cert is
-	// refused, and with it the contract that carried it.
+	// The share certificates a posture keeps, one per share, 1,024. The manifest references the full certificates
+	// in separate records, keeping the manifest within its byte limit at capacity. Past this count the host refuses
+	// a new share's first certificate and the contract carrying it.
 	ShareCertMaxCount int
 	// How long a narrowing entry the posture cannot apply waits before the decision reports it Overdue and the
 	// posture raises PostureAlarmCompileOverdue (DESIGN-DETAILS 4.2.5): 10 min, many times a compile's delay. It is
@@ -321,12 +319,15 @@ func DefaultPostureSettings() *PostureSettings {
 		ManifestMaxByteCount:              1024 * 1024,
 		StateMaxByteCount:                 8 * 1024 * 1024,
 		OverlayMaxCount:                   4 * 1024,
-		ShareCertMaxCount:                 32,
+		ShareCertMaxCount:                 defaultPostureShareCertMaxCount,
 		NarrowingOverdueTimeout:           10 * time.Minute,
 		NarrowingOverdueRepeatMaxInterval: 24 * time.Hour,
 		WaitingMaxCount:                   1024,
 	}
 }
+
+// The share certificate count used by the default posture.
+const defaultPostureShareCertMaxCount = 1024
 
 // The time on the settings' clock.
 func (self *PostureSettings) now() time.Time {
@@ -347,8 +348,10 @@ var (
 
 // One network's posture. See the file's comment.
 type Posture struct {
-	store    PostureStore
-	settings *PostureSettings
+	store                 PostureStore
+	settings              *PostureSettings
+	bridgeSettings        *BridgeSettings
+	shareCertMaxByteCount int
 
 	// serializes calls, their store I/O included; held and the floor are read and replaced only under it
 	operationLock sync.Mutex
@@ -368,10 +371,19 @@ type Posture struct {
 // holds nothing is legacy; one that holds something that cannot be read or does not verify, or that sits below the
 // floor, is pending, with an alarm. Nil settings are the defaults.
 func NewPosture(store PostureStore, settings *PostureSettings) (*Posture, PostureDecision) {
+	return newPosture(store, settings, nil)
+}
+
+// Restores a posture using the same rules and certificate settings as its bridge.
+func newPosture(store PostureStore, settings *PostureSettings, bridgeSettings *BridgeSettings) (*Posture, PostureDecision) {
 	if settings == nil {
 		settings = DefaultPostureSettings()
 	}
-	self := &Posture{store: store, settings: settings}
+	shareCertMaxByteCount := bridge.DefaultShareCertSettings().MaxByteCount
+	if bridgeSettings != nil && bridgeSettings.ShareCert != nil {
+		shareCertMaxByteCount = max(shareCertMaxByteCount, bridgeSettings.ShareCert.MaxByteCount)
+	}
+	self := &Posture{store: store, settings: settings, bridgeSettings: bridgeSettings, shareCertMaxByteCount: shareCertMaxByteCount}
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	held, alarms := self.load()
@@ -431,11 +443,12 @@ func (self *Posture) SetFork(fork bool) (PostureDecision, error) {
 	return self.setForkWithLock(fork)
 }
 
-// The generation of the newest ShareCert kept for a share this host serves, and false for none (§17.9's admit row).
+// The generation of the newest ShareCert kept for a share this host serves (§17.9's admit row).
+// An enforcing posture reports the floors it restored and verified.
 func (self *Posture) ShareCertGeneration(shareId []byte) (uint64, bool) {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
-	if self.held == nil {
+	if self.held == nil || !self.held.postureState().Enforcing() {
 		return 0, false
 	}
 	for _, shareCert := range self.held.shareCerts {
@@ -450,7 +463,12 @@ func (self *Posture) ShareCertGeneration(shareId []byte) (uint64, bool) {
 // restart refuses one below it. Generations only rise: a lower one is refused, and an equal one changes nothing.
 // Only an enforcing posture keeps them.
 func (self *Posture) RaiseShareCert(shareId []byte, generation uint64, signedCert []byte) error {
+	return self.raiseShareCertForPin(shareId, nil, generation, signedCert)
+}
+
+// Raises the ratchet only if the rule still carries the pin that verified the incoming certificate.
+func (self *Posture) raiseShareCertForPin(shareId, verifiedPin []byte, generation uint64, signedCert []byte) error {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
-	return self.raiseShareCertWithLock(shareId, generation, signedCert)
+	return self.raiseShareCertWithLock(shareId, verifiedPin, generation, signedCert)
 }

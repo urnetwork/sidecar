@@ -296,6 +296,16 @@ type EvsSettings struct {
 	RepoTransitionRetryCount int
 	// The keys one LIST of a shred's delete pass or a reconciliation's walk returns, 1,000. Positive.
 	ShredListPageCount int
+
+	// §11.12's Migration: the objects one page of GET .../objects or GET /evs/v1/store/objects lists, 1,000, the
+	// design's bound. Positive, at most 1,000.
+	ObjectListPageCount int
+	// The bytes one object of GET /evs/v1/store/object/<key> or one listed object's hash streams through, at a time:
+	// 64 KiB, inside §11.15's 4 MiB working set. Positive.
+	ObjectStreamChunkByteCount int
+	// GET /evs/v1/store/objects and /evs/v1/store/object/<key> are a local store's alone (11.12's store row): false
+	// on the hosted store, which answers them 404 as routes it does not take; a holder's storage service sets it.
+	LocalStoreRoutes bool
 	// How long a shred a preservation hold stopped at its step 4 waits before it reads the holds again, when no
 	// hold covering the repo names an end: 24 h. Positive.
 	ShredHoldRecheckInterval time.Duration
@@ -488,7 +498,10 @@ func DefaultEvsSettings() *EvsSettings {
 
 		RepoTransitionRetryCount: 8,
 		ShredListPageCount:       1000,
-		ShredHoldRecheckInterval: 24 * time.Hour,
+
+		ObjectListPageCount:        1000,
+		ObjectStreamChunkByteCount: 64 * 1024,
+		ShredHoldRecheckInterval:   24 * time.Hour,
 
 		CopyRepoOpsPerSecond:        50,
 		CopyRepoSourcesOpsPerSecond: 150,
@@ -654,6 +667,9 @@ func (self *EvsSettings) Validate() error {
 	}
 	if self.LeaseKeyTtl <= self.LeaseLife {
 		return fmt.Errorf("%w: leases kept %s in a hash that lives %s", ErrEvsSettings, self.LeaseLife, self.LeaseKeyTtl)
+	}
+	if self.ObjectListPageCount <= 0 || evsObjectListMaxCount < self.ObjectListPageCount || self.ObjectStreamChunkByteCount <= 0 {
+		return fmt.Errorf("%w: an object list's page outside (0, %d], or a stream chunk not positive", ErrEvsSettings, evsObjectListMaxCount)
 	}
 	if self.RepoTransitionRetryCount <= 0 || self.ShredListPageCount <= 0 || self.ShredHoldRecheckInterval <= 0 {
 		return fmt.Errorf("%w: a transition's retry count, a shred's list page and its hold recheck must be positive", ErrEvsSettings)

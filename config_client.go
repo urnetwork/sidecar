@@ -154,10 +154,11 @@ type ConfigClientSettings struct {
 	// may leave unfolded.
 	MaxPagesPerFollow int
 	// §7.9's retain row: the newest entries' verbatim bytes every sidecar keeps for HeadCheckProof, a base as its
-	// header, which HeadCheckMaxProofByteCount bounds: 64 KiB.
+	// header, by bytes, never by count (an entry is about 3.6 KB with double signatures): 1 MiB, the same as
+	// ProtocolSettings.HeadCheckMaxProofByteCount, which also bounds what AuthProof serves (owner decision 821).
 	RetainedEntryByteCount int
 	// Whether this device keeps every entry's verbatim bytes from the retention point, about two fold spans, and the
-	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts. False keeps the 64 KiB
+	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts. False keeps the 1 MiB
 	// and its pin, and a restart reads the rest from api, held to that pin.
 	RetainFullTail bool
 	// The log's own tunables; nil for DefaultConfigLogSettings.
@@ -166,14 +167,14 @@ type ConfigClientSettings struct {
 	Log Logger
 }
 
-// §7.9's values: hourly, a 60 s follow, 10 s retries, 64 pages, 64 KiB kept, and the phone's retention.
+// §7.9's values: hourly, a 60 s follow, 10 s retries, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
 		FollowInterval:         time.Hour,
 		FollowTimeout:          60 * time.Second,
 		RetryInterval:          10 * time.Second,
 		MaxPagesPerFollow:      64,
-		RetainedEntryByteCount: 64 * 1024,
+		RetainedEntryByteCount: 1024 * 1024,
 	}
 }
 
@@ -1511,7 +1512,7 @@ func (self *ConfigClient) HoldVeto(ctx context.Context, signedVeto []byte) error
 }
 
 // HeadCheckAuthSource's AuthProof: the entries after position after through this device's pin, verbatim, a base as its
-// header, which every entry is, at most HeadCheckMaxProofByteCount (§6.5). ErrHeadCheckProofNotFound when the log
+// header, which every entry is, at most RetainedEntryByteCount (§6.5, §7.9's retain row). ErrHeadCheckProofNotFound when the log
 // keeps no entry from after+1 or the run passes the bound.
 func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 	self.followLock.Lock()
@@ -1529,7 +1530,7 @@ func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 			return nil, ErrHeadCheckProofNotFound
 		}
 		byteCount += len(kept.entryBytes)
-		if HeadCheckMaxProofByteCount < byteCount {
+		if self.settings.RetainedEntryByteCount < byteCount {
 			return nil, ErrHeadCheckProofNotFound
 		}
 		entries = append(entries, bytes.Clone(kept.entryBytes))

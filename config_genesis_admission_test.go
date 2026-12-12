@@ -9,7 +9,6 @@ package sidecar_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -53,7 +52,7 @@ func (self *testWriterWorld) admitDevice(device testWriterDevice) [sha256.Size]b
 		Header:            self.header(),
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
+		IdentityPublicKey: device.publicKey(),
 		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	})
@@ -91,7 +90,7 @@ func TestBaseOnesOwnerRowNamesTheSignedGenesis(t *testing.T) {
 		t.Errorf("the first device's row names admission %x, want SHA-256(Signed Genesis) %x", row.GetAdmissionSha256(), genesisSha256)
 	}
 	if signers := row.GetAdmissionSigners(); len(signers) != 1 || !bytes.Equal(signers[0], world.owner.sidecarId.Bytes()) ||
-		!bytes.Equal(row.GetIdentityKeySha256(), testRowKeyHash(sidecartest.IdentityPublicKeyOf(world.owner.key))) ||
+		!bytes.Equal(row.GetIdentityKeySha256(), testRowKeyHash(world.owner.publicKey())) ||
 		!bytes.Equal(row.GetMemberId(), world.owner.memberId.Bytes()) {
 		t.Errorf("the first device's row: %v", row)
 	}

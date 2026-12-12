@@ -75,7 +75,7 @@ func testShareCert(t testing.TB, generation uint64, signerSeed []byte, lifetimeM
 
 func testShareCertCheck(generation uint64) *ShareCertCheck {
 	return &ShareCertCheck{
-		ShareId: testShareId, SharePublicKey: testShareKey.PublicKey(), NowMs: testDelegationNowMs, Generation: generation,
+		ShareId: testShareId, ShareKeySha256: testShareKeyId(testShareKey.PublicKey()), NowMs: testDelegationNowMs, Generation: generation,
 	}
 }
 
@@ -103,7 +103,7 @@ func testShareDelegationCheck(generation uint64) *WindowDelegationCheck {
 		if !bytes.Equal(shareId, testShareId) {
 			return nil, false
 		}
-		return &WindowDelegationShare{SharePublicKey: testShareKey.PublicKey(), Generation: generation}, true
+		return &WindowDelegationShare{ShareKeySha256: testShareKeyId(testShareKey.PublicKey()), Generation: generation}, true
 	}
 	return check
 }
@@ -123,11 +123,24 @@ func TestVerifyShareCertHoldsItsRow(t *testing.T) {
 	otherShare := testShareCertCheck(7)
 	otherShare.ShareId = testDelegationOtherId
 	otherKey := testShareCertCheck(7)
-	otherKey.SharePublicKey = testShareOtherKey.PublicKey()
+	otherKey.ShareKeySha256 = testShareKeyId(testShareOtherKey.PublicKey())
 	byOther, _ := ShareCertSigned(testShareCertBody(7, testShareSignerKey.PublicKey(), week), testShareOtherSeed, nil)
 	// another key's signature under the pinned key's key_id
 	underPinnedName := testShareSpoiled(t, byOther, func(signed *Signed) {
 		signed.KeyId = testShareKeyId(testShareKey.PublicKey())
+		signed.PublicKey = testShareKey.PublicKey()
+	})
+	valid := testShareCert(t, 7, testShareSignerSeed, week)
+	withEvidence := testShareSpoiled(t, valid, func(signed *Signed) {
+		signed.Webauthn = &WebAuthnEvidence{KeyId: testShareId}
+	})
+	zeroGeneration := testShareSpoiled(t, valid, func(signed *Signed) {
+		signed.Body = testDelegationMarshal(t, testShareCertBody(0, testShareSignerKey.PublicKey(), week))
+		signature, err := testShareKey.Sign(SignedPurposeWindowDelegation, SignedType_SIGNED_SHARE_CERT, signed.GetBody())
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed.Signature = signature
 	})
 	flipped := testShareCert(t, 7, testShareSignerSeed, week)
 	flipped[len(flipped)/2] ^= 0x01
@@ -136,8 +149,11 @@ func TestVerifyShareCertHoldsItsRow(t *testing.T) {
 	// the bound is a setting: the 1 KiB the format held before its keys were double refuses a cert now
 	pastOldBound := testShareCertCheck(7)
 	pastOldBound.Settings = &ShareCertSettings{MaxByteCount: 1024, Lifetime: DefaultShareCertSettings().Lifetime, Skew: DefaultShareCertSettings().Skew}
-	ed25519Pin := testShareCertCheck(7)
-	ed25519Pin.SharePublicKey = testShareKey.PublicKey()[:testShareEd25519KeySize]
+	shortPin := testShareCertCheck(7)
+	shortPin.ShareKeySha256 = shortPin.ShareKeySha256[:SigningKeyHashSize-1]
+	plainPin := testShareCertCheck(7)
+	plainHash := sha256.Sum256(testShareKey.PublicKey())
+	plainPin.ShareKeySha256 = plainHash[:]
 	for _, c := range []struct {
 		name  string
 		bytes []byte
@@ -151,9 +167,12 @@ func TestVerifyShareCertHoldsItsRow(t *testing.T) {
 		{"not the pinned ShareKey", testShareCert(t, 7, testShareSignerSeed, week), otherKey, ErrShareCertSigner},
 		{"signed by another key under its own name", byOther, testShareCertCheck(7), ErrShareCertSigner},
 		{"signed by another key under the pinned key's name", underPinnedName, testShareCertCheck(7), ErrSignedSignature},
+		{"with identity-only evidence", withEvidence, testShareCertCheck(7), ErrSignedEvidence},
+		{"at generation zero on a fresh host", zeroGeneration, testShareCertCheck(0), ErrShareCertGeneration},
 		{"past the bound", testShareCert(t, 7, testShareSignerSeed, week), small, ErrShareCertMalformed},
 		{"past the bound before the switch", testShareCert(t, 7, testShareSignerSeed, week), pastOldBound, ErrShareCertMalformed},
-		{"a pin of the ShareKey's Ed25519 half alone", testShareCert(t, 7, testShareSignerSeed, week), ed25519Pin, ErrShareCertSigner},
+		{"a short pin", testShareCert(t, 7, testShareSignerSeed, week), shortPin, ErrShareCertSigner},
+		{"a plain SHA-256 pin", testShareCert(t, 7, testShareSignerSeed, week), plainPin, ErrShareCertSigner},
 		{"no bytes", nil, testShareCertCheck(7), ErrShareCertMalformed},
 		{"no check", testShareCert(t, 7, testShareSignerSeed, week), &ShareCertCheck{}, ErrShareCertSigner},
 	} {
@@ -188,6 +207,7 @@ func TestShareCertSignedTakesOnlyDoubleKeys(t *testing.T) {
 		{"a 32-byte signer key", testShareCertBody(7, testShareSignerKey.PublicKey()[:testShareEd25519KeySize], week), testShareSeed},
 		{"a signer key one byte short", testShareCertBody(7, testShareSignerKey.PublicKey()[:SigningPublicKeySize-1], week), testShareSeed},
 		{"a ShareKey seed one byte short", testShareCertBody(7, testShareSignerKey.PublicKey(), week), testShareSeed[:SigningKeySeedSize-1]},
+		{"no generation", testShareCertBody(0, testShareSignerKey.PublicKey(), week), testShareSeed},
 	} {
 		if _, err := ShareCertSigned(c.cert, c.seed, nil); !errors.Is(err, ErrShareCertMalformed) {
 			t.Errorf("%s: %v", c.name, err)
@@ -268,18 +288,23 @@ func TestAShareDelegationVerifiesUnderItsCertifiedSigner(t *testing.T) {
 	if _, err := VerifyWindowDelegationAdmission(flipped, testShareDelegationCheck(7)); !errors.Is(err, ErrSignedSignature) {
 		t.Errorf("a flipped signature: %v", err)
 	}
+	withEvidence := testShareSpoiled(t, testShareDelegation(t, cert, testShareSignerSeed, nil), func(signed *Signed) {
+		signed.Webauthn = &WebAuthnEvidence{KeyId: testShareId}
+	})
+	if _, err := VerifyWindowDelegationAdmission(withEvidence, testShareDelegationCheck(7)); !errors.Is(err, ErrSignedEvidence) {
+		t.Errorf("a share delegation with identity-only evidence: %v", err)
+	}
 }
 
-// §17.9's cost row: a share link's delegation carries its ShareCert and its signer's key beside a double signature,
-// about 11 KB, which the 16 KiB default holds and the 2 KiB the format held before its keys were double does not, a
-// setting at both ends; its cert is about 5.4 KB, within the cert's 8 KiB.
+// A share link's delegation carries its ShareCert and its signer's public key and double signature. QD-1730 puts the
+// ShareKey in the certificate, bringing the certificate to about 7.4 KB and the delegation to about 13 KB.
 func TestAShareDelegationFitsItsBound(t *testing.T) {
 	cert := testShareCert(t, 7, testShareSignerSeed, testDelegationWeekMs)
-	if len(cert) < 5*1024 || DefaultShareCertSettings().MaxByteCount < len(cert) {
+	if len(cert) < 7*1024 || DefaultShareCertSettings().MaxByteCount < len(cert) {
 		t.Errorf("a cert of %d bytes", len(cert))
 	}
 	delegation := testShareDelegation(t, cert, testShareSignerSeed, nil)
-	if len(delegation) < 10*1024 || 12*1024 < len(delegation) || DefaultWindowDelegationSettings().MaxByteCount < len(delegation) {
+	if len(delegation) < 12*1024 || DefaultWindowDelegationSettings().MaxByteCount < len(delegation) {
 		t.Errorf("a delegation of %d bytes", len(delegation))
 	}
 	signed := &Signed{}
@@ -291,6 +316,17 @@ func TestAShareDelegationFitsItsBound(t *testing.T) {
 	}
 	if !bytes.Equal(signed.GetKeyId(), testShareKeyId(testShareSignerKey.PublicKey())) {
 		t.Error("a key_id that is not the signer's hash")
+	}
+
+	certificate := &Signed{}
+	if err := proto.Unmarshal(cert, certificate); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(certificate.GetPublicKey(), testShareKey.PublicKey()) {
+		t.Error("the certificate did not carry the ShareKey")
+	}
+	if _, err := VerifyWindowDelegationAdmission(delegation, testShareDelegationCheck(7)); err != nil {
+		t.Errorf("a share delegation carrying both keys: %v", err)
 	}
 
 	before := &WindowDelegationSettings{MaxByteCount: 2 * 1024}
@@ -436,9 +472,9 @@ func testShareRefusal(err error) string {
 type testShareVectors struct {
 	Comment string `json:"comment"`
 	NowMs   int64  `json:"now_ms"`
-	// the share the host serves, its pinned ShareKey, 1,984 bytes, and its ratchet
+	// The share the host serves, its pinned ShareKey hash, and its ratchet.
 	ShareId         string `json:"share_id"`
-	SharePublicKey  string `json:"share_public_key"`
+	ShareKeySha256  string `json:"share_key_sha256"`
 	Generation      uint64 `json:"generation"`
 	NetworkId       string `json:"network_id"`
 	WindowClientId  string `json:"window_client_id"`
@@ -459,14 +495,14 @@ func testShareCertVectorCases(t testing.TB) []*testDelegationCase {
 	}
 	body := testDelegationMarshal(t, testShareCertBody(7, testShareSignerKey.PublicKey(), testDelegationWeekMs))
 	pinnedKeyId := testShareKeyId(testShareKey.PublicKey())
-	good := testShareSign(t, testShareKey, testShareId, pinnedKeyId, SignedType_SIGNED_SHARE_CERT, body, nil)
+	good := testShareSign(t, testShareKey, testShareId, pinnedKeyId, SignedType_SIGNED_SHARE_CERT, body, testShareKey.PublicKey())
 	other := &Signed{}
-	if err := proto.Unmarshal(testShareSign(t, testShareOtherKey, testShareId, pinnedKeyId, SignedType_SIGNED_SHARE_CERT, body, nil), other); err != nil {
+	if err := proto.Unmarshal(testShareSign(t, testShareOtherKey, testShareId, pinnedKeyId, SignedType_SIGNED_SHARE_CERT, body, testShareKey.PublicKey()), other); err != nil {
 		t.Fatal(err)
 	}
 
 	add("valid", good, "")
-	add("the pinned ShareKey carried", testShareSpoiled(t, good, func(signed *Signed) { signed.PublicKey = testShareKey.PublicKey() }), "")
+	add("no ShareKey carried", testShareSpoiled(t, good, func(signed *Signed) { signed.PublicKey = nil }), "cert key")
 	for _, fault := range testShareHalfFaults(other.GetSignature()) {
 		add(fault.name, testShareSpoiled(t, good, fault.mutate), "cert signature")
 	}
@@ -475,7 +511,7 @@ func testShareCertVectorCases(t testing.TB) []*testDelegationCase {
 	// the form before owner decision 821: a ShareSigner of an Ed25519 key alone
 	ed25519Signer := testShareCertBody(7, testShareSignerKey.PublicKey()[:testShareEd25519KeySize], testDelegationWeekMs)
 	add("a signer key of 32 bytes", testShareSign(t, testShareKey, testShareId, pinnedKeyId, SignedType_SIGNED_SHARE_CERT,
-		testDelegationMarshal(t, ed25519Signer), nil), "cert malformed")
+		testDelegationMarshal(t, ed25519Signer), testShareKey.PublicKey()), "cert malformed")
 	return cases
 }
 
@@ -490,7 +526,7 @@ func testShareDelegationVectorCases(t testing.TB) []*testDelegationCase {
 	// a cert of generation 7 by the ShareKey for signerPublicKey
 	certFor := func(signerPublicKey []byte) []byte {
 		return testShareSign(t, testShareKey, testShareId, pinnedKeyId, SignedType_SIGNED_SHARE_CERT,
-			testDelegationMarshal(t, testShareCertBody(7, signerPublicKey, testDelegationWeekMs)), nil)
+			testDelegationMarshal(t, testShareCertBody(7, signerPublicKey, testDelegationWeekMs)), testShareKey.PublicKey())
 	}
 	bodyWith := func(cert []byte) []byte {
 		delegation := testDelegation()
@@ -530,6 +566,9 @@ func testShareDelegationVectorCases(t testing.TB) []*testDelegationCase {
 	spoiledCert := testShareSpoiled(t, cert, func(signed *Signed) { signed.Signature[testShareEd25519SignatureSize+100] ^= 0x01 })
 	add("a cert whose ml-dsa-65 half is changed", testShareSign(t, testShareSignerKey, testShareId, signerKeyId,
 		SignedType_SIGNED_WINDOW_DELEGATION, bodyWith(spoiledCert), signerPublicKey), "cert signature")
+	bareCert := testShareSpoiled(t, cert, func(signed *Signed) { signed.PublicKey = nil })
+	add("a cert that carries no ShareKey", testShareSign(t, testShareSignerKey, testShareId, signerKeyId,
+		SignedType_SIGNED_WINDOW_DELEGATION, bodyWith(bareCert), signerPublicKey), "cert key")
 
 	// the form before owner decision 821: a ShareSigner of an Ed25519 key alone, certified and signing alone, the raw key
 	// of its seed, which nothing signs with any more
@@ -552,14 +591,14 @@ func testShareVectorBytes(t testing.TB) []byte {
 		Comment: "Share link vectors (sidecar design §17.9's share signers, D-BRIDGE-17, under owner decision 821's " +
 			"double keys): each of certs is a Signed ShareCert verified alone, and each of cases a Signed " +
 			"WindowDelegation a contract carries, its ShareCert within, verified against the host below at now_ms, " +
-			"which serves share_id under the pinned ShareKey share_public_key with generation its ratchet; refusal " +
+			"which serves share_id under the pinned ShareKey hash share_key_sha256 with generation its ratchet; refusal " +
 			"names the check that refuses it, empty for one that verifies, cert naming the ShareCert's own checks. " +
 			"Every key is a double key (Ed25519 || ML-DSA-65, 1,984 B; signatures 3,373 B, the ML-DSA-65 half " +
 			"deterministic here) from a fixed seed, apart from the Ed25519 signer of the form before the switch, " +
 			"which is refused. Synthetic ids and keys.",
 		NowMs:           check.NowMs,
 		ShareId:         hex.EncodeToString(testShareId),
-		SharePublicKey:  hex.EncodeToString(testShareKey.PublicKey()),
+		ShareKeySha256:  hex.EncodeToString(testShareKeyId(testShareKey.PublicKey())),
 		Generation:      7,
 		NetworkId:       hex.EncodeToString(check.NetworkId),
 		WindowClientId:  hex.EncodeToString(check.WindowClientId),
@@ -616,8 +655,8 @@ func TestShareDelegationVectorsVerify(t *testing.T) {
 			t.Fatal("the file holds no positive twin first")
 		}
 	}
-	shareId, sharePublicKey := decode(vectors.ShareId), decode(vectors.SharePublicKey)
-	certCheck := &ShareCertCheck{ShareId: shareId, SharePublicKey: sharePublicKey, NowMs: vectors.NowMs, Generation: vectors.Generation}
+	shareId, shareKeyHash := decode(vectors.ShareId), decode(vectors.ShareKeySha256)
+	certCheck := &ShareCertCheck{ShareId: shareId, ShareKeySha256: shareKeyHash, NowMs: vectors.NowMs, Generation: vectors.Generation}
 	for _, testCase := range vectors.Certs {
 		cert, err := VerifyShareCert(decode(testCase.Signed), certCheck)
 		if got := testShareRefusal(err); got != testCase.Refusal {
@@ -636,7 +675,7 @@ func TestShareDelegationVectorsVerify(t *testing.T) {
 		// the file's host admits no identity, so only a share's signer can pass
 		IdentityKey: func(sidecarId []byte) ([]byte, bool) { return nil, false },
 		Share: func(id []byte) (*WindowDelegationShare, bool) {
-			return &WindowDelegationShare{SharePublicKey: sharePublicKey, Generation: vectors.Generation}, bytes.Equal(id, shareId)
+			return &WindowDelegationShare{ShareKeySha256: shareKeyHash, Generation: vectors.Generation}, bytes.Equal(id, shareId)
 		},
 	}
 	for _, testCase := range vectors.Cases {

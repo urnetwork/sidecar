@@ -99,7 +99,7 @@ func gkmForwardSigner(device testConfigDevice) GkmSignFunction {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  device.sidecarId.Bytes(),
-			Signature: evsTestSeamKeyOf(device.key).Sign(purpose, signedType, body),
+			Signature: device.signingKey().Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}

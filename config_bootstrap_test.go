@@ -52,7 +52,7 @@ func (self *testBootstrapSeams) args(device testWriterDevice, publisher sidecar.
 		NetworkId:         world.networkId,
 		OwnerMemberId:     device.memberId,
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
+		IdentityPublicKey: device.publicKey(),
 		Sign:              device.sign(),
 		ConfigRepoId:      world.repoId,
 		First: &sidecar.ConfigFirstHead{

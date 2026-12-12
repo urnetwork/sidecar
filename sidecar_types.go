@@ -22,9 +22,11 @@ import (
 // keeps no root key of its own. NewSidecar (sidecar_new_connect.go on connect legs) sets what is set
 // once, and the run loop (sidecar_core.go) alone starts and ends the client generations.
 type Sidecar struct {
-	host     SidecarHost
-	settings *SidecarSettings
-	log      Logger
+	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
+	restrictedSessions atomic.Bool
+	host               SidecarHost
+	settings           *SidecarSettings
+	log                Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
@@ -78,6 +80,9 @@ type Sidecar struct {
 	headCheckStatuses sidecarHeadCheckStatuses
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
+	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
+	// (storage_status.go, storage_limits.go, storage_state.go).
+	storage sidecarStorageDevice
 	// §16's ledger and spend check behind Authorize (sidecar_gate.go).
 	gates sidecarGates
 	// A core hint's revocation claim being checked (identity_revoke_self.go).
@@ -88,6 +93,8 @@ type Sidecar struct {
 	revokePlans sidecarRevokePlans
 	// The k > 1 revocations this device proposed, watched for their completing cosign (identity_revoke_device.go).
 	revokeWatches sidecarRevokeWatches
+	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
+	apiRemovalRetry sidecarApiRemovalRetry
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
@@ -388,6 +395,10 @@ const (
 	// The bridge found what it alarms on, named by BridgeAlarm (plan-BRIDGE-small-readings #17, DESIGN-DETAILS
 	// 12.2.2): the sidecar it concerns in SidecarId where one is named, never a prefix, an address or a name (I-13).
 	SidecarEventBridgeAlarm SidecarEventKind = "bridge_alarm"
+	// Where the network's content lives, as this device sees it, changed (§5.4's Storage; owner decision 816): Storage
+	// carries the new SidecarStorageState. Coalesced, and a change of Queued alone at most once a
+	// Storage.Device.StatusEventInterval (storage_status.go).
+	SidecarEventStorage SidecarEventKind = "storage"
 )
 
 // The zone watch's alarm (D-TRUST-9; DNS-M5-22): a record the device did not request, or resolvers that disagree.
@@ -716,6 +727,8 @@ type SidecarEvent struct {
 	// disclosure_changed (DESIGN-COMPUTE §2.8's new version row; disclosure_network.go): the disclosure whose network
 	// acknowledgment names an older version than the newest verified policy's, its current version in Version.
 	DisclosureId string
+	// storage: the network's storage as this device now sees it, which StorageStatus also answers (owner decision 816).
+	Storage *SidecarStorageState
 }
 
 // Called for each event, on whatever goroutine raised it. It must not block or call CloseAndWait
