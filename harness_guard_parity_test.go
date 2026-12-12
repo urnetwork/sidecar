@@ -27,7 +27,7 @@ var harnessParityMcpRows = map[string]string{
 	"MCP never reads or writes the search index's files: use the search tools":                                              "index",
 	"MCP never reads or writes the team directory through evs: use the directory tools":                                     "directory",
 	"MCP never writes a repo of this kind":                                                                                  "writes",
-	"MCP never writes the vault's harness config: run ur install-harness in your own terminal":                              "harness config",
+	"MCP never writes the vault's harness config: run ur install in your own terminal":                                      "harness config",
 	"MCP never reaches a mailbox's vault entries":                                                                           "mailbox vault",
 	"MCP never reaches approved-recipient records":                                                                          "recipients",
 	"MCP never reaches a mailbox's mail through evs: use mail_list and mail_read":                                           "mail",
