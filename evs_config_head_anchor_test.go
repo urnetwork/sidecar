@@ -156,3 +156,60 @@ func TestEvsConfigHeadAnchorJudgesDescentUnderTheAnchorsKeys(t *testing.T) {
 		t.Fatalf("an anchor with no genesis: %v", err)
 	}
 }
+
+// The same three pushes, each its own HTTP page, are judged from a transcript at an anchor and at
+// their own authorization pins. A later payload read restores exactly the logged envelope.
+func TestEvsConfigHeadTranscriptChecksEveryPage(t *testing.T) {
+	world := newEvsTestWorld(t)
+	for i := range 3 {
+		world.push(&evsTestChange{path: fmt.Sprint("file", i), content: []byte("item")})
+	}
+	client := world.reader(t, evsTestId("reader")).client
+	client.settings.LogRequestStatementCount = 1
+	repoId, refId := world.repoId, world.refId
+	reader, err := NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: client.Repo(repoId)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := EvsChainStart(repoId, refId)
+	before := evsTestTranscriptChunks(t, client)
+	blob, gap, err := client.spoolLog(t.Context(), repoId, refId, 1, evsLogPageLimits{through: 3}, false)
+	if err != nil || gap || world.logPageCount != 3 {
+		t.Fatalf("fetch, gap %t, pages %d, error %v", gap, world.logPageCount, err)
+	}
+	defer blob.Close()
+	placed := []*EvsVerifiedStatement{}
+	for i, commit := range world.commits {
+		placed = append(placed, evsDeliveryStatement(&EvsVerifiedStatement{Version: uint64(i + 1), Statement: commit.parsed, Chain: commit.chain}))
+	}
+	anchor := &testEvsConfigAnchor{keys: map[Id][]byte{world.signer.sidecarId: world.signer.publicKey()}}
+	cursor := newEvsLogCursor(blob)
+	defer cursor.reader.Close()
+	if err := reader.judgeAnchorLog(t.Context(), anchor, refId, placed, 0, start, cursor); err != nil || cursor.left != 0 {
+		t.Fatalf("anchor, %d bytes left, error %v", cursor.left, err)
+	}
+	cursor.reader.Close()
+	own := newEvsLogCursor(blob)
+	defer own.reader.Close()
+	input := &evsWalkInput{ctx: t.Context(), cursor: own, placed: placed}
+	checked, err := client.verifier.withholdingAhead().walkInput(t.Context(), repoId, refId, 0, start, input, 3)
+	if err != nil || len(checked) != 3 || own.left != 0 {
+		t.Fatalf("at own pins, %d statements, %d bytes left, error %v", len(checked), own.left, err)
+	}
+	own.reader.Close()
+	apply := newEvsLogCursor(blob)
+	defer apply.reader.Close()
+	for i, statement := range checked {
+		full, err := apply.restore(t.Context(), evsLogPlacementOf(statement))
+		if err != nil || full.Statement.Sha256 != world.commits[i].parsed.Sha256 || full.Statement.Verify(world.signer.publicKey()) != nil {
+			t.Fatalf("restoring version %d: %v", i+1, err)
+		}
+		if statement.Statement.Signed != nil || statement.Statement.Bytes != nil || statement.Chain != world.commits[i].chain {
+			t.Fatalf("retained an envelope or lost the chain at version %d", i+1)
+		}
+	}
+	apply.reader.Close()
+	if err := blob.Close(); err != nil || evsTestTranscriptChunks(t, client) != before {
+		t.Fatalf("closing transcript: %v", err)
+	}
+}

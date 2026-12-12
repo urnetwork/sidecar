@@ -375,19 +375,28 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 
 	// the log after the replay, through the version asked and the trusted point, chained as received
 	through := max(version, trustedVersion)
-	read, err := client.readLog(ctx, repo.repoId, refId, replay.version+1, through)
+	blob, _, err := client.spoolLog(ctx, repo.repoId, refId, replay.version+1, evsLogPageLimits{through: through}, false)
 	if err != nil {
 		return nil, unavailable("the main ref's log", err)
 	}
-	if uint64(len(read)) < through-replay.version {
-		return nil, fmt.Errorf("%w: evs serves the main ref through version %d, not %d", ErrConfigHeadUnavailable, replay.version+uint64(len(read)), through)
-	}
-	statements := make([]*EvsVerifiedStatement, 0, len(read))
+	defer blob.Close()
+	cursor := newEvsLogCursor(blob)
+	defer cursor.reader.Close()
+	// Keep the checked push and chain for version rules, the pin and its subscribers. The two copies
+	// of each signed envelope live only while reading that statement or opening its payload batch.
+	var statements []*EvsVerifiedStatement
 	chain := replay.chain
 	// a push through version that is no config head's, the first
 	var refused error
-	for i, readStatement := range read {
-		statementVersion := replay.version + uint64(i) + 1
+	for offset := range through - replay.version {
+		statementVersion := replay.version + offset + 1
+		readStatement, err := cursor.next(ctx)
+		if err != nil {
+			return nil, unavailable("the main ref's log", err)
+		}
+		if readStatement == nil {
+			return nil, fmt.Errorf("%w: evs serves the main ref through version %d, not %d", ErrConfigHeadUnavailable, statementVersion-1, through)
+		}
 		if readStatement.GetVersion() != statementVersion {
 			return nil, fmt.Errorf("%w: the log holds version %d where %d was due", ErrConfigHeadUnavailable, readStatement.GetVersion(), statementVersion)
 		}
@@ -408,9 +417,24 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 			refused = fmt.Errorf("%w: the push at version %d is not a shared file-mode ref's", ErrEvsStatementRefused, statementVersion)
 		}
 		chain = EvsChainNext(chain, pushId, statement.Sha256)
-		statements = append(statements, &EvsVerifiedStatement{Version: statementVersion, Statement: statement, Chain: chain})
+		if statementVersion <= version {
+			statement.Signed, statement.Bytes = nil, nil
+			if pinned && version <= pin.Version && statementVersion <= trustedVersion {
+				// No pin raise and no new judgment for this prefix. Only its digest and chain remain.
+				statement = &EvsStatement{Sha256: statement.Sha256}
+			}
+			statements = append(statements, &EvsVerifiedStatement{Version: statementVersion, Statement: statement, Chain: chain})
+		}
 	}
+	if cursor.left != 0 {
+		return nil, unavailable("the main ref's log", ErrEvsChainBroken)
+	}
+	cursor.reader.Close()
 	chainAt := func(at uint64) [sha256.Size]byte {
+		if at == through {
+			// A later trusted pin can exceed the requested head. Only its final chain is needed there.
+			return chain
+		}
 		if at == replay.version {
 			return replay.chain
 		}
@@ -441,19 +465,30 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 	// every push after the trusted point through the version asked: at an anchor by descent under the base's rows,
 	// else each at its own authorization pin
 	if trustedVersion < version {
+		judgment := newEvsLogCursor(blob)
+		defer judgment.reader.Close()
+		for range trustedVersion - replay.version {
+			if _, err := judgment.next(ctx); err != nil {
+				return nil, unavailable("the main ref's log", err)
+			}
+		}
+		judged := statements[trustedVersion-replay.version:]
 		var err error
 		if anchor != nil {
-			err = self.judgeAtAnchor(anchor, refId, statements[trustedVersion-replay.version:version-replay.version], trustedVersion, trustedChain)
+			err = self.judgeAnchorLog(ctx, anchor, refId, judged, trustedVersion, trustedChain, judgment)
 		} else {
-			judged := read[trustedVersion-replay.version : version-replay.version]
-			// a pin above the state is withheld, never waited for (QD-1202): the follower reads a base's head on its own
-			// follow, and no push of that head is pinned at or past the base; CurrentConfigHeadTip verified the tip's
-			// head first, its wait reaching every pin below it
-			_, err = client.verifier.withholdingAhead().walk(ctx, repo.repoId, refId, trustedVersion, trustedChain, judged, version)
+			// A pin above the state is withheld, never waited for (QD-1202). The follower reads a base's
+			// head on its own follow, and CurrentConfigHeadTip already waited through every pin below it.
+			input := &evsWalkInput{ctx: ctx, cursor: judgment, placed: judged}
+			_, err = client.verifier.withholdingAhead().walkInput(ctx, repo.repoId, refId, trustedVersion, trustedChain, input, version)
+			if input.err != nil {
+				return nil, unavailable("the main ref's log", input.err)
+			}
 		}
+		judgment.reader.Close()
 		if err != nil {
 			// what proves nothing against a signer withholds; anything else is a push no config writer validly signed
-			quiet := errors.Is(err, ErrEvsFormatUnsupported) || errors.Is(err, ErrEvsNoConfig) ||
+			quiet := errors.Is(err, ErrSidecarStoreFailed) || errors.Is(err, ErrEvsFormatUnsupported) || errors.Is(err, ErrEvsNoConfig) ||
 				errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmAuthNotRetained) || errors.Is(err, errEvsConfigHeadUnadmitted)
 			if quiet {
 				return nil, unavailable("the pushes after this device's pin", err)
@@ -495,11 +530,27 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 	// the tree at the version asked; a replay a failed push leaves half applied is dropped
 	keys := newEvsReadKeys(repo)
 	pinnedHead := &EvsVerifiedHead{RepoId: repo.repoId, RefId: refId, Version: pinVersion}
-	pending := statements[:version-replay.version]
+	// The pin and any subscriber now own their evidence. Keep only the digest and chain needed to
+	// restore each batch. Never edit a statement a subscription can still deliver.
+	pending := make([]evsLogPlacement, len(statements))
+	for i, placed := range statements {
+		pending[i] = evsLogPlacementOf(placed)
+	}
+	statements = nil
 	self.replay = nil
+	apply := newEvsLogCursor(blob)
+	defer apply.reader.Close()
 	for 0 < len(pending) {
-		batch := pending[:min(len(pending), self.settings.PushReadCount)]
-		pending = pending[len(batch):]
+		count := min(len(pending), self.settings.PushReadCount)
+		batch := make([]*EvsVerifiedStatement, 0, count)
+		for _, placed := range pending[:count] {
+			full, err := apply.restore(ctx, placed)
+			if err != nil {
+				return nil, unavailable("the main ref's log", err)
+			}
+			batch = append(batch, full)
+		}
+		pending = pending[count:]
 		payloads, err := self.readPayloads(ctx, pinnedHead, batch)
 		if err != nil {
 			return nil, unavailable("the pushes' records", err)
@@ -548,8 +599,21 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 // it wrote is bound by the compile check from the next base on; every push after the anchor is judged in full at its
 // own pin.
 func (self *EvsConfigHeadReader) judgeAtAnchor(anchor ConfigHeadAnchor, refId Id, statements []*EvsVerifiedStatement, fromVersion uint64, fromChain [sha256.Size]byte) error {
+	return self.judgeAnchorLog(context.Background(), anchor, refId, statements, fromVersion, fromChain, nil)
+}
+
+// An in-memory anchor walk supplies its original envelopes. A replay restores one signed statement
+// at a time, checking its placement digest before the same signature and version-rule judgment.
+func (self *EvsConfigHeadReader) judgeAnchorLog(ctx context.Context, anchor ConfigHeadAnchor, refId Id, statements []*EvsVerifiedStatement, fromVersion uint64, fromChain [sha256.Size]byte, cursor *evsLogCursor) error {
 	client := self.repo.client
 	for _, statement := range statements {
+		if cursor != nil {
+			full, err := cursor.restore(ctx, evsLogPlacementOf(statement))
+			if err != nil {
+				return fmt.Errorf("%w: reading an anchor statement: %w", ErrSidecarStoreFailed, err)
+			}
+			statement = full
+		}
 		signerId, err := IdFromBytes(statement.Statement.Push.GetSignerSidecarId())
 		if err != nil {
 			return fmt.Errorf("%w: the push at version %d names no signer", ErrEvsStatementRefused, statement.Version)

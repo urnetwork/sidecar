@@ -65,6 +65,27 @@ func (self *evsTestLogBody) Close() error {
 	return nil
 }
 
+// Inspect a head transcript after its complete fetch, without taking ownership of any caller's window.
+func evsTestHeadLog(t *testing.T, client *EvsClient, read *EvsHeadRead, spent int64) ([]*protocol.EvsReadStatement, bool, error) {
+	t.Helper()
+	blob, gap, err := client.verifier.pageLog(t.Context(), read, spent)
+	if err != nil || gap {
+		if blob != nil {
+			t.Fatal("partial head transcript escaped on gap or error")
+		}
+		return nil, gap, err
+	}
+	defer blob.Close()
+	cursor := newEvsLogCursor(blob)
+	defer cursor.reader.Close()
+	input := &evsWalkInput{ctx: t.Context(), cursor: cursor, memory: read.Statements, fromVersion: read.FromVersion}
+	var entries []*protocol.EvsReadStatement
+	for _, entry := range input.each {
+		entries = append(entries, entry)
+	}
+	return entries, false, input.err
+}
+
 // An unbounded replay accepts all 1,000 full-size statements unchanged even if the peer ignores limit.
 // A head catch-up with just one statement left to spend closes early and returns only the gap.
 func TestEvsLogReadsFullSignedPageInBoundedRequests(t *testing.T) {
@@ -119,7 +140,7 @@ func TestEvsLogReadsFullSignedPageInBoundedRequests(t *testing.T) {
 	}
 	bodies = nil
 	spent := client.settings.CatchUpByteCount - int64(len(signed))
-	entries, gap, err := client.verifier.pageLog(t.Context(), read, spent)
+	entries, gap, err := evsTestHeadLog(t, client, read, spent)
 	if err != nil || !gap || len(entries) != 0 || len(bodies) != 1 || !bodies[0].closed || bodies[0].Len() < len(wire)/2 {
 		t.Fatalf("head catch-up returned %d entries, gap %t, %d responses: %v", len(entries), gap, len(bodies), err)
 	}
@@ -150,15 +171,15 @@ func TestEvsLogCatchUpChargesOnlySignedBytesAcrossPages(t *testing.T) {
 	client.settings.LogRequestStatementCount = 1
 	read := &EvsHeadRead{RepoId: evsTestId("repo"), RefId: evsTestId("ref main"), Head: &protocol.EvsHeadSummary{Version: 2}}
 	spent := client.settings.CatchUpByteCount - int64(2*len(signed))
-	entries, gap, err := client.verifier.pageLog(t.Context(), read, spent)
+	entries, gap, err := evsTestHeadLog(t, client, read, spent)
 	if err != nil || gap || len(entries) != 2 || requests != 2 {
 		t.Fatalf("exact allowance returned %d entries, gap %t, %d requests: %v", len(entries), gap, requests, err)
 	}
-	entries, gap, err = client.verifier.pageLog(t.Context(), read, spent+1)
+	entries, gap, err = evsTestHeadLog(t, client, read, spent+1)
 	if err != nil || !gap || len(entries) != 0 || requests != 4 {
 		t.Fatalf("one byte short returned %d entries, gap %t, %d requests: %v", len(entries), gap, requests, err)
 	}
-	entries, gap, err = client.verifier.pageLog(t.Context(), read, client.settings.CatchUpByteCount)
+	entries, gap, err = evsTestHeadLog(t, client, read, client.settings.CatchUpByteCount)
 	if err != nil || !gap || len(entries) != 0 || requests != 4 {
 		t.Fatalf("exhausted allowance returned %d entries, gap %t, %d requests: %v", len(entries), gap, requests, err)
 	}

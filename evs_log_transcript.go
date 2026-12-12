@@ -1,0 +1,200 @@
+// Private GET .../log transcripts on all legs. A catch-up can discover a gap at its last statement, and a
+// config reader must place the log on the pinned chain before judging any writer. Keep the exact bytes in a
+// sealed Blob between those passes. No reader shares this scratch with another request or a later process.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"io"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// One write pass in the client's sealed store. Flush only complete ranges. Every partial page and every
+// unsuccessful seal releases the writer's chunks. The caller closes a returned blob after its last pass.
+func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since uint64, limits evsLogPageLimits, headRead bool) (*Blob, bool, error) {
+	writer := NewBlobWriter(self.args.Store, NewBlobBudget(0))
+	defer writer.Abort()
+	write := func(statement *protocol.EvsReadStatement) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		data := statement.GetStatement()
+		if len(data) == 0 || DefaultEvsFormatSettings().StatementMaxByteCount < len(data) {
+			return ErrEvsReplyInvalid
+		}
+		var header [12]byte
+		binary.BigEndian.PutUint64(header[:8], statement.GetVersion())
+		binary.BigEndian.PutUint32(header[8:], uint32(len(data)))
+		if _, err := writer.Write(header[:]); err != nil {
+			return err
+		}
+		_, err := writer.Write(data)
+		return err
+	}
+	// A head's own window can carry on from a cached end. Other readers ask again from the next
+	// version, as readLog does. A config read has no catch-up allowance, so require each version in
+	// order before writing it to scratch.
+	expected := since
+	for since <= limits.through {
+		if limits.remaining != nil && *limits.remaining <= 0 {
+			return nil, true, nil
+		}
+		reply, gap, err := self.http.logPage(ctx, repoId, refId, since, limits)
+		if err != nil || gap {
+			return nil, gap, err
+		}
+		page := reply.GetStatements()
+		if len(page) == 0 {
+			break
+		}
+		for _, statement := range page {
+			if limits.remaining == nil && statement.GetVersion() != expected {
+				return nil, false, fmt.Errorf("%w: the log holds version %d where %d was due", ErrEvsChainBroken, statement.GetVersion(), expected)
+			}
+			if err := write(statement); err != nil {
+				return nil, false, err
+			}
+			expected++
+		}
+		next := reply.GetNextVersion()
+		if next == 0 {
+			end := page[len(page)-1].GetVersion()
+			if headRead || limits.through <= end {
+				break
+			}
+			next = end + 1
+		}
+		if next <= since {
+			return nil, false, fmt.Errorf("%w: a log page that does not move forward", ErrEvsReplyInvalid)
+		}
+		since = next
+	}
+	blob, err := writer.Blob()
+	return blob, false, err
+}
+
+// One sequential pass over a transcript. The version is carried explicitly so a skipped, duplicated
+// or reordered version reaches exactly the same verifier as an in-memory reply.
+type evsLogCursor struct {
+	reader *BlobReader
+	left   int64
+}
+
+// Starts at the first statement. Close the reader at the end of the pass, including early returns.
+func newEvsLogCursor(blob *Blob) *evsLogCursor {
+	return &evsLogCursor{reader: blob.Reader(), left: blob.Size()}
+}
+
+// Returns a nil statement only at a clean end. Check both framing bounds before allocating.
+func (self *evsLogCursor) next(ctx context.Context) (*protocol.EvsReadStatement, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if self.left == 0 {
+		return nil, nil
+	}
+	var header [12]byte
+	if _, err := io.ReadFull(self.reader, header[:]); err != nil {
+		return nil, fmt.Errorf("%w: a statement header: %w", ErrSidecarStoreFailed, err)
+	}
+	self.left -= int64(len(header))
+	size := int64(binary.BigEndian.Uint32(header[8:]))
+	if size == 0 || self.left < size || int64(DefaultEvsFormatSettings().StatementMaxByteCount) < size {
+		return nil, fmt.Errorf("%w: a statement length", ErrSidecarStoreFailed)
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(self.reader, data); err != nil {
+		return nil, fmt.Errorf("%w: a statement: %w", ErrSidecarStoreFailed, err)
+	}
+	self.left -= size
+	return &protocol.EvsReadStatement{Version: binary.BigEndian.Uint64(header[:8]), Statement: data}, nil
+}
+
+// The per-version evidence that remains after a config pin. No parsed push or signature is held
+// during payload replay except for the batch currently being opened and any subscriber's changes.
+type evsLogPlacement struct {
+	version uint64
+	digest  [sha256.Size]byte
+	chain   [sha256.Size]byte
+}
+
+// Capture just the version and both digests, independently of any subscriber still holding the push.
+func evsLogPlacementOf(placed *EvsVerifiedStatement) evsLogPlacement {
+	return evsLogPlacement{version: placed.Version, digest: placed.Statement.Sha256, chain: placed.Chain}
+}
+
+// Read back the exact statement placed on the chain in the first config pass.
+func (self *evsLogCursor) restore(ctx context.Context, placed evsLogPlacement) (*EvsVerifiedStatement, error) {
+	read, err := self.next(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if read == nil || read.GetVersion() != placed.version || sha256.Sum256(read.GetStatement()) != placed.digest {
+		return nil, fmt.Errorf("%w: the statement at version %d changed", ErrSidecarStoreFailed, placed.version)
+	}
+	full, err := ParseEvsStatement(read.GetStatement())
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading back version %d: %w", ErrSidecarStoreFailed, placed.version, err)
+	}
+	return &EvsVerifiedStatement{Version: placed.version, Chain: placed.chain, Statement: full}, nil
+}
+
+// Input to the common walk. A public walk returns both signed forms. A private subscriber or config
+// pass only needs the checked change, push and chain after each signature has passed.
+type evsWalkInput struct {
+	memory      []*protocol.EvsReadStatement
+	fromVersion uint64
+	cursor      *evsLogCursor
+	ctx         context.Context
+	compact     bool
+	// When checking previously placed config statements, stop at their end and confirm each digest.
+	placed []*EvsVerifiedStatement
+	err    error
+}
+
+// Feeds the shared verifier in order. A store error stays a store error, never a signature refusal.
+func (self *evsWalkInput) each(yield func(int, *protocol.EvsReadStatement) bool) {
+	if self.cursor == nil {
+		for i, read := range self.memory {
+			if !yield(i, read) {
+				return
+			}
+		}
+		return
+	}
+	for index := 0; self.placed == nil || index < len(self.placed); index++ {
+		read, err := self.cursor.next(self.ctx)
+		if err != nil {
+			self.err = err
+			return
+		}
+		if self.placed != nil {
+			expected := self.placed[index]
+			if read == nil || read.GetVersion() != expected.Version || sha256.Sum256(read.GetStatement()) != expected.Statement.Sha256 {
+				self.err = fmt.Errorf("%w: the statement at version %d changed", ErrSidecarStoreFailed, expected.Version)
+				return
+			}
+		}
+		if read == nil {
+			// Continue only with the window past the last page, as the head reader does.
+			last := self.fromVersion + uint64(index)
+			for i, statement := range self.memory {
+				if last < statement.GetVersion() {
+					if !yield(index+i, statement) {
+						return
+					}
+					last = statement.GetVersion()
+				}
+			}
+			return
+		}
+		if !yield(index, read) {
+			return
+		}
+	}
+}
