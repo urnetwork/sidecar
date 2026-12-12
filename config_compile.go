@@ -127,7 +127,7 @@ func configGenesisCompileRows(genesis *bridge.Genesis, genesisChain [sha256.Size
 			SidecarId:         bytes.Clone(genesis.GetOwnerSidecarId()),
 			AdmissionSigners:  [][]byte{bytes.Clone(genesis.GetOwnerSidecarId())},
 			IdentityKeySha256: identityKeySha256[:],
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          bytes.Clone(genesis.GetOwnerMemberId()),
 			AdmissionSha256:   bytes.Clone(genesisChain[:]),
 		}},

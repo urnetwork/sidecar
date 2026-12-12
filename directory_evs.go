@@ -41,7 +41,7 @@
 //	          directory above it at the head (EvsRepo.List). A change no name places is no file the copy holds or will
 //	          hold: its path was never one the copy kept, and it stands nowhere at the head, so it is left out. A
 //	          removed directory removes each file the names hold below it. A file whose sealed size passes its kind's
-//	          limit, a card's 16 KiB, a repo file's 4 KiB or a notice's 256 B (§16.11's sizes), is read not at all: its
+//	          limit, a card's 16 KiB, a repo file's 8 KiB or a notice's 256 B (§16.11's sizes), is read not at all: its
 //	          version stands with no content, which the copy refuses as it refuses a file past its bound, a card or a
 //	          repo file alarming over_cap, as a phone's plan leaves one (owner decision 815)
 //	format 2  a format-2 repo's push records are read as format 2 keeps them (ParseEvsBatchRecordFormat2: the record

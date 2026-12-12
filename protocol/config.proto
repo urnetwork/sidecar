@@ -44,8 +44,8 @@ message SidecarAdmit {                 // an Owner, Admin or IT admin, or scoped
   StatementHeader header = 1;
   bytes network_id = 2;
   bytes sidecar_id = 3;
-  bytes identity_public_key = 4;
-  string identity_alg = 5;             // ed25519 in v0
+  bytes identity_public_key = 4;       // 1,984 B, the whole key (§6.9)
+  string identity_alg = 5;             // "mldsa65-ed25519", the one value
   bytes member_id = 6;                 // or tag_ids
   repeated bytes tag_ids = 7;
   bool ephemeral = 8;

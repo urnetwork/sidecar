@@ -107,8 +107,8 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 			if subject == nil || !subject.admitted || !subject.hasIdentity {
 				return nil, false
 			}
-			// an identity key, the seam's until identity keys switch
-			key := keyByHash(subject.identityKeySha256, bridge.SigningPublicKeyByteCount)
+			// an identity key, a double signing key (§6.9; owner decision 821)
+			key := keyByHash(subject.identityKeySha256, bridge.SigningPublicKeySize)
 			return key, key != nil
 		},
 		ForwardingKey: func(delegationId []byte) ([]byte, []byte, bool) {

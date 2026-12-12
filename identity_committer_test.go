@@ -158,7 +158,7 @@ func (self *testCommitterSidecar) record(t *testing.T, clientId Id, generation i
 	return &SidecarIdentityRecord{
 		SidecarId:         self.sidecarId,
 		IdentityPublicKey: self.keys.identityPublicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		Status:            "active",
 		Binding:           binding,
 	}

@@ -1269,7 +1269,7 @@ func (self *testSpendWorld) state() *testSpendFixtureState {
 		rule: &testSpendFixtureRule{evidence: slices.Clone(spendAllChannels), count: 1, named: []Id{self.member}},
 	}
 	for sidecarId, key := range self.keys {
-		state.identityKeys[sidecarId] = key.Public().(ed25519.PublicKey)
+		state.identityKeys[sidecarId] = testIdentityPublicKey(key)
 	}
 	return state
 }

@@ -303,7 +303,7 @@ func (self *Sidecar) admitBrowserBurner(ctx context.Context, request *SidecarAdm
 	terms := request.browser
 	act.browserTarget = &request.SidecarId
 	if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{NetworkId: act.identity.NetworkId.Bytes(),
-		SidecarId: request.SidecarId.Bytes(), IdentityPublicKey: request.IdentityPublicKey, IdentityAlg: configIdentityAlgEd25519,
+		SidecarId: request.SidecarId.Bytes(), IdentityPublicKey: request.IdentityPublicKey, IdentityAlg: configIdentityAlgDouble,
 		MemberId: request.MemberId.Bytes(), Ephemeral: true, NotAfter: terms.NotAfterMs}); err != nil {
 		return err
 	}
@@ -327,7 +327,7 @@ func (self *SidecarApi) browserAdmissionBinding(ctx context.Context, networkId, 
 	if err != nil {
 		return nil, err
 	}
-	if reply.BrowserAdmission != mode || reply.SidecarId == nil || *reply.SidecarId != target || reply.Status != "active" || reply.IdentityAlg != configIdentityAlgEd25519 {
+	if reply.BrowserAdmission != mode || reply.SidecarId == nil || *reply.SidecarId != target || reply.Status != "active" || reply.IdentityAlg != configIdentityAlgDouble {
 		return nil, ErrSidecarApiReply
 	}
 	binding, err := VerifySidecarIdentityBinding(reply.Binding)

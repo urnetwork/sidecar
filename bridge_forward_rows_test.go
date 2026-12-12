@@ -65,7 +65,7 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 		sidecarId := testRowsFixtureId("device", i)
 		memberIndex := i % memberCount
 		memberDevices[memberIndex] = append(memberDevices[memberIndex], sidecarId)
-		identityKey := bridgeTestSeamKey(testRowsFixtureDigest("identity", i)).PublicKey()
+		identityKey := testSigningKeyFromSeed(testRowsFixtureDigest("identity", i)).PublicKey()
 		at := uint64(2 + i)
 		row := &bridge.SidecarRow{
 			SidecarId:         sidecarId,
@@ -76,7 +76,7 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 			ConfirmedAt:       at,
 			LiveSince:         at,
 			IdentityKeySha256: testSigningKeyHash(identityKey),
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          testRowsFixtureId("member", memberIndex),
 			AdmittedTimeMs:    int64(1_800_000_000_000 + i),
 			Confirmations:     []*bridge.ConfirmationRow{{Signer: owner, At: at}},
@@ -196,7 +196,7 @@ func TestTheCompileEstimateCoversTheLoadedRows(t *testing.T) {
 
 // The six-device rows' SHA-256, which sidecartest/forwardcell holds its copy of the generator to as well
 // (forward_cell_test.go), so the two copies of 4.2.4's mix cannot drift apart.
-const testRowsFixtureSixSha256 = "ba1834bd5a06a1428df16446c52928b0494a33063125ead4d10b7ec3d15fb9f5"
+const testRowsFixtureSixSha256 = "527038e4bfbb8ac2c4bc6d92599129644b9547a062a2d921a8bd3578ff4d154a"
 
 // The rows are forwardcell's mix, byte for byte.
 func TestTheRowsFixtureIsForwardcellsMix(t *testing.T) {

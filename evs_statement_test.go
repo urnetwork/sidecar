@@ -30,13 +30,10 @@ type evsTestSigner struct {
 	privateKey ed25519.PrivateKey
 }
 
-// The seam key a fixed test seed holds: the seed of a golden vector, so its bytes stay those of the vector.
+// The seam key a fixed test seed holds: the seed of a golden vector, its double signatures deterministic
+// (testSigningKeyFromSeed), so its bytes stay those of the vector.
 func evsTestSigningKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
-	if err != nil {
-		panic(err)
-	}
-	return key
+	return testSigningKeyFromSeed(seed)
 }
 
 // The seam key of a fixture's identity key, which fixtures hold as an ed25519.PrivateKey because the config

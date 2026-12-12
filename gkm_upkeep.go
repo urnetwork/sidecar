@@ -43,6 +43,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -531,8 +532,12 @@ func clearGkmReaderKeySeeds(records []*gkmReaderKeyRecord) {
 	}
 }
 
-// Writes a record.
+// Writes a record that upkeep can decode again under the same settings.
 func (self *GkmUpkeep) putReaderKeyRecord(record *gkmReaderKeyRecord) error {
+	maxByteCount := min(uint64(max(0, self.settings.ReaderKeySignedMaxByteCount)), math.MaxUint32)
+	if maxByteCount < uint64(len(record.signed)) {
+		return fmt.Errorf("%w: a ReaderKey record's Signed is %d bytes, limit %d", ErrGkmMalformed, len(record.signed), maxByteCount)
+	}
 	encoded := record.encode()
 	defer clear(encoded)
 	return self.args.Secrets.Put(gkmReaderKeyRecordName(record.keySha256), encoded)

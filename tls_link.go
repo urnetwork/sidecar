@@ -4,7 +4,7 @@
 // {grant_id, host, expire_time_millis, nonce}, signed as SIGNED_TLS_LINK under purpose tls-link by the publishing
 // device's identity key, reusable until its grant ends. The URL is https://<host>/.well-known/ur/link?t=<base64url of
 // the Signed>. At that path the front verifies the token and sets __Host-ur-link (HttpOnly, Secure, SameSite=Lax,
-// 12 h, capped by the token's expiry) holding the same token, then answers 302 to / with Referrer-Policy: no-referrer,
+// 12 h, capped by the expiry) holding that token in numbered parts. It answers 302 to / with no-referrer,
 // so the token leaves the address bar.
 //
 // A token verifies when its signature holds under the signer's identity key in this device's config, the signer is a
@@ -152,15 +152,8 @@ func (self *tlsHttpFront) serveLink(w http.ResponseWriter, r *http.Request, conn
 		return
 	}
 	lifetime := min(self.front.settings.LinkCookieLifetime, time.UnixMilli(int64(token.GetExpireTimeMillis())).Sub(now))
-	http.SetCookie(w, &http.Cookie{
-		Name:     tlsLinkCookieName,
-		Value:    value,
-		Path:     "/",
-		MaxAge:   max(1, int(lifetime/time.Second)),
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	// The double signature alone exceeds a browser cookie once base64url encoded.
+	self.front.settings.linkCookies().set(w, r, value, max(1, int(lifetime/time.Second)))
 	header.Set("Cache-Control", "no-store")
 	header.Set("Location", "/")
 	w.WriteHeader(http.StatusFound)

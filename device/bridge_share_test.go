@@ -283,7 +283,7 @@ func shareTestRuleLink(seed byte, shareId []byte, networkId []byte) *bridge.Brid
 	return &bridge.BridgeRuleLink{
 		TargetClientId:          clientId[:],
 		TargetSidecarId:         sidecartest.BridgeFixtureSidecarId(seed),
-		TargetIdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey(),
+		TargetIdentityKeySha256: sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey()),
 		Weight:                  1,
 		ShareId:                 shareId,
 		TargetNetworkId:         networkId,

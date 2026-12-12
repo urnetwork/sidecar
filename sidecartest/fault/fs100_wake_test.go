@@ -162,7 +162,7 @@ func wakeLimits(ctx context.Context) (*sidecar.QuotaLimits, error) {
 
 // A device admitted in both states as a member device of memberId, writing its own stream of the directory.
 func (self *wakeWorld) device(name string, memberId sidecar.Id) (*wakeDevice, error) {
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (self *wakeWorld) device(name string, memberId sidecar.Id) (*wakeDevice, er
 	if err := self.streams.Grant(self.directoryId, device.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
 		return nil, err
 	}
-	self.recordFixture.IdentityKeys[device.sidecarId] = publicKey
+	self.recordFixture.IdentityKeys[device.sidecarId] = sidecartest.IdentityPublicKeyOf(key)
 	self.recordFixture.Members[device.sidecarId] = memberId
 	repo := self.recordFixture.Repos[self.directoryId]
 	repo.Readers = append(repo.Readers, device.sidecarId)
@@ -187,7 +187,7 @@ func (self *wakeWorld) open(ctx context.Context, device *wakeDevice, phone bool)
 	}
 	record, err := sidecar.OpenSidecarRecord(ctx, &sidecar.SidecarRecordArgs{
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
 		Store:             recordStore,
 		Sign:              device.sign,
 		Streams:           self.streams.For(device.sidecarId),

@@ -562,7 +562,7 @@ func newTestWriterPolicyWorld(t *testing.T) *testWriterPolicyWorld {
 			NetworkId:         world.networkId.Bytes(),
 			SidecarId:         device.sidecarId.Bytes(),
 			IdentityPublicKey: device.publicKey(),
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          device.memberId.Bytes(),
 		}))
 		if err != nil {

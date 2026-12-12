@@ -360,9 +360,5 @@ func (self *PurgeObserveCheck) readLogPage(ctx context.Context, cluster sidecar.
 	if !errors.Is(err, ErrEvsRecordEvacuated) {
 		return logPage, err
 	}
-	pageBytes, err := self.locator.ReadLogPage(ctx, cluster, repoId, refId, page)
-	if err != nil {
-		return nil, err
-	}
-	return ParseLogPage(repoId, refId, page, pageBytes)
+	return self.logPages.readPackedLogPage(ctx, self.locator, cluster, repoId, refId, page)
 }

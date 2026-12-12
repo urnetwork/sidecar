@@ -28,7 +28,7 @@ func testBridgeSignedBinding(t testing.TB, networkId Id, sidecarId Id, identityL
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityKey := bridgeTestSeamKey(identitySeed[:]).PublicKey()
+	identityKey := testSigningKeyFromSeed(identitySeed[:]).PublicKey()
 	return signed, clientId, identityKey
 }
 

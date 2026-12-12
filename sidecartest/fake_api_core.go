@@ -1060,7 +1060,7 @@ func (self *FakeApi) identityResult(callerNetworkId sidecar.Id, sidecarId sideca
 	result := &fakeApiIdentityResult{
 		SidecarId:         sidecarId,
 		IdentityPublicKey: slices.Clone(identity.identityPublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		Status:            identity.status,
 		Binding:           slices.Clone(identity.bindings[identity.newest]),
 	}

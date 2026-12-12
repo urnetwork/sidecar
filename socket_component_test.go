@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -162,7 +163,8 @@ func TestSocketComponentDialsPlatformWithoutListeners(t *testing.T) {
 				result.ServerTimeMillis = uint64(now.UnixMilli())
 				result.UrnetworkEdge = &edge
 				result.TicketKeys = []*SocketTicketKey{{
-					KeyId: keyId, PublicKey: key.publicKey(), ExpireTimeMillis: uint64(now.Add(settings.HeartbeatInterval).UnixMilli()),
+					// a ticket key is Ed25519, not an identity key (SignSocketTicket)
+					KeyId: keyId, PublicKey: key.privateKey.Public().(ed25519.PublicKey), ExpireTimeMillis: uint64(now.Add(settings.HeartbeatInterval).UnixMilli()),
 				}}
 			}
 			answer = result

@@ -26,7 +26,7 @@ func TestSidecarRecordFailsClosedUntilBound(t *testing.T) {
 	if _, err := sidecar.Record(); !errors.Is(err, ErrSidecarNoIdentity) {
 		t.Fatalf("before an identity: %v", err)
 	}
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeyByteCount)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
 	record, err := sidecar.Record()
 	if err != nil {
 		t.Fatal(err)

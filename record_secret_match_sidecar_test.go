@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A base sidecar at Unenrolled over secrets, the core's namespace of its network's keychain, as an MCP call finds one.
@@ -56,18 +58,25 @@ func TestSidecarSecretMatcherHoldsItsCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityKey := ed25519.NewKeyFromSeed(enrollment.keys.identitySeed)
+	// the identity key is the double key of its seed (§6.9): the seed, each half's seed and the Ed25519 half's private
+	// key are what a leak of it shows
+	identityForms, err := bridge.SigningKeySecretForms(enrollment.keys.identitySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, text := range map[string][]byte{
-		"the identity seed":        []byte(hex.EncodeToString(enrollment.keys.identitySeed)),
-		"the identity private key": []byte(base64.StdEncoding.EncodeToString(identityKey)),
-		"the client key seed":      enrollment.keys.clientKeySeed,
-		"the bearer token":         []byte("Authorization: Bearer " + enrollment.byJwt),
+		"the identity seed":                      []byte(hex.EncodeToString(enrollment.keys.identitySeed)),
+		"the identity key's Ed25519 seed":        []byte(hex.EncodeToString(identityForms[1])),
+		"the identity key's Ed25519 private key": []byte(base64.StdEncoding.EncodeToString(identityForms[2])),
+		"the identity key's ML-DSA-65 seed":      []byte(base64.StdEncoding.EncodeToString(identityForms[3])),
+		"the client key seed":                    enrollment.keys.clientKeySeed,
+		"the bearer token":                       []byte("Authorization: Bearer " + enrollment.byJwt),
 	} {
 		if match := matcher.Match(text); match == nil || match.Class != SecretMatchCredential && match.Class != "jwt" {
 			t.Errorf("%s: %+v", name, match)
 		}
 	}
-	if matcher.Matches([]byte(hex.EncodeToString(identityKey.Public().(ed25519.PublicKey)))) {
+	if matcher.Matches([]byte(hex.EncodeToString(testSigningPublicKeyFromSeed(enrollment.keys.identitySeed)))) {
 		t.Error("the identity public key matched as a credential")
 	}
 

@@ -105,7 +105,7 @@ func TestSidecarAnnounceCreatedRepoOutsideATeam(t *testing.T) {
 	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings()}
 	networkId := testNetworkId
 	sidecar.networkId = &networkId
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeyByteCount)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
 	memberId := NewId()
 	quiet := []*EvsRepoCreated{
 		{RepoId: NewId(), Kind: protocol.RepoKind_REPO_KIND_GENERAL},

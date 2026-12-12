@@ -375,7 +375,7 @@ func (self *tlsEdgeLogin) callback(w http.ResponseWriter, r *http.Request, conn 
 		return
 	}
 	// in parts, since a pair-signed charge grant passes one cookie's 4 KiB (tls_session.go)
-	tlsSetSessionCookies(w, r, value, int(self.front.settings.SessionLifetime/time.Second))
+	self.front.settings.sessionCookies().set(w, r, value, int(self.front.settings.SessionLifetime/time.Second))
 	header.Set("Location", preLogin.returnPath)
 	w.WriteHeader(http.StatusFound)
 }

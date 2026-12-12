@@ -301,7 +301,7 @@ type testRecordDevice struct {
 
 func (self *testRecordWorld) device(consented bool) *testRecordDevice {
 	self.t.Helper()
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func (self *testRecordWorld) device(consented bool) *testRecordDevice {
 		settings:  sidecar.DefaultSidecarSettings().Record,
 	}
 	device.tap = &testRecordStreamsTap{RecordStreams: self.streams.For(device.sidecarId)}
-	self.fixture.IdentityKeys[device.sidecarId] = publicKey
+	self.fixture.IdentityKeys[device.sidecarId] = sidecartest.IdentityPublicKeyOf(key)
 	self.fixture.Members[device.sidecarId] = self.memberId
 	repo := self.fixture.Repos[self.vaultId]
 	scope := sidecartest.RecordStreamsScope{Read: true, Deposit: true}
@@ -389,7 +389,7 @@ func (self *testRecordDevice) cold() *sidecar.SidecarRecord {
 	self.t.Helper()
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
-		IdentityPublicKey: self.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(self.key),
 		Store:             self.store,
 		Sign:              self.sign,
 		Spool:             self.spool,

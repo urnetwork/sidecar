@@ -383,7 +383,7 @@ func (self BridgeRulesFixtureLink) rule() *bridge.BridgeRuleLink {
 	link := &bridge.BridgeRuleLink{
 		TargetClientId:          clientId[:],
 		TargetSidecarId:         BridgeFixtureSidecarId(self.Target),
-		TargetIdentityPublicKey: BridgeFixtureIdentityKey(self.Target).Public().(ed25519.PublicKey),
+		TargetIdentityKeySha256: SigningKeyHashOf(IdentityPublicKeyOf(BridgeFixtureIdentityKey(self.Target))),
 		Weight:                  max(self.Weight, 1),
 		DrainingSince:           self.DrainingSince,
 		DrainUntil:              self.DrainUntil,

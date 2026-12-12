@@ -10,7 +10,6 @@ package sidecar_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 	"time"
@@ -152,7 +151,7 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !decision.Binds(request) || decision.Verify(bridge.SignedKeyAlgSigning, approver.key.Public().(ed25519.PublicKey)) != nil {
+	if !decision.Binds(request) || decision.Verify(bridge.SignedKeyAlgSigning, sidecartest.IdentityPublicKeyOf(approver.key)) != nil {
 		t.Error("the decision does not bind or verify")
 	}
 	if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {

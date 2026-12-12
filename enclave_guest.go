@@ -18,7 +18,8 @@
 //	firewall   ENC-M14-11's table goes in before anything dials or listens, closed (mode none), and the scratch volume
 //	           is formatted under keys made in memory where the image has one; either failing stops the boot
 //	keys       step 4: the identity key, ClientKey seed, X-Wing ReaderKey, SSH host key and the one-use X-Wing key P, each
-//	           a seed from crypto/rand held in memory alone, testHookSecret at each
+//	           a seed from crypto/rand held in memory alone, testHookSecret at each; the identity key a double key, which
+//	           the public keys and H name by its 32-byte hash (QD-1736)
 //	evidence   step 5: each nonce the long poll brings is answered once with this TEE's own quote or report on
 //	           ur-enclave-v1's report data, SHA-512 over the nonce, SHA-256(B) and H (EnclaveGuestQuoter: configfs-tsm
 //	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), the five public keys, and with a SEV-SNP report the
@@ -427,6 +428,13 @@ func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
 	ed25519Public := func(seed []byte) []byte {
 		return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	}
+	// the identity key is a double key, which the keys and H name by its 32-byte hash (QD-1736)
+	identityKey, err := bridge.NewSigningKey(keys.identitySeed)
+	if err != nil {
+		keys.erase()
+		return nil, err
+	}
+	identityKeySha256 := bridge.SigningKeyHash(identityKey.PublicKey())
 	provisioningPublic, err := xWingPublic(keys.provisioningSeed)
 	if err != nil {
 		keys.erase()
@@ -437,18 +445,10 @@ func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
 		keys.erase()
 		return nil, err
 	}
-	// The identity key is a signing key of decision 821 and goes through the seam; the ssh host key and the ClientKey
-	// stay Ed25519.
-	identityKey, err := bridge.SigningKeyFromSeed(keys.identitySeed)
-	if err != nil {
-		keys.erase()
-		return nil, err
-	}
-	identityPublic := identityKey.PublicKey()
 	keys.public = &protocol.EnclavePublicKeys{
 		ProvisioningPublicKey: provisioningPublic,
 		SshHostPublicKey:      ed25519Public(keys.sshHostSeed),
-		IdentityPublicKey:     identityPublic,
+		IdentityPublicKey:     identityKeySha256[:],
 		ClientPublicKey:       ed25519Public(keys.clientKeySeed),
 		ReaderPublicKey:       readerPublic,
 	}

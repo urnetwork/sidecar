@@ -100,7 +100,7 @@ func newRecoverTestNetOwnedBy(t *testing.T, ownerLabel string) *testConfigNet {
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
 			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
 		}},
@@ -1201,7 +1201,7 @@ func TestRecoveryRefusalsKeepNothing(t *testing.T) {
 	identity := admitted.sidecar.currentIdentity()
 	admitted.net.mustPost(admitted.laptop, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header: admitted.net.header(), NetworkId: admitted.net.networkId.Bytes(), SidecarId: identity.SidecarId.Bytes(),
-		IdentityPublicKey: identity.IdentityPublicKey, IdentityAlg: configIdentityAlgEd25519, MemberId: admitted.memberId.Bytes(),
+		IdentityPublicKey: identity.IdentityPublicKey, IdentityAlg: configIdentityAlgDouble, MemberId: admitted.memberId.Bytes(),
 	})
 	if _, err := admitted.recover(); !errors.Is(err, ErrSidecarRecoveryAdmitted) {
 		t.Errorf("an admitted device: %v", err)
@@ -1299,7 +1299,7 @@ func TestConfigAuthorityJudgesAndShowsTheAnchorItsLog(t *testing.T) {
 	identity := world.sidecar.currentIdentity()
 	admit := world.net.sign(world.laptop, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header: world.net.header(), NetworkId: world.net.networkId.Bytes(), SidecarId: identity.SidecarId.Bytes(),
-		IdentityPublicKey: identity.IdentityPublicKey, IdentityAlg: configIdentityAlgEd25519, MemberId: world.memberId.Bytes(),
+		IdentityPublicKey: identity.IdentityPublicKey, IdentityAlg: configIdentityAlgDouble, MemberId: world.memberId.Bytes(),
 	})
 	if err := authority.JudgeStatement(admit); err != nil {
 		t.Errorf("the laptop's admission: %v", err)
