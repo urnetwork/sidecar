@@ -78,7 +78,7 @@ func TestEvsGapHeadDropsTheRecordOfAPathServedItsPrefixsRemoval(t *testing.T) {
 	head, _ := world.head()
 	removal, statement := evsGapRemovalTestMarker(t, world, "d", "d/a.txt")
 	evsGapRemovalTestServeRemoval(world, "d/a.txt", removal, statement)
-	reader.client.settings.CatchUpByteCount = 2 * 1024
+	reader.client.settings.CatchUpByteCount = evsGapTestLogBudget(t, world)
 	pages := world.logPageCount
 	if _, _, err := evsTestRead(t, reader, world, "d/a.txt"); !errors.Is(err, ErrEvsPathAbsent) {
 		t.Fatalf("d's removal at %d past the gap: %v", removed, err)
