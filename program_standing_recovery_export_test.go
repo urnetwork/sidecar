@@ -11,13 +11,14 @@ import (
 
 // The actual sealed log still encodes and validates every row. After the phone's
 // decision, the first append to this one approval is its reserve. Interrupt the
-// next open, before its outcome can be written. No other path is affected.
+// next open or its sealed write. No other path is affected.
 type standingOutcomeBackend struct {
 	SidecarStoreBackend
 	mu      sync.Mutex
 	path    string
 	opens   int
 	failure error
+	disk    *standingDiskOutcome
 }
 
 func (b *standingOutcomeBackend) OpenAppend(path string) (SidecarStoreBackendAppendFile, bool, error) {
@@ -26,6 +27,9 @@ func (b *standingOutcomeBackend) OpenAppend(path string) (SidecarStoreBackendApp
 	if path == b.path && b.failure != nil {
 		b.opens++
 		if b.opens == 2 {
+			if b.disk != nil {
+				return b.disk.interrupt(b.SidecarStoreBackend, path, b.failure)
+			}
 			return nil, false, b.failure
 		}
 	}
@@ -80,7 +84,11 @@ func (r *StandingRestartForTest) Reopen(t *testing.T, previous *Sidecar, clock C
 
 	// Open a new keychain over the same bytes and the same device keystore.
 	// No enrollment, replacement signer or new authority is supplied here.
-	instance := newInstanceOn(t, b.SidecarStoreBackend, r.keys)
+	backend := b.SidecarStoreBackend
+	if b.disk != nil {
+		backend = b.disk.reopen(t, b.path)
+	}
+	instance := newInstanceOn(t, backend, r.keys)
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}

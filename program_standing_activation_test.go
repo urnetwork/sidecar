@@ -21,16 +21,32 @@ import (
 // One approved schedule over the Sidecars' own records. Only the authorization
 // facts, policy root, clock, storage and stream transport belong to the fixture.
 func TestProgramStandingRegisteredEnrolledActivation(t *testing.T) {
-	testStandingActivation(t, false)
+	testStandingActivation(t, standingComplete)
 }
 
 // A signed schedule outlives an interrupted ledger append. Startup must finish
 // that one reservation from the registered lookup, without a second File.
 func TestProgramStandingRegisteredEnrolledRecovery(t *testing.T) {
-	testStandingActivation(t, true)
+	testStandingActivation(t, standingInterruptedOpen)
 }
 
-func testStandingActivation(t *testing.T, interrupt bool) {
+// The requester syncs a partial outcome to private disk. A new OS backend must
+// recover it once. Another reopen must find the completed use already spent.
+func TestProgramStandingRegisteredEnrolledTornOutcome(t *testing.T) {
+	testStandingActivation(t, standingTornOutcome)
+}
+
+// Which part of the native File operation the fixture interrupts.
+type standingActivationMode int
+
+const (
+	standingComplete standingActivationMode = iota
+	standingInterruptedOpen
+	standingTornOutcome
+)
+
+// Share the exact signed requester, approver and verification path across the three media cases.
+func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	t.Helper()
 	ctx := t.Context()
 	world := newTestRecordWorld(t)
@@ -74,11 +90,18 @@ func testStandingActivation(t *testing.T, interrupt bool) {
 	}
 	var restart *sidecar.StandingRestartForTest
 	var requester *sidecar.Sidecar
-	if interrupt {
-		restart = sidecar.NewStandingRestartForTest(network)
-		requester = restart.Enroll(t, laptop.sidecarId, laptop.key.Seed(), world.clock, authority)
-	} else {
+	switch mode {
+	case standingComplete:
 		requester = enrolled(laptop)
+	case standingInterruptedOpen:
+		restart = sidecar.NewStandingRestartForTest(network)
+	case standingTornOutcome:
+		restart = sidecar.NewStandingDiskRestartForTest(t, network)
+	default:
+		t.Fatal("unknown standing approval fixture mode")
+	}
+	if restart != nil {
+		requester = restart.Enroll(t, laptop.sidecarId, laptop.key.Seed(), world.clock, authority)
 	}
 	record := bind(laptop, requester)
 	approver := enrolled(phone)
@@ -228,10 +251,11 @@ func testStandingActivation(t *testing.T, interrupt bool) {
 		remove()
 		requester = restart.Reopen(t, requester, world.clock, authority)
 		record = bind(laptop, requester)
-		if fresh := assertStandingUnresolved(t, requester, request); fresh == old {
+		fresh := assertStandingUnresolved(t, requester, request)
+		if fresh == old {
 			t.Fatal("reused the original ledger")
 		}
-		reopened, _ := install(1)
+		reopened, removeReopened := install(1)
 		if reopened == gate {
 			t.Fatal("reused the original approval gate")
 		}
@@ -242,6 +266,28 @@ func testStandingActivation(t *testing.T, interrupt bool) {
 			t.Fatal(err)
 		}
 		assertStandingActivation(t, requester, answers, world.vaultId, request, review.Approval.Schedule.ScheduleId, entryId, program)
+		if mode == standingTornOutcome {
+			// The repaired ledger must be complete without another reconciliation.
+			removeReopened()
+			requester = restart.Reopen(t, requester, world.clock, authority)
+			record = bind(laptop, requester)
+			ledger, err := requester.ApprovalLedger()
+			if err != nil || ledger == nil || ledger == old || ledger == fresh {
+				t.Fatalf("open repaired approval ledger: %v", err)
+			}
+			unresolved, err := ledger.Unresolved()
+			if err != nil || len(unresolved) != 0 {
+				t.Fatalf("repaired ledger has %d unfinished uses: %v", len(unresolved), err)
+			}
+			checked, _ := install(0)
+			if checked == gate || checked == reopened {
+				t.Fatal("reused a gate while verifying the repaired ledger")
+			}
+			if err := record.Flush(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assertStandingActivation(t, requester, answers, world.vaultId, request, review.Approval.Schedule.ScheduleId, entryId, program)
+		}
 		return
 	}
 	filed, err := standing.File(ctx, review)
