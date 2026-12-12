@@ -93,6 +93,12 @@ type SidecarStorageState struct {
 	PairingPending bool
 }
 
+// The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
+const (
+	StorageGraceKindLapse  = "lapse"
+	StorageGraceKindChosen = "chosen"
+)
+
 // §5.4's modes.
 const (
 	StorageModeHosted  StorageMode = "hosted"
@@ -164,10 +170,11 @@ type sidecarStorageDevice struct {
 	recordLock sync.Mutex
 	// the network the store components were last told is open; the run loop's alone
 	openedFor *Id
-	// island pairing's engine, made at first use and typed where it is built (storage_pair.go's islandPairings), since
-	// the ios_extension legs link this file and none of pairing. Its fields reach the state as the source "pairing"
-	pairingOnce sync.Once
-	pairing     any
+	// Island pairing's engine for the open network, typed in storage_pair.go on the legs that have it.
+	pairingLock       sync.Mutex
+	pairingJournal    sync.Mutex
+	pairingStatusOnce sync.Once
+	pairing           any
 }
 
 // Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer

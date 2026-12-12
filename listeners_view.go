@@ -144,6 +144,10 @@ type ListenersViewDevice struct {
 	// a device this island admits paired, capability bit 5 (DESIGN §8's D-ACL-29): its rules are its own island's, so
 	// it shows by its live answer's asker_view (the file's island row), never by State
 	Paired bool
+	// The paired admission's identity across an unpair and re-pair of the same sidecar.
+	pairAdmission string
+	// Unpairing has taken effect locally, ahead of its config update.
+	pairRefused bool
 }
 
 // What one merge reads of the config, once.
@@ -217,6 +221,8 @@ type ListenersDeviceView struct {
 	// where it has written no list yet
 	Updated time.Time
 	Age     time.Duration
+	// This list is a live answer from another island, aged from the answer.
+	AskedLive bool
 	// a list was taken for the device, or it is this device listing its own
 	Listed    bool
 	Withheld  protocol.ListenersWithheld
@@ -292,6 +298,11 @@ type listenersLive struct {
 	at   time.Time
 	// the host's word to a viewer outside its store (the file's island row), cleaned; nil from a host of this store
 	askerView *protocol.ListenersAskerView
+	// A paired answer only belongs to this admission. An unpaired answer never serves a paired device.
+	paired        bool
+	pairAdmission string
+	networkId     Id
+	fromPeers     bool
 	// the host's last ask went unanswered: it shows offline, with no entry and no route, until it answers
 	unanswered bool
 }
@@ -325,6 +336,8 @@ type ListenersViewer struct {
 	// the last file taken a device, which an ignored version or delete leaves standing
 	taken map[Id]*listenersTaken
 	live  map[Id]*listenersLive
+	// The latest request still entitled to replace each answer. An older completion has no effect.
+	pending map[Id]*listenersAskTarget
 	// the version each alarm was last raised for
 	alarmed map[listenersAlarmKey]uint64
 	// Whether a background refresh runs for the generation it started in.
@@ -364,6 +377,7 @@ func NewListenersViewer(args *ListenersViewerArgs) (*ListenersViewer, error) {
 		views:      map[uint64]func(){},
 		taken:      map[Id]*listenersTaken{},
 		live:       map[Id]*listenersLive{},
+		pending:    map[Id]*listenersAskTarget{},
 		alarmed:    map[listenersAlarmKey]uint64{},
 		asksCtx:    asksCtx,
 		cancelAsks: cancelAsks,
@@ -407,10 +421,11 @@ func (self *ListenersViewer) Open(changed func()) (func(), error) {
 				}
 				// the section closed: every answer from outside this store ends, and the routes it gave with it
 				for hostId, live := range self.live {
-					if live.askerView != nil {
+					if live.askerView != nil || live.unanswered {
 						delete(self.live, hostId)
 					}
 				}
+				clear(self.pending)
 				release := self.release
 				self.release = nil
 				self.leaseGen += 1
@@ -432,6 +447,7 @@ func (self *ListenersViewer) close() {
 		self.closed = true
 		self.views = map[uint64]func(){}
 		clear(self.live)
+		clear(self.pending)
 		release := self.release
 		self.release = nil
 		self.leaseGen += 1
@@ -496,8 +512,20 @@ func (self *ListenersViewer) changed() {
 // answer came on the pair's control-class contract, or the restricted session, from the host itself, so it needs no
 // signer's check; a file that does not parse for the host is refused.
 func (self *ListenersViewer) TakeLive(hostId Id, result *protocol.ListenersResult) error {
-	_, err := self.takeLive(hostId, result, self.viewGeneration())
-	return err
+	generation := self.viewGeneration()
+	target := &listenersAskTarget{hostId: hostId, outside: result.GetAskerView() != nil}
+	// A caller supplying an answer alone cannot establish that the viewer requested a paired own view.
+	target.ownView = !target.outside
+	live, err := self.readAnswer(target, result)
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.closed && generation == self.leaseGen && self.pending[hostId] == nil {
+		self.live[hostId] = live
+	}
+	return nil
 }
 
 // Captures the lifetime in which a view starts an ask.
@@ -507,15 +535,18 @@ func (self *ListenersViewer) viewGeneration() uint64 {
 	return self.leaseGen
 }
 
-// Keeps an answer only while its view generation can still hold it.
-func (self *ListenersViewer) takeLive(hostId Id, result *protocol.ListenersResult, generation uint64) (bool, error) {
-	file, err := ParseListenersFile(result.GetFile(), hostId, self.settings)
+// Parses an answer in its requested scope. A missing or unexpected outside view cannot change that scope.
+func (self *ListenersViewer) readAnswer(target *listenersAskTarget, result *protocol.ListenersResult) (*listenersLive, error) {
+	if (result.GetAskerView() != nil) != target.outside {
+		return nil, errListenersAskPeer
+	}
+	file, err := ParseListenersFile(result.GetFile(), target.hostId, self.settings)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	own := []*protocol.ListenersEntry{}
 	for _, entry := range result.GetOwnViewEntries() {
-		if entry.GetOwnView() == protocol.ListenersOwnView_LISTENERS_OWN_VIEW_UNSPECIFIED {
+		if !target.ownView || entry.GetOwnView() == protocol.ListenersOwnView_LISTENERS_OWN_VIEW_UNSPECIFIED {
 			continue
 		}
 		cleaned := proto.Clone(entry).(*protocol.ListenersEntry)
@@ -526,19 +557,10 @@ func (self *ListenersViewer) takeLive(hostId Id, result *protocol.ListenersResul
 	if view := result.GetAskerView(); view != nil {
 		askerView = listenersCleanAskerView(view, len(file.GetEntries()), self.settings)
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.closed {
-		return false, nil
-	}
-	if generation != self.leaseGen {
-		held := self.live[hostId]
-		if askerView != nil || (held != nil && held.askerView != nil) {
-			return false, nil
-		}
-	}
-	self.live[hostId] = &listenersLive{file: file, own: own, at: self.clock.Now(), askerView: askerView}
-	return true, nil
+	return &listenersLive{
+		file: file, own: own, at: self.clock.Now(), askerView: askerView,
+		paired: target.paired, pairAdmission: target.pairAdmission, networkId: target.networkId, fromPeers: target.fromPeers,
+	}, nil
 }
 
 // An asker_view as the viewer keeps it (the file's island row): its private name only where it reads as a name, within
@@ -581,23 +603,22 @@ func listenersPrivateNameValid(name string, maxByteCount int) bool {
 	return true
 }
 
-// Marks hostId's held answer from outside this store unanswered (the file's island row), so it shows offline with no
-// entry and gives no route until it answers; whether that moved what a view shows. A host of this store keeps its last
-// answer, as before.
-func (self *ListenersViewer) unanswered(hostId Id, generation uint64) bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if generation != self.leaseGen {
+// Only display a held answer in the scope that requested it. In particular, withdrawing a pairing
+// cannot turn the old paired answer into an unpaired route or expose its own view to a later admission.
+func (self *listenersLive) matches(config *ListenersViewConfig, device *ListenersViewDevice) bool {
+	if self.networkId != (Id{}) && self.networkId != config.NetworkId {
 		return false
 	}
-	live, ok := self.live[hostId]
-	if !ok || live.askerView == nil || live.unanswered {
+	if self.askerView == nil && !self.unanswered {
+		return device != nil && !device.Paired
+	}
+	if !config.Island {
 		return false
 	}
-	marked := *live
-	marked.unanswered = true
-	self.live[hostId] = &marked
-	return true
+	if !self.paired {
+		return device == nil
+	}
+	return device != nil && device.Paired && !device.Suspended && !device.pairRefused && device.pairAdmission == self.pairAdmission
 }
 
 // On a Community island, the peers RefreshOwn and opening a view also ask (the file's island row; listeners_ask.go's
@@ -617,12 +638,17 @@ func (self *ListenersViewer) islandPeersSource() func(ctx context.Context) ([]Id
 }
 
 // The hosts whose held asker_view names name as their private name, case aside, in id order.
-func (self *ListenersViewer) askedNamed(name string) []Id {
+func (self *ListenersViewer) askedNamed(name string, config *ListenersViewConfig) []Id {
+	devices := map[Id]*ListenersViewDevice{}
+	for _, device := range config.Devices {
+		devices[device.SidecarId] = device
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	found := []Id{}
 	for hostId, live := range self.live {
-		if live.askerView != nil && live.askerView.GetPrivateName() != "" && strings.EqualFold(live.askerView.GetPrivateName(), name) {
+		if live.matches(config, devices[hostId]) && live.askerView.GetPrivateName() != "" &&
+			strings.EqualFold(live.askerView.GetPrivateName(), name) {
 			found = append(found, hostId)
 		}
 	}
@@ -716,13 +742,18 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 		}
 		live := map[Id]*listenersLive{}
 		for sidecarId, held := range self.live {
-			live[sidecarId] = held
+			if held.matches(config, devices[sidecarId]) {
+				live[sidecarId] = held
+			}
 		}
 		return taken, live
 	}()
 	view := &ListenersView{At: now, RepoStands: repoStands, Island: config.Island, Devices: []*ListenersDeviceView{}}
 	asked := listenersAskedAddresses(config, live, viewerId)
 	for _, device := range config.Devices {
+		if device.pairRefused {
+			continue
+		}
 		deviceView := &ListenersDeviceView{
 			SidecarId:   device.SidecarId,
 			ClientName:  device.ClientName,
@@ -767,7 +798,7 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 			inConfig[device.SidecarId] = true
 		}
 		for hostId, held := range live {
-			if inConfig[hostId] || held.askerView == nil {
+			if inConfig[hostId] || (held.askerView == nil && !held.unanswered) {
 				continue
 			}
 			deviceView := &ListenersDeviceView{
@@ -846,7 +877,7 @@ func listenersAskedAddresses(config *ListenersViewConfig, live map[Id]*listeners
 		return checked
 	}
 	for hostId, held := range live {
-		if held.askerView == nil || held.unanswered || hostId == viewerId {
+		if held.askerView == nil || held.unanswered || hostId == viewerId || !held.matches(config, devices[hostId]) {
 			continue
 		}
 		device := devices[hostId]
@@ -862,12 +893,18 @@ func listenersAskedAddresses(config *ListenersViewConfig, live map[Id]*listeners
 		if err != nil {
 			continue
 		}
-		checked[hostId] = listenersAskedAddress{address: bridgePairedAddr(ipv4), derivation: peer.Derivation}
+		address := bridgePairedAddr(ipv4)
+		if device != nil && device.Paired && device.Address.IsValid() && address != device.Address {
+			// The pairing now routes a different derivation than this older listeners answer.
+			continue
+		}
+		checked[hostId] = listenersAskedAddress{address: address, derivation: peer.Derivation}
 	}
 	// who holds each address: this island's sidecars by the config, and each answer's host by its checked address
 	holders := map[netip.Addr]int{}
 	for _, device := range config.Devices {
-		if device.Address.IsValid() && !device.Paired {
+		// A paired address also present in its own listeners answer is one holder.
+		if device.Address.IsValid() && checked[device.SidecarId].address != device.Address {
 			holders[device.Address] += 1
 		}
 	}
@@ -893,6 +930,7 @@ func (self *ListenersViewer) askedDeviceView(deviceView *ListenersDeviceView, he
 	}
 	file := held.file
 	deviceView.Listed = true
+	deviceView.AskedLive = true
 	deviceView.Updated = held.at
 	deviceView.Age = max(now.Sub(held.at), 0)
 	deviceView.Withheld = file.GetWithheld()
@@ -1215,10 +1253,14 @@ type listenersSidecarViewNetwork struct {
 // See ListenersViewNetwork.
 func (self *listenersSidecarViewNetwork) Config(ctx context.Context, viewerId Id) (*ListenersViewConfig, error) {
 	follower := self.sidecar.ConfigFollower()
-	if follower == nil || follower.Client() == nil {
+	if follower == nil {
 		return nil, ErrListenersNoState
 	}
-	state := follower.Client().State()
+	client := follower.Client()
+	if client == nil {
+		return nil, ErrListenersNoState
+	}
+	state := client.State()
 	if state == nil || state.Base() == nil {
 		return nil, ErrListenersNoState
 	}
@@ -1240,7 +1282,43 @@ func (self *listenersSidecarViewNetwork) Config(ctx context.Context, viewerId Id
 		}
 		source.Head = head
 	}
-	return ListenersViewConfigOf(source, viewerId)
+	config, err := ListenersViewConfigOf(source, viewerId)
+	if err != nil {
+		return nil, err
+	}
+	for _, device := range config.Devices {
+		if device.Paired && self.sidecar.IslandPairingPeerRefused(device.SidecarId) {
+			// A local refusal precedes the config tombstone. Neither the name nor the old live answer stands.
+			device.pairRefused = true
+		}
+	}
+	if config.Island {
+		if component := self.sidecar.bridgeComponent(); component != nil {
+			listenersPairAddresses(config, component.PairedReachAnswers())
+		}
+	}
+	return config, nil
+}
+
+// A verified reach answer reserves its address even if the paired device did not answer LISTENERS.
+// Its file, name and badges still come only from a live LISTENERS answer.
+func listenersPairAddresses(config *ListenersViewConfig, peers []*BridgePairedPeer) {
+	paired := map[Id]*ListenersViewDevice{}
+	for _, device := range config.Devices {
+		if device.Paired && !device.Suspended && !device.pairRefused {
+			paired[device.SidecarId] = device
+		}
+	}
+	for _, peer := range peers {
+		if peer == nil {
+			continue
+		}
+		if device := paired[peer.SidecarId]; device != nil {
+			if ipv4, err := bridgePairedAddress(config.NetworkId, peer); err == nil {
+				device.Address = bridgePairedAddr(ipv4)
+			}
+		}
+	}
 }
 
 // What a viewer's config is read from (ListenersViewConfigOf): a Sidecar's standing follower, as
@@ -1307,6 +1385,9 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 			// Community's bit 5 (D-ACL-29) on an island, which no Pro or Team admission carries; with a network
 			// store the device's file and rules are read as any device's
 			Paired: source.Island && acl.Paired(sidecarId),
+		}
+		if device.Paired {
+			device.pairAdmission = string(row.GetAdmissionSha256())
 		}
 		if device.ClientName != "" && config.Zone != "" {
 			device.PrivateName = device.ClientName + "." + config.Zone
@@ -1437,11 +1518,11 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 		}
 		listed[sidecarId] = true
 		content := &listenersCappedBuffer{max: self.settings.FileMaxByteCount}
-		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId)}, content)
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), MaxByteCount: int64(self.settings.FileMaxByteCount)}, content)
 		switch {
 		case errors.Is(err, ErrEvsPathAbsent):
 			continue
-		case content.refused:
+		case content.refused, errors.Is(err, ErrEvsReadTooLarge):
 			reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Refused: true})
 			continue
 		case err != nil:

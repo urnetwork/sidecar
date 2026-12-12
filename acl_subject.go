@@ -107,6 +107,9 @@ type AclSidecar struct {
 	// A tagged admission's opaque tag ids (plan-ACL-atom-and-rule-ids #1). Empty for an untagged one.
 	TagIds    []Id
 	Ephemeral bool
+	// The admission's identity key, which Row names by its hash alone (identity_key_sha256; D-TEAM-44), as the
+	// view's key store finds it; nil when the view holds no such key, and every check under it then fails closed.
+	IdentityKey []byte
 }
 
 // Whether the admission carries a capability bit.

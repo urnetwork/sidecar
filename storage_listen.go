@@ -7,8 +7,8 @@
 //	listen    NewStorageListener registers evs/store through the socket component's store branch (socket_listen.go's
 //	          listenStore): the store's mark and Genesis digest under the claim the registrar signs, max_streams
 //	          Storage.ListenStreamCount, no Authorize and no K_sock ring. Its target takes restricted Hellos
-//	          (D-PROTO-25), and admission's step 6 is the service's classifier at the store's tip, any error denied
-//	          (socket_admission.go)
+//	          (D-PROTO-25), and admission's step 6 is the service's classifier at the store's tip. A refusal is
+//	          denied, and an unloaded state asks the dialer to retry (socket_admission.go).
 //	open      each admitted stream's StoreOpen header, which rode its OPEN as early data, is read here first: version 1
 //	          and kind 1 http or 2 hints pass, and any other version or kind resets the stream with RST_PROTOCOL, a
 //	          stream with no header within Storage.StreamIdleTimeout with RST_PEER_TIMEOUT, so the service never sees

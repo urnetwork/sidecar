@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // The keys carry's own rules (storage_migrate_keys.go, storage_migrate_readmit.go), apart from any gkm: the plan from
 // two stores' holders, the first write's rotation cause, a carry that needs its form first, the record a restart
 // reads, and grants filed again only for subjects the destination admits. FS-134's schedule (sidecartest/fault) runs
@@ -212,12 +214,15 @@ func (self *storageMigrateKeysRows) Member(memberId sidecar.Id) *bridge.MemberRo
 }
 
 func TestStorageMigrateKeysReadmitGrants(t *testing.T) {
-	admitted, member, stranger := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	admitted, member, stranger, paired := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	destination := &storageMigrateKeysRows{
-		rows:    map[sidecar.Id]*bridge.SidecarRow{admitted: {SidecarId: admitted.Bytes()}},
+		rows: map[sidecar.Id]*bridge.SidecarRow{
+			admitted: {SidecarId: admitted.Bytes()},
+			paired:   {SidecarId: paired.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)},
+		},
 		members: map[sidecar.Id]*bridge.MemberRow{member: {}},
 	}
-	grants := []*sidecar.StorageMigrateGrant{{SubjectId: admitted}, {SubjectId: stranger}, {SubjectId: member}}
+	grants := []*sidecar.StorageMigrateGrant{{SubjectId: admitted}, {SubjectId: stranger}, {SubjectId: member}, {SubjectId: paired}}
 	filed := []sidecar.Id{}
 	behind, err := sidecar.StorageMigrateRefileGrants(t.Context(), grants, destination, func(ctx context.Context, grant *sidecar.StorageMigrateGrant) error {
 		filed = append(filed, grant.SubjectId)
@@ -226,7 +231,7 @@ func TestStorageMigrateKeysReadmitGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(filed) != 2 || len(behind) != 1 || behind[0].SubjectId != stranger {
+	if len(filed) != 2 || len(behind) != 2 || behind[0].SubjectId != stranger || behind[1].SubjectId != paired {
 		t.Fatalf("filed %v, behind %d", filed, len(behind))
 	}
 	// a revoked row in the destination is no admission
@@ -234,7 +239,8 @@ func TestStorageMigrateKeysReadmitGrants(t *testing.T) {
 		admitted: {SidecarId: admitted.Bytes(), DelegationId: make([]byte, 32)},
 	}}
 	destination.rows[admitted].RevokedAt = 9
-	if readmit := sidecar.StorageMigrateReadmitList(source, destination); len(readmit) != 1 || readmit[0].Kind != sidecar.StorageMigrateReadmitAgent {
+	if readmit := sidecar.StorageMigrateReadmitList(source, destination); len(readmit) != 1 ||
+		readmit[0].Kind != sidecar.StorageMigrateReadmitAgent || !readmit[0].RequiresNewId {
 		t.Fatalf("an agent revoked at the destination: %+v", readmit)
 	}
 }

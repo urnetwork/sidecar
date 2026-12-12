@@ -20,7 +20,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -148,8 +150,8 @@ type testRpcPair struct {
 
 	stateLock sync.Mutex
 	sides     map[connect.Id]*testRpcSide
-	// what delivery does to each envelope: nil delivers it as sent; a hook may rewrite it, or drop it by
-	// answering nil
+	// what delivery does to each message: nil delivers it as sent; a hook may rewrite it, or drop it by
+	// answering nil. A hook sees each message whole, a chunked one's chunks held for it (testWholeDeliver)
 	deliver func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope
 	// the network's verified state every side added from now on reads for M2's admission check; nil
 	// runs M1's first-use pins (rpc_admission_test.go)
@@ -306,7 +308,7 @@ type testRpcIdentity struct {
 }
 
 func newTestRpcIdentity() *testRpcIdentity {
-	identitySeed := make([]byte, ed25519.SeedSize)
+	identitySeed := make([]byte, bridge.SigningSeedByteCount)
 	clientKeySeed := make([]byte, ed25519.SeedSize)
 	rand.Read(identitySeed)
 	rand.Read(clientKeySeed)
@@ -588,10 +590,120 @@ func (self *testRpcSide) sent() []*protocol.Envelope {
 	return slices.Clone(self.sentEnvelopes)
 }
 
+// Sets the pair's deliver hook, which sees each message whole (testWholeDeliver); nil delivers as sent.
 func (self *testRpcSide) setDeliver(deliver func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope) {
+	if deliver != nil {
+		deliver = testWholeDeliver(deliver)
+	}
 	self.pair.stateLock.Lock()
 	defer self.pair.stateLock.Unlock()
 	self.pair.deliver = deliver
+}
+
+// A chunked message's chunks in flight from one side to another, by what reassembly groups them by.
+type testChunkGroupKey struct {
+	from        connect.Id
+	to          connect.Id
+	messageType uint32
+	requestId   uint64
+	response    bool
+}
+
+// hook, seeing each message whole: a Hello or HelloResult under the double-signed binding is about 5.6 KB, past one
+// envelope's body, and rides two or three chunks (§6.5), so the chunks of a chunked body are held until its last, and
+// hook gets one envelope with the whole body and no Chunk. What hook answers goes on cut as the sender cuts it, the
+// chunks before the last delivered here in order. An envelope hook keeps to hand over later itself may go whole,
+// which receive takes as reassembly's own answer.
+func testWholeDeliver(hook func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope) func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+	stateLock := sync.Mutex{}
+	held := map[testChunkGroupKey][]*protocol.Envelope{}
+	return func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+		if envelope.Chunk != nil {
+			key := testChunkGroupKey{
+				from: from.clientId, to: to.clientId, messageType: envelope.Type, requestId: envelope.RequestId,
+				response: envelope.Flags&EnvelopeFlagResponse != 0,
+			}
+			var chunks []*protocol.Envelope
+			func() {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				if envelope.Chunk.Index == 0 {
+					held[key] = nil
+				}
+				held[key] = append(held[key], envelope)
+				if envelope.Flags&EnvelopeFlagMore == 0 {
+					chunks = held[key]
+					delete(held, key)
+				}
+			}()
+			if chunks == nil {
+				return nil
+			}
+			envelope = testWholeOf(chunks)
+		}
+		delivered := hook(from, to, envelope)
+		if delivered == nil || delivered.Chunk != nil || len(delivered.Body) <= MaxEnvelopeBodyByteCount {
+			return delivered
+		}
+		chunks, err := chunkBody(delivered, delivered.Body)
+		if err != nil {
+			return delivered
+		}
+		for _, chunk := range chunks[:len(chunks)-1] {
+			to.subprotocol.receive(connect.SourceId(from.clientId), chunk, from.peerTo(to))
+		}
+		return chunks[len(chunks)-1]
+	}
+}
+
+// One envelope of a message's envelopes as sent: its first's header with the final's flags, the bodies in order, no
+// Chunk.
+func testWholeOf(envelopes []*protocol.Envelope) *protocol.Envelope {
+	whole := proto.Clone(envelopes[0]).(*protocol.Envelope)
+	whole.Chunk = nil
+	whole.Flags = envelopes[len(envelopes)-1].Flags
+	whole.Body = nil
+	for _, envelope := range envelopes {
+		whole.Body = append(whole.Body, envelope.Body...)
+	}
+	return whole
+}
+
+// The messages of messageType among sent, each once by its first envelope: a chunked message's later chunks are not
+// counted again.
+func testSentMessages(sent []*protocol.Envelope, messageType protocol.MessageType) []*protocol.Envelope {
+	messages := []*protocol.Envelope{}
+	for _, envelope := range sent {
+		if envelope.Type == uint32(messageType) && envelope.GetChunk().GetIndex() == 0 {
+			messages = append(messages, envelope)
+		}
+	}
+	return messages
+}
+
+// The first message of messageType among sent, whole (testWholeOf), or nil while none, or none of its chunks past the
+// first, has been sent.
+func testFirstSentMessage(sent []*protocol.Envelope, messageType protocol.MessageType) *protocol.Envelope {
+	for i, envelope := range sent {
+		if envelope.Type != uint32(messageType) || envelope.GetChunk().GetIndex() != 0 {
+			continue
+		}
+		if envelope.Chunk == nil {
+			return proto.Clone(envelope).(*protocol.Envelope)
+		}
+		chunks := []*protocol.Envelope{}
+		for _, later := range sent[i:] {
+			if later.Type == envelope.Type && later.RequestId == envelope.RequestId && later.Chunk != nil &&
+				later.Flags&EnvelopeFlagResponse == envelope.Flags&EnvelopeFlagResponse && int(later.Chunk.Index) == len(chunks) {
+				chunks = append(chunks, later)
+				if later.Flags&EnvelopeFlagMore == 0 {
+					return testWholeOf(chunks)
+				}
+			}
+		}
+		return nil
+	}
+	return nil
 }
 
 // One side runs Hello with another; both gates open and each side holds the other's identity.
@@ -623,10 +735,25 @@ func TestHelloOpensBothGates(t *testing.T) {
 	if len(a.sent()) != sentCount {
 		t.Errorf("a standing Hello was run again")
 	}
-	// Hello and HelloResult each fit their budget: 512 B with connect's 7 B wrapper
+	// Hello and HelloResult each fit §6.5's row under the double-signed binding (owner decision 821): each envelope
+	// within MaxEnvelopeByteCount, and each message within HelloMaxBodyByteCount in at most three envelopes
+	messages := map[uint32]struct {
+		envelopeCount int
+		byteCount     int
+	}{}
 	for _, envelope := range append(a.sent(), b.sent()...) {
-		if size := proto.Size(envelope) + 7; 512 < size {
-			t.Errorf("type %d: %d B", envelope.Type, size)
+		if size := proto.Size(envelope); MaxEnvelopeByteCount < size {
+			t.Errorf("type %d: an envelope of %d B", envelope.Type, size)
+		}
+		message := messages[envelope.Type]
+		message.envelopeCount++
+		message.byteCount += len(envelope.GetBody())
+		messages[envelope.Type] = message
+	}
+	for _, messageType := range []protocol.MessageType{protocol.MessageType_HELLO, protocol.MessageType_HELLO_RESULT} {
+		message := messages[uint32(messageType)]
+		if message.envelopeCount == 0 || 3 < message.envelopeCount || a.settings.HelloMaxBodyByteCount < int64(message.byteCount) {
+			t.Errorf("%v: %d B in %d envelopes", messageType, message.byteCount, message.envelopeCount)
 		}
 	}
 }
@@ -952,13 +1079,7 @@ func TestEnsureHelloRunsOneHelloAtATime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	helloCount := 0
-	for _, envelope := range a.sent() {
-		if envelope.Type == uint32(protocol.MessageType_HELLO) {
-			helloCount += 1
-		}
-	}
-	if helloCount != 1 {
+	if helloCount := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); helloCount != 1 {
 		t.Errorf("%d Hellos", helloCount)
 	}
 }
@@ -1001,8 +1122,11 @@ func TestRaisedSecureFloorIsClamped(t *testing.T) {
 //go:embed testdata/wire/hello.json
 var testHelloVectorsJson []byte
 
+var updateHelloVectors = flag.Bool("update-hello-vectors", false, "rewrite testdata/wire/hello.json's envelopes")
+
 // testdata/wire/hello.json: a Hello and a HelloResult over the first vector binding of
-// testdata/binding/vectors.json, and the envelope bytes each makes, within 512 B with connect's wrapper.
+// testdata/binding/vectors.json, and the envelopes each goes as: the body, about 5.6 KB under the double-signed
+// binding (owner decision 821), within HelloMaxBodyByteCount and cut into at most three chunks (§6.5).
 type testHelloVector struct {
 	Name          string `json:"name"`
 	Type          uint32 `json:"type"`
@@ -1013,8 +1137,10 @@ type testHelloVector struct {
 	MaxBody       uint32 `json:"max_body_byte_count"`
 	InitialWindow uint32 `json:"initial_window"`
 	Binding       string `json:"binding"`
-	Envelope      string `json:"envelope"`
-	ByteCount     int    `json:"byte_count"`
+	// each envelope's bytes, as the sender cuts the body
+	Envelopes []string `json:"envelopes"`
+	// the body's
+	BodyByteCount int `json:"body_byte_count"`
 }
 
 func TestHelloVectors(t *testing.T) {
@@ -1025,6 +1151,13 @@ func TestHelloVectors(t *testing.T) {
 	if len(vectors) != 2 {
 		t.Fatalf("%d vectors", len(vectors))
 	}
+	if *updateHelloVectors {
+		// each vector over the first binding vector as testdata/binding/vectors.json holds it now
+		for _, vector := range vectors {
+			vector.Binding = readBindingVectors(t)[0].SignedBinding
+		}
+	}
+	settings := DefaultSidecarProtocolSettings()
 	for _, vector := range vectors {
 		binding, err := hex.DecodeString(vector.Binding)
 		if err != nil {
@@ -1049,23 +1182,50 @@ func TestHelloVectors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		envelope, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.Envelope{
+		header := &protocol.Envelope{
 			Version:   WireVersionMajor,
 			Type:      vector.Type,
 			RequestId: vector.RequestId,
 			Flags:     vector.Flags,
 			TimeoutMs: vector.TimeoutMs,
-			Body:      body,
-		})
+		}
+		// the sender's cut: one envelope within 4,016 B of body, chunks past it
+		chunks := []*protocol.Envelope{{Version: header.Version, Type: header.Type, RequestId: header.RequestId, Flags: header.Flags,
+			TimeoutMs: header.TimeoutMs, Body: body}}
+		if MaxEnvelopeBodyByteCount < len(body) {
+			if chunks, err = chunkBody(header, body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		envelopes := []string{}
+		for _, chunk := range chunks {
+			envelope, err := proto.MarshalOptions{Deterministic: true}.Marshal(chunk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if MaxEnvelopeByteCount < len(envelope) {
+				t.Errorf("%s: an envelope of %d B", vector.Name, len(envelope))
+			}
+			envelopes = append(envelopes, hex.EncodeToString(envelope))
+		}
+		if settings.HelloMaxBodyByteCount < int64(len(body)) || 3 < len(envelopes) {
+			t.Errorf("%s: a body of %d B in %d envelopes", vector.Name, len(body), len(envelopes))
+		}
+		if *updateHelloVectors {
+			vector.Envelopes, vector.BodyByteCount = envelopes, len(body)
+		} else if !slices.Equal(envelopes, vector.Envelopes) || len(body) != vector.BodyByteCount {
+			t.Errorf("%s: a body of %d B in %d envelopes, other bytes", vector.Name, len(body), len(envelopes))
+		}
+	}
+	if *updateHelloVectors {
+		encoded, err := json.MarshalIndent(vectors, "", "  ")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if hex.EncodeToString(envelope) != vector.Envelope || len(envelope) != vector.ByteCount {
-			t.Errorf("%s: %d B %x", vector.Name, len(envelope), envelope)
+		if err := os.WriteFile("testdata/wire/hello.json", append(encoded, '\n'), 0o644); err != nil {
+			t.Fatal(err)
 		}
-		if 512 < len(envelope)+7 {
-			t.Errorf("%s: %d B with the wrapper", vector.Name, len(envelope)+7)
-		}
+		t.Skip("rewrote testdata/wire/hello.json; run again to check it")
 	}
 }
 
@@ -1087,18 +1247,12 @@ func TestUnaskedHelloResultRunsAFreshHello(t *testing.T) {
 	if err := caller.subprotocol.EnsureHello(t.Context(), Id(callee.clientId)); err != nil {
 		t.Fatal(err)
 	}
-	earlierHello := testFirstSent(caller.sent(), protocol.MessageType_HELLO)
+	earlierHello := testFirstSentMessage(caller.sent(), protocol.MessageType_HELLO)
 	replay := func(to *testRpcSide) {
 		to.subprotocol.receive(connect.SourceId(caller.clientId), proto.Clone(earlierHello).(*protocol.Envelope), caller.peerTo(to))
 	}
 	countHellos := func(sent []*protocol.Envelope) int {
-		count := 0
-		for _, envelope := range sent {
-			if envelope.Type == uint32(protocol.MessageType_HELLO) {
-				count += 1
-			}
-		}
-		return count
+		return len(testSentMessages(sent, protocol.MessageType_HELLO))
 	}
 
 	// under the Hello that stands, the callee's answer to the replay runs nothing. The answer goes into the caller's
@@ -1163,7 +1317,7 @@ func TestUnaskedHelloResultsTogetherStartOneFreshHello(t *testing.T) {
 	if err := caller.subprotocol.EnsureHello(t.Context(), Id(callee.clientId)); err != nil {
 		t.Fatal(err)
 	}
-	earlierHello := testFirstSent(caller.sent(), protocol.MessageType_HELLO)
+	earlierHello := testFirstSentMessage(caller.sent(), protocol.MessageType_HELLO)
 	restarted := testRestartRpcSide(pair, callee, calleeIdentity)
 	caller.losePeerSession(restarted.clientId)
 
@@ -1204,7 +1358,7 @@ func TestUnaskedHelloResultsTogetherStartOneFreshHello(t *testing.T) {
 	if unasked := caller.subprotocol.stats.helloUnaskedCount.Load(); unasked != 1 {
 		t.Errorf("%d fresh Hellos on two unasked HelloResults, want 1", unasked)
 	}
-	if hellos := testSentOfType(caller, protocol.MessageType_HELLO); len(hellos) != 2 {
+	if hellos := testSentMessages(caller.sent(), protocol.MessageType_HELLO); len(hellos) != 2 {
 		t.Errorf("%d Hellos, want the first and one fresh", len(hellos))
 	}
 	if _, ok := caller.subprotocol.PeerIdentity(Id(restarted.clientId)); !ok {
@@ -1365,7 +1519,7 @@ func TestHelloResultWaitsAreHeldToAPeersBound(t *testing.T) {
 		if waited, unwaited := b.subprotocol.stats.helloResultWaitCount.Load(), b.subprotocol.stats.helloResultUnwaitedCount.Load(); waited != uint64(bound)+1 || unwaited != 1 {
 			t.Errorf("bound %d: %d HelloResults waited and %d went with zero wait, want %d and 1", bound, waited, unwaited, bound+1)
 		}
-		if results := testSentOfType(b, protocol.MessageType_HELLO_RESULT); len(results) != bound+1 {
+		if results := testSentMessages(b.sent(), protocol.MessageType_HELLO_RESULT); len(results) != bound+1 {
 			t.Errorf("bound %d: %d HelloResults went, want %d", bound, len(results), bound+1)
 		}
 	}

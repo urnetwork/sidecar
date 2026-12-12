@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"sync"
 	"testing"
 
@@ -163,6 +164,70 @@ func TestVerifySignedDouble(t *testing.T) {
 	}
 }
 
+func TestVerifySignedIdentityFromUsesTheExactOriginalSection(t *testing.T) {
+	const purpose = "evs-path-epoch"
+	const kind = SignedType_SIGNED_EVS_PATH_MAP
+	body := []byte{0x08, 0x81, 0x00, 0x98, 0x01, 0x07}
+	raw := append([]byte("outside"), body...)
+	raw = append(raw, 0xff)
+	section := io.NewSectionReader(bytes.NewReader(raw), int64(len("outside")), int64(len(body)))
+	if _, err := section.Seek(2, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	double := testDoubleKey(t, "detached")
+	key := double.PublicKey()
+	keyHash := SigningKeyHash(key)
+	carried := testSignDouble(t, double, purpose, kind, body)
+	carried.PublicKey = key
+	ed := testSignEd25519(purpose, kind, body)
+	ed.PublicKey = []byte("ignored by Ed25519")
+	for _, tc := range []struct {
+		signed *Signed
+		alg    SignedKeyAlg
+		key    []byte
+	}{
+		{signed: ed, alg: SignedKeyAlgEd25519, key: testEd25519Public()},
+		{signed: carried, alg: SignedKeyAlgDouble, key: key},
+		{signed: carried, alg: SignedKeyAlgDouble, key: keyHash[:]},
+	} {
+		if err := VerifySigned(tc.signed, purpose, kind, tc.alg, tc.key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifySignedIdentityFrom(tc.signed, purpose, kind, tc.alg, tc.key, section); err == nil {
+			t.Fatal("accepted two body sources")
+		}
+		envelope := proto.CloneOf(tc.signed)
+		envelope.Body = nil
+		got, err := VerifySignedIdentityFrom(envelope, purpose, kind, tc.alg, tc.key, section)
+		if err != nil || got != SignedBytesSha256(purpose, kind, body) {
+			t.Fatalf("algorithm %d, key size %d: %x %v", tc.alg, len(tc.key), got, err)
+		}
+		short := io.NewSectionReader(bytes.NewReader(body[:len(body)-1]), 0, int64(len(body)))
+		if _, err := VerifySignedIdentityFrom(envelope, purpose, kind, tc.alg, tc.key, short); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("partial body: %v", err)
+		}
+		if _, err := VerifySignedIdentityFrom(envelope, "other", kind, tc.alg, tc.key, section); !errors.Is(err, ErrSignedSignature) {
+			t.Fatalf("another domain: %v", err)
+		}
+		if _, err := VerifySignedIdentityFrom(envelope, purpose, SignedType_SIGNED_SIDECAR_REVOKE, tc.alg, tc.key, section); !errors.Is(err, ErrSignedTypeMismatch) {
+			t.Fatalf("another type: %v", err)
+		}
+		for _, at := range []int{0, len(envelope.Signature) - 1} {
+			envelope.Signature[at] ^= 1
+			if _, err := VerifySignedIdentityFrom(envelope, purpose, kind, tc.alg, tc.key, section); !errors.Is(err, ErrSignedSignature) {
+				t.Fatalf("changed signature at %d: %v", at, err)
+			}
+			envelope.Signature[at] ^= 1
+		}
+		if tc.alg == SignedKeyAlgDouble {
+			envelope.PublicKey[0] ^= 1
+			if _, err := VerifySignedIdentityFrom(envelope, purpose, kind, tc.alg, tc.key, section); !errors.Is(err, ErrSignedKey) {
+				t.Fatalf("unbound carried key: %v", err)
+			}
+		}
+	}
+}
+
 func TestSignedCheckCache(t *testing.T) {
 	if _, err := NewSignedCheckCache(&SignedCheckCacheSettings{}); err == nil {
 		t.Error("a zero limit")
@@ -233,36 +298,68 @@ func TestSignedCheckCache(t *testing.T) {
 	}
 }
 
-// The seam is today's Ed25519, to the byte.
-func TestSigningSeamIsEd25519(t *testing.T) {
+// The seam is the double key since the identity key switched (sig-switch-identity): a seam key is NewSigningKey's key
+// of its seed, to the byte, its signatures both halves, hedged in the product and deterministic in tests, and every
+// seam size and algorithm the double key's.
+func TestSigningSeamIsTheDoubleKey(t *testing.T) {
 	seed := sha256.Sum256([]byte("seam"))
 	key, err := SigningKeyFromSeed(seed[:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	edKey := ed25519.NewKeyFromSeed(seed[:])
-	if !bytes.Equal(key.PublicKey(), edKey.Public().(ed25519.PublicKey)) || !bytes.Equal(key.Seed(), seed[:]) {
-		t.Fatal("seam key is not the seed's ed25519 key")
+	doubleKey, err := NewSigningKey(seed[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(key.PublicKey(), doubleKey.PublicKey()) || !bytes.Equal(key.Seed(), seed[:]) || key.SigningKey() == nil ||
+		!bytes.Equal(key.SigningKey().PublicKey(), doubleKey.PublicKey()) {
+		t.Fatal("seam key is not the seed's double key")
+	}
+	if bytes.Equal(key.PublicKey()[:ed25519.PublicKeySize], ed25519.NewKeyFromSeed(seed[:]).Public().(ed25519.PublicKey)) {
+		t.Fatal("the seam's Ed25519 half is the raw seed's key, not its HKDF half's")
 	}
 	signature := key.Sign("authority", SignedType_SIGNED_SIDECAR_REVOKE, testBody)
-	if !bytes.Equal(signature, ed25519.Sign(edKey, SignedBytes("authority", SignedType_SIGNED_SIDECAR_REVOKE, testBody))) {
-		t.Fatal("seam signature differs")
-	}
-	if !bytes.Equal(key.SignMessage([]byte("m")), ed25519.Sign(edKey, []byte("m"))) {
-		t.Fatal("seam message signature differs")
+	if len(signature) != SigningSignatureSize ||
+		Verify(doubleKey.PublicKey(), "authority", SignedType_SIGNED_SIDECAR_REVOKE, testBody, signature) != nil {
+		t.Fatal("seam signature is not the double key's")
 	}
 	signed := &Signed{Body: testBody, Signature: signature, Type: uint32(SignedType_SIGNED_SIDECAR_REVOKE)}
 	if err := VerifySigned(signed, "authority", SignedType_SIGNED_SIDECAR_REVOKE, SignedKeyAlgSigning, key.PublicKey()); err != nil {
 		t.Fatal(err)
 	}
+	// either half alone refuses
+	for _, half := range []func([]byte) []byte{
+		func(signature []byte) []byte {
+			return append(make([]byte, ed25519.SignatureSize), signature[ed25519.SignatureSize:]...)
+		},
+		func(signature []byte) []byte {
+			return append(bytes.Clone(signature[:ed25519.SignatureSize]), make([]byte, len(signature)-ed25519.SignatureSize)...)
+		},
+	} {
+		halved := &Signed{Body: testBody, Signature: half(signature), Type: uint32(SignedType_SIGNED_SIDECAR_REVOKE)}
+		if err := VerifySigned(halved, "authority", SignedType_SIGNED_SIDECAR_REVOKE, SignedKeyAlgSigning, key.PublicKey()); err == nil {
+			t.Error("a seam signature with one half zeroed verified")
+		}
+	}
+	// the product's key signs hedged, a test key deterministically
+	if message := []byte("m"); bytes.Equal(key.SignMessage(message), key.SignMessage(message)) {
+		t.Error("a product seam key signed one message twice to the same bytes")
+	}
+	testKey, err := TestSigningKeyFromSeed(seed[:])
+	if err != nil || !bytes.Equal(testKey.PublicKey(), key.PublicKey()) ||
+		!bytes.Equal(testKey.SignMessage([]byte("m")), testKey.SignMessage([]byte("m"))) {
+		t.Errorf("a test seam key: %v", err)
+	}
 	if !VerifySigningMessage(key.PublicKey(), []byte("m"), key.SignMessage([]byte("m"))) ||
-		VerifySigningMessage(key.PublicKey()[:31], []byte("m"), key.SignMessage([]byte("m"))) {
+		VerifySigningMessage(key.PublicKey()[:31], []byte("m"), key.SignMessage([]byte("m"))) ||
+		VerifySigningMessage(key.PublicKey(), []byte("m"), key.SignMessage([]byte("m"))[:ed25519.SignatureSize]) {
 		t.Error("VerifySigningMessage")
 	}
-	if SigningPublicKeyByteCount != 32 || SigningSignatureByteCount != 64 || SignedKeyAlgSigning != SignedKeyAlgEd25519 {
+	if SigningPublicKeyByteCount != SigningPublicKeySize || SigningSignatureByteCount != SigningSignatureSize ||
+		SigningSeedByteCount != SigningKeySeedSize || SignedKeyAlgSigning != SignedKeyAlgDouble {
 		t.Error("seam sizes")
 	}
-	if SigningPublicKeyHash(key.PublicKey()) != sha256.Sum256(key.PublicKey()) {
+	if SigningPublicKeyHash(key.PublicKey()) != sha256.Sum256(key.PublicKey()) || SigningPublicKeyHash(key.PublicKey()) == SigningKeyHash(key.PublicKey()) {
 		t.Error("seam hash")
 	}
 	if !bytes.Equal(TestSigningKey("x").PublicKey(), TestSigningKey("x").PublicKey()) ||

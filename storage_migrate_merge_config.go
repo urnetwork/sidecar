@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The config merge (§11.12's config row, DESIGN-UI ST9, D-EVS-78; FS-133): the source's device names, tags and rules
 // offered to a config writer for review, and only what it approves signed into the destination's config.
@@ -16,8 +16,8 @@
 //	          the seam, the config writer's save (§8.8: validate, compile, test, sign). An approved item already in
 //	          the destination is done, so a rerun after a kill signs nothing twice; one the source no longer holds
 //	          refuses the merge
-//	ids       an item's id is the first 16 bytes of the SHA-256 of its kind and canonical form (a rule's JSON with its
-//	          keys sorted, a tag's name, a name's client), so the review and the sign name the same items
+//	ids       a review id binds a rule to its policy section and full text, a tag to its owners, and a device's name
+//	          to its client and approved spelling. A changed approval reopens the clash for a fresh review.
 //
 // The seam: a Sidecar's config writer saves its own network's config from this device (acl_save.go), and the config
 // repo's names table has no writer yet, so a Sidecar's engine wires none and its config merge is not offered
@@ -31,6 +31,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -145,18 +146,25 @@ func storageConfigChildren(standard []byte, start int, end int) ([]*storageConfi
 
 // A JSON value's canonical form: its keys sorted and its spacing gone.
 func storageConfigCanonical(value []byte) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(value))
+	decoder.UseNumber()
 	var parsed any
-	if err := json.Unmarshal(value, &parsed); err != nil {
+	if err := decoder.Decode(&parsed); err != nil {
 		return nil, err
 	}
 	return json.Marshal(parsed)
 }
 
-// An item's id (see the file header's ids row).
-func storageConfigItemId(kind string, canonical []byte) string {
+// A review item's id over its kind and the length-delimited values the writer approves.
+func storageConfigItemId(kind string, values ...[]byte) string {
 	digest := sha256.New()
 	digest.Write([]byte("ur storage config item\x00" + kind + "\x00"))
-	digest.Write(canonical)
+	var size [8]byte
+	for _, value := range values {
+		binary.BigEndian.PutUint64(size[:], uint64(len(value)))
+		digest.Write(size[:])
+		digest.Write(value)
+	}
 	return hex.EncodeToString(digest.Sum(nil)[:16])
 }
 
@@ -274,26 +282,26 @@ func storageConfigPlan(source *StorageConfigState, destination *StorageConfigSta
 		items = append(items, item)
 		return nil
 	}
-	destinationNames := map[Id]bool{}
+	destinationNames := map[Id]string{}
 	taken := map[string]bool{}
 	for _, name := range destination.Names {
-		destinationNames[name.ClientId] = true
+		destinationNames[name.ClientId] = name.Name
 		taken[name.Name] = true
 	}
 	for _, name := range source.Names {
-		item := &storageConfigItem{review: &StorageConfigReviewItem{
-			Id: storageConfigItemId(StorageConfigItemName, name.ClientId.Bytes()), Kind: StorageConfigItemName, Label: name.Name,
-		}}
-		item.present = destinationNames[name.ClientId]
-		if !item.present {
-			comes := name.Name
-			if taken[comes] {
-				comes = storageConfigNameBeside(name.Name, label, taken)
-				item.review.Label = name.Name + " as " + comes
+		target, present := destinationNames[name.ClientId]
+		review := &StorageConfigReviewItem{Kind: StorageConfigItemName, Label: name.Name}
+		item := &storageConfigItem{review: review, present: present}
+		if !present {
+			target = name.Name
+			if taken[target] {
+				target = storageConfigNameBeside(name.Name, label, taken)
+				review.Label = name.Name + " as " + target
 			}
-			taken[comes] = true
-			item.name = &StorageConfigName{ClientId: name.ClientId, Name: comes}
+			taken[target] = true
+			item.name = &StorageConfigName{ClientId: name.ClientId, Name: target}
 		}
+		review.Id = storageConfigItemId(StorageConfigItemName, name.ClientId.Bytes(), []byte(name.Name), []byte(target))
 		if err := add(item); err != nil {
 			return nil, err
 		}
@@ -307,17 +315,19 @@ func storageConfigPlan(source *StorageConfigState, destination *StorageConfigSta
 			return nil, fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
 		}
 		for _, child := range children {
+			canonical, err := storageConfigCanonical(sourceStandard[child.start:child.end])
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
+			}
 			item := &storageConfigItem{container: member.key}
 			if member.key == storageConfigTagOwners {
 				key, _ := json.Marshal(child.key)
 				item.text = slices.Concat(key, []byte(": "), sourcePolicy[child.start:child.end])
-				item.review = &StorageConfigReviewItem{Id: storageConfigItemId(StorageConfigItemTag, []byte(child.key)), Kind: StorageConfigItemTag, Label: child.key}
+				item.review = &StorageConfigReviewItem{
+					Id: storageConfigItemId(StorageConfigItemTag, []byte(child.key), canonical), Kind: StorageConfigItemTag, Label: child.key,
+				}
 				item.present = held[storageConfigTagOwners+"\x00"+child.key]
 			} else {
-				canonical, err := storageConfigCanonical(sourceStandard[child.start:child.end])
-				if err != nil {
-					return nil, fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
-				}
 				item.text = slices.Clone(sourcePolicy[child.start:child.end])
 				rule := struct {
 					Id string `json:"id"`
@@ -328,7 +338,9 @@ func storageConfigPlan(source *StorageConfigState, destination *StorageConfigSta
 				if rule.Id == "" {
 					label = what + " " + string(canonical)
 				}
-				item.review = &StorageConfigReviewItem{Id: storageConfigItemId(StorageConfigItemRule, canonical), Kind: StorageConfigItemRule, Label: label}
+				item.review = &StorageConfigReviewItem{
+					Id: storageConfigItemId(StorageConfigItemRule, []byte(member.key), canonical), Kind: StorageConfigItemRule, Label: label,
+				}
 				item.present = held[member.key+"\x00"+string(canonical)]
 			}
 			if err := add(item); err != nil {
@@ -474,54 +486,48 @@ func (self *StorageMigrationEngine) ApproveConfigMerge(ctx context.Context, clas
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
 	}
-	migrations, err := self.List()
+	migration, clash, release, err := self.claimClash(clashId)
 	if err != nil {
 		return nil, err
 	}
-	for _, migration := range migrations {
-		clash := migration.clash(clashId)
-		if clash == nil {
-			continue
-		}
-		if !clash.Review {
-			return nil, fmt.Errorf("%w: no review waits", ErrStorageMigrationState)
-		}
-		if self.isRunning(migration.MigrationId) {
-			return nil, ErrStorageMigrationRunning
-		}
-		offered := map[string]bool{}
-		for _, item := range clash.ReviewItems {
-			offered[item.Id] = true
-		}
-		kept := []string{}
-		for _, id := range approved {
-			if !offered[id] {
-				return nil, fmt.Errorf("%w: %q is not an item of the review", ErrStorageClashChoice, id)
-			}
-			if !slices.Contains(kept, id) {
-				kept = append(kept, id)
-			}
-		}
-		clash.Approved, clash.Reviewed, clash.Review = kept, true, false
-		if err := self.save(migration); err != nil {
-			return nil, err
-		}
-		if hook := self.args.Barrier; hook != nil {
-			if err := hook(StorageMigrateBarrierResolve, migration.MigrationId, clash.RepoId); err != nil {
-				return nil, err
-			}
-		}
-		if migration.openClash() {
-			return migration.clone(), nil
-		}
-		migration.State = SidecarMigrationRunning
-		if err := self.save(migration); err != nil {
-			return nil, err
-		}
-		return self.run(ctx, migration.MigrationId)
+	defer release()
+	if !clash.Review {
+		return nil, fmt.Errorf("%w: no review waits", ErrStorageMigrationState)
 	}
-	return nil, fmt.Errorf("%w: no migration holds the clash", ErrStorageClashChoice)
+	offered := map[string]bool{}
+	for _, item := range clash.ReviewItems {
+		offered[item.Id] = true
+	}
+	kept := []string{}
+	for _, id := range approved {
+		if !offered[id] {
+			return nil, fmt.Errorf("%w: %q is not an item of the review", ErrStorageClashChoice, id)
+		}
+		if !slices.Contains(kept, id) {
+			kept = append(kept, id)
+		}
+	}
+	clash.Approved, clash.Reviewed, clash.Review = kept, true, false
+	if err := self.save(migration); err != nil {
+		return nil, err
+	}
+	if hook := self.args.Barrier; hook != nil {
+		if err := hook(StorageMigrateBarrierResolve, migration.MigrationId, clash.RepoId); err != nil {
+			return nil, err
+		}
+	}
+	if migration.openClash() {
+		return migration.clone(), nil
+	}
+	migration.State = SidecarMigrationRunning
+	if err := self.save(migration); err != nil {
+		return nil, err
+	}
+	return self.runClaimed(ctx, migration)
 }
+
+// One or more approved items no longer match the merger's current plan.
+var errStorageConfigReviewChanged = fmt.Errorf("%w: approved config items changed since review", ErrStorageMergeRefused)
 
 // The config's merge (see the file header's sign row).
 func storageMergeConfig(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
@@ -554,7 +560,7 @@ func storageMergeConfig(ctx context.Context, args *StorageMergeArgs) (*StorageMe
 	}
 	for _, id := range args.Approved {
 		if !found[id] {
-			return nil, fmt.Errorf("%w: an approved item the source no longer holds", ErrStorageMergeRefused)
+			return nil, errStorageConfigReviewChanged
 		}
 	}
 	result := &StorageMergeResult{Written: len(inserted) + len(names)}

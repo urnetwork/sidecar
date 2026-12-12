@@ -140,13 +140,13 @@ func testDnsReclaimLeaf(t testing.TB, key *ecdsa.PrivateKey, names ...string) []
 }
 
 // Sign's signature verifies under the signer's own leaf, through a wildcard naming too; another key's leaf, a leaf
-// naming another name and a P-384 key are refused.
+// naming another name and a P-256 key are refused (D-TLS-17).
 func TestDnsReclaimProofSignsWithTheLeafsKey(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	other, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,12 +167,19 @@ func TestDnsReclaimProofSignsWithTheLeafsKey(t *testing.T) {
 	if err := sidecar.VerifyDnsReclaimProof(proof, testDnsReclaimLeaf(t, key, "lbl0000003.root.example"), signature); !errors.Is(err, sidecar.ErrDnsReclaimRefused) {
 		t.Errorf("a leaf naming another name: %v", err)
 	}
-	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	p256, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := proof.Sign(p384); !errors.Is(err, sidecar.ErrDnsReclaimRefused) {
-		t.Errorf("a P-384 key: %v", err)
+	if _, err := proof.Sign(p256); !errors.Is(err, sidecar.ErrDnsReclaimRefused) {
+		t.Errorf("a P-256 key: %v", err)
+	}
+	p256Signature, err := p256.Sign(rand.Reader, make([]byte, 32), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.VerifyDnsReclaimProof(proof, testDnsReclaimLeaf(t, p256, "lbl0000002.root.example"), p256Signature); !errors.Is(err, sidecar.ErrDnsReclaimRefused) {
+		t.Errorf("a P-256 leaf: %v", err)
 	}
 	if err := sidecar.VerifyDnsReclaimProof(proof, []byte("not a certificate"), signature); !errors.Is(err, sidecar.ErrDnsReclaimRefused) {
 		t.Errorf("a leaf that does not parse: %v", err)

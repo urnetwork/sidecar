@@ -1314,12 +1314,18 @@ erased      an erased entry goes as a header alone, showing it existed and is go
 no keys     a packet holds salts and bodies of what it opens, never an entry key, slot row or log key
 ```
 
-**Verifying** needs no daemon, network or keychain, and `ur record verify` is the open offline verifier (MK2:796). The log and witness keys come from the command line, never from the packet: a client pins them from the team and from the witness's operator, and pins a successor's key the same way, so `--log-key` repeats and a packet whose notes span a rotation verifies under both keys and fails under one. Exit 0 means every check passed, 1 that one failed, 2 that the file cannot be read.
+**Verifying** needs no daemon, network or keychain, and `ur record verify` is the open offline verifier (MK2:796). The client pins each log key from the team and each witness key from its operator. All pins come from the command line. The packet supplies none. Exit 0 means every check passed, 1 that one failed, 2 that the file cannot be read.
+
+For each generation of the log key, give two consecutive `--log-key` values, Ed25519 (0x01) and ML-DSA-44 (0x06) in either order. Use the pair the team supplied for that generation. The caller pins which halves belong together by placing them side by side. A shared origin alone cannot establish that association.
+
+After a rotation, `--log-key` repeats for the successor's pair. A packet whose notes span a rotation verifies under both keys and fails under one. For example, in `--log-key old-ed --log-key old-ml --log-key new-ml --log-key new-ed`, the first two values pin the old log key and the last two pin its successor. Each note needs both signatures from a single pair.
+
+Each witness must have a name distinct from the log origin and a public key distinct from every pinned log half. Each witness name and each public key count only once per note.
 
 ```text
-1 note       each checkpoint parses; its signature by a --log-key key verifies, and a note under a key not given fails;
-             at least --quorum cosignatures by --witness keys verify, every --witness given by default; each
-             cosignature's time is reported
+1 note       each checkpoint parses and both log signatures verify under one pinned --log-key pair.
+             At least --quorum cosignatures by --witness keys verify, every --witness given by default.
+             Each cosignature's time is reported.
 2 inclusion  leaf(opening.header) reaches the note's root at its size by the path (RFC 9162 §2.1.3.2)
 3 header     VerifySigned(record-entry) under a key in keys; log_id equals the packet's
 4 body       where opened, body_commitment recomputes, and body parses as its Opening's version says: the kind's
@@ -1656,6 +1662,10 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	TeamRecordSearchableDays int           // 90 days (§16.8)
 	DepositInterval          time.Duration // 5 min (section 5.3)
 	DepositByteCount         int           // 1 MiB a deposit batch (section 5.4)
+	ReadBodyByteCount        int           // 1 MiB a reader holds whole; past it a body stays in a Blob (D-RECORD-17)
+	ReadBodyWholeByteCount   int           // 2 MiB a kind with no streamed caps check is read whole
+	ReadAgentVersion2ByteCount int         // 8 MiB + 64 KiB a version-2 agent body is read whole (D-RECORD-17)
+	ReadAgentFieldByteCount  int           // 64 KiB an AgentSignedBody's small field
 	TimeSkewTimeout          time.Duration // 10 min past its push reads as skewed (section 5.3)
 	ChainGapTimeout          time.Duration // 1 h a depositing writer's gap stays open (section 5.5)
 	CardInterval             time.Duration // 5 min (§16.10's re-index)

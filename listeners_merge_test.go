@@ -129,6 +129,9 @@ func TestListenersMergeLeavesWhatAReaderWouldRefuse(t *testing.T) {
 			forger := test.source.otherWriter(t, "a forger")
 			test.write(forger, ListenersFilePath(me), listenersMergeTestFile(t, me, 5432))
 		},
+		"oversized": func(test *storageMergeTest, me Id) {
+			test.write(test.source, ListenersFilePath(me), make([]byte, DefaultListenersSettings().FileMaxByteCount+1))
+		},
 		"no file": func(test *storageMergeTest, me Id) {
 			test.write(test.source, ListenersFilePath(me), []byte(`{"v":1}`))
 		},
@@ -196,6 +199,7 @@ func TestListenersMergeIsTheEnginesSingletonMerge(t *testing.T) {
 	test := newStorageClashTest(t)
 	listeners := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 10)
 	test.heldRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "")
+	storageClashTestInboxRows(test)
 	engine := test.engine()
 	test.propose(engine)
 	migration := test.startClashed(engine)
@@ -213,4 +217,88 @@ func TestListenersMergeIsTheEnginesSingletonMerge(t *testing.T) {
 		t.Fatalf("the registered merge: %+v, %v", result, err)
 	}
 	listenersMergeTestAbsent(t, union, ListenersFilePath(otherId))
+}
+
+// A same-id extension must use the listeners merge. Generic replay would put the source writer's
+// signature on a different device's file. The destination only gets the signed file at this writer's path.
+func TestListenersMergeSameIdExtensionPreservesWriters(t *testing.T) {
+	test := newStorageSameIdTest(t, nil)
+	test.merges = StorageMerges()
+	kind := protocol.RepoKind_REPO_KIND_LISTENERS
+	test.useListenerRows()
+	test.repos[0].Kind, test.held[0].Kind = kind, kind
+	me := test.source.world.signer.sidecarId
+	writer := test.source.otherWriter(t, "other listeners writer")
+	other := listenersMergeTestWriterId(writer)
+	mine := listenersMergeTestFile(t, me, 5432)
+	test.write(test.source, ListenersFilePath(me), mine)
+	test.write(writer, ListenersFilePath(other), listenersMergeTestFile(t, other, 80))
+	engine := test.engine()
+	test.propose(engine)
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err != nil || migration.State != SidecarMigrationDone || migration.Repos[0].SameId != StorageMigrateSameIdExtends {
+		t.Fatalf("same-id listeners migration: %+v, %v", migration, err)
+	}
+	storageSameIdRequire(t, test.destination, ListenersFilePath(me), string(mine))
+	if _, _, err := test.destination.read(t, ListenersFilePath(other)); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("another writer's file moved: %v", err)
+	}
+}
+
+// Only a proven extension may replace this device's previously published file. A destination write
+// or removal since the fork reopens the clash. An identical retry never creates another version.
+func TestListenersMergeSameIdExtensionAtCommonHead(t *testing.T) {
+	for _, change := range []string{"unchanged", "write", "remove"} {
+		t.Run(change, func(t *testing.T) {
+			me := newEvsTestSigner("world writer").sidecarId
+			path := ListenersFilePath(me)
+			previous := listenersMergeTestFile(t, me, 80)
+			test := newStorageSameIdTest(t, map[string]string{path: string(previous)})
+			kind := protocol.RepoKind_REPO_KIND_LISTENERS
+			test.useListenerRows()
+			test.repos[0].Kind, test.held[0].Kind = kind, kind
+			test.merges = StorageMerges()
+			mine := listenersMergeTestFile(t, me, 443)
+			test.write(test.source, path, mine)
+			var moved []byte
+			if change != "unchanged" {
+				if change == "write" {
+					moved = listenersMergeTestFile(t, me, 5432)
+				}
+				test.detected = func() {
+					test.detected = nil
+					test.write(test.destination, path, moved)
+				}
+			}
+			engine := test.engine()
+			test.propose(engine)
+			migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change != "unchanged" {
+				if migration.State != SidecarMigrationClashed || migration.Repos[0].SameId != StorageMigrateSameIdDiverged {
+					t.Fatalf("destination change did not reopen the clash: %+v", migration)
+				}
+				if moved == nil {
+					if _, _, err := test.destination.read(t, path); !errors.Is(err, ErrEvsPathAbsent) {
+						t.Fatalf("destination removal lost: %v", err)
+					}
+				} else {
+					storageSameIdRequire(t, test.destination, path, string(moved))
+				}
+				return
+			}
+			if migration.State != SidecarMigrationDone || migration.Repos[0].SameId != StorageMigrateSameIdExtends {
+				t.Fatalf("extension did not complete: %+v", migration)
+			}
+			storageSameIdRequire(t, test.destination, path, string(mine))
+			result, err := storageMergeListeners(t.Context(), &StorageMergeArgs{
+				Source: test.source.repo, Destination: test.destination.repo, Kind: kind, Forks: migration.Repos[0].Forks,
+			})
+			if err != nil || result.Written != 0 || result.Kept != 1 {
+				t.Fatalf("extension retry: %+v, %v", result, err)
+			}
+		})
+	}
 }

@@ -60,7 +60,9 @@ func TestMemberForegroundColdFillReadsPersistedVault(t *testing.T) {
 	defer cancel()
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
-	engines := enginenet.NewEngines(t, net, nil)
+	// the exchange catches the gate up before it judges, so the key client's sync of the mailbox the owner creates
+	// rides out no invalid_scope on the Net's still clock holding the repo's flow lock (testUrHostedEnginesSettings)
+	engines := enginenet.NewEngines(t, net, testUrHostedEnginesSettings())
 	prepared, err := net.StartSidecar("fill", nil)
 	if err != nil {
 		t.Fatal(err)

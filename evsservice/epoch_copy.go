@@ -176,6 +176,10 @@ func RunPathEpochCopy(ctx context.Context, host *sidecar.ServiceHost, deps *EvsE
 	if err != nil {
 		return nil, err
 	}
+	readSettings := *settings
+	// Tail lookup walks a history once. Keeping each record or page in a cache gains no later read.
+	readSettings.RecordCacheByteCount = 0
+	readSettings.LogPageCacheByteCount = 0
 	run := &copyRun{
 		ctx:        ctx,
 		host:       host,
@@ -187,9 +191,9 @@ func RunPathEpochCopy(ctx context.Context, host *sidecar.ServiceHost, deps *EvsE
 		priceTable: priceTable,
 		heads:      NewHeadStore(clock, host.ClockCheck, nil, settings, log),
 		repos:      NewRepoCache(clock, settings),
-		records:    NewRecordCache(settings),
+		records:    NewRecordCache(&readSettings),
 		locator:    NewRecordLocator(blobs, nil),
-		logPages:   NewLogPageCache(settings),
+		logPages:   NewLogPageCache(&readSettings),
 		repoId:     repoId,
 		refId:      refId,
 		epoch:      epoch,
@@ -207,7 +211,8 @@ func RunPathEpochCopy(ctx context.Context, host *sidecar.ServiceHost, deps *EvsE
 type copyMove struct {
 	newPath     sidecar.EvsTokenPath
 	sourcePaths map[uint64]sidecar.EvsTokenPath
-	sealedName  []byte
+	nameAt      int64
+	nameSize    int64
 }
 
 // One run's state. Not safe for concurrent use: it lives on its job's goroutine.
@@ -238,9 +243,7 @@ type copyRun struct {
 	headReadAt time.Time
 	// the sources the head lists, newest first
 	sourceEpochs []uint64
-	moves        []*copyMove
-	// each source epoch's moves by the path's token path there
-	epochMoves map[uint64]map[string]*copyMove
+	moveIndex    *copyMoveIndex
 	// the operations spent in the pacing window and when it opened
 	windowStart time.Time
 	windowCount int
@@ -254,29 +257,39 @@ func (self *copyRun) run() error {
 	if self.result.Superseded || len(self.sourceEpochs) == 0 {
 		return nil
 	}
-	if err := self.loadMoves(); err != nil {
+	index, err := newCopyMoveIndex("")
+	if err != nil {
 		return err
 	}
-	// descending token-path order: children before their directory
-	slices.SortFunc(self.moves, func(a *copyMove, b *copyMove) int { return b.newPath.Compare(a.newPath) })
+	defer index.close()
+	self.moveIndex = index
+	order, err := self.loadMoves()
+	if err != nil {
+		return err
+	}
 	// moves that wrote or deleted, which the run's bound counts, so each successor gets further: a move found done
 	// costs only its reads
 	workedCount := 0
-	for i, move := range self.moves {
+	for left := index.count; 0 < left; left-- {
 		if 0 < self.settings.CopyRunMoveCount && self.settings.CopyRunMoveCount <= workedCount {
-			self.result.MovesLeft = int64(len(self.moves) - i)
+			self.result.MovesLeft = left
 			return self.queueSuccessor()
 		}
 		if err := self.ready(); err != nil {
 			return err
 		}
 		if self.result.Superseded {
-			self.result.MovesLeft = int64(len(self.moves) - i)
+			self.result.MovesLeft = left
 			return nil
+		}
+		move, err := order.next(self.sourceEpochs)
+		if err != nil {
+			self.result.MovesLeft = left
+			return err
 		}
 		writes := self.result.MovedCount + self.result.MarkedCount + self.result.DeletedCount
 		if err := self.copyOne(move); err != nil {
-			self.result.MovesLeft = int64(len(self.moves) - i)
+			self.result.MovesLeft = left
 			return err
 		}
 		if writes != self.result.MovedCount+self.result.MarkedCount+self.result.DeletedCount {
@@ -327,7 +340,7 @@ func (self *copyRun) ready() error {
 }
 
 // The newest map's moves and the PATH_EPOCH push's tail, the map checked whole first: see the file header's map row.
-func (self *copyRun) loadMoves() error {
+func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 	mapSha256 := self.head.Head.GetPathEpoch().GetSources()[0].GetMapSha256()
 	invalid := func(detail string) error {
 		self.log.Errorf("[evs] alarm copy_map: repo %s ref %s epoch %d: %s; nothing moved, the source kept",
@@ -335,149 +348,130 @@ func (self *copyRun) loadMoves() error {
 		return fmt.Errorf("%w: %s", ErrEvsCopyMapInvalid, detail)
 	}
 	hasher := sidecar.NewEvsPathMapHasher()
-	moveItems := [][]byte{}
-	var first *protocol.EvsPathMap
+	var sourceVersion uint64
+	var sourceChain [32]byte
 	var previous sidecar.EvsTokenPath
 	ordered := false
 	parts := uint32(1)
 	for part := uint32(1); part <= parts; part += 1 {
 		if err := self.pace(); err != nil {
-			return err
+			return nil, err
 		}
 		object, err := self.cluster.Get(self.ctx, PathMapKey(self.repoId, self.refId, self.epoch, mapSha256, part))
 		if err != nil {
-			return fmt.Errorf("the map's part %d: %w", part, err)
+			return nil, fmt.Errorf("the map's part %d: %w", part, err)
 		}
-		partBytes, err := readAllLimited(object, int64(sidecar.DefaultEvsFormatSettings().PathMapMaxByteCount))
-		object.Body.Close()
-		if err != nil {
-			return err
-		}
-		hasher.Add(partBytes)
-		_, pathMap, err := sidecar.ParseEvsPathMap(partBytes)
-		if err != nil || sidecar.Id(pathMap.GetRepoId()) != self.repoId || sidecar.Id(pathMap.GetRefId()) != self.refId ||
-			pathMap.GetPathEpoch() != self.epoch || pathMap.GetPart() != part {
-			return invalid(fmt.Sprintf("part %d is not this ref's map's", part))
-		}
-		if first == nil {
-			first = pathMap
-			parts = max(1, pathMap.GetParts())
-		} else if pathMap.GetParts() != first.GetParts() || pathMap.GetSourceVersion() != first.GetSourceVersion() ||
-			!bytes.Equal(pathMap.GetSourceChain(), first.GetSourceChain()) {
-			return invalid(fmt.Sprintf("part %d names another count or source than part 1", part))
-		}
-		for _, move := range pathMap.GetMoves() {
-			newPath, err := sidecar.ParseEvsTokenPath(move.GetNewTokenPath())
-			if err != nil {
-				return invalid(fmt.Sprintf("part %d holds a move that does not parse", part))
-			}
-			if ordered && newPath.Compare(previous) <= 0 {
+		pathMap, err := scanCopyMapPart(object, hasher, func(move *sidecar.EvsScannedPathMove) error {
+			if ordered && move.Path.Compare(previous) <= 0 {
 				return invalid(fmt.Sprintf("part %d holds moves out of order", part))
 			}
-			previous, ordered = newPath, true
-			moveBytes, err := proto.Marshal(move)
-			if err != nil {
-				return err
-			}
-			moveItems = append(moveItems, moveBytes)
+			previous, ordered = move.Path, true
+			return self.moveIndex.addScanned(self.ctx, move, self.sourceEpochs)
+		})
+		object.Body.Close()
+		if errors.Is(err, sidecar.ErrEvsPushInvalid) || errors.Is(err, sidecar.ErrEvsTokenInvalid) {
+			return nil, invalid(fmt.Sprintf("part %d is not a valid map part: %v", part, err))
+		}
+		if err != nil {
+			return nil, err
+		}
+		if sidecar.Id(pathMap.GetRepoId()) != self.repoId || sidecar.Id(pathMap.GetRefId()) != self.refId ||
+			pathMap.GetPathEpoch() != self.epoch || pathMap.GetPart() != part {
+			return nil, invalid(fmt.Sprintf("part %d is not this ref's map's", part))
+		}
+		if part == 1 {
+			parts = pathMap.GetParts()
+			sourceVersion = pathMap.GetSourceVersion()
+			sourceChain = [32]byte(pathMap.GetSourceChain())
+		} else if pathMap.GetParts() != parts || pathMap.GetSourceVersion() != sourceVersion ||
+			[32]byte(pathMap.GetSourceChain()) != sourceChain {
+			return nil, invalid(fmt.Sprintf("part %d names another count or source than part 1", part))
 		}
 	}
 	if !bytes.Equal(hasher.Sum(), mapSha256) {
-		return invalid(fmt.Sprintf("%d parts that do not hash to the map's map_sha256", hasher.PartCount()))
+		return nil, invalid(fmt.Sprintf("%d parts that do not hash to the map's map_sha256", hasher.PartCount()))
 	}
-	tail, found, err := self.tailMoves(mapSha256)
-	if err != nil {
+	order := &copyMoveOrder{index: self.moveIndex, canonical: self.moveIndex.count}
+	found, err := self.tailMoves(mapSha256, func(move *sidecar.EvsScannedPathMove) error {
+		position, added, err := self.moveIndex.addTail(self.ctx, move, self.sourceEpochs)
+		if added {
+			order.tail = append(order.tail, position)
+		}
 		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	if !found {
 		self.log.Errorf("[evs] alarm copy_tail: repo %s: no PATH_EPOCH to read the tail from; the map's moves alone", sidecar.EvsKeyId(self.repoId))
 	}
-	moveItems = append(moveItems, tail...)
-	self.epochMoves = map[uint64]map[string]*copyMove{}
-	seen := map[string]bool{}
-	for _, item := range moveItems {
-		pathMove := &protocol.EvsPathMove{}
-		if err := proto.Unmarshal(item, pathMove); err != nil {
-			return fmt.Errorf("%w: a move that does not parse", ErrEvsIndexEntryInvalid)
-		}
-		newPath, err := sidecar.ParseEvsChangedTokenPath(pathMove.GetNewTokenPath())
-		if err != nil {
-			return err
-		}
-		if seen[newPath.KeyString()] {
-			continue
-		}
-		seen[newPath.KeyString()] = true
-		move := &copyMove{newPath: newPath, sourcePaths: map[uint64]sidecar.EvsTokenPath{}, sealedName: pathMove.GetSealedName()}
-		for _, source := range pathMove.GetSources() {
-			if !slices.Contains(self.sourceEpochs, source.GetEpoch()) {
-				continue
-			}
-			sourcePath, err := sidecar.ParseEvsChangedTokenPath(source.GetTokenPath())
-			if err != nil {
-				return err
-			}
-			move.sourcePaths[source.GetEpoch()] = sourcePath
-			byPath := self.epochMoves[source.GetEpoch()]
-			if byPath == nil {
-				byPath = map[string]*copyMove{}
-				self.epochMoves[source.GetEpoch()] = byPath
-			}
-			byPath[sourcePath.KeyString()] = move
-		}
-		self.moves = append(self.moves, move)
+	if err := self.moveIndex.names.finish(); err != nil {
+		return nil, err
 	}
-	return nil
+	return order, order.sortTail()
+}
+
+func scanCopyMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher, visit func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, error) {
+	part, _, err := spoolPathMapPart(object, hasher)
+	if err != nil {
+		return nil, err
+	}
+	defer part.close()
+	scan, err := sidecar.ScanEvsPathMapEnvelope(part)
+	if err != nil {
+		return nil, err
+	}
+	return scan.Walk(visit)
 }
 
 // The tail moves of the PATH_EPOCH that made this job's epoch current under mapSha256: from the window, else from at
 // most evsCopyLogPageCount log pages before it. false when neither holds it.
-func (self *copyRun) tailMoves(mapSha256 []byte) ([][]byte, bool, error) {
-	matches := func(entry *sidecar.EvsWindowEntry) ([][]byte, bool, error) {
+func (self *copyRun) tailMoves(mapSha256 []byte, visit func(*sidecar.EvsScannedPathMove) error) (bool, error) {
+	matches := func(entry *sidecar.EvsWindowEntry) (bool, error) {
 		if !entry.PathEpoch() {
-			return nil, false, nil
+			return false, nil
 		}
 		record, err := ReadRecordLocated(self.ctx, self.records, self.locator, self.cluster, self.repoId, self.refId, entry.Place)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		statementBytes, payloadBytes, err := sidecar.ParseEvsPushRecordBody(record.Body)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		// a committed statement and payload read back as stored, of either format (format1_guard.go)
 		statement, err := sidecar.ParseEvsStatementFormat2(statementBytes)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		push := statement.Push
 		if push.GetPathEpoch() != self.epoch || !bytes.Equal(push.GetPathMapSha256(), mapSha256) {
-			return nil, false, nil
+			return false, nil
 		}
-		payload, err := sidecar.EvsCheckStoredPayload(statement, payloadBytes)
+		_, tail, err := sidecar.EvsCheckMappedRecordPayload(statement, payloadBytes, true)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
-		return payload.TailMoves, true, nil
+		return true, tail.Walk(visit)
 	}
 	window, err := EvsHeadWindow(self.head.Head)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	for i := len(window) - 1; 0 <= i; i -= 1 {
-		if tail, ok, err := matches(window[i]); err != nil || ok {
-			return tail, ok, err
+		if ok, err := matches(window[i]); err != nil || ok {
+			return ok, err
 		}
 	}
 	first := EvsHeadWindowFirstVersion(self.head.Head)
 	if first <= 1 {
-		return nil, false, nil
+		return false, nil
 	}
 	page := EvsLogPageOf(first - 1)
 	for count := 0; count < self.settings.CopyLogPageCount; count += 1 {
 		logPage, err := ReadLogPage(self.ctx, self.logPages, self.cluster, self.repoId, self.refId, page)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		low, high := EvsLogPageVersions(page)
 		for version := high; low <= version && 0 < version; version -= 1 {
@@ -485,8 +479,8 @@ func (self *copyRun) tailMoves(mapSha256 []byte) ([][]byte, bool, error) {
 			if !ok {
 				continue
 			}
-			if tail, ok, err := matches(entry); err != nil || ok {
-				return tail, ok, err
+			if ok, err := matches(entry); err != nil || ok {
+				return ok, err
 			}
 		}
 		if page == 0 {
@@ -494,7 +488,7 @@ func (self *copyRun) tailMoves(mapSha256 []byte) ([][]byte, bool, error) {
 		}
 		page -= 1
 	}
-	return nil, false, nil
+	return false, nil
 }
 
 // Waits out the pacing window when this run spent its rate there: the repo's, faster while two or more sources stand,
@@ -570,7 +564,10 @@ func (self *copyRun) copyOne(move *copyMove) error {
 			self.alarmSourceIdsLeaving(source, current)
 			return self.deleteSources(move)
 		}
-		entry := self.translated(move, source.Entry, sourceEpoch, carryEvsIndexEntry)
+		entry, err := self.translated(move, source.Entry, sourceEpoch, carryEvsIndexEntry)
+		if err != nil {
+			return err
+		}
 		etag, err := self.put(move.newPath, current, entry, EvsEntryStateValue{State: EvsEntryStateCarried, Epoch: sourceEpoch})
 		if retryEntryWrite(err) {
 			continue
@@ -615,12 +612,15 @@ func (self *copyRun) settleCurrent(move *copyMove, current *EvsEntryRead) (bool,
 		self.result.DoneCount += 1
 		return true, nil
 	}
-	translated := self.translated(move, current.Entry, 0, nil)
+	translated, err := self.translated(move, current.Entry, 0, nil)
+	if err != nil {
+		return false, err
+	}
 	if proto.Equal(translated, current.Entry) {
 		self.result.DoneCount += 1
 		return true, nil
 	}
-	_, err := self.put(move.newPath, current, translated, current.State)
+	_, err = self.put(move.newPath, current, translated, current.State)
 	if retryEntryWrite(err) {
 		return false, nil
 	}
@@ -635,7 +635,7 @@ func (self *copyRun) settleCurrent(move *copyMove, current *EvsEntryRead) (bool,
 // rows with sourceEpoch; then each carried row a move names in its row's epoch becomes that move's row in the current
 // epoch, untagged, with its re-sealed name. A carried row no move names stays carried, and counts as one the map
 // missed.
-func (self *copyRun) translated(directory *copyMove, entry *protocol.EvsIndexEntry, sourceEpoch uint64, carry func(*protocol.EvsIndexEntry, uint64) *protocol.EvsIndexEntry) *protocol.EvsIndexEntry {
+func (self *copyRun) translated(directory *copyMove, entry *protocol.EvsIndexEntry, sourceEpoch uint64, carry func(*protocol.EvsIndexEntry, uint64) *protocol.EvsIndexEntry) (*protocol.EvsIndexEntry, error) {
 	var next *protocol.EvsIndexEntry
 	if carry != nil {
 		next = carry(entry, sourceEpoch)
@@ -644,44 +644,62 @@ func (self *copyRun) translated(directory *copyMove, entry *protocol.EvsIndexEnt
 	}
 	table := next.GetNames()
 	if table == nil {
-		return next
+		return next, nil
 	}
 	rows := []*protocol.EvsName{}
+	var sealedNameBytes int64
 	for _, row := range table.GetNames() {
+		sealedNameBytes += int64(len(row.GetSealedName()))
 		if row.GetEpoch() == 0 {
 			rows = append(rows, row)
 			continue
 		}
-		child := self.childMove(directory, row)
+		child, err := self.childMove(directory, row)
+		if err != nil {
+			return nil, err
+		}
 		if child == nil {
 			self.result.MissedCount += 1
 			rows = append(rows, row)
 			continue
 		}
+		sealedNameBytes += child.nameSize - int64(len(row.GetSealedName()))
+		// Even without its protobuf framing, the translated table cannot fit in a valid entry.
+		if EvsIndexEntryMaxByteCount < sealedNameBytes {
+			return nil, fmt.Errorf("%w: translated names exceed %d bytes", ErrEvsIndexEntryInvalid, EvsIndexEntryMaxByteCount)
+		}
+		name, err := self.moveIndex.sealedName(child)
+		if err != nil {
+			return nil, err
+		}
 		rows = append(rows, &protocol.EvsName{
 			Token:      child.newPath.Last().Bytes(),
 			Kind:       row.GetKind(),
-			SealedName: bytes.Clone(child.sealedName),
+			SealedName: name,
 		})
 	}
 	slices.SortFunc(rows, func(a *protocol.EvsName, b *protocol.EvsName) int { return bytes.Compare(a.GetToken(), b.GetToken()) })
 	table.Names = rows
-	return next
+	return next, nil
 }
 
 // The move of the child a carried row names: the directory's own path in the row's epoch, which the directory's move
 // gives, joined with the row's token, among that epoch's moves. nil when none is.
-func (self *copyRun) childMove(directory *copyMove, row *protocol.EvsName) *copyMove {
+func (self *copyRun) childMove(directory *copyMove, row *protocol.EvsName) (*copyMove, error) {
 	token, err := sidecar.EvsTokenFromBytes(row.GetToken())
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	directoryPath, ok := directory.sourcePaths[row.GetEpoch()]
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	childPath := append(slices.Clone(directoryPath), token)
-	return self.epochMoves[row.GetEpoch()][childPath.KeyString()]
+	position, found, err := self.moveIndex.position(row.GetEpoch(), childPath)
+	if err != nil || !found {
+		return nil, err
+	}
+	return self.moveIndex.move(position, nil)
 }
 
 // One entry write, paid for as P2 copy work, rereading repo/ as it issues, with §11.7's stale deadline: If-None-Match

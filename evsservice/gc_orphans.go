@@ -187,6 +187,8 @@ type OrphanGcResult struct {
 	FailedCount   int
 	// Path map parts deleted, of maps above their ref's epoch.
 	MapPartDeletedCount int
+	// Private path map staging objects deleted after their repo activated.
+	MigrationMapObjectDeletedCount int
 	// Why the run deleted nothing, or stopped, or the count counted nothing: empty when it ran through.
 	Skipped string
 	// Candidates remain past DeleteCount: a later night takes them. A count leaves it false.
@@ -336,7 +338,10 @@ func (self *OrphanGc) RunRepo(ctx context.Context, repo *OrphanGcRepo) (*OrphanG
 	if stop, err := self.deleteOrphans(ctx, repo, segmentCluster, orphans, result); err != nil || stop {
 		return result, err
 	}
-	return result, self.deleteMaps(ctx, repo, result)
+	if err := self.deleteMaps(ctx, repo, result); err != nil || result.Skipped != "" {
+		return result, err
+	}
+	return result, self.deleteRetiredMigrationMaps(ctx, repo, result)
 }
 
 // The dry form of RunRepo (QD-677): steps 0 to 4 and step 5's selection, the code a run runs, so a count shares
@@ -579,7 +584,7 @@ var errOrphanRepoStops = errors.New("evs orphan gc repo stops")
 
 // A P2 grant of rank GC for one DELETE on the repo's metadata cluster, unfunded: GC has no payer (§11.13's wallet
 // row). Step 2's reads run again as the write issues.
-func (self *OrphanGc) acquire(ctx context.Context, repo *OrphanGcRepo) (sidecar.WriteGrant, error) {
+func (self *OrphanGc) acquire(ctx context.Context, repo *OrphanGcRepo, recheck func(context.Context) error) (sidecar.WriteGrant, error) {
 	byteCount, err := self.priceTable.Price(WriteOperation{Kind: WriteOperationDelete, Count: 1})
 	if err != nil {
 		return nil, err
@@ -589,6 +594,11 @@ func (self *OrphanGc) acquire(ctx context.Context, repo *OrphanGcRepo) (sidecar.
 		Due:       self.clock.Now(),
 		ByteCount: byteCount,
 		Recheck: func(ctx context.Context) error {
+			if recheck != nil {
+				if err := recheck(ctx); err != nil {
+					return err
+				}
+			}
 			if why := self.repoWhy(ctx, repo); why != "" {
 				return fmt.Errorf("%w: %s", errOrphanRepoStops, why)
 			}
@@ -806,7 +816,7 @@ func (self *OrphanGc) deleteMaps(ctx context.Context, repo *OrphanGcRepo, result
 				return err
 			}
 			// a metadata DELETE: unfunded P2 of rank GC, rereading repo/ and hold/ as it issues
-			grant, err := self.acquire(ctx, repo)
+			grant, err := self.acquire(ctx, repo, nil)
 			if err != nil {
 				if errors.Is(err, errOrphanRepoStops) {
 					result.Skipped = "repo/ or hold/ at issue"
@@ -823,6 +833,63 @@ func (self *OrphanGc) deleteMaps(ctx context.Context, repo *OrphanGcRepo, result
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// Stage deletion waits until the repo is active and in-flight calls have settled. Activation published every
+// committed map before clearing the migration ID. Scan one bounded page each night, and check the same active state
+// and preservation hold when each conditional DELETE issues. There is no age ceiling, so an expiring hold can
+// release even very old staging.
+func (self *OrphanGc) deleteRetiredMigrationMaps(ctx context.Context, repo *OrphanGcRepo, result *OrphanGcResult) error {
+	cluster := repo.MetadataCluster
+	read, err := self.repos.ReadFresh(ctx, cluster, repo.RepoId)
+	if errors.Is(err, sidecar.ErrEvsRepoNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	cutoff := self.clock.Now().Add(-evsShredSettleWait)
+	if read.Object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || cutoff.UnixMilli() < read.Object.GetStateMs() {
+		return nil
+	}
+	keyPrefix := migrationPathMapPrefix + sidecar.EvsKeyId(repo.RepoId) + "/"
+	parts, more, err := cluster.List(ctx, keyPrefix, "", min(self.settings.ListLimit, self.settings.DeleteCount))
+	if err != nil {
+		return err
+	}
+	result.More = result.More || more
+	recheck := func(ctx context.Context) error {
+		if !self.clockSure() {
+			return errOrphanRepoStops
+		}
+		current, err := self.repos.ReadFresh(ctx, cluster, repo.RepoId)
+		if err != nil || current.Etag != read.Etag || current.Object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+			return errOrphanRepoStops
+		}
+		return nil
+	}
+	for _, part := range parts {
+		if !strings.HasPrefix(part.Key, keyPrefix) || cutoff.Before(part.LastModified) {
+			continue
+		}
+		grant, err := self.acquire(ctx, repo, recheck)
+		if errors.Is(err, errOrphanRepoStops) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		err = cluster.Delete(sidecar.WithBlobUnmodified(grant.Context(), part.LastModified), part.Key)
+		grant.Close()
+		if errors.Is(err, sidecar.ErrBlobPrecondition) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		result.MigrationMapObjectDeletedCount += 1
 	}
 	return nil
 }

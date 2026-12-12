@@ -57,8 +57,8 @@
 //	viewer    on an island, Refresh of a device outside the viewer's config asks it as such a host, its client resolved
 //	          from api's binding of it, verified and of this network, its key pinned on first use by the restricted
 //	          Hello; RefreshOwn and opening a view also ask the island's peers a ListenersViewer.SetIslandPeers source
-//	          names, api's online clients of the network, which only the apps' network credential lists, so the root
-//	          wires none (held)
+//	          names. A local app lists online clients with its network credential. The root checks the client's
+//	          signed binding as a candidate. Only the subsequent Hello establishes the peer's identity.
 //
 // Pro and Team are unchanged: no restricted session runs there, no admission carries bit 5, and the server reads the
 // outside rows only where ListenersAskServerArgs.Community answers true.
@@ -73,6 +73,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -277,6 +278,8 @@ type ListenersAskServerArgs struct {
 	// Whether this host is on Community (Sidecar.StorageMode an island or the network store), read at each ask. Nil, or
 	// false, reads no outside row, so Pro and Team answer as before.
 	Community func() bool
+	// A local or remote unpairing immediately ends paired reach, before the config tombstone arrives.
+	PairRefused func(Id) bool
 	// The host's word to an asker outside its own store (the file's asker row): its asker_view for the asker, over the
 	// file the answer carries. Nil answers no such asker: a restricted peer is refused, and a paired one is answered
 	// as any standing asker.
@@ -382,6 +385,7 @@ func (self *Sidecar) ServeListenersAsk() (func(), error) {
 		Community: func() bool {
 			return self.StorageMode() != StorageModeHosted
 		},
+		PairRefused: self.IslandPairingPeerRefused,
 		AskerView: func(ctx context.Context, question *ListenersAskerQuestion) (*protocol.ListenersAskerView, error) {
 			return self.listenersAskerView(ctx, component, question)
 		},
@@ -491,10 +495,6 @@ func (self *ListenersAskServer) handle(ctx context.Context, request *Subprotocol
 		ownView = ask.GetIncludeOwnView() && self.args.Authority.SeesOwnView(askerId, hostId)
 	case ListenersAskerPaired, ListenersAskerOther:
 		// an other client never gets the own view, whatever it asks (D-ACL-28)
-		if class == ListenersAskerPaired && ask.GetIncludeOwnView() {
-			outside := self.args.Authority.(ListenersAskOutsideAuthority)
-			ownView = outside.PairedSeesOwnView(askerId, hostId)
-		}
 		askerView, err = self.args.AskerView(ctx, &ListenersAskerQuestion{AskerId: askerId, Paired: class == ListenersAskerPaired,
 			File: list.File, Now: now})
 		if err != nil || askerView == nil {
@@ -502,6 +502,21 @@ func (self *ListenersAskServer) handle(ctx context.Context, request *Subprotocol
 				self.log.Infof("[listeners] a live ask from outside this store found no asker view to answer")
 			}
 			return fail(protocol.ErrorCode_ERR_UNAVAILABLE, "this device cannot say what the asker may reach yet")
+		}
+	}
+	// The dump and the host's view may wait on I/O. Recheck the class after both before releasing an
+	// outside answer, and read permission for the paired own view only at that point.
+	if askerView != nil {
+		current, err := self.classify(request.Peer, self.clock.Now())
+		if err != nil {
+			return fail(protocol.ErrorCode_ERR_UNAVAILABLE, "this device holds no verified state of the network")
+		}
+		if current != class {
+			return refuse(protocol.ErrorCode_ERR_PERMISSION_DENIED, "the asker's admission changed")
+		}
+		if class == ListenersAskerPaired && ask.GetIncludeOwnView() {
+			outside := self.args.Authority.(ListenersAskOutsideAuthority)
+			ownView = outside.PairedSeesOwnView(askerId, hostId)
 		}
 	}
 	body, err := listenersAskAnswer(list, ownView, askerView, request.Peer.MaxBodyByteCount, self.settings)
@@ -556,7 +571,13 @@ func (self *ListenersAskServer) classify(peer *SubprotocolPeerIdentity, now time
 			return ListenersAskerRefused, err
 		}
 		if class == ListenersAskerPaired {
+			if self.args.PairRefused != nil && self.args.PairRefused(peer.SidecarId) {
+				return ListenersAskerRefused, nil
+			}
 			return ListenersAskerPaired, nil
+		}
+		if class != ListenersAskerInside {
+			return ListenersAskerRefused, nil
 		}
 	}
 	return ListenersAskerInside, nil
@@ -687,7 +708,12 @@ func askListenersHost(ctx context.Context, dispatcher listenersAskDispatcher, re
 	if err != nil {
 		return nil, err
 	}
-	response, err := dispatcher.Call(ctx, clientId, protocol.MessageType_LISTENERS, body, &CallOptions{Timeout: timeout})
+	response, err := dispatcher.Call(ctx, clientId, protocol.MessageType_LISTENERS, body, &CallOptions{
+		Timeout: timeout,
+		checkPeer: func(current *SubprotocolPeerIdentity) bool {
+			return listenersSamePeer(peer, current)
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -696,6 +722,19 @@ func askListenersHost(ctx context.Context, dispatcher listenersAskDispatcher, re
 		return nil, fmt.Errorf("%w: it does not read", errListenersAskPeer)
 	}
 	return result, nil
+}
+
+// A re-Hello during an internal retry must preserve the host's identity and the scope of this request.
+func listenersSamePeer(expected, current *SubprotocolPeerIdentity) bool {
+	if current == nil || current.SidecarId != expected.SidecarId || current.Restricted != expected.Restricted ||
+		peerSessionOtherStore(current) != peerSessionOtherStore(expected) ||
+		!bytes.Equal(current.IdentityPublicKey, expected.IdentityPublicKey) {
+		return false
+	}
+	if expected.Restricted || !peerSessionOtherStore(expected) {
+		return true
+	}
+	return bytes.Equal(current.Admission.Row.GetAdmissionSha256(), expected.Admission.Row.GetAdmissionSha256())
 }
 
 // ListenersAsker over a Sidecar's running client generation (the file's ask row).
@@ -725,19 +764,21 @@ func (self *listenersSidecarAsker) Ask(ctx context.Context, hostId Id, includeOw
 // api, verified and naming this network and the host, its key pinned on first use by the restricted Hello that follows
 // (D-PROTO-25). ErrListenersDeviceNotFound for any other host the state does not hold standing.
 func (self *Sidecar) listenersHostClient(ctx context.Context, subprotocol *Subprotocol, hostId Id) (Id, error) {
-	if clientId, ok := subprotocol.verifiedClientOf(hostId); ok {
-		return Id(clientId), nil
-	}
 	state, _, ok := listenersSidecarState(self)
 	if !ok {
 		return Id{}, ErrListenersNoState
 	}
 	admission := state.Sidecar(hostId)
 	outside := admission == nil && self.listenersIsland()
-	if !outside && admissionStanding(admission, hostId, self.clock.Now().UnixMilli()) != nil {
-		return Id{}, ErrListenersDeviceNotFound
-	}
-	if outside {
+	if !outside {
+		if admissionStanding(admission, hostId, self.clock.Now().UnixMilli()) != nil || state.Suspended(hostId) ||
+			(configRowPaired(admission.Row) && self.IslandPairingPeerRefused(hostId)) {
+			return Id{}, ErrListenersDeviceNotFound
+		}
+		if clientId, ok := listenersAdmittedClientOf(subprotocol, hostId, admission); ok {
+			return clientId, nil
+		}
+	} else {
 		if clientId, ok := listenersRestrictedClientOf(subprotocol, hostId); ok {
 			return clientId, nil
 		}
@@ -756,8 +797,11 @@ func (self *Sidecar) listenersHostClient(ctx context.Context, subprotocol *Subpr
 	if binding.SidecarId != hostId || binding.NetworkId != state.NetworkId() {
 		return Id{}, errListenersAskPeer
 	}
-	if !outside && !bytes.Equal(binding.IdentityPublicKey, admission.Row.GetIdentityPublicKey()) {
-		return Id{}, errListenersAskPeer
+	if !outside {
+		key, known := admissionIdentityKeySha256(admission)
+		if !known || binding.IdentityKeySha256() != key {
+			return Id{}, errListenersAskPeer
+		}
 	}
 	return binding.ClientId, nil
 }
@@ -766,6 +810,79 @@ func (self *Sidecar) listenersHostClient(ctx context.Context, subprotocol *Subpr
 // files (StorageModeIsland), and D-PROTO-25's restricted sessions run, which alone carry an ask to another island.
 func (self *Sidecar) listenersIsland() bool {
 	return self.RestrictedSessions() && self.StorageMode() == StorageModeIsland
+}
+
+// Resolves the app's online client ids into candidates for an island viewer. Only the app lists the
+// network's clients. No network credential crosses this boundary. A candidate confers no admission.
+func (self *Sidecar) ListenersIslandPeers(ctx context.Context, networkId Id, clients []Id) ([]Id, error) {
+	identity := self.Identity()
+	if identity == nil || identity.NetworkId != networkId || !self.listenersIsland() || self.sidecarApi == nil {
+		return nil, ErrListenersIslandPeers
+	}
+	return listenersIslandPeerIds(ctx, identity, clients, self.sidecarApi.GetIdentityByClient)
+}
+
+// Only the current binding for this client in this network is a hint. A plain app client may have no binding.
+// Keep independent verified candidates when one lookup fails.
+func listenersIslandPeerIds(ctx context.Context, identity *SidecarIdentity, clients []Id,
+	lookup func(context.Context, Id) (*SidecarIdentityRecord, error)) ([]Id, error) {
+	seen := map[Id]bool{identity.ClientId: true}
+	peers := []Id{}
+	var failed error
+	for _, clientId := range clients {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if clientId == (Id{}) || seen[clientId] {
+			continue
+		}
+		seen[clientId] = true
+		record, err := lookup(ctx, clientId)
+		var refusal *SidecarApiError
+		if errors.As(err, &refusal) && refusal.Status == http.StatusNotFound {
+			continue
+		}
+		if err != nil || record == nil || record.Status != "active" {
+			failed = ErrListenersIslandPeers
+			continue
+		}
+		binding, err := VerifySidecarIdentityBinding(record.Binding)
+		if err != nil || binding.NetworkId != identity.NetworkId || binding.ClientId != clientId ||
+			binding.SidecarId != record.SidecarId || !bytes.Equal(binding.IdentityPublicKey, record.IdentityPublicKey) {
+			failed = ErrListenersIslandPeers
+			continue
+		}
+		if record.SidecarId != identity.SidecarId {
+			peers = append(peers, record.SidecarId)
+		}
+	}
+	return peers, failed
+}
+
+// HeadCheck excludes other stores. A paired listener can use its verified ordinary Hello, provided the
+// identity key and pairing still match this admission. A restricted Hello never substitutes for one.
+func listenersAdmittedClientOf(subprotocol *Subprotocol, hostId Id, admission *AclSidecar) (Id, bool) {
+	key, ok := admissionIdentityKeySha256(admission)
+	if !ok {
+		return Id{}, false
+	}
+	paired := configRowPaired(admission.Row)
+	now := subprotocol.clock.Now()
+	subprotocol.stateLock.Lock()
+	defer subprotocol.stateLock.Unlock()
+	for sourceId, identity := range subprotocol.sourceIdIdentities {
+		peer := identity.peer
+		if peer == nil || peer.SidecarId != hostId || peer.Restricted || !now.Before(identity.expireTime) ||
+			paired != peerSessionOtherStore(peer) || !isSigningKeyLength(peer.IdentityPublicKey) ||
+			bridge.SigningKeyHash(peer.IdentityPublicKey) != key {
+			continue
+		}
+		if paired && !bytes.Equal(peer.Admission.Row.GetAdmissionSha256(), admission.Row.GetAdmissionSha256()) {
+			continue
+		}
+		return Id(sourceId), true
+	}
+	return Id{}, false
 }
 
 // The client of a standing restricted Hello with sidecarId (rpc_restricted.go), as verifiedClientOf finds an ordinary
@@ -792,6 +909,32 @@ func listenersAskOwnView(device *ListenersViewDevice, viewerMemberId Id) bool {
 		return device.MemberId == viewerMemberId
 	}
 	return device.SponsorId == viewerMemberId
+}
+
+// The scope requested from one host. The request's address also identifies its place in the per-host order.
+type listenersAskTarget struct {
+	hostId        Id
+	networkId     Id
+	ownView       bool
+	outside       bool
+	paired        bool
+	pairAdmission string
+	fromPeers     bool
+}
+
+// A live ask cannot upgrade its own rights with fields in the response.
+func listenersTarget(config *ListenersViewConfig, hostId Id, device *ListenersViewDevice) *listenersAskTarget {
+	target := &listenersAskTarget{hostId: hostId, networkId: config.NetworkId}
+	if device == nil {
+		target.outside = true
+		return target
+	}
+	target.ownView = listenersAskOwnView(device, config.ViewerMemberId)
+	if device.Paired {
+		target.outside, target.paired = true, true
+		target.pairAdmission = device.pairAdmission
+	}
+	return target
 }
 
 // Asks hostId for its list now (the file's ask row) and takes its answer, its own view too where hostId is another of
@@ -823,14 +966,17 @@ func (self *ListenersViewer) Refresh(ctx context.Context, hostId Id) error {
 		return err
 	}
 	index := slices.IndexFunc(config.Devices, func(device *ListenersViewDevice) bool { return device.SidecarId == hostId })
-	ownView := false
+	var device *ListenersViewDevice
 	switch {
 	case 0 <= index:
-		ownView = listenersAskOwnView(config.Devices[index], config.ViewerMemberId)
+		device = config.Devices[index]
+		if device.Suspended || device.pairRefused {
+			return ErrListenersDeviceNotFound
+		}
 	case !config.Island || hostId == (Id{}):
 		return ErrListenersDeviceNotFound
 	}
-	moved, err := self.ask(ctx, hostId, ownView, generation)
+	moved, err := self.ask(ctx, listenersTarget(config, hostId, device), generation)
 	if moved {
 		self.changed()
 	}
@@ -861,31 +1007,28 @@ func (self *ListenersViewer) refreshOwn(ctx context.Context, generation uint64) 
 	if err != nil {
 		return err
 	}
-	type listenersAskOf struct {
-		hostId  Id
-		ownView bool
-	}
-	asked := []listenersAskOf{}
+	asked := []*listenersAskTarget{}
 	held := map[Id]bool{viewerId: true}
 	for _, device := range config.Devices {
 		held[device.SidecarId] = true
-		if device.SidecarId == viewerId || device.Suspended {
+		if device.SidecarId == viewerId || device.Suspended || device.pairRefused {
 			continue
 		}
 		person := config.ViewerMemberId != (Id{})
 		own := person && len(device.TagIds) == 0 && device.MemberId == config.ViewerMemberId
 		sponsored := person && device.Enclave && device.SponsorId == config.ViewerMemberId
-		switch {
-		case own || sponsored:
-			asked = append(asked, listenersAskOf{hostId: device.SidecarId, ownView: true})
-		case config.Island && device.Paired:
-			// a paired device's file is its own island's, never this one's: only its answer shows its list
-			asked = append(asked, listenersAskOf{hostId: device.SidecarId})
+		if own || sponsored || (config.Island && device.Paired) {
+			asked = append(asked, listenersTarget(config, device.SidecarId, device))
 		}
 	}
 	var peersErr error
+	withdrawn := false
 	if peers := self.islandPeersSource(); config.Island && peers != nil {
-		peerIds, err := peers(ctx)
+		// A complete online list may end an older unpaired answer, never a later one or a pending ask.
+		previous := self.outsideAnswers()
+		peersCtx, cancel := context.WithTimeout(ctx, self.settings.ViewReadTimeout)
+		peerIds, err := peers(peersCtx)
+		cancel()
 		if err != nil {
 			peersErr = fmt.Errorf("%w: %w", ErrListenersIslandPeers, err)
 		}
@@ -894,11 +1037,13 @@ func (self *ListenersViewer) refreshOwn(ctx context.Context, generation uint64) 
 				continue
 			}
 			held[peerId] = true
-			asked = append(asked, listenersAskOf{hostId: peerId})
+			target := listenersTarget(config, peerId, nil)
+			target.fromPeers = true
+			asked = append(asked, target)
 		}
-	}
-	if len(asked) == 0 {
-		return errors.Join(peersErr)
+		if err == nil {
+			withdrawn = self.withdrawAbsent(previous, held, generation)
+		}
 	}
 	errs := make([]error, len(asked))
 	moved := make([]bool, len(asked))
@@ -907,37 +1052,89 @@ func (self *ListenersViewer) refreshOwn(ctx context.Context, generation uint64) 
 		asks.Add(1)
 		go func() {
 			defer asks.Done()
-			moved[index], errs[index] = self.ask(ctx, ask.hostId, ask.ownView, generation)
+			moved[index], errs[index] = self.ask(ctx, ask, generation)
 		}()
 	}
 	asks.Wait()
-	if slices.Contains(moved, true) {
+	if withdrawn || slices.Contains(moved, true) {
 		self.changed()
 	}
 	return errors.Join(append(errs, peersErr)...)
 }
 
-// One ask of hostId within AskTimeout, its answer taken, an own view only where it was asked for; whether what a view
-// shows moved. A host whose last answer came from outside this viewer's store and that does not answer now shows
-// offline until it does (§26.8's Community island row).
-func (self *ListenersViewer) ask(ctx context.Context, hostId Id, includeOwnView bool, generation uint64) (bool, error) {
+// The source only describes hosts it previously supplied. Neither a direct ask by id nor a pairing
+// depends on the app's device list, which omits child clients.
+func (self *ListenersViewer) outsideAnswers() map[Id]*listenersLive {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	previous := map[Id]*listenersLive{}
+	for hostId, live := range self.live {
+		if live.askerView != nil && live.fromPeers {
+			previous[hostId] = live
+		}
+	}
+	return previous
+}
+
+func (self *ListenersViewer) withdrawAbsent(previous map[Id]*listenersLive, held map[Id]bool, generation uint64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || generation != self.leaseGen {
+		return false
+	}
+	changed := false
+	for hostId, live := range previous {
+		if !held[hostId] && self.live[hostId] == live {
+			self.live[hostId] = &listenersLive{unanswered: true, networkId: live.networkId}
+			changed = true
+		}
+	}
+	return changed
+}
+
+// The next ask ends an outside answer and its route immediately. Only the last ask begun for this host
+// may publish a replacement or mark it offline. No lock is held over the call or parsing.
+func (self *ListenersViewer) ask(ctx context.Context, target *listenersAskTarget, generation uint64) (bool, error) {
+	hostId := target.hostId
+	start := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || generation != self.leaseGen {
+			return false
+		}
+		self.pending[hostId] = target
+		if held := self.live[hostId]; held != nil && (held.askerView != nil || held.unanswered) {
+			delete(self.live, hostId)
+		}
+		return true
+	}()
+	if !start {
+		return false, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, self.settings.AskTimeout)
 	defer cancel()
-	result, err := self.args.Ask.Ask(ctx, hostId, includeOwnView)
-	var moved bool
+	result, err := self.args.Ask.Ask(ctx, hostId, target.ownView)
+	var live *listenersLive
 	if err == nil {
-		if !includeOwnView && 0 < len(result.GetOwnViewEntries()) {
-			// an own view this viewer did not ask for is no host's to give, another island's least of all: kept, its
-			// container entries would name a map's target (listeners_enclave.go's liveContainerAddress)
-			result = proto.Clone(result).(*protocol.ListenersResult)
-			result.OwnViewEntries = nil
-		}
-		moved, err = self.takeLive(hostId, result, generation)
+		live, err = self.readAnswer(target, result)
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.pending[hostId] != target {
+		return false, err
+	}
+	delete(self.pending, hostId)
 	if err != nil {
-		return self.unanswered(hostId, generation), err
+		if !target.outside {
+			return false, err
+		}
+		// A first unanswered island peer is visible too. Keep no address, name or own entries from a prior ask.
+		live = &listenersLive{
+			unanswered: true, paired: target.paired, networkId: target.networkId, pairAdmission: target.pairAdmission,
+		}
 	}
-	return moved, nil
+	self.live[hostId] = live
+	return true, err
 }
 
 // Opening a view starts a background refresh unless one already runs for the current view generation.
@@ -990,6 +1187,9 @@ func (self *ListenersViewer) resolveDevice(ctx context.Context, name string) (Id
 	if sidecarId, err := ParseId(name); err == nil {
 		for _, device := range config.Devices {
 			if device.SidecarId == sidecarId {
+				if device.pairRefused {
+					return Id{}, ErrListenersDeviceNotFound
+				}
 				return sidecarId, nil
 			}
 		}
@@ -1001,6 +1201,9 @@ func (self *ListenersViewer) resolveDevice(ctx context.Context, name string) (Id
 	}
 	found := []Id{}
 	for _, device := range config.Devices {
+		if device.pairRefused {
+			continue
+		}
 		if (device.ClientName != "" && strings.EqualFold(device.ClientName, name)) ||
 			(device.PrivateName != "" && strings.EqualFold(device.PrivateName, name)) {
 			found = append(found, device.SidecarId)
@@ -1008,7 +1211,7 @@ func (self *ListenersViewer) resolveDevice(ctx context.Context, name string) (Id
 	}
 	if config.Island {
 		// another island's device by the private name its last answer's asker_view gave
-		for _, hostId := range self.askedNamed(name) {
+		for _, hostId := range self.askedNamed(name, config) {
 			if !slices.Contains(found, hostId) {
 				found = append(found, hostId)
 			}

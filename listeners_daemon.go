@@ -147,6 +147,8 @@ type DaemonListenersDevice struct {
 	// the config's overlay address, empty where it holds none
 	Address string `json:"address,omitempty"`
 	Listed  bool   `json:"listed"`
+	// An answer from another island, held only for this view.
+	AskedLive bool `json:"asked_live,omitempty"`
 	// its list's time and age, the writer's clock and this device's
 	UpdatedMs int64  `json:"updated_ms,omitempty"`
 	AgeMs     int64  `json:"age_ms,omitempty"`
@@ -896,6 +898,7 @@ func daemonListenersDeviceOf(device *ListenersDeviceView, all bool) *DaemonListe
 		Group:       string(device.Group),
 		TagIds:      device.TagIds,
 		Listed:      device.Listed,
+		AskedLive:   device.AskedLive,
 		Withheld:    listenersWithheldWords[device.Withheld],
 		Truncated:   device.Truncated,
 		Suspended:   device.Suspended,

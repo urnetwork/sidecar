@@ -176,7 +176,7 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tlsHttpAnswer(w, http.StatusMisdirectedRequest)
 		return
 	}
-	view := newTlsHttpSessionView(r, conn.ServerName())
+	view := newTlsHttpSessionView(r, conn.ServerName(), self.front.settings)
 	if tlsHttpFrontPath(r.URL.Path) {
 		self.serveFrontPath(w, r, conn, view)
 		return

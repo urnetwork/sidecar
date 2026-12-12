@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -431,6 +432,76 @@ func TestGkmApiMapsAnswers(t *testing.T) {
 	unavailableCount = 0
 	if err := api.UploadGroupInfo(ctx, repoId, groupId, &protocol.GkmGroupInfoObject{}); !IsGkmStatus(err, http.StatusServiceUnavailable) {
 		t.Errorf("a write's 503: %v", err)
+	}
+}
+
+func TestGkmApiDistinguishesAnInterruptedReplyFromAnInvalidReply(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		status      int
+		body        []byte
+		interrupt   bool
+		retry       bool
+		cause       bool
+		invalid     bool
+		wantMessage string
+	}{
+		{
+			name: "connection lost before headers", retry: true, cause: true,
+			wantMessage: "gkm GET /gkm/groups/{group_id}: unexpected EOF",
+		},
+		{
+			name: "connection lost after success headers", status: http.StatusOK, body: []byte{0x0a},
+			interrupt: true, invalid: true, retry: true, cause: true,
+			wantMessage: "gkm: reply invalid: GET /gkm/groups/{group_id}: the answer was cut short",
+		},
+		{
+			name: "connection lost after unavailable headers", status: http.StatusServiceUnavailable,
+			interrupt: true, invalid: true, retry: true, cause: true,
+		},
+		{
+			name: "connection lost after denial headers", status: http.StatusForbidden,
+			interrupt: true, invalid: true,
+		},
+		{
+			name: "complete malformed success response", status: http.StatusOK, body: []byte{0x0a}, invalid: true,
+		},
+		{
+			name: "reply past the configured bound", status: http.StatusOK, body: []byte{0x0a, 0}, invalid: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			transport := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if test.status == 0 {
+					return nil, io.ErrUnexpectedEOF
+				}
+				var body io.Reader = bytes.NewReader(test.body)
+				if test.interrupt {
+					body = io.MultiReader(body, iotest.ErrReader(io.ErrUnexpectedEOF))
+				}
+				return &http.Response{StatusCode: test.status, Header: http.Header{}, Body: io.NopCloser(body)}, nil
+			})
+			settings := DefaultGkmSettings()
+			settings.ReplyMaxByteCount = 1
+			api, err := NewGkmApi(&GkmApiArgs{
+				GkmUrl: "https://gkm.example", Transport: transport, ServiceToken: newGkmTestTokens().serviceToken,
+				Settings: settings, Clock: newGkmTestClock(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			scopes := gkmTestScopes(1, GkmScopeRoleRead)
+			api.SetRepoScopes(scopes)
+			reply, err := api.Group(context.Background(), scopes[0].RepoId, NewId())
+			var transportFailure storeTransportFailure
+			if err == nil || reply != nil || errors.As(err, &transportFailure) != test.retry ||
+				errors.Is(err, ErrGkmReplyInvalid) != test.invalid || errors.Is(err, io.ErrUnexpectedEOF) != test.cause {
+				t.Fatalf("reply %+v, error %v", reply, err)
+			}
+			if test.wantMessage != "" && err.Error() != test.wantMessage {
+				t.Fatalf("error %q, want %q", err, test.wantMessage)
+			}
+		})
 	}
 }
 

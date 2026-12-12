@@ -332,7 +332,8 @@ func TestDirectoryPhoneFormat2Coverage(t *testing.T) {
 	world.clock.Advance(time.Minute)
 	writeCard(2, testRunItem(writer.sidecarId, &member, runId, 2, world.clock.Now().UnixMilli()))
 	budget := sidecar.DefaultSidecarSettings().Directory
-	budget.PhoneMeteredByteCount = sidecar.DirectoryFileStepByteCount
+	// one card's stored size: two steps, the identity key's double signature among them (owner decision 821)
+	budget.PhoneMeteredByteCount = 2 * sidecar.DirectoryFileStepByteCount
 	scratch := sidecartest.NewFakeStore().Root()
 	phone := world.readerWithSettings(nil, budget, scratch)
 	recording := &testRecordingCards{inner: world.cardsFor(world.readerId)}

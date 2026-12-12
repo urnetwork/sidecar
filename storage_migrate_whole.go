@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // Whole moves (§11.13.1's moves row; D-TEST-20; §20's upgrade and downgrade): a store's every repo with its log and its
 // config, in §19.10's order. What is built here is the order a whole move's repos take; the log's handover and the
 // config's, gkm's objects byte for byte, api's adopt at the end of an upgrade's first move, and the renewal twin's way

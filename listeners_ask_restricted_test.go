@@ -24,6 +24,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
 	connectprotocol "github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -1250,5 +1251,316 @@ func TestListenersAskRestrictedViewerDiscardsAnAnswerFromAClosedView(t *testing.
 	world.viewer.asks.Wait()
 	if _, device := world.deviceIn(world.outside); device == nil || device.PrivateName != "new.example" {
 		t.Fatalf("late answer replaced the reopened view's answer: %+v", device)
+	}
+}
+
+// The host must check the immediate local refusal after preparing the outside view, even before the
+// verified config replaces the paired admission with its tombstone.
+func TestListenersAskRestrictedUnpairDuringAnswer(t *testing.T) {
+	cast := newTestListenersAskCommunityCast(t)
+	host := newTestListenersAskCommunityHost(t, cast.laptop, cast.authority())
+	refused := false
+	host.server.args.PairRefused = func(id Id) bool { return id == cast.pairedMine && refused }
+	build := host.server.args.AskerView
+	host.server.args.AskerView = func(ctx context.Context, query *ListenersAskerQuestion) (*protocol.ListenersAskerView, error) {
+		view, err := build(ctx, query)
+		refused = true
+		return view, err
+	}
+	peer := &SubprotocolPeerIdentity{SidecarId: cast.pairedMine}
+	_, err := host.askAs(peer, true)
+	testListenersAskRefused(t, "unpaired while answering", err, protocol.ErrorCode_ERR_PERMISSION_DENIED)
+	_, err = host.askAs(peer, true)
+	testListenersAskRefused(t, "already unpaired", err, protocol.ErrorCode_ERR_PERMISSION_DENIED)
+	if calls := host.asked(); len(calls) != 1 {
+		t.Fatalf("built %d outside views, want only the in-flight one", len(calls))
+	}
+}
+
+// A slow successful answer or failure cannot replace the next answer in the same open view.
+func TestListenersAskRestrictedOverlappingAsks(t *testing.T) {
+	for _, lateFailure := range []bool{false, true} {
+		world := newTestListenersIslandWorld(t, true)
+		world.network.config.Devices[0].Address = netip.Addr{}
+		address := testListenersDerived(t, world.networkId, world.outside, 0)
+		oldAnswer := world.answer(world.outside, address, 0, "old.example", false)
+		newAnswer := world.answer(world.outside, address, 0, "new.example", false)
+		if err := world.viewer.TakeLive(world.outside, oldAnswer); err != nil {
+			t.Fatal(err)
+		}
+		started := make(chan struct{})
+		unblock := make(chan struct{})
+		release := sync.OnceFunc(func() { close(unblock) })
+		defer release()
+		var calls atomic.Int32
+		world.asker.ask = func(ctx context.Context, hostId Id) (*protocol.ListenersResult, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+				select {
+				case <-unblock:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				if lateFailure {
+					return nil, ErrListenersAskUnavailable
+				}
+				return oldAnswer, nil
+			}
+			return newAnswer, nil
+		}
+		done := make(chan error, 1)
+		go func() { done <- world.viewer.Refresh(t.Context(), world.outside) }()
+		<-started
+		if routes := world.routes(); len(routes) != 0 {
+			t.Errorf("route still held during next ask: %v", routes)
+		}
+		if err := world.viewer.Refresh(t.Context(), world.outside); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		if err := <-done; (err != nil) != lateFailure {
+			t.Fatalf("late failure %v, got %v", lateFailure, err)
+		}
+		if _, device := world.deviceIn(world.outside); device == nil || device.PrivateName != "new.example" ||
+			!device.AskedLive || len(world.routes()) != 1 {
+			t.Errorf("late failure %v replaced newer answer: %+v", lateFailure, device)
+		}
+	}
+}
+
+// The first failed ask shows a peer offline. An absent asker_view cannot import a remote file into the local store.
+func TestListenersAskRestrictedFirstFailureAndMissingView(t *testing.T) {
+	world := newTestListenersIslandWorld(t, true)
+	if err := world.viewer.RefreshOwn(t.Context()); err == nil {
+		t.Fatal("two unanswered peers succeeded")
+	}
+	for _, id := range []Id{world.paired.SidecarId, world.outside} {
+		_, device := world.deviceIn(id)
+		if device == nil || device.Badge.Kind != ListenersBadgeOffline || device.Listed || len(device.Entries) != 0 {
+			t.Fatalf("first unanswered peer %v: %+v", id, device)
+		}
+		result := world.answer(id, netip.Addr{}, 0, "", true)
+		result.AskerView = nil
+		world.asker.answer(id, result)
+		if err := world.viewer.Refresh(t.Context(), id); !errors.Is(err, errListenersAskPeer) {
+			t.Errorf("missing outside view: %v", err)
+		}
+	}
+	if routes := world.routes(); len(routes) != 0 {
+		t.Errorf("offline peers gave routes: %v", routes)
+	}
+}
+
+// A paired answer belongs to one admission. Neither removal, re-pairing nor moving to a network store
+// may turn it into an unpaired route, expose an old own view, or resolve the old private name.
+func TestListenersAskRestrictedWithdrawsPairedAnswer(t *testing.T) {
+	world := newTestListenersIslandWorld(t, true)
+	world.network.config.Devices[0].Address = netip.Addr{}
+	paired := world.paired
+	paired.pairAdmission = "first"
+	id := paired.SidecarId
+	world.asker.answer(id, world.answer(id, testListenersDerived(t, world.networkId, id, 0), 0, "old.example", true))
+	if err := world.viewer.Refresh(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	view, device := world.deviceIn(id)
+	if device == nil || len(device.Entries) != 3 || !device.AskedLive {
+		t.Fatalf("paired answer missing: %+v", device)
+	}
+	app := ListenersAppListOf(view, nil, nil, true, DefaultListenersSettings())
+	if len(app.Devices) != 2 || !app.Devices[1].AskedLive || len(app.Devices[1].Entries) != 2 {
+		t.Fatalf("app list: %+v", app)
+	}
+	paired.pairRefused = true
+	if _, device := world.deviceIn(id); device != nil {
+		t.Fatalf("paired answer survived local unpair: %+v", device)
+	}
+	if _, err := world.viewer.resolveDevice(t.Context(), paired.ClientName); !errors.Is(err, ErrListenersDeviceNotFound) {
+		t.Errorf("withdrawn pair still resolves: %v", err)
+	}
+	if err := world.viewer.Refresh(t.Context(), id); !errors.Is(err, ErrListenersDeviceNotFound) {
+		t.Errorf("asked a withdrawn pair: %v", err)
+	}
+	paired.pairRefused = false
+	world.network.config.Devices = world.network.config.Devices[:1]
+	if _, device := world.deviceIn(id); device != nil || len(world.routes()) != 0 {
+		t.Fatalf("paired answer survived removal: %+v", device)
+	}
+	if _, err := world.viewer.resolveDevice(t.Context(), "old.example"); !errors.Is(err, ErrListenersDeviceNotFound) {
+		t.Errorf("old name still resolves: %v", err)
+	}
+	world.network.config.Devices = append(world.network.config.Devices, paired)
+	paired.pairAdmission = "second"
+	if _, device := world.deviceIn(id); device == nil || device.Listed || len(device.Entries) != 0 {
+		t.Fatalf("old answer reused after re-pair: %+v", device)
+	}
+	world.network.config.Island = false
+	paired.Paired = false
+	if _, device := world.deviceIn(id); device == nil || device.Listed || len(device.Entries) != 0 {
+		t.Fatalf("old answer appeared in a network store: %+v", device)
+	}
+}
+
+// Online clients are candidates only when their signed binding agrees with every requested id.
+func TestListenersAskRestrictedResolvesOnlineClients(t *testing.T) {
+	identity := &SidecarIdentity{NetworkId: NewId(), ClientId: NewId(), SidecarId: NewId()}
+	host := NewId()
+	binding, client, key := testBridgeSignedBinding(t, identity.NetworkId, host, "island", "online", 1)
+	foreign, wrongNetwork, foreignKey := testBridgeSignedBinding(t, NewId(), host, "island", "foreign", 1)
+	wrongClient, unbound := NewId(), NewId()
+	wrongHostBinding, wrongHost, wrongKey := testBridgeSignedBinding(t, identity.NetworkId, NewId(), "another", "another", 1)
+	lookups := 0
+	lookup := func(ctx context.Context, id Id) (*SidecarIdentityRecord, error) {
+		lookups += 1
+		switch id {
+		case wrongNetwork:
+			return &SidecarIdentityRecord{SidecarId: host, Binding: foreign, Status: "active", IdentityPublicKey: foreignKey}, nil
+		case wrongHost:
+			return &SidecarIdentityRecord{SidecarId: host, Binding: wrongHostBinding, Status: "active", IdentityPublicKey: wrongKey}, nil
+		case unbound:
+			return nil, &SidecarApiError{Status: 404}
+		}
+		return &SidecarIdentityRecord{SidecarId: host, Binding: binding, Status: "active", IdentityPublicKey: key}, nil
+	}
+	clients := []Id{identity.ClientId, {}, unbound, client, client}
+	ids, err := listenersIslandPeerIds(t.Context(), identity, clients, lookup)
+	if err != nil || lookups != 2 || !slices.Equal(ids, []Id{host}) {
+		t.Fatalf("resolved clients %v after %d calls: %v", ids, lookups, err)
+	}
+	ids, err = listenersIslandPeerIds(t.Context(), identity, []Id{wrongNetwork, wrongHost, wrongClient, client}, lookup)
+	if !errors.Is(err, ErrListenersIslandPeers) || !slices.Equal(ids, []Id{host}) {
+		t.Fatalf("partial resolution: %v, %v", ids, err)
+	}
+}
+
+// An ordinary bit-5 Hello is valid for the listeners ask even though it cannot witness a HeadCheck.
+func TestListenersAskRestrictedPairedHelloStandsWithoutApi(t *testing.T) {
+	network, host := NewId(), NewId()
+	_, client, public := testBridgeSignedBinding(t, network, host, "tablet", "tablet", 1)
+	hash := bridge.SigningKeyHash(public)
+	admission := &AclSidecar{Row: &bridge.SidecarRow{Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
+		IdentityKeySha256: hash[:], AdmissionSha256: []byte("first")}}
+	peer := &SubprotocolPeerIdentity{SidecarId: host, IdentityPublicKey: public, Admission: admission}
+	clock := newTestEnvelopeClock()
+	dispatcher := &Subprotocol{clock: clock, sourceIdIdentities: map[connect.Id]subprotocolPeerIdentity{
+		connect.Id(client): {peer: peer, expireTime: clock.Now().Add(time.Minute)},
+	}}
+	if got, ok := listenersAdmittedClientOf(dispatcher, host, admission); !ok || got != client {
+		t.Fatalf("paired Hello absent: %v %v", got, ok)
+	}
+	peer.Restricted = true
+	if _, ok := listenersAdmittedClientOf(dispatcher, host, admission); ok {
+		t.Error("took a restricted Hello for a paired ask")
+	}
+	peer.Restricted = false
+	next := &AclSidecar{Row: proto.Clone(admission.Row).(*bridge.SidecarRow)}
+	next.Row.AdmissionSha256 = []byte("second")
+	if _, ok := listenersAdmittedClientOf(dispatcher, host, next); ok {
+		t.Error("reused a previous pairing")
+	}
+	next.Row.AdmissionSha256 = admission.Row.AdmissionSha256
+	next.Row.IdentityKeySha256[0] ^= 1
+	if _, ok := listenersAdmittedClientOf(dispatcher, host, next); ok {
+		t.Error("reused a different identity")
+	}
+}
+
+// A complete online list withdraws absent peers' old answers. Partial lists and stale observations do not.
+func TestListenersAskRestrictedOnlineListWithdrawsAbsentPeer(t *testing.T) {
+	world := newTestListenersIslandWorld(t, true)
+	world.network.config.Devices = world.network.config.Devices[:1]
+	world.network.config.Devices[0].Address = netip.Addr{}
+	address := testListenersDerived(t, world.networkId, world.outside, 0)
+	world.asker.answer(world.outside, world.answer(world.outside, address, 0, "d.example", false))
+	supply := func(ctx context.Context) ([]Id, error) { return []Id{world.outside}, nil }
+	world.viewer.SetIslandPeers(supply)
+	if err := world.viewer.RefreshOwn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.viewer.SetIslandPeers(func(context.Context) ([]Id, error) { return nil, ErrListenersIslandPeers })
+	if err := world.viewer.RefreshOwn(t.Context()); !errors.Is(err, ErrListenersIslandPeers) || len(world.routes()) != 1 {
+		t.Fatalf("incomplete listing changed routes: %v", err)
+	}
+	world.viewer.SetIslandPeers(func(ctx context.Context) ([]Id, error) {
+		return nil, world.viewer.Refresh(ctx, world.outside)
+	})
+	if err := world.viewer.RefreshOwn(t.Context()); err != nil || len(world.routes()) != 1 {
+		t.Fatalf("listing withdrew a newer answer: %v", err)
+	}
+	world.viewer.SetIslandPeers(func(context.Context) ([]Id, error) { return nil, nil })
+	if err := world.viewer.RefreshOwn(t.Context()); err != nil || len(world.routes()) != 1 {
+		t.Fatalf("listing withdrew a direct ask: %v", err)
+	}
+	world.viewer.SetIslandPeers(supply)
+	if err := world.viewer.RefreshOwn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.viewer.SetIslandPeers(func(context.Context) ([]Id, error) { return nil, nil })
+	if err := world.viewer.RefreshOwn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, device := world.deviceIn(world.outside); device == nil || device.Badge.Kind != ListenersBadgeOffline ||
+		device.AskedLive || device.PrivateName != "" || len(device.Entries) != 0 || len(world.routes()) != 0 {
+		t.Fatalf("absent peer still live: %+v", device)
+	}
+}
+
+// An internal retry of a live ask cannot change hosts, keys or session classes.
+func TestListenersAskRestrictedRetryChecksHost(t *testing.T) {
+	peer := &SubprotocolPeerIdentity{SidecarId: NewId(), IdentityPublicKey: []byte("first"), Restricted: true}
+	retry := *peer
+	if !listenersSamePeer(peer, &retry) || listenersSamePeer(peer, nil) {
+		t.Fatal("standing restricted Hello check")
+	}
+	retry.SidecarId = NewId()
+	if listenersSamePeer(peer, &retry) {
+		t.Error("retried on a different host")
+	}
+	retry = *peer
+	retry.IdentityPublicKey = []byte("second")
+	if listenersSamePeer(peer, &retry) {
+		t.Error("retried under a different host key")
+	}
+	retry = *peer
+	retry.Restricted = false
+	if listenersSamePeer(peer, &retry) {
+		t.Error("retried after admission")
+	}
+}
+
+// A bridge reach answer already holds its address before the first LISTENERS reply. The two answers
+// from one paired device agree on one holder. A collision with another island suppresses its route.
+func TestListenersAskRestrictedReservesPairedBridgeAddress(t *testing.T) {
+	world := newTestListenersIslandWorld(t, true)
+	config := world.network.config
+	config.Devices[0].Address = netip.Addr{}
+	id := world.paired.SidecarId
+	address := testListenersDerived(t, world.networkId, id, 0)
+	collider, derivation := testListenersColliding(t, world.networkId, address)
+	world.asker.answer(collider, world.answer(collider, address, derivation, "other.example", false))
+	if err := world.viewer.Refresh(t.Context(), collider); err != nil {
+		t.Fatal(err)
+	}
+	if len(world.routes()) != 1 {
+		t.Fatal("missing route before the pairing's reach answer")
+	}
+	peer := &BridgePairedPeer{SidecarId: id, Address: address.String(), Derivation: 0}
+	listenersPairAddresses(config, []*BridgePairedPeer{peer})
+	if _, outside := world.deviceIn(collider); outside == nil || outside.Address.IsValid() || len(world.routes()) != 0 {
+		t.Fatalf("paired address given to another host: %+v", outside)
+	}
+	if _, paired := world.deviceIn(id); paired == nil || paired.Listed || paired.Address.IsValid() {
+		t.Fatalf("a reach answer supplied listener fields: %+v", paired)
+	}
+	world.asker.answer(collider, nil)
+	if err := world.viewer.Refresh(t.Context(), collider); err == nil {
+		t.Fatal("expected the other host to be offline")
+	}
+	world.asker.answer(id, world.answer(id, address, 0, "paired.example", true))
+	if err := world.viewer.Refresh(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, paired := world.deviceIn(id); paired == nil || paired.Address != address || len(world.routes()) != 0 {
+		t.Fatalf("counted a paired host twice: %+v", paired)
 	}
 }

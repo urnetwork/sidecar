@@ -624,7 +624,7 @@ func NewDirectoryLoadFakes(ctx context.Context, plan *DirectoryLoadPlan, clock *
 		}
 		memberId := planned.MemberId
 		directoryFixture.Sidecars[planned.SidecarId] = &FakeDirectorySidecar{MemberId: &memberId}
-		recordFixture.IdentityKeys[planned.SidecarId] = planned.Key.Public().(ed25519.PublicKey)
+		recordFixture.IdentityKeys[planned.SidecarId] = IdentityPublicKeyOf(planned.Key)
 		recordFixture.Members[planned.SidecarId] = memberId
 		repo.Readers = append(repo.Readers, planned.SidecarId)
 		repo.Writers = append(repo.Writers, planned.SidecarId)

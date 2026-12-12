@@ -306,7 +306,7 @@ func TestAcceptReportsActiveOnlyWhenItsLedgerDoes(t *testing.T) {
 		t.Fatalf("the share's signer: %v, %v", use, err)
 	}
 	if _, err := bridge.VerifyShareCert(use.CertSigned, &bridge.ShareCertCheck{
-		ShareId: shareId.Bytes(), SharePublicKey: sharePublicKey, NowMs: world.clock.Now().UnixMilli(), Generation: 1,
+		ShareId: shareId.Bytes(), ShareKeySha256: testSigningKeyHash(sharePublicKey), NowMs: world.clock.Now().UnixMilli(), Generation: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -734,7 +734,7 @@ func (self *testBridgeShareWorld) completed(invite *BridgeShareInvite, blocks ..
 	for index, target := range opened.Targets.GetTargets() {
 		aliases.Aliases = append(aliases.Aliases, &bridge.BridgeShareAlias{Index: target.GetIndex(), AliasHostBits: blocks[index], Length: target.GetPrefix().GetLength()})
 	}
-	sharePublicKey = bytes.Repeat([]byte{0x5c}, 32)
+	sharePublicKey = bytes.Repeat([]byte{0x5c}, bridge.SigningPublicKeySize)
 	random := mathrand.NewChaCha8([32]byte{0x25})
 	sealedAliases, err := seal.Seal(BridgeShareLabelAliases, self.other, 1, aliases, random)
 	if err != nil {
@@ -791,7 +791,7 @@ func TestActivateWritesItsPinsWithItsGrant(t *testing.T) {
 	}
 	// a preview of another ShareKey than the row's is not what was shown
 	shown := *preview
-	shown.SharePublicKey = bytes.Repeat([]byte{0x11}, 32)
+	shown.SharePublicKey = bytes.Repeat([]byte{0x11}, bridge.SigningPublicKeySize)
 	if _, err := world.filer.ActivateShare(ctx, world.confirmed(), &shown, 0); !errors.Is(err, ErrBridgeShareTableMismatch) {
 		t.Errorf("an activation of another key than the one shown: %v", err)
 	}
@@ -822,7 +822,7 @@ func TestActivateWritesItsPinsWithItsGrant(t *testing.T) {
 	record, _ := world.filer.shareInvite(invite.ShareId)
 	row := world.server.row(invite.ShareId)
 	if !bytes.Equal(pin.GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(pin.GetGrantId(), filing.GrantId) ||
-		!bytes.Equal(pin.GetSharePublicKey(), sharePublicKey) || !bytes.Equal(pin.GetTableKey(), record.TableKey) ||
+		!bytes.Equal(pin.GetShareKeySha256(), testSigningKeyHash(sharePublicKey)) || !bytes.Equal(pin.GetTableKey(), record.TableKey) ||
 		!bytes.Equal(pin.GetAcceptingNetworkId(), world.other.Bytes()) ||
 		!bytes.Equal(pin.GetTargetTableSha256(), BridgeShareTableSha256(row.TargetTable)) ||
 		!bytes.Equal(pin.GetAliasTableSha256(), BridgeShareTableSha256(row.AliasTable)) ||
@@ -894,7 +894,7 @@ func TestAShareCompilesOnlyFromPinnedTables(t *testing.T) {
 	moved, _ := seal.Seal(BridgeShareLabelAliases, world.other, 1, &bridge.BridgeShareAliases{Aliases: []*bridge.BridgeShareAlias{
 		{Index: 0, AliasHostBits: 0x9000, Length: 24}, {Index: 1, AliasHostBits: 0x8001, Length: 32},
 	}}, random)
-	key, _ := seal.Seal(BridgeShareLabelShareKey, world.other, 1, &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{0x66}, 32)}, random)
+	key, _ := seal.Seal(BridgeShareLabelShareKey, world.other, 1, &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{0x66}, bridge.SigningPublicKeySize)}, random)
 	swapped, _ := proto.Marshal(&bridge.BridgeShareAccept{Aliases: moved, ShareKey: key})
 	for name, edit := range map[string]func(row *BridgeShareRow){
 		"an alias table swapped after the activation": func(row *BridgeShareRow) { row.AliasTable = swapped },

@@ -64,6 +64,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -92,6 +93,82 @@ type ConfigProjection struct {
 	Tip *bridge.AuthPin
 	// More entries follow the last one.
 	More bool
+	// The active storage selection that supplied this page, set by the native follower.
+	sourceSelection uint64
+	// Only the private follower read uses sealed scratch in place of Entries and Rows.
+	// Public projection readers continue to return independent byte slices.
+	index configProjectionIndex
+}
+
+// A fully framed, immutable local page. The follower holds the page through
+// preflight, application and any fork evidence reads, then keeps only its metadata.
+type configProjectionIndex interface {
+	EntryCount() int
+	Entry(int) (BlobSource, error)
+	entryPosition(int) (uint64, error)
+	OpenRows([sha256.Size]byte) (BlobSource, error)
+	Close() error
+}
+
+// Close the page before releasing its last reference. A failed removal
+// accompanies any read or application error.
+func (self *ConfigProjection) finish(err error) error {
+	if self != nil && self.index != nil {
+		closeErr := self.index.Close()
+		self.index = nil
+		self.SignedGenesis = nil
+		if closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
+	}
+	return err
+}
+
+// The number of records, including ones that overlap the local tip.
+func (self *ConfigProjection) entryCount() int {
+	if self.index != nil {
+		return self.index.EntryCount()
+	}
+	return len(self.Entries)
+}
+
+// A single verbatim object in an allocation the applying log may keep.
+func configProjectionBytes(source BlobSource) ([]byte, error) {
+	size := source.Size()
+	if size < 0 || int64(int(size)) != size {
+		return nil, ErrBlobTooLarge
+	}
+	raw := make([]byte, size)
+	if err := recordReadFull(source, raw, 0); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+// Slice readers retain ownership of their inputs. A sealed read owns its bytes.
+func (self *ConfigProjection) entryBytes(i int) ([]byte, error) {
+	if self.index == nil {
+		return self.Entries[i], nil
+	}
+	source, err := self.index.Entry(i)
+	if err != nil {
+		return nil, err
+	}
+	return configProjectionBytes(source)
+}
+
+// A single entry for full verification or a retained start. Scratch errors
+// propagate independently of malformed protobufs.
+func (self *ConfigProjection) entryAt(i int) (*bridge.AuthEntry, []byte, error) {
+	raw, err := self.entryBytes(i)
+	if err != nil {
+		return nil, nil, err
+	}
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(raw, entry); err != nil {
+		return nil, nil, fmt.Errorf("%w: kept entry %d: %w", ErrConfigEntryMalformed, i, err)
+	}
+	return entry, raw, nil
 }
 
 // Where a ConfigClient reads the log: SidecarApi.GetConfigProjection, or a test's fake.
@@ -154,10 +231,11 @@ type ConfigClientSettings struct {
 	// may leave unfolded.
 	MaxPagesPerFollow int
 	// §7.9's retain row: the newest entries' verbatim bytes every sidecar keeps for HeadCheckProof, a base as its
-	// header, which HeadCheckMaxProofByteCount bounds: 64 KiB.
+	// header, by bytes, never by count (an entry is about 3.6 KB with double signatures): 1 MiB, the same as
+	// ProtocolSettings.HeadCheckMaxProofByteCount, which also bounds what AuthProof serves (owner decision 821).
 	RetainedEntryByteCount int
 	// Whether this device keeps every entry's verbatim bytes from the retention point, about two fold spans, and the
-	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts. False keeps the 64 KiB
+	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts. False keeps the 1 MiB
 	// and its pin, and a restart reads the rest from api, held to that pin.
 	RetainFullTail bool
 	// The log's own tunables; nil for DefaultConfigLogSettings.
@@ -166,14 +244,14 @@ type ConfigClientSettings struct {
 	Log Logger
 }
 
-// §7.9's values: hourly, a 60 s follow, 10 s retries, 64 pages, 64 KiB kept, and the phone's retention.
+// §7.9's values: hourly, a 60 s follow, 10 s retries, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
 		FollowInterval:         time.Hour,
 		FollowTimeout:          60 * time.Second,
 		RetryInterval:          10 * time.Second,
 		MaxPagesPerFollow:      64,
-		RetainedEntryByteCount: 64 * 1024,
+		RetainedEntryByteCount: 1024 * 1024,
 	}
 }
 
@@ -203,6 +281,12 @@ type ConfigClientArgs struct {
 	Settings   *ConfigClientSettings
 	// A foreground-only member parks its recurring follows between items.
 	beforeWork sidecarWorkWait
+	// Keeps the verified store join floor before authlog/ can discard the older proof. The preceding
+	// state, if present, is the same log's state before a contiguous, verified apply.
+	keepJoinFloor func(before, state *ConfigState, sourceSelection uint64) error
+	// A standing follower can bind an ordinary store to the state it
+	// published from that selection. Joined stores bind through their floor.
+	noteStoreState func(client *ConfigClient, state *ConfigState, sourceSelection uint64)
 }
 
 // One network's follower of the log.
@@ -347,7 +431,29 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		stopped:       NewMonitorValue[*ConfigForkError](nil),
 		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
 	}
+	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
+	// then api where the projection reader is api. authlog/ seals none: a restart finds them again the same way
+	if logSettings.SigningKeys == nil {
+		copied := *logSettings
+		var api SigningKeyFetcher
+		if fetcher, ok := args.Projection.(SigningKeyFetcher); ok {
+			api = fetcher
+		}
+		copied.SigningKeys = newConfigSigningKeyStoreOn(nil, func() SigningKeyConfigReader {
+			if local := self.localHead.Load(); local != nil && local.head != nil {
+				return local.head
+			}
+			return nil
+		}, api)
+		self.logSettings = &copied
+	}
 	if err := self.restoreFromStore(); err != nil {
+		// Scratch storage may be full while the sealed log still has a valid
+		// pin. Retry construction rather than follow without that floor.
+		if errors.Is(err, errConfigClientScratch) {
+			cancel()
+			return nil, err
+		}
 		// what authlog/ held does not restore: the first follow reads from api, held to the pin it kept
 		self.log.Warningf("[config]%s the kept log does not restore: %v", args.NetworkId, err)
 	}
@@ -617,7 +723,7 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 	if self.saveDue {
 		// an earlier write to authlog/ failed: the store catches up before more is applied where it can, and the
 		// follow goes on either way, so a store that stays broken never stops the log
-		if saveErr = self.save(); saveErr == nil {
+		if saveErr = self.save(nil, 0); saveErr == nil {
 			self.saveDue = false
 		}
 	}
@@ -658,7 +764,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 			return err
 		}
 		more, last, err := self.applyProjection(ctx, log, projection)
-		if err != nil {
+		if err = projection.finish(err); err != nil {
 			return err
 		}
 		if !more {
@@ -753,15 +859,15 @@ func (self *ConfigClient) confirm(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	started, _, err := self.start(ctx, nil, projection, false)
-	if err != nil {
+	started, last, err := self.start(ctx, nil, projection, false)
+	if err = projection.finish(err); err != nil {
 		return err
 	}
 	if started == nil || started.State().Base() == nil {
 		// no base to confirm yet
 		return nil
 	}
-	err = self.publish(started, nil, nil)
+	err = self.publish(started, nil, nil, last.sourceSelection)
 	self.position.Set(started.Pin().GetVersion())
 	return err
 }
@@ -783,12 +889,12 @@ func (self *ConfigClient) followUnconfirmed(ctx context.Context, configRepoId Id
 		}
 		first, err := configProjectionFirst(projection)
 		if err != nil {
-			return err
+			return projection.finish(err)
 		}
 		if log == nil || (0 < first && log.Pin().GetVersion()+1 < first) {
 			// the first page, or one past the log's next position once api's retention point passed its pin
 			started, last, err := self.start(ctx, log, projection, true)
-			if err != nil {
+			if err = projection.finish(err); err != nil {
 				return err
 			}
 			if started == nil {
@@ -801,11 +907,12 @@ func (self *ConfigClient) followUnconfirmed(ctx context.Context, configRepoId Id
 			}
 			continue
 		}
-		if len(projection.Entries) == 0 {
+		if projection.entryCount() == 0 {
 			self.checkWithheld(projection)
-			return nil
+			return projection.finish(nil)
 		}
-		_, err = log.ApplyRun(projection.Entries, self.pageRowsSource(ctx, projection))
+		_, err = log.applyRun(projection, self.pageRowsSource(ctx, projection))
+		err = projection.finish(err)
 		saveErr := self.publishUnconfirmed(log, configRepoId)
 		if err != nil {
 			self.onApplyError(log, err)
@@ -830,7 +937,7 @@ func (self *ConfigClient) publishUnconfirmed(log *ConfigLog, configRepoId Id) er
 		defer self.stateLock.Unlock()
 		self.raiseFloorWithLock(state.Pin())
 	}()
-	saveErr := self.save()
+	saveErr := self.save(nil, 0)
 	self.saveDue = saveErr != nil
 	if saveErr != nil {
 		self.log.Warningf("[config]%s the rows-only log through %d was not kept: %v", self.args.NetworkId, state.Pin().GetVersion(), saveErr)
@@ -849,19 +956,61 @@ func (self *ConfigClient) raiseFloorWithLock(pin *bridge.AuthPin) {
 
 // The position of a page's first entry, 0 for a page with none.
 func configProjectionFirst(projection *ConfigProjection) (uint64, error) {
-	if len(projection.Entries) == 0 {
+	if projection.entryCount() == 0 {
 		return 0, nil
 	}
-	entry := &bridge.AuthEntry{}
-	if err := proto.Unmarshal(projection.Entries[0], entry); err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
+	if projection.index != nil {
+		return projection.index.entryPosition(0)
 	}
-	return entry.GetN(), nil
+	return configAuthEntryPosition(projection.Entries[0])
+}
+
+const configAuthEntryPositionField = 2
+
+// The routing decisions need n alone. Check the entire envelope's framing and
+// skip the other values without copying their bodies. ApplyRun judges entries.
+func configAuthEntryPosition(raw []byte) (uint64, error) {
+	var n uint64
+	for len(raw) != 0 {
+		number, wireType, length := protowire.ConsumeTag(raw)
+		if length < 0 || protowire.MaxValidNumber < number {
+			return 0, ErrConfigEntryMalformed
+		}
+		raw = raw[length:]
+		if number == configAuthEntryPositionField && wireType == protowire.VarintType {
+			n, length = protowire.ConsumeVarint(raw)
+		} else {
+			length = protowire.ConsumeFieldValue(number, wireType, raw)
+		}
+		if length < 0 {
+			return 0, ErrConfigEntryMalformed
+		}
+		raw = raw[length:]
+	}
+	return n, nil
+}
+
+// An empty response can acknowledge the held tip. When a response supplies
+// entries, its last entry must be that tip and already have passed ApplyRun.
+func configProjectionConfirmsTip(projection *ConfigProjection, tip *bridge.AuthPin) bool {
+	if projection.More || projection.Tip.GetVersion() == 0 || !proto.Equal(projection.Tip, tip) {
+		return false
+	}
+	count := projection.entryCount()
+	if count == 0 {
+		return true
+	}
+	if projection.index != nil {
+		n, err := projection.index.entryPosition(count - 1)
+		return err == nil && n == tip.GetVersion()
+	}
+	n, err := configAuthEntryPosition(projection.Entries[count-1])
+	return err == nil && n == tip.GetVersion()
 }
 
 // A rows source over one page's rows, whose head check reads the head each base names through the head reader.
 func (self *ConfigClient) pageRowsSource(ctx context.Context, projection *ConfigProjection) *configClientRowsSource {
-	source := &configClientRowsSource{client: self, ctx: ctx, rows: map[[sha256.Size]byte][]byte{}}
+	source := &configClientRowsSource{client: self, ctx: ctx, rows: map[[sha256.Size]byte][]byte{}, pageIndex: projection.index}
 	for _, rows := range projection.Rows {
 		source.rows[sha256.Sum256(rows)] = rows
 	}
@@ -878,6 +1027,11 @@ func (self *ConfigClient) readProjection(ctx context.Context, after uint64) (*Co
 		defer self.stateLock.Unlock()
 		self.readHinted = self.hinted
 	}()
+	if reader, ok := self.args.Projection.(interface {
+		readFollowerProjection(context.Context, uint64) (*ConfigProjection, error)
+	}); ok {
+		return reader.readFollowerProjection(ctx, after)
+	}
 	return self.args.Projection.ReadConfigProjection(ctx, after)
 }
 
@@ -931,19 +1085,51 @@ func (self *ConfigClient) applyProjection(ctx context.Context, log *ConfigLog, p
 		if started == nil {
 			return false, projection, nil
 		}
-		err = self.publish(started, nil, nil)
+		if log != nil && self.args.keepJoinFloor != nil {
+			// A retained replacement lacks a verified consecutive prefix from the old live log.
+			// It must independently carry the durable join proof before replacing that authority.
+			if err := self.args.keepJoinFloor(nil, started.State(), last.sourceSelection); err != nil {
+				return false, nil, err
+			}
+		}
+		err = self.publish(started, nil, nil, last.sourceSelection)
 		self.position.Set(started.Pin().GetVersion())
 		return last.More, last, err
 	}
 
-	if len(projection.Entries) == 0 {
+	if projection.entryCount() == 0 {
+		// A quiet successor can prove the same tip to the live joined follower without applying an entry.
+		if projection.sourceSelection != 0 && configProjectionConfirmsTip(projection, log.Pin()) {
+			state := log.State()
+			if keep := self.args.keepJoinFloor; keep != nil {
+				if err := keep(nil, state, projection.sourceSelection); err != nil {
+					return false, projection, err
+				}
+				if self.saveDue {
+					err := self.save(nil, projection.sourceSelection)
+					self.saveDue = err != nil
+					if err != nil {
+						return false, projection, err
+					}
+				}
+			}
+			if note := self.args.noteStoreState; note != nil && !self.saveDue {
+				note(self, state, projection.sourceSelection)
+			}
+		}
 		return false, projection, nil
 	}
 	before := log.State()
-	verdicts, err := log.ApplyRun(projection.Entries, self.pageRowsSource(ctx, projection))
+	verdicts, err := log.applyRun(projection, self.pageRowsSource(ctx, projection))
+	sourceSelection := projection.sourceSelection
+	if err != nil || (len(verdicts) == 0 && !configProjectionConfirmsTip(projection, log.Pin())) {
+		// Keep any applied prefix and its callbacks through the existing
+		// path. A refused or stale run cannot verify a new source.
+		sourceSelection = 0
+	}
 	// kept before a callback or WaitFor hears of it, so whoever acted on an entry or waited on a position finds it
 	// kept across a restart
-	if saveErr := self.publish(log, before, verdicts); saveErr != nil && err == nil {
+	if saveErr := self.publish(log, before, verdicts, sourceSelection); saveErr != nil && err == nil {
 		err = saveErr
 	}
 	self.position.Set(log.Pin().GetVersion())
@@ -984,7 +1170,7 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 	// the genesis this device trusts, whose config repo a joining device's key client is asked about
 	self.genesis.CompareAndSwap(nil, started.State().Genesis())
 	floor := self.floorPin()
-	if len(projection.Entries) == 0 {
+	if projection.entryCount() == 0 {
 		if log != nil {
 			return nil, projection, nil
 		}
@@ -1021,14 +1207,18 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 		return err
 	}
 	if atBase {
-		retained := &ConfigRetained{SignedGenesis: signedGenesis, Entries: projection.Entries, Rows: map[[sha256.Size]byte][]byte{}}
-		if err := started.restore(retained, self.pageRowsSource(ctx, projection), floor); err != nil {
-			self.holdStartFork(err, projection.Entries)
+		source := configRetainedRowsSource{next: self.pageRowsSource(ctx, projection), privateRestart: projection.index != nil}
+		if err := started.restoreEntries(projection.entryCount(), projection.entryAt, source, floor); err != nil {
+			self.holdStartFork(err, projection)
 			return nil, nil, refused(err)
 		}
-	} else if _, err := started.ApplyRun(projection.Entries, self.pageRowsSource(ctx, projection)); err != nil {
+	} else if _, err := started.applyRun(projection, self.pageRowsSource(ctx, projection)); err != nil {
 		self.onApplyError(started, err)
-		self.holdStartFork(err, projection.Entries)
+		self.holdStartFork(err, projection)
+		return nil, nil, err
+	}
+	// The next page can reuse this scratch space. Only the pin, selection and More are needed again.
+	if err := projection.finish(nil); err != nil {
 		return nil, nil, err
 	}
 	// the pages after the first, until the log holds the floor
@@ -1038,9 +1228,12 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := started.ApplyRun(next.Entries, self.pageRowsSource(ctx, next)); err != nil {
+		if _, err := started.applyRun(next, self.pageRowsSource(ctx, next)); err != nil {
 			self.onApplyError(started, err)
-			self.holdStartFork(err, next.Entries)
+			self.holdStartFork(err, next)
+			return nil, nil, next.finish(err)
+		}
+		if err := next.finish(nil); err != nil {
 			return nil, nil, err
 		}
 		last = next
@@ -1066,8 +1259,8 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 // on, so the follows stop at it, as at a held log's fork, and every wait returns it; the head_alarm the start raised
 // is the one it gets. An error that is no fork (configStartFork) holds nothing, and the next follow starts again. For
 // the follower, under followLock.
-func (self *ConfigClient) holdStartFork(err error, entries [][]byte) {
-	if fork := configStartFork(err, entries); fork != nil {
+func (self *ConfigClient) holdStartFork(err error, page *ConfigProjection) {
+	if fork := page.startFork(err); fork != nil {
 		self.startFork.CompareAndSwap(nil, fork)
 	}
 }
@@ -1078,6 +1271,11 @@ func (self *ConfigClient) holdStartFork(err error, entries [][]byte) {
 // did not hold. A head or rows api withheld, a run refused and a page below the pin are no fork: the next follow reads
 // them again.
 func configStartFork(err error, entries [][]byte) *ConfigForkError {
+	return (&ConfigProjection{Entries: entries}).startFork(err)
+}
+
+// Recover only the newest base's evidence, or the first entry when there was no base.
+func (self *ConfigProjection) startFork(err error) *ConfigForkError {
 	if hold := (&ConfigForkError{}); errors.As(err, &hold) && hold.Held() {
 		// a hold the start met stops the follows as a fork does (§16.6's hold), raising no fork alarm
 		return hold
@@ -1090,13 +1288,16 @@ func configStartFork(err error, entries [][]byte) *ConfigForkError {
 		return fork
 	}
 	fork = &ConfigForkError{Reason: fmt.Sprintf("a start's anchor: %v", err)}
-	for i := len(entries) - 1; 0 <= i; i -= 1 {
-		entry := &bridge.AuthEntry{}
-		if proto.Unmarshal(entries[i], entry) != nil || (entry.GetKind() != bridge.AuthEntryKindBase && 0 < i) {
+	if self == nil {
+		return fork
+	}
+	for i := self.entryCount() - 1; 0 <= i; i -= 1 {
+		entry, raw, err := self.entryAt(i)
+		if err != nil || (entry.GetKind() != bridge.AuthEntryKindBase && 0 < i) {
 			continue
 		}
 		// the newest base, or the page's first entry where none parses as one
-		fork.N, fork.Entry = entry.GetN(), bytes.Clone(entries[i])
+		fork.N, fork.Entry = entry.GetN(), bytes.Clone(raw)
 		if chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody()); err == nil {
 			fork.RemoteChain = chain
 		}
@@ -1116,7 +1317,7 @@ func configStartFork(err error, entries [][]byte) *ConfigForkError {
 //
 // A joining device's first confirmed base ends its rows-only pass (QD-817): the full pass that publishes it re-read
 // every base that pass applied and holds its pin, so the rows-only log goes, and nothing judges by it again.
-func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts []ConfigVerdict) error {
+func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts []ConfigVerdict, sourceSelection uint64) error {
 	state := log.State()
 	confirming := state.Base() != nil && self.unconfirmed.Load() != nil
 	if confirming {
@@ -1132,10 +1333,12 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 		defer self.stateLock.Unlock()
 		self.raiseFloorWithLock(state.Pin())
 	}()
-	saveErr := self.save()
+	saveErr := self.save(before, sourceSelection)
 	self.saveDue = saveErr != nil
 	if saveErr != nil {
 		self.log.Warningf("[config]%s the log through %d was not kept: %v", self.args.NetworkId, state.Pin().GetVersion(), saveErr)
+	} else if note := self.args.noteStoreState; note != nil && sourceSelection != 0 {
+		note(self, state, sourceSelection)
 	}
 	previous := before
 	for _, verdict := range verdicts {
@@ -1351,14 +1554,32 @@ func configVoidedBindings(before *ConfigState, after *ConfigState) []SidecarVoid
 // A rows source over one page's rows, whose head check reads the head the base names through ConfigHeadReader, or
 // takes a head this device verified before.
 type configClientRowsSource struct {
-	client *ConfigClient
-	ctx    context.Context
-	rows   map[[sha256.Size]byte][]byte
+	client    *ConfigClient
+	ctx       context.Context
+	rows      map[[sha256.Size]byte][]byte
+	pageIndex configProjectionIndex
 }
+
+// A sealed page that cannot be reread is no evidence about the holder.
+var errConfigPageRowsRead = errors.New("config: local page rows read failed")
 
 // The page's rows, else what the log keeps.
 func (self *configClientRowsSource) Rows(networkId Id, rowsSha256 []byte) ([]byte, error) {
 	if len(rowsSha256) == sha256.Size {
+		if self.pageIndex != nil {
+			source, err := self.pageIndex.OpenRows([sha256.Size]byte(rowsSha256))
+			if errors.Is(err, ErrConfigRowsUnavailable) {
+				return nil, fmt.Errorf("%w: api served no rows at %x: %w", ErrConfigRowsUnavailable, rowsSha256, err)
+			}
+			var rows []byte
+			if err == nil {
+				rows, err = configProjectionBytes(source)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w: %w", ErrConfigRowsUnavailable, errConfigPageRowsRead, err)
+			}
+			return rows, nil
+		}
 		if rows, found := self.rows[[sha256.Size]byte(rowsSha256)]; found {
 			return rows, nil
 		}
@@ -1372,16 +1593,27 @@ func (self *configClientRowsSource) Rows(networkId Id, rowsSha256 []byte) ([]byt
 // at the same version stands for a restart's anchor; every other check reads it, an anchor's under the base's own rows
 // (readConfigHeadForCheck).
 func (self *configClientRowsSource) CheckHead(check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
+	return self.checkHead(configHeadVerification{ConfigHeadCheck: check})
+}
+
+// The retained entries and parsed rows are private to this synchronous check.
+func (self *configClientRowsSource) checkHead(check configHeadVerification) (*ConfigHeadFacts, error) {
 	headSha256 := check.Header.GetConfigHeadSha256()
 	if len(headSha256) != sha256.Size {
 		return nil, fmt.Errorf("%w: a config_head_sha256 of %d bytes", ErrConfigHeadMismatch, len(headSha256))
 	}
 	if check.Previous == nil {
 		if verified := self.client.verifiedHead(headSha256, check.Header.GetConfigVersion()); verified != nil {
-			rows := &bridge.ProjectionRows{}
-			needsRecovery := proto.Unmarshal(check.Rows, rows) != nil
-			for _, member := range rows.GetMembers() {
-				needsRecovery = needsRecovery || len(member.GetRecoveryKeySha256()) != 0
+			needsRecovery := false
+			if !verified.recoveryKnown {
+				rows := check.anchorRows
+				if rows == nil {
+					rows = &bridge.ProjectionRows{}
+					needsRecovery = proto.Unmarshal(check.Rows, rows) != nil
+				}
+				for _, member := range rows.GetMembers() {
+					needsRecovery = needsRecovery || len(member.GetRecoveryKeySha256()) != 0
+				}
 			}
 			if verified.recoveryKnown || !needsRecovery {
 				return &ConfigHeadFacts{
@@ -1398,11 +1630,11 @@ func (self *configClientRowsSource) CheckHead(check *ConfigHeadCheck) (*ConfigHe
 	if self.client.args.Heads == nil {
 		return nil, fmt.Errorf("%w: no config head reader", ErrConfigHeadUnavailable)
 	}
-	head, err := readConfigHeadForCheck(self.ctx, self.client.args.Heads, check)
+	head, err := readConfigHeadForCheck(self.ctx, self.client.args.Heads, check.ConfigHeadCheck)
 	if err != nil {
 		return nil, err
 	}
-	facts, err := CheckConfigBase(head, check, check.CompileRows)
+	facts, err := checkConfigBase(head, check, check.CompileRows)
 	if errors.Is(err, ErrConfigCompileUnavailable) {
 		// no acl compile is registered (C-05): this reader cannot judge the base, which withholds it, never a fork
 		return nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)
@@ -1495,9 +1727,14 @@ func (self *ConfigClient) HoldVeto(ctx context.Context, signedVeto []byte) error
 }
 
 // HeadCheckAuthSource's AuthProof: the entries after position after through this device's pin, verbatim, a base as its
-// header, which every entry is, at most HeadCheckMaxProofByteCount (§6.5). ErrHeadCheckProofNotFound when the log
+// header, which every entry is, at most RetainedEntryByteCount (§6.5, §7.9's retain row). ErrHeadCheckProofNotFound when the log
 // keeps no entry from after+1 or the run passes the bound.
 func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
+	return self.authProofAt(after, nil)
+}
+
+// Copies the retained proof after a position, checking the expected snapshot when supplied.
+func (self *ConfigClient) authProofAt(after uint64, expected *ConfigState) ([][]byte, error) {
 	self.followLock.Lock()
 	defer self.followLock.Unlock()
 	log := self.configLog.Load()
@@ -1505,6 +1742,9 @@ func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 		return nil, ErrHeadCheckProofNotFound
 	}
 	state := log.State()
+	if expected != nil && state != expected {
+		return nil, ErrHeadCheckProofNotFound
+	}
 	entries := [][]byte{}
 	byteCount := 0
 	for n := after + 1; n <= state.n; n += 1 {
@@ -1513,7 +1753,7 @@ func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 			return nil, ErrHeadCheckProofNotFound
 		}
 		byteCount += len(kept.entryBytes)
-		if HeadCheckMaxProofByteCount < byteCount {
+		if self.settings.RetainedEntryByteCount < byteCount {
 			return nil, ErrHeadCheckProofNotFound
 		}
 		entries = append(entries, bytes.Clone(kept.entryBytes))
@@ -1526,7 +1766,11 @@ func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 // A base's rows and head, and a statement's rule at its own position, are not judged here: a proof shows the chain
 // went on, and FetchAuth's follow judges every entry.
 func (self *ConfigClient) VerifyAuthProof(ctx context.Context, entries [][]byte, through *bridge.AuthPin) error {
-	state := self.State()
+	return verifyConfigAuthProofAt(self.State(), entries, through)
+}
+
+// Checks the chain and statement signatures from the given snapshot through the target pin.
+func verifyConfigAuthProofAt(state *ConfigState, entries [][]byte, through *bridge.AuthPin) error {
 	if state == nil || len(entries) == 0 || through == nil {
 		return ErrHeadCheckProofInvalid
 	}

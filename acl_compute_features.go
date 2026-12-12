@@ -306,6 +306,11 @@ func (self *ConfigLog) checkBaseAuthFeatures(state *ConfigState, kept *configKep
 	if err != nil {
 		return self.baseFork(kept, "rows: %v", err)
 	}
+	return self.checkBaseFeatures(state, kept, features)
+}
+
+// Holds the log on unsupported features and withholds a base that clears an earlier feature.
+func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEntry, features AuthFeature) error {
 	if lacking := features &^ self.authFeatures; lacking != 0 {
 		return self.holdAtBase(kept, lacking)
 	}

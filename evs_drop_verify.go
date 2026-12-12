@@ -209,6 +209,7 @@ func (self *evsFormat2Rules) verifyDropPath(ctx context.Context, verifier *EvsVe
 	verified.Drop = &EvsDropState{
 		DropId: drop.dropId, DropVersion: drop.version, SignerSidecarId: drop.signer, NotBefore: notBefore, Withheld: withheld,
 	}
+	verified.dropStatement, verified.dropLineage = drop.statement, listing
 	state := SidecarDropPending
 	if verified.Drop.Dropped(client.clock.Now()) {
 		state = SidecarDropDone

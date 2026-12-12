@@ -5,7 +5,8 @@
 // re-signing a new signer asks.
 //
 //	file    bridge/share/<share_id hex>, a BridgeShareSigner{share_id, g, a seed, its Signed ShareCert}: a config file,
-//	        not a statement, so only config writers' heads change it and their signatures cover it
+//	        not a statement, so only config writers' heads change it and their signatures cover it. The seed is a
+//	        double signing key's (§6.9; owner decision 821), whose 1,984-byte public key the cert certifies
 //	renew   on a device that holds the ShareKey and writes the config, each ShareRenewInterval and at each new
 //	        generation: g := the config's generation as this device holds it; due := no file, or the file's generation
 //	        below g, or its cert with less than ShareRenewBelow left; due -> SaveHead replaces the file with
@@ -36,7 +37,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -118,14 +118,24 @@ func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile
 	if !bytes.Equal(file.GetShareId(), shareId.Bytes()) {
 		return nil, fmt.Errorf("%w: a file of another share than its path's", ErrBridgeShareSignerRefused)
 	}
-	if len(file.GetSignerSeed()) != ed25519.SeedSize {
+	if len(file.GetSignerSeed()) != bridge.SigningKeySeedSize {
 		return nil, fmt.Errorf("%w: a seed of %d bytes", ErrBridgeShareSignerRefused, len(file.GetSignerSeed()))
 	}
-	// the cert's signature is the host's to verify, under a ShareKey this network's sidecars do not pin: here it is
-	// held to the file
+	// The host verifies the signature under the pinned ShareKey. Here, check the envelope's form and its
+	// consistency with the file.
 	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(file.GetShareCert(), signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_SHARE_CERT) {
+	if err := proto.Unmarshal(file.GetShareCert(), signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_SHARE_CERT) ||
+		signed.GetWebauthn() != nil {
 		return nil, fmt.Errorf("%w: a cert that is no Signed ShareCert", ErrBridgeShareSignerRefused)
+	}
+	if len(signed.GetSignature()) != bridge.SigningSignatureSize || len(signed.GetKeyId()) != bridge.SigningKeyHashSize {
+		return nil, fmt.Errorf("%w: a cert with an invalid signature or key ID length", ErrBridgeShareSignerRefused)
+	}
+	if len(signed.GetPublicKey()) != bridge.SigningPublicKeySize {
+		return nil, fmt.Errorf("%w: a cert with an invalid public key length", ErrBridgeShareSignerRefused)
+	}
+	if keyHash := bridge.SigningKeyHash(signed.GetPublicKey()); !bytes.Equal(signed.GetKeyId(), keyHash[:]) {
+		return nil, fmt.Errorf("%w: a cert whose key ID and public key differ", ErrBridgeShareSignerRefused)
 	}
 	cert := &bridge.ShareCert{}
 	if err := proto.Unmarshal(signed.GetBody(), cert); err != nil || 0 < len(cert.ProtoReflect().GetUnknown()) {
@@ -133,12 +143,16 @@ func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile
 	}
 	seed := bytes.Clone(file.GetSignerSeed())
 	testHookSecret("bridge-share-signer", seed)
+	signerPublicKey, err := bridgeShareSigningPublicKey(seed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBridgeShareSignerRefused, err)
+	}
 	switch {
 	case !bytes.Equal(cert.GetShareId(), shareId.Bytes()) || !bytes.Equal(signed.GetSignerId(), shareId.Bytes()):
 		return nil, fmt.Errorf("%w: a cert of another share", ErrBridgeShareSignerRefused)
 	case cert.GetConfigGeneration() != file.GetConfigGeneration() || cert.GetConfigGeneration() == 0:
 		return nil, fmt.Errorf("%w: a cert of another generation than the file's", ErrBridgeShareSignerRefused)
-	case !bytes.Equal(cert.GetSignerPublicKey(), ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)):
+	case !bytes.Equal(cert.GetSignerPublicKey(), signerPublicKey):
 		return nil, fmt.Errorf("%w: a seed the cert does not certify", ErrBridgeShareSignerRefused)
 	}
 	return &BridgeShareSignerFile{

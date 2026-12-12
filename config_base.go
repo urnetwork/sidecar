@@ -181,20 +181,37 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	if !state.IsConfigWriter(signerId) {
 		return nil, self.baseFork(kept, "the signer is no config writer at %d", state.n)
 	}
-	rows, err := rowsSource.Rows(self.networkId, header.GetRowsSha256())
+	indexed, err := self.readIndexedProjection(rowsSource, header)
 	if err != nil {
 		return nil, self.baseFork(kept, "rows: %v", err)
+	}
+	var rows []byte
+	var rowsDigest [sha256.Size]byte
+	var rowsByteCount int64
+	if indexed == nil {
+		rows, err = rowsSource.Rows(self.networkId, header.GetRowsSha256())
+		if err != nil {
+			return nil, self.baseFork(kept, "rows: %v", err)
+		}
+		rowsDigest, rowsByteCount = sha256.Sum256(rows), int64(len(rows))
+	} else {
+		rowsDigest, rowsByteCount = indexed.digest, indexed.byteCount
 	}
 	var previousHeader *bridge.ProjectionHeader
 	if state.base != nil {
 		previousHeader = state.base.header
 	}
-	if _, err := bridge.VerifyBaseKeyless(kept.entry, state.IdentityKey(signerId), rows, previousHeader); err != nil {
+	if _, err := bridge.VerifyBaseKeylessDigest(kept.entry, state.IdentityKey(signerId), rowsDigest[:], rowsByteCount, previousHeader); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
 	}
 	// a feature this release lacks holds the log here, and one the rows clear withholds the base (§16.6), before the
 	// head's compile, which a release lacking the feature cannot match
-	if err := self.checkBaseAuthFeatures(state, kept, rows); err != nil {
+	if indexed == nil {
+		err = self.checkBaseAuthFeatures(state, kept, rows)
+	} else {
+		err = self.checkBaseFeatures(state, kept, AuthFeature(indexed.rows.GetSettings().GetAuthFeatures()))
+	}
+	if err != nil {
 		return nil, err
 	}
 	bits, err := self.checkBaseTail(state.base, header, kept.n)
@@ -208,7 +225,7 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 		if state.base != nil {
 			from = state.base.header.GetFoldedThrough() + 1
 		}
-		folded, foldedKnown := self.foldedRecords(from, header.GetFoldedThrough())
+		folded, foldedKnown := self.keptForFold(from, header.GetFoldedThrough())
 		if !foldedKnown {
 			return nil, self.baseFork(kept, "the records it folds are not all kept")
 		}
@@ -216,10 +233,9 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 		if err != nil {
 			return nil, self.baseFork(kept, "the rows at folded_through %d: %v", header.GetFoldedThrough(), err)
 		}
-		facts, err = rowsSource.CheckHead(&ConfigHeadCheck{
+		facts, err = checkConfigLogHead(rowsSource, folded, nil, &ConfigHeadCheck{
 			Previous:        state,
 			Header:          header,
-			Folded:          folded,
 			FoldedKnown:     true,
 			Rows:            rows,
 			CompileRows:     compileRows,
@@ -243,7 +259,14 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 		}
 	}
 
-	next, rowsMessage, err := self.stateFromBase(state, kept, header, rows)
+	var next *configStateBuilder
+	var rowsMessage *bridge.ProjectionRows
+	if indexed == nil {
+		next, rowsMessage, err = self.stateFromBase(state, kept, header, rows)
+	} else {
+		rowsMessage = indexed.rows
+		next, err = self.stateFromProjection(state, kept, header, indexed.rows, indexed.acl)
+	}
 	if err != nil {
 		return nil, self.baseFork(kept, "%v", err)
 	}
@@ -258,7 +281,13 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 		return nil, self.baseFork(kept, "%v", err)
 	}
 	result := next.finish()
-	self.retainBase(result, rows)
+	// A sealed restart or private sealed page supplies a fresh allocation.
+	// Other sources can retain and reuse their Rows or CheckHead bytes.
+	_, private := rowsSource.(*configClientStoredLog)
+	if page, ok := rowsSource.(configPrefetchedRowsSource); ok {
+		private = page.private
+	}
+	self.retainBase(result, rows, private)
 	return result, nil
 }
 
@@ -290,28 +319,80 @@ func configBaseSigner(signed *bridge.Signed) (Id, error) {
 	return signerId, nil
 }
 
+// A consecutive range of already retained entries for a synchronous
+// check under the log's apply lock. No record body is copied here.
+func (self *ConfigLog) keptForFold(from, through uint64) ([]*configKeptEntry, bool) {
+	if through < from {
+		return []*configKeptEntry{}, true
+	}
+	if self.keptEntry(from) == nil || self.keptEntry(through) == nil {
+		return nil, false
+	}
+	end := through - self.keptFrom + 1
+	kept := self.kept[from-self.keptFrom : end : end]
+	if slices.Contains(kept, nil) {
+		return nil, false
+	}
+	return kept, true
+}
+
 // The records a head holds for this log's entries in [from, through], in position order, BASE entries included; false
 // when this log does not keep them all.
 func (self *ConfigLog) foldedRecords(from uint64, through uint64) ([]ConfigFoldRecord, bool) {
-	folded := []ConfigFoldRecord{}
-	for n := from; n <= through; n += 1 {
-		kept := self.keptEntry(n)
-		if kept == nil {
-			return nil, false
-		}
-		folded = append(folded, configFoldRecordOf(kept))
+	kept, known := self.keptForFold(from, through)
+	return copyConfigFoldRecords(kept), known
+}
+
+// Writers and outside head checkers receive independently owned records.
+func copyConfigFoldRecords(kept []*configKeptEntry) []ConfigFoldRecord {
+	if kept == nil {
+		return nil
 	}
-	return folded, true
+	records := make([]ConfigFoldRecord, len(kept))
+	for i, entry := range kept {
+		records[i] = configFoldRecordOf(entry)
+	}
+	return records
 }
 
 // The record a head holds for a kept entry.
 func configFoldRecordOf(kept *configKeptEntry) ConfigFoldRecord {
-	kind := kept.entry.GetKind()
-	record := ConfigFoldRecord{N: kept.n, TimeMs: kept.entry.GetTimeMs(), Kind: kind, Body: bytes.Clone(kept.entry.GetBody())}
+	record := kept.foldRecord()
+	record.Id = bytes.Clone(record.Id)
+	record.Body = bytes.Clone(record.Body)
+	return record
+}
+
+// A view valid only during verification. Neither byte slice may escape.
+func (self *configKeptEntry) foldRecord() ConfigFoldRecord {
+	kind := self.entry.GetKind()
+	record := ConfigFoldRecord{N: self.n, TimeMs: self.entry.GetTimeMs(), Kind: kind, Body: self.entry.GetBody()}
 	if kind == bridge.AuthEntryKindStatement || kind == bridge.AuthEntryKindBase {
-		record.Id = bytes.Clone(kept.verdict.StatementId[:])
+		record.Id = self.verdict.StatementId[:]
 	}
 	return record
+}
+
+// Only the client's private page and restart readers compare retained
+// records directly. The two wrappers forward CheckHead unchanged. Keep
+// the public source contract, including owned records, for every other reader.
+func checkConfigLogHead(source ConfigRowsSource, kept []*configKeptEntry, anchorRows *bridge.ProjectionRows, check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
+	input := configHeadVerification{ConfigHeadCheck: check, kept: kept, anchorRows: anchorRows}
+	for reader := source; ; {
+		switch typed := reader.(type) {
+		case configPrefetchedRowsSource:
+			reader = typed.next
+		case configRetainedRowsSource:
+			reader = typed.next
+		case *configClientRowsSource:
+			return typed.checkHead(input)
+		case *configClientStoredLog:
+			return typed.checkHead(input)
+		default:
+			check.Folded = copyConfigFoldRecords(kept)
+			return source.CheckHead(check)
+		}
+	}
 }
 
 // L(folded_through), the log-derived rows a new base's head compiles with (DESIGN-DETAILS 5.2.2): base 1's from the
@@ -369,15 +450,24 @@ func (self *ConfigLog) stateFromBase(previous *ConfigState, kept *configKeptEntr
 	if err := proto.Unmarshal(rowsBytes, rows); err != nil {
 		return nil, nil, fmt.Errorf("rows: %w", err)
 	}
+	next, err := self.stateFromProjection(previous, kept, header, rows, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return next, rows, nil
+}
+
+// Builds the state at a base from its decoded rows before applying the tail.
+func (self *ConfigLog) stateFromProjection(previous *ConfigState, kept *configKeptEntry, header *bridge.ProjectionHeader, rows *bridge.ProjectionRows, acl *protocol.AclRows) (*configStateBuilder, error) {
 	next := newConfigStateBuilder(previous, kept.n, kept.chain, kept.entry.GetTimeMs())
 	state := next.state
-	if err := configLoadRows(state, rows); err != nil {
-		return nil, nil, err
+	if err := configLoadRowsWithAcl(state, rows, acl); err != nil {
+		return nil, err
 	}
 	foldedThrough := header.GetFoldedThrough()
 	for i, ringEntry := range state.ring {
 		if foldedThrough < ringEntry.n || configStatementWindow <= foldedThrough-ringEntry.n {
-			return nil, nil, fmt.Errorf("rows: ring[%d] at %d is outside the 4,096 entries through %d", i, ringEntry.n, foldedThrough)
+			return nil, fmt.Errorf("rows: ring[%d] at %d is outside the 4,096 entries through %d", i, ringEntry.n, foldedThrough)
 		}
 	}
 	state.previousBase = previous.base
@@ -389,25 +479,18 @@ func (self *ConfigLog) stateFromBase(previous *ConfigState, kept *configKeptEntr
 	next.membersOwned, next.sidecarsOwned, next.delegationsOwned, next.keysOwned, next.proposalsOwned = true, true, true, true, true
 	next.indexersOwned = true
 	next.tagClaimsOwned = true
-	// every row came from these rows, so the builder owns them all
-	for memberId := range state.members {
-		next.membersCopied[memberId] = true
-	}
-	for sidecarId := range state.sidecars {
-		next.sidecarsCopied[sidecarId] = true
-	}
-	for delegationId := range state.delegations {
-		next.delegationsCopied[delegationId] = true
-	}
-	for keyId := range state.keys {
-		next.keysCopied[keyId] = true
-	}
+	// The builder owns each new index and every row it contains. Empty
+	// indexes have no changed row to count toward the shrink check.
+	next.membersCopied.all = len(state.members) != 0
+	next.sidecarsCopied.all = len(state.sidecars) != 0
+	next.delegationsCopied.all = len(state.delegations) != 0
+	next.keysCopied.all = len(state.keys) != 0
 	// rows whose acl part does not build are no state; the state's own acl part builds later, on first use, once the
 	// tail has re-applied
 	if _, err := NewAclState(state.aclRows, state); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return next, rows, nil
+	return next, nil
 }
 
 // Holds what a full reader's head check found on the state a base's rows give: the head's ServiceSettings, to which
@@ -438,6 +521,11 @@ func (self *ConfigLog) holdHeadFacts(state *ConfigState, rows *bridge.Projection
 // Indexes a base's rows into state, refusing rows a reader cannot hold: a malformed or repeated id, an admission
 // naming neither a member nor tags or both, a bad identity key, acl bytes that do not build, or a ring out of order.
 func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
+	return configLoadRowsWithAcl(state, rows, nil)
+}
+
+// Builds the state's indexes from the projection, decoding its acl when the caller has not supplied one.
+func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl *protocol.AclRows) error {
 	for i, scope := range rows.GetTeamScopes() {
 		if err := configCheckTeamScope(scope); err != nil {
 			return err
@@ -479,10 +567,14 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 				return fmt.Errorf("rows: sidecars[%d].tag_ids", i)
 			}
 		}
-		identityKey := sidecar.GetIdentityPublicKey()
+		// the row holds the key's hash (D-TEAM-44); the key is the Genesis's or the store's (ConfigState.IdentityKey)
+		identityKeySha256 := sidecar.GetIdentityKeySha256()
 		genesisDevice := bytes.Equal(sidecar.GetSidecarId(), state.genesis.GetOwnerSidecarId())
-		if !(len(identityKey) == 0 && genesisDevice) && !configIdentityKeyValid(identityKey, sidecar.GetIdentityAlg()) {
-			return fmt.Errorf("rows: sidecars[%d].identity_public_key", i)
+		if len(identityKeySha256) != bridge.SigningKeyHashSize && !(len(identityKeySha256) == 0 && genesisDevice) {
+			return fmt.Errorf("rows: sidecars[%d].identity_key_sha256", i)
+		}
+		if !configIdentityRowAlgValid(sidecar, genesisDevice) {
+			return fmt.Errorf("rows: sidecars[%d].identity_alg", i)
 		}
 		state.sidecars[sidecarId] = sidecar
 	}
@@ -506,10 +598,13 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 		}
 		state.keys[string(key.GetKeyId())] = key
 	}
-	state.aclRows = &protocol.AclRows{}
-	if err := proto.Unmarshal(rows.GetAcl(), state.aclRows); err != nil {
-		return fmt.Errorf("rows: acl: %w", err)
+	if acl == nil {
+		acl = &protocol.AclRows{}
+		if err := proto.Unmarshal(rows.GetAcl(), acl); err != nil {
+			return fmt.Errorf("rows: acl: %w", err)
+		}
 	}
+	state.aclRows = acl
 	state.retainGrantActions()
 	if err := configCheckRowsSettings(rows.GetSettings()); err != nil {
 		return err
@@ -871,15 +966,14 @@ func configParseStatementUnverified(entry *bridge.AuthEntry) (*configStatement, 
 }
 
 // The signer Signed names by its ids' lengths alone, no key looked up and no signature checked (§6.9's Signers): a
-// sidecar's identity key, a member's recovery key by the hash of the key key_id carries, or a Delegation's key.
+// sidecar's identity key, a member's recovery key by the hash key_id carries, or a Delegation's key.
 func configSignerOf(signed *bridge.Signed) (ConfigSigner, error) {
 	signerIdSize, keyIdSize := len(signed.GetSignerId()), len(signed.GetKeyId())
 	switch {
 	case signerIdSize == len(Id{}) && keyIdSize == 0:
 		return ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: Id(signed.GetSignerId())}, nil
-	case signerIdSize == len(Id{}) && keyIdSize == sha256.Size:
-		keySha256 := sha256.Sum256(signed.GetKeyId())
-		return ConfigSigner{Kind: ConfigSignerRecovery, MemberId: Id(signed.GetSignerId()), RecoveryKeySha256: keySha256[:]}, nil
+	case signerIdSize == len(Id{}) && keyIdSize == bridge.SigningKeyHashSize:
+		return ConfigSigner{Kind: ConfigSignerRecovery, MemberId: Id(signed.GetSignerId()), RecoveryKeySha256: bytes.Clone(signed.GetKeyId())}, nil
 	case signerIdSize == configDelegationIdByteCount && keyIdSize == sha256.Size:
 		return ConfigSigner{Kind: ConfigSignerDelegation, DelegationId: bytes.Clone(signed.GetSignerId())}, nil
 	}

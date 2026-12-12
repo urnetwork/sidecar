@@ -39,8 +39,6 @@ import (
 	"fmt"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -86,9 +84,13 @@ func (self *pushAttempt) pathEpochDueOver(head *protocol.EvsHead) (*pathEpochDue
 		return nil, err
 	}
 	due := &pathEpochDue{batchedDelay: self.settings.PathEpochBatchedDelay}
+	var wholeArrival *protocol.EvsRepoObject
+	if self.reseed != nil && self.reseed.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+		wholeArrival = self.reseed.arrival
+	}
 	for generation := from + 1; generation <= to; generation += 1 {
 		// a generation a re-form's ladder carried into the push's group is read as the group it was claimed in held it
-		record, err := self.engine.generations.Read(self.ctx, self.cluster, self.repoId, groupId, generation, self.gateView)
+		record, err := self.engine.generations.read(self.ctx, self.cluster, self.repoId, groupId, generation, self.gateView, wholeArrival)
 		if err != nil {
 			return nil, err
 		}
@@ -133,6 +135,24 @@ func committedPathEpoch(prior *protocol.EvsHead, pNew uint64, mapSha256 []byte) 
 	return next
 }
 
+// A migrated one-part push retains the original checked section. Ordinary pushes and seals
+// already have individual tail items. Both use the same source-path traversal.
+func (self *pushAttempt) walkPathTail(visit func(*sidecar.EvsScannedPathMove) error) error {
+	if self.reseed != nil && self.reseed.pathTail != nil {
+		return self.reseed.pathTail.Walk(visit)
+	}
+	for _, item := range self.payload.TailMoves {
+		move, err := sidecar.ScanEvsTailMove(item, self.statement.Push.GetPathEpoch())
+		if err != nil {
+			return err
+		}
+		if err := visit(move); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Step 4's reads for a PATH_EPOCH push over head: its map's parts and the creations its tail must move.
 func (self *pushAttempt) readPathEpoch(head *protocol.EvsHead) (*pathEpochReads, error) {
 	push := self.statement.Push
@@ -144,21 +164,15 @@ func (self *pushAttempt) readPathEpoch(head *protocol.EvsHead) (*pathEpochReads,
 	reads.partsPresent = present
 	covered := map[string]bool{}
 	current := EvsHeadCurrentEpoch(head)
-	for _, item := range self.payload.TailMoves {
-		move := &protocol.EvsPathMove{}
-		if err := proto.Unmarshal(item, move); err != nil {
-			return nil, err
-		}
-		for _, source := range move.GetSources() {
-			if source.GetEpoch() != current {
-				continue
+	if err := self.walkPathTail(func(move *sidecar.EvsScannedPathMove) error {
+		return move.Sources(func(epoch uint64, path sidecar.EvsTokenPath) error {
+			if epoch == current {
+				covered[string(path.Bytes())] = true
 			}
-			tokenPath, err := sidecar.ParseEvsChangedTokenPath(source.GetTokenPath())
-			if err != nil {
-				return nil, err
-			}
-			covered[tokenPath.KeyString()] = true
-		}
+			return nil
+		})
+	}); err != nil {
+		return nil, err
 	}
 	window, err := EvsHeadWindow(head)
 	if err != nil {
@@ -175,9 +189,9 @@ func (self *pushAttempt) readPathEpoch(head *protocol.EvsHead) (*pathEpochReads,
 			return nil, err
 		}
 		for _, change := range changes {
-			if change.BaseEntryVersion == 0 && !change.Removes() && !covered[change.TokenPath.KeyString()] {
+			if change.BaseEntryVersion == 0 && !change.Removes() && !covered[string(change.TokenPath.Bytes())] {
 				reads.uncovered = append(reads.uncovered, change.TokenPath)
-				covered[change.TokenPath.KeyString()] = true
+				covered[string(change.TokenPath.Bytes())] = true
 			}
 		}
 	}
@@ -187,6 +201,9 @@ func (self *pushAttempt) readPathEpoch(head *protocol.EvsHead) (*pathEpochReads,
 // Whether the push's map stands: part 1 names this repo, ref, epoch and the push's source head, and every part it
 // counts is listed under the map's key, each under 24 h old.
 func (self *pushAttempt) pathMapPartsPresent(push *protocol.EvsPush) (bool, error) {
+	if self.reseed != nil && self.reseed.arrival != nil {
+		return self.reseed.pathMap != nil, nil
+	}
 	pNew := push.GetPathEpoch()
 	mapSha256 := push.GetPathMapSha256()
 	object, err := self.cluster.Get(self.ctx, PathMapKey(self.repoId, self.refId, pNew, mapSha256, 1))
@@ -354,7 +371,7 @@ func (self *pushAttempt) mapSourceBelowWindow(head *protocol.EvsHead, sourceVers
 // The signed path map part's signature: an identity key's statement of type SIGNED_EVS_PATH_MAP under the
 // purpose evs-path-epoch.
 func verifyEvsPathMapPart(signed *bridge.Signed, identityKey []byte) error {
-	return bridge.VerifySigned(signed, evsPathMapPurpose, bridge.SignedType_SIGNED_EVS_PATH_MAP, bridge.SignedKeyAlgEd25519, identityKey)
+	return bridge.VerifySigned(signed, evsPathMapPurpose, bridge.SignedType_SIGNED_EVS_PATH_MAP, bridge.SignedKeyAlgSigning, identityKey)
 }
 
 // §6.11's purpose for a path map part.

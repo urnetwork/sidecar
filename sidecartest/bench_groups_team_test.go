@@ -11,9 +11,10 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// A config or directory rotation at Team scale: each wrapped reader costs one staged ReaderWrap of about 1.3 KB
-// (§10.9's Directory group row), a leaf's rotation stages 5,000 of them and a wrapped rotator's 6,000, in requests
-// of at most RotateBatchSize.
+// A config or directory rotation at Team scale: each wrapped reader costs one staged ReaderWrap of about 4.7 KB, the
+// identity key's double signature in each (§10.6's per-object row; owner decision 821; §10.9's Directory group row
+// still prices one at ~1.3 KB, from before), a leaf's rotation stages 5,000 of them and a wrapped rotator's 6,000, in
+// requests of at most RotateBatchSize.
 func TestGroupsBenchAtTeamScale(t *testing.T) {
 	settings := &GroupsBenchSettings{
 		LeafCounts:         []int{10},
@@ -22,9 +23,9 @@ func TestGroupsBenchAtTeamScale(t *testing.T) {
 	}
 	report := runGroupsBench(t, settings)
 	wrap := report.Row(GroupsBenchReaderWrap, 0)
-	// §10.9's ~1.3 KB a wrapped reader, within a tenth
-	if wrap.ByteCount < 1_300-130 || 1_300+130 < wrap.ByteCount {
-		t.Errorf("a staged ReaderWrap is %d B, outside §10.9's ~1.3 KB", wrap.ByteCount)
+	// §10.6's ~4.7 KB a wrapped reader, within a tenth
+	if wrap.ByteCount < 4_700-470 || 4_700+470 < wrap.ByteCount {
+		t.Errorf("a staged ReaderWrap is %d B, outside §10.6's ~4.7 KB", wrap.ByteCount)
 	}
 	byLeaf := report.Row(GroupsBenchRotationByLeaf, groupsBenchFullHolderCount)
 	byWrapped := report.Row(GroupsBenchRotationByWrapped, groupsBenchFullHolderCount+groupsBenchConfigTreeLeafCount)

@@ -45,7 +45,6 @@ package sidecar
 import (
 	"bytes"
 	"cmp"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"maps"
@@ -274,7 +273,7 @@ func configBridgeBlockRecordHeld(head *ConfigHead, state *ConfigState, held []by
 	if state.base == nil && state.genesis != nil {
 		purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_BRIDGE_BLOCK)
 		if !bytes.Equal(signed.GetSignerId(), state.genesis.GetOwnerSidecarId()) || len(signed.GetKeyId()) != 0 ||
-			bridge.VerifySigned(signed, purpose, bridge.SignedType_SIGNED_BRIDGE_BLOCK, bridge.SignedKeyAlgEd25519, state.genesis.GetOwnerIdentityPublicKey()) != nil {
+			bridge.VerifySigned(signed, purpose, bridge.SignedType_SIGNED_BRIDGE_BLOCK, bridge.SignedKeyAlgSigning, state.genesis.GetOwnerIdentityPublicKey()) != nil {
 			return bytes.Clone(held), nil
 		}
 		return recordSha256, nil
@@ -1548,7 +1547,7 @@ func (self *BridgeLedger) holdAliasRow(body *bridge.BridgeAliasBody, statement *
 	if len(body.GetShareId()) != len(Id{}) || len(body.GetHost()) != len(Id{}) {
 		return errors.New("an alias with a malformed share_id or host")
 	}
-	if key := body.GetHostIdentityPublicKey(); len(key) != 0 && len(key) != ed25519.PublicKeySize {
+	if key := body.GetHostIdentityPublicKey(); len(key) != 0 && len(key) != bridge.SigningPublicKeyByteCount {
 		return errors.New("an alias with a malformed host identity key")
 	}
 	if networkId := body.GetSharingNetworkId(); len(networkId) != 0 && len(networkId) != len(Id{}) {

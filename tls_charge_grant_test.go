@@ -3,7 +3,7 @@
 // The TlsChargeGrant's one format (§7.8, §13.7; owner decisions 812 and 813): a grant api mints verifies at tlsedge,
 // and every way a grant can be wrong is refused before a claim is used: its size, its JWS form, its header, its
 // signature, its issuer and each claim's form, then its time. The key set takes oauth-jwks-chg.json as warpctl writes
-// it and refuses any key that is not a chg- ES256 key named by its own thumbprint. The prefix check holds a visitor
+// it and refuses any key that is not a chg- PS256+ML-DSA-65 pair named by its own thumbprint. The prefix check holds a visitor
 // to the /32 or /64 the grant names, family by family, and the {tcr_} mark's key round-trips. Every address here is
 // a documentation address and every name is under .example.
 
@@ -11,14 +11,9 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	cryptorand "crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"math/big"
 	"net/netip"
 	"path"
 	"strings"
@@ -35,23 +30,25 @@ func testChargeGrantNow() time.Time {
 
 // One chg- signing key and the set that verifies it.
 type testChargeGrantSigner struct {
-	privateKey *ecdsa.PrivateKey
+	privateKey *TokenPairPrivateKey
 	kid        string
 	keys       *TlsChargeGrantKeys
 }
 
-// A fresh P-256 key, its kid and a set of its own under the test issuer.
+// A fresh pair, its kid and a set of its own under the test issuer.
 func newTestChargeGrantSigner(t testing.TB) *testChargeGrantSigner {
 	t.Helper()
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	return testChargeGrantSignerOf(t, newTestTokenPairKey(t))
+}
+
+// privateKey's kid and a set of its own under the test issuer.
+func testChargeGrantSignerOf(t testing.TB, privateKey *TokenPairPrivateKey) *testChargeGrantSigner {
+	t.Helper()
+	kid, err := TlsChargeGrantKid(privateKey.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	kid, err := TlsChargeGrantKid(&privateKey.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := NewTlsChargeGrantKeys(testChargeGrantIssuer, map[string]*ecdsa.PublicKey{kid: &privateKey.PublicKey})
+	keys, err := NewTlsChargeGrantKeys(testChargeGrantIssuer, map[string]*TokenPairPublicKey{kid: privateKey.Public()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,20 +89,16 @@ func (self *testChargeGrantSigner) sign(t testing.TB, claims *TlsChargeGrantClai
 func (self *testChargeGrantSigner) signRaw(t testing.TB, header []byte, payload []byte) string {
 	t.Helper()
 	signingInput := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
-	digest := sha256.Sum256([]byte(signingInput))
-	r, s, err := ecdsa.Sign(cryptorand.Reader, self.privateKey, digest[:])
+	signature, err := SignTokenPair(self.privateKey, []byte(signingInput))
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := make([]byte, 64)
-	r.FillBytes(signature[:32])
-	s.FillBytes(signature[32:])
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature)
 }
 
 // The header api's minting writes for this key.
 func (self *testChargeGrantSigner) header() []byte {
-	header, _ := json.Marshal(map[string]string{"alg": "ES256", "kid": self.kid, "typ": "JWT"})
+	header, _ := json.Marshal(map[string]string{"alg": TokenPairAlg, "kid": self.kid, "typ": "JWT"})
 	return header
 }
 
@@ -194,6 +187,8 @@ func TestTlsChargeGrantRefusesWhatDoesNotVerify(t *testing.T) {
 	changedPayload := append(bytes.Clone(payload[:len(payload)-1]), ' ', '}')
 	flipped := []byte(parts[2])
 	flipped[3] ^= 0x01
+	signature, _ := base64.RawURLEncoding.DecodeString(parts[2])
+	otherSignature, _ := base64.RawURLEncoding.DecodeString(strings.Split(other.sign(t, claims), ".")[2])
 	cases := []struct {
 		name  string
 		grant string
@@ -210,11 +205,16 @@ func TestTlsChargeGrantRefusesWhatDoesNotVerify(t *testing.T) {
 		{name: "a padded segment", grant: parts[0] + "=." + parts[1] + "." + parts[2], keys: signer.keys},
 		{name: "alg none", grant: signer.signRaw(t, []byte(`{"alg":"none","kid":"`+signer.kid+`"}`), payload), keys: signer.keys},
 		{name: "alg HS256", grant: signer.signRaw(t, []byte(`{"alg":"HS256","kid":"`+signer.kid+`"}`), payload), keys: signer.keys},
-		{name: "an svc- kid", grant: signer.signRaw(t, []byte(`{"alg":"ES256","kid":"svc-`+strings.TrimPrefix(signer.kid, "chg-")+`"}`), payload), keys: signer.keys},
-		{name: "a crit header", grant: signer.signRaw(t, []byte(`{"alg":"ES256","kid":"`+signer.kid+`","crit":["b64"],"b64":false}`), payload), keys: signer.keys},
-		{name: "a header that is no object", grant: signer.signRaw(t, []byte(`["ES256"]`), payload), keys: signer.keys},
+		{name: "an svc- kid", grant: signer.signRaw(t, []byte(`{"alg":"PS256+ML-DSA-65","kid":"svc-`+strings.TrimPrefix(signer.kid, "chg-")+`"}`), payload), keys: signer.keys},
+		{name: "a crit header", grant: signer.signRaw(t, []byte(`{"alg":"PS256+ML-DSA-65","kid":"`+signer.kid+`","crit":["b64"],"b64":false}`), payload), keys: signer.keys},
+		{name: "a header that is no object", grant: signer.signRaw(t, []byte(`["PS256+ML-DSA-65"]`), payload), keys: signer.keys},
+		{name: "the old alg ES256", grant: signer.signRaw(t, []byte(`{"alg":"ES256","kid":"`+signer.kid+`"}`), payload), keys: signer.keys},
+		{name: "alg PS256 alone", grant: signer.signRaw(t, []byte(`{"alg":"PS256","kid":"`+signer.kid+`"}`), payload), keys: signer.keys},
+		{name: "the RSA half alone", grant: parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString(signature[:384]), keys: signer.keys},
+		{name: "the RSA half another key's", grant: parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString(append(append([]byte{}, otherSignature[:384]...), signature[384:]...)), keys: signer.keys},
+		{name: "the ML-DSA half another key's", grant: parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString(append(append([]byte{}, signature[:384]...), otherSignature[384:]...)), keys: signer.keys},
 		{name: "a payload that is no object", grant: signer.signRaw(t, signer.header(), []byte(`"claims"`)), keys: signer.keys},
-		{name: "past the size", grant: grant + strings.Repeat("A", 2*1024), keys: signer.keys},
+		{name: "past the size", grant: grant + strings.Repeat("A", 8*1024), keys: signer.keys},
 	}
 	for _, c := range cases {
 		if claims, err := ParseTlsChargeGrant(c.grant, c.keys, nil); claims != nil || !errors.Is(err, ErrTlsChargeGrantRefused) {
@@ -322,13 +322,14 @@ func TestTlsChargeGrantKeysReadTheIssuersDocument(t *testing.T) {
 	first := newTestChargeGrantSigner(t)
 	second := newTestChargeGrantSigner(t)
 	jwk := func(signer *testChargeGrantSigner) map[string]string {
-		publicKey := &signer.privateKey.PublicKey
-		pad := func(i *big.Int) string {
-			b := make([]byte, 32)
-			i.FillBytes(b)
-			return base64.RawURLEncoding.EncodeToString(b)
+		pairJwk, err := NewTokenPairJwk(signer.kid, signer.privateKey.Public())
+		if err != nil {
+			t.Fatal(err)
 		}
-		return map[string]string{"kty": "EC", "crv": "P-256", "kid": signer.kid, "alg": "ES256", "use": "sig", "x": pad(publicKey.X), "y": pad(publicKey.Y)}
+		encoded, _ := json.Marshal(pairJwk)
+		members := map[string]string{}
+		json.Unmarshal(encoded, &members)
+		return members
 	}
 	document, err := json.MarshalIndent(map[string]any{"issuer": testChargeGrantIssuer, "keys": []any{jwk(first), jwk(second)}}, "", "  ")
 	if err != nil {
@@ -368,16 +369,13 @@ func TestTlsChargeGrantKeysReadTheIssuersDocument(t *testing.T) {
 	mutated("an svc- kid", func(key map[string]string) { key["kid"] = "svc-" + strings.TrimPrefix(key["kid"], "chg-") })
 	mutated("a kid that is another key's", func(key map[string]string) { key["kid"] = second.kid })
 	mutated("an RS256 key", func(key map[string]string) { key["alg"] = "RS256" })
+	mutated("the old ES256", func(key map[string]string) { key["alg"] = "ES256" })
 	mutated("no alg", func(key map[string]string) { delete(key, "alg") })
 	mutated("an encryption key", func(key map[string]string) { key["use"] = "enc" })
-	mutated("a P-384 curve", func(key map[string]string) { key["crv"] = "P-384" })
-	mutated("an OKP key", func(key map[string]string) { key["kty"] = "OKP" })
-	mutated("a point off the curve", func(key map[string]string) {
-		y, _ := base64.RawURLEncoding.DecodeString(key["y"])
-		y[31] ^= 0x01
-		key["y"] = base64.RawURLEncoding.EncodeToString(y)
-	})
-	mutated("a short coordinate", func(key map[string]string) { key["x"] = key["x"][:40] })
+	mutated("an EC key", func(key map[string]string) { key["kty"] = "EC" })
+	mutated("no ML-DSA-65 key", func(key map[string]string) { delete(key, "pub") })
+	mutated("another pair's ML-DSA-65 key", func(key map[string]string) { key["pub"] = jwk(second)["pub"] })
+	mutated("a short modulus", func(key map[string]string) { key["n"] = key["n"][:40] })
 	for _, c := range refused {
 		document, err := json.Marshal(c.document)
 		if err != nil {
@@ -396,35 +394,19 @@ func TestTlsChargeGrantKeysReadTheIssuersDocument(t *testing.T) {
 	}
 }
 
-// A chg- kid is the key's RFC 7638 thumbprint, computed here from the key's coordinates as big integers, apart from
-// the encoder's own path.
-func TestTlsChargeGrantKidIsTheKeysThumbprint(t *testing.T) {
-	for range 8 {
-		privateKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pad := func(i *big.Int) string {
-			b := make([]byte, 32)
-			i.FillBytes(b)
-			return base64.RawURLEncoding.EncodeToString(b)
-		}
-		canonical := `{"crv":"P-256","kty":"EC","x":"` + pad(privateKey.X) + `","y":"` + pad(privateKey.Y) + `"}`
-		digest := sha256.Sum256([]byte(canonical))
-		kid, err := TlsChargeGrantKid(&privateKey.PublicKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if kid != "chg-"+base64.RawURLEncoding.EncodeToString(digest[:]) {
-			t.Fatalf("the kid %s is not the thumbprint", kid)
-		}
-	}
-	other, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
+// A chg- kid is the prefix and the pair's thumbprint, and a key that is no pair has none.
+func TestTlsChargeGrantKidIsThePairsThumbprint(t *testing.T) {
+	key := newTestTokenPairKey(t)
+	thumbprint, err := TokenPairThumbprint(key.Public())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := TlsChargeGrantKid(&other.PublicKey); !errors.Is(err, ErrTlsChargeGrantKeysRefused) {
-		t.Fatalf("a P-384 key got a kid: %v", err)
+	kid, err := TlsChargeGrantKid(key.Public())
+	if err != nil || kid != "chg-"+thumbprint {
+		t.Fatalf("the kid %s, %v", kid, err)
+	}
+	if _, err := TlsChargeGrantKid(&TokenPairPublicKey{Rsa: &key.Rsa.PublicKey}); !errors.Is(err, ErrTlsChargeGrantKeysRefused) {
+		t.Fatalf("an RSA key alone got a kid: %v", err)
 	}
 }
 

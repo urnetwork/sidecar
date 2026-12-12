@@ -15,17 +15,82 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// Expiry alone cannot make a revoke renewable on a log that has not verified its signed view.
+func TestStoragePairRouteExpiryRequiresTheSignedChain(t *testing.T) {
+	net := newTestConfigNet(t)
+	state := net.log.State()
+	at := state.Pin()
+	row := &bridge.SidecarRow{AdmittedAt: at.GetVersion(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)}
+	if !islandPairingOriginalAdmissionStands(state, row, at) {
+		t.Fatal("the original standing admission was not recognized at its verified pin")
+	}
+	otherChain := bytes.Clone(at.GetChain())
+	otherChain[0] ^= 1
+	for _, pin := range []*bridge.AuthPin{
+		{Version: at.GetVersion(), Chain: otherChain},
+		{Version: at.GetVersion() + 1, Chain: at.GetChain()},
+	} {
+		if islandPairingOriginalAdmissionStands(state, row, pin) {
+			t.Fatalf("an unverified signed view at position %d made the revoke renewable", pin.GetVersion())
+		}
+	}
+	row.RevokedAt = at.GetVersion()
+	if islandPairingOriginalAdmissionStands(state, row, at) {
+		t.Fatal("a revoked admission made the signed work renewable")
+	}
+}
+
+// The dialed stream keeps the verified peer even if the generation that opened it has since been replaced.
+func TestStoragePairRouteUsesTheDialedStreamsHello(t *testing.T) {
+	clientId, sidecarId, networkId := NewId(), NewId(), NewId()
+	key := bridge.TestSigningKey("pair-route-dialed-peer").PublicKey()
+	stream := newSubprotocolSocketStream(&SubprotocolStream{
+		peerId:   connect.Id(clientId),
+		identity: &SubprotocolPeerIdentity{SidecarId: sidecarId, IdentityPublicKey: key},
+	})
+	conn := &SocketConn{stream: stream, localAddr: &SocketAddr{NetworkId: connect.Id(networkId)}}
+	candidate := &IslandPairingCandidate{SidecarId: sidecarId, networkId: networkId, expectedKeySha256: bridge.SigningKeyHash(key)}
+	gotClientId, gotKey, err := islandPairingDialedPeer(conn, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotClientId != clientId || !bytes.Equal(gotKey, key) {
+		t.Fatal("the pairing did not use the peer verified by its stream")
+	}
+	candidate.networkId = NewId()
+	if _, _, err := islandPairingDialedPeer(conn, candidate); err == nil {
+		t.Fatal("the expected peer was accepted on another network")
+	}
+}
+
+// Unpairing refuses a changed stream key before writing the signed hand-off.
+func TestStoragePairRouteRefusesAChangedHandOffKey(t *testing.T) {
+	sidecarId := testConfigId("unpair dial peer")
+	clientId := testConfigId("unpair dial client")
+	stream := newSubprotocolSocketStream(&SubprotocolStream{
+		peerId:   connect.Id(clientId),
+		identity: &SubprotocolPeerIdentity{SidecarId: sidecarId, IdentityPublicKey: bridge.TestSigningKey("other dial peer").PublicKey()},
+	})
+	candidate := &IslandPairingCandidate{
+		SidecarId: sidecarId, expectedKeySha256: bridge.SigningKeyHash(bridge.TestSigningKey("admitted dial peer").PublicKey()),
+	}
+	if _, _, err := islandPairingDialedPeer(&SocketConn{stream: stream}, candidate); !errors.Is(err, errIslandPairingPeerKey) {
+		t.Fatalf("the stream with a changed peer key: %v", err)
+	}
+}
 
 // The caller an island's stream to another island's evs/store presents: its network, client, sidecar and the identity
 // key its Hello proved.
@@ -247,25 +312,44 @@ func TestStoragePairRouteGivesAPairedDeviceReachAndUnpair(t *testing.T) {
 	if status, answer := pairRouteTestForm(t, d, posing, &IslandPairingRequest{Form: IslandPairingFormReach}); status != http.StatusForbidden || answer.Reach != nil {
 		t.Fatalf("the paired id under another key: %d %+v", status, answer)
 	}
-	// an unpair form that is not the peer's own revocation of this device changes nothing
+	validRevoke := e.signUnpaired(d.sidecarId)
+	withEnvelope := func(signerId, keyId []byte) []byte {
+		var signed bridge.Signed
+		if err := proto.Unmarshal(validRevoke, &signed); err != nil {
+			t.Fatal(err)
+		}
+		signed.SignerId = signerId
+		signed.KeyId = keyId
+		encoded, err := proto.Marshal(&signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
 	for name, revoke := range map[string][]byte{
 		"none":               nil,
 		"not a statement":    []byte("unpair"),
 		"another signer's":   u.signUnpaired(d.sidecarId),
+		"no signer id":       withEnvelope(nil, nil),
+		"the target's id":    withEnvelope(d.sidecarId.Bytes(), nil),
+		"a key id":           withEnvelope(e.sidecarId.Bytes(), make([]byte, bridge.SigningKeyHashSize)),
 		"of another device":  e.signUnpaired(u.sidecarId),
-		"for another reason": islandPairTestSignRevoke(t, e.key, world.networkId, d.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE),
-		"of another network": islandPairTestSignRevoke(t, e.key, NewId(), d.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
+		"for another reason": islandPairTestSignRevoke(t, e.key, world.networkId, e.sidecarId, d.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE),
+		"of another network": islandPairTestSignRevoke(t, e.key, NewId(), e.sidecarId, d.sidecarId, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED),
 	} {
 		status, answer := pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: revoke})
 		if status != http.StatusForbidden || answer.State == IslandPairingAnswerUnpaired {
 			t.Errorf("an unpair form with %s: %d %+v", name, status, answer)
 		}
 	}
-	if d.engine.peerRefused(e.sidecarId) {
-		t.Fatal("a form that verified nothing refused the peer")
+	if d.engine.peerRefused(e.sidecarId) || d.unpairRecord(sidecarUnpairedByPrefix, e) != nil {
+		t.Fatal("a refused form recorded an unpairing")
+	}
+	if status, answer := pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormReach}); status != http.StatusOK || answer.Reach == nil {
+		t.Fatalf("reach after the refused forms: %d %+v", status, answer)
 	}
 	// the peer's own: taken, the peer refused here at once, its reach answered no more
-	status, answer = pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: e.signUnpaired(d.sidecarId)})
+	status, answer = pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: validRevoke})
 	if status != http.StatusOK || answer.State != IslandPairingAnswerUnpaired {
 		t.Fatalf("the peer's unpairing: %d %+v", status, answer)
 	}
@@ -276,7 +360,7 @@ func TestStoragePairRouteGivesAPairedDeviceReachAndUnpair(t *testing.T) {
 		t.Fatalf("reach after the unpairing: %d %+v", status, answer)
 	}
 	// handed again, as a retry whose answer was lost hands it: the same answer
-	if status, answer := pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: e.signUnpaired(d.sidecarId)}); status != http.StatusOK || answer.State != IslandPairingAnswerUnpaired {
+	if status, answer := pairRouteTestForm(t, d, e.storagePeer(), &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: validRevoke}); status != http.StatusOK || answer.State != IslandPairingAnswerUnpaired {
 		t.Fatalf("the unpairing handed again: %d %+v", status, answer)
 	}
 }
@@ -312,7 +396,7 @@ func TestStoragePairRoutePostReadsTheRoutesAnswer(t *testing.T) {
 		t.Fatalf("a tagged client's offer: %+v %v", answer, err)
 	}
 	// the store's word on a peer it refuses every route: a 403 that is not the route's
-	for _, body := range []string{"storage peer refused\n", "", `{"state":"confirmed"}`} {
+	for _, body := range []string{"storage peer refused\n", "", `{"state":"confirmed"}`, `{"state":"unpaired","refusal":"STORAGE_REFUSED"}`} {
 		scripted := &pairRouteTestTransport{script: pairRouteTestAnswer(http.StatusForbidden, body)}
 		answer, err = postIslandPairingForm(ctx, scripted, &IslandPairingRequest{Form: IslandPairingFormReach})
 		if err != nil || answer.Refusal != IslandPairingRefusalRefused || answer.State != "" || answer.Reach != nil {
@@ -321,6 +405,7 @@ func TestStoragePairRoutePostReadsTheRoutesAnswer(t *testing.T) {
 	}
 	for name, script := range map[string]func(request *http.Request) (*http.Response, error){
 		"404":            pairRouteTestAnswer(http.StatusNotFound, "404 page not found\n"),
+		"503":            pairRouteTestAnswer(http.StatusServiceUnavailable, `{"state":"unpaired"}`),
 		"500":            pairRouteTestAnswer(http.StatusInternalServerError, `{"state":"confirmed"}`),
 		"not json":       pairRouteTestAnswer(http.StatusOK, "confirmed"),
 		"past the bound": pairRouteTestAnswer(http.StatusOK, `{"state":"`+strings.Repeat("a", storagePairBodyMaxByteCount)+`"}`),
@@ -330,38 +415,6 @@ func TestStoragePairRoutePostReadsTheRoutesAnswer(t *testing.T) {
 		if err == nil || answer != nil {
 			t.Errorf("%s: %+v %v", name, answer, err)
 		}
-	}
-}
-
-// The Sidecar's post reads its stream's denial at the peer store's step 6, SR_DENIED as ErrSocketDenied, as the peer
-// reached and refusing this device (errIslandPairingDenied), which ends a hand-off at its count, whether the dial's
-// error or the transport's carries it; every other failure, no listener, busy, unavailable or a stream that did not
-// open, is the peer away.
-func TestStoragePairRoutePostReadsADeniedStreamAsARefusal(t *testing.T) {
-	denied := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketDenied}}
-	for name, errs := range map[string][2]error{
-		"the dial's":      {fmt.Errorf("the transport: %w", errors.New("dial failed")), denied},
-		"the transport's": {fmt.Errorf("the transport: %w", denied), nil},
-		"both":            {denied, denied},
-	} {
-		err := islandPairingPostErr(errs[0], errs[1])
-		if !errors.Is(err, errIslandPairingDenied) || !errors.Is(err, errs[0]) {
-			t.Errorf("a denial in %s error reads %v", name, err)
-		}
-		// beneath the engine's sentinel, as its post wraps it
-		if wrapped := islandPairingErr(ErrIslandPairingOffline, "", err); !errors.Is(wrapped, errIslandPairingDenied) || wrapped.Error() != ErrIslandPairingOffline.Error() {
-			t.Errorf("a denial in %s error, wrapped, reads %v", name, wrapped)
-		}
-	}
-	for _, other := range []error{ErrSocketNoListener, ErrSocketBusy, ErrSocketUnavailable, ErrSocketQuota} {
-		dialErr := &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: other}}
-		if err := islandPairingPostErr(dialErr, dialErr); errors.Is(err, errIslandPairingDenied) || !errors.Is(err, other) {
-			t.Errorf("%v reads %v", other, err)
-		}
-	}
-	away := errors.New("the stream did not open")
-	if err := islandPairingPostErr(away, nil); err != away {
-		t.Errorf("a stream that did not open reads %v", err)
 	}
 }
 
@@ -442,11 +495,11 @@ func TestStoragePairRouteMountsOnAnIslandAlone(t *testing.T) {
 	if err := sidecar.mountIslandPairing(nil, true); err != nil {
 		t.Fatalf("no service, a network store: %v", err)
 	}
-	if err := sidecar.syncIslandPairingListen(false); err != nil {
+	if err := sidecar.syncIslandPairingListen(t.Context(), sidecar.islandPairingNetworkId(), false); err != nil {
 		t.Fatalf("nothing to drop: %v", err)
 	}
 	if sidecar.storageComponent() == nil {
-		if err := sidecar.syncIslandPairingListen(true); err == nil {
+		if err := sidecar.syncIslandPairingListen(t.Context(), sidecar.islandPairingNetworkId(), true); err == nil {
 			t.Fatal("a device with no island registered one")
 		}
 	}

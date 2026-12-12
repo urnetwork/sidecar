@@ -18,13 +18,12 @@
 //	          device's own file is carried only where its newest version's signer is this device and it parses for it
 //	          within the format's bound (ListenersSettings.FileMaxByteCount), so the merge launders nothing a reader
 //	          would refuse; one that does not is left behind, its publisher writing a fresh one
-//	same id   a same-id repo's merge (Forks) is the same union, never the replay: a file is versionless (§26.6), so its
-//	          older versions are no list, and the replay would write every device's versions as this one's
+//	same id   a diverged same-id repo takes the same union. A proven extension updates the mover's own path only
+//	          when it changed after the fork and the destination has not since changed it. An identical retry is
+//	          kept. A file is versionless (§26.6), so older versions are no list, and replay would put this device's
+//	          signature on other devices' files
 //
-// Incomplete: the engine's extends route (storage_migrate_merge.go's merge, a same-id repo whose history contains the
-// destination's head) replays every kind through storageMigrateReplay without asking the kind's merge, so a listeners
-// repo taking it lands every other device's newer versions signed by this device, which readers alarm on; that route
-// is the clash lane's (held). The format's bound is the default settings', as the agents merge's card bound is
+// The format's bound is the default settings', as the agents merge's card bound is
 // (DefaultSkillSettings): a merge is given the storage settings alone, and a format's limits are alike on every device.
 
 package sidecar
@@ -53,6 +52,7 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 	writer := identity.SidecarId
 	settings := DefaultListenersSettings()
 	var own []byte
+	var source *EvsFileInfo
 	err := storageMergeWalk(ctx, args.Source, EvsMainRefName, func(filePath string) error {
 		sidecarId, ok := listenersFilePathSidecar(filePath)
 		if !ok {
@@ -63,9 +63,9 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 			return nil
 		}
 		content := &listenersCappedBuffer{max: settings.FileMaxByteCount}
-		info, err := args.Source.ReadHead(ctx, &EvsReadArgs{RefName: EvsMainRefName, Path: filePath}, content)
+		info, err := args.Source.ReadHead(ctx, &EvsReadArgs{RefName: EvsMainRefName, Path: filePath, MaxByteCount: int64(settings.FileMaxByteCount)}, content)
 		switch {
-		case content.refused, errors.Is(err, ErrEvsPathAbsent):
+		case content.refused, errors.Is(err, ErrEvsReadTooLarge), errors.Is(err, ErrEvsPathAbsent):
 			// past the format's bound, which no reader takes, or gone since the walk listed it
 			return nil
 		case err != nil:
@@ -77,7 +77,7 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 		if _, err := ParseListenersFile(content.Bytes(), writer, settings); err != nil {
 			return nil
 		}
-		own = bytes.Clone(content.Bytes())
+		own, source = content.Bytes(), info
 		return nil
 	})
 	if err != nil {
@@ -92,12 +92,81 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 	if args.Destination.Client().Format2Admitted() {
 		versioning = EvsVersioningOff
 	}
-	outcome, err := storageMergeCreateBytes(ctx, args, EvsMainRefName, ListenersFilePath(writer), own, versioning)
+	var outcome storageMergeOutcome
+	if args.Source.RepoId() == args.Destination.RepoId() && !args.KeepBoth {
+		outcome, err = listenersMergeExtension(ctx, args, source, own, versioning, settings)
+	} else {
+		outcome, err = storageMergeCreateBytes(ctx, args, EvsMainRefName, ListenersFilePath(writer), own, versioning)
+	}
 	if err != nil {
 		return nil, err
 	}
 	result.count(outcome)
 	return result, nil
+}
+
+// A same-id extension uses the common head T21 verified, never the wall clock in a file. Recheck a
+// destination that moved since detection and hold the write to that path version, removals included.
+func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source *EvsFileInfo, content []byte,
+	versioning string, settings *ListenersSettings) (storageMergeOutcome, error) {
+	var fork *StorageMigrateFork
+	for _, candidate := range args.Forks {
+		if candidate != nil && candidate.RefId == source.RefId {
+			fork = candidate
+			break
+		}
+	}
+	if fork == nil || fork.Mode != protocol.EvsRefMode_EVS_REF_FILE || fork.Kind != protocol.EvsRefKind_EVS_REF_SHARED ||
+		source.CommitVersion > fork.SourceVersion {
+		return storageMergeOther, ErrStorageMergeConflict
+	}
+	if source.CommitVersion <= fork.Version {
+		return storageMergeOther, nil
+	}
+	if fork.DestinationVersion != fork.Version {
+		return storageMergeOther, ErrStorageMergeConflict
+	}
+	path := ListenersFilePath(source.SignerSidecarId)
+	read := &EvsReadArgs{RefName: EvsMainRefName, Path: path, Fresh: true, MaxByteCount: int64(settings.FileMaxByteCount)}
+	held := &listenersCappedBuffer{max: settings.FileMaxByteCount}
+	info, err := args.Destination.ReadHead(ctx, read, held)
+	base := uint64(0)
+	switch {
+	case errors.Is(err, ErrEvsPathAbsent):
+		// An absent path may have been removed after detection. Never recreate over such a removal.
+		read.NewestLife = true
+		history, err := args.Destination.History(ctx, read)
+		if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
+			return storageMergeOther, err
+		}
+		if history != nil && len(history.Versions) != 0 {
+			newest := history.Versions[0]
+			if !newest.Removed || newest.CommitVersion > fork.Version {
+				return storageMergeOther, ErrStorageMergeConflict
+			}
+			base = newest.Version
+		}
+	case held.refused, errors.Is(err, ErrEvsReadTooLarge):
+		return storageMergeOther, ErrStorageMergeConflict
+	case err != nil:
+		return storageMergeOther, err
+	case info.SignerSidecarId == source.SignerSidecarId && bytes.Equal(held.Bytes(), content):
+		return storageMergeSame, nil
+	case info.CommitVersion > fork.Version:
+		return storageMergeOther, ErrStorageMergeConflict
+	default:
+		base = info.Version
+	}
+	_, err = args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsMainRefName, Writes: []*EvsPathWrite{{
+		Path: path, Content: BlobOf(content), IfBaseVersion: &base, Options: &EvsWriteOptions{Versioning: versioning},
+	}}})
+	if storageMergeConflicted(err) {
+		return storageMergeOther, ErrStorageMergeConflict
+	}
+	if err != nil {
+		return storageMergeOther, err
+	}
+	return storageMergeCreated, nil
 }
 
 // The sidecar a listeners repo's path is the file of, s/<canonical id>, and whether it is one.

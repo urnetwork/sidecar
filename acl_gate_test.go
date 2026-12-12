@@ -522,8 +522,8 @@ func newTestConfigNetNamed(t *testing.T, label string) *testConfigNet {
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityPublicKey: self.owner.publicKey(),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
 		}},

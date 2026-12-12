@@ -27,7 +27,9 @@ import (
 var (
 	principalTestWindowId  = sidecartest.BridgeFixtureClientId(0x90)
 	principalTestWindowKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x77}, ed25519.SeedSize))
-	principalTestOtherKey  = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x78}, ed25519.SeedSize))
+	principalTestOtherKey  = principalSeamKey(bytes.Repeat([]byte{0x78}, bridge.SigningSeedByteCount))
+	// Another ClientKey, of the same seed as principalTestOtherKey.
+	principalTestOtherClientKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x78}, ed25519.SeedSize))
 )
 
 // The delegation the untagged subject signs for its window client to this host, lapsing in an hour.
@@ -43,7 +45,7 @@ func principalTestDelegation() *bridge.WindowDelegation {
 }
 
 // delegation signed by key as its subject's id signs, of signedType.
-func principalTestSign(t *testing.T, delegation *bridge.WindowDelegation, key ed25519.PrivateKey, signedType bridge.SignedType) []byte {
+func principalTestSign(t *testing.T, delegation *bridge.WindowDelegation, key *bridge.SigningSeamKey, signedType bridge.SignedType) []byte {
 	t.Helper()
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(delegation)
 	if err != nil {
@@ -52,8 +54,9 @@ func principalTestSign(t *testing.T, delegation *bridge.WindowDelegation, key ed
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  delegation.GetSubjectSidecarId(),
-		Signature: ed25519.Sign(key, bridge.SignedBytes(bridge.SignedPurposeWindowDelegation, signedType, body)),
+		Signature: key.Sign(bridge.SignedPurposeWindowDelegation, signedType, body),
 		Type:      uint32(signedType),
+		PublicKey: key.PublicKey(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -64,13 +67,14 @@ func principalTestSign(t *testing.T, delegation *bridge.WindowDelegation, key ed
 // delegation signed by its subject, as bridge.WindowDelegationSigned writes it.
 func principalTestSigned(t *testing.T, delegation *bridge.WindowDelegation) []byte {
 	t.Helper()
-	key := sidecartest.BridgeFixtureIdentityKey(egressTestUntagged)
+	key := sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(egressTestUntagged))
 	signed, err := bridge.WindowDelegationSigned(delegation, func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  delegation.GetSubjectSidecarId(),
-			Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: key.Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
+			PublicKey: key.PublicKey(),
 		}, nil
 	}, nil)
 	if err != nil {
@@ -190,7 +194,7 @@ func TestVerifyPrincipalRefusesEachMismatchAlone(t *testing.T) {
 		mutate func(contract *principalTestContract, test *egressTest)
 	}{
 		{name: "key", mutate: func(contract *principalTestContract, test *egressTest) {
-			contract.sessionKey = principalTestOtherKey.Public().(ed25519.PublicKey)
+			contract.sessionKey = principalTestOtherClientKey.Public().(ed25519.PublicKey)
 		}},
 		{name: "expired", mutate: func(contract *principalTestContract, test *egressTest) {
 			contract.delegation = signed(func(delegation *bridge.WindowDelegation) { delegation.NotAfterMs = egressTestTimeMs })
@@ -216,7 +220,7 @@ func TestVerifyPrincipalRefusesEachMismatchAlone(t *testing.T) {
 			contract.sourceId = sidecartest.BridgeFixtureClientId(0x91)
 		}},
 		{name: "wrong type", mutate: func(contract *principalTestContract, test *egressTest) {
-			contract.delegation = principalTestSign(t, principalTestDelegation(), sidecartest.BridgeFixtureIdentityKey(egressTestUntagged),
+			contract.delegation = principalTestSign(t, principalTestDelegation(), sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(egressTestUntagged)),
 				bridge.SignedType_SIGNED_SHARE_CERT)
 		}},
 		{name: "subject not bound", mutate: func(contract *principalTestContract, test *egressTest) {
@@ -289,7 +293,7 @@ func TestVerifyPrincipalAlarmsOnASealedSubjectItsDelegationDoesNotBind(t *testin
 		t.Fatalf("%d mismatches", mismatchCount)
 	}
 	contract = principalTestContractOf(2, principalTestSigned(t, principalTestDelegation()))
-	contract.sessionKey = principalTestOtherKey.Public().(ed25519.PublicKey)
+	contract.sessionKey = principalTestOtherClientKey.Public().(ed25519.PublicKey)
 	test.policy.VerifyPrincipalForTest(contract.sourceId, contract.sessionKey, contract.sealedNetwork, contract.sealedSubject, contract.delegation)
 	if _, mismatchCount := test.policy.PrincipalCountsForTest(); mismatchCount != 1 {
 		t.Fatalf("%d mismatches after a key mismatch", mismatchCount)
@@ -332,7 +336,7 @@ func TestFs38OperatorMintedWindowClientOpensNoSockets(t *testing.T) {
 	}
 	otherSubject := principalTestDelegation()
 	otherSubject.SubjectSidecarId = sidecartest.BridgeFixtureSidecarId(egressTestTagged)
-	minted = append(minted, principalTestContractOf(3, principalTestSign(t, otherSubject, sidecartest.BridgeFixtureIdentityKey(egressTestTagged),
+	minted = append(minted, principalTestContractOf(3, principalTestSign(t, otherSubject, sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(egressTestTagged)),
 		bridge.SignedType_SIGNED_WINDOW_DELEGATION)))
 	for _, contract := range minted {
 		for _, flow := range principalTestFlows {
@@ -393,4 +397,14 @@ func TestResolveEgressRechecksThePrincipalPerFlow(t *testing.T) {
 	if nat.open(contract, connect.IpProtocolTcp, "203.0.113.9:443") {
 		t.Fatal("a flow at the delegation's not_after")
 	}
+}
+
+// The seam key of a test seed (protocol/bridge's signing seam): the double key of the seed, its signatures
+// deterministic.
+func principalSeamKey(seed []byte) *bridge.SigningSeamKey {
+	key, err := bridge.TestSigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return key
 }

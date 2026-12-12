@@ -2175,16 +2175,22 @@ func (self *BridgeFiler) compileSettings() *BridgeCompileSettings {
 
 // What the view makes of paired devices' answers, as the compile does at its state (bridge_community_paired.go): those
 // of sidecars it admits with bit 5, standing, in pairing order. This host's own answer is none of them.
-func (self *bridgeFileView) pairedRoutes(peers []*BridgePairedPeer, settings *BridgeCompileSettings) ([]*BridgePairedRoute, error) {
-	acl, err := self.state.Acl()
+func (self *BridgeFiler) pairedRoutes(view *bridgeFileView, peers []*BridgePairedPeer) ([]*BridgePairedRoute, error) {
+	acl, err := view.state.Acl()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileNoState, err)
 	}
-	t := self.state.TimeMs()
+	var local *AclLocalPolicy
+	if self.args.AclLocal != nil {
+		local = self.args.AclLocal()
+	}
+	t := view.state.TimeMs()
+	settings := self.compileSettings()
+	classifier := bridgeCompiler{acl: acl, aclLocal: local, t: t, now: time.UnixMilli(t), settings: settings}
 	answers, _ := bridgePairedAnswers(peers)
-	answers = slices.DeleteFunc(answers, func(peer *BridgePairedPeer) bool { return peer.SidecarId == self.self })
-	candidates := bridgePairedCandidates(self.state, acl, answers, t)
-	island := newBridgePairedIsland(self.state.NetworkId(), bridgePairedBlocks(self.block, t), self.ledger, settings.PairedRouteMaxCount)
+	answers = slices.DeleteFunc(answers, func(peer *BridgePairedPeer) bool { return peer.SidecarId == view.self })
+	candidates := bridgePairedCandidates(view.state, acl, answers, t)
+	island := newBridgePairedIsland(view.state, bridgePairedBlocks(view.block, t), view.ledger, settings.PairedRouteMaxCount, classifier.ruleInForce)
 	return island.check(candidates), nil
 }
 
@@ -2210,7 +2216,7 @@ func (self *BridgeFiler) PairedRoutes(ctx context.Context, peers []*BridgePaired
 	if !view.policy.community() {
 		return []*BridgePairedRoute{}, nil
 	}
-	return view.pairedRoutes(peers, self.compileSettings())
+	return self.pairedRoutes(view, peers)
 }
 
 // A meeting's move (§17.4's meet row): the sidecar of this island whose address a paired device's derived address
@@ -2254,7 +2260,7 @@ func (self *BridgeFiler) SettleAddressMeeting(ctx context.Context, origin *Bridg
 	case !view.ownerDevice():
 		return nil, fmt.Errorf("%w: a meeting's move is the island's Owner's device's", ErrBridgeFileRefused)
 	}
-	routes, err := view.pairedRoutes([]*BridgePairedPeer{peer}, self.compileSettings())
+	routes, err := self.pairedRoutes(view, []*BridgePairedPeer{peer})
 	if err != nil {
 		return nil, err
 	}

@@ -63,7 +63,7 @@ func testHarnessSignAttachOrigin(t *testing.T, statement *protocol.HarnessAttach
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &bridge.Signed{Body: body, Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)), Type: uint32(signedType)}
+	return &bridge.Signed{Body: body, Signature: testRecordSigningKey(privateKey).Sign(purpose, signedType, body), Type: uint32(signedType)}
 }
 
 // The statement signs through the sidecar's identity key as attach-origin, SIGNED_ATTACH_ORIGIN (0x1808), and verifies
@@ -265,13 +265,15 @@ func TestHarnessAttachOriginForOneDeviceRefusedAtAnother(t *testing.T) {
 	}
 }
 
-// The pre-device deterministic bodies and signatures from synthetic legacy inputs retain their exact bytes.
+// The pre-device deterministic bodies from synthetic legacy inputs retain their exact bytes, and so does each
+// signature's Ed25519 half, the deterministic one, under the double key of the same seed (owner decision 821). The
+// ML-DSA-65 half the product signs is hedged, a new one each time, so of it only the length and the check are fixed.
 func TestHarnessAttachOriginEnclaveBytesUnchanged(t *testing.T) {
 	binding := testBindingFields()
 	binding.SidecarId = Id(countingBytes(17, len(Id{})))
 	_, clientSeed := testBindingSeeds()
 	keys := &sidecarIdentityKeys{
-		identitySeed:  bytes.Repeat([]byte{0x42}, ed25519.SeedSize),
+		identitySeed:  bytes.Repeat([]byte{0x42}, bridge.SigningSeedByteCount),
 		clientKeySeed: clientSeed,
 	}
 	defer keys.erase()
@@ -303,17 +305,18 @@ func TestHarnessAttachOriginEnclaveBytesUnchanged(t *testing.T) {
 		origin    *HarnessOrigin
 		bodyBytes int
 		bodyHash  string
-		signature string
+		// the Ed25519 half of the double signature
+		ed25519Signature string
 	}{
 		{
 			mode: HarnessAttachModeCarried, origin: carried, bodyBytes: 134,
-			bodyHash:  "45a601792a7c48d688d61c859b33bbb8544bcded6b92f8f94ac0700a7a6c24b2",
-			signature: "3bdd389ea8757e9ddf76b56d27d7716904728bdb3cb11a89dc82da9fa9803a3cb4663873791511112ad0178c879f9ae5ea8b1d59b52bb2f3fcf717f7e4926000",
+			bodyHash:         "45a601792a7c48d688d61c859b33bbb8544bcded6b92f8f94ac0700a7a6c24b2",
+			ed25519Signature: "3127170ddd3c93236580867504f33a5c5b2c096bdacc91d1dc45efb98b23e2bcd05a9ec6e7fa4e95bb225faf000d20849911628bb6313a1655dab580d25ebe02",
 		},
 		{
 			mode: HarnessAttachModeStamped, bodyBytes: 92,
-			bodyHash:  "599f546996fcce9cfbef7c5a8e5a66b27ec473d4d1ed6a54c279bbd05f920f42",
-			signature: "a3df3b886ac4f1f101bce63877317f437bb3b495329ff23f9601625246dc5294242ab0e122ba4f06123635b99571c971471dfbbc906482e5d35d2afae1018c00",
+			bodyHash:         "599f546996fcce9cfbef7c5a8e5a66b27ec473d4d1ed6a54c279bbd05f920f42",
+			ed25519Signature: "8b86b85aa325716aa3b1e7e9fddb15be7eec27a2a96b59fcdd07bd407b6b95b7c96155064cc8fc6dd8a5199fbf46bdfd6bdbc8d6dabf02cf480a37f8341c9f0a",
 		},
 	} {
 		statement, err := NewHarnessAttachOrigin(&HarnessAttachOriginArgs{
@@ -336,8 +339,11 @@ func TestHarnessAttachOriginEnclaveBytesUnchanged(t *testing.T) {
 		if len(signed.GetBody()) != c.bodyBytes || bodyHash != c.bodyHash {
 			t.Errorf("%s: old body is %d bytes with hash %s", c.mode, len(signed.GetBody()), bodyHash)
 		}
-		if signature := fmt.Sprintf("%x", signed.GetSignature()); signature != c.signature {
-			t.Errorf("%s: old signature is %s", c.mode, signature)
+		if len(signed.GetSignature()) != bridge.SigningSignatureByteCount {
+			t.Fatalf("%s: a signature of %d bytes", c.mode, len(signed.GetSignature()))
+		}
+		if signature := fmt.Sprintf("%x", signed.GetSignature()[:ed25519.SignatureSize]); signature != c.ed25519Signature {
+			t.Errorf("%s: the Ed25519 half is %s", c.mode, signature)
 		}
 		if header, err := VerifyHarnessAttachOrigin(signed, keys.identityPublicKey(), expect); err != nil || header.Mode != c.mode {
 			t.Errorf("%s: %+v, %v", c.mode, header, err)
@@ -439,10 +445,11 @@ func TestHarnessAttachOriginRefusesInvalidTargets(t *testing.T) {
 // An origin signed over another session's exchange hash is refused, as is one naming another network, sidecar, enclave
 // or incarnation, one signed by another key, under another purpose or type, and one whose mode and origin do not agree.
 func TestHarnessAttachOriginOverOtherExchangeHashRefused(t *testing.T) {
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
+	publicKey := testIdentityPublicKey(privateKey)
 	sidecarId := NewId()
 	expect, args := testHarnessAttachExpect(sidecarId)
 	args.Mode, args.Origin = HarnessAttachModeCarried, HarnessPersonOrigin()
@@ -460,7 +467,7 @@ func TestHarnessAttachOriginOverOtherExchangeHashRefused(t *testing.T) {
 		change(&copied)
 		return &copied
 	}
-	otherPublicKey, _, _ := ed25519.GenerateKey(rand.Reader)
+	otherPublicKey := testRandomSigningKey().PublicKey()
 	badMode := proto.Clone(statement).(*protocol.HarnessAttachOrigin)
 	badMode.Mode = protocol.HarnessAttachMode_HARNESS_ATTACH_MODE_STAMPED
 	noOrigin := proto.Clone(statement).(*protocol.HarnessAttachOrigin)
@@ -470,7 +477,7 @@ func TestHarnessAttachOriginOverOtherExchangeHashRefused(t *testing.T) {
 	cases := []struct {
 		name      string
 		signed    *bridge.Signed
-		publicKey ed25519.PublicKey
+		publicKey []byte
 		expect    *HarnessAttachExpect
 	}{
 		{name: "another session's exchange hash", signed: signed, publicKey: publicKey, expect: other(func(e *HarnessAttachExpect) { e.ExchangeHash[0] ^= 0xff })},

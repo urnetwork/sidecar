@@ -100,7 +100,7 @@ func (self *EvsReseedStatement) Verify(identityKey []byte) error {
 	if len(identityKey) == 0 {
 		return fmt.Errorf("%w: a reseed's signer with no identity key", ErrEvsStatementRefused)
 	}
-	if err := bridge.VerifySigned(self.Signed, evsReseedPurpose, bridge.SignedType_SIGNED_EVS_RESEED, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+	if err := bridge.VerifySigned(self.Signed, evsReseedPurpose, bridge.SignedType_SIGNED_EVS_RESEED, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return fmt.Errorf("%w: a reseed's signature: %w", ErrEvsStatementRefused, err)
 	}
 	return nil
@@ -127,14 +127,4 @@ func SignEvsReseed(sign EvsSignFunction, repoId Id, refId Id, version uint64, ch
 		return nil, err
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(signed)
-}
-
-// Whether sidecarId is one of repoId's admins in state, as §11.8's refs table and a reseed's signer rule read it; false
-// for a repo the state does not hold.
-func EvsRepoAdminIn(state GkmAuthView, repoId Id, sidecarId Id) bool {
-	if state == nil {
-		return false
-	}
-	repo := state.Repo(repoId)
-	return repo != nil && evsRepoAdmin(state, repo, sidecarId)
 }
