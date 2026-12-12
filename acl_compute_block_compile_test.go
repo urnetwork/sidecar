@@ -141,7 +141,7 @@ func testAclRowsHoldAtom(rows *protocol.AclRows, atomId Id) bool {
 func TestComputeBlockDeviceOnlyKeysStayOffRows(t *testing.T) {
 	device := `{"compute": {"assurance_floor": "AP", "search": {"day_max": 10, "modes": ["fast"]},
   "fetch": {"enabled": false}, "calendar": {"egress": "direct"}, "connect": {"services": ["notes"], "generic": false},
-  "support": {"egress": "off"}, "approvals": {"auto": []}, "disclosures": {"inference:engy": "c3RhdGVtZW50"},
+  "support": {"egress": "off"}, "approvals": {"auto": false}, "disclosures": {"inference:engy": "c3RhdGVtZW50"},
   "history": {"member_share": 0.5}}}`
 	plain := `{"compute": {"assurance_floor": "AP", "search": {"day_max": 10}}}`
 	compiled := map[string][]byte{}
@@ -155,6 +155,9 @@ func TestComputeBlockDeviceOnlyKeysStayOffRows(t *testing.T) {
 		local, err := CompileAclLocal(input)
 		if err != nil || local.Compute == nil {
 			t.Fatalf("%s: the local policy %v, %v", name, local, err)
+		}
+		if got, want := local.approvalAutoAllowed(), name == "plain"; got != want {
+			t.Errorf("%s: automatic approvals allowed = %t, want %t", name, got, want)
 		}
 		if name == "device" && (*local.Compute.Fetch.Enabled || local.Compute.History.MemberSharePpm != 500_000 ||
 			len(local.Compute.Disclosures) != 1 || local.Compute.Support.Egress != "off") {
