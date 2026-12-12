@@ -45706,7 +45706,7 @@ Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it, entr
 - **The compute policy** (`compute-policy.json`), in the second pass: each provider's holder class and price list, `custody`'s kinds, `revoked`'s new entries, the TDX minimum at 22, and `inference:chutes` at version 2 with `inference:partner-p`'s new placeholders.
 - **design/mocks/ui-app.html**: T3, T4, T7, T18, T49, T62 and CL5, and the badge, as "To mock" lists.
 - **research_notes/TEE placement and trust/** and **design/reports/TEE placement and trust.md**: the eleven notes and the report this entry rests on.
-- **factury's research/papers**: a note for each of the 39 papers and specifications the entry and its notes cite, with its index row; a PDF only where the licence allows a copy, and none for WireTap, whose licence is non-commercial.
+- **factury's research/papers**: a note for each of the 41 papers and specifications the entry and its notes cite, with its index row; a PDF only where the licence allows a copy, and none for WireTap, whose licence is non-commercial.
 - **Not touched**: DESIGN.md; DESIGN-DEFER.md; RECORD.md, since the record's new fields ride `ModelCallBody` and `AttestationResult` as §6.8 already extends them; README.md and ur.io's pages, which say nothing yet of where TEE work runs, and which take Q-TEE-1's words when they do.
 
 ### Tests
