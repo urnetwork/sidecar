@@ -202,6 +202,11 @@ func storageLogPin(route string, reply *sidecarConfigPinReply) (*bridge.AuthPin,
 	return &bridge.AuthPin{Version: reply.N, Chain: reply.Chain}, nil
 }
 
+// Whether two pins are both set and name the same position and chain.
+func equalConfigAdoptionPin(a *bridge.AuthPin, b *bridge.AuthPin) bool {
+	return a != nil && b != nil && a.GetVersion() == b.GetVersion() && bytes.Equal(a.GetChain(), b.GetChain())
+}
+
 // GET /network/config/projection?after=.
 func (self *StorageLogClient) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	reply := &sidecarConfigProjectionReply{}

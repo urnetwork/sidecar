@@ -27,6 +27,28 @@ import (
 // A copy round that the destination did not take whole.
 var ErrStorageMigrateCopy = errors.New("storage: the destination did not take the repo's history whole")
 
+// Keep both's rename (§11.12's clash rows, D-UI-6): the source's repo given its clash's kept name, "notes (Pixel)",
+// before its place, so the destination never holds two of one kind and name. An engine with no rename reopens the
+// clash without keep both, as a refused merge does.
+func (self *storageMigrationRun) rename(ctx context.Context, repo *SidecarMigrationRepo) error {
+	clash := self.migration.clashOfRepo(repo.RepoId)
+	if clash == nil || clash.KeepBothName == "" {
+		return fmt.Errorf("%w: keep both with no kept name", ErrStorageMigrationState)
+	}
+	if storageMigrateIsGroupInbox(self.source, repo.RepoId) {
+		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: a group inbox is a singleton", ErrStorageMergeRefused))
+	}
+	rename := self.engine.args.Rename
+	if rename == nil {
+		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: no rename on this engine", ErrStorageMergeRefused))
+	}
+	err := rename(ctx, self.migration.MigrationId, *self.migration.Destination, repo.RepoId, clash.KeepBothName)
+	if errors.Is(err, ErrStorageMergeRefused) || errors.Is(err, ErrStorageMergeConflict) {
+		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, err)
+	}
+	return err
+}
+
 // The destination's arrival of the repo under the migration: a retry finds its own arrival and answers 200.
 func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrationRepo) error {
 	groups := self.engine.args.Groups
