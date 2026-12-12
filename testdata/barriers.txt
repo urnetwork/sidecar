@@ -239,6 +239,7 @@ barrier config.member_remove.effects.before config_member_remove.go
 barrier config.member_remove.sign.after config_member_remove.go
 barrier config.member_remove.sign.before config_member_remove.go
 barrier config.restore config_replay.go
+barrier config.run.checked config_client_store_read.go
 barrier config.run.checked config_rows_only.go
 barrier config_client.confirm.after config_client.go
 barrier config_client.confirm.before config_client.go
@@ -1104,6 +1105,8 @@ barrier storage_gates.inbound.begin.after storage_gates.go
 barrier storage_gates.inbound.begin.before storage_gates.go
 barrier storage_gates.inbound.end.after storage_gates.go
 barrier storage_gates.inbound.end.before storage_gates.go
+barrier storage_join.authority.before_publish sidecar_config_follower.go
+barrier storage_join.restore.before_publish storage_join_anchor.go
 barrier storage_memory.sequence_ceiling.after storage_memory_script.go
 barrier storage_memory.sequence_ceiling.before storage_memory_script.go
 barrier storage_push.hint.after storage_push.go

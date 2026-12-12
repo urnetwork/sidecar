@@ -721,3 +721,44 @@ func (self *testConfigNet) withTagOwner(tagId Id, member Id) {
 		self.t.Fatal(verdict.Refusal)
 	}
 }
+
+// Base loading already owns the policy rows. A snapshot must end that
+// ownership for each kind, including a row the builder wrote just before it.
+func TestConfigProjectionRowOwnershipAcrossSnapshots(t *testing.T) {
+	net := newTestConfigNet(t)
+	rows := net.log.State().Rows()
+	delegationId := make([]byte, configDelegationIdByteCount)
+	keyId := []byte("key")
+	rows.Delegations = []*bridge.DelegationRow{{DelegationId: delegationId}}
+	rows.RegisteredKeys = []*bridge.KeyRow{{KeyId: keyId}}
+	next, err := net.log.stateFromProjection(net.statesAt[0], net.log.keptEntry(1), net.log.State().Base(), rows, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberId, sidecarId := net.ownerMemberId, net.owner.sidecarId
+	if next.memberForWrite(memberId) != rows.Members[0] || next.sidecarForWrite(sidecarId) != rows.Sidecars[0] ||
+		next.delegationForWrite(delegationId) != rows.Delegations[0] || next.keyForWrite(keyId) != rows.RegisteredKeys[0] {
+		t.Fatal("a fresh base copied its own rows")
+	}
+	if len(next.membersCopied.ids)+len(next.sidecarsCopied.ids)+len(next.delegationsCopied.ids)+len(next.keysCopied.ids) != 0 {
+		t.Fatal("a fresh base indexed the same rows twice")
+	}
+	for range 2 {
+		snapshot := next.snapshot()
+		if next.membersCopied.any() || next.sidecarsCopied.any() || next.delegationsCopied.any() || next.keysCopied.any() {
+			t.Fatal("a snapshot left rows writable")
+		}
+		member := next.memberForWrite(memberId)
+		sidecar := next.sidecarForWrite(sidecarId)
+		delegation := next.delegationForWrite(delegationId)
+		key := next.keyForWrite(keyId)
+		if member == snapshot.Member(memberId) || sidecar == snapshot.SidecarRow(sidecarId) ||
+			delegation == snapshot.Delegation(delegationId) || key == snapshot.RegisteredKey(keyId) {
+			t.Fatal("the first write shared a row with the snapshot")
+		}
+		if member != next.memberForWrite(memberId) || sidecar != next.sidecarForWrite(sidecarId) ||
+			delegation != next.delegationForWrite(delegationId) || key != next.keyForWrite(keyId) {
+			t.Fatal("a second write copied a row twice")
+		}
+	}
+}

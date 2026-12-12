@@ -194,19 +194,6 @@ func (self *Sidecar) knownStorageModeAndHolder() (StorageMode, *Id, string) {
 		return StorageModeIsland, nil, ""
 	}
 	id := identity.SidecarId
-	return StorageModeIsland, &id, self.storageThisDeviceName()
-}
-
-// This device's config device name, "" where it carries none or the config is not read yet.
-func (self *Sidecar) storageThisDeviceName() string {
-	devices, err := self.Devices()
-	if err != nil {
-		return ""
-	}
-	for _, device := range devices {
-		if device.This {
-			return device.Name
-		}
-	}
-	return ""
+	// Route selection runs while following the config log. It only needs the local holder's identity.
+	return StorageModeIsland, &id, ""
 }

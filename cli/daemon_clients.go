@@ -148,16 +148,25 @@ func urNetworkEvsClient(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
 // running's clients, made at the first call with their component on the Sidecar, and kept until it closes;
 // ErrSidecarClosed once it has.
 func urNetworkClientsOf(running *sidecar.Sidecar) (*urNetworkClients, error) {
+	return urNetworkClientsOfStore(running, false)
+}
+
+func urNetworkClientsOfStore(running *sidecar.Sidecar, joining bool) (*urNetworkClients, error) {
 	urNetworkClientsLock.Lock()
 	defer urNetworkClientsLock.Unlock()
 	if clients := urNetworkClientsBySidecar[running]; clients != nil {
 		return clients, nil
 	}
+	if !joining && running.StorageJoinRebinding() {
+		return nil, sidecar.ErrStorageStoreUnreachable
+	}
 	clients := newUrNetworkClients(running, urDaemonClients, urDaemonGkmClient)
-	if _, err := running.AddComponent(&urNetworkClientsComponent{clients: clients}); err != nil {
+	remove, err := running.AddComponent(&urNetworkClientsComponent{clients: clients})
+	if err != nil {
 		clients.cancel()
 		return nil, err
 	}
+	clients.removeComponent = remove
 	running.BindMemberSearch(clients.ctx, clients.evsClient)
 	urNetworkClientsBySidecar[running] = clients
 	return clients, nil
@@ -204,6 +213,9 @@ type urNetworkClients struct {
 	readerRepoId sidecar.Id
 	// stops following the store this Sidecar's clients use
 	removeStore func()
+	// removes the generation-bound clients when a join changes their Genesis
+	removeComponent func()
+	removeEvs       func()
 
 	// orders every swap of the clients' store, the listener's and a build's (keepStore), so no older store lands after a
 	// newer one; taken before stateLock, never under it
@@ -280,10 +292,35 @@ func (self *urNetworkClients) storeMovesHeard() uint64 {
 func (self *urNetworkClients) keepStore(moves uint64, evs *sidecar.EvsClient, api *sidecar.GkmApi) {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()
-	if self.storeMoves == moves || self.storeHeard == nil {
+	self.stateLock.Lock()
+	closed := self.closed
+	self.stateLock.Unlock()
+	if closed || self.storeMoves == moves || self.storeHeard == nil {
 		return
 	}
 	self.pointAtStoreWithLock(self.storeHeard, evs, api)
+}
+
+func retireUrNetworkClientsForJoin(running *sidecar.Sidecar) {
+	urNetworkClientsLock.Lock()
+	clients := urNetworkClientsBySidecar[running]
+	urNetworkClientsLock.Unlock()
+	if clients == nil {
+		return
+	}
+	clients.close()
+	clients.storeLock.Lock()
+	clients.stateLock.Lock()
+	evs, api, removeEvs := clients.evs, clients.api, clients.removeEvs
+	clients.stateLock.Unlock()
+	sidecar.RetireStorageClientEndpoints(evs, api)
+	clients.storeLock.Unlock()
+	if removeEvs != nil {
+		removeEvs()
+	}
+	if clients.removeComponent != nil {
+		clients.removeComponent()
+	}
 }
 
 // Ends the clients: the hint intake, the upkeep and the key client's timers stop, and the hooks build nothing more for
@@ -649,7 +686,8 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		// git's service refuses for want of the tier, naming it, and the rest of evs runs on
 		self.log.Warningf("[ur]network %s serves no local git tier: %s", client.NetworkId(), err)
 	}
-	if _, err := self.running.AddComponent(sidecar.NewEvsComponent(client)); err != nil {
+	removeEvs, err := self.running.AddComponent(sidecar.NewEvsComponent(client))
+	if err != nil {
 		client.Close()
 		return nil, err
 	}
@@ -660,9 +698,11 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 			return false
 		}
 		self.evs = client
+		self.removeEvs = removeEvs
 		return true
 	}()
 	if !kept {
+		removeEvs()
 		// the Sidecar closed meanwhile, and its component with it
 		return nil, errUrClientsClosed
 	}

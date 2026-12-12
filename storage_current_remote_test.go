@@ -494,7 +494,7 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 	close(kept)
 	projection := &sidecarConfigFollowerProjection{
 		follower: &SidecarConfigFollower{sidecar: device}, source: device.RefreshCurrentStore(),
-		genesisChain: genesis, kept: kept,
+		genesisChain: genesis, kept: kept, scratch: storageTestAuthlogStore(t, device),
 	}
 	if _, err := projection.ReadConfigProjection(t.Context(), 0); err != nil {
 		t.Fatal(err)
@@ -515,6 +515,58 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 		other.sawRoute(http.MethodGet, "/network/config/projection") {
 		t.Fatalf("the old anchor was used for another log: %v", err)
 	}
+}
+
+func TestStorageCurrentRemoteGenesisProofNeedsACompleteResponse(t *testing.T) {
+	signedGenesis := []byte("synthetic signed Genesis")
+	body, err := json.Marshal(&sidecarConfigProjectionReply{Genesis: signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	numeric := string(body[:len(body)-1]) + `,"genesis":[` + strings.Repeat("null,", len(signedGenesis)-1) + `null]}`
+	destination := NewId()
+	for _, test := range []struct {
+		name   string
+		answer *storageCurrentTestAnswer
+		moved  bool
+	}{
+		{name: "complete", answer: &storageCurrentTestAnswer{status: http.StatusOK, body: body}},
+		{name: "numeric", answer: &storageCurrentTestAnswer{status: http.StatusOK, body: []byte(numeric)}},
+		{name: "truncated", answer: &storageCurrentTestAnswer{status: http.StatusOK, body: body[:len(body)-1]}},
+		{name: "moved", answer: &storageCurrentTestAnswer{status: http.StatusConflict,
+			body: []byte(`{"code":"local_store_moved","holder":"` + destination.String() + `"}`)}, moved: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			holder := newStorageCurrentRemoteTestHolder(t, test.answer)
+			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+			client, err := device.CurrentStore().LogClient()
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, found, err := readStorageConfigGenesisDigest(t.Context(), client, storageTestAuthlogStore(t, device))
+			if test.moved {
+				var moved *StorageLogMovedError
+				if found || !errors.As(err, &moved) || moved.Holder != destination {
+					t.Fatalf("the proof lost its typed moved refusal: %v", err)
+				}
+			} else if test.name == "truncated" {
+				if found || !errors.Is(err, ErrSidecarApiReply) {
+					t.Fatalf("the proof accepted the Genesis in a truncated response: %v", err)
+				}
+			} else if err != nil || !found || digest != bridge.GenesisChain(signedGenesis) {
+				t.Fatalf("the proof did not verify the complete response: %v", err)
+			}
+		})
+	}
+}
+
+func storageTestAuthlogStore(t *testing.T, device *Sidecar) SidecarStore {
+	t.Helper()
+	store, err := device.LocalStore().Directory("store-proof-authlog", sidecarAuthlogClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
 }
 
 // A verified join invalidates the first-use Genesis still in flight from the old store.
@@ -1296,12 +1348,6 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	if change := listened.last(); change.Version != version || !slices.Equal(change.Paths, []string{"docs"}) || change.SignerSidecarId != world.signer.sidecarId {
 		t.Fatalf("the hinted change %+v", change)
 	}
-	if got := test.client.hintedVersion(world.repoId, world.refId); got != version {
-		t.Fatalf("the client was hinted %d", got)
-	}
-	if got := pushClient.Version(topic); got != 1 {
-		t.Fatalf("the feed holds the repo's topic at %d", got)
-	}
 	if _, credentials, _ := holder.seen(); len(credentials) != 0 || storageCurrentRemoteTestMinted(test) != 0 {
 		t.Fatalf("the subscription showed the holder %q", credentials)
 	}
@@ -1324,6 +1370,19 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	if wake, err := gkmHintWakeOf(gkmNotice); err != nil || wake == nil || wake.Kind != protocol.GkmHintKind_GKM_HINT_COMMIT ||
 		wake.GroupId == nil || *wake.GroupId != groupId || wake.Generation != 3 {
 		t.Fatalf("the gkm wake %+v of %+v: %v", wake, gkmNotice, err)
+	}
+	// The sequential holder stream dispatched the EVS notice before this GKM wake.
+	// Wait for the EVS queue to consume it even if the initial resync delivered the change first.
+	evsQueueDrained := make(chan struct{})
+	if !queue.offer(0, func(context.Context) { close(evsQueueDrained) }) {
+		t.Fatal("the generation refused the EVS hint barrier")
+	}
+	testSocketAwait(t, evsQueueDrained, "the EVS hint queue barrier")
+	if got := test.client.hintedVersion(world.repoId, world.refId); got != version {
+		t.Fatalf("the client was hinted %d", got)
+	}
+	if got := pushClient.Version(topic); got != 1 {
+		t.Fatalf("the feed holds the repo's topic at %d", got)
 	}
 
 	// the client's store swaps away: the holder's stream closes, and none stands to a store the client left

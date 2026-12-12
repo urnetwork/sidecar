@@ -1420,6 +1420,12 @@ func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, 
 	if err != nil {
 		return nil, err
 	}
+	// An authenticated holder already at its verified tip can acknowledge it without repeating an entry.
+	if authorize != nil && len(plan.entries) == 0 && !plan.more && network.log != nil {
+		if pin := network.log.Pin(); pin.GetVersion() != 0 {
+			plan.tip = pin
+		}
+	}
 	return plan, nil
 }
 
