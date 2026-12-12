@@ -13,6 +13,8 @@ package sidecar
 import (
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -21,6 +23,46 @@ import (
 func ApprovalAutoAllowed(view *ComputePolicyView, local *AclLocalPolicy, kind SidecarActionKind, ruleId []byte) bool {
 	return len(ruleId) == 0 && slices.Contains(aclComputeApprovalKindsAll, kind) &&
 		view.ApprovalAutoAllowed(kind) && local.approvalAutoAllowed()
+}
+
+// Both the follower and its engine must have installed the very policy compiled for this verified head.
+func (self *SidecarConfigFollower) approvalPolicyCurrent(state *ConfigState, local *AclLocalPolicy) bool {
+	engine, client := self.StandingPolicy()
+	if state == nil || local == nil || engine == nil || client == nil || client.Fork() != nil {
+		return false
+	}
+	acl := self.AclFollower()
+	if acl == nil || acl.args == nil || acl.args.Engine != engine {
+		return false
+	}
+	current, _ := acl.localForState(state)
+	installed := engine.installed.Load()
+	return current == local && installed != nil && installed.local == local && installed.state != nil &&
+		proto.Equal(installed.state.Pin(), state.Pin())
+}
+
+// The gate's approval states over one read of its standing client's verified state. While a new head installs,
+// the current rows can still take a person's decision. No local policy then admits an automatic decision.
+func (self *SidecarConfigFollower) ApprovalStates(client *ConfigClient) (ApprovalStates, error) {
+	if self == nil || client == nil || self.Client() != client || client.Fork() != nil {
+		return nil, ErrApprovalNoState
+	}
+	state := client.State()
+	if state == nil {
+		return nil, ErrApprovalNoState
+	}
+	local := self.AclLocal()
+	if !self.approvalPolicyCurrent(state, local) {
+		local = nil
+	}
+	states, err := NewConfigApprovalStates(state, false, local)
+	if err != nil {
+		return nil, err
+	}
+	if self.Client() != client || client.Fork() != nil {
+		return nil, ErrApprovalNoState
+	}
+	return states, nil
 }
 
 // This sidecar's auto_capable for memberId (AclState.AutoCapable) at its verified state and that state's time: whether

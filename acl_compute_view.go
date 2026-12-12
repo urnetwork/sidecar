@@ -72,11 +72,7 @@ func (self *Sidecar) computePolicy() (*ComputePolicyView, *AclLocalPolicy, error
 		return nil, nil, ErrComputePolicyUnread
 	}
 	view := NewComputePolicyView(local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
-	var current *AclLocalPolicy
-	if acl := follower.AclFollower(); acl != nil {
-		current, _ = acl.localForState(state)
-	}
-	if current != local {
+	if !follower.approvalPolicyCurrent(state, local) {
 		view.approvalPolicyHeld = true
 		return view, nil, nil
 	}
@@ -290,6 +286,7 @@ func (self *ComputePolicyView) ApprovalAutoAllowed(_ SidecarActionKind) bool {
 	return self.approvalAutoAllowed()
 }
 
+// The switch shared by the public boolean and the compatibility list of eligible kinds.
 func (self *ComputePolicyView) approvalAutoAllowed() bool {
 	return self != nil && !self.approvalPolicyHeld && self.block.approvalAutoAllowed()
 }

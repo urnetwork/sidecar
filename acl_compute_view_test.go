@@ -160,6 +160,8 @@ func TestComputePolicyApprovalSwitchAndEligibility(t *testing.T) {
 // Follow signed bases through the daemon and spend a signed channel-4 decision under each installed policy.
 func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 	net := newTestConfigNet(t)
+	phone := net.device("owner phone", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
 	settings := &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureComputePolicy)}
 	head, err := NewConfigHead(map[string][]byte{
 		ConfigHeadGenesisPath:         net.signedGenesis,
@@ -180,14 +182,39 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 		keyWaits:       NewMonitorValue(false),
 	}
 	core := newSidecarBase(nil, validSidecarSettings())
-	core.configFollower.Store(&SidecarConfigFollower{
-		sidecar: core, state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, aclFollower: acl,
-	})
+	follower := &SidecarConfigFollower{
+		sidecar: core, state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, aclFollower: acl, aclEngine: acl.args.Engine,
+	}
+	core.configFollower.Store(follower)
+	if states, err := follower.ApprovalStates(&ConfigClient{}); !errors.Is(err, ErrApprovalNoState) || states != nil {
+		t.Fatalf("approval states for another client: %v, %v", states, err)
+	}
+	client.startFork.Store(&ConfigForkError{N: net.n})
+	if states, err := follower.ApprovalStates(client); !errors.Is(err, ErrApprovalNoState) || states != nil {
+		t.Fatalf("approval states for a forked client: %v, %v", states, err)
+	}
+	client.startFork.Store(nil)
 	safety := (&SafetyComponent{sidecar: core}).AutoSources().Policy
 	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
 	env.sources.Policy = safety
 	kind := SidecarActionFetchUnlistedUrl
 	fetch := testComputeStored(t, kind)
+	// A transition must stop the previously spendable automatic decision immediately. The signed decision
+	// of the person's other device still spends under the new rows while their local detail is missing.
+	requirePerson := func(name string, automatic *StoredApprovalDecision) {
+		t.Helper()
+		states, err := follower.ApprovalStates(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := &SpendInput{Action: fetch, Spender: net.owner.sidecarId, Now: time.UnixMilli(net.timeMs)}
+		testSpendExpect(t, name, Spendable(automatic, input, states, nil), SpendRefusalEvidence)
+		body := testSpendDecisionBody(fetch, NewId(), net.ownerMemberId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE,
+			net.owner.sidecarId, client.State().Pin(), net.timeMs+testConfigHourMs)
+		person := testSpendParse(t, testSpendSignedBy(t, phone.sidecarId, phone.key, body))
+		testSpendExpect(t, name, Spendable(person, input, states, nil), "")
+	}
+	var previousAllow *StoredApprovalDecision
 	for _, step := range []struct {
 		policy string
 		record string
@@ -201,7 +228,10 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 		{policy: `{"evidenceDefault":["device"],"compute":{"approvals":{"auto":true}}}`, want: true},
 		{policy: `{"compute":{"approvals":{"auto":false}}}`},
 	} {
-		for _, file := range []struct{ path, source string }{{ConfigHeadComputePath, step.record}, {ConfigHeadPolicyPath, step.policy}} {
+		for _, file := range []struct{ path, source string }{
+			{path: ConfigHeadComputePath, source: step.record},
+			{path: ConfigHeadPolicyPath, source: step.policy},
+		} {
 			var data []byte
 			if file.source != "" {
 				data = []byte(file.source)
@@ -211,7 +241,11 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		head, err = head.WithFold([]ConfigFoldRecord{testConfigRecordAt(net.entries, net.n)}, net.n)
+		records := []ConfigFoldRecord{}
+		for n := head.FoldedThrough() + 1; n <= net.n; n += 1 {
+			records = append(records, testConfigRecordAt(net.entries, n))
+		}
+		head, err = head.WithFold(records, net.n)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -240,11 +274,17 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 		if allowed, err := core.ApprovalAutoAllowed(kind, fetch.Action); allowed || err == nil || safety.ApprovalAutoAllowed(kind) {
 			t.Errorf("config %d used the previous policy before installation", version)
 		}
+		if previousAllow != nil && !step.want {
+			requirePerson("a deny has replaced the installed allow", previousAllow)
+		}
 		local, protected, err := acl.compileLocal(digest)
 		if err != nil {
 			t.Fatal(err)
 		}
 		acl.local.Store(&aclFollowerLocal{headSha256: digest, local: local, head: protected})
+		if previousAllow != nil && !step.want {
+			requirePerson("a deny has compiled but has yet to install", previousAllow)
+		}
 		if !acl.installWithLock(client.State()) {
 			t.Fatalf("config %d did not install", version)
 		}
@@ -279,7 +319,7 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 				t.Errorf("config %d: verdict %+v, want %v", version, verdict, want)
 			}
 		}
-		states, err := NewConfigApprovalStates(client.State(), false, local)
+		states, err := follower.ApprovalStates(client)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -291,6 +331,18 @@ func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
 			want = SpendRefusalEvidence
 		}
 		testSpendExpect(t, step.policy+step.record, Spendable(decision, input, states, nil), want)
+		if step.want {
+			previousAllow = decision
+			other := *local
+			acl.localInstalled.Set(&other)
+			requirePerson("a distinct local policy with the same values", decision)
+			acl.localInstalled.Set(local)
+		} else {
+			if previousAllow != nil {
+				requirePerson("the deny is installed", previousAllow)
+			}
+			previousAllow = nil
+		}
 	}
 }
 
