@@ -10,8 +10,8 @@ option go_package = "github.com/urnetwork/sidecar/protocol/bridge";
 message Signed {
   bytes body = 1;
   bytes signer_id = 2;            // a recovery key's statement (§7.9): the member_id it stands for
-  bytes key_id = 3;               // a recovery key's statement: the Ed25519 public key itself, which rows
-                                  // hold only as a hash, so the statement carries it (VerifyRecoverySigned)
+  bytes key_id = 3;               // a recovery key's statement: the key's hash, which rows hold, the key
+                                  // itself riding in public_key (VerifyRecoverySigned)
   bytes signature = 4;
   WebAuthnEvidence webauthn = 5;  // a presence key's evidence: for Signed's own signature by a
                                   // webauthn-es256 key, or, key_id set, §7.9's presence

@@ -1243,9 +1243,6 @@ var testOwner821Fields = []struct {
 	current string
 	track   string
 }{
-	{"RecoveryBind", testFenceField{name: "signing_key_sha256", number: 4, typeName: "bytes"}, "ed25519_public_key_sha256", "sig-switch-recovery"},
-	{"RecoveryBindBody", testFenceField{name: "signing_public_key", number: 2, typeName: "bytes"}, "ed25519_public_key", "sig-switch-recovery"},
-	{"RecoveryRebind", testFenceField{name: "signing_key_sha256", number: 4, typeName: "bytes"}, "ed25519_public_key_sha256", "sig-switch-recovery"},
 	{"Hello", testFenceField{name: "session_proof", number: 8, typeName: "bytes"}, "", "sig-session-proof"},
 	{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
 	{"LogSettingsBody", testFenceField{name: "note_mldsa_public_key", number: 7, typeName: "bytes"}, "", "sig-record-note"},
