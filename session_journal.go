@@ -701,6 +701,23 @@ func (self *SessionJournal) restoreRecordedWorkNode(runId Id, key string, record
 // Checks the writer's durable local queue before reading the verified vault.
 // A missing or pruned body cannot prove a prepared work node was committed.
 func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, recorded *sessionRecordedNode) (bool, error) {
+	return self.findRecordedSessionNode(ctx, runId,
+		func(_ *protocol.RecordHeader, node *protocol.SessionEntryBody) (bool, error) {
+			if !bytes.Equal(node.GetNodeId(), recorded.NodeId[:]) {
+				return false, nil
+			}
+			if !recorded.matches(node) {
+				return false, ErrRecordChainCorrupt
+			}
+			return true, nil
+		}, recorded.checkVaultNode, "session_journal.work_check.after_pending")
+}
+
+// Checks the writer's authenticated pending entries and one complete verified
+// vault view. A negative result requires an unchanged writer and vault snapshot.
+func (self *SidecarRecord) findRecordedSessionNode(ctx context.Context, runId Id,
+	pendingMatch func(*protocol.RecordHeader, *protocol.SessionEntryBody) (bool, error),
+	vaultMatch func(*SessionRunView, Id) (bool, error), pendingBarrier string) (bool, error) {
 	reader := self.SessionReader()
 	vaultId, err := reader.VaultId()
 	if err != nil {
@@ -741,19 +758,18 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 		if err != nil {
 			return false, err
 		}
-		if bytes.Equal(node.GetNodeId(), recorded.NodeId[:]) {
-			if !recorded.matches(node) {
-				return false, ErrRecordChainCorrupt
-			}
-			return true, nil
+		if found, err := pendingMatch(header.Header, node); found || err != nil {
+			return found, err
 		}
 	}
-	testHookBarrier("session_journal.work_check.after_pending", runId.String())
+	if pendingBarrier != "" {
+		testHookBarrier(pendingBarrier, runId.String())
+	}
 	view, err := reader.Open(ctx, vaultId, runId)
 	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
 		return false, err
 	}
-	if found, err := recorded.checkVaultNode(view, self.writer.sidecarId); found || err != nil {
+	if found, err := vaultMatch(view, self.writer.sidecarId); found || err != nil {
 		return found, err
 	}
 	// Sync can succeed with a head it has not verified yet. Confirm absence
@@ -766,7 +782,7 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 	if err != nil && !errors.Is(err, ErrSessionRunUnknown) {
 		return false, err
 	}
-	if found, err := recorded.checkVaultNode(view, self.writer.sidecarId); found || err != nil {
+	if found, err := vaultMatch(view, self.writer.sidecarId); found || err != nil {
 		return found, err
 	}
 	endRevision, complete := reader.record.reader.workProofRevision(vaultId)

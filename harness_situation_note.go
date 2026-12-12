@@ -1,0 +1,246 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// Captures the native fields ready for the trusted situation note (DESIGN-COMPUTE §33.8). The future
+// prompt caller must supply the selected model's exact token counter before it can use rendered text.
+
+package sidecar
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+const (
+	harnessSituationNoteMaxTokens = 400
+	harnessSituationNoteMaxBytes  = 400
+)
+
+// A copy scoped to one live native run and agent. Only values eligible for the trusted note are held.
+type harnessSituationSnapshot struct {
+	agentId              Id
+	runId                Id
+	at                   time.Time
+	profile              HarnessProfile
+	deviceLabel          string
+	deviceScope          *harnessSituationDeviceScope
+	work                 *harnessSituationWork
+	waitingQuestionCount int
+	worktreeLines        []string
+}
+
+// Counts from the current committed Work plan. Reported items include named lists and unitless batches.
+type harnessSituationWork struct {
+	openStepCount int
+	openItemCount int64
+}
+
+// Reads one agent's current situation. The optional label comes from the native network's cached verified config.
+func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id) *harnessSituationSnapshot {
+	if ctx.Err() != nil || agentId == (Id{}) || runId == (Id{}) {
+		return nil
+	}
+	agent, err := self.workAgent(agentId, runId)
+	if err != nil || agent.profile != HarnessProfileLocal {
+		return nil
+	}
+	at := self.clock.Now()
+	if at.IsZero() {
+		return nil
+	}
+
+	snapshot := &harnessSituationSnapshot{
+		agentId: agentId,
+		runId:   runId,
+		at:      at,
+		profile: agent.profile,
+		work:    agent.run.situationWork(),
+	}
+	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
+		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at, self.clock)
+	}
+	if self.questions != nil {
+		// One live Ask card can hold several individual questions.
+		if pending := self.PendingQuestions(agentId, runId); len(pending) == 1 {
+			snapshot.waitingQuestionCount = len(pending[0].Questions)
+		}
+	}
+	current, err := self.workAgent(agentId, runId)
+	if err != nil || current != agent || ctx.Err() != nil {
+		return nil
+	}
+	return snapshot
+}
+
+// The installed authority, device generation and verified configuration that vouched for a device label.
+type harnessSituationDeviceScope struct {
+	sidecar          *Sidecar
+	clock            Clock
+	authority        *ConfigAuthority
+	authorityChanges uint64
+	identity         *SidecarIdentity
+	state            *ConfigState
+	head             *ConfigHead
+}
+
+// Resolves just the current identity's label and the evidence needed to check it again after counting.
+func (self *Sidecar) situationDeviceLabel(at time.Time, clock Clock) (string, *harnessSituationDeviceScope) {
+	identity := self.Identity()
+	if identity == nil || identity.SidecarId == (Id{}) || identity.NetworkId == (Id{}) {
+		return "", nil
+	}
+	authority, changes := func() (*ConfigAuthority, uint64) {
+		self.authorities.stateLock.Lock()
+		defer self.authorities.stateLock.Unlock()
+		authority, _ := self.authorities.authority.(*ConfigAuthority)
+		return authority, self.authorities.changes
+	}()
+	if authority == nil || authority.client == nil {
+		return "", nil
+	}
+	state, head, ok := self.computeConfigHead()
+	if !ok || state.NetworkId() != identity.NetworkId {
+		return "", nil
+	}
+	if _, ok := state.standingSidecar(identity.SidecarId, at.UnixMilli()); !ok {
+		return "", nil
+	}
+	table, err := head.Names()
+	if err != nil {
+		return "", nil
+	}
+	sidecarIds := state.SidecarIds()
+	rows := make([]*bridge.SidecarRow, 0, len(sidecarIds))
+	for _, sidecarId := range sidecarIds {
+		rows = append(rows, state.SidecarRow(sidecarId))
+	}
+	labels, err := ConfigNames(table, rows, state.TeamScopeLabels())
+	if err != nil {
+		return "", nil
+	}
+	scope := &harnessSituationDeviceScope{
+		sidecar: self, clock: clock, authority: authority, authorityChanges: changes,
+		identity: identity, state: state, head: head,
+	}
+	label := labels[identity.SidecarId]
+	if label == "" || !scope.current() {
+		return "", nil
+	}
+	return label, scope
+}
+
+// Checks the exact device, its standing and the installed authority after observing the cached head and fresh time.
+func (self *harnessSituationDeviceScope) current() bool {
+	if !self.authorityCurrent() {
+		return false
+	}
+	client := self.authority.client
+	localHead := client.localHead.Load()
+	state, head, ok := self.sidecar.computeConfigHead()
+	if !ok || state != self.state || head != self.head {
+		return false
+	}
+	now := self.clock.Now()
+	if now.IsZero() || client.Fork() != nil || client.State() != state || client.localHead.Load() != localHead {
+		return false
+	}
+	current, held := self.sidecar.Identity(), self.identity
+	_, standing := state.standingSidecar(held.SidecarId, now.UnixMilli())
+	return current != nil && current.SidecarId == held.SidecarId && current.NetworkId == held.NetworkId &&
+		current.ClientId == held.ClientId && current.Generation == held.Generation && standing && self.authorityCurrent()
+}
+
+// Checks the installation generation as well as the pointer, since an authority can be installed again.
+func (self *harnessSituationDeviceScope) authorityCurrent() bool {
+	authorities := &self.sidecar.authorities
+	authorities.stateLock.Lock()
+	defer authorities.stateLock.Unlock()
+	return authorities.authority == self.authority && authorities.changes == self.authorityChanges
+}
+
+// Copies reported open counts from the current committed plan under the Work lock.
+func (self *HarnessRun) situationWork() *harnessSituationWork {
+	work := &self.work
+	work.stateLock.Lock()
+	defer work.stateLock.Unlock()
+	if work.revision == 0 || work.current == nil {
+		return nil
+	}
+	snapshot := &harnessSituationWork{}
+	for _, current := range work.current.steps {
+		state := current.step.State
+		if state.finished() {
+			continue
+		}
+		if state != AgentWorkTodo && state != AgentWorkDoing && state != AgentWorkBlocked {
+			return nil
+		}
+		snapshot.openStepCount += 1
+
+		var openItemCount int64
+		if current.items != nil {
+			items := current.items.summaryWithLock(0)
+			finished := items.Counts.Done + items.Counts.Failed + items.Counts.Skipped
+			if finished < 0 || items.Known < finished {
+				return nil
+			}
+			openItemCount = int64(items.Total - finished)
+		} else if count := current.step.Count; count != nil && count.Unit == "" {
+			if count.Done < 0 || count.Total < count.Done {
+				return nil
+			}
+			openItemCount = count.Total - count.Done
+		}
+		if math.MaxInt64-openItemCount < snapshot.openItemCount {
+			return nil
+		}
+		snapshot.openItemCount += openItemCount
+	}
+	return snapshot
+}
+
+// Renders only for the captured run and agent. The byte cap bounds the formatter independently of the
+// model. The selected model's local counter must count the whole text. Zero or an error withholds it.
+func (self *harnessSituationSnapshot) render(agentId Id, runId Id, countTokens func(string) (int64, error)) string {
+	if self == nil || agentId == (Id{}) || runId == (Id{}) || agentId != self.agentId || runId != self.runId ||
+		self.profile != HarnessProfileLocal || self.at.IsZero() || countTokens == nil {
+		return ""
+	}
+	at, err := self.at.Truncate(time.Second).MarshalText()
+	if err != nil {
+		return ""
+	}
+	lines := []string{"Situation", "Local time " + string(at), "Profile " + string(self.profile)}
+	var deviceScope *harnessSituationDeviceScope
+	if label := self.deviceLabel; 0 < len(label) && len(label) <= 63 && isDnsLowerBytes(label, "-") &&
+		label[0] != '-' && label[len(label)-1] != '-' {
+		lines = append(lines, "Device "+label)
+		deviceScope = self.deviceScope
+	}
+	if work := self.work; work != nil && 0 <= work.openStepCount && 0 <= work.openItemCount {
+		lines = append(lines, fmt.Sprintf("Open steps %d\nOpen reported items %d", work.openStepCount, work.openItemCount))
+	}
+	if count := self.waitingQuestionCount; 0 < count {
+		lines = append(lines, fmt.Sprintf("Waiting questions %d", count))
+	}
+	note := strings.Join(lines, "\n")
+	if harnessSituationNoteMaxBytes < len(note) {
+		return ""
+	}
+	for _, line := range self.worktreeLines {
+		if len(note)+1+len(line) <= harnessSituationNoteMaxBytes {
+			note += "\n" + line
+		}
+	}
+	if count, err := countTokens(note); err != nil || count <= 0 || harnessSituationNoteMaxTokens < count {
+		return ""
+	}
+	if deviceScope != nil && !deviceScope.current() {
+		return ""
+	}
+	return note
+}

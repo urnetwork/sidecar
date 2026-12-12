@@ -179,7 +179,10 @@ type safetyRunState struct {
 	// the person's own words, oldest first, and their bytes
 	personWords          []string
 	personWordsByteCount int
-	pendingCount         int
+	// The last question whose words were applied, in journal prompt and call order.
+	questionPromptOrder uint64
+	questionCallOrder   int
+	pendingCount        int
 	// the restore rule read again every input the record names as having tainted the run before this process saw it
 	// (Restored)
 	restored bool
@@ -419,6 +422,34 @@ func (self *SafetyInputs) PersonWords(runId Id, text string) {
 	if state == nil {
 		return
 	}
+	self.personWordsWithLock(state, text)
+}
+
+// Applies only words the person typed, in durable prompt and call order. The
+// cursor keeps a reopened question from reintroducing any evicted words.
+func (self *SafetyInputs) questionPersonWords(runId Id, prompt uint64, call int, texts []string) {
+	if len(texts) == 0 {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return
+	}
+	state := self.stateWithLock(runId)
+	if state == nil || prompt < state.questionPromptOrder || prompt == state.questionPromptOrder && call <= state.questionCallOrder {
+		return
+	}
+	state.questionPromptOrder, state.questionCallOrder = prompt, call
+	for _, text := range texts {
+		if text != "" && len(text) <= self.settings.RunPersonWordsMaxByteCount {
+			self.personWordsWithLock(state, text)
+		}
+	}
+}
+
+// Keeps the newest person text within the run's byte budget. The caller holds the state lock.
+func (self *SafetyInputs) personWordsWithLock(state *safetyRunState, text string) {
 	state.personWords = append(state.personWords, text)
 	state.personWordsByteCount += len(text)
 	for self.settings.RunPersonWordsMaxByteCount < state.personWordsByteCount {
