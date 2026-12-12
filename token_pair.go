@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // The two-key JWS of api's tokens (§7.8, D-TEAM-43; owner decision 821's answer 3), as sidecar's own readers check
 // it: the TLS front's edge-login ID tokens (tls_edge_login.go), the visitors' charge grants (tls_charge_grant.go), and,
 // through the host's check, the rev/ objects (config_rev.go). server/oauth signs them (keys.go's signingMethodPair);
@@ -29,8 +31,6 @@ import (
 
 // Identifiers of the format.
 const (
-	// The protected alg of every token a pair signs.
-	TokenPairAlg = "PS256+ML-DSA-65"
 	// The jwk alg of an ML-DSA-65 key (draft-ietf-cose-dilithium), which a pair's thumbprint hashes.
 	tokenPairMlDsaAlg = "ML-DSA-65"
 	// The pair's RSA modulus.

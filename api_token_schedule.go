@@ -23,6 +23,9 @@ import (
 	"time"
 )
 
+// TokenPairAlg is the protected algorithm for tokens signed by the api's RSA-PSS and ML-DSA-65 key pair.
+const TokenPairAlg = "PS256+ML-DSA-65"
+
 // The algorithms the JWT module sdk uses registers (golang-jwt v5), whose unverified parse fails a token naming any
 // other, so a draw falls back to the token's whole text alike in both. The pair's alg is connect's registration there
 // (connect/jwt_pair.go): api signs every admin_refused client's tokens with it, this sidecar's own among them (§7.8).
