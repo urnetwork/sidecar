@@ -30,21 +30,24 @@ var (
 )
 
 // Takes ownership of the provider's body. Its Close must unblock a concurrent Read. The caller supplies the pinned
-// codec's wire format and a positive byte limit for a frame with its delimiters. The caller owns the destination
-// stream and must bound stalled writes and flushes with a downstream deadline or interruption mechanism before
-// joining its writer. Clean EOF leaves the stream open for settlement.
+// codec's wire format and a positive byte limit for a frame with its delimiters. Only a stream opened with the
+// downstream write bound can accept a provider body. Clean EOF leaves the stream open for settlement.
 func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.ReadCloser, wireFormat computeInferSseWireFormat, maxFrameByteCount int) error {
 	if body == nil {
 		return errors.New("missing provider inference stream body")
 	}
 	var validationError error
 	switch {
-	case stream == nil || stream.request == nil:
+	case stream == nil || stream.request == nil || stream.request.writer == nil:
 		validationError = ErrComputeStreamEnded
 	case wireFormat != computeInferChutesSseLf:
 		validationError = errComputeInferSseUnsupported
 	case maxFrameByteCount <= 0:
 		validationError = errors.New("provider SSE frame byte limit must be positive")
+	default:
+		if _, ok := stream.request.writer.ResponseWriter.(*computeInferWriter); !ok {
+			validationError = errComputeInferWriterUnsupported
+		}
 	}
 	if validationError != nil {
 		body.Close()

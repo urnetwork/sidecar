@@ -14,6 +14,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -68,20 +69,26 @@ func (self *computeInferRelayTestWriter) FlushError() error {
 	return nil
 }
 
-// Opens a stream with keepalives disabled, on the ordinary stream constructor and writer.
-func openComputeInferRelayTestStream(t *testing.T, ctx context.Context, writer http.ResponseWriter) *ComputeStream {
-	t.Helper()
-	request := &ComputeRequest{
+// The inference route with keepalives disabled unless the test sets their interval.
+func newComputeInferRelayTestRequest(ctx context.Context, writer http.ResponseWriter) *ComputeRequest {
+	return &ComputeRequest{
 		engine: &ComputeEngine{
 			clock:    sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
-			settings: &ComputeEngineSettings{},
+			settings: &ComputeEngineSettings{DrainEndTimeout: 5 * time.Second},
 			metrics:  newComputeMetrics(sidecartest.NewFakeMetrics(nil)),
+			log:      sidecar.NewNoopLogger(),
 		},
 		route:  &ComputeRoute{Name: ComputeRouteInfer, Streams: true},
 		writer: &computeResponseWriter{ResponseWriter: writer},
 		Ctx:    ctx,
 	}
-	stream, ok := request.Stream()
+}
+
+// Opens a bounded stream using an in-memory downstream that accepts deadline changes.
+func openComputeInferRelayTestStream(t *testing.T, ctx context.Context, writer http.ResponseWriter) *ComputeStream {
+	t.Helper()
+	request := newComputeInferRelayTestRequest(ctx, &computeInferTestDeadlineWriter{ResponseWriter: writer})
+	stream, ok := openComputeInferStream(request)
 	if !ok {
 		t.Fatal("could not open the test stream")
 	}
