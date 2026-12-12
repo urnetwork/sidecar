@@ -510,7 +510,9 @@ func (self *EvsConfigHeadReader) readWithTurn(ctx context.Context, version uint6
 	}
 
 	// pinned before anything it backs is opened, with the walk from the replay, judged against the pin as it stands
-	// now: a version another call of the client raised it past stands where that raise's walk places it
+	// now: a version another call of the client raised it past stands where that raise's walk places it.
+	// The pin records authenticated history. As with a missing payload, a later scratch read failure
+	// withholds the head and drops the replay. A retry must place a fresh log on the durable pin.
 	pinVersion := version
 	if pinned && version <= pin.Version {
 		pinVersion = pin.Version
