@@ -78,14 +78,25 @@ func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since 
 		_, err := writer.Write(data)
 		return err
 	}
+	gap, err := self.visitLogPages(ctx, repoId, refId, since, limits, mode, write)
+	if err != nil || gap {
+		return nil, gap, err
+	}
+	blob, err := writer.Blob()
+	return blob, false, err
+}
+
+// Fetch a range without deciding its signatures until the whole range fits. A full-result head
+// keeps its received wire slices. Private readers write the same rows to sealed scratch.
+func (self *EvsClient) visitLogPages(ctx context.Context, repoId Id, refId Id, since uint64, limits evsLogPageLimits, mode evsLogReadMode, visit func(*protocol.EvsReadStatement) error) (bool, error) {
 	expected := since
 	for since <= limits.through {
 		if limits.remaining != nil && *limits.remaining <= 0 {
-			return nil, true, nil
+			return true, nil
 		}
 		reply, gap, err := self.http.logPage(ctx, repoId, refId, since, limits)
 		if err != nil || gap {
-			return nil, gap, err
+			return gap, err
 		}
 		page := reply.GetStatements()
 		if len(page) == 0 {
@@ -93,10 +104,10 @@ func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since 
 		}
 		for _, statement := range page {
 			if mode == evsLogConfig && statement.GetVersion() != expected {
-				return nil, false, fmt.Errorf("%w: the log holds version %d where %d was due", ErrEvsChainBroken, statement.GetVersion(), expected)
+				return false, fmt.Errorf("%w: the log holds version %d where %d was due", ErrEvsChainBroken, statement.GetVersion(), expected)
 			}
-			if err := write(statement); err != nil {
-				return nil, false, err
+			if err := visit(statement); err != nil {
+				return false, err
 			}
 			expected++
 		}
@@ -109,19 +120,25 @@ func (self *EvsClient) spoolLog(ctx context.Context, repoId Id, refId Id, since 
 			next = end + 1
 		}
 		if next <= since {
-			return nil, false, fmt.Errorf("%w: a log page that does not move forward", ErrEvsReplyInvalid)
+			return false, fmt.Errorf("%w: a log page that does not move forward", ErrEvsReplyInvalid)
 		}
 		since = next
 	}
-	blob, err := writer.Blob()
-	return blob, false, err
+	return false, nil
 }
 
-// One sequential pass over a transcript. The version is carried explicitly so a skipped, duplicated
-// or reordered version reaches exactly the same verifier as an in-memory reply.
+// One sequential pass over the wire slices of a complete head or a private sealed transcript.
+// Each version still reaches the verifier explicitly, including duplicates and out-of-order rows.
 type evsLogCursor struct {
+	held   []*protocol.EvsReadStatement
 	reader *BlobReader
 	left   int64
+}
+
+// A public head already owes the caller every received statement. Preserve the original slices.
+func (self *evsLogCursor) keep(statement *protocol.EvsReadStatement) error {
+	self.held = append(self.held, statement)
+	return nil
 }
 
 // Starts at the first statement. Close the reader at the end of the pass, including early returns.
@@ -133,6 +150,12 @@ func newEvsLogCursor(blob *Blob) *evsLogCursor {
 func (self *evsLogCursor) next(ctx context.Context) (*protocol.EvsReadStatement, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if 0 < len(self.held) {
+		read := self.held[0]
+		self.held[0] = nil
+		self.held = self.held[1:]
+		return read, nil
 	}
 	if self.left == 0 {
 		return nil, nil

@@ -818,17 +818,28 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 	}
 	if read.Behind != 0 || read.FromVersion+uint64(len(read.Statements)) < head.GetVersion() {
 		// the window does not reach back to the pin: page the log from the pin, as far as the budget goes
-		paged, gap, err := self.pageLog(ctx, read, byteCount)
+		input.ctx, input.fromVersion = ctx, read.FromVersion
+		var gap bool
+		if retain == evsKeepEnvelopes {
+			// This walk returns every envelope. Reuse its wire bytes without requiring scratch.
+			input.cursor = &evsLogCursor{}
+			limits := self.headLogLimits(read, byteCount)
+			gap, err = self.client.visitLogPages(ctx, read.RepoId, read.RefId, read.FromVersion+1, limits, evsLogHead, input.cursor.keep)
+		} else {
+			var paged *Blob
+			paged, gap, err = self.pageLog(ctx, read, byteCount)
+			if paged != nil {
+				defer self.client.closeLogTranscript(paged)
+				input.cursor = newEvsLogCursor(paged)
+				defer input.cursor.reader.Close()
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		if gap {
 			return self.judgeHead(self.gapHead(ctx, verified, read, retain, wireVersion))
 		}
-		defer self.client.closeLogTranscript(paged)
-		cursor := newEvsLogCursor(paged)
-		defer cursor.reader.Close()
-		input.cursor, input.ctx, input.fromVersion = cursor, ctx, read.FromVersion
 	}
 	if byteCount > self.client.settings.CatchUpByteCount {
 		return self.judgeHead(self.gapHead(ctx, verified, read, retain, wireVersion))
@@ -1044,11 +1055,16 @@ func evsSignerOf(statementBytes []byte) *Id {
 	return &signerId
 }
 
-// GET .../log?ref=&since= pages from the read's pin, at most the catch-up budget less what the read already carried,
-// kept in sealed scratch. walkInput follows it with the read's own window. A gap discards the transcript.
-func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentByteCount int64) (*Blob, bool, error) {
+// Both head readers use the catch-up budget less what the read already carried.
+func (self *EvsVerifier) headLogLimits(read *EvsHeadRead, spentByteCount int64) evsLogPageLimits {
 	remaining := self.client.settings.CatchUpByteCount - spentByteCount
-	limits := evsLogPageLimits{through: read.Head.GetVersion(), remaining: &remaining}
+	return evsLogPageLimits{through: read.Head.GetVersion(), remaining: &remaining}
+}
+
+// A private head's GET .../log pages from the pin, in sealed scratch. walkInput follows the
+// transcript with the read's own window. A gap discards the transcript.
+func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentByteCount int64) (*Blob, bool, error) {
+	limits := self.headLogLimits(read, spentByteCount)
 	return self.client.spoolLog(ctx, read.RepoId, read.RefId, read.FromVersion+1, limits, evsLogHead)
 }
 

@@ -435,6 +435,19 @@ func TestEvsLogTranscriptPublicResultsWithoutScratch(t *testing.T) {
 			t.Fatalf("changed public statement at %d", held.Version)
 		}
 	}
+	read := &EvsHeadRead{
+		RepoId: world.repoId, RefId: world.refId, Head: world.headSummaryWithLock(), FromChain: start, Behind: 1,
+		Statements: []*protocol.EvsReadStatement{{Version: version, Statement: world.commits[version-1].statement}},
+	}
+	full, err := client.verifier.VerifyHead(t.Context(), read)
+	if err != nil || full.Gap || len(full.Statements) != len(walked) || blocked.attempts != 0 {
+		t.Fatalf("head, %d scratch attempts, error %v", blocked.attempts, err)
+	}
+	for i, held := range full.Statements {
+		if !bytes.Equal(held.Statement.Bytes, walked[i].Statement.Bytes) || held.Statement.Verify(world.signer.publicKey()) != nil {
+			t.Fatalf("changed head statement at %d", held.Version)
+		}
+	}
 	through := &protocol.RefHead{RepoId: world.repoId.Bytes(), RefId: world.refId.Bytes(), Version: version, Chain: chain[:]}
 	if result, err := client.CatchUpRef(t.Context(), through); result != HeadCheckCatchUpUnserved ||
 		!errors.Is(err, ErrSidecarStoreFailed) || blocked.attempts == 0 {
