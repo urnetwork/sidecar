@@ -51,7 +51,8 @@ var urBridgeResolverUpstream func(routed func(address netip.Addr) bool) device.B
 // device.Bridge as the component's sink: each call through, a log run converted to the posture's, and the decision
 // read off what the bridge adopted.
 type urBridgeSink struct {
-	bridge *device.Bridge
+	bridge           *device.Bridge
+	aclReachRefusals func(version uint64, sidecars []sidecar.Id, pending bool)
 }
 
 var (
@@ -76,6 +77,18 @@ func (self *urBridgeSink) SetPending(pending *bridge.Pending) error {
 
 func (self *urBridgeSink) SetState(state *bridge.BridgeState, log *sidecar.BridgeStateLog) error {
 	return self.bridge.SetState(state, urPostureLog(log))
+}
+
+// Narrows the device's installed bridge while a new generation verifies its paired reach.
+func (self *urBridgeSink) SetLocalReachRefusals(version uint64, sidecars []sidecar.Id, pending bool) {
+	ids := make([]connect.Id, 0, len(sidecars))
+	for _, sidecarId := range sidecars {
+		ids = append(ids, connect.Id(sidecarId))
+	}
+	self.bridge.SetLocalReachRefusals(version, ids, pending)
+	if self.aclReachRefusals != nil {
+		self.aclReachRefusals(version, sidecars, pending)
+	}
 }
 
 func (self *urBridgeSink) ApplyDeltas(log *sidecar.BridgeStateLog) error {
@@ -154,6 +167,8 @@ type urBridgeWireArgs struct {
 	// Takes the subnet routes in force each compile answers, for the follower's acl engine (owner decision 575). Nil
 	// for none.
 	ServedRoutes func(servedRoutes *sidecar.AclServedRoutes)
+	// Narrows the same advertiser projections while paired reach is being reverified.
+	AclReachRefusals func(version uint64, sidecars []sidecar.Id, pending bool)
 	// The instance's state directory: the posture's store is bridge/<network_id> under it.
 	StateDirectory  string
 	DaemonListeners func() []string
@@ -220,6 +235,7 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		DaemonListeners: args.DaemonListeners,
 		// the implicit listeners rule admits tagged sources only while the network's acknowledgment stands
 		ListenersNetworkAck: args.Sidecar.ListenersNetworkAck,
+		Pairing:             args.Sidecar,
 		Log:                 args.Log,
 		OnAttach:            self.attach,
 		Reach:               self.noteReach,
@@ -232,7 +248,7 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		cancel()
 		return nil, err
 	}
-	if err := self.component.SetDeviceRole(&urBridgeSink{bridge: self.bridge}); err != nil {
+	if err := self.component.SetDeviceRole(&urBridgeSink{bridge: self.bridge, aclReachRefusals: args.AclReachRefusals}); err != nil {
 		self.close()
 		return nil, err
 	}

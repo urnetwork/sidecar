@@ -1,12 +1,13 @@
 //go:build !sidecar_http
 
 // RECORD-M10-02's cards and repo files on sidecartest's fakes, signed for real so every reader verifies them: a card
-// written, folded and stored at 2 KiB steps; its caps on both sides, a 17th item and 16,189 B refused, 16,188 B taken
-// (QD-858); its file read to 16 KiB and no further, which 16 items at the items' cap fit with seq, the position and
-// written_millis at their widest; FS-84's card cases, a card signed or pushed by another sidecar, one whose seq is not above the last or whose pin is
-// out of range, one by a parked or suspended signer, and removals by another member, by a directory admin and after a
-// revocation; and FS-101's r/ cases, a pin over 4,096 positions before its push's, a removed admin's and a
-// non-admin's version, and a removed admin's push at an idle cards ref's older pin.
+// written, folded and stored at 2 KiB steps; its caps on both sides, a 17th item and 12,801 B refused, 12,800 B taken
+// (§16.11 under owner decision 821); its file read to 16 KiB and no further, which 16 items at the items' cap fit with
+// seq, the position and written_millis at their widest; FS-84's card cases, a card signed or pushed by another sidecar,
+// one whose seq is not above the last or whose pin is out of range, one by a parked or suspended signer, and removals
+// by another member, by a directory admin and after a revocation; and FS-101's r/ cases, a pin over 4,096 positions
+// before its push's, a removed admin's and a non-admin's version, and a removed admin's push at an idle cards ref's
+// older pin.
 
 package sidecar_test
 
@@ -198,7 +199,8 @@ func testCardRunsOfByteCount(t *testing.T, writerId sidecar.Id, memberId *sideca
 }
 
 // A member device writes its card, a worker item and two runs; a reader folds them from the card, at the card's pin;
-// one run and two store at one 2 KiB step, twelve at more.
+// one run and two store at two 2 KiB steps, the identity key's 3,373-byte double signature among them (owner decision
+// 821), twelve at more.
 func TestDirectoryCardWrittenFoldedAndPadded(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
 	memberId := sidecar.NewId()
@@ -265,20 +267,20 @@ func TestDirectoryCardWrittenFoldedAndPadded(t *testing.T) {
 
 	one := device.writeCard(t, first)
 	two := device.writeCard(t, first, second)
-	if one.StoredByteCount != 2048 || two.StoredByteCount != 2048 {
+	if one.StoredByteCount != 4096 || two.StoredByteCount != 4096 {
 		t.Errorf("one run stored at %d B, two at %d", one.StoredByteCount, two.StoredByteCount)
 	}
 	runs := []*protocol.Announcement{}
 	for index := range 12 {
 		runs = append(runs, testRunItem(writer.sidecarId, &memberId, sidecar.NewId(), uint64(index+1), now))
 	}
-	if twelve := device.writeCard(t, runs...); twelve.StoredByteCount <= 2048 || twelve.StoredByteCount%2048 != 0 {
+	if twelve := device.writeCard(t, runs...); twelve.StoredByteCount <= 4096 || twelve.StoredByteCount%2048 != 0 {
 		t.Errorf("twelve runs stored at %d B", twelve.StoredByteCount)
 	}
 }
 
-// A writer refuses a 17th item, a second worker item and items past 16,188 B, signing nothing; a reader ignores a card
-// of 17 items or of 16,189 B of items with over_cap, keeps showing the card it took last, and takes 16,188 B.
+// A writer refuses a 17th item, a second worker item and items past 12,800 B, signing nothing; a reader ignores a card
+// of 17 items or of 12,801 B of items with over_cap, keeps showing the card it took last, and takes 12,800 B.
 func TestDirectoryCardCaps(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
 	memberId := sidecar.NewId()
@@ -300,9 +302,9 @@ func TestDirectoryCardCaps(t *testing.T) {
 	if _, err := device.client.WriteCard(t.Context(), &sidecar.DirectoryCardWriteArgs{Items: workers}); !errors.Is(err, sidecar.ErrDirectoryCardOverCap) {
 		t.Errorf("a second worker item: %v", err)
 	}
-	past := testCardRunsOfByteCount(t, writer.sidecarId, &memberId, now, 1, 16189)
+	past := testCardRunsOfByteCount(t, writer.sidecarId, &memberId, now, 1, 12801)
 	if _, err := device.client.WriteCard(t.Context(), &sidecar.DirectoryCardWriteArgs{Items: past}); !errors.Is(err, sidecar.ErrDirectoryCardOverCap) {
-		t.Errorf("items of 16,189 B: %v", err)
+		t.Errorf("items of 12,801 B: %v", err)
 	}
 	if version := world.cardFileVersion(sidecar.DirectoryCardPath(writer.sidecarId)); version != 0 {
 		t.Fatalf("a refused card was put at version %d", version)
@@ -325,23 +327,24 @@ func TestDirectoryCardCaps(t *testing.T) {
 	world.putFile(writer.sidecarId, path, world.cardContent(writer, writer.sidecarId, 3, pin, past...), pin)
 	reader.mustSync(t)
 	if reader.alarmsNaming(sidecar.SidecarRecordAlarmOverCap, writer.sidecarId) != 2 {
-		t.Errorf("a card of 16,189 B: alarms %v", reader.alarmReasons())
+		t.Errorf("a card of 12,801 B: alarms %v", reader.alarmReasons())
 	}
-	at := testCardRunsOfByteCount(t, writer.sidecarId, &memberId, now, 1, 16188)
+	at := testCardRunsOfByteCount(t, writer.sidecarId, &memberId, now, 1, 12800)
 	world.putFile(writer.sidecarId, path, world.cardContent(writer, writer.sidecarId, 4, pin, at...), pin)
 	reader.mustSync(t)
 	if shown := testItemsOf(t, reader, writer.sidecarId); len(shown) != len(at) {
-		t.Errorf("a card of 16,188 B: %d of %d items shown, alarms %v", len(shown), len(at), reader.alarmReasons())
+		t.Errorf("a card of 12,800 B: %d of %d items shown, alarms %v", len(shown), len(at), reader.alarmReasons())
 	}
 }
 
-// A card of 16 items in exactly 16,188 B, the items' cap (QD-858), written and signed by the writer, fits 16 KiB, eight
-// steps, and a reader shows its items; one item byte more the writer refuses at the items' cap, putting nothing. At
-// the cap a card fits whatever its seq, position and written_millis: with all three at their widest varints its file
-// is exactly 16,384 B and decodes, and 16,189 B of items, which would be 16,385 B, is refused as a card. A card file
-// is read to 16 KiB and no further, by a bound of its own: under settings that raise the items' cap alone, to QD-834's
-// 16,192 B, a card of 16,385 B or of 16,388 B is refused though its items are within that cap, and a reader ignores a
-// file of 16,385 B with over_cap and goes on showing the card it took.
+// A card of 16 items in exactly 12,800 B, the items' cap (§16.11 under owner decision 821), written and signed by the
+// writer with the identity key's double signature, fits 16 KiB, eight steps, and a reader shows its items; one item
+// byte more the writer refuses at the items' cap, putting nothing. At the cap a card fits whatever its seq, position
+// and written_millis: with all three at their widest varints its file is 16,306 B and decodes, and 12,801 B of items is
+// refused as a card. A card file is read to 16 KiB and no further, by a bound of its own: under settings that raise
+// the items' cap alone, to 12,882 B, 12,878 B of items at their widest make a file of exactly 16,384 B, which decodes,
+// a card of 16,385 B or of 16,388 B is refused though its items are within that cap, and a reader ignores a file of
+// 16,385 B with over_cap and goes on showing the card it took.
 func TestDirectoryCardFileBound(t *testing.T) {
 	world := newTestDirectoryWorld(t, nil)
 	memberId := sidecar.NewId()
@@ -350,11 +353,11 @@ func TestDirectoryCardFileBound(t *testing.T) {
 	device := world.device(writer)
 	now := world.clock.Now().UnixMilli()
 	settings := sidecar.DefaultDirectoryCardSettings()
-	if settings.ItemsByteCount != 16188 || settings.CardFileByteCount != 16*1024 {
+	if settings.ItemsByteCount != 12800 || settings.CardFileByteCount != 16*1024 {
 		t.Fatalf("a card's items in %d B, its file in %d B", settings.ItemsByteCount, settings.CardFileByteCount)
 	}
 
-	items := testCardRunsOfByteCount(t, writer.sidecarId, &memberId, now, 16, 16188)
+	items := testCardRunsOfByteCount(t, writer.sidecarId, &memberId, now, 16, 12800)
 	written := device.writeCard(t, items...)
 	if len(written.Items) != 16 || 16384 < written.ByteCount || written.StoredByteCount != 16384 {
 		t.Fatalf("a card at the items' cap: %d items in %d B, stored at %d", len(written.Items), written.ByteCount, written.StoredByteCount)
@@ -367,17 +370,18 @@ func TestDirectoryCardFileBound(t *testing.T) {
 
 	path := sidecar.DirectoryCardPath(writer.sidecarId)
 	version := world.cardFileVersion(path)
-	past := testCardRunsOfByteCount(t, writer.sidecarId, &memberId, now, 16, 16189)
+	past := testCardRunsOfByteCount(t, writer.sidecarId, &memberId, now, 16, 12801)
 	_, err := device.client.WriteCard(t.Context(), &sidecar.DirectoryCardWriteArgs{Items: past})
-	if !errors.Is(err, sidecar.ErrDirectoryCardOverCap) || !strings.Contains(err.Error(), "items of 16189 bytes, past 16188") {
-		t.Errorf("items of 16,189 B: %v", err)
+	if !errors.Is(err, sidecar.ErrDirectoryCardOverCap) || !strings.Contains(err.Error(), "items of 12801 bytes, past 12800") {
+		t.Errorf("items of 12,801 B: %v", err)
 	}
 	if world.cardFileVersion(path) != version {
 		t.Error("a refused card was put")
 	}
 
-	// the card's and the Signed's own fields take 175 B with seq and the position in one byte each and written_millis in
-	// six, and 196 B at their widest, ten, ten and nine
+	// the card's and the Signed's own fields take 3,485 B with seq and the position in one byte each and written_millis
+	// in six, and 3,506 B at their widest, ten, ten and nine, the double signature's 3,376 B with its tag and length
+	// among them
 	cardAt := func(itemsByteCount int, seq uint64, position uint64, writtenMillis int64) ([]byte, *protocol.DirectoryCard) {
 		t.Helper()
 		card := &protocol.DirectoryCard{
@@ -393,9 +397,10 @@ func TestDirectoryCardFileBound(t *testing.T) {
 		}
 		return testSignedContent(t, writer, bridge.SignedType_SIGNED_DIRECTORY_CARD, body), card
 	}
-	// QD-834's cap, which the file's bound must hold without the items' cap beneath it
+	// a cap 4 B past the most at which every card fits, 12,878 B, which the file's bound must hold without the items'
+	// cap beneath it, as QD-834's 16,192 B was past 16,188 B before the double signature
 	raised := sidecar.DefaultDirectoryCardSettings()
-	raised.ItemsByteCount = 16192
+	raised.ItemsByteCount = 12882
 	for _, bound := range []struct {
 		name           string
 		settings       *sidecar.DirectoryCardSettings
@@ -407,13 +412,13 @@ func TestDirectoryCardFileBound(t *testing.T) {
 		cardRefused    bool
 		decodes        bool
 	}{
-		{name: "the items' cap, seq and the position in one byte", settings: settings, itemsByteCount: 16188, seq: 1, position: 1, writtenMillis: now, byteCount: 16363, decodes: true},
-		{name: "the items' cap, all at their widest", settings: settings, itemsByteCount: 16188, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16384, decodes: true},
-		{name: "16,189 B of items, all at their widest", settings: settings, itemsByteCount: 16189, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16385, cardRefused: true},
-		{name: "a raised items' cap, 16,188 B of items, all at their widest", settings: raised, itemsByteCount: 16188, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16384, decodes: true},
-		{name: "a raised items' cap, 16,189 B of items, all at their widest", settings: raised, itemsByteCount: 16189, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16385},
-		{name: "a raised items' cap met, seq and the position below 2^56", settings: raised, itemsByteCount: 16192, seq: 1<<56 - 1, position: 1<<56 - 1, writtenMillis: math.MaxInt64, byteCount: 16384, decodes: true},
-		{name: "a raised items' cap met, all at their widest", settings: raised, itemsByteCount: 16192, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16388},
+		{name: "the items' cap, seq and the position in one byte", settings: settings, itemsByteCount: 12800, seq: 1, position: 1, writtenMillis: now, byteCount: 16285, decodes: true},
+		{name: "the items' cap, all at their widest", settings: settings, itemsByteCount: 12800, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16306, decodes: true},
+		{name: "12,801 B of items, all at their widest", settings: settings, itemsByteCount: 12801, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16307, cardRefused: true},
+		{name: "a raised items' cap, 12,878 B of items, all at their widest", settings: raised, itemsByteCount: 12878, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16384, decodes: true},
+		{name: "a raised items' cap, 12,879 B of items, all at their widest", settings: raised, itemsByteCount: 12879, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16385},
+		{name: "a raised items' cap met, seq and the position below 2^56", settings: raised, itemsByteCount: 12882, seq: 1<<56 - 1, position: 1<<56 - 1, writtenMillis: math.MaxInt64, byteCount: 16384, decodes: true},
+		{name: "a raised items' cap met, all at their widest", settings: raised, itemsByteCount: 12882, seq: math.MaxUint64, position: math.MaxUint64, writtenMillis: math.MaxInt64, byteCount: 16388},
 	} {
 		content, card := cardAt(bound.itemsByteCount, bound.seq, bound.position, bound.writtenMillis)
 		if len(content) != bound.byteCount {
@@ -429,7 +434,7 @@ func TestDirectoryCardFileBound(t *testing.T) {
 	}
 
 	// a card file of 16,385 B at the path: ignored with over_cap, the card taken still shown
-	over, _ := cardAt(16189, math.MaxUint64, math.MaxUint64, math.MaxInt64)
+	over, _ := cardAt(12879, math.MaxUint64, math.MaxUint64, math.MaxInt64)
 	world.putFile(writer.sidecarId, path, over, world.directoryAuth.Tip().Pin())
 	reader.mustSync(t)
 	if reader.alarmsNaming(sidecar.SidecarRecordAlarmOverCap, writer.sidecarId) != 1 {
@@ -593,7 +598,7 @@ func TestDirectoryRepoFilePathRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if written.Seq != 1 || written.StoredByteCount%2048 != 0 || 4096 < written.ByteCount {
+	if written.Seq != 1 || written.StoredByteCount%2048 != 0 || sidecar.DefaultDirectoryCardSettings().RepoFileByteCount < written.ByteCount {
 		t.Fatalf("the repo file written: %+v", written)
 	}
 	n0 := world.directoryAuth.Tip().Pin()
@@ -685,7 +690,7 @@ func TestDirectoryCardDecoders(t *testing.T) {
 		"another repo's item": world.repoFileContent(writer, sidecar.NewId(), 1, pin, repoItem),
 		"a run item":          world.repoFileContent(writer, repoId, 1, pin, testRunItem(writer.sidecarId, &memberId, sidecar.NewId(), 1, now)),
 		"a card, not a file":  world.cardContent(writer, writer.sidecarId, 1, pin),
-		"past 4 KiB":          make([]byte, settings.RepoFileByteCount+1),
+		"past 8 KiB":          make([]byte, settings.RepoFileByteCount+1),
 	} {
 		if _, err := sidecar.DirectoryDecodeRepoFile(content, settings); !errors.Is(err, sidecar.ErrDirectoryFormatInvalid) {
 			t.Errorf("%s: %v", name, err)

@@ -71,7 +71,7 @@ func (self *testBridgeShareWorld) activatedShare() (*BridgeShareInvite, *BridgeF
 
 // §17.9's X side: the host's rules carry the share from its grant file and the pinned tables, its two targets with
 // their aliases' host bits and lengths and their protocols and ports, under the activation's grant and the accepting
-// network; the state carries the pinned ShareKey; and a host the share does not name compiles nothing of it.
+// network, and both the rules and state carry the ShareKey hash. A host the share does not name compiles nothing.
 func TestAShareCompilesFromItsGrantFileAndPinnedTables(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
 	invite, filing, sharePublicKey := world.activatedShare()
@@ -159,7 +159,7 @@ func TestAShareEndsWithItsGrant(t *testing.T) {
 func (self *testBridgeShareWorld) acceptedShare() (Id, Id, []byte, []*bridge.BridgeIpv4Prefix) {
 	self.t.Helper()
 	far := testConfigId("share host")
-	hostKey := bytes.Repeat([]byte{0x44}, 32)
+	hostKey := bytes.Repeat([]byte{0x44}, bridge.SigningPublicKeySize)
 	targets := &bridge.BridgeShareTargets{Targets: []*bridge.BridgeShareTarget{
 		{Index: 0, HostSidecarId: far.Bytes(), HostIdentityPublicKey: hostKey, Prefix: testBridgePrefix(192, 168, 7, 0, 24)},
 		{Index: 1, HostSidecarId: far.Bytes(), HostIdentityPublicKey: hostKey, Prefix: testBridgePrefix(192, 168, 9, 9, 32)},
@@ -222,7 +222,7 @@ func TestAnAliasInForceIsAShareLinkOfTheSendersTable(t *testing.T) {
 	// a binding under another key links nothing either
 	bindings := NewBridgeBindingCache(7*24*time.Hour, 16)
 	farClient := testConfigId("share host client")
-	bindings.Record(&BridgeBinding{SidecarId: far, ClientId: farClient, ClientPublicKey: farClient.Bytes(), IdentityPublicKey: bytes.Repeat([]byte{0x45}, 32), Generation: 1, Signed: farClient.Bytes()}, world.clock.Now())
+	bindings.Record(&BridgeBinding{SidecarId: far, ClientId: farClient, ClientPublicKey: farClient.Bytes(), IdentityPublicKey: bytes.Repeat([]byte{0x45}, bridge.SigningPublicKeySize), Generation: 1, Signed: farClient.Bytes()}, world.clock.Now())
 	if _, rules := testBridgeCompile(t, world.compileView(), &BridgeCompileLocal{SidecarId: world.hostId, Bindings: bindings.Snapshot()}); testBridgeCompileShareEntry(rules) != nil {
 		t.Fatal("a share link to a host whose binding names another key")
 	}
@@ -235,7 +235,7 @@ func TestAnAliasInForceIsAShareLinkOfTheSendersTable(t *testing.T) {
 		}
 		link := entry.GetLinks()[0]
 		if !bytes.Equal(link.GetTargetSidecarId(), far.Bytes()) || !bytes.Equal(link.GetTargetClientId(), farClient.Bytes()) ||
-			!bytes.Equal(link.GetTargetIdentityPublicKey(), hostKey) || !bytes.Equal(link.GetShareId(), shareId.Bytes()) ||
+			!bytes.Equal(link.GetTargetIdentityKeySha256(), testSigningKeyHash(hostKey)) || !bytes.Equal(link.GetShareId(), shareId.Bytes()) ||
 			!bytes.Equal(link.GetTargetNetworkId(), world.other.Bytes()) || 0 < len(link.GetTargetMemberId()) {
 			t.Fatalf("the share link: %v", link)
 		}

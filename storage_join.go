@@ -15,7 +15,7 @@
 //	          storage.state, so a restart uses that store again with no second comparison. An island whose own log
 //	          designates another device stays an island until its join, or its move's handoff, names the holder. Pro
 //	          and Team never read it (storageModeAndHolder)
-//	list      a Community device holding its island lists evs/store (ListSocketListeners) at each start, as its
+//	list      a Community device holding its island lists evs/store (storageJoinDiscover) at each start, as its
 //	          verified state is installed, at each foreground (RefreshStoreJoin), and every
 //	          Storage.Device.ListenersListInterval while it runs. An entry marked island is never taken for the store,
 //	          and with no entry marked network live, or none whose log verified, the join shows the store indexer
@@ -86,13 +86,13 @@ import (
 )
 
 // Every installed authority starts the join, and each entry it applies asks the holder again; neither blocks the
-// follower's goroutine. The legs that follow a config, and keep its generations, open a standing designation's
-// services with its key client's keys, else the keychain's held generations.
+// follower's goroutine.
 func init() {
 	sidecarStorageForeground = (*Sidecar).RefreshStoreJoin
 	readJoinedStoreAnchor = (*SidecarConfigFollower).joinedStoreStartupAnchor
 	checkJoinedStoreFollower = checkStorageJoinFollower
 	keepJoinedStoreFloor = newStorageJoinFloorKeeper
+	noteJoinedStoreState = (*SidecarConfigFollower).noteJoinedStoreState
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
 	}
@@ -105,14 +105,17 @@ func init() {
 		join.signal(entry == nil)
 		sidecar.startStorageJoin()
 	})
-	indexerHeldConfigKey = func(sidecar *Sidecar, repoId Id, generation uint64) *EvsRepoKey {
-		if follower := sidecar.ConfigFollower(); follower != nil {
-			if key := follower.RepoKeyAt(generation); key != nil {
-				return key
-			}
+}
+
+// After installed config keys, a standing designation can use the config
+// follower's generation or, failing that, the keychain's held generation.
+func (self *Sidecar) indexerHeldConfigKey(repoId Id, generation uint64) *EvsRepoKey {
+	if follower := self.ConfigFollower(); follower != nil {
+		if key := follower.RepoKeyAt(generation); key != nil {
+			return key
 		}
-		return sidecar.GkmHeldKey(repoId, generation)
 	}
+	return self.GkmHeldKey(repoId, generation)
 }
 
 var (
@@ -235,6 +238,7 @@ type storageJoin struct {
 	// one pass at a time
 	passLock sync.Mutex
 	// guarded by passLock
+	listIdentities      storageJoinListCache
 	networkListener     *StorageListener
 	stopNetworkListener func() bool
 	transition          *storageJoinTransition
@@ -349,6 +353,7 @@ func (self *storageJoin) run(ctx context.Context, clock Clock) {
 	defer func() {
 		self.passLock.Lock()
 		defer self.passLock.Unlock()
+		self.listIdentities.close()
 		self.closeNetworkListener()
 	}()
 	for {
@@ -696,6 +701,8 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	join := self.storageJoin()
 	join.passLock.Lock()
 	defer join.passLock.Unlock()
+	join.listIdentities.stopTimer()
+	defer join.armListIdentityExpiry()
 	self.installStorageJoinHolder()
 	settings, device := self.storageJoinSettings()
 	interval := device.ListenersListInterval
@@ -718,9 +725,11 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	join.tier = tier
 	join.stateLock.Unlock()
 	if tierMoved {
+		join.listIdentities.close()
 		join.changed()
 	}
 	if join.transition != nil {
+		join.listIdentities.close()
 		if known && tier != storageTierCommunity {
 			join.closeNetworkListener()
 		}
@@ -751,9 +760,12 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	self.storageJoinObserve()
 	self.storageJoinKeep()
 	if !self.storageJoinListen(ctx, settings, device.JoinReadTimeout) {
+		// An open network service waiting for its listener has left discovery.
+		join.listIdentities.close()
 		return join.nextRetry(settings, interval)
 	}
 	if !self.storageJoinHoldsIsland() {
+		join.listIdentities.close()
 		if askLimits {
 			retryCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
 			_ = self.RetryStoreHolder(retryCtx)
@@ -911,14 +923,25 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 	join.stateLock.Lock()
 	list := join.list
 	join.stateLock.Unlock()
+	var listing *storageJoinListing
+	var err error
 	if list == nil {
-		list = func(ctx context.Context) (*SocketListeners, error) {
-			return self.ListSocketListeners(ctx, &SocketAddress{Name: SocketStoreName})
+		listing, err = self.storageJoinDiscover(ctx, *networkId, identity.SidecarId)
+	} else {
+		var listeners *SocketListeners
+		listeners, err = list(ctx)
+		if err == nil && listeners != nil {
+			listing = newStorageJoinListing()
+			for i, listener := range listeners.Listeners {
+				if listener != nil {
+					listing.offer(identity.SidecarId, storageJoinListingRow(listener.SidecarId, listener.AppMode, listener.StoreGenesis,
+						listener.Serving && !listener.Draining, uint64(i)), BlobOf(listener.IdentityPublicKey))
+				}
+			}
 		}
 	}
-	listeners, err := list(ctx)
 	now := self.clock.Now()
-	if err != nil || listeners == nil {
+	if err != nil || listing == nil {
 		join.stateLock.Lock()
 		join.listedAt = now
 		join.lists += 1
@@ -931,36 +954,14 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		}
 		return join.nextRetry(settings, device.ListenersListInterval)
 	}
-	entries := map[Id]*SocketListenerInfo{}
-	networkEntries, islandEntries := 0, 0
-	for _, listener := range listeners.Listeners {
-		switch {
-		case listener == nil, listener.SidecarId == identity.SidecarId:
-			continue
-		case listener.AppMode == SocketStoreAppModeIsland:
-			// an island's mark is never the store
-			islandEntries += 1
-			continue
-		case listener.AppMode != SocketStoreAppModeNetwork:
-			continue
-		}
-		networkEntries += 1
-		if !listener.Serving || listener.Draining || len(listener.StoreGenesis) != sha256.Size {
-			// not live
-			continue
-		}
-		if _, seen := entries[listener.SidecarId]; !seen {
-			entries[listener.SidecarId] = listener
-		}
-	}
 
 	// each holder the list names live, under the Genesis its entry names, with the person's word on that Genesis
 	join.stateLock.Lock()
 	kept := map[Id]*StorageJoinCandidate{}
-	for holderId, entry := range entries {
+	for holderId, entry := range listing.entries {
 		candidate := join.candidates[holderId]
-		if candidate == nil || !bytes.Equal(candidate.GenesisSha256, entry.StoreGenesis) {
-			candidate = &StorageJoinCandidate{HolderId: holderId, GenesisSha256: slices.Clone(entry.StoreGenesis)}
+		if candidate == nil || !bytes.Equal(candidate.GenesisSha256, entry.genesis[:]) {
+			candidate = &StorageJoinCandidate{HolderId: holderId, GenesisSha256: slices.Clone(entry.genesis[:])}
 		} else {
 			candidate = candidate.clone()
 		}
@@ -978,9 +979,13 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		if candidate.Declined {
 			continue
 		}
-		readCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
-		verified, err := self.storageJoinRead(readCtx, *networkId, entries[holderId], settings, device)
-		cancel()
+		entry, err := listing.entries[holderId].listener()
+		var verified *storageJoinVerified
+		if err == nil {
+			readCtx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
+			verified, err = self.storageJoinRead(readCtx, *networkId, entry, settings, device)
+			cancel()
+		}
 		candidate.MovedTo = nil
 		candidate.head = nil
 		candidate.Verified, candidate.Admitted, candidate.Refused = false, false, ""
@@ -1067,8 +1072,8 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 	join.lists += 1
 	join.listError = ""
 	join.offline = offline
-	join.networkEntries = networkEntries
-	join.islandEntries = islandEntries
+	join.networkEntries = listing.networkEntries
+	join.islandEntries = listing.islandEntries
 	join.stateLock.Unlock()
 	join.changed()
 
@@ -1275,9 +1280,10 @@ func (self *Sidecar) storageJoinKeep() {
 	network := inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId != identity.SidecarId
 	verifiedSelection := false
 	if network {
-		if follower := self.ConfigFollower(); follower != nil && follower.Client() != nil {
-			ref, active := self.storeTracker().activeSelection(follower.storeJoinSelection(), false)
-			verifiedSelection = active && ref.Equal(inUse)
+		if follower := self.ConfigFollower(); follower != nil {
+			selection, state := follower.verifiedStoreSelection()
+			ref, active := self.storeTracker().activeSelection(selection, false)
+			verifiedSelection = state != nil && active && ref.Equal(inUse)
 		}
 	}
 	join := self.storageJoin()
@@ -1380,6 +1386,13 @@ func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *S
 	if err := holder.check(); err != nil {
 		return nil, storageJoinRefused("the listing names no store")
 	}
+	store, storeNetworkId, err := self.storageStateStore()
+	if err != nil {
+		return nil, err
+	}
+	if storeNetworkId != networkId {
+		return nil, ErrSidecarAnchorMismatch
+	}
 	transport, err := NewStorageTransport(&StorageTransportArgs{Dial: self.storageJoinDial(holder), Settings: settings})
 	if err != nil {
 		return nil, err
@@ -1393,7 +1406,9 @@ func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *S
 	clientSettings.Clock = self.clock
 	clientSettings.ReplyMaxByteCount = device.JoinReadPageByteCount
 	client := NewStorageLogClient(StorageServiceUrl, transport, clientSettings)
-	return storageJoinVerify(ctx, self.storageJoinLogSettings(), networkId, entry, client, device)
+	return storageJoinVerify(ctx, self.storageJoinLogSettings(), networkId, entry, store, func(ctx context.Context, after uint64) (*ConfigProjectionBlobPage, error) {
+		return client.readConfigProjectionBlobs(ctx, after, store)
+	}, device)
 }
 
 // The settings a listed store's log is verified under: this device's follower's, which its own log's reader runs, else
@@ -1405,139 +1420,6 @@ func (self *Sidecar) storageJoinLogSettings() *ConfigLogSettings {
 	settings := DefaultConfigLogSettings()
 	settings.Log = self.log
 	return settings
-}
-
-// Verifies each page in a private log. Once a page is applied, its envelopes and unused rows can be released.
-// A retained run may begin before its first usable base, so only that bounded entry prefix is held across reads.
-func storageJoinVerify(ctx context.Context, settings *ConfigLogSettings, networkId Id, entry *SocketListenerInfo,
-	reader ConfigProjectionReader, device *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
-	var log *ConfigLog
-	var signedGenesis []byte
-	var genesisSha256 [sha256.Size]byte
-	var prefix [][]byte
-	var prefixBytes int64
-	var after uint64
-	for pageIndex := 0; pageIndex < device.JoinReadPageCount; pageIndex++ {
-		page, err := reader.ReadConfigProjection(ctx, after)
-		if err != nil {
-			return nil, err
-		}
-		if page == nil {
-			return nil, storageJoinRefused("the log answered no page")
-		}
-		if pageIndex == 0 {
-			if len(page.SignedGenesis) == 0 {
-				return nil, storageJoinRefused("the log carries no Signed Genesis")
-			}
-			signedGenesis = page.SignedGenesis
-			genesisSha256 = bridge.GenesisChain(signedGenesis)
-			if !bytes.Equal(genesisSha256[:], entry.StoreGenesis) {
-				return nil, storageJoinRefused("the store's Signed Genesis does not match its listing")
-			}
-			genesis, err := configParseGenesis(signedGenesis)
-			if err != nil {
-				return nil, storageJoinRefused("the store's Genesis does not verify")
-			}
-			if !bytes.Equal(genesis.GetNetworkId(), networkId.Bytes()) {
-				return nil, storageJoinRefused("the store's Genesis names another network")
-			}
-		} else if len(page.SignedGenesis) != 0 && bridge.GenesisChain(page.SignedGenesis) != genesisSha256 {
-			return nil, storageJoinRefused("the store's pages changed Signed Genesis")
-		}
-		first, err := configProjectionFirst(page)
-		if err != nil {
-			return nil, storageJoinRefused("the store's log does not parse")
-		}
-		if first == 0 {
-			if page.More {
-				return nil, storageJoinRefused("the log answered an empty page with more to come")
-			}
-			return nil, storageJoinRefused("the store's log holds no base")
-		}
-		if pageIndex != 0 && first != after+1 {
-			return nil, storageJoinRefused("the log's pages do not run forward")
-		}
-		last := &bridge.AuthEntry{}
-		if err := proto.Unmarshal(page.Entries[len(page.Entries)-1], last); err != nil || last.GetN() < first {
-			return nil, storageJoinRefused("the log's pages do not run forward")
-		}
-		after = last.GetN()
-		rows := make(map[[sha256.Size]byte][]byte, len(page.Rows))
-		for _, body := range page.Rows {
-			rows[sha256.Sum256(body)] = body
-		}
-		source := ConfigRowsOnlySource(func(_ Id, digest []byte) ([]byte, error) {
-			if len(digest) == sha256.Size {
-				if body, ok := rows[[sha256.Size]byte(digest)]; ok {
-					return body, nil
-				}
-			}
-			return nil, ErrConfigRowsUnavailable
-		})
-		if first == 1 {
-			log, err = NewConfigLogRowsOnly(settings, signedGenesis)
-			if err != nil {
-				return nil, storageJoinRefused("the store's log did not verify")
-			}
-		}
-		if log != nil {
-			_, err = log.ApplyRun(page.Entries, source)
-		} else {
-			for _, body := range page.Entries {
-				if device.JoinReadPageByteCount-prefixBytes < int64(len(body)) {
-					return nil, storageJoinRefused("the retained log starts too far before its usable base")
-				}
-				prefixBytes += int64(len(body))
-			}
-			prefix = append(prefix, page.Entries...)
-			if storageJoinPageHasBase(page.Entries, rows) {
-				log, err = restoreConfigLogRowsOnly(settings, &ConfigRetained{SignedGenesis: signedGenesis, Entries: prefix}, source, nil, &networkId)
-				prefix = nil
-			}
-		}
-		if err != nil || (log != nil && log.Fork() != nil) {
-			return nil, storageJoinRefused("the store's log did not verify")
-		}
-		if page.More {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if log == nil || log.State().Base() == nil {
-			return nil, storageJoinRefused("the store's log holds no base")
-		}
-		state := log.State()
-		if !proto.Equal(page.Tip, state.Pin()) {
-			return nil, storageJoinRefused("the store's log does not reach its reported tip")
-		}
-		indexer, ok := state.StoreIndexer()
-		if !ok || indexer.SidecarId != entry.SidecarId {
-			return nil, storageJoinRefused("the store's log designates another store indexer, or none")
-		}
-		if len(entry.IdentityPublicKey) != 0 && !state.IdentityKeyMatches(entry.SidecarId, entry.IdentityPublicKey) {
-			return nil, storageJoinRefused("the store's log admits its holder under another identity key")
-		}
-		return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: genesisSha256, state: state}, nil
-	}
-	return nil, storageJoinRefused("the log is longer than a join reads")
-}
-
-// A retained run starts at the newest base it holds. That base's signed rows must arrive on the same page.
-func storageJoinPageHasBase(entries [][]byte, rows map[[sha256.Size]byte][]byte) bool {
-	for i := len(entries) - 1; i >= 0; i-- {
-		entry := &bridge.AuthEntry{}
-		if err := proto.Unmarshal(entries[i], entry); err != nil || entry.GetKind() != bridge.AuthEntryKindBase {
-			continue
-		}
-		_, header, err := configParseBase(entry)
-		if err != nil || len(header.GetRowsSha256()) != sha256.Size {
-			return false
-		}
-		_, ok := rows[[sha256.Size]byte(header.GetRowsSha256())]
-		return ok
-	}
-	return false
 }
 
 // A test's list in place of the socket's; nil lists the socket again.

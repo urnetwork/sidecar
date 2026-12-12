@@ -48,7 +48,8 @@ func linkTestTarget(seed byte) device.BridgeLinkTarget {
 		ClientId:  sidecartest.BridgeFixtureClientId(seed),
 		SidecarId: connect.Id(sidecartest.BridgeFixtureSidecarId(seed)),
 	}
-	copy(target.IdentityPublicKey[:], sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey())
+	// the rules pin the identity key by its hash (D-TEAM-44)
+	copy(target.IdentityKeySha256[:], sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey()))
 	return target
 }
 
@@ -902,9 +903,10 @@ func TestBridgeLinkToAnAppHostHoldsThePinnedClientKey(t *testing.T) {
 	if down := substituted.awaitDown(); down != substitutedLink {
 		t.Fatalf("link %d down, want %d", down, substitutedLink)
 	}
-	// the identity key in the client key's place
-	if allowed, _ := substituted.manager.DestinationAllowedForTest(substitutedLink, target.ClientId, target.IdentityPublicKey[:]); allowed {
-		t.Fatal("the identity key as the host client's was allowed")
+	// the identity key's Ed25519 half in the client key's place
+	identityKey := sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(4)).PublicKey()
+	if allowed, _ := substituted.manager.DestinationAllowedForTest(substitutedLink, target.ClientId, identityKey[:ed25519.PublicKeySize]); allowed {
+		t.Fatal("the identity key's Ed25519 half as the host client's was allowed")
 	}
 }
 

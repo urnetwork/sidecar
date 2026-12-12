@@ -714,10 +714,6 @@ func (self *ConfigState) standingEnclaveIncarnation(enclaveId Id, nowMs int64) (
 	return found[0], true
 }
 
-// A generation of the config repo this device's keychain holds (Sidecar.GkmHeldKey), set by the legs that keep one;
-// nil on the others, which open with the installed config keys alone.
-var indexerHeldConfigKey func(sidecar *Sidecar, repoId Id, generation uint64) *EvsRepoKey
-
 // The services sidecarId's standing designation at scope runs, opened under the config repo's key of the generation
 // its seal names, from the installed config keys or this device's held generations; none where none stands. A
 // designation whose services do not open answers its error.
@@ -729,10 +725,7 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 				return key
 			}
 		}
-		if indexerHeldConfigKey != nil {
-			return indexerHeldConfigKey(self, configRepoId, generation)
-		}
-		return nil
+		return self.indexerHeldConfigKey(configRepoId, generation)
 	}
 	for _, indexer := range state.Indexers() {
 		if indexer.SidecarId != sidecarId || indexer.Scope != scope || len(indexer.SealedServices) == 0 {

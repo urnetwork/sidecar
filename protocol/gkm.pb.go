@@ -151,7 +151,7 @@ type UrMlsCredential struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	SidecarId             []byte                 `protobuf:"bytes,1,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // durable leaf identity (§5)
 	IdentityPublicKey     []byte                 `protobuf:"bytes,2,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"`
-	IdentityAlg           string                 `protobuf:"bytes,3,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                                   // §5; ed25519 in v0
+	IdentityAlg           string                 `protobuf:"bytes,3,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                                   // §5; the whole key, "mldsa65-ed25519" (QD-1733)
 	MlsSignaturePublicKey []byte                 `protobuf:"bytes,4,opt,name=mls_signature_public_key,json=mlsSignaturePublicKey,proto3" json:"mls_signature_public_key,omitempty"` // rotated by self-update
 	CipherSuite           uint32                 `protobuf:"varint,5,opt,name=cipher_suite,json=cipherSuite,proto3" json:"cipher_suite,omitempty"`
 	NotAfter              int64                  `protobuf:"varint,6,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`                           // 0x0010 (owner decision 44)
@@ -2488,7 +2488,7 @@ type GkmRecoveryWrap struct {
 	GroupId          []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
 	Generation       uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`                                    // g
 	CommitmentPrefix []byte                 `protobuf:"bytes,3,opt,name=commitment_prefix,json=commitmentPrefix,proto3" json:"commitment_prefix,omitempty"` // C_g[0:8], which c8 writes as hex
-	BindingPrefix    []byte                 `protobuf:"bytes,4,opt,name=binding_prefix,json=bindingPrefix,proto3" json:"binding_prefix,omitempty"`          // SHA-256(the binding's Ed25519 key)[0:8], which b8 writes as hex
+	BindingPrefix    []byte                 `protobuf:"bytes,4,opt,name=binding_prefix,json=bindingPrefix,proto3" json:"binding_prefix,omitempty"`          // the binding's signing key hash (§6.9)[0:8], which b8 writes as hex
 	Ciphertext       []byte                 `protobuf:"bytes,5,opt,name=ciphertext,proto3" json:"ciphertext,omitempty"`                                     // RecoveryWrap_{m,g}
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache

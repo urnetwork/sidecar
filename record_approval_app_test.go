@@ -12,6 +12,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"sync"
@@ -154,8 +156,19 @@ func TestLocalAppSignsOwnByPresenceOthersByDevice(t *testing.T) {
 	if decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) {
 		t.Errorf("its own decision's channel %d", decision.Decision.GetChannel())
 	}
-	if err := VerifyPresenceUse(decision.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, row, nil); err != nil {
+	err := VerifyPresenceSigned(decision.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, identity.IdentityPublicKey, row)
+	if err != nil {
 		t.Errorf("the presence decision does not verify: %v", err)
+	}
+	// the check saw the act of the decision alone, the device's (D-MCP-43)
+	root, err := bridge.PresenceActRoot([][sha256.Size]byte{
+		bridge.SignedBytesSha256(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, decision.Signed.GetBody()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root); !bytes.Equal(seen, want) {
+		t.Errorf("the check saw %x, not the decision's act of one", seen)
 	}
 	if err := local.Decide(t.Context(), other.ApprovalId(), approve, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)

@@ -752,7 +752,7 @@ func (x *Pending) GetForwardDelegationId() []byte {
 type ForwardingKeys struct {
 	state                protoimpl.MessageState `protogen:"open.v1"`
 	KeySetId             []byte                 `protobuf:"bytes,1,opt,name=key_set_id,json=keySetId,proto3" json:"key_set_id,omitempty"`                                       // 16 random bytes naming this set of keys
-	ForwardPublicKey     []byte                 `protobuf:"bytes,2,opt,name=forward_public_key,json=forwardPublicKey,proto3" json:"forward_public_key,omitempty"`               // Ed25519, 32 B
+	ForwardPublicKey     []byte                 `protobuf:"bytes,2,opt,name=forward_public_key,json=forwardPublicKey,proto3" json:"forward_public_key,omitempty"`               // a double signing key's, 1,984 B (§6.9; owner decision 821)
 	ReaderXwingPublicKey []byte                 `protobuf:"bytes,3,opt,name=reader_xwing_public_key,json=readerXwingPublicKey,proto3" json:"reader_xwing_public_key,omitempty"` // 1,216 B
 	ClientPublicKey      []byte                 `protobuf:"bytes,4,opt,name=client_public_key,json=clientPublicKey,proto3" json:"client_public_key,omitempty"`                  // F's ClientKey public key
 	HostClientId         []byte                 `protobuf:"bytes,5,opt,name=host_client_id,json=hostClientId,proto3" json:"host_client_id,omitempty"`                           // D, where this network is D's
@@ -1207,7 +1207,7 @@ type BridgeRuleLink struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	TargetClientId          []byte                 `protobuf:"bytes,1,opt,name=target_client_id,json=targetClientId,proto3" json:"target_client_id,omitempty"` // its current client, by §5's binding
 	TargetSidecarId         []byte                 `protobuf:"bytes,2,opt,name=target_sidecar_id,json=targetSidecarId,proto3" json:"target_sidecar_id,omitempty"`
-	TargetIdentityPublicKey []byte                 `protobuf:"bytes,3,opt,name=target_identity_public_key,json=targetIdentityPublicKey,proto3" json:"target_identity_public_key,omitempty"` // pinned through its SidecarAdmit
+	TargetIdentityKeySha256 []byte                 `protobuf:"bytes,3,opt,name=target_identity_key_sha256,json=targetIdentityKeySha256,proto3" json:"target_identity_key_sha256,omitempty"` // its identity key's hash (D-TEAM-44), which its binding's key must match
 	TargetMemberId          []byte                 `protobuf:"bytes,4,opt,name=target_member_id,json=targetMemberId,proto3" json:"target_member_id,omitempty"`                              // the member whose device it is, which a MemberRevoke names; empty if tagged
 	RuleId                  []byte                 `protobuf:"bytes,5,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`                                                        // the BridgeRoute that advertises it; empty for an overlay address
 	Weight                  uint32                 `protobuf:"varint,6,opt,name=weight,proto3" json:"weight,omitempty"`                                                                     // its rendezvous weight (D-BRIDGE-9), at least 1
@@ -1265,9 +1265,9 @@ func (x *BridgeRuleLink) GetTargetSidecarId() []byte {
 	return nil
 }
 
-func (x *BridgeRuleLink) GetTargetIdentityPublicKey() []byte {
+func (x *BridgeRuleLink) GetTargetIdentityKeySha256() []byte {
 	if x != nil {
-		return x.TargetIdentityPublicKey
+		return x.TargetIdentityKeySha256
 	}
 	return nil
 }
@@ -2059,7 +2059,7 @@ type ShareCert struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ShareId          []byte                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
 	ConfigGeneration uint64                 `protobuf:"varint,2,opt,name=config_generation,json=configGeneration,proto3" json:"config_generation,omitempty"` // g, the source network's config generation (§10.5)
-	SignerPublicKey  []byte                 `protobuf:"bytes,3,opt,name=signer_public_key,json=signerPublicKey,proto3" json:"signer_public_key,omitempty"`   // g's ShareSigner, Ed25519
+	SignerPublicKey  []byte                 `protobuf:"bytes,3,opt,name=signer_public_key,json=signerPublicKey,proto3" json:"signer_public_key,omitempty"`   // g's ShareSigner, 1,984 B
 	NotAfterMs       int64                  `protobuf:"varint,4,opt,name=not_after_ms,json=notAfterMs,proto3" json:"not_after_ms,omitempty"`                 // at most 7 days after signing
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -2127,7 +2127,7 @@ type BridgeShareSigner struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ShareId          []byte                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`
 	ConfigGeneration uint64                 `protobuf:"varint,2,opt,name=config_generation,json=configGeneration,proto3" json:"config_generation,omitempty"` // g, as in share_cert
-	SignerSeed       []byte                 `protobuf:"bytes,3,opt,name=signer_seed,json=signerSeed,proto3" json:"signer_seed,omitempty"`                    // g's ShareSigner: a fresh 32-byte Ed25519 seed
+	SignerSeed       []byte                 `protobuf:"bytes,3,opt,name=signer_seed,json=signerSeed,proto3" json:"signer_seed,omitempty"`                    // g's ShareSigner: a fresh 32-byte signing seed (§6.9)
 	ShareCert        []byte                 `protobuf:"bytes,4,opt,name=share_cert,json=shareCert,proto3" json:"share_cert,omitempty"`                       // its Signed ShareCert
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -3863,7 +3863,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x0eBridgeRuleLink\x12(\n" +
 	"\x10target_client_id\x18\x01 \x01(\fR\x0etargetClientId\x12*\n" +
 	"\x11target_sidecar_id\x18\x02 \x01(\fR\x0ftargetSidecarId\x12;\n" +
-	"\x1atarget_identity_public_key\x18\x03 \x01(\fR\x17targetIdentityPublicKey\x12(\n" +
+	"\x1atarget_identity_key_sha256\x18\x03 \x01(\fR\x17targetIdentityKeySha256\x12(\n" +
 	"\x10target_member_id\x18\x04 \x01(\fR\x0etargetMemberId\x12\x17\n" +
 	"\arule_id\x18\x05 \x01(\fR\x06ruleId\x12\x16\n" +
 	"\x06weight\x18\x06 \x01(\rR\x06weight\x12\x17\n" +

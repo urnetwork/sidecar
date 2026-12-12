@@ -75,11 +75,11 @@ func newPageWitnessSources(running *Sidecar) *pageWitnessSources {
 
 // Reads the standing follower and its clients, optionally restricted to the store this transport opened.
 func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef) *pageWitnessSources {
-	follower := func() (*ConfigClient, *SidecarConfigFollower) {
-		return running.headCheckFollower(boundStore)
+	follower := func() (*ConfigClient, *SidecarConfigFollower, *ConfigState) {
+		return running.headCheckFollower(boundStore, false)
 	}
 	clients := func() (*GkmGroupClient, *EvsClient) {
-		config, followed := follower()
+		config, followed, verified := follower()
 		if config == nil || followed.args.HeadCheckClients == nil {
 			return nil, nil
 		}
@@ -89,25 +89,27 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 			state := group.state
 			group.stateLock.Unlock()
 			// An earlier projection may still grant a peer access that the standing follower has withdrawn.
-			if state != config.State() {
+			if state != verified {
 				group = nil
 			}
 		}
 		return group, evs
 	}
 	state := func() *ConfigState {
-		if config, _ := follower(); config != nil {
-			return config.State()
-		}
-		return nil
+		_, _, verified := follower()
+		return verified
 	}
 	return &pageWitnessSources{
 		storeRef: running.headCheckStoreRef,
 		auth: func() HeadCheckAuthSource {
-			if config, _ := follower(); config != nil {
-				return config
+			config, _, verified := follower()
+			if config == nil {
+				return nil
 			}
-			return nil
+			if config.args != nil && config.args.keepJoinFloor != nil {
+				return &joinedStoreHeadCheckAuth{ConfigClient: config, state: verified}
+			}
+			return config
 		},
 		gens: func() HeadCheckGenSource {
 			if group, _ := clients(); group != nil {
@@ -145,7 +147,7 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 			return Id{}, false
 		},
 		fork: func() *HeadFork {
-			config, _ := follower()
+			config, _, _ := running.headCheckFollower(boundStore, true)
 			if config == nil {
 				return nil
 			}
@@ -165,18 +167,18 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 }
 
 // Returns the follower only when it has verified the selected log. A source never waits on a host's replica lock.
-func (self *Sidecar) headCheckFollower(boundStore *StorageStoreRef) (*ConfigClient, *SidecarConfigFollower) {
+func (self *Sidecar) headCheckFollower(boundStore *StorageStoreRef, forkEvidence bool) (*ConfigClient, *SidecarConfigFollower, *ConfigState) {
 	follower := self.ConfigFollower()
 	if follower == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	follower.stateLock.Lock()
 	config, projection := follower.client, follower.projection
-	selection := follower.storeSelection
+	selection, verified := follower.storeSelection, follower.storeState
 	standing := follower.state.Value() == SidecarConfigFollowerStanding
 	follower.stateLock.Unlock()
 	if !standing || config == nil || projection == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	sourceRef := projection.sourceRef()
 	var currentStore StorageStoreRef
@@ -185,17 +187,46 @@ func (self *Sidecar) headCheckFollower(boundStore *StorageStoreRef) (*ConfigClie
 		// and signed designation on the active selection before HeadCheck can read from it.
 		var active bool
 		currentStore, active = self.storeTracker().activeSelection(selection, false)
-		if !active {
-			return nil, nil
+		if !active || verified == nil || (!forkEvidence && config.State() != verified) {
+			return nil, nil, nil
 		}
 	} else {
 		currentStore = self.headCheckStoreRef()
+		verified = config.State()
 	}
 	if !headCheckStoreMatches(sourceRef, currentStore) ||
 		(boundStore != nil && !headCheckStoreMatches(*boundStore, currentStore)) {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return config, follower
+	return config, follower, verified
+}
+
+// A joined holder's auth answers use the exact state that admitted its
+// selection. Fetch may advance the follower, after which callers capture
+// a new proof. A stale snapshot cannot serve entries from a newer log.
+type joinedStoreHeadCheckAuth struct {
+	*ConfigClient
+	state *ConfigState
+}
+
+func (self *joinedStoreHeadCheckAuth) Pin() *bridge.AuthPin {
+	return self.state.Pin()
+}
+
+func (self *joinedStoreHeadCheckAuth) ChainAt(version uint64) ([]byte, bool) {
+	chain, ok := self.state.chainAt(version)
+	if !ok {
+		return nil, false
+	}
+	return bytes.Clone(chain[:]), true
+}
+
+func (self *joinedStoreHeadCheckAuth) VerifyAuthProof(ctx context.Context, entries [][]byte, through *bridge.AuthPin) error {
+	return verifyConfigAuthProofAt(self.state, entries, through)
+}
+
+func (self *joinedStoreHeadCheckAuth) AuthProof(after uint64) ([][]byte, error) {
+	return self.ConfigClient.authProofAt(after, self.state)
 }
 
 var (

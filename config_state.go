@@ -41,8 +41,9 @@ const (
 	configNonceByteCount = 16
 	// A delegation_id, a SHA-256 (§10.5's d).
 	configDelegationIdByteCount = sha256.Size
-	// SidecarAdmit.identity_alg in v0 (§7.9).
-	configIdentityAlgEd25519 = "ed25519"
+	// SidecarAdmit.identity_alg, the one value (§7.9): the double key, ML-DSA-65 and Ed25519 (§6.9; owner decision
+	// 821).
+	configIdentityAlgDouble = "mldsa65-ed25519"
 )
 
 // Tunables of a ConfigLog. §7.9's 4,096, 1,024, 4 MiB and 7 days are protocol constants, not these.
@@ -108,7 +109,7 @@ type ConfigSignerKind int
 const (
 	// a sidecar's identity key: signer_id is its sidecar_id
 	ConfigSignerSidecar ConfigSignerKind = iota + 1
-	// a member's recovery key: signer_id is the member_id, key_id the raw Ed25519 key
+	// a member's recovery key: signer_id is the member_id and key_id is the double key's hash
 	ConfigSignerRecovery
 	// a Delegation's key: signer_id is the delegation_id, key_id the SHA-256 of Delegation.pubkey
 	ConfigSignerDelegation
@@ -834,9 +835,49 @@ func (self *ConfigState) openProposalRows() []*bridge.ProposalRow {
 	return rows
 }
 
-// Checks an Ed25519 identity key's form, as a SidecarAdmit or a Genesis carries it.
-func configIdentityKeyValid(identityKey []byte, identityAlg string) bool {
-	return len(identityKey) == bridge.SigningPublicKeyByteCount && (identityAlg == "" || identityAlg == configIdentityAlgEd25519)
+// Checks the full key's form. Genesis and authenticated callers carry the key without an algorithm field.
+func configIdentityKeyValid(identityKey []byte) bool {
+	return len(identityKey) == bridge.SigningPublicKeySize
+}
+
+// A hashless Genesis owner's row may omit the algorithm because its key comes from Genesis itself.
+func configIdentityRowAlgValid(row *bridge.SidecarRow, genesisDevice bool) bool {
+	return row.GetIdentityAlg() == configIdentityAlgDouble ||
+		(genesisDevice && len(row.GetIdentityKeySha256()) == 0 && row.GetIdentityAlg() == "")
+}
+
+// A new base supplies every row in each nonempty index. Other builders
+// start with shared rows, so only the IDs actually copied need tracking.
+type configCopiedRows[K comparable] struct {
+	all bool
+	ids map[K]bool
+}
+
+// Whether the builder may change this row in place.
+func (self *configCopiedRows[K]) has(id K) bool {
+	return self.all || self.ids[id]
+}
+
+// Whether any row was supplied by the base or written since the last snapshot.
+func (self *configCopiedRows[K]) any() bool {
+	return self.all || len(self.ids) != 0
+}
+
+// Marks a row as the builder's until the next snapshot.
+func (self *configCopiedRows[K]) add(id K) {
+	if self.all {
+		return
+	}
+	if self.ids == nil {
+		self.ids = map[K]bool{}
+	}
+	self.ids[id] = true
+}
+
+// A snapshot shares even the rows the builder just wrote.
+func (self *configCopiedRows[K]) reset() {
+	self.all = false
+	clear(self.ids)
 }
 
 // A state being built from the one before it: each map is copied on its first write and each row on its own, so the
@@ -852,10 +893,10 @@ type configStateBuilder struct {
 	indexersOwned    bool
 	tagClaimsOwned   bool
 	// rows this builder already copied, so a second write changes the copy
-	membersCopied     map[Id]bool
-	sidecarsCopied    map[Id]bool
-	delegationsCopied map[string]bool
-	keysCopied        map[string]bool
+	membersCopied     configCopiedRows[Id]
+	sidecarsCopied    configCopiedRows[Id]
+	delegationsCopied configCopiedRows[string]
+	keysCopied        configCopiedRows[string]
 }
 
 // A new state sharing every field of state but its acl part, which builds again on first use.
@@ -904,13 +945,7 @@ func newConfigStateBuilder(previous *ConfigState, n uint64, chain [sha256.Size]b
 	state := configCopyState(previous)
 	state.n, state.chain, state.timeMs = n, chain, timeMs
 	state.chains = append(previous.chains, chain)
-	return &configStateBuilder{
-		state:             state,
-		membersCopied:     map[Id]bool{},
-		sidecarsCopied:    map[Id]bool{},
-		delegationsCopied: map[string]bool{},
-		keysCopied:        map[string]bool{},
-	}
+	return &configStateBuilder{state: state}
 }
 
 // An immutable state holding the builder's rows so far, to judge the next entry by. The builder then copies each map
@@ -920,10 +955,10 @@ func (self *configStateBuilder) snapshot() *ConfigState {
 	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned, self.proposalsOwned = false, false, false, false, false
 	self.indexersOwned = false
 	self.tagClaimsOwned = false
-	clear(self.membersCopied)
-	clear(self.sidecarsCopied)
-	clear(self.delegationsCopied)
-	clear(self.keysCopied)
+	self.membersCopied.reset()
+	self.sidecarsCopied.reset()
+	self.delegationsCopied.reset()
+	self.keysCopied.reset()
 	return snapshot
 }
 
@@ -938,7 +973,7 @@ func (self *configStateBuilder) memberForWrite(memberId Id) *bridge.MemberRow {
 	if row == nil {
 		return nil
 	}
-	if !self.membersCopied[memberId] {
+	if !self.membersCopied.has(memberId) {
 		row = proto.Clone(row).(*bridge.MemberRow)
 		self.putMember(memberId, row)
 	}
@@ -952,7 +987,7 @@ func (self *configStateBuilder) putMember(memberId Id, row *bridge.MemberRow) {
 		self.membersOwned = true
 	}
 	self.state.members[memberId] = row
-	self.membersCopied[memberId] = true
+	self.membersCopied.add(memberId)
 }
 
 // Removes a member's row.
@@ -975,7 +1010,7 @@ func (self *configStateBuilder) sidecarForWrite(sidecarId Id) *bridge.SidecarRow
 	if row == nil {
 		return nil
 	}
-	if !self.sidecarsCopied[sidecarId] {
+	if !self.sidecarsCopied.has(sidecarId) {
 		row = proto.Clone(row).(*bridge.SidecarRow)
 		self.putSidecar(sidecarId, row)
 	}
@@ -989,7 +1024,7 @@ func (self *configStateBuilder) putSidecar(sidecarId Id, row *bridge.SidecarRow)
 		self.sidecarsOwned = true
 	}
 	self.state.sidecars[sidecarId] = row
-	self.sidecarsCopied[sidecarId] = true
+	self.sidecarsCopied.add(sidecarId)
 }
 
 // Sets a new Delegation's row, which the builder then owns.
@@ -1000,7 +1035,7 @@ func (self *configStateBuilder) putDelegation(row *bridge.DelegationRow) {
 	}
 	key := string(row.GetDelegationId())
 	self.state.delegations[key] = row
-	self.delegationsCopied[key] = true
+	self.delegationsCopied.add(key)
 }
 
 // A Delegation's row to change, nil when there is none.
@@ -1010,14 +1045,14 @@ func (self *configStateBuilder) delegationForWrite(delegationId []byte) *bridge.
 	if row == nil {
 		return nil
 	}
-	if !self.delegationsCopied[key] {
+	if !self.delegationsCopied.has(key) {
 		if !self.delegationsOwned {
 			self.state.delegations = configCloneMap(self.state.delegations)
 			self.delegationsOwned = true
 		}
 		row = proto.Clone(row).(*bridge.DelegationRow)
 		self.state.delegations[key] = row
-		self.delegationsCopied[key] = true
+		self.delegationsCopied.add(key)
 	}
 	return row
 }
@@ -1030,7 +1065,7 @@ func (self *configStateBuilder) putKey(row *bridge.KeyRow) {
 	}
 	key := string(row.GetKeyId())
 	self.state.keys[key] = row
-	self.keysCopied[key] = true
+	self.keysCopied.add(key)
 }
 
 // A key's row to change, nil when there is none.
@@ -1040,7 +1075,7 @@ func (self *configStateBuilder) keyForWrite(keyId []byte) *bridge.KeyRow {
 	if row == nil {
 		return nil
 	}
-	if !self.keysCopied[key] {
+	if !self.keysCopied.has(key) {
 		row = proto.Clone(row).(*bridge.KeyRow)
 		self.putKey(row)
 	}

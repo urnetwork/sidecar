@@ -141,7 +141,7 @@ func TestComputeExitSelectorsLinkExitRoutesInForce(t *testing.T) {
 			target := Id(link.GetTargetSidecarId())
 			got = append(got, target)
 			if Id(link.GetTargetClientId()) != testBridgeCompileClientId(testConfigDevice{sidecarId: target}, 1) ||
-				!bytes.Equal(link.GetTargetIdentityPublicKey(), net.log.State().IdentityKey(target)) ||
+				!bytes.Equal(link.GetTargetIdentityKeySha256(), testSigningKeyHash(net.log.State().IdentityKey(target))) ||
 				!bytes.Equal(link.GetRuleId(), net.exitRuleIds[target]) || link.GetWeight() != 1 || len(link.GetShareId()) != 0 {
 				t.Errorf("%s's link to %s: %v", selector, target, link)
 			}

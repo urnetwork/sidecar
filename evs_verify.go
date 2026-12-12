@@ -55,9 +55,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
-	"strconv"
 
 	"google.golang.org/protobuf/proto"
 
@@ -772,6 +770,11 @@ func evsCheckRefRulesWalked(statement *EvsStatement, changes evsChangeWalk, path
 // of this client passed while this one was in flight answers ErrEvsReadStale where the store cannot place it, so the
 // caller reads again before it reads any path (see the file header).
 func (self *EvsVerifier) VerifyHead(ctx context.Context, read *EvsHeadRead) (*EvsVerifiedHead, error) {
+	return self.verifyHead(ctx, read, evsKeepEnvelopes, 0)
+}
+
+// The same verification for a private consumer that needs fewer fields after each signature passes.
+func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, retain evsWalkRetention, wireVersion uint64) (*EvsVerifiedHead, error) {
 	head := read.Head
 	if head == nil {
 		return nil, fmt.Errorf("%w: a read with no head", ErrEvsReplyInvalid)
@@ -808,26 +811,40 @@ func (self *EvsVerifier) VerifyHead(ctx context.Context, read *EvsHeadRead) (*Ev
 	if head.GetVersion() < read.FromVersion {
 		return nil, fmt.Errorf("%w: a head below the version read from", ErrEvsHeadForked)
 	}
-	statements := read.Statements
+	input := &evsWalkInput{memory: read.Statements, retain: retain, wireVersion: wireVersion}
 	byteCount := int64(0)
-	for _, statement := range statements {
+	for _, statement := range read.Statements {
 		byteCount += int64(len(statement.GetStatement()))
 	}
-	if read.Behind != 0 || read.FromVersion+uint64(len(statements)) < head.GetVersion() {
+	if read.Behind != 0 || read.FromVersion+uint64(len(read.Statements)) < head.GetVersion() {
 		// the window does not reach back to the pin: page the log from the pin, as far as the budget goes
-		paged, gap, err := self.pageLog(ctx, read, byteCount)
+		input.ctx, input.fromVersion = ctx, read.FromVersion
+		var gap bool
+		if retain == evsKeepEnvelopes {
+			// This walk returns every envelope. Reuse its wire bytes without requiring scratch.
+			input.cursor = &evsLogCursor{}
+			limits := self.headLogLimits(read, byteCount)
+			gap, err = self.client.visitLogPages(ctx, read.RepoId, read.RefId, read.FromVersion+1, limits, evsLogHead, input.cursor.keep)
+		} else {
+			var paged *Blob
+			paged, gap, err = self.pageLog(ctx, read, byteCount)
+			if paged != nil {
+				defer self.client.closeLogTranscript(paged)
+				input.cursor = newEvsLogCursor(paged)
+				defer input.cursor.reader.Close()
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		if gap {
-			return self.judgeHead(self.gapHead(ctx, verified, read))
+			return self.judgeHead(self.gapHead(ctx, verified, read, retain, wireVersion))
 		}
-		statements = paged
 	}
 	if byteCount > self.client.settings.CatchUpByteCount {
-		return self.judgeHead(self.gapHead(ctx, verified, read))
+		return self.judgeHead(self.gapHead(ctx, verified, read, retain, wireVersion))
 	}
-	walked, err := self.walk(ctx, read.RepoId, read.RefId, read.FromVersion, read.FromChain, statements, head.GetVersion())
+	walked, err := self.walkInput(ctx, read.RepoId, read.RefId, read.FromVersion, read.FromChain, input, head.GetVersion())
 	if err != nil {
 		return nil, err
 	}
@@ -881,7 +898,7 @@ func (self *EvsVerifier) alarmHeadAgainst(verified *EvsVerifiedHead, mine *EvsPi
 // chain to the head is not checked, since C before the first of them is not known here. One pinned before what the
 // reader retains is checked on its signature and on the ref rules that need no state at its pin (QD-1178;
 // VerifyStatement), as evs's word the gap already is: a reply carrying none of them would be taken as the head alone.
-func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead, read *EvsHeadRead) (*EvsVerifiedHead, error) {
+func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead, read *EvsHeadRead, retain evsWalkRetention, wireVersion uint64) (*EvsVerifiedHead, error) {
 	verified.Gap = true
 	verified.Statements = nil
 	verified.FromVersion = verified.Version
@@ -908,6 +925,7 @@ func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead,
 		if err := evsCheckExactHeadVersion(parsed.Push, statement.GetVersion()); err != nil {
 			return nil, err
 		}
+		retain.apply(parsed, statement.GetVersion(), wireVersion)
 		verified.Statements = append(verified.Statements, &EvsVerifiedStatement{Version: statement.GetVersion(), Statement: parsed})
 	}
 	verified.FromVersion = first - 1
@@ -926,6 +944,24 @@ func (self *EvsVerifier) Walk(ctx context.Context, repoId Id, refId Id, fromVers
 		return nil, err
 	}
 	return self.walk(ctx, repoId, refId, fromVersion, fromChain, statements, throughVersion)
+}
+
+// Private witness, chain and deposit checks need only the checked pushes, changes and chains.
+// Public Walk already returns every envelope and does not depend on scratch being writable.
+func (self *EvsVerifier) walkRange(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, error) {
+	if throughVersion <= fromVersion {
+		return nil, nil
+	}
+	limits := evsLogPageLimits{through: throughVersion}
+	blob, _, err := self.client.spoolLog(ctx, repoId, refId, fromVersion+1, limits, evsLogRange)
+	if err != nil {
+		return nil, err
+	}
+	defer self.client.closeLogTranscript(blob)
+	cursor := newEvsLogCursor(blob)
+	defer cursor.reader.Close()
+	input := &evsWalkInput{ctx: ctx, cursor: cursor, retain: evsKeepChanges}
+	return self.walkInput(ctx, repoId, refId, fromVersion, fromChain, input, throughVersion)
 }
 
 // The whole log of a verified head. Its signed statements must reach that head's chain.
@@ -948,6 +984,12 @@ func (self *EvsVerifier) walkToHead(ctx context.Context, head *EvsVerifiedHead) 
 // The statements from fromVersion + 1 to throughVersion, each verified, chained from fromChain, in order: one pinned
 // above the reader's state waiting, within the bound and ctx, for the log to reach its pin (VerifyStatement).
 func (self *EvsVerifier) walk(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, statements []*protocol.EvsReadStatement, throughVersion uint64) ([]*EvsVerifiedStatement, error) {
+	return self.walkInput(ctx, repoId, refId, fromVersion, fromChain, &evsWalkInput{memory: statements}, throughVersion)
+}
+
+// Both representations take the same signature, authority, chain and cross-page version checks.
+func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fromVersion uint64, fromChain [sha256.Size]byte, input *evsWalkInput, throughVersion uint64) ([]*EvsVerifiedStatement, error) {
+	statements := input.each
 	walked := []*EvsVerifiedStatement{}
 	chain := fromChain
 	expected := fromVersion + 1
@@ -972,10 +1014,19 @@ func (self *EvsVerifier) walk(ctx context.Context, repoId Id, refId Id, fromVers
 			}
 			return nil, err
 		}
+		if input.placed != nil {
+			// Its digest matched the original config pass. Reuse the same parsed push for the rule pass.
+			statement = input.placed[len(walked)].Statement
+		} else {
+			input.retain.apply(statement, expected, input.wireVersion)
+		}
 		pushId, _ := IdFromBytes(statement.Push.GetPushId())
 		chain = EvsChainNext(chain, pushId, statement.Sha256)
 		walked = append(walked, &EvsVerifiedStatement{Version: expected, Statement: statement, Chain: chain})
 		expected += 1
+	}
+	if input.err != nil {
+		return nil, input.err
 	}
 	if expected <= throughVersion {
 		return nil, fmt.Errorf("%w: the statements stop at version %d, short of %d", ErrEvsChainBroken, expected-1, throughVersion)
@@ -1004,50 +1055,17 @@ func evsSignerOf(statementBytes []byte) *Id {
 	return &signerId
 }
 
-// GET .../log?ref=&since= pages from the read's pin, at most the catch-up budget less what the read already carried,
-// then the read's own statements past the last page. gap is true once the budget runs out first.
-func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentByteCount int64) ([]*protocol.EvsReadStatement, bool, error) {
-	statements := []*protocol.EvsReadStatement{}
-	since := read.FromVersion + 1
-	for {
-		reply := &protocol.EvsLogReply{}
-		err := self.client.http.callMessage(ctx, &evsCall{
-			route:  "GET /evs/v1/repos/{repo_id}/log",
-			method: http.MethodGet,
-			path: "/evs/v1/repos/" + evsUrlId(read.RepoId) + "/log?ref=" + evsUrlId(read.RefId) +
-				"&since=" + strconv.FormatUint(since, 10),
-			repoId: read.RepoId,
-			role:   evsScopeRead,
-			retry:  true,
-		}, reply)
-		if err != nil {
-			return nil, false, err
-		}
-		for _, statement := range reply.GetStatements() {
-			spentByteCount += int64(len(statement.GetStatement()))
-			if self.client.settings.CatchUpByteCount < spentByteCount {
-				return nil, true, nil
-			}
-			statements = append(statements, statement)
-		}
-		next := reply.GetNextVersion()
-		if next == 0 || len(reply.GetStatements()) == 0 {
-			break
-		}
-		if next <= since {
-			return nil, false, fmt.Errorf("%w: a log page that does not move forward", ErrEvsReplyInvalid)
-		}
-		since = next
-	}
-	// the read's own statements carry on past the last page
-	last := read.FromVersion + uint64(len(statements))
-	for _, statement := range read.Statements {
-		if last < statement.GetVersion() {
-			statements = append(statements, statement)
-			last = statement.GetVersion()
-		}
-	}
-	return statements, false, nil
+// Both head readers use the catch-up budget less what the read already carried.
+func (self *EvsVerifier) headLogLimits(read *EvsHeadRead, spentByteCount int64) evsLogPageLimits {
+	remaining := self.client.settings.CatchUpByteCount - spentByteCount
+	return evsLogPageLimits{through: read.Head.GetVersion(), remaining: &remaining}
+}
+
+// A private head's GET .../log pages from the pin, in sealed scratch. walkInput follows the
+// transcript with the read's own window. A gap discards the transcript.
+func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentByteCount int64) (*Blob, bool, error) {
+	limits := self.headLogLimits(read, spentByteCount)
+	return self.client.spoolLog(ctx, read.RepoId, read.RefId, read.FromVersion+1, limits, evsLogHead)
 }
 
 // head_alarm's fork (plan-EVS1-evs-events): SidecarId nil, Evidence this device's RefHead and evs's.

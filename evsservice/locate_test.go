@@ -194,6 +194,10 @@ func TestRecordLocatorReadsALogPageFromItsPack(t *testing.T) {
 	if err != nil || string(pageBytes) != "a log page" {
 		t.Fatalf("page %q %v", pageBytes, err)
 	}
+	if _, err := fixture.locator.readLogPage(fixture.ctx, fixture.meta, fixture.repoId, fixture.refId, 0,
+		int64(len(pageBytes)-1)); !errors.Is(err, ErrEvsLogPageInvalid) {
+		t.Fatalf("a packed page past the configured limit: %v", err)
+	}
 	if _, err := fixture.locator.ReadLogPage(fixture.ctx, fixture.meta, fixture.repoId, fixture.refId, 1); !errors.Is(err, sidecar.ErrBlobNotFound) {
 		t.Fatalf("a page no pack holds: %v", err)
 	}

@@ -8,7 +8,8 @@
 //	file    a Signed RepoAnnouncement, by a repo admin's identity key under purpose directory, SIGNED_DIRECTORY_REPO:
 //	        network_id, repo_id, seq one above the last this copy accepted at the path or this device wrote there, at
 //	        (§7.9's pin as written) and the repo's item, an announcement or a private marker, its announcement_id
-//	        derived from repo_id; at most 4 KiB, stored padded to 2 KiB steps alike, so evs cannot tell the two apart
+//	        derived from repo_id; at most RepoFileByteCount, 8 KiB, its double signature 3,373 B of it (§16.11 under
+//	        owner decision 821), stored padded to 2 KiB steps alike, so evs cannot tell the two apart
 //	write   WriteRepoFile: a device holding D-MCP-35's right on the repo now, for an item that passes DirectoryCheckItem
 //	        as this sidecar's; the seq journaled before the put; a path conflict syncs once and puts again
 //	read    a version counts only by its push's signer and auth pin (I-EVS-14): the Signed's signer is the push's, both

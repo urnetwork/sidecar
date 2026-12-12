@@ -303,25 +303,26 @@ func verifySocketListenersEntry(entry *SocketListenersEntry, query *socketListen
 func socketListenerBindingKey(record *SidecarIdentityRecord, networkId Id, sidecarId Id, listenerClientId Id) ([]byte, bool) {
 	signedBindings := append([][]byte{record.Binding}, record.Bindings...)
 	for _, signedBinding := range signedBindings {
-		if len(signedBinding) == 0 {
-			continue
+		binding := socketListenerBinding(signedBinding, networkId, sidecarId, record.IdentityPublicKey)
+		if binding != nil && binding.ClientId == listenerClientId {
+			return binding.IdentityPublicKey, true
 		}
-		binding, err := VerifySidecarIdentityBinding(signedBinding)
-		if err != nil {
-			continue
-		}
-		if binding.NetworkId != networkId || binding.SidecarId != sidecarId || binding.ClientId != listenerClientId {
-			continue
-		}
-		if 0 < len(record.IdentityPublicKey) && !bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
-			continue
-		}
-		if len(binding.IdentityPublicKey) != bridge.SigningPublicKeyByteCount {
-			continue
-		}
-		return binding.IdentityPublicKey, true
 	}
 	return nil, false
+}
+
+// Resolves an original signed binding under the network, sidecar and key the identity reply named.
+func socketListenerBinding(signedBinding []byte, networkId, sidecarId Id, identityPublicKey []byte) *SidecarIdentityBinding {
+	if len(signedBinding) == 0 {
+		return nil
+	}
+	binding, err := VerifySidecarIdentityBinding(signedBinding)
+	if err != nil || binding.NetworkId != networkId || binding.SidecarId != sidecarId ||
+		len(binding.IdentityPublicKey) != bridge.SigningPublicKeyByteCount ||
+		(len(identityPublicKey) != 0 && !bytes.Equal(identityPublicKey, binding.IdentityPublicKey)) {
+		return nil
+	}
+	return binding
 }
 
 // Whether entry's claim is a socket-registration Signed under identityPublicKey over exactly this network, the name or

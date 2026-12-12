@@ -61,6 +61,8 @@ type SidecarAnchor struct {
 	// The log position the anchor's creator stood at. Nil: none, as on first use.
 	Head   *bridge.AuthPin
 	Source SidecarAnchorSource
+	// The holder that served Head, when a verified join sealed the pair.
+	joinedHolderId Id
 }
 
 // Checks a log against the anchor: genesisSha256 must be the anchored A_0, and pin, the newest the log is at, must not

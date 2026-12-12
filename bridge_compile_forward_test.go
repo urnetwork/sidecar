@@ -55,7 +55,7 @@ func TestCompileFillsForwardingFieldsOnlyForALiveDelegation(t *testing.T) {
 	if !bytes.Equal(identity.GetIdentityKeySha256(), testSigningKeyHash(net.peer.publicKey())) {
 		t.Fatalf("the peer's identity key hash: %x", identity.GetIdentityKeySha256())
 	}
-	if !bytes.Equal(identity.GetForwardDelegationId(), first.id) || !bytes.Equal(identity.GetForwardKeySha256(), testSigningKeyHash(bridgeTestSeamKeyOf(first.key).PublicKey())) {
+	if !bytes.Equal(identity.GetForwardDelegationId(), first.id) || !bytes.Equal(identity.GetForwardKeySha256(), testSigningKeyHash(first.key.PublicKey())) {
 		t.Fatalf("the live Delegation's fields: %x and %x", identity.GetForwardDelegationId(), identity.GetForwardKeySha256())
 	}
 	if other := testBridgeCompileIdentity(compiled.State, net.other.sidecarId); len(other.GetForwardDelegationId()) != 0 {
@@ -66,7 +66,7 @@ func TestCompileFillsForwardingFieldsOnlyForALiveDelegation(t *testing.T) {
 	second := net.forward(net.peer, "peer second")
 	compiled, _ = testBridgeCompile(t, net.view(), net.local())
 	identity = testBridgeCompileIdentity(compiled.State, net.peer.sidecarId)
-	if !bytes.Equal(identity.GetForwardDelegationId(), second.id) || !bytes.Equal(identity.GetForwardKeySha256(), testSigningKeyHash(bridgeTestSeamKeyOf(second.key).PublicKey())) {
+	if !bytes.Equal(identity.GetForwardDelegationId(), second.id) || !bytes.Equal(identity.GetForwardKeySha256(), testSigningKeyHash(second.key.PublicKey())) {
 		t.Fatalf("after a supersession: %x", identity.GetForwardDelegationId())
 	}
 
@@ -98,7 +98,7 @@ func TestCompileLinksAnAppHostByItsForwardingDelegationsHostClient(t *testing.T)
 	if Id(link.GetTargetClientId()) != hostClientId || !bytes.Equal(link.GetTargetClientPublicKey(), hostClientKey) {
 		t.Fatalf("the app host's link targets %x pinning %x", link.GetTargetClientId(), link.GetTargetClientPublicKey())
 	}
-	if Id(link.GetTargetSidecarId()) != net.peer.sidecarId || !bytes.Equal(link.GetTargetIdentityPublicKey(), net.peer.publicKey()) {
+	if Id(link.GetTargetSidecarId()) != net.peer.sidecarId || !bytes.Equal(link.GetTargetIdentityKeySha256(), testSigningKeyHash(net.peer.publicKey())) {
 		t.Fatalf("the app host's link names sidecar %x", link.GetTargetSidecarId())
 	}
 	if Id(link.GetTargetClientId()) == testBridgeCompileClientId(net.peer, 1) {

@@ -35,7 +35,7 @@ import (
 
 // A test network whose genesis owner's device is ownerLabel's, under networkLabel's id: two of the same network id
 // and other owners are an honest store and a forged one.
-func newStorageJoinTestNet(t testing.TB, networkLabel string, ownerLabel string) *testConfigNet {
+func newStorageJoinTestNet(t testing.TB, networkLabel string, ownerLabel string, genesisFields ...[]byte) *testConfigNet {
 	t.Helper()
 	self := &testConfigNet{
 		t:             t,
@@ -56,6 +56,9 @@ func newStorageJoinTestNet(t testing.TB, networkLabel string, ownerLabel string)
 		TimeMs:                 testConfigStartMs,
 	}
 	self.signedGenesis = self.sign(self.owner, bridge.SignedType_SIGNED_GENESIS, genesis)
+	for _, fields := range genesisFields {
+		self.signedGenesis = append(self.signedGenesis, fields...)
+	}
 	self.chain = bridge.GenesisChain(self.signedGenesis)
 	log, err := NewConfigLog(testConfigLogSettings(), self.signedGenesis)
 	if err != nil {
@@ -89,7 +92,7 @@ func (self *testConfigNet) chain0() []byte {
 // position asked, pageSize entries a page; or the refusal set.
 type storageJoinTestStore struct {
 	pageSize int
-	padding  int
+	padding  []byte
 	sample   func()
 
 	stateLock     sync.Mutex
@@ -170,19 +173,21 @@ func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request 
 	self.stateLock.Lock()
 	self.reads += 1
 	refusal := self.refusal
-	reply := &sidecarConfigProjectionReply{Entries: [][]byte{}, Rows: self.rows, Tip: self.tip}
+	projection := &ConfigProjection{Rows: self.rows}
+	if self.tip.N != 0 {
+		projection.Tip = &bridge.AuthPin{Version: self.tip.N, Chain: self.tip.Chain}
+	}
 	if after == 0 {
-		reply.Genesis = self.signedGenesis
+		projection.SignedGenesis = self.signedGenesis
 	}
 	if after < uint64(len(self.entries)) {
 		end := min(after+uint64(self.pageSize), uint64(len(self.entries)))
-		reply.Entries = self.entries[after:end]
-		reply.More = end < uint64(len(self.entries))
+		projection.Entries = self.entries[after:end]
+		projection.More = end < uint64(len(self.entries))
 	}
-	if self.padding > 0 {
-		reply.Rows = append(slices.Clone(reply.Rows), make([]byte, self.padding))
+	if len(self.padding) != 0 {
+		projection.Rows = append(slices.Clone(projection.Rows), self.padding)
 	}
-	body, _ := json.Marshal(reply)
 	self.stateLock.Unlock()
 	if self.sample != nil {
 		self.sample()
@@ -193,7 +198,7 @@ func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request 
 		_ = json.NewEncoder(writer).Encode(refusal.HttpErrorResultBody())
 		return
 	}
-	_, _ = writer.Write(body)
+	_ = writeConfigLogProjection(writer, projection)
 }
 
 // The holders a join dials, by sidecar_id, through the remote store's dial seam; a holder with no store finds no
@@ -372,7 +377,12 @@ func newStorageJoinTestDevice(t *testing.T, networkId Id, device testConfigDevic
 // A device whose Sidecars start with limits, nil for none read yet.
 func newStorageJoinTestDeviceWith(t *testing.T, networkId Id, device testConfigDevice, limits *QuotaLimits) *storageJoinTestDevice {
 	t.Helper()
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	return newStorageJoinTestDeviceWithBackend(t, networkId, device, limits, NewSidecarMemoryBackend())
+}
+
+func newStorageJoinTestDeviceWithBackend(t *testing.T, networkId Id, device testConfigDevice, limits *QuotaLimits, backend SidecarStoreBackend) *storageJoinTestDevice {
+	t.Helper()
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
 	if err := instance.Unlock(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +457,7 @@ func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
 	}
 	client := &ConfigClient{cancel: follower.cancel}
 	client.configLog.Store(log)
-	follower.client, follower.storeSelection = client, handle.selection
+	follower.client, follower.storeSelection, follower.storeState = client, handle.selection, log.State()
 	follower.moveTo(SidecarConfigFollowerStanding, "")
 	return nil
 }
@@ -486,9 +496,9 @@ type storageJoinTestWorld struct {
 	store  *storageJoinTestStore
 }
 
-func newStorageJoinTestWorld(t *testing.T) *storageJoinTestWorld {
+func newStorageJoinTestWorld(t *testing.T, genesisFields ...[]byte) *storageJoinTestWorld {
 	t.Helper()
-	net := newStorageJoinTestNet(t, "joined network", "designating device")
+	net := newStorageJoinTestNet(t, "joined network", "designating device", genesisFields...)
 	holder := net.device("store indexer", net.ownerMemberId)
 	net.admitDevice(net.owner, holder, 0)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
@@ -709,8 +719,12 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 	if sidecar.storageJoinComplete(ctx, otherIdentity) || sidecar.authority() != oldAuthority || previous.isClosed() {
 		t.Fatal("a join verified for another identity retired the island's authority")
 	}
+	checked := keepTestStorageJoinIdentity(sidecar, &SocketComponent{clock: newHarnessTestClock()})
 	if sidecar.storageJoinComplete(ctx, candidate) || sidecar.StoreJoinStatus().Joined != nil || sidecar.authority() != nil {
 		t.Fatal("the join became available before the new follower stood")
+	}
+	if !checked.closed.Load() {
+		t.Fatal("the pending follower transition retained the island's listing scratch")
 	}
 	if anchor, err := sidecar.Anchor(); err != nil || !bytes.Equal(anchor.GenesisSha256, storageJoinTestGenesis(island)) {
 		t.Fatalf("the enrollment anchor changed: %+v, %v", anchor, err)
@@ -1078,6 +1092,7 @@ func TestStorageJoinFloorFollowsVerifiedHolderHandoff(t *testing.T) {
 	close(ready)
 	projection := &sidecarConfigFollowerProjection{
 		follower: follower, genesisChain: [sha256.Size]byte(initial.GenesisSha256), kept: ready, source: original.Ref(),
+		scratch: storageTestAuthlogStore(t, sidecar),
 	}
 	page, err := projection.ReadConfigProjection(t.Context(), before.Pin().GetVersion())
 	if err != nil || page == nil || page.sourceSelection == original.selection || page.sourceSelection == 0 {
@@ -1157,7 +1172,7 @@ func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 	ready := make(chan struct{})
 	close(ready)
 	projection := &sidecarConfigFollowerProjection{
-		follower: follower, genesisChain: [sha256.Size]byte(anchor.GenesisSha256), kept: ready, source: original.Ref(),
+		follower: follower, genesisChain: [sha256.Size]byte(anchor.GenesisSha256), kept: ready, source: original.Ref(), scratch: store,
 	}
 	follower.projection = projection
 	selected := sidecar.CurrentStore().Ref()
@@ -1181,8 +1196,10 @@ func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 	if more, _, err := client.applyProjection(ctx, log.log, page); err != nil || more {
 		t.Fatalf("the exact quiet successor did not rebind: more %t, %v", more, err)
 	}
-	if follower.storeJoinSelection() != page.sourceSelection || client.saveDue || client.State() != lastState ||
-		!proto.Equal(client.Pin(), lastPin) || entriesApplied != 0 || witness.auth() != client {
+	selection, state := follower.verifiedStoreSelection()
+	auth := witness.auth()
+	if selection != page.sourceSelection || state != lastState || client.saveDue || client.State() != lastState ||
+		!proto.Equal(client.Pin(), lastPin) || entriesApplied != 0 || auth == nil || !proto.Equal(auth.Pin(), lastPin) {
 		t.Fatal("the quiet successor changed the verified log or lost its pending save")
 	}
 	reader, err := store.Open(configClientFileName)
@@ -1193,6 +1210,374 @@ func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 	sidecar.storageJoinKeep()
 	if status := sidecar.StoreJoinStatus(); status.Joined == nil || status.Joined.HolderId != successor.sidecarId {
 		t.Fatalf("the joined status did not follow its quiet successor: %+v", status)
+	}
+}
+
+func TestStorageJoinRetainedProofWaitsForPublishedState(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	net := world.net
+	device := newStorageJoinTestDevice(t, net.networkId, net.owner)
+	sidecar := device.sidecar
+	device.ownIsland(net)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(net)))
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the test store did not join: %+v", status)
+	}
+	original := sidecar.CurrentStore()
+	originalRef := original.Ref()
+	anchor, err := sidecar.joinedStorageAnchor(originalRef)
+	if err != nil || anchor == nil {
+		t.Fatalf("the join anchor is absent: %v", err)
+	}
+	follower := sidecar.ConfigFollower()
+	client := follower.Client()
+	oldLog, err := NewConfigLogRowsOnly(testConfigLogSettings(), net.signedGenesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldLog.ApplyRun(net.entries, net.rowsOnlySource()); err != nil {
+		t.Fatal(err)
+	}
+	client.configLog.Store(oldLog)
+	oldState := oldLog.State()
+	follower.setVerifiedStoreSelection(client, oldState, original.selection)
+	keep := newStorageJoinFloorKeeper(follower, anchor)
+	store, err := sidecar.LocalStore().Directory("coherent-store-authlog", sidecarAuthlogClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.args = &ConfigClientArgs{NetworkId: net.networkId, Store: store, keepJoinFloor: keep}
+	client.settings = DefaultConfigClientSettings()
+	follower.projection = &sidecarConfigFollowerProjection{follower: follower, source: originalRef}
+	oldWitness := newPageWitnessSourcesAtStore(sidecar, &originalRef)
+	previousAuth := oldWitness.auth()
+	if previousAuth == nil || !proto.Equal(previousAuth.Pin(), oldState.Pin()) {
+		t.Fatal("the old exact proof did not stand")
+	}
+
+	successor := net.device("retained successor", net.ownerMemberId)
+	net.admitDevice(net.owner, successor, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: net.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(successor))
+	// T43 follows MOVED only after the old follower has verified the
+	// successor's signed designation. The replacement log can then advance.
+	if _, err := oldLog.ApplyRun(net.entries[oldState.Pin().GetVersion():], net.rowsOnlySource()); err != nil {
+		t.Fatal(err)
+	}
+	beforePublish := oldLog.State()
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &successor.sidecarId, "", true })
+	if _, err := sidecar.followStoreMoved(&original.selection, StorageMoveClaim{Mode: StorageModeNetwork, HolderId: &successor.sidecarId}); err != nil {
+		t.Fatal(err)
+	}
+	active := sidecar.CurrentStore()
+	activeRef := active.Ref()
+	follower.projection.source = activeRef
+	witness := newPageWitnessSourcesAtStore(sidecar, &activeRef)
+	net.admitDevice(net.owner, net.device("after retained handoff", net.ownerMemberId), 0)
+	next := net.log.State()
+	// A retained replacement checks its durable floor before ConfigClient.publish.
+	if err := keep(nil, next, active.selection); err != nil {
+		t.Fatalf("the new retained proof was refused: %v", err)
+	}
+	if selection, state := follower.verifiedStoreSelection(); selection != 0 || state != nil ||
+		follower.storeJoinSelection() != original.selection || client.State() != beforePublish {
+		t.Fatalf("preflight changed the published epoch or state: %d, %v", selection, state)
+	}
+	if witness.auth() != nil || witness.state() != nil || oldWitness.auth() != nil {
+		t.Fatal("HeadCheck used an old state under the successor's epoch")
+	}
+	if err := client.publish(net.log, nil, nil, active.selection); err != nil {
+		t.Fatalf("publishing the verified successor: %v", err)
+	}
+	selection, state := follower.verifiedStoreSelection()
+	if auth := witness.auth(); selection != active.selection || state != next || auth == nil || !proto.Equal(auth.Pin(), next.Pin()) {
+		t.Fatal("the exact successor proof failed to advance")
+	}
+	if !proto.Equal(previousAuth.Pin(), oldState.Pin()) {
+		t.Fatal("a captured old witness started reporting the new state's pin")
+	}
+	if _, err := previousAuth.AuthProof(oldState.Pin().GetVersion() - 1); !errors.Is(err, ErrHeadCheckProofNotFound) {
+		t.Fatalf("an old witness served proofs from the replacement log: %v", err)
+	}
+	net.log.stopAtFork(&ConfigForkError{N: next.Pin().GetVersion(), Reason: "test fork"})
+	if selection, state := follower.verifiedStoreSelection(); selection != 0 || state != nil || witness.fork() == nil {
+		t.Fatal("the fork left an approval proof standing or hid its HeadCheck evidence")
+	}
+}
+
+func TestStorageJoinRestoredProofNeedsSealedHolderAndTip(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	net := world.net
+	device := newStorageJoinTestDevice(t, net.networkId, net.owner)
+	sidecar := device.sidecar
+	device.ownIsland(net)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(net)))
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the test store did not join: %+v", status)
+	}
+	old := sidecar.CurrentStore()
+	anchor, err := sidecar.joinedStorageAnchor(old.Ref())
+	if err != nil || anchor == nil {
+		t.Fatalf("the original join proof is absent: %v", err)
+	}
+	follower := sidecar.ConfigFollower()
+	client := follower.Client()
+	successor := net.device("restored joined successor", net.ownerMemberId)
+	net.admitDevice(net.owner, successor, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: net.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(successor))
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &successor.sidecarId, "", true })
+	if _, err := sidecar.followStoreMoved(&old.selection, StorageMoveClaim{Mode: StorageModeNetwork, HolderId: &successor.sidecarId}); err != nil {
+		t.Fatal(err)
+	}
+	active, state := sidecar.CurrentStore(), client.State()
+	follower.storeSelection, follower.storeState = active.selection, nil
+	wrongHolder := *anchor
+	wrongHolder.Head = state.Pin()
+	follower.seedJoinedStoreSelection(client, state, &wrongHolder, active.Ref(), active.selection)
+	olderTip := *anchor
+	olderTip.joinedHolderId = successor.sidecarId
+	follower.seedJoinedStoreSelection(client, state, &olderTip, active.Ref(), active.selection)
+	if selection, proof := follower.verifiedStoreSelection(); selection != 0 || proof != nil {
+		t.Fatal("an inexact sealed holder or tip attested the restored state")
+	}
+	follower.moveTo(SidecarConfigFollowerCatchingUp, "")
+	client.args = &ConfigClientArgs{
+		NetworkId: net.networkId, keepJoinFloor: newStorageJoinFloorKeeper(follower, anchor), noteStoreState: follower.noteJoinedStoreState,
+	}
+	page := &ConfigProjection{Tip: state.Pin(), sourceSelection: active.selection}
+	if _, _, err := client.applyProjection(t.Context(), client.Log(), page); err != nil {
+		t.Fatal(err)
+	}
+	follower.moveTo(SidecarConfigFollowerStanding, "")
+	if selection, proof := follower.verifiedStoreSelection(); selection != active.selection || proof != state {
+		t.Fatal("the exact selected-holder reply during catch-up did not bind the restored state")
+	}
+}
+
+func TestStorageFollowerOrdinaryProofTracksPublishedState(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	net := world.net
+	device := newStorageJoinTestDevice(t, net.networkId, net.owner)
+	sidecar := device.sidecar
+	sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(net))
+	handle := sidecar.CurrentStore()
+	follower := sidecar.ConfigFollower()
+	client := &ConfigClient{
+		args:     &ConfigClientArgs{NetworkId: net.networkId, noteStoreState: follower.noteOrdinaryStoreState},
+		settings: DefaultConfigClientSettings(),
+	}
+	follower.client = client
+	follower.moveTo(SidecarConfigFollowerStanding, "")
+	if err := client.publish(net.log, nil, nil, handle.selection); err != nil {
+		t.Fatal(err)
+	}
+	before := net.log.State()
+	selection, state := follower.verifiedStoreSelection()
+	if selection != handle.selection || state != before {
+		t.Fatal("the ordinary island has no published proof")
+	}
+	net.admitDevice(net.owner, net.device("ordinary proof", net.ownerMemberId), 0)
+	if selection, state := follower.verifiedStoreSelection(); selection != 0 || state != nil {
+		t.Fatal("the advancing log still exposed its earlier proof")
+	}
+	if err := client.publish(net.log, before, nil, handle.selection); err != nil {
+		t.Fatal(err)
+	}
+	if selection, state := follower.verifiedStoreSelection(); selection != handle.selection || state != net.log.State() {
+		t.Fatal("the new state did not bind to the same verified island selection")
+	}
+}
+
+func TestStorageFollowerUnprovenSuccessorPagesDoNotBind(t *testing.T) {
+	for _, joined := range []bool{false, true} {
+		t.Run(fmt.Sprintf("joined %t", joined), func(t *testing.T) {
+			world := newStorageJoinTestWorld(t)
+			net := world.net
+			device := newStorageJoinTestDevice(t, net.networkId, net.owner)
+			sidecar := device.sidecar
+			device.ownIsland(net)
+			device.holders.serve(world.holder.sidecarId, world.store)
+			device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(net)))
+			if status := device.pass(); status.Joined == nil {
+				t.Fatalf("the test store did not join: %+v", status)
+			}
+			old := sidecar.CurrentStore()
+			anchor, err := sidecar.joinedStorageAnchor(old.Ref())
+			if err != nil || anchor == nil {
+				t.Fatalf("the join anchor is absent: %v", err)
+			}
+			follower := sidecar.ConfigFollower()
+			client := follower.Client()
+			client.args = &ConfigClientArgs{NetworkId: net.networkId, noteStoreState: follower.noteOrdinaryStoreState}
+			if joined {
+				client.args.noteStoreState = nil
+				client.args.keepJoinFloor = newStorageJoinFloorKeeper(follower, anchor)
+			}
+			client.settings, client.log = DefaultConfigClientSettings(), loggerOrDefault(nil)
+			client.position = NewMonitorValue(client.Pin().GetVersion())
+			successor := net.device("unproven successor", net.ownerMemberId)
+			net.admitDevice(net.owner, successor, 0)
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+				Header: net.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+			})
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(successor))
+			sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &successor.sidecarId, "", true })
+			if _, err := sidecar.followStoreMoved(&old.selection, StorageMoveClaim{Mode: StorageModeNetwork, HolderId: &successor.sidecarId}); err != nil {
+				t.Fatal(err)
+			}
+			active, state := sidecar.CurrentStore(), client.State()
+			for _, test := range []struct {
+				name      string
+				malformed bool
+			}{
+				{name: "rejected", malformed: true},
+				{name: "stale"},
+			} {
+				page := &ConfigProjection{Entries: [][]byte{net.entries[0]}, Tip: state.Pin(), sourceSelection: active.selection}
+				if test.malformed {
+					page.Entries = append(page.Entries, []byte{0xff})
+				}
+				_, _, err := client.applyProjection(t.Context(), net.log, page)
+				if (err != nil) != test.malformed {
+					t.Fatalf("%s projection, unexpected apply result: %v", test.name, err)
+				}
+				if selection, _ := follower.verifiedStoreSelection(); selection == active.selection || client.State() != state {
+					t.Fatalf("%s projection established an unproven successor", test.name)
+				}
+			}
+			terminal := &ConfigProjection{Entries: net.entries[len(net.entries)-1:], Tip: state.Pin(), sourceSelection: active.selection}
+			if _, _, err := client.applyProjection(t.Context(), net.log, terminal); err != nil {
+				t.Fatal(err)
+			}
+			if selection, verified := follower.verifiedStoreSelection(); selection != active.selection || verified != state {
+				t.Fatal("a verified terminal entry did not bind the active selection")
+			}
+		})
+	}
+}
+
+func TestStorageFollowerRemoteRestartWaitsForSelectedHolderProof(t *testing.T) {
+	t.Run("another remote holder", func(t *testing.T) {
+		storageFollowerRemoteRestartWaitsForSelectedHolderProof(t, StorageModeNetwork, false)
+	})
+	t.Run("network store moves to this device", func(t *testing.T) {
+		storageFollowerRemoteRestartWaitsForSelectedHolderProof(t, StorageModeNetwork, true)
+	})
+	t.Run("resumed island directory", func(t *testing.T) {
+		storageFollowerRemoteRestartWaitsForSelectedHolderProof(t, StorageModeIsland, true)
+	})
+}
+
+func storageFollowerRemoteRestartWaitsForSelectedHolderProof(t *testing.T, mode StorageMode, localSuccessor bool) {
+	t.Helper()
+	world := newStorageJoinTestWorld(t)
+	net := world.net
+	device := newStorageJoinTestDevice(t, net.networkId, net.owner)
+	sidecar := device.sidecar
+	oldId := world.holder.sidecarId
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &oldId, "", true })
+	genesis := bridge.GenesisChain(net.signedGenesis)
+	if _, err := sidecar.completeStoreJoin(genesis[:], &oldId); err != nil {
+		t.Fatal(err)
+	}
+	old := sidecar.CurrentStore()
+	successor := net.owner
+	if !localSuccessor {
+		successor = net.device("remote restart successor", net.ownerMemberId)
+		net.admitDevice(net.owner, successor, 0)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: net.header(), SidecarId: oldId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	var holder func() (*Id, string, bool)
+	if mode == StorageModeNetwork {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(successor))
+		holder = func() (*Id, string, bool) { return &successor.sidecarId, "", true }
+	}
+	// A live follower retains its original authlog directory when its
+	// projection changes holders. Seed that directory from the old remote.
+	directory := sidecarAuthlogDirectoryFor(mode, genesis)
+	store, err := sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultConfigClientSettings()
+	settings.RetainFullTail = true
+	previous := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId, Store: store}, settings: settings, cancel: func() {}}
+	previous.configLog.Store(net.log)
+	if err := previous.save(nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.ConfigFollower().client = previous
+	sidecar.setStorageHolderSource(holder)
+	if mode == StorageModeNetwork {
+		if _, err := sidecar.followStoreMoved(&old.selection, StorageMoveClaim{Mode: mode, HolderId: &successor.sidecarId}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := sidecar.BeginStoreMoveDurably(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sidecar.CompleteStoreMoveTo(StorageStoreRef{Mode: mode, HolderId: &successor.sidecarId, GenesisSha256: genesis[:]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restarted := device.restart()
+	restarted.setStorageHolderSource(holder)
+	restarted.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
+		answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+			if request.Method == http.MethodPost && request.URL.Path == "/acl/ack" {
+				return syntheticResponse(request, http.StatusOK, `{"recorded":true}`, nil), nil
+			}
+			return syntheticResponse(request, http.StatusNotFound, `{"error":"unexpected route"}`, nil), nil
+		},
+	})
+	active := restarted.CurrentStore()
+	ref := active.Ref()
+	if ref.Mode != mode || ref.HolderId == nil || *ref.HolderId != successor.sidecarId {
+		t.Fatal("the successor selection was not restored")
+	}
+	follower := restarted.ConfigFollower()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	client := &ConfigClient{
+		args: &ConfigClientArgs{
+			NetworkId: net.networkId, Store: store, GenesisChain: genesis, Heads: newTestConfigHeadReader(net),
+			noteStoreState: follower.noteOrdinaryStoreState,
+		},
+		settings: settings, logSettings: testConfigLogSettings(), ctx: ctx, cancel: cancel, log: restarted.log, clock: restarted.clock,
+		position: NewMonitorValue[uint64](0), stopped: NewMonitorValue[*ConfigForkError](nil),
+		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
+		callbacks:     NewCallbackList[SidecarAuthorityEntryFunction](),
+	}
+	if err := client.restoreFromStore(); err != nil || client.State() == nil || !proto.Equal(client.Pin(), net.log.Pin()) {
+		t.Fatalf("the old holder's saved state did not restore: %v", err)
+	}
+	follower.client, follower.storeSelection = client, active.selection
+	follower.projection = &sidecarConfigFollowerProjection{follower: follower, source: ref}
+	follower.log, follower.clock = restarted.log, restarted.clock
+	follower.stand(net.networkId, net.owner.sidecarId, client, &SidecarAnchor{Source: SidecarAnchorFirstUse, GenesisSha256: genesis[:]}, nil)
+	t.Cleanup(follower.Close)
+	if selection, state := follower.verifiedStoreSelection(); selection != 0 || state != nil {
+		t.Fatal("the cached log attested the successor before its first verified reply")
+	}
+	if witness := newPageWitnessSourcesAtStore(restarted, &ref); witness.auth() != client {
+		t.Fatal("the ordinary HeadCheck follower should still read the restored log")
+	}
+	page := &ConfigProjection{Tip: client.Pin(), sourceSelection: active.selection}
+	if _, _, err := client.applyProjection(t.Context(), client.Log(), page); err != nil {
+		t.Fatal(err)
+	}
+	if selection, state := follower.verifiedStoreSelection(); selection != active.selection || state != client.State() {
+		t.Fatal("the authenticated quiet successor did not bind the restored state")
 	}
 }
 
@@ -1372,6 +1757,10 @@ func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
 	if listen() {
 		t.Fatal("a service whose gate is not ready advertised")
 	}
+	checked := keepTestStorageJoinIdentity(sidecar, socket.component)
+	if listen() || !checked.closed.Load() {
+		t.Fatal("waiting for the network listener retained the island's listing scratch")
+	}
 	gate := &storageAuthTestStates{}
 	var source AclContractStateSource = gate
 	service.states.source.Store(&source)
@@ -1478,6 +1867,8 @@ func TestStorageJoinOfflineJoinsNothing(t *testing.T) {
 	draining.Draining = true
 	otherKey := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net))
 	otherKey.IdentityPublicKey = other.publicKey()
+	noKey := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net))
+	noKey.IdentityPublicKey = nil
 	cases := []struct {
 		name    string
 		entries []*SocketListenerInfo
@@ -1496,6 +1887,8 @@ func TestStorageJoinOfflineJoinsNothing(t *testing.T) {
 			refused: "the store's log designates another store indexer, or none", network: 1},
 		{name: "another key listed", entries: []*SocketListenerInfo{otherKey},
 			refused: "the store's log admits its holder under another identity key", network: 1},
+		{name: "no key listed", entries: []*SocketListenerInfo{noKey},
+			refused: "the listing names no holder key", network: 1},
 		{name: "the list fails", fail: errors.New("synthetic list failure")},
 	}
 	for _, c := range cases {
@@ -1881,12 +2274,12 @@ func TestStorageJoinReadsBoundedPages(t *testing.T) {
 	limits := DefaultSidecarStorageSettings().Device
 	entry := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net))
 	stuck := &storageJoinTestStuckReader{page: projection}
-	if _, err := storageJoinVerify(context.Background(), testConfigLogSettings(), world.net.networkId, entry, stuck, limits); err == nil ||
+	if _, err := storageJoinVerifyTestProjection(t, context.Background(), world.net.networkId, entry, stuck, limits); err == nil ||
 		!strings.Contains(err.Error(), "do not run forward") {
 		t.Fatalf("a stuck log: %v", err)
 	}
 	empty := &storageJoinTestStuckReader{page: &ConfigProjection{SignedGenesis: world.net.signedGenesis, More: true}}
-	if _, err := storageJoinVerify(context.Background(), testConfigLogSettings(), world.net.networkId, entry, empty, limits); err == nil ||
+	if _, err := storageJoinVerifyTestProjection(t, context.Background(), world.net.networkId, entry, empty, limits); err == nil ||
 		!strings.Contains(err.Error(), "empty page") {
 		t.Fatalf("an empty page with more: %v", err)
 	}
@@ -1894,11 +2287,11 @@ func TestStorageJoinReadsBoundedPages(t *testing.T) {
 	other := newStorageJoinTestNet(t, "another network", "designating device")
 	otherEntry := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(other))
 	otherReader := &storageJoinTestStuckReader{page: &ConfigProjection{SignedGenesis: other.signedGenesis, Entries: other.entries}}
-	if _, err := storageJoinVerify(context.Background(), testConfigLogSettings(), world.net.networkId, otherEntry, otherReader, limits); err == nil ||
+	if _, err := storageJoinVerifyTestProjection(t, context.Background(), world.net.networkId, otherEntry, otherReader, limits); err == nil ||
 		!strings.Contains(err.Error(), "another network") {
 		t.Fatalf("another network's store: %v", err)
 	}
-	if _, err := storageJoinVerify(context.Background(), testConfigLogSettings(), world.net.networkId, entry, &storageJoinTestStuckReader{page: &ConfigProjection{}}, limits); err == nil {
+	if _, err := storageJoinVerifyTestProjection(t, context.Background(), world.net.networkId, entry, &storageJoinTestStuckReader{page: &ConfigProjection{}}, limits); err == nil {
 		t.Fatal("no Genesis verified")
 	}
 }
@@ -1914,15 +2307,37 @@ func TestStorageJoinVerifiesRetainedPrefixAndFinalPin(t *testing.T) {
 	entry := storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log))
 	reader := &storageJoinTestPagedReader{net: log, start: 4}
 	limits := DefaultSidecarStorageSettings().Device
-	verified, err := storageJoinVerify(t.Context(), testConfigLogSettings(), log.networkId, entry, reader, limits)
+	verified, err := storageJoinVerifyTestProjection(t, t.Context(), log.networkId, entry, reader, limits)
 	if err != nil || verified == nil || !proto.Equal(verified.state.Pin(), log.log.Pin()) {
 		t.Fatalf("a retained log spanning pages did not verify: %v, %v", verified, err)
 	}
 	reader.wrongTip = true
-	if verified, err := storageJoinVerify(t.Context(), testConfigLogSettings(), log.networkId, entry, reader, limits); verified != nil || err == nil ||
+	if verified, err := storageJoinVerifyTestProjection(t, t.Context(), log.networkId, entry, reader, limits); verified != nil || err == nil ||
 		!strings.Contains(err.Error(), "reported tip") {
 		t.Fatalf("a page claiming another final tip verified: %v, %v", verified, err)
 	}
+}
+
+func storageJoinVerifyTestProjection(t *testing.T, ctx context.Context, networkId Id, entry *SocketListenerInfo,
+	reader ConfigProjectionReader, limits *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
+	t.Helper()
+	store := newEvsTestStore(t)
+	verified, err := storageJoinVerify(ctx, testConfigLogSettings(), networkId, entry, store,
+		func(ctx context.Context, after uint64) (*ConfigProjectionBlobPage, error) {
+			projection, err := reader.ReadConfigProjection(ctx, after)
+			if err != nil || projection == nil {
+				return nil, err
+			}
+			var body bytes.Buffer
+			if err := writeConfigLogProjection(&body, projection); err != nil {
+				return nil, err
+			}
+			return decodeLocalConfigProjectionBlobs(&body, store, limits.JoinReadPageByteCount, false)
+		}, limits)
+	if count := blobTestChunkFiles(t, store); count != 0 {
+		t.Fatalf("the join left %d scratch chunks", count)
+	}
+	return verified, err
 }
 
 type storageJoinTestPagedReader struct {

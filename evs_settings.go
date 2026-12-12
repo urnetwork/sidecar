@@ -28,11 +28,17 @@ type EvsSettings struct {
 	ReadRetryMaxWait time.Duration
 	// The wait before a retry when evs names none: 1 s.
 	ReadRetryWait time.Duration
-	// The most one answer that is not a read stream may hold: 4 MiB, past every reply §11.20 gives (a log page is at
-	// most 1,000 statements of 1 KiB).
+	// The most one buffered reply may hold, 4 MiB. Read frames and log pages stream separately.
 	ReplyMaxByteCount int64
-	// The most statements and proofs a head reader fetches to catch up from its pin (§11.9's budget): 4 MiB, a
-	// phone's, which a desktop that replays keeps. Further behind, it re-pins at the head and marks the gap.
+	// Wire limit for a streamed GET .../log answer, 5 MiB. At 1,000 statements of 4,334 B with the widest
+	// version numbers a page takes 4,351,011 B. The catch-up allowance below applies as each statement arrives.
+	LogReplyMaxByteCount int64
+	// Ask for 128 statements at a time so even the widest answer fits in 544 KiB. A peer ignoring the
+	// optional limit can still send the full 1,000. Positive and capped at the protocol maximum.
+	LogRequestStatementCount int
+	// The most signed statement and proof bytes fetched to catch up from a pin (§11.9), 4 MiB. Further
+	// behind, the reader re-pins at the head and marks the gap. Framing, the retained slice across pages
+	// and the verifier's decoded objects make the operation's live memory a separate measure.
 	CatchUpByteCount int64
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
@@ -272,8 +278,9 @@ type EvsSettings struct {
 	// (EvsFormatSettings.SubscriptionMaxPrefixCount), 16.
 	SubscribeMaxPrefixCount int
 	// The statements a pin raise of a followed ref carried that the subscriber holds for the ref's next delivery of
-	// its changes (evs_subscribe.go's marks row): 1,024 a ref, about 1 MiB at format 1's 1 KiB a statement, none once
-	// delivered, which is a round or so later. Past it a delivery reads the rest from GET .../log. Positive.
+	// its changes (evs_subscribe.go's marks row): 1,024 a ref, at most about 4.2 MiB of statements at their 4,334-B
+	// bound (owner decision 821), none once delivered, which is a round or so later. Past it a delivery reads the rest
+	// from GET .../log. Positive.
 	SubscribeHeldStatementCount int
 
 	// §16.2's evs_write on a git-mode ref (owner decision 141; EVS1-M3-01): how many tips WriteAtTip commits on
@@ -374,6 +381,8 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadRetryMaxWait:         30 * time.Second,
 		ReadRetryWait:            1 * time.Second,
 		ReplyMaxByteCount:        4 * 1024 * 1024,
+		LogReplyMaxByteCount:     5 * 1024 * 1024,
+		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
 		HeadReadRecordCount:      16384,
 		DeltaBaseMemoryByteCount: 1024 * 1024,

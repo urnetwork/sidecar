@@ -56,9 +56,9 @@ type BridgeShareRow struct {
 }
 
 // The target table an invite seals and an accept opens, held to its form: indexes dense from 0, each host a
-// sidecar_id with its Ed25519 identity key (QD-077), a masked IPv4 prefix, a protocol of 0, 6 or 17, and ports only
-// under 6 or 17, each range in order. A length is not judged here: the preflight refuses a wide one as too large. At
-// most listMaxCount port ranges a target, the ledger's BodyListMaxCount.
+// sidecar_id with its identity key, the double key (QD-077; §6.9), a masked IPv4 prefix, a protocol of 0, 6 or 17,
+// and ports only under 6 or 17, each range in order. A length is not judged here: the preflight refuses a wide one as
+// too large. At most listMaxCount port ranges a target, the ledger's BodyListMaxCount.
 func CheckBridgeShareTargets(targets *bridge.BridgeShareTargets, settings *BridgeLedgerSettings) error {
 	read := bridgeLedgerSettingsOrDefault(settings)
 	if targets == nil || len(targets.GetTargets()) == 0 {
@@ -138,7 +138,7 @@ type BridgeShareOpened struct {
 	Targets            *bridge.BridgeShareTargets
 	// One alias a target, by index; nil for a share that was refused or has not completed.
 	Aliases *bridge.BridgeShareAliases
-	// Y's ShareKey, Ed25519; nil with no aliases.
+	// Y's ShareKey, a double signing key's 1,984 bytes (§6.9); nil with no aliases.
 	SharePublicKey []byte
 	// A refusal's figures, nil for an active share.
 	Shortfall *bridge.BridgeShareShortfall
@@ -202,7 +202,7 @@ func OpenBridgeShareRow(seal *BridgeShareSeal, row *BridgeShareRow, settings *Br
 		if err := seal.Open(BridgeShareLabelShareKey, row.AcceptingNetworkId, row.AliasTableVersion, accept.GetShareKey(), keyBody); err != nil {
 			return nil, err
 		}
-		if len(keyBody.GetSharePublicKey()) != bridge.SigningPublicKeyByteCount {
+		if len(keyBody.GetSharePublicKey()) != bridge.SigningPublicKeySize {
 			return nil, fmt.Errorf("%w: a ShareKey of %d bytes", ErrBridgeShareTableInvalid, len(keyBody.GetSharePublicKey()))
 		}
 		opened.SharePublicKey = keyBody.GetSharePublicKey()

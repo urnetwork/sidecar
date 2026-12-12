@@ -30,10 +30,8 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 
 	"google.golang.org/protobuf/proto"
 
@@ -63,6 +61,9 @@ type configClientDocument struct {
 	VerifiedHeads []*configClientHeadRecord `json:"verified_heads,omitempty"`
 	// the authorization features the release that wrote the file implemented (§16.6's update row)
 	AuthFeatures uint32 `json:"auth_features,omitempty"`
+
+	// A save borrows the log's entry slice under followLock.
+	kept []*configKeptEntry
 }
 
 // A config head this device verified: its hash, version and the ServiceSettings and VersioningRules it held,
@@ -83,6 +84,9 @@ type configClientHeadRecord struct {
 	// SHA-256 of the BridgeBlock record this device held from that base on, empty for none (QD-1205): a record without
 	// it anchors a state holding no block record, as a reader starting there holds where it refuses the head's
 	BridgeBlockRecordSha256 []byte `json:"bridge_block_record_sha256,omitempty"`
+
+	// The borrowed immutable bindings of a verified head on save.
+	recoveryBodies map[Id]*configRecoveryBody
 }
 
 // Persists a member's recovery binding statement and its effective log position with the verified head.
@@ -108,29 +112,32 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 	if store == nil || log == nil {
 		return nil
 	}
-	retained := log.Retained()
 	state := log.State()
 	document := &configClientDocument{
 		Version:       configClientDocumentVersion,
 		NetworkId:     self.args.NetworkId,
-		SignedGenesis: retained.SignedGenesis,
+		SignedGenesis: log.signedGenesis,
 		Pin:           &sidecarConfigPinReply{N: state.n, Chain: bytes.Clone(state.chain[:])},
 		AuthFeatures:  uint32(log.authFeatures),
 	}
+	first := 0
 	if self.settings.RetainFullTail {
-		document.Entries = retained.Entries
-		for _, rows := range retained.Rows {
+		for _, rows := range log.baseRows {
 			document.Rows = append(document.Rows, rows)
 		}
 	} else {
 		byteCount := 0
-		first := len(retained.Entries)
-		for first > 0 && byteCount+len(retained.Entries[first-1]) <= self.settings.RetainedEntryByteCount {
+		first = len(log.kept)
+		for first > 0 && byteCount+len(log.kept[first-1].entryBytes) <= self.settings.RetainedEntryByteCount {
 			first -= 1
-			byteCount += len(retained.Entries[first])
+			byteCount += len(log.kept[first].entryBytes)
 		}
-		document.Entries = retained.Entries[first:]
 	}
+	// The applying goroutine holds followLock through the save. It can
+	// borrow the immutable retained bytes while writing each value.
+	document.kept = log.kept[first:]
+	// Retained encodes even a log with no entries as an empty list.
+	document.Entries = [][]byte{}
 	// the heads of the bases this log still stands on
 	named := map[[sha256.Size]byte]bool{}
 	for _, base := range []*configBase{state.base, state.previousBase} {
@@ -161,22 +168,16 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			record.BridgeBlockRecordSha256 = bytes.Clone(verified.bridgeBlockRecordSha256)
 			record.RecordsKnown = true
 			record.RecoveryKnown = verified.recoveryKnown
-			for memberId, body := range verified.recoveryBodies {
-				record.Recovery = append(record.Recovery, &configClientRecoveryRecord{MemberId: memberId, At: body.at, Type: body.kind, Body: body.body})
-			}
+			record.recoveryBodies = verified.recoveryBodies
 			document.VerifiedHeads = append(document.VerifiedHeads, record)
 		}
 	}()
-	data, err := json.Marshal(document)
-	if err != nil {
-		return err
-	}
 	writer, err := store.Create(configClientFileName)
 	if err != nil {
 		return err
 	}
 	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
+	if err := writeConfigClientDocument(writer, document); err != nil {
 		return err
 	}
 	return writer.Commit()
@@ -198,19 +199,23 @@ func (self *ConfigClient) restoreFromStore() error {
 		return err
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, configClientDocumentMaxByteCount+1))
+	source := &configClientStoredLog{
+		localConfigProjection:  newLocalConfigProjection(store, configClientDocumentMaxByteCount),
+		configClientRowsSource: &configClientRowsSource{client: self, ctx: self.ctx},
+	}
+	defer source.close()
+	document, err := source.readDocument(reader)
 	if err != nil {
 		return err
 	}
-	if configClientDocumentMaxByteCount < len(data) {
-		return fmt.Errorf("%w: over %d bytes", errConfigClientDocument, configClientDocumentMaxByteCount)
+	if document.Version != configClientDocumentVersion || document.NetworkId != self.args.NetworkId {
+		return errConfigClientDocument
 	}
-	document := &configClientDocument{}
-	if err := json.Unmarshal(data, document); err != nil {
-		return fmt.Errorf("%w: %w", errConfigClientDocument, err)
+	genesisDigest, err := recordSourceSha256(source.openValue(source.genesis))
+	if err != nil {
+		return fmt.Errorf("%w: %w", errConfigClientScratch, err)
 	}
-	if document.Version != configClientDocumentVersion || document.NetworkId != self.args.NetworkId ||
-		bridge.GenesisChain(document.SignedGenesis) != self.args.GenesisChain {
+	if !bytes.Equal(genesisDigest, self.args.GenesisChain[:]) {
 		return errConfigClientDocument
 	}
 	if document.Pin != nil {
@@ -224,7 +229,7 @@ func (self *ConfigClient) restoreFromStore() error {
 		}()
 	}
 	for _, record := range document.VerifiedHeads {
-		if len(record.ConfigHeadSha256) != sha256.Size {
+		if record == nil || len(record.ConfigHeadSha256) != sha256.Size {
 			continue
 		}
 		// a head verified before its records' hashes were kept, or whose hashes are not SHA-256s, is read again
@@ -267,28 +272,26 @@ func (self *ConfigClient) restoreFromStore() error {
 		}
 		self.rememberHead(record.ConfigHeadSha256, record.ConfigVersion, facts, record.RecoveryKnown)
 	}
-	if len(document.Entries) == 0 {
+	count := int(source.entries.size / configProjectionSpanByteCount)
+	if count == 0 {
 		return nil
 	}
-
-	retained := &ConfigRetained{SignedGenesis: document.SignedGenesis, Entries: document.Entries, Rows: map[[sha256.Size]byte][]byte{}}
-	for _, rows := range document.Rows {
-		retained.Rows[sha256.Sum256(rows)] = rows
+	first, _, err := source.entryAt(0)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errConfigClientDocument, err)
 	}
-	source := &configClientRowsSource{client: self, ctx: self.ctx, rows: retained.Rows}
-	var log *ConfigLog
-	first := &bridge.AuthEntry{}
-	if err := proto.Unmarshal(document.Entries[0], first); err != nil {
+	signedGenesis, err := source.valueBytes(source.genesis)
+	if err != nil {
+		return err
+	}
+	genesis, err := configParseGenesis(signedGenesis)
+	if err != nil {
 		return fmt.Errorf("%w: %w", errConfigClientDocument, err)
 	}
 	// a joining device whose keychain holds no generation of the config repo restores its rows-only pass (QD-817)
 	rowsOnly := false
 	configRepoId := Id{}
 	if self.args.Joiner != nil {
-		genesis, err := configParseGenesis(document.SignedGenesis)
-		if err != nil {
-			return fmt.Errorf("%w: %w", errConfigClientDocument, err)
-		}
 		self.genesis.CompareAndSwap(nil, genesis)
 		if configRepoId, err = IdFromBytes(genesis.GetConfigRepoId()); err != nil {
 			return fmt.Errorf("%w: %w", errConfigClientDocument, err)
@@ -296,21 +299,14 @@ func (self *ConfigClient) restoreFromStore() error {
 		held, _ := self.args.Joiner.RepoKeyHeld(configRepoId)
 		rowsOnly = !held
 	}
-	switch {
-	case first.GetN() == 1 && rowsOnly:
-		log, err = NewConfigLogRowsOnly(self.logSettings, document.SignedGenesis)
-		if err == nil {
-			_, err = log.ApplyRun(document.Entries, source)
-		}
-	case first.GetN() == 1:
-		log, err = NewConfigLog(self.logSettings, document.SignedGenesis)
-		if err == nil {
-			_, err = log.ApplyRun(document.Entries, source)
-		}
-	case rowsOnly:
-		log, err = RestoreConfigLogRowsOnly(self.logSettings, retained, source, nil)
-	default:
-		log, err = restoreConfigLogAbove(self.logSettings, retained, source, nil)
+	// The genesis byte slice belongs only to this log. A restart from
+	// entry 1 must judge every head. A later start uses the newest base.
+	log := newConfigLog(self.logSettings, genesis, self.args.GenesisChain, signedGenesis)
+	log.rowsOnly = rowsOnly
+	if first.GetN() == 1 {
+		err = source.replayFromGenesis(log, count)
+	} else {
+		err = log.restoreEntries(count, source.entryAt, configRetainedRowsSource{next: source, privateRestart: true}, nil)
 	}
 	if err != nil {
 		// the kept 64 KiB rarely reach a base's tail: the first follow reads the rest from api, held to the pin

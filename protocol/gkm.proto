@@ -27,7 +27,7 @@ message GkmCommitHeader {   // sidecar/protocol/gkm.proto, in authenticated_data
 
 message UrMlsCredential {                         // sidecar/protocol/gkm.proto
   bytes sidecar_id = 1;                           // durable leaf identity (§5)
-  bytes identity_public_key = 2; string identity_alg = 3;  // §5; ed25519 in v0
+  bytes identity_public_key = 2; string identity_alg = 3;  // §5; the whole key, "mldsa65-ed25519" (QD-1733)
   bytes mls_signature_public_key = 4;             // rotated by self-update
   uint32 cipher_suite = 5; int64 not_after = 6;   // 0x0010 (owner decision 44)
   bytes admission_sha256 = 7;                     // its §7.9 SidecarAdmit; Genesis for the first device
@@ -304,7 +304,7 @@ message GkmRecoveryWrap {
   bytes group_id = 1;
   uint64 generation = 2;         // g
   bytes commitment_prefix = 3;   // C_g[0:8], which c8 writes as hex
-  bytes binding_prefix = 4;      // SHA-256(the binding's Ed25519 key)[0:8], which b8 writes as hex
+  bytes binding_prefix = 4;      // the binding's signing key hash (§6.9)[0:8], which b8 writes as hex
   bytes ciphertext = 5;          // RecoveryWrap_{m,g}
 }
 message GkmRecoveryWrapsReply {

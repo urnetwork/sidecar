@@ -1,4 +1,4 @@
-//go:build linux && !android
+//go:build linux && !android && !ios_extension
 
 // The machine id on a Linux desktop or server, for sidecar.json's hash (§5.9).
 

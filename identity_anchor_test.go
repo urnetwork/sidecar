@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -223,11 +224,8 @@ func TestDelegationAdmitRefusals(t *testing.T) {
 		// owner decision 821: the seed's single Ed25519 key, the seam's before the switch, is no Delegation's key, so a row
 		// naming it signs nothing
 		"a row naming the seed's Ed25519 key": func(args *sidecarDelegationAdmitArgs) {
-			seamKey, err := bridge.SigningKeyFromSeed(args.bundle.DelegationSigningSeed)
-			if err != nil {
-				t.Fatal(err)
-			}
-			args.delegation.PubkeySha256 = testSigningKeyHash(seamKey.PublicKey())
+			singleKey := ed25519.NewKeyFromSeed(args.bundle.DelegationSigningSeed)
+			args.delegation.PubkeySha256 = testSigningKeyHash(singleKey.Public().(ed25519.PublicKey))
 		},
 		"a row with no key": func(args *sidecarDelegationAdmitArgs) { args.delegation.PubkeySha256 = nil },
 		"no not_after":      func(args *sidecarDelegationAdmitArgs) { args.delegation.NotAfter = 0 },

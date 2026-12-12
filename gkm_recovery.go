@@ -102,7 +102,7 @@ type GkmRecoveryBinding struct {
 	MemberId Id
 	// RecoveryKeys.XwingPrivateKey.
 	PrivateKey hpke.PrivateKey
-	// RecoveryKeys.KeySha256, SHA-256 of the binding's Ed25519 key: b8 is its first 8 bytes.
+	// RecoveryKeys.KeySha256, the binding's signing key hash (§6.9): b8 is its first 8 bytes.
 	KeySha256 []byte
 }
 
@@ -755,7 +755,7 @@ type GkmRecoveryRebindArgs struct {
 	MemberId Id
 	// The new binding, as the config publishes it once the RecoveryBind or RecoveryRebind has landed.
 	New *GkmRecoveryKey
-	// SHA-256 of the retired binding's Ed25519 key, whose wraps go once every new one stands. Empty for a member's
+	// The retired binding's signing key hash (§6.9), whose wraps go once every new one stands. Empty for a member's
 	// first binding, which retires none.
 	RetiredKeySha256 []byte
 	// RecoveryRebind{reason: compromise}: the rotation is cause REMOVE.

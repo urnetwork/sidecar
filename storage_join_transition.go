@@ -47,6 +47,9 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 		self.log.Warningf("[storage]the join anchor was not kept: %s", err)
 		return false
 	}
+	// No listing keys are needed once the verified anchor is kept, even
+	// if preparing or starting its follower stalls before the next pass.
+	join.listIdentities.close()
 	self.pauseStoreJoinSealing()
 	join.transition = &storageJoinTransition{candidate: candidate.clone(), follower: follower, source: source}
 	return self.advanceStorageJoin(ctx)
@@ -99,7 +102,8 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 		tracker.notifyLock.Lock()
 		defer tracker.notifyLock.Unlock()
 		anchor := &SidecarAnchor{GenesisSha256: candidate.GenesisSha256, Head: candidate.head}
-		ref, err := checkStorageJoinFollower(self, anchor, client.State(), follower.storeJoinSelection())
+		state, selection := client.State(), follower.storeJoinSelection()
+		ref, err := checkStorageJoinFollower(self, anchor, state, selection)
 		if err != nil || *ref.HolderId != candidate.HolderId {
 			return false
 		}
@@ -108,6 +112,7 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 			!bytes.Equal(kept.Head.GetChain(), anchor.Head.GetChain()) {
 			return false
 		}
+		follower.seedJoinedStoreSelection(client, state, kept, ref, selection)
 		self.markStorageJoinComplete(candidate)
 		return true
 	}()

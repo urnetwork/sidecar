@@ -310,8 +310,9 @@ func TestRemoveNeedsOwnLiveKey(t *testing.T) {
 	}
 }
 
-// FS-28's presence case: on a host holding the member's key, the daemon's prompt signs this sidecar's own request as a
-// presence decision, which the per-use profile verifies, never needing harness_ok.
+// FS-28's presence case: on a host holding the member's key, the daemon's prompt has this sidecar's own request signed
+// as a presence decision, the identity key's double signature with the key's countersignature over the act beside it
+// (D-MCP-43), never needing harness_ok.
 func TestPromptYieldsChannelPresence(t *testing.T) {
 	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 	keyId := world.liveKey(world.sidecarId)
@@ -329,10 +330,21 @@ func TestPromptYieldsChannelPresence(t *testing.T) {
 		t.Fatal(err)
 	}
 	decision := approverWorld.lastDecision()
-	if decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) || !bytes.Equal(decision.Signed.GetKeyId(), keyId) {
-		t.Errorf("the decision: channel %d, key %x", decision.Decision.GetChannel(), decision.Signed.GetKeyId())
+	evidence := decision.Signed.GetWebauthn()
+	if decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) || !bytes.Equal(evidence.GetKeyId(), keyId) {
+		t.Errorf("the decision: channel %d, key %x", decision.Decision.GetChannel(), evidence.GetKeyId())
 	}
-	if err := VerifyPresenceUse(decision.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, world.provider.row(keyId, world.memberId, world.sidecarId), nil); err != nil {
+	if len(decision.Signed.GetKeyId()) != 0 || !bytes.Equal(decision.Signed.GetSignerId(), world.sidecarId.Bytes()) {
+		t.Errorf("the decision is signed by key %x, signer %x", decision.Signed.GetKeyId(), decision.Signed.GetSignerId())
+	}
+	err = VerifyPresenceSigned(
+		decision.Signed,
+		ApprovalPurpose,
+		bridge.SignedType_SIGNED_APPROVAL_DECISION,
+		world.sidecar.currentIdentity().IdentityPublicKey,
+		world.provider.row(keyId, world.memberId, world.sidecarId),
+	)
+	if err != nil {
 		t.Errorf("the decision does not verify: %v", err)
 	}
 }

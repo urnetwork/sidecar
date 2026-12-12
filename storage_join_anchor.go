@@ -117,7 +117,7 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 	}
 	return &SidecarAnchor{
 		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreJoin,
-		Head: &bridge.AuthPin{Version: record.HeadVersion, Chain: record.HeadChain},
+		Head: &bridge.AuthPin{Version: record.HeadVersion, Chain: record.HeadChain}, joinedHolderId: record.HolderId,
 	}, nil
 }
 
@@ -164,7 +164,7 @@ func (follower *SidecarConfigFollower) joinedStoreStartupAnchor(ref StorageStore
 	tracker.notifyLock.Lock()
 	defer tracker.notifyLock.Unlock()
 	pin := verified.state.Pin()
-	anchor = &SidecarAnchor{GenesisSha256: legacy.GenesisSha256, Source: SidecarAnchorStoreJoin, Head: pin}
+	anchor = &SidecarAnchor{GenesisSha256: legacy.GenesisSha256, Source: SidecarAnchorStoreJoin, Head: pin, joinedHolderId: legacy.HolderId}
 	if active, err := checkStorageJoinFollower(sidecar, anchor, verified.state, handle.selection); err != nil || !active.Equal(ref) {
 		return nil, fmt.Errorf("%w: the legacy join's holder or admission did not verify", ErrSidecarAnchorMismatch)
 	}
@@ -177,18 +177,46 @@ func (follower *SidecarConfigFollower) joinedStoreStartupAnchor(ref StorageStore
 	return anchor, nil
 }
 
+// A qualified projection can supply source evidence during catch-up, before
+// the joined floor keeper starts running on the standing follower.
+func (follower *SidecarConfigFollower) noteJoinedStoreState(client *ConfigClient, state *ConfigState, selection uint64) {
+	if state == nil || selection == 0 || client.Fork() != nil {
+		return
+	}
+	sidecar := follower.sidecar
+	tracker := sidecar.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+	ref, active := tracker.activeSelection(selection, false)
+	if !active || !bytes.Equal(ref.GenesisSha256, state.genesisChain[:]) {
+		return
+	}
+	anchor, err := sidecar.joinedStorageAnchor(ref)
+	if err != nil || anchor == nil {
+		return
+	}
+	if _, err := checkStorageJoinFollower(sidecar, anchor, state, selection); err != nil {
+		return
+	}
+	if follower.setVerifiedStoreSelection(client, state, selection) {
+		sidecar.storageJoin().signal(false)
+	}
+}
+
 // Called under the live ConfigClient's follow lock. A failed write leaves the durable pin intact
 // and keeps the proven pair in memory for the retry, while authlog/ keeps its previous document.
 func newStorageJoinFloorKeeper(follower *SidecarConfigFollower, initial *SidecarAnchor) func(*ConfigState, *ConfigState, uint64) error {
 	floor, proved := initial.Head, initial.Head
 	var provedSelection uint64
+	var provedState *ConfigState
 	return func(before, state *ConfigState, sourceSelection uint64) error {
 		sidecar := follower.sidecar
 		join := sidecar.storageJoin()
 		join.stateLock.Lock()
 		joined := join.joined != nil
 		join.stateLock.Unlock()
-		if !joined || sidecar.ConfigFollower() != follower || follower.Client() == nil {
+		client := follower.Client()
+		if !joined || sidecar.ConfigFollower() != follower || client == nil {
 			return nil
 		}
 		tracker := sidecar.storeTracker()
@@ -196,6 +224,9 @@ func newStorageJoinFloorKeeper(follower *SidecarConfigFollower, initial *Sidecar
 		defer tracker.notifyLock.Unlock()
 		if sourceSelection == 0 {
 			sourceSelection = provedSelection
+			if sourceSelection != 0 && state != provedState && before != provedState {
+				return ErrStorageStoreUnreachable
+			}
 		}
 		if sourceSelection == 0 {
 			return nil
@@ -217,19 +248,18 @@ func newStorageJoinFloorKeeper(follower *SidecarConfigFollower, initial *Sidecar
 		}
 		// The active source and the full verifier's contiguous apply witness this pin even when
 		// enrollment or the first durable read is temporarily unavailable after compaction.
-		proved, provedSelection = pin, sourceSelection
+		proved, provedSelection, provedState = pin, sourceSelection, state
 		advanced := &SidecarAnchor{GenesisSha256: initial.GenesisSha256, Head: pin}
 		if _, err := checkStorageJoinFollower(sidecar, advanced, state, sourceSelection); err != nil {
 			return err
 		}
-		follower.stateLock.Lock()
-		rebound := follower.storeSelection != sourceSelection
-		follower.storeSelection = sourceSelection
-		follower.stateLock.Unlock()
-		if rebound {
-			join.signal(false)
+		bind := func() {
+			if follower.setVerifiedStoreSelection(client, state, sourceSelection) {
+				join.signal(false)
+			}
 		}
 		if state.Base().GetVersion() <= floor.GetVersion() && state.OnChain(floor) {
+			bind()
 			return nil
 		}
 		if !sidecar.enrollLock.TryLock() {
@@ -258,6 +288,7 @@ func newStorageJoinFloorKeeper(follower *SidecarConfigFollower, initial *Sidecar
 		})
 		if err == nil {
 			floor = pin
+			bind()
 		}
 		return err
 	}
@@ -285,11 +316,12 @@ func (self *Sidecar) restoreSelectedStorageJoin() {
 		if client == nil {
 			return nil
 		}
-		active, err := checkStorageJoinFollower(self, anchor, client.State(), follower.storeJoinSelection())
+		state, selection := client.State(), follower.storeJoinSelection()
+		active, err := checkStorageJoinFollower(self, anchor, state, selection)
 		if err != nil || !active.Equal(ref) {
 			return nil
 		}
-		testHookBarrier("storage_join.restore.before_publish", client.State().NetworkId().String())
+		testHookBarrier("storage_join.restore.before_publish", state.NetworkId().String())
 		if self.ConfigFollower() != follower || follower.Client() != client {
 			return nil
 		}
@@ -297,6 +329,7 @@ func (self *Sidecar) restoreSelectedStorageJoin() {
 			HolderId: *ref.HolderId, GenesisSha256: anchor.GenesisSha256, head: anchor.Head,
 			Verified: true, Confirmed: true, Admitted: true,
 		}
+		follower.seedJoinedStoreSelection(client, state, anchor, active, selection)
 		self.markStorageJoinComplete(candidate)
 		return candidate
 	}()

@@ -511,7 +511,7 @@ func TestConcurrentWritersDrawOneFirstBridgeBlock(t *testing.T) {
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         desktop.sidecarId.Bytes(),
 		IdentityPublicKey: sidecartest.SigningKeyOf(desktop.key).PublicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          desktop.memberId.Bytes(),
 	})); err != nil {
 		t.Fatal(err)
@@ -597,7 +597,7 @@ func TestAWritersNextHeadReSignsTheBlockARevokedDeviceDrew(t *testing.T) {
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         desktop.sidecarId.Bytes(),
 		IdentityPublicKey: sidecartest.SigningKeyOf(desktop.key).PublicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          desktop.memberId.Bytes(),
 	})); err != nil {
 		t.Fatal(err)

@@ -2,9 +2,10 @@
 // daemon, network or keychain, and nothing here reads anything but the packet's bytes and the keys the caller pins:
 // the log and witness keys come from the command line, never from the packet.
 //
-//	1 note       each checkpoint parses; a signature by a given log key verifies, and a note under no given key
-//	             fails; at least quorum cosignatures by given witness keys verify, every one given by default; each
-//	             cosignature's time is reported
+//	1 note       each checkpoint parses; both of a log key's lines verify under given keys named its origin, the
+//	             Ed25519 half's signature and the ML-DSA-44 half's cosignature (RECORD.md section 10.2; owner decision
+//	             821), and a note under no given key, or under one half alone, fails; at least quorum cosignatures by
+//	             given witness keys verify, every one given by default; each cosignature's time is reported
 //	2 inclusion  leaf(opening.header) reaches the note's root at its size by the path (RFC 9162 section 2.1.3.2)
 //	3 header     VerifySigned(record-entry) under a key in keys; log_id equals the packet's
 //	4 body       where opened, body_commitment recomputes
@@ -18,9 +19,10 @@
 //	5 content    each content Opening's own header verifies, its entry_id and body_commitment equal a ContentRef's,
 //	             and its body reads as its version says
 //	6 approval   approval: its request parses. approval_decision: VerifySigned(approval, SIGNED_APPROVAL_DECISION)
-//	             under a key in keys; beside its approval entry, request_sha256 is SHA-256 of that body and
-//	             payload_sha256 of its canonical_action. Both from the kind's message as its version gives it, and
-//	             an opened one that is not read fails
+//	             under its device's identity key. An opened presence decision fails because the packet cannot
+//	             verify its countersignature (D-MCP-43). Beside its approval entry, request_sha256 is SHA-256 of
+//	             that body and payload_sha256 of its canonical_action. Both from the kind's message as its version
+//	             gives it, and an opened one that is not read fails
 //	7 ssh        not checked: the owner dropped SSHSIGs from v0 (plan-MCP-risk-classifier#1), so an sshsig field is
 //	             ignored and never trusted, and asking for the check is refused rather than passed
 //	8 report     for each entry what passed, and each key's label marked as the team's statement
@@ -65,9 +67,10 @@ var (
 
 // What the verifier pins: nothing of it comes from the packet.
 type RecordVerifyArgs struct {
-	// The log's verifier keys, a successor's among them: a note must verify under one.
+	// Each consecutive pair pins one generation of the log key, Ed25519 (type 0x01) and ML-DSA-44 (type 0x06)
+	// in either order. A note must verify under both halves of one pair.
 	LogKeys []string
-	// The witnesses' verifier keys.
+	// Each witness counts once per checkpoint and must be independent of every pinned log key.
 	WitnessKeys []string
 	// How many of them must have cosigned each note: 0 for every one given.
 	Quorum int
@@ -87,10 +90,11 @@ type RecordVerifyCosignature struct {
 type RecordVerifyCheckpoint struct {
 	Size uint64
 	Root []byte
-	// The pinned log key it verified under, empty for none.
-	LogKey   string
-	Cosigned []*RecordVerifyCosignature
-	Failures []string
+	// The pinned log key it verified under, its Ed25519 half and its ML-DSA-44 half, both empty unless both verified.
+	LogKey      string
+	LogMlDsaKey string
+	Cosigned    []*RecordVerifyCosignature
+	Failures    []string
 }
 
 // One entry of the packet, with what passed.
@@ -274,12 +278,14 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 		return nil, err
 	}
 	logKeys := []*RecordLogVerifierKey{}
+	logPublicKeys := [][]byte{}
 	for _, vkey := range args.LogKeys {
 		key, err := ParseRecordLogVerifierKey(vkey)
-		if err != nil || key.Type != RecordLogKeyTypeEd25519 {
+		if err != nil || (key.Type != RecordLogKeyTypeEd25519 && key.Type != RecordLogKeyTypeCosignMlDsa44) {
 			return nil, fmt.Errorf("%w: --log-key %q", ErrRecordLogNote, vkey)
 		}
 		logKeys = append(logKeys, key)
+		logPublicKeys = append(logPublicKeys, key.PublicKey)
 	}
 	witnessKeys := []*RecordLogVerifierKey{}
 	for _, vkey := range args.WitnessKeys {
@@ -331,22 +337,24 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 		if note.Origin != packet.GetOrigin() {
 			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d is of another origin", i))
 		}
-		for _, key := range logKeys {
-			_, err := note.SignedBy(key)
-			if err == nil {
-				checkpoint.LogKey = key.String()
-				break
-			}
-			if !errors.Is(err, ErrRecordLogNoteUnsigned) {
-				checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries a signature of %s that does not verify", i, key.Name))
-			}
+		ed25519Key, mlDsaKey, err := note.SignedByLog(logKeys)
+		if err != nil {
+			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d needs an Ed25519 and ML-DSA-44 pair pinned by consecutive --log-key values (%v)", i, err))
+		} else {
+			checkpoint.LogKey = ed25519Key.String()
+			checkpoint.LogMlDsaKey = mlDsaKey.String()
 		}
-		if checkpoint.LogKey == "" {
-			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d is under no log key given", i))
-		}
+		// Preserve the requested quorum even when a pin repeats another witness or overlaps a log key.
+		witnessedNames := map[string]bool{}
+		witnessedKeys := map[string]bool{}
 		for _, key := range witnessKeys {
+			if !key.independentWitness(note.Origin, logPublicKeys...) || witnessedNames[key.Name] || witnessedKeys[string(key.PublicKey)] {
+				continue
+			}
 			timeSeconds, err := note.SignedBy(key)
 			if err == nil {
+				witnessedNames[key.Name] = true
+				witnessedKeys[string(key.PublicKey)] = true
 				checkpoint.Cosigned = append(checkpoint.Cosigned, &RecordVerifyCosignature{Name: key.Name, TimeSeconds: timeSeconds})
 			} else if !errors.Is(err, ErrRecordLogNoteUnsigned) {
 				checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries a cosignature of %s that does not verify", i, key.Name))
@@ -481,12 +489,16 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 				failEntry("entry %s: its decision does not parse", reportEntry.EntryId)
 				continue
 			}
-			key := recordDisclosedKeyFor(packet.GetKeys(), decision.Signed)
-			if key == nil {
-				failEntry("entry %s: the packet states no key for its decision's signer", reportEntry.EntryId)
+			if err := recordDisclosureDecisionKey(decision); err != nil {
+				failEntry("entry %s: %v", reportEntry.EntryId, err)
 				continue
 			}
-			if err := decision.Verify(bridge.SignedKeyAlg(key.GetAlg()), key.GetPublicKey()); err != nil {
+			key := recordDisclosedKeyFor(packet.GetKeys(), decision.Signed)
+			if key == nil || bridge.SignedKeyAlg(key.GetAlg()) != bridge.SignedKeyAlgSigning {
+				failEntry("entry %s: the packet states no identity key for its decision's signer", reportEntry.EntryId)
+				continue
+			}
+			if err := decision.Verify(bridge.SignedKeyAlgSigning, key.GetPublicKey()); err != nil {
 				failEntry("entry %s: its decision's signature does not verify", reportEntry.EntryId)
 				continue
 			}

@@ -586,12 +586,13 @@ func (x *EnclaveView) GetCreatedMs() int64 {
 }
 
 // The incarnation's public keys, step 4's, in H's order (§11.7 step 5): H = SHA-256(P ‖ SSH host key ‖ identity key ‖
-// ClientKey ‖ ReaderKey), each its raw public key.
+// ClientKey ‖ ReaderKey), each its raw public key, but the identity key, a double key like any sidecar's, by its 32-byte
+// hash (§6.9's SigningKeyHash), so H and the evidence keep their sizes (QD-1736).
 type EnclavePublicKeys struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	ProvisioningPublicKey []byte                 `protobuf:"bytes,1,opt,name=provisioning_public_key,json=provisioningPublicKey,proto3" json:"provisioning_public_key,omitempty"` // P: X-Wing, 1,216 bytes, one use
 	SshHostPublicKey      []byte                 `protobuf:"bytes,2,opt,name=ssh_host_public_key,json=sshHostPublicKey,proto3" json:"ssh_host_public_key,omitempty"`              // ssh-ed25519, 32 bytes
-	IdentityPublicKey     []byte                 `protobuf:"bytes,3,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"`             // Ed25519, 32 bytes
+	IdentityPublicKey     []byte                 `protobuf:"bytes,3,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"`             // its hash, 32 bytes
 	ClientPublicKey       []byte                 `protobuf:"bytes,4,opt,name=client_public_key,json=clientPublicKey,proto3" json:"client_public_key,omitempty"`                   // Ed25519, 32 bytes
 	ReaderPublicKey       []byte                 `protobuf:"bytes,5,opt,name=reader_public_key,json=readerPublicKey,proto3" json:"reader_public_key,omitempty"`                   // X-Wing, 1,216 bytes
 	unknownFields         protoimpl.UnknownFields

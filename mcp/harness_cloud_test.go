@@ -624,10 +624,12 @@ func TestWitnessBoundSpoolsCapture(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		publicKey, key, err := ed25519.GenerateKey(nil)
+		_, key, err := ed25519.GenerateKey(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// the agent's identity key, the double key of key's seed (owner decision 821)
+		publicKey := sidecartest.IdentityPublicKeyOf(key)
 		// the cloud agent: tagged, so it has a sponsor and no member, and the sponsor's vault takes its deposits alone
 		agentId := sidecar.NewId()
 		sponsorId := sidecar.NewId()

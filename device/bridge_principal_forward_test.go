@@ -23,13 +23,18 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A subject's forwarding Delegation, by its seed: a synthetic delegation_id and the forwarding key it names.
+// A subject's forwarding Delegation, by its seed: a synthetic delegation_id and the forwarding key it names, a double
+// signing key (§6.9; owner decision 821).
 func forwardTestDelegationId(seed byte) []byte {
 	return bytes.Repeat([]byte{0xFD, seed}, sha256.Size/2)
 }
 
-func forwardTestKey(seed byte) *bridge.SigningSeamKey {
-	return principalSeamKey(bytes.Repeat([]byte{0xFE, seed}, bridge.SigningSeedByteCount/2))
+func forwardTestKey(seed byte) *bridge.SigningKey {
+	key, err := bridge.NewSigningKey(bytes.Repeat([]byte{0xFE, seed}, bridge.SigningKeySeedSize/2))
+	if err != nil {
+		panic(err)
+	}
+	return key
 }
 
 // Lists each of the state's identities' forwarding Delegation live, as the compiler fills them.
@@ -49,11 +54,12 @@ func newForwardEgressTest(t *testing.T) *egressTest {
 	return test
 }
 
-// delegation as a forwarding signer writes it: by key, under delegationId, with key_id the SHA-256 of keyIdOf.
+// delegation as a forwarding signer writes it: by key's double signature, under delegationId, with key_id the
+// bridge.SigningKeyHash of keyIdOf and key carried in public_key.
 func forwardTestSign(
 	t *testing.T,
 	delegation *bridge.WindowDelegation,
-	key *bridge.SigningSeamKey,
+	key *bridge.SigningKey,
 	delegationId []byte,
 	keyIdOf []byte,
 	signedType bridge.SignedType,
@@ -63,12 +69,15 @@ func forwardTestSign(
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyId := bridge.SigningPublicKeyHash(keyIdOf)
+	signature, err := key.Sign(bridge.SignedPurposeWindowDelegation, signedType, body)
+	if err != nil {
+		t.Fatal(err)
+	}
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  delegationId,
-		KeyId:     keyId[:],
-		Signature: key.Sign(bridge.SignedPurposeWindowDelegation, signedType, body),
+		KeyId:     sidecartest.SigningKeyHashOf(keyIdOf),
+		Signature: signature,
 		Type:      uint32(signedType),
 		PublicKey: key.PublicKey(),
 	})
@@ -197,6 +206,31 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 		{name: "a forwarding key of the wrong length in the state", mutate: func(contract *principalTestContract, test *egressTest) {
 			test.input.BridgeState.Identities[0].ForwardKeySha256 = sidecartest.SigningKeyHashOf(subjectPublicKey)[:16]
 			test.republish()
+		}},
+		{name: "an Ed25519 forwarding key, its hash the state's", mutate: func(contract *principalTestContract, test *egressTest) {
+			// one form at a landing: a forwarding key is a double key, so a single key's signature admits nothing even
+			// under a hash the state lists
+			// under a hash the state lists; the seam's keys are all double keys now, so the single key is crypto/ed25519's
+			single := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0xFB}, ed25519.SeedSize))
+			singlePublicKey := single.Public().(ed25519.PublicKey)
+			test.input.BridgeState.Identities[0].ForwardKeySha256 = sidecartest.SigningKeyHashOf(singlePublicKey)
+			test.republish()
+			body, err := proto.MarshalOptions{Deterministic: true}.Marshal(principalTestDelegation())
+			if err != nil {
+				t.Fatal(err)
+			}
+			signedBytes := bridge.SignedBytes(bridge.SignedPurposeWindowDelegation, bridge.SignedType_SIGNED_WINDOW_DELEGATION, body)
+			contract.delegation, err = proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+				Body:      body,
+				SignerId:  subjectDelegationId,
+				KeyId:     sidecartest.SigningKeyHashOf(singlePublicKey),
+				Signature: ed25519.Sign(single, signedBytes),
+				Type:      uint32(bridge.SignedType_SIGNED_WINDOW_DELEGATION),
+				PublicKey: singlePublicKey,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 		}},
 		{name: "a Delegation two identities list", mutate: func(contract *principalTestContract, test *egressTest) {
 			test.input.BridgeState.Identities[1].ForwardDelegationId = subjectDelegationId
@@ -443,18 +477,21 @@ func TestSubjectRevocationClosesBothKeysFlows(t *testing.T) {
 func TestFs38ForgedForwardingDelegationOpensNoSockets(t *testing.T) {
 	test := newForwardEgressTest(t)
 	nat := newPrincipalTestNat(test.policy)
+	// the operator's keys: a double key for a forwarding delegation, as every forwarding key is, and an identity
+	// path's key
 	operatorKey := principalTestOtherKey
-	operatorPublicKey := operatorKey.PublicKey()
+	operatorForwardKey := forwardTestKey(0x0e)
+	operatorPublicKey := operatorForwardKey.PublicKey()
 	subjectPublicKey := forwardTestKey(egressTestUntagged).PublicKey()
 	subjectDelegationId := forwardTestDelegationId(egressTestUntagged)
 	madeUpDelegationId := bytes.Repeat([]byte{0xAB}, sha256.Size)
 	supersededKey := forwardTestKey(0x66)
 	minted := []principalTestContract{
-		principalTestContractOf(1, forwardTestSign(t, principalTestDelegation(), operatorKey, subjectDelegationId, subjectPublicKey,
+		principalTestContractOf(1, forwardTestSign(t, principalTestDelegation(), operatorForwardKey, subjectDelegationId, subjectPublicKey,
 			bridge.SignedType_SIGNED_WINDOW_DELEGATION)),
-		principalTestContractOf(2, forwardTestSign(t, principalTestDelegation(), operatorKey, subjectDelegationId, operatorPublicKey,
+		principalTestContractOf(2, forwardTestSign(t, principalTestDelegation(), operatorForwardKey, subjectDelegationId, operatorPublicKey,
 			bridge.SignedType_SIGNED_WINDOW_DELEGATION)),
-		principalTestContractOf(3, forwardTestSign(t, principalTestDelegation(), operatorKey, madeUpDelegationId, operatorPublicKey,
+		principalTestContractOf(3, forwardTestSign(t, principalTestDelegation(), operatorForwardKey, madeUpDelegationId, operatorPublicKey,
 			bridge.SignedType_SIGNED_WINDOW_DELEGATION)),
 		principalTestContractOf(4, forwardTestSign(t, principalTestDelegation(), supersededKey, madeUpDelegationId,
 			supersededKey.PublicKey(), bridge.SignedType_SIGNED_WINDOW_DELEGATION)),

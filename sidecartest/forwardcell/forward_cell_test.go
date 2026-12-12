@@ -7,7 +7,6 @@ package forwardcell
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
@@ -99,7 +98,7 @@ func TestASmallNetworkCompilesToItsHostsState(t *testing.T) {
 	}
 	forwarding, plain := identity(0), identity(2)
 	if forwarding == nil || !bytes.Equal(forwarding.GetForwardDelegationId(), DelegationId(0)) ||
-		!bytes.Equal(forwarding.GetForwardKeySha256(), forwardCellKeyHash(ForwardKey(0).Public().(ed25519.PublicKey))) {
+		!bytes.Equal(forwarding.GetForwardKeySha256(), forwardCellKeyHash(ForwardKey(0).PublicKey())) {
 		t.Fatalf("device 0's identity: %v", forwarding)
 	}
 	if plain == nil || len(plain.GetForwardDelegationId()) != 0 || len(plain.GetForwardKeySha256()) != 0 {
@@ -157,7 +156,7 @@ func TestTheLiveHeapAtTheHandIsReported(t *testing.T) {
 
 // The six-device rows' SHA-256, which the root's TestTheCompileEstimateCoversTheLoadedRows holds its own copy of the
 // generator to as well (bridge_forward_rows_test.go), so the two copies of 4.2.4's mix cannot drift apart.
-const testSixDeviceRowsSha256 = "fec8897dd53f839ca3566f874fa103f53506807940d889d9b0bd7aac953c7c22"
+const testSixDeviceRowsSha256 = "527038e4bfbb8ac2c4bc6d92599129644b9547a062a2d921a8bd3578ff4d154a"
 
 // The rows are the root test's mix, byte for byte.
 func TestTheRowsAreTheRootTestsMix(t *testing.T) {

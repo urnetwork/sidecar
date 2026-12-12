@@ -652,7 +652,7 @@ func (self *fs129Log) admit(ctx context.Context, device *sidecartest.StorageSock
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.Identity.SidecarId.Bytes(),
 		IdentityPublicKey: bytes.Clone(device.Identity.IdentityPublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          self.owner.MemberId.Bytes(),
 	})
 }

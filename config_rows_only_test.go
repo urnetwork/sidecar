@@ -516,3 +516,68 @@ func TestARunWhoseBaseRowsAreWithheldIsRefusedWhole(t *testing.T) {
 		t.Errorf("the run once served: %v, %d verdicts", err, len(verdicts))
 	}
 }
+
+// A broken link later in the page takes precedence over a collision at
+// the pin. Both are whole-run refusals before any rows callback.
+func TestConfigApplyRunPreflightOrder(t *testing.T) {
+	net := newTestConfigNet(t)
+	reader := net.newReader()
+	pin := reader.Pin()
+	first := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(net.entries[0], first); err != nil {
+		t.Fatal(err)
+	}
+	first.TimeMs++
+	other := testConfigMarshal(t, first)
+	requests := 0
+	source := ConfigRowsOnlySource(func(networkId Id, digest []byte) ([]byte, error) {
+		requests++
+		return nil, ErrConfigRowsUnavailable
+	})
+	_, err := reader.ApplyRun([][]byte{other, {0xff}}, source)
+	var refused *ConfigRunError
+	if !errors.As(err, &refused) || refused.N != 0 || !strings.Contains(refused.Reason, "entry 1") {
+		t.Fatalf("the malformed second entry was not reported first: %v", err)
+	}
+	_, err = reader.ApplyRun([][]byte{other}, source)
+	if !errors.As(err, &refused) || refused.N != pin.GetVersion() || !refused.HasLocalChain ||
+		!bytes.Equal(refused.LocalChain[:], pin.GetChain()) || refused.RemoteChain == refused.LocalChain {
+		t.Fatalf("the overlap lost the conflicting pin: %v", err)
+	}
+	if requests != 0 || !proto.Equal(reader.Pin(), pin) || reader.Fork() != nil {
+		t.Fatal("a refused run fetched rows, changed the pin or stopped the log")
+	}
+}
+
+// A source can reuse the outer page during prefetch. Each new base must
+// request its own rows, even when the previous one had the same digest.
+func TestConfigApplyRunOverlappingPageReuse(t *testing.T) {
+	net := newTestConfigNet(t)
+	reader, err := NewConfigLogRowsOnly(testConfigLogSettings(), net.signedGenesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ApplyRun(net.entries, net.rowsOnlySource()); err != nil {
+		t.Fatal(err)
+	}
+	rows := net.log.State().Rows()
+	for version := uint64(2); version <= 3; version++ {
+		if verdict := net.pushBase(net.owner, rows, net.n, version, 0); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	page := append([][]byte(nil), net.entries...)
+	var requests [][]byte
+	source := ConfigRowsOnlySource(func(networkId Id, digest []byte) ([]byte, error) {
+		requests = append(requests, bytes.Clone(digest))
+		clear(page)
+		return net.source.Rows(networkId, digest)
+	})
+	verdicts, err := reader.ApplyRun(page, source)
+	if err != nil || len(verdicts) != 2 || !proto.Equal(net.log.Pin(), reader.Pin()) {
+		t.Fatalf("two new bases yielded %d verdicts at %v with %v", len(verdicts), reader.Pin(), err)
+	}
+	if len(requests) != 2 || !bytes.Equal(requests[0], requests[1]) {
+		t.Fatalf("expected two requests for the same rows, got %x", requests)
+	}
+}

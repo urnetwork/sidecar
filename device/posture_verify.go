@@ -46,6 +46,9 @@ const (
 	postureDigestByteCount = sha256.Size
 )
 
+// A row's identity_alg: the double key's, the one value (§7.9; owner decision 821).
+const postureIdentityAlg = "mldsa65-ed25519"
+
 // ProjectionRows' fields (auth.proto) and AclRows' has_document (acl.proto, §8.8).
 const (
 	postureRowsFieldMembers       protowire.Number = 1
@@ -89,7 +92,7 @@ func newPostureSidecarRow(row *bridge.SidecarRow) (*postureSidecarRow, bool) {
 	if len(row.GetSidecarId()) != postureIdByteCount || len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
 		return nil, false
 	}
-	if alg := row.GetIdentityAlg(); alg != "" && alg != "ed25519" {
+	if row.GetIdentityAlg() != postureIdentityAlg {
 		return nil, false
 	}
 	facts := &postureSidecarRow{

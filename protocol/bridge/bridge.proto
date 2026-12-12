@@ -90,7 +90,7 @@ message Pending {
 // sidecar role's stay with it.
 message ForwardingKeys {                 // VPN component -> sidecar role: public halves only
   bytes key_set_id = 1;                  // 16 random bytes naming this set of keys
-  bytes forward_public_key = 2;          // Ed25519, 32 B
+  bytes forward_public_key = 2;          // a double signing key's, 1,984 B (§6.9; owner decision 821)
   bytes reader_xwing_public_key = 3;     // 1,216 B
   bytes client_public_key = 4;           // F's ClientKey public key
   bytes host_client_id = 5;              // D, where this network is D's
@@ -166,7 +166,7 @@ message BridgeRuleEntry {
 message BridgeRuleLink {
   bytes target_client_id = 1;              // its current client, by §5's binding
   bytes target_sidecar_id = 2;
-  bytes target_identity_public_key = 3;    // pinned through its SidecarAdmit
+  bytes target_identity_key_sha256 = 3;    // its identity key's hash (D-TEAM-44), which its binding's key must match
   bytes target_member_id = 4;              // the member whose device it is, which a MemberRevoke names; empty if tagged
   bytes rule_id = 5;                       // the BridgeRoute that advertises it; empty for an overlay address
   uint32 weight = 6;                       // its rendezvous weight (D-BRIDGE-9), at least 1
@@ -276,14 +276,14 @@ message WindowDelegation {
 message ShareCert {                    // §6.9 Signed, purpose window-delegation, SignedType 0x1909, by the ShareKey
   bytes share_id = 1;
   uint64 config_generation = 2;        // g, the source network's config generation (§10.5)
-  bytes signer_public_key = 3;         // g's ShareSigner, Ed25519
+  bytes signer_public_key = 3;         // g's ShareSigner, 1,984 B
   int64 not_after_ms = 4;              // at most 7 days after signing
 }
 
 message BridgeShareSigner {            // Y's config file per accepted share; sidecar roles only, not in BridgeState
   bytes share_id = 1;
   uint64 config_generation = 2;        // g, as in share_cert
-  bytes signer_seed = 3;               // g's ShareSigner: a fresh 32-byte Ed25519 seed
+  bytes signer_seed = 3;               // g's ShareSigner: a fresh 32-byte signing seed (§6.9)
   bytes share_cert = 4;                // its Signed ShareCert
 }
 

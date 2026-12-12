@@ -852,15 +852,40 @@ func TestGkmSettingsRefuseWhatTheDesignCannotTake(t *testing.T) {
 	}
 }
 
-// A ReaderKey record's Signed is held to GkmSettings.ReaderKeySignedMaxByteCount (QD-702), which replaced a constant
-// of upkeep's: at the default 4 KiB a record of a real key's size decodes, and with the bound below its Signed the same
-// bytes are refused as malformed.
+// Upkeep rejects a fresh key that would exceed its local record limit before saving or uploading it.
+func TestGkmUpkeepChecksReaderKeySizeBeforeSavingOrUploading(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	now := fixture.clock.Now()
+	fixture.upkeep.settings.ReaderKeySignedMaxByteCount = 4 * 1024
+	if err := fixture.upkeep.keepReaderKey(t.Context(), now); !errors.Is(err, ErrGkmMalformed) {
+		t.Fatalf("a double-signed ReaderKey past the configured limit: %v", err)
+	}
+	if names, err := fixture.secrets.List(gkmUpkeepReaderKeyPrefix); err != nil || len(names) != 0 {
+		t.Fatalf("a refused ReaderKey left %d keychain records: %v", len(names), err)
+	}
+	if _, tried := fixture.api.readerKeyCounts(); tried != 0 {
+		t.Fatalf("a refused ReaderKey was uploaded %d times", tried)
+	}
+
+	fixture.upkeep.settings.ReaderKeySignedMaxByteCount = DefaultGkmSettings().ReaderKeySignedMaxByteCount
+	if err := fixture.upkeep.keepReaderKey(t.Context(), now); err != nil {
+		t.Fatalf("ReaderKey upkeep under the default limit: %v", err)
+	}
+	if held := fixture.heldDigests(); len(held) != 1 || !bytes.Equal(held[0], fixture.upkeep.CurrentReaderKeySha256()) {
+		t.Fatal("upkeep did not keep one readable, published ReaderKey")
+	}
+	if taken, tried := fixture.api.readerKeyCounts(); taken != 1 || tried != 1 {
+		t.Fatalf("the default limit gave %d successful uploads in %d tries", taken, tried)
+	}
+}
+
+// The reader holds each local record to the same configured signed size limit.
 func TestGkmReaderKeyRecordIsHeldToItsSettingsBound(t *testing.T) {
 	body, err := proto.Marshal(&protocol.ReaderKey{XwingPublicKey: bytes.Repeat([]byte{7}, 1216)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	signed, err := proto.Marshal(&bridge.Signed{Body: body, Signature: bytes.Repeat([]byte{8}, 64)})
+	signed, err := proto.Marshal(&bridge.Signed{Body: body, Signature: bytes.Repeat([]byte{8}, bridge.SigningSignatureSize)})
 	if err != nil {
 		t.Fatal(err)
 	}

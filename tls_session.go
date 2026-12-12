@@ -8,9 +8,9 @@
 // is not 443, so a session counts on its own origin alone, though cookies do not tell ports apart.
 //
 //	cookie      base64url, no padding, of version || nonce (24 B) || ciphertext and tag
-//	parts       a session's value in parts of tlsSessionCookiePartByteCount, the first as __Host-ur-session and each next
+//	parts       a session's value in parts of CookiePartByteCount, the first as __Host-ur-session and each next
 //	            as __Host-ur-session-<n>, n from 1, since one holding a pair-signed charge grant passes a browser's 4 KiB
-//	            cookie (tlsSetSessionCookies); read back joined, a part after each full one (tlsSessionCookieValue)
+//	            cookie. Read back joined, a part after each full one (tlsCookieParts)
 //	session v1  session_id (16 B) || member_id (16 B) || issue ms (8 B) || expire ms (8 B), big endian, and on a
 //	            members-device login the device's sidecar_id (16 B) after them: a members session, which the front
 //	            still opens and no longer writes
@@ -48,6 +48,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,32 +89,38 @@ const (
 	tlsNoticeCookieName   = "__Host-ur-notice"
 )
 
-// A session's value as a browser keeps it (owner decision 821). A browser keeps a cookie whose name and value come to
-// 4 KiB at most (RFC 6265 §6.1), and a session holding a charge grant, whose pair's signature alone is 4,924 bytes of
-// base64url (token_pair.go), seals to about 8 KB, so the front sets the value in parts. Every part but the last is full,
-// so the first shorter one ends the value and a stale part after it is never read; the seal covers the joined value,
-// so a part missing, stale or in another's place opens nothing.
-const (
-	// The most of a session's value one cookie carries: with its name and attributes, within a browser's 4 KiB.
-	tlsSessionCookiePartByteCount = 3840
-	// The most parts a value takes: the largest v2 session sealSession writes, sealed, in base64url.
-	tlsSessionCookiePartMaxCount = ((1+chacha20poly1305.NonceSizeX+tlsSessionV2FixedByteCount+math.MaxUint8+2+math.MaxUint16+
-		chacha20poly1305.Overhead)*4/3 + tlsSessionCookiePartByteCount - 1) / tlsSessionCookiePartByteCount
-)
-
-// The cookie of a session value's part: __Host-ur-session for the first, __Host-ur-session-<part> for each next.
-func tlsSessionCookiePartName(part int) string {
-	if part == 0 {
-		return tlsSessionCookieName
-	}
-	return tlsSessionCookieName + "-" + strconv.Itoa(part)
+// Sessions with a charge grant and links with a double signature exceed one browser cookie.
+// The first part keeps the original name and each next part has a numbered suffix. Only the
+// joined value can open a session or verify a link. The first short part ends the value.
+type tlsCookieParts struct {
+	name          string
+	partByteCount int
+	maxByteCount  int
 }
 
-// A part's cookie, as every part of a session is set: __Host-, HttpOnly and SameSite=Lax, for maxAge seconds, a
-// negative maxAge ending it.
-func tlsSessionCookiePart(part int, value string, maxAge int) *http.Cookie {
+// The largest v2 session, including the seal and the two variable-length fields at their wire limits.
+func (self *TlsFrontSettings) sessionCookies() tlsCookieParts {
+	byteCount := 1 + chacha20poly1305.NonceSizeX + tlsSessionV2FixedByteCount + math.MaxUint8 + 2 + math.MaxUint16 + chacha20poly1305.Overhead
+	return tlsCookieParts{name: tlsSessionCookieName, partByteCount: self.CookiePartByteCount, maxByteCount: base64.RawURLEncoding.EncodedLen(byteCount)}
+}
+
+// The same base64url token as in the guest's URL, under its own cookie names.
+func (self *TlsFrontSettings) linkCookies() tlsCookieParts {
+	return tlsCookieParts{name: tlsLinkCookieName, partByteCount: self.CookiePartByteCount, maxByteCount: base64.RawURLEncoding.EncodedLen(self.LinkTokenMaxByteCount)}
+}
+
+// The first part has no suffix.
+func (self tlsCookieParts) partName(part int) string {
+	if part == 0 {
+		return self.name
+	}
+	return self.name + "-" + strconv.Itoa(part)
+}
+
+// Every part gets the same lifetime, origin and access restrictions.
+func (self tlsCookieParts) cookie(part int, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{
-		Name:     tlsSessionCookiePartName(part),
+		Name:     self.partName(part),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -123,39 +130,38 @@ func tlsSessionCookiePart(part int, value string, maxAge int) *http.Cookie {
 	}
 }
 
-// Sets value, a sealed session, in its parts for maxAge seconds, and ends each later part r carries, which a longer
-// session left.
-func tlsSetSessionCookies(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
-	partCount := 0
-	for start := 0; start < len(value); start += tlsSessionCookiePartByteCount {
-		http.SetCookie(w, tlsSessionCookiePart(partCount, value[start:min(start+tlsSessionCookiePartByteCount, len(value))], maxAge))
-		partCount += 1
+// Sets the parts and ends each later part a longer value left.
+func (self tlsCookieParts) set(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
+	part := 0
+	for start := 0; start < len(value); start += self.partByteCount {
+		http.SetCookie(w, self.cookie(part, value[start:min(start+self.partByteCount, len(value))], maxAge))
+		part += 1
 	}
-	for part := max(partCount, 1); part < tlsSessionCookiePartMaxCount; part += 1 {
-		if _, err := r.Cookie(tlsSessionCookiePartName(part)); err == nil {
-			http.SetCookie(w, tlsSessionCookiePart(part, "", -1))
+	for ; part*self.partByteCount < self.maxByteCount; part += 1 {
+		if _, err := r.Cookie(self.partName(part)); err == nil {
+			http.SetCookie(w, self.cookie(part, "", -1))
 		}
 	}
 }
 
-// The session value r's cookies carry: the first part and each next while the one before it is full, joined; "" with
-// no first part.
-func tlsSessionCookieValue(r *http.Request) string {
-	first, err := r.Cookie(tlsSessionCookieName)
-	if err != nil {
-		return ""
-	}
-	value := first.Value
-	last := first.Value
-	for part := 1; part < tlsSessionCookiePartMaxCount && len(last) == tlsSessionCookiePartByteCount; part += 1 {
-		next, err := r.Cookie(tlsSessionCookiePartName(part))
-		if err != nil || next.Value == "" {
+// Joins the counted parts in index order. A duplicate or oversized part is ambiguous.
+// Missing or mixed parts cannot pass the caller's check of the whole token or session.
+func (self tlsCookieParts) value(r *http.Request) string {
+	var value strings.Builder
+	for part := 0; value.Len() < self.maxByteCount; part += 1 {
+		cookies := r.CookiesNamed(self.partName(part))
+		if len(cookies) == 0 {
 			break
 		}
-		value += next.Value
-		last = next.Value
+		if len(cookies) != 1 || self.partByteCount < len(cookies[0].Value) || self.maxByteCount-value.Len() < len(cookies[0].Value) {
+			return ""
+		}
+		value.WriteString(cookies[0].Value)
+		if len(cookies[0].Value) < self.partByteCount {
+			break
+		}
 	}
-	return value
+	return value.String()
 }
 
 // A cookie that does not open here: malformed, sealed for another name, network or origin, or expired.

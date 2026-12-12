@@ -556,7 +556,7 @@ func TestDecideByTwoCalls(t *testing.T) {
 	world := newPresenceActTestWorld(t)
 	world.addAppKey(t, bridge.SignedType_SIGNED_SIDECAR_ADMIT)
 	newDevice := NewId()
-	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeyByteCount)})
+	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeySize)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -603,7 +603,7 @@ func TestDecideByTwoCalls(t *testing.T) {
 	}
 
 	// a deny of another admission signs nothing: no bytes, and the item closes at the second call
-	otherApprovalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{8}, bridge.SigningPublicKeyByteCount)})
+	otherApprovalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{8}, bridge.SigningPublicKeySize)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -979,7 +979,7 @@ func TestHostKeyDecidesByTwoCalls(t *testing.T) {
 	world := newPresenceActTestWorld(t)
 	host, hostRow := world.addHostKey(t, bridge.SignedType_SIGNED_SIDECAR_ADMIT)
 	newDevice := NewId()
-	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeyByteCount)})
+	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeySize)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1121,7 +1121,7 @@ func TestDeclinedHostPromptSignsNothing(t *testing.T) {
 		t.Fatalf("a second answer of a declined act: %v", rpcErr)
 	}
 
-	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeyByteCount)})
+	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeySize)})
 	if err != nil {
 		t.Fatal(err)
 	}

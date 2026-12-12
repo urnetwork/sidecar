@@ -222,7 +222,7 @@ message SidecarRow {
   bytes  identity_key_sha256 = 16;       // bridge.SigningKeyHash of the key: its SidecarAdmit's, or for the first device
                                          //   the Genesis's; the whole key is the admission's and keys/<hex hash>'s
                                          //   (D-TEAM-44, owner decision 821)
-  string identity_alg = 17;              // ed25519 in v0
+  string identity_alg = 17;              // "mldsa65-ed25519", the one value
   bytes  member_id = 18;                 // an untagged admission's member; or tag_ids
   repeated bytes tag_ids = 19;           // a tagged admission's keyed tag ids, 16 B each
   bool   ephemeral = 20;
@@ -325,7 +325,10 @@ enum KeyAlg {
   KEY_ALG_UNSPECIFIED = 0;
   KEY_ALG_WEBAUTHN_ES256 = 1;        // webauthn-es256
   KEY_ALG_ECDSA_P256_SHA256 = 2;     // ecdsa-p256-sha256
-  KEY_ALG_SSH_ED25519 = 3;           // ssh-ed25519
+  KEY_ALG_SSH_ED25519 = 3;           // ssh-ed25519, resting on a 256-bit curve (§2.6)
+  KEY_ALG_SSH_RSA = 4;               // ssh-rsa of 3,072 bits or more (owner decision 821): sshsig evidence alone
+  KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // OpenSSH's ML-DSA-44 with Ed25519 composite (owner decision 821): sshsig
+                                     // evidence alone
 }
 
 enum KeyPurpose {
@@ -406,14 +409,14 @@ message SidecarIdentityBinding {
   bytes client_id = 3;
   int64 generation = 4;                // 1 for a sidecar_id's first binding, then the newest plus one
   bytes client_public_key = 5;         // the ClientKey, Ed25519, 32 B
-  bytes identity_public_key = 6;       // the identity key, Ed25519, 32 B
+  bytes identity_public_key = 6;       // the identity key, the double key, 1,984 B (§6.9)
   int64 issued_at_ms = 7;
 }
 
 // What Hello.binding and POST /sidecar/bind carry, and what §5.15's signatures column stores verbatim, since the
-// table's other columns cannot rebuild it. Each signature is Ed25519 over §6.9's signed bytes of body as received,
-// type SIGNED_SIDECAR_BINDING: purpose binding-client by the ClientKey, binding-identity by the identity key.
-// Verifiers check body as received, never a re-marshal.
+// table's other columns cannot rebuild it. Each signature is over §6.9's signed bytes of body as received, type
+// SIGNED_SIDECAR_BINDING: purpose binding-client by the ClientKey, Ed25519, and binding-identity by the identity key,
+// the double signature (owner decision 821). Verifiers check body as received, never a re-marshal.
 message SignedSidecarIdentityBinding {
   bytes body = 1;                      // SidecarIdentityBinding
   bytes client_signature = 2;
