@@ -55,7 +55,7 @@ func TestHarnessSituationWorktreeOmitsStatusWhenIgnoreExceedsRemainingBudget(t *
 	if err != nil || len(status.Untracked) != 0 {
 		t.Fatalf("the complete ignore rules did not cover the fixture: %+v, %v", status, err)
 	}
-	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 	if snapshot == nil || snapshot.branch != "held" || snapshot.status != nil {
 		t.Fatalf("a budget-truncated read reported status: %+v", snapshot)
 	}
@@ -68,20 +68,20 @@ func TestHarnessSituationWorktreeSharesDiscoveryBudget(t *testing.T) {
 	harnessSituationGitTestRepository(t, agent, "checkout", "held")
 	settings := DefaultGitSettings()
 	settings.FileCount = 12
-	snapshot := harnessSituationReadWorktree(t.Context(), agent.workspace, settings)
+	snapshot := harnessSituationReadWorktree(t.Context(), agent.workspace, settings, nil)
 	if snapshot == nil || snapshot.branch != "held" || snapshot.status == nil {
 		t.Fatalf("the worktree fit the budget before more discovery entries: %+v", snapshot)
 	}
 	for index := range 7 {
 		harnessSituationGitTestWrite(t, agent.workspace.HostPath(), "unrelated-"+strconv.Itoa(index), "")
 	}
-	snapshot = harnessSituationReadWorktree(t.Context(), agent.workspace, settings)
+	snapshot = harnessSituationReadWorktree(t.Context(), agent.workspace, settings, nil)
 	if snapshot != nil && snapshot.status != nil {
 		t.Fatalf("the discovery and status reads exceeded their shared budget: %+v", snapshot.status)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if snapshot := harnessSituationReadWorktree(ctx, agent.workspace, DefaultGitSettings()); snapshot != nil {
+	if snapshot := harnessSituationReadWorktree(ctx, agent.workspace, DefaultGitSettings(), nil); snapshot != nil {
 		t.Fatalf("a canceled worktree read reported facts: %+v", snapshot)
 	}
 }
@@ -126,7 +126,7 @@ func TestHarnessSituationWorktreeReadsNativeFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 	if snapshot == nil || snapshot.branch != "topic/Current" || snapshot.detached ||
 		!slices.Equal(snapshot.commitIds, []EvsGitOid{fourth, third, second}) {
 		t.Fatalf("worktree snapshot = %+v", snapshot)
@@ -135,11 +135,11 @@ func TestHarnessSituationWorktreeReadsNativeFacts(t *testing.T) {
 	if snapshot.status == nil || *snapshot.status != want {
 		t.Fatalf("worktree status = %+v, want %+v", snapshot.status, want)
 	}
-	if got := world.harness.situationWorktree(t.Context(), agent.Id(), other.Run().Id()); got != nil {
+	if got := world.harness.situationWorktree(t.Context(), agent.Id(), other.Run().Id(), nil); got != nil {
 		t.Fatalf("a different run selected a worktree: %+v", got)
 	}
 	var counted string
-	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), func(text string) (int64, error) {
+	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), nil, func(text string) (int64, error) {
 		counted = text
 		return harnessSituationTestTokens(text)
 	})
@@ -182,13 +182,13 @@ func TestHarnessSituationNoteLeavesOutOversizeBranch(t *testing.T) {
 	if err := repository.Refs().Set(GitBranchPrefix+branch, headId); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 	if snapshot == nil || snapshot.branch != branch {
 		t.Fatalf("fixture branch was not read: %+v", snapshot)
 	}
 
-	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), harnessSituationTestTokens)
-	if len(note) > harnessSituationNoteMaxBytes || strings.Contains(note, "Worktree branch") ||
+	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), nil, harnessSituationTestTokens)
+	if len(note) > DefaultHarnessSituationSettings().ByteCount || strings.Contains(note, "Worktree branch") ||
 		!strings.Contains(note, "\nProfile local") || !strings.Contains(note, "\nWorktree status ") ||
 		!strings.Contains(note, "\nRecent commits "+headId.String()) {
 		t.Fatalf("the branch displaced other note facts: %q", note)
@@ -201,7 +201,7 @@ func TestHarnessSituationNoteDropsChangedPrompt(t *testing.T) {
 	agent := world.agent(t, nil).(*harnessAgent)
 	agent.run.startPrompt()
 	counted := false
-	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), func(text string) (int64, error) {
+	note := world.harness.situationNote(t.Context(), agent.Id(), agent.Run().Id(), nil, func(text string) (int64, error) {
 		counted = true
 		agent.run.startPrompt()
 		return harnessSituationTestTokens(text)
@@ -250,11 +250,11 @@ func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
 		agent := world.agent(t, nil)
 		agentId, runId := agent.Id(), agent.Run().Id()
 		const label = "\nDevice fixture-device"
-		if note := world.harness.situationNote(t.Context(), agentId, runId, harnessSituationTestTokens); !strings.HasSuffix(note, label) {
+		if note := world.harness.situationNote(t.Context(), agentId, runId, nil, harnessSituationTestTokens); !strings.HasSuffix(note, label) {
 			t.Fatalf("%s: the current device label was absent", change)
 		}
 		counted := false
-		note := world.harness.situationNote(t.Context(), agentId, runId, func(text string) (int64, error) {
+		note := world.harness.situationNote(t.Context(), agentId, runId, nil, func(text string) (int64, error) {
 			counted = strings.HasSuffix(text, label)
 			switch change {
 			case "head":
@@ -289,7 +289,7 @@ func TestHarnessSituationNoteRechecksDeviceAfterTokenCount(t *testing.T) {
 		if !counted || note != "" {
 			t.Errorf("%s: the counted note should be withheld after the change", change)
 		}
-		fresh := world.harness.situationNote(t.Context(), agentId, runId, harnessSituationTestTokens)
+		fresh := world.harness.situationNote(t.Context(), agentId, runId, nil, harnessSituationTestTokens)
 		if fresh == "" || strings.HasSuffix(fresh, label) != (change != "lease expiry") {
 			t.Errorf("%s: the fresh note did not reflect the device's standing", change)
 		}
@@ -301,7 +301,7 @@ func TestHarnessSituationWorktreeOmitsUnavailableFacts(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
 	read := func() *harnessSituationWorktree {
-		return world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+		return world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 	}
 	if snapshot := read(); snapshot != nil {
 		t.Fatalf("empty workspace reported facts: %+v", snapshot)
@@ -324,7 +324,8 @@ func TestHarnessSituationWorktreeOmitsUnavailableFacts(t *testing.T) {
 func TestHarnessSituationWorktreeChecksBranchAndCommitBytes(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
-	if harnessSituationSafeBranch(strings.Repeat("a", harnessSituationNoteMaxBytes+1)) {
+	byteCount := DefaultHarnessSituationSettings().ByteCount
+	if harnessSituationSafeBranch(strings.Repeat("a", byteCount+1), byteCount) {
 		t.Fatal("branch past the note byte limit was accepted")
 	}
 	branch := "branch\u202ewith-unsafe-text"
@@ -341,14 +342,14 @@ func TestHarnessSituationWorktreeChecksBranchAndCommitBytes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(gitObjectName(parentId))), content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 	if snapshot == nil || snapshot.branch != "" || snapshot.detached || !slices.Equal(snapshot.commitIds, []EvsGitOid{headId}) {
 		t.Fatalf("unsafe branch or unverified ancestor in snapshot: %+v", snapshot)
 	}
 	if err := repository.Refs().SetHead(&GitHead{Oid: &headId}); err != nil {
 		t.Fatal(err)
 	}
-	snapshot = world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	snapshot = world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 	if snapshot == nil || snapshot.branch != "" || !snapshot.detached || !slices.Equal(snapshot.commitIds, []EvsGitOid{headId}) {
 		t.Fatalf("detached facts do not match their held commit: %+v", snapshot)
 	}
@@ -370,7 +371,7 @@ func TestHarnessSituationWorktreeRejectsLinkedGitBoundaries(t *testing.T) {
 		if err := os.Symlink(filepath.Base(original)+"-redirect", original); err != nil {
 			t.Fatal(err)
 		}
-		if snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id()); snapshot != nil {
+		if snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil); snapshot != nil {
 			t.Fatalf("%s link supplied facts: %+v", name, snapshot)
 		}
 	}
@@ -381,7 +382,7 @@ func TestHarnessSituationWorktreeRejectsLinkedGitBoundaries(t *testing.T) {
 	if err := os.Symlink(dir, filepath.Join(agent.workspace.HostPath(), "other")); err != nil {
 		t.Fatal(err)
 	}
-	if snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id()); snapshot != nil {
+	if snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil); snapshot != nil {
 		t.Fatalf("linked workspace exposed another run's worktree: %+v", snapshot)
 	}
 }
@@ -400,7 +401,7 @@ func TestHarnessSituationWorktreeHonorsAnchoredRefAndObjectRoots(t *testing.T) {
 			t.Fatal(err)
 		}
 		read := func() *harnessSituationWorktree {
-			return world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+			return world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 		}
 		if snapshot := read(); snapshot == nil || !slices.Equal(snapshot.commitIds, []EvsGitOid{headId}) {
 			t.Fatalf("fixture did not expose the held commit: %+v", snapshot)
@@ -437,7 +438,7 @@ func TestHarnessSituationWorktreeAnchorsLocalIgnoreRules(t *testing.T) {
 	harnessSituationGitTestWrite(t, dir, gitExcludeName, "ignored.txt\n")
 	harnessSituationGitTestWrite(t, dir, "ignored.txt", "covered by the local exclude file")
 	read := func() *harnessSituationWorktree {
-		return world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+		return world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 	}
 	if snapshot := read(); snapshot == nil || snapshot.status == nil || snapshot.status.untrackedEntryCount != 0 {
 		t.Fatalf("status did not read the held local exclude rules: %+v", snapshot)
@@ -573,7 +574,7 @@ func TestHarnessSituationWorktreeReadsTrackedLinkStatus(t *testing.T) {
 	if err := os.Symlink("different-target.txt", linkPath); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id())
+	snapshot := world.harness.situationWorktree(t.Context(), agent.Id(), agent.Run().Id(), nil)
 	want := harnessSituationGitStatus{unstagedPathCount: 1}
 	if snapshot == nil || snapshot.status == nil || *snapshot.status != want {
 		t.Fatalf("the changed tracked link did not produce its status count: %+v", snapshot)

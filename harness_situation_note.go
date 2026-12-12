@@ -1,7 +1,6 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// Captures the native fields ready for the trusted situation note (DESIGN-COMPUTE §33.8). The future
-// prompt caller must supply the selected model's exact token counter before it can use rendered text.
+// Captures the native fields eligible for the trusted situation note (DESIGN-COMPUTE §33.8).
 
 package sidecar
 
@@ -15,10 +14,38 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const (
-	harnessSituationNoteMaxTokens = 400
-	harnessSituationNoteMaxBytes  = 400
-)
+// Limits on a single prompt's situation note. A caller can reduce each limit independently.
+type HarnessSituationSettings struct {
+	// Non-positive token or byte counts withhold the entire note.
+	TokenCount int64
+	ByteCount  int
+	// Non-positive omits the device label.
+	DeviceLabelByteCount int
+	// Non-positive omits history. Only the head's first-parent chain is eligible.
+	CommitCount int
+}
+
+// The largest note the Harness permits, including the history and the local device's single label.
+func DefaultHarnessSituationSettings() *HarnessSituationSettings {
+	return &HarnessSituationSettings{
+		TokenCount:           400,
+		ByteCount:            400,
+		DeviceLabelByteCount: 63,
+		CommitCount:          3,
+	}
+}
+
+// Copies the caller's tighter bounds. Raising a setting cannot relax the design's limits.
+func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
+	limits := *DefaultHarnessSituationSettings()
+	if self != nil {
+		limits.TokenCount = min(limits.TokenCount, self.TokenCount)
+		limits.ByteCount = min(limits.ByteCount, self.ByteCount)
+		limits.DeviceLabelByteCount = min(limits.DeviceLabelByteCount, self.DeviceLabelByteCount)
+		limits.CommitCount = min(limits.CommitCount, self.CommitCount)
+	}
+	return limits
+}
 
 // A copy scoped to one live native run and agent. Only values eligible for the trusted note are held.
 type harnessSituationSnapshot struct {
@@ -203,11 +230,12 @@ func (self *HarnessRun) situationWork() *harnessSituationWork {
 	return snapshot
 }
 
-// Renders only for the captured run and agent. The byte cap bounds the formatter independently of the
-// model. The selected model's local counter must count the whole text. Zero or an error withholds it.
-func (self *harnessSituationSnapshot) render(agentId Id, runId Id, countTokens func(string) (int64, error)) string {
+// Renders only for the captured run and agent. The counter sees the entire note, including the
+// worktree lines that fit the byte limit. Zero or an error withholds the note.
+func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *HarnessSituationSettings, countTokens func(string) (int64, error)) string {
+	limits := settings.limits()
 	if self == nil || agentId == (Id{}) || runId == (Id{}) || agentId != self.agentId || runId != self.runId ||
-		self.profile != HarnessProfileLocal || self.at.IsZero() || countTokens == nil {
+		self.profile != HarnessProfileLocal || self.at.IsZero() || countTokens == nil || limits.TokenCount <= 0 || limits.ByteCount <= 0 {
 		return ""
 	}
 	at, err := self.at.Truncate(time.Second).MarshalText()
@@ -216,7 +244,7 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, countTokens f
 	}
 	lines := []string{"Situation", "Local time " + string(at), "Profile " + string(self.profile)}
 	var deviceScope *harnessSituationDeviceScope
-	if label := self.deviceLabel; 0 < len(label) && len(label) <= 63 && isDnsLowerBytes(label, "-") &&
+	if label := self.deviceLabel; 0 < len(label) && len(label) <= limits.DeviceLabelByteCount && isDnsLowerBytes(label, "-") &&
 		label[0] != '-' && label[len(label)-1] != '-' {
 		lines = append(lines, "Device "+label)
 		deviceScope = self.deviceScope
@@ -228,15 +256,15 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, countTokens f
 		lines = append(lines, fmt.Sprintf("Waiting questions %d", count))
 	}
 	note := strings.Join(lines, "\n")
-	if harnessSituationNoteMaxBytes < len(note) {
+	if limits.ByteCount < len(note) {
 		return ""
 	}
 	for _, line := range self.worktreeLines {
-		if len(note)+1+len(line) <= harnessSituationNoteMaxBytes {
+		if len(note)+1+len(line) <= limits.ByteCount {
 			note += "\n" + line
 		}
 	}
-	if count, err := countTokens(note); err != nil || count <= 0 || harnessSituationNoteMaxTokens < count {
+	if count, err := countTokens(note); err != nil || count <= 0 || limits.TokenCount < count {
 		return ""
 	}
 	if deviceScope != nil && !deviceScope.current() {

@@ -20,9 +20,6 @@ import (
 	"syscall"
 )
 
-// The situation note's history length in §33.8.
-const harnessSituationCommitCount = 3
-
 // A snapshot-wide refusal that makes Git status fail even while reading an optional ignore file.
 var errHarnessSituationWorktreeBudget = errors.New("worktree facts exceeded the snapshot read budget")
 
@@ -54,9 +51,10 @@ type harnessSituationGitStatus struct {
 	conflictPathCount   int
 }
 
-// Captures and counts the current prompt's native facts. A caller supplies the selected model's exact counter.
-func (self *Harness) situationNote(ctx context.Context, agentId Id, runId Id, countTokens func(string) (int64, error)) string {
-	if ctx.Err() != nil || countTokens == nil {
+// Captures and counts the current prompt's native facts under one copy of the prompt's limits.
+func (self *Harness) situationNote(ctx context.Context, agentId Id, runId Id, settings *HarnessSituationSettings, countTokens func(string) (int64, error)) string {
+	limits := settings.limits()
+	if ctx.Err() != nil || countTokens == nil || limits.TokenCount <= 0 || limits.ByteCount <= 0 {
 		return ""
 	}
 	agent, err := self.workAgent(agentId, runId)
@@ -64,13 +62,13 @@ func (self *Harness) situationNote(ctx context.Context, agentId Id, runId Id, co
 		return ""
 	}
 	promptCount := agent.run.PromptCount()
-	worktree := self.situationWorktree(ctx, agentId, runId)
+	worktree := self.situationWorktree(ctx, agentId, runId, &limits)
 	snapshot := self.situationSnapshot(ctx, agentId, runId)
 	if snapshot == nil || agent.run.PromptCount() != promptCount {
 		return ""
 	}
 	snapshot.worktreeLines = worktree.noteLines()
-	note := snapshot.render(agentId, runId, countTokens)
+	note := snapshot.render(agentId, runId, &limits, countTokens)
 	current, err := self.workAgent(agentId, runId)
 	if err != nil || current != agent || agent.run.PromptCount() != promptCount || ctx.Err() != nil {
 		return ""
@@ -105,7 +103,7 @@ func (self *harnessSituationWorktree) noteLines() []string {
 }
 
 // Reads only the named local agent's current workspace. The result carries no paths or free-form Git text.
-func (self *Harness) situationWorktree(ctx context.Context, agentId Id, runId Id) *harnessSituationWorktree {
+func (self *Harness) situationWorktree(ctx context.Context, agentId Id, runId Id, noteSettings *HarnessSituationSettings) *harnessSituationWorktree {
 	if ctx.Err() != nil || agentId == (Id{}) || runId == (Id{}) {
 		return nil
 	}
@@ -118,7 +116,7 @@ func (self *Harness) situationWorktree(ctx context.Context, agentId Id, runId Id
 		network.sidecar.settings != nil && network.sidecar.settings.Git != nil {
 		settings = network.sidecar.settings.Git
 	}
-	snapshot := harnessSituationReadWorktree(ctx, agent.workspace, settings)
+	snapshot := harnessSituationReadWorktree(ctx, agent.workspace, settings, noteSettings)
 	current, err := self.workAgent(agentId, runId)
 	if err != nil || current != agent || agent.workspace.usable() != nil || ctx.Err() != nil {
 		return nil
@@ -164,8 +162,10 @@ func harnessSituationWorktreeName(ctx context.Context, workspace *os.Root, remai
 }
 
 // Anchors worktree, metadata, refs and objects in separate held directories before reading Git's data.
-func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspace, settings *GitSettings) *harnessSituationWorktree {
-	if ctx.Err() != nil || workspace.usable() != nil || settings.FileCount <= 0 || workspace.CapByteCount() <= 0 {
+func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspace, settings *GitSettings, noteSettings *HarnessSituationSettings) *harnessSituationWorktree {
+	limits := noteSettings.limits()
+	if ctx.Err() != nil || workspace.usable() != nil || settings.FileCount <= 0 || workspace.CapByteCount() <= 0 ||
+		limits.TokenCount <= 0 || limits.ByteCount <= 0 {
 		return nil
 	}
 	remainingEntryCount := settings.FileCount
@@ -211,7 +211,7 @@ func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspa
 	if _, err := gitReadConfig(files, settings); err != nil {
 		return nil
 	}
-	snapshot := files.facts(settings)
+	snapshot := files.facts(settings, limits)
 	if _, err := files.Lstat(gitUntrustedName); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -224,7 +224,7 @@ func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspa
 }
 
 // Reads branch, local history and status through the existing parsers. A moved head invalidates the snapshot.
-func (self *harnessSituationGitFiles) facts(settings *GitSettings) *harnessSituationWorktree {
+func (self *harnessSituationGitFiles) facts(settings *GitSettings, limits HarnessSituationSettings) *harnessSituationWorktree {
 	refs := newGitRefs(self, settings)
 	objects := newGitObjectStore(self, settings)
 	head, err := refs.Head()
@@ -238,7 +238,7 @@ func (self *harnessSituationGitFiles) facts(settings *GitSettings) *harnessSitua
 		if !isBranch {
 			return nil
 		}
-		if harnessSituationSafeBranch(branch) {
+		if harnessSituationSafeBranch(branch, limits.ByteCount) {
 			snapshot.branch = branch
 		}
 		headId, err = refs.Read(head.Symbolic)
@@ -246,7 +246,7 @@ func (self *harnessSituationGitFiles) facts(settings *GitSettings) *harnessSitua
 			return nil
 		}
 	}
-	snapshot.commitIds = harnessSituationCommits(self.ctx, objects, headId)
+	snapshot.commitIds = harnessSituationCommits(self.ctx, objects, headId, limits.CommitCount)
 	if habits, err := gitReadHabits(self, settings); err == nil && habits != nil {
 		// This read view has no promisor, upstream lookup or repository setup.
 		repository := &GitRepository{fileSystem: self, settings: settings, state: &gitRepositoryState{}, refs: refs,
@@ -293,16 +293,16 @@ func harnessSituationSameGitId(left *EvsGitOid, right *EvsGitOid) bool {
 }
 
 // Allows only a bounded branch identifier on one line. The full ref has already passed Git's parser.
-func harnessSituationSafeBranch(branch string) bool {
-	return branch != "" && len(branch) <= harnessSituationNoteMaxBytes && strings.IndexFunc(branch, func(c rune) bool {
+func harnessSituationSafeBranch(branch string, byteCount int) bool {
+	return branch != "" && len(branch) <= byteCount && strings.IndexFunc(branch, func(c rune) bool {
 		return !(('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || strings.ContainsRune("-._/", c))
 	}) < 0
 }
 
 // Reads at most three validated commits on the selected head's first-parent history.
-func harnessSituationCommits(ctx context.Context, objects *GitObjectStore, headId *EvsGitOid) []EvsGitOid {
+func harnessSituationCommits(ctx context.Context, objects *GitObjectStore, headId *EvsGitOid, commitCount int) []EvsGitOid {
 	commitIds := []EvsGitOid{}
-	for headId != nil && len(commitIds) < harnessSituationCommitCount && ctx.Err() == nil {
+	for headId != nil && len(commitIds) < commitCount && ctx.Err() == nil {
 		if *headId == (EvsGitOid{}) || slices.Contains(commitIds, *headId) {
 			break
 		}
