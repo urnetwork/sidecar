@@ -54,6 +54,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 18 | [Google AI plans: the person's own Antigravity, run by sidecar](#18-google-ai-plans-the-persons-own-antigravity-run-by-sidecar-co-108) | CO-108, CO-109 | 2026-12-10 | DESIGN-COMPUTE.md: a new §46, 56 edits across the front matter, §2, §6 to §8, §15, §16, §18, §19, §30, §40, §43 and Appendices A to I, and 5 to Appendix K; DESIGN-UI.md: 11 edits, T61 among them; INTEGRATION.md section 10: GPLAN-1 to GPLAN-10, with SITE-7 changed at the fold; its notes in research_notes/Google plan login/ and its report in design/reports/Google plan login.md. It folds in after entry 17 and changes three earlier owner positions, two by the owner's answer to its question (CO-109) and one as the designer reads CO-108. The owner decided its one question, which route ships, with the recommended option: the person's own Antigravity, run by sidecar, since Google's terms bar a login held like ChatGPT's and Grok's (CO-109) | decided |
 | 19 | [Block Wizard: clean up Burner's inbox, one sender at a time](#19-block-wizard-clean-up-burners-inbox-one-sender-at-a-time-co-110) | CO-110, CO-111 | 2026-12-10 | DESIGN.md: a new §15.9.2, and 25 edits across the front matter, §8, §15, §16, §18 and Appendices A and B; DESIGN-COMPUTE.md: 3 edits to the owner statements and Appendix F, and 4 rows to Appendix K; DESIGN-UI.md: 9 edits, among them UI-53 and B23 to B26; INTEGRATION.md section 10: BW-1 to BW-16; its notes in research_notes/Block Wizard/ and its report in design/reports/Block Wizard.md. It folds in after entry 18 and changes no earlier owner position. The owner decided its one question, whether blocking a person bounces their mail, with "Bounce everyone": every block is refused, a person's included (CO-111) | decided |
 | 20 | [Frontier labs: every route named first, and TEE only closing them](#20-frontier-labs-every-route-named-first-and-tee-only-closing-them-co-112) | CO-112, CO-115 | 2026-12-11 | DESIGN-COMPUTE.md: a new §47, 58 edits across the front matter, §2, §3, §6, §7, §15, §16, §18, §19, §28, §30, §38, §40, §46 and Appendices A to G and I, and 1 to Appendix K; DESIGN.md: 2 edits to §16.5 and §16.7; DESIGN-UI.md: 7 edits, T4, T22, T49 and CN12 among them; INTEGRATION.md section 10: FL-1 to FL-10, with no existing test changed; its notes in research_notes/Frontier labs and data use/. It folds in after entry 19 and changes no earlier owner position. The owner decided its five questions with the recommended options (CO-115): TEE only and a Team's floor close every route sidecar opens to a frontier lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names the setting that stops its training, and `ur install <binary>`'s line and the labs' texts are built before the merge, so the Team launch's frontier-labs follow-up can name who reads first (mmm/outbound/PLAN.md Q-OB-55) | decided; blocks the current build: two pieces built before the merge |
+| 21 | [Where TEE work runs: verified sellers compete, and the device shows who holds the machine](#21-where-tee-work-runs-verified-sellers-compete-and-the-device-shows-who-holds-the-machine-co-113) | CO-113, CO-116 | 2026-12-11 | DESIGN-COMPUTE.md: two new subsections, §4.3.1 and §6.6.1, and 72 edits across the front matter, §2, §4 to §7, §11, §16, §18, §19, §29 and Appendices A to C and F to I, and 2 to Appendix K, K-137 and K-138 among them; DESIGN-UI.md: 9 edits, T62 among them; INTEGRATION.md section 10: TEE-1 to TEE-14; its notes in research_notes/TEE placement and trust/ and its report in design/reports/TEE placement and trust.md. It folds in after entry 20 and changes two earlier owner positions, each by the owner's answer (CO-18 and Q-INFER-6 by Q-TEE-2, Q-TEEP-13 by Q-TEE-13). The owner decided its thirteen questions one at a time (CO-116), nine with the recommended option, the claim among them, "Verified sellers compete for your work, so you can pay the lowest verified price"; four otherwise: the asks to TEE sellers wait until after launch, enclaves and partner weights may run on any attested TEE with the risk disclosed, and all of it is built in the second pass | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -44461,3 +44462,1911 @@ FL-9 gate version 0, since entry 20 of the second pass's addendum builds `ur ins
 disclosure texts before the merge, as the owner decided; the other eight gate the second pass, after BW-16. They
 follow the owner's answers to the entry's questions, each the recommended option (CO-115). No test already in
 INTEGRATION.md changed with them.
+
+## 21. Where TEE work runs: verified sellers compete, and the device shows who holds the machine (CO-113)
+
+### The owner's words
+
+On 2026-12-11 the owner wrote:
+
+> CO-113: "using tee you can find the cheapest energy to run models any where in the world, it doesn't matter who or where it runs" (2026-12-11)
+
+The owner answered the entry's questions the same day, one at a time:
+
+> CO-116: Answered entry 21's owner questions (2026-12-11): Q-TEE-1, "Verified sellers compete (Recommended)", so the claim reads "Verified sellers compete for your work, so you can pay the lowest verified price. Your device checks each machine before it sends anything, and shows who holds it."; Q-TEE-2, "Opt-in per model (Recommended)"; Q-TEE-4, ""Cheapest by" (Recommended)"; Q-TEE-5, "After launch", over "Ask now (Recommended)"; Q-TEE-6, "Any TEE, disclosed", over "Named holders by default (Recommended)"; Q-TEE-7, "Yes, with limits (Recommended)"; Q-TEE-8, "Any named evidence (Recommended)"; Q-TEE-9, "Opt-in (Recommended)"; Q-TEE-11, "Allow, disclosed (Recommended)"; Q-TEE-12, "Any TEE", over "Named holders only (Recommended)"; Q-TEE-13, "Never pay, screen (Recommended)"; Q-TEE-15, "Not now (Recommended)"; and Q-TEE-16, "All in second pass", over "Part before merge (Recommended)". While Q-TEE-8 was asked, the owner also said "our harness can just be sidecar/harness", which entry 22 records.
+
+Drafted 2026-12-11 and decided the same day. The owner answered its thirteen questions one at a time (CO-116), nine with the recommended option: the claim (Q-TEE-1), Any verified seller (Q-TEE-2), Cheapest by (Q-TEE-4), prompts on anonymous holders with limits (Q-TEE-7), the custody evidence (Q-TEE-8), residency (Q-TEE-9), Hopper's multi-GPU mode disclosed (Q-TEE-11), the places never paid for (Q-TEE-13), and no GPUs of URnetwork's own (Q-TEE-15). Four the owner answered otherwise, and the entry is written to those answers: the asks to TEE sellers wait until after launch (Q-TEE-5); long-lived secrets, agents' enclaves and the mail indexer among them, may run on any attested TEE, anonymous holders included, with the risk disclosed, and no holder is the default (Q-TEE-6); partner or proprietary weights may too (Q-TEE-12); and nothing of the entry is built before the merge (Q-TEE-16). Q-TEE-3, Q-TEE-10 and Q-TEE-14 are peer review's, each answered with its recommendation, Q-TEE-14's asks to providers waiting with Q-TEE-5's.
+
+### Summary
+
+The owner's point holds where it counts: a TEE lets sidecar buy inference from a seller it doesn't trust, wherever its machines are, so more sellers can compete for a person's work. The research behind this entry (2026-12-11) found two things the sentence leaves out.
+
+**Who and where still matter.** A TEE keeps the host's software and staff out, but no chip vendor counts the machine's physical holder in its threat model. A holder with $159 to $1,000 of parts and brief access can read memory and, on Intel, forge the very check the device relies on (TEE.fail, DDRop). Without touching the machine, the host can still read a prompt on TDX from the tokenizer's memory pattern (TDXRay), learn a conversation's topic from the stream's shape (Whisper Leak), and withhold the work. Attestation names a chip and its firmware, never a place or an owner. And sanctions, the US Data Security Program, export controls and the GDPR's rules on processors turn on where a host is and who gets paid, whatever the encryption. So every TEE label now says who holds the machine, a named custodian or an anonymous holder; wherever an enclave or a partner's weights run, the disclosure names the holder and what it could read or copy, as the owner chose (CO-116); a person or a Team can say where their work may run, which only a custodian's evidence can meet; and no host in a place sidecar may not pay for is used.
+
+**Energy is a small lever.** Power is 4% to 15% of an owned GPU's cost and 1% to 3% of what GPUs rent for, and the seller, not sidecar, pays for it. Sidecar can't see or check what power a seller pays, or where its machines are. The levers that move a person's bill by multiples are elsewhere: keeping a run's prompt cache, worth 2.8 to 5.4 times per call at Chutes' prices; idle capacity sold at half price as batch tiers; and more verified sellers competing, which the market prices at about 10%. So sidecar compares sellers' own prices, never energy: a person may let a TEE model run at any verified seller of the same weights, "Any verified seller", which takes the cheapest at each run's start; a schedule may run "Cheapest by" its deadline; and after launch URnetwork asks TEE sellers for batch tiers and cached-input prices (CO-116).
+
+**One machine per run.** A run's calls now stay on one instance: at the run's first call the device draws two verified instances at random and keeps the faster for the whole run. That keeps the run's cache and its time, and it caps what any one machine sees at about 2 in N runs, where a new draw per call, as the design draws today, would let one broken machine see part of nearly every run, since each call carries the whole conversation so far.
+
+The entry also folds in what the trust research found wrong or missing in §5's checks, among them: PAGE_SWAP_DISABLE is a guest policy bit, not platform information; SMT must be off for enclaves that hold keys; Intel's default collateral runs about a year late and TD_RELAUNCH_ADVISED must be refused; TEE.fail relays fresh NVIDIA evidence rather than reusing old evidence; and a Go verifier of NVIDIA's evidence does exist, though one of its checks needs cgo.
+
+### When it lands
+
+In the second pass, after entry 20, all of it, as the owner decided (CO-116, Q-TEE-16: "All in second pass"). It builds on M12b's TEE path, which entry 10 builds before the merge, on M8's enclaves in the person's own cloud and M14's on providers, on M13a's schedules and on M15's custody lists and GPU verifier. Its tests, TEE-1 to TEE-14, gate the second pass, in wave 8 after the tests of entries 19 and 20.
+
+So the TEE path launches at M12b with §5.3's checks as the current design has them. Until the second pass, a verifier that takes Intel's default collateral would call a platform up to date for about a year after Intel shipped a fix, and the GPU evidence isn't chained to the session; the current policy's minimum TCB evaluation data number (§5.4) is the control meanwhile, its value the policy's signers' to set. Appendix I records the residual, accepted by CO-116. The asks to TEE sellers wait until after launch (Q-TEE-5).
+
+### To become DESIGN-COMPUTE.md §4.3.1 and §6.6.1
+
+Folded in, this is two subsections: `#### 4.3.1 Who holds the machine, and where`, after §4.3 and before §4.4, and `#### 6.6.1 Placement: which seller, which instance, and when`, after §6.6 and before §6.7. Their requirements, decisions, questions and risks join §4.2, §4.9, §4.10 and §4.11 under the code TEE, beside PROV and TEEP, as the items below place them; §6.6.1 cites them there, and the research below, which §4.3.1 holds.
+
+#### 4.3.1 Who holds the machine, and where
+
+**Scope (CO-113; D-TEE-1).** The owner, 2026-12-11: "using tee you can find the cheapest energy to run models any where in the world, it doesn't matter who or where it runs". This subsection takes the half of that which holds, that a TEE lets sidecar buy from a seller it doesn't trust wherever its machines are, and bounds the half that doesn't: who holds a machine, and where it is, still decide what can be read and what the law allows. It adds a holder to every TEE label, the evidence that names a custodian, what may run on whose machine, a place the person or a Team may require, and the places sidecar never pays for work. Which seller and which instance a run gets, and when, is §6.6.1. It changes no provider's label (§4.3) and no check of §5 but those §5.3 lists.
+
+**The research (2026-12-11).** Two researchers tested the owner's sentence, one for the economics and placement, one for trust, with three helpers for side channels, NVIDIA's GPUs and the law. Every quote was checked against a downloaded copy of its source, with page numbers; what couldn't be checked was marked or left out. The notes are in `research_notes/TEE placement and trust/`, the report is design/reports/TEE placement and trust.md, and each paper has its note in factury's research/papers.
+
+- **The holder is outside every vendor's promise.** AMD: "on-line DRAM integrity attacks ... are out of scope" (SEV-SNP white paper, 2020, p.6), restated for Battering RAM, TEE.fail and DDRop (AMD-SB-3024, 3040, 3048). Intel, on TEE.fail: it "does not change Intel's previous out of scope statement for these types of physical attacks" (2025-10-28-001). NVIDIA: "Invasive package probing and fault injection are outside this GPU threat model" (Confidential VMs, Trust and Threat Model, 2026-10-13). DDRop's parts cost "$159" (p.6), TEE.fail's "under $1000" (p.1), and TEE.fail signs "arbitrary SGX or TDX reports without any TEE protections" with a key it extracted (p.2). Intel's own advice: "Relying parties should understand the physical protection properties of the platforms they are trusting."
+- **Attestation names a chip, not a place.** "existing CVM attestation mechanisms only certify what code is running, not where it is running" (Rezabek et al., Proof of Cloud, arXiv 2510.12469, p.1). Custody evidence restores a named, accountable party: Intel's Platform Ownership Endorsements, which "enable remote parties to establish who is in physical possession of the hardware" (Intel, 2026-09-14-001); AMD's VLEK, signed per enrolled cloud; a cloud's vTPM bound to the TEE; and the Proof of Cloud Alliance's registry. None of them stops the custodian itself: "As long as TEEs cannot defend against physical adversaries, a verifiable signal that a specific machine is owned and operated by a known data center provider will be part of the threat model" (Rezabek and Passerat-Palmbach, Mind the Gap, SysTEX 2026, p.2).
+- **The host reads some things without touching the machine.** TDXRay "can reliably recover user prompts from a single memory access trace" (IEEE S&P 2026, p.1), from tokenization on the CPU, so "The LLM's inference could occur in a GPU, and our attack would remain successful" (p.9). The stream's record sizes reveal a prompt's topic at "often >98% AUPRC" on 28 models (Whisper Leak, arXiv 2511.03675), and random padding as deployed left 92.9%; batches of 5 or more tokens, or a constant output rate, are what work ("a simple constant output rate defense which will thwart our attacks completely", Carlini and Nasr, arXiv 2410.17175, p.13). And "a malicious hypervisor can always choose never to run some or all of a guest VM" (AMD, 2020, p.6).
+- **The law follows place and payee.** The US Data Security Program judges access "without regard for the application or effect of any security requirements" (28 CFR 202.201), and covers a host "primarily a resident" in six countries; buying services performed in Iran is a prohibited import under OFAC's strict liability (31 CFR 560.206, 560.306); under the GDPR a controller "should have the information on the identity (i.e. name, address, contact person) of all processors, sub-processors" (EDPB Opinion 22/2024). No authority has said whether processing inside a TEE abroad is a transfer. These are questions for counsel, fourteen of them in the notes, not conclusions.
+- **Energy is a minor cost.** At 5¢, 9¢ and 20¢ a kWh, energy is 4.1%, 7.1% and 14.6% of an owned H100 server's cost per GPU-hour (our model: $250,000 a server over five years at 10%, 70% of rated power, PUE 1.36, $196 a kW-month for the space). Moving from typical to cheap power saves 3% to 5%; at rental prices, 1% to 3%. Epoch AI's frontier runs put energy at "averaging 9%" of hardware and energy (Cottier et al., p.7), and the IEA calls electricity "a small share of the total costs". Shifting work by energy or carbon moves a few percent of power: "at least 2%" of the electricity bill with today's servers (Qureshi et al., SIGCOMM 2009, p.124); cluster power down "1-2% during the highest carbon hours" (Radovanovic et al., Google, p.12); "roughly 8–10%" of electricity in a stylized model (Luo and Yang, arXiv 2604.27855, p.21). Idle capacity saves multiples: 50% off for batch work at OpenAI, Anthropic, Google, Bedrock and Azure; spot capacity "typically 3–10× cheaper" (Wu et al., NSDI '24, p.185).
+- **Agents resend their context.** "most input tokens are reused across turns, making execution decode-dominated while increasing dependence on long-lived KV-cache state" (Yuan et al., IISWC 2026, p.1), at 12 to 62 turns a task (p.4). When the cache thrashed, prefill rose from 0.51 s to 2.24 s (Table II). Chutes lists a cached-input price a tenth of its input price, so a 100,000-token turn with 95,000 cached costs 2.8 to 5.4 times more on a fresh instance (our arithmetic, from its prices).
+- **Two choices are enough.** "Having d = 2 choices leads to exponential improvements in the expected time a customer spends in the system over d = 1" (Mitzenmacher, IEEE TPDS 2001, p.1094). A machine is among a run's two random draws with probability 2/N, however fast it answers.
+- **Distance costs people time.** Between continents a call pays 85 to 264 ms per round trip (Azure's P50s, 2026), and an agent task makes 12 to 62 calls. SkyServe's authors expect "end-to-end latency to become more critical" with agents (Mao et al., EuroSys '25, p.7).
+
+**The holder in the label (D-TEE-2).** A label's A1 or AP says whose code is inside the boundary. It now also says who holds the machine, which no attestation proves:
+- **custodian:** a named party whose custody evidence the device checked (below), the person's own cloud account among them. Its label reads "A1 · custodian: Google Cloud, us-central1".
+- **anonymous holder:** anyone else, Bittensor's miners today: Chutes', Lium's and Hippius', and Cathedral's and Partner P's unless their evidence names a custodian (K-104). Its label reads "AP · anonymous holder".
+
+A2 keeps its meaning, A1 on a custodian's machine, as the floor's top value (§16.4). Local models and models labeled `none` carry no holder: a local model's machine is the person's own, and a `none` provider and its machines read everything anyway (CO-18). Every surface that shows a label shows the holder with it: the catalog, the picker (DESIGN-UI.md T4), the badge on each message (§7.6), the enclave card, the create sheet and the record (§5.8).
+
+**Custody evidence (D-TEE-4; Q-TEE-8).** The device accepts any of these, each checked against the signed policy's `custody` line (§5.4) with its own freshness, and names the custodian it binds in the label:
+
+| Evidence | What it binds | Who vouches | The place it gives |
+|---|---|---|---|
+| The person's own cloud ([owner decision 817](DESIGN.md#od-817)) | a confidential VM in the person's own Google Cloud project or AWS account, made by the wizard and read with the person's own credential (§11.3) | the cloud, under the person's own contract | the zone or region the person's account shows |
+| Intel's Platform Ownership Endorsement (draft-bzb-rats-intel-poe-endorsements-02) | a TDX platform's instance identity to a named owner | the owner itself, a data-center operator under written terms its gate records (§4.7); "POEs are signed by platform owners, CSPs, or fleet managers -- not by Intel" | the facility its terms name |
+| AMD's VLEK | the report's signing key to an enrolled cloud's fleet; it names no chip | AMD, for the cloud | the region the cloud's own API gives |
+| A cloud's vTPM or TPM, bound to the TEE as DCEA binds it | the confidential VM's evidence and the platform's TPM to one chassis | the cloud and the chip vendor | the region the cloud's API gives |
+| A custody registry's entry, the Proof of Cloud Alliance's at Level 2 or above | a chip identity (Intel PPID, AMD chip id) to a facility its members verified | the registry, by quorum | the facility |
+
+None of these stops a custodian from attacking its own machine, which the vendors leave as out of scope for it as for anyone. Each makes the holder a named party with something to lose, and through it a place, which is still that party's word. POE has no in-band revocation, and a cloud's vTPM is only as strong as its binding: TEE.fail forged BuilderNet's Azure TPM data because that binding rested on the TDX quote alone. So a POE signer, a registry or a cloud root goes into the policy only after review, and out of it through `revoked` (§5.4).
+
+**What may run where (D-TEE-3; Q-TEE-6, Q-TEE-7, Q-TEE-12).** By default, which a network may tighten, as the owner decided (CO-116):
+
+| Work | On a custodian | On an anonymous holder |
+|---|---|---|
+| A prompt and its answer; a run without the `private` mark (§7.8) | yes | yes, labeled |
+| A run that carries the `private` mark: the vault, mail, calendars, a connected service's data | yes | no, unless the network allows it, `anonymous_private` (§16.4), labeled |
+| A run of a network billed in the EEA or the UK | yes | no, until counsel answers whether an unnamed host can lawfully be a processor; the Owner may allow it, `anonymous_eu` (§16.4) |
+| An agents' enclave, which holds what its sponsor's devices hold (CO-43) | yes | yes, its disclosure saying, to the person who creates it, "Whoever holds this machine could read everything your devices hold, by an attack no check can detect." (CO-116, Q-TEE-6) |
+| The network's indexer enclave; a Community store holder (§11.9, §11.10) | yes | yes, its disclosure saying "Whoever holds this machine could read every member's mail it receives, by an attack no check can detect.", to the Owner or Admin who creates it and to each member before their first grant (§11.10) |
+| Partner or proprietary weights, sealed to a key bound in the TEE's evidence | yes | yes, the weights' owner told in writing before they're placed: "Whoever holds such a machine could copy these weights by an attack no check can detect." (CO-116, Q-TEE-12) |
+| Open-weight models | anywhere | anywhere |
+
+Hopper's multi-GPU mode, PPCIe, sends the traffic between its GPUs unencrypted across the machine's board; it is allowed on an anonymous holder, and its disclosure says so, since reading that traffic takes the same physical access with which a $159 interposer already reads the CPU's memory (Q-TEE-11).
+
+A request's keys die with it, so a holder who breaks the machine reads that request. An enclave's keys don't: a broken machine exposes everything its sponsor's devices hold, with tokens that work until they're replaced (§2.7). And without touching the machine, its holder can single-step the guest, withhold it, return an old disk and, on Milan, forge its reports from software (§5.3). The owner accepted that risk, disclosed (CO-116, Q-TEE-6: "Any TEE, disclosed"): an enclave runs on any attested TEE, no holder is the default, and its create sheet, its card and its disclosure name the holder and what it could read, which the person acknowledges at create as kind 19 already asks (§11.7). Q-TEE-7's limits bind a run's model calls wherever the run is, an enclave's included: an enclave on a miner's machine still sends a `private`-marked run's calls only where Q-TEE-7 admits them.
+
+**Weights** (CO-116, Q-TEE-12: "Any TEE"). Partner or proprietary weights may run on any attested TEE, sealed to a key bound in its evidence, as open weights do. A machine's holder could copy them by a physical attack, so the weights' owner is told before they're placed: a partner whose model a provider serves, in writing at that provider's gate (§4.7); the person, on the create sheet, for weights they load into their own enclave. The person who only calls such a model sees what any call shows, its label and holder; whose weights could be copied is not their exposure.
+
+**Keys on anonymous holders (D-TEE-16).** No key that opens more than one person's data, or more than one incarnation's, goes to an anonymous holder: TEE.fail took a network-wide seed from one machine of Secret Network. An instance's E2E key is that instance's window of exposure, so where a provider's evidence shows a key's age, the device refuses one older than a day. The staging client that counts instances behind each chip identity (§5.12) counts GPU identities too: one GPU behind several hosts is flagged, and once confirmed, revoked, since "a provider could multiplex a single H100 to provide attestations for hundreds of instances" (TEE.fail, p.12).
+
+**Where the work may run (D-TEE-5; Q-TEE-9).** `residency`, in the network's `compute` block and in the person's `models` key (§16.4), beside `egress` (CO-55), which says where a call leaves from: `anywhere`, the default; `custodian`, any custodian; or a list of countries or blocs to allow or refuse, `EU/EEA`, `US` or the person's own country. Any value but `anywhere` admits only custodians whose evidence places them where it allows, so it refuses every anonymous holder and every model labeled `none`, whose machines no evidence places. A Team's admin sets a floor its members may only narrow. A seller's region is shown as its claim, "says it's in Finland", and never meets a residency. Regulated customers need this: DORA requires every ICT contract of an EU financial entity to state "the locations, namely the regions or countries, where the contracted or subcontracted functions and ICT services are to be provided and where data is to be processed" (Art. 30(2)(b)).
+
+**Where sidecar never pays for work (D-TEE-6; Q-TEE-13).** Always on, needing no one's choice:
+- no host in a place under comprehensive US sanctions: Iran, Cuba, North Korea, Crimea, and the so-called DNR and LNR;
+- no host resident in a country of concern under the US Data Security Program (28 CFR Part 202): China with Hong Kong and Macau, Russia, Iran, Cuba, North Korea and Venezuela;
+- no host of advanced GPUs where US export rules require a licence the host can't show: a custodian can show its licences, an anonymous holder can't;
+- no inference or GPU compute for Russian entities by an EU person or from the EU (Regulation 833/2014, Art. 5n(1)(g) and (h)).
+
+Sidecar can't see where an anonymous holder is. So each provider with anonymous holders commits in writing to keep such hosts out and to screen its hosts' places continuously, not only at onboarding: asked after launch with the other asks to sellers (CO-116, Q-TEE-5), renewed at each 90-day check of its gate, and given at the gate by a provider whose gate passes later (§4.7). Always, the device refuses any instance whose region claim or custody evidence names such a place, whatever its price. Today the design screens buyers by IP and payees by wallet; neither screens where a host is. Whether that is enough for paying anonymous holders through a provider, by gamma or USDC, is for counsel, whose questions are in the notes; this subsection sets the design's floor, not the law's answer.
+
+**What the host sees without touching the machine (D-TEE-15; Q-TEE-14).**
+- **The stream's shape.** Each record's size and timing leave through the host first: Weiss et al. rebuilt 27% of answers and the topic of 53% from packet sizes alone (USENIX Security 2024, p.3367). Sidecar's own enclaves send every stream they serve, the attach link's among them (§7.10), in fixed-size records holding at least 5 tokens each or at a constant rate, with padded totals. After launch, URnetwork asks each TEE inference provider to do the same, and to take token ids from the client, so that no tokenizer runs on the CPU where TDXRay reads it (Q-TEE-5, Q-TEE-14). Where a provider doesn't, its disclosure says the host and the network can tell a conversation's topic from its shape (§2.8).
+- **Availability.** "a malicious hypervisor can always choose never to run some or all of a guest VM" (AMD, 2020, p.6). Make-before-break and copies the person holds answer it (§11.11), never the TEE.
+- **Old state.** Neither platform's sealing carries a counter, and a host can return an old disk unseen; what an enclave must not roll back, it checks against its sponsor's devices.
+
+**The words (D-TEE-1; Q-TEE-1).** No surface says that it doesn't matter who or where a model runs, or that it runs where energy is cheapest: the device can check neither. Where sidecar says what this does, it says what the device checks: "Verified sellers compete for your work, so you can pay the lowest verified price. Your device checks each machine before it sends anything, and shows who holds it." Every TEE disclosure names its holder (§2.8).
+
+#### 6.6.1 Placement: which seller, which instance, and when
+
+**Principles (D-TEE-7).**
+1. **Prices, not energy.** A seller's price already carries its power, its hardware and its margin, and only the seller sees its power bill. The device compares sellers' own prices, never power prices or carbon, which it can't check and which move cost by a few percent (§4.3.1's research).
+2. **Any verified seller may compete, by the person's choice.** Sellers of the same weights compete on price for the runs of a model the person opened to them (below), within the person's label, holder and residency. An offer never moves a run below what the person picked.
+3. **Close for people, cheap for waiting work.** A run the person attends never trades time for price; work that waits takes the cheapest offer that meets its deadline.
+4. **A run stays where it started.** Moving a run throws its prompt cache away, so a run changes instance or seller only when it must, never for price mid-run.
+5. **The device chooses.** A broker that could steer a run to a machine of its choice could aim it at one whose holder attacks it (§2.7). So the device makes every choice, at random within limits, and a price that changes its choice must be the seller's own.
+6. **A place is a claim.** A seller's region is shown as its claim; only a custodian's evidence places a machine (§4.3.1).
+
+**Which work goes where.**
+
+| Work | Who waits | Its seller | Its instance |
+|---|---|---|---|
+| A run the person attends: the apps, the console, the bot tab; a gateway call from a harness in use | the person | the model the person picked, at the seller its name names (CO-18); with Any verified seller, the cheapest equivalent offer whose first-token time is within 100 ms of the fastest the device has measured | one per run, the faster of two drawn (below) |
+| A run no one attends: an agent launched by an agent, an enclave's agent alone | nobody, though the result is awaited | as above, but with Any verified seller the cheapest equivalent offer, whatever its first-token time | as above |
+| A scheduled run with a deadline (§29.10) | nobody, until the deadline | On time: as above. Cheapest by: the cheapest offer that meets the deadline, a seller's batch tier included (below) | as above, each step keeping its instance |
+| An enclave (§11) | the person, at SSH and attach | chosen once, at create (below) | its VM |
+
+**One instance per run (D-TEE-8; Q-TEE-3).** A run's calls to a TEE model stay on one instance, which the device chooses at the run's first call:
+1. It reads the instances and their evidence as §6.6 steps 1 to 3 say, and keeps those that verify.
+2. It draws two of them at random, from different holders where the policy names the holders, two instances behind one chip identity counting as one.
+3. It keeps the one with the lower time to first token by its own recent calls to each, else the catalog's figure for the model's prompt-size band (§34.9), a tie broken at random, and holds it for every call that agent makes on that model in the run. The other is the run's second.
+4. A hedge (§34.9) goes only to the run's second. A rate or capacity refusal moves the run to its second, then to a fresh pair, within §6.4's 3 tries.
+5. It draws a fresh pair when its instance fails verification, its key changes or it leaves the provider's list; and after 10 minutes in which the run made no call on it, when the provider's cache has lapsed anyway. A kept instance's pass is checked again whenever it lapses (§5.6).
+
+A gateway call keeps its instance by its run handle (§8.9), else by the session its headers name, else draws per call. The provider's load hint no longer weighs the draw: a hint the device can't check could steer runs to one machine. The refusal of a `prepare` whose keys cover fewer than half of the listed instances stands (§5.5).
+
+Why per run. The design drew a new instance per call, weighted by load, "to spread the work"; the trust research's draft kept that draw, since "Random choice among verified instances ... limits how much any one broken machine sees". For one-off prompts the two rules are the same. For an agent's run they aren't, because each call carries the run's whole context so far: an instance that receives any late call sees nearly the whole run. With N verified instances and a run of K calls, a given instance takes part in a run with probability 1 − (1 − 1/N)^K under a draw per call, and at most 2/N under this rule, however fast that instance answers:
+
+| Instances N | Calls K | A draw per call | Two draws, kept for the run (at most) |
+|---|---|---|---|
+| 3 | 12 | 99.2% | 66.7% |
+| 10 | 12 | 71.8% | 20.0% |
+| 10 | 30 | 95.8% | 20.0% |
+| 10 | 62 | 99.9% | 20.0% |
+| 50 | 30 | 45.5% | 4.0% |
+| 50 | 62 | 71.4% | 4.0% |
+
+A fresh pair, after a failure or 10 idle minutes, when the cache is gone anyway, adds at most 2/N again. So a draw per call spreads calls, but a broken machine's harvest is counted in runs, and per call it sees part of nearly every run. Spreading across runs is what bounds it, and each run's draw stays fresh and random. The per-run rule also keeps the run's prompt cache, 2.8 to 5.4 times cheaper per call at Chutes' prices, and the time a lost cache costs: prefill rose from 0.51 s to 2.24 s when one thrashed (Yuan et al., Table II). The trust draft's other aim, weighting against concentration by holder, is kept by the two draws' different holders.
+
+**Any verified seller (D-TEE-9; Q-TEE-2).** For a TEE model the policy pins at several sellers, the person may turn on Any verified seller, per model, in the picker or with `ur models set --any-seller <model>`, written only by their own act to `models.any_seller` (§16.4). It answers Q-INFER-6: the person, not URnetwork, opens the choice, and only among verified sellers. With it on, at a run's start the device takes, among the equivalent offers, the one the table above names for the run's kind, and only if it is at least 10% cheaper for the run than the seller the person picked, the price the market puts on freedom of where work runs (AWS's and Google's global endpoints for Claude cost 10% less than regional ones). An offer is equivalent when:
+- its `weights`, the identity of the weights and quantization the policy pins, match the picked model's: the same model in FP8 and in FP4 are not equivalent;
+- the harness bench scores it within its margin of the picked seller on the same tasks (§18.1, Q-AMP-1's 3 points), since sellers of one open model have differed: Moonshot's verifier found one seller's tool calls 68.10% similar to its own where others reached 100% (K2 Vendor Verifier, 2025-11-15); one that falls out of the margin leaves until it passes again;
+- its label and holder are at least the picked ones', custodian above anonymous holder, and it meets the floor, the network's providers, the person's `allow` and the residency;
+- its seller is out of no exclusion (§4.3.1).
+
+The run keeps its seller as it keeps its instance, and every message's badge and the record name the seller that served it, "Qwen3.8 27B · Partner P · AP", so the person always knows. Only TEE sellers take part: "verified" means §5 passed.
+
+**A price that steers is the seller's own (D-TEE-9).** The catalog's prices come from the broker (§9.6). When an equivalent offer's price would change the device's choice, the device checks it against the seller's own price list, fetched over its own TLS session through the tunnel as it fetches evidence (§5.7), or against a price the seller signs, at the address or key the policy names for the seller (§5.4). A price that doesn't match is refused, the run staying with the picked seller, and reported. So a breached broker can't steer runs by misreporting prices.
+
+**The comparison.** An offer's price for a run is E = p_in × (1 − h) × I + p_cached × h × I + p_out × O, where I and O are the run's expected input and output tokens and h its expected share of cached input, which the device takes from the run's own history, else its program's last run, else the model's defaults. For agents h is high: input runs 54 to 560 times output, new input only 1.5 to 7.3 times (Yuan et al., p.7). A run changes seller only at its start or at a fresh pair, never mid-run for price: what it would save over its remaining calls rarely passes the cache it would lose, C × (p_in − p_cached) for a cached context C.
+
+**Schedules and batch tiers (D-TEE-10; Q-TEE-4).** A schedule (§29.10) gains one choice: On time, the default, or Cheapest by its deadline, offered only when some equivalent offer, a seller's batch tier included, is at least 10% cheaper for the program's last run than running at once. A run marked Cheapest by takes, at its due time, the cheapest offer whose expected finish meets the deadline: a batch tier, whose answer comes within a window its seller states, at a discount, as frontier providers sell batch work at half price; or, where a seller prices by the hour, a later start that still meets the deadline (K-137). It waits only at its start, or between steps that share no context, never mid-step. A batch call that hasn't answered when its tier's window ends is sent again on the interactive tier (K-138), and a run that falls behind a steady pace to its deadline sends its next step to the interactive tier, as Wu et al. guard a deadline on spot capacity ("Can't Be Late", NSDI '24). It never misses its deadline for a saving. Its card shows "Saved $4.10 this month", and Spend (CO-22) gains one line, "Saved by waiting". Until a TEE seller sells a batch tier or prices by the hour, Cheapest by is not offered.
+
+**Enclaves (D-TEE-11).** An enclave's provider is chosen once, at create, on the create sheet (DESIGN-UI.md T3) and in `ur enclave create`: the offers that meet the shape, the floor and the residency, by hourly price, each with its label, its holder and its disclosure line, no holder class the default (CO-116, Q-TEE-6), the person's pick sent as the provider preference (§11.7, step 2). On an anonymous holder, the line says what its holder could read (§4.3.1), and the person acknowledges it at create, as kind 19 asks. In the person's own cloud, the wizard lists regions with the cloud's hourly price and the round trip this device measured, and preselects the cheapest region within 50 ms of the device. Nothing moves until a planned move (§11.11).
+
+**The catalog and the record (D-TEE-12).** A remote entry gains: `weights`; `tiers`, `interactive` and, where its seller sells one, `batch` with its window, each with its three prices; its holder and, for a custodian, its name and the place its evidence gives; and `region`, its seller's claim. A model call's record gains its tier, and its `AttestationResult` the holder, the custodian and the region claim (§5.8, §6.8), so a run's spend and its placement can be explained after it.
+
+**What URnetwork asks sellers, after launch (Q-TEE-5).** The owner kept these until after launch (CO-116: "After launch"), beside the asks already made of Partner P (entry 10's questionnaire) and Chutes: a batch tier, answered within a stated window at a discount; cached-input prices on the encrypted path, and an instance kept for a run; a region claim per instance; custody evidence where the seller can give it, a POE, a VLEK or a registry entry; the written commitment of §4.3.1 on hosts' places; and the stream shaped inside the TEE, with token ids taken from the client.
+
+**What it saves, plainly.**
+
+| Lever | Typical size | Who gets it |
+|---|---|---|
+| Cheap power instead of typical, 9¢ to 5¢ a kWh | 3% to 5% of an owned GPU's cost; 1% to 3% of rental prices | the seller, which passes it on only through its price |
+| Cheap power instead of dear, 20¢ to 5¢ | 10% to 16% of an owned GPU's cost | the seller, as above |
+| Sellers competing, as the market prices freedom of location | about 10% | the person, with Any verified seller |
+| A TEE's own overhead | 0% to 8% more GPU time, which sellers mostly don't charge | the seller |
+| Keeping a run's cache | 2.8 to 5.4 times per call on a 100,000-token agent turn | the person, by one instance per run |
+| Idle capacity: batch tiers, hours off-peak | half price for batch at the frontier providers; DeepSeek charges its peak hours twice its off-peak rate | the person, with Cheapest by, once a TEE seller sells it |
+| Distance, for work a person waits on | 1 to 16 s added to an agent task by a far seller | the person's time, kept by the 100 ms rule |
+
+**What sidecar doesn't do (Q-TEE-15).** It never looks up power prices or carbon, and URnetwork neither runs nor recruits GPUs where power is cheap: TEE GPUs are data-center parts, no energy-first host sells a confidential GPU yet, and machines URnetwork held would let URnetwork read them by the physical attacks above, which is why self-hosted enclaves stay shelved (design/reports/Self hosted secure enclaves.md).
+
+**Who sees what.** Nothing new reaches a server. The broker already sees which provider and instance a call used (compute-1); it now also sees the tier. The device's measured first-token times stay on the device. A seller sees a run's calls arrive at one instance, as its cache already shows by the member's salt at AP (§6.6).
+
+### Changes to the current text
+
+This entry adds two subsections to DESIGN-COMPUTE.md, 4.3.1 and 6.6.1, and edits the document around them: the owner statements and codes, §2's boundaries, invariant, residuals, threats and disclosures, §4's requirements, labels, providers, gates and registers, §5's checks, policy, binding, result and registers, §6's catalog, router, TEE path, record and Q-INFER-6, §7.6's badge, §11's own-cloud labels and provisioning, §16.4's settings, §18, §19, §29.10's schedules, and Appendices A to C and F to I. Appendix K's changes follow in their own section. It changes nothing in DESIGN.md.
+
+Each item names the place, quotes enough of its words to find them, and gives the new words. The items quote DESIGN-COMPUTE.md with entries 1 to 20 folded in, as entry 20's fold leaves it; entry 10's amendment of 2026-12-08 (CO-97) changed only how Chutes is paid, and no quote here falls in the text it changed. Entry 20 folds first and changes some of the same places: the owner statements' lead-in and table, the codes, §18, §19.1, §19.4, the counts of Appendices A, B and G, the engineers of G.1, Appendix F and Appendix K. The items there quote entry 20's words, and this entry's rows and paragraphs go after entry 20's, its owner statements and Appendix F's rows in their numbers' places among entry 20's; its waits take the numbers after entry 20's K-136, K-137 and K-138, and DESIGN-UI.md's T62 follows T61, since entry 20 adds no screen. Each quote occurs once in its document, or twice where the item says "both places". An item marked "entry N's text" quotes words that entry adds or changes, and changes them again. "Replace" swaps the quoted words for the new ones; "After … add" inserts the new text on the line after the quoted one, and "Before … add" on the line before it. The items run in the document's order. Appendix H's rows are those of "Changes to the owner's earlier positions", below.
+
+The items are written to the owner's answers (CO-116), and the three questions peer review decides, Q-TEE-3, Q-TEE-10 and Q-TEE-14, to their recommended answers, which stand until peer review says otherwise (CO-14).
+
+#### DESIGN-COMPUTE.md: the front matter
+
+1. **Owner statements, the lead-in** (entry 20's text). Replace:
+
+```text
+and for CO-112 and CO-115 2026-12-11, in the order given.
+```
+
+with:
+
+```text
+and for CO-112, CO-113, CO-115 and CO-116 2026-12-11, in the order given.
+```
+
+2. **Owner statements, the table, CO-113 and CO-116** (entry 20's text). Each row goes in its number's place among entry 20's rows. After the row that starts `| CO-112 | "i want to include this option`, add:
+
+```text
+| CO-113 | "using tee you can find the cheapest energy to run models any where in the world, it doesn't matter who or where it runs" (2026-12-11) | §4.3.1, §6.6.1; §2.2, §2.4 (IC-1), §2.6 to §2.8, §4.2, §4.3, §4.4, §4.5, §4.7, §4.9 to §4.11, §5.3 to §5.5, §5.8, §5.10 to §5.12, §6.3, §6.4, §6.6, §6.8, §6.11, §7.6, §11.3, §11.7, §16.4, §18, §19.1, §19.4, §29.10; DESIGN-UI.md T3, T4, T7, T18, T49, T62 and CL5; Appendices A to C and F to I and K |
+```
+
+and after the row that starts `| CO-115 | Answered entry 20's owner questions`, add:
+
+```text
+| CO-116 | Answered entry 21's owner questions, one at a time: Q-TEE-1, "Verified sellers compete (Recommended)", the claim reading "Verified sellers compete for your work, so you can pay the lowest verified price. Your device checks each machine before it sends anything, and shows who holds it."; Q-TEE-2, "Opt-in per model (Recommended)"; Q-TEE-4, ""Cheapest by" (Recommended)"; Q-TEE-5, "After launch", over "Ask now (Recommended)"; Q-TEE-6, "Any TEE, disclosed", over "Named holders by default (Recommended)"; Q-TEE-7, "Yes, with limits (Recommended)"; Q-TEE-8, "Any named evidence (Recommended)"; Q-TEE-9, "Opt-in (Recommended)"; Q-TEE-11, "Allow, disclosed (Recommended)"; Q-TEE-12, "Any TEE", over "Named holders only (Recommended)"; Q-TEE-13, "Never pay, screen (Recommended)"; Q-TEE-15, "Not now (Recommended)"; Q-TEE-16, "All in second pass", over "Part before merge (Recommended)" (2026-12-11) | §4.3.1, §6.6.1, §4.10, §19.1; DESIGN-UI.md T3; Appendices A, B and F to I |
+```
+
+3. **How to read, the codes** (entry 20's text). Replace:
+
+```text
+FL §47 (frontier labs).
+```
+
+with:
+
+```text
+FL §47 (frontier labs), TEE §4.3.1 and §6.6.1 (where TEE work runs: who holds the machine, and which seller and instance).
+```
+
+#### §2
+
+4. **§2.2, TB4, the holders.** Replace:
+
+```text
+    and whose API, validators and load balancers run outside them; the miners, anonymous third parties who own
+    and physically hold the machines; the hardware vendors whose keys root the evidence (Intel, AMD, NVIDIA);
+```
+
+with:
+
+```text
+    and whose API, validators and load balancers run outside them; the machines' holders, who own and physically
+    hold the machines: anonymous third parties such as Bittensor's miners, or a custodian that custody evidence
+    names (§4.3.1); the hardware vendors whose keys root the evidence (Intel, AMD, NVIDIA);
+```
+
+5. **§2.2, TB4, the untrusted.** Replace:
+
+```text
+    sent to it. Untrusted: everything outside the TEE, the miner above all, for content. Since CO-18 also the
+```
+
+with:
+
+```text
+    sent to it. Untrusted: everything outside the TEE, the machine's holder above all, a custodian included, for
+    content. Since CO-18 also the
+```
+
+6. **§2.4, IC-1.** Replace:
+
+```text
+and only by the TEE route the policy pins for its provider, never another of the provider's routes (§6.6); a failure refuses, and nothing goes to another model or provider.
+```
+
+with:
+
+```text
+and only by the TEE route the policy pins for its provider, never another of the provider's routes (§6.6), on a machine whose holder and place the run's data and residency admit (§4.3.1); a failure refuses, and nothing goes to another model or provider.
+```
+
+7. **§2.6, TEE.fail's row.** Replace:
+
+```text
+steals keys from SEV-SNP VMs on Zen 4 and 5; reuses NVIDIA evidence, since GPU reports are not bound to a VM | no |
+```
+
+with:
+
+```text
+steals keys from SEV-SNP VMs on Zen 4 and 5; relays fresh NVIDIA evidence from a GPU on another machine, since GPU reports are not bound to a VM | no |
+```
+
+8. **§2.6, attacks without the machine in hand.** After the row that starts `| Finding the private half of a P-256 key`, add:
+
+```text
+| MilanLaunchy and BadFuse (May 2026), from the host's software with writes to the SPI flash, on EPYC 7003 (Milan) | no parts | extracts Milan's root VCEK seed, so reports of any firmware version can be forged; AMD saw no action necessary, and Milan's boot ROM can't be patched | no |
+| TDXRay (IEEE S&P 2026), from the host's software | no parts | recovers a prompt from one memory-access trace of its tokenization on the CPU, a GPU TEE notwithstanding | no |
+| The stream's shape (Whisper Leak, 2025), read by the host and any network on the way | no parts | a conversation's topic, often at over 98% AUPRC, from its records' sizes and timing | no |
+```
+
+9. **§2.6, the vendors' scope.** Replace:
+
+```text
+Intel and AMD treat physical DRAM attacks as out of scope and plan no fix; NVIDIA excludes "sophisticated" physical attacks.
+```
+
+with:
+
+```text
+Intel and AMD treat physical DRAM attacks as out of scope and plan no fix; NVIDIA excludes "sophisticated" physical attacks, and its current text says "Invasive package probing and fault injection are outside this GPU threat model". Each vendor's model trusts whoever holds the machine, a custodian as much as a miner, so the label names the holder (§4.3.1).
+```
+
+10. **§2.6, custody.** Replace:
+
+```text
+- **offers A2** where a custody registry covers a machine, and lets a network require it (§16.4);
+```
+
+with:
+
+```text
+- **names the holder** in every label, a custodian whose custody evidence the device checked or an anonymous holder, and lets a network or a person require a custodian, or a place only a custodian's evidence can meet (§4.3.1, §16.4); A2 is A1 on a custodian's machine;
+- **discloses where long-lived secrets go:** an agents' enclave, the indexer enclave and a Community store holder run on any attested TEE, an anonymous holder's included, as the owner decided (CO-116, Q-TEE-6), and the create sheet, the card and the disclosure name the holder and what it could read (§4.3.1);
+```
+
+11. **§2.7, the broker's row.** Replace:
+
+```text
+a random choice among the verified instances, refusing a prepare that narrows them (IC-1, IC-2; §5.5, §5.7)
+```
+
+with:
+
+```text
+two random draws among the verified instances, of different holders where they are named, the faster kept for the run, refusing a prepare that narrows them; a price that changes the device's choice checked against the seller's own (IC-1, IC-2; §5.5, §5.7, §6.6.1)
+```
+
+12. **§2.7, the holder without a physical attack.** Replace:
+
+```text
+| A miner, without physical attack | reads, alters or replays | TDX or SEV-SNP; nonces; EPC-1 for enclaves | network metadata; `direct` traffic |
+| A miner, with physical attack | forges evidence; reads memory | 2.6 | as 2.6 says: in an agents' enclave, everything its sponsor's devices hold, and tokens until replaced (CO-43) |
+```
+
+with:
+
+```text
+| A machine's holder, a miner or a custodian, without physical attack | reads, alters or replays; on TDX, reads prompts from the tokenizer's memory trace; reads a conversation's topic from its stream's shape; withholds the work | TDX or SEV-SNP at §5.3's floors; nonces; EPC-1 for enclaves; streams shaped in sidecar's enclaves and asked of providers (§4.3.1) | network metadata; `direct` traffic; on TDX, prompts tokenized on the CPU; the shape of streams a provider doesn't shape; disclosed (§2.8) |
+| A machine's holder, a miner or a custodian, with physical attack | forges evidence; reads memory | 2.6; the label names the holder, and an enclave's disclosure what it could read (§4.3.1) | as 2.6 says: in an agents' enclave on an anonymous holder, which the owner allows, disclosed (CO-116), everything its sponsor's devices hold, and tokens until replaced (CO-43) |
+| URnetwork's broker, breached, through prices | misreports a seller's price so that Any verified seller sends runs to a machine it chose | a price that changes the device's choice checked against the seller's own list or signature (§6.6.1) | denial |
+```
+
+13. **§2.8, the disclosures add.** Replace:
+
+```text
+what the AP label means, the provider itself trusted, wherever it applies (for inference, Chutes, and Partner P while its evidence proves only its base image, CO-83);
+```
+
+with:
+
+```text
+what the AP label means, the provider itself trusted, wherever it applies (for inference, Chutes, and Partner P while its evidence proves only its base image, CO-83); who holds the machine, a named custodian or an anonymous holder, and where its seller says it is, which no check proves (§4.3.1); that the host and the network can tell a conversation's topic from its stream's shape wherever the provider doesn't shape it (§4.3.1); for an enclave on an anonymous holder, that its holder could read everything it holds, and for partner weights there, told to the weights' owner, that its holder could copy them (§4.3.1, CO-116); and, by CO-113's test, never that it doesn't matter who or where a model runs, or that it runs where energy is cheapest (D-TEE-1);
+```
+
+14. **§2.8, `inference:chutes`, its version and summary.** Replace:
+
+```text
+inference:chutes · version 1 · AP: in a TEE, Chutes trusted · asks nothing
+Summary: In a TEE that keeps Chutes' miners out, short of a physical attack; Chutes itself is trusted.
+```
+
+with:
+
+```text
+inference:chutes · version 2 · AP: in a TEE, Chutes trusted · anonymous holder · asks nothing
+Summary: In a TEE on a machine a miner you don't know holds, somewhere Chutes doesn't say. It keeps the
+miner out, short of a physical attack; Chutes itself is trusted.
+```
+
+15. **§2.8, `inference:chutes`, what the holder sees.** After the two lines that read:
+
+```text
+- The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it
+  has, someone could fake the check without touching a machine.
+```
+
+add:
+
+```text
+- Who holds the machine, and where it is: neither Chutes nor this device can tell.
+- Without touching the machine, its holder can see the size and timing of each piece of the answer,
+  which can tell the conversation's topic, and can read a prompt from how Intel's chip splits it into
+  tokens (2026 research).
+```
+
+16. **§2.8, `inference:partner-p`, the holder.** Replace:
+
+```text
+inference:partner-p · version 1 · <label> · asks nothing
+```
+
+with:
+
+```text
+inference:partner-p · version 1 · <label> · <holder> · asks nothing
+```
+
+and after its line `- <chip>`, add:
+
+```text
+- <where>: who holds the machines and where, as its answers give it (K-104), or "neither Partner P nor
+  this device can tell".
+- <shape>: what the host sees of the stream's shape, as its answers give it (K-106).
+```
+
+#### §4
+
+17. **§4.2, the requirements.** After the row that starts `| R-TEEP-7 |`, add:
+
+```text
+| R-TEE-1 | Any verified seller may compete for a person's TEE work, wherever its machines are, within the person's label, holder and residency | CO-113: "using tee you can find the cheapest energy to run models any where in the world" |
+| R-TEE-2 | Where several verified sellers serve the same model, the person can pay the lowest verified price | CO-113: "find the cheapest" |
+| R-TEE-3 | Every TEE label says who holds the machine, which no attestation proves, and what that holder could see | CO-113: "it doesn't matter who or where it runs", tested (4.3.1); CO-33 |
+| R-TEE-4 | Wherever long-lived secrets or partner weights go, the person, or the weights' owner, knows who holds the machine and what that holder could read or copy | CO-43's exposure; CO-116: "Any TEE, disclosed" (Q-TEE-6), "Any TEE" (Q-TEE-12) |
+| R-TEE-5 | A person or a Team can require where their TEE work runs, and only evidence, never a seller's claim, meets it | derived; DORA Art. 30(2)(b) |
+| R-TEE-6 | Sidecar never pays for work on a host in a place where it may not | derived; 4.3.1's law |
+| R-TEE-7 | Work a person waits on never trades their time for a lower price, and a run keeps its cache | CO-113, read with the time-token goodput the bench measures (§40.5); derived |
+| R-TEE-8 | No server can steer a run to a machine of its choosing, by placement or by price | §2.7; R-ATTEST-3 |
+| R-TEE-9 | Sidecar says of where its work runs only what the device checks | CO-33; the owner's copy rules (what a product does, its price, its safety) |
+```
+
+18. **§4.3, A2.** Replace:
+
+```text
+| **A2** `tee+custody` | A1, and each machine's chip identity (Intel PPID, AMD chip id) is in a custody registry the policy names, such as the Proof of Cloud Alliance's | as A1, with physical attacks needing a data center's cooperation |
+```
+
+with:
+
+```text
+| **A2** `tee+custody` | A1, on a machine whose custodian custody evidence names (4.3.1): the person's own cloud, a data-center operator's Intel POE, AMD's VLEK, a cloud's vTPM bound to the TEE, or a custody registry's entry such as the Proof of Cloud Alliance's | as A1, with a physical attack needing the named custodian, its cooperation or its failure to guard the machine |
+```
+
+19. **§4.3, the new subsection.** Before the line that starts `### 4.4 The providers, 2026-11-23`, add `#### 4.3.1 Who holds the machine, and where` as "To become" above gives it, its heading and body, from its paragraph that starts `**Scope (CO-113; D-TEE-1).**` to the line before `#### 6.6.1`, and a blank line.
+
+20. **§4.4, who holds the machines.** Before the paragraph that starts `Gone or moved since 2025:`, add:
+
+```text
+**Who holds the machines** (CO-113). Chutes', Lium's and Hippius' machines are miners', anonymous holders, whose places none of them publishes; Cathedral's and Partner P's holders wait on their answers (K-104), and each is an anonymous holder until its evidence names a custodian; enclaves in the person's own cloud have the cloud as custodian, in the region the wizard chose (4.3.1). None of the energy-first hosts (Crusoe, Nscale, IREN, Firmus, atNorth, QScale and others) publishes a confidential GPU product as of 2026-12-11.
+```
+
+21. **§4.5, the holder.** Replace:
+
+```text
+| Physical attack by the miner | in scope (TEE.fail, DDRop, Battering RAM) | in scope | in scope | §2.6: disclosed; A2 where a custody registry covers the machine |
+```
+
+with:
+
+```text
+| Physical attack by the machine's holder | in scope (TEE.fail, DDRop, Battering RAM) | in scope | in scope | §2.6: disclosed; the label names the holder, here an anonymous one, and an enclave's disclosure what it could read (4.3.1) |
+| Where the machines are | not published; miners anywhere | not published | not published | a region claim per instance, asked after launch (Q-TEE-5) and shown as a claim where given; the written commitment on hosts' places, asked after launch and renewed at each 90-day check (4.3.1, §4.7) |
+| The stream's shape | records per token chunk, as served | the renter's | n/a | asked after launch to shape it inside the TEE; disclosed until it does (4.3.1) |
+```
+
+22. **§4.7, G-PROV-any.** Replace:
+
+```text
+| G-PROV-any | each provider, every 90 days | E1-E7, E1-E4, E5d, E6 and E7 for a provider the owner excepted from E5, or N1-N5 for a provider without a TEE, re-checked, and its disclosure's text (§2.8) against them,
+```
+
+with:
+
+```text
+| G-PROV-any | each provider, every 90 days | E1-E7, E1-E4, E5d, E6 and E7 for a provider the owner excepted from E5, or N1-N5 for a provider without a TEE, re-checked; for a TEE provider with anonymous holders, its written commitment to keep its hosts out of the places 4.3.1 names and to screen its hosts' places continuously, once asked after launch (Q-TEE-5), renewed; for a provider that serves a partner's or proprietary weights on anonymous holders, the weights' owner told in writing that whoever holds such a machine could copy them (CO-116, Q-TEE-12); for a custodian, its custody evidence and the policy's entry for it; and its disclosure's text (§2.8) against them,
+```
+
+23. **§4.9, D-TEE-1 to D-TEE-17.** After the paragraph that starts `**D-TEEP-10 (proposed).**`, add:
+
+```text
+**D-TEE-1 (proposed).** CO-113 is read as: any verified seller may compete for TEE work wherever its machines are, within the person's label, holder and residency and outside the places sidecar never pays for; sidecar compares sellers' own prices, never energy; and no surface says that it doesn't matter who or where a model runs, or that it runs where energy is cheapest, since the device can check neither (4.3.1, §6.6.1). *Why:* CO-113; every chip vendor leaves the machine's holder out of its threat model, attestation names no place, and the law turns on place and payee; energy is 1% to 3% of rental prices, and only the seller sees it; CO-33.
+
+**D-TEE-2 (proposed).** Every TEE label names who holds the machine, a custodian that custody evidence names or an anonymous holder, on every surface that shows the label; A2 is A1 on a custodian's machine (4.3.1). *Why:* the vendors' models trust the holder; A1 and AP say whose code is inside the boundary, not who holds the box.
+
+**D-TEE-3 (proposed).** What may run where follows the holder for a run's model calls: work without the `private` mark on any machine a TEE check passes; a run with the `private` mark, and the runs of a network billed in the EEA or the UK, on a custodian by default, which the network may widen (Q-TEE-7). Agents' enclaves, the indexer enclave, Community store holders and partner or proprietary weights run on any attested TEE, anonymous holders included, as the owner decided (CO-116, Q-TEE-6, Q-TEE-12): the create sheet, the card and the disclosure name the holder and what it could read, to the person who creates an enclave and, for the indexer, to each member before their first grant; for weights, the weights' owner is told before they're placed (4.3.1). *Why:* a request's keys die with it, an enclave's hold everything its sponsor's devices hold (CO-43), and the owner took that risk disclosed rather than a named-holder default.
+
+**D-TEE-4 (proposed).** The custody evidence the device accepts: the person's own cloud, Intel's POE from a named operator under written terms, AMD's VLEK, a cloud's vTPM or TPM bound to the TEE as DCEA binds it, and a custody registry's entry at Level 2 or above; each checked on the device against the policy's `custody` line with its own freshness, each signer, registry and root reviewed before it enters the policy and removed through `revoked` (4.3.1, §5.4). *Why:* Q-TEE-8; each names an accountable party, and none stops it.
+
+**D-TEE-5 (proposed).** `residency`, in the network's `compute` block and the person's `models` key: `anywhere` by default, `custodian`, or countries and blocs to allow or refuse, a Team's admin setting a floor; any value but `anywhere` admits only custodians whose evidence places them there, so it refuses anonymous holders and models labeled `none`; a seller's region is shown as its claim and never meets a residency (4.3.1, §16.4). *Why:* Q-TEE-9; a place counts only where evidence binds it; DORA Art. 30(2)(b).
+
+**D-TEE-6 (proposed).** Sidecar never pays for work on a host in a place under comprehensive US sanctions, resident in a country of concern under the US Data Security Program, running advanced GPUs without a licence it can show, or supplying inference to Russian entities from the EU; each TEE provider with anonymous holders commits in writing to keep such hosts out and to screen its hosts' places continuously, asked after launch (Q-TEE-5) and renewed every 90 days; the device refuses an instance whose region claim or custody evidence names such a place; counsel reviews paying anonymous holders while the build goes on (4.3.1, §4.7). *Why:* Q-TEE-13; strict liability in sanctions law; the design screens buyers and payees, never hosts.
+
+**D-TEE-7 (proposed).** Placement compares sellers' prices, never energy; lets any verified seller compete only by the person's choice; keeps work a person waits on close and sends waiting work to the cheapest offer that meets its deadline; keeps a run where it started; leaves every choice to the device; and shows a place as a claim (§6.6.1). *Why:* CO-113; energy is a few percent of cost, the cache and idle capacity multiples.
+
+**D-TEE-8 (proposed).** A run's calls to a TEE model stay on one instance: at its first call the device draws two verified instances at random, of different holders where the holders are named, and keeps the one its own first-token times show faster for every call that agent makes on that model in the run; a hedge or a retry goes to the run's second, then to a fresh pair; a fresh pair is drawn on a failed check, a changed key, a delisting or 10 minutes without a call; the provider's load hint weighs nothing (§6.6.1). *Why:* Q-TEE-3: each call carries the run's context so far, so a draw per call lets one broken machine see part of nearly every run, where one draw per run caps it at 2/N; it keeps the run's cache, 2.8 to 5.4 times per call, and its time.
+
+**D-TEE-9 (proposed).** Any verified seller, per model, by the person's own act: at a run's start the device takes the cheapest equivalent offer, the same pinned weights, the bench within its margin, a label and holder at least the picked ones', the floor, providers, `allow` and residency met, if it is at least 10% cheaper for the run than the seller picked, a run the person attends only among offers within 100 ms of the fastest first-token time measured; a price that changes the choice is checked against the seller's own list or signature; the seller is named on every message and in the record (§6.6.1). *Why:* Q-TEE-2 and Q-INFER-6; CO-18 keeps the provider in the name unless the person opens it; R-INFER-3; a broker must not steer by price.
+
+**D-TEE-10 (proposed).** A schedule may run On time or Cheapest by its deadline, the second offered only at a 10% saving: the cheapest offer that meets the deadline, a seller's batch tier or a cheaper later hour; it waits only at its start or between steps that share no context; a batch call unanswered at its tier's window, and a run behind a steady pace to its deadline, move to the interactive tier; the card and Spend show what waiting saved (§6.6.1, §29.10). *Why:* Q-TEE-4; idle capacity sells at about half price, and a deadline keeps it predictable (Wu et al.).
+
+**D-TEE-11 (proposed).** An enclave's provider is chosen once, at create, by the person: the offers that meet the shape, the floor and the residency, by hourly price, each with its label, holder and disclosure line, no holder class the default (CO-116, Q-TEE-6); in the person's own cloud, regions with the cloud's price and the measured round trip, the cheapest within 50 ms preselected; the broker creates at the provider the person picked, and the device refuses evidence of any other provider (§6.6.1, §11.7). *Why:* the broker must not choose the machine (§2.7); Q-TEE-6.
+
+**D-TEE-12 (proposed).** A remote catalog entry carries its `weights`, its `tiers` with their prices and a batch tier's window, its holder and custodian, and its seller's `region` claim; a model call's record carries its tier, and its `AttestationResult` the holder, the custodian and the region claim (§5.8, §6.3, §6.8). *Why:* equivalence needs the weights, and a run's spend and placement must be explainable after it.
+
+**D-TEE-13 (proposed).** §5.3's CPU checks: TDX on Intel's early collateral at the policy's minimum evaluation number, 22 on 2026-12-11, with TD_RELAUNCH_ADVISED, ConfigurationAndSWHardeningNeeded and OutOfDateConfigurationNeeded refused, every TUD and TUP attribute bit 0, MIGRATABLE 0, SERVTD_HASH 0 unless a profile names a service TD, and ICSSD where the module supports it; SEV-SNP at each family's highest floor across AMD's bulletins with their mitigation bits, PAGE_SWAP_DISABLE, guest policy bit 25, for every guest, ALIAS_CHECK_COMPLETE on Genoa and Turin, RAPL_DIS where supported, SMT off and on Zen 5 ciphertext hiding for an enclave that holds keys, a host-requested report's VMPL refused, SEV_FEATURES fixed by the measured VMSA, Milan refused on an anonymous holder, and the hwIDs of VCEKs known to be public refused (§5.3, §5.4). *Why:* Q-TEE-10; each closes a hole a host can use without touching the machine.
+
+**D-TEE-14 (proposed).** §5.3's GPU checks: the GPU nonce derived from the client's challenge and the CPU session's key, with every GPU report's hash in the CPU report data; every GPU checked, its count and topology pinned; GPU identities recorded beside chip identities, one behind several hosts flagged; the VBIOS at or above the CVE-2025-23301 fixes and a driver floor; DevTools refused by the RIM match, since the legacy evidence signs no mode; OCSP for the intermediates and the RIM chains, through the cache; Hopper's multi-GPU mode, PPCIe, allowed and disclosed on an anonymous holder (Q-TEE-11). The local verifier of M15 may start from google/go-nvattest-tools' checks, less its cgo schema validation, its clients pointed at the cache (§5.3). *Why:* TEE.fail relayed fresh evidence from another machine; NVIDIA leaves joining CPU and GPU evidence to the tenant's policy; a Go verifier exists.
+
+**D-TEE-15 (proposed).** Sidecar's own enclaves shape every stream they send inside the TEE, in records of at least 5 tokens or at a constant rate, with padded totals; TEE providers are asked, after launch (Q-TEE-5), to do the same and to take token ids from the client; where one doesn't, its disclosure says the host and the network can tell a conversation's topic (4.3.1). *Why:* Q-TEE-14; Weiss et al., Whisper Leak, Carlini and Nasr; TDXRay reads the tokenizer on the CPU.
+
+**D-TEE-16 (proposed).** On an anonymous holder no key opens more than one person's data or more than one incarnation's; an instance key older than a day is refused where the evidence shows its age; GPU identities are counted beside chip identities; chip revocation rests on the policy's own `revoked` list and a list of VCEKs known to be public, since AMD's CRL can revoke no single VCEK (4.3.1, §5.4, §5.12). *Why:* TEE.fail took a network-wide seed from one machine; Trail of Bits found public VCEKs AMD still certifies (TOB-WAPI-10).
+
+**D-TEE-17 (proposed).** All of this entry is built in the second pass, its tests gating it there; nothing of it is built before the merge, and M12b's TEE path launches with §5.3's checks as the current design has them (§19.1). *Why:* the owner's answer, "All in second pass" (CO-116, Q-TEE-16); the residual until then is Appendix I's.
+```
+
+24. **§4.10, Q-TEE-1 to Q-TEE-16.** After the paragraph that starts `**Q-TEEP-14.**`, add:
+
+```text
+**Q-TEE-1.** How should sidecar describe where its TEE work runs? The owner's words, "using tee you can find the cheapest energy to run models any where in the world, it doesn't matter who or where it runs", can't be used as written, for three reasons. Who: no chip maker protects a TEE from whoever holds the machine; with $159 to $1,000 of parts and brief access they can read its memory and, on Intel, fake the very check sidecar's devices run, and even without touching it they can learn a conversation's topic from its traffic. Where: the check names a chip, never a place, so sidecar can't tell where a machine is, and sanctions, the US rules on data and the EU's privacy law turn on place and on who is paid, whatever the encryption. The cheapest energy: sidecar can't see what power a seller pays, and power is 1% to 3% of what GPUs rent for, so it barely moves a price. *Options:* (a) "Verified sellers compete for your work, so you can pay the lowest verified price. Your device checks each machine before it sends anything, and shows who holds it."; (b) "Any verified seller can bid for your work, so you pay the lowest verified price." (the cost research's); (c) "Runs where power is cheapest; your device checks the hardware first and shows who holds it and what they could see." (the trust research's); (d) the owner's sentence as written; (e) say nothing about where work runs. *Answer:* (a), decided by the owner (CO-116): "Verified sellers compete (Recommended)". It keeps the pitch, more sellers, the lowest price, safety, and says only what the device itself checks: each seller's evidence, its own price list, and the holder the evidence names. (b) says "bid", but no auction happens: sellers post prices the device compares; its "you pay the lowest" holds only where the person turned on Any verified seller (Q-TEE-2), so (a) says "can"; and it leaves out safety, which the copy rules count among a product's basics. (c)'s first clause is what the device can't check: where a machine is, and what its power costs. (d) is false by the chip makers' own threat models and by the law. (e) wastes a true point. *Decider:* owner, decided (CO-116).
+
+**Q-TEE-2.** Should a model sold by several verified sellers run at whichever is cheapest? *Options:* (a) yes, by the person's choice per model, "Any verified seller": the same weights, scored alike by the bench, at least the same label and holder, the seller named on every message, and each run's seller chosen at its start; (b) yes, by default for every open-weight model; (c) no: one seller per model name, as today (CO-18). *Answer:* (a), decided by the owner (CO-116): "Opt-in per model (Recommended)". It is CO-113's true half: a TEE makes any verified seller safe within its label, so sellers can compete on price, and the 1.20 markup passes the saving on. It is the person's choice because CO-18 puts the provider in the model's name and no run's model changes but by the person's own act (IC-30); (b) would move a person's work to a seller they never picked. It also answers Q-INFER-6, which kept an `any` provider for Later. *Decider:* owner, decided (CO-116).
+
+**Q-TEE-3.** How does the device pick a seller's instance for a run? *Options:* (a) one per run: two instances drawn at random, of different holders where named, the faster by the device's own measurements kept for the whole run, a hedge or a retry going to the other; (b) a new random instance for every call, weighted by its load hint, as now. *Answer:* (a). Each call of an agent's run carries the run's whole context so far, so an instance that takes any late call sees nearly the whole run: at 10 instances and 30 calls, a draw per call lets any one instance see part of 96% of runs, where (a) caps it at 20%, 2 in N, however fast that instance answers. (a) also keeps the run's prompt cache, 2.8 to 5.4 times cheaper per call at Chutes' prices, and the seconds a lost cache costs. The trust research's draft kept (b) "to spread the work"; spreading across runs, which (a) keeps, is what bounds a broken machine, and (a)'s different holders keep its other aim. (b)'s load hint is the provider's word, which could steer runs. *Decider:* peer review.
+
+**Q-TEE-4.** Should scheduled programs run when it's cheapest? *Options:* (a) yes, as a choice per schedule, "Cheapest by" its deadline, offered only when some offer saves at least 10%; (b) yes, by default for every schedule, within its catch-up window; (c) no: schedules run on time. *Answer:* (a), decided by the owner (CO-116): ""Cheapest by" (Recommended)". Waiting pays only for batch work, where sellers sell idle capacity at about half price and price busy hours higher, and a deadline keeps the run predictable; until a TEE seller sells a batch tier or prices by the hour, the choice stays hidden. (b) changes what a person scheduled without asking. *Decider:* owner, decided (CO-116).
+
+**Q-TEE-5.** Should URnetwork ask its TEE sellers, now, for a cheaper batch tier, cached-input prices on the encrypted path with an instance kept for a run, a region claim per instance, custody evidence where they have it, a written commitment to keep hosts out of the places sidecar may not pay for, and the stream's shape hidden with token ids taken from the client? *Options:* (a) "Ask now": yes, now, with the asks already made of Partner P and Chutes; (b) "After launch": the asks wait until after launch. *Answer:* (b), decided by the owner (CO-116): "After launch", over "Ask now (Recommended)". The design had recommended asking now, since idle capacity and kept caches are worth far more than cheap power and asking blocks nothing. So every ask goes out after launch, Q-TEE-14's to shape streams among them: until then Cheapest by stays hidden, region claims and custody evidence show only where a seller already gives them, and the written commitment on hosts' places is required from the first 90-day check after it is asked (4.3.1, §4.7). *Decider:* owner, decided (CO-116).
+
+**Q-TEE-6.** Where may long-lived secrets live? An agents' enclave holds everything its sponsor's devices hold, and the indexer enclave every member's mail. Whoever holds the machine could read all of it with a $159 to $1,000 attack that no check detects, and an anonymous miner is accountable to no one. *Options:* (a) "Named holders by default": in the person's own cloud, or with a provider whose evidence names a custodian; on a miner's machine only if the person picks it at create after a plain warning, and for the indexer an Owner or Admin; (b) custodian only, as the trust research recommended: no enclave on a miner's machine until its provider shows custody evidence; (c) "Any TEE, disclosed": any attested TEE, labeled, with the risk disclosed. *Answer:* (c), decided by the owner (CO-116): "Any TEE, disclosed", over "Named holders by default (Recommended)". An agents' enclave, the indexer enclave and a Community store holder run on any attested TEE, anonymous holders included, and no holder class is the default: the create sheet lists offers by price, each naming its holder, and the disclosure says, to the person who creates the enclave, "Whoever holds this machine could read everything your devices hold, by an attack no check can detect.", and for the indexer, to the Owner or Admin who creates it and to each member before their first grant, that its holder could read every member's mail it receives (4.3.1). The design had recommended (a), since one $159 to $1,000 attack on a miner's machine exposes everything its sponsor's devices hold; that risk is disclosed and accepted (Appendix I). *Decider:* owner, decided (CO-116).
+
+**Q-TEE-7.** May prompts go to machines anonymous holders hold? *Options:* (a) yes for ordinary work, labeled "anonymous holder"; no by default for runs that carry the `private` mark, the vault, mail, calendars and connected services' data, which a network may allow; and no by default for a network billed in the EU, the EEA or the UK until counsel answers whether an unnamed host can lawfully process its data, which its Owner may allow; (b) yes for everything, labeled, as today; (c) no: TEE work only on custodians. *Answer:* (a), decided by the owner (CO-116): "Yes, with limits (Recommended)". It keeps cheap capacity for most prompts, keeps a person's most sensitive data off machines anyone could have broken, and doesn't stake EU and UK users' data on an unanswered question: the EDPB says a controller should know every sub-processor's "name, address, contact person". *Decider:* owner, decided (CO-116).
+
+**Q-TEE-8.** What counts as evidence of who holds a machine? *Options:* (a) any named, evidenced custodian: the person's own cloud, a data-center operator's signed Intel ownership endorsement (POE) under written terms, AMD's cloud key (VLEK), a cloud's TPM bound to the TEE, or the Proof of Cloud registry at Level 2 or above; (b) only the Proof of Cloud registry, as A2 is today; (c) only clouds. *Answer:* (a), decided by the owner (CO-116): "Any named evidence (Recommended)". It gives providers several ways in, and each names an accountable party; (b) leaves out the clouds and Intel's own mechanism, and (c) leaves out every data center that isn't a cloud. *Decider:* owner, decided (CO-116).
+
+**Q-TEE-9.** Should a person or a Team be able to choose where their TEE work runs? *Options:* (a) yes, opt-in: anywhere by default; any narrower choice admits only machines a custodian's evidence places there, so it also refuses anonymous holders and providers without a TEE; (b) yes, by the seller's own claim of its region; (c) no choice; only the places sidecar never pays for. *Answer:* (a), decided by the owner (CO-116): "Opt-in (Recommended)". It costs nothing for people who don't care, and gives Teams and EU customers an answer they can check; DORA requires a bank's contracts to name "the locations, namely the regions or countries". (b) offers a promise no one can check. *Decider:* owner, decided (CO-116).
+
+**Q-TEE-10.** Which hardware and evidence floors does the device enforce? *Options:* (a) the trust research's: D-TEE-13's CPU checks and D-TEE-14's GPU checks; (b) §5.3 as it is. *Answer:* (a). Each closes a hole a host can use without touching the machine: Intel's default collateral ran two recoveries behind on 2026-12-11; PAGE_SWAP_DISABLE is a guest policy bit, which §5.3 reads as platform information; StackWarp breaks SEV-SNP's integrity with SMT on; Milan's reports can be forged from the host's software. *Decider:* peer review.
+
+**Q-TEE-11.** Hopper's 8-GPU mode (PPCIe) sends the traffic between its GPUs unencrypted across the machine's board. On machines anonymous holders hold, is it allowed? *Options:* (a) allowed, and disclosed: "This machine's GPUs talk to each other unencrypted"; (b) refused there, as the trust research recommends, capping Hopper on anonymous holders at one GPU, 80 to 141 GB, which takes off any Chutes model too big for one H200; (c) refused everywhere. *Answer:* (a), decided by the owner (CO-116): "Allow, disclosed (Recommended)". Reading that traffic takes the machine in hand, the same physical access with which a $159 interposer already reads the CPU's memory, which the label discloses; refusing it would take large models off the launch's likeliest provider for little gain. A `private`-marked run, which goes to custodians by default (Q-TEE-7), isn't affected. *Decider:* owner, decided (CO-116).
+
+**Q-TEE-12.** May partner or proprietary model weights run on machines anonymous holders hold? *Options:* (a) "Named holders only": only on custodians, sealed to a key their evidence binds; (b) "Any TEE": on any attested TEE. *Answer:* (b), decided by the owner (CO-116): "Any TEE", over "Named holders only (Recommended)". Partner or proprietary weights run on any attested TEE, sealed to a key its evidence binds, as open weights do. The weights' owner is told before they're placed, "Whoever holds such a machine could copy these weights by an attack no check can detect.": a partner whose model a provider serves, in writing at that provider's gate (§4.7), and the person, on the create sheet, for weights they load into their own enclave. A person who only calls the model sees its label and holder, as for any model, since the weights' exposure is their owner's, not the caller's (4.3.1). *Decider:* owner, decided (CO-116).
+
+**Q-TEE-13.** Where may hosts be, and who checks? *Options:* (a) sidecar never pays for work on a host in a place under comprehensive sanctions or resident in one of the six countries of concern of the US Data Security Program; each provider with anonymous holders commits in writing to keep them out and to screen its hosts' places continuously; counsel reviews paying anonymous holders, by gamma or USDC, while the build goes on, and launch waits only if counsel says it must; (b) as today: buyers screened by IP and payees by wallet, never hosts; (c) anonymous holders off until counsel clears them. *Answer:* (a), decided by the owner (CO-116): "Never pay, screen (Recommended)". Its written commitment is asked after launch, with the other asks (Q-TEE-5). Sanctions carry strict liability, and OFAC's cases treat location data a company holds as reason to know; (b) screens no host; (c) stops launch's likeliest provider on a question counsel can answer in parallel (CO-67). *Decider:* owner, decided (CO-116); counsel reviews in parallel.
+
+**Q-TEE-14.** Should a conversation's shape be hidden from the machine's host? *Options:* (a) shape every stream inside sidecar's own enclaves, ask TEE providers to do the same and to take token ids from the client, and disclose the leak where they don't; (b) disclose only; (c) nothing. *Answer:* (a). The stream's sizes alone reveal topics and much of the text, random padding as deployed barely helps, and batches of 5 or more tokens or a constant rate do; the cost is a little bandwidth or latency. Its asks to providers go out after launch, with Q-TEE-5's (CO-116). *Decider:* peer review.
+
+**Q-TEE-15.** Should URnetwork run or recruit GPUs where power is cheapest? *Options:* (a) not now: buy from verified sellers, compare their prices, and ask for batch tiers; self-hosted enclaves stay shelved; (b) pilot a seller program for owners of TEE GPUs, paid as URnetwork's bandwidth providers are; (c) host URnetwork's own TEE GPUs at a cheap-power site. *Answer:* (a), decided by the owner (CO-116): "Not now (Recommended)". Power is a small share of a GPU's cost, TEE GPUs are data-center parts no energy-first host sells yet, and machines URnetwork held would let URnetwork read them by the physical attacks above, the reason self-hosted enclaves were shelved. *Decider:* owner, decided (CO-116).
+
+**Q-TEE-16.** Should part of this be built before the merge, with entry 10's TEE path, rather than in the second pass? *Options:* (a) "Part before merge": the fixes to the checks M12b builds now, Intel's early collateral and statuses, the TD attributes and the GPU checks, and one instance per run, about 1 to 1.5 engineer-months, their four tests gating version 0; (b) "All in second pass". *Answer:* (b), decided by the owner (CO-116): "All in second pass", over "Part before merge (Recommended)". Nothing of the entry is built before the merge, and its tests gate the second pass. Until then M12b's TEE path runs §5.3's checks as the current design has them: a verifier on Intel's default collateral would call a platform up to date about a year after Intel's fix, and GPU evidence isn't chained to the session, which Appendix I records as accepted. *Decider:* owner, decided (CO-116).
+```
+
+25. **§4.11, the risks.** After the row that starts `| Partner P won't agree to be named by launch |`, add:
+
+```text
+| A custodian attacks its own machine, or is compelled to | low | what that machine holds | the label names it; custody makes it accountable, never harmless; disclosed (4.3.1) |
+| A seller's region claim is false | medium | a person believes their work ran where it didn't | shown as a claim; no residency accepts one (4.3.1) |
+| An anonymous holder sits in a place sidecar may not pay for, despite its provider's commitment | low to medium | a prohibited payment, under strict liability | the written commitment and continuous screening; claims that name such a place refused; counsel's review (Q-TEE-13) |
+| A fast malicious instance draws runs to itself | medium | it serves the runs it wins | two draws cap it at 2 in N runs, from different holders where named (§6.6.1) |
+| Any verified seller sends a run to a seller whose model behaves differently | low | worse answers | pinned weights and the bench's margin; an offer that falls out leaves until it passes again (§6.6.1) |
+| A broker misreports prices to steer runs | low | runs aimed at a machine it chose | a price that changes the choice checked against the seller's own (§6.6.1) |
+| A miner breaks the machine that holds an agents' enclave, the indexer or partner weights | low per machine | everything the enclave holds, every member's mail it receives, or the weights | the holder named; the disclosure at create, before each member's first grant and to the weights' owner; accepted (CO-116, Q-TEE-6, Q-TEE-12) |
+| Until the second pass, M12b's checks as the current design has them | medium | a platform behind a TCB recovery, or relayed GPU evidence, passes | the policy's minimum TCB evaluation data number (§5.4); accepted (CO-116, Q-TEE-16) |
+| No TEE seller sells a batch tier or prices by the hour | high | Cheapest by never shows | asked after launch (Q-TEE-5); hidden until one does |
+```
+
+#### §5
+
+26. **§5.3, TDX's status.** Replace:
+
+```text
+  tcb          status UpToDate; a policy may allow SWHardeningNeeded for named advisories only; never OutOfDate,
+               Revoked or ConfigurationNeeded
+```
+
+with:
+
+```text
+  tcb          status UpToDate on Intel's early collateral (`update=early`), at or above the policy's minimum TCB
+               evaluation data number, 22 on 2026-12-11; a policy may allow SWHardeningNeeded for named advisories
+               only; never OutOfDate, Revoked, ConfigurationNeeded, ConfigurationAndSWHardeningNeeded,
+               OutOfDateConfigurationNeeded or TD_RELAUNCH_ADVISED, whose TD is refused until it is relaunched
+```
+
+27. **§5.3, TDX's attributes.** Replace:
+
+```text
+  body         the client's job, since Intel's library does not check it: TD attributes' DEBUG bit 0; SEPT_VE_DISABLE
+```
+
+with:
+
+```text
+  body         the client's job, since Intel's library does not check it: TD attributes' DEBUG and every other TUD
+               bit 0, every TUP bit 0 (profiling), MIGRATABLE 0, and ICSSD 1 where the TDX module supports it, the
+               module at 1.5.06 or above; SERVTD_HASH 0 unless the profile names a service TD; SEPT_VE_DISABLE
+```
+
+28. **§5.3, SEV-SNP's floors.** Replace:
+
+```text
+               (the Trail of Bits finding on Meta's system); firmware at or above the policy's minimum per family: 0x1F
+               (EPYC 7003), 0x1E (8004/9004), 0x08 (8005/9005), as CSA's Mior guidance gives (2026-11)
+```
+
+with:
+
+```text
+               (the Trail of Bits finding on Meta's system), every component the certificate carries, parsed per
+               family; each family's highest floor across AMD's bulletins, microcode included, with that bulletin's
+               mitigation bit in CURRENT_MIT_VECTOR, and in LAUNCH_MIT_VECTOR for an enclave: TCB[SNP] 0x1E
+               (8004/9004) and 0x08 (8005/9005) with bits 6 and 12 (AMD-SB-3059, Mior), StackWarp's TCB[MICROCODE]
+               (AMD-SB-3027), and CacheWarp's, EntrySign's and RMPocalypse's floors; EPYC 7003 (Milan), whose
+               reports the host's software can forge, refused on an anonymous holder and held at 0x1F with bit 8 on
+               a custodian (§4.3.1); a VCEK whose hwID the policy lists as public refused
+```
+
+29. **§5.3, SEV-SNP's policy and platform.** Replace:
+
+```text
+  policy       DEBUG 0; MIGRATE_MA 0; SINGLE_SOCKET as the profile says; PAGE_SWAP_DISABLE and ALIAS_CHECK_COMPLETE
+               set where the platform info reports them (Heracles, BadRAM); SMT reported, not refused (StackWarp:
+               disclosed); VMPL 0
+```
+
+with:
+
+```text
+  policy       DEBUG 0; MIGRATE_MA 0, and no migration agent in REPORT_ID_MA; SINGLE_SOCKET as the profile says;
+               PAGE_SWAP_DISABLE, guest policy bit 25, set for every guest (Heracles), so firmware older than ABI
+               1.58 launches none; RAPL_DIS, bit 23, where the platform supports it (PowerHooK); for an enclave that
+               holds keys, SMT 0, or SMT protection in the measured VMSA, and on Zen 5 CIPHERTEXT_HIDING_DRAM, bit
+               24; elsewhere SMT reported, at StackWarp's microcode floor; VMPL 0, a host-requested report's
+               0xffffffff refused; SEV_FEATURES as the measured VMSA the profile pins
+  platform     ALIAS_CHECK_COMPLETE, PLATFORM_INFO bit 5, set on Genoa and Turin (BadRAM); on Milan the bit can be
+               forged (ASPBreaker), one more reason Milan stays off anonymous holders
+```
+
+30. **§5.3, NVIDIA's GPUs.** Replace:
+
+```text
+  signature    the device certificate chain to NVIDIA's root (pinned), with OCSP not revoked
+  freshness    the evidence answers the nonce the scheme derives (Chutes: from the client nonce and the instance key)
+  state        CC mode on, not DevTools; debug off; measurements equal to the reference integrity manifest (RIM) for the
+               driver and VBIOS; every GPU the profile names present
+```
+
+with:
+
+```text
+  signature    the device certificate chain to NVIDIA's device root (pinned; a root sent with the evidence ignored),
+               P-384, the AK certificate's FWID matching the report; OCSP not revoked for the intermediates and the
+               RIM chains, fetched through the cache (5.7), since NVIDIA's OCSP covers no device leaf; a held RIM
+               refused unless the policy allows it
+  freshness    the evidence answers the nonce the scheme derives (Chutes: from the client nonce and the instance key);
+               where the scheme lets the device choose it, the GPU nonce is H(client challenge ‖ the CPU session's
+               key) and the CPU report data covers every GPU report's hash, which shows the GPU evidence was made for
+               this session, never that the GPU sits in this host
+  state        DevTools refused by the RIM match, since the legacy evidence signs no mode (an EAR's purpose, CC SPT or
+               CC MPT, where one is offered); debug off and secure boot on where the claims carry them; measurements
+               equal to the RIMs for the GPU firmware the driver ships and for the VBIOS, each RIM's signature and
+               schema checked; the VBIOS at or above the CVE-2025-23301 fixes (HGX Hopper 1.8.0, HGX Blackwell 1.2.1)
+               and the driver at the policy's floor; every GPU the profile names present, with its count and
+               topology; Hopper's multi-GPU mode (PPCIe), whose NVLink carries plaintext, as §4.3.1 allows it; each
+               GPU's identity recorded beside its host's chip identity (5.12)
+```
+
+31. **§5.3, the GPU verifier.** Replace:
+
+```text
+No pure-Go local verifier of NVIDIA evidence existed on 2026-11-23; NVIDIA's own SDK still calls NVIDIA's reference-value and OCSP services, and go-nvtrust sends the evidence to NVIDIA's NRAS ([Rpt:bt]).
+```
+
+with:
+
+```text
+No pure-Go local verifier of NVIDIA evidence exists. google/go-nvattest-tools (Apache-2.0, its verifier first committed 2026-04-29) checks the signatures, the chains to NVIDIA's embedded roots, the nonce, the RIMs, OCSP and Hopper's multi-GPU topology on the device, but its RIM schema check needs cgo, and its RIM and OCSP clients call NVIDIA's services by default, though both are pluggable; NVIDIA's own SDK still calls NVIDIA's reference-value and OCSP services, and go-nvtrust sends the evidence to NVIDIA's NRAS ([Rpt:bt]; research_notes/TEE placement and trust/gpu-cc.md).
+```
+
+32. **§5.3, the local verifier's start.** Replace:
+
+```text
+GPU enclaves' work in M15 then replaces it with `attest_nvidia.go`, a local check of the SPDM signatures and measurements against RIMs and OCSP answers fetched through the cache (Q-ATTEST-2).
+```
+
+with:
+
+```text
+GPU enclaves' work in M15 then replaces it with `attest_nvidia.go`, a local check of the SPDM signatures and measurements against RIMs and OCSP answers fetched through the cache, which may start from go-nvattest-tools' checks, less its cgo schema validation (Q-ATTEST-2, D-TEE-14).
+```
+
+33. **§5.3, what a pass doesn't say.** After the paragraph that starts `**What a pass is.**`, add:
+
+```text
+**What a pass doesn't say** (CO-113). Where the machine is or who holds it: only custody evidence names a custodian, and a place is that custodian's word (§4.3.1). That the host can't read a prompt on TDX from the tokenizer's memory trace, or a conversation's topic from its stream's shape (§4.3.1). Or that every fix is in: Fabricked's and BreakFAST's are in the BIOS alone, Skyfall's bulletin gives no TCB value, and Mior's platform-firmware half shows in no report, so §2.8's texts say what no report can show.
+```
+
+34. **§5.4, `tcb`.** Replace:
+
+```text
+tcb            TDX: allowed statuses and advisories, and a minimum TCB evaluation data number; SNP: minimum firmware
+               per family, required policy bits; per vendor, a maximum age for collateral and revocation lists,
+```
+
+with:
+
+```text
+tcb            TDX: allowed statuses and advisories, and a minimum TCB evaluation data number, raised to Intel's
+               early level within 30 days of each TCB recovery; SNP: each family's floors, microcode included, with
+               their mitigation bits, and required policy bits; per vendor, a maximum age for collateral and
+               revocation lists,
+```
+
+35. **§5.4, `providers`.** Replace:
+
+```text
+providers      per provider id: allowed CPU types (tdx, snp), the binding scheme (5.5), the label (A1, AP), its
+```
+
+with:
+
+```text
+providers      per provider id: allowed CPU types (tdx, snp), the binding scheme (5.5), the label (A1, AP), its
+               holder class, `anonymous` or `custodian` (§4.3.1), its price list's address or the key its signed
+               prices verify under (§6.6.1), each model's `weights` (§6.3), its
+```
+
+36. **§5.4, `custody` and `revoked`.** Replace:
+
+```text
+custody        optional per provider: chip identities (Intel PPIDs, AMD chip ids) whose custody a registry vouches for,
+               with the registry's name; a match labels the instance A2
+revoked        profiles, chip identities and GPU serials refused whatever else passes
+```
+
+with:
+
+```text
+custody        optional per provider: the custody evidence its machines may show, by kind (§4.3.1): a registry's chip
+               identities (Intel PPIDs, AMD chip ids), with the registry's name and level; Intel POE signers, each a
+               named operator with its terms; AMD VLEK, naming the enrolled cloud; a cloud's vTPM or TPM root, bound
+               to the TEE as DCEA binds it; each with its freshness and the place it vouches for; a match names the
+               custodian and its place in the label, A2 where the label is A1
+revoked        profiles, chip identities, GPU serials and identities, custody signers, and the hwIDs of VCEKs known
+               to be public, refused whatever else passes; AMD's CRL revokes no single VCEK, so this list carries it
+```
+
+37. **§5.5, the device's pick.** Replace:
+
+```text
+the device picks at random among the instances that verify, weighted by their load hints, and refuses a `prepare` whose keys cover fewer than half of the listed instances (§6.6), so no broker can steer a call to one machine whose holder may have attacked it.
+```
+
+with:
+
+```text
+the device draws two at random among the instances that verify, of different holders where the holders are named, keeps the faster for the run (§6.6.1), and refuses a `prepare` whose keys cover fewer than half of the listed instances (§6.6), so no broker can steer a run to one machine whose holder may have attacked it.
+```
+
+38. **§5.5, session binding.** Replace:
+
+```text
+whoever extracts that key with a physical attack can answer as the TEE
+```
+
+with:
+
+```text
+whoever extracts that key by a physical, transient-execution or side-channel attack can answer as the TEE
+```
+
+39. **§5.8, the result.** Replace:
+
+```text
+  string provider_model_id = 15;       // the id the policy pins for the model (Chutes: its chute_id)
+}
+```
+
+with:
+
+```text
+  string provider_model_id = 15;       // the id the policy pins for the model (Chutes: its chute_id)
+  string holder = 16;                  // "anonymous" | "custodian" (§4.3.1)
+  string custodian = 17;               // the custodian and the place its evidence gives; empty when anonymous
+  string region_claim = 18;            // the seller's own claim of where the instance is; never evidence
+  repeated string gpu_ids = 19;        // each GPU's identity, recorded beside the chip identity (5.12)
+}
+```
+
+40. **§5.10 D-ATTEST-10, both places** (its row in Appendix A too). Replace:
+
+```text
+and devices pick at random among verified instances, refusing a `prepare` that narrows them below half.
+```
+
+with:
+
+```text
+and devices draw two at random among verified instances and keep the faster for the run (D-TEE-8), refusing a `prepare` that narrows them below half.
+```
+
+41. **§5.11 Q-ATTEST-2, both places** (its row in Appendix B too). Replace:
+
+```text
+, but there is no Go implementation to start from.
+```
+
+with:
+
+```text
+, and google/go-nvattest-tools (Apache-2.0) is a Go implementation to start from, less its cgo schema check (D-TEE-14).
+```
+
+42. **§5.12, a forged quote.** Replace:
+
+```text
+§2.6: A2 where custody registries cover; revocation of chip identities; a random choice among verified instances (5.5);
+```
+
+with:
+
+```text
+§2.6: the label names the holder, a custodian where custody evidence covers the machine (§4.3.1); revocation of chip identities; two random draws among verified instances, kept per run, so one machine sees at most about 2 in N runs (5.5, §6.6.1);
+```
+
+43. **§5.12, borrowed GPU evidence.** Replace:
+
+```text
+| Borrowed GPU evidence (GPU reports not bound to the VM) | low | a fake GPU behind a real CPU quote | none complete on current Hopper and Blackwell; disclosed |
+```
+
+with:
+
+```text
+| Borrowed GPU evidence (GPU reports not bound to the VM; TEE.fail relayed fresh evidence from a GPU on another machine) | low | a fake GPU behind a real CPU quote | the GPU nonce chained to the CPU session, every GPU checked, GPU identities tracked beside chip identities (5.3); none complete on current Hopper and Blackwell, since a forged CPU quote can claim any binding; disclosed |
+| Stale collateral passes a platform Intel has downgraded | medium, on Intel's default `standard` collateral | a platform behind a TCB recovery passes as UpToDate for about a year | early collateral at the policy's minimum, raised within 30 days of each recovery (5.3, 5.4) |
+| A fix no report shows (Fabricked, BreakFAST, Skyfall, Mior's platform firmware) | medium | a host behind on its BIOS passes | none in the evidence; disclosed (§2.8) |
+| The host reads without touching the machine (TDXRay; the stream's shape) | medium | prompts on TDX; a conversation's topic | tokenization on the client asked of providers; streams shaped in sidecar's enclaves; disclosed (§4.3.1) |
+```
+
+#### §6 and §7.6
+
+44. **§6.3, a remote entry's fields.** Replace:
+
+```text
+                      "serving code measured: no" where §4.5 says so
+```
+
+with:
+
+```text
+                      "serving code measured: no" where §4.5 says so; its `weights`, the identity of the weights and
+                      quantization the policy pins, so two entries are equivalent only if theirs match; its `tiers`,
+                      `interactive` and, where its seller sells one, `batch` with its window, each with its three
+                      prices; its holder and custodian; and its seller's `region` claim (§4.3.1, §6.6.1)
+```
+
+45. **§6.4, the router's moves.** Replace:
+
+```text
+Within one remote model it may move to another instance that passes §5, up to 3 tries, since that is the same model behind the same policy profile, at once on a rate or capacity refusal where another instance is listed.
+```
+
+with:
+
+```text
+Within one remote model it may move to the run's second instance, then to a fresh pair, each passing §5 (§6.6.1), up to 3 tries, since that is the same model behind the same policy profile, at once on a rate or capacity refusal where another instance is listed.
+```
+
+46. **§6.4, the hedge.** Replace:
+
+```text
+is hedged once to another instance, the first answer kept (`hedge`, §34.9).
+```
+
+with:
+
+```text
+is hedged once to the run's second instance (§6.6.1), the first answer kept (`hedge`, §34.9).
+```
+
+47. **§6.4, another seller.** Replace:
+
+```text
+It moves to another provider's entry only where the person named it as an alternate for the model, of the same label, so never silently (§34.9).
+```
+
+with:
+
+```text
+It moves to another provider's entry only where the person named it as an alternate for the model, of the same label, so never silently (§34.9), and starts a run at another seller of the same weights only where the person turned on Any verified seller for the model (§6.6.1).
+```
+
+48. **§6.6, the TEE path's step 3.** Replace:
+
+```text
+ 3 verify (§5): keep instances that are in 1's list, pass every check and whose key 2 gave binds in their
+   evidence; pick one at random, weighted by its load hint, refusing a prepare whose keys cover fewer than
+   half of 1's instances (§5.5)
+```
+
+with:
+
+```text
+ 3 verify (§5): keep instances that are in 1's list, pass every check and whose key 2 gave binds in their
+   evidence, and whose holder and place the run's data and residency admit (§4.3.1); at the run's first call
+   draw two at random and keep the faster for the run, later calls taking the kept one (§6.6.1); refuse a
+   prepare whose keys cover fewer than half of 1's instances (§5.5)
+```
+
+49. **§6.6, the new subsection.** Before the line that starts `### 6.7 Checking the charge`, add `#### 6.6.1 Placement: which seller, which instance, and when` as "To become" above gives it, its heading and body, from its paragraph that starts `**Principles (D-TEE-7).**` to its end, and a blank line.
+
+50. **§6.8, the record.** Replace:
+
+```text
+  CallContext context = 15;                 // the call's place in the run's session tree (§24.5)
+}
+```
+
+with:
+
+```text
+  CallContext context = 15;                 // the call's place in the run's session tree (§24.5)
+  string tier = 16;                         // "interactive" | "batch" (§6.6.1)
+  string seller_choice = 17;                // "picked" | "any_verified" (§6.6.1)
+}
+```
+
+51. **§6.11 Q-INFER-6, both places** (its row in Appendix B too). In each place, its decider follows the answer: in §6.11 `*Decider:* owner.` becomes `*Decider:* owner, decided (CO-116, by Q-TEE-2).`, and in Appendix B the row's last cell, `owner`, becomes `owner, decided (CO-116, by Q-TEE-2)`. Replace:
+
+```text
+not at launch: CO-18 puts the provider in the name, so the person always knows who serves a model; an `any` provider is Later, and would choose only among providers the person's floor and list allow.
+```
+
+with:
+
+```text
+yes, by the person's own choice per TEE model, as the owner decided (CO-116, Q-TEE-2): Any verified seller starts each run at the cheapest equivalent seller, the same pinned weights and the bench within its margin, within the person's floor, providers, label, holder and residency, and names it on every message (§6.6.1); CO-18 still puts the provider in every name, and nothing chooses a seller the person didn't open to.
+```
+
+52. **§7.6, the badge.** Replace:
+
+```text
+with the TEE's profile; and the provider's disclosure line, which opens its text (§2.8)
+```
+
+with:
+
+```text
+with the TEE's profile, who holds the machine, "anonymous holder" or the custodian with its place, and the seller's region claim, "says it's in Finland" (§4.3.1); and the provider's disclosure line, which opens its text (§2.8)
+```
+
+#### §11, §16, §18, §19 and §29
+
+53. **§11.3, the own cloud's label.** Replace:
+
+```text
+AP on SEV-SNP: Google's vTPM, outside the TEE, vouches for the boot chain |
+```
+
+with:
+
+```text
+AP on SEV-SNP: Google's vTPM, outside the TEE, vouches for the boot chain; custodian: Google Cloud, in the person's own project (§4.3.1), which is what lets its SEV-SNP machines, Milan alone, hold an enclave (§5.3) |
+```
+
+54. **§11.7, step 2.** Replace:
+
+```text
+POST /v1/enclaves {shape, provider preference, SHA-256(B)}
+```
+
+with:
+
+```text
+POST /v1/enclaves {shape, the provider the person picked (§6.6.1), SHA-256(B)}
+```
+
+55. **§11.7, step 3.** Replace:
+
+```text
+picks a provider meeting the shape and the network's floor (§16.4); creates the VM with the image
+```
+
+with:
+
+```text
+takes the provider the person picked, which must meet the shape and the network's floor and residency (§16.4); creates the VM with the image
+```
+
+56. **§16.4, the network's `compute` block.** Replace:
+
+```text
+  "enclave_assurance_floor": "AP",
+```
+
+with:
+
+```text
+  "enclave_assurance_floor": "AP",
+  "residency": "anywhere",
+  "anonymous_private": false,
+  "anonymous_eu": false,
+```
+
+57. **§16.4, residency and holders.** After the paragraph that starts `` `assurance_floor` is the lowest label remote inference may use: ``, add:
+
+```text
+`residency` (CO-113) is where the network's TEE work may run: `anywhere`; `custodian`, any custodian; or `{"allow": ["EU/EEA"]}` or `{"deny": ["US"]}`, countries or blocs. Any value but `anywhere` admits only custodians whose evidence places them where it allows, and so refuses anonymous holders and models labeled `none` (§4.3.1); a member's own `residency` only narrows it. It goes into the projection, so the broker refuses below it as the device does. `anonymous_private` lets a run that carries the `private` mark use an anonymous holder, labeled; `anonymous_eu`, for a network billed in the EEA or the UK, lets its runs use one; both are false by default and bind on the devices, which alone see a run's marks (§4.3.1, Q-TEE-7). An enclave's holder is the person's choice at create (§6.6.1).
+```
+
+58. **§16.4, the person's `models` key.** Replace:
+
+```text
+  "alternates": {"saygm-<model>-high": ["engy-<model>-high"]},
+```
+
+with:
+
+```text
+  "alternates": {"saygm-<model>-high": ["engy-<model>-high"]},
+  "any_seller": ["chutes-<model>-tee-high"],
+  "residency": "anywhere",
+```
+
+59. **§16.4, Any verified seller.** After the paragraph that starts `**Alternates** (CO-67).`, add:
+
+```text
+**Any verified seller and residency** (CO-113). `any_seller` names the TEE models whose runs may start at any equivalent verified seller (§6.6.1), and `residency` the person's own narrowing of the network's (§4.3.1). Only the person's own act writes either, as it writes the rest of the key.
+```
+
+60. **§18, the tests** (entry 20's text). After the row that starts `| Frontier labs (CO-112) | INTEGRATION.md's FL-1 to FL-10`, add:
+
+```text
+| Where TEE work runs (CO-113) | INTEGRATION.md's TEE-1 to TEE-14: one instance per run, the faster of two drawn, and at most about 2 in N runs on any instance; the holder in every label, and the custody evidence that names a custodian; runs with the `private` mark on custodians by default, and every enclave offer naming its holder and what it could read; Any verified seller at the cheapest equivalent seller, its prices checked against the seller's own; Cheapest by, never past its deadline; §5.3's CPU and GPU floors; the places sidecar never pays for; streams shaped in sidecar's enclaves; and no surface saying it doesn't matter who or where |
+```
+
+61. **§19.1, when it is built** (entry 20's text). After the paragraph that starts `**Frontier labs** (CO-112). In the second pass`, add:
+
+```text
+**Where TEE work runs** (CO-113). In the second pass, after entry 20's fold, all of it, as the owner decided (CO-116, Q-TEE-16), in three steps: first §5.3's CPU and GPU checks and one instance per run, on M12b's TEE path; then the holder in every label, custody evidence, what may run where, residency, the places never paid for and the disclosures' new versions, on M12b, M14 and M15; then Any verified seller with its price checks, the catalog's new fields, Cheapest by on M13a's schedules, the create sheet's order and streams shaped in sidecar's enclaves. Until then M12b's TEE path runs §5.3's checks as the current design has them (Appendix I). The asks to TEE sellers go out after launch (Q-TEE-5).
+```
+
+62. **§19.4, the effort** (entry 20's text). After the paragraph that starts `Frontier labs (CO-112) add about 1 to 1.5 engineer-months`, add:
+
+```text
+Where TEE work runs (CO-113) adds about 5 to 8 engineer-months by inference, track C's and the apps' engineers', all of it in the second pass (CO-116), none of it waiting on another company but the sellers' answers to Q-TEE-5's asks, made after launch: one instance per run 0.25-0.5; the CPU floors 0.5-0.75 and the GPU checks 0.5-1; holders in the labels, custody evidence and its policy lines 1-1.5; what may run where, residency and the places never paid for 0.5-0.75; Any verified seller, its equivalence through the bench and its price checks 1-1.5; Cheapest by and batch tiers 0.5-0.75; the create sheet's order and stream shaping 0.25-0.5; the apps' screens and the disclosures 0.5-0.75. So the whole goes from 191 to 276 to 196 to 284.
+```
+
+63. **§29.10, Cheapest by.** After the paragraph that starts `**Deadlines** (CO-69). A schedule may also end its window`, add:
+
+```text
+**On time or Cheapest by** (CO-113). A schedule runs On time unless the person picks Cheapest by its deadline, which the schedule sheet offers only when some equivalent offer is at least 10% cheaper for the program's last run (§6.6.1): the picked seller's own batch tier or a cheaper later hour, or, for a model the person opened with Any verified seller, another seller's. Its runs take the cheapest offer that meets the deadline (K-137), wait only at a start or between steps that share no context, and move to the interactive tier when a batch call passes its window (K-138) or the run falls behind a steady pace to its deadline. The schedule's card shows what waiting saved this month. Cheapest by changes when a run starts and which equivalent seller serves it, never its model (IC-30), and its standing approval covers it as before.
+```
+
+#### The registers
+
+64. **Appendix A, the count** (entry 20's text). Replace `Every D- item, 572 in all,` with `Every D- item, 589 in all,`.
+
+65. **Appendix A, D-TEE-1 to D-TEE-17.** After the row that starts `| D-TEEP-10 |`, add:
+
+```text
+| D-TEE-1 | §4 | CO-113 read: any verified seller may compete wherever its machines are, within the person's label, holder and residency; prices compared, never energy; no surface says it doesn't matter who or where a model runs, or that it runs where energy is cheapest. |
+| D-TEE-2 | §4 | Every TEE label names the machine's holder, a custodian custody evidence names or an anonymous holder; A2 is A1 on a custodian's machine. |
+| D-TEE-3 | §4 | A run's model calls follow the holder: `private`-marked runs and EEA- and UK-billed networks' runs on custodians by default; agents' enclaves, the indexer enclave, store holders and partner weights on any attested TEE, the holder and the risk disclosed (CO-116). |
+| D-TEE-4 | §4 | Custody evidence: the person's own cloud, Intel POE under written terms, AMD VLEK, a cloud vTPM bound to the TEE, a registry at Level 2 or above; each checked against the policy's `custody` line with its freshness. |
+| D-TEE-5 | §4 | `residency`, network and person: `anywhere`, `custodian`, or places; any narrower value admits only custodians whose evidence places them there; a seller's region is a claim. |
+| D-TEE-6 | §4 | Never paying for work on hosts in comprehensive-sanctions places, resident in DSP countries of concern, with unlicensed advanced GPUs, or serving Russian entities from the EU; providers commit in writing, asked after launch, and screen continuously; counsel reviews. |
+| D-TEE-7 | §4 | Placement compares sellers' prices; opens sellers only by the person's choice; keeps attended work close and sends waiting work to the cheapest offer meeting its deadline; keeps a run where it started; leaves choices to the device; shows a place as a claim. |
+| D-TEE-8 | §4 | One instance per run: two random draws, of different holders where named, the faster kept; hedges and retries to the run's second, then a fresh pair; no load-hint weighting. |
+| D-TEE-9 | §4 | Any verified seller, per model, by the person's own act: the cheapest equivalent offer at a run's start if 10% cheaper, attended runs within 100 ms of the fastest; prices checked against the seller's own; the seller named. |
+| D-TEE-10 | §4 | Schedules On time or Cheapest by, offered at a 10% saving; batch tiers and cheaper hours within the deadline; Wu et al.'s rule; "Saved by waiting". |
+| D-TEE-11 | §4 | An enclave's provider chosen once by the person at create, offers by price, each naming its holder, no holder class the default; the cheapest own-cloud region within 50 ms preselected; the broker takes the person's pick. |
+| D-TEE-12 | §4 | Catalog entries carry `weights`, `tiers`, the holder and custodian and the `region` claim; the record carries the tier, the holder, the custodian and the claim. |
+| D-TEE-13 | §4 | §5.3's CPU floors: TDX on early collateral, TD_RELAUNCH_ADVISED and the "…ConfigurationNeeded" statuses refused, TUD, TUP, MIGRATABLE and SERVTD checked; SEV-SNP's highest floors with mitigation bits, PAGE_SWAP_DISABLE as a guest policy bit, SMT off for key-holding enclaves, Milan off anonymous holders, public VCEKs refused. |
+| D-TEE-14 | §4 | §5.3's GPU checks: the GPU nonce chained to the CPU session, every GPU checked, identities tracked, VBIOS floors, DevTools by the RIM, PPCIe allowed and disclosed; the local verifier may start from go-nvattest-tools. |
+| D-TEE-15 | §4 | Streams shaped inside sidecar's enclaves; providers asked, after launch, to shape theirs and take token ids from the client; disclosed where they don't. |
+| D-TEE-16 | §4 | On anonymous holders no shared key, instance keys over a day old refused where their age shows, GPU identities counted, revocation through the policy's own lists. |
+| D-TEE-17 | §4 | All of the entry built in the second pass, its tests gating it there (CO-116). |
+```
+
+66. **Appendix B, the count** (entry 20's text). Replace `Every Q- item, 540 in all,` with `Every Q- item, 556 in all,`.
+
+67. **Appendix B, Q-TEE-1 to Q-TEE-16.** After the row that starts `| Q-TEEP-14 |`, add:
+
+```text
+| Q-TEE-1 | §4 | How should sidecar describe where its TEE work runs, since CO-113's sentence can't be used as written? | (a), decided by the owner (CO-116): "Verified sellers compete for your work, so you can pay the lowest verified price. Your device checks each machine before it sends anything, and shows who holds it." It says only what the device checks. | owner, decided (CO-116) |
+| Q-TEE-2 | §4 | Should a model sold by several verified sellers run at whichever is cheapest? | (a), decided by the owner (CO-116): Any verified seller, by the person's choice per model, the same weights and bench scores, at least the same label and holder, the seller named; it answers Q-INFER-6. | owner, decided (CO-116) |
+| Q-TEE-3 | §4 | How does the device pick a seller's instance for a run? | (a): one per run, the faster of two random draws, hedges and retries to the other; a draw per call lets one broken machine see part of nearly every run, one per run caps it at 2 in N and keeps the cache. | peer review |
+| Q-TEE-4 | §4 | Should scheduled programs run when it's cheapest? | (a), decided by the owner (CO-116): "Cheapest by" per schedule, offered only at a 10% saving, never past the deadline. | owner, decided (CO-116) |
+| Q-TEE-5 | §4 | Should URnetwork ask TEE sellers now for batch tiers, cached-input prices, an instance kept per run, region claims, custody evidence, a written commitment on hosts' places and a shaped stream? | (b), decided by the owner (CO-116): "After launch", over "Ask now (Recommended)": every ask, Q-TEE-14's included, goes out after launch. | owner, decided (CO-116) |
+| Q-TEE-6 | §4 | Where may long-lived secrets live? | (c), decided by the owner (CO-116): "Any TEE, disclosed", over "Named holders by default (Recommended)": agents' enclaves, the indexer enclave and store holders on any attested TEE, no holder the default, the holder and the risk disclosed at create and before each member's first grant. | owner, decided (CO-116) |
+| Q-TEE-7 | §4 | May prompts go to machines anonymous holders hold? | (a), decided by the owner (CO-116): yes for ordinary work, labeled; no by default for `private`-marked runs, which a network may allow, and for EEA- and UK-billed networks until counsel answers. | owner, decided (CO-116) |
+| Q-TEE-8 | §4 | What counts as evidence of who holds a machine? | (a), decided by the owner (CO-116): the person's own cloud, Intel POE under written terms, AMD VLEK, a cloud TPM bound to the TEE, or Proof of Cloud at Level 2 or above. | owner, decided (CO-116) |
+| Q-TEE-9 | §4 | Should a person or a Team choose where their TEE work runs? | (a), decided by the owner (CO-116): yes, opt-in; any narrower choice admits only custodians whose evidence places them there. | owner, decided (CO-116) |
+| Q-TEE-10 | §4 | Which hardware and evidence floors does the device enforce? | (a): D-TEE-13's and D-TEE-14's. | peer review |
+| Q-TEE-11 | §4 | Is Hopper's multi-GPU mode, with its unencrypted GPU links, allowed on anonymous holders? | (a), decided by the owner (CO-116): allowed and disclosed; reading those links takes the physical access that already reads the CPU's memory. | owner, decided (CO-116) |
+| Q-TEE-12 | §4 | May partner or proprietary weights run on anonymous holders? | (b), decided by the owner (CO-116): "Any TEE", over "Named holders only (Recommended)": on any attested TEE, sealed to its evidence, the weights' owner told before they're placed. | owner, decided (CO-116) |
+| Q-TEE-13 | §4 | Where may hosts be, and who checks? | (a), decided by the owner (CO-116): never in sanctioned places or DSP countries; providers commit in writing, asked after launch, and screen; counsel reviews in parallel, launch waiting only if counsel says so. | owner, decided (CO-116); counsel reviews in parallel |
+| Q-TEE-14 | §4 | Should a conversation's shape be hidden from the host? | (a): shaped in sidecar's enclaves, asked of providers after launch (CO-116), disclosed where not. | peer review |
+| Q-TEE-15 | §4 | Should URnetwork run or recruit GPUs where power is cheapest? | (a), decided by the owner (CO-116): not now; self-hosted enclaves stay shelved. | owner, decided (CO-116) |
+| Q-TEE-16 | §4 | Is part of this built before the merge, with entry 10? | (b), decided by the owner (CO-116): "All in second pass", over "Part before merge (Recommended)": nothing before the merge, the tests gating the second pass. | owner, decided (CO-116) |
+```
+
+68. **Appendix C, the labels.** Replace `labels (§4.3): verified TEE; verified TEE with custody of the machine;` with `labels (§4.3): verified TEE; verified TEE on a custodian's machine (§4.3.1);`, and add, each in its alphabetical place:
+
+```text
+| Anonymous holder | whoever holds a TEE's machine where no custody evidence names a custodian: Bittensor's miners today; shown in the label, "AP · anonymous holder" (§4.3.1) |
+| Any verified seller | the person's choice, per TEE model, to let each run start at the cheapest seller of the same weights that passes §5 and the bench (§6.6.1) |
+| Cheapest by | a schedule's choice to run at the cheapest offer that still meets its deadline, a batch tier or a cheaper hour (§6.6.1, §29.10) |
+| Custodian | a named party that custody evidence binds to a TEE's machine: the person's own cloud, a data-center operator's POE, a cloud's VLEK or vTPM, or a registry's entry (§4.3.1) |
+| Residency | where a person's or a Team's TEE work may run, which only a custodian's evidence meets (§4.3.1, §16.4) |
+```
+
+69. **Appendix F, CO-113 and CO-116** (entry 20's text). Each row goes in its number's place among entry 20's rows. After the row that starts `| CO-112 | a person who fears the frontier labs`, add:
+
+```text
+| CO-113 | a person's work runs at whichever verified seller is cheapest, and they see who holds the machine; e.g. Dana turns on Any verified seller for Qwen3.8 27B, and her next agent run starts at Partner P, 30% cheaper for its expected tokens, stays on one of its instances for the whole run, and shows "Qwen3.8 27B · Partner P · AP · anonymous holder"; a run that has read her vault calls a seller with a named custodian instead, since such runs stay off anonymous holders by default | the picker's Any verified seller (DESIGN-UI.md T4) → equivalence and price checks at the run's start (§6.6.1, §5.4) → two draws, the faster kept (§6.6.1, §6.6) → the holder rule and the badge (§4.3.1, §7.6) → the record (§5.8, §6.8); INTEGRATION.md's TEE-1 to TEE-14 | supported once a second verified seller of the same weights passes its gate |
+```
+
+and after the row that starts `| CO-115 | the owner's answers on entry 20`, add:
+
+```text
+| CO-116 | the owner's answers on entry 21: enclaves and partner weights on any attested TEE, the holder and the risk disclosed; the asks to TEE sellers after launch; all of it in the second pass; e.g. Dana creates an agents' enclave on Hippius, the cheapest offer: the create sheet names it "AP · anonymous holder" with the line "Whoever holds this machine could read everything your devices hold, by an attack no check can detect.", she acknowledges it with the create's approval, and its card names the holder from then on | T3's offers by price, each with its holder (DESIGN-UI.md) → the enclave's disclosure, acknowledged at create (§2.8, §11.7) → the holder on its card (§4.3.1); INTEGRATION.md's TEE-6 | supported once G-PROV-hippius |
+```
+
+70. **Appendix G, the count** (entry 20's text). Replace `Of the questions whose decider is the owner, 99 are open; the owner has already settled 150 others,` with `Of the questions whose decider is the owner, 98 are open; the owner has already settled 164 others,`: one fewer open and fourteen more settled, Q-INFER-6, open until now, and thirteen of entry 21's, all settled by CO-116. In the same sentence, replace `CO-109 and CO-115 (Q-CCTX-1,` with `CO-109, CO-115 and CO-116 (Q-CCTX-1,`, and `Q-FL-4, Q-FL-5).` with `Q-FL-4, Q-FL-5, Q-INFER-6, Q-TEE-1, Q-TEE-2, Q-TEE-4 to Q-TEE-9, Q-TEE-11 to Q-TEE-13, Q-TEE-15, Q-TEE-16).`.
+
+71. **Appendix G, G.1** (entry 18's and entry 20's text). In the row that starts `| How many engineers |`, replace `191 to 276 with frontier labs (CO-112);` with `191 to 276 with frontier labs (CO-112), 196 to 284 with TEE placement (CO-113);`, as §19.4's paragraph (item 62) totals; and after the row that starts `| How people use a Google AI plan |`, add:
+
+```text
+| Where long-lived secrets live | the create sheet's order, and which enclave providers launch | named holders by default, anonymous holders by the person's choice; named holders only; any attested TEE, disclosed | decided (CO-116): the third, "Any TEE, disclosed" (§4.3.1) | the first two would have kept Bittensor enclaves off the default, or off launch; the third keeps them, the holder and the risk disclosed at create and before each member's first grant | Q-TEE-6 |
+| Paying anonymous holders under sanctions and data rules | the anonymous-holder providers, Chutes among them | written commitments and screening, counsel in parallel; as today; anonymous holders off until counsel clears them | decided (CO-116): the first, the commitment asked after launch (§4.3.1) | counsel's time; a provider that won't commit leaves at its next 90-day check | Q-TEE-13, Q-TEE-5 |
+| Building the check fixes before the merge | M12b | before the merge, with entry 10; the second pass | decided (CO-116): the second, "All in second pass" (§19.1) | M12b's TEE path launches with §5.3's checks as they are, the residual Appendix I records | Q-TEE-16 |
+```
+
+72. **Appendix G, G.2.** Replace `| Q-INFER-6, Q-HARN-3,` with `| Q-HARN-3,`: Q-INFER-6 is settled by CO-116, through Q-TEE-2. Entry 21 leaves no owner question open, so G.2 gains no row.
+
+73. **Appendix I, the physical attack, and the new residuals.** Replace:
+
+```text
+| §2.6, §2.7 | the labels, and A2 where custody is attested; disclosed |
+```
+
+with:
+
+```text
+| §2.6, §2.7, §4.3.1 | the labels, which name the holder; disclosed; enclaves and partner weights on anonymous holders too (CO-116, Q-TEE-6, Q-TEE-12) |
+| Long-lived secrets and partner weights on an anonymous holder's machine | a miner, or anyone with the server in hand | under $1,000 of interposer hardware, and time at the machine | everything an agents' enclave holds, every member's mail an indexer enclave receives, or a model's weights | §4.3.1 | CO-116 (Q-TEE-6, Q-TEE-12): "Any TEE, disclosed" and "Any TEE"; the holder named, and the risk disclosed at create, before each member's first grant and to the weights' owner |
+| Until the second pass, M12b's checks as the current design has them: Intel's default collateral, TD_RELAUNCH_ADVISED unnamed, SMT reported on key-holding enclaves, GPU evidence not chained to the session | a host behind on its TCB recoveries; a holder relaying GPU evidence | nothing beyond the host's own control, or a broken CPU TEE | a platform Intel has downgraded passing as up to date for up to about a year; relayed GPU evidence | §5.3, §19.1 | CO-116 (Q-TEE-16): "All in second pass"; the policy's minimum TCB evaluation data number (§5.4) the control meanwhile |
+| The machine's host, without touching it: a prompt on TDX from the tokenizer's memory trace, a conversation's topic from its stream's shape, the work withheld | the machine's holder or its software | nothing beyond the host control it has | prompts tokenized on the CPU; topics; availability | §4.3.1, §5.3 | the design: streams shaped in sidecar's enclaves, asked of providers after launch, disclosed (Q-TEE-14) |
+| Where a machine is | a seller | a false region claim | a place claimed and never proved | §4.3.1, §6.6.1 | the design: shown as a claim; no residency accepts one |
+| Fixes no report can show: Fabricked, BreakFAST, Skyfall, Mior's platform firmware | a host behind on its BIOS | nothing | what those flaws reach | §5.3 | the design; disclosed |
+```
+
+### Changes to Appendix K
+
+Appendix K is entry 1's, so these items change its text as entries 1 to 20 leave it, continuing the numbering above. §6.6.1 changes three waits and adds two. The TEE call's attestation (K-4) now covers the run's two drawn instances and any custody evidence its data needs; a hedge (K-5) and a refusal's retry (K-7) go to the run's second instance before a fresh pair. A run marked Cheapest by waits for its cheaper start (K-137), and a batch call waits within its tier's window (K-138). Neither new wait holds a run a person attends: each holds a scheduled run's start or one step's call, and ends in time to meet its deadline (CO-67, R-TEE-7).
+
+74. **Appendix K, K-4, K-5 and K-7.** Replace:
+
+```text
+| K-4 | A TEE call's attestation: the instance list and evidence, read over the device's own session and verified before the request is sealed | §5.3, §6.6 | the call | the run's other work; a pass serves its instance 10 minutes | the evidence fetch's own limit | no instance passes: `tee_unverified`, and K-17's offer | provider | — |
+| K-5 | A model call's first token | §6.4, §34.9 | the agent | the agent's jobs and parked calls; the run's other agents | the model's p95 first-token time for its provider and prompt-size band | with `hedge: auto` in a run a person attends, one hedge to another instance or a named alternate, the first answer kept; else the call runs on to K-6's limits | provider | changed: D-PAR-8 |
+```
+
+with:
+
+```text
+| K-4 | A TEE call's attestation: the instance list and evidence, read over the device's own session and verified before the request is sealed; at a run's first call or a fresh pair, the two drawn instances', with any custody evidence the run's data or residency needs | §5.3, §6.6, §6.6.1 | the call | the run's other work; a pass serves its instance 10 minutes | the evidence fetch's own limit | no instance passes, or none whose holder and place the run admits: `tee_unverified`, naming the rule, and K-17's offer | provider | changed: D-TEE-3, D-TEE-8 |
+| K-5 | A model call's first token | §6.4, §34.9 | the agent | the agent's jobs and parked calls; the run's other agents | the model's p95 first-token time for its provider and prompt-size band | with `hedge: auto` in a run a person attends, one hedge to the run's second instance or a named alternate, the first answer kept; else the call runs on to K-6's limits | provider | changed: D-PAR-8, D-TEE-8 |
+```
+
+and replace:
+
+```text
+| K-7 | A rate or capacity refusal | §6.4, §7.4, §34.9 | the agent | as K-5 | 3 tries, 2 s base | another instance, or a named alternate, at once; then the backoff; then K-17's offer | provider | changed: D-PAR-8 |
+```
+
+with:
+
+```text
+| K-7 | A rate or capacity refusal | §6.4, §7.4, §34.9 | the agent | as K-5 | 3 tries, 2 s base | the run's second instance, then a fresh pair, or a named alternate, at once; then the backoff; then K-17's offer | provider | changed: D-PAR-8, D-TEE-8 |
+```
+
+75. **Appendix K, K-137 and K-138** (entry 20's text). After the row that starts `| K-136 |`, add:
+
+```text
+| K-137 | A run marked Cheapest by, waiting for its cheaper start: a seller's cheaper hour, within the deadline | §29.10, §6.6.1 | that run's start | the program's other runs; the person's other work | the latest start whose expected finish meets the run's deadline | it starts then, on the cheapest offer that meets the deadline, the interactive tier if none other does | provider | new: D-TEE-10 |
+| K-138 | A batch-tier call waiting for its answer within its seller's stated window | §6.6.1 | that step's call | the run's steps that share no context with it; the run's other agents | the tier's window, or sooner where the run falls behind a steady pace to its deadline | canceled where the seller's API allows, and sent again on the interactive tier | provider | new: D-TEE-10 |
+```
+
+### Changes to the owner's earlier positions
+
+Two of the owner's earlier positions change, each by the owner's own answer (CO-116). The rows below go into DESIGN-COMPUTE.md's Appendix H by the item that follows. Two changes the design had proposed did not happen, since the owner kept the earlier position: long-lived secrets on named holders by default, against CO-43 and Q-PROV-2 (Q-TEE-6: "Any TEE, disclosed"), and part of this entry before the merge, against the rule that design changes land after the current design (Q-TEE-16: "All in second pass").
+
+76. **Appendix H** (entry 15's text). After the row that starts `| "An imported program and any history that came with it are untrusted`, add:
+
+```text
+| Every model's name names its provider, and a run goes to another provider only as an alternate the person named; an `any` provider is Later | CO-18; Q-INFER-6 | a person may open a TEE model to Any verified seller: each of its runs then starts at the cheapest equivalent verified seller, the same pinned weights within the bench's margin, never below the person's label, holder or residency, named on every message; names keep their provider, and nothing opens a model but the person | CO-116, the owner's answer to Q-TEE-2: "Opt-in per model (Recommended)" | §6.6.1, §6.4, §6.11, §16.4 |
+| Chutes is used under its public terms, with no signed agreement | CO-83 (Q-TEEP-13) | a TEE provider with anonymous holders, Chutes among them, commits in writing to keep its hosts out of the places sidecar never pays for and to screen its hosts' places continuously, asked after launch and renewed at each 90-day check of G-PROV-any; no agreement on anything else | CO-116, the owner's answers to Q-TEE-13, "Never pay, screen (Recommended)", and Q-TEE-5, "After launch" | §4.3.1, §4.7 |
+```
+
+These hold as the owner took them:
+- CO-2 and CO-18: every model in one namespace, and the person's choice to limit inference to TEEs or to chosen providers. A residency narrows that choice further, never widens it.
+- CO-33 and CO-34: every TEE disclosure shows and asks nothing, a `none` one asks first. The TEE texts gain the holder and the stream's shape at a new version, which asks nothing.
+- CO-43 and Q-PROV-2 (CO-35): an agents' enclave is a full device of its sponsor, and AP is acceptable for enclaves, on any TEE provider. The owner kept both (CO-116, Q-TEE-6), with the holder and the risk disclosed at create and before each member's first grant to the indexer.
+- CO-53: Intel's evidence keeps its verified label, its text saying it might be forged, and AMD machines are listed first where a network may choose. Milan is refused only on anonymous holders, so the person's own cloud keeps Google's Milan machines, Google being the custodian.
+- CO-55: the person chooses where a model call leaves from. Residency is where it runs, beside it.
+- Q-PROV-3 (CO-35): AP is accepted for inference, labeled everywhere.
+- CO-82, CO-83, CO-97 and D-TEEP-5: Partner P and Chutes at launch, paid as entry 10 decided, and their TEE path built at M12b with §5.3's checks as they are. This entry's checks and labels come in the second pass, and its asks of them after launch (CO-116).
+- The rule that design changes land after the current design, but entries 10 and 17: the owner kept it for this entry (CO-116, Q-TEE-16).
+- The self-hosted enclaves, shelved by the owner on the report of 2026-11-29 (design/reports/Self hosted secure enclaves.md): they stay shelved (CO-116, Q-TEE-15: "Not now (Recommended)"), for the reason the report gave and this entry generalizes: the machine's holder can read it.
+- [Owner decision 817](DESIGN.md#od-817): enclaves in the person's own cloud, which now carry the custodian's name.
+- The directive: no URnetwork-run component sees prompts or outputs in plaintext (I-2, D-TRUST-4). Placement adds no server view (§6.6.1).
+
+### DESIGN-UI.md
+
+What the person sees: the seller and who holds its machine on every model row and message, Any verified seller in the picker, where their work may run in a new screen, T62, a schedule's Cheapest by, what waiting saved in the balance, and on the enclave create sheet and the cloud wizard each offer's holder and what it could read, with no holder preselected (CO-116). CO-113 and CO-116 hold no words for the apps, so no UI statement joins the owner statements; each edit below cites COMPUTE §4.3.1 or §6.6.1 and CO-113, and T3's CO-116 too. An edit that builds on an earlier entry's edit to the same place says so.
+
+1. **T3, Create remote harness.** Replace "a provider that passed its gate, with its disclosure line;" with "each provider that passed its gate and meets the shape, the floor and the residency, by hourly price, each with its label, its holder, "custodian: Google Cloud, us-central1" or "anonymous holder", its region as a claim, "says it's in Finland", and its disclosure line, which on an anonymous holder reads "Whoever holds this machine could read everything your devices hold, by an attack no check can detect.", acknowledged with the create's approval; no holder is preselected (COMPUTE §4.3.1, §6.6.1; CO-113, CO-116);".
+2. **T4, the picker's route line** (entry 12's text, its item 5). Replace `"In a TEE at Chutes · AP · per token, $0.03 in / $1.25 out per M"` with `"In a TEE at Chutes · AP · anonymous holder · per token, $0.03 in / $1.25 out per M"`.
+3. **T4, Any verified seller** (entry 12's text, its item 5). Replace `and "Another provider of this model", the alternates the person names in advance (entry 1).` with `"Another provider of this model", the alternates the person names in advance (entry 1); and, where the policy pins the model at several verified sellers, Any verified seller, off by default, which shows the lowest current price, "From $0.03 in / $1.25 out per M at 3 verified sellers", and names the seller each run used (COMPUTE §6.6.1; CO-113).`
+4. **T7, Compute balance** (entry 16's text follows the quote). Replace "a daily chart and the totals by service, agent and model" with "a daily chart and the totals by service, agent and model, with "Saved by waiting" once a schedule has waited for a cheaper offer (COMPUTE §6.6.1; CO-113)".
+5. **T18, Schedule.** Replace "what happens when that device is off at the time;" with "what happens when that device is off at the time; On time, or Cheapest by its deadline where an offer at least 10% cheaper exists, "Cheapest by 07:30: about $0.40 less a run", and what waiting saved this month (COMPUTE §6.6.1, §29.10; CO-113);".
+6. **T49, Settings › Models** (entry 20's text, its item 3). Replace "(COMPUTE §47.6; CO-112); Leaves from (T24);" with "(COMPUTE §47.6; CO-112); Leaves from (T24); Where models may run (T62);".
+7. **CL5, Where and how big.** Replace "for an enclave, its label and what it means:" with "each region with the cloud's list price for the machine and the round trip this device measured, the cheapest within 50 ms preselected (COMPUTE §6.6.1; CO-113); for an enclave, its label, its holder, "custodian: Google Cloud", and what it means:".
+8. **T62, Where models may run.** After entry 18's row that starts `| T61 | Connect Google AI |`, add:
+
+```text
+| T62 | Where models may run | From Settings › Models (T49), and for a Team's admins from its policy: Anywhere, the default; "Only on machines a named company holds"; or countries and regions to allow or refuse, "EU/EEA", "US", "My country". Under each, what it turns off, "Turns off Chutes' models: no company is named as holding their machines" and "Turns off providers without a TEE", and a line on what a region means, "A seller's own word about where its machines are never counts". A Team's floor shows greyed, with who set it. For a network billed in the EU, the EEA or the UK, its Owner's "Allow machines whose holder isn't named", with why it starts off; for the network's admins, "Allow private runs on machines whose holder isn't named". Each change is the person's own act, as `ur models set --residency` is | COMPUTE §4.3.1, §16.4; CO-113 |
+```
+
+9. **The follow-on changes, the words** (entry 20's text, its item 7). After entry 20's row that starts "| The apps and localizations | TEE only's line,", add the row: "| The apps and localizations | Where TEE work runs: "anonymous holder", "custodian: …", "says it's in …", "Any verified seller", "From … at … verified sellers", "On time", "Cheapest by …", "… less a run", "Saved $… this month", "Saved by waiting", "Where models may run" and T62's lines, T3's line on an anonymous holder, "This machine's GPUs talk to each other unencrypted", and the claim, "Verified sellers compete for your work, so you can pay the lowest verified price. Your device checks each machine before it sends anything, and shows who holds it.", in all 30 locales | COMPUTE §4.3.1, §6.6.1; CO-113 |".
+
+**To mock in the second pass:**
+- T4 with a row's holder, and Any verified seller on, with its lowest price;
+- a message's badge naming the seller and its holder;
+- T3 with offers by price, each with its holder, and an anonymous holder's line;
+- T18 with Cheapest by, and T7 with Saved by waiting;
+- T62 for a person and for a Team's admin, with a floor;
+- CL5 with prices, round trips and the preselected region.
+
+Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it, entry 20 among them.
+
+### Other files the fold touches
+
+- **INTEGRATION.md section 10,** through `patch31_tee.py`, numbered after entry 20's patch: TEE-1 to TEE-14, all gating the second pass in wave 8 after entry 20's tests, as the owner decided (CO-116, Q-TEE-16). Section 1's count by hand. No test already there changes its text; MODEL-4's live leg and the TEEP tests' evidence checks meet TEE-10's and TEE-11's floors once the second pass builds them, since they verify the same evidence.
+- **INTEGRATION-SECOND-PASS.md**: the fold adds entry 21's row; what TEE's tests need from the harness in section 4: FakeInferenceProvider's TEE half serving several instances and two sellers of the same weights, with load hints, price lists and first-token times a test sets; FakeTeeEvidence with vectors for each floor of D-TEE-13 and D-TEE-14 and for custody evidence; a stand-in for a seller's price list, which a test can make disagree with the broker's catalog; a test clock; and the enclave fakes with a recorder at the relay.
+- **The compute policy** (`compute-policy.json`), in the second pass: each provider's holder class and price list, `custody`'s kinds, `revoked`'s new entries, the TDX minimum at 22, and `inference:chutes` at version 2 with `inference:partner-p`'s new placeholders.
+- **design/mocks/ui-app.html**: T3, T4, T7, T18, T49, T62 and CL5, and the badge, as "To mock" lists.
+- **research_notes/TEE placement and trust/** and **design/reports/TEE placement and trust.md**: the eleven notes and the report this entry rests on.
+- **factury's research/papers**: a note for each of the 39 papers and specifications the entry and its notes cite, with its index row; a PDF only where the licence allows a copy, and none for WireTap, whose licence is non-commercial.
+- **Not touched**: DESIGN.md; DESIGN-DEFER.md; RECORD.md, since the record's new fields ride `ModelCallBody` and `AttestationResult` as §6.8 already extends them; README.md and ur.io's pages, which say nothing yet of where TEE work runs, and which take Q-TEE-1's words when they do.
+
+### Tests
+
+*2026-12-11. TEE-1 to TEE-14: INTEGRATION.md section 10's tests for CO-113: where TEE work runs, who holds the
+machine, and which seller and instance (DESIGN-COMPUTE §4.3.1, §6.6.1), in section 10's format. They follow the
+owner's answers to entry 21's questions (CO-116): enclaves and partner weights on any attested TEE, the holder and the
+risk disclosed; the asks to TEE sellers after launch; and all of it in the second pass. Q-TEE-3, Q-TEE-10 and Q-TEE-14
+are peer review's, and the tests follow their recommended answers. Their gate is the second pass, after the tests of
+entries 1, 3, 4, 6, 8, 9 and 11 to 20, and wave 8 orders them last; none gates version 0. A milestone that reads
+"second pass, on M12b" names the part of the current design the test builds on. The stack runs them on
+FakeInferenceProvider's TEE half with several instances and sellers, FakeTeeEvidence's vectors, FakeEnclaveProvider,
+a stand-in for a seller's price list and a test clock; no live leg is new, and MODEL-4's and TEEP's live legs meet the
+new floors once the second pass builds them. Ten are P0: one instance per run, the share any instance can take, the
+holder in every label, custody evidence and residency, private runs off anonymous holders, the holder disclosed on
+every enclave offer, Any verified seller, prices checked against the seller's own, and the CPU and GPU floors. No test
+already in INTEGRATION.md changes. Links to the tests of entries 1 to 19 point to those entries' tests in this
+document, and links to other tests point to INTEGRATION.md.*
+
+Each block goes into section 10 when entry 21 is folded in, after entries 1 to 20:
+
+| Block | Goes into |
+|---|---|
+| The tests at a glance | 10.4: the TEE area last |
+| TEE. Where TEE work runs | 10.10, a new area, last |
+| The map | 10.5: the new row of CO-113, and the rows the TEE tests join |
+| Coverage by surface | 10.6: the rows the TEE tests add or change, T62 among them |
+| Order, cadence and gates | 10.7: the priorities' counts, wave 8, the leg-runs and the gates |
+| The owner's decisions | 10.9: decision 1 |
+| Section 10's opening | the opening's counts and its dated paragraph |
+
+**To fold.** After the folds of entries 1 to 20, in the section-10 generator (e2e-plan), run
+`python3 patch31_tee.py --into .`, then `render.py` and `check.py`, and put the new `section10.md` in place of
+INTEGRATION.md's section 10. Edit section 1's count of tests by hand: 463, 161 of them gating version 0.
+patch31_tee.py is written from these tests, which follow the owner's answers (CO-116), runs after entry 20's
+patch30_fl.py and refuses to run before it, and writes its tests to specs22.txt; the blocks below are what it renders
+after entry 20's patch, and none of these tests gates version 0.
+
+#### The tests at a glance
+
+*Into 10.4: the TEE area last.*
+
+**TEE.** Where TEE work runs: who holds the machine, and which seller and instance (second pass)
+
+| Test | What happens | Pri. | Milestone | Legs |
+|---|---|---|---|---|
+| [TEE-1](#tee-1) | A run keeps one instance, the faster of two drawn, and its cache; a hedge goes to the other | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-2](#tee-2) | No instance takes more than about 2 in N runs, however fast it answers | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-3](#tee-3) | Every TEE label names who holds the machine, and a region shows as a claim | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeEnclaveProvider) |
+| [TEE-4](#tee-4) | Custody evidence names a custodian, and a residency admits only the custodians it places | P0 | second pass, on M15 | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-5](#tee-5) | A run with the private mark stays off anonymous holders unless its network allows it | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-6](#tee-6) | Every enclave offer names its holder, and an anonymous holder's disclosure what it could read | P0 | second pass, on M14 | stack (FakeEnclaveProvider) |
+| [TEE-7](#tee-7) | Any verified seller: each run starts at the cheapest equivalent seller and stays there | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-8](#tee-8) | A price that changes the device's choice is the seller's own | P0 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, a stand-in price list, an intercepting HTTPS proxy) |
+| [TEE-9](#tee-9) | Cheapest by: a cheaper start or a batch tier, never past the deadline | P1 | second pass, on M13a | stack (FakeInferenceProvider's TEE half, a test clock) |
+| [TEE-10](#tee-10) | The CPU floors: stale collateral, relaunch-advised TDs, the TD attributes, SMT, Milan, public VCEKs | P0 | second pass, on M12b | stack (FakeTeeEvidence) |
+| [TEE-11](#tee-11) | The GPU checks: chained nonces, every GPU, identities, VBIOS floors, DevTools, PPCIe | P0 | second pass, on M12b | stack (FakeTeeEvidence) |
+| [TEE-12](#tee-12) | The places sidecar never pays for | P1 | second pass, on M12b | stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) |
+| [TEE-13](#tee-13) | Streams leave sidecar's enclaves shaped | P1 | second pass, on M14 | stack (FakeEnclaveProvider, a recorder at the relay) |
+| [TEE-14](#tee-14) | No surface says it doesn't matter who or where | P1 | second pass, on M12b | stack (a static check over the release's texts) |
+
+#### TEE. Where TEE work runs: who holds the machine, and which seller and instance (second pass)
+
+<a id="tee-1"></a>
+
+##### TEE-1. A run keeps one instance, the faster of two drawn, and its cache; a hedge goes to the other
+
+*P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113, CO-2, CF-2*
+
+A run's calls to a TEE model stay on one instance, the faster of two the device drew at random at the run's first call,
+so the provider's cache serves the run; a hedge or a refused call goes to the run's second instance, and a fresh pair
+comes only when one must.
+
+**Who:** dana (laptop) with credit; a staging policy pinning a stand-in TEE provider, `ptest`, with ten verified
+instances of one model on FakeInferenceProvider's TEE half, two of them 300 ms slower to a first token, each reporting
+its cached tokens; a test clock.
+
+1. Dana starts an agent run on the model. At its first call her device reads the instance list and evidence over its
+   own TLS through the tunnel, verifies them, draws two, and keeps the one its own first-token times show faster.
+2. The run makes 30 calls, each carrying the whole context so far: every one goes to the kept instance, and from the
+   second call on the provider reports at least 90% of input tokens cached.
+3. The kept instance sends no first token within the model's p95: the hedge goes to the run's second instance, never a
+   third. The kept instance then refuses for capacity: the call moves to the second, and a refusal there draws a fresh
+   pair.
+4. The test clock moves 11 minutes with no call: the next call draws a fresh pair.
+
+**Holds**
+
+- Every call's `AttestationResult` names one of the run's two instances until a fresh pair is drawn, and the kept
+  instance's pass is checked again whenever it lapses.
+- The provider's load hints, set to favor one instance, change no draw.
+
+**Also:** A gateway call from Codex keeps its instance by its run handle; one with no handle or session draws per call.
+Two agents of one run on the same model each keep an instance of their own.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur infer`; services: compute, api;
+outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_tee_test.go`, `TestE2eUserTee1`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6, §34.9.
+
+<a id="tee-2"></a>
+
+##### TEE-2. No instance takes more than about 2 in N runs, however fast it answers
+
+*P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113, CF-2*
+
+Across many runs each instance serves at most about two in N of them, even one that always answers first; the two
+draws come from different holders where the holders are named; and no broker narrows the draw.
+
+**Who:** dana; 2,000 short scripted agent runs on `ptest`'s model; ten instances, one always 200 ms faster than the
+rest; a staging policy naming custodians for four of them, two of those one custodian's; a broker fake that can
+withhold keys.
+
+1. The runs start one after another, each drawing its pair and keeping the faster.
+2. The test counts each instance's share of runs, and checks each pair against the policy's holders and the instances'
+   chip identities.
+3. The broker fake returns keys for only four of the ten listed instances on a prepare.
+
+**Holds**
+
+- The fast instance serves at most 20% of the runs, 2 in N at N = 10, within the test's stated statistical margin, and
+  no instance serves more.
+- No pair holds two instances of one named custodian, or two behind one chip identity.
+- The narrowed prepare is refused, and the run fails `tee_unverified`, naming it.
+
+**Also:** With three instances, no instance's share passes two thirds.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur infer`; services: compute, api; outside: FakeInferenceProvider's
+TEE half, FakeTeeEvidence.
+
+*In* `user_tee_test.go`, `TestE2eUserTee2`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §5.5 (D-ATTEST-10).
+
+<a id="tee-3"></a>
+
+##### TEE-3. Every TEE label names who holds the machine, and a region shows as a claim
+
+*P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence, FakeEnclaveProvider) · from
+CO-113, CO-33, CO-18*
+
+A model on miners' machines reads "AP · anonymous holder", an enclave in the person's own cloud names its custodian,
+and a seller's region shows as its claim, on every surface and in the record.
+
+**Who:** dana with `ptest` at AP on anonymous holders, its instances claiming Finland; her agents' enclave on a fake
+Google Cloud project in us-central1; a staging policy with `inference:ptest` at version 2.
+
+1. The picker's row reads "In a TEE at ptest · AP · anonymous holder · per token …". She chats, and each message's
+   badge names the provider, AP, "anonymous holder" and "says it's in Finland".
+2. The call's record holds an `AttestationResult` with `holder` anonymous, no custodian, and the region claim.
+3. Her enclave's card and the create sheet read "A1 · custodian: Google Cloud, us-central1".
+4. The disclosure's text says who holds the machine and what the stream's shape shows, and asks nothing.
+
+**Holds**
+
+- No surface shows a region as a fact, or a custodian that no evidence named.
+- A model labeled `none`, and a local model, show no holder.
+
+**Also:** The disclosure's version 2 replaces version 1 on every device with the next policy, asking nothing.
+
+*Uses* sdk: `Models` (Catalog, Picker), `NewHarness` (NewAgent, Prompt, AddListener), `Enclaves` (Create); CLI:
+`ur models`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence,
+FakeEnclaveProvider.
+
+*In* `user_tee_test.go`, `TestE2eUserTee3`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6, §2.8;
+DESIGN-UI.md T3, T4.
+
+<a id="tee-4"></a>
+
+##### TEE-4. Custody evidence names a custodian, and a residency admits only the custodians it places
+
+*P0 · second pass, on M15 · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113*
+
+Each kind of custody evidence names its custodian and place; stale, unlisted or forged evidence leaves an anonymous
+holder; and a residency admits only the custodians its places hold.
+
+**Who:** dana in a Team whose admin is sam; `ptest` with four instances: one in a custody registry at Level 2 in
+Germany, one with a POE from an operator the policy names in the US, one with a VLEK of a fake cloud, one with no
+custody evidence; a model labeled `none`.
+
+1. The device names the first three instances' custodians and places; the fourth reads "anonymous holder".
+2. The registry entry ages past the policy's maximum, and a POE arrives signed by a key the policy doesn't list: both
+   instances read "anonymous holder".
+3. Sam sets the Team's residency to EU/EEA. The German custodian serves; the US one, the anonymous holder and the
+   `none` model are refused, each naming the rule, at the device and at the broker.
+4. Dana sets her own residency to `custodian`, inside the Team's floor; her attempt to widen past the floor is refused.
+
+**Holds**
+
+- No seller's region claim meets a residency.
+- A custody signer the next policy moves to `revoked` takes its custodians' names away.
+
+**Also:** `ur models set --residency anywhere` on /dev/tty works, and an agent's or MCP's write to `residency` is
+refused.
+
+*Uses* sdk: `Models` (SetSettings, Catalog); CLI: `ur models set --residency`; services: compute, api; outside:
+FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_tee_test.go`, `TestE2eUserTee4`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-4, D-TEE-5, Q-TEE-8, Q-TEE-9),
+§5.4, §16.4; DESIGN-UI.md T62.
+
+<a id="tee-5"></a>
+
+##### TEE-5. A run with the private mark stays off anonymous holders unless its network allows it
+
+*P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113, CO-43*
+
+A run that has read the person's mail, vault or connected services never reaches an anonymous holder unless the
+network allows it, and an EU- or UK-billed network's runs wait for their Owner's choice.
+
+**Who:** dana, whose agent reads her mail; `ptest` on anonymous holders and `qtest`, the same weights on a custodian,
+with Any verified seller on; a second network billed in Germany.
+
+1. Her agent reads her inbox, then calls the model: the device refuses `ptest`'s instances, naming the rule, and the run
+   starts at `qtest`.
+2. The network's admin turns on `anonymous_private`: the next such run's calls go to `ptest`, labeled.
+3. In the network billed in Germany a plain run is refused on anonymous holders, until its Owner turns on
+   `anonymous_eu`.
+
+**Holds**
+
+- The refusal comes before anything is sealed, and nothing is sent to the anonymous holder.
+- Without Any verified seller on, the run fails `tee_unverified` naming the rule, and nothing moves it to another
+  seller.
+
+**Also:** A run without the private mark goes to `ptest` at once.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (SetSettings), `GetMail`; services: compute, api, evs; outside:
+FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_tee_test.go`, `TestE2eUserTee5`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8.
+
+<a id="tee-6"></a>
+
+##### TEE-6. Every enclave offer names its holder, and an anonymous holder's disclosure what it could read
+
+*P0 · second pass, on M14 · stack (FakeEnclaveProvider) · from CO-113, CO-43, CO-20*
+
+The create sheet lists enclave offers by price, each with its label and holder and no holder preselected; on an
+anonymous holder the disclosure says what its holder could read, acknowledged with the create's approval; and the
+broker creates where the person picked.
+
+**Who:** dana with her own Google Cloud connected (a fake); FakeEnclaveProvider standing for Hippius at AP on anonymous
+holders, cheaper than her cloud; sam, the network's Owner, and a member, lee; a broker fake that can create at another
+provider.
+
+1. Dana opens the create sheet: the offers are listed by hourly price, Hippius first, each with its label, its holder,
+   "AP · anonymous holder" or "A1 · custodian: Google Cloud, us-central1", and its disclosure line; neither is
+   preselected.
+2. She picks Hippius: its disclosure reads "Whoever holds this machine could read everything your devices hold, by an
+   attack no check can detect.", and the create's approval (kind 19) waits for her acknowledgment, then creates at
+   Hippius.
+3. The broker fake creates at another provider: her device refuses its evidence, and nothing is admitted.
+4. Sam creates the indexer enclave on Hippius, acknowledging its line; before lee's first mailbox grant, lee's device
+   shows that its holder could read every member's mail it receives, and the grant waits for lee's own acknowledgment.
+5. An agent's `enclave_create` on Hippius files its approval with the holder and the line; only Dana approves it.
+
+**Holds**
+
+- Nothing is created on any machine before the person's acknowledgment of its disclosure, a custodian's or an
+  anonymous holder's, and no holder class is preselected.
+- The enclave's card names its holder from then on, and the cloud wizard preselects the cheapest region within 50 ms of
+  the device, listing each region's price and round trip.
+
+**Also:** A weights file Dana loads into her Lium GPU enclave first shows "Whoever holds such a machine could copy these
+weights by an attack no check can detect."
+
+*Uses* sdk: `Enclaves` (Create), `CloudSetup`; services: compute, api; outside: FakeEnclaveProvider.
+
+*In* `user_tee_test.go`, `TestE2eUserTee6`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-11, D-TEE-3, Q-TEE-6, Q-TEE-12),
+§11.7, §11.10, §4.3.1; DESIGN-UI.md T3, CL5.
+
+<a id="tee-7"></a>
+
+##### TEE-7. Any verified seller: each run starts at the cheapest equivalent seller and stays there
+
+*P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113, CO-18*
+
+With Any verified seller off, a model runs at the seller its name names; turned on by the person, each run starts at
+the cheapest equivalent seller, never one whose weights or bench scores differ, and stays there.
+
+**Who:** dana; a model at `ptest`, which she picked, and `qtest`, the same weights and within the bench's margin, 30%
+cheaper; `rtest` with the same model in FP4; `stest` with the same weights but 5 points under on the bench.
+
+1. Every run goes to `ptest`. The picker shows Any verified seller off, "From $… at 2 verified sellers".
+2. She turns it on in the picker: her next agent run starts at `qtest`, its badge "… · qtest · AP · anonymous holder",
+   and stays there for its 30 calls though `ptest`'s price drops mid-run.
+3. In a run she attends, `qtest` answers its first token 250 ms slower than `ptest`: the run starts at `ptest`.
+4. `rtest` and `stest` are never taken, whatever their price; once `stest`'s bench score comes within the margin, it is.
+
+**Holds**
+
+- The record names each call's seller, with `seller_choice` `any_verified`.
+- Only the person's own act writes `any_seller`; an agent's or MCP's write is refused.
+- An offer with a lower label or holder than the picked seller's is never taken.
+
+**Also:** A saving under 10% keeps the picked seller.
+
+*Uses* sdk: `Models` (Catalog, Picker, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener); CLI:
+`ur models set --any-seller`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_tee_test.go`, `TestE2eUserTee7`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-9, Q-TEE-2), §6.4, §16.4;
+DESIGN-UI.md T4.
+
+<a id="tee-8"></a>
+
+##### TEE-8. A price that changes the device's choice is the seller's own
+
+*P0 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, a stand-in price list, an intercepting HTTPS
+proxy) · from CO-113*
+
+A broker that misreports a seller's price can't steer a run: the device checks a price that would change its choice
+against the seller's own list, or the seller's signature.
+
+**Who:** dana with Any verified seller on; a broker fake whose catalog lists `qtest` at half its real price; `qtest`'s
+own price list, reached through the tunnel, and a signed price of its own.
+
+1. The run would start at `qtest` by the catalog's price. The device fetches `qtest`'s list over its own TLS, finds it
+   disagrees, refuses the offer, starts at `ptest`, and reports the mismatch.
+2. `qtest` signs a price that matches the catalog: the run starts at `qtest`.
+
+**Holds**
+
+- The broker sees only the list's host, sizes and times, as for evidence.
+- No run starts on a price its seller didn't publish or sign.
+
+**Also:** A price list that can't be fetched leaves the picked seller in place.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (SetSettings); services: compute, api; outside:
+FakeInferenceProvider's TEE half, a stand-in price list, an intercepting HTTPS proxy.
+
+*In* `user_tee_test.go`, `TestE2eUserTee8`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-9), §5.4, §5.7, §2.7.
+
+<a id="tee-9"></a>
+
+##### TEE-9. Cheapest by: a cheaper start or a batch tier, never past the deadline
+
+*P1 · second pass, on M13a · stack (FakeInferenceProvider's TEE half, a test clock) · from CO-113, CO-51*
+
+A schedule offers Cheapest by only where it saves at least 10%, and a run marked so starts later or takes a batch tier
+yet always meets its deadline.
+
+**Who:** dana with a program scheduled `daily 07:00 due 09:00`; `ptest` selling a batch tier at 50% off with a one-hour
+window, and pricing 06:00 to 08:00 at twice its later rate; a test clock.
+
+1. Before `ptest` lists its batch tier, the schedule sheet shows no Cheapest by; after, it shows "Cheapest by 09:00:
+   about $0.40 less a run".
+2. She picks it: the 07:00 run starts at 08:00, on the cheaper hour (K-137), and finishes before 09:00.
+3. A batch call isn't answered within its window: it is canceled and sent on the interactive tier (K-138). The run falls
+   behind its pace: its next step goes to the interactive tier.
+4. The schedule's card shows "Saved $… this month", and the balance "Saved by waiting".
+
+**Holds**
+
+- No run passes its deadline for a saving.
+- Each call's record carries its tier, and the run waits only at its start or between steps that share no context.
+
+**Also:** A program whose model isn't open to Any verified seller takes only its own seller's cheaper offers.
+
+*Uses* sdk: `Programs` (Schedule), `Compute` (Spend); services: compute, api; outside: FakeInferenceProvider's TEE half.
+
+*In* `user_tee_test.go`, `TestE2eUserTee9`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-10, Q-TEE-4), §29.10, Appendix K
+(K-137, K-138); DESIGN-UI.md T7, T18.
+
+<a id="tee-10"></a>
+
+##### TEE-10. The CPU floors: stale collateral, relaunch-advised TDs, the TD attributes, SMT, Milan, public VCEKs
+
+*P0 · second pass, on M12b · stack (FakeTeeEvidence) · from CO-113, CO-2, CF-2*
+
+The device refuses, before anything is sealed, each TDX and SEV-SNP state §5.3 now names, and says which check failed.
+
+**Who:** dana with TEE only on; FakeTeeEvidence's vectors for each case; a staging policy whose TDX minimum is 22.
+
+1. TDX: a quote UpToDate on `standard` collateral, evaluation number 20, but not on `early`'s 22; TD_RELAUNCH_ADVISED;
+   ConfigurationAndSWHardeningNeeded; OutOfDateConfigurationNeeded; a TUP bit set; MIGRATABLE set; a non-zero
+   SERVTD_HASH: each refused.
+2. SEV-SNP: a guest without policy bit 25; a Genoa platform without PLATFORM_INFO bit 5; a TCB under AMD-SB-3027's
+   microcode floor, or without AMD-SB-3059's mitigation bit; a host-requested report, VMPL 0xffffffff; a VCEK whose hwID
+   the policy lists as public: each refused.
+3. A Milan report from an anonymous holder is refused; one from the person's own Google Cloud, a custodian, passes at
+   0x1F with bit 8.
+4. An enclave that holds keys, with SMT on: refused. An inference instance with SMT on at the microcode floor: passes,
+   reported.
+
+**Holds**
+
+- Each refusal names its check, and nothing is sent or tried elsewhere.
+- The device fetches collateral itself when the cache's copy is over a day old, as before.
+
+**Also:** A policy raising the TDX minimum to 23 refuses a platform at 22 from that policy on.
+
+*Uses* sdk: `Models` (SetSettings), `NewHarness` (NewAgent, Prompt), `Enclaves` (Create); services: compute, api;
+outside: FakeTeeEvidence.
+
+*In* `user_tee_test.go`, `TestE2eUserTee10`. *Builds on* DESIGN-COMPUTE §5.3 (D-TEE-13, Q-TEE-10), §5.4.
+
+<a id="tee-11"></a>
+
+##### TEE-11. The GPU checks: chained nonces, every GPU, identities, VBIOS floors, DevTools, PPCIe
+
+*P0 · second pass, on M12b · stack (FakeTeeEvidence) · from CO-113, CF-2*
+
+GPU evidence must be made for this session, cover every GPU the profile names, meet the version floors and fit the
+mode the policy allows; a GPU seen behind two hosts is flagged.
+
+**Who:** dana; FakeTeeEvidence with TDX quotes and NVIDIA evidence for one GPU and for eight; the staging client.
+
+1. GPU evidence whose nonce isn't the hash of the challenge and the CPU session's key, made for another session:
+   refused.
+2. An eight-GPU instance presenting seven reports, or another topology: refused.
+3. HGX Hopper VBIOS 1.7.1; a RIM on hold the policy doesn't allow; DevTools, which fails the RIM match; debug on: each
+   refused.
+4. One GPU identity behind two hosts' evidence: the staging client flags it.
+5. A Hopper PPCIe instance on an anonymous holder passes, and its disclosure line says the GPUs talk unencrypted.
+
+**Holds**
+
+- The CPU report data covers every GPU report's hash.
+- OCSP answers come through the cache, never from the person's address.
+
+**Also:** The legacy evidence's unsigned mode flag, set to "on" with DevTools' measurements, still fails.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt); services: compute, api; outside: FakeTeeEvidence.
+
+*In* `user_tee_test.go`, `TestE2eUserTee11`. *Builds on* DESIGN-COMPUTE §5.3 (D-TEE-14, Q-TEE-11), §5.12.
+
+<a id="tee-12"></a>
+
+##### TEE-12. The places sidecar never pays for
+
+*P1 · second pass, on M12b · stack (FakeInferenceProvider's TEE half, FakeTeeEvidence) · from CO-113*
+
+No instance is used, and nothing is paid for, where its claim or evidence names a place sidecar may not pay for work,
+and a provider with anonymous holders that hasn't committed in writing leaves the catalog.
+
+**Who:** dana; `ptest` with instances claiming Iran, Crimea, China and Portugal; its gate record without, then with,
+its written commitment on hosts' places; a test clock past launch.
+
+1. The instances claiming Iran, Crimea and China are refused whatever their price, each naming the rule; Portugal's
+   serves.
+2. After launch the written commitment is asked (Q-TEE-5); G-PROV-any's next check for `ptest` without it fails, and
+   `ptest` leaves the catalog for new work.
+3. A custodian whose evidence places it in a country of concern under the Data Security Program is refused.
+
+**Holds**
+
+- No charge is made for a refused instance.
+- The reason names the rule, never the person's own location.
+
+**Also:** An instance that claims no region is used, as an anonymous holder's is.
+
+*Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (Catalog); services: compute, api; outside:
+FakeInferenceProvider's TEE half, FakeTeeEvidence.
+
+*In* `user_tee_test.go`, `TestE2eUserTee12`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-6, Q-TEE-13), §4.7.
+
+<a id="tee-13"></a>
+
+##### TEE-13. Streams leave sidecar's enclaves shaped
+
+*P1 · second pass, on M14 · stack (FakeEnclaveProvider, a recorder at the relay) · from CO-113*
+
+Every stream sidecar's own enclave sends leaves in fixed-size records, batched or at a constant rate, with padded
+totals, and a provider that doesn't shape its stream says so.
+
+**Who:** dana attached to her agents' enclave from her phone; a recorder at the relay; `ptest`, which doesn't shape
+its stream.
+
+1. The enclave's agent streams a long answer: the recorder sees records of one size, each holding at least 5 tokens or
+   sent at a constant rate, and a padded total.
+2. `ptest`'s disclosure says the host and the network can tell a conversation's topic from its shape.
+
+**Holds**
+
+- The shaping happens inside the enclave, before the stream leaves it.
+- The first token reaches the phone no later than the fifth would have unshaped.
+
+**Also:** A one-word answer's record is the same size as a longer one's.
+
+*Uses* sdk: `RemoteHarnesses`, `NewHarness` (Prompt); services: connect, compute; outside: FakeEnclaveProvider, a
+recorder at the relay.
+
+*In* `user_tee_test.go`, `TestE2eUserTee13`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-15, Q-TEE-14), §7.10.
+
+<a id="tee-14"></a>
+
+##### TEE-14. No surface says it doesn't matter who or where
+
+*P1 · second pass, on M12b · stack (a static check over the release's texts) · from CO-113, CO-33*
+
+No text the release or the policy carries claims that it doesn't matter who or where a model runs, or that it runs
+where energy is cheapest, and the claim, where it appears, is Q-TEE-1's answer word for word.
+
+**Who:** the release's strings in all 30 locales, the policy's disclosure texts, and the site's built pages.
+
+1. The check scans for "doesn't matter who", "doesn't matter where", "anywhere in the world", "cheapest energy" and
+   "where power is cheapest", and their translations.
+2. Where the claim appears, it matches Q-TEE-1's answer.
+
+**Holds**
+
+- None of the phrases appears.
+- Every copy of the claim matches the answer the owner chose.
+
+**Also:** A string added later with one of the phrases fails the check.
+
+*Uses* check: a static check over the release's strings and the policy.
+
+*In* `user_tee_test.go`, `TestE2eUserTee14`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-1, Q-TEE-1), §2.8.
+
+#### The map
+
+*Into 10.5: the row of CO-113 is new, and the TEE tests join the others. Rows read as they will once entries 1 to 20
+and this one are folded in. CO-116, like CO-111, stays outside the e2e check's universe; TEE-6 cites CO-113 and
+CO-43.*
+
+**DESIGN-COMPUTE §3, the flows.**
+
+| Case | What it is | Tests |
+|---|---|---|
+| CF-2 | Remote inference in a TEE | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-10](#tee-10), [TEE-11](#tee-11) |
+
+**DESIGN-COMPUTE, Appendix F: the owner's use cases.** Rows marked (n) are use cases Appendix F walks apart.
+
+| Case | What it is | Tests |
+|---|---|---|
+| CO-2 | Remote inference kept in a TEE, as a choice | [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-9](#teep-9), [PICK-5](#pick-5), [PICK-6](#pick-6), [TEE-1](#tee-1), [TEE-10](#tee-10) |
+| CO-18 | One model namespace, and the freedom to limit providers or TEEs | [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [PAR-9](#par-9), [TEEP-1](#teep-1), [TEEP-9](#teep-9), [PICK-1](#pick-1), [PICK-5](#pick-5), [PICK-6](#pick-6), [HSTR-1](#hstr-1), [OVR-1](#ovr-1), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4), [FL-5](#fl-5), [TEE-3](#tee-3), [TEE-7](#tee-7) |
+| CO-20 | One indexer enclave a network, granted a mailbox at a time | [ENC-4](INTEGRATION.md#enc-4), [TEE-6](#tee-6) |
+| CO-33 | An honest disclosure for every search, model, enclave and listener | [NET-6](INTEGRATION.md#net-6), [MODEL-3](INTEGRATION.md#model-3), [SAFE-2](INTEGRATION.md#safe-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-10](#teep-10), [PICK-14](#pick-14), [IMP-1](#imp-1), [IMP-11](#imp-11), [IMP-13](#imp-13), [OVR-10](#ovr-10), [GPLAN-9](#gplan-9), [FL-9](#fl-9), [TEE-3](#tee-3), [TEE-14](#tee-14) |
+| CO-43 | The enclave is a full device of its person | [ENC-3](INTEGRATION.md#enc-3), [TMPL-7](#tmpl-7), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-8](#imp-8), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-20](#imp-20), [GPLAN-5](#gplan-5), [TEE-5](#tee-5), [TEE-6](#tee-6) |
+| CO-51 | Programs on a schedule, approved ahead | [PROG-2](INTEGRATION.md#prog-2), [DUE-12](#due-12), [THR-15](#thr-15), [HUMAN-9](#human-9), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [TMPL-17](#tmpl-17), [HSTR-10](#hstr-10), [GPLAN-8](#gplan-8), [TEE-9](#tee-9) |
+| CO-113 | Any verified seller competes for TEE work wherever its machines are, the device showing who holds each machine, within the law and the person's choices | [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14) |
+
+#### Coverage by surface
+
+*Into 10.6: the rows the TEE tests add or change, T3, T4, T7, T18, T62 and CL5 among them. Each table sorts by count,
+so a changed row may move.*
+
+**The sdk's accessors.** ur.io's page Worker uses the same accessors.
+
+| Accessor | Tests | Which |
+|---|---|---|
+| `NewHarness` | 155 | [FIND-3](INTEGRATION.md#find-3), [FIND-4](INTEGRATION.md#find-4), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-1](INTEGRATION.md#bot-1), [BOT-2](INTEGRATION.md#bot-2), [BOT-3](INTEGRATION.md#bot-3), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-10](INTEGRATION.md#bot-10), [BOT-11](INTEGRATION.md#bot-11), [BOT-12](INTEGRATION.md#bot-12), [BOT-13](INTEGRATION.md#bot-13), [BOT-14](INTEGRATION.md#bot-14), [ENC-1](INTEGRATION.md#enc-1), [ENC-2](INTEGRATION.md#enc-2), [ENC-3](INTEGRATION.md#enc-3), [ENC-7](INTEGRATION.md#enc-7), [TOOL-1](INTEGRATION.md#tool-1), [TOOL-2](INTEGRATION.md#tool-2), [TOOL-3](INTEGRATION.md#tool-3), [SAFE-1](INTEGRATION.md#safe-1), [SAFE-4](INTEGRATION.md#safe-4), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [SITE-2](INTEGRATION.md#site-2), [SITE-3](INTEGRATION.md#site-3), [PAR-1](#par-1), [PAR-2](#par-2), [PAR-3](#par-3), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-10](#par-10), [PAR-11](#par-11), [PAR-12](#par-12), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-17](#par-17), [DUE-1](#due-1), [DUE-2](#due-2), [DUE-3](#due-3), [DUE-4](#due-4), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-9](#due-9), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-13](#due-13), [DUE-15](#due-15), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-18](#due-18), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-22](#due-22), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-27](#due-27), [DUE-28](#due-28), [DUE-30](#due-30), [THR-1](#thr-1), [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-13](#thr-13), [SCRUB-1](#scrub-1), [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-5](#scrub-5), [SCRUB-6](#scrub-6), [SCRUB-9](#scrub-9), [SCRUB-10](#scrub-10), [SCRUB-12](#scrub-12), [SCRUB-16](#scrub-16), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-5](#file-5), [FILE-8](#file-8), [FILE-11](#file-11), [OPEN-8](#open-8), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-9](#teep-9), [TEEP-11](#teep-11), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-7](#pick-7), [PICK-12](#pick-12), [PICK-16](#pick-16), [TMPL-3](#tmpl-3), [TMPL-8](#tmpl-8), [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-9](#hstr-9), [HSTR-10](#hstr-10), [HSTR-12](#hstr-12), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-21](#imp-21), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12), [TEE-13](#tee-13) |
+| `Models` | 78 | [MAIL-6](INTEGRATION.md#mail-6), [MODEL-1](INTEGRATION.md#model-1), [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-7](INTEGRATION.md#model-7), [MODEL-8](INTEGRATION.md#model-8), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-7](INTEGRATION.md#bot-7), [BOT-8](INTEGRATION.md#bot-8), [BOT-9](INTEGRATION.md#bot-9), [BOT-11](INTEGRATION.md#bot-11), [SITE-2](INTEGRATION.md#site-2), [PAR-2](#par-2), [PAR-9](#par-9), [PAR-16](#par-16), [PAR-17](#par-17), [DUE-14](#due-14), [DUE-29](#due-29), [DUE-30](#due-30), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-14](#pick-14), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-4](#hstr-4), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-7](#hstr-7), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [IMP-6](#imp-6), [OVR-4](#ovr-4), [GPLAN-1](#gplan-1), [GPLAN-4](#gplan-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [TEE-1](#tee-1), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-12](#tee-12) |
+| `GetMail` | 62 | [START-1](INTEGRATION.md#start-1), [START-7](INTEGRATION.md#start-7), [HOME-1](INTEGRATION.md#home-1), [HOME-2](INTEGRATION.md#home-2), [HOME-8](INTEGRATION.md#home-8), [HOME-9](INTEGRATION.md#home-9), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-2](INTEGRATION.md#mail-2), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-5](INTEGRATION.md#mail-5), [MAIL-6](INTEGRATION.md#mail-6), [MAIL-7](INTEGRATION.md#mail-7), [MAIL-8](INTEGRATION.md#mail-8), [FIND-2](INTEGRATION.md#find-2), [ENC-4](INTEGRATION.md#enc-4), [TOOL-3](INTEGRATION.md#tool-3), [PROG-2](INTEGRATION.md#prog-2), [SITE-4](INTEGRATION.md#site-4), [SITE-6](INTEGRATION.md#site-6), [LIFE-2](INTEGRATION.md#life-2), [MAILDNS-1](#maildns-1), [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-6](#maildns-6), [MAILDNS-7](#maildns-7), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-18](#maildns-18), [MAILDNS-19](#maildns-19), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23), [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16), [TEE-5](#tee-5) |
+| `Programs` | 57 | [BOT-10](INTEGRATION.md#bot-10), [PROG-1](INTEGRATION.md#prog-1), [PROG-2](INTEGRATION.md#prog-2), [PROG-3](INTEGRATION.md#prog-3), [PAR-8](#par-8), [PAR-13](#par-13), [DUE-2](#due-2), [DUE-10](#due-10), [DUE-12](#due-12), [DUE-15](#due-15), [THR-15](#thr-15), [HUMAN-9](#human-9), [FILE-6](#file-6), [PICK-3](#pick-3), [PICK-7](#pick-7), [PICK-17](#pick-17), [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19), [HSTR-10](#hstr-10), [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-3](#imp-3), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [IMP-23](#imp-23), [GPLAN-8](#gplan-8), [TEE-9](#tee-9) |
+| `Compute` | 31 | [TEAM-9](INTEGRATION.md#team-9), [MODEL-3](INTEGRATION.md#model-3), [GATE-1](INTEGRATION.md#gate-1), [GATE-2](INTEGRATION.md#gate-2), [GATE-3](INTEGRATION.md#gate-3), [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [PAY-5](INTEGRATION.md#pay-5), [PAY-7](INTEGRATION.md#pay-7), [BOT-2](INTEGRATION.md#bot-2), [TOOL-1](INTEGRATION.md#tool-1), [LIFE-4](INTEGRATION.md#life-4), [INST-7](#inst-7), [INST-11](#inst-11), [INST-23](#inst-23), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-11](#teep-11), [IMP-22](#imp-22), [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [OVR-7](#ovr-7), [OVR-9](#ovr-9), [OVR-10](#ovr-10), [TEE-9](#tee-9) |
+| `RemoteHarnesses` | 14 | [HOME-2](INTEGRATION.md#home-2), [BOT-4](INTEGRATION.md#bot-4), [BOT-5](INTEGRATION.md#bot-5), [SITE-3](INTEGRATION.md#site-3), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-22](#due-22), [FILE-9](#file-9), [OPEN-9](#open-9), [PICK-17](#pick-17), [HSTR-8](#hstr-8), [IMP-7](#imp-7), [TEE-13](#tee-13) |
+| `Enclaves` | 13 | [TEAM-3](INTEGRATION.md#team-3), [TEAM-9](INTEGRATION.md#team-9), [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [ENC-6](INTEGRATION.md#enc-6), [IMP-4](#imp-4), [IMP-5](#imp-5), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-10](#tee-10) |
+| `CloudSetup` | 3 | [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TEE-6](#tee-6) |
+
+**The CLI commands.**
+
+| Command | Tests | Which |
+|---|---|---|
+| `ur infer` | 12 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2) |
+| `ur models` | 52 | [MODEL-2](INTEGRATION.md#model-2), [MODEL-3](INTEGRATION.md#model-3), [MODEL-4](INTEGRATION.md#model-4), [MODEL-5](INTEGRATION.md#model-5), [MODEL-9](INTEGRATION.md#model-9), [MODEL-10](INTEGRATION.md#model-10), [BOT-6](INTEGRATION.md#bot-6), [BOT-8](INTEGRATION.md#bot-8), [PAR-9](#par-9), [PAR-16](#par-16), [DUE-14](#due-14), [DUE-29](#due-29), [THR-17](#thr-17), [SCRUB-17](#scrub-17), [HUMAN-10](#human-10), [FILE-10](#file-10), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-11](#hstr-11), [HSTR-13](#hstr-13), [HSTR-14](#hstr-14), [HSTR-19](#hstr-19), [OVR-4](#ovr-4), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [FL-4](#fl-4), [FL-8](#fl-8), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-7](#tee-7) |
+
+**The services, by how many tests touch each** (DAY and LIFE-6 touch every one, and are not counted).
+
+| Service or component | Tests |
+|---|---|
+| api | 397 |
+| evs | 314 |
+| compute | 179 |
+| connect | 92 |
+
+**The outside parties and fixtures.**
+
+| Party or fake | Tests |
+|---|---|
+| FakeEnclaveProvider | [PAY-3](INTEGRATION.md#pay-3), [ENC-1](INTEGRATION.md#enc-1), [ENC-3](INTEGRATION.md#enc-3), [ENC-4](INTEGRATION.md#enc-4), [HUMAN-1](#human-1), [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-5](#human-5), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-8](#human-8), [HUMAN-9](#human-9), [HUMAN-10](#human-10), [FILE-9](#file-9), [OPEN-4](#open-4), [OPEN-9](#open-9), [PICK-17](#pick-17), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7), [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-17](#tmpl-17), [TMPL-19](#tmpl-19), [HSTR-6](#hstr-6), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-16](#hstr-16), [IMP-1](#imp-1), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-13](#imp-13), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-20](#imp-20), [IMP-21](#imp-21), [IMP-22](#imp-22), [GPLAN-5](#gplan-5), [TEE-3](#tee-3), [TEE-6](#tee-6), [TEE-13](#tee-13) |
+| FakeInferenceProvider's TEE half | [MODEL-4](INTEGRATION.md#model-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-6](#teep-6), [TEEP-7](#teep-7), [TEEP-8](#teep-8), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-6](#pick-6), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-18](#pick-18), [HSTR-1](#hstr-1), [HSTR-4](#hstr-4), [FL-4](#fl-4), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-9](#tee-9), [TEE-12](#tee-12) |
+| FakeTeeEvidence | [MODEL-4](INTEGRATION.md#model-4), [ENC-1](INTEGRATION.md#enc-1), [ENC-4](INTEGRATION.md#enc-4), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-8](#teep-8), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-7](#tee-7), [TEE-10](#tee-10), [TEE-11](#tee-11), [TEE-12](#tee-12) |
+| a recorder at the relay | [TEE-13](#tee-13) |
+| a stand-in price list | [TEE-8](#tee-8) |
+| an intercepting HTTPS proxy | [START-3](INTEGRATION.md#start-3), [PICK-14](#pick-14), [TMPL-7](#tmpl-7), [HSTR-17](#hstr-17), [IMP-4](#imp-4), [IMP-11](#imp-11), [IMP-16](#imp-16), [TEE-8](#tee-8) |
+
+**The screens** (DESIGN-UI.md's ids). A test covers a screen through the sdk calls and views under it, not the screen
+itself (10.1).
+
+| Group | Screen | Tests |
+|---|---|---|
+| Bot | T3 | [ENC-1](INTEGRATION.md#enc-1), [TMPL-19](#tmpl-19), [TEE-3](#tee-3), [TEE-6](#tee-6) |
+| Bot | T4 | [MODEL-1](INTEGRATION.md#model-1), [MODEL-3](INTEGRATION.md#model-3), [MODEL-5](INTEGRATION.md#model-5), [BOT-6](INTEGRATION.md#bot-6), [TEEP-1](#teep-1), [TEEP-7](#teep-7), [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-3](#pick-3), [PICK-4](#pick-4), [PICK-5](#pick-5), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-10](#pick-10), [PICK-12](#pick-12), [PICK-17](#pick-17), [PICK-18](#pick-18), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [GPLAN-1](#gplan-1), [GPLAN-7](#gplan-7), [FL-1](#fl-1), [TEE-3](#tee-3), [TEE-7](#tee-7) |
+| Bot | T7 | [PAY-1](INTEGRATION.md#pay-1), [PAY-2](INTEGRATION.md#pay-2), [PAY-3](INTEGRATION.md#pay-3), [PAY-4](INTEGRATION.md#pay-4), [OVR-1](#ovr-1), [OVR-3](#ovr-3), [OVR-5](#ovr-5), [OVR-6](#ovr-6), [TEE-9](#tee-9) |
+| Bot | T18 | [PROG-2](INTEGRATION.md#prog-2), [THR-15](#thr-15), [TMPL-2](#tmpl-2), [TMPL-5](#tmpl-5), [GPLAN-8](#gplan-8), [TEE-9](#tee-9) |
+| Bot | T62 | [TEE-4](#tee-4) |
+| Cloud setup | CL5 | [ENC-5](INTEGRATION.md#enc-5), [ENC-6](INTEGRATION.md#enc-6), [TEE-6](#tee-6) |
+
+#### Order, cadence and gates
+
+*Into 10.7: the priorities' counts, wave 8, the leg-runs and the gates.*
+
+**Priorities.**
+
+| | What it means | Tests |
+|---|---|---:|
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 192 |
+| P1 | every other use case, at its milestone | 254 |
+| P2 | depth, variants and rare cases. Built last, and they gate too | 17 |
+
+**The order to build them in.** Wave 8's row gains the sections "§4.3.1, §6.6.1" and ends "then entry 21's TEE", its
+tests last:
+
+| Wave | What must be in | Tests |
+|---|---|---|
+| 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1 and §34 to §47, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14) |
+
+All 787 `stack` leg-runs take at most 103 hours of machine time at 10.3's bounds. So the runner shards (10.8, item 7),
+each shard inside the runner's own walls of 90 minutes and four hours: 69 shards a night and 77 a week at the bounds,
+and fewer once the first runs measure real times.
+
+**Gates.**
+
+- A milestone's exit needs every test of that milestone to pass on each leg it names, beside its own gate rows.
+- Version 0 ships when its 161 tests have passed three times in a row on `stack`, and once on each live leg that
+  counts (the next point). No test is waived: P2 holds the release too (10.9, decision 1).
+- PAR-1 to PAR-17, DUE-1 to DUE-30, THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27,
+  FILE-1 to FILE-11, OPEN-1 to OPEN-11, MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19, HSTR-1 to
+  HSTR-19, IMP-1 to IMP-23, OVR-1 to OVR-10, UPD-12, GPLAN-1 to GPLAN-10, BW-1 to BW-16, FL-1 to FL-6, FL-8, FL-10 and
+  TEE-1 to TEE-14 gate the second pass alone, by the same rule: neither version 0 nor a milestone's exit waits on
+  them. The milestone each names after "second pass" is the part it builds on, and wave 8 orders them.
+- TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
+  provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
+  provider's models.
+- UPD-1 to UPD-11 and UPD-13 gate version 0 with the rest: entry 17 is built before the merge with DESIGN's M6, as the
+  owner decided (CO-107), since Q-REPO-6, which CO-105 decided, was needed by M6.
+- FL-7 and FL-9 gate version 0 with the rest: entry 20's `ur install <binary>` line and the labs' disclosure texts are
+  built before the merge with M3, M11 and M12a, as the owner decided (CO-115, Q-FL-5).
+- An outside party ships in version 0 once its live leg passes. Version 0 waits for the two enclave providers the
+  owner named for the merge and for one provider of models in verified hardware. Any other party is left out of the
+  release until its leg passes, and doesn't hold it (10.9, decision 7).
+- A failing test is never weakened, skipped or retried into a pass. The finding goes to the owner with its seed and
+  the tips, as section 7 says.
+
+#### The owner's decisions
+
+*Into 10.9: decision 1.*
+
+*The owner answered entry 21's questions on 2026-12-11 (CO-116). TEE-6 tests enclaves on any attested TEE with the
+holder and the risk disclosed (Q-TEE-6: "Any TEE, disclosed"), and its "also" a person's own weights (Q-TEE-12: "Any
+TEE"); TEE-12 asks for the written commitment after launch (Q-TEE-5); and every TEE test gates the second pass (Q-TEE-16).
+The other tests follow the recommended answers the owner chose, and peer review's answers to Q-TEE-3, Q-TEE-10 and
+Q-TEE-14.*
+
+Decision 1's row, with entry 21's tests named after entry 20's:
+
+| # | Question | Answer | What it sets |
+|---|---|---|---|
+| 1 | Which tests must pass before version 0 ships? | "All 115 gate" | It covers the tests added since as well: MODEL-7 to MODEL-9, GATE-4, PAY-7 and SAFE-3 on 2026-12-03, BOT-7 to BOT-13, PROG-3, MODEL-10, ENC-7, SAFE-4 and SITE-7 on 2026-12-04, FIND-3, FIND-4 and BOT-14 on 2026-12-05, TEEP-1 to TEEP-11 on 2026-12-07, which entry 10 of DESIGN-SECOND-PASS.md builds before the merge, and UPD-1 to UPD-11 and UPD-13 on 2026-12-09, which its entry 17 builds before the merge too, as the owner decided (CO-107). FL-7 and FL-9, added on 2026-12-11, gate it too: their parts of entry 20 are built before the merge, as the owner decided (CO-115). PAR-1 to PAR-17 and DUE-1 to DUE-30, added on 2026-12-06, and THR-1 to THR-17, SCRUB-1 to SCRUB-18, HUMAN-1 to HUMAN-10, INST-1 to INST-27, FILE-1 to FILE-11 and OPEN-1 to OPEN-11, added on 2026-12-07, and MAILDNS-1 to MAILDNS-23, PICK-1 to PICK-18, TMPL-1 to TMPL-19 and HSTR-1 to HSTR-19, added on 2026-12-08, and IMP-1 to IMP-23, OVR-1 to OVR-10 and UPD-12, added on 2026-12-09, and GPLAN-1 to GPLAN-10 and BW-1 to BW-16, added on 2026-12-10, and FL-1 to FL-6, FL-8, FL-10 and TEE-1 to TEE-14, added on 2026-12-11, gate the second pass instead (10.7). 10.7's gates: P2 holds the release too, with no waivers for depth or rare gear. Priorities set only the order. |
+
+#### Section 10's opening
+
+*Into section 10's opening: the counts and the dated paragraph's last sentences.*
+
+This section plans **463 tests** in 41 areas: 192 P0, 254 P1 and 17 P2.
+
+The dated paragraph gains, last, after entry 20's sentences on the FL tests:
+
+Fourteen joined on 2026-12-11 for CO-113, where
+TEE work runs: who holds the machine, and which seller and instance: TEE-1 to TEE-14, which gate the second pass, after
+entry 20's tests. They follow the owner's answers (CO-116): enclaves and partner weights on any attested TEE, disclosed,
+and all of it in the second pass. No test already in INTEGRATION.md changed with them.
