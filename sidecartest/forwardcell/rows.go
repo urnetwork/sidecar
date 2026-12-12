@@ -138,7 +138,7 @@ func Genesis(networkId []byte, configRepoId []byte, timeMs int64) *bridge.Genesi
 		ConfigRepoId:           configRepoId,
 		OwnerMemberId:          MemberId(0),
 		OwnerSidecarId:         SidecarId(0),
-		OwnerIdentityPublicKey: IdentityKey(0).Public().(ed25519.PublicKey),
+		OwnerIdentityPublicKey: signingKeyOf(IdentityKey(0)).PublicKey(),
 		TimeMs:                 timeMs,
 	}
 }
@@ -178,8 +178,8 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 			ConfirmSigner:     owner,
 			ConfirmedAt:       at,
 			LiveSince:         at,
-			IdentityKeySha256: rowsKeyHash(IdentityKey(i).Public().(ed25519.PublicKey)),
-			IdentityAlg:       "ed25519",
+			IdentityKeySha256: rowsKeyHash(signingKeyOf(IdentityKey(i)).PublicKey()),
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          MemberId(memberIndex),
 			AdmittedTimeMs:    settings.AdmittedTimeMs + int64(i),
 			Confirmations:     []*bridge.ConfirmationRow{{Signer: owner, At: at}},
@@ -227,9 +227,10 @@ func Rows(deviceCount int, settings *RowsSettings) (*bridge.ProjectionRows, erro
 	return rows, nil
 }
 
-// The seam key of an identity key still held as an ed25519.PrivateKey; byte-identical to signing with key.
+// The seam key of an identity key held as an ed25519.PrivateKey: the double key of key.Seed() (§6.9; owner decision
+// 821), its signatures deterministic, whose PublicKey is the identity key a row hashes and a Genesis carries.
 func signingKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
-	seamKey, err := bridge.SigningKeyFromSeed(key.Seed())
+	seamKey, err := bridge.TestSigningKeyFromSeed(key.Seed())
 	if err != nil {
 		panic(err)
 	}

@@ -55,7 +55,7 @@ func TestRecordWriterBacksOffALogItCannotReach(t *testing.T) {
 		pin:       &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{0x07}, 32)},
 		writerId:  writerId,
 		logId:     logId,
-		publicKey: key.Public().(ed25519.PublicKey),
+		publicKey: testIdentityPublicKey(key),
 	}
 	var auth RecordAuthView = admitted
 	clock := &testRecordStillClock{now: time.UnixMilli(1762387200000)}

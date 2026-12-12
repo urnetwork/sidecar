@@ -787,6 +787,7 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 	partCount := push.GetPartCount()
 	check := newEvsMirrorRecordCheck(statement.Statement, int(partCount)+1, mirror.client.format2Reader() != nil)
 	check.spool = spool
+	check.scanPathTail = mirror.store.migrationReplay
 	// The replies, staged records and spooled changes share the budget.
 	staging := NewBlobWriter(mirror.client.args.Store, budget)
 	defer staging.Abort()
@@ -934,6 +935,8 @@ type evsMirrorRecordCheck struct {
 	recordErr error
 	sealErr   error
 	spool     *evsChangeSpool
+	// Migration replays the original payload and needs no list of its checked tail moves.
+	scanPathTail bool
 }
 
 // The checks over a push's recordCount records, part 0 first.
@@ -965,7 +968,7 @@ func (self *evsMirrorRecordCheck) add(recordBytes []byte) {
 			return
 		}
 		if self.recordCount == 1 {
-			self.checked, self.recordErr = evsMirrorCheckOnePart(self.statement, record, tail, self.format2)
+			self.checked, self.recordErr = self.checkOnePart(record, tail)
 			return
 		}
 		if record.Type != protocol.EvsBatchRecordType_EVS_BATCH_SEAL {
@@ -1015,7 +1018,8 @@ func (self *evsMirrorRecordCheck) finish() (*EvsCheckedPayload, error) {
 
 // A one-part push's record held to its statement: a push or reseed record holding the statement and its payload, the
 // payload checked as evs keeps it, and with format2 as stored, its staged tail matched to the push's staged segments.
-func evsMirrorCheckOnePart(statement *EvsStatement, first *EvsBatchRecord, tail *EvsBatchRecordTail, format2 bool) (*EvsCheckedPayload, error) {
+func (self *evsMirrorRecordCheck) checkOnePart(first *EvsBatchRecord, tail *EvsBatchRecordTail) (*EvsCheckedPayload, error) {
+	statement := self.statement
 	if first.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && first.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED {
 		return nil, fmt.Errorf("%w: a one-part push's record of type %d", ErrEvsMirrorRecordInvalid, first.Type)
 	}
@@ -1023,11 +1027,15 @@ func evsMirrorCheckOnePart(statement *EvsStatement, first *EvsBatchRecord, tail 
 	if err != nil || !bytes.Equal(statementBytes, statement.Bytes) {
 		return nil, ErrEvsMirrorRecordInvalid
 	}
-	if !format2 {
+	var checked *EvsCheckedPayload
+	if self.scanPathTail && statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
+		checked, _, err = EvsCheckMappedRecordPayload(statement, payload, self.format2)
+	} else if self.format2 {
+		checked, err = EvsCheckStoredPayload(statement, payload)
+	} else {
 		// as evs keeps it, with no slot body: the mirror takes slots from slot reads (QD-806)
 		return EvsCheckRecordPayload(statement, payload)
 	}
-	checked, err := EvsCheckStoredPayload(statement, payload)
 	if err != nil {
 		return nil, err
 	}

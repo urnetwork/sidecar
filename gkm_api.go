@@ -1042,7 +1042,7 @@ func (self *GkmApi) Group(ctx context.Context, repoId Id, groupId Id) (*protocol
 		return nil, err
 	}
 	reply := &protocol.GkmGroupReply{}
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}", method: http.MethodGet, path: gkmGroupPath(groupId, ""), scopes: scopes, retry: true}
+	call := &gkmCall{route: "GET /gkm/groups/{group_id}", method: http.MethodGet, path: gkmGroupPath(groupId, ""), scopes: scopes, retry: true, replyMaxByteCount: self.settings.GroupReplyMaxByteCount}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
@@ -1061,6 +1061,31 @@ func (self *GkmApi) Forms(ctx context.Context, repoId Id) (*protocol.GkmFormsRep
 		return nil, err
 	}
 	return reply, nil
+}
+
+// Reads only the last form on the ordinary forms route. Historical objects may exceed
+// the current signed-statement limit. An empty list means the repo has no group.
+func (self *GkmApi) LatestGroupForm(ctx context.Context, repoId Id) (*bridge.Signed, error) {
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
+	if err != nil {
+		return nil, err
+	}
+	call := &gkmCall{
+		route: "GET /gkm/repos/{repo_id}/forms", method: http.MethodGet,
+		path: "/gkm/repos/" + gkmUrlId(repoId) + "/forms?latest=1", scopes: scopes,
+		replyMaxByteCount: self.settings.GroupReplyMaxByteCount, retry: true,
+	}
+	_, raw, err := self.do(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	// Forms and generations both encode repeated Signed as field one. Reject extra
+	// entries before allocating a second, including if a server ignored the query.
+	forms, err := decodeGkmSignedPage(raw, 1)
+	if err != nil || len(forms) == 0 {
+		return nil, err
+	}
+	return forms[0], nil
 }
 
 // Reads the newest stored GroupForm from the frozen source without the ordinary forms cache.
@@ -1185,7 +1210,16 @@ func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, sinc
 
 // Decodes at most count signed records, checking the count before allocating the next one.
 func decodeGkmMovedPage(raw []byte, count int) (*protocol.GkmGenerationsReply, error) {
-	reply := &protocol.GkmGenerationsReply{}
+	items, err := decodeGkmSignedPage(raw, count)
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.GkmGenerationsReply{Generations: items}, nil
+}
+
+// Both GkmFormsReply and GkmGenerationsReply use a repeated Signed field one.
+func decodeGkmSignedPage(raw []byte, count int) ([]*bridge.Signed, error) {
+	var items []*bridge.Signed
 	for len(raw) != 0 {
 		field, wire, tagBytes := protowire.ConsumeTag(raw)
 		if tagBytes < 0 {
@@ -1200,7 +1234,7 @@ func decodeGkmMovedPage(raw []byte, count int) (*protocol.GkmGenerationsReply, e
 			raw = raw[valueBytes:]
 			continue
 		}
-		if wire != protowire.BytesType || count <= len(reply.GetGenerations()) {
+		if wire != protowire.BytesType || count <= len(items) {
 			return nil, ErrGkmReplyInvalid
 		}
 		body, valueBytes := protowire.ConsumeBytes(raw)
@@ -1208,10 +1242,10 @@ func decodeGkmMovedPage(raw []byte, count int) (*protocol.GkmGenerationsReply, e
 		if valueBytes < 0 || proto.Unmarshal(body, signed) != nil {
 			return nil, ErrGkmReplyInvalid
 		}
-		reply.Generations = append(reply.Generations, signed)
+		items = append(items, signed)
 		raw = raw[valueBytes:]
 	}
-	return reply, nil
+	return items, nil
 }
 
 // POST /gkm/groups/<id>/gen/<g>: the claim of generation g, a Signed GenRotate, where alone a generation exists

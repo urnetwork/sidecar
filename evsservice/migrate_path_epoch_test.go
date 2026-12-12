@@ -2,6 +2,7 @@ package evsservice
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -48,6 +49,65 @@ func migrationTestRootMove() *protocol.EvsPathMove {
 	return &protocol.EvsPathMove{Sources: []*protocol.EvsSourcePath{{Epoch: 1}}}
 }
 
+type migrationTestMapCluster struct {
+	sidecar.BlobCluster
+	raw []byte
+}
+
+func (self *migrationTestMapCluster) Get(ctx context.Context, key string) (*sidecar.BlobObject, error) {
+	return &sidecar.BlobObject{ByteCount: int64(len(self.raw)), Body: io.NopCloser(bytes.NewReader(self.raw))}, nil
+}
+
+type migrationMapperLookup struct {
+	sidecar.GkmAuthView
+	lookups int
+}
+
+func (self *migrationMapperLookup) IdentityKey(id sidecar.Id) []byte {
+	self.lookups++
+	return self.GkmAuthView.IdentityKey(id)
+}
+
+func TestMigratePathMapRejectsMalformedBodiesBeforeMapperLookup(t *testing.T) {
+	fixture := newCheckFixture(t)
+	view := &migrationMapperLookup{GkmAuthView: fixture.auth}
+	mapPart := &protocol.EvsPathMap{
+		RepoId: fixture.repoId.Bytes(), RefId: fixture.refId.Bytes(), Part: 1, Parts: 1, PathEpoch: 2,
+		SourceChain: make([]byte, sha256.Size), Moves: []*protocol.EvsPathMove{migrationTestRootMove()},
+	}
+	push := &protocol.EvsPush{RepoId: mapPart.RepoId, RefId: mapPart.RefId, PathEpoch: 2, MapSourceChain: mapPart.SourceChain}
+	read := func(body []byte, wrongHash bool) error {
+		t.Helper()
+		signed, err := checkTestSign(fixture.signingKey, fixture.signerId)(evsPathMapPurpose, bridge.SignedType_SIGNED_EVS_PATH_MAP, body, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := proto.Marshal(signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		push.PathMapSha256 = sidecar.EvsPathMapSha256([][]byte{raw})
+		if wrongHash {
+			push.PathMapSha256[0] ^= 1
+		}
+		_, err = readMigrationPathMap(t.Context(), &migrationTestMapCluster{raw: raw}, "private/", &sidecar.EvsStatement{Push: push}, testId("stage"), view, true)
+		return err
+	}
+	if err := read([]byte{0x80}, false); !errors.Is(err, errMigrationPathMapInvalid) || view.lookups != 0 {
+		t.Fatalf("malformed map reached the verifier: %d lookups, %v", view.lookups, err)
+	}
+	body, err := proto.Marshal(mapPart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := read(body, true); !errors.Is(err, errMigrationPathMapInvalid) || view.lookups != 0 {
+		t.Fatalf("wrong commitment reached the verifier: %d lookups, %v", view.lookups, err)
+	}
+	if err := read(body, false); err != nil || view.lookups != 1 {
+		t.Fatalf("valid retry: %d lookups, %v", view.lookups, err)
+	}
+}
+
 func requireMigrationMapPart(t *testing.T, fixture *migrateFixture, key string, want []byte) {
 	t.Helper()
 	object, err := fixture.cluster.Get(t.Context(), key)
@@ -57,8 +117,31 @@ func requireMigrationMapPart(t *testing.T, fixture *migrateFixture, key string, 
 	defer object.Body.Close()
 	held, err := io.ReadAll(object.Body)
 	if err != nil || !bytes.Equal(held, want) {
-		t.Fatalf("canonical map part differs from the original: %v", err)
+		t.Fatalf("stored bytes at %s differ from the original: %v", key, err)
 	}
+}
+
+func requireMigrationMapTranscript(t *testing.T, fixture *migrateFixture, statementBytes []byte, stage sidecar.Id, parts [][]byte) string {
+	t.Helper()
+	statement, err := sidecar.ParseEvsStatementFormat2(statementBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := migrationPathMapRoot(fixture.check.repoId, fixture.repoObject())
+	suffix := migrationPathMapSuffix(statement, stage)
+	requireMigrationMapPart(t, fixture, root+"ready/"+suffix, statementBytes)
+	var expected []byte
+	for _, raw := range parts {
+		signed, _, err := sidecar.ParseEvsPathMap(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := bridge.SignedBytesSha256(evsPathMapPurpose, bridge.SignedType_SIGNED_EVS_PATH_MAP, signed.GetBody())
+		expected = append(expected, digest[:]...)
+	}
+	key := root + "transcripts/" + suffix
+	requireMigrationMapPart(t, fixture, key, expected)
+	return key
 }
 
 func TestMigratePathMapChecksPartsBeforePublishing(t *testing.T) {
@@ -120,6 +203,7 @@ func TestMigratePathMapChecksPartsBeforePublishing(t *testing.T) {
 	put(good, 1, parts[0])
 	fixture.requireCommitted(postMigrationMapPush(fixture, good, body), head.Version()+1)
 	fixture.requireCommitted(postMigrationMapPush(fixture, good, body), head.Version()+1)
+	requireMigrationMapTranscript(t, fixture, body.GetStatement(), good, parts)
 	if got := fixture.head().Head.GetFoldedThrough(); got != head.Version() {
 		t.Fatalf("hidden PATH_EPOCH folded through %d, want %d", got, head.Version())
 	}
@@ -221,6 +305,7 @@ func TestMigratePathMapFencedActivationRepairsPromotion(t *testing.T) {
 	if held := world.head(); held.Version() != head.Version()+1 || held.Head.GetPathEpoch().GetCurrent() != 2 {
 		t.Fatalf("the PATH_EPOCH did not commit before the interrupted promotion: %v", held)
 	}
+	requireMigrationMapTranscript(t, world.migrateFixture, body.GetStatement(), stage, [][]byte{raw})
 	if _, err := world.cluster.Head(t.Context(), key); !errors.Is(err, sidecar.ErrBlobNotFound) {
 		t.Fatalf("promotion failure did not leave the part private: %v", err)
 	}
@@ -283,8 +368,26 @@ func TestMigratePathMapSameLogActivationRepairsPromotion(t *testing.T) {
 	if fixture.head().Version() != head.Version()+1 {
 		t.Fatal("the path epoch was lost before the interrupted promotion")
 	}
+	transcript := requireMigrationMapTranscript(t, fixture, body.GetStatement(), stage, parts)
+	info, err := fixture.cluster.Head(fixture.ctx, transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.cluster.PutIfMatch(fixture.ctx, transcript, info.Etag, make([]byte, sha256.Size), nil); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, activate(), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	if _, err := fixture.cluster.Head(fixture.ctx, key); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Fatalf("an inconsistent transcript allowed promotion: %v", err)
+	}
+	// Simulate a ready record from a previous build. Activation must check the staged map
+	// again and record its transcript before it can repair the interrupted promotion.
+	if err := fixture.cluster.Delete(fixture.ctx, transcript); err != nil {
+		t.Fatal(err)
+	}
 	failPromotion()
 	requireRefusal(t, activate(), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	requireMigrationMapTranscript(t, fixture, body.GetStatement(), stage, parts)
 	if state := fixture.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_ARRIVING {
 		t.Fatalf("activation opened an arrival with an unfinished path map: %s", state)
 	}

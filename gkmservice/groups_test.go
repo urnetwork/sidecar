@@ -82,6 +82,112 @@ func TestGkmLatestMigrationFormBypassesTheFormsCacheAndRefusesAClosingGroup(t *t
 	}
 }
 
+func TestGkmLatestOrdinaryFormReturnsOnlyTheNewestEvenWhileClosing(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
+	read := func(want ...*bridge.Signed) {
+		t.Helper()
+		response := fixture.serve(http.MethodGet, path+"?latest=1", world.adminToken, nil)
+		got := &protocol.GkmFormsReply{}
+		if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), got) != nil ||
+			!proto.Equal(got, &protocol.GkmFormsReply{Forms: want}) {
+			t.Fatalf("ordinary latest: status %d, %d forms, want %d", response.Code, len(got.GetForms()), len(want))
+		}
+	}
+	read()
+	first := world.form(world.admin, world.groupId, nil, 1)
+	fixture.put("meta-2", GkmFormKey(world.repoId, 1), fixture.marshal(first))
+	read(first)
+	if entry := fixture.engine.forms.repoEntries[world.repoId]; entry != nil {
+		t.Fatal("the latest read filled the full-history cache")
+	}
+	if response := fixture.serve(http.MethodGet, path, world.adminToken, nil); response.Code != http.StatusOK {
+		t.Fatalf("caching the first form: %d", response.Code)
+	}
+	next := testId("ordinary next")
+	second := world.form(world.admin, next, &world.groupId, 2)
+	fixture.put("meta-2", GkmFormKey(world.repoId, 2), fixture.marshal(second))
+	closing := world.form(world.admin, testId("ordinary closing"), &next, 3)
+	fixture.put("meta-2", GkmGroupClosedKey(next), fixture.marshal(closing))
+	read(second)
+	if response := fixture.serve(http.MethodGet, path+"?latest=1&latest=0", world.adminToken, nil); response.Code != http.StatusBadRequest {
+		t.Fatalf("ambiguous latest query: %d", response.Code)
+	}
+}
+
+// A malformed escape or field separator must never select the full history or warm its cache.
+func TestGkmLatestOrdinaryFormRejectsMalformedQueriesBeforeReadingHistory(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
+	first := world.form(world.admin, world.groupId, nil, 1)
+	second := world.form(world.admin, testId("next group"), &world.groupId, 2)
+	fixture.put("meta-2", GkmFormKey(world.repoId, 1), fixture.marshal(first))
+	fixture.put("meta-2", GkmFormKey(world.repoId, 2), fixture.marshal(second))
+	for _, query := range []string{"latest=%zz", "lat%zzest=1", "latest=1;other=1", "latest=1&latest=%zz", "latest=1&latest=1", "latest=", "latest=0"} {
+		response := fixture.serve(http.MethodGet, path+"?"+query, world.adminToken, nil)
+		if response.Code != http.StatusBadRequest || response.Body.Len() != 0 || fixture.engine.forms.repoEntries[world.repoId] != nil {
+			t.Fatalf("query %q returned %d with %d bytes or populated the history cache", query, response.Code, response.Body.Len())
+		}
+	}
+	response := fixture.serve(http.MethodGet, path, world.adminToken, nil)
+	got := &protocol.GkmFormsReply{}
+	want := &protocol.GkmFormsReply{Forms: []*bridge.Signed{first, second}}
+	if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), got) != nil || !proto.Equal(got, want) {
+		t.Fatalf("ordinary history returned %d with %d forms", response.Code, len(got.GetForms()))
+	}
+}
+
+func TestGkmLatestFormChecksTheTighterStorageBound(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	form := fixture.marshal(world.form(world.admin, world.groupId, nil, 1))
+	fixture.settings.ObjectMaxByteCount = int64(len(form)) - 1
+	fixture.start()
+	fixture.put("meta-2", GkmFormKey(world.repoId, 1), form)
+	path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
+	for _, suffix := range []string{"?latest=1", "/latest"} {
+		if response := fixture.serve(http.MethodGet, path+suffix, world.adminToken, nil); response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("latest query %s past its storage bound: %d", suffix, response.Code)
+		}
+	}
+}
+
+func TestGkmLatestFormChecksTheCompleteKeyBound(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	fixture.settings.ListPageCount = 2
+	fixture.settings.FormMaxCount = 3
+	fixture.start()
+	for _, seq := range []uint64{1, 4, 7} {
+		fixture.fileForm(world.repoId, "meta-2", seq, testId("paged group "+strconv.FormatUint(seq, 10)))
+	}
+	path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms/latest"
+	response := fixture.serve(http.MethodGet, path, world.adminToken, nil)
+	signed := &bridge.Signed{}
+	form := &protocol.GroupForm{}
+	if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), signed) != nil ||
+		proto.Unmarshal(signed.GetBody(), form) != nil || !bytes.Equal(form.GetGroupId(), testId("paged group 7").Bytes()) {
+		t.Fatalf("latest form across two pages: %d %v", response.Code, form)
+	}
+	last, unused := testId("paged group 7"), testId("form beyond the count")
+	next := &protocol.GkmGroupReformRequest{
+		Form: world.form(world.admin, unused, &last, 1), GenWrap: bytes.Repeat([]byte{5}, gkmSealedKeyByteCount),
+		SealedGroupInfo: []byte("sealed"), CipherSuite: gkmCipherSuiteXWing,
+	}
+	if response := fixture.serve(http.MethodPost, "/gkm/repos/"+sidecar.EvsKeyId(world.repoId)+"/forms", world.adminToken, fixture.marshal(next)); response.Code != http.StatusConflict {
+		t.Fatalf("a new form at the complete inventory bound: %d", response.Code)
+	}
+	if fixture.object("meta-2", GkmGroupClosedKey(last)) != nil || fixture.object("meta-2", GkmGroupOwnerKey(unused)) != nil {
+		t.Fatal("refusing an over-cap re-form changed the groups")
+	}
+	fixture.fileForm(world.repoId, "meta-2", 8, testId("above the form count"))
+	if response := fixture.serve(http.MethodGet, path, world.adminToken, nil); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("latest form from an overfull prefix: %d", response.Code)
+	}
+}
+
 // A Signed GroupForm of the world's repo by signer, signed at the fake log's position 10.
 func (self *gkmGroupWorld) form(signer *gkmTestSidecar, groupId sidecar.Id, previousGroupId *sidecar.Id, generation uint64) *bridge.Signed {
 	self.t.Helper()

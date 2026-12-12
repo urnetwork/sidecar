@@ -292,7 +292,7 @@ func TestEpochCopyTranslatesADirectorysRowsInTheirOwnEpochs(t *testing.T) {
 		{NewTokenPath: childY.Components(), SealedName: []byte("y sealed for p3"),
 			Sources: []*protocol.EvsSourcePath{{Epoch: 1, TokenPath: checkTestPath("p1", "d", "y").Components()}}},
 	} {
-		if _, _, err := index.add(t.Context(), move, []uint64{2, 1}, false); err != nil {
+		if _, _, err := addTestCopyMove(t, index, move, 3, []uint64{2, 1}, false); err != nil {
 			t.Fatal(err)
 		}
 	}

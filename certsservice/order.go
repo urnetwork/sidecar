@@ -48,7 +48,7 @@ type CertsOrderRequest struct {
 	// §13.8's set the caller's grant and config give it, sidecar.TlsIdentifierSet's answer. The CSR must
 	// name exactly these.
 	IdentifierSet []string
-	// The caller's Ed25519 identity key, from the projection the gate reads, never from the request.
+	// The caller's identity key, the double key (§6.9), from the projection the gate reads, never from the request.
 	IdentityPublicKey []byte
 	// Whether §8's gate found an active tls/ or smtp/ grant covering IdentifierSet for the caller.
 	Granted bool

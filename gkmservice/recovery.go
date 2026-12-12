@@ -160,19 +160,12 @@ func (self *GkmEngine) checkMovedRecoveryBatch(request *GkmRequest, batch *gkmWr
 		request.Forbidden()
 		return false
 	}
-	self.forms.forget(request.RepoId)
-	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
-	if err != nil {
-		self.answerStoreError(request, err)
+	latest, ok := self.currentGroupForm(request, batch.groupId)
+	if !ok {
 		return false
 	}
-	if len(forms) == 0 {
-		request.Forbidden()
-		return false
-	}
-	latest := forms[len(forms)-1]
 	move, err := sidecar.ParseGkmMovedLadder(latest.Body)
-	if err != nil || move == nil || move.MigrationId != migration || latest.GroupId != batch.groupId ||
+	if err != nil || move == nil || move.MigrationId != migration ||
 		latest.Body.GetGeneration() != batch.generation || !bytes.Equal(latest.Signed.GetSignerId(), request.SidecarId.Bytes()) {
 		request.Forbidden()
 		return false
@@ -402,15 +395,14 @@ func (self *GkmEngine) checkRecoveryCoverage(request *GkmRequest, coverage *Reco
 			self.answerStoreError(request, err)
 			return false
 		}
-		forms, err := gkmReadForms(request.Ctx, cluster, repoId, self.settings)
+		form, err := readGkmLatestForm(request.Ctx, cluster, repoId, self.settings, self.settings.ObjectMaxByteCount)
 		if err != nil {
 			self.answerStoreError(request, err)
 			return false
 		}
-		if len(forms) == 0 {
+		if form == nil {
 			continue
 		}
-		form := forms[len(forms)-1]
 		facts, found, err := gkmNewestGenerationFacts(request.Ctx, cluster, form.GroupId, self.settings)
 		if err != nil {
 			self.answerStoreError(request, err)

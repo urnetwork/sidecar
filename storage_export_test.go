@@ -196,8 +196,9 @@ func mapsEqual(a map[string]string, b map[string]string) bool {
 // Past its bound a hold is lost, and no write waits or fails for it.
 func TestStorageExportHoldExcludesPrivateMigrationObjects(t *testing.T) {
 	ctx := t.Context()
-	backend := newStorageExportTestBackend(t, sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
-		&sidecar.StorageBackendSettings{ExportHoldMaxCount: 1})
+	settings := sidecar.DefaultStorageBackendSettings()
+	settings.ExportHoldMaxCount = 1
+	backend := newStorageExportTestBackend(t, sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), settings)
 	private := []string{sidecar.EvsMigrationPathMapKeyPrefix + "arrival/part", sidecar.EvsMovedRefreshKeyPrefix + "arrival/witness"}
 	for _, key := range private {
 		storageExportTestPut(t, backend, key, []byte("uncommitted"))

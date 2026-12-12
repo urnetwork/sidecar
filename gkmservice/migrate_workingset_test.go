@@ -3,16 +3,21 @@
 package gkmservice
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"testing"
+
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest/heapprobe"
 )
 
@@ -23,7 +28,7 @@ func (gkmMigrationProbeBody) Read(buffer []byte) (int, error) {
 	return len(buffer), nil
 }
 
-// A configured large-object destination reads a GKM copy and its retry from disk within the 4 MiB working set.
+// Exercises a large disk-backed copy and retry behind a form history larger than the 4 MiB working set.
 func TestGkmMigrateStreamWorkingSet(t *testing.T) {
 	const byteCount = 16 * 1024 * 1024
 	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ARRIVING)
@@ -64,9 +69,36 @@ func TestGkmMigrateStreamWorkingSet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	signer := fixture.newSidecar("historical form author", memberDeviceFacts(testId("historical form member")))
+	padding := protowire.AppendBytes(protowire.AppendTag(nil, 100, protowire.BytesType), bytes.Repeat([]byte{'h'}, 12*1024))
+	previous := world.groupId
+	for seq := uint64(2); seq <= 512; seq++ {
+		group := testId("history-" + strconv.FormatUint(seq, 10))
+		history := &protocol.GroupForm{
+			RepoId: world.repoId.Bytes(), GroupId: group.Bytes(), PreviousGroupId: previous.Bytes(),
+			Generation: seq, Auth: fakeGkmPin(10),
+		}
+		history.ProtoReflect().SetUnknown(padding)
+		signed, err := signer.sign(gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, fixture.marshal(history), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := fixture.marshal(signed)
+		if int64(len(raw)) > fixture.settings.StatementMaxByteCount {
+			t.Fatalf("fixture GroupForm past the statement bound: %d", len(raw))
+		}
+		if _, err := cluster.PutIfNoneMatch(t.Context(), GkmFormKey(world.repoId, seq), raw, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cluster.PutIfNoneMatch(t.Context(), GkmGroupOwnerKey(group), keys[GkmGroupOwnerKey(world.groupId)], nil); err != nil {
+			t.Fatal(err)
+		}
+		previous = group
+	}
 	settings := *fixture.settings
 	settings.ObjectMaxByteCount = byteCount
 	settings.RequestBodyMaxByteCount = byteCount
+	settings.ListPageCount = 97
 	engine, err := NewGkmEngine(t.Context(), host, &settings, fixture.deps)
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +125,20 @@ func TestGkmMigrateStreamWorkingSet(t *testing.T) {
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("snapshot upload: %d", recorder.Code)
 			}
+			heapprobe.Sample()
+		}
+	}, 4*1024*1024)
+	heapprobe.Run(t, "GKM source ack inventory and shred", func() {
+		ackKeys, err := RepoAckKeys(t.Context(), cluster, world.repoId)
+		if err != nil || len(ackKeys) != 512 {
+			t.Fatalf("source group inventory has %d keys: %v", len(ackKeys), err)
+		}
+		heapprobe.Sample()
+		for _, final := range []bool{false, true} {
+			if err := ShredGroup(t.Context(), host, cluster, world.repoId, final, &settings); err != nil {
+				t.Fatal(err)
+			}
+			heapprobe.Sample()
 		}
 	}, 4*1024*1024)
 }

@@ -4,8 +4,10 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"io"
+	"math"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -32,7 +34,7 @@ func TestScanEvsPathMapUsesTheFinalSignedBody(t *testing.T) {
 	}
 	// Older protobuf encodings may end in unknown fields, including groups. They are part of the signature.
 	body = protowire.AppendTag(body, 18, protowire.StartGroupType)
-	body = protowire.AppendVarint(protowire.AppendTag(body, 6, protowire.VarintType), 7)
+	body = protowire.AppendVarint(protowire.AppendTag(body, 5, protowire.VarintType), 7)
 	body = protowire.AppendTag(body, 18, protowire.EndGroupType)
 	key := bridge.TestSigningKey("streamed map")
 	mapType := bridge.SignedType_SIGNED_EVS_PATH_MAP
@@ -44,8 +46,18 @@ func TestScanEvsPathMapUsesTheFinalSignedBody(t *testing.T) {
 	// bytes fields in the outer envelope take the final value. The first body's bytes are opaque and ignored.
 	prefix := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), []byte{0x80})
 	raw = append(prefix, raw...)
+	raw = protowire.AppendTag(raw, 20, protowire.StartGroupType)
+	raw = protowire.AppendBytes(protowire.AppendTag(raw, 1, protowire.BytesType), []byte{0x80})
+	raw = protowire.AppendTag(raw, 20, protowire.EndGroupType)
 	if _, _, err := ParseEvsPathMap(raw); err != nil {
 		t.Fatalf("legacy parser refused the fixture: %v", err)
+	}
+	if count, err := evsMigrationMapPartCount(bytes.NewReader(raw)); err != nil || count != 1 {
+		t.Fatalf("counting the map from its winning body: %d %v", count, err)
+	}
+	bad := protowire.AppendBytes(protowire.AppendTag(bytes.Clone(raw), 1, protowire.BytesType), []byte{0x80})
+	if _, err := evsReadMigrationMapPartCount(bytes.NewReader(bad)); !errors.Is(err, ErrEvsReplyInvalid) {
+		t.Fatalf("a malformed final body: %v", err)
 	}
 	scan, err := ScanEvsPathMapEnvelope(bytes.NewReader(raw))
 	if err != nil {
@@ -74,6 +86,181 @@ func TestScanEvsPathMapUsesTheFinalSignedBody(t *testing.T) {
 	}
 	if err := bridge.VerifySigned(envelope, "evs-path-epoch", mapType, bridge.SignedKeyAlgSigning, key.PublicKey()); err != nil {
 		t.Fatal(err)
+	}
+	want := bridge.SignedBytesSha256("evs-path-epoch", mapType, body)
+	if got, err := scan.VerifyIdentity(key.PublicKey()); err != nil || got != want {
+		t.Fatalf("known mapper digest: %x %v", got, err)
+	}
+	if got, err := scan.SignedDigest(); err != nil || got != want {
+		t.Fatalf("source-only mapper digest: %x %v", got, err)
+	}
+	raw[scan.body.offset+scan.body.size-3] ^= 1 // The unknown group's varint is covered.
+	if _, err := scan.VerifyIdentity(key.PublicKey()); !errors.Is(err, ErrEvsPushInvalid) {
+		t.Fatalf("edited unknown body field: %v", err)
+	}
+}
+
+func TestScanEvsPathMapUnknownGroupDepthMatchesProtobuf(t *testing.T) {
+	base, err := proto.Marshal(&protocol.EvsPathMap{
+		RepoId: NewId().Bytes(), RefId: NewId().Bytes(), Parts: 1, Part: 1, PathEpoch: 2, SourceChain: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, depth := range []int{10001, 10002} {
+		groups := bytes.Repeat(protowire.AppendTag(nil, 17, protowire.StartGroupType), depth)
+		// A nested field numbered like EvsPathMap.parts must never override the real count.
+		groups = protowire.AppendVarint(protowire.AppendTag(groups, 5, protowire.VarintType), 9)
+		groups = append(groups, bytes.Repeat(protowire.AppendTag(nil, 17, protowire.EndGroupType), depth)...)
+		want := depth == 10001
+		moveErr := proto.Unmarshal(groups, &protocol.EvsPathMove{})
+		_, tailErr := ScanEvsTailMove(groups, 2)
+		if (moveErr == nil) != want || (tailErr == nil) != want {
+			t.Fatalf("depth %d, generated move %v, streamed tail %v", depth, moveErr, tailErr)
+		}
+		raw, err := proto.Marshal(&bridge.Signed{
+			Type: uint32(bridge.SignedType_SIGNED_EVS_PATH_MAP), Body: append(base, groups...),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, mapErr := ParseEvsPathMap(raw)
+		scan, err := ScanEvsPathMapEnvelope(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, walkErr := scan.Walk(nil)
+		count, countErr := evsReadMigrationMapPartCount(bytes.NewReader(raw))
+		if (mapErr == nil) != want || (walkErr == nil) != want || (countErr == nil) != want || (want && count != 1) {
+			t.Fatalf("depth %d, generated map %v, streamed map %v, count %d %v", depth, mapErr, walkErr, count, countErr)
+		}
+	}
+}
+
+func TestScanEvsPathMapGroupNumbersMatchProtobuf(t *testing.T) {
+	base, err := proto.Marshal(&protocol.EvsPathMap{
+		RepoId: evsTestId("map repo").Bytes(), RefId: evsTestId("map ref").Bytes(),
+		Parts: 1, Part: 1, PathEpoch: 2, SourceChain: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		number  uint64
+		grouped bool
+		valid   bool
+	}{
+		{number: uint64(protowire.MaxValidNumber), valid: true},
+		{number: uint64(protowire.MaxValidNumber) + 1},
+		{number: uint64(protowire.MaxValidNumber) + 1, grouped: true, valid: true},
+		{number: math.MaxInt32, grouped: true, valid: true},
+		{number: math.MaxInt32 + 1, grouped: true},
+		{number: 0, grouped: true},
+	} {
+		var fields []byte
+		if test.grouped {
+			fields = protowire.AppendTag(fields, 17, protowire.StartGroupType)
+			// A nested parts field must never replace the message's own count.
+			fields = protowire.AppendVarint(protowire.AppendTag(fields, 5, protowire.VarintType), 9)
+		}
+		fields = protowire.AppendVarint(fields, test.number<<3)
+		fields = protowire.AppendVarint(fields, 1)
+		if test.grouped {
+			fields = protowire.AppendTag(fields, 17, protowire.EndGroupType)
+		}
+		moveErr := proto.Unmarshal(fields, &protocol.EvsPathMove{})
+		_, tailErr := ScanEvsTailMove(fields, 2)
+		raw, err := proto.Marshal(&bridge.Signed{
+			Type: uint32(bridge.SignedType_SIGNED_EVS_PATH_MAP), Body: append(base, fields...),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, mapErr := ParseEvsPathMap(raw)
+		scan, err := ScanEvsPathMapEnvelope(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, walkErr := scan.Walk(nil)
+		count, countErr := evsReadMigrationMapPartCount(bytes.NewReader(raw))
+		if (moveErr == nil) != test.valid || (tailErr == nil) != test.valid || (mapErr == nil) != test.valid ||
+			(walkErr == nil) != test.valid || (countErr == nil) != test.valid || (test.valid && (header.GetParts() != 1 || count != 1)) {
+			t.Errorf("field %d, grouped %v, move %v, tail %v, map %v, walk %v, parts %d, count %d %v",
+				test.number, test.grouped, moveErr, tailErr, mapErr, walkErr, header.GetParts(), count, countErr)
+		}
+	}
+}
+
+// Refuse any attempt to read an opaque field whole while scanning or hashing the transcript.
+type evsMapChunkSource struct {
+	*bytes.Reader
+}
+
+// The largest request a standard io.Copy buffer issues.
+func (self evsMapChunkSource) ReadAt(p []byte, offset int64) (int, error) {
+	if len(p) > 32*1024 {
+		return 0, errors.New("unexpected whole field read")
+	}
+	return self.Reader.ReadAt(p, offset)
+}
+
+func TestScanEvsPathMapLimitsMetadataReadsAndPreservesLargeBodies(t *testing.T) {
+	key := bridge.TestSigningKey("large path map")
+	const kind = bridge.SignedType_SIGNED_EVS_PATH_MAP
+	signed := &bridge.Signed{SignerId: NewId().Bytes(), Type: uint32(kind)}
+	body, err := proto.Marshal(&protocol.EvsPathMap{
+		RepoId: NewId().Bytes(), RefId: NewId().Bytes(), Parts: 1, Part: 1, PathEpoch: 2, SourceChain: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed.Body = body
+	signed.Signature = key.Sign("evs-path-epoch", kind, body)
+	signed.PublicKey = make([]byte, 128*1024)
+	scanPart := func() (*EvsScannedPathMap, []byte) {
+		t.Helper()
+		raw, err := proto.Marshal(signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scan, err := ScanEvsPathMapEnvelope(evsMapChunkSource{Reader: bytes.NewReader(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return scan, raw
+	}
+	scan, _ := scanPart()
+	_, err = scan.VerifyIdentity(key.PublicKey())
+	if bridge.SignedKeyAlgSigning == bridge.SignedKeyAlgDouble {
+		if !errors.Is(err, ErrEvsPushInvalid) {
+			t.Fatalf("an oversized carried double key: %v", err)
+		}
+	} else if err != nil {
+		t.Fatalf("the Ed25519 check should ignore an unused carried key: %v", err)
+	}
+	signed.PublicKey, signed.Signature = nil, signed.PublicKey
+	scan, _ = scanPart()
+	if _, err := scan.VerifyIdentity(key.PublicKey()); !errors.Is(err, ErrEvsPushInvalid) {
+		t.Fatalf("an oversized known signature: %v", err)
+	}
+	// Only the provider call needs a contiguous copy of a large winning body.
+	padding := make([]byte, DefaultEvsFormatSettings().PathMapMaxByteCount-bridge.SigningSignatureByteCount-512)
+	signed.Body = protowire.AppendBytes(protowire.AppendTag(body, 42, protowire.BytesType), padding)
+	signed.Signature = key.Sign("evs-path-epoch", kind, signed.Body)
+	scan, raw := scanPart()
+	want := bridge.SignedBytesSha256("evs-path-epoch", kind, signed.Body)
+	if got, err := scan.SignedDigest(); err != nil || got != want {
+		t.Fatalf("streaming the large transcript: %x %v", got, err)
+	}
+	if _, err := scan.Walk(nil); err != nil {
+		t.Fatal(err)
+	}
+	scan, err = ScanEvsPathMapEnvelope(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := scan.VerifyIdentity(key.PublicKey()); err != nil || got != want {
+		t.Fatalf("verifying the large transcript: %x %v", got, err)
 	}
 }
 
@@ -104,5 +291,61 @@ func TestScanEvsPathMapRejectsInvalidFramingAndMoveShape(t *testing.T) {
 		return nil
 	}); !errors.Is(err, ErrEvsPushInvalid) {
 		t.Fatalf("a move from its own epoch: %v", err)
+	}
+}
+
+func TestScanEvsPathMapStoredTailChecksEveryItemInBothFormats(t *testing.T) {
+	root, err := proto.Marshal(&protocol.EvsPathMove{Sources: []*protocol.EvsSourcePath{{Epoch: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid, err := proto.Marshal(&protocol.EvsPathMove{Sources: []*protocol.EvsSourcePath{{Epoch: 2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Empty root moves, ignored fields and repeated paths are valid, and keep their wire order.
+	unknown := protowire.AppendVarint(protowire.AppendTag(nil, 30, protowire.VarintType), 2)
+	valid := evsJoinItems([][]byte{root, nil, unknown, root})
+	for _, format2 := range []bool{false, true} {
+		for _, section := range [][]byte{valid, evsJoinItems([][]byte{root, invalid}), append(bytes.Clone(valid), 0xff)} {
+			hash := sha256.Sum256(section)
+			statement := &EvsStatement{Push: &protocol.EvsPush{
+				Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH), PathEpoch: 2, PathTailSha256: hash[:],
+			}}
+			payload := &EvsPayload{}
+			payload.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_TAIL_MOVES, section)
+			encoded := payload.Encode()
+			legacy := EvsCheckRecordPayload
+			if format2 {
+				legacy = EvsCheckStoredPayload
+			}
+			original, oldErr := legacy(statement, encoded)
+			checked, tail, err := EvsCheckMappedRecordPayload(statement, encoded, format2)
+			if !bytes.Equal(section, valid) {
+				if oldErr == nil || err == nil || checked != nil || tail != nil {
+					t.Fatalf("invalid tail, format2=%v: %v %v", format2, oldErr, err)
+				}
+				continue
+			}
+			if oldErr != nil || err != nil || len(original.TailMoves) != 4 || len(checked.TailMoves) != 0 {
+				t.Fatalf("valid tail, format2=%v: %v %v", format2, oldErr, err)
+			}
+			for range 2 {
+				var sources []byte
+				if err := tail.Walk(func(move *EvsScannedPathMove) error {
+					sources = append(sources, 0)
+					return move.Sources(func(epoch uint64, path EvsTokenPath) error {
+						sources[len(sources)-1]++
+						return nil
+					})
+				}); err != nil || !bytes.Equal(sources, []byte{1, 0, 0, 1}) {
+					t.Fatalf("tail walk, format2=%v: %v %v", format2, sources, err)
+				}
+			}
+			statement.Push.PathTailSha256[0] ^= 1
+			if _, _, err := EvsCheckMappedRecordPayload(statement, encoded, format2); !errors.Is(err, ErrEvsPushInvalid) {
+				t.Fatalf("incorrect tail commitment, format2=%v: %v", format2, err)
+			}
+		}
 	}
 }

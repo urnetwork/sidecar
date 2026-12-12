@@ -29,7 +29,6 @@ package forwardcell
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -204,7 +203,7 @@ func NewNetwork(deviceCount int, settings *NetworkSettings) (*Network, error) {
 	}
 	// the keys the rows name by hash, at keys/<hex hash> as each admitting device writes its own (§6.9's keys row)
 	for i := range deviceCount {
-		publicKeys := [][]byte{IdentityKey(i).Public().(ed25519.PublicKey)}
+		publicKeys := [][]byte{signingKeyOf(IdentityKey(i)).PublicKey()}
 		if settings.Rows.HasForwarding(i) {
 			publicKeys = append(publicKeys, ForwardKey(i).PublicKey())
 		}
@@ -234,7 +233,7 @@ func NewNetwork(deviceCount int, settings *NetworkSettings) (*Network, error) {
 			NetworkId:           networkId.Bytes(),
 			GenesisSha256:       genesisChain[:],
 			SidecarId:           hostSidecarId.Bytes(),
-			IdentityKeySha256:   forwardCellKeyHash(IdentityKey(settings.HostIndex).Public().(ed25519.PublicKey)),
+			IdentityKeySha256:   forwardCellKeyHash(signingKeyOf(IdentityKey(settings.HostIndex)).PublicKey()),
 			ForwardDelegationId: DelegationId(settings.HostIndex),
 		},
 	}, nil

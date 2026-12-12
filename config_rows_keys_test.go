@@ -5,7 +5,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"testing"
 
@@ -46,7 +45,7 @@ func testRowsKeysNet(t *testing.T, store *SigningKeyStore) (*testConfigNet, test
 	rows := state.Rows()
 	rows.Sidecars = append(rows.Sidecars, &bridge.SidecarRow{
 		SidecarId: device.sidecarId.Bytes(), AdmissionSigners: [][]byte{net.owner.sidecarId.Bytes()}, AdmittedAt: 1, LiveSince: 1,
-		IdentityKeySha256: testSigningKeyHash(device.publicKey()), IdentityAlg: configIdentityAlgEd25519,
+		IdentityKeySha256: testSigningKeyHash(device.publicKey()), IdentityAlg: configIdentityAlgDouble,
 		MemberId: net.ownerMemberId.Bytes(),
 	})
 	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
@@ -93,7 +92,7 @@ func TestConfigRowKeyThatDoesNotMatchItsHashRefuses(t *testing.T) {
 	device := testConfigDevice{sidecarId: testConfigId("rows-only device"), key: testConfigDeviceKey("rows-only device")}
 	path := ConfigSigningKeyPath([bridge.SigningKeyHashSize]byte(testSigningKeyHash(device.publicKey())))
 
-	other := testConfigDeviceKey("another device").Public().(ed25519.PublicKey)
+	other := testIdentityPublicKey(testConfigDeviceKey("another device"))
 	forged := &testRowsKeysHead{path: path, data: other}
 	net, device := testRowsKeysNet(t, testRowsKeysStore(t, forged))
 	if key := net.log.State().IdentityKey(device.sidecarId); key != nil {
@@ -157,7 +156,7 @@ func TestConfigRowsOfFiveThousandSidecarsStayUnderTheBound(t *testing.T) {
 			ConfirmSigner: signer, ConfirmedAt: at, OwnerConfirmSigner: signer, OwnerConfirmedAt: at, LiveSince: at,
 			Capabilities:      1,
 			IdentityKeySha256: testSigningKeyHash(append(bytes.Clone(doubleKey[:len(doubleKey)-4]), byte(i), byte(i>>8), 0, 0)),
-			IdentityAlg:       configIdentityAlgEd25519, MemberId: signer,
+			IdentityAlg:       configIdentityAlgDouble, MemberId: signer,
 			Confirmations:  []*bridge.ConfirmationRow{{Kind: 1, Signer: signer, At: at}, {Kind: 2, Signer: signer, At: at}},
 			AdmittedTimeMs: testConfigStartMs + int64(i),
 		})

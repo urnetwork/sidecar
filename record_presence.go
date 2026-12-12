@@ -1,31 +1,35 @@
-// §16.6's presence profiles at every verifier, from a key's row (D-MCP-19, I-8; FS-124): a presence key's per-use
-// signature, its countersignature over an act (§7.9's presence row) and its own signature over the KeyRegister that
-// registers it (protos-bridge-presence-gaps #3, QD-086). api, evs, gkm and every member device run these alike, so they
-// refuse alike, and the spend check and the gates run VerifyPresenceUse on a presence decision.
+// §16.6's presence profiles at every verifier, from a key's row (D-MCP-19, D-MCP-43, I-8; FS-124): a presence key's
+// countersignature over an act (§7.9's presence row), a presence decision's two signatures, the deciding device's and
+// the countersignature beside it, and a presence key's own signature over the KeyRegister that registers it
+// (protos-bridge-presence-gaps #3, QD-086), the one statement such a key signs alone. api, evs, gkm and every member
+// device run these alike, so they refuse alike, and the spend check and the gates read a presence decision as
+// VerifyPresenceSigned does.
+//
+// A presence key never signs alone (owner decision 821's answer 2; D-MCP-43): bridge.VerifySigned refuses either
+// profile anywhere but a KeyRegister's own proof, so a decision, a cancel or any other statement a presence key signed
+// by itself decides nothing. A presence decision is the deciding device's identity signature, a double signature that
+// verifies first, with the countersignature of a presence key registered to the approver over the act beside it.
 //
 // protocol/bridge holds the checks that need no state, the rp id, flags, client data, origin table and signatures,
-// because the keyless device role verifies there; this file adds what a key's row and a verifier's own state give: the
-// algorithm from the KeyRow and never from the message (§6.9's algorithm), so an ES256 assertion presented to an
-// ecdsa-p256-sha256 key fails; and the signCount of a webauthn-es256 key against the one a spending verifier stored. A
-// gate or a reader of one statement holds no counter and passes none, which is D-MCP-19's reason the countersign check
-// never compares one.
+// because the keyless device role verifies there; this file adds what a key's row gives: the algorithm from the KeyRow
+// and never from the message (§6.9's algorithm), so an ES256 assertion presented to an ecdsa-p256-sha256 key fails. No
+// check here compares a signCount: a countersignature's never is (D-MCP-19), each statement carrying its own nonce
+// (§7.9's replay), and a registration's has no count before it.
 //
 // What a key's row cannot say stays with the caller: that the key is its signer's or approver's, registered through an
-// I-8 channel, not void and within its not_after at the verifying state (TEAM-M2-06's LiveKeys); that a statement needs
-// a countersignature at all (§7.9's presence row); and that an ecdsa-p256-sha256 key was created with
+// I-8 channel, not void and within its not_after at the verifying state (TEAM-M2-06's LiveKeys); which device's
+// identity key signed a presence decision, and that it may (record_spend.go); that a statement needs a
+// countersignature at all (§7.9's presence row); and that an ecdsa-p256-sha256 key was created with
 // kSecAccessControlUserPresence, a creation rule no verifier can see, which MCP-M3-09's prompts keep. Labels, attested or
 // asserted, are record_presence_attest.go's.
 //
 // No key is created, derived or unwrapped here, since these checks take public keys only, so nothing calls
-// testHookSecret. Package-level functions are safe for concurrent use; a PresenceCounter's safety is its own. On every
-// leg: nothing here names a connect type.
+// testHookSecret. Safe for concurrent use. On every leg: nothing here names a connect type.
 
 package sidecar
 
 import (
 	"bytes"
-	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -36,10 +40,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The purpose of a presence key's own signature over the KeyRegister that registers it (QD-086). No §6.11 type is
-// signed under it but SIGNED_KEY_REGISTER, by that KeyRegister's new key, and the identity key never signs it
-// (identity_sign.go), so its signed bytes meet no statement's.
-const PresenceKeyProofPurpose = "key-proof"
+// The purpose of a presence key's own signature over the KeyRegister that registers it (QD-086), the one statement
+// bridge.VerifySigned takes from a presence key (D-MCP-43). No §6.11 type is signed under it but SIGNED_KEY_REGISTER,
+// by that KeyRegister's new key, and the identity key never signs it (identity_sign.go), so its signed bytes meet no
+// statement's.
+const PresenceKeyProofPurpose = bridge.SignedPurposeKeyProof
 
 // KeyRegister's fields that carry the new key's own proof (QD-086), written last, in this order.
 const (
@@ -47,34 +52,14 @@ const (
 	presenceKeyWebAuthnNumber  protowire.Number = 10
 )
 
-// The signCount in WebAuthn's authenticator data: after the rp id hash and the flags byte, 4 bytes big-endian
-// (WebAuthn §6.1). bridge.VerifySigned has checked the data is at least this long before anything reads it.
-const (
-	presenceSignCountOffset = 32 + 1
-	presenceSignCountSize   = 4
-)
-
 var (
 	// The row is no presence key's: missing, of purpose other than presence, revoked, or of an algorithm no §16.6
-	// profile has, ssh-ed25519 among them.
+	// profile has, an SSH key's among them.
 	ErrPresenceKey = errors.New("presence key refused")
-	// A webauthn-es256 assertion's signCount is not above the one stored for its key, when either is non-zero
-	// (§16.6's per use): a replay, or a cloned authenticator.
-	ErrPresenceCounter = errors.New("presence counter regression")
 	// A KeyRegister's own proof is missing, misplaced, followed by anything, carried by a key that is no presence key,
 	// or does not verify (QD-086).
 	ErrPresenceRegistration = errors.New("presence registration refused")
 )
-
-// Where a verifier that spends presence decisions keeps each webauthn-es256 key's newest signCount (§16.6's per use):
-// a daemon spending a decision passes its store. A gate, or a reader of one statement, holds none and passes nil.
-type PresenceCounter interface {
-	// Runs update with the count stored for keyId, 0 when none is, under the store's own lock, and stores what update
-	// returns before returning nil. An error from update stores nothing and is returned as it is. A store that
-	// outlives the process writes the count durably before it returns, so a crash cannot roll a key's count back and
-	// let a replayed assertion pass. update calls nothing that takes the store's lock.
-	UpdatePresenceCount(keyId []byte, update func(storedCount uint32) (uint32, error)) error
-}
 
 // §6.9's SignedKeyAlg for a presence key's row, which the row's alg fixes, never the message: webauthn-es256 or
 // ecdsa-p256-sha256. Refuses a row that is missing, of another purpose, revoked at the state it was read from, or of
@@ -103,62 +88,39 @@ func presenceSignedKeyAlg(keyAlg bridge.KeyAlg) (bridge.SignedKeyAlg, error) {
 	return 0, fmt.Errorf("%w: algorithm %s", ErrPresenceKey, keyAlg)
 }
 
-// §16.6's per-use check of a statement a presence key signed itself, a presence decision (channel presence) among them,
-// as signedType under purpose: bridge.VerifySigned under the row's algorithm and public key, which for webauthn-es256
-// checks the rp id hash, UP and UV, the client data's type, challenge and origin, and the signature, and for
-// ecdsa-p256-sha256 a DER signature over the signed bytes with no evidence beside it, presence being what the registering
-// device asserted. Then, for webauthn-es256 and a non-nil counter, the signCount: above the stored one when either is
-// non-zero, and stored as the key's newest. A nil counter compares none (above).
+// A statement whose presence the act beside it shows, a presence decision (channel presence) among them, as signedType
+// under purpose (§16.6's presence channel; D-MCP-43; owner decision 821's answer 2): first the deciding device's identity
+// signature, bridge.VerifySigned under identityKey, the double key P admits for signed.signer_id, and then the
+// countersignature of key, a presence key's row, over that signer's act beside it (VerifyPresenceCountersignature), its
+// signCount never compared. A statement a presence key signed alone carries the key's key_id where the identity key
+// leaves it empty, and is refused before any signature is read (bridge.ErrSignedKey), so no presence key's signature
+// decides anything without the identity signature it stands beside.
 //
-// The caller resolves which key signed and that it may (above); the signature binds the key it names, so a statement
-// verified under another key's row fails. A countersignature beside the signature is refused, since a presence key's own
-// statement carries none.
-func VerifyPresenceUse(
-	signed *bridge.Signed,
-	purpose string,
-	signedType bridge.SignedType,
-	key *bridge.KeyRow,
-	counter PresenceCounter,
-) error {
-	keyAlg, err := PresenceKeyAlg(key)
-	if err != nil {
+// What the countersignature shows is that a person was there for the act, never the decision: the decision is the
+// identity key's device's, and decides only what that device may. Which device signed and that it may (an
+// approval-capable device of the approver, the spender included), and that key is registered to the approver and live,
+// are the caller's (record_spend.go).
+func VerifyPresenceSigned(signed *bridge.Signed, purpose string, signedType bridge.SignedType, identityKey []byte, key *bridge.KeyRow) error {
+	if signed == nil {
+		return bridge.ErrSignedMissing
+	}
+	if len(signed.GetKeyId()) != 0 {
+		return fmt.Errorf("%w: a statement a presence key signed alone (D-MCP-43)", bridge.ErrSignedKey)
+	}
+	if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return err
 	}
-	if err := bridge.VerifySigned(signed, purpose, signedType, keyAlg, key.GetPublicKey()); err != nil {
-		return err
-	}
-	if keyAlg != bridge.SignedKeyAlgWebAuthnEs256 || counter == nil {
-		return nil
-	}
-
-	authenticatorData := signed.GetWebauthn().GetAuthenticatorData()
-	signCount := binary.BigEndian.Uint32(
-		authenticatorData[presenceSignCountOffset : presenceSignCountOffset+presenceSignCountSize],
-	)
-	// the store's update is the linearization point, and runs under its lock, so the barriers sit either side of it
-	barrierKey := hex.EncodeToString(key.GetKeyId())
-	testHookBarrier("record.presence_count.before", barrierKey)
-	err = counter.UpdatePresenceCount(key.GetKeyId(), func(storedCount uint32) (uint32, error) {
-		if storedCount == 0 && signCount == 0 {
-			// an authenticator that keeps no counter, such as a synced passkey (WebAuthn §6.1.1)
-			return 0, nil
-		}
-		if signCount <= storedCount {
-			return storedCount, fmt.Errorf("%w: %d after %d", ErrPresenceCounter, signCount, storedCount)
-		}
-		return signCount, nil
-	})
-	testHookBarrier("record.presence_count.after", barrierKey)
-	return err
+	return VerifyPresenceCountersignature(signed, purpose, key)
 }
 
 // §16.6's countersign check from the row of the key that signed.webauthn.key_id names: bridge.VerifyPresenceCountersign
 // under the row's algorithm and public key, which walks the statement's leaf to its act's root and checks the
 // countersigned bytes with UV set, the signCount never compared (D-MCP-19). The evidence must name this row's key_id.
 //
-// A nil says this key countersigned purpose, type and body in an act of signed.signer_id, and nothing more: the caller
-// also runs VerifySigned for the identity signature and decides, from §7.9's presence row, whether a countersignature is
-// required at all, ignoring one it does not require (TEAM-M2-06).
+// A nil says this key countersigned purpose, type and body in an act of signed.signer_id, and nothing more, never that
+// the statement is signed: the caller runs VerifySigned for the identity signature first, as VerifyPresenceSigned does
+// for a presence decision, and decides, from §7.9's presence row, whether a countersignature is required at all,
+// ignoring one it does not require (TEAM-M2-06).
 func VerifyPresenceCountersignature(signed *bridge.Signed, purpose string, key *bridge.KeyRow) error {
 	keyAlg, err := PresenceKeyAlg(key)
 	if err != nil {

@@ -56,9 +56,9 @@ type BridgeShareRow struct {
 }
 
 // The target table an invite seals and an accept opens, held to its form: indexes dense from 0, each host a
-// sidecar_id with its Ed25519 identity key (QD-077), a masked IPv4 prefix, a protocol of 0, 6 or 17, and ports only
-// under 6 or 17, each range in order. A length is not judged here: the preflight refuses a wide one as too large. At
-// most listMaxCount port ranges a target, the ledger's BodyListMaxCount.
+// sidecar_id with its identity key, the double key (QD-077; §6.9), a masked IPv4 prefix, a protocol of 0, 6 or 17,
+// and ports only under 6 or 17, each range in order. A length is not judged here: the preflight refuses a wide one as
+// too large. At most listMaxCount port ranges a target, the ledger's BodyListMaxCount.
 func CheckBridgeShareTargets(targets *bridge.BridgeShareTargets, settings *BridgeLedgerSettings) error {
 	read := bridgeLedgerSettingsOrDefault(settings)
 	if targets == nil || len(targets.GetTargets()) == 0 {

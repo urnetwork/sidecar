@@ -313,21 +313,7 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 			return err
 		}
 	}
-	names, err := self.args.Secrets.List(gkmRepoRecordName(repoId, ""))
-	if err != nil {
-		return err
-	}
-	// the pins last: a shred a kill cut short is found again by them and finished
-	pinsName := gkmRepoRecordName(repoId, "pins")
-	for _, name := range names {
-		if name == pinsName {
-			continue
-		}
-		if err := self.args.Secrets.Delete(name); err != nil {
-			return err
-		}
-	}
-	if err := self.args.Secrets.Delete(pinsName); err != nil {
+	if err := self.records.forget(repoId); err != nil {
 		return err
 	}
 	self.stateLock.Lock()

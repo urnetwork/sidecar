@@ -1127,6 +1127,25 @@ func TestParseLogPageRefusesTamperedPages(t *testing.T) {
 	if _, err := ParseLogPage(world.repoId, world.refId, 0, pageBytes); err != nil {
 		t.Fatalf("the page as written: %v", err)
 	}
+	settings := DefaultEvsSettings()
+	settings.LogPageMaxByteCount = int64(len(pageBytes) - 1)
+	cache := NewLogPageCache(settings)
+	if _, err := ReadLogPage(world.ctx, cache, world.cluster, world.repoId, world.refId, 0); !errors.Is(err, ErrEvsLogPageInvalid) {
+		t.Fatalf("a page past the configured read limit: %v", err)
+	}
+	settings.LogPageMaxByteCount = int64(len(pageBytes))
+	page, err := ReadLogPage(world.ctx, cache, world.cluster, world.repoId, world.refId, 0)
+	if err != nil || !bytes.Equal(page.Bytes, pageBytes) {
+		t.Fatalf("a page at the configured read limit: %v", err)
+	}
+	var message protocol.EvsLogPage
+	if err := proto.Unmarshal(pageBytes, &message); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildLogPage(world.repoId, world.refId, 0, page.FirstChain, message.GetWindow(), message.GetStatements(),
+		settings.LogPageMaxByteCount-1); !errors.Is(err, ErrEvsLogPageInvalid) {
+		t.Fatalf("a page past the configured write limit: %v", err)
+	}
 	tampered := map[string]func(page *protocol.EvsLogPage){
 		"another page's number": func(page *protocol.EvsLogPage) { page.Page = 1 },
 		"two statements swapped": func(page *protocol.EvsLogPage) {

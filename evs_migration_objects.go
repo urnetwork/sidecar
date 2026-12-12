@@ -18,7 +18,7 @@ import (
 
 // Advances a mirrored ref one complete version at a time. For format 2, all later records are held before checking
 // a missing segment, so replacement is proved by committed changes, including across a replay page or restart.
-func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLog, summary *protocol.EvsHeadSummary, result *EvsMirrorSyncResult) error {
+func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLog, ref EvsMirrorRef, result *EvsMirrorSyncResult) error {
 	held, _, err := self.store.Ref(log.refId)
 	if err != nil {
 		return err
@@ -30,14 +30,14 @@ func (self *EvsMirror) copyMigrationRef(ctx context.Context, log *evsMigrationLo
 		if err != nil {
 			return err
 		}
-		if summary.GetVersion() < copied || chain != held.Chain {
+		if ref.Version < copied || chain != held.Chain {
 			return ErrEvsMirrorHeadLower
 		}
 	}
-	if summary.GetVersion() == copied {
+	if ref.Version == copied {
 		return nil
 	}
-	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: log.refId, Head: summary, Version: summary.GetVersion()}
+	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: log.refId, Version: ref.Version}
 	run := &evsMirrorRun{mirror: self, result: result}
 	if self.client.format2Reader() != nil {
 		if err := run.indexMigrationRecords(ctx, log, head); err != nil {

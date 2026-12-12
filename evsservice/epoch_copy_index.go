@@ -1,7 +1,6 @@
 package evsservice
 
 import (
-	"bytes"
 	"context"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -123,40 +122,19 @@ func (self *copyMoveIndex) decrypt(domain byte, position int64, raw []byte) ([]b
 	return self.seal.Open(raw[8:8], nonce[:], raw[8:], data[:])
 }
 
-func (self *copyMoveIndex) add(ctx context.Context, item *protocol.EvsPathMove, sourceEpochs []uint64, tail bool) (int64, bool, error) {
+func (self *copyMoveIndex) addTail(ctx context.Context, move *sidecar.EvsScannedPathMove, sourceEpochs []uint64) (int64, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, false, err
 	}
-	path, err := sidecar.ParseEvsChangedTokenPath(item.GetNewTokenPath())
-	if err != nil {
+	// The map's move wins over the tail. Within the tail, the first move of a new path wins.
+	_, found, err := self.position(0, move.Path)
+	if err != nil || found {
 		return 0, false, err
-	}
-	if tail {
-		// The map's move wins over the tail. Within the tail, the first move of a new path wins.
-		_, found, err := self.position(0, path)
-		if err != nil || found {
-			return 0, false, err
-		}
 	}
 	position := self.count
-	name := bytes.NewReader(item.GetSealedName())
-	row := &protocol.EvsPathMove{NewTokenPath: item.GetNewTokenPath(), Sources: item.GetSources()}
-	if err := self.appendMove(ctx, path, row, name); err != nil {
+	if err := self.addScanned(ctx, move, sourceEpochs); err != nil {
 		return 0, false, err
 	}
-	for _, source := range item.GetSources() {
-		if !slices.Contains(sourceEpochs, source.GetEpoch()) {
-			continue
-		}
-		path, err := sidecar.ParseEvsChangedTokenPath(source.GetTokenPath())
-		if err != nil {
-			return 0, false, err
-		}
-		if err := self.put(ctx, source.GetEpoch(), path, position); err != nil {
-			return 0, false, err
-		}
-	}
-	self.count++
 	return position, true, nil
 }
 

@@ -14,6 +14,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 
@@ -158,17 +159,23 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error) {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			if !leg.removeComponent(component.Name()) {
-				return
-			}
-			if generation := self.runningGeneration(); generation != nil {
-				if connectGeneration, ok := generation.leg.(*sidecarConnectGeneration); ok {
-					connectGeneration.detach(component.Name())
-				}
-			}
-			component.Close()
+			self.removeComponent(component)
 		})
 	}, nil
+}
+
+func (self *Sidecar) removeComponent(component SidecarComponent) bool {
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok || !leg.removeComponentIf(component.Name(), component) {
+		return false
+	}
+	if generation := self.runningGeneration(); generation != nil {
+		if current, ok := generation.leg.(*sidecarConnectGeneration); ok {
+			current.detachComponent(component.Name(), component)
+		}
+	}
+	component.Close()
+	return true
 }
 
 // One component attached to one generation.
@@ -215,7 +222,7 @@ func (self *sidecarConnectGeneration) attach(component SidecarComponent) {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed || self.attachments[name] != nil || !self.leg.listed(name) {
+		if self.closed || self.attachments[name] != nil || !self.leg.listedComponent(component) {
 			return
 		}
 		componentCtx, cancel := context.WithCancel(self.generation.ctx)
@@ -250,17 +257,25 @@ func (self *sidecarConnectGeneration) attach(component SidecarComponent) {
 	testHookBarrier("sidecar.attach.after", name)
 	if err != nil {
 		self.leg.sidecar.log.Warningf("[sidecar]component %s did not attach: %s", name, err)
-		self.detach(name)
+		self.detachComponent(name, component)
 	}
 }
 
 // Ends a component's part of this generation and waits for its queue's worker.
 func (self *sidecarConnectGeneration) detach(name string) {
+	self.detachComponent(name, nil)
+}
+
+func (self *sidecarConnectGeneration) detachComponent(name string, expected SidecarComponent) {
 	var attachment *sidecarComponentAttachment
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		attachment = self.attachments[name]
+		if attachment == nil || (expected != nil && !sameSidecarComponent(attachment.component, expected)) {
+			attachment = nil
+			return
+		}
 		delete(self.attachments, name)
 	}()
 	if attachment == nil {
@@ -324,15 +339,31 @@ func (self *sidecarConnectLeg) addComponent(component SidecarComponent) error {
 	return nil
 }
 
-// Takes the component of name off the list, reporting whether it was there.
+func (self *sidecarConnectLeg) listedComponent(expected SidecarComponent) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.components, func(component SidecarComponent) bool {
+		return sameSidecarComponent(component, expected)
+	})
+}
+
+// Takes the listed component off the leg, reporting whether it was there.
 func (self *sidecarConnectLeg) removeComponent(name string) bool {
+	return self.removeComponentIf(name, nil)
+}
+
+func (self *sidecarConnectLeg) removeComponentIf(name string, expected SidecarComponent) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	before := len(self.components)
 	self.components = slices.DeleteFunc(self.components, func(component SidecarComponent) bool {
-		return component.Name() == name
+		return component.Name() == name && (expected == nil || sameSidecarComponent(component, expected))
 	})
 	return len(self.components) < before
+}
+
+func sameSidecarComponent(component, expected SidecarComponent) bool {
+	return component.Name() == expected.Name() && (!reflect.ValueOf(expected).Comparable() || component == expected)
 }
 
 // The components that re-register after a restore (§19.10).

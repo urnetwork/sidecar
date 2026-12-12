@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The longest name DNS carries, in the presentation form without its trailing dot.
@@ -39,6 +41,8 @@ type BridgeZone struct {
 	blocks       []netip.Prefix
 	reverseNames map[netip.Addr]string
 	discoveryTtl uint32
+	// Named /32 targets in the installed rules, before runtime restrictions remove any links.
+	nameTargets map[netip.Addr][]connect.Id
 }
 
 var _ connect.LocalZone = (*BridgeZone)(nil)
@@ -93,6 +97,36 @@ func (self *BridgeZone) withBlocks(blocks []netip.Prefix) *BridgeZone {
 	return self
 }
 
+// Keep each private name tied to the installed rule's target even after its route stops forwarding.
+// Called once before the zone is published.
+func (self *BridgeZone) withNameTargets(rules *bridge.BridgeRules) *BridgeZone {
+	self.nameTargets = make(map[netip.Addr][]connect.Id, len(self.addrs))
+	for _, addrs := range self.addrs {
+		for _, addr := range addrs {
+			self.nameTargets[addr] = nil
+		}
+	}
+	for _, entry := range rules.GetEntries() {
+		prefix, ok := bridgeRulePrefix(entry.GetPrefix())
+		if !ok || prefix.Bits() != 32 {
+			continue
+		}
+		addr := prefix.Addr()
+		targets, named := self.nameTargets[addr]
+		if !named {
+			continue
+		}
+		for _, link := range entry.GetLinks() {
+			id := link.GetTargetSidecarId()
+			if len(link.GetShareId()) == 0 && len(id) == len(connect.Id{}) {
+				targets = append(targets, connect.Id(id))
+			}
+		}
+		self.nameTargets[addr] = targets
+	}
+	return self
+}
+
 // Whether name, lowercase with no dot, is a client name the table holds: what a DNS-SD target sits below.
 func (self *BridgeZone) clientName(name string) bool {
 	_, found := self.addrs[name]
@@ -101,7 +135,7 @@ func (self *BridgeZone) clientName(name string) bool {
 
 // Whether relative, a name below a zone, lowercase with no trailing dot, is of §12.9.1's forms
 // (bridge_discovery.go's bridgeDnsSdForm), read from its last two labels without allocating.
-func (self *BridgeZone) discoveryForm(relative string) bool {
+func (self *BridgeZone) discoveryForm(relative string, view *BridgeDiscoveryView) bool {
 	lastDot := strings.LastIndexByte(relative, '.')
 	if lastDot < 0 {
 		return false
@@ -116,7 +150,7 @@ func (self *BridgeZone) discoveryForm(relative string) bool {
 		bridgeDnsLdhLabel(last[1:]) {
 		return true
 	}
-	return self.clientName(transport)
+	return self.clientName(transport) || view.hasTarget(before, transport)
 }
 
 // A name as the zone keys it: lowercase, with no trailing dot. Allocates only for a name that needs either.
@@ -135,6 +169,10 @@ func bridgeZoneNormal(name string) string {
 // interface carries addresses alone (owner decision 778); any other name is not owned. Callers must not change what it
 // returns.
 func (self *BridgeZone) Answer(host string, qtype uint16) (addrs []netip.Addr, ttl uint32, owned bool) {
+	return self.answer(host, nil)
+}
+
+func (self *BridgeZone) answer(host string, view *BridgeDiscoveryView) (addrs []netip.Addr, ttl uint32, owned bool) {
 	host = bridgeZoneNormal(host)
 	for _, suffix := range self.suffixes {
 		if len(host) <= len(suffix) || !strings.HasSuffix(host, suffix) {
@@ -144,7 +182,7 @@ func (self *BridgeZone) Answer(host string, qtype uint16) (addrs []netip.Addr, t
 		if addrs, found := self.addrs[relative]; found {
 			return addrs, self.ttl, true
 		}
-		if self.discoveryForm(relative) {
+		if self.discoveryForm(relative, view) {
 			return nil, self.discoveryTtl, true
 		}
 	}
@@ -167,7 +205,65 @@ func (self *bridgeZoneView) Answer(host string, qtype uint16) (addrs []netip.Add
 	if zone == nil {
 		return nil, 0, false
 	}
-	return zone.Answer(host, qtype)
+	return self.bridge.localZoneAnswer(zone, host, qtype)
+}
+
+// Answers an installed private name without publishing an address whose local reach is held. The zone still owns
+// the name while its packet route is refused.
+func (self *Bridge) localZoneAnswer(zone *BridgeZone, host string, qtype uint16) ([]netip.Addr, uint32, bool) {
+	addrs, ttl, owned := zone.answer(host, self.discovery.Load())
+	if !owned || len(addrs) == 0 {
+		return addrs, ttl, owned
+	}
+	allows, current := self.zoneReach(zone)
+	refused := func(addr netip.Addr) bool { return !allows(addr, connect.Id{}) }
+	if slices.ContainsFunc(addrs, refused) {
+		addrs = slices.DeleteFunc(slices.Clone(addrs), refused)
+	}
+	if !current() {
+		return nil, ttl, owned
+	}
+	return addrs, ttl, owned
+}
+
+type bridgeDnsReachTarget struct {
+	addr netip.Addr
+	host connect.Id
+}
+
+// The snapshots a DNS reply reads. A cached discovery record must still reach its verified host by the installed
+// packet route. A remote private name needs a live, permitted target from its installed /32.
+func (self *Bridge) zoneReach(zone *BridgeZone) (allows func(netip.Addr, connect.Id) bool, current func() bool) {
+	local := self.localReach.Load()
+	routes := self.routeState.Load()
+	var checked []bridgeDnsReachTarget
+	current = func() bool {
+		if zone != self.zone.Load() || !local.sameRefusals(self.localReach.Load()) {
+			return false
+		}
+		latest := self.routeState.Load()
+		return routes == latest || !slices.ContainsFunc(checked, func(target bridgeDnsReachTarget) bool {
+			return !slices.Contains(latest.targetsAt(target.addr), target.host)
+		})
+	}
+	return func(addr netip.Addr, host connect.Id) bool {
+		if local != nil && local.pending {
+			return false
+		}
+		live := routes.targetsAt(addr)
+		permitted := func(peer connect.Id) bool {
+			if local != nil && local.refused[peer] || !slices.Contains(live, peer) {
+				return false
+			}
+			checked = append(checked, bridgeDnsReachTarget{addr: addr, host: peer})
+			return true
+		}
+		if host != (connect.Id{}) {
+			return permitted(host)
+		}
+		targets := zone.nameTargets[addr]
+		return len(targets) == 0 || slices.ContainsFunc(targets, permitted)
+	}, current
 }
 
 // §18.6's deviceBridge.LocalZone: §12.9's private names from the state in force, for C14's UpgradeMux.SetLocalZone,

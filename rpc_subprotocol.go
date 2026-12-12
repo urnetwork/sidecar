@@ -774,6 +774,7 @@ func (self *Subprotocol) reassemblyBoundOf(item *subprotocolInbound) reassemblyB
 	return bound
 }
 
+// Whether this chunk answers a pending proof request to the same peer. The caller holds stateLock.
 func (self *Subprotocol) expectingHeadCheckProofWithLock(item *subprotocolInbound) bool {
 	if !item.hasChunk || protocol.MessageType(item.messageType) != protocol.MessageType_HEAD_CHECK_PROOF ||
 		item.flags&(EnvelopeFlagResponse|EnvelopeFlagError|EnvelopeFlagNoReply) != EnvelopeFlagResponse {

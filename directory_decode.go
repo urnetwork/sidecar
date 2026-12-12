@@ -24,9 +24,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The largest directory entry body a reader parses. An item rides its announce entry under the card rules, so a card's
-// 16,208 B of items bounds one, and every request, decision and erasure request within its caps is smaller still. A
-// format value, so every reader refuses alike.
+// The largest directory entry body a reader parses. An item rides its announce entry under the card rules, so the
+// format's 16,208 B of items bounds one, past a card file's 12,800 (owner decision 821), and every request, decision
+// and erasure request within its caps is smaller still. A format value, so every reader refuses alike.
 const DirectoryEntryBodyMaxByteCount = DirectoryCardItemsByteCount
 
 // DirectoryRequest.approval's field number, whose bytes a request's approval is parsed from as stored.

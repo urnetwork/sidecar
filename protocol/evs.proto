@@ -30,11 +30,11 @@ import "protocol/envelope.proto";
 
 option go_package = "github.com/urnetwork/sidecar/protocol";
 
-message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 1 KiB signed
+message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 5 KiB signed (owner decision 821)
   bytes repo_id = 1; bytes ref_id = 2; uint32 ref_kind = 3; bytes owner_sidecar_id = 4;
   bytes push_id = 5;                    // 16 random bytes; names this statement only (11.8)
   uint64 base_version = 6; bytes base_chain = 7;        // the head it read: v and C_v
-  repeated EvsChange changes = 8;       // every change, while the signed statement stays <= 1 KiB
+  repeated EvsChange changes = 8;       // every change, while the signed statement stays within its bound
   bytes sealed_metadata_sha256 = 9;     // commits, messages, provenance, epoch_authenticator, EvsImport
   uint64 generation = 10; uint64 path_epoch = 11;
   AuthPin auth = 12;                    // the authorization pin (n, A_n), §7.9
@@ -577,7 +577,7 @@ message EvsDropMark {                   // format 2 (11.7), which format-1 write
   uint64 through_version = 2;
 }
 
-message EvsLogPage {                    // log/<repo>/<ref>/<n>, <= 70 KiB: versions 64n to 64n+63, built alike by any
+message EvsLogPage {                    // log/<repo>/<ref>/<n>, <= 290 KiB: versions 64n to 64n+63, built alike by any
                                         // writer, so a 412 on equal bytes is success
   uint64 page = 1;                      // n
   bytes first_chain = 2;                // C_(64n-1); page 0, which starts at version 1, holds C_0
@@ -933,11 +933,15 @@ message EvsReadObject {                 // a stored object or a range of one; on
   bool missing = 6;                     // evs found no such object, so body is empty
 }
 
-message EvsRefsReply {                  // GET .../refs[?moved_after=] (11.9, 11.10)
+// GET .../refs (11.9, 11.10) omits placeholders. Without refs_after, moved_after can narrow the listing
+// by push sequence. An absent or unplaceable moved_after returns every ref with all set.
+// For migration, refs_after pages physical heads in ref ID order, up to limit per page. A page containing
+// only placeholders has no rows. Follow the Evs-Refs-Next header until it says end, even for an empty page.
+message EvsRefsReply {
   uint32 format = 1;                    // repo/'s object format (11.6)
-  uint64 push_sequence = 2;             // {evsq_<repo_id>}
-  repeated EvsHeadSummary refs = 3;     // a placeholder head is absent
-  bool all = 4;                         // every ref is listed: no moved_after, or one {evsh_} cannot place (11.9)
+  uint64 push_sequence = 2;             // {evsq_<repo_id>}, omitted with refs_after
+  repeated EvsHeadSummary refs = 3;     // with refs_after, only ref_id, version and chain, no push_sequence
+  bool all = 4;                         // with refs_after, true only when the first page is also the last
 }
 message EvsLogReply {                   // GET .../log?ref=&since=, at most 1,000 statements
   repeated EvsReadStatement statements = 1;

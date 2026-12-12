@@ -102,7 +102,7 @@ type GkmRecoveryBinding struct {
 	MemberId Id
 	// RecoveryKeys.XwingPrivateKey.
 	PrivateKey hpke.PrivateKey
-	// RecoveryKeys.KeySha256, SHA-256 of the binding's Ed25519 key: b8 is its first 8 bytes.
+	// RecoveryKeys.KeySha256, the binding's signing key hash (§6.9): b8 is its first 8 bytes.
 	KeySha256 []byte
 }
 
@@ -264,20 +264,19 @@ func (self *gkmGroupManager) formedGroupId(ctx context.Context, state GkmAuthVie
 	} else if !errors.Is(err, ErrGkmKeyMissing) {
 		return Id{}, err
 	}
-	forms, err := client.args.Api.Forms(ctx, self.repoId)
+	var groupId Id
+	if pins != nil {
+		groupId = pins.groupId
+	}
+	signed, err := client.serviceForm(ctx, self.repoId, groupId)
 	if err != nil {
 		return Id{}, err
 	}
-	signedForms := forms.GetForms()
-	if len(signedForms) == 0 {
-		return Id{}, errGkmGroupUnformed
-	}
-	signed := signedForms[len(signedForms)-1]
-	if pins != nil {
-		signed = gkmFormOfGroup(signedForms, pins.groupId)
-		if signed == nil {
+	if signed == nil {
+		if pins != nil {
 			return Id{}, fmt.Errorf("%w: no GroupForm for the pinned recovery group", ErrGkmKeyMissing)
 		}
+		return Id{}, errGkmGroupUnformed
 	}
 	form, err := client.verifyRecoveryGroupForm(ctx, state, self.repoId, signed)
 	if err != nil {
@@ -834,7 +833,7 @@ type GkmRecoveryRebindArgs struct {
 	MemberId Id
 	// The new binding, as the config publishes it once the RecoveryBind or RecoveryRebind has landed.
 	New *GkmRecoveryKey
-	// SHA-256 of the retired binding's Ed25519 key, whose wraps go once every new one stands. Empty for a member's
+	// The retired binding's signing key hash (§6.9), whose wraps go once every new one stands. Empty for a member's
 	// first binding, which retires none.
 	RetiredKeySha256 []byte
 	// RecoveryRebind{reason: compromise}: the rotation is cause REMOVE.

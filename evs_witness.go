@@ -132,11 +132,7 @@ func (self *EvsClient) CatchUpRef(ctx context.Context, through *protocol.RefHead
 		// the peer is behind: its version is below this pin, which this device holds no chain for
 		return HeadCheckCatchUpUnserved, nil
 	}
-	statements, err := self.readLog(ctx, repoId, refId, fromVersion+1, through.GetVersion())
-	if err != nil {
-		return HeadCheckCatchUpUnserved, err
-	}
-	walked, err := self.verifier.walk(ctx, repoId, refId, fromVersion, fromChain, statements, through.GetVersion())
+	walked, err := self.verifier.walkRange(ctx, repoId, refId, fromVersion, fromChain, through.GetVersion())
 	if err != nil {
 		if errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsStatementRefused) {
 			return HeadCheckCatchUpForked, err

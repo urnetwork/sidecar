@@ -9,14 +9,74 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+type storageLogRefusalTransport func(*http.Request) (*http.Response, error)
+
+func (self storageLogRefusalTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return self(request)
+}
+
+func TestStorageLogClientBoundsMovedRefusal(t *testing.T) {
+	holder := sidecar.NewId()
+	reply := `{"code":"local_store_moved","holder":"` + holder.String() + `"}`
+	settings := sidecar.DefaultStorageLogClientSettings()
+	settings.RefusalMaxByteCount = int64(len(reply))
+	for _, test := range []struct {
+		name    string
+		padding string
+		moved   bool
+	}{
+		{name: "exact limit", moved: true},
+		{name: "complete prefix in oversized reply", padding: strings.Repeat(" ", 128)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := strings.NewReader(reply + test.padding)
+			transport := storageLogRefusalTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusConflict,
+					Header:     http.Header{"Retry-After": {"2"}},
+					Body:       io.NopCloser(body),
+				}, nil
+			})
+			client := sidecar.NewStorageLogClient(sidecar.StorageServiceUrl, transport, settings)
+			_, err := client.ReadConfigProjection(t.Context(), 0)
+			var apiErr *sidecar.SidecarApiError
+			if !errors.As(err, &apiErr) || apiErr.Status != http.StatusConflict || apiErr.RetryAfterMs != 2000 {
+				t.Fatalf("expected status and retry hint, got %v", err)
+			}
+			var moved *sidecar.StorageLogMovedError
+			if errors.As(err, &moved) != test.moved {
+				t.Fatalf("expected typed move %t, got %v", test.moved, err)
+			}
+			if test.moved {
+				if moved.Holder != holder {
+					t.Fatalf("wrong destination: %v", moved.Holder)
+				}
+			} else if apiErr.Code != "" || body.Len() != len(test.padding)-1 {
+				t.Fatalf("oversized reply leaked code %q or consumed %d excess bytes", apiErr.Code, len(test.padding)-body.Len())
+			}
+			body.Reset(reply + test.padding)
+			_, err = client.PostConfigProjection(t.Context(), &sidecar.ConfigBasePublish{
+				SignedHeader: []byte("header"),
+				Rows:         []byte("row"),
+			})
+			if errors.Is(err, sidecar.ErrConfigTipMoved) || errors.As(err, &moved) != test.moved ||
+				errors.Is(err, sidecar.ErrSidecarApiReply) == test.moved {
+				t.Fatalf("projection misclassified the conflict: %v", err)
+			}
+		})
+	}
+}
 
 // The log routes as a transport, every request carrying peer, recording what headers came.
 type storageLogClientTestTransport struct {

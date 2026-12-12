@@ -205,27 +205,29 @@ func putMigrationPathMapStream(ctx context.Context, cluster sidecar.BlobCluster,
 
 type verifiedMigrationPathMap struct {
 	statement *sidecar.EvsStatement
+	root      string
+	stage     sidecar.Id
 	parts     []verifiedMigrationPathMapPart
 }
 
 type verifiedMigrationPathMapPart struct {
-	key       string
-	byteCount int64
-	digest    [sha256.Size]byte
+	byteCount  int64
+	digest     [sha256.Size]byte
+	transcript [sha256.Size]byte
 }
 
 // Checks the complete map before publishing any part. An arrival can receive the parts in any order, but the
 // numbers, source head, increasing token order and SHA-256 must agree with the original signed PATH_EPOCH.
 func readMigrationPathMap(ctx context.Context, cluster sidecar.BlobCluster, root string, statement *sidecar.EvsStatement, stage sidecar.Id, view sidecar.GkmAuthView, moved bool) (*verifiedMigrationPathMap, error) {
 	push := statement.Push
-	result := &verifiedMigrationPathMap{statement: statement}
+	result := &verifiedMigrationPathMap{statement: statement, root: root, stage: stage}
 	hasher := sidecar.NewEvsPathMapHasher()
 	var previous sidecar.EvsTokenPath
 	ordered := false
 	partCount := uint32(1)
 	for number := uint32(1); number <= partCount; number++ {
 		key := migrationPathMapPartKey(root, statement, stage, number)
-		part, claimed, err := readMigrationPathMapPart(ctx, cluster, key, hasher, view, push, moved, func(move *sidecar.EvsScannedPathMove) error {
+		part, claimed, err := readMigrationPathMapPart(ctx, cluster, key, hasher, view, push, moved, partCount, func(move *sidecar.EvsScannedPathMove) error {
 			if ordered && move.Path.Compare(previous) <= 0 {
 				return errMigrationPathMapInvalid
 			}
@@ -238,25 +240,17 @@ func readMigrationPathMap(ctx context.Context, cluster sidecar.BlobCluster, root
 		if err != nil {
 			return nil, err
 		}
-		if part.GetPart() != number || part.GetPathEpoch() != push.GetPathEpoch() ||
-			!bytes.Equal(part.GetRepoId(), push.GetRepoId()) || !bytes.Equal(part.GetRefId(), push.GetRefId()) ||
-			part.GetSourceVersion() != push.GetMapSourceVersion() || !bytes.Equal(part.GetSourceChain(), push.GetMapSourceChain()) {
-			return nil, errMigrationPathMapInvalid
-		}
 		if number == 1 {
 			partCount = part.GetParts()
-		} else if part.GetParts() != partCount {
-			return nil, errMigrationPathMapInvalid
+			// Walk checked the format's part limit. Keep fixed-size proofs, deriving keys on demand.
+			result.parts = make([]verifiedMigrationPathMapPart, 0, partCount)
 		}
 		result.parts = append(result.parts, claimed)
-	}
-	if !bytes.Equal(hasher.Sum(), push.GetPathMapSha256()) {
-		return nil, errMigrationPathMapInvalid
 	}
 	return result, nil
 }
 
-func readMigrationPathMapPart(ctx context.Context, cluster sidecar.BlobCluster, key string, hasher *sidecar.EvsPathMapHasher, view sidecar.GkmAuthView, push *protocol.EvsPush, moved bool, next func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, verifiedMigrationPathMapPart, error) {
+func readMigrationPathMapPart(ctx context.Context, cluster sidecar.BlobCluster, key string, hasher *sidecar.EvsPathMapHasher, view sidecar.GkmAuthView, push *protocol.EvsPush, moved bool, partCount uint32, next func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, verifiedMigrationPathMapPart, error) {
 	var claimed verifiedMigrationPathMapPart
 	object, err := cluster.Get(ctx, key)
 	if err != nil {
@@ -272,20 +266,31 @@ func readMigrationPathMapPart(ctx context.Context, cluster sidecar.BlobCluster, 
 	if err != nil {
 		return nil, claimed, err
 	}
+	// Refuse bad framing, moves, ordering, source or final commitment before allocating a
+	// known mapper's contiguous signature input. The visitor only tracks ordering locally.
 	part, err := scan.Walk(next)
 	if err != nil {
 		return nil, claimed, err
 	}
-	if err := verifyMigrationPathMapSigner(scan, view, push, moved); err != nil {
+	number := uint32(hasher.PartCount())
+	if part.GetPart() != number || (number != 1 && part.GetParts() != partCount) ||
+		part.GetPathEpoch() != push.GetPathEpoch() || !bytes.Equal(part.GetRepoId(), push.GetRepoId()) ||
+		!bytes.Equal(part.GetRefId(), push.GetRefId()) || part.GetSourceVersion() != push.GetMapSourceVersion() ||
+		!bytes.Equal(part.GetSourceChain(), push.GetMapSourceChain()) ||
+		(number == part.GetParts() && !bytes.Equal(hasher.Sum(), push.GetPathMapSha256())) {
+		return nil, claimed, errMigrationPathMapInvalid
+	}
+	transcript, err := verifyMigrationPathMapSigner(scan, view, push, moved)
+	if err != nil {
 		return nil, claimed, err
 	}
-	return part, verifiedMigrationPathMapPart{key: key, byteCount: scratch.Size(), digest: digest}, nil
+	return part, verifiedMigrationPathMapPart{byteCount: scratch.Size(), digest: digest, transcript: transcript}, nil
 }
 
-func verifyMigrationPathMapSigner(scan *sidecar.EvsScannedPathMap, view sidecar.GkmAuthView, push *protocol.EvsPush, moved bool) error {
+func verifyMigrationPathMapSigner(scan *sidecar.EvsScannedPathMap, view sidecar.GkmAuthView, push *protocol.EvsPush, moved bool) ([sha256.Size]byte, error) {
 	signerId, err := scan.IdentitySigner()
 	if err != nil {
-		return err
+		return [sha256.Size]byte{}, err
 	}
 	identityKey := view.IdentityKey(signerId)
 	if !moved {
@@ -298,22 +303,16 @@ func verifyMigrationPathMapSigner(scan *sidecar.EvsScannedPathMap, view sidecar.
 		case errors.Is(err, sidecar.ErrGkmAuthNotRetained):
 			identityKey, err = sidecar.EvsUnjudgedSignerKey(view, signerId, push.GetAuth())
 		default:
-			return errMigrationPathMapInvalid
+			return [sha256.Size]byte{}, errMigrationPathMapInvalid
 		}
 		if err != nil || len(identityKey) == 0 {
-			return errMigrationPathMapInvalid
+			return [sha256.Size]byte{}, errMigrationPathMapInvalid
 		}
 	}
-	if len(identityKey) != 0 {
-		signed, err := scan.Signed()
-		if err != nil {
-			return err
-		}
-		if verifyEvsPathMapPart(signed, identityKey) != nil {
-			return errMigrationPathMapInvalid
-		}
+	if len(identityKey) == 0 {
+		return scan.SignedDigest()
 	}
-	return nil
+	return scan.VerifyIdentity(identityKey)
 }
 
 // Prepares the map before step 4, outside the head CAS's read window. A missing or invalid map stops the replay
@@ -337,6 +336,9 @@ func (self *EvsEngine) prepareMigrationPathMap(attempt *pushAttempt, stage sidec
 	}
 	// Before any head CAS, save enough to recover a committed map if promotion or the reply is interrupted.
 	// Both activation fences verify that these candidates committed before using any of them.
+	if err := self.recordMigrationMapTranscripts(request, attempt.cluster, checked); err != nil {
+		return migrationPathMapWriteFailed(request, err)
+	}
 	key := root + "ready/" + migrationPathMapSuffix(attempt.statement, stage)
 	err = self.recordVerifiedMigrationPathMap(request, attempt.cluster, key, attempt.statement.Bytes)
 	if err != nil {
@@ -344,6 +346,18 @@ func (self *EvsEngine) prepareMigrationPathMap(attempt *pushAttempt, stage sidec
 	}
 	reseed.pathMap = checked
 	return true
+}
+
+// One SHA-256 per part in order, at most 32 KiB, under the arrival, ref, full statement hash and stage.
+// Keep the ready object's old format. Rechecking after a restart compares the immutable transcript or
+// creates it for an older arrival, always after checking the complete map again under the current view.
+func (self *EvsEngine) recordMigrationMapTranscripts(request *EvsRequest, cluster sidecar.BlobCluster, checked *verifiedMigrationPathMap) error {
+	key := checked.root + "transcripts/" + migrationPathMapSuffix(checked.statement, checked.stage)
+	raw := make([]byte, 0, sha256.Size*len(checked.parts))
+	for _, part := range checked.parts {
+		raw = append(raw, part.transcript[:]...)
+	}
+	return self.recordVerifiedMigrationPathMap(request, cluster, key, raw)
 }
 
 func (self *EvsEngine) recordVerifiedMigrationPathMap(request *EvsRequest, cluster sidecar.BlobCluster, key string, raw []byte) error {
@@ -371,16 +385,17 @@ func (self *EvsEngine) promoteMigrationPathMap(request *EvsRequest, cluster side
 	push := checked.statement.Push
 	refId := sidecar.Id(push.GetRefId())
 	for i, part := range checked.parts {
+		source := migrationPathMapPartKey(checked.root, checked.statement, checked.stage, uint32(i+1))
 		key := PathMapKey(request.RepoId, refId, push.GetPathEpoch(), push.GetPathMapSha256(), uint32(i+1))
-		if err := self.promoteMigrationPathMapPart(request, cluster, key, part); err != nil {
+		if err := self.promoteMigrationPathMapPart(request, cluster, source, key, part); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (self *EvsEngine) promoteMigrationPathMapPart(request *EvsRequest, cluster sidecar.BlobCluster, key string, part verifiedMigrationPathMapPart) error {
-	object, err := cluster.Get(request.Ctx, part.key)
+func (self *EvsEngine) promoteMigrationPathMapPart(request *EvsRequest, cluster sidecar.BlobCluster, source string, key string, part verifiedMigrationPathMapPart) error {
+	object, err := cluster.Get(request.Ctx, source)
 	if err != nil {
 		return err
 	}
@@ -519,6 +534,9 @@ func (self *EvsEngine) completeFencedMigrationPathMap(request *EvsRequest, view 
 	}
 	checked, err := readMigrationPathMap(ctx, cluster, root, statement, stage, view, moved)
 	if err != nil {
+		return err
+	}
+	if err := self.recordMigrationMapTranscripts(request, cluster, checked); err != nil {
 		return err
 	}
 	if err := self.promoteMigrationPathMap(request, cluster, checked); err != nil {

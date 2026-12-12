@@ -249,6 +249,7 @@ func gkmMigrationRecoveryIdentity(groupId Id, form *gkmVerifiedForm, key *EvsRep
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
+// Scopes a recovery draft to the repository and the complete delivery identity.
 func gkmMigrationRecoveryDraftName(repoId Id, identity string) string {
 	return gkmRepoRecordName(repoId, "migration-recovery/"+identity)
 }
@@ -260,10 +261,12 @@ func gkmMigrationRecoveryProof(bindingAt uint64, ciphertext []byte) []byte {
 	return append(binary.BigEndian.AppendUint64([]byte{gkmRecordVersion}, bindingAt), digest[:]...)
 }
 
+// Only a proof for this occurrence of the member's binding can complete the delivery.
 func gkmMigrationRecoveryProofAt(proof []byte, bindingAt uint64) bool {
 	return len(proof) == 1+8+sha256.Size && proof[0] == gkmRecordVersion && binary.BigEndian.Uint64(proof[1:9]) == bindingAt
 }
 
+// Matches a conflicting ciphertext to a previous confirmation and saves the proof durably before reuse.
 func (self *GkmGroupClient) knownMigrationRecoveryWinner(name string, ciphertext []byte) (bool, error) {
 	if len(ciphertext) != gkmHpkeWrapByteCount {
 		return false, nil
@@ -276,25 +279,31 @@ func (self *GkmGroupClient) knownMigrationRecoveryWinner(name string, ciphertext
 		return false, err
 	}
 	digest := sha256.Sum256(ciphertext)
-	return len(proof) == 1+8+sha256.Size && proof[0] == gkmRecordVersion && bytes.Equal(proof[9:], digest[:]), nil
+	if len(proof) != 1+8+sha256.Size || proof[0] != gkmRecordVersion || !bytes.Equal(proof[9:], digest[:]) {
+		return false, nil
+	}
+	if err := self.args.Secrets.Put(name+"/confirmed", proof); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-// Keeps the exact ciphertext before the first PUT so a lost answer can be retried after restart.
+// Keeps the ordinary re-form's exact ciphertext before the first PUT so a lost answer can be retried after restart.
 func (self *GkmGroupClient) migrationRecoveryDraft(name string, key *EvsRepoKey, args *GkmRecoveryArgs) ([]byte, error) {
 	sealed, err := self.getRecord(name)
 	if err == nil {
 		if len(sealed) != gkmHpkeWrapByteCount {
 			return nil, fmt.Errorf("%w: a migration recovery draft", ErrGkmMalformed)
 		}
-		return sealed, nil
-	}
-	if !errors.Is(err, ErrGkmKeyMissing) {
+	} else if errors.Is(err, ErrGkmKeyMissing) {
+		sealed, err = SealGkmRecoveryWrap(key, args)
+		if err != nil {
+			return nil, err
+		}
+	} else {
 		return nil, err
 	}
-	sealed, err = SealGkmRecoveryWrap(key, args)
-	if err != nil {
-		return nil, err
-	}
+	// A readable draft can follow a rename whose directory sync failed.
 	if err := self.args.Secrets.Put(name, sealed); err != nil {
 		return nil, err
 	}
@@ -625,6 +634,7 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	if !held {
 		return GkmMigrationNoHolder, nil
 	}
+	late.migration = true
 	outcome, err := manager.deliverLateToInFlow(ctx, late, recipient)
 	if errors.Is(err, ErrGkmWait) {
 		return GkmMigrationWaits, nil
@@ -711,11 +721,12 @@ func gkmAdmissionSignedBy(view GkmAuthView, sidecarId Id, signerId Id) bool {
 // repo's pins, the generation it holds and judged with its key, the delivery's time, max(now, gen/<g>'s time), and
 // KeyHolders there.
 type gkmLateDelivery struct {
-	state   GkmAuthView
-	pins    *gkmRepoPins
-	top     *gkmHeldGeneration
-	at      time.Time
-	holders GkmHolders
+	migration bool
+	state     GkmAuthView
+	pins      *gkmRepoPins
+	top       *gkmHeldGeneration
+	at        time.Time
+	holders   GkmHolders
 }
 
 // How one LATE delivery ended.
@@ -823,6 +834,7 @@ func (self *gkmGroupManager) deliverLateToInFlow(ctx context.Context, late *gkmL
 	if again == nil {
 		return gkmLatePassed, nil
 	}
+	again.migration = late.migration
 	*late = *again
 	outcome, err = self.deliverLateOnceInFlow(ctx, late, recipient)
 	if outcome == gkmLateConflict {
@@ -894,18 +906,11 @@ func (self *gkmGroupManager) deliverLateOnceInFlow(ctx context.Context, late *gk
 			return gkmLatePassed, nil
 		}
 	}
-	body, err := SealGkmDelivery(top.key, &GkmDeliveryArgs{
+	args := &GkmDeliveryArgs{
 		GroupId: late.pins.groupId, Type: wrapType, Recipient: recipientId, RecipientPublicKey: publicKey,
 		Kind: GkmDeliveryLate, Auth: state.Pin(), Time: at,
-	})
-	if err != nil {
-		return 0, err
 	}
-	signed, err := SignGkmDelivery(body, wrapType, client.args.Sign)
-	if err != nil {
-		return 0, err
-	}
-	signedBytes, err := gkmSignedBytes(signed)
+	signedBytes, err := self.lateDeliveryBytes(late, args)
 	if err != nil {
 		return 0, err
 	}
@@ -925,7 +930,7 @@ func (self *gkmGroupManager) deliverLateOnceInFlow(ctx context.Context, late *gk
 			// not tried: the same bytes go again
 			continue
 		case http.StatusPreconditionFailed:
-			return gkmLateStood, self.judgeLateWinner(state, late.pins.groupId, top, wrapType, result.GetWinner())
+			return gkmLateStood, self.judgeLateWinner(late, args, result.GetWinner())
 		case http.StatusConflict:
 			// not the newest generation any more, or a key gkm no longer serves: refetched and tried once more
 			return gkmLateConflict, nil
@@ -1275,7 +1280,8 @@ func (self *GkmGroupClient) noteLateAnswered(repoId Id, generation uint64, recip
 // Judges the delivery that holds a late delivery's path in groupId, as any member judges one it reads when it
 // answers wrap-pending (§10.9): a refused one poisons the generation and is alarmed naming its signer (the poisoned
 // row; FS-104), and one valid at its own state poisons nothing, whatever came later.
-func (self *gkmGroupManager) judgeLateWinner(state GkmAuthView, groupId Id, top *gkmHeldGeneration, wrapType GkmWrapType, winner []byte) error {
+func (self *gkmGroupManager) judgeLateWinner(late *gkmLateDelivery, args *GkmDeliveryArgs, winner []byte) error {
+	state, groupId, top, wrapType := late.state, late.pins.groupId, late.top, args.Type
 	client := self.client
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(winner, signed); err != nil {
@@ -1284,7 +1290,13 @@ func (self *gkmGroupManager) judgeLateWinner(state GkmAuthView, groupId Id, top 
 	delivery, err := ParseGkmDelivery(signed, wrapType, GkmIdentityKeys(state))
 	if err != nil {
 		client.alarm(&GkmAlarm{Kind: GkmAlarmRefused, RepoId: self.repoId, Generation: top.generation.Rotate.GetGeneration(), Reason: GkmRefusalDelivery, Detail: "a delivery that does not verify"})
+		if late.migration {
+			return fmt.Errorf("%w: a migration winner's signature", ErrGkmAuthentication)
+		}
 		return nil
+	}
+	if late.migration && !gkmDeliveryMatchesRecipient(delivery.Body, args) {
+		return fmt.Errorf("%w: a migration winner for a different recipient or key", ErrGkmAuthentication)
 	}
 	moved, err := client.movedFormFor(self.repoId, groupId, top.generation.Rotate.GetGeneration())
 	if err != nil {
@@ -1297,7 +1309,11 @@ func (self *gkmGroupManager) judgeLateWinner(state GkmAuthView, groupId Id, top 
 		return err
 	}
 	if verdict.Refused {
-		return self.poisonForDeliveries(groupId, top.generation, []*gkmRefusedDelivery{{delivery: delivery, verdict: verdict}})
+		err := self.poisonForDeliveries(groupId, top.generation, []*gkmRefusedDelivery{{delivery: delivery, verdict: verdict}})
+		if late.migration && err == nil {
+			return ErrGkmWait
+		}
+		return err
 	}
 	return nil
 }
@@ -1353,4 +1369,78 @@ func (self *GkmGroupClient) DeliverDelegationWraps(ctx context.Context, delegati
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// A short URL prefix does not prove the recipient or its full key.
+func gkmDeliveryMatchesRecipient(body *protocol.KeyDelivery, args *GkmDeliveryArgs) bool {
+	digest := sha256.Sum256(args.RecipientPublicKey)
+	return bytes.Equal(body.GetRecipient(), args.Recipient) && bytes.Equal(body.GetRecipientKeySha256(), digest[:])
+}
+
+// A migration rechecks its holder and served public key before this call. It signs once
+// for the selected claim and recipient at the current pin. A changed pin or an expired
+// timestamp requires a fresh statement because the pin and clock are part of wrap_aad.
+func (self *gkmGroupManager) lateDeliveryBytes(late *gkmLateDelivery, args *GkmDeliveryArgs) ([]byte, error) {
+	client, key := self.client, late.top.key
+	var name string
+	if late.migration {
+		defer lockGkmRepoRecords(self.repoId)()
+		if err := client.records.checkForgotten(self.repoId); err != nil {
+			return nil, err
+		}
+		identity := sha256.New()
+		identity.Write([]byte{byte(args.Type)})
+		identity.Write(client.args.SidecarId.Bytes())
+		identity.Write(args.GroupId.Bytes())
+		identity.Write(binary.BigEndian.AppendUint64(nil, key.Generation()))
+		identity.Write(key.commitment)
+		identity.Write(args.Recipient)
+		identity.Write(args.RecipientPublicKey)
+		name = gkmRepoRecordName(self.repoId, "migration-late/"+hex.EncodeToString(identity.Sum(nil)))
+		raw, err := client.records.read(name, int(client.settings.MovedLadderReplyMaxByteCount))
+		if err == nil {
+			signed := &bridge.Signed{}
+			if proto.Unmarshal(raw, signed) != nil {
+				return nil, fmt.Errorf("%w: a migration delivery draft", ErrGkmMalformed)
+			}
+			delivery, err := ParseGkmDelivery(signed, args.Type, GkmIdentityKeys(late.state))
+			if err != nil {
+				return nil, err
+			}
+			body := delivery.Body
+			if delivery.SignerId != client.args.SidecarId || !gkmDeliveryMatchesRecipient(body, args) ||
+				!bytes.Equal(body.GetGroupId(), args.GroupId.Bytes()) || body.GetGeneration() != key.Generation() ||
+				!bytes.Equal(body.GetCommitment(), key.commitment) || GkmDeliveryKind(body.GetDeliveryKind()) != GkmDeliveryLate {
+				return nil, fmt.Errorf("%w: a different migration delivery draft", ErrGkmAuthentication)
+			}
+			if proto.Equal(body.GetAuth(), args.Auth) && args.Time.Sub(time.UnixMilli(body.GetTimeMs())).Abs() < GkmClockSkew {
+				// A prior commit may have failed after rename. The retry must make
+				// this exact signed draft durable before it can leave the device.
+				if err := client.records.write(name, raw); err != nil {
+					return nil, err
+				}
+				return raw, nil
+			}
+		} else if !errors.Is(err, ErrGkmKeyMissing) {
+			return nil, err
+		}
+	}
+	body, err := SealGkmDelivery(key, args)
+	if err != nil {
+		return nil, err
+	}
+	signed, err := SignGkmDelivery(body, args.Type, client.args.Sign)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := gkmSignedBytes(signed)
+	if err != nil {
+		return nil, err
+	}
+	if late.migration {
+		if err := client.records.write(name, raw); err != nil {
+			return nil, err
+		}
+	}
+	return raw, nil
 }

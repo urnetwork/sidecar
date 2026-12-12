@@ -188,7 +188,7 @@ func (self *Subprotocol) restrictedStateVersion() uint64 {
 	return 0
 }
 
-// SetRestrictedSessions turns D-PROTO-25's restricted sessions on or off for every dispatcher this
+// Turns D-PROTO-25's restricted sessions on or off for every dispatcher this
 // sidecar runs from now on and those running: on for Community only, which the storage component sets.
 // Off, Pro and Team are unchanged.
 func (self *Sidecar) SetRestrictedSessions(on bool) {

@@ -12,8 +12,25 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+func addTestCopyMove(t *testing.T, index *copyMoveIndex, move *protocol.EvsPathMove, epoch uint64, sources []uint64, tail bool) (int64, bool, error) {
+	t.Helper()
+	raw, err := proto.Marshal(move)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := sidecar.ScanEvsTailMove(raw, epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tail {
+		return index.addTail(t.Context(), scan, sources)
+	}
+	position := index.count
+	err = index.addScanned(t.Context(), scan, sources)
+	return position, err == nil, err
+}
+
 func TestEpochCopyMoveIndexMergesOrderAndKeepsTheLastSourceLookup(t *testing.T) {
-	ctx := t.Context()
 	index, err := newCopyMoveIndex(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +47,7 @@ func TestEpochCopyMoveIndexMergesOrderAndKeepsTheLastSourceLookup(t *testing.T) 
 		}
 	}
 	for value := byte(2); value <= 100; value += 2 {
-		if _, _, err := index.add(ctx, row(value), []uint64{1}, false); err != nil {
+		if _, _, err := addTestCopyMove(t, index, row(value), 2, []uint64{1}, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -39,7 +56,7 @@ func TestEpochCopyMoveIndexMergesOrderAndKeepsTheLastSourceLookup(t *testing.T) 
 	}
 	order := &copyMoveOrder{index: index, canonical: index.count}
 	for _, value := range []byte{17, 2, 101, 3, 17} {
-		position, added, err := index.add(ctx, row(value), []uint64{1}, true)
+		position, added, err := addTestCopyMove(t, index, row(value), 2, []uint64{1}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,5 +154,39 @@ func TestEpochCopyIndexesOpaqueNamesSeparatelyFromMoveRows(t *testing.T) {
 	}
 	if name, err := index.sealedName(move); err != nil || !bytes.Equal(name, sealedName) {
 		t.Fatalf("the move's sealed name: %v", err)
+	}
+}
+
+func TestEpochCopyMoveIndexRetainsOnlyFinalActiveTailSources(t *testing.T) {
+	index, err := newCopyMoveIndex(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer index.close()
+	a, b, other := checkTestPath("a"), checkTestPath("b"), checkTestPath("other")
+	item := &protocol.EvsPathMove{NewTokenPath: checkTestPath("new").Components(), SealedName: []byte("sealed")}
+	for range 256 {
+		item.Sources = append(item.Sources, &protocol.EvsSourcePath{Epoch: 1, TokenPath: a.Components()})
+	}
+	item.Sources = append(item.Sources,
+		&protocol.EvsSourcePath{Epoch: 2, TokenPath: other.Components()},
+		&protocol.EvsSourcePath{Epoch: 1, TokenPath: b.Components()})
+	if _, added, err := addTestCopyMove(t, index, item, 3, []uint64{1}, true); err != nil || !added {
+		t.Fatalf("tail insert: %v %v", added, err)
+	}
+	if index.data.byteCount > 1024 {
+		t.Fatalf("a row retained repeated source paths: %d bytes", index.data.byteCount)
+	}
+	for _, path := range []sidecar.EvsTokenPath{a, b} {
+		if position, found, err := index.position(1, path); err != nil || !found || position != 0 {
+			t.Fatalf("a source path lost its move: %d %v %v", position, found, err)
+		}
+	}
+	if _, found, err := index.position(2, other); err != nil || found {
+		t.Fatalf("inactive path indexed: %v %v", found, err)
+	}
+	move, err := index.move(0, []uint64{1, 2})
+	if err != nil || len(move.sourcePaths) != 1 || move.sourcePaths[1].Compare(b) != 0 {
+		t.Fatalf("the final active path did not win: %v %v", move, err)
 	}
 }

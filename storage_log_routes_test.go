@@ -4,8 +4,6 @@ package sidecar_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -59,11 +57,8 @@ func TestConfigSequencerRoutesBindThePeer(t *testing.T) {
 		t.Fatalf("the refused proposal left a tip: %v %v", pin, err)
 	}
 
-	_, wrongKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	badCaller := sidecar.ConfigLogCaller{SidecarId: owner.SidecarId, IdentityPublicKey: wrongKey.Public().(ed25519.PublicKey)}
+	wrongKey := bridge.TestSigningKey("storage log different owner").PublicKey()
+	badCaller := sidecar.ConfigLogCaller{SidecarId: owner.SidecarId, IdentityPublicKey: wrongKey}
 	if _, err := routes.PostConfigProjection(ctx, badCaller, base); !errors.Is(err, sidecar.ErrStoragePeerRefused) {
 		t.Fatalf("base 1 accepted a different identity key: %v", err)
 	}
@@ -140,10 +135,7 @@ func TestConfigSequencerRoutesBindThePeer(t *testing.T) {
 	expectUnsupported(pin)
 	world.SetTip(pin)
 
-	joinKey, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	joinKey := bridge.TestSigningKey("storage log joiner").PublicKey()
 	joiner := sidecar.ConfigLogCaller{SidecarId: sidecar.NewId(), IdentityPublicKey: joinKey}
 	peer := &sidecar.StoragePeer{
 		NetworkId: id, ClientId: sidecar.NewId(), SidecarId: joiner.SidecarId,
@@ -179,6 +171,13 @@ func TestConfigSequencerRoutesBindThePeer(t *testing.T) {
 		!bytes.Equal(page.Rows[0], rows) || page.Tip.N != 1 || !bytes.Equal(page.Tip.Chain, pin.GetChain()) || page.More {
 		t.Fatalf("pre-admission read returned %d %s", unadmitted.Code, unadmitted.Body)
 	}
+	quiet := read(peer, "?after=1")
+	page.Entries, page.Rows, page.Genesis = nil, nil, nil
+	page.Tip.N, page.Tip.Chain = 0, nil
+	if quiet.Code != http.StatusOK || json.Unmarshal(quiet.Body.Bytes(), &page) != nil || page.More || len(page.Entries) != 0 ||
+		len(page.Rows) != 0 || page.Tip.N != pin.GetVersion() || !bytes.Equal(page.Tip.Chain, pin.GetChain()) {
+		t.Fatalf("an empty terminal page did not acknowledge the verified tip: %d %s", quiet.Code, quiet.Body)
+	}
 	if got := read(peer, "?after=no-position"); got.Code != http.StatusBadRequest {
 		t.Fatalf("an invalid page cursor returned %d", got.Code)
 	}
@@ -188,7 +187,7 @@ func TestConfigSequencerRoutesBindThePeer(t *testing.T) {
 	}
 	admit := world.SignAsOwner(bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header: world.Header(), NetworkId: id.Bytes(), SidecarId: joiner.SidecarId.Bytes(),
-		IdentityPublicKey: joinKey, IdentityAlg: "ed25519", MemberId: world.OwnerMemberId().Bytes(),
+		IdentityPublicKey: joinKey, IdentityAlg: "mldsa65-ed25519", MemberId: world.OwnerMemberId().Bytes(),
 	})
 	mismatch := sidecar.ConfigLogCaller{SidecarId: joiner.SidecarId, IdentityPublicKey: badCaller.IdentityPublicKey}
 	if _, err := routes.PostConfigDelta(ctx, mismatch, admit); !errors.Is(err, sidecar.ErrStoragePeerRefused) {

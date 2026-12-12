@@ -677,6 +677,71 @@ func TestRefsListsCommittedHeads(t *testing.T) {
 	}
 }
 
+func TestRefsMigrationPagesAdvancePastPlaceholders(t *testing.T) {
+	fixture := newPushFixture(t, func(settings *EvsSettings) { settings.RefsListPageCount = 1 })
+	token := fixture.token(fixture.check.signerId, "r")
+	fixture.commitOne(protocol.EvsRefMode_EVS_REF_FILE, "a")
+	repoId := fixture.check.repoId
+	placeholder := sidecar.Id{}
+	raw, err := proto.Marshal(&protocol.EvsHead{Fence: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, HeadKey(repoId, placeholder), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	request := func(after string) (*protocol.EvsRefsReply, string) {
+		t.Helper()
+		before := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpList)
+		recorder := fixture.call(token, http.MethodGet, "/refs?refs_after="+after+"&limit=2", nil)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("inventory: %d (%s)", recorder.Code, refusalOf(t, recorder).GetCode())
+		}
+		if got := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpList) - before; got != 1 {
+			t.Fatalf("one page made %d LIST calls", got)
+		}
+		reply := &protocol.EvsRefsReply{}
+		if err := proto.Unmarshal(recorder.Body.Bytes(), reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply, recorder.Header().Get(sidecar.EvsMigrationRefsNextHeader)
+	}
+	first, next := request("")
+	if len(first.GetRefs()) != 0 || first.GetAll() || next != sidecar.EvsKeyId(placeholder) {
+		t.Fatalf("placeholder page: %v, next %q", first, next)
+	}
+	second, next := request(next)
+	held, err := fixture.engine.heads.ReadCluster(fixture.ctx, fixture.cluster, repoId, fixture.check.refId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &protocol.EvsHeadSummary{RefId: fixture.check.refId.Bytes(), Version: held.Version(), Chain: held.Head.GetChain()}
+	if second.GetFormat() != 1 || second.GetAll() || len(second.GetRefs()) != 1 ||
+		!proto.Equal(second.GetRefs()[0], want) || next != sidecar.EvsMigrationRefsEnd {
+		t.Fatalf("last inventory page: %v, next %q", second, next)
+	}
+	for _, path := range []string{
+		"/refs?refs_after=bad",
+		"/refs?refs_after=%zz",
+		"/refs?refs_after=%zz&limit=1",
+		"/refs?refs_after=;limit=1",
+		"/refs?refs_after=&refs_after=%zz",
+		"/refs?refs_after=&refs_after=",
+		"/refs?refs_after=&limit=%zz",
+		"/refs?refs_after=&limit=1&limit=1",
+		"/refs?limit=1",
+		"/refs?refs_after=&limit=0",
+		"/refs?refs_after=&limit=129",
+		"/refs?refs_after=&moved_after=0",
+	} {
+		before := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpList)
+		requireRefusal(t, fixture.call(token, http.MethodGet, path, nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		if fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpList) != before {
+			t.Fatalf("%s listed heads before refusing a malformed page", path)
+		}
+	}
+}
+
 // GET .../log pages statements from since, at most LogReplyStatementCount an answer, next_version 0 at the head.
 func TestLogPagesStatements(t *testing.T) {
 	fixture := newPushFixture(t, func(settings *EvsSettings) { settings.LogReplyStatementCount = 2 })
@@ -725,7 +790,16 @@ func TestLogPagesStatements(t *testing.T) {
 	if limited := page(1, "&limit=3"); len(limited.GetStatements()) != 2 || limited.GetNextVersion() != 3 {
 		t.Fatalf("page above the server's limit: %v", limited)
 	}
-	for _, query := range []string{"&since=0", "&since=1&limit=", "&since=1&limit=0", "&since=1&limit=1001"} {
+	if limited := page(1, "&l%69mit=%31"); len(limited.GetStatements()) != 1 || limited.GetNextVersion() != 2 {
+		t.Fatalf("encoded page limit: %v", limited)
+	}
+	for _, query := range []string{
+		"&since=0", "&since=1&limit=", "&since=1&limit=0", "&since=1&limit=1001",
+		"&since=1&ref=" + sidecar.EvsKeyId(fixture.check.refId), "&since=1&ref=%zz",
+		"&since=1&since=1", "&since=1&s%69nce=2", "&since=1&since=%zz",
+		"&since=1&limit=%zz", "&since=1&lim%zzit=1", "&since=1&limit=1;other=1",
+		"&since=1&limit=1&limit=1", "&since=1&limit=2&l%69mit=1", "&since=1&limit=1&limit=%zz",
+	} {
 		requireRefusal(t, fixture.call(token, http.MethodGet, path+query, nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	}
 }

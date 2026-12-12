@@ -8,6 +8,9 @@ import (
 	"net/url"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -130,6 +133,8 @@ func TestGkmMigrateRefusesARepoNotArriving(t *testing.T) {
 func TestGkmMigrateStreamsAndChecksTheSnapshotObject(t *testing.T) {
 	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ARRIVING)
 	fixture := world.fixture
+	fixture.settings.ListPageCount = 2
+	fixture.start()
 	migrationId := testId("migration of the source")
 	world.setRepoState(protocol.EvsRepoState_EVS_REPO_ARRIVING, migrationId)
 	stream := func(id sidecar.Id, key string, body []byte, digest [sha256.Size]byte, want int) {
@@ -151,6 +156,26 @@ func TestGkmMigrateStreamsAndChecksTheSnapshotObject(t *testing.T) {
 	owner := fixture.marshal(&protocol.GkmGroupOwner{RepoId: world.repoId.Bytes(), NetworkId: sidecar.Id(fixture.networkId).Bytes()})
 	stream(migrationId, GkmGroupOwnerKey(world.groupId), owner, sha256.Sum256(owner), http.StatusOK)
 
+	// Snapshot objects can belong to the first group, across several pages of newer forms.
+	wrongOwnerGroup := testId("migrate group owned by another repo")
+	fixture.fileForm(world.repoId, "meta-2", 2, wrongOwnerGroup)
+	fixture.fileForm(world.repoId, "meta-2", 3, testId("migrate third group"))
+	fixture.fileForm(world.repoId, "meta-2", 4, testId("migrate fourth group"))
+	fixture.fileForm(world.repoId, "meta-2", 5, testId("migrate final group"))
+	cluster := fixture.cluster("meta-2")
+	ownerKey := GkmGroupOwnerKey(wrongOwnerGroup)
+	if prior, found, err := fixture.engine.owners.owner(fixture.ctx, cluster, wrongOwnerGroup); err != nil || !found || prior != world.repoId {
+		t.Fatalf("warming the old owner cache: %v", err)
+	}
+	info, err := cluster.Head(fixture.ctx, ownerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongOwner := fixture.marshal(&protocol.GkmGroupOwner{RepoId: testId("migrate another repo").Bytes(), NetworkId: sidecar.Id(fixture.networkId).Bytes()})
+	if _, err := cluster.PutIfMatch(fixture.ctx, ownerKey, info.Etag, wrongOwner, nil); err != nil {
+		t.Fatal(err)
+	}
+
 	key := GkmGenerationKey(world.groupId, 1)
 	body := bytes.Repeat([]byte{0x42}, 2*1024*1024)
 	stream(migrationId, key, body, sha256.Sum256([]byte("different body")), http.StatusBadRequest)
@@ -158,8 +183,18 @@ func TestGkmMigrateStreamsAndChecksTheSnapshotObject(t *testing.T) {
 		t.Fatal("a mismatched body wrote an object")
 	}
 	digest := sha256.Sum256(body)
+	stream(migrationId, GkmGenerationKey(wrongOwnerGroup, 1), body, digest, http.StatusForbidden)
+	wrongNetwork := fixture.marshal(&protocol.GkmGroupOwner{RepoId: world.repoId.Bytes(), NetworkId: testId("wrong network").Bytes()})
+	if err := cluster.Delete(fixture.ctx, ownerKey); err != nil {
+		t.Fatal(err)
+	}
+	fixture.put("meta-2", ownerKey, wrongNetwork)
+	stream(migrationId, GkmGenerationKey(wrongOwnerGroup, 1), body, digest, http.StatusForbidden)
 	stream(migrationId, key, body, digest, http.StatusOK)
 	stream(migrationId, key, body, digest, http.StatusOK)
+	if entry := fixture.engine.forms.repoEntries[world.repoId]; entry != nil {
+		t.Fatalf("the streamed lookup retained %d full forms", len(entry.forms))
+	}
 	body[0] += 1
 	stream(migrationId, key, body, sha256.Sum256(body), http.StatusConflict)
 	if got := fixture.object("meta-2", key); sha256.Sum256(got) != digest {
@@ -168,6 +203,59 @@ func TestGkmMigrateStreamsAndChecksTheSnapshotObject(t *testing.T) {
 	stream(migrationId, GkmGroupPrefix(world.groupId)+"test-empty", nil, sha256.Sum256(nil), http.StatusOK)
 	if _, err := fixture.cluster("meta-2").Head(fixture.ctx, GkmGroupPrefix(world.groupId)+"test-empty"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGkmLegacyStoredFormHasTheSameColdAndWarmLookup(t *testing.T) {
+	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ARRIVING)
+	fixture := world.fixture
+	form := protowire.AppendTag(world.sourceForm(), 100, protowire.BytesType)
+	form = protowire.AppendBytes(form, bytes.Repeat([]byte{'h'}, int(fixture.settings.StatementMaxByteCount)))
+	if got := world.migrate(GkmFormKey(world.repoId, 1), form); got != http.StatusOK {
+		t.Fatalf("legacy form: %d", got)
+	}
+	owner := fixture.marshal(&protocol.GkmGroupOwner{RepoId: world.repoId.Bytes(), NetworkId: sidecar.Id(fixture.networkId).Bytes()})
+	if got := world.migrate(GkmGroupOwnerKey(world.groupId), owner); got != http.StatusOK {
+		t.Fatalf("legacy form owner: %d", got)
+	}
+	world.setRepoState(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.Id{})
+	group := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId)
+	forms := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
+	cold := fixture.serve(http.MethodGet, group, world.token, nil)
+	if cold.Code != http.StatusOK {
+		t.Fatalf("cold historical form: %d", cold.Code)
+	}
+	ordinary := fixture.serve(http.MethodGet, forms+"?latest=1", world.token, nil)
+	reply := &protocol.GkmFormsReply{}
+	if ordinary.Code != http.StatusOK || proto.Unmarshal(ordinary.Body.Bytes(), reply) != nil ||
+		len(reply.GetForms()) != 1 || !bytes.Equal(fixture.marshal(reply.GetForms()[0]), form) {
+		t.Fatalf("ordinary latest omitted a legacy form: %d", ordinary.Code)
+	}
+	if result := fixture.serve(http.MethodGet, forms, world.token, nil); result.Code != http.StatusOK {
+		t.Fatalf("warming the forms list: %d", result.Code)
+	}
+	warm := fixture.serve(http.MethodGet, group, world.token, nil)
+	if warm.Code != http.StatusOK || !bytes.Equal(cold.Body.Bytes(), warm.Body.Bytes()) {
+		t.Fatalf("warm historical form differs: %d", warm.Code)
+	}
+	if result := fixture.serve(http.MethodGet, forms+"/latest", world.token, nil); result.Code != http.StatusServiceUnavailable {
+		t.Fatalf("the bounded latest reply took a legacy oversized form: %d", result.Code)
+	}
+	cluster := fixture.cluster("meta-2")
+	if keys, err := RepoAckKeys(fixture.ctx, cluster, world.repoId); err != nil || len(keys) != 1 || keys[0] != GkmAckRedisKey(world.groupId) {
+		t.Fatalf("reading a legacy ack inventory: %v %v", keys, err)
+	}
+	settings := *fixture.settings
+	settings.ObjectMaxByteCount = int64(len(form)) - 1
+	if err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, true, &settings); err == nil {
+		t.Fatal("the shred read a form past its persisted-object limit")
+	}
+	if !bytes.Equal(fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)), owner) {
+		t.Fatal("a refused shred changed the marker")
+	}
+	settings.ObjectMaxByteCount = int64(len(form))
+	if err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, true, &settings); err != nil {
+		t.Fatalf("shredding at the legacy object limit: %v", err)
 	}
 }
 

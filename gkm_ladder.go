@@ -26,6 +26,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -121,7 +123,7 @@ func (self *GkmGroupClient) withFirst(repoId Id, key *EvsRepoKey) (*EvsRepoKey, 
 
 // One page of gen/ after since, each entry left as gkm served it.
 func (self *gkmGroupManager) generationsPage(ctx context.Context, groupId Id, since uint64) ([]*bridge.Signed, error) {
-	reply, err := self.client.args.Api.Generations(ctx, self.repoId, groupId, since)
+	reply, err := self.client.generationPage(ctx, self.repoId, groupId, since)
 	if err != nil {
 		return nil, err
 	}
@@ -163,10 +165,22 @@ func (self *gkmGroupManager) refreshGenerationsInFlow(ctx context.Context, state
 			}
 			return client.pinForked(self.repoId, pins, HeadForkGen, local, remote, nil, true, "gkm does not serve this device's newest generation as it pinned it")
 		}
-		if len(page) == 1 {
-			break
+		page = page[1:]
+		if len(page) == 0 {
+			// A bounded page can end immediately after the standing entry.
+			if bounded, err := client.usesBoundedGenerationPage(self.repoId, pins.groupId); err != nil {
+				return err
+			} else if bounded {
+				page, err = self.generationsPage(ctx, pins.groupId, number)
+				if err != nil {
+					return err
+				}
+			}
+			if len(page) == 0 {
+				break
+			}
 		}
-		for _, winner := range page[1:] {
+		for _, winner := range page {
 			yield.step()
 			top, err = client.newestHeldGeneration(self.repoId)
 			if err != nil {
@@ -212,17 +226,16 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 	if state.Repo(self.repoId) == nil {
 		return fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
 	}
-	forms, err := client.args.Api.Forms(ctx, self.repoId)
+	signedForm, err := client.serviceForm(ctx, self.repoId, Id{})
 	if err != nil {
 		return err
 	}
-	signedForms := forms.GetForms()
-	if len(signedForms) == 0 {
+	if signedForm == nil {
 		return errGkmGroupUnformed
 	}
 	// An ordinary group's gen/<g> names the repo and its signer is held to the log. A carry needs its signed form.
 	form := &protocol.GroupForm{}
-	if err := proto.Unmarshal(signedForms[len(signedForms)-1].GetBody(), form); err != nil {
+	if err := proto.Unmarshal(signedForm.GetBody(), form); err != nil {
 		return fmt.Errorf("%w: a GroupForm", ErrGkmReplyInvalid)
 	}
 	groupId, err := IdFromBytes(form.GetGroupId())
@@ -230,25 +243,22 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 		return fmt.Errorf("%w: a GroupForm of another repo", ErrGkmReplyInvalid)
 	}
 	if len(form.GetMoved()) != 0 {
-		if _, err := client.verifyServedForm(state, self.repoId, signedForms[len(signedForms)-1]); err != nil {
+		if _, err := client.verifyServedForm(state, self.repoId, signedForm); err != nil {
 			return err
 		}
 	}
-	// the newest generation and its parent
-	var newest, parent *bridge.Signed
-	since := uint64(0)
-	for pageCount := 0; pageCount < client.settings.GenerationPageMaxCount; pageCount += 1 {
-		page, err := self.generationsPage(ctx, groupId, since)
-		if err != nil {
-			return err
-		}
-		if len(page) == 0 {
-			break
-		}
-		for _, signed := range page {
-			parent, newest = newest, signed
-		}
-		since += uint64(len(page))
+	// A verified carried floor locates the last two original statements. Its
+	// digest still checks every earlier statement before one of them can be used.
+	start := uint64(0)
+	if len(form.GetMoved()) != 0 && form.GetGeneration() > 2 {
+		start = form.GetGeneration() - 2
+	}
+	since, newest, parent, err := self.firstWrapHead(ctx, groupId, signedForm, start)
+	if err != nil {
+		return err
+	}
+	if len(form.GetMoved()) != 0 && since < form.GetGeneration() {
+		return fmt.Errorf("%w: the carried ladder is incomplete", ErrGkmWait)
 	}
 	if newest == nil {
 		return fmt.Errorf("%w: gkm holds no generation of the repo", ErrGkmKeyMissing)
@@ -286,6 +296,100 @@ func (self *gkmGroupManager) firstWrapInFlow(ctx context.Context, state GkmAuthV
 	return nil
 }
 
+// Locates the newest statement and its parent. A sealed cursor records only a
+// listing position, never a pin or a generation. On a later pass the signed form
+// and the last entry must still match. The caller authenticates both statements
+// and checks the rotation and delivery before holding a key.
+func (self *gkmGroupManager) firstWrapHead(ctx context.Context, groupId Id, form *bridge.Signed, start uint64) (uint64, *bridge.Signed, *bridge.Signed, error) {
+	client := self.client
+	name := gkmRepoRecordName(self.repoId, "first-wrap")
+	const cursorSize = 1 + 8 + 2*sha256.Size
+	cursor, err := client.records.read(name, cursorSize)
+	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
+		return 0, nil, nil, err
+	}
+	since := start
+	var newest, parent *bridge.Signed
+	if err == nil {
+		if len(cursor) != cursorSize || cursor[0] != gkmRecordVersion {
+			return 0, nil, nil, fmt.Errorf("%w: a first wrap cursor", ErrGkmMalformed)
+		}
+		raw, err := gkmSignedBytes(form)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		held := binary.BigEndian.Uint64(cursor[1:9])
+		if held > start && sha256.Sum256(raw) == [sha256.Size]byte(cursor[9:]) {
+			page, err := self.generationsPage(ctx, groupId, held-1)
+			if err != nil {
+				return 0, nil, nil, err
+			}
+			// A changed or missing boundary invalidates only this hint. Start
+			// discovery again without adopting anything from the stale listing.
+			if len(page) > 0 {
+				raw, err := gkmSignedBytes(page[0])
+				if err != nil {
+					return 0, nil, nil, err
+				}
+				if sha256.Sum256(raw) == [sha256.Size]byte(cursor[9+sha256.Size:]) {
+					since, newest = held, page[0]
+				}
+			}
+		}
+	}
+	for pageCount := 0; ; pageCount++ {
+		page, err := self.generationsPage(ctx, groupId, since)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		if len(page) == 0 {
+			if newest != nil && parent == nil && since > 1 {
+				// The service ended at a restored cursor.
+				previous, err := self.generationsPage(ctx, groupId, since-2)
+				if err != nil {
+					return 0, nil, nil, err
+				}
+				if len(previous) == 0 {
+					return 0, nil, nil, fmt.Errorf("%w: missing parent of gen/%d", ErrGkmWait, since)
+				}
+				parent = previous[0]
+			}
+			return since, newest, parent, nil
+		}
+		if uint64(len(page)) > ^uint64(0)-since {
+			return 0, nil, nil, fmt.Errorf("%w: generation overflow", ErrGkmReplyInvalid)
+		}
+		if pageCount >= max(1, client.settings.GenerationPageMaxCount) {
+			if err := self.saveFirstWrapCursor(name, since, form, newest); err != nil {
+				return 0, nil, nil, err
+			}
+			return 0, nil, nil, fmt.Errorf("%w: the generation listing has not reached its head", ErrGkmWait)
+		}
+		for _, signed := range page {
+			parent, newest = newest, signed
+		}
+		since += uint64(len(page))
+	}
+}
+
+// A checkpoint binds the next pass to the exact form and last generation this pass saw.
+func (self *gkmGroupManager) saveFirstWrapCursor(name string, since uint64, form, newest *bridge.Signed) error {
+	cursor := binary.BigEndian.AppendUint64([]byte{gkmRecordVersion}, since)
+	for _, signed := range []*bridge.Signed{form, newest} {
+		raw, err := gkmSignedBytes(signed)
+		if err != nil {
+			return err
+		}
+		digest := sha256.Sum256(raw)
+		cursor = append(cursor, digest[:]...)
+	}
+	defer lockGkmRepoRecords(self.repoId)()
+	if err := self.client.records.checkForgotten(self.repoId); err != nil {
+		return err
+	}
+	return self.client.records.write(name, cursor)
+}
+
 // The walk row, from the newest generation this device opened down to through, 1 for the whole ladder; with
 // through 0 it walks the whole ladder but stops at the first generation it already holds a key of, since an
 // earlier walk went on from there. Each gen/<k> it does not hold is fetched and verified under its signer's key.
@@ -308,37 +412,38 @@ func (self *gkmGroupManager) walkLadderInFlow(ctx context.Context, state GkmAuth
 			return generation, nil
 		}
 		// a page from the lowest generation the walk still needs, so one read serves many steps
+		clear(fetched)
 		low := number
-		for through < low && number-low < 255 {
+		for through < low && number-low+1 < uint64(max(1, client.settings.LadderBatchCount)) {
 			if _, err := client.heldGeneration(self.repoId, low-1); !errors.Is(err, ErrGkmKeyMissing) {
 				break
 			}
 			low -= 1
 		}
-		page, err := self.generationsPage(ctx, groupId, low-1)
-		if err != nil {
-			return nil, err
-		}
-		for index, signed := range page {
-			pageNumber := low + uint64(index)
-			if number < pageNumber {
-				break
-			}
-			signedBytes, err := gkmSignedBytes(signed)
+		for {
+			page, err := self.generationsPage(ctx, groupId, low-1)
 			if err != nil {
 				return nil, err
 			}
-			generation, err := client.parseServedGeneration(ctx, state, self.repoId, groupId, pageNumber, signedBytes)
-			if err != nil {
-				return nil, err
+			if len(page) == 0 {
+				return nil, fmt.Errorf("%w: gkm holds no gen/%d", ErrGkmKeyMissing, number)
 			}
-			fetched[pageNumber] = generation
+			for _, signed := range page {
+				signedBytes, err := gkmSignedBytes(signed)
+				if err != nil {
+					return nil, err
+				}
+				generation, err := client.parseServedGeneration(ctx, state, self.repoId, groupId, low, signedBytes)
+				if err != nil {
+					return nil, err
+				}
+				if low == number {
+					return generation, nil
+				}
+				fetched[low] = generation
+				low++
+			}
 		}
-		generation, ok := fetched[number]
-		if !ok {
-			return nil, fmt.Errorf("%w: gkm holds no gen/%d", ErrGkmKeyMissing, number)
-		}
-		return generation, nil
 	}
 	yield := client.newYield()
 	for number := top.generation.Rotate.GetGeneration(); through < number; number -= 1 {

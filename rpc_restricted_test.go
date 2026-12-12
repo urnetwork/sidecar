@@ -91,7 +91,7 @@ func TestRestrictedNoStateJoiner(t *testing.T) {
 	}
 	for _, c := range []struct {
 		from, to *testRpcSide
-	}{{a, b}, {b, a}} {
+	}{{from: a, to: b}, {from: b, to: a}} {
 		peer, ok := c.from.subprotocol.PeerIdentity(Id(c.to.clientId))
 		if !ok || !peer.Restricted {
 			t.Errorf("%s's view: %+v", c.from.sidecarId, peer)

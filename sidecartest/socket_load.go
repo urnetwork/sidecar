@@ -245,7 +245,7 @@ func RunSocketLoad(ctx context.Context, clock *FakeClock, store socketsservice.S
 			Claim:      claim,
 		}
 		gate.AllowListenPrefix(networkId, listener.sidecarId, nil, FakeSocketGrant{GrantId: []byte("load listen")})
-		gate.SetIdentityKey(networkId, listener.sidecarId, identityKey.Public().(ed25519.PublicKey))
+		gate.SetIdentityKey(networkId, listener.sidecarId, IdentityPublicKeyOf(identityKey))
 		listeners = append(listeners, listener)
 		listenerByClientId[listener.clientId] = listener
 	}

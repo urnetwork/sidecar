@@ -63,7 +63,7 @@ func (self *testRecordWriter) sign(purpose string, signedType bridge.SignedType,
 
 // The writer's identity public key.
 func (self *testRecordWriter) publicKey() []byte {
-	return self.key.Public().(ed25519.PublicKey)
+	return sidecartest.IdentityPublicKeyOf(self.key)
 }
 
 // A process's life: a chain store opened on what the store holds now.

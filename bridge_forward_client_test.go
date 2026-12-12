@@ -24,7 +24,7 @@ func TestForwardingClientPresentsItsOwnProof(t *testing.T) {
 		case strings.HasSuffix(request.URL.Path, "/auth/refresh"):
 			return syntheticResponse(request, 200, `{"by_jwt":"synthetic-forward-jwt-2"}`, nil), nil
 		case strings.Contains(request.URL.Path, "/sidecar/identity/"):
-			return syntheticResponse(request, 200, `{"sidecar_id":"`+sidecarId.String()+`","identity_public_key":"AAAA","identity_alg":"ed25519","status":"active"}`, nil), nil
+			return syntheticResponse(request, 200, `{"sidecar_id":"`+sidecarId.String()+`","identity_public_key":"AAAA","identity_alg":"mldsa65-ed25519","status":"active"}`, nil), nil
 		}
 		return syntheticResponse(request, 404, "", nil), nil
 	}}

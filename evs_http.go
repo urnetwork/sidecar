@@ -84,7 +84,7 @@ var (
 	// dropped the refused token and gone once more (the file's comment).
 	ErrEvsUnauthorized = errors.New("evs: token refused")
 	// An answer that does not hold §11.20's form: a body that does not parse, a frame past its bound, a stream cut
-	// short. Never read as a refusal.
+	// short. Its body gives no refusal evidence. The HTTP status and headers may still be available.
 	ErrEvsReplyInvalid = errors.New("evs: reply invalid")
 )
 
@@ -252,6 +252,9 @@ type evsCall struct {
 	retry bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
+	// A route with a smaller refusal envelope can enforce its bound before the shared protobuf decoder.
+	// Nil uses the ordinary EVS refusal reader.
+	readRefusal func(response *http.Response, maxByteCount int64) ([]byte, error)
 	// The local check immediately before transport of a confirmed file write's signed request.
 	beforeSend func() error
 }
@@ -481,13 +484,18 @@ func (self *evsHttp) do(ctx context.Context, call *evsCall, limit int64) ([]byte
 		return nil, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	return readEvsResponseBody(response.Body, call.route, limit)
+}
+
+// Reads a bounded success body after any headers specific to its route have been checked.
+func readEvsResponseBody(reader io.Reader, route string, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if limit < int64(len(body)) {
-		return nil, fmt.Errorf("%w: %s: an answer past %d bytes", ErrEvsReplyInvalid, call.route, limit)
+		return nil, fmt.Errorf("%w: %s: an answer past %d bytes", ErrEvsReplyInvalid, route, limit)
 	}
 	if err != nil {
 		return nil, storeTransportFailure{
-			error: fmt.Errorf("%w: %s: the answer was cut short", ErrEvsReplyInvalid, call.route), cause: err,
+			error: fmt.Errorf("%w: %s: the answer was cut short", ErrEvsReplyInvalid, route), cause: err,
 		}
 	}
 	return body, nil
@@ -495,6 +503,16 @@ func (self *evsHttp) do(ctx context.Context, call *evsCall, limit int64) ([]byte
 
 // Sends call and unmarshals the 200's body into reply, which may be nil for an answer with no body.
 func (self *evsHttp) callMessage(ctx context.Context, call *evsCall, reply proto.Message) error {
+	if log, ok := reply.(*protocol.EvsLogReply); ok {
+		// Unrestricted range readers still page, including config replay. Catch-up supplies its own limits.
+		page, _, err := self.streamLogPage(ctx, call, evsLogPageLimits{})
+		if err != nil {
+			return err
+		}
+		log.Reset()
+		log.Statements, log.NextVersion = page.Statements, page.NextVersion
+		return nil
+	}
 	body, err := self.do(ctx, call, self.settings.ReplyMaxByteCount)
 	if err != nil {
 		return err
@@ -668,7 +686,17 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 		// decides it alone
 		return nil, fmt.Errorf("%w: %s", ErrEvsUnauthorized, call.route)
 	}
-	refusalBody, more, readErr := readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
+	var refusalBody []byte
+	var more bool
+	var readErr error
+	if call.readRefusal != nil {
+		refusalBody, readErr = call.readRefusal(response, self.settings.ReplyMaxByteCount)
+		if readErr != nil {
+			return nil, readErr
+		}
+	} else {
+		refusalBody, more, readErr = readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
+	}
 	refusal := evsErrorOfAnswer(response, refusalBody)
 	if readErr == nil && !more && ctx.Err() == nil && endpoint.observeStoreMove != nil &&
 		refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {

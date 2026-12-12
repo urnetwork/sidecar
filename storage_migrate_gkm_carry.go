@@ -34,6 +34,13 @@ func NewStorageMigrateVerifiedGkmKeys(args *StorageMigrateGkmCarryArgs) (Storage
 		args.Source.args.NetworkId != args.Destination.args.NetworkId || args.Source.args.SidecarId != args.Destination.args.SidecarId) {
 		return nil, ErrStorageMigrationIncomplete
 	}
+	if args.Source != nil {
+		from, fromNative := args.Source.args.Secrets.(*keychainSecrets)
+		to, toNative := args.Destination.args.Secrets.(*keychainSecrets)
+		if fromNative && toNative && from.instance == to.instance && from.networkId == to.networkId && from.prefix == to.prefix {
+			return nil, fmt.Errorf("%w: the two stores share a GKM keychain namespace", ErrStorageMigrationIncomplete)
+		}
+	}
 	carry := &verifiedStorageMigrateGkmKeys{
 		storageMigrateGkmKeys: storageMigrateGkmKeys{source: args.Source, destination: args.Destination}, args: *args,
 	}
@@ -86,7 +93,22 @@ func (self *verifiedStorageMigrateGkmKeys) formMoved(ctx context.Context, migrat
 			existing.previousGroupId != pins.groupId {
 			return fmt.Errorf("%w: the destination already holds another GroupForm", ErrGkmReformRefused)
 		}
-		return nil
+		// A crash after the adopted form's write can leave the old group pinned. Resume
+		// the recorded reform before letting the migration proceed.
+		current, err := self.destination.repoPins(repoId)
+		if err != nil {
+			return err
+		}
+		if current.groupId == existing.groupId {
+			return nil
+		}
+		draft, err := manager.reformRecord()
+		if err != nil {
+			return err
+		}
+		if draft == nil || draft.groupId != existing.groupId {
+			return ErrGkmReformRefused
+		}
 	}
 	current, err := self.destination.repoPins(repoId)
 	if err == nil {
@@ -95,6 +117,13 @@ func (self *verifiedStorageMigrateGkmKeys) formMoved(ctx context.Context, migrat
 			return fmt.Errorf("%w: the destination has different group pins", ErrGkmReformRefused)
 		}
 	} else if !errors.Is(err, ErrGkmKeyMissing) {
+		return err
+	}
+	state, err := storageMigrateGkmState(self.destination, self.args.DestinationGenesis)
+	if err != nil {
+		return err
+	}
+	if err := GkmFormSignerAllowed(state, repoId, self.destination.args.SidecarId); err != nil {
 		return err
 	}
 	if err := self.seedMovedLadder(ctx, repoId, pins.generation, move.Digest); err != nil {
@@ -244,6 +273,12 @@ func (self *verifiedStorageMigrateGkmKeys) checkMovedSourceForm(ctx context.Cont
 	if err != nil {
 		return err
 	}
+	if form.auth == nil && form.previousGroupId == (Id{}) {
+		form, err = self.source.verifyRecoveryGroupForm(ctx, state, repoId, signed)
+		if err != nil {
+			return err
+		}
+	}
 	verdict, err := gkmJudgeFormSigner(state, repoId, form)
 	if err != nil {
 		return err
@@ -257,13 +292,67 @@ func (self *verifiedStorageMigrateGkmKeys) checkMovedSourceForm(ctx context.Cont
 	return nil
 }
 
-// Keeps only the verified repo's ladder in the destination keychain. No plaintext key is sent through GKM.
+// The source can change between the two reads, or a local record can fail authentication.
+// Stage each complete record privately and verify the entire fold again before publishing even
+// generation one. Native keychains promote the staged records with one ordinary keychain.ur swap.
 func (self *verifiedStorageMigrateGkmKeys) seedMovedLadder(ctx context.Context, repoId Id, top uint64, digest [sha256.Size]byte) error {
+	if top == 0 {
+		return ErrGkmKeyMissing
+	}
+	defer lockGkmRepoRecords(repoId)()
+	destination := self.destination
+	if err := destination.records.checkForgotten(repoId); err != nil {
+		return err
+	}
+	if err := self.source.records.checkForgotten(repoId); err != nil {
+		return err
+	}
+	if last, err := destination.newestHeldGeneration(repoId); err == nil {
+		if last.generation.Rotate.GetGeneration() > top {
+			return fmt.Errorf("%w: a newer generation is already held", ErrGkmReformRefused)
+		}
+	} else if !errors.Is(err, ErrGkmKeyMissing) {
+		return err
+	}
+
+	scoped, native := destination.args.Secrets.(*keychainSecrets)
+	var writer *BlobWriter
+	var opened *keychain
+	var edit keychainEdit
+	var stage string
+	var saved uint64
+	if native {
+		var err error
+		opened, err = scoped.instance.keychainFor(scoped.networkId)
+		if err != nil {
+			return err
+		}
+		writer = NewBlobWriter(destination.records.files, NewBlobBudget(0))
+		writer.SetLimit(keychainMaxByteCount)
+		defer writer.Abort()
+		edit.staged = map[string]keychainRecordPosition{}
+	} else {
+		// Custom Secrets implementations have no keychain transaction. Keep their private
+		// staging names separate from every gen/ key, even across a restart.
+		stage = gkmRepoRecordName(repoId, "moved-stage/"+gkmPathId(NewId())+"/")
+		defer func() {
+			for ; saved > 0; saved-- {
+				name := stage + gkmPathGeneration(saved)
+				if destination.records.files != nil {
+					_ = destination.records.files.Remove(name)
+				} else {
+					_ = destination.args.Secrets.Delete(name)
+				}
+			}
+		}()
+	}
+	var offset int64
 	fold := NewGkmMovedLadderFold(repoId)
-	for generation := uint64(1); generation != 0 && generation <= top; generation++ {
+	for version := uint64(0); version < top; version++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		generation := version + 1
 		held, err := self.source.heldGeneration(repoId, generation)
 		if err != nil {
 			return err
@@ -278,19 +367,70 @@ func (self *verifiedStorageMigrateGkmKeys) seedMovedLadder(ctx context.Context, 
 		if err := fold.Add(raw); err != nil {
 			return err
 		}
-		if existing, err := self.destination.heldGeneration(repoId, generation); err == nil {
-			if !proto.Equal(existing.generation.Signed, held.generation.Signed) {
-				return fmt.Errorf("%w: an existing generation differs from the source", ErrGkmReformRefused)
+		if existing, err := destination.heldGeneration(repoId, generation); err == nil {
+			if existing.poisoned || !proto.Equal(existing.generation.Signed, held.generation.Signed) {
+				return fmt.Errorf("%w: the destination generation is poisoned or differs from the source", ErrGkmReformRefused)
+			}
+			if existing.key != nil {
+				held.key = existing.key
 			}
 		} else if !errors.Is(err, ErrGkmKeyMissing) {
 			return err
 		}
-		if err := self.destination.putHeldGeneration(repoId, held); err != nil {
+		value, err := held.encode()
+		if err != nil {
+			return err
+		}
+		if native {
+			name, nameErr := scoped.recordName(gkmGenerationRecordName(repoId, generation))
+			if nameErr != nil {
+				clear(value)
+				return nameErr
+			}
+			edit.staged[name] = keychainRecordPosition{offset: offset, size: int64(len(value)), digest: sha256.Sum256(value)}
+			_, err = writer.Write(value)
+			offset += int64(len(value))
+		} else {
+			saved = generation
+			err = destination.records.write(stage+gkmPathGeneration(generation), value)
+		}
+		clear(value)
+		if err != nil {
 			return err
 		}
 	}
 	if fold.Digest() != digest {
 		return fmt.Errorf("%w: the frozen source ladder changed before the form was signed", ErrGkmReformRefused)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if native {
+		blob, err := writer.Blob()
+		if err != nil {
+			return err
+		}
+		defer blob.Close()
+		reader := blob.Reader()
+		defer reader.Close()
+		edit.source = reader
+		if err := opened.updateRecords(edit); err != nil {
+			return err
+		}
+	} else {
+		for version := uint64(0); version < top; version++ {
+			generation := version + 1
+			value, err := destination.records.read(stage+gkmPathGeneration(generation), keychainMaxByteCount)
+			if err != nil {
+				return err
+			}
+			err = destination.args.Secrets.Put(gkmGenerationRecordName(repoId, generation), value)
+			clear(value)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	destination.generationWaits.held(repoId)
 	return nil
 }

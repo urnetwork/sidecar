@@ -8,7 +8,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -50,7 +49,7 @@ func TestKillAfterCheckRepostsSameBytesOnTheFakeApi(t *testing.T) {
 		NetworkId:         env.networkId.Bytes(),
 		SidecarId:         identity.SidecarId.Bytes(),
 		IdentityPublicKey: identity.IdentityPublicKey,
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          env.ownerMemberId.Bytes(),
 	})
 	pin, err = api.AppendStatement(ctx, env.networkId, admit)
@@ -69,7 +68,7 @@ func TestKillAfterCheckRepostsSameBytesOnTheFakeApi(t *testing.T) {
 	approvalId, err := laptop.Sidecar().OpenAdmission(&sidecar.SidecarAdmissionRequest{
 		SidecarId:         newDevice.sidecarId,
 		MemberId:          env.ownerMemberId,
-		IdentityPublicKey: newDevice.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: IdentityPublicKeyOf(newDevice.key),
 	})
 	if err != nil {
 		t.Fatal(err)

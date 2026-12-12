@@ -607,6 +607,7 @@ func (self *storageMigrateGkmKeys) RecoveryWrap(ctx context.Context, repoId Id, 
 	return err
 }
 
+// Rechecks the member's binding before accepting a saved receipt or recording a new one.
 func (self *storageMigrateGkmKeys) recoveryWrap(ctx context.Context, migrationId Id, repoId Id, memberId []byte, completed string) (string, error) {
 	id, err := IdFromBytes(memberId)
 	if err != nil {

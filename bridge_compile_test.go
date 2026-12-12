@@ -257,7 +257,7 @@ func TestCompileWithNoDocumentLinksEveryAddressedPeer(t *testing.T) {
 		}
 		got := entry.GetLinks()[0]
 		if Id(got.GetTargetSidecarId()) != peer.device.sidecarId || Id(got.GetTargetClientId()) != testBridgeCompileClientId(peer.device, 1) ||
-			!bytes.Equal(got.GetTargetIdentityPublicKey(), peer.device.publicKey()) || Id(got.GetTargetMemberId()) != peer.device.memberId ||
+			!bytes.Equal(got.GetTargetIdentityKeySha256(), testSigningKeyHash(peer.device.publicKey())) || Id(got.GetTargetMemberId()) != peer.device.memberId ||
 			got.GetWeight() != 1 || len(got.GetRuleId()) != 0 {
 			t.Errorf("the link of %v: %v", peer.address, got)
 		}

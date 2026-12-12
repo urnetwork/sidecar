@@ -557,7 +557,7 @@ func (self *pairingIslandHost) HoldAdmit(ctx context.Context, peerId sidecar.Id,
 		NetworkId:         island.net.networkId.Bytes(),
 		SidecarId:         peerId.Bytes(),
 		IdentityPublicKey: bytes.Clone(peerKey),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          island.world.OwnerMemberId().Bytes(),
 		Capabilities:      uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
 	})

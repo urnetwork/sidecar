@@ -605,6 +605,7 @@ func (self *evsReseedRun) heldVersionWithin(ref *EvsReseedRef, version uint64, s
 	held := &evsReseedHeld{statementBytes: statementBytes, statement: statement, pushId: pushId}
 	check := newEvsMirrorRecordCheck(statement, int(push.GetPartCount())+1, self.format2)
 	check.spool = spool
+	check.scanPathTail = self.store.migrationReplay
 	for part := uint32(0); part <= push.GetPartCount(); part += 1 {
 		record, err := self.held(EvsMirrorRecordKey(pushId, part))
 		if err != nil {

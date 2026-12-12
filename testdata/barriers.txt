@@ -104,6 +104,7 @@ barrier bridge_listeners.close.after device/bridge_listeners.go
 barrier bridge_listeners.close.before device/bridge_listeners.go
 barrier bridge_listeners.swap.after device/bridge_listeners.go
 barrier bridge_listeners.swap.before device/bridge_listeners.go
+barrier bridge_local_reach.resolve.before device/bridge_state.go
 barrier bridge_pin.write device/bridge_pin.go
 barrier bridge_pin_entry.mark_down.after device/bridge_pin_entry.go
 barrier bridge_pin_entry.mark_down.before device/bridge_pin_entry.go
@@ -238,6 +239,7 @@ barrier config.member_remove.effects.before config_member_remove.go
 barrier config.member_remove.sign.after config_member_remove.go
 barrier config.member_remove.sign.before config_member_remove.go
 barrier config.restore config_replay.go
+barrier config.run.checked config_client_store_read.go
 barrier config.run.checked config_rows_only.go
 barrier config_client.confirm.after config_client.go
 barrier config_client.confirm.before config_client.go
@@ -487,6 +489,9 @@ barrier evs.log_page.put.after evsservice/logpage.go
 barrier evs.log_page.put.before evsservice/logpage.go
 barrier evs.migrate.raise.after evsservice/repo_format.go
 barrier evs.migrate.raise.before evsservice/repo_format.go
+barrier evs.migrate.whole_witness.before_seal evsservice/migrate_whole_activate.go
+barrier evs.migrate.whole_witness.registered evsservice/migrate_prior_witness.go
+barrier evs.migrate.witness_put.before evsservice/migrate_witness.go
 barrier evs.part.append.after evsservice/push_part.go
 barrier evs.part.append.before evsservice/push_part.go
 barrier evs.pin.raise.after evs_verify.go
@@ -650,6 +655,8 @@ barrier identity.recover.file.after identity_recover.go
 barrier identity.recover.file.before identity_recover.go
 barrier identity.recovery_bind.after identity_recovery_bind.go
 barrier identity.recovery_bind.before identity_recovery_bind.go
+barrier identity.remove_api.post.after identity_remove_api.go
+barrier identity.remove_api.post.before identity_remove_api.go
 barrier identity.revoke.cosign.after identity_revoke_cosign.go
 barrier identity.revoke.cosign.before identity_revoke_cosign.go
 barrier identity.revoke.effects.after identity_revoke_device.go
@@ -906,8 +913,6 @@ barrier record.outcome.after record_gate_spend.go
 barrier record.outcome.before record_gate_spend.go
 barrier record.plan.after record_slot.go
 barrier record.plan.before record_slot.go
-barrier record.presence_count.after record_presence.go
-barrier record.presence_count.before record_presence.go
 barrier record.push.after record_batch.go
 barrier record.push.before record_batch.go
 barrier record.read.after record_reader.go
@@ -953,10 +958,8 @@ barrier rpc.hello_catch_up.after rpc_admission.go
 barrier rpc.hello_catch_up.before rpc_admission.go
 barrier rpc.hello_pin.after rpc_admission.go
 barrier rpc.hello_pin.after rpc_pins.go
-barrier rpc.hello_pin.after rpc_restricted.go
 barrier rpc.hello_pin.before rpc_admission.go
 barrier rpc.hello_pin.before rpc_pins.go
-barrier rpc.hello_pin.before rpc_restricted.go
 barrier rpc.hello_result.after rpc_hello.go
 barrier rpc.hello_result.before rpc_hello.go
 barrier rpc.peer_take.before rpc_peer.go
@@ -1105,6 +1108,8 @@ barrier storage_gates.inbound.begin.after storage_gates.go
 barrier storage_gates.inbound.begin.before storage_gates.go
 barrier storage_gates.inbound.end.after storage_gates.go
 barrier storage_gates.inbound.end.before storage_gates.go
+barrier storage_join.authority.before_publish sidecar_config_follower.go
+barrier storage_join.restore.before_publish storage_join_anchor.go
 barrier storage_memory.sequence_ceiling.after storage_memory_script.go
 barrier storage_memory.sequence_ceiling.before storage_memory_script.go
 barrier storage_push.hint.after storage_push.go
@@ -1313,7 +1318,7 @@ secret record_log_key record_log.go
 secret record_reach_visitor_key record_reach.go
 secret record_slot_row evs_slot.go
 secret recovery_code keys_recovery.go
-secret recovery_ed25519_seed keys_recovery.go
+secret recovery_sign_seed keys_recovery.go
 secret recovery_xwing_seed keys_recovery.go
 secret searchsigner_client_key computeservice/search_signer_client.go
 secret searchsigner_hpke_key searchsigner/engine.go

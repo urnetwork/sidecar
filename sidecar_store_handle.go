@@ -30,6 +30,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -108,7 +109,7 @@ type StorageEndpoint struct {
 	GrantedToken GkmGrantedServiceTokenFunction
 	// The store judges the caller by the peer its stream carries, not by a token.
 	PeerAuthenticated bool
-	// The active store's observer for a typed move refusal.
+	// Optional observer for typed move refusals from the active store.
 	observeStoreMove func(error)
 }
 
@@ -627,6 +628,15 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 	if wasMoving && reason == storageSwitchComplete && !known {
 		self.stateLock.Unlock()
 		return previous.clone(), false, ErrStorageMoveUnnamed
+	}
+	// Current can come back to the sealed network store after startup resolves its holder.
+	// That refresh has no new Genesis and must keep the selected store's verified digest.
+	if initialized && reason == storageSwitchRefresh && genesisSha256 == nil &&
+		previous.Mode == StorageModeNetwork && nextCurrent.Mode == StorageModeNetwork &&
+		storageSameStore(previous, nextCurrent) && len(nextCurrent.GenesisSha256) == 0 &&
+		len(previous.GenesisSha256) == sha256.Size {
+		nextGenesis = bytes.Clone(previous.GenesisSha256)
+		nextCurrent.GenesisSha256 = nextGenesis
 	}
 	// the Genesis the follower read is the store in use's: Current's only where Current names that store
 	inUseAlone := false

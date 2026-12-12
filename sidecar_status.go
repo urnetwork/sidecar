@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"bytes"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -28,12 +29,20 @@ type SidecarHeadCheckStatus interface {
 type sidecarHeadCheckStatuses struct {
 	stateLock sync.Mutex
 	status    SidecarHeadCheckStatus
+	// The join retires each key client's ability to seal before it removes the store's witness.
+	sealGeneration uint64
+	sealPaused     bool
+	// A witness removed during the join must be replaced before sealing resumes.
+	sealNeedsStatus bool
 }
 
 // Installs status as the network's §6.4 state that Status reads; the answer removes it, if it is still installed.
 func (self *Sidecar) InstallHeadCheckStatus(status SidecarHeadCheckStatus) func() {
 	self.headCheckStatuses.stateLock.Lock()
 	self.headCheckStatuses.status = status
+	if _, ok := status.(sidecarHeadCheckStops); ok {
+		self.headCheckStatuses.sealNeedsStatus = false
+	}
 	self.headCheckStatuses.stateLock.Unlock()
 	var once sync.Once
 	return func() {
@@ -41,6 +50,9 @@ func (self *Sidecar) InstallHeadCheckStatus(status SidecarHeadCheckStatus) func(
 			self.headCheckStatuses.stateLock.Lock()
 			defer self.headCheckStatuses.stateLock.Unlock()
 			if self.headCheckStatuses.status == status {
+				if _, ok := status.(sidecarHeadCheckStops); ok && self.headCheckStatuses.sealPaused {
+					self.headCheckStatuses.sealNeedsStatus = true
+				}
 				self.headCheckStatuses.status = nil
 			}
 		})
@@ -76,10 +88,54 @@ func (self *Sidecar) headCheckStops() sidecarHeadCheckStops {
 	return stops
 }
 
-// Whether new content may be sealed in a group now, as the installed §6.4 state says: nil where none is installed, as
-// on a host that runs no HeadCheck.
+// Sealing waits for the selected store's new clients. Returning to an earlier store also requires a fresh client.
+func (self *Sidecar) pauseStoreJoinSealing() {
+	statuses := &self.headCheckStatuses
+	statuses.stateLock.Lock()
+	defer statuses.stateLock.Unlock()
+	statuses.sealGeneration++
+	statuses.sealPaused = true
+}
+
+// The replacement follower has verified the active store, or enrollment changed and withdrew the replacement.
+func (self *Sidecar) finishStoreJoinSealing(cancelled bool) {
+	statuses := &self.headCheckStatuses
+	statuses.stateLock.Lock()
+	defer statuses.stateLock.Unlock()
+	if cancelled {
+		statuses.sealGeneration++
+	}
+	statuses.sealPaused = false
+}
+
+// Binds a group client to the generation permitted to seal, while reading that generation's live HeadCheck stops.
+func (self *Sidecar) groupSealAllowed() func(Id) error {
+	statuses := &self.headCheckStatuses
+	statuses.stateLock.Lock()
+	generation := statuses.sealGeneration
+	statuses.stateLock.Unlock()
+	return func(groupId Id) error {
+		return self.headSealAllowedAt(groupId, &generation)
+	}
+}
+
+var errHeadCheckStoreSeal = fmt.Errorf("%w: this key client needs the verified store's sealing state", ErrHeadStop)
+
+// Whether new content may be sealed in the selected store, as the installed §6.4 state says.
 func (self *Sidecar) headSealAllowed(groupId Id) error {
-	if stops := self.headCheckStops(); stops != nil {
+	return self.headSealAllowedAt(groupId, nil)
+}
+
+func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
+	statuses := &self.headCheckStatuses
+	statuses.stateLock.Lock()
+	blocked := statuses.sealPaused || statuses.sealNeedsStatus || (generation != nil && *generation != statuses.sealGeneration)
+	stops, _ := statuses.status.(sidecarHeadCheckStops)
+	statuses.stateLock.Unlock()
+	if blocked {
+		return errHeadCheckStoreSeal
+	}
+	if stops != nil {
 		return stops.SealAllowed(groupId)
 	}
 	return nil

@@ -184,13 +184,9 @@ func (self *EvsRepo) FileMoved(ctx context.Context, args *EvsMovedFileArgs) ([]*
 	if store.RepoId() != self.repoId {
 		return nil, fmt.Errorf("%w: a mirror of another repo", ErrEvsStatementRefused)
 	}
-	state, err := self.client.verifier.config()
+	auth, err := self.movedFilingPin()
 	if err != nil {
 		return nil, err
-	}
-	auth := state.Pin()
-	if auth == nil || len(auth.GetChain()) != sha256.Size {
-		return nil, fmt.Errorf("%w: the destination's verified authorization pin", ErrEvsNoConfig)
 	}
 	refs, err := store.Refs()
 	if err != nil {
@@ -215,14 +211,10 @@ func (self *EvsRepo) FileMoved(ctx context.Context, args *EvsMovedFileArgs) ([]*
 		if err := ctx.Err(); err != nil {
 			return filed, err
 		}
-		signed, err := SignEvsMoved(EvsMovedSign(self.client.args.Sign), &EvsMovedArgs{
-			RepoId: self.repoId, RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain,
-			MigrationId: args.MigrationId, SourceGenesisSha256: args.SourceGenesisSha256, Auth: auth,
-		})
+		entry, err := self.signMovedRef(args, auth, ref)
 		if err != nil {
 			return filed, err
 		}
-		entry := &EvsMovedFiled{RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain, Signed: signed}
 		filed = append(filed, entry)
 		entry.Refused = self.fileMoved(ctx, entry)
 		if err := ctx.Err(); err != nil {
@@ -230,6 +222,31 @@ func (self *EvsRepo) FileMoved(ctx context.Context, args *EvsMovedFileArgs) ([]*
 		}
 	}
 	return filed, nil
+}
+
+// The verified destination authorization position included in each signed witness.
+func (self *EvsRepo) movedFilingPin() (*bridge.AuthPin, error) {
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return nil, err
+	}
+	auth := state.Pin()
+	if auth == nil || len(auth.GetChain()) != sha256.Size {
+		return nil, fmt.Errorf("%w: the destination's verified authorization pin", ErrEvsNoConfig)
+	}
+	return auth, nil
+}
+
+// Signs one ref's exact verified head for filing in the destination.
+func (self *EvsRepo) signMovedRef(args *EvsMovedFileArgs, auth *bridge.AuthPin, ref *EvsMirrorRef) (*EvsMovedFiled, error) {
+	signed, err := SignEvsMoved(EvsMovedSign(self.client.args.Sign), &EvsMovedArgs{
+		RepoId: self.repoId, RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain,
+		MigrationId: args.MigrationId, SourceGenesisSha256: args.SourceGenesisSha256, Auth: auth,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &EvsMovedFiled{RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain, Signed: signed}, nil
 }
 
 // One ref's Signed EvsMoved, alone in a migrate call, the same bytes again after a 429 or a 503 that refuses nothing:

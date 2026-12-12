@@ -88,7 +88,8 @@ type SidecarEnrollCredential struct {
 // (enclave_guest.go). Erase clears the seeds.
 type SidecarAttestedKeys struct {
 	SidecarId Id
-	// Ed25519 seeds: the identity key and the ClientKey.
+	// The identity key's seed, which its double key derives from (bridge.SigningSeedByteCount), and the ClientKey's
+	// Ed25519 seed.
 	IdentitySeed  []byte
 	ClientKeySeed []byte
 	// The X-Wing ReaderKey's seed.
@@ -102,13 +103,14 @@ func (self *SidecarAttestedKeys) Erase() {
 	clear(self.ReaderKeySeed)
 }
 
-// The keys' forms: a sidecar id, Ed25519 seeds of their size and a seed the X-Wing KEM takes.
+// The keys' forms: a sidecar id, the identity key's and the ClientKey's seeds of their sizes and a seed the X-Wing KEM
+// takes.
 func (self *SidecarAttestedKeys) check() error {
 	switch {
 	case self.SidecarId == (Id{}):
 		return fmt.Errorf("%w: no sidecar id", ErrSidecarEnrollAttested)
 	case len(self.IdentitySeed) != bridge.SigningSeedByteCount || len(self.ClientKeySeed) != ed25519.SeedSize:
-		return fmt.Errorf("%w: an Ed25519 seed of another size", ErrSidecarEnrollAttested)
+		return fmt.Errorf("%w: a signing seed of another size", ErrSidecarEnrollAttested)
 	}
 	if _, err := hpke.MLKEM768X25519().NewPrivateKey(self.ReaderKeySeed); err != nil {
 		return fmt.Errorf("%w: the ReaderKey's seed: %w", ErrSidecarEnrollAttested, err)

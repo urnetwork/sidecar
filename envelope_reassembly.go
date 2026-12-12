@@ -322,6 +322,7 @@ func (self *reassembler) fitsWithLock(sourceId Id, totalByteCount int64, largePr
 	return totalByteCount <= self.settings.ReassemblyPeerByteCount-peer.byteCount
 }
 
+// The smallest of the configured body cap, the protocol maximum and one peer's reassembly budget.
 func (self *reassembler) ordinaryBodyByteLimit() int64 {
 	return min(self.settings.ReassemblyMaxBodyByteCount, MaxReassemblyBodyByteCount, self.settings.ReassemblyPeerByteCount)
 }

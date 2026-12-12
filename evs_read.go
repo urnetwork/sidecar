@@ -412,6 +412,8 @@ func (self *evsReadKeys) tokenPathIn(ctx context.Context, names [][]byte, epoch 
 type evsReadPath struct {
 	path  string
 	names [][]byte
+	// A private file read keeps the exact wire statement for proofs but can release its decoded envelope.
+	wireOnly bool
 	// 0 the newest version, else that older version; the ref version its push committed at when known (history's
 	// prev_commit_version), and the push the newer version names as its predecessor, which E4 reads
 	version       uint64
@@ -475,6 +477,12 @@ type evsReadRound struct {
 // the head and every path, checks the read records, pins the head and raises the records, all before the caller
 // decrypts anything. A path's own failure fails the read: the caller asked for it.
 func (self *EvsRepo) read(ctx context.Context, refId Id, paths []string, version uint64, fresh bool) (*evsReadResult, error) {
+	// A single private path uses the exact bytes for proofs, provenance and holder caching.
+	// Plans that can return an EvsGitHeadMovedError call readWithin directly and keep both forms.
+	if len(paths) == 1 {
+		path := &evsReadPath{path: paths[0], version: version, wireOnly: true}
+		return self.readPaths(ctx, refId, []*evsReadPath{path}, fresh)
+	}
 	return self.readWithin(ctx, refId, paths, version, fresh, nil)
 }
 
@@ -549,7 +557,11 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 			return self.readRoundFromPin(ctx, refId, keys, paths, true, false, budget)
 		}
 	}
-	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask)
+	retain := evsKeepEnvelopes
+	if len(paths) == 1 && paths[0].wireOnly {
+		retain = evsKeepWire
+	}
+	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask, retain)
 	if err != nil {
 		objects.close()
 		return nil, err
@@ -583,10 +595,32 @@ func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, requ
 	return reply, objects, nil
 }
 
+// An ordinary private read uses the exact wire bytes of the version it was served, for alarms,
+// provenance and holder caching. Checking every other change against the path needs its parsed
+// push and changes alone (verifyUnchangedSince). Zero keeps every envelope's bytes, including on
+// DROP replies that can identify a statement by body hash and on listings with multiple deltas.
+// This hint never selects what to verify. A bogus commit still has to pass statementAt.
+func (self *evsReadReply) singleWireVersion() uint64 {
+	if len(self.paths) != 1 {
+		return 0
+	}
+	path := self.paths[0]
+	if path.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_STATE_UNSPECIFIED ||
+		path.GetRemoval() != nil || path.GetBase() != nil || len(path.GetDeltas()) != 0 ||
+		path.GetDropVersion() != 0 || len(path.GetDropId()) != 0 || len(path.GetDropBody()) != 0 || len(path.GetDropStatement()) != 0 {
+		return 0
+	}
+	return path.GetVersion().GetCommitVersion()
+}
+
 // VerifyHead over a reply of postReadSeeingOwnPushes, read from fromVersion and C there at the pin ask holds, and,
 // the head verified, what it shows of this device's own pushes noted (noteOwnPushesShown).
-func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsReadReply, fromVersion uint64, fromChain [sha256.Size]byte, ask *evsPinAsk) (*EvsVerifiedHead, error) {
-	head, err := self.client.verifier.VerifyHead(ctx, &EvsHeadRead{
+func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsReadReply, fromVersion uint64, fromChain [sha256.Size]byte, ask *evsPinAsk, retain evsWalkRetention) (*EvsVerifiedHead, error) {
+	var wireVersion uint64
+	if retain == evsKeepWire {
+		wireVersion = reply.singleWireVersion()
+	}
+	head, err := self.client.verifier.verifyHead(ctx, &EvsHeadRead{
 		RepoId:      self.repoId,
 		RefId:       refId,
 		Head:        reply.head,
@@ -595,9 +629,13 @@ func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsRe
 		Statements:  reply.statements,
 		Behind:      reply.behind,
 		ask:         ask,
-	})
+	}, retain, wireVersion)
 	if err != nil {
 		return nil, err
+	}
+	if retain != evsKeepEnvelopes {
+		// This private reply belongs to the round. Its remaining checks use the verified walk.
+		reply.statements = nil
 	}
 	self.noteOwnPushesShown(refId, reply, head.Version, !head.Gap)
 	return head, nil

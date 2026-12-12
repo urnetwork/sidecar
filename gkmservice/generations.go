@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -231,30 +232,26 @@ func (self *GkmEngine) readGenerations(ctx context.Context, cluster sidecar.Blob
 	return signeds, nil
 }
 
-// The since of a gen or drop-key read: decimal, 0 when absent. false once it has answered 400.
-func (self *GkmEngine) readSince(request *GkmRequest) (uint64, bool) {
-	sinceText := request.Http.URL.Query().Get("since")
-	if sinceText == "" {
-		return 0, true
-	}
-	since, err := parseGkmNumber(sinceText)
-	if err != nil {
-		request.BadRequest()
-		return 0, false
-	}
-	return since, true
-}
-
 // GET /gkm/groups/<id>/gen?since=<g>: a GkmGenerationsReply, the GenRotates after g in order, up to
 // GenerationsReplyMaxCount; the client asks again after its last (QD-526 row 7).
 func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
-	since, ok := self.readSince(request)
-	if !ok {
+	// URL.Query can drop a malformed cursor or limit and start a full page at the first generation.
+	query, err := url.ParseQuery(request.Http.URL.RawQuery)
+	if err != nil || len(query["since"]) > 1 || len(query["limit"]) > 1 {
+		request.BadRequest()
 		return
 	}
+	var since uint64
+	if query.Has("since") {
+		since, err = parseGkmNumber(query.Get("since"))
+		if err != nil {
+			request.BadRequest()
+			return
+		}
+	}
 	count := self.settings.GenerationsReplyMaxCount
-	if text := request.Http.URL.Query().Get("limit"); text != "" {
-		limit, err := parseGkmNumber(text)
+	if query.Has("limit") {
+		limit, err := parseGkmNumber(query.Get("limit"))
 		if err != nil || limit == 0 {
 			request.BadRequest()
 			return
@@ -367,27 +364,23 @@ func (self *GkmEngine) serveGenerationClaim(request *GkmRequest) {
 		}
 		return
 	}
-	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
-	if err != nil {
-		self.answerStoreError(request, err)
+	form, ok := self.currentGroupForm(request, groupId)
+	if !ok {
+		return
+	}
+	if len(form.Body.GetPreviousGroupId()) != 0 && generation <= form.Body.GetGeneration() {
+		request.Forbidden()
 		return
 	}
 	var carriedForm *protocol.GroupForm
 	var carry *sidecar.GkmMovedLadder
-	if 0 < len(forms) {
-		form := forms[len(forms)-1]
-		if 0 < len(form.Body.GetPreviousGroupId()) && generation <= form.Body.GetGeneration() {
-			request.Forbidden()
+	if generation-1 == form.Body.GetGeneration() {
+		carry, err = sidecar.ParseGkmMovedLadder(form.Body)
+		if err != nil {
+			request.Unavailable()
 			return
 		}
-		if form.GroupId == groupId && generation-1 == form.Body.GetGeneration() {
-			carry, err = sidecar.ParseGkmMovedLadder(form.Body)
-			if err != nil {
-				request.Unavailable()
-				return
-			}
-			carriedForm = form.Body
-		}
+		carriedForm = form.Body
 	}
 	now := request.Now()
 	rateKey := "claim:" + sidecar.EvsKeyId(request.SidecarId) + ":" + sidecar.EvsKeyId(groupId)

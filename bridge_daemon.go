@@ -6,7 +6,9 @@
 //
 //	bridge.status   the network's listing (DaemonBridgeList: addresses, private names, rules, pin counts, waits, a
 //	                shared block, carved overlaps) and the daemon's forwards for it; bridge_list's data (MCP-M4-01)
-//	                and RECORD's worker card read List
+//	                and RECORD's worker card read List; on Community, where the backend answers them
+//	                (DaemonBridgePairedBackend), the devices this island is paired with as the bridge routes them,
+//	                what of their answers is dropped and which addresses meet (bridge_community_paired.go)
 //	bridge.expose   a BridgeRoute of this host's subnets or its exit, or a BridgeMap of a port of its overlay address
 //	bridge.forward  a requested dial grant to a target's port, and a local listener that dials it over the userspace
 //	                stack (bridge_daemon_forward.go)
@@ -161,6 +163,66 @@ type DaemonBridgeList struct {
 	Alarms []string `json:"alarms,omitempty"`
 	// "auto", "exits", "none", or empty for unspecified.
 	EgressMode string `json:"egress_mode,omitempty"`
+	// On Community, the devices this island is paired with, as the bridge routes them (bridge_community_paired.go), in
+	// pairing order; none where the backend answers none (DaemonBridgePairedBackend).
+	Paired []*DaemonBridgePaired `json:"paired,omitempty"`
+}
+
+// A device this island is paired with, as `ur bridge` lists it: its derived address where the bridge routes one, the
+// routes it gives, and what is dropped or met, which the person sees reported (§17.4's meet and route rows).
+type DaemonBridgePaired struct {
+	SidecarId Id `json:"sidecar_id"`
+	// Its checked derived address, empty where none is routed, and the derivation its answer names.
+	Address    string `json:"address,omitempty"`
+	Derivation int    `json:"derivation"`
+	// The prefixes routed through it.
+	Routes []string `json:"routes,omitempty"`
+	// The prefixes of its answer not routed, each with why: BridgePairedDropReason's words.
+	Dropped []*DaemonBridgePairedDrop `json:"dropped,omitempty"`
+	// Where its address meets a sidecar this island holds, or an earlier pairing's device: that one, and the one of the
+	// two that moves to its next derivation.
+	MeetsSidecarId *Id `json:"meets_sidecar_id,omitempty"`
+	MoverSidecarId *Id `json:"mover_sidecar_id,omitempty"`
+	// Its answer was refused whole: its address is no derivation of its id.
+	Refused bool `json:"refused,omitempty"`
+}
+
+// A prefix of a paired device's answer that is not routed.
+type DaemonBridgePairedDrop struct {
+	Prefix string `json:"prefix"`
+	Reason string `json:"reason"`
+}
+
+// A backend that answers what the bridge routes of the devices this island is paired with (BridgeFiler.PairedRoutes over
+// the reach answers its host holds), which bridge.status lists. A backend that does not lists none.
+type DaemonBridgePairedBackend interface {
+	PairedRoutes(ctx context.Context) ([]*BridgePairedRoute, error)
+}
+
+// The paired routes as bridge.status lists them, in their order.
+func daemonBridgePairedOf(routes []*BridgePairedRoute) []*DaemonBridgePaired {
+	paired := make([]*DaemonBridgePaired, 0, len(routes))
+	for _, route := range routes {
+		if route == nil {
+			continue
+		}
+		listed := &DaemonBridgePaired{SidecarId: route.SidecarId, Derivation: route.Derivation, Refused: route.Refused != nil}
+		if route.Address.IsValid() {
+			listed.Address = route.Address.String()
+		}
+		for _, prefix := range route.Routes {
+			listed.Routes = append(listed.Routes, prefix.String())
+		}
+		for _, dropped := range route.Dropped {
+			listed.Dropped = append(listed.Dropped, &DaemonBridgePairedDrop{Prefix: dropped.Prefix, Reason: string(dropped.Reason)})
+		}
+		if meeting := route.Meeting; meeting != nil {
+			holderId, moverId := meeting.HolderId, meeting.MoverId
+			listed.MeetsSidecarId, listed.MoverSidecarId = &holderId, &moverId
+		}
+		paired = append(paired, listed)
+	}
+	return paired
 }
 
 // Where a forward dials and how long it may: the backend's reading of the target and the forward's grant.
@@ -511,6 +573,14 @@ func (self *DaemonBridges) Status(ctx context.Context, networkId Id, running *Si
 	list, err := backend.List(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if pairedBackend, ok := backend.(DaemonBridgePairedBackend); ok && list != nil {
+		// a listing that cannot read the paired devices still answers the rest, and logs why it lists none
+		if routes, err := pairedBackend.PairedRoutes(ctx); err != nil {
+			self.log.Warningf("[bridge]%s the paired devices are not listed: %v", networkId, err)
+		} else if 0 < len(routes) {
+			list.Paired = daemonBridgePairedOf(routes)
+		}
 	}
 	return &DaemonBridgeStatusReply{List: list, Forwards: self.Forwards(networkId)}, nil
 }

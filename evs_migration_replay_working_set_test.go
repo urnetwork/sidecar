@@ -5,6 +5,7 @@ package sidecar
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,11 +14,167 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// A native mirror checks a directory containing more records than one page, and refuses to count
+// an unexpected subtree as a single ref.
+func TestStorageMigrationRefInventoryOnDisk(t *testing.T) {
+	held := newEvsWriteWorkingSetStore(t)
+	client := newEvsTestClient(t, http.NotFoundHandler(), held.store).client
+	client.settings.MigrationRefPageCount = 1
+	mirror, err := newEvsMigrationMirror(client, evsTestId("disk refs"), evsTestId("disk move"), DefaultEvsMirrorSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := mirror.countMigrationRefs(t.Context()); err != nil || count != 0 {
+		t.Fatalf("empty mirror: %d, %v", count, err)
+	}
+	for number := range 5 {
+		ref := &EvsMirrorRef{RefId: Id{byte(number)}, Version: uint64(number + 1)}
+		if err := mirror.store.RaiseRef(ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeStoreFile(t, mirror.store.store, "refs-other/file", nil)
+	if count, err := mirror.countMigrationRefs(t.Context()); err != nil || count != 5 {
+		t.Fatalf("five refs across pages: %d, %v", count, err)
+	}
+	writeStoreFile(t, mirror.store.store, evsMirrorRefDirectory+"/unexpected/child", nil)
+	if _, err := mirror.countMigrationRefs(t.Context()); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("counted a nested directory as a ref: %v", err)
+	}
+}
+
+// The earlier full local listing holds every name at once. Both children start with the same filenames
+// in the backend, outside the measured interval. Counting the flat directory must not copy the names.
+func TestStorageMigrationRefInventoryLocalWorkingSet(t *testing.T) {
+	mode, child := evsHeapProbeCaseInChild(t, []string{"count", "list"})
+	if !child {
+		return
+	}
+	const count = 200_000
+	backend := NewSidecarMemoryBackend().(*memoryStoreBackend)
+	for number := range count {
+		var id Id
+		binary.BigEndian.PutUint64(id[8:], uint64(number))
+		backend.pathContents[evsMirrorRefName(id)] = nil
+	}
+	var listed []SidecarStoreEntry
+	var records int
+	var err error
+	growth := evsHeapGrowthWhile(t, func() {
+		if mode == "list" {
+			listed, err = backend.List(evsMirrorRefDirectory + "/")
+			records = len(listed)
+		} else {
+			records, err = backend.CountFlatFiles(t.Context(), evsMirrorRefDirectory, EvsMigrationRefsPageMaxCount)
+		}
+	})
+	runtime.KeepAlive(backend)
+	runtime.KeepAlive(listed)
+	if err != nil || records != count || (growth > evsTestWorkingSetByteCount) != (mode == "list") {
+		t.Fatalf("%s read %d refs with %d bytes of heap growth: %v", mode, records, growth, err)
+	}
+}
+
+// Streams an inventory larger than the 4 MiB bound into the migration's sealed file. The complete-list control
+// uses the same source and makes the working-set difference between the two consumers observable.
+func TestStorageMigrationRefInventoryWorkingSet(t *testing.T) {
+	mode, child := evsHeapProbeCaseInChild(t, []string{"paged", "whole"})
+	if !child {
+		return
+	}
+	const count = 100_000
+	store := newEvsWriteWorkingSetStore(t).store
+	client := evsTestPipeClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		query := request.URL.Query()
+		first, last := uint64(1), uint64(count)
+		if query.Has(EvsMigrationRefsAfterParameter) {
+			if after := query.Get(EvsMigrationRefsAfterParameter); after != "" {
+				id, err := ParseId(after)
+				if err != nil {
+					t.Error(err)
+					writer.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				first = binary.BigEndian.Uint64(id[8:]) + 1
+			}
+			limit, err := strconv.ParseUint(query.Get("limit"), 10, 64)
+			if err != nil || limit == 0 || EvsMigrationRefsPageMaxCount < limit {
+				t.Error("unbounded migration ref page")
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			last = min(last, first+limit-1)
+			next := EvsMigrationRefsEnd
+			if last < count {
+				var cursor Id
+				binary.BigEndian.PutUint64(cursor[8:], last)
+				next = evsUrlId(cursor)
+			}
+			writer.Header().Set(EvsMigrationRefsNextHeader, next)
+		}
+		envelope, _ := proto.Marshal(&protocol.EvsRefsReply{Format: 1, All: first == 1 && last == count})
+		if _, err := writer.Write(envelope); err != nil {
+			t.Error(err)
+			return
+		}
+		var scratch [96]byte
+		var chain [sha256.Size]byte
+		for number := first; number <= last; number++ {
+			var id Id
+			binary.BigEndian.PutUint64(id[8:], number)
+			row, err := proto.Marshal(&protocol.EvsHeadSummary{RefId: id.Bytes(), Version: number, Chain: chain[:]})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			field := protowire.AppendBytes(protowire.AppendTag(scratch[:0], 3, protowire.BytesType), row)
+			if _, err := writer.Write(field); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}), store, nil)
+	client.settings.ReplyMaxByteCount = 16 * 1024 * 1024
+	mirror, err := newEvsMigrationMirror(client, evsTestId("large ref inventory"), evsTestId("inventory move"), DefaultEvsMirrorSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var whole []*protocol.EvsHeadSummary
+	growth := evsHeapGrowthWhile(t, func() {
+		if mode == "whole" {
+			whole, err = mirror.listHeads(t.Context())
+		} else {
+			err = mirror.captureMigrationRefs(t.Context())
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode == "whole" {
+		if len(whole) != count || growth <= evsTestWorkingSetByteCount {
+			t.Fatalf("complete list held %d refs with %d bytes of heap growth", len(whole), growth)
+		}
+		return
+	}
+	visited := 0
+	err = mirror.store.visitMigrationRefInventory(t.Context(), evsMigrationListedRefs, func(ref EvsMirrorRef) error {
+		visited++
+		if ref.Version != uint64(visited) {
+			return fmt.Errorf("ref %d has version %d", visited, ref.Version)
+		}
+		return nil
+	})
+	if err != nil || visited != count || growth > evsTestWorkingSetByteCount {
+		t.Fatalf("paged inventory held %d refs with %d bytes of heap growth: %v", visited, growth, err)
+	}
+}
 
 // The transcript exceeds 4 MiB. This measures cold verification through the migration's production history
 // cursor, on a sealed disk backend and with a source that keeps only one HTTP page live beyond the baseline.

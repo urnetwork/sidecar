@@ -200,7 +200,7 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 
 		enclave := configRowEnclave(state.SidecarRow(client.args.SidecarId))
 		// a generation gkm already holds past this one is a winner, as a 412's is
-		newer, err := client.args.Api.Generations(ctx, self.repoId, pins.groupId, parent.GetGeneration())
+		newer, err := client.generationPage(ctx, self.repoId, pins.groupId, parent.GetGeneration())
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +233,7 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			// gkm takes a STAGED delivery only while gen/<g*+1> is absent (§10.6): where a claim of it stands now,
 			// another rotator claimed while this one staged, and the race was the claim's (§10.7's KF6: rotations race
 			// only on gen/<g+1>), so the next pass takes the winner as the 412 branch does; else gkm's state is ahead
-			standing, readErr := client.args.Api.Generations(ctx, self.repoId, pins.groupId, parent.GetGeneration())
+			standing, readErr := client.generationPage(ctx, self.repoId, pins.groupId, parent.GetGeneration())
 			if readErr != nil || len(standing.GetGenerations()) == 0 {
 				return nil, err
 			}
@@ -452,7 +452,7 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 			return nil, nil, err
 		}
 		// unknown: what stands at gen/<g+1> says what happened
-		standing, readErr := client.args.Api.Generations(ctx, self.repoId, groupId, generation-1)
+		standing, readErr := client.generationPage(ctx, self.repoId, groupId, generation-1)
 		if readErr != nil {
 			return nil, nil, readErr
 		}

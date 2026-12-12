@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -25,7 +26,14 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 	}
 	store := newEvsTestStore(t)
 	missingRecord := false
+	omitCopiedRef := false
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if omitCopiedRef && request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/refs") {
+			writer.Header().Set(EvsMigrationRefsNextHeader, EvsMigrationRefsEnd)
+			empty, _ := proto.Marshal(&protocol.EvsRefsReply{Format: EvsRepoFormat1, All: true})
+			writer.Write(empty)
+			return
+		}
 		if missingRecord && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") {
 			body, _ := io.ReadAll(request.Body)
 			request.Body = io.NopCloser(bytes.NewReader(body))
@@ -77,6 +85,18 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 	logPagesAfterVerification := world.logPageCount
 
 	missingRecord = false
+	omitCopiedRef = true
+	mirror = open()
+	if _, err := mirror.syncMigration(t.Context()); !errors.Is(err, ErrEvsMirrorHeadLower) {
+		t.Fatalf("a restart lost a partly copied ref before publishing its first inventory: %v", err)
+	}
+	if published, err := mirror.store.store.Open(evsMigrationCopiedRefs); !errors.Is(err, ErrSidecarStoreAbsent) {
+		if published != nil {
+			published.Close()
+		}
+		t.Fatalf("a failed restart published an inventory: %v", err)
+	}
+	omitCopiedRef = false
 	mirror = open()
 	result, err := mirror.syncMigration(t.Context())
 	if err != nil || result.VersionCount != 3 || world.logPageCount != logPagesAfterVerification {
@@ -85,6 +105,129 @@ func TestStorageMigrationColdReplayResumes(t *testing.T) {
 	version, chain := world.head()
 	if held, ok, err := mirror.store.Ref(world.refId); err != nil || !ok || held.Version != version || held.Chain != chain {
 		t.Fatalf("mirror did not reach the source: %+v, %v", held, err)
+	}
+}
+
+// Both passes over a migration record check the tail without keeping its items. The ordinary
+// reader still returns them, and the arrival still sends the original payload.
+func TestStorageMigrationChecksPathTailWithoutKeepingMoves(t *testing.T) {
+	signer := newEvsTestSigner("migration mapper")
+	root, err := proto.Marshal(&protocol.EvsPathMove{Sources: []*protocol.EvsSourcePath{{Epoch: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The generated decoder skips large field numbers inside an unknown group.
+	group := protowire.AppendTag(nil, 17, protowire.StartGroupType)
+	group = protowire.AppendVarint(protowire.AppendTag(group, protowire.MaxValidNumber+1, protowire.VarintType), 1)
+	group = protowire.AppendTag(group, 17, protowire.EndGroupType)
+	invalid, err := proto.Marshal(&protocol.EvsPathMove{Sources: []*protocol.EvsSourcePath{{Epoch: 2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked, err := EncodeEvsPurgeList(&protocol.EvsPurgeList{Marked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name       string
+		format2    bool
+		grouped    bool
+		badSource  bool
+		badHash    bool
+		extraStage bool
+	}{
+		{name: "legacy"},
+		{name: "format 2", format2: true},
+		{name: "legacy with ignored group", grouped: true},
+		{name: "format 2 with ignored group", format2: true, grouped: true},
+		{name: "signed invalid last source", badSource: true},
+		{name: "changed tail", format2: true, badHash: true},
+		{name: "unlisted staged segment", format2: true, extraStage: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			plan := evsTestPlan(t, signer, test.name, 0)
+			plan.NewObjects = nil
+			plan.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH)
+			plan.PathMapSha256 = evsTestBytes("map", sha256.Size)
+			plan.MapSourceVersion, plan.MapSourceChain = plan.BaseVersion, plan.BaseChain[:]
+			plan.TailMoves = [][]byte{root, nil, root}
+			if test.grouped {
+				plan.TailMoves[1] = group
+			}
+			if test.badSource {
+				plan.TailMoves[2] = invalid
+			}
+			built, err := NewEvsStatementBuilder(signer.sign).Build(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer built.Close()
+			if err := built.Statement.Verify(signer.publicKey()); err != nil {
+				t.Fatal(err)
+			}
+			payload := bytes.Clone(built.Payload)
+			if test.badHash {
+				parsed, err := ParseEvsPayload(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parsed.SetSection(protocol.EvsPayloadSection_EVS_PAYLOAD_TAIL_MOVES, evsJoinItems(plan.TailMoves[:2]))
+				payload = parsed.Encode()
+			}
+			record := &EvsBatchRecord{
+				Type: protocol.EvsBatchRecordType_EVS_BATCH_PUSH, RepoId: plan.RepoId, RefId: plan.RefId,
+				PushId: plan.PushId, SignerSidecarId: signer.sidecarId, TimeMs: plan.TimeMs,
+				Body: EvsPushRecordBody(built.Statement.Bytes, payload),
+			}
+			client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+			var tail *EvsBatchRecordTail
+			if test.format2 {
+				client.EnableFormat2Reader()
+				tail = &EvsBatchRecordTail{PurgeList: marked}
+				if test.extraStage {
+					tail.Staged = EvsEncodeStaged([][]byte{{1}})
+				}
+			} else {
+				record.Type = protocol.EvsBatchRecordType_EVS_BATCH_RESEED
+			}
+			raw := record.Bytes(tail)
+			ordinary, ordinaryErr := evsMirrorCheckRecordsOf(built.Statement, [][]byte{raw}, test.format2)
+			mirror, err := newEvsMigrationMirror(client, plan.RepoId, evsTestId("migration"), DefaultEvsMirrorSettings())
+			if err != nil {
+				t.Fatal(err)
+			}
+			version := plan.BaseVersion + 1
+			if err := mirror.store.Put(EvsMirrorStatementKey(plan.RefId, version), bytes.NewReader(built.Statement.Bytes)); err != nil {
+				t.Fatal(err)
+			}
+			if err := mirror.store.Put(EvsMirrorRecordKey(plan.PushId, 0), bytes.NewReader(raw)); err != nil {
+				t.Fatal(err)
+			}
+			run := &evsMirrorRun{mirror: mirror, result: &EvsMirrorSyncResult{}}
+			head := &EvsVerifiedHead{RepoId: plan.RepoId, RefId: plan.RefId, Version: version}
+			content, copyErr := run.migrationRecords(t.Context(), head, &EvsVerifiedStatement{Statement: built.Statement, Version: version})
+			defer content.Close()
+			reseed := &evsReseedRun{repo: client.Repo(plan.RepoId), store: mirror.store, format2: test.format2}
+			held, replayErr := reseed.heldVersionWithin(&EvsReseedRef{RefId: plan.RefId}, version, nil)
+			if test.badSource || test.badHash || test.extraStage {
+				if !errors.Is(ordinaryErr, ErrEvsPushInvalid) || !errors.Is(copyErr, ErrEvsPushInvalid) || !errors.Is(replayErr, ErrEvsPushInvalid) {
+					t.Fatalf("ordinary %v, copy %v, replay %v", ordinaryErr, copyErr, replayErr)
+				}
+				return
+			}
+			if ordinaryErr != nil || copyErr != nil || replayErr != nil {
+				t.Fatalf("ordinary %v, copy %v, replay %v", ordinaryErr, copyErr, replayErr)
+			}
+			if !slices.EqualFunc(ordinary.TailMoves, plan.TailMoves, bytes.Equal) {
+				t.Fatal("ordinary reader lost the tail moves")
+			}
+			if content.Payload.TailMoves != nil || held.checked.TailMoves != nil {
+				t.Fatalf("migration kept %d moves during copy and %d during replay", len(content.Payload.TailMoves), len(held.checked.TailMoves))
+			}
+			if !bytes.Equal(held.payload, built.Payload) {
+				t.Fatal("replay changed the payload")
+			}
+		})
 	}
 }
 

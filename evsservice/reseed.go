@@ -149,6 +149,7 @@ type reseedAttempt struct {
 	// A migration's take row (migrate.go): the repo arriving, and 5c's storage limit kept (owner decision 816).
 	arrival      *protocol.EvsRepoObject
 	pathMap      *verifiedMigrationPathMap
+	pathTail     *sidecar.EvsCheckedPathTail
 	priorWitness *migrationPriorWitness
 	priorVersion uint64
 	// Each new segment's object size on the segment cluster, by id, read once per attempt; one seg/ does not hold has
@@ -402,7 +403,12 @@ func (self *EvsEngine) newReseedAttempt(request *EvsRequest, body *protocol.EvsR
 			// staged content coming back as uploads (reseed_format2.go)
 			checkPayload = sidecar.EvsCheckStoredPayload
 		}
-		payload, err := checkPayload(statement, body.GetPayload())
+		var payload *sidecar.EvsCheckedPayload
+		if arrival != nil && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
+			payload, attempt.reseed.pathTail, err = sidecar.EvsCheckMappedRecordPayload(statement, body.GetPayload(), format2)
+		} else {
+			payload, err = checkPayload(statement, body.GetPayload())
+		}
 		if err != nil {
 			request.Refuse(EvsCheckRefusalOfCodec(err).Reply(attempt.pushId))
 			return nil, false

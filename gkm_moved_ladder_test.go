@@ -109,7 +109,7 @@ func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 		!bytes.Equal(rotation.Rotate.GetParentCommitment(), carried.key.Commitment()) {
 		t.Fatalf("the first destination rotation: %v", rotation.Rotate)
 	}
-	if len(writer.alarms) != 0 || destination.store.callCount("MovedLadderPage") != 1 {
+	if len(writer.alarms) != 0 || destination.store.callCount("MovedLadderPage") < 3 || destination.store.callCount("Generations") != 0 {
 		t.Fatalf("the independent writer did not verify the carried ladder: %v", writer.alarms)
 	}
 	key, err = writer.client.EnsureWritable(destination.ctx, repoId)

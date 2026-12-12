@@ -10,7 +10,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -25,44 +24,56 @@ import (
 // An hour of entry time.
 const testConfigHourMs = int64(60 * 60 * 1000)
 
-// A member's recovery key in the test network.
+// A member's recovery key in the test network: a double key (§6.9), as a code derives it.
 type testConfigRecoveryKey struct {
 	memberId Id
-	key      ed25519.PrivateKey
+	key      *bridge.SigningKey
 }
 
-// The key's hash, as rows and RecoveryBind name it.
+// The key's hash (§6.9's key hash), as rows and RecoveryBind name it and its statements' key_id carries it.
 func (self testConfigRecoveryKey) sha256() []byte {
-	digest := bridge.SigningPublicKeyHash(testConfigSigningKeyOf(self.key).PublicKey())
+	digest := bridge.SigningKeyHash(self.key.PublicKey())
 	return digest[:]
 }
 
 // A recovery key of a member from its label.
 func testConfigRecovery(memberId Id, label string) testConfigRecoveryKey {
-	return testConfigRecoveryKey{memberId: memberId, key: testConfigDeviceKey("recovery " + label)}
+	seed := sha256.Sum256([]byte("config test recovery key " + label))
+	key, err := bridge.NewSigningKey(seed[:])
+	if err != nil {
+		panic(err)
+	}
+	return testConfigRecoveryKey{memberId: memberId, key: key}
 }
 
 // A RecoveryBind of key for its member at the tip, replacing the binding in effect.
 func (self *testConfigNet) recoveryBind(key testConfigRecoveryKey) *protocol.RecoveryBind {
 	return &protocol.RecoveryBind{
-		Header:                 self.header(),
-		MemberId:               key.memberId.Bytes(),
-		PrevSha256:             bytes.Clone(self.log.State().Member(key.memberId).GetRecoveryKeySha256()),
-		Ed25519PublicKeySha256: key.sha256(),
-		SealedBody:             []byte("sealed body: opened only by a reader holding RK_g"),
+		Header:           self.header(),
+		MemberId:         key.memberId.Bytes(),
+		PrevSha256:       bytes.Clone(self.log.State().Member(key.memberId).GetRecoveryKeySha256()),
+		SigningKeySha256: key.sha256(),
+		SealedBody:       []byte("sealed body: opened only by a reader holding RK_g"),
 	}
 }
 
-// body signed by a member's recovery key, as §6.9's Signers name it: signer_id the member, key_id the raw key.
+// body signed by a member's recovery key, as §6.9's Signers name it: signer_id the member, key_id the key's hash and
+// public_key the 1,984-byte key, both halves signing.
 func (self *testConfigNet) signByRecovery(key testConfigRecoveryKey, signedType bridge.SignedType, body proto.Message) []byte {
+	self.t.Helper()
 	bodyBytes := testConfigMarshal(self.t, body)
 	purpose, _ := ConfigStatementPurpose(signedType)
+	signature, err := key.key.Sign(purpose, signedType, bodyBytes)
+	if err != nil {
+		self.t.Fatal(err)
+	}
 	return testConfigMarshal(self.t, &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  key.memberId.Bytes(),
-		KeyId:     testConfigSigningKeyOf(key.key).PublicKey(),
-		Signature: testConfigSigningKeyOf(key.key).Sign(purpose, signedType, bodyBytes),
+		KeyId:     key.sha256(),
+		Signature: signature,
 		Type:      uint32(signedType),
+		PublicKey: key.key.PublicKey(),
 	})
 }
 
@@ -137,6 +148,56 @@ func TestARecoveryKeyAdmitsItsMembersDeviceWithSelfAdmitOn(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
+// §6.9's recovery signer at the log: key_id is the binding's key hash and public_key the 1,984-byte key that hashes to
+// it, both halves signing. The key's plain SHA-256 or its Ed25519 half in key_id, another code's key or signature
+// under the binding's hash, no key carried, or one half of the signature alone names no signer, and every reader
+// refuses it; the statement in its own form admits.
+func TestARecoveryStatementNamesItsKeyByItsHash(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, laptop := net.consentedMember("m")
+	key := testConfigRecovery(member, "m")
+	net.mustPost(laptop, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key))
+	other := testConfigRecovery(member, "another code")
+	tablet := net.device("m tablet", member)
+	signedBy := func(signer testConfigRecoveryKey, edit func(signed *bridge.Signed)) []byte {
+		signed := &bridge.Signed{}
+		admit := net.admission(tablet, nil, false, 0, 0)
+		if err := proto.Unmarshal(net.signByRecovery(signer, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit), signed); err != nil {
+			t.Fatal(err)
+		}
+		edit(signed)
+		return testConfigMarshal(t, signed)
+	}
+	plainSha256 := sha256.Sum256(key.key.PublicKey())
+	for name, signedBytes := range map[string][]byte{
+		"the key's plain SHA-256 in key_id": signedBy(key, func(signed *bridge.Signed) { signed.KeyId = plainSha256[:] }),
+		"its Ed25519 half in key_id":        signedBy(key, func(signed *bridge.Signed) { signed.KeyId = key.key.PublicKey()[:32] }),
+		"another code's key carried":        signedBy(key, func(signed *bridge.Signed) { signed.PublicKey = other.key.PublicKey() }),
+		"another code's signature under the binding's hash": signedBy(other, func(signed *bridge.Signed) {
+			signed.KeyId = key.sha256()
+		}),
+		"no key carried":           signedBy(key, func(signed *bridge.Signed) { signed.PublicKey = nil }),
+		"the Ed25519 half alone":   signedBy(key, func(signed *bridge.Signed) { signed.Signature = signed.Signature[:64] }),
+		"the ML-DSA-65 half alone": signedBy(key, func(signed *bridge.Signed) { signed.Signature = signed.Signature[64:] }),
+	} {
+		if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, signedBytes)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
+			t.Errorf("%s: %v", name, verdict.Refusal)
+		}
+	}
+	if net.log.State().SidecarRow(tablet.sidecarId) != nil {
+		t.Fatal("a refused statement admitted the device")
+	}
+	admitted := net.push(net.makeEntry(bridge.AuthEntryKindStatement, signedBy(key, func(*bridge.Signed) {})))
+	if !admitted.Accepted() {
+		t.Fatal(admitted.Refusal)
+	}
+	if row := net.log.State().SidecarRow(tablet.sidecarId); row == nil || len(row.GetAdmissionSigners()) != 1 ||
+		!bytes.Equal(row.GetAdmissionSigners()[0], key.sha256()) {
+		t.Errorf("the row: %v", row)
+	}
+	net.everyReaderAgrees()
+}
+
 // RecoveryBind and RecoveryRebind: the member's consented device, prev_sha256 the binding in effect, a rebind's reason,
 // and no key another member bound.
 func TestRecoveryBindingsShape(t *testing.T) {
@@ -148,7 +209,7 @@ func TestRecoveryBindingsShape(t *testing.T) {
 	stale := net.recoveryBind(key)
 	stale.PrevSha256 = make([]byte, 32)
 	net.mustRefuse(laptop, bridge.SignedType_SIGNED_RECOVERY_BIND, stale, ErrConfigRule)
-	rebind := &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), Ed25519PublicKeySha256: key.sha256(),
+	rebind := &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), SigningKeySha256: key.sha256(),
 		Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE}
 	net.mustRefuse(laptop, bridge.SignedType_SIGNED_RECOVERY_REBIND, rebind, ErrConfigRule)
 	net.mustPost(laptop, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key))
@@ -156,9 +217,9 @@ func TestRecoveryBindingsShape(t *testing.T) {
 	taken := testConfigRecoveryKey{memberId: other, key: key.key}
 	net.mustRefuse(otherLaptop, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(taken), ErrConfigRule)
 	next := testConfigRecovery(member, "m next")
-	unreasoned := &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), PrevSha256: key.sha256(), Ed25519PublicKeySha256: next.sha256()}
+	unreasoned := &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), PrevSha256: key.sha256(), SigningKeySha256: next.sha256()}
 	net.mustRefuse(laptop, bridge.SignedType_SIGNED_RECOVERY_REBIND, unreasoned, ErrConfigRule)
-	rebind = &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), PrevSha256: key.sha256(), Ed25519PublicKeySha256: next.sha256(),
+	rebind = &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), PrevSha256: key.sha256(), SigningKeySha256: next.sha256(),
 		Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_LOST}
 	net.mustPost(laptop, bridge.SignedType_SIGNED_RECOVERY_REBIND, rebind)
 	memberRow := net.log.State().Member(member)
@@ -344,7 +405,7 @@ func TestARebindAdminSetChangeOrRemovalVoidsAWindow(t *testing.T) {
 		{name: "a rebind of the cosigning code's member", void: func(team *testConfigTeam, keyB testConfigRecoveryKey) {
 			next := testConfigRecovery(team.adminB.memberId, "b next")
 			rebind := &protocol.RecoveryRebind{Header: team.header(), MemberId: team.adminB.memberId.Bytes(), PrevSha256: keyB.sha256(),
-				Ed25519PublicKeySha256: next.sha256(), Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE}
+				SigningKeySha256: next.sha256(), Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE}
 			_, rebindId := team.propose(team.adminB, bridge.SignedType_SIGNED_RECOVERY_REBIND, rebind)
 			team.cosign(team.adminC, rebindId)
 		}},

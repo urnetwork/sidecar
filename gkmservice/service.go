@@ -673,7 +673,7 @@ func (self *GkmRequest) AuthorizeGroup(groupId sidecar.Id) bool {
 // lands before §11.12 repeats the group's deletion. false once it has answered the refusal.
 func (self *GkmRequest) CheckRepoWritable() bool {
 	read := self.engine.repos.read
-	if self.route.RepoState == gkmRepoStateArriving {
+	if self.route.RepoState == gkmRepoStateArriving || self.route.RepoState == gkmRepoStateActiveFresh {
 		read = self.engine.repos.readFresh
 	}
 	object, err := read(self.Ctx, self.Cluster, self.RepoId)
@@ -696,7 +696,7 @@ func (self *GkmRequest) CheckRepoWritable() bool {
 	switch self.route.RepoState {
 	case gkmRepoStateAny:
 		allowed = true
-	case gkmRepoStateActive:
+	case gkmRepoStateActive, gkmRepoStateActiveFresh:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE
 	case gkmRepoStateKeying:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_KEYING
@@ -750,17 +750,16 @@ func (self *GkmEngine) resolveGroup(ctx context.Context, groupId sidecar.Id, can
 		if err != nil {
 			return false, err
 		}
-		forms, err := self.forms.forms(ctx, cluster, repoId)
+		var form *gkmForm
+		if newestOnly {
+			form, err = readGkmLatestForm(ctx, cluster, repoId, self.settings, self.settings.ObjectMaxByteCount)
+		} else {
+			form, err = self.forms.forGroup(ctx, cluster, repoId, groupId)
+		}
 		if err != nil {
 			return false, err
 		}
-		formNames := false
-		if newestOnly {
-			formNames = 0 < len(forms) && forms[len(forms)-1].GroupId == groupId
-		} else {
-			formNames = slices.ContainsFunc(forms, func(form *gkmForm) bool { return form.GroupId == groupId })
-		}
-		if !formNames {
+		if form == nil || form.GroupId != groupId {
 			return false, nil
 		}
 		ownerRepoId, found, err := self.owners.owner(ctx, cluster, groupId)
@@ -804,6 +803,20 @@ func (self *GkmEngine) resolveGroup(ctx context.Context, groupId sidecar.Id, can
 		}
 	}
 	return sidecar.Id{}, false, nil
+}
+
+// Reads the form that authorizes this group's write after the guard, independently of a complete-list cache.
+func (self *GkmEngine) currentGroupForm(request *GkmRequest, groupId sidecar.Id) (*gkmForm, bool) {
+	form, err := readGkmLatestForm(request.Ctx, request.Cluster, request.RepoId, self.settings, self.settings.ObjectMaxByteCount)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return nil, false
+	}
+	if form == nil || form.GroupId != groupId {
+		request.Forbidden()
+		return nil, false
+	}
+	return form, true
 }
 
 // The repo's cluster from place/. A read takes §11.8's 404 cached 5 s. A write is answered 404 only by a read of

@@ -4,7 +4,10 @@ package sidecar
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -80,9 +83,8 @@ func (self *EvsScannedPathMap) IdentitySigner() (Id, error) {
 	return signer, err
 }
 
-// Returns the original signed body and envelope fields used by the bridge identity verifier.
-// The verifier's API takes the body whole. A caller that authenticates using a previously checked
-// commitment can walk the map without allocating it.
+// Reads the entire original body, signature and carried key. Migration uses VerifyIdentity or
+// SignedDigest instead so it need not retain a second copy of the signature input.
 func (self *EvsScannedPathMap) Signed() (*bridge.Signed, error) {
 	signer, err := self.IdentitySigner()
 	if err != nil {
@@ -107,6 +109,53 @@ func (self *EvsScannedPathMap) Signed() (*bridge.Signed, error) {
 		*part.dest = raw
 	}
 	return signed, nil
+}
+
+// Hashes the bridge domain and exactly the winning body field, including its unknown fields. This
+// digest records what a source-only mapper signed. It grants no authority to accept the map.
+func (self *EvsScannedPathMap) SignedDigest() ([sha256.Size]byte, error) {
+	hash := sha256.New()
+	hash.Write(bridge.SignedBytes("evs-path-epoch", bridge.SignedType_SIGNED_EVS_PATH_MAP, nil))
+	body := io.NewSectionReader(self.source, self.body.offset, self.body.size)
+	if _, err := io.CopyN(hash, body, body.Size()); err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return [sha256.Size]byte(hash.Sum(nil)), nil
+}
+
+// Checks a known mapper against the key selected by the authorization view. Only the signing seam
+// determines the algorithm. In particular a 32-byte record can also be a double key's hash.
+func (self *EvsScannedPathMap) VerifyIdentity(identityKey []byte) ([sha256.Size]byte, error) {
+	var zero [sha256.Size]byte
+	signer, err := self.IdentitySigner()
+	if err != nil {
+		return zero, err
+	}
+	if self.sig.size != bridge.SigningSignatureByteCount {
+		return zero, fmt.Errorf("%w: invalid mapper signature length", ErrEvsPushInvalid)
+	}
+	signed := &bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_EVS_PATH_MAP), SignerId: signer.Bytes()}
+	signed.Signature, err = self.sig.read(self.source)
+	if err != nil {
+		return zero, err
+	}
+	// The Ed25519 verifier ignores any carried key, even a large one. For a double key leave
+	// the equality or hash check to the bridge, refusing impossible lengths before allocation.
+	if bridge.SignedKeyAlgSigning == bridge.SignedKeyAlgDouble && self.public.size != 0 {
+		if self.public.size != bridge.SigningPublicKeySize {
+			return zero, fmt.Errorf("%w: invalid mapper public key length", ErrEvsPushInvalid)
+		}
+		signed.PublicKey, err = self.public.read(self.source)
+		if err != nil {
+			return zero, err
+		}
+	}
+	body := io.NewSectionReader(self.source, self.body.offset, self.body.size)
+	digest, err := bridge.VerifySignedIdentityFrom(signed, "evs-path-epoch", bridge.SignedType_SIGNED_EVS_PATH_MAP, bridge.SignedKeyAlgSigning, identityKey, body)
+	if errors.Is(err, bridge.ErrSignedKey) || errors.Is(err, bridge.ErrSignedSignature) || errors.Is(err, bridge.ErrSignedEvidence) {
+		return zero, fmt.Errorf("%w: mapper signature: %w", ErrEvsPushInvalid, err)
+	}
+	return digest, err
 }
 
 // Checks a part's source header and its moves, one move at a time. It calls visit only for
@@ -153,28 +202,8 @@ func (self *EvsScannedPathMap) Walk(visit func(*EvsScannedPathMove) error) (*pro
 		if field.number != 6 || field.kind != protowire.BytesType {
 			return nil
 		}
-		move := &EvsScannedPathMove{source: self.source, field: field, epoch: pathMap.GetPathEpoch()}
-		err := scanEvsPathMapFields(self.source, field.offset, field.size, func(field evsPathMapField) error {
-			if field.kind != protowire.BytesType {
-				return nil
-			}
-			switch field.number {
-			case 1:
-				path, err := appendScannedPathToken(self.source, move.Path, field)
-				move.Path = path
-				return err
-			case 3:
-				move.sealedName = field
-			}
-			return nil
-		})
+		move, err := scanEvsPathMove(self.source, field, pathMap.GetPathEpoch())
 		if err != nil {
-			return err
-		}
-		if (len(move.Path) == 0) != (move.sealedName.size == 0) {
-			return fmt.Errorf("%w: a path map move has the wrong sealed-name shape", ErrEvsPushInvalid)
-		}
-		if err := move.Sources(nil); err != nil {
 			return err
 		}
 		if visit != nil {
@@ -193,6 +222,72 @@ type EvsScannedPathMove struct {
 	field      evsPathMapField
 	epoch      uint64
 	sealedName evsPathMapField
+}
+
+// A checked tail in a one-part record. The section borrows the record's bytes through the last walk.
+type EvsCheckedPathTail struct {
+	epoch   uint64
+	section []byte
+}
+
+// Checks the stored payload of a mapped push. Its tail is returned as a checked section instead
+// of filling TailMoves with an item header for every move. All other record checks are unchanged.
+func EvsCheckMappedRecordPayload(statement *EvsStatement, payload []byte, format2 bool) (*EvsCheckedPayload, *EvsCheckedPathTail, error) {
+	tail := &EvsCheckedPathTail{epoch: statement.Push.GetPathEpoch()}
+	checked, err := evsCheckPayloadOf(statement, payload, format2, true, func(section []byte) error {
+		tail.section = section
+		return tail.Walk(nil)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return checked, tail, nil
+}
+
+// Visits validated tail moves in wire order. A nil visitor checks their shape alone.
+func (self *EvsCheckedPathTail) Walk(visit func(*EvsScannedPathMove) error) error {
+	return walkEvsPayloadItems(self.section, func(item []byte) error {
+		move, err := ScanEvsTailMove(item, self.epoch)
+		if err != nil || visit == nil {
+			return err
+		}
+		return visit(move)
+	})
+}
+
+// Reads one tail item by the same rules as a map move. The returned view borrows the item's
+// bytes, keeping even repeated sources in their original order without expanding them in memory.
+func ScanEvsTailMove(item []byte, epoch uint64) (*EvsScannedPathMove, error) {
+	return scanEvsPathMove(bytes.NewReader(item), evsPathMapField{size: int64(len(item))}, epoch)
+}
+
+// Checks the final opaque name and every source before offering a move for indexing.
+func scanEvsPathMove(source BlobSource, span evsPathMapField, epoch uint64) (*EvsScannedPathMove, error) {
+	move := &EvsScannedPathMove{source: source, field: span, epoch: epoch}
+	err := scanEvsPathMapFields(source, span.offset, span.size, func(field evsPathMapField) error {
+		if field.kind != protowire.BytesType {
+			return nil
+		}
+		switch field.number {
+		case 1:
+			path, err := appendScannedPathToken(source, move.Path, field)
+			move.Path = path
+			return err
+		case 3:
+			move.sealedName = field
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if (len(move.Path) == 0) != (move.sealedName.size == 0) {
+		return nil, fmt.Errorf("%w: a path map move has the wrong sealed-name shape", ErrEvsPushInvalid)
+	}
+	if err := move.Sources(nil); err != nil {
+		return nil, err
+	}
+	return move, nil
 }
 
 // Opens a bounded view of the original sealed name. A validation-only caller need not read it.
@@ -291,6 +386,15 @@ func (self *evsPathMapWireReader) ReadByte() (byte, error) {
 	return b, err
 }
 
+// protowire.ConsumeFieldValue allows the outer group plus DefaultRecursionLimit nested groups.
+const evsPathMapMaxGroupDepth = protowire.DefaultRecursionLimit + 1
+
+// Matches the generated decoder at message level and protowire.ConsumeTag within an ignored
+// group. DecodeTag reports int32 overflow as -1, and only message fields have the smaller upper bound.
+func evsPathMapFieldNumberValid(number protowire.Number, groupDepth int) bool {
+	return protowire.MinValidNumber <= number && (groupDepth > 0 || number <= protowire.MaxValidNumber)
+}
+
 // Visits top-level fields, with absolute byte spans for length-delimited fields. Unknown groups are
 // consumed without retaining their bodies. All field sizes are bounded by their containing message.
 func scanEvsPathMapFields(source io.ReaderAt, offset int64, size int64, visit func(evsPathMapField) error) error {
@@ -309,7 +413,7 @@ func scanEvsPathMapFields(source io.ReaderAt, offset int64, size int64, visit fu
 	for reader.offset < end {
 		tag, err := binary.ReadUvarint(reader)
 		number, kind := protowire.DecodeTag(tag)
-		if err != nil || tag>>3 > uint64(protowire.MaxValidNumber) || !number.IsValid() {
+		if err != nil || !evsPathMapFieldNumberValid(number, len(groups)) {
 			return invalid()
 		}
 		field := evsPathMapField{number: number, kind: kind}
@@ -327,7 +431,7 @@ func scanEvsPathMapFields(source io.ReaderAt, offset int64, size int64, visit fu
 		case protowire.Fixed64Type:
 			field.size = 8
 		case protowire.StartGroupType:
-			if len(groups) == protowire.DefaultRecursionLimit {
+			if len(groups) >= evsPathMapMaxGroupDepth {
 				return invalid()
 			}
 			groups = append(groups, number)

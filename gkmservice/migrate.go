@@ -33,7 +33,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -270,12 +269,12 @@ func (self *GkmEngine) serveMigrateStream(request *GkmRequest, repo *protocol.Ev
 // repo, the marker's own call by its body. false once it has answered: 403 for a group not yet tied, 400 for a
 // marker that does not parse.
 func (self *GkmEngine) migrateGroupTied(request *GkmRequest, named *gkmMigrateKey, body []byte, streamed bool) bool {
-	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
+	form, err := readGkmFormForGroup(request.Ctx, request.Cluster, request.RepoId, named.groupId, self.settings)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return false
 	}
-	if !slices.ContainsFunc(forms, func(form *gkmForm) bool { return form.GroupId == named.groupId }) {
+	if form == nil {
 		request.Forbidden()
 		return false
 	}
@@ -293,12 +292,13 @@ func (self *GkmEngine) migrateGroupTied(request *GkmRequest, named *gkmMigrateKe
 		}
 		return true
 	}
-	ownerRepoId, found, err := self.owners.owner(request.Ctx, request.Cluster, named.groupId)
+	// A prior arrival can have warmed the process cache before a shred removed its marker.
+	owner, err := readGkmGroupOwner(request.Ctx, request.Cluster, named.groupId, self.settings.ObjectMaxByteCount)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return false
 	}
-	if !found || ownerRepoId != request.RepoId {
+	if owner == nil || owner.repoId != request.RepoId || streamed && !bytes.Equal(owner.networkId, sidecar.Id(request.Principal.NetworkId).Bytes()) {
 		request.Forbidden()
 		return false
 	}

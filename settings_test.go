@@ -76,6 +76,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
 				// MCP-M3-09's reading: §7.9 requires a presence key's not_after and states none
 				PresenceKeyLifetime: 365 * 24 * time.Hour,
+				// sig-presence's reading: §7.9 requires an sshsig key's not_after and states none
+				SshSigningKeyLifetime: 365 * 24 * time.Hour,
 				// I-7's matcher (record_secret_match.go)
 				SecretMatch: &SecretMatchSettings{CredentialMinByteCount: 16},
 			},

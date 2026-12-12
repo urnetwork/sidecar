@@ -1,3 +1,5 @@
+//go:build !sidecar_http
+
 // A window client's delegation goes to API in its out-of-band CreateContract (§17.9 and owner decision 821).
 // API copies it unchanged into StoredContract.window_delegation and echoes the request in CreateContractResult
 // for current stream versions. Connect retains the original request and result frames, each with a 32 KiB limit,

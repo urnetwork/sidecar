@@ -787,7 +787,7 @@ func TestStoredApprovalDecisionVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicKey := testRecordApproverKey().Public().(ed25519.PublicKey)
+	publicKey := testIdentityPublicKey(testRecordApproverKey())
 	decision := testRecordDecision(t, request, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)
 	if err := decision.Verify(bridge.SignedKeyAlgSigning, publicKey); err != nil {
 		t.Fatal(err)
@@ -812,7 +812,7 @@ func TestStoredApprovalDecisionVerifies(t *testing.T) {
 		t.Error("a decision signed under record-entry verifies")
 	}
 
-	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x98}, bridge.SigningSeedByteCount)).Public().(ed25519.PublicKey)
+	otherKey := testIdentityPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x98}, bridge.SigningSeedByteCount)))
 	if err := decision.Verify(bridge.SignedKeyAlgSigning, otherKey); err == nil {
 		t.Error("a decision verifies under another key")
 	}

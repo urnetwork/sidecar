@@ -36,41 +36,53 @@ func evsMigrationMapPartCount(part BlobSource) (uint32, error) {
 // Reads the map part count from a stream whose signed envelope is bounded.
 func evsReadMigrationMapPartCount(reader io.Reader) (uint32, error) {
 	format := DefaultEvsFormatSettings()
-	var count uint64
-	if err := evsMigrationMapFields(reader, func(number protowire.Number, value uint64, body io.Reader) error {
+	var count uint32
+	var bodyErr error
+	part := &io.LimitedReader{R: reader, N: int64(format.PathMapMaxByteCount) + 1}
+	if err := evsMigrationMapFields(part, func(number protowire.Number, value uint64, body io.Reader) error {
 		if number != evsSignedBodyNumber || body == nil {
 			return nil
 		}
+		// Signed.body is opaque bytes. A later occurrence replaces even a body that cannot
+		// be parsed as a map, so judge only the final one's count and framing.
 		count = 0
-		return evsMigrationMapFields(body, func(number protowire.Number, value uint64, body io.Reader) error {
+		bodyErr = evsMigrationMapFields(body, func(number protowire.Number, value uint64, body io.Reader) error {
 			if number == 5 && body == nil { // EvsPathMap.parts.
-				count = value
+				count = uint32(value)
 			}
 			return nil
 		})
+		return nil
 	}); err != nil {
 		return 0, fmt.Errorf("%w: a path map part that does not parse: %w", ErrEvsReplyInvalid, err)
 	}
-	if count == 0 || uint64(format.PathMapMaxPartCount) < count {
+	if bodyErr != nil {
+		return 0, fmt.Errorf("%w: a path map body that does not parse: %w", ErrEvsReplyInvalid, bodyErr)
+	}
+	if part.N == 0 || count == 0 || uint32(format.PathMapMaxPartCount) < count {
 		return 0, fmt.Errorf("%w: a path map of %d parts", ErrEvsReplyInvalid, count)
 	}
-	return uint32(count), nil
+	return count, nil
 }
 
 // Visits scalar and length-delimited fields without allocating their contents. The visitor sees numeric values for
 // varints and a bounded reader for bytes fields; all remaining bytes in a field are consumed before the next field.
 func evsMigrationMapFields(in io.Reader, visit func(protowire.Number, uint64, io.Reader) error) error {
 	reader := bufio.NewReader(in)
+	var groups []protowire.Number
 	for {
 		tag, err := binary.ReadUvarint(reader)
 		if errors.Is(err, io.EOF) {
+			if len(groups) != 0 {
+				return ErrEvsReplyInvalid
+			}
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		number, kind := protowire.DecodeTag(tag)
-		if !number.IsValid() {
+		if !evsPathMapFieldNumberValid(number, len(groups)) {
 			return ErrEvsReplyInvalid
 		}
 		switch kind {
@@ -79,8 +91,10 @@ func evsMigrationMapFields(in io.Reader, visit func(protowire.Number, uint64, io
 			if err != nil {
 				return err
 			}
-			if err := visit(number, value, nil); err != nil {
-				return err
+			if len(groups) == 0 {
+				if err := visit(number, value, nil); err != nil {
+					return err
+				}
 			}
 		case protowire.BytesType:
 			length, err := binary.ReadUvarint(reader)
@@ -88,8 +102,10 @@ func evsMigrationMapFields(in io.Reader, visit func(protowire.Number, uint64, io
 				return ErrEvsReplyInvalid
 			}
 			body := &io.LimitedReader{R: reader, N: int64(length)}
-			if err := visit(number, 0, body); err != nil {
-				return err
+			if len(groups) == 0 {
+				if err := visit(number, 0, body); err != nil {
+					return err
+				}
 			}
 			if _, err := io.CopyN(io.Discard, body, body.N); err != nil {
 				return err
@@ -102,6 +118,16 @@ func evsMigrationMapFields(in io.Reader, visit func(protowire.Number, uint64, io
 			if _, err := io.CopyN(io.Discard, reader, length); err != nil {
 				return err
 			}
+		case protowire.StartGroupType:
+			if len(groups) >= evsPathMapMaxGroupDepth {
+				return ErrEvsReplyInvalid
+			}
+			groups = append(groups, number)
+		case protowire.EndGroupType:
+			if len(groups) == 0 || groups[len(groups)-1] != number {
+				return ErrEvsReplyInvalid
+			}
+			groups = groups[:len(groups)-1]
 		default:
 			return ErrEvsReplyInvalid
 		}

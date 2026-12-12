@@ -1,9 +1,10 @@
-// A push's statement (§11.6, §11.8): a Signed EvsPush, purpose evs-push, by the §5 identity key, at most 1 KiB as
-// signed, so log pages hold statements and the head's window names each one's hash. Its changes ride inline while the
-// signed statement stays within 1 KiB; past that it states changes_root, change_count and changed_prefixes (token
-// paths of at most 512 B in all, covering every change) and the change list moves to the payload, sorted strictly by
-// token path, each part of a push in parts a contiguous run and the root over the parts' roots (D-EVS-20). A statement
-// over 1 KiB is refused, never trimmed.
+// A push's statement (§11.6, §11.8): a Signed EvsPush, purpose evs-push, by the §5 identity key, at most
+// StatementMaxByteCount as signed, 4,334 B (1 KiB's room beside the identity key's 3,373-byte double signature; owner
+// decision 821), so log pages hold statements and the head's window names each one's hash. Its changes ride inline
+// while the signed statement stays within it; past that it states changes_root, change_count and changed_prefixes
+// (token paths of at most 512 B in all, covering every change) and the change list moves to the payload, sorted
+// strictly by token path, each part of a push in parts a contiguous run and the root over the parts' roots (D-EVS-20).
+// A statement over it is refused, never trimmed.
 //
 // Everything that hashes a statement or checks its signature reads its bytes as received, never a re-marshal (§22.6):
 // EvsStatement keeps them, and C_v, the window's prefix and statement_sha256 come from them.
@@ -104,11 +105,11 @@ func checkEvsHash(name string, value []byte, optional bool) error {
 	return fmt.Errorf("%w: %s of %d bytes", ErrEvsPushInvalid, name, len(value))
 }
 
-// A statement's bytes as received, held to format 1's shape: at most 1 KiB; a Signed EvsPush by an identity key,
-// signer_id its signer_sidecar_id; its ids, chains and pins of their widths; a ref kind and mode format 1 has; only
-// format 1's flags, format 2's and its fields being ErrEvsFormatUnsupported; each hash present only where its flag or
-// list is; changes inline and strictly sorted, or under changes_root with a count and covering prefixes of at most
-// 512 B; a part count of 0 or 2 to 1,024 with parts_sha256 beside it. The signature is Verify's.
+// A statement's bytes as received, held to format 1's shape: at most StatementMaxByteCount; a Signed EvsPush by an
+// identity key, signer_id its signer_sidecar_id; its ids, chains and pins of their widths; a ref kind and mode format
+// 1 has; only format 1's flags, format 2's and its fields being ErrEvsFormatUnsupported; each hash present only where
+// its flag or list is; changes inline and strictly sorted, or under changes_root with a count and covering prefixes of
+// at most 512 B; a part count of 0 or 2 to 1,024 with parts_sha256 beside it. The signature is Verify's.
 func ParseEvsStatement(statementBytes []byte) (*EvsStatement, error) {
 	return parseEvsStatement(statementBytes, false)
 }
@@ -123,7 +124,7 @@ func ParseEvsStatementFormat2(statementBytes []byte) (*EvsStatement, error) {
 // A statement's bytes held to its format's shape.
 func parseEvsStatement(statementBytes []byte, format2 bool) (*EvsStatement, error) {
 	if DefaultEvsFormatSettings().StatementMaxByteCount < len(statementBytes) {
-		return nil, fmt.Errorf("%w: a statement of %d bytes, past 1 KiB", ErrEvsPushInvalid, len(statementBytes))
+		return nil, fmt.Errorf("%w: a statement of %d bytes, past %d", ErrEvsPushInvalid, len(statementBytes), DefaultEvsFormatSettings().StatementMaxByteCount)
 	}
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(statementBytes, signed); err != nil {
@@ -495,11 +496,11 @@ func (self *EvsPushPlan) basePush() *protocol.EvsPush {
 	return push
 }
 
-// The size the statement will have once signed by an identity key: its body, a 16-byte signer and a 64-byte
-// signature.
+// The size the statement will have once signed by an identity key: its body, a 16-byte signer and the double
+// signature's 3,373 bytes (§6.9).
 func evsSignedStatementSize(push *protocol.EvsPush) int {
 	return proto.Size(&bridge.Signed{
-		Body: make([]byte, proto.Size(push)), SignerId: make([]byte, 16), Signature: make([]byte, 64),
+		Body: make([]byte, proto.Size(push)), SignerId: make([]byte, 16), Signature: make([]byte, bridge.SigningSignatureByteCount),
 		Type: uint32(bridge.SignedType_SIGNED_EVS_PUSH),
 	})
 }
@@ -524,7 +525,7 @@ func evsCoveringPrefixes(paths []EvsTokenPath, depth int) ([]EvsTokenPath, int) 
 }
 
 // Puts the change list under changes_root with count, choosing the deepest covering prefixes within 512 B that keep
-// the signed statement within 1 KiB.
+// the signed statement within StatementMaxByteCount.
 func evsStateChangeRoot(push *protocol.EvsPush, root [sha256.Size]byte, changeCount int, paths []EvsTokenPath) error {
 	push.Changes = nil
 	push.ChangesRoot = bytes.Clone(root[:])
@@ -542,11 +543,12 @@ func evsStateChangeRoot(push *protocol.EvsPush, root [sha256.Size]byte, changeCo
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: no statement within 1 KiB", ErrEvsPushInvalid)
+	return fmt.Errorf("%w: no statement within %d bytes", ErrEvsPushInvalid, DefaultEvsFormatSettings().StatementMaxByteCount)
 }
 
 // Builds the push plan describes and signs its statement: its changes inline if the signed statement stays within
-// 1 KiB, else under changes_root; one payload while it stays within 1 MiB and 1,024 entry writes, else parts.
+// StatementMaxByteCount, else under changes_root; one payload while it stays within 1 MiB and 1,024 entry writes,
+// else parts.
 func (self *EvsStatementBuilder) Build(plan *EvsPushPlan) (*EvsBuiltPush, error) {
 	if plan.Flags&evsFormat2PushFlags != 0 || len(plan.DropBody) != 0 || len(plan.DropLists) != 0 || plan.DropListsSource != nil || plan.IndexEpoch != 0 {
 		return nil, fmt.Errorf("%w: DROP, CUT or an index_epoch", ErrEvsFormatUnsupported)
@@ -719,7 +721,7 @@ func evsReadDropLists(source EvsDropListsSource) ([]byte, error) {
 }
 
 // A one-part push: its payload with the change list and proofs, refused as errEvsPayloadTooLarge past 1 MiB, so the
-// caller goes to parts; then inline instead if the signed statement stays within 1 KiB.
+// caller goes to parts; then inline instead if the signed statement stays within StatementMaxByteCount.
 func (self *EvsStatementBuilder) buildOnePart(push *protocol.EvsPush, changes []*evsBuildChange, common *EvsPayload, sourcesSection []byte, format2 bool) (*EvsBuiltPush, error) {
 	payload := &EvsPayload{sections: common.sections}
 	entryVersions := [][]byte{}
@@ -1140,7 +1142,7 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 	return built, nil
 }
 
-// Signs push as an EvsPush and parses the result back as evs will, refusing one past 1 KiB.
+// Signs push as an EvsPush and parses the result back as evs will, refusing one past StatementMaxByteCount.
 func (self *EvsStatementBuilder) signStatement(push *protocol.EvsPush) (*EvsStatement, error) {
 	return self.signStatementOf(push, false)
 }

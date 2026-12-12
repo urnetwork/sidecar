@@ -88,8 +88,8 @@ func (self *testConfigNet) signedByDelegation(delegation *testConfigDelegation, 
 		}
 		publicKey = delegation.signingKey.PublicKey()
 	} else {
-		// a forwarding Delegation's Ed25519 key, through the seam
-		seamKey, err := bridge.SigningKeyFromSeed(delegation.key.Seed())
+		// a forwarding Delegation's key, through the seam: the double key of its seed
+		seamKey, err := bridge.TestSigningKeyFromSeed(delegation.key.Seed())
 		if err != nil {
 			self.t.Fatal(err)
 		}
@@ -313,13 +313,13 @@ func TestAHalfDroppedDelegationIsRefused(t *testing.T) {
 	delegation := net.delegate(net.owner, "d", []Id{ci}, 3, net.timeMs+30*day)
 	publicKey := delegation.signingKey.PublicKey()
 	_, otherKey := testConfigDelegationKey(t, "another Delegation's")
-	// the seed's single Ed25519 key, as the seam signed with it before the switch
-	seamKey, err := bridge.SigningKeyFromSeed(delegation.seed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// the seed's single Ed25519 key, as the seam signed with it before the switches: a raw key nothing signs with now
+	singleKey := ed25519.NewKeyFromSeed(delegation.seed)
 	agent := net.device("agent", Id{})
 	purpose, _ := ConfigStatementPurpose(bridge.SignedType_SIGNED_SIDECAR_ADMIT)
+	singleSignature := func(signed *bridge.Signed) []byte {
+		return ed25519.Sign(singleKey, bridge.SignedBytes(purpose, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody()))
+	}
 	otherSignature := func(signed *bridge.Signed) []byte {
 		signature, err := otherKey.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody())
 		if err != nil {
@@ -333,7 +333,7 @@ func TestAHalfDroppedDelegationIsRefused(t *testing.T) {
 		return signature
 	}
 	plainSha256 := sha256.Sum256(publicKey)
-	seamKeyHash := bridge.SigningPublicKeyHash(seamKey.PublicKey())
+	singleKeyHash := bridge.SigningPublicKeyHash(singleKey.Public().(ed25519.PublicKey))
 	for _, c := range []struct {
 		name string
 		edit func(signed *bridge.Signed)
@@ -349,12 +349,12 @@ func TestAHalfDroppedDelegationIsRefused(t *testing.T) {
 		{name: "the Ed25519 half spoiled", edit: func(signed *bridge.Signed) { signed.Signature = spoiled(signed, 3) }},
 		{name: "the ML-DSA-65 half spoiled", edit: func(signed *bridge.Signed) { signed.Signature = spoiled(signed, ed25519.SignatureSize+100) }},
 		{name: "another key's whole signature", edit: func(signed *bridge.Signed) { signed.Signature = otherSignature(signed) }},
-		{name: "the seam's single signature under its own key_id", edit: func(signed *bridge.Signed) {
-			signed.Signature = seamKey.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody())
-			signed.KeyId = seamKeyHash[:]
+		{name: "the seed's single Ed25519 signature under its own key_id", edit: func(signed *bridge.Signed) {
+			signed.Signature = singleSignature(signed)
+			signed.KeyId = singleKeyHash[:]
 		}},
-		{name: "the seam's single signature under the row's key_id", edit: func(signed *bridge.Signed) {
-			signed.Signature = seamKey.Sign(purpose, bridge.SignedType_SIGNED_SIDECAR_ADMIT, signed.GetBody())
+		{name: "the seed's single Ed25519 signature under the row's key_id", edit: func(signed *bridge.Signed) {
+			signed.Signature = singleSignature(signed)
 		}},
 		{name: "key_id the key's plain SHA-256", edit: func(signed *bridge.Signed) { signed.KeyId = plainSha256[:] }},
 		{name: "a carried key that is another's", edit: func(signed *bridge.Signed) { signed.PublicKey = otherKey.PublicKey() }},

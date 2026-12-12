@@ -81,23 +81,13 @@ func parseGkmLadderItem(signed *bridge.Signed, repoId sidecar.Id, maxByteCount i
 	return &gkmLadderItem{raw: raw, rotate: rotate}, true
 }
 
-// The repo's newest GroupForm when it names groupId and re-forms another group, read fresh for a write and from the
-// 5 s cache otherwise; nil for a group a creation formed, or one the newest form does not name. false once it has
-// answered a store's failure.
-func (self *GkmEngine) reformOf(request *GkmRequest, groupId sidecar.Id, fresh bool) (*protocol.GroupForm, bool) {
-	if fresh {
-		self.forms.forget(request.RepoId)
-	}
-	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
-	if err != nil {
-		self.answerStoreError(request, err)
+// The current re-form for a group write. A creation has no carried floor.
+func (self *GkmEngine) reformOf(request *GkmRequest, groupId sidecar.Id) (*protocol.GroupForm, bool) {
+	newest, ok := self.currentGroupForm(request, groupId)
+	if !ok {
 		return nil, false
 	}
-	if len(forms) == 0 {
-		return nil, true
-	}
-	newest := forms[len(forms)-1]
-	if newest.GroupId != groupId || len(newest.Body.GetPreviousGroupId()) == 0 {
+	if len(newest.Body.GetPreviousGroupId()) == 0 {
 		return nil, true
 	}
 	return newest.Body, true
@@ -106,7 +96,7 @@ func (self *GkmEngine) reformOf(request *GkmRequest, groupId sidecar.Id, fresh b
 // Whether groupId is a re-formed group whose ladder has not reached its form's generation, in which it takes no
 // wrap (rule 5). false in ok once it has answered a store's failure.
 func (self *GkmEngine) reformLadderPending(request *GkmRequest, groupId sidecar.Id) (pending bool, ok bool) {
-	form, ok := self.reformOf(request, groupId, false)
+	form, ok := self.reformOf(request, groupId)
 	if !ok || form == nil {
 		return false, ok
 	}
@@ -127,7 +117,7 @@ func (self *GkmEngine) reformPinFloor(request *GkmRequest, groupId sidecar.Id, e
 		request.Forbidden()
 		return nil, false
 	}
-	form, ok := self.reformOf(request, groupId, false)
+	form, ok := self.reformOf(request, groupId)
 	if !ok {
 		return nil, false
 	}
@@ -199,7 +189,7 @@ func (self *GkmEngine) serveLadder(request *GkmRequest) {
 		items = append(items, item)
 		price += prices.create(len(item.raw))
 	}
-	form, ok := self.reformOf(request, groupId, true)
+	form, ok := self.reformOf(request, groupId)
 	if !ok {
 		return
 	}

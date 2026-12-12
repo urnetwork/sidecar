@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -11,6 +12,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
@@ -94,6 +96,37 @@ func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
 		t.Fatalf("a LATE delivery at the destination form's pin: %d", code)
 	}
 
+	// The newest form is enough to authorize a moved recovery wrap, even when older form bodies cannot be read.
+	firstFormKey := GkmFormKey(world.repoId, 1)
+	movedForm := fixture.object("meta-2", firstFormKey)
+	if len(movedForm) == 0 {
+		t.Fatal("the authorized moved form is missing")
+	}
+	cluster := fixture.cluster("meta-2")
+	first, err := cluster.Head(fixture.ctx, firstFormKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := testId("historical first group")
+	firstForm := world.form(world.admin, previous, nil, 1)
+	if _, err := cluster.PutIfMatch(fixture.ctx, firstFormKey, first.Etag, fixture.marshal(firstForm), nil); err != nil {
+		t.Fatal(err)
+	}
+	for seq := uint64(2); seq < 6; seq++ {
+		group := testId("history-" + strconv.FormatUint(seq, 10))
+		form := world.form(world.admin, group, &previous, 1)
+		fixture.put("meta-2", GkmFormKey(world.repoId, seq), fixture.marshal(form))
+		previous = group
+	}
+	fixture.put("meta-2", GkmFormKey(world.repoId, 6), movedForm)
+	fixture.settings.ListPageCount = 2
+	fixture.start()
+	if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+		Op: sidecartest.FaultOpGet, KeyPrefix: firstFormKey, Result: sidecartest.FailBeforeApply,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	member, excluded := testId("another reading member"), testId("a source-only member")
 	binding := bytes.Repeat([]byte{3}, 32)
 	fixture.auth.recovery[member] = &RecoveryWrapCoverage{Current: binding, RepoIds: []sidecar.Id{world.repoId}}
@@ -117,5 +150,8 @@ func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
 		result.GetResults()[0].GetStatus() != http.StatusConflict || result.GetResults()[1].GetStatus() != http.StatusConflict ||
 		result.GetResults()[2].GetStatus() != http.StatusCreated {
 		t.Fatalf("the recovery carry: %d %v", reply.Code, result.GetResults())
+	}
+	if entry := fixture.engine.forms.repoEntries[world.repoId]; entry != nil {
+		t.Fatalf("the moved recovery lookup retained %d full forms", len(entry.forms))
 	}
 }

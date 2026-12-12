@@ -42,7 +42,7 @@ func (self *GkmEngine) checkMovedFormArrival(request *GkmRequest, form *protocol
 
 // The moved form that vouches for generation in this group, if the generation came from another authorization log.
 func (self *GkmEngine) movedGenerationForm(request *GkmRequest, groupId sidecar.Id, generation uint64) (*protocol.GroupForm, bool) {
-	form, ok := self.reformOf(request, groupId, false)
+	form, ok := self.reformOf(request, groupId)
 	if !ok || form == nil || form.GetGeneration() < generation {
 		return nil, ok
 	}

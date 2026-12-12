@@ -40,33 +40,25 @@ func (self *EvsMirror) syncMigration(ctx context.Context) (*EvsMirrorSyncResult,
 
 // Runs one pass over the listed heads and copies only their checked histories.
 func (self *EvsMirror) syncMigrationAttempt(ctx context.Context) (*EvsMirrorSyncResult, error) {
-	asks, err := self.client.pins.askRepo(self.repoId)
-	if err != nil {
-		return nil, err
-	}
-	heads, err := self.listHeads(ctx)
-	if err != nil {
+	if err := self.captureMigrationRefs(ctx); err != nil {
 		return nil, err
 	}
 	result := &EvsMirrorSyncResult{}
-	for _, summary := range heads {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		refId, _ := IdFromBytes(summary.GetRefId())
-		log := &evsMigrationLog{store: self.store.store, repoId: self.repoId, refId: refId}
-		headChain, err := EvsChainFromBytes(summary.GetChain())
+	err := self.store.visitMigrationRefsErasureFirst(ctx, evsMigrationListedRefs, func(ref EvsMirrorRef) error {
+		ask, err := self.client.pins.ask(self.repoId, ref.RefId)
 		if err != nil {
-			return nil, fmt.Errorf("%w: a listed head's chain", ErrEvsReplyInvalid)
+			return err
 		}
-		if err := log.verify(ctx, self.client, asks.of(refId), summary.GetVersion(), headChain); err != nil {
-			return nil, err
+		log := &evsMigrationLog{store: self.store.store, repoId: self.repoId, refId: ref.RefId}
+		if err := log.verify(ctx, self.client, ask, ref.Version, ref.Chain); err != nil {
+			return err
 		}
-		if err := self.copyMigrationRef(ctx, log, summary, result); err != nil {
-			return nil, err
-		}
+		return self.copyMigrationRef(ctx, log, ref, result)
+	})
+	if err != nil {
+		return nil, err
 	}
-	return result, nil
+	return result, self.store.publishMigrationRefInventory()
 }
 
 // A per-ref sealed log, including C at every checked version for signed base links, pin checks, and restart.

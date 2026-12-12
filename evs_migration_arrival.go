@@ -29,23 +29,22 @@ func (self *EvsRepo) reseedWholeMigration(ctx context.Context, mirror *EvsMirror
 // Replays the participating refs and sends slot bodies after the final history round.
 func (self *EvsRepo) replayMigration(ctx context.Context, mirror *EvsMirrorStore, migrationId Id, final bool, carryPrior bool) (*EvsReseedResult, error) {
 	result := &EvsReseedResult{}
-	refs, err := mirror.Refs()
-	if err != nil {
-		return result, err
-	}
-	evsReseedSortRefs(self.repoId, refs)
 	slots, err := openEvsMigrationSlots(mirror.store)
 	if err != nil {
 		return result, err
 	}
 	run := &evsReseedRun{repo: self, store: mirror, result: result, format2: self.client.format2Reader() != nil, migrationId: migrationId}
-	for _, ref := range refs {
+	err = mirror.visitMigrationRefsErasureFirst(ctx, evsMigrationCopiedRefs, func(ref EvsMirrorRef) error {
 		walk := &EvsReseedRef{RefId: ref.RefId, MirrorVersion: ref.Version, Chain: EvsChainStart(self.repoId, ref.RefId)}
-		result.Refs = append(result.Refs, walk)
 		if err := run.reseedMigrationRef(ctx, slots, walk, ref.Chain, carryPrior); err != nil {
 			walk.Stopped = err
-			return result, err
+			result.Refs = append(result.Refs, walk)
+			return err
 		}
+		return nil
+	})
+	if err != nil {
+		return result, err
 	}
 	if !final {
 		// An ERASE can still commit at the source. Migration replay runs its ERASE handler ahead of slot writes.

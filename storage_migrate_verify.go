@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -203,6 +202,9 @@ func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) ([sha
 		return [sha256.Size]byte{}, fmt.Errorf("%w: the merge provider has no GroupForm proof", ErrStorageMigrationIncomplete)
 	}
 	migration := self.migration
+	if len(migration.Source.GenesisSha256) != sha256.Size {
+		return [sha256.Size]byte{}, ErrStorageMigrationIncomplete
+	}
 	group, err := keys.MigrationGroupFormDigest(migration.MigrationId, repoId)
 	if err != nil {
 		return [sha256.Size]byte{}, err
@@ -211,71 +213,84 @@ func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) ([sha
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	heads, err := mirror.listHeads(ctx)
+	refs, err := mirror.checkMigrationSourceRefs(ctx)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		// A verified record from before ordered inventories can rebuild them from the still-fenced source.
+		// An older ordinary mirror may contain refs from another source incarnation.
+		if _, err := mirror.syncMigration(ctx); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		refs, err = mirror.checkMigrationSourceRefs(ctx)
+	}
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	refs, err := mirror.Store().Refs()
+	destination := self.destination.Repo(repoId)
+	auth, err := destination.movedFilingPin()
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	if len(refs) == 0 && len(heads) != 0 {
-		// An older driver may have recorded verification using its regular sealed mirror. Its heads still need to
-		// match this source exactly before it can contribute a boundary.
-		mirror, err = NewEvsMirror(self.source, repoId, nil)
+	args := &EvsMovedFileArgs{MigrationId: migration.MigrationId, SourceGenesisSha256: migration.Source.GenesisSha256}
+	err = mirror.store.visitMigrationRefsErasureFirst(ctx, evsMigrationCopiedRefs, func(ref EvsMirrorRef) error {
+		entry, err := destination.signMovedRef(args, auth, &ref)
 		if err != nil {
-			return [sha256.Size]byte{}, err
+			return err
 		}
-		refs, err = mirror.Store().Refs()
-		if err != nil {
-			return [sha256.Size]byte{}, err
+		if err := destination.fileMoved(ctx, entry); err != nil {
+			return fmt.Errorf("file boundary for ref %s: %w", ref.RefId, err)
 		}
-	}
-	if err := storageMigrateCheckSourceRefs(heads, refs); err != nil {
-		return [sha256.Size]byte{}, err
-	}
-	filed, err := self.destination.Repo(repoId).FileMoved(ctx, &EvsMovedFileArgs{
-		MigrationId: migration.MigrationId, SourceGenesisSha256: migration.Source.GenesisSha256, Mirror: mirror.Store(),
+		return nil
 	})
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
-	for _, ref := range filed {
-		if ref.Refused != nil {
-			return [sha256.Size]byte{}, fmt.Errorf("file boundary for ref %s: %w", ref.RefId, ref.Refused)
-		}
-	}
-	slices.SortFunc(refs, func(a, b *EvsMirrorRef) int { return a.RefId.Cmp(b.RefId) })
-	fold := NewEvsMigrationRefsFold(repoId)
-	for _, ref := range refs {
-		fold.Add(ref.RefId, ref.Version, ref.Chain)
-	}
-	return EvsMergeActivationDigest(repoId, migration.MigrationId, [sha256.Size]byte(migration.Source.GenesisSha256), fold.Digest(), group), nil
+	return EvsMergeActivationDigest(repoId, migration.MigrationId, [sha256.Size]byte(migration.Source.GenesisSha256), refs, group), nil
 }
 
-// Checks every head against the verified mirror, including heads absent from either list.
-func storageMigrateCheckSourceRefs(heads []*protocol.EvsHeadSummary, refs []*EvsMirrorRef) error {
-	held := make(map[Id]*EvsMirrorRef, len(refs))
-	for _, ref := range refs {
-		if ref.Version != 0 {
-			held[ref.RefId] = ref
-		}
+// Compares the fresh source and verified mirror inventories in ID order before signing any witness.
+func (self *EvsMirror) checkMigrationSourceRefs(ctx context.Context) ([sha256.Size]byte, error) {
+	reader, err := self.store.store.Open(evsMigrationCopiedRefs)
+	if err != nil {
+		return [sha256.Size]byte{}, err
 	}
-	for _, head := range heads {
-		refId, err := IdFromBytes(head.GetRefId())
+	defer reader.Close()
+	fold := NewEvsMigrationRefsFold(self.repoId)
+	matched := 0
+	err = self.visitMigrationRefs(ctx, func(ref EvsMirrorRef) error {
+		copied, ok, err := readEvsMigrationRef(reader)
 		if err != nil {
 			return err
 		}
-		ref := held[refId]
-		if ref == nil || ref.Version != head.GetVersion() || !bytes.Equal(ref.Chain[:], head.GetChain()) {
-			return fmt.Errorf("%w: ref %s differs from the verified source mirror", ErrStorageMigrateCopy, refId)
+		if !ok || copied != ref {
+			return fmt.Errorf("%w: ref %s differs from the verified source inventory", ErrStorageMigrateCopy, ref.RefId)
 		}
-		delete(held, refId)
+		held, ok, err := self.store.Ref(ref.RefId)
+		if err != nil {
+			return err
+		}
+		if !ok || held.Version != ref.Version || held.Chain != ref.Chain {
+			return fmt.Errorf("%w: ref %s differs from the verified source mirror", ErrStorageMigrateCopy, ref.RefId)
+		}
+		fold.Add(ref.RefId, ref.Version, ref.Chain)
+		matched++
+		return nil
+	})
+	if err != nil {
+		return [sha256.Size]byte{}, err
 	}
-	if len(held) != 0 {
-		return fmt.Errorf("%w: the mirror holds refs the source did not serve", ErrStorageMigrateCopy)
+	if _, more, err := readEvsMigrationRef(reader); err != nil {
+		return [sha256.Size]byte{}, err
+	} else if more {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: the mirror holds refs the source did not serve", ErrStorageMigrateCopy)
 	}
-	return nil
+	localCount, err := self.countMigrationRefs(ctx)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	if matched != localCount {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: source accounted for %d of %d mirrored refs", ErrStorageMigrateCopy, matched, localCount)
+	}
+	return fold.Digest(), nil
 }
 
 // The source's repo/ to moved naming the destination's mode, which frees its objects.

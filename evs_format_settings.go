@@ -16,8 +16,15 @@ import (
 
 // evs's format limits. See the file header.
 type EvsFormatSettings struct {
-	// A signed statement, as received: 1,024 B (§11.6). A statement past it is refused, never trimmed.
+	// A signed statement, as received: 4,334 B, format 1's 1,024 B (§11.6) grown by exactly what the identity key's
+	// signature grew, 64 B to its 3,373-byte double signature and a byte of length (owner decision 821), so a
+	// statement's own fields keep the room they had. A statement past it is refused, never trimmed.
 	StatementMaxByteCount int
+	// §11.8's log page holds its window entries, chain ends and original signed statements, up to 290 KiB.
+	// Sixty-four statements at StatementMaxByteCount take 277,568 bytes with their field tags and lengths.
+	LogPageMaxByteCount int64
+	// §11.9 permits up to 1,000 statements per GET .../log answer. Positive on both sides.
+	LogReplyMaxStatementCount int
 	// How far an ordinary file-mode push's signed base can precede the head it commits on (§11.8).
 	FileBaseMaxLag uint64
 	// The paths one read names: 64 (§11.9's request row), past which a writer or a mirror reads in batches.
@@ -105,7 +112,9 @@ type EvsFormatSettings struct {
 // The protocol's values, the only source of their defaults.
 func DefaultEvsFormatSettings() *EvsFormatSettings {
 	return &EvsFormatSettings{
-		StatementMaxByteCount:       1024,
+		StatementMaxByteCount:       4334,
+		LogPageMaxByteCount:         290 * 1024,
+		LogReplyMaxStatementCount:   1000,
 		FileBaseMaxLag:              63,
 		ReadMaxPathCount:            64,
 		PayloadMaxByteCount:         1024 * 1024,

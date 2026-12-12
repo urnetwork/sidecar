@@ -392,25 +392,18 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 		return nil, invalid(fmt.Sprintf("%d parts that do not hash to the map's map_sha256", hasher.PartCount()))
 	}
 	order := &copyMoveOrder{index: self.moveIndex, canonical: self.moveIndex.count}
-	tail, found, err := self.tailMoves(mapSha256)
+	found, err := self.tailMoves(mapSha256, func(move *sidecar.EvsScannedPathMove) error {
+		position, added, err := self.moveIndex.addTail(self.ctx, move, self.sourceEpochs)
+		if added {
+			order.tail = append(order.tail, position)
+		}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	if !found {
 		self.log.Errorf("[evs] alarm copy_tail: repo %s: no PATH_EPOCH to read the tail from; the map's moves alone", sidecar.EvsKeyId(self.repoId))
-	}
-	for _, item := range tail {
-		pathMove := &protocol.EvsPathMove{}
-		if err := proto.Unmarshal(item, pathMove); err != nil {
-			return nil, fmt.Errorf("%w: a move that does not parse", ErrEvsIndexEntryInvalid)
-		}
-		position, added, err := self.moveIndex.add(self.ctx, pathMove, self.sourceEpochs, true)
-		if err != nil {
-			return nil, err
-		}
-		if added {
-			order.tail = append(order.tail, position)
-		}
 	}
 	if err := self.moveIndex.names.finish(); err != nil {
 		return nil, err
@@ -433,52 +426,52 @@ func scanCopyMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHashe
 
 // The tail moves of the PATH_EPOCH that made this job's epoch current under mapSha256: from the window, else from at
 // most evsCopyLogPageCount log pages before it. false when neither holds it.
-func (self *copyRun) tailMoves(mapSha256 []byte) ([][]byte, bool, error) {
-	matches := func(entry *sidecar.EvsWindowEntry) ([][]byte, bool, error) {
+func (self *copyRun) tailMoves(mapSha256 []byte, visit func(*sidecar.EvsScannedPathMove) error) (bool, error) {
+	matches := func(entry *sidecar.EvsWindowEntry) (bool, error) {
 		if !entry.PathEpoch() {
-			return nil, false, nil
+			return false, nil
 		}
 		record, err := ReadRecordLocated(self.ctx, self.records, self.locator, self.cluster, self.repoId, self.refId, entry.Place)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		statementBytes, payloadBytes, err := sidecar.ParseEvsPushRecordBody(record.Body)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		// a committed statement and payload read back as stored, of either format (format1_guard.go)
 		statement, err := sidecar.ParseEvsStatementFormat2(statementBytes)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		push := statement.Push
 		if push.GetPathEpoch() != self.epoch || !bytes.Equal(push.GetPathMapSha256(), mapSha256) {
-			return nil, false, nil
+			return false, nil
 		}
-		payload, err := sidecar.EvsCheckStoredPayload(statement, payloadBytes)
+		_, tail, err := sidecar.EvsCheckMappedRecordPayload(statement, payloadBytes, true)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
-		return payload.TailMoves, true, nil
+		return true, tail.Walk(visit)
 	}
 	window, err := EvsHeadWindow(self.head.Head)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	for i := len(window) - 1; 0 <= i; i -= 1 {
-		if tail, ok, err := matches(window[i]); err != nil || ok {
-			return tail, ok, err
+		if ok, err := matches(window[i]); err != nil || ok {
+			return ok, err
 		}
 	}
 	first := EvsHeadWindowFirstVersion(self.head.Head)
 	if first <= 1 {
-		return nil, false, nil
+		return false, nil
 	}
 	page := EvsLogPageOf(first - 1)
 	for count := 0; count < self.settings.CopyLogPageCount; count += 1 {
 		logPage, err := ReadLogPage(self.ctx, self.logPages, self.cluster, self.repoId, self.refId, page)
 		if err != nil {
-			return nil, false, err
+			return false, err
 		}
 		low, high := EvsLogPageVersions(page)
 		for version := high; low <= version && 0 < version; version -= 1 {
@@ -486,8 +479,8 @@ func (self *copyRun) tailMoves(mapSha256 []byte) ([][]byte, bool, error) {
 			if !ok {
 				continue
 			}
-			if tail, ok, err := matches(entry); err != nil || ok {
-				return tail, ok, err
+			if ok, err := matches(entry); err != nil || ok {
+				return ok, err
 			}
 		}
 		if page == 0 {
@@ -495,7 +488,7 @@ func (self *copyRun) tailMoves(mapSha256 []byte) ([][]byte, bool, error) {
 		}
 		page -= 1
 	}
-	return nil, false, nil
+	return false, nil
 }
 
 // Waits out the pacing window when this run spent its rate there: the repo's, faster while two or more sources stand,
