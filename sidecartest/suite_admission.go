@@ -255,15 +255,15 @@ func (self *AdmissionDevice) PublicKey() []byte {
 	return self.Key.Public().(ed25519.PublicKey)
 }
 
-// A member's recovery key (§7.9's Recovery): what the member's code derives, here a fixed key.
+// A member's recovery key (§7.9's Recovery): what the member's code derives, here a fixed double key (§6.9).
 type AdmissionRecoveryKey struct {
 	MemberId sidecar.Id
-	Key      ed25519.PrivateKey
+	Key      *bridge.SigningKey
 }
 
-// The key's hash, as rows and a RecoveryBind name it.
+// The key's hash (§6.9's key hash), as rows and a RecoveryBind name it and its statements' key_id carries it.
 func (self *AdmissionRecoveryKey) Sha256() []byte {
-	digest := bridge.SigningPublicKeyHash(self.Key.Public().(ed25519.PublicKey))
+	digest := bridge.SigningKeyHash(self.Key.PublicKey())
 	return digest[:]
 }
 
@@ -500,8 +500,13 @@ func (self *AdmissionNet) Device(label string, memberId sidecar.Id) *AdmissionDe
 
 // A member's recovery key from a label.
 func (self *AdmissionNet) RecoveryKey(memberId sidecar.Id, label string) *AdmissionRecoveryKey {
+	self.t.Helper()
 	seed := sha256.Sum256(append(self.networkId.Bytes(), []byte("admission suite recovery "+label)...))
-	return &AdmissionRecoveryKey{MemberId: memberId, Key: ed25519.NewKeyFromSeed(seed[:])}
+	key, err := bridge.NewSigningKey(seed[:])
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return &AdmissionRecoveryKey{MemberId: memberId, Key: key}
 }
 
 // The network's id, its owner's first device and the clock api and every statement read.
@@ -775,17 +780,23 @@ func (self *AdmissionNet) Sign(device *AdmissionDevice, signedType bridge.Signed
 	return self.marshal(self.SignedBy(device, signedType, body))
 }
 
-// body signed by a member's recovery key, as §6.9's Signers name it: signer_id the member, key_id the raw key.
+// body signed by a member's recovery key, as §6.9's Signers name it: signer_id the member, key_id the key's hash and
+// public_key the 1,984-byte key itself, both halves signing.
 func (self *AdmissionNet) SignByRecovery(key *AdmissionRecoveryKey, signedType bridge.SignedType, body proto.Message) []byte {
 	self.t.Helper()
 	bodyBytes := self.marshal(body)
 	purpose, _ := sidecar.ConfigStatementPurpose(signedType)
+	signature, err := key.Key.Sign(purpose, signedType, bodyBytes)
+	if err != nil {
+		self.t.Fatal(err)
+	}
 	return self.marshal(&bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  key.MemberId.Bytes(),
-		KeyId:     bytes.Clone(key.Key.Public().(ed25519.PublicKey)),
-		Signature: SigningKeyOf(key.Key).Sign(purpose, signedType, bodyBytes),
+		KeyId:     key.Sha256(),
+		Signature: signature,
 		Type:      uint32(signedType),
+		PublicKey: key.Key.PublicKey(),
 	})
 }
 
@@ -1364,23 +1375,23 @@ func (self *AdmissionNet) AdmissionConfirm(device *AdmissionDevice) *protocol.Ad
 // no verifier opens RecoveryBindBody (plan-TEAM-sealed-field-format), and genesis_sig is the code-only device's check.
 func (self *AdmissionNet) RecoveryBind(key *AdmissionRecoveryKey) *protocol.RecoveryBind {
 	return &protocol.RecoveryBind{
-		Header:                 self.Header(),
-		MemberId:               key.MemberId.Bytes(),
-		PrevSha256:             bytes.Clone(self.State().Member(key.MemberId).GetRecoveryKeySha256()),
-		Ed25519PublicKeySha256: key.Sha256(),
-		SealedBody:             []byte("sealed body: opened only by a reader holding RK_g"),
+		Header:           self.Header(),
+		MemberId:         key.MemberId.Bytes(),
+		PrevSha256:       bytes.Clone(self.State().Member(key.MemberId).GetRecoveryKeySha256()),
+		SigningKeySha256: key.Sha256(),
+		SealedBody:       []byte("sealed body: opened only by a reader holding RK_g"),
 	}
 }
 
 // A RecoveryRebind of key's member from the binding in effect to next, at the tip.
 func (self *AdmissionNet) RecoveryRebind(next *AdmissionRecoveryKey, reason bridge.RecoveryRebindReason) *protocol.RecoveryRebind {
 	return &protocol.RecoveryRebind{
-		Header:                 self.Header(),
-		MemberId:               next.MemberId.Bytes(),
-		PrevSha256:             bytes.Clone(self.State().Member(next.MemberId).GetRecoveryKeySha256()),
-		Ed25519PublicKeySha256: next.Sha256(),
-		SealedBody:             []byte("sealed body: opened only by a reader holding RK_g"),
-		Reason:                 reason,
+		Header:           self.Header(),
+		MemberId:         next.MemberId.Bytes(),
+		PrevSha256:       bytes.Clone(self.State().Member(next.MemberId).GetRecoveryKeySha256()),
+		SigningKeySha256: next.Sha256(),
+		SealedBody:       []byte("sealed body: opened only by a reader holding RK_g"),
+		Reason:           reason,
 	}
 }
 

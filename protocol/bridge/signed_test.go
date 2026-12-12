@@ -1,6 +1,7 @@
 // VerifySigned's and VerifyRecoverySigned's refusals, and what names a statement. Each refusal asserts why, so a test
 // cannot pass on an unrelated failure, such as a type-confusion case that only ever met a bad key. Keys are fixed
-// synthetic values, and the signatures are deterministic.
+// synthetic values, and the signatures are deterministic but a recovery key's ML-DSA halves, hedged as the product's
+// are.
 
 package bridge
 
@@ -1214,83 +1215,150 @@ func TestSignedBytesSha256CoversPurposeTypeAndBody(t *testing.T) {
 	}
 }
 
-// Signs as a recovered device does: the member in signer_id and the key itself in key_id (§7.9's Recovery).
-func testSignRecovery(key *SigningSeamKey, purpose string, signedType SignedType, body []byte) *Signed {
+// Signs as a recovered device does (§6.9's signers, §7.9's Recovery): the member in signer_id, the key's hash in key_id
+// and the 1,984-byte double key itself in public_key.
+func testSignRecovery(t testing.TB, key *SigningKey, purpose string, signedType SignedType, body []byte) *Signed {
+	signature, err := key.Sign(purpose, signedType, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyHash := SigningKeyHash(key.PublicKey())
 	return &Signed{
 		Body:      body,
 		SignerId:  []byte("synthetic-member"),
-		KeyId:     key.PublicKey(),
-		Signature: key.Sign(purpose, signedType, body),
+		KeyId:     keyHash[:],
+		Signature: signature,
 		Type:      uint32(signedType),
+		PublicKey: key.PublicKey(),
 	}
 }
 
-// The fixed vector's Ed25519 key standing as a recovery key, with the hash a RecoveryBind shows for it written out,
-// so the match is SHA-256 of the 32 key bytes on every leg.
-func TestVerifyRecoverySignedFixedVector(t *testing.T) {
-	signed := &Signed{
-		Body:     testBody,
-		SignerId: []byte("synthetic-member"),
-		KeyId:    testFromHex(t, "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737"),
-		Signature: testFromHex(t, "7be88830ddc0cb0462f0f79f11c92a5204d570662387dde958194a071905f4f5"+
-			"3012e611406a373ca8561dd39419b960f3bbbbfca14153e5a22e9e65685bec0c"),
-		Type: uint32(SignedType_SIGNED_BRIDGE_WITHDRAW),
-	}
-	recoveryKeySha256 := testFromHex(t, "10ba682c8ad13513971e8b56881aab8bd702bb807796eca81932c735a94d6e6d")
-	err := VerifyRecoverySigned(signed, testPurpose, SignedType_SIGNED_BRIDGE_WITHDRAW, recoveryKeySha256)
+// A recovery key from a seed of one byte repeated.
+func testRecoveryKey(t testing.TB, seedByte byte) *SigningKey {
+	key, err := NewSigningKey(bytes.Repeat([]byte{seedByte}, SigningKeySeedSize))
 	if err != nil {
 		t.Fatal(err)
+	}
+	return key
+}
+
+// The fixed double vector's key standing as a recovery key (testdata/signed/vectors.json's statement whose record holds
+// the hash and which carries the key), with the hash a RecoveryBind shows for it written out, so the match is §6.9's
+// key hash of the 1,984 key bytes and both halves verify on every leg. key_id and signer_id are no part of the signed
+// bytes, so the vector's signature stands for the recovery form unchanged.
+func TestVerifyRecoverySignedFixedVector(t *testing.T) {
+	recoveryKeySha256 := testFromHex(t, "803797e9f3f37848b8d0987898b2824a9489ad2834613cba975156a9f29ecaed")
+	var vector *testDoubleVector
+	for _, double := range testReadSignedVectors(t).Double {
+		if double.Record == "hash" && double.Refusal == "" {
+			vector = double
+		}
+	}
+	if vector == nil {
+		t.Fatal("no double vector carries its key")
+	}
+	signed := testParseVectorSigned(t, vector.Signed)
+	signed.SignerId = []byte("synthetic-member")
+	signed.KeyId = recoveryKeySha256
+	err := VerifyRecoverySigned(signed, vector.Purpose, SignedType(vector.ExpectedType), recoveryKeySha256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the same statement under the row's hash with key_id still empty, as the vector carries it, names no recovery key
+	unnamed := testParseVectorSigned(t, vector.Signed)
+	unnamed.SignerId = []byte("synthetic-member")
+	if err := VerifyRecoverySigned(unnamed, vector.Purpose, SignedType(vector.ExpectedType), recoveryKeySha256); !errors.Is(err, ErrSignedKey) {
+		t.Errorf("no key_id: %v", err)
 	}
 }
 
 // §7.9 has api and readers match the carried key to the row's hash. Each key below signs for itself, so a verifier
-// that took the carried key on trust would pass it, and only the match refuses.
+// that took the carried key on trust would pass it, and only the match refuses: every wrong hash, whether in the row,
+// in key_id or of the carried key, refuses with ErrSignedKey before either half is checked.
 func TestVerifyRecoverySignedRefusesKeysItsRowDoesNotBind(t *testing.T) {
 	purpose := "authority"
 	signedType := SignedType_SIGNED_AUTHORITY_COSIGN
-	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
-	otherKey := testSeamKey(bytes.Repeat([]byte{0x77}, SigningSeedByteCount))
-	keySha256 := SigningPublicKeyHash(key.PublicKey())
-	signed := testSignRecovery(key, purpose, signedType, testBody)
+	key := testRecoveryKey(t, 0x66)
+	otherKey := testRecoveryKey(t, 0x77)
+	keySha256 := SigningKeyHash(key.PublicKey())
+	otherSha256 := SigningKeyHash(otherKey.PublicKey())
+	signed := testSignRecovery(t, key, purpose, signedType, testBody)
 	if err := VerifyRecoverySigned(signed, purpose, signedType, keySha256[:]); err != nil {
 		t.Fatal(err)
 	}
 
-	otherSigned := testSignRecovery(otherKey, purpose, signedType, testBody)
+	otherSigned := testSignRecovery(t, otherKey, purpose, signedType, testBody)
 	if err := VerifyRecoverySigned(otherSigned, purpose, signedType, keySha256[:]); !errors.Is(err, ErrSignedKey) {
 		t.Errorf("another key: %v", err)
 	}
-	// A member with no binding has no hash to match, whatever signs.
-	for _, noBinding := range [][]byte{nil, {}} {
+	// A member with no binding has no hash to match, whatever signs, and a row's hash of another length matches nothing.
+	for _, noBinding := range [][]byte{nil, {}, keySha256[:31], append(bytes.Clone(keySha256[:]), 0)} {
 		if err := VerifyRecoverySigned(signed, purpose, signedType, noBinding); !errors.Is(err, ErrSignedKey) {
-			t.Errorf("no binding %v: %v", noBinding, err)
+			t.Errorf("a row's hash of %d bytes: %v", len(noBinding), err)
 		}
 	}
-	// The hash in key_id, as a share key's would be, carries no key to verify under.
-	hashed := testSignRecovery(key, purpose, signedType, testBody)
-	hashed.KeyId = keySha256[:]
-	if err := VerifyRecoverySigned(hashed, purpose, signedType, keySha256[:]); !errors.Is(err, ErrSignedKey) {
-		t.Errorf("the key's hash: %v", err)
+	// The plain SHA-256 of the key, the hash a seam key's row holds, is not §6.9's key hash.
+	plainSha256 := sha256.Sum256(key.PublicKey())
+	plain := testSignRecovery(t, key, purpose, signedType, testBody)
+	plain.KeyId = plainSha256[:]
+	if err := VerifyRecoverySigned(plain, purpose, signedType, plainSha256[:]); !errors.Is(err, ErrSignedKey) {
+		t.Errorf("the key's plain SHA-256: %v", err)
 	}
-	for _, size := range []int{0, 31, 33, 64} {
-		malformed := testSignRecovery(key, purpose, signedType, testBody)
-		malformed.KeyId = make([]byte, size)
-		malformedSha256 := SigningPublicKeyHash(malformed.KeyId)
-		if err := VerifyRecoverySigned(malformed, purpose, signedType, malformedSha256[:]); !errors.Is(err, ErrSignedKey) {
-			t.Errorf("key of %d bytes: %v", size, err)
+	// key_id must name the row's binding, even when the statement carries the right public key.
+	flipped := bytes.Clone(keySha256[:])
+	flipped[0] ^= 0x01
+	for name, keyId := range map[string][]byte{
+		"another key's hash": otherSha256[:],
+		"the raw key":        key.PublicKey(),
+		"the Ed25519 half":   key.PublicKey()[:ed25519.PublicKeySize],
+		"no key_id":          nil,
+		"one bit off":        flipped,
+		"one byte short":     keySha256[:31],
+		"one byte long":      append(bytes.Clone(keySha256[:]), 0),
+		"64 bytes":           make([]byte, 64),
+	} {
+		named := testSignRecovery(t, key, purpose, signedType, testBody)
+		named.KeyId = keyId
+		if err := VerifyRecoverySigned(named, purpose, signedType, keySha256[:]); !errors.Is(err, ErrSignedKey) {
+			t.Errorf("key_id %s: %v", name, err)
 		}
+	}
+	// The carried key must hash to key_id: another key, none, or one cut short, long, or one bit off.
+	flippedKey := key.PublicKey()
+	flippedKey[len(flippedKey)-1] ^= 0x01
+	for name, publicKey := range map[string][]byte{
+		"another key":      otherKey.PublicKey(),
+		"no key":           nil,
+		"its ed25519 half": key.PublicKey()[:32],
+		"one byte short":   key.PublicKey()[:SigningPublicKeySize-1],
+		"one byte long":    append(key.PublicKey(), 0),
+		"one bit off":      flippedKey,
+	} {
+		carrying := testSignRecovery(t, key, purpose, signedType, testBody)
+		carrying.PublicKey = publicKey
+		if err := VerifyRecoverySigned(carrying, purpose, signedType, keySha256[:]); !errors.Is(err, ErrSignedKey) {
+			t.Errorf("carrying %s: %v", name, err)
+		}
+	}
+	// Another key carried under its own hash, in key_id and in the row: the other key's statement passes for the other
+	// row only.
+	otherSigned.KeyId = otherSha256[:]
+	if err := VerifyRecoverySigned(otherSigned, purpose, signedType, otherSha256[:]); err != nil {
+		t.Errorf("the other key under its own row: %v", err)
 	}
 	if err := VerifyRecoverySigned(nil, purpose, signedType, keySha256[:]); !errors.Is(err, ErrSignedMissing) {
 		t.Errorf("nil: %v", err)
 	}
 }
 
-// A bound key is one more Ed25519 signer: VerifySigned's rules hold it as they hold any other.
+// A bound key is one more double signer: VerifySigned's rules hold it as they hold any other, both halves.
 func TestVerifyRecoverySignedKeepsVerifySignedsRules(t *testing.T) {
 	purpose := "authority"
 	signedType := SignedType_SIGNED_AUTHORITY_PROPOSAL
-	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
-	keySha256 := SigningPublicKeyHash(key.PublicKey())
+	key := testRecoveryKey(t, 0x66)
+	otherKey := testRecoveryKey(t, 0x77)
+	keySha256 := SigningKeyHash(key.PublicKey())
+	otherSigned := testSignRecovery(t, otherKey, purpose, signedType, testBody)
 
 	cases := []struct {
 		name         string
@@ -1323,7 +1391,7 @@ func TestVerifyRecoverySignedKeepsVerifySignedsRules(t *testing.T) {
 			want:         ErrSignedSignature,
 		},
 		{
-			name: "an assertion beside an ed25519 signature",
+			name: "an assertion beside a double signature",
 			mutate: func(signed *Signed) {
 				signed.Webauthn = &WebAuthnEvidence{}
 			},
@@ -1331,9 +1399,63 @@ func TestVerifyRecoverySignedKeepsVerifySignedsRules(t *testing.T) {
 			expectedType: signedType,
 			want:         ErrSignedEvidence,
 		},
+		{
+			name: "a presence countersignature beside a recovery signature",
+			mutate: func(signed *Signed) {
+				signed.Webauthn = &WebAuthnEvidence{KeyId: bytes.Repeat([]byte{0x08}, SigningKeyHashSize)}
+			},
+			purpose:      purpose,
+			expectedType: signedType,
+			want:         ErrSignedEvidence,
+		},
+		{
+			name: "the ed25519 half alone",
+			mutate: func(signed *Signed) {
+				signed.Signature = signed.Signature[:64]
+			},
+			purpose:      purpose,
+			expectedType: signedType,
+			want:         ErrSignedSignature,
+		},
+		{
+			name: "the ml-dsa-65 half alone",
+			mutate: func(signed *Signed) {
+				signed.Signature = signed.Signature[64:]
+			},
+			purpose:      purpose,
+			expectedType: signedType,
+			want:         ErrSignedSignature,
+		},
+		{
+			name: "the ed25519 half wrong",
+			mutate: func(signed *Signed) {
+				signed.Signature[0] ^= 0x01
+			},
+			purpose:      purpose,
+			expectedType: signedType,
+			want:         ErrSignedSignature,
+		},
+		{
+			name: "the ml-dsa-65 half wrong",
+			mutate: func(signed *Signed) {
+				signed.Signature[100] ^= 0x01
+			},
+			purpose:      purpose,
+			expectedType: signedType,
+			want:         ErrSignedSignature,
+		},
+		{
+			name: "the ml-dsa-65 half another key's",
+			mutate: func(signed *Signed) {
+				signed.Signature = append(signed.Signature[:64], otherSigned.Signature[64:]...)
+			},
+			purpose:      purpose,
+			expectedType: signedType,
+			want:         ErrSignedSignature,
+		},
 	}
 	for _, c := range cases {
-		signed := testSignRecovery(key, purpose, signedType, testBody)
+		signed := testSignRecovery(t, key, purpose, signedType, testBody)
 		if c.mutate != nil {
 			c.mutate(signed)
 		}
@@ -1609,18 +1731,19 @@ func FuzzVerifySigned(f *testing.F) {
 	})
 }
 
-// key_id is input here, the one place a key comes from the message, so a nil result must also mean it is the bound key.
+// key_id and public_key are input here, the one place a key comes from the message, so a nil result must also mean
+// they are the bound key's hash and the bound key.
 func FuzzVerifyRecoverySigned(f *testing.F) {
 	purpose := "authority"
 	signedType := SignedType_SIGNED_AUTHORITY_COSIGN
-	key := testSeamKey(bytes.Repeat([]byte{0x66}, SigningSeedByteCount))
+	key := testRecoveryKey(f, 0x66)
 	publicKey := key.PublicKey()
-	publicKeySha256 := SigningPublicKeyHash(publicKey)
-	otherKey := testSeamKey(bytes.Repeat([]byte{0x77}, SigningSeedByteCount))
+	publicKeySha256 := SigningKeyHash(publicKey)
+	otherKey := testRecoveryKey(f, 0x77)
 
 	for _, signed := range []*Signed{
-		testSignRecovery(key, purpose, signedType, testBody),
-		testSignRecovery(otherKey, purpose, signedType, testBody),
+		testSignRecovery(f, key, purpose, signedType, testBody),
+		testSignRecovery(f, otherKey, purpose, signedType, testBody),
 	} {
 		encoded, err := proto.Marshal(signed)
 		if err != nil {
@@ -1642,9 +1765,9 @@ func FuzzVerifyRecoverySigned(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if !bytes.Equal(signed.GetKeyId(), publicKey) || expectedType != signedType ||
-			!bytes.Equal(signed.GetBody(), testBody) {
-			t.Fatalf("verified type %d with key %x and body %x", expected, signed.GetKeyId(), signed.GetBody())
+		if !bytes.Equal(signed.GetKeyId(), publicKeySha256[:]) || !bytes.Equal(signed.GetPublicKey(), publicKey) ||
+			expectedType != signedType || !bytes.Equal(signed.GetBody(), testBody) {
+			t.Fatalf("verified type %d with key_id %x and body %x", expected, signed.GetKeyId(), signed.GetBody())
 		}
 	})
 }

@@ -549,11 +549,18 @@ func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination s
 	if err := world.Start(sequencer); err != nil {
 		return err
 	}
-	recoveryKey := env.device(env.ownerMemberId).key
-	publicKey := recoveryKey.Public().(ed25519.PublicKey)
-	keyDigest := bridge.SigningPublicKeyHash(publicKey)
+	recoveryEntropy := sha256.Sum256([]byte("config adoption test recovery " + id.String()))
+	code, err := sidecar.NewRecoveryCode(bytes.NewReader(recoveryEntropy[:]))
+	if err != nil {
+		return err
+	}
+	recoveryKeys, err := code.Keys()
+	if err != nil {
+		return err
+	}
+	defer recoveryKeys.Erase()
 	bind := world.SignAsOwner(bridge.SignedType_SIGNED_RECOVERY_BIND, &protocol.RecoveryBind{
-		Header: env.header(), MemberId: env.ownerMemberId.Bytes(), Ed25519PublicKeySha256: keyDigest[:],
+		Header: env.header(), MemberId: env.ownerMemberId.Bytes(), SigningKeySha256: recoveryKeys.KeySha256(),
 		SealedBody: []byte("fixture recovery binding"),
 	})
 	if _, err := env.post(sequencer, bind); err != nil {
@@ -579,10 +586,11 @@ func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination s
 		return err
 	}
 	kind := bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL
-	message, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
-		Body: body, SignerId: env.ownerMemberId.Bytes(), KeyId: publicKey, Type: uint32(kind),
-		Signature: SigningKeyOf(recoveryKey).Sign(bridge.SignedPurposeAuthority, kind, body),
-	})
+	signed, err := recoveryKeys.Sign(env.ownerMemberId, bridge.SignedPurposeAuthority, kind, body)
+	if err != nil {
+		return err
+	}
+	message, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
 		return err
 	}
