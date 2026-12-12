@@ -18,7 +18,7 @@
 
 End-to-end encrypted infrastructure for agents, storage and mail. It runs on your devices and holds your keys; URnetwork's services see only ciphertext.
 
-The design is in [DESIGN.md](DESIGN.md) for the system, [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md) for agents and compute, and [DESIGN-UI.md](DESIGN-UI.md) for the apps. Every change to it since 2026-12-06, fixes included, is in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) and lands in the second pass, except entry 10, TEE inference at launch, and entry 17, Linux updates, which are built before the merge.
+The design is in [DESIGN.md](DESIGN.md) for the system, [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md) for agents and compute, and [DESIGN-UI.md](DESIGN-UI.md) for the apps. Every change to it since 2026-12-06, fixes included, is in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) and lands in the second pass, except entry 10, TEE inference at launch, entry 17, Linux updates, two pieces of entry 20, frontier labs, and entry 22's removal of PiG, which are built before the merge.
 
 ## Services
 
