@@ -52,6 +52,8 @@ func (self *EvsEngine) repoRoutes() []*EvsRoute {
 		{Method: http.MethodDelete, Pattern: pattern, Name: evsRepoDeleteTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveDeleteRepo},
 		{Method: http.MethodPost, Pattern: pattern + "/restore", Name: evsRepoRestoreTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveRestoreRepo},
 		{Method: http.MethodPost, Pattern: pattern + "/activate", Name: evsRepoActivateTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveActivateRepo},
+		{Method: http.MethodPost, Pattern: pattern + "/activate/migration", Name: evsMergeActivateTemplate, Rights: sidecar.AclEvsAdmin, Write: true, Placed: true, Serve: self.serveActivateMerge},
+		{Method: http.MethodGet, Pattern: pattern + "/activate/migration", Name: evsMergeActivationTemplate, Rights: sidecar.AclEvsAdmin, Placed: true, Serve: self.serveCheckMergeActivation},
 	}
 }
 
@@ -62,10 +64,17 @@ func (self *EvsEngine) serveGetRepo(request *EvsRequest) {
 		return
 	}
 	switch read.Object.GetState() {
-	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE:
-		request.Reply(read.Object)
+	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING:
+		// a moving repo's reads are served as before (§11.12's Migration)
+		repo := read.Object
+		if len(repo.GetMigrationActivationReceipt()) != 0 || len(repo.GetMigrationSourceCut()) != 0 {
+			repo = cloneEvsRepoObject(repo)
+			repo.MigrationActivationReceipt = nil
+			repo.MigrationSourceCut = nil
+		}
+		request.Reply(repo)
 	default:
-		request.RefuseCode(repoStateRefusal(read.Object).Code)
+		request.RefuseRepo(repoStateRefusal(read.Object))
 	}
 }
 
@@ -150,10 +159,30 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		request.Reply(nil)
 		return
-	case protocol.EvsRepoState_EVS_REPO_KEYING:
-	default:
-		request.RefuseCode(repoStateRefusal(read.Object).Code)
+	case protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED:
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 		return
+	case protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
+		self.serveActivateWholeMigration(request, read.Object)
+		return
+	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ARRIVING:
+	default:
+		request.RefuseRepo(repoStateRefusal(read.Object))
+		return
+	}
+	arrival := read.Object
+	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		ready, err := evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
+		if !self.answerTransition(request, err) {
+			return
+		}
+		if !ready {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+			return
+		}
+		if !self.completeOrdinaryArrivalReplay(request, arrival) {
+			return
+		}
 	}
 	objectBytes, err := sidecar.MarshalEvsRepoObject(read.Object)
 	if err != nil {
@@ -166,10 +195,19 @@ func (self *EvsEngine) serveActivateRepo(request *EvsRequest) {
 	}
 	defer grant.Close()
 	groupReady := func() (bool, error) {
-		return evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount)
+		return evsRepoGroupReady(request.Ctx, request.Cluster, request.RepoId, self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
 	}
+	decide := decideActivate(groupReady, request.Now())
 	_, err = transitionRepo(grant.Context(), request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
-		func(ctx context.Context, objectByteCount int) context.Context { return ctx }, decideActivate(groupReady, request.Now()))
+		func(ctx context.Context, objectByteCount int) context.Context { return ctx }, func(current *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+			state := current.Object.GetState()
+			if state != protocol.EvsRepoState_EVS_REPO_ACTIVE &&
+				(state == protocol.EvsRepoState_EVS_REPO_ARRIVING || arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING) &&
+				!sameOpenArrival(current.Object, arrival) {
+				return nil, repoStateRefusal(current.Object)
+			}
+			return decide(current)
+		})
 	if !self.answerTransition(request, err) {
 		return
 	}
@@ -185,14 +223,31 @@ func evsGkmFormPrefix(repoId sidecar.Id) string {
 // Whether a repo's group has formed (plan-EVS1-repo-activate-route): its newest GroupForm, the last of
 // gkm/repo/<repo_id>/ by key, names a group whose gen/1 exists. A form that does not parse as a Signed GroupForm of
 // this repo is a fault, ErrEvsRepoInvalid's kind, which never activates.
-func evsRepoGroupReady(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, pageCount int) (bool, error) {
+func evsRepoGroupReady(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, pageCount int, maxByteCount int64) (bool, error) {
+	form, _, err := evsNewestGroupForm(ctx, cluster, repoId, pageCount, maxByteCount)
+	if err != nil || form == nil {
+		return false, err
+	}
+	groupId := sidecar.Id(form.GetGroupId())
+	_, err = cluster.Head(ctx, sidecar.GkmGenerationPath(groupId, 1))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sidecar.ErrBlobNotFound):
+		return false, nil
+	}
+	return false, err
+}
+
+// The newest signed GroupForm as a holder stored it, bounded by the generation-record limit.
+func evsNewestGroupForm(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, pageCount int, maxByteCount int64) (*protocol.GroupForm, []byte, error) {
 	prefix := evsGkmFormPrefix(repoId)
 	newestKey := ""
 	startAfter := ""
 	for {
 		infos, more, err := cluster.List(ctx, prefix, startAfter, pageCount)
 		if err != nil {
-			return false, err
+			return nil, nil, err
 		}
 		for _, info := range infos {
 			if newestKey < info.Key {
@@ -205,38 +260,36 @@ func evsRepoGroupReady(ctx context.Context, cluster sidecar.BlobCluster, repoId 
 		startAfter = infos[len(infos)-1].Key
 	}
 	if newestKey == "" {
-		return false, nil
+		return nil, nil, nil
 	}
-	object, err := cluster.Get(ctx, newestKey)
+	return evsReadGroupForm(ctx, cluster, repoId, newestKey, maxByteCount)
+}
+
+// Reads one GroupForm at the holder's own key, for group readiness or historical ladder verification.
+func evsReadGroupForm(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, key string, maxByteCount int64) (*protocol.GroupForm, []byte, error) {
+	object, err := cluster.Get(ctx, key)
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
-		return false, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
 	defer object.Body.Close()
-	var formBytes bytes.Buffer
-	if _, err := formBytes.ReadFrom(object.Body); err != nil {
-		return false, err
+	formBytes, err := readAllLimited(object, maxByteCount)
+	if err != nil {
+		return nil, nil, err
 	}
 	signed := &bridge.Signed{}
 	form := &protocol.GroupForm{}
-	if err := proto.Unmarshal(formBytes.Bytes(), signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GROUP_FORM) ||
+	if err := proto.Unmarshal(formBytes, signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GROUP_FORM) ||
 		proto.Unmarshal(signed.GetBody(), form) != nil || !bytes.Equal(form.GetRepoId(), repoId.Bytes()) {
-		return false, errors.Join(sidecar.ErrEvsRepoInvalid, errors.New("a GroupForm that is not this repo's"))
+		return nil, nil, errors.Join(sidecar.ErrEvsRepoInvalid, errors.New("a GroupForm that is not this repo's"))
 	}
 	groupId, err := sidecar.IdFromBytes(form.GetGroupId())
 	if err != nil || groupId == (sidecar.Id{}) {
-		return false, errors.Join(sidecar.ErrEvsRepoInvalid, errors.New("a GroupForm naming no group"))
+		return nil, nil, errors.Join(sidecar.ErrEvsRepoInvalid, errors.New("a GroupForm naming no group"))
 	}
-	_, err = cluster.Head(ctx, sidecar.GkmGenerationPath(groupId, 1))
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, sidecar.ErrBlobNotFound):
-		return false, nil
-	}
-	return false, err
+	return form, formBytes, nil
 }
 
 // A transition's ctx, P0 of kind on cluster at an overwrite of its bytes' price, issued at once (owner decision 186).
@@ -263,7 +316,7 @@ func (self *EvsEngine) answerTransition(request *EvsRequest, err error) bool {
 	case err == nil:
 		return true
 	case errors.As(err, &refusal):
-		request.RefuseCode(refusal.Code)
+		request.RefuseRepo(refusal)
 	case errors.Is(err, sidecar.ErrEvsRepoNotFound):
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	case errors.Is(err, ErrEvsRepoBusy):
@@ -285,7 +338,9 @@ func (self *EvsEngine) answerTransition(request *EvsRequest, err error) bool {
 func (self *EvsEngine) queueShred(ctx context.Context, repoId sidecar.Id, object *protocol.EvsRepoObject) {
 	request, ok := evsShredRequest(repoId, object, self.clock.Now())
 	if !ok {
-		return
+		if request, ok = evsMovedFreeRequest(repoId, object, self.clock.Now()); !ok {
+			return
+		}
 	}
 	if self.host.Tasks == nil {
 		self.log.Warningf("[evs] repo %s: no task queue, so its shred waits for the reconciler", sidecar.EvsKeyId(repoId))

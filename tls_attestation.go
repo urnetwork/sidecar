@@ -1,4 +1,4 @@
-// §13.8's key attestation: a device's identity key saying this P-256 key, for these names, is its own. It binds the
+// §13.8's key attestation: a device's identity key saying this P-384 key, for these names, is its own. It binds the
 // SPKI and the identifier set together, so a chain for another key or for other names never verifies, and it is what
 // the CT watch reads a certificate back against (D-TLS-8), so an operator that can pass DNS-01 still cannot attest.
 //
@@ -101,7 +101,7 @@ func VerifyTlsKeyAttestation(
 		signed,
 		TlsKeyAttestationPurpose,
 		bridge.SignedType_SIGNED_TLS_KEY_ATTESTATION,
-		bridge.SignedKeyAlgEd25519,
+		bridge.SignedKeyAlgSigning,
 		identityPublicKey,
 	)
 	if err != nil {

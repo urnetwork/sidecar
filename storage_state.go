@@ -1,8 +1,8 @@
 // §5.9's storage.state: the person's storage choices for one network, sealed at net/<network_id>/storage/storage.state
 // under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
 // cap (storage.cap), cache choice (storage.cache), the phone's backup switch, and the last mode and holder api's limits
-// gave, which an offline start reads (StorageMode). Each choice persists over SidecarStorageSettings, which stays the
-// default.
+// gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
+// cannot change the store after a restart.
 //
 // A file that is not there reads as no choice made. A file that fails to open or to decode reads Failed, never Absent:
 // nothing is written over it, and the component holds no store on it, so a fault cannot drop a person's cap.
@@ -10,6 +10,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +56,33 @@ type StorageStateRecord struct {
 	LastMode     string `json:"last_mode,omitempty"`
 	LastHolderId *Id    `json:"last_holder_id,omitempty"`
 	LastHolder   string `json:"last_holder,omitempty"`
+	// The store selected for this device's clients, independently of the mode and holder the network now names.
+	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
+	// Named switches are blocked while this device's durable migration is open or paused.
+	StoreMoveOpen bool `json:"store_move_open,omitempty"`
+}
+
+// The sealed representation of one selected store, shared with the leg that compiles without store handles.
+type storageStateStoreRef struct {
+	Mode          StorageMode `json:"mode"`
+	HolderId      *Id         `json:"holder_id,omitempty"`
+	GenesisSha256 []byte      `json:"genesis_sha256,omitempty"`
+	Name          string      `json:"name,omitempty"`
+}
+
+// A record may keep a local store before the follower has read its Genesis, but its holder is already known.
+func (self *storageStateStoreRef) valid() bool {
+	if len(self.GenesisSha256) != 0 && len(self.GenesisSha256) != sha256.Size {
+		return false
+	}
+	switch self.Mode {
+	case StorageModeHosted:
+		return self.HolderId == nil
+	case StorageModeIsland, StorageModeNetwork:
+		return self.HolderId != nil && *self.HolderId != (Id{})
+	default:
+		return false
+	}
 }
 
 // A copy.
@@ -66,6 +95,15 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	if self.Backup != nil {
 		backup := *self.Backup
 		record.Backup = &backup
+	}
+	if self.StoreInUse != nil {
+		inUse := *self.StoreInUse
+		if inUse.HolderId != nil {
+			holderId := *inUse.HolderId
+			inUse.HolderId = &holderId
+		}
+		inUse.GenesisSha256 = bytes.Clone(inUse.GenesisSha256)
+		record.StoreInUse = &inUse
 	}
 	return &record
 }
@@ -116,7 +154,8 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 		return nil, fmt.Errorf("%w: storage.state is too long", ErrSidecarStoreFailed)
 	}
 	record := &StorageStateRecord{}
-	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion {
+	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) {
 		return nil, fmt.Errorf("%w: storage.state does not decode", ErrSidecarStoreFailed)
 	}
 	return record, nil
@@ -171,21 +210,37 @@ func (self *Sidecar) storageStateRecord() (*StorageStateRecord, error) {
 		return nil, err
 	}
 	device.stateLock.Lock()
+	defer device.stateLock.Unlock()
+	if cached := device.record; cached.record != nil && cached.networkId != nil && *cached.networkId == networkId {
+		return cached.record.clone(), nil
+	}
 	device.record = storageStateCache{networkId: &networkId, record: record.clone()}
-	device.stateLock.Unlock()
 	return record, nil
 }
 
 // Changes the network's storage.state by change, writing it before the copy in memory moves. A record that reads Failed
 // is never written over.
 func (self *Sidecar) updateStorageStateRecord(change func(record *StorageStateRecord)) error {
+	return self.updateStorageStateRecordFor(nil, change)
+}
+
+// Applies an update only to the storage directory of the expected enrollment, or to the active one for a nil id.
+func (self *Sidecar) updateStorageStateRecordFor(expected *Id, change func(record *StorageStateRecord)) error {
 	self.storage.recordLock.Lock()
 	defer self.storage.recordLock.Unlock()
 	store, networkId, err := self.storageStateStore()
 	if err != nil {
 		return err
 	}
-	record, err := self.storageStateRecord()
+	if expected != nil && networkId != *expected {
+		return errStorageStateNoNetwork
+	}
+	var record *StorageStateRecord
+	if expected == nil {
+		record, err = self.storageStateRecord()
+	} else {
+		record, err = readStorageStateRecord(store)
+	}
 	if err != nil {
 		return err
 	}

@@ -70,8 +70,9 @@ type BridgeSettings struct {
 	// client's own setup bound. The host's NewBridgeLink only constructs, and window clients set up on their own bound.
 	// Positive.
 	LinkBuildTimeout time.Duration
-	// The largest SignedSidecarIdentityBinding a link reads of its target: 4 KiB, where a canonical binding is under
-	// 250 bytes, so this only stops a decoder reading garbage whole. Positive.
+	// The largest SignedSidecarIdentityBinding a link reads of its target: 8 KiB, where a canonical binding is about
+	// 5.5 KB, the identity key's 1,984 bytes and its 3,373-byte double signature among it (owner decision 821), so this
+	// only stops a decoder reading garbage whole. Positive.
 	LinkBindingMaxByteCount int
 	// The WindowDelegation format's limits, which this host's verifier and its links' signers share
 	// (bridge.DefaultWindowDelegationSettings). Nil is the format's own.
@@ -191,7 +192,7 @@ func DefaultBridgeSettings() *BridgeSettings {
 		LinkIdleTimeout:                 600 * time.Second,
 		LinkRebuildInterval:             6 * 24 * time.Hour,
 		LinkBuildTimeout:                30 * time.Second,
-		LinkBindingMaxByteCount:         4 * 1024,
+		LinkBindingMaxByteCount:         8 * 1024,
 		WindowDelegation:                bridge.DefaultWindowDelegationSettings(),
 		ShareCert:                       bridge.DefaultShareCertSettings(),
 		LinkCountMax:                    64,

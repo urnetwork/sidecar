@@ -26,10 +26,8 @@
 //	          evs code path, so the chain from C_0 to the C_v the base names, each push's signature under the
 //	          anchor's keys and every record and segment are checked here as they are against evs, and a request the
 //	          frames do not answer withholds the head
-//	paired    each paired device's reach answer as the role's pairing route verified it (ForwarderCommunityPairedFrame),
-//	          into the compile on Community alone (BridgeCompileLocal.Community, PairedPeers), which holds each to the
-//	          rows and the block (bridge_community_paired.go); an answer carries no signature, so the component trusts
-//	          it as far as the role's own compile does and no further
+//	paired    the pairing route authenticates answers on its stream. A forwarded frame has no proof the VPN
+//	          component can verify against its own anchor; it accepts only an empty paired set.
 //	between   between the role's runs the Forwarder keeps its last verified state: a narrowing signed on another
 //	          device applies at the role's next run, which owner decision 816 accepts for Community, while a revocation
 //	          cuts off at once through api's removal of the revoked device's clients (§7.10; identity_remove_api.go)
@@ -45,6 +43,7 @@
 package sidecar
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -53,6 +52,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -99,8 +99,9 @@ const (
 
 // The mode records' values.
 const (
-	forwarderCommunityModeOn     = "community"
-	forwarderCommunityModeHosted = "hosted"
+	forwarderCommunityModeOn      = "community"
+	forwarderCommunityModeHosted  = "hosted"
+	forwarderCommunityModeRefused = "refused"
 )
 
 // The prefix of a wrap query's recipient that names a Delegation (forwarderWrapRecipient).
@@ -111,6 +112,9 @@ const forwarderCommunityReplayUrl = "https://community.forwarding.invalid"
 
 // The label the exchange keys are hashed under.
 const forwarderCommunityExchangeLabel = "UR forwarding community exchange 1"
+
+// The minimum supported page size on both sides of the hand-off.
+const forwarderCommunityMinPageBytes = 4096
 
 // Tunables of the feed.
 type ForwarderCommunitySettings struct {
@@ -155,7 +159,7 @@ func DefaultForwarderCommunitySettings() *ForwarderCommunitySettings {
 // Refuses settings the feed cannot run by.
 func (self *ForwarderCommunitySettings) Validate() error {
 	switch {
-	case self.ForwardingCommunityPageByteCount < 4096 || self.ProjectionEntryMaxCount <= 0 || self.PendingEntryMaxCount <= 0:
+	case self.ForwardingCommunityPageByteCount < forwarderCommunityMinPageBytes || self.ProjectionEntryMaxCount <= 0 || self.PendingEntryMaxCount <= 0:
 		return fmt.Errorf("%w: a forwarder community's page bounds", errInvalidSettings)
 	case self.HeadMaxByteCount <= 0 || self.HeadExchangeMaxCount <= 0 || self.HeadKeepCount <= 0 || self.RequestMaxByteCount <= 0:
 		return fmt.Errorf("%w: a forwarder community's head bounds", errInvalidSettings)
@@ -178,14 +182,16 @@ type ForwarderCommunityPage struct {
 	// The config repo's Signed GenRotates, GroupForms and DelegationWraps, verbatim. A page carrying any GroupForm
 	// carries them all, in gkm's order.
 	Gkm [][]byte
-	// The paired devices' reach answers (ForwarderCommunityPairedFrame), the whole set; one frame naming no device for
-	// none; no frame for no change.
+	// The group serving any carried GenRotates on this page. An index hint only.
+	// The Forwarder verifies the signed forms and each carried statement itself.
+	GkmGroup []byte
+	// The paired snapshot. A single empty frame clears legacy snapshots. Nonempty reach answers require a transferable proof.
 	Paired [][]byte
 }
 
 // What the page carries, in bytes.
 func (self *ForwarderCommunityPage) ByteCount() int64 {
-	count := int64(len(self.SignedGenesis))
+	count := int64(len(self.SignedGenesis)) + int64(len(self.GkmGroup))
 	for _, field := range [][][]byte{self.Entries, self.Rows, self.Heads, self.Gkm, self.Paired} {
 		for _, item := range field {
 			count += int64(len(item))
@@ -197,7 +203,7 @@ func (self *ForwarderCommunityPage) ByteCount() int64 {
 // Whether the page carries nothing: an ask of where the component stands.
 func (self *ForwarderCommunityPage) Empty() bool {
 	return len(self.SignedGenesis) == 0 && len(self.Entries) == 0 && len(self.Rows) == 0 && len(self.Heads) == 0 &&
-		len(self.Gkm) == 0 && len(self.Paired) == 0
+		len(self.Gkm) == 0 && len(self.GkmGroup) == 0 && len(self.Paired) == 0
 }
 
 // A base, by the config version and chain value C_v it names: which head a recording is of.
@@ -253,6 +259,7 @@ func (self *ForwarderCommunityStanding) HoldsHead(base ForwarderCommunityBase) b
 //	5 data       bytes    the answer's bytes from offset
 //	6 total      uint64   the answer's whole size
 //	7 exchanges  uint64   in the last frame alone: how many exchanges the recording holds
+//	8 begin      bool     first answer of a fresh read, replacing any partial recording of this base
 type ForwarderCommunityHeadFrame struct {
 	Base          ForwarderCommunityBase
 	Key           [sha256.Size]byte
@@ -260,6 +267,7 @@ type ForwarderCommunityHeadFrame struct {
 	Data          []byte
 	Total         int64
 	ExchangeCount int
+	Begin         bool
 }
 
 // The frame as proto bytes.
@@ -288,6 +296,10 @@ func (self *ForwarderCommunityHeadFrame) Marshal() []byte {
 	if self.ExchangeCount != 0 {
 		data = protowire.AppendTag(data, 7, protowire.VarintType)
 		data = protowire.AppendVarint(data, uint64(self.ExchangeCount))
+	}
+	if self.Begin {
+		data = protowire.AppendTag(data, 8, protowire.VarintType)
+		data = protowire.AppendVarint(data, 1)
 	}
 	return data
 }
@@ -323,10 +335,15 @@ func ParseForwarderCommunityHeadFrame(data []byte) (*ForwarderCommunityHeadFrame
 			}
 			frame.Total = int64(value)
 		case 7:
-			if 1<<31 < value {
+			if 1<<31 <= value {
 				return errors.New("an exchange count past any recording")
 			}
 			frame.ExchangeCount = int(value)
+		case 8:
+			if value != 1 {
+				return errors.New("an invalid start of a recording")
+			}
+			frame.Begin = true
 		}
 		return nil
 	})
@@ -335,6 +352,14 @@ func ParseForwarderCommunityHeadFrame(data []byte) (*ForwarderCommunityHeadFrame
 	}
 	if frame.Base.Version == 0 || !chainSeen {
 		return nil, fmt.Errorf("%w: a head frame naming no base", ErrForwarderCommunityRefused)
+	}
+	if frame.Key == ([sha256.Size]byte{}) {
+		if frame.ExchangeCount == 0 || frame.Begin || frame.Total != 0 || frame.Offset != 0 || len(frame.Data) != 0 {
+			return nil, fmt.Errorf("%w: an invalid end of a recording", ErrForwarderCommunityRefused)
+		}
+	} else if frame.ExchangeCount != 0 || frame.Begin && frame.Offset != 0 ||
+		frame.Total-frame.Offset < int64(len(frame.Data)) || len(frame.Data) == 0 && frame.Total != 0 {
+		return nil, fmt.Errorf("%w: an invalid answer frame", ErrForwarderCommunityRefused)
 	}
 	return frame, nil
 }
@@ -518,15 +543,22 @@ type ForwarderCommunity struct {
 	loaded    bool
 	// community, hosted, or empty before api answered
 	mode string
+	// The mode last committed to the sealed store, so a failed withdrawal is retried.
+	persistedMode string
 	// the entries fed and not followed: [first, last], first 0 for none, and the newest's chain
 	first     uint64
 	last      uint64
 	lastChain []byte
+	// A replay can finish after the role has replaced its recording.
+	recordingRevision uint64
+	rejectedRecording string
+	// A GKM page arrived since the last successful follow, possibly at an unchanged log pin.
+	gkmHanded bool
 }
 
 // A feed over args (the file's comment).
 func NewForwarderCommunity(args *ForwarderCommunityArgs) (*ForwarderCommunity, error) {
-	if args == nil || args.NetworkId == (Id{}) || args.Pending == nil || len(args.Pending.GetGenesisSha256()) != sha256.Size || args.Store == nil {
+	if args == nil || args.NetworkId == (Id{}) || !bytes.Equal(args.Pending.GetNetworkId(), args.NetworkId.Bytes()) || len(args.Pending.GetGenesisSha256()) != sha256.Size || args.Store == nil {
 		return nil, fmt.Errorf("%w: a forwarder community needs its network, anchor and store", errInvalidSettings)
 	}
 	settings := args.Settings
@@ -570,6 +602,7 @@ func (self *ForwarderCommunity) loadWithLock() error {
 	switch {
 	case err == nil:
 		self.mode = string(mode)
+		self.persistedMode = self.mode
 	case !errors.Is(err, ErrSidecarStoreAbsent):
 		return err
 	}
@@ -601,30 +634,47 @@ func (self *ForwarderCommunity) writeRangeWithLock() error {
 
 // Moves the mode to what api answered. Only Community, and its end, is kept in the store, so a Pro or Team network's
 // store holds no record of the feed's; turning off drops every record the feed kept, since api serves the log now.
-func (self *ForwarderCommunity) setMode(mode string) {
+func (self *ForwarderCommunity) setMode(mode string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if err := self.loadWithLock(); err != nil || self.mode == mode {
-		return
+	if err := self.loadWithLock(); err != nil {
+		return err
 	}
-	previous := self.mode
-	if mode == forwarderCommunityModeOn || previous == forwarderCommunityModeOn {
+	if mode == forwarderCommunityModeOn {
+		if self.mode == mode {
+			return nil
+		}
+		// A previous tier or credential must never supply the new run's answers,
+		// including records left behind by a failed withdrawal.
+		if self.mode != "" || self.persistedMode != "" {
+			if err := self.dropAllWithLock(); err != nil {
+				return err
+			}
+		}
 		if err := self.records.write(forwarderCommunityModeName, []byte(mode)); err != nil {
-			self.log.Warningf("[forward]%s the feed's tier was not kept: %v", self.args.NetworkId, err)
-			return
+			return err
 		}
+		self.persistedMode, self.mode = mode, mode
+		return nil
 	}
+	// Stop serving the old feed even if persistence fails. A later API answer
+	// retries the durable withdrawal. A hosted-only store needs no record.
 	self.mode = mode
-	if previous == forwarderCommunityModeOn && mode == forwarderCommunityModeHosted {
-		self.log.Infof("[forward]%s api serves the log again: the Community feed is dropped", self.args.NetworkId)
-		if err := self.dropAllWithLock(); err != nil {
-			self.log.Warningf("[forward]%s the Community feed was not all dropped: %v", self.args.NetworkId, err)
-		}
+	self.gkmHanded = false
+	if self.persistedMode == "" || self.persistedMode == mode {
+		return nil
 	}
+	if err := self.records.write(forwarderCommunityModeName, []byte(mode)); err != nil {
+		return err
+	}
+	self.persistedMode = mode
+	return self.dropAllWithLock()
 }
 
 // Removes every record of the feed but its mode.
 func (self *ForwarderCommunity) dropAllWithLock() error {
+	self.recordingRevision += 1
+	self.rejectedRecording = ""
 	entries, err := self.args.Store.List("community-")
 	if err != nil {
 		return err
@@ -650,6 +700,13 @@ func (self *ForwarderCommunity) dropAllWithLock() error {
 func (self *ForwarderCommunity) Take(page *ForwarderCommunityPage, tip *bridge.AuthPin) error {
 	if page == nil || page.Empty() {
 		return nil
+	}
+	if len(page.Paired) > 1 || (len(page.Paired) == 1 && len(page.Paired[0]) != 0) {
+		return fmt.Errorf("%w: a paired reach answer has no independently verifiable proof", ErrForwarderCommunityRefused)
+	}
+	if len(page.Entries) > self.settings.PendingEntryMaxCount || len(page.Rows) > len(page.Entries) ||
+		len(page.Gkm) > self.settings.GkmMaxCount || len(page.Heads)-1 > self.settings.HeadExchangeMaxCount {
+		return fmt.Errorf("%w: too many records in a page", ErrForwarderCommunityRefused)
 	}
 	if byteCount := page.ByteCount(); self.settings.ForwardingCommunityPageByteCount < byteCount {
 		return fmt.Errorf("%w: a page of %d bytes, past %d", ErrForwarderCommunityRefused, byteCount, self.settings.ForwardingCommunityPageByteCount)
@@ -677,23 +734,30 @@ func (self *ForwarderCommunity) Take(page *ForwarderCommunityPage, tip *bridge.A
 	if err != nil {
 		return err
 	}
-	gkm, err := self.checkGkm(page.Gkm)
+	gkm, err := self.checkGkm(page.Gkm, page.GkmGroup)
 	if err != nil {
 		return err
 	}
 	heads := make([]*ForwarderCommunityHeadFrame, 0, len(page.Heads))
-	for _, data := range page.Heads {
+	for i, data := range page.Heads {
 		frame, err := ParseForwarderCommunityHeadFrame(data)
 		if err != nil {
 			return err
 		}
+		if frame.Begin && i != 0 || frame.ExchangeCount != 0 && i != len(page.Heads)-1 ||
+			i != 0 && frame.Base != heads[0].Base || self.settings.HeadMaxByteCount < frame.Total ||
+			self.settings.HeadExchangeMaxCount < frame.ExchangeCount {
+			return fmt.Errorf("%w: a head frame outside its recording", ErrForwarderCommunityRefused)
+		}
 		heads = append(heads, frame)
 	}
-	paired, err := self.checkPaired(page.Paired)
+	if err := self.checkHeadFrames(heads); err != nil {
+		return err
+	}
+	forms, err := self.prepareGkm(gkm)
 	if err != nil {
 		return err
 	}
-
 	if 0 < len(page.SignedGenesis) {
 		held, err := self.records.read(forwarderCommunityGenesis)
 		if err != nil || !bytes.Equal(held, page.SignedGenesis) {
@@ -707,20 +771,36 @@ func (self *ForwarderCommunity) Take(page *ForwarderCommunityPage, tip *bridge.A
 			return err
 		}
 	}
-	if err := self.keepGkm(gkm); err != nil {
+	if err := self.keepGkm(gkm, forms); err != nil {
 		return err
+	}
+	if len(heads) != 0 {
+		self.recordingRevision += 1
+		if err := self.dropStaleRecordings(forwarderCommunityRecordingName(heads[0].Base)); err != nil {
+			return err
+		}
 	}
 	for _, frame := range heads {
 		if err := self.keepHeadFrame(frame); err != nil {
 			return err
 		}
 	}
-	if paired != nil {
-		if err := self.keepPaired(paired); err != nil {
-			return err
-		}
+	if len(gkm) != 0 {
+		self.gkmHanded = true
 	}
 	return nil
+}
+
+// A successful follow takes the hint once for all the GKM pages that arrived. A withdrawal clears it.
+func (self *ForwarderCommunity) takeGkmHint() bool {
+	if self == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	handed := self.gkmHanded
+	self.gkmHanded = false
+	return handed && self.mode == forwarderCommunityModeOn
 }
 
 // A fed entry, parsed, with its chain value.
@@ -825,6 +905,13 @@ func (self *ForwarderCommunity) checkEntriesWithLock(pageEntries [][]byte, pageR
 	default:
 		return nil, nil, refused("entry %d continues nothing the component holds and is no base", first.n)
 	}
+	start := first.n
+	if self.first != 0 && first.n == self.last+1 && bytes.Equal(first.prevChain, self.lastChain) {
+		start = self.first
+	}
+	if entries[len(entries)-1].n-start >= uint64(self.settings.PendingEntryMaxCount) {
+		return nil, nil, refused("too many entries pending follow")
+	}
 	return entries, rows, nil
 }
 
@@ -836,9 +923,6 @@ func (self *ForwarderCommunity) keepEntriesWithLock(entries []*forwarderCommunit
 	start := first.n
 	if continuing {
 		start = self.first
-	}
-	if self.settings.PendingEntryMaxCount < int(last.n-start+1) {
-		return fmt.Errorf("%w: the component holds %d entries its Forwarder has not followed", ErrForwarderCommunityRefused, self.settings.PendingEntryMaxCount)
 	}
 	if !continuing && 0 < self.first {
 		if err := self.dropEntriesWithLock(self.first, self.last); err != nil {
@@ -891,6 +975,9 @@ func (self *ForwarderCommunity) read(after uint64) (*ConfigProjection, error) {
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
 		return nil, err
+	}
+	if self.mode != forwarderCommunityModeOn {
+		return nil, ErrForwarderCommunityRefused
 	}
 	projection := &ConfigProjection{}
 	if after == 0 {
@@ -957,10 +1044,19 @@ type forwarderCommunityGkm struct {
 
 // The page's gkm statements held to their kinds (the file's gkm row): a GenRotate or GroupForm of the config repo, or a
 // DelegationWrap to a Delegation. Their signatures and §10.9's checks are the Forwarder's, at the state it judged.
-func (self *ForwarderCommunity) checkGkm(page [][]byte) ([]*forwarderCommunityGkm, error) {
+func (self *ForwarderCommunity) checkGkm(page [][]byte, serving []byte) ([]*forwarderCommunityGkm, error) {
 	refused := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrForwarderCommunityRefused, fmt.Sprintf(format, args...))
 	}
+	var listing Id
+	if len(serving) != 0 {
+		var err error
+		listing, err = IdFromBytes(serving)
+		if err != nil || listing == (Id{}) {
+			return nil, refused("an invalid generation listing group")
+		}
+	}
+	carried := false
 	checked := make([]*forwarderCommunityGkm, 0, len(page))
 	for i, signedBytes := range page {
 		signed := &bridge.Signed{}
@@ -977,6 +1073,11 @@ func (self *ForwarderCommunity) checkGkm(page [][]byte) ([]*forwarderCommunityGk
 			if err != nil || !bytes.Equal(rotate.GetRepoId(), self.args.ConfigRepoId.Bytes()) {
 				return nil, refused("a GenRotate of another repo")
 			}
+			if listing != (Id{}) && listing != groupId {
+				// Keep the original signature and group in the object. Only a
+				// verified GroupForm can make this listing usable at compile.
+				groupId, carried = listing, true
+			}
 			checked = append(checked, &forwarderCommunityGkm{name: forwarderCommunityRotateName(groupId, rotate.GetGeneration()), signed: signedBytes})
 		case bridge.SignedType_SIGNED_GROUP_FORM:
 			form := &protocol.GroupForm{}
@@ -990,7 +1091,7 @@ func (self *ForwarderCommunity) checkGkm(page [][]byte) ([]*forwarderCommunityGk
 				return nil, refused("a DelegationWrap that does not parse")
 			}
 			groupId, err := IdFromBytes(wrap.GetWrap().GetGroupId())
-			if err != nil {
+			if err != nil || listing != (Id{}) && groupId != listing {
 				return nil, refused("a DelegationWrap naming no group")
 			}
 			checked = append(checked, &forwarderCommunityGkm{
@@ -999,6 +1100,9 @@ func (self *ForwarderCommunity) checkGkm(page [][]byte) ([]*forwarderCommunityGk
 		default:
 			return nil, refused("a gkm statement of type %d", signed.GetType())
 		}
+	}
+	if listing != (Id{}) && !carried {
+		return nil, refused("a listing group without a carried rotation")
 	}
 	return checked, nil
 }
@@ -1014,49 +1118,136 @@ func forwarderCommunityWrapName(groupId Id, generation uint64, delegationId []by
 		"-" + hex.EncodeToString(delegationId)
 }
 
-// Keeps checked gkm statements, within GkmMaxCount and GkmMaxByteCount, the forms as one record in the page's order.
-func (self *ForwarderCommunity) keepGkm(checked []*forwarderCommunityGkm) error {
+// Checks the complete GKM write set before any of the page's records are committed.
+func (self *ForwarderCommunity) prepareGkm(checked []*forwarderCommunityGkm) ([]byte, error) {
 	if len(checked) == 0 {
-		return nil
+		return nil, nil
 	}
 	held, err := self.args.Store.List(forwarderCommunityGkmPrefix)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	count, byteCount := len(held), int64(0)
 	sizes := map[string]int64{}
 	for _, entry := range held {
+		if entry.ByteCount < 0 {
+			return nil, fmt.Errorf("%w: a negative gkm record size", ErrForwarderCommunityRefused)
+		}
 		sizes[entry.Name] = entry.ByteCount
-		byteCount += entry.ByteCount
 	}
-	forms := [][]byte{}
+	heldSize, heldForms := sizes[forwarderCommunityFormsName]
+	delete(sizes, forwarderCommunityFormsName)
+	var forms [][]byte
 	for _, statement := range checked {
 		if statement.form {
 			forms = append(forms, statement.signed)
+		} else {
+			sizes[statement.name] = int64(len(statement.signed))
+		}
+	}
+	// Charge each statement in the resulting list, including when only a rotation or wrap changes. A replacement
+	// supersedes the previous record. Reserve space for the form length prefixes before packing the list.
+	remaining := self.settings.GkmMaxCount - len(sizes)
+	left := self.settings.GkmMaxByteCount
+	if remaining < len(forms) {
+		return nil, fmt.Errorf("%w: too many gkm statements", ErrForwarderCommunityRefused)
+	}
+	for name, size := range sizes {
+		if size == 0 {
+			// Some stores have no size for an existing record.
+			record, err := self.args.Store.Open(name)
+			if err != nil {
+				return nil, err
+			}
+			size, err = io.Copy(io.Discard, io.LimitReader(record, left))
+			if err == nil && size == left {
+				err = forwarderCommunityCheckEnd(record)
+			}
+			record.Close()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if size == 0 || size > left {
+			return nil, fmt.Errorf("%w: gkm record outside its byte bound", ErrForwarderCommunityRefused)
+		}
+		left -= size
+	}
+	if len(forms) == 0 {
+		if !heldForms {
+			return nil, nil
+		}
+		if heldSize > left {
+			return nil, fmt.Errorf("%w: the stored GroupForms exceed their byte bound", ErrForwarderCommunityRefused)
+		}
+		return nil, self.readForms(remaining, left, nil)
+	}
+	return forwarderCommunityEncodeList(forms, left)
+}
+
+// Confirms a record ended exactly at its byte bound, including the sealed reader's final check.
+func forwarderCommunityCheckEnd(record io.Reader) error {
+	var extra [1]byte
+	if n, err := io.ReadFull(record, extra[:]); n != 0 {
+		return fmt.Errorf("%w: gkm record exceeds its byte bound", ErrForwarderCommunityRefused)
+	} else if err != io.EOF {
+		return err
+	}
+	return nil
+}
+
+// Walks the length-prefixed GroupForms. A nil reply counts them without keeping a second page during intake.
+func (self *ForwarderCommunity) readForms(maxCount int, maxBytes int64, reply *protocol.GkmFormsReply) error {
+	if maxCount <= 0 || maxBytes <= 0 {
+		return fmt.Errorf("%w: no room for the stored GroupForms", ErrForwarderCommunityRefused)
+	}
+	record, err := self.args.Store.Open(forwarderCommunityFormsName)
+	if err != nil {
+		return err
+	}
+	defer record.Close()
+	limited := &io.LimitedReader{R: record, N: maxBytes}
+	reader := bufio.NewReader(limited)
+	for count := 0; ; count += 1 {
+		size, err := binary.ReadUvarint(reader)
+		if err == io.EOF && count != 0 {
+			if limited.N == 0 {
+				return forwarderCommunityCheckEnd(record)
+			}
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading the stored GroupForms: %w", err)
+		}
+		if count >= maxCount || size == 0 || size > uint64(limited.N)+uint64(reader.Buffered()) {
+			return fmt.Errorf("%w: the stored GroupForms exceed their bounds", ErrForwarderCommunityRefused)
+		}
+		if reply == nil {
+			if _, err := io.CopyN(io.Discard, reader, int64(size)); err != nil {
+				return fmt.Errorf("reading a stored GroupForm: %w", err)
+			}
 			continue
 		}
-		if size, found := sizes[statement.name]; found {
-			byteCount -= size
-		} else {
-			count += 1
+		if size > uint64(^uint(0)>>1) {
+			return fmt.Errorf("%w: the stored GroupForm cannot fit in memory", ErrForwarderCommunityRefused)
 		}
-		byteCount += int64(len(statement.signed))
-		sizes[statement.name] = int64(len(statement.signed))
-	}
-	if 0 < len(forms) {
-		formsBytes := forwarderCommunityEncodeList(forms)
-		byteCount += int64(len(formsBytes)) - sizes[forwarderCommunityFormsName]
-		if _, found := sizes[forwarderCommunityFormsName]; !found {
-			count += 1
+		data := make([]byte, int(size))
+		if _, err := io.ReadFull(reader, data); err != nil {
+			return fmt.Errorf("reading a stored GroupForm: %w", err)
 		}
-		if err := self.checkGkmBounds(count, byteCount); err != nil {
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(data, signed); err != nil {
 			return err
 		}
+		reply.Forms = append(reply.Forms, signed)
+	}
+}
+
+// Keeps the ordered forms in one record and each rotation and wrap under its listing.
+func (self *ForwarderCommunity) keepGkm(checked []*forwarderCommunityGkm, formsBytes []byte) error {
+	if len(formsBytes) != 0 {
 		if err := self.records.write(forwarderCommunityFormsName, formsBytes); err != nil {
 			return err
 		}
-	} else if err := self.checkGkmBounds(count, byteCount); err != nil {
-		return err
 	}
 	for _, statement := range checked {
 		if statement.form {
@@ -1072,94 +1263,30 @@ func (self *ForwarderCommunity) keepGkm(checked []*forwarderCommunityGkm) error 
 	return nil
 }
 
-// Refuses a gkm hand-off past its bounds.
-func (self *ForwarderCommunity) checkGkmBounds(count int, byteCount int64) error {
-	if self.settings.GkmMaxCount < count || self.settings.GkmMaxByteCount < byteCount {
-		return fmt.Errorf("%w: gkm statements past %d or %d bytes", ErrForwarderCommunityRefused, self.settings.GkmMaxCount, self.settings.GkmMaxByteCount)
+// Packs length-prefixed statements in one allocation after checking the complete record against its limit.
+func forwarderCommunityEncodeList(items [][]byte, limit int64) ([]byte, error) {
+	left := limit
+	for _, item := range items {
+		size := int64(len(item))
+		prefix := int64(protowire.SizeVarint(uint64(size)))
+		if left-size < prefix {
+			return nil, fmt.Errorf("%w: the GroupForms exceed their byte bound", ErrForwarderCommunityRefused)
+		}
+		left -= size + prefix
 	}
-	return nil
-}
-
-// Items, each length-prefixed.
-func forwarderCommunityEncodeList(items [][]byte) []byte {
-	data := []byte{}
+	if uint64(limit-left) > uint64(^uint(0)>>1) {
+		return nil, fmt.Errorf("%w: the GroupForms cannot fit in memory", ErrForwarderCommunityRefused)
+	}
+	data := make([]byte, 0, int(limit-left))
 	for _, item := range items {
 		data = binary.AppendUvarint(data, uint64(len(item)))
 		data = append(data, item...)
 	}
-	return data
+	return data, nil
 }
 
-// The items of forwarderCommunityEncodeList.
-func forwarderCommunityDecodeList(data []byte) ([][]byte, error) {
-	items := [][]byte{}
-	for 0 < len(data) {
-		length, read := binary.Uvarint(data)
-		if read <= 0 || uint64(len(data)-read) < length {
-			return nil, errors.New("a list record cut short")
-		}
-		items = append(items, data[read:read+int(length)])
-		data = data[read+int(length):]
-	}
-	return items, nil
-}
-
-// The page's paired frames held to their bounds: nil for a page that carries none, which changes nothing, and an empty
-// list for the one frame that says no device is paired.
-func (self *ForwarderCommunity) checkPaired(page [][]byte) ([]*ForwarderCommunityPairedFrame, error) {
-	if len(page) == 0 {
-		return nil, nil
-	}
-	if self.settings.PairedMaxCount < len(page) {
-		return nil, fmt.Errorf("%w: past %d paired devices", ErrForwarderCommunityRefused, self.settings.PairedMaxCount)
-	}
-	frames := make([]*ForwarderCommunityPairedFrame, 0, len(page))
-	seen := map[Id]bool{}
-	for _, data := range page {
-		frame, err := ParseForwarderCommunityPairedFrame(data)
-		if err != nil {
-			return nil, err
-		}
-		if frame.SidecarId == (Id{}) {
-			if len(page) != 1 {
-				return nil, fmt.Errorf("%w: a frame of no device beside others", ErrForwarderCommunityRefused)
-			}
-			return []*ForwarderCommunityPairedFrame{}, nil
-		}
-		if seen[frame.SidecarId] || self.settings.PairedRouteMaxCount < len(frame.Routes) {
-			return nil, fmt.Errorf("%w: a paired device twice, or past %d routes", ErrForwarderCommunityRefused, self.settings.PairedRouteMaxCount)
-		}
-		seen[frame.SidecarId] = true
-		frames = append(frames, frame)
-	}
-	return frames, nil
-}
-
-// Keeps the paired set, preserving the last answer of each device that did not answer this run.
-func (self *ForwarderCommunity) keepPaired(frames []*ForwarderCommunityPairedFrame) error {
-	data, err := self.records.read(forwarderCommunityPairedName)
-	held := map[Id]*ForwarderCommunityPairedFrame{}
-	for _, frame := range forwarderCommunityPairedFramesOf(data) {
-		held[frame.SidecarId] = frame
-	}
-	kept := [][]byte{}
-	for _, frame := range frames {
-		if !frame.Answered {
-			if last := held[frame.SidecarId]; last != nil {
-				kept = append(kept, last.Marshal())
-			}
-			continue
-		}
-		kept = append(kept, frame.Marshal())
-	}
-	encoded := forwarderCommunityEncodeList(kept)
-	if (err == nil || errors.Is(err, ErrSidecarStoreAbsent)) && bytes.Equal(data, encoded) {
-		return nil
-	}
-	return self.records.write(forwarderCommunityPairedName, encoded)
-}
-
-// Reads the tier and its paired answers together so a compile can record the answers it actually used.
+// Only an empty paired set is independently verified on the current device RPC.
+// Older sealed snapshots may contain unsigned routes; the compiler must ignore them.
 func (self *ForwarderCommunity) pairedSnapshot() (bool, []byte, error) {
 	if self == nil {
 		return false, nil, nil
@@ -1169,14 +1296,7 @@ func (self *ForwarderCommunity) pairedSnapshot() (bool, []byte, error) {
 	if err := self.loadWithLock(); err != nil {
 		return false, nil, err
 	}
-	if self.mode != forwarderCommunityModeOn {
-		return false, nil, nil
-	}
-	data, err := self.records.read(forwarderCommunityPairedName)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return true, nil, nil
-	}
-	return true, data, err
+	return self.mode == forwarderCommunityModeOn, nil, nil
 }
 
 // Hashes the paired input. An empty Community set has a digest so records written before this field recompile once.
@@ -1188,49 +1308,19 @@ func forwarderCommunityPairedDigest(community bool, data []byte) []byte {
 	return digest[:]
 }
 
-// The paired answers kept, in the order handed.
-func forwarderCommunityPairedFramesOf(data []byte) []*ForwarderCommunityPairedFrame {
-	items, err := forwarderCommunityDecodeList(data)
-	if err != nil {
-		return nil
-	}
-	frames := []*ForwarderCommunityPairedFrame{}
-	for _, item := range items {
-		if frame, err := ParseForwarderCommunityPairedFrame(item); err == nil && frame.SidecarId != (Id{}) && frame.Answered {
-			frames = append(frames, frame)
-		}
-	}
-	return frames
-}
-
-// Converts a stored snapshot into the paired reach inputs of the bridge compile.
-func forwarderCommunityPairedPeersOf(data []byte) []*BridgePairedPeer {
-	peers := []*BridgePairedPeer{}
-	for _, frame := range forwarderCommunityPairedFramesOf(data) {
-		peers = append(peers, &BridgePairedPeer{
-			SidecarId: frame.SidecarId, Address: frame.Address, Derivation: frame.Derivation, Routes: frame.Routes,
-		})
-	}
-	return peers
-}
-
-// The paired devices' answers the compile takes on Community (the file's paired row). None while the feed is off.
+// The RPC currently carries no transferable proof of a paired device's reach.
 func (self *ForwarderCommunity) PairedPeers() []*BridgePairedPeer {
-	community, data, err := self.pairedSnapshot()
-	if err != nil || !community {
-		return nil
-	}
-	return forwarderCommunityPairedPeersOf(data)
+	return nil
 }
 
-// Supplies the compile's Community inputs and returns the digest of the paired answers it used.
+// Selects the verified tier for the VPN compile and omits unverified paired routes.
 func (self *ForwarderCommunity) compileLocal(local *BridgeCompileLocal) ([]byte, error) {
 	community, data, err := self.pairedSnapshot()
 	if err != nil || !community {
 		return nil, err
 	}
 	local.Community = true
-	local.PairedPeers = forwarderCommunityPairedPeersOf(data)
+	local.PairedPeers = nil
 	return forwarderCommunityPairedDigest(community, data), nil
 }
 
@@ -1250,6 +1340,7 @@ type forwarderCommunityExchange struct {
 	total    int64
 }
 
+// Restores the received offset and declared length of one recorded answer.
 func (self *ForwarderCommunity) readExchange(name string) (*forwarderCommunityExchange, error) {
 	data, err := self.records.read(forwarderCommunityExchangePrefix + name)
 	if err != nil {
@@ -1261,6 +1352,7 @@ func (self *ForwarderCommunity) readExchange(name string) (*forwarderCommunityEx
 	return &forwarderCommunityExchange{received: int64(binary.BigEndian.Uint64(data[:8])), total: int64(binary.BigEndian.Uint64(data[8:]))}, nil
 }
 
+// Commits an answer's progress after its part has reached the store.
 func (self *ForwarderCommunity) writeExchange(name string, exchange *forwarderCommunityExchange) error {
 	data := binary.BigEndian.AppendUint64(nil, uint64(exchange.received))
 	data = binary.BigEndian.AppendUint64(data, uint64(exchange.total))
@@ -1287,8 +1379,12 @@ func (self *ForwarderCommunity) keepHeadFrame(frame *ForwarderCommunityHeadFrame
 	if frame.Key == ([sha256.Size]byte{}) {
 		return self.completeRecording(frame, recording)
 	}
-	if frame.Total < 0 || self.settings.HeadMaxByteCount < frame.Total || frame.Offset < 0 || frame.Total < frame.Offset+int64(len(frame.Data)) {
-		return fmt.Errorf("%w: a head answer past its bounds", ErrForwarderCommunityRefused)
+	if frame.Begin {
+		// A fresh read can ask for a different set of exchanges. None of the
+		// earlier read's answers can complete this one.
+		if err := self.dropRecording(recording); err != nil {
+			return err
+		}
 	}
 	name := forwarderCommunityExchangeName(recording, frame.Key)
 	exchange, err := self.readExchange(name)
@@ -1296,19 +1392,16 @@ func (self *ForwarderCommunity) keepHeadFrame(frame *ForwarderCommunityHeadFrame
 		return err
 	}
 	if frame.Offset == 0 {
-		// an answer (re)started: what an earlier hand-off kept of it goes, and a recording's bounds are held as it
-		// starts each answer
+		// Older roles begin with offset zero and no explicit start.
+		if err := self.args.Store.Remove(forwarderCommunityRecordingPrefix + recording); err != nil {
+			return err
+		}
 		parts, err := self.names(forwarderCommunityPartPrefix + name + "-")
 		if err != nil {
 			return err
 		}
 		for _, part := range parts {
 			if err := self.args.Store.Remove(part); err != nil {
-				return err
-			}
-		}
-		if exchange == nil {
-			if err := self.checkRecordingBounds(recording, frame.Total); err != nil {
 				return err
 			}
 		}
@@ -1327,35 +1420,86 @@ func (self *ForwarderCommunity) keepHeadFrame(frame *ForwarderCommunityHeadFrame
 	return self.writeExchange(name, exchange)
 }
 
-// Refuses a new answer that would take a recording past its bounds, and drops the recordings in flight before it, one
-// recording being handed at a time.
-func (self *ForwarderCommunity) checkRecordingBounds(recording string, total int64) error {
+// Validates all offsets, replacements, bounds and the final exchange count
+// against a private copy of the offsets. A later bad frame cannot leave an
+// earlier field of the same page installed.
+func (self *ForwarderCommunity) checkHeadFrames(frames []*ForwarderCommunityHeadFrame) error {
+	if len(frames) == 0 {
+		return nil
+	}
+	recording := forwarderCommunityRecordingName(frames[0].Base)
+	exchanges := map[string]*forwarderCommunityExchange{}
+	var total int64
+	if !frames[0].Begin {
+		names, err := self.names(forwarderCommunityExchangePrefix + recording + "-")
+		if err != nil {
+			return err
+		}
+		for _, key := range names {
+			name := strings.TrimPrefix(key, forwarderCommunityExchangePrefix)
+			exchange, err := self.readExchange(name)
+			if err != nil {
+				return err
+			}
+			if exchange.total < 0 || self.settings.HeadMaxByteCount-total < exchange.total {
+				return fmt.Errorf("%w: an invalid stored answer size", ErrForwarderCommunityRefused)
+			}
+			exchanges[name] = exchange
+			total += exchange.total
+		}
+	}
+	for _, frame := range frames {
+		if frame.ExchangeCount != 0 {
+			if len(exchanges) != frame.ExchangeCount {
+				return fmt.Errorf("%w: a wrong exchange count", ErrForwarderCommunityRefused)
+			}
+			for _, exchange := range exchanges {
+				if exchange.total != exchange.received {
+					return fmt.Errorf("%w: an unfinished answer", ErrForwarderCommunityRefused)
+				}
+			}
+			continue
+		}
+		name := forwarderCommunityExchangeName(recording, frame.Key)
+		exchange := exchanges[name]
+		if frame.Offset == 0 {
+			if exchange != nil {
+				total -= exchange.total
+			}
+			exchange = &forwarderCommunityExchange{total: frame.Total}
+			exchanges[name] = exchange
+			if len(exchanges) > self.settings.HeadExchangeMaxCount || frame.Total > self.settings.HeadMaxByteCount-total {
+				return fmt.Errorf("%w: a head's answers exceed the recording bounds", ErrForwarderCommunityRefused)
+			}
+			total += frame.Total
+		}
+		if exchange == nil || exchange.received != frame.Offset || exchange.total != frame.Total {
+			return fmt.Errorf("%w: a head answer's bytes out of order", ErrForwarderCommunityRefused)
+		}
+		exchange.received += int64(len(frame.Data))
+	}
+	return nil
+}
+
+// Keeps a single recording in progress alongside the completed ones.
+func (self *ForwarderCommunity) dropStaleRecordings(recording string) error {
 	names, err := self.names(forwarderCommunityExchangePrefix)
 	if err != nil {
 		return err
 	}
-	count, byteCount := 1, total
-	stale := map[string]bool{}
+	seen := map[string]bool{}
 	for _, name := range names {
-		exchangeName := strings.TrimPrefix(name, forwarderCommunityExchangePrefix)
-		if strings.HasPrefix(exchangeName, recording+"-") {
-			exchange, err := self.readExchange(exchangeName)
-			if err != nil {
-				return err
-			}
-			count, byteCount = count+1, byteCount+exchange.total
+		exchange := strings.TrimPrefix(name, forwarderCommunityExchangePrefix)
+		other := exchange[:max(0, strings.LastIndex(exchange, "-"))]
+		if other == recording || seen[other] {
 			continue
 		}
-		other := exchangeName[:max(0, strings.LastIndex(exchangeName, "-"))]
+		seen[other] = true
 		if _, err := self.records.read(forwarderCommunityRecordingPrefix + other); errors.Is(err, ErrSidecarStoreAbsent) {
-			stale[other] = true
-		}
-	}
-	if self.settings.HeadExchangeMaxCount < count || self.settings.HeadMaxByteCount < byteCount {
-		return fmt.Errorf("%w: a head's answers past %d or %d bytes", ErrForwarderCommunityRefused, self.settings.HeadExchangeMaxCount, self.settings.HeadMaxByteCount)
-	}
-	for other := range stale {
-		if err := self.dropRecording(other); err != nil {
+			if err := self.dropRecording(other); err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
 		}
 	}
@@ -1389,6 +1533,9 @@ func (self *ForwarderCommunity) completeRecording(frame *ForwarderCommunityHeadF
 	if err := self.records.write(forwarderCommunityRecordingPrefix+recording, data); err != nil {
 		return err
 	}
+	if self.rejectedRecording == recording {
+		self.rejectedRecording = ""
+	}
 	complete, err := self.names(forwarderCommunityRecordingPrefix)
 	if err != nil {
 		return err
@@ -1405,6 +1552,10 @@ func (self *ForwarderCommunity) completeRecording(frame *ForwarderCommunityHeadF
 
 // Removes a recording: its parts, its exchanges and its mark.
 func (self *ForwarderCommunity) dropRecording(recording string) error {
+	// A restart during cleanup must ask for the head again.
+	if err := self.args.Store.Remove(forwarderCommunityRecordingPrefix + recording); err != nil {
+		return err
+	}
 	for _, prefix := range []string{forwarderCommunityPartPrefix, forwarderCommunityExchangePrefix} {
 		names, err := self.names(prefix + recording + "-")
 		if err != nil {
@@ -1416,12 +1567,43 @@ func (self *ForwarderCommunity) dropRecording(recording string) error {
 			}
 		}
 	}
-	return self.args.Store.Remove(forwarderCommunityRecordingPrefix + recording)
+	return nil
+}
+
+// Identifies the recording a read starts under so a later failure cannot
+// invalidate a newer handoff.
+func (self *ForwarderCommunity) replayRevision() uint64 {
+	if self == nil {
+		return 0
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.recordingRevision
+}
+
+// Withdraws only the completion marker. The Forwarder's independently
+// verified head cache and its last compiled state are untouched.
+func (self *ForwarderCommunity) rejectRecording(base ForwarderCommunityBase, revision uint64) error {
+	if self == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.mode != forwarderCommunityModeOn || self.recordingRevision != revision {
+		return nil
+	}
+	self.rejectedRecording = forwarderCommunityRecordingName(base)
+	return self.args.Store.Remove(forwarderCommunityRecordingPrefix + self.rejectedRecording)
 }
 
 // The whole recording of base's head, false for none: one whose last frame came, of this very chain.
 func (self *ForwarderCommunity) recording(base ForwarderCommunityBase) (string, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	recording := forwarderCommunityRecordingName(base)
+	if self.mode != forwarderCommunityModeOn || self.rejectedRecording == recording {
+		return "", false
+	}
 	data, err := self.records.read(forwarderCommunityRecordingPrefix + recording)
 	if err != nil || len(data) != 8+sha256.Size+8 {
 		return "", false
@@ -1453,6 +1635,9 @@ func (self *ForwarderCommunity) TakeFor(forwarder *Forwarder, page *ForwarderCom
 // Where the component stands with forwarder (Standing at its tip), with the newest generation it holds.
 func (self *ForwarderCommunity) StandingOf(forwarder *Forwarder) *ForwarderCommunityStanding {
 	standing := self.Standing(forwarder.Status().Tip)
+	if !standing.Community {
+		return standing
+	}
 	for generation := uint64(1); generation <= uint64(self.settings.GkmMaxCount); generation += 1 {
 		if forwarder.RepoKeyAt(generation) == nil {
 			break
@@ -1465,14 +1650,15 @@ func (self *ForwarderCommunity) StandingOf(forwarder *Forwarder) *ForwarderCommu
 // Where the component stands (ForwarderCommunityStanding), tip being the Forwarder's newest stored entry.
 func (self *ForwarderCommunity) Standing(tip *bridge.AuthPin) *ForwarderCommunityStanding {
 	standing := &ForwarderCommunityStanding{PageByteCount: self.settings.ForwardingCommunityPageByteCount}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.loadWithLock() == nil {
-			standing.Community = self.mode == forwarderCommunityModeOn
-			standing.Hosted = self.mode == forwarderCommunityModeHosted
-		}
-	}()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.loadWithLock() == nil {
+		standing.Community = self.mode == forwarderCommunityModeOn
+		standing.Hosted = self.mode == forwarderCommunityModeHosted
+	}
+	if !standing.Community {
+		return standing
+	}
 	if tip != nil {
 		standing.Tip = proto.Clone(tip).(*bridge.AuthPin)
 	}
@@ -1489,6 +1675,9 @@ func (self *ForwarderCommunity) Standing(tip *bridge.AuthPin) *ForwarderCommunit
 	}
 	if names, err := self.names(forwarderCommunityRecordingPrefix); err == nil {
 		for _, name := range names {
+			if name == forwarderCommunityRecordingPrefix+self.rejectedRecording {
+				continue
+			}
 			data, err := self.records.read(name)
 			if err != nil || len(data) != 8+sha256.Size+8 {
 				continue
@@ -1514,9 +1703,19 @@ func forwarderCommunityLocalStore(err error) bool {
 
 // The Forwarder's projection reader over api's (the file's tier row).
 func (self *ForwarderCommunity) Projection(api ConfigProjectionReader) ConfigProjectionReader {
-	return &forwarderCommunityProjection{community: self, api: api}
+	projection := &forwarderCommunityProjection{community: self, api: api}
+	// A forwarding client also fetches admitted public keys by hash. Preserve
+	// that optional capability for the normal log verifier on every tier.
+	if fetcher, ok := api.(SigningKeyFetcher); ok {
+		return struct {
+			*forwarderCommunityProjection
+			SigningKeyFetcher
+		}{forwarderCommunityProjection: projection, SigningKeyFetcher: fetcher}
+	}
+	return projection
 }
 
+// Selects a log source from the forwarding client's own API response.
 type forwarderCommunityProjection struct {
 	community *ForwarderCommunity
 	api       ConfigProjectionReader
@@ -1526,19 +1725,29 @@ type forwarderCommunityProjection struct {
 // the feed's.
 func (self *forwarderCommunityProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	projection, err := self.api.ReadConfigProjection(ctx, after)
+	var apiError *SidecarApiError
 	switch {
 	case err == nil:
-		self.community.setMode(forwarderCommunityModeHosted)
+		if err := self.community.setMode(forwarderCommunityModeHosted); err != nil {
+			return nil, err
+		}
 		return projection, nil
 	case forwarderCommunityLocalStore(err):
-		self.community.setMode(forwarderCommunityModeOn)
-		return self.community.read(after)
-	case self.community.Community() && ctx.Err() == nil:
-		// a Community network's pages need no api: the role's are read as they stand
-		if self.community.log.V(1).Enabled() {
-			self.community.log.Infof("[forward]%s api did not answer the projection, so the Community feed is read: %v", self.community.args.NetworkId, err)
+		if err := self.community.setMode(forwarderCommunityModeOn); err != nil {
+			return nil, err
 		}
 		return self.community.read(after)
+	case errors.As(err, &apiError):
+		if apiError.Status == http.StatusUnauthorized || apiError.Status == http.StatusForbidden {
+			return nil, errors.Join(err, self.community.setMode(forwarderCommunityModeRefused))
+		}
+	case ctx.Err() == nil && self.community.Community():
+		var op *net.OpError
+		var dns *net.DNSError
+		if errors.Is(err, errSidecarApiNoTransport) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+			errors.As(err, &op) || errors.As(err, &dns) {
+			return self.community.read(after)
+		}
 	}
 	return nil, err
 }
@@ -1548,6 +1757,7 @@ func (self *ForwarderCommunity) Gkm(gkm ForwarderGkm) ForwarderGkm {
 	return &forwarderCommunityGkmReader{community: self, gkm: gkm}
 }
 
+// Reads the handed key statements while the API marks this network as Community.
 type forwarderCommunityGkmReader struct {
 	community *ForwarderCommunity
 	gkm       ForwarderGkm
@@ -1631,23 +1841,13 @@ func (self *forwarderCommunityGkmReader) Forms(ctx context.Context, repoId Id) (
 	if repoId != self.community.args.ConfigRepoId {
 		return reply, nil
 	}
-	data, err := self.community.records.read(forwarderCommunityFormsName)
+	settings := self.community.settings
+	err := self.community.readForms(settings.GkmMaxCount, settings.GkmMaxByteCount, reply)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return reply, nil
 	}
 	if err != nil {
 		return nil, err
-	}
-	items, err := forwarderCommunityDecodeList(data)
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range items {
-		signed := &bridge.Signed{}
-		if err := proto.Unmarshal(item, signed); err != nil {
-			return nil, err
-		}
-		reply.Forms = append(reply.Forms, signed)
 	}
 	return reply, nil
 }
@@ -1672,6 +1872,7 @@ func (self *ForwarderCommunity) Heads(api ConfigHeadReader, args *ForwardingConf
 	return &forwarderCommunityHeads{community: self, api: api, args: args}
 }
 
+// Serializes replays that share the forwarding reader's scratch records.
 type forwarderCommunityHeads struct {
 	community *ForwarderCommunity
 	api       ConfigHeadReader
@@ -1710,12 +1911,13 @@ func (self *forwarderCommunityHeads) ReadConfigHeadAtAnchor(ctx context.Context,
 		return nil, fmt.Errorf("%w: no head reader", ErrConfigHeadUnavailable)
 	}
 	base := ForwarderCommunityBase{Version: configVersion, Chain: [sha256.Size]byte(configHeadSha256)}
+	self.replayLock.Lock()
+	defer self.replayLock.Unlock()
+	revision := self.community.replayRevision()
 	recording, found := self.community.recording(base)
 	if !found {
 		return nil, fmt.Errorf("%w: the sidecar role has handed no head of the base at %d yet", ErrConfigHeadUnavailable, configVersion)
 	}
-	self.replayLock.Lock()
-	defer self.replayLock.Unlock()
 	store := &forwarderCommunityPrefixStore{store: self.community.args.Store, prefix: forwarderCommunityReplayPrefix}
 	// what an earlier replay kept of the ref goes, so this one asks what the role's fresh reader asked
 	if err := store.removeAll(forwardingConfigHeadsStorePrefix + "pins/"); err != nil {
@@ -1735,7 +1937,11 @@ func (self *forwarderCommunityHeads) ReadConfigHeadAtAnchor(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)
 	}
-	return reader.ReadConfigHeadAtAnchor(ctx, configVersion, configHeadSha256, anchor)
+	head, err := reader.ReadConfigHeadAtAnchor(ctx, configVersion, configHeadSha256, anchor)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrGkmKeyMissing) {
+		return nil, errors.Join(err, self.community.rejectRecording(base, revision))
+	}
+	return head, err
 }
 
 // A recording as the replaying reader's transport: each request answered 200 with the bytes the role's read was
@@ -1745,6 +1951,7 @@ type forwarderCommunityReplay struct {
 	recording string
 }
 
+// Serves a recorded response only when every byte of the exchange is present.
 func (self *forwarderCommunityReplay) RoundTrip(request *http.Request) (*http.Response, error) {
 	body, err := forwarderCommunityRequestBody(request, self.community.settings.RequestMaxByteCount)
 	if err != nil {
@@ -1780,6 +1987,7 @@ type forwarderCommunityPartsReader struct {
 	current io.ReadCloser
 }
 
+// Continues through the ordered parts of one answer until its end.
 func (self *forwarderCommunityPartsReader) Read(p []byte) (int, error) {
 	for {
 		if self.current == nil {
@@ -1805,6 +2013,7 @@ func (self *forwarderCommunityPartsReader) Read(p []byte) (int, error) {
 	}
 }
 
+// Releases the current part when a reader stops before the end.
 func (self *forwarderCommunityPartsReader) Close() error {
 	if self.current != nil {
 		err := self.current.Close()
@@ -1822,18 +2031,22 @@ type forwarderCommunityPrefixStore struct {
 
 var _ ForwarderStore = (*forwarderCommunityPrefixStore)(nil)
 
+// Opens a replay record under the reader's prefix.
 func (self *forwarderCommunityPrefixStore) Open(name string) (io.ReadCloser, error) {
 	return self.store.Open(self.prefix + name)
 }
 
+// Starts an atomic replacement in the replay store.
 func (self *forwarderCommunityPrefixStore) Create(name string) (SidecarStoreWriter, error) {
 	return self.store.Create(self.prefix + name)
 }
 
+// Removes one record of the replay.
 func (self *forwarderCommunityPrefixStore) Remove(name string) error {
 	return self.store.Remove(self.prefix + name)
 }
 
+// Lists records relative to the replay store.
 func (self *forwarderCommunityPrefixStore) List(prefix string) ([]SidecarStoreEntry, error) {
 	entries, err := self.store.List(self.prefix + prefix)
 	if err != nil {

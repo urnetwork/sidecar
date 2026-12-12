@@ -240,11 +240,7 @@ func (self *evsPushHistoryReader) readPage(ctx context.Context, repoId sidecar.I
 	if !errors.Is(err, ErrEvsRecordEvacuated) {
 		return logPage, err
 	}
-	pageBytes, err := self.locator.ReadLogPage(ctx, self.stores.Cluster, repoId, refId, page)
-	if err != nil {
-		return nil, err
-	}
-	return ParseLogPage(repoId, refId, page, pageBytes)
+	return self.pages.readPackedLogPage(ctx, self.locator, self.stores.Cluster, repoId, refId, page)
 }
 
 // The record at place: its batch, else the container pidx/ names.

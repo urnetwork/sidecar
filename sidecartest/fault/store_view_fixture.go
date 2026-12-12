@@ -202,9 +202,10 @@ func (self *StoreViewFixture) Check(ctx context.Context, view *StoreView) error 
 	return errors.Join(findings...)
 }
 
-// The seam key of an identity or forwarding key still held as an ed25519.PrivateKey; byte-identical to signing with key.
+// The seam key of an identity or forwarding key held as an ed25519.PrivateKey: the double key of key.Seed(), its
+// signatures deterministic; its PublicKey, not key's own, is the key a row hashes.
 func signingKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
-	seamKey, err := bridge.SigningKeyFromSeed(key.Seed())
+	seamKey, err := bridge.TestSigningKeyFromSeed(key.Seed())
 	if err != nil {
 		panic(err)
 	}

@@ -10,9 +10,11 @@
 //	decide   after the person's confirmation alone (SidecarActConfirmed: a Confirm method answered on /dev/tty, never
 //	         mcp or hook), an ApprovalDecision under purpose approval, a denial too, so the requester stops waiting:
 //	         channel device by the identity key, for another sidecar's request whose approvers name this device's
-//	         member; for this sidecar's own request channel presence by the presence check the caller passes (the
-//	         daemon's prompt, MCP-M3-09), never device, since §16.6's host table gives a daemon its own agents'
-//	         requests by presence or harness alone; then FileDecision in the request's log
+//	         member; for this sidecar's own request channel presence, never device, since §16.6's host table gives a
+//	         daemon its own agents' requests by presence or harness alone: the identity key's double signature with
+//	         the countersignature beside it of a presence key, over the decision's act of one, from the presence
+//	         check the caller passes (the daemon's prompt, MCP-M3-09; an app's signer), the presence key never
+//	         signing alone (D-MCP-43; owner decision 821's answer 2); then FileDecision in the request's log
 //	fields   requester_sidecar_id the request's, auth_pin the pin the device's state stands at, request_sha256 and
 //	         payload_sha256 over the stored bytes, not_after the request's, uses as below, evidence_sha256 empty (QD-261)
 //	uses     the count the request names (QD-1010; ApprovalRequest.uses, which the render shows): 1 for any action but
@@ -48,8 +50,8 @@
 //	         every event where they turned none off, never none (ErrApprovalSelected), and a selection on any other
 //	         kind is refused
 //
-// The pass approves nothing (§5.9): only a confirmed call reaches here. A presence check that fails, is refused or does
-// not verify against a live presence key this device registered for its member signs nothing.
+// The pass approves nothing (§5.9): only a confirmed call reaches here. A presence check that fails, is refused or whose
+// countersignature does not verify against a live presence key this device registered for its member signs nothing.
 //
 // Nothing here creates, derives or unwraps a key: Sidecar.Sign holds the identity key, a presence key never leaves
 // its authenticator, the opener derives a detail's key (Sidecar.OpenActionDetail, through EvsRepoKey.DeriveKey's
@@ -451,8 +453,8 @@ func (self *ApprovalApprover) find(ctx context.Context, approvalId Id) (*RecordP
 }
 
 // Signs and files a person's decision on the request approvalId, as the file header says. origin must be the
-// person's confirmation; check is the presence check this sidecar's own request takes, nil where the host holds no
-// presence key, which refuses an own request.
+// person's confirmation; check is the presence check this sidecar's own request takes, asked over the countersigned
+// bytes of the decision's act of one, nil where the host holds no presence key, which refuses an own request.
 func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decision *SidecarRequestDecision, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
@@ -538,7 +540,13 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	var signed *bridge.Signed
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
-		signed, err = approverPresenceSigned(authority, identity, own, body, check)
+		signed, err = self.sidecar.signPresenceCountersigned(
+			ApprovalPurpose,
+			bridge.SignedType_SIGNED_APPROVAL_DECISION,
+			body,
+			check,
+			approverPresenceKey(authority, identity, own),
+		)
 	} else {
 		signed, err = self.sidecar.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil)
 	}
@@ -553,42 +561,18 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	return err
 }
 
-// A presence decision over body: the check's evidence over §6.9's signed bytes, its key one this device registered
-// for its member and live at the state, verified by §16.6's per-use profile before anything is filed. Signs nothing
-// where the check fails, is refused or does not verify.
-func approverPresenceSigned(authority SidecarAuthority, identity *SidecarIdentity, own *AclSidecar, body []byte, check SidecarPresenceCheck) (*bridge.Signed, error) {
-	evidence, err := check(bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
-	}
-	if evidence == nil || len(evidence.GetKeyId()) == 0 || len(evidence.GetSignature()) == 0 {
-		return nil, fmt.Errorf("%w: no evidence", ErrSidecarActPresence)
-	}
-	var key *bridge.KeyRow
-	for _, liveKey := range authority.LiveKeys(identity.SidecarId) {
-		if bytes.Equal(liveKey.GetKeyId(), evidence.GetKeyId()) && bytes.Equal(liveKey.GetMemberId(), own.MemberId.Bytes()) {
-			key = liveKey
+// The presence keys a presence decision's countersignature may name: one this device registered for its member, live at
+// the state, as §16.6's presence channel takes a key registered to the approver, which this device's member is. nil for
+// a key_id no such key has.
+func approverPresenceKey(authority SidecarAuthority, identity *SidecarIdentity, own *AclSidecar) func(keyId []byte) *bridge.KeyRow {
+	return func(keyId []byte) *bridge.KeyRow {
+		for _, liveKey := range authority.LiveKeys(identity.SidecarId) {
+			if bytes.Equal(liveKey.GetKeyId(), keyId) && bytes.Equal(liveKey.GetMemberId(), own.MemberId.Bytes()) {
+				return liveKey
+			}
 		}
+		return nil
 	}
-	if key == nil {
-		return nil, fmt.Errorf("%w: no live presence key of this device's member has that key_id", ErrSidecarActPresence)
-	}
-	signed := &bridge.Signed{
-		Body:      bytes.Clone(body),
-		KeyId:     bytes.Clone(evidence.GetKeyId()),
-		Signature: bytes.Clone(evidence.GetSignature()),
-		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
-	}
-	if len(evidence.GetAuthenticatorData()) != 0 || len(evidence.GetClientDataJson()) != 0 {
-		signed.Webauthn = &bridge.WebAuthnEvidence{
-			AuthenticatorData: bytes.Clone(evidence.GetAuthenticatorData()),
-			ClientDataJson:    bytes.Clone(evidence.GetClientDataJson()),
-		}
-	}
-	if err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key, nil); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
-	}
-	return signed, nil
 }
 
 // Signs ApprovalCancel{approvalId} by the identity key and files it beside its request, in whichever of this device's

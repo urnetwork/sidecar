@@ -142,6 +142,18 @@ func TestAclGateApiSourceLocalStoreNeedsTheTierFact(t *testing.T) {
 	if _, err := source.Entries(ctx, networkId, &bridge.AuthPin{Version: 3}); !errors.Is(err, ErrAclGateLocalStore) {
 		t.Fatalf("Community's run: %v", err)
 	}
+
+	// the settings bound the 409's body: a marker cut short decodes to none, and its load fails
+	bounded := DefaultAclGateApiSettings()
+	bounded.RefusalMaxByteCount = 16
+	boundedSource, err := NewAclGateApiSource(server.URL, server.Client(), func() (string, error) { return "a test bearer", nil }, bounded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundedSource.CommunityTier = source.CommunityTier
+	if _, err := boundedSource.Genesis(ctx, networkId); err == nil || errors.Is(err, ErrAclGateLocalStore) {
+		t.Fatalf("a marker past the bound: %v", err)
+	}
 }
 
 // The direct source answers local only where LocalStore is set and says so, and fails the load where it errs; nil,

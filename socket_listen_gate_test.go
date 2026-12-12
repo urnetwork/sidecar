@@ -81,10 +81,6 @@ func newTestListenGateWorldWith(t *testing.T, settings *SidecarSocketSettings) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	counter, err := NewApprovalPresenceCounts(localStore)
-	if err != nil {
-		t.Fatal(err)
-	}
 	world := &testListenGateWorld{testBridgeFileWorld: fileWorld, approvals: newTestApprovalLog(), ledgerRows: ledgerRows, config: newTestGrantLandConfig(fileWorld)}
 	args := &ApprovalArgs{
 		SidecarId: fileWorld.hostId,
@@ -94,7 +90,6 @@ func newTestListenGateWorldWith(t *testing.T, settings *SidecarSocketSettings) *
 		States: func() (ApprovalStates, error) {
 			return NewConfigApprovalStates(fileWorld.net.log.State(), false, nil)
 		},
-		Counter:  counter,
 		Clock:    fileWorld.clock,
 		Settings: mcpSettings,
 		Spend:    DefaultSpendSettings(),

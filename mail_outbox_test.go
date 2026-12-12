@@ -11,7 +11,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"slices"
 	"strings"
@@ -86,7 +85,7 @@ func TestMailOutboxQueuesOnceUnderItsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) ed25519.PublicKey {
+	verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) []byte {
 		if sidecarId == signer.sidecarId {
 			return signer.publicKey()
 		}
@@ -102,7 +101,7 @@ func TestMailOutboxQueuesOnceUnderItsKey(t *testing.T) {
 		t.Fatalf("the verified entry %+v", message)
 	}
 	// another member's device verifies nothing
-	if _, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) ed25519.PublicKey { return newTestMailOutboxSigner(sidecarId).publicKey() }); err == nil {
+	if _, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) []byte { return newTestMailOutboxSigner(sidecarId).publicKey() }); err == nil {
 		t.Fatal("an entry verified under another key")
 	}
 }
@@ -465,7 +464,7 @@ func TestMailOutboxRunnerBackfillsALegacyReceiptBeforeRemoval(t *testing.T) {
 		t.Helper()
 		runner, err := NewSmtpOutboxRunner(&SmtpOutboxRunnerArgs{
 			Sender: &SmtpSender{}, Mailbox: newMailSmtpMailbox(store, nil, nil, nil, clock), Settings: DefaultSmtpSenderSettings(), Clock: clock,
-			Consented: func() bool { return true }, MemberDeviceKey: func(sidecarId Id) ed25519.PublicKey {
+			Consented: func() bool { return true }, MemberDeviceKey: func(sidecarId Id) []byte {
 				if sidecarId == signer.sidecarId {
 					return signer.publicKey()
 				}
@@ -638,7 +637,7 @@ func TestMailSubmitSelectsAndRechecksAVerifiedCustomFrom(t *testing.T) {
 	if file == nil {
 		t.Fatalf("custom From was not queued: %+v", result)
 	}
-	verified, err := VerifySmtpOutboxEntry(file, func(Id) ed25519.PublicKey { return signer.publicKey() })
+	verified, err := VerifySmtpOutboxEntry(file, func(Id) []byte { return signer.publicKey() })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +688,7 @@ func TestMailSendQueuesTheInternetPartAtTheOutbox(t *testing.T) {
 	if len(files) != 1 || file == nil {
 		t.Fatalf("%d entries", len(files))
 	}
-	verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) ed25519.PublicKey {
+	verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) []byte {
 		if sidecarId == world.device {
 			return signer.publicKey()
 		}

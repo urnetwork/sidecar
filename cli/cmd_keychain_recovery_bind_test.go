@@ -49,19 +49,19 @@ func testRecoveryBindCode(t *testing.T) (string, []byte, []byte) {
 		t.Fatal(err)
 	}
 	defer keys.Erase()
-	return strings.Join(words, " "), keys.Ed25519PublicKey(), keys.XwingPublicKey()
+	return strings.Join(words, " "), keys.SigningPublicKey(), keys.XwingPublicKey()
 }
 
-func checkTestRecoveryBinding(t *testing.T, target *testUrIslandRecoveryTarget, ed25519PublicKey []byte, xwingPublicKey []byte) {
+func checkTestRecoveryBinding(t *testing.T, target *testUrIslandRecoveryTarget, signingPublicKey []byte, xwingPublicKey []byte) {
 	t.Helper()
 	if len(target.bindings) != 1 {
 		t.Fatalf("%d bindings", len(target.bindings))
 	}
 	binding := target.bindings[0]
-	if !bytes.Equal(binding.Ed25519PublicKey, ed25519PublicKey) || !bytes.Equal(binding.XwingPublicKey, xwingPublicKey) {
+	if !bytes.Equal(binding.SigningPublicKey, signingPublicKey) || !bytes.Equal(binding.XwingPublicKey, xwingPublicKey) {
 		t.Fatal("the binding is not the typed code's")
 	}
-	if err := sidecar.VerifyRecoveryGenesisSig(binding.Ed25519PublicKey, target.networkId, target.genesisSha256, binding.GenesisSig); err != nil {
+	if err := sidecar.VerifyRecoveryGenesisSig(binding.SigningPublicKey, target.networkId, target.genesisSha256, binding.GenesisSig); err != nil {
 		t.Fatal(err)
 	}
 	if target.compromises[0] {
@@ -86,7 +86,7 @@ func TestKeychainRecoveryBindBindsTheTypedCode(t *testing.T) {
 	target := newTestIslandRecoveryTarget(true)
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	words, ed25519PublicKey, xwingPublicKey := testRecoveryBindCode(t)
+	words, signingPublicKey, xwingPublicKey := testRecoveryBindCode(t)
 
 	// with no terminal nothing is read or signed
 	if code := cli.main(context.Background(), []string{"ur", "keychain", "recovery-bind"}); code == urExitOk || len(target.bindings) != 0 {
@@ -104,7 +104,7 @@ func TestKeychainRecoveryBindBindsTheTypedCode(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "keychain", "recovery-bind"}); code != urExitOk {
 		t.Fatalf("exit %d: %q", code, stderr.String())
 	}
-	checkTestRecoveryBinding(t, target, ed25519PublicKey, xwingPublicKey)
+	checkTestRecoveryBinding(t, target, signingPublicKey, xwingPublicKey)
 	checkTestNoWordPrinted(t, words, stdout.String())
 	if strings.Contains(tty.written.String(), words) {
 		t.Error("the terminal echoed the code")
@@ -118,7 +118,7 @@ func TestLoginOffersIslandRecoveryBind(t *testing.T) {
 	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {}, nil
 	}
-	words, ed25519PublicKey, xwingPublicKey := testRecoveryBindCode(t)
+	words, signingPublicKey, xwingPublicKey := testRecoveryBindCode(t)
 
 	// a no binds nothing and says how to bind or draw one later
 	tty := &testTty{lines: []string{"n"}}
@@ -135,7 +135,7 @@ func TestLoginOffersIslandRecoveryBind(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "login"}); code != urExitOk {
 		t.Fatalf("a yes: exit %d: %q", code, stderr.String())
 	}
-	checkTestRecoveryBinding(t, target, ed25519PublicKey, xwingPublicKey)
+	checkTestRecoveryBinding(t, target, signingPublicKey, xwingPublicKey)
 	checkTestNoWordPrinted(t, words, stdout.String())
 }
 

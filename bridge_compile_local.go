@@ -81,11 +81,15 @@ type BridgeCompileLocal struct {
 	// Whether this device is on Community, its storage mode an island or the network store (Sidecar.StorageMode):
 	// PairedPeers are read under it alone, so on Pro and Team, false, the compile is as before whatever is handed.
 	Community bool
+	// The daemon has no tier evidence. Paired rows remain closed until the storage mode is established.
+	StorageModeUnverified bool
 	// On Community, each device this island is paired with, by its reach answer as the pairing route verified it
 	// (Sidecar.IslandPairReach), fetched off the compile path: the compile routes each at its derived address once
 	// that checks as a derivation of its bit-5-admitted id, and through the subnet routes it names
-	// (bridge_community_paired.go). None compiles as before, byte for byte.
+	// (bridge_community_paired.go). A paired address or subnet requires a checked answer.
 	PairedPeers []*BridgePairedPeer
+	// On Community, paired admissions refused locally before the person's revocation, or retired by a network store.
+	RefusedPairedPeers []Id
 	// Nil is DefaultBridgeCompileSettings.
 	Settings *BridgeCompileSettings
 }

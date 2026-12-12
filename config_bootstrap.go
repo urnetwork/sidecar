@@ -38,6 +38,9 @@
 //
 // A retry posts the same base 1 only where it signs the same genesis, head and push again, which this function does not
 // keep: a kill after base 1 leaves the device's own genesis at entry 0, so a retry with a new genesis answers Won false.
+// The identity key's double signature is hedged (§6.9; owner decision 821), so the same statement signed again has other
+// bytes: a caller that retries answers Sign with the Signed it kept of a statement signed before, as ur daemon's draft
+// does (sidecar_config_bootstrap.go).
 // A retry draws another block too, so a caller whose Prepare gives back a push it kept restores that push's block in
 // Initialize, or passes it in Files.
 //
@@ -65,7 +68,8 @@ import (
 type ConfigBootstrapArgs struct {
 	NetworkId     Id
 	OwnerMemberId Id
-	// This device, the owner's first and untagged, and its Ed25519 identity key.
+	// This device, the owner's first and untagged, and its identity key, which the Genesis carries whole and its owner's
+	// row by its hash (identity_key_sha256; D-TEAM-44), as an invite fragment, a pin and its safety number do.
 	SidecarId         Id
 	IdentityPublicKey []byte
 	Sign              ConfigSignFunction

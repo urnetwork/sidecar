@@ -74,7 +74,7 @@ func TestUrFetchExitLinkOpensToTheComputeExit(t *testing.T) {
 	selector := "sidecar:" + exitId.String()
 	exitLink := &bridge.BridgeRuleLink{
 		TargetClientId: exitClientId.Bytes(), TargetSidecarId: exitId.Bytes(),
-		TargetIdentityPublicKey: exitIdentityKey.PublicKey(), RuleId: bytes.Repeat([]byte{7}, 32), Weight: 1,
+		TargetIdentityKeySha256: sidecartest.SigningKeyHashOf(exitIdentityKey.PublicKey()), RuleId: bytes.Repeat([]byte{7}, 32), Weight: 1,
 	}
 	source := &testUrExitLinkSource{
 		links:    map[string][]*bridge.BridgeRuleLink{selector: {exitLink}},
@@ -256,7 +256,7 @@ func TestUrFetchExitSessionsLeaveByTheComputeExit(t *testing.T) {
 	source := &testUrExitLinkSource{
 		links: map[string][]*bridge.BridgeRuleLink{selector: {{
 			TargetClientId: exitClientId.Bytes(), TargetSidecarId: exitId.Bytes(),
-			TargetIdentityPublicKey: exitIdentityKey.PublicKey(), RuleId: bytes.Repeat([]byte{9}, 32), Weight: 1,
+			TargetIdentityKeySha256: sidecartest.SigningKeyHashOf(exitIdentityKey.PublicKey()), RuleId: bytes.Repeat([]byte{9}, 32), Weight: 1,
 		}}},
 		decision: device.PostureDecision{State: device.PostureEnforcingNoDocument, NetworkId: networkId.Bytes(), SidecarId: subjectId.Bytes()},
 	}

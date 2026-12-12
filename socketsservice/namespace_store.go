@@ -11,11 +11,13 @@
 //
 // Find. holder is required exactly on evs/store, and only a sidecar of the name's own network, never an edge, may
 // Find it. No dial check and no listener check run: the store's admission is the dial's authority, and the holder
-// admits by its own reading of its log. The kill set, the removed clients and the spent check stay. The pick names
-// the holder (SocketStorePickRequest.HolderSidecarId), so of several holders only the named one is picked, with no
-// backup, and the engine checks the picked lease's sidecar again, so a store that ignores the field fails closed with
-// no_listener. The ticket names evs/store with policy_version 0, no grant id and no grant expiry, and no {svc_} pair is
-// written, since neither end is an edge.
+// admits by its own reading of its log. The kill set, the removed clients and the spent check stay, the spent check
+// marking a spent network's tickets direct-only rather than refusing them: its device still reaches its store's
+// holder on a direct path alone, its dialer refusing a relayed one (§20.6; storage-plan-spent-direct-path, QD-1573).
+// The pick names the holder (SocketStorePickRequest.HolderSidecarId), so of several holders only the named one is
+// picked, with no backup, and the engine checks the picked lease's sidecar again, so a store that ignores the field
+// fails closed with no_listener. The ticket names evs/store with policy_version 0, no grant id and no grant expiry,
+// and no {svc_} pair is written, since neither end is an edge.
 //
 // Safe for concurrent use.
 

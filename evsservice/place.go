@@ -40,8 +40,11 @@ package evsservice
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -87,9 +90,16 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
-	deletion, ok := self.placeDeletion(request, facts)
+	migration, ok := placeMigration(request)
 	if !ok {
 		return
+	}
+	var deletion *EvsRepoDeletionFacts
+	if migration.id == (sidecar.Id{}) {
+		deletion, ok = self.placeDeletion(request, facts)
+		if !ok {
+			return
+		}
 	}
 	place, ok := self.placeRepo(request, facts)
 	if !ok {
@@ -102,7 +112,7 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		request.Unavailable(nil)
 		return
 	}
-	created, ok := self.createRepoObject(request, cluster, facts, deletion)
+	created, ok := self.createRepoObject(request, cluster, facts, deletion, migration)
 	if !ok {
 		return
 	}
@@ -237,7 +247,7 @@ func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, h
 // Step 3: repo/ on the placed cluster, keying, or with deletion deleted{its id, its entry's time, its signer} (see the
 // file header). The answer is the repo/ this call's own write created deleted, which leaves its 7-day start due, nil
 // for a keying create and for a retry that found repo/ standing; false once it has answered the refusal.
-func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.BlobCluster, facts *EvsRepoFacts, deletion *EvsRepoDeletionFacts) (*protocol.EvsRepoObject, bool) {
+func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.BlobCluster, facts *EvsRepoFacts, deletion *EvsRepoDeletionFacts, migration evsMigrationPlacement) (*protocol.EvsRepoObject, bool) {
 	repoId := request.RepoId
 	object := &protocol.EvsRepoObject{
 		RepoId:    repoId.Bytes(),
@@ -249,6 +259,21 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 	}
 	if facts.OwnerMemberId != (sidecar.Id{}) {
 		object.OwnerMemberId = facts.OwnerMemberId.Bytes()
+	}
+	isMigration := migration.id != (sidecar.Id{})
+	if isMigration {
+		// placed arriving under the migration (§11.12's Migration's place row): every route but the migration's
+		// refused until the activate row turns it active
+		object.State = protocol.EvsRepoState_EVS_REPO_ARRIVING
+		object.MigrationId = migration.id.Bytes()
+	}
+	switch {
+	case migration.whole:
+		// Reserve the protected state before any ordinary arrival writer can be admitted.
+		object.State = protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+	case len(migration.sourceGenesis) != 0:
+		object.State = protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
+		object.MigrationSourceGenesis = migration.sourceGenesis
 	}
 	var created *protocol.EvsRepoObject
 	if deletion != nil {
@@ -284,11 +309,40 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		held := read.Object
 		same = held.GetKind() == object.GetKind() && bytes.Equal(held.GetOwnerMemberId(), object.GetOwnerMemberId()) &&
 			(len(held.GetNetworkId()) == 0 || bytes.Equal(held.GetNetworkId(), object.GetNetworkId()))
+		switch {
+		case !same:
+			return false, true, nil
+		case migration.whole:
+			// Protected whole moves start in a new repo. A retry may find its own arrival already sealed.
+			return sidecar.EvsRepoWholeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()), true, nil
+		case len(migration.sourceGenesis) != 0:
+			same = sidecar.EvsRepoMergeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()) &&
+				bytes.Equal(held.GetMigrationSourceGenesis(), migration.sourceGenesis)
+			return same, true, nil
+		case sidecar.EvsRepoWholeArrival(held.GetState()):
+			return false, true, nil
+		}
+		isArrival := held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		if isMigration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
+			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
+			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
+			// leaves to the migration engine (§11.12's same-id row), never this place row
+			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
+				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, request.Now()))
+			if err != nil {
+				return false, true, err
+			}
+			same = arrived.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		}
 		return same, true, nil
 	}
 	settle := func() bool {
 		same, found, err := sameRepo()
+		var refusal *EvsRepoRefusal
 		switch {
+		case errors.As(err, &refusal):
+			request.RefuseRepo(refusal)
+			return false
 		case err != nil && errors.Is(err, sidecar.ErrEvsRepoInvalid):
 			self.alarm("repo_invalid", "repo %s: repo/ breaks its shape", sidecar.EvsKeyId(repoId))
 		case err != nil:
@@ -362,4 +416,43 @@ func (self *EvsEngine) admitCreate(request *EvsRequest, clusterId string, object
 func (self *EvsEngine) alarm(kind string, format string, args ...any) {
 	self.metrics.alarms.Add(1, kind)
 	self.log.Errorf("[evs] alarm "+kind+": "+format, args...)
+}
+
+// The arrival state and authority bound by the destination's first placement.
+type evsMigrationPlacement struct {
+	id            sidecar.Id
+	sourceGenesis []byte
+	whole         bool
+}
+
+// Ordinary placement takes a hex id. Hidden arrivals use merge-<id> or whole-<id>, which earlier servers refuse
+// before placing anything. Only a cross-log placement names a source Genesis.
+func placeMigration(request *EvsRequest) (evsMigrationPlacement, bool) {
+	query := request.Http.URL.Query()
+	values, present := query["migration"]
+	genesis, hasGenesis := query["source_genesis"]
+	if !present && !hasGenesis {
+		return evsMigrationPlacement{}, true
+	}
+	refuse := func() (evsMigrationPlacement, bool) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return evsMigrationPlacement{}, false
+	}
+	if len(values) != 1 {
+		return refuse()
+	}
+	idText, merge := strings.CutPrefix(values[0], "merge-")
+	idText, whole := strings.CutPrefix(idText, "whole-")
+	id, err := parseEvsHexId(idText)
+	if err != nil || id == (sidecar.Id{}) || merge != hasGenesis || merge && (whole || len(genesis) != 1) {
+		return refuse()
+	}
+	placement := evsMigrationPlacement{id: id, whole: whole}
+	if merge {
+		placement.sourceGenesis, err = hex.DecodeString(genesis[0])
+		if err != nil || len(placement.sourceGenesis) != sha256.Size {
+			return refuse()
+		}
+	}
+	return placement, true
 }

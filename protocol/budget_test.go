@@ -248,8 +248,9 @@ func TestBoundsReachAFieldAddedLater(t *testing.T) {
 		{
 			path:    "protocol/socket.proto",
 			message: "SocketTicket",
-			field:   testNewField("extra", 17, bytesKind),
-			want:    "SocketTicket.extra has no stated width",
+			// past direct_only, the newest field (QD-1573)
+			field: testNewField("extra", 18, bytesKind),
+			want:  "SocketTicket.extra has no stated width",
 		},
 		{
 			path:    "protocol/socket.proto",

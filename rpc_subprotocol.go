@@ -42,6 +42,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"reflect"
@@ -170,7 +171,7 @@ type Subprotocol struct {
 	admissions SubprotocolAdmissions
 	// D-PROTO-25's predicate and the restricted peers' first-use pins (rpc_restricted.go)
 	restrictedSessions func() bool
-	restrictedPins     *restrictedIdentityPins
+	restrictedPins     *firstUseIdentityPins
 	// core's live raise of the secure floor, 0 for none (QD-032)
 	raisedSecureFloor atomic.Uint32
 	// mutating handlers' answers (rpc_idempotency.go)
@@ -328,6 +329,9 @@ func ApplySidecarClientSettings(clientSettings *connect.ClientSettings) {
 	clientSettings.EncryptionSettings.Mode = connect.EncryptionModeRequired
 	clientSettings.EncryptionSettings.ExposeVerifiedPeerClientKey = true
 	clientSettings.EncryptionSettings.GateReceiveOnSignedIdentity = true
+	// sessions on X25519MLKEM768 alone (C24; §6.9, D-PROTO-29): a peer without it gets no session, which Required
+	// reports as UNAVAILABLE (ENCRYPTION)
+	clientSettings.EncryptionSettings.KeyExchangeGroups = []tls.CurveID{tls.X25519MLKEM768}
 	clientSettings.DefaultTransferOpts.ForceStream = false
 	// a Service-mode source reaches this client on id 21842 alone, and nothing else of it, IP included,
 	// gets in (C9; stream_edge.go); connect names no id, so the owner lists its own
@@ -691,10 +695,11 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 // dispatched borrowing it.
 func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 	defer item.release(&self.stats)
-	whole, err := self.reassembler.offer(Id(item.sourceId), item.envelope())
+	whole, err := self.reassembler.offerBounded(Id(item.sourceId), item.envelope(), self.reassemblyBoundOf(item))
 	if err != nil {
-		// a body over a cap answers RESOURCE_EXHAUSTED at its first chunk; anything else that broke a
-		// group is dropped, and the reassembler counted it
+		// a request's body over a cap answers RESOURCE_EXHAUSTED at its first chunk, and a Hello past
+		// HelloMaxBodyByteCount TOO_LARGE (§6.5); anything else that broke a group is dropped, and the
+		// reassembler counted it
 		if code, ok := envelopeErrorCode(err); ok && item.answerable() {
 			self.offerReply(refusalReply(item.sourceId, item.transferKey, item.requestId, item.streamId, code))
 		}
@@ -727,6 +732,56 @@ func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 	testHookBarrier("rpc.dispatch.before", barrierKey)
 	self.dispatch(message)
 	testHookBarrier("rpc.dispatch.after", barrierKey)
+}
+
+// What bounds the body item starts or extends (§6.5). A solicited HeadCheckProof uses the proof's wire limit.
+// A Hello or HelloResult is held to HelloMaxBodyByteCount, and from a peer with no verified Hello to one partial body of each at
+// a time, for HelloPartialTimeout from its first chunk. Each source's groups are its own, so no two peers share one.
+// An unchunked envelope needs no bound.
+func (self *Subprotocol) reassemblyBoundOf(item *subprotocolInbound) reassemblyBound {
+	if !item.hasChunk || item.sourceId == connect.ControlId {
+		return reassemblyBound{}
+	}
+	response := item.flags&EnvelopeFlagResponse != 0
+	switch protocol.MessageType(item.messageType) {
+	case protocol.MessageType_HELLO:
+		if response {
+			return reassemblyBound{}
+		}
+	case protocol.MessageType_HELLO_RESULT:
+		if !response {
+			return reassemblyBound{}
+		}
+	case protocol.MessageType_HEAD_CHECK_PROOF:
+		if item.chunkIndex != 0 {
+			return reassemblyBound{}
+		}
+		self.stateLock.Lock()
+		expecting := self.expectingHeadCheckProofWithLock(item)
+		self.stateLock.Unlock()
+		if expecting {
+			return reassemblyBound{maxBodyByteCount: self.settings.headCheckMaxProofBodyByteCount(), headCheckProof: true}
+		}
+		return reassemblyBound{}
+	default:
+		return reassemblyBound{}
+	}
+	bound := reassemblyBound{maxBodyByteCount: self.settings.HelloMaxBodyByteCount}
+	if !self.peerVerified(item.sourceId) {
+		bound.holdTimeout = self.settings.HelloPartialTimeout
+		bound.solitary = true
+	}
+	return bound
+}
+
+// Whether this chunk answers a pending proof request to the same peer. The caller holds stateLock.
+func (self *Subprotocol) expectingHeadCheckProofWithLock(item *subprotocolInbound) bool {
+	if !item.hasChunk || protocol.MessageType(item.messageType) != protocol.MessageType_HEAD_CHECK_PROOF ||
+		item.flags&(EnvelopeFlagResponse|EnvelopeFlagError|EnvelopeFlagNoReply) != EnvelopeFlagResponse {
+		return false
+	}
+	pending := self.pendingRequests[rpcPendingKey{peerId: item.sourceId, requestId: item.requestId}]
+	return pending != nil && pending.resultType == protocol.MessageType_HEAD_CHECK_PROOF
 }
 
 // Routes one complete envelope: a response to the response dispatch, a Ping to its Pong, a request to

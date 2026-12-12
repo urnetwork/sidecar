@@ -115,7 +115,7 @@ func TestACompromiseRebindShrinksWithTheIdentityUnchanged(t *testing.T) {
 	}
 	next := testConfigRecovery(member, "m next")
 	rebound := net.mustPost(laptop, bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{
-		Header: net.header(), MemberId: member.Bytes(), PrevSha256: key.sha256(), Ed25519PublicKeySha256: next.sha256(),
+		Header: net.header(), MemberId: member.Bytes(), PrevSha256: key.sha256(), SigningKeySha256: next.sha256(),
 		Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE,
 	})
 	state := net.log.State()

@@ -75,21 +75,26 @@ func (self *testSocketListenersSource) storeQuery() *socketListenersQuery {
 	return &socketListenersQuery{networkId: self.networkId, name: SocketStoreName}
 }
 
-// A listener of the network: its sidecar, client, identity key and a binding api lists for it.
+// A listener of the network: its sidecar, client, identity key (a seam key, decision 821) and a binding api lists for
+// it.
 type testSocketListenersListener struct {
 	networkId   Id
 	sidecarId   Id
 	clientId    Id
-	identityKey ed25519.PrivateKey
+	identityKey *bridge.SigningSeamKey
 }
 
 // A listener whose current binding api lists.
 func (self *testSocketListenersSource) newListener(t *testing.T) *testSocketListenersListener {
 	t.Helper()
 	listener := &testSocketListenersListener{networkId: self.networkId, sidecarId: NewId(), clientId: NewId()}
-	identitySeed := bytes.Repeat([]byte{byte(len(self.records) + 1)}, ed25519.SeedSize)
+	identitySeed := bytes.Repeat([]byte{byte(len(self.records) + 1)}, bridge.SigningSeedByteCount)
 	clientSeed := bytes.Repeat([]byte{byte(len(self.records) + 101)}, ed25519.SeedSize)
-	listener.identityKey = ed25519.NewKeyFromSeed(identitySeed)
+	identityKey, err := bridge.SigningKeyFromSeed(identitySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.identityKey = identityKey
 	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
 		NetworkId:  self.networkId,
 		SidecarId:  listener.sidecarId,
@@ -102,8 +107,8 @@ func (self *testSocketListenersSource) newListener(t *testing.T) *testSocketList
 	}
 	self.records[listener.sidecarId] = &SidecarIdentityRecord{
 		SidecarId:         listener.sidecarId,
-		IdentityPublicKey: listener.identityKey.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: listener.identityKey.PublicKey(),
+		IdentityAlg:       "mldsa65-ed25519",
 		Status:            "active",
 		Binding:           binding,
 	}
@@ -144,7 +149,7 @@ func testSocketListenersId(id Id) *connect.Id {
 	return &value
 }
 
-func testSocketListenersSign(t *testing.T, key ed25519.PrivateKey, claim *protocol.SocketRegistrationClaim) []byte {
+func testSocketListenersSign(t *testing.T, key *bridge.SigningSeamKey, claim *protocol.SocketRegistrationClaim) []byte {
 	t.Helper()
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(claim)
 	if err != nil {
@@ -152,7 +157,7 @@ func testSocketListenersSign(t *testing.T, key ed25519.PrivateKey, claim *protoc
 	}
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(key, bridge.SignedBytes(SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Signature: key.Sign(SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 	})
 	if err != nil {
@@ -191,7 +196,7 @@ func TestListSocketListenersFollowsEveryPageAndChecksEachClaim(t *testing.T) {
 	}
 	first := listeners.Listeners[0]
 	if first.SidecarId != holder.sidecarId || first.ListenerClientId != holder.clientId || first.AppMode != SocketStoreAppModeNetwork ||
-		!bytes.Equal(first.StoreGenesis, genesis) || !bytes.Equal(first.IdentityPublicKey, holder.identityKey.Public().(ed25519.PublicKey)) {
+		!bytes.Equal(first.StoreGenesis, genesis) || !bytes.Equal(first.IdentityPublicKey, holder.identityKey.PublicKey()) {
 		t.Fatalf("the holder's entry %+v", first)
 	}
 	if len(source.args) != 2 || source.args[0].Name != SocketStoreName || len(source.args[0].NameToken) != 0 || source.args[1].Cursor != "page-2" {
@@ -259,7 +264,7 @@ func TestListSocketListenersDropsWhatDoesNotVerify(t *testing.T) {
 	unknown := &testSocketListenersListener{networkId: source.networkId, sidecarId: NewId(), clientId: NewId(), identityKey: honest.identityKey}
 	// api's record names another key than its binding's
 	swapped := source.newListener(t)
-	source.records[swapped.sidecarId].IdentityPublicKey = other.identityKey.Public().(ed25519.PublicKey)
+	source.records[swapped.sidecarId].IdentityPublicKey = other.identityKey.PublicKey()
 	source.pages[""] = &SocketListenersResult{Listeners: []*SocketListenersEntry{
 		signedByOther,
 		otherName,

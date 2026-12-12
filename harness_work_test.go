@@ -1208,9 +1208,9 @@ func harnessWorkPeer(t *testing.T, sidecarId Id, origin *HarnessOrigin) (*Harnes
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x55}, ed25519.SeedSize))
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x55}, bridge.SigningSeedByteCount))
 	signed := testHarnessSignAttachOrigin(t, statement, key, HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN)
-	header, err := VerifyHarnessAttachOrigin(signed, key.Public().(ed25519.PublicKey), expect)
+	header, err := VerifyHarnessAttachOrigin(signed, testIdentityPublicKey(key), expect)
 	if err != nil {
 		t.Fatal(err)
 	}

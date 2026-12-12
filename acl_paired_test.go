@@ -158,8 +158,8 @@ func TestPairedDeviceIsForReachAlone(t *testing.T) {
 }
 
 // Bit 5's shape: an untagged, non-ephemeral device, bit 5 alone, no not_after, one Owner's device's signature; a
-// member's consented device, an admin's, a tagged, ephemeral, read_only or invited one, and a paired designation are
-// refused, by every verifier alike.
+// member's consented device, an admin's, a tagged, ephemeral, read_only or invited one, and a designation of a paired
+// device for anything but the store are refused, by every verifier alike.
 func TestPairedAdmissionShape(t *testing.T) {
 	net := newTestConfigNet(t)
 	member, first := net.consentedMember("m")
@@ -184,7 +184,71 @@ func TestPairedAdmissionShape(t *testing.T) {
 	}
 	paired := net.admitPaired("paired laptop")
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(paired, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false), ErrConfigRule)
-	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(paired), ErrConfigRule)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(paired, protocol.IndexerScope_INDEXER_SCOPE_MEMBER, false), ErrConfigRule)
+	memberScope := net.storeIndexerSet(paired)
+	memberScope.Scope = protocol.IndexerScope_INDEXER_SCOPE_MEMBER
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, memberScope, ErrConfigRule)
+	net.everyVerifierAgrees()
+}
+
+// Indexers' "a member device it is paired with" (D-TEAM-35; §11.13.1's designate row): an Owner's app designates the
+// daemon its island admits with bit 5 as the store indexer, by every verifier alike, its services standing beside the
+// store; the designation retires every pairing of the island, the daemon's own bit-5 admission included, so it holds
+// the store's ciphertext with no evs right, leaf or signature, and no device pairs meanwhile; its retirement restores
+// reach.
+func TestIndexerStoreNamesThePairedDaemon(t *testing.T) {
+	net := newTestConfigNet(t)
+	daemon := net.admitPaired("paired daemon")
+	phone := net.admitPaired("paired phone")
+	configRepoId := testConfigId("config repo")
+	now := func() time.Time { return time.UnixMilli(net.timeMs) }
+	dial := func(from testConfigDevice) AclDecision {
+		rules, err := NewAclState(testPairedAclRows(), net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules.MayDial(AclSidecarSubject(from.sidecarId), AclSidecarSubject(net.owner.sidecarId), now())
+	}
+	if !dial(daemon).Allowed || !dial(phone).Allowed {
+		t.Fatal("no reach before the designation")
+	}
+
+	designation := net.indexerSet(daemon, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false)
+	designation.Store = true
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, designation)
+	at := net.n
+	state := net.log.State()
+	store, ok := state.StoreIndexer()
+	if !ok || store.SidecarId != daemon.sidecarId || store.At != at || !store.Store || len(store.SealedServices) == 0 {
+		t.Fatalf("the store indexer: %+v, %v", store, ok)
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !acl.StoreIndexerStands() {
+		t.Fatal("the store indexer does not stand")
+	}
+	for name, device := range map[string]testConfigDevice{"the daemon": daemon, "the phone": phone} {
+		if decision := dial(device); decision.Allowed || decision.Reason != AclReasonUnadmitted {
+			t.Errorf("%s's dial past the designation: %+v", name, decision)
+		}
+	}
+	if access := acl.EvsAccess(AclSidecarSubject(daemon.sidecarId), configRepoId, AclTokenAudienceEvs, now()); access.Allowed || access.Rights != 0 {
+		t.Errorf("the store indexer's evs right: %+v", access)
+	}
+	if _, live := state.LeafRank(daemon.sidecarId); live || configRowSigner(state.SidecarRow(daemon.sidecarId)) {
+		t.Error("the designation made the paired daemon a leaf or a signer")
+	}
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("a later pairing", net.ownerMemberId), nil, false, 0, configCapabilityPaired), ErrConfigRule)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(daemon, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true))
+	if store, ok := net.log.State().StoreIndexer(); ok {
+		t.Errorf("past the retirement: %+v", store)
+	}
+	if !dial(daemon).Allowed || !dial(phone).Allowed {
+		t.Error("no reach once the designation retires")
+	}
 	net.everyVerifierAgrees()
 }
 

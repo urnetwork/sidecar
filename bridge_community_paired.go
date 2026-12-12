@@ -155,9 +155,11 @@ type bridgePairedCandidate struct {
 	admittedAt uint64
 }
 
-// The island as ledger holds it at blocks, for networkId: its addresses, live and tombstones, and the subnet routes it
-// holds, a withdrawn one while it drains, a pending one, whose body is not open, making every paired prefix wait.
-func newBridgePairedIsland(networkId Id, blocks []bridgePrefix, ledger *BridgeLedger, routeMaxCount int) *bridgePairedIsland {
+// The island's verified address holders and effective local subnets. A pending local body makes each paired prefix
+// wait until its range can be checked.
+func newBridgePairedIsland(state *ConfigState, blocks []bridgePrefix, ledger *BridgeLedger, routeMaxCount int,
+	ruleInForce func(*BridgeLedgerRule) (bool, int64, int64)) *bridgePairedIsland {
+	networkId := state.NetworkId()
 	derived, _ := bridgePrefixOf(CommunityBridgeBlock(networkId))
 	island := &bridgePairedIsland{
 		networkId:     networkId,
@@ -184,12 +186,15 @@ func newBridgePairedIsland(networkId Id, blocks []bridgePrefix, ledger *BridgeLe
 	slices.SortFunc(island.holders, byHostBits)
 	for _, rule := range ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
 		switch {
+		case configRowPaired(state.SidecarRow(rule.Owner)):
+			continue
 		case rule.Pending:
 			island.waiting = true
 			continue
-		case rule.Void || rule.Route == nil || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET:
+		case rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET:
 			continue
-		case rule.Withdrawn != nil && rule.Withdrawn.Mode != bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN:
+		}
+		if inForce, _, _ := ruleInForce(rule); !inForce {
 			continue
 		}
 		for _, wirePrefix := range rule.Route.GetPrefixes() {
@@ -279,19 +284,21 @@ func bridgePairedValue(prefix netip.Prefix) bridgePrefix {
 	return bridgePrefix{address: bridgePairedBits(prefix.Addr()), length: uint32(prefix.Bits())}
 }
 
+// Whether two reach answers would give the compiler the same input.
+func sameBridgePairedPeer(a, b *BridgePairedPeer) bool {
+	return a.SidecarId == b.SidecarId && a.Address == b.Address && a.Derivation == b.Derivation && slices.Equal(a.Routes, b.Routes)
+}
+
 // The answers a host handed, each once, in sidecar order: an id handed twice with two answers is ambiguous, so its
 // answers are left out and it is named among conflicted; nil ones are dropped.
 func bridgePairedAnswers(peers []*BridgePairedPeer) (answers []*BridgePairedPeer, conflicted []Id) {
 	sorted := slices.DeleteFunc(slices.Clone(peers), func(peer *BridgePairedPeer) bool { return peer == nil })
 	slices.SortStableFunc(sorted, func(a *BridgePairedPeer, b *BridgePairedPeer) int { return a.SidecarId.Cmp(b.SidecarId) })
-	equal := func(a *BridgePairedPeer, b *BridgePairedPeer) bool {
-		return a.Address == b.Address && a.Derivation == b.Derivation && slices.Equal(a.Routes, b.Routes)
-	}
 	for i := 0; i < len(sorted); {
 		j := i + 1
 		agree := true
 		for ; j < len(sorted) && sorted[j].SidecarId == sorted[i].SidecarId; j += 1 {
-			agree = agree && equal(sorted[i], sorted[j])
+			agree = agree && sameBridgePairedPeer(sorted[i], sorted[j])
 		}
 		if agree {
 			answers = append(answers, sorted[i])
@@ -414,14 +421,15 @@ func (self *bridgePairedIsland) check(candidates []bridgePairedCandidate) []*Bri
 	return routes
 }
 
-// A copy of the ledger that also holds each address, as §17.4's claim row has a reader hold a paired device's address
-// as its reach answer states it, beside every claim of its own store: what the compile's addresses and names read from
-// then on, the device's address being the one its answer states where this island holds another for it. The ledger
-// itself stays as it was built. Each must be free in it or the device's own, as the paired check's meet leaves them.
-func (self *BridgeLedger) withPairedAddresses(addresses []*BridgeLedgerAddress) *BridgeLedger {
+// The compiler's ledger projects checked paired /32s into its address lookups for routes and names. Signed local
+// claims continue to reserve their slots for the meeting check, and a paired peer's routed address comes from reach.
+func (self *BridgeLedger) withPairedAddresses(claims []Id, addresses []*BridgeLedgerAddress) *BridgeLedger {
 	held := *self
 	held.bySidecar = maps.Clone(self.bySidecar)
 	held.byHostBits = maps.Clone(self.byHostBits)
+	for _, sidecarId := range claims {
+		delete(held.bySidecar, sidecarId)
+	}
 	for _, address := range addresses {
 		if held.byHostBits[address.HostBits] == nil && address.HostBits < bridgeUpperHostBits {
 			held.lowerCount += 1
@@ -452,14 +460,35 @@ var bridgePairedDropAlarms = []struct {
 	{reason: SidecarBridgeAlarmBlockConflict, drop: BridgePairedDropEarlier, detail: "%d of a paired device's routes are an earlier pairing's: dropped, the earlier kept"},
 }
 
-// Step 2's paired devices (the file's comment): on Community, each answer local.PairedPeers hands for a sidecar the
-// pass reached that the rows admit with bit 5, checked in pairing order; the alarms of what is refused, dropped or met;
-// each routed address held by the compile's ledger from here on; and each routed prefix on its reach. On Pro and Team,
-// or with no answer, it does nothing, so the compile is as before; nor does S, denied, which routes nothing.
+// Projects paired addresses and routes. A bit-5 claim is never a route on its own, even when the tier is unknown. On
+// Community the check reads the island's signed claims before projecting the peer's checked address.
 func (self *bridgeCompiler) pairedPass() {
-	if !self.local.Community || len(self.local.PairedPeers) == 0 || self.selfDenied {
+	if !self.local.Community && !self.local.StorageModeUnverified {
 		return
 	}
+	var claims []Id
+	for _, reach := range self.reach {
+		if configRowPaired(reach.row) && self.ledger.Address(reach.sidecarId) != nil {
+			claims = append(claims, reach.sidecarId)
+		}
+	}
+	var addresses []*BridgeLedgerAddress
+	if self.local.Community && len(self.local.PairedPeers) != 0 && !self.selfDenied {
+		addresses = self.checkPairedReach()
+	}
+	if len(claims) != 0 || len(addresses) != 0 {
+		self.ledger = self.ledger.withPairedAddresses(claims, addresses)
+	}
+}
+
+// Whether this device must take a bit-5 peer's link information from island reach.
+func (self *bridgeCompiler) pairedReachOnly(row *bridge.SidecarRow) bool {
+	return (self.local.Community || self.local.StorageModeUnverified) && configRowPaired(row)
+}
+
+// Checks the standing paired peers' answers in pairing order, records each accepted subnet and reports refusals,
+// drops and meetings. The returned addresses have cleared the derivation and meeting checks.
+func (self *bridgeCompiler) checkPairedReach() []*BridgeLedgerAddress {
 	answers, conflicted := bridgePairedAnswers(self.local.PairedPeers)
 	for _, sidecarId := range conflicted {
 		self.alarm(SidecarBridgeAlarmStateUnverified, 0, sidecarId, "a paired device's reach answers disagree: none is taken")
@@ -469,9 +498,9 @@ func (self *bridgeCompiler) pairedPass() {
 	})
 	candidates := bridgePairedCandidates(self.state, self.acl, reached, self.t)
 	if len(candidates) == 0 {
-		return
+		return nil
 	}
-	island := newBridgePairedIsland(self.state.NetworkId(), self.blocks, self.ledger, self.settings.PairedRouteMaxCount)
+	island := newBridgePairedIsland(self.state, self.blocks, self.ledger, self.settings.PairedRouteMaxCount, self.ruleInForce)
 	if 0 < len(self.blocks) && !island.routable {
 		self.alarm(SidecarBridgeAlarmBlockConflict, 0, Id{}, "the island's block is not the network's derived one: no paired device is routed")
 	}
@@ -490,9 +519,7 @@ func (self *bridgeCompiler) pairedPass() {
 			held = append(held, &BridgeLedgerAddress{SidecarId: route.SidecarId, HostBits: bridgePairedBits(route.Address) & 0xffff})
 		}
 	}
-	if 0 < len(held) {
-		self.ledger = self.ledger.withPairedAddresses(held)
-	}
+	return held
 }
 
 // The alarms of one paired answer: its refusal, its meeting, and its dropped prefixes by reason, with their count.

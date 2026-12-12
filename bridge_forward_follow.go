@@ -478,8 +478,11 @@ func (self *Forwarder) follow() error {
 		digest := forwarderCommunityPairedDigest(community, data)
 		pairedChanged = err == nil && !bytes.Equal(self.compiled.CommunityPairedDigest, digest)
 	}
+	// The ledger can first discover a sealed address's generation after the compile's GKM lookup. When
+	// the role hands key material later, retry that wait through the usual verifier and compile schedule.
+	gkmWanted := self.args.Community.takeGkmHint() && len(self.wantedGenerations) != 0
 	decision := self.readDecision()
-	compileWanted := decision.State == BridgeSinkPending || 0 < decision.WaitingCount || pairedChanged
+	compileWanted := decision.State == BridgeSinkPending || 0 < decision.WaitingCount || pairedChanged || gkmWanted
 	if 0 < through && !decision.Fork && compileWanted {
 		self.wantCompileAt(startedAt)
 	}

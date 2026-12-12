@@ -77,6 +77,12 @@
 // past base 1 takes the same lock; a joining device's join at its unconfirmed state meets invalid_scope while api's
 // gate lags its admission, and the follower's reads of the config heads, which it needs to stand, take that lock.
 //
+// A store a device holds is reached through the endpoint SetStoreEndpoint swaps in, with no token (owner decision
+// 816). Where its holder is another device that cannot be reached, the transport's dial answers
+// *EvsHolderOfflineError (EVS_HOLDER_OFFLINE; storage_current_remote.go), which a call hands on as it hands any
+// transport error on: unchanged under its route, never retried here and never read as an answer of gkm's, so its
+// callers take gkm as unreachable (KF7) and may read the holder and since when from it (errors.As).
+//
 // Safe for concurrent use.
 
 package sidecar
@@ -97,6 +103,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -502,6 +509,10 @@ type gkmCall struct {
 	scopes gkmCallScopes
 	// The body: a message's bytes, a Signed's, or none.
 	body []byte
+	// A reopenable snapshot object for a whole-store migration.
+	rawBody *evsRawBody
+	// An optional smaller cap on the bytes the reply may hold.
+	replyMaxByteCount int64
 	// Whether a 429 or 503 goes again (reads only).
 	retry bool
 }
@@ -673,36 +684,85 @@ func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) 
 	if err != nil {
 		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: a request that does not build", call.route)
 	}
-	if call.body != nil {
+	var raw *evsRawAttempt
+	if call.rawBody != nil && call.rawBody.byteCount == 0 {
+		request.Body = http.NoBody
+		request.GetBody = func() (io.ReadCloser, error) { return http.NoBody, nil }
+		request.Header.Set("Content-Type", gkmHttpContentType)
+	} else if call.rawBody != nil {
+		raw = &evsRawAttempt{body: call.rawBody}
+		defer raw.close()
+		reader, err := raw.open()
+		if err != nil {
+			return 0, nil, grantedScopes, fmt.Errorf("gkm %s: opening the migration object: %w", call.route, err)
+		}
+		request.Body, request.ContentLength, request.GetBody = reader, call.rawBody.byteCount, raw.open
+		request.Header.Set("Content-Type", gkmHttpContentType)
+	} else if call.body != nil {
 		request.Header.Set("Content-Type", gkmHttpContentType)
 	}
 	if !endpoint.peerAuthenticated {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	response, err := endpoint.transport.RoundTrip(request)
+	if raw != nil {
+		if failure := raw.failed(); failure != nil {
+			if response != nil {
+				response.Body.Close()
+			}
+			return 0, nil, grantedScopes, fmt.Errorf("gkm %s: reading the migration object: %w", call.route, failure)
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, nil, grantedScopes, ctx.Err()
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
-		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: %w", call.route, err)
+		return 0, nil, grantedScopes, fmt.Errorf("gkm %s: %w", call.route, storeTransportFailure{error: err})
 	}
 	defer response.Body.Close()
 	if gkmStatusIsNoAnswer(response.StatusCode) {
 		// the lb's answer: nothing of its body is read, so an error page past the bound or cut short changes nothing
 		return 0, nil, grantedScopes, gkmErrorOfAnswer(call.route, response.StatusCode, response.Header, nil)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, self.settings.ReplyMaxByteCount+1))
-	if err != nil {
-		return 0, nil, grantedScopes, fmt.Errorf("%w: %s: the answer was cut short", ErrGkmReplyInvalid, call.route)
+	limit := self.settings.ReplyMaxByteCount
+	if call.replyMaxByteCount > 0 {
+		limit = min(limit, call.replyMaxByteCount)
 	}
-	if self.settings.ReplyMaxByteCount < int64(len(body)) {
-		return 0, nil, grantedScopes, fmt.Errorf("%w: %s: an answer past %d bytes", ErrGkmReplyInvalid, call.route, self.settings.ReplyMaxByteCount)
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if limit < int64(len(body)) {
+		return 0, nil, grantedScopes, fmt.Errorf("%w: %s: an answer past %d bytes", ErrGkmReplyInvalid, call.route, limit)
+	}
+	if err != nil {
+		replyErr := fmt.Errorf("%w: %s: the answer was cut short", ErrGkmReplyInvalid, call.route)
+		switch response.StatusCode {
+		case http.StatusOK, http.StatusCreated, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			return 0, nil, grantedScopes, storeTransportFailure{error: replyErr, cause: err}
+		}
+		return 0, nil, grantedScopes, replyErr
 	}
 	if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusCreated {
 		return response.StatusCode, body, grantedScopes, nil
 	}
 	return 0, nil, grantedScopes, gkmErrorOfAnswer(call.route, response.StatusCode, response.Header, body)
+}
+
+// Streams a single GKM object from a held source snapshot into an arriving repo.
+func (self *GkmApi) uploadMigrationObject(ctx context.Context, migrationId Id, repoId Id, key string, byteCount int64, digest []byte, open func() (io.ReadCloser, error)) error {
+	if migrationId == (Id{}) || byteCount < 0 || len(digest) != gkmDigestByteCount || open == nil {
+		return fmt.Errorf("%w: an invalid migration object", ErrGkmMalformed)
+	}
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleAdmin)
+	if err != nil {
+		return err
+	}
+	query := url.Values{"migration": {gkmUrlId(migrationId)}, "stream_key": {key}, "sha256": {hex.EncodeToString(digest)}}
+	_, _, err = self.do(ctx, &gkmCall{
+		route: "POST /gkm/repos/{repo_id}/migrate", method: http.MethodPost,
+		path: "/gkm/repos/" + gkmUrlId(repoId) + "/migrate?" + query.Encode(), scopes: scopes,
+		rawBody: &evsRawBody{byteCount: byteCount, open: open},
+	})
+	return err
 }
 
 // Whether an answer of status is the lb's and none of gkm's: a 502 or a 504 (QD-876). gkm answers neither on any
@@ -982,7 +1042,7 @@ func (self *GkmApi) Group(ctx context.Context, repoId Id, groupId Id) (*protocol
 		return nil, err
 	}
 	reply := &protocol.GkmGroupReply{}
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}", method: http.MethodGet, path: gkmGroupPath(groupId, ""), scopes: scopes, retry: true}
+	call := &gkmCall{route: "GET /gkm/groups/{group_id}", method: http.MethodGet, path: gkmGroupPath(groupId, ""), scopes: scopes, retry: true, replyMaxByteCount: self.settings.GroupReplyMaxByteCount}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
@@ -997,6 +1057,49 @@ func (self *GkmApi) Forms(ctx context.Context, repoId Id) (*protocol.GkmFormsRep
 	}
 	reply := &protocol.GkmFormsReply{}
 	call := &gkmCall{route: "GET /gkm/repos/{repo_id}/forms", method: http.MethodGet, path: "/gkm/repos/" + gkmUrlId(repoId) + "/forms", scopes: scopes, retry: true}
+	if err := self.callMessage(ctx, call, reply); err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
+// Reads only the last form on the ordinary forms route. Historical objects may exceed
+// the current signed-statement limit. An empty list means the repo has no group.
+func (self *GkmApi) LatestGroupForm(ctx context.Context, repoId Id) (*bridge.Signed, error) {
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
+	if err != nil {
+		return nil, err
+	}
+	call := &gkmCall{
+		route: "GET /gkm/repos/{repo_id}/forms", method: http.MethodGet,
+		path: "/gkm/repos/" + gkmUrlId(repoId) + "/forms?latest=1", scopes: scopes,
+		replyMaxByteCount: self.settings.GroupReplyMaxByteCount, retry: true,
+	}
+	_, raw, err := self.do(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	// Forms and generations both encode repeated Signed as field one. Reject extra
+	// entries before allocating a second, including if a server ignored the query.
+	forms, err := decodeGkmSignedPage(raw, 1)
+	if err != nil || len(forms) == 0 {
+		return nil, err
+	}
+	return forms[0], nil
+}
+
+// Reads the newest stored GroupForm from the frozen source without the ordinary forms cache.
+func (self *GkmApi) LatestMigrationForm(ctx context.Context, repoId Id) (*bridge.Signed, error) {
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
+	if err != nil {
+		return nil, err
+	}
+	reply := &bridge.Signed{}
+	call := &gkmCall{
+		route: "GET /gkm/repos/{repo_id}/forms/latest", method: http.MethodGet,
+		path: "/gkm/repos/" + gkmUrlId(repoId) + "/forms/latest", scopes: scopes,
+		replyMaxByteCount: self.settings.MovedLadderReplyMaxByteCount, retry: true,
+	}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
@@ -1065,17 +1168,84 @@ func (self *GkmApi) CommitEpoch(ctx context.Context, repoId Id, groupId Id, epoc
 
 // GET /gkm/groups/<id>/gen?since=: the Signed GenRotates after a generation, in order, up to gkm's bound.
 func (self *GkmApi) Generations(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	return self.generations(ctx, repoId, groupId, since, 0, 0)
+}
+
+// Signed generations for one bounded page of a moved ladder.
+func (self *GkmApi) MovedLadderPage(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	count, limit := self.settings.LadderBatchCount, self.settings.MovedLadderReplyMaxByteCount
+	if count <= 0 || limit <= 0 {
+		return nil, fmt.Errorf("%w: the moved ladder page needs positive reply bounds", errInvalidSettings)
+	}
+	return self.generations(ctx, repoId, groupId, since, count, limit)
+}
+
+// The generation listing, with the caller's optional reply bounds.
+func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, since uint64, count int, limit int64) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
 	if err != nil {
 		return nil, err
 	}
 	reply := &protocol.GkmGenerationsReply{}
 	path := gkmGroupPath(groupId, "/gen?since="+strconv.FormatUint(since, 10))
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}/gen", method: http.MethodGet, path: path, scopes: scopes, retry: true}
+	if count > 0 {
+		path += "&limit=" + strconv.Itoa(count)
+	}
+	call := &gkmCall{
+		route: "GET /gkm/groups/{group_id}/gen", method: http.MethodGet, path: path,
+		scopes: scopes, replyMaxByteCount: limit, retry: true,
+	}
+	if count > 0 {
+		_, raw, err := self.do(ctx, call)
+		if err != nil {
+			return nil, err
+		}
+		return decodeGkmMovedPage(raw, count)
+	}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
 	return reply, nil
+}
+
+// Decodes at most count signed records, checking the count before allocating the next one.
+func decodeGkmMovedPage(raw []byte, count int) (*protocol.GkmGenerationsReply, error) {
+	items, err := decodeGkmSignedPage(raw, count)
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.GkmGenerationsReply{Generations: items}, nil
+}
+
+// Both GkmFormsReply and GkmGenerationsReply use a repeated Signed field one.
+func decodeGkmSignedPage(raw []byte, count int) ([]*bridge.Signed, error) {
+	var items []*bridge.Signed
+	for len(raw) != 0 {
+		field, wire, tagBytes := protowire.ConsumeTag(raw)
+		if tagBytes < 0 {
+			return nil, ErrGkmReplyInvalid
+		}
+		raw = raw[tagBytes:]
+		if field != 1 {
+			valueBytes := protowire.ConsumeFieldValue(field, wire, raw)
+			if valueBytes < 0 {
+				return nil, ErrGkmReplyInvalid
+			}
+			raw = raw[valueBytes:]
+			continue
+		}
+		if wire != protowire.BytesType || count <= len(items) {
+			return nil, ErrGkmReplyInvalid
+		}
+		body, valueBytes := protowire.ConsumeBytes(raw)
+		signed := &bridge.Signed{}
+		if valueBytes < 0 || proto.Unmarshal(body, signed) != nil {
+			return nil, ErrGkmReplyInvalid
+		}
+		items = append(items, signed)
+		raw = raw[valueBytes:]
+	}
+	return items, nil
 }
 
 // POST /gkm/groups/<id>/gen/<g>: the claim of generation g, a Signed GenRotate, where alone a generation exists
@@ -1142,22 +1312,33 @@ func gkmUrlCommitmentPrefix(commitment []byte) (string, error) {
 // POST /gkm/groups/<id>/wraps/<g>/<c8>: 1 to 256 Signed deliveries of generation g, staged or late, answered one
 // result each, in order (QD-066).
 func (self *GkmApi) UploadWraps(ctx context.Context, repoId Id, groupId Id, generation uint64, commitment []byte, batch *protocol.GkmWrapBatch) (*protocol.GkmWrapBatchReply, error) {
-	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/wraps/{g}/{c8}", "/wraps/", groupId, generation, commitment, batch, len(batch.GetDeliveries()))
+	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/wraps/{g}/{c8}", "/wraps/", groupId, generation, commitment, batch, len(batch.GetDeliveries()), nil)
 }
 
 // POST /gkm/groups/<id>/recovery-wraps/<g>/<c8>: a rotator's RecoveryWraps of generation g, answered as UploadWraps
 // is, a 412's winner being the stored ciphertext.
 func (self *GkmApi) UploadRecoveryWraps(ctx context.Context, repoId Id, groupId Id, generation uint64, commitment []byte, batch *protocol.GkmRecoveryWrapBatch) (*protocol.GkmWrapBatchReply, error) {
-	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}", "/recovery-wraps/", groupId, generation, commitment, batch, len(batch.GetItems()))
+	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}", "/recovery-wraps/", groupId, generation, commitment, batch, len(batch.GetItems()), nil)
+}
+
+// The migration form signer's recovery wraps of the verified carried generation.
+func (self *GkmApi) UploadMovedRecoveryWraps(ctx context.Context, repoId Id, groupId Id, migrationId Id, generation uint64, commitment []byte, batch *protocol.GkmRecoveryWrapBatch) (*protocol.GkmWrapBatchReply, error) {
+	return self.uploadBatch(ctx, repoId, "POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}", "/recovery-wraps/", groupId, generation, commitment, batch, len(batch.GetItems()), &migrationId)
 }
 
 // One batch upload, its reply held to one result per item.
-func (self *GkmApi) uploadBatch(ctx context.Context, repoId Id, route string, segment string, groupId Id, generation uint64, commitment []byte, batch proto.Message, itemCount int) (*protocol.GkmWrapBatchReply, error) {
+func (self *GkmApi) uploadBatch(ctx context.Context, repoId Id, route string, segment string, groupId Id, generation uint64, commitment []byte, batch proto.Message, itemCount int, migrationId *Id) (*protocol.GkmWrapBatchReply, error) {
 	c8, err := gkmUrlCommitmentPrefix(commitment)
 	if err != nil {
 		return nil, err
 	}
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
+	role := GkmScopeRoleRead
+	path := gkmGroupPath(groupId, segment+strconv.FormatUint(generation, 10)+"/"+c8)
+	if migrationId != nil {
+		role = GkmScopeRoleAdmin
+		path += "?migration=" + gkmUrlId(*migrationId)
+	}
+	scopes, err := self.scopesFor(&repoId, role)
 	if err != nil {
 		return nil, err
 	}
@@ -1165,7 +1346,6 @@ func (self *GkmApi) uploadBatch(ctx context.Context, repoId Id, route string, se
 	if err != nil {
 		return nil, err
 	}
-	path := gkmGroupPath(groupId, segment+strconv.FormatUint(generation, 10)+"/"+c8)
 	reply := &protocol.GkmWrapBatchReply{}
 	if err := self.callMessage(ctx, &gkmCall{route: route, method: http.MethodPost, path: path, scopes: scopes, body: body}, reply); err != nil {
 		return nil, err

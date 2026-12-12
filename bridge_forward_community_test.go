@@ -5,8 +5,8 @@
 // on the root's fakes. api's local_store marker turns the feed on; a narrowing waits for the role's next run while the
 // Pro twin's applies with none, and the Pro twin takes no page; a forged page is refused whole, and a forged statement
 // that chains is the judge's to refuse; the gkm handed opens only what verifies; a head is replayed from the role's
-// recording through the same evs read, and a tampered answer withholds it; the paired answers reach the compile on
-// Community alone; and the hand-off of a long log streams (the working-set probe, in a child process of its own).
+// recording through the same evs read, and a tampered answer withholds it; unsigned paired answers stay closed;
+// and the hand-off of a long log streams (the working-set probe, in a child process of its own).
 
 package sidecar
 
@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,20 +25,24 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // api's answer to F's projection read on a Community network: its 409 local_store marker, counted.
 type testForwarderLocalStoreApi struct {
 	reads atomic.Int64
+	err   error
 }
 
 func (self *testForwarderLocalStoreApi) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	self.reads.Add(1)
+	if self.err != nil {
+		return nil, self.err
+	}
 	return nil, &SidecarApiError{Route: "GET /network/config/projection", Status: http.StatusConflict, Code: forwarderCommunityLocalStoreCode}
 }
 
@@ -158,6 +163,11 @@ func testForwarderCommunityWholePage(t *testing.T, world *testForwarderWorld) *F
 // its own position and no compile.
 func TestForwarderCommunityNarrowingAppliesAtTheRolesNextRun(t *testing.T) {
 	world := newTestForwarderWorld(t)
+	world.rotate(world.recipient())
+	world.bind(world.peer)
+	// Keep the two sealed addresses on separate pages regardless of signature sizes. The first compile that
+	// sees an address asks for generation 1, and the next waits for the role's GKM handoff.
+	world.projection.pageCount = int(world.net.n) - 1
 	api := &testForwarderLocalStoreApi{}
 	community := newTestForwarderCommunity(t, world, api)
 	forwarder, net := community.forwarder, world.net
@@ -172,6 +182,16 @@ func TestForwarderCommunityNarrowingAppliesAtTheRolesNextRun(t *testing.T) {
 
 	if count := community.run(); count != int(net.n) {
 		t.Fatalf("the first run handed %d of %d entries", count, net.n)
+	}
+	standing := community.feed.StandingOf(forwarder)
+	count, err := forwardingCommunityHandGkm(context.Background(), world.gkm, net.log.State(), func() Id { return world.groupId },
+		[][]byte{world.delegationId}, standing.NewestGeneration, community.feed.Settings().GkmMaxCount, community.pageByteCount, standing.PageByteCount, community.send)
+	if err != nil || count != 2 {
+		t.Fatalf("the first run handed %d GKM statements: %v", count, err)
+	}
+	world.advance(forwarder, world.settings.CompileRetryInterval)
+	if targets, inForce := forwarder.LinkTargets(); !inForce || !slices.Equal(targets, []Id{world.peer.sidecarId}) || forwarder.RepoKeyAt(1) == nil {
+		t.Fatalf("before narrowing: links %v in force %t, status %+v", targets, inForce, forwarder.Status())
 	}
 	tip := net.n
 	status := forwarder.Status()
@@ -200,8 +220,8 @@ func TestForwarderCommunityNarrowingAppliesAtTheRolesNextRun(t *testing.T) {
 	if count := community.run(); count != 1 {
 		t.Fatalf("the next run handed %d entries", count)
 	}
-	if events := world.events.list(); events[len(events)-1] != fmt.Sprint("deltas ", revoked) {
-		t.Fatalf("the next run's calls: %v", testForwarderCommunityEventsSince(world, from))
+	if events := testForwarderCommunityEventsSince(world, from); !slices.Equal(events, []string{fmt.Sprint("deltas ", revoked)}) {
+		t.Fatalf("the next run's calls: %v", events)
 	}
 	if status := forwarder.Status(); status.Tip.GetVersion() != revoked || status.Decision.Pin.GetVersion() != revoked || status.CompileCount != compiles {
 		t.Fatalf("after the next run: %+v", status)
@@ -211,9 +231,19 @@ func TestForwarderCommunityNarrowingAppliesAtTheRolesNextRun(t *testing.T) {
 	net.consentedMember("joined between runs")
 	opened := net.n
 	world.publish()
-	community.run()
-	if events := world.events.list(); events[len(events)-1] != fmt.Sprintf("state %d of %d entries", opened, opened) {
-		t.Fatalf("the opening's calls: %v", testForwarderCommunityEventsSince(world, from))
+	from = len(world.events.list())
+	if count := community.run(); count != int(opened-revoked) {
+		t.Fatalf("the opening handed %d of %d entries", count, opened-revoked)
+	}
+	if events := testForwarderCommunityEventsSince(world, from); len(events) == 0 || events[len(events)-1] != fmt.Sprintf("state %d of %d entries", opened, opened) {
+		t.Fatalf("the opening's calls: %v", events)
+	}
+	if status := forwarder.Status(); status.CompileCount <= compiles || !proto.Equal(status.CompiledPin, net.log.State().Pin()) ||
+		!proto.Equal(status.Decision.StatePin, status.CompiledPin) {
+		t.Fatalf("the opening's state: %+v", status)
+	}
+	if targets, inForce := forwarder.LinkTargets(); !inForce || slices.Contains(targets, world.peer.sidecarId) {
+		t.Fatalf("after the opening: links %v in force %t", targets, inForce)
 	}
 
 	// a restarted component follows on from what it stored, and api is still read for the tier
@@ -320,6 +350,20 @@ func TestForwarderCommunityRefusesAForgedPageWhole(t *testing.T) {
 	refuse("rows no base names", &ForwarderCommunityPage{SignedGenesis: honest.SignedGenesis, Entries: honest.Entries, Rows: append(slices.Clone(honest.Rows), []byte("rows of no base"))})
 	refuse("a gkm statement of another kind", &ForwarderCommunityPage{Gkm: [][]byte{testConfigMarshal(t, &bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE)})}})
 	refuse("a head frame naming no base", &ForwarderCommunityPage{Heads: [][]byte{(&ForwarderCommunityHeadFrame{Data: []byte("answer")}).Marshal()}})
+	// The first answer and the log are valid. A malformed end or offset
+	// later in the page must refuse all of its fields before persistence.
+	base := ForwarderCommunityBase{Version: 1, Chain: [sha256.Size]byte{1}}
+	key := [sha256.Size]byte{2}
+	begin := (&ForwarderCommunityHeadFrame{Base: base, Begin: true, Key: key, Total: 3, Data: []byte("a")}).Marshal()
+	for _, last := range []ForwarderCommunityHeadFrame{
+		{Base: base, ExchangeCount: 1},
+		{Base: base, ExchangeCount: 2},
+		{Base: base, Key: key, Offset: 2, Total: 3, Data: []byte("c")},
+	} {
+		mixed := *honest
+		mixed.Heads = [][]byte{begin, last.Marshal()}
+		refuse("a later frame contradicts the first", &mixed)
+	}
 	twice := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9"}).Marshal()
 	refuse("a paired device twice", &ForwarderCommunityPage{Paired: [][]byte{twice, twice}})
 	if forwarder.Status().Tip != nil || world.stateCount() != 0 {
@@ -365,6 +409,92 @@ func TestForwarderCommunityRefusesAForgedPageWhole(t *testing.T) {
 	}
 }
 
+// A run whose whole log compiles before its GKM page arrives. Neither the generation nor its delivery moves
+// the config pin. The sealed addresses still have to open when the component retries that generation.
+func TestForwarderCommunityGkmCompletesAtAnUnchangedPin(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.rotate(world.recipient())
+	community := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{})
+	forwarder, net := community.forwarder, world.net
+	community.pageByteCount = community.feed.Settings().ForwardingCommunityPageByteCount
+	if count := community.run(); count != int(net.n) {
+		t.Fatalf("the first run handed %d of %d entries", count, net.n)
+	}
+	before := forwarder.Status()
+	if before.CompileCount != 1 || !proto.Equal(before.CompiledPin, net.log.State().Pin()) ||
+		!slices.Equal(testForwarderGenerationWaits(before), []uint64{1}) || forwarder.RepoKeyAt(1) != nil {
+		t.Fatalf("before the GKM page: %+v", before)
+	}
+	if targets, inForce := forwarder.LinkTargets(); !inForce || slices.Contains(targets, world.peer.sidecarId) {
+		t.Fatalf("before the GKM page: links %v in force %t", targets, inForce)
+	}
+
+	// Make the binding available only now. A binding fetched at the first compile would request another
+	// compile before the GKM page, starting an independent retry of the generation wait.
+	world.bind(world.peer)
+	standing := community.feed.StandingOf(forwarder)
+	count, err := forwardingCommunityHandGkm(context.Background(), world.gkm, net.log.State(), func() Id { return world.groupId },
+		[][]byte{world.delegationId}, standing.NewestGeneration, community.feed.Settings().GkmMaxCount, community.pageByteCount, standing.PageByteCount, community.send)
+	if err != nil || count != 2 {
+		t.Fatalf("the role handed %d GKM statements: %v", count, err)
+	}
+	world.advance(forwarder, world.settings.CompileRetryInterval)
+	after := forwarder.Status()
+	if !proto.Equal(after.Tip, before.Tip) || !proto.Equal(after.CompiledPin, before.CompiledPin) || after.CompileCount <= before.CompileCount ||
+		len(testForwarderGenerationWaits(after)) != 0 || forwarder.RepoKeyAt(1) == nil {
+		t.Fatalf("after the GKM page: %+v, %v", after, world.events.list())
+	}
+	if targets, inForce := forwarder.LinkTargets(); !inForce || !slices.Equal(targets, []Id{world.peer.sidecarId}) {
+		t.Fatalf("after the GKM page: links %v in force %t", targets, inForce)
+	}
+}
+
+// The role can hand a GKM page while the previous Community marker stands. The follow that page prompts may
+// hear a refusal instead. It must discard the page and leave the prior state untouched.
+func TestForwarderCommunityGkmWaitHonorsApiWithdrawal(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.rotate(world.recipient())
+	api := &testForwarderLocalStoreApi{}
+	community := newTestForwarderCommunity(t, world, api)
+	forwarder, net := community.forwarder, world.net
+	community.pageByteCount = community.feed.Settings().ForwardingCommunityPageByteCount
+	community.run()
+	before := forwarder.Status()
+	if before.CompileCount != 1 || !slices.Equal(testForwarderGenerationWaits(before), []uint64{1}) || forwarder.RepoKeyAt(1) != nil {
+		t.Fatalf("before the GKM page: %+v", before)
+	}
+	world.bind(world.peer)
+	if err := forwarder.onRun(func() {
+		api.err = &SidecarApiError{Route: "GET /network/config/projection", Status: http.StatusForbidden}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	standing := community.feed.StandingOf(forwarder)
+	count, err := forwardingCommunityHandGkm(context.Background(), world.gkm, net.log.State(), func() Id { return world.groupId },
+		[][]byte{world.delegationId}, standing.NewestGeneration, community.feed.Settings().GkmMaxCount, community.pageByteCount, standing.PageByteCount, community.send)
+	if err != nil || count != 2 {
+		t.Fatalf("the role handed %d GKM statements: %v", count, err)
+	}
+	after := forwarder.Status()
+	if community.feed.Community() || len(world.stored(forwarderCommunityGkmPrefix)) != 0 || forwarder.RepoKeyAt(1) != nil ||
+		after.CompileCount != before.CompileCount || after.CompileErrorCount != before.CompileErrorCount || !proto.Equal(after.CompiledPin, before.CompiledPin) {
+		t.Fatalf("a refused follow used the GKM page: %+v, %v", after, world.events.list())
+	}
+
+	// A later marker restores the feed with no page of its own. The withdrawn page must not trigger a retry.
+	if err := forwarder.onRun(func() { api.err = nil }); err != nil {
+		t.Fatal(err)
+	}
+	forwarder.ReceiveHint(0)
+	world.settle(forwarder)
+	world.advance(forwarder, world.settings.CompileRetryInterval)
+	restored := forwarder.Status()
+	if !community.feed.Community() || restored.CompileCount != before.CompileCount || restored.CompileErrorCount != before.CompileErrorCount ||
+		!slices.Equal(testForwarderGenerationWaits(restored), []uint64{1}) || forwarder.RepoKeyAt(1) != nil {
+		t.Fatalf("the restored feed retried a withdrawn GKM page: %+v, %v", restored, world.events.list())
+	}
+}
+
 // The gkm row: on Community the Forwarder's three gkm reads answer from what the role handed, never gkm's own; a
 // DelegationWrap whose signature is forged is taken and opens nothing, and the honest wrap, handed by the role's gkm
 // part at the next run, opens the config's generation and its bodies link.
@@ -401,8 +531,8 @@ func TestForwarderCommunityGkmOpensOnlyWhatVerifies(t *testing.T) {
 
 	// the role's gkm part over the store's gkm hands the rotation and the honest wrap
 	standing := feed.StandingOf(forwarder)
-	count, err := forwardingCommunityHandGkm(ctx, world.gkm, net.configRepoId(), []Id{world.groupId}, [][]byte{world.delegationId}, standing.NewestGeneration,
-		feed.Settings().GkmMaxCount, community.pageByteCount, community.send)
+	count, err := forwardingCommunityHandGkm(ctx, world.gkm, net.log.State(), func() Id { return world.groupId }, [][]byte{world.delegationId}, standing.NewestGeneration,
+		feed.Settings().GkmMaxCount, community.pageByteCount, community.feed.Settings().ForwardingCommunityPageByteCount, community.send)
 	if err != nil || count != 2 {
 		t.Fatalf("the gkm part handed %d: %v", count, err)
 	}
@@ -413,11 +543,12 @@ func TestForwarderCommunityGkmOpensOnlyWhatVerifies(t *testing.T) {
 	if targets, inForce := forwarder.LinkTargets(); !inForce || !slices.Equal(targets, []Id{world.peer.sidecarId}) {
 		t.Fatalf("links %v in force %t, status %+v", targets, inForce, forwarder.Status())
 	}
-	// gkm's generations were read once, by the role's part: the Forwarder's compiles read none of gkm's own
+	// The role reads the generation and then its empty successor. The Forwarder's
+	// compiles read none of gkm's own.
 	world.gkm.stateLock.Lock()
 	gkmReads := world.gkm.generationsReadCount
 	world.gkm.stateLock.Unlock()
-	if gkmReads != 1 {
+	if gkmReads != 2 {
 		t.Fatalf("gkm's generations were read %d times", gkmReads)
 	}
 	if standing := feed.StandingOf(forwarder); standing.NewestGeneration != 1 {
@@ -425,10 +556,278 @@ func TestForwarderCommunityGkmOpensOnlyWhatVerifies(t *testing.T) {
 	}
 
 	// a run after hands only what is newer than the component holds
-	count, err = forwardingCommunityHandGkm(ctx, world.gkm, net.configRepoId(), []Id{world.groupId}, [][]byte{world.delegationId}, feed.StandingOf(forwarder).NewestGeneration,
-		feed.Settings().GkmMaxCount, community.pageByteCount, community.send)
+	count, err = forwardingCommunityHandGkm(ctx, world.gkm, net.log.State(), func() Id { return world.groupId }, [][]byte{world.delegationId}, feed.StandingOf(forwarder).NewestGeneration,
+		feed.Settings().GkmMaxCount, community.pageByteCount, community.feed.Settings().ForwardingCommunityPageByteCount, community.send)
 	if err != nil || count != 0 {
 		t.Fatalf("a run with nothing newer handed %d: %v", count, err)
+	}
+}
+
+// A holder can cap a generation reply at one rotation without saying whether there are more.
+type testForwarderCommunityPagedGkm struct {
+	ForwarderGkm
+	after   []uint64
+	wrapErr error
+}
+
+// Each page contains at most one generation from the holder.
+func (self *testForwarderCommunityPagedGkm) Generations(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	self.after = append(self.after, since)
+	reply, err := self.ForwarderGkm.Generations(ctx, repoId, groupId, since)
+	if len(reply.GetGenerations()) > 1 {
+		reply.Generations = reply.Generations[:1]
+	}
+	return reply, err
+}
+
+// Refuses a read when the test interrupts delivery.
+func (self *testForwarderCommunityPagedGkm) Wraps(ctx context.Context, repoId Id, groupId Id, generation uint64, query *GkmWrapsQuery) (*protocol.GkmWrapsReply, error) {
+	if self.wrapErr != nil {
+		return nil, self.wrapErr
+	}
+	return self.ForwarderGkm.Wraps(ctx, repoId, groupId, generation, query)
+}
+
+// A re-seed can leave only the newest group's form, ladder and wrap. The old
+// group's signature must survive indexing and the reader must verify it again.
+func TestForwarderCommunityCarriesTheActiveGroupsLadderAfterSiteLoss(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	gkm := newTestForwarderReformGkm(world)
+	world.rotate()
+	world.rotate()
+	gkm.lose()
+	active := testConfigId("Community re-seed")
+	gkm.reform(active)
+	gkm.wrapIn(active, 2, world.recipient())
+	world.bind(world.peer)
+	world.postRouteSealedTo("carried", 2)
+	world.publish()
+	community := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{})
+	reader := &testForwarderCommunityPagedGkm{ForwarderGkm: gkm}
+	fallback := func() Id {
+		t.Fatal("a re-seed tried to read the original key")
+		return Id{}
+	}
+	count, err := forwardingCommunityHandGkm(context.Background(), reader, world.net.log.State(), fallback,
+		[][]byte{world.delegationId}, 0, 4, community.pageByteCount, community.feed.Settings().ForwardingCommunityPageByteCount, community.send)
+	if err != nil || count != 4 || !slices.Equal(reader.after, []uint64{0, 1, 2}) {
+		t.Fatalf("the active group's listing: %d, %v, %v", count, reader.after, err)
+	}
+	if rotations, wraps := gkm.readCounts(world.groupId); rotations != 0 || wraps != 0 {
+		t.Fatalf("contacted lost group for %d rotations and %d deliveries", rotations, wraps)
+	}
+	community.run()
+	world.advancePastKeyWaitAlarm(community.forwarder)
+	for i, signed := range gkm.generationsOf(active) {
+		generation := uint64(i + 1)
+		held, err := community.feed.records.read(forwarderCommunityRotateName(active, generation))
+		if err != nil || !bytes.Equal(held, testConfigMarshal(t, signed)) {
+			t.Fatalf("changed the signed generation %d: %v", generation, err)
+		}
+		if key := community.forwarder.RepoKeyAt(generation); key == nil || key.GroupId() != world.groupId {
+			t.Fatalf("generation %d did not open under its original group: %+v", generation, community.forwarder.Status())
+		}
+	}
+	if targets, live := community.forwarder.LinkTargets(); !live || !slices.Equal(targets, []Id{world.peer.sidecarId}) {
+		t.Fatalf("links after re-seed: %v, %t", targets, live)
+	}
+}
+
+// A serving-group hint cannot extend a signed form past its generation. Check
+// both the role and an independent component given a manually assembled page.
+func TestForwarderCommunityRefusesACarryPastTheSignedForm(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	gkm := newTestForwarderReformGkm(world)
+	world.rotate()
+	world.rotate()
+	active := testConfigId("Community short ladder")
+	ladder := gkm.generationsOf(world.groupId)
+	gkm.reformWith(active, world.groupId, ladder, 1)
+	gkm.wrapIn(active, 2, world.recipient())
+	world.bind(world.peer)
+	world.postRouteSealedTo("unsupported carry", 2)
+	world.publish()
+	community := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{})
+	ctx := context.Background()
+	if _, err := forwardingCommunityHandGkm(ctx, gkm, world.net.log.State(), func() Id { return world.groupId },
+		[][]byte{world.delegationId}, 0, 12, community.pageByteCount, community.feed.Settings().ForwardingCommunityPageByteCount, community.send); !errors.Is(err, ErrGkmMalformed) {
+		t.Fatalf("the role took a generation above the re-form: %v", err)
+	}
+	page := &ForwarderCommunityPage{GkmGroup: active.Bytes()}
+	for _, form := range gkm.forms {
+		page.Gkm = append(page.Gkm, testConfigMarshal(t, form))
+	}
+	for _, rotation := range ladder {
+		page.Gkm = append(page.Gkm, testConfigMarshal(t, rotation))
+	}
+	wrap := gkm.groups[active].wraps[2][forwarderWrapRecipient(world.delegationId)][0]
+	page.Gkm = append(page.Gkm, testConfigMarshal(t, wrap))
+	if err := community.send(ctx, page); err != nil {
+		t.Fatal(err)
+	}
+	community.run()
+	world.advancePastKeyWaitAlarm(community.forwarder)
+	if key := community.forwarder.RepoKeyAt(2); key != nil {
+		t.Fatal("the listing hint authorized a generation above its signed form")
+	}
+}
+
+// A complete form list and a single signed delivery can each exceed the role's batch target. They travel alone at
+// the component limit. A byte less refuses the indivisible item without handing a prefix or rewriting its signature.
+func TestForwarderCommunityGkmFitsIndivisibleRecordsToTheComponent(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.rotate(world.recipient())
+	gkm := newTestForwarderReformGkm(world)
+	active := testConfigId("Community group at the page boundary")
+	gkm.reform(active)
+	forms := [][]byte{testConfigMarshal(t, gkm.forms[0]), testConfigMarshal(t, gkm.forms[1])}
+	formBytes := int64(len(forms[0]) + len(forms[1]))
+	rotation := testConfigMarshal(t, world.gkm.generations[0])
+	wrap := testConfigMarshal(t, world.gkm.wraps[1][forwarderWrapRecipient(world.delegationId)][0])
+	wrapBytes := int64(len(wrap))
+	if min(formBytes, wrapBytes) <= forwarderCommunityMinPageBytes || int64(len(rotation)+len(active)) >= formBytes {
+		t.Fatal("the fixture needs a large form set, a large delivery and a smaller rotation")
+	}
+	var sent []*ForwarderCommunityPage
+	hand := func(holder ForwarderGkm, target, bound int64) (int, error) {
+		sent = nil
+		return forwardingCommunityHandGkm(context.Background(), holder, world.net.log.State(), func() Id { return world.groupId },
+			[][]byte{world.delegationId}, 0, 3, target, bound, func(_ context.Context, page *ForwarderCommunityPage) error {
+				if page.ByteCount() > bound {
+					t.Fatalf("the component received %d bytes, limit %d", page.ByteCount(), bound)
+				}
+				sent = append(sent, page)
+				return nil
+			})
+	}
+	for _, target := range []int64{forwarderCommunityMinPageBytes, formBytes} {
+		n, err := hand(gkm, target, formBytes)
+		if err != nil || n != 3 || len(sent) != 2 || !slices.EqualFunc(sent[0].Gkm, forms, bytes.Equal) ||
+			!slices.EqualFunc(sent[1].Gkm, [][]byte{rotation}, bytes.Equal) || !bytes.Equal(sent[1].GkmGroup, active.Bytes()) {
+			t.Fatalf("forms and carried rotation at target %d: %d statements, %d pages, %v", target, n, len(sent), err)
+		}
+	}
+	if n, err := hand(gkm, forwarderCommunityMinPageBytes, formBytes-1); err == nil || n != 0 || len(sent) != 0 {
+		t.Fatalf("a partial form list went to the component: %d statements, %d pages, %v", n, len(sent), err)
+	}
+	n, err := hand(world.gkm, forwarderCommunityMinPageBytes, wrapBytes)
+	if err != nil || n != 2 || len(sent) != 2 || !slices.EqualFunc(sent[0].Gkm, [][]byte{rotation}, bytes.Equal) ||
+		!slices.EqualFunc(sent[1].Gkm, [][]byte{wrap}, bytes.Equal) {
+		t.Fatalf("a single large delivery: %d statements, %d pages, %v", n, len(sent), err)
+	}
+	if _, err := hand(world.gkm, forwarderCommunityMinPageBytes, wrapBytes-1); err == nil {
+		t.Fatal("a delivery past the component's bound was accepted")
+	}
+}
+
+// A single stored form record can account for several statements. A page adding to or replacing it must satisfy
+// both aggregate limits before the feed writes even an unrelated field of that page.
+func TestForwarderCommunityGkmCountsStoredFormsAcrossPages(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.rotate()
+	gkm := newTestForwarderReformGkm(world)
+	gkm.reform(testConfigId("second Community form"))
+	forms := [][]byte{testConfigMarshal(t, gkm.forms[0]), testConfigMarshal(t, gkm.forms[1])}
+	packed := binary.AppendUvarint(nil, uint64(len(forms[0])))
+	packed = append(packed, forms[0]...)
+	packed = binary.AppendUvarint(packed, uint64(len(forms[1])))
+	packed = append(packed, forms[1]...)
+	rotation := testConfigMarshal(t, world.gkm.generations[0])
+	feed := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{}).feed
+	args := *feed.args
+	reopen := func(count int, size int) {
+		t.Helper()
+		settings := *feed.Settings()
+		settings.GkmMaxCount, settings.GkmMaxByteCount = count, int64(size)
+		args.Settings = &settings
+		var err error
+		feed, err = NewForwarderCommunity(&args)
+		if err != nil || !feed.Community() {
+			t.Fatalf("reload feed: %v", err)
+		}
+	}
+	take := func(items ...[]byte) {
+		t.Helper()
+		if err := feed.Take(&ForwarderCommunityPage{Gkm: items}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuse := func(items ...[]byte) {
+		t.Helper()
+		before := world.stored("community-")
+		page := &ForwarderCommunityPage{SignedGenesis: world.net.signedGenesis, Gkm: items}
+		if err := feed.Take(page, nil); !errors.Is(err, ErrForwarderCommunityRefused) {
+			t.Fatalf("expected refusal, got %v", err)
+		}
+		if after := world.stored("community-"); !slices.Equal(before, after) {
+			t.Fatalf("refused page changed the feed from %v to %v", before, after)
+		}
+	}
+	reopen(2, len(packed)-1)
+	refuse(forms...)
+	reopen(2, len(packed))
+	take(forms...)
+	take(forms...)
+	reopen(2, len(packed)+len(rotation))
+	refuse(rotation)
+	reopen(3, len(packed)+len(rotation)-1)
+	refuse(rotation)
+	reopen(3, len(packed)+len(rotation))
+	take(rotation)
+	take(rotation)
+	take(forms...)
+	reopen(2, len(packed)+len(rotation))
+	take(forms[0])
+	refuse(forms...)
+	got, err := feed.Gkm(nil).Forms(context.Background(), world.net.configRepoId())
+	if err != nil || len(got.GetForms()) != 1 || !proto.Equal(got.GetForms()[0], gkm.forms[0]) {
+		t.Fatalf("the rejected replacement changed the retained form: %v", err)
+	}
+	// A truncated prefix, an empty statement or a short body in a legacy list must never count as a free slot.
+	for _, broken := range [][]byte{{0x80}, {0}, {2, 1}} {
+		if err := feed.records.write(forwarderCommunityFormsName, broken); err != nil {
+			t.Fatal(err)
+		}
+		if err := feed.Take(&ForwarderCommunityPage{Gkm: [][]byte{rotation}}, nil); err == nil {
+			t.Fatal("the feed took a page with an unreadable form count")
+		}
+		if _, err := feed.Gkm(nil).Forms(context.Background(), world.net.configRepoId()); err == nil {
+			t.Fatal("the reader accepted a malformed retained form list")
+		}
+	}
+	take(forms[0])
+}
+
+// A terminal empty reply completes the walk. A read failure or exhausted budget leaves it incomplete.
+func TestForwarderCommunityWalksBoundedGenerationsAndReportsReadFailures(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.rotate(world.recipient())
+	world.rotate(world.recipient())
+	gkm := &testForwarderCommunityPagedGkm{ForwarderGkm: world.gkm}
+	var sent []int
+	hand := func(limit int) (int, error) {
+		gkm.after, sent = nil, nil
+		return forwardingCommunityHandGkm(context.Background(), gkm, world.net.log.State(), func() Id { return world.groupId },
+			[][]byte{world.delegationId}, 0, limit, 1024*1024, 1024*1024, func(_ context.Context, page *ForwarderCommunityPage) error {
+				sent = append(sent, len(page.Gkm))
+				return nil
+			})
+	}
+	if n, err := hand(4); err != nil || n != 4 || !slices.Equal(sent, []int{2, 2}) || !slices.Equal(gkm.after, []uint64{0, 1, 2}) {
+		t.Fatalf("bounded generations: %d, %v, after %v, %v", n, sent, gkm.after, err)
+	}
+	if n, err := hand(2); err == nil || n != 2 || !slices.Equal(sent, []int{2}) {
+		t.Fatalf("statement limit: %d, %v, %v", n, sent, err)
+	}
+	gkm.wrapErr = ErrGkmNoAnswer
+	if n, err := hand(4); !errors.Is(err, ErrGkmNoAnswer) || n != 0 || len(sent) != 0 {
+		t.Fatalf("failed wrap read: %d, %v, %v", n, sent, err)
+	}
+	gkm.wrapErr = nil
+	busy := &GkmError{Status: http.StatusServiceUnavailable}
+	world.gkm.onGenerations = func(context.Context) error { return busy }
+	if n, err := hand(4); !errors.Is(err, busy) || n != 0 || len(sent) != 0 {
+		t.Fatalf("failed generation read: %d, %v, %v", n, sent, err)
 	}
 }
 
@@ -480,6 +879,9 @@ func TestForwarderCommunityHeadReplaysTheRolesRead(t *testing.T) {
 		t.Fatalf("api's marker: %v", err)
 	}
 	base := ForwarderCommunityBase{Version: version, Chain: chain}
+	if err := feed.records.write(forwarderCommunityBaseName, base.Bytes()); err != nil {
+		t.Fatal(err)
+	}
 	pages := 0
 	send := func(ctx context.Context, page *ForwarderCommunityPage) error {
 		pages += 1
@@ -554,17 +956,30 @@ func TestForwarderCommunityHeadReplaysTheRolesRead(t *testing.T) {
 		store.stateLock.Unlock()
 		t.Fatal("CONTROL FAILED: no answer part to tamper with")
 	}
-	original := bytes.Clone(store.files[tampered])
 	store.files[tampered][len(store.files[tampered])/2] ^= 1
 	store.stateLock.Unlock()
-	if digests, err := read(); err == nil && maps.Equal(digests, want) {
-		t.Fatalf("a tampered answer %s read as the head", tampered)
+	if _, err := read(); err == nil {
+		t.Fatalf("a tampered answer %s still replayed", tampered)
 	}
-	store.stateLock.Lock()
-	store.files[tampered] = original
-	store.stateLock.Unlock()
+	restarted, err := NewForwarderCommunity(feed.args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, current := range []*ForwarderCommunity{feed, restarted} {
+		standing := current.Standing(nil)
+		if standing.HoldsHead(base) || standing.Wanted == nil || *standing.Wanted != base {
+			t.Fatalf("a rejected recording suppressed the retry: %+v", standing)
+		}
+	}
+	old := feed.replayRevision()
+	if _, err := forwardingCommunityHandHead(ctx, args, send); err != nil {
+		t.Fatal(err)
+	}
+	if err := feed.rejectRecording(base, old); err != nil || !feed.Standing(nil).HoldsHead(base) {
+		t.Fatalf("a late rejection invalidated the replacement: %v", err)
+	}
 	if digests, err := read(); err != nil || !maps.Equal(digests, want) {
-		t.Fatalf("the head with its answer put back: %v", err)
+		t.Fatalf("the retried head: %v", err)
 	}
 
 	// handed again and cut short, an answer begun again is not whole: the head withholds until a run hands it all
@@ -582,6 +997,9 @@ func TestForwarderCommunityHeadReplaysTheRolesRead(t *testing.T) {
 	if _, err := read(); !errors.Is(err, ErrConfigHeadUnavailable) {
 		t.Fatalf("a recording not whole: %v", err)
 	}
+	if feed.Standing(nil).HoldsHead(base) {
+		t.Fatal("an interrupted replacement kept the previous recording's completion mark")
+	}
 	if _, err := forwardingCommunityHandHead(ctx, args, send); err != nil {
 		t.Fatal(err)
 	}
@@ -590,182 +1008,230 @@ func TestForwarderCommunityHeadReplaysTheRolesRead(t *testing.T) {
 	}
 }
 
-// The paired row: the paired devices' answers the role hands reach the compile on Community alone, each run's
-// answer replacing the last, an unanswered device keeping its last, a device no run names dropped, and the one frame
-// of none clearing them; off, a page is refused and the compile takes nothing. The role's frames are each device's
-// reach answer, or its frame of no answer.
-func TestForwarderCommunityPairedAnswersReachTheCompileOnCommunityAlone(t *testing.T) {
-	ctx := context.Background()
-	store := &testForwarderStore{testConfigClientStore: newTestConfigClientStore()}
-	genesisChain := sha256.Sum256([]byte("a paired network's genesis"))
-	feed, err := NewForwarderCommunity(&ForwarderCommunityArgs{
-		NetworkId: testNetworkId, Pending: &bridge.Pending{NetworkId: testNetworkId.Bytes(), GenesisSha256: genesisChain[:]}, Store: store,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	laptop, tablet := testConfigId("paired laptop"), testConfigId("paired tablet")
-	answer := func(sidecarId Id, routes ...string) []byte {
-		return (&ForwarderCommunityPairedFrame{SidecarId: sidecarId, Answered: true, Address: "10.64.0.9", Derivation: 1, Routes: routes}).Marshal()
-	}
-	unanswered := func(sidecarId Id) []byte {
-		return (&ForwarderCommunityPairedFrame{SidecarId: sidecarId}).Marshal()
-	}
-	peers := func() []string {
-		local := &BridgeCompileLocal{}
-		if _, err := feed.compileLocal(local); err != nil {
-			t.Fatal(err)
+// Replacing an answer respects the combined limit and clears the old completion marker before a restart.
+func TestForwarderCommunityHeadRetriesDiscardOnlyTheOldRecording(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	feed := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{}).feed
+	args := *feed.args
+	settings := *feed.Settings()
+	settings.HeadMaxByteCount = 8
+	settings.HeadExchangeMaxCount = 2
+	args.Settings = &settings
+	reopen := func() {
+		var err error
+		feed, err = NewForwarderCommunity(&args)
+		if err != nil || !feed.Community() {
+			t.Fatalf("reload feed: %v", err)
 		}
-		if !local.Community {
-			return nil
+	}
+	reopen()
+	base := ForwarderCommunityBase{Version: 4, Chain: [sha256.Size]byte{4}}
+	if err := feed.records.write(forwarderCommunityBaseName, base.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	take := func(frames ...ForwarderCommunityHeadFrame) error {
+		page := &ForwarderCommunityPage{}
+		for _, frame := range frames {
+			frame.Base = base
+			page.Heads = append(page.Heads, frame.Marshal())
 		}
-		got := []string{}
-		for _, peer := range local.PairedPeers {
-			got = append(got, fmt.Sprintf("%s %s/%d %v", peer.SidecarId, peer.Address, peer.Derivation, peer.Routes))
-		}
-		return got
+		return feed.Take(page, nil)
 	}
-	take := func(frames ...[]byte) error {
-		return feed.Take(&ForwarderCommunityPage{Paired: frames}, nil)
-	}
-
-	if err := take(answer(laptop, "192.0.2.0/24")); !errors.Is(err, ErrForwarderCommunityRefused) || peers() != nil {
-		t.Fatalf("before api's marker: %v, %v", err, peers())
-	}
-	if _, err := feed.Projection(&testForwarderLocalStoreApi{}).ReadConfigProjection(ctx, 0); err != nil {
+	first := ForwarderCommunityHeadFrame{Key: [sha256.Size]byte{1}, Total: 4, Data: []byte("aaaa")}
+	second := ForwarderCommunityHeadFrame{Key: [sha256.Size]byte{2}, Total: 4, Data: []byte("bbbb")}
+	if err := take(first, second, ForwarderCommunityHeadFrame{ExchangeCount: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if got := peers(); got == nil || len(got) != 0 {
-		t.Fatalf("Community with none handed: %v", got)
+	large := first
+	large.Total = 5
+	if err := take(large); !errors.Is(err, ErrForwarderCommunityRefused) || !feed.Standing(nil).HoldsHead(base) {
+		t.Fatalf("a replacement past the recording bound: %v", err)
 	}
-	if err := take(answer(laptop, "192.0.2.0/24"), answer(tablet, "198.51.100.0/24")); err != nil {
+	partial := first
+	partial.Data = []byte("aa")
+	if err := take(partial); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
-		fmt.Sprintf("%s 10.64.0.9/1 [192.0.2.0/24]", laptop),
-		fmt.Sprintf("%s 10.64.0.9/1 [198.51.100.0/24]", tablet),
+	reopen()
+	standing := feed.Standing(nil)
+	if standing.HoldsHead(base) || standing.Wanted == nil || *standing.Wanted != base {
+		t.Fatalf("interrupted older sender: %+v", standing)
 	}
-	if got := peers(); !slices.Equal(got, want) {
-		t.Fatalf("the answers: %v", got)
-	}
-	if err := take(answer(laptop, "203.0.113.0/24"), unanswered(tablet)); err != nil {
+	// A new holder read has a different exchange set. The new count must
+	// reflect exactly those answers, even after an interrupted prior run.
+	fresh := ForwarderCommunityHeadFrame{Begin: true, Key: [sha256.Size]byte{3}, Total: 8, Data: []byte("abcdefgh")}
+	if err := take(fresh, ForwarderCommunityHeadFrame{ExchangeCount: 1}); err != nil {
 		t.Fatal(err)
 	}
-	want[0] = fmt.Sprintf("%s 10.64.0.9/1 [203.0.113.0/24]", laptop)
-	if got := peers(); !slices.Equal(got, want) {
-		t.Fatalf("a new answer and an unanswered device: %v", got)
+	reopen()
+	if standing := feed.Standing(nil); !standing.HoldsHead(base) || standing.Wanted != nil {
+		t.Fatalf("fresh recording: %+v", standing)
 	}
-	if err := take(answer(laptop, "203.0.113.0/24")); err != nil {
-		t.Fatal(err)
-	}
-	if got := peers(); !slices.Equal(got, want[:1]) {
-		t.Fatalf("a device no longer paired: %v", got)
-	}
-	if err := take((&ForwarderCommunityPairedFrame{}).Marshal()); err != nil {
-		t.Fatal(err)
-	}
-	if got := peers(); got == nil || len(got) != 0 {
-		t.Fatalf("none paired: %v", got)
-	}
-	for what, frames := range map[string][][]byte{
-		"none beside a device":  {(&ForwarderCommunityPairedFrame{}).Marshal(), answer(laptop)},
-		"a device twice":        {answer(laptop), answer(laptop)},
-		"past the route bound":  {answer(laptop, slices.Repeat([]string{"192.0.2.0/24"}, feed.Settings().PairedRouteMaxCount+1)...)},
-		"an address past bound": {(&ForwarderCommunityPairedFrame{SidecarId: laptop, Answered: true, Address: strings.Repeat("1", 65)}).Marshal()},
+	for _, bad := range []ForwarderCommunityHeadFrame{
+		{Begin: true, ExchangeCount: 1},
+		{Begin: true, Key: first.Key, Offset: 1, Total: 2, Data: []byte("a")},
+		{Key: first.Key, Total: 1, Data: []byte("a"), ExchangeCount: 1},
+		{Key: first.Key, Total: 2},
 	} {
-		if err := take(frames...); !errors.Is(err, ErrForwarderCommunityRefused) {
-			t.Errorf("%s: %v", what, err)
+		if err := take(bad); !errors.Is(err, ErrForwarderCommunityRefused) || !feed.Standing(nil).HoldsHead(base) {
+			t.Fatalf("malformed frame changed the recording: %+v, %v", bad, err)
 		}
-	}
-
-	// the role's frames: an answer, and a device that did not answer within the timeout
-	reach := func(ctx context.Context, peerId Id) (*PairReach, error) {
-		if peerId == tablet {
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}
-		return &PairReach{Address: "10.64.0.12", Derivation: 2, Routes: []string{"192.0.2.0/25"}}, nil
-	}
-	frames := forwardingCommunityPairedFrames(ctx, []PairedPeer{{SidecarId: laptop}, {SidecarId: tablet}}, reach, time.Nanosecond)
-	parsed := []*ForwarderCommunityPairedFrame{}
-	for _, frame := range frames {
-		got, err := ParseForwarderCommunityPairedFrame(frame)
-		if err != nil {
-			t.Fatal(err)
-		}
-		parsed = append(parsed, got)
-	}
-	if len(parsed) != 2 || !parsed[0].Answered || parsed[0].Address != "10.64.0.12" || parsed[0].Derivation != 2 || !slices.Equal(parsed[0].Routes, []string{"192.0.2.0/25"}) ||
-		parsed[1].SidecarId != tablet || parsed[1].Answered {
-		t.Fatalf("the role's frames: %+v", parsed)
-	}
-	if none := forwardingCommunityPairedFrames(ctx, nil, reach, time.Second); len(none) != 1 {
-		t.Fatalf("no paired device: %d frames", len(none))
-	}
-
-	// api serving the log again turns the feed off and drops what it held
-	if err := take(answer(laptop, "192.0.2.0/24")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := feed.Projection(&testConfigProjection{networkId: testNetworkId, pageCount: 1, retainedFrom: 1}).ReadConfigProjection(ctx, 0); err != nil {
-		t.Fatal(err)
-	}
-	if got := peers(); got != nil {
-		t.Fatalf("hosted again: %v", got)
-	}
-	if names, _ := store.List("community-"); len(names) != 1 || names[0].Name != forwarderCommunityModeName {
-		t.Fatalf("hosted again, the store holds %v", names)
 	}
 }
 
-func TestForwarderCommunityRecompilesPairedChangesAtTheSamePin(t *testing.T) {
-	world := newTestForwarderWorld(t)
-	api := &testForwarderLocalStoreApi{}
-	community := newTestForwarderCommunity(t, world, api)
-	community.run()
-	before := community.forwarder.Status()
-	if before.CompileCount == 0 || before.CompiledPin.GetVersion() == 0 {
-		t.Fatalf("initial compile: %+v", before)
+// Share's projection client supplies missing public keys to the Forwarder by hash.
+func TestForwarderCommunityPreservesSigningKeyLookup(t *testing.T) {
+	community := &ForwarderCommunity{}
+	projection := &testForwarderLocalStoreApi{}
+	if _, ok := community.Projection(projection).(SigningKeyFetcher); ok {
+		t.Fatal("a projection-only source advertised public key lookups")
 	}
+	publicKey := bytes.Repeat([]byte{1}, bridge.SigningPublicKeyByteCount)
+	api := newTestSigningKeyApi(publicKey)
+	source := struct {
+		ConfigProjectionReader
+		SigningKeyFetcher
+	}{ConfigProjectionReader: projection, SigningKeyFetcher: api}
+	fetcher, ok := community.Projection(source).(SigningKeyFetcher)
+	if !ok {
+		t.Fatal("the forwarding client's signing-key lookup was lost")
+	}
+	got, err := fetcher.GetSigningKey(context.Background(), bridge.SigningKeyHash(publicKey))
+	if err != nil || !bytes.Equal(got, publicKey) || api.askedCount() != 1 {
+		t.Fatalf("signing-key lookup: %v", err)
+	}
+}
 
+// An unreachable API preserves the last Community state. Explicit refusals close intake
+// even if the sealed store cannot commit the mode change on the first attempt.
+func TestForwarderCommunityHonorsARefusalDuringCachedFollowing(t *testing.T) {
+	store := &testForwarderStore{testConfigClientStore: newTestConfigClientStore()}
+	genesis := []byte("the anchored genesis")
+	chain := bridge.GenesisChain(genesis)
+	args := &ForwarderCommunityArgs{
+		NetworkId: testNetworkId,
+		Pending:   &bridge.Pending{NetworkId: testNetworkId.Bytes(), GenesisSha256: chain[:]},
+		Store:     store,
+	}
+	feed, err := NewForwarderCommunity(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	read := func(cause error) (*ConfigProjection, error) {
+		return feed.Projection(&testForwarderLocalStoreApi{err: cause}).ReadConfigProjection(ctx, 0)
+	}
+	if _, err := read(nil); err != nil {
+		t.Fatal(err)
+	}
+	page := &ForwarderCommunityPage{SignedGenesis: genesis}
+	if err := feed.Take(page, nil); err != nil {
+		t.Fatal(err)
+	}
+	if projection, err := read(errSidecarApiNoTransport); err != nil || !bytes.Equal(projection.SignedGenesis, genesis) {
+		t.Fatalf("offline projection: %v", err)
+	}
+	if projection, err := read(ErrSidecarApiReply); projection != nil || !errors.Is(err, ErrSidecarApiReply) {
+		t.Fatalf("invalid API reply replaced by cache: %v", err)
+	}
+	refused := &SidecarApiError{Route: "GET /network/config/projection", Status: http.StatusForbidden}
+	store.failCommitCount = 1
+	if projection, err := read(refused); projection != nil || !errors.Is(err, refused) || feed.Community() {
+		t.Fatalf("API refusal with a write failure: %v", err)
+	}
+	if err := feed.Take(page, nil); !errors.Is(err, ErrForwarderCommunityRefused) {
+		t.Fatalf("feed remained open after refusal: %v", err)
+	}
+	if standing := feed.Standing(&bridge.AuthPin{Version: 1, Chain: chain[:]}); standing.Tip != nil || len(standing.Heads) != 0 || standing.Wanted != nil {
+		t.Fatal("a refused component disclosed store metadata")
+	}
+	if _, err := read(refused); !errors.Is(err, refused) {
+		t.Fatal(err)
+	}
+	feed, err = NewForwarderCommunity(args)
+	if err != nil || feed.Community() {
+		t.Fatalf("withdrawal was not kept across restart: %v", err)
+	}
+	if projection, err := read(nil); err != nil || len(projection.SignedGenesis) != 0 {
+		t.Fatalf("newly authorized feed reused withdrawn data: %v", err)
+	}
+}
+
+// The role rejects another delegation's wrap before handing it to the VPN component.
+func TestForwarderCommunityGkmHandsOnlyTheRequestedRecipient(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.rotate(world.recipient())
+	gkm := world.gkm
+	other := bytes.Repeat([]byte{73}, sha256.Size)
+	gkm.wraps[1][forwarderWrapRecipient(other)] = gkm.wraps[1][forwarderWrapRecipient(world.delegationId)]
+	sent := 0
+	count, err := forwardingCommunityHandGkm(context.Background(), gkm, world.net.log.State(), func() Id { return world.groupId },
+		[][]byte{other}, 0, 8, 1024*1024, 1024*1024, func(_ context.Context, page *ForwarderCommunityPage) error {
+			sent += len(page.Gkm)
+			return nil
+		})
+	if err == nil || count != 0 || sent != 0 {
+		t.Fatalf("unrelated wrap handed: %d, %d, %v", count, sent, err)
+	}
+}
+
+// A live pairing's socket proof does not accompany the frame handed over the device RPC.
+func TestForwarderCommunityRefusesUnsignedPairedReachAcrossTheDeviceChannel(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	community := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{})
+	community.run()
 	peer := world.peer.sidecarId
 	hostBits, err := CommunityBridgeAddress(world.net.networkId, peer, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	address := bridgePairedAddr(CommunityBridgeBlock(world.net.networkId).GetAddress() | hostBits).String()
-	page := &ForwarderCommunityPage{Paired: [][]byte{(&ForwarderCommunityPairedFrame{
-		SidecarId: peer, Answered: true, Address: address, Routes: []string{"192.0.2.0/24"},
-	}).Marshal()}}
-	ctx := context.Background()
-	if err := community.send(ctx, page); err != nil {
+	frame := (&ForwarderCommunityPairedFrame{SidecarId: peer, Answered: true, Address: address, Routes: []string{"192.0.2.0/24"}}).Marshal()
+	page := &ForwarderCommunityPage{Paired: [][]byte{frame}}
+	if err := community.send(context.Background(), page); !errors.Is(err, ErrForwarderCommunityRefused) {
+		t.Fatalf("unsigned paired reach: %v", err)
+	}
+	if err := community.feed.Take(&ForwarderCommunityPage{Paired: [][]byte{nil}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	after := community.forwarder.Status()
-	if after.CompileCount != before.CompileCount+1 || !proto.Equal(after.CompiledPin, before.CompiledPin) {
-		t.Fatalf("paired page at an unchanged pin: %+v", after)
+	if peers := community.feed.PairedPeers(); len(peers) != 0 {
+		t.Fatalf("unexpected paired routes: %v", peers)
 	}
-	if err := community.send(ctx, page); err != nil {
+}
+
+// A restart must recompile at the same pin if an older build installed an unsigned paired snapshot.
+func TestForwarderCommunityRecompilesHistoricalPairedRoutesAtTheSamePin(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	api := &testForwarderLocalStoreApi{}
+	community := newTestForwarderCommunity(t, world, api)
+	community.run()
+	before := community.forwarder.Status()
+	community.forwarder.Close()
+	records := community.feed.records
+	compiled, err := records.compiled()
+	if err != nil || compiled == nil {
+		t.Fatalf("missing initial compile: %v", err)
+	}
+	frame := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9"}).Marshal()
+	legacy := append(binary.AppendUvarint(nil, uint64(len(frame))), frame...)
+	if err := records.write(forwarderCommunityPairedName, legacy); err != nil {
 		t.Fatal(err)
 	}
-	if status := community.forwarder.Status(); status.CompileCount != after.CompileCount {
-		t.Fatalf("unchanged paired page recompiled: %+v", status)
+	compiled.CommunityPairedDigest = forwarderCommunityPairedDigest(true, legacy)
+	data, err := json.Marshal(compiled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := records.write(forwarderCompiledName, data); err != nil {
+		t.Fatal(err)
 	}
 
-	// The component stops after accepting a withdrawal and before compiling it.
-	community.forwarder.Close()
-	refused := forwardingCommunityPairedFrames(ctx, []PairedPeer{{SidecarId: peer}}, func(context.Context, Id) (*PairReach, error) {
-		return nil, ErrIslandPairingUnknown
-	}, time.Second)
-	if err := community.feed.Take(&ForwarderCommunityPage{Paired: refused}, after.Tip); err != nil {
-		t.Fatal(err)
-	}
 	restarted := newTestForwarderCommunity(t, world, api)
 	if peers := restarted.feed.PairedPeers(); len(peers) != 0 {
-		t.Fatalf("refused peer still held: %+v", peers)
+		t.Fatalf("unsigned reach restored: %v", peers)
 	}
 	if status := restarted.forwarder.Status(); status.CompileCount != 1 || !proto.Equal(status.CompiledPin, before.CompiledPin) {
-		t.Fatalf("restart did not compile the withdrawal at the same pin: %+v", status)
+		t.Fatalf("restart did not recompile the withdrawal: %+v", status)
 	}
 }
 
@@ -831,6 +1297,36 @@ func (self *testForwarderLongLog) ReadConfigProjection(ctx context.Context, afte
 	}
 	projection.More = self.n < self.count
 	return projection, nil
+}
+
+// An exhausted page budget allows another run to continue from the last delivered entry.
+func TestForwarderCommunityLogReportsUnfinishedPages(t *testing.T) {
+	genesis := []byte("anchored genesis")
+	log := &testForwarderLongLog{networkId: testNetworkId, signedGenesis: genesis, count: 2, byteCount: 8, pageCount: 1, chain: bridge.GenesisChain(genesis)}
+	sent := 0
+	hand := func(bound int64) (int, error) {
+		return forwardingCommunityHandLog(context.Background(), log, log.n, bound, bound, 1, func(_ context.Context, page *ForwarderCommunityPage) error {
+			sent += 1
+			if page.ByteCount() > bound || len(page.Entries) != 1 {
+				t.Fatalf("unexpected log page: %d bytes, %d entries", page.ByteCount(), len(page.Entries))
+			}
+			return nil
+		})
+	}
+	if n, err := hand(4096); err == nil || n != 1 || sent != 1 {
+		t.Fatalf("log still has a page: %d, %d, %v", n, sent, err)
+	}
+	if n, err := hand(4096); err != nil || n != 1 || sent != 2 {
+		t.Fatalf("resumed log: %d, %d, %v", n, sent, err)
+	}
+	log = &testForwarderLongLog{count: 1}
+	if n, err := hand(4096); err == nil || n != 0 || sent != 2 {
+		t.Fatalf("empty page with more: %d, %d, %v", n, sent, err)
+	}
+	log = &testForwarderLongLog{signedGenesis: make([]byte, 4097)}
+	if n, err := hand(4096); err == nil || n != 0 || sent != 2 {
+		t.Fatalf("oversize genesis: %d, %d, %v", n, sent, err)
+	}
 }
 
 // The working set (§11.15; R-EVS-14): a role handing a log of 64 MiB, a page of its bound at a time, to a component

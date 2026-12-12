@@ -13,8 +13,8 @@
 //	standing  an empty page first: the component's tip, its heads, its newest generation and its page bound
 //	log       the store's projection after the component's tip, a page at a time, each base with its rows, split to the
 //	          role's page bytes and the component's: a long log goes a page at a time and none is held past it
-//	gkm       the config repo's GroupForms, and the GenRotates past the component's newest generation in each group
-//	          the forms and the current config key name, with the DelegationWraps of each to this sidecar's forwarding
+//	gkm       the config repo's GroupForms, and the GenRotates past the component's newest generation in the active
+//	          group, including its carried ladder, with the DelegationWraps of each to this sidecar's forwarding
 //	          Delegations, the setup's and the one in force, verbatim from the store's gkm
 //	heads     where the newest base the component took names a head it does not hold: a fresh forwarding head reader
 //	          (NewForwardingConfigHeads) reads it from the store's evs at this role's verified state, every answer
@@ -22,8 +22,8 @@
 //	          with each request's key (ForwarderCommunityExchangeKey), a frame at a time, ended by a frame that counts
 //	          them; the component reads the same head through the same reader over them, so nothing the role read is
 //	          trusted. A head past HeadMaxByteCount is not handed, which withholds the component's compile
-//	paired    each paired device's reach answer, asked by IslandPairReach within PairedReachTimeout; one that does not
-//	          answer keeps its last at the component; the whole set otherwise, none for no paired device
+//	paired    an empty set. A live socket authenticates a paired answer to the role alone; a component cannot
+//	          independently verify the forwarded answer, so this part reports incomplete when the island has peers.
 //
 // A part that fails leaves the others handed and is named in the result's Incomplete; each is handed again at the next
 // run. Storage and pairing acts are the person's confirmed acts elsewhere: a run reads and hands, and changes nothing
@@ -61,8 +61,8 @@ const forwardingCommunityFrameOverhead = 128
 
 // Tunables of a role's hand.
 type ForwardingCommunityHandSettings struct {
-	// The most bytes the role puts in one page, below the component's own bound: 256 KiB, so a long log goes a page at a
-	// time and no page is held whole past it; a base whose rows are larger goes alone, within the component's bound.
+	// The role batches up to 256 KiB by default. A larger genesis, entry with its rows, gkm statement or complete
+	// set of GroupForms goes alone, within the component's bound.
 	PageByteCount int64
 	// The bound of one run: 2 min.
 	RunTimeout time.Duration
@@ -93,7 +93,7 @@ func DefaultForwardingCommunityHandSettings() *ForwardingCommunityHandSettings {
 
 // Refuses settings a run cannot go by.
 func (self *ForwardingCommunityHandSettings) Validate() error {
-	if self.PageByteCount < 4096 || self.RunTimeout <= 0 || self.RunPageMaxCount <= 0 || self.GkmMaxCount <= 0 ||
+	if self.PageByteCount < forwarderCommunityMinPageBytes || self.RunTimeout <= 0 || self.RunPageMaxCount <= 0 || self.GkmMaxCount <= 0 ||
 		self.HeadMaxByteCount <= 0 || self.PairedReachTimeout <= 0 || self.PairedMaxCount <= 0 {
 		return fmt.Errorf("%w: a forwarding community hand's bounds", errInvalidSettings)
 	}
@@ -112,7 +112,7 @@ type ForwardingCommunityHandResult struct {
 	GkmCount       int
 	HeadFrameCount int
 	PairedCount    int
-	// The parts that did not go, and why; each goes again at the next run.
+	// The parts that did not go. Peer and provider errors stay off the device channel and logs.
 	Incomplete []string
 }
 
@@ -123,6 +123,7 @@ type forwardingCommunityRun struct {
 	identity  *SidecarIdentity
 	setup     *sidecarForwardingSetup
 	state     *ConfigState
+	handle    *StorageStoreHandle
 	settings  *ForwardingCommunityHandSettings
 	hand      ForwardingCommunityHand
 	result    *ForwardingCommunityHandResult
@@ -147,18 +148,24 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 		return nil, err
 	}
 	result := &ForwardingCommunityHandResult{}
-	if self.StorageMode() == StorageModeHosted {
+	mode := self.PairedBridgeStorageMode()
+	if mode != StorageModeIsland && mode != StorageModeNetwork {
 		// Pro and Team: api serves the component's pages
 		return result, nil
 	}
 	state := setup.sources.Config.State()
-	if state == nil {
-		return nil, fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
+	if state == nil || state.NetworkId() != networkId {
+		return nil, fmt.Errorf("%w: no verified state for the network", ErrForwardingSetupUnavailable)
+	}
+	handle := self.CurrentStore()
+	if err := handle.Err(); err != nil {
+		result.Incomplete = append(result.Incomplete, "store")
+		return result, fmt.Errorf("%w: the Community store is unavailable", ErrForwardingCommunityIncomplete)
 	}
 	ctx, cancel := context.WithTimeout(ctx, settings.RunTimeout)
 	defer cancel()
 	run := &forwardingCommunityRun{
-		sidecar: self, networkId: networkId, identity: identity, setup: setup, state: state, settings: settings, hand: hand, result: result,
+		sidecar: self, networkId: networkId, identity: identity, setup: setup, state: state, handle: handle, settings: settings, hand: hand, result: result,
 	}
 	if err := run.send(ctx, &ForwarderCommunityPage{}); err != nil {
 		return result, err
@@ -169,25 +176,24 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 	if !result.Standing.Community {
 		// the component takes no page before api's marker reached it, which this run's hint asks for
 		err := errors.New("the VPN component has not yet heard api's local_store marker")
-		run.incomplete("tier", err)
+		run.incomplete("tier")
 		return result, fmt.Errorf("%w: %w", ErrForwardingCommunityIncomplete, err)
-	}
-	handle := self.CurrentStore()
-	if err := handle.Err(); err != nil {
-		run.incomplete("store", err)
-		return result, fmt.Errorf("%w: the store: %w", ErrForwardingCommunityIncomplete, err)
 	}
 	for _, part := range []struct {
 		name string
 		hand func(ctx context.Context, handle *StorageStoreHandle) error
 	}{
-		{"log", run.handLog},
-		{"gkm", run.handGkm},
-		{"head", run.handHead},
-		{"paired", run.handPaired},
+		{name: "log", hand: run.handLog},
+		{name: "gkm", hand: run.handGkm},
+		{name: "head", hand: run.handHead},
+		{name: "paired", hand: run.handPaired},
 	} {
+		if ctx.Err() != nil || !result.Standing.Community {
+			run.incomplete(part.name)
+			continue
+		}
 		if err := part.hand(ctx, handle); err != nil {
-			run.incomplete(part.name, err)
+			run.incomplete(part.name)
 		}
 	}
 	if 0 < len(result.Incomplete) {
@@ -197,21 +203,41 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 }
 
 // Names a part that did not go.
-func (self *forwardingCommunityRun) incomplete(part string, err error) {
-	self.result.Incomplete = append(self.result.Incomplete, part+": "+err.Error())
-	self.sidecar.log.Warningf("[bridge]%s the Community %s did not go to the VPN component: %v", self.networkId, part, err)
+func (self *forwardingCommunityRun) incomplete(part string) {
+	self.result.Incomplete = append(self.result.Incomplete, part)
+	self.sidecar.log.Warningf("[bridge]the Community %s did not go to the VPN component", part)
 }
 
 // Hands one page and keeps the standing it answers.
 func (self *forwardingCommunityRun) send(ctx context.Context, page *ForwarderCommunityPage) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ref, active := self.sidecar.storeTracker().activeSelection(self.handle.selection, true)
+	identity := self.sidecar.currentIdentity()
+	if !active || (ref.Mode != StorageModeIsland && ref.Mode != StorageModeNetwork) ||
+		identity == nil || identity.NetworkId != self.networkId || identity.SidecarId != self.identity.SidecarId {
+		return fmt.Errorf("%w: the active Community store or identity changed", ErrForwardingCommunityIncomplete)
+	}
+	if !page.Empty() {
+		if self.result.Standing == nil || !self.result.Standing.Community {
+			return fmt.Errorf("%w: the component is no longer following Community", ErrForwardingCommunityIncomplete)
+		}
+		if self.componentByteCount() < page.ByteCount() {
+			return fmt.Errorf("%w: a page exceeds the component's current bound", ErrForwardingCommunityIncomplete)
+		}
+	}
 	standing, err := self.hand(ctx, page)
 	if err != nil {
 		return err
 	}
-	if standing == nil {
-		return errors.New("the component answered no standing")
+	if standing == nil || standing.Community && (standing.Hosted || standing.PageByteCount < forwarderCommunityMinPageBytes) {
+		return errors.New("the component answered no usable standing")
 	}
 	self.result.Standing = standing
+	if !page.Empty() && !standing.Community {
+		return fmt.Errorf("%w: the component stopped following Community", ErrForwardingCommunityIncomplete)
+	}
 	return nil
 }
 
@@ -225,10 +251,7 @@ func (self *forwardingCommunityRun) pageByteCount() int64 {
 
 // The component's own bound on a page, the most one base with its rows may take.
 func (self *forwardingCommunityRun) componentByteCount() int64 {
-	if bound := self.result.Standing.PageByteCount; 0 < bound {
-		return bound
-	}
-	return self.settings.PageByteCount
+	return min(self.result.Standing.PageByteCount, max(self.settings.PageByteCount, DefaultForwarderCommunitySettings().ForwardingCommunityPageByteCount))
 }
 
 // The file's log row, from the store's log client.
@@ -261,15 +284,21 @@ func forwardingCommunityHandLog(ctx context.Context, reader ConfigProjectionRead
 		return nil
 	}
 	for pages := 0; pages < pageMaxCount; pages += 1 {
+		if err := ctx.Err(); err != nil {
+			return count, err
+		}
 		projection, err := reader.ReadConfigProjection(ctx, after)
 		if err != nil {
 			return count, err
 		}
-		if after == 0 && 0 < len(projection.SignedGenesis) && len(page.SignedGenesis) == 0 {
-			page.SignedGenesis = projection.SignedGenesis
+		if projection == nil || (projection.More && len(projection.Entries) == 0) {
+			return count, fmt.Errorf("the store's projection made no progress after %d", after)
 		}
-		if len(projection.Entries) == 0 {
-			break
+		if after == 0 {
+			if componentByteCount < int64(len(projection.SignedGenesis)) {
+				return count, errors.New("the signed genesis exceeds the component's page bound")
+			}
+			page.SignedGenesis = projection.SignedGenesis
 		}
 		rows := make(map[[sha256.Size]byte][]byte, len(projection.Rows))
 		for _, body := range projection.Rows {
@@ -279,6 +308,9 @@ func forwardingCommunityHandLog(ctx context.Context, reader ConfigProjectionRead
 			entry := &bridge.AuthEntry{}
 			if err := proto.Unmarshal(entryBytes, entry); err != nil {
 				return count, fmt.Errorf("an entry the store served after %d does not decode: %w", after, err)
+			}
+			if entry.GetN() <= after {
+				return count, fmt.Errorf("the store's projection did not advance past %d", after)
 			}
 			var entryRows []byte
 			if entry.GetKind() == bridge.AuthEntryKindBase {
@@ -307,11 +339,15 @@ func forwardingCommunityHandLog(ctx context.Context, reader ConfigProjectionRead
 			}
 			after = entry.GetN()
 		}
+		// Do not retain the previous projection's buffers while reading its successor.
+		if err := flush(); err != nil {
+			return count, err
+		}
 		if !projection.More {
-			break
+			return count, nil
 		}
 	}
-	return count, flush()
+	return count, fmt.Errorf("the store's log continues past this run's %d pages", pageMaxCount)
 }
 
 // The forwarding Delegations whose wraps the component opens: the setup's, and the one in force for this sidecar.
@@ -332,7 +368,7 @@ func (self *forwardingCommunityRun) delegationIds() ([][]byte, error) {
 }
 
 // The file's gkm row, from the store's gkm.
-func (self *forwardingCommunityRun) handGkm(ctx context.Context, _ *StorageStoreHandle) error {
+func (self *forwardingCommunityRun) handGkm(ctx context.Context, handle *StorageStoreHandle) error {
 	configRepoId, err := IdFromBytes(self.state.Genesis().GetConfigRepoId())
 	if err != nil {
 		return fmt.Errorf("the genesis names no config repo: %w", err)
@@ -341,118 +377,208 @@ func (self *forwardingCommunityRun) handGkm(ctx context.Context, _ *StorageStore
 	if err != nil {
 		return err
 	}
-	args, err := self.sidecar.GkmApiArgs()
-	if err != nil {
-		return err
+	endpoint := handle.Gkm()
+	if !endpoint.PeerAuthenticated {
+		return errors.New("the Community store has no peer-authenticated gkm endpoint")
 	}
-	api, err := NewGkmApi(args)
+	serviceSettings := self.sidecar.settings.Gkm
+	if serviceSettings == nil {
+		serviceSettings = DefaultGkmSettings()
+	}
+	bounded := *serviceSettings
+	bounded.ReplyMaxByteCount = min(bounded.ReplyMaxByteCount, self.componentByteCount())
+	api, err := NewGkmApi(&GkmApiArgs{
+		GkmUrl: endpoint.Url, Transport: endpoint.Transport, PeerAuthenticated: true,
+		Settings: &bounded, Clock: self.sidecar.clock,
+	})
 	if err != nil {
 		return err
 	}
 	api.SetRepoScopes([]GkmRepoScope{{RepoId: configRepoId, Role: GkmScopeRoleRead}})
-	groupIds := []Id{}
-	if configKeys := self.sidecar.configKeys(); configKeys != nil {
-		if repoKey, err := configKeys.CurrentConfigKey(ctx); err == nil && repoKey != nil {
-			groupIds = append(groupIds, repoKey.GroupId())
+	// Without a form the config has only its original group. A handoff reads
+	// existing keys and never asks the follower to make the repo writable.
+	originalGroup := func() Id {
+		if keys := self.sidecar.configKeys(); keys != nil {
+			if key := keys.ConfigKeyAt(1); key != nil && key.RepoId() == configRepoId {
+				return key.GroupId()
+			}
 		}
+		return Id{}
 	}
-	count, err := forwardingCommunityHandGkm(ctx, api, configRepoId, groupIds, delegationIds, self.result.Standing.NewestGeneration,
-		self.settings.GkmMaxCount, self.pageByteCount(), self.send)
+	count, err := forwardingCommunityHandGkm(ctx, api, self.state, originalGroup, delegationIds, self.result.Standing.NewestGeneration,
+		self.settings.GkmMaxCount, self.pageByteCount(), self.componentByteCount(), self.send)
 	self.result.GkmCount += count
 	return err
 }
 
-// The file's gkm row over gkm: the config repo's GroupForms, all of them in the first page in gkm's order, then the
-// GenRotates past since in each group of groupIds and of the forms, each with its DelegationWraps to delegationIds, in
-// pages of pageByteCount, each sent. Answers how many statements went.
-func forwardingCommunityHandGkm(ctx context.Context, gkm ForwarderGkm, configRepoId Id, groupIds []Id, delegationIds [][]byte, since uint64,
-	maxCount int, pageByteCount int64, send func(ctx context.Context, page *ForwarderCommunityPage) error) (int, error) {
+// Hands the ordered forms and the active group's generations through the first empty
+// listing. A re-form carries prior Signed rotations unchanged. Only their listing and
+// the deliveries use the new group. The component independently judges the chain.
+func forwardingCommunityHandGkm(ctx context.Context, gkm ForwarderGkm, state *ConfigState, originalGroup func() Id, delegationIds [][]byte, since uint64,
+	maxCount int, pageByteCount int64, componentByteCount int64, send func(ctx context.Context, page *ForwarderCommunityPage) error) (int, error) {
+	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+	if err != nil {
+		return 0, err
+	}
 	if len(delegationIds) == 0 {
 		return 0, errors.New("this sidecar holds no forwarding Delegation to open wraps for")
 	}
-	statements := [][]byte{}
-	add := func(signed *bridge.Signed) error {
-		if maxCount <= len(statements) {
-			return fmt.Errorf("past %d gkm statements", maxCount)
+	count := 0
+	page := &ForwarderCommunityPage{}
+	var pageBytes int64
+	flush := func() error {
+		if len(page.Gkm) == 0 {
+			return nil
 		}
-		signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
-		if err != nil {
+		if err := send(ctx, page); err != nil {
 			return err
 		}
-		statements = append(statements, signedBytes)
+		count += len(page.Gkm)
+		page = &ForwarderCommunityPage{}
+		pageBytes = 0
+		return nil
+	}
+	add := func(data []byte, keepFormsTogether bool, serving []byte) error {
+		if maxCount <= count+len(page.Gkm) {
+			return fmt.Errorf("past %d gkm statements", maxCount)
+		}
+		size := int64(len(data))
+		if int64(len(serving)) > componentByteCount-size {
+			return errors.New("a gkm statement exceeds the component's page bound")
+		}
+		// The component replaces the entire ordered form list in one write. Keep it together even when it must
+		// travel alone. A carried rotation's serving group costs bytes again after a flush.
+		if keepFormsTogether {
+			if pageBytes > componentByteCount-size {
+				return errors.New("the config's GroupForms exceed the component's page bound")
+			}
+		} else {
+			extra := max(0, len(serving)-len(page.GkmGroup))
+			if pageBytes > min(pageByteCount, componentByteCount)-size-int64(extra) {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+		if len(page.GkmGroup) == 0 {
+			page.GkmGroup = serving
+			pageBytes += int64(len(serving))
+		}
+		page.Gkm = append(page.Gkm, data)
+		pageBytes += size
 		return nil
 	}
 	forms, err := gkm.Forms(ctx, configRepoId)
 	if err != nil {
 		return 0, fmt.Errorf("the config's GroupForms: %w", err)
 	}
-	formCount := len(forms.GetForms())
-	groups := slices.Clone(groupIds)
-	addGroup := func(groupIdBytes []byte) {
-		if groupId, err := IdFromBytes(groupIdBytes); err == nil && !slices.Contains(groups, groupId) {
-			groups = append(groups, groupId)
-		}
-	}
-	for _, signed := range forms.GetForms() {
-		if err := add(signed); err != nil {
-			return 0, err
-		}
+	// Preserve the complete form set in order. Only its newest form chooses
+	// the holder path. The older groups can be offline after a site loss.
+	var groupId Id
+	var making *GkmGroupFormFacts
+	for i, signed := range forms.GetForms() {
 		form := &protocol.GroupForm{}
-		if proto.Unmarshal(signed.GetBody(), form) == nil {
-			addGroup(form.GetGroupId())
-			addGroup(form.GetPreviousGroupId())
+		if bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_GROUP_FORM ||
+			proto.Unmarshal(signed.GetBody(), form) != nil || !bytes.Equal(form.GetRepoId(), configRepoId.Bytes()) {
+			return count, errors.New("the store returned an unrelated config group form")
+		}
+		data, err := gkmSignedBytes(signed)
+		if err != nil {
+			return count, err
+		}
+		if err := add(data, true, nil); err != nil {
+			return count, err
+		}
+		if i == len(forms.GetForms())-1 {
+			verified, err := gkmParseGroupForm(state, configRepoId, signed)
+			if err != nil {
+				return count, err
+			}
+			verdict, err := gkmJudgeFormSigner(state, configRepoId, verified)
+			if err != nil {
+				return count, err
+			}
+			if verdict.Refused {
+				return count, errors.New("the config group form signer was refused")
+			}
+			groupId = verified.groupId
+			making = &GkmGroupFormFacts{GroupId: groupId, PreviousGroupId: verified.previousGroupId, Generation: verified.generation}
 		}
 	}
-	for _, groupId := range groups {
-		generations, err := gkm.Generations(ctx, configRepoId, groupId, since)
-		if err != nil {
-			if gkmError, ok := GkmErrorOf(err); ok && gkmError.RefusesNothing() {
-				continue
-			}
-			return 0, fmt.Errorf("the generations of %s after %d: %w", groupId, since, err)
+	if making == nil {
+		groupId = originalGroup()
+	}
+	if groupId == (Id{}) {
+		return count, errors.New("the config group is unavailable")
+	}
+	formMaking := func() (*GkmGroupFormFacts, error) { return making, nil }
+	// Generations returns a bounded prefix without a More bit. Only an empty
+	// reply ends the walk. Every nonempty reply spends the run's statement budget.
+	after := since
+	for {
+		if err := ctx.Err(); err != nil {
+			return count, err
 		}
-		for i, signed := range generations.GetGenerations() {
-			if err := add(signed); err != nil {
-				return 0, err
+		generations, err := gkm.Generations(ctx, configRepoId, groupId, after)
+		if err != nil {
+			return count, fmt.Errorf("the config group generations: %w", err)
+		}
+		if len(generations.GetGenerations()) == 0 {
+			break
+		}
+		for _, signed := range generations.GetGenerations() {
+			generation := after + 1
+			body, err := gkmSignedBytes(signed)
+			if err != nil {
+				return count, err
 			}
-			generation := since + 1 + uint64(i)
+			parsed, err := GkmParseServedGeneration(body, configRepoId, groupId, generation, formMaking, GkmIdentityKeys(state))
+			if err != nil {
+				return count, err
+			}
+			if generation == 0 || !bytes.Equal(parsed.Rotate.GetRepoId(), configRepoId.Bytes()) {
+				return count, errors.New("the store returned an unrelated config rotation")
+			}
+			// Only a carried statement needs the listing id. Its signed group stays untouched.
+			var serving []byte
+			if !bytes.Equal(parsed.Rotate.GetGroupId(), groupId.Bytes()) {
+				serving = groupId.Bytes()
+			}
+			if err := add(body, false, serving); err != nil {
+				return count, err
+			}
 			for _, delegationId := range delegationIds {
 				wraps, err := gkm.Wraps(ctx, configRepoId, groupId, generation, &GkmWrapsQuery{Recipient: forwarderWrapRecipient(delegationId)})
 				if err != nil {
-					// a generation with no wrap of this Delegation's yet opens at a later run
-					continue
+					// An empty reply leaves a delivery pending. A failed read needs another run.
+					return count, fmt.Errorf("the config delegation wraps: %w", err)
 				}
 				for _, wrap := range wraps.GetWraps() {
 					if bridge.SignedType(wrap.GetType()) != bridge.SignedType_SIGNED_DELEGATION_WRAP {
 						continue
 					}
-					if err := add(wrap); err != nil {
-						return 0, err
+					body := &protocol.DelegationWrap{}
+					if proto.Unmarshal(wrap.GetBody(), body) != nil || !bytes.Equal(body.GetWrap().GetGroupId(), groupId.Bytes()) ||
+						body.GetWrap().GetGeneration() != generation || !bytes.Equal(body.GetWrap().GetRecipient(), delegationId) {
+						return count, errors.New("the store returned an unrelated delegation wrap")
+					}
+					data, err := gkmSignedBytes(wrap)
+					if err != nil {
+						return count, err
+					}
+					if err := add(data, false, nil); err != nil {
+						return count, err
 					}
 				}
 			}
+			after = generation
+		}
+		if err := flush(); err != nil {
+			return count, err
 		}
 	}
-	count := 0
-	page := &ForwarderCommunityPage{}
-	for i, signedBytes := range statements {
-		// the forms go together, as the component keeps them whole
-		if formCount <= i && !page.Empty() && pageByteCount < page.ByteCount()+int64(len(signedBytes)) {
-			if err := send(ctx, page); err != nil {
-				return count, err
-			}
-			count += len(page.Gkm)
-			page = &ForwarderCommunityPage{}
-		}
-		page.Gkm = append(page.Gkm, signedBytes)
-	}
-	if page.Empty() {
-		return count, nil
-	}
-	if err := send(ctx, page); err != nil {
-		return count, err
-	}
-	return count + len(page.Gkm), nil
+	err = flush()
+	return count, err
 }
 
 // One answer the head read was given: its request's key, and its bytes, spilled to the sealed store.
@@ -476,6 +602,7 @@ type forwardingCommunityRecorder struct {
 	byteCount int64
 }
 
+// Forwards one EVS read and records its successful response for the component's replay.
 func (self *forwardingCommunityRecorder) RoundTrip(request *http.Request) (*http.Response, error) {
 	body, err := forwarderCommunityRequestBody(request, self.requestMaxByteCount)
 	if err != nil {
@@ -677,8 +804,8 @@ func forwardingCommunityHandHead(ctx context.Context, args *forwardingCommunityH
 		page = &ForwarderCommunityPage{}
 		return nil
 	}
-	buffer := make([]byte, max(4096, args.PageByteCount-forwardingCommunityFrameOverhead))
-	for _, exchange := range exchanges {
+	buffer := make([]byte, args.PageByteCount-forwardingCommunityFrameOverhead)
+	for i, exchange := range exchanges {
 		total := exchange.blob.Size()
 		for offset := int64(0); offset == 0 || offset < total; {
 			n, err := exchange.blob.ReadAt(buffer[:min(int64(len(buffer)), total-offset)], offset)
@@ -686,7 +813,9 @@ func forwardingCommunityHandHead(ctx context.Context, args *forwardingCommunityH
 				return count, err
 			}
 			// the frame holds a copy of its data, so the buffer reads on
-			frame := (&ForwarderCommunityHeadFrame{Base: args.Wanted, Key: exchange.key, Offset: offset, Data: buffer[:n], Total: total}).Marshal()
+			frame := (&ForwarderCommunityHeadFrame{
+				Base: args.Wanted, Key: exchange.key, Offset: offset, Data: buffer[:n], Total: total, Begin: i == 0 && offset == 0,
+			}).Marshal()
 			if !page.Empty() && args.PageByteCount < page.ByteCount()+int64(len(frame)) {
 				if err := flush(); err != nil {
 					return count, err
@@ -706,7 +835,8 @@ func forwardingCommunityHandHead(ctx context.Context, args *forwardingCommunityH
 		}
 	}
 	page.Heads = append(page.Heads, last)
-	return count, flush()
+	err = flush()
+	return count, err
 }
 
 // Removes every record of store.
@@ -723,39 +853,14 @@ func forwardingCommunityEmpty(store SidecarStore) error {
 	return nil
 }
 
-// The file's paired row, from this island's pairings.
-func (self *forwardingCommunityRun) handPaired(ctx context.Context, _ *StorageStoreHandle) error {
-	peers := self.sidecar.PairedPeers()
-	if self.settings.PairedMaxCount < len(peers) {
-		peers = peers[:self.settings.PairedMaxCount]
-	}
-	page := &ForwarderCommunityPage{Paired: forwardingCommunityPairedFrames(ctx, peers, self.sidecar.IslandPairReach, self.settings.PairedReachTimeout)}
-	if err := self.send(ctx, page); err != nil {
+// Clear any previous paired routing. A positive answer needs the paired device's
+// transferable attestation before the role can hand it across the process boundary.
+func (self *forwardingCommunityRun) handPaired(ctx context.Context, handle *StorageStoreHandle) error {
+	if err := self.send(ctx, &ForwarderCommunityPage{Paired: [][]byte{nil}}); err != nil {
 		return err
 	}
-	self.result.PairedCount += len(page.Paired)
+	if handle.Ref().Mode == StorageModeIsland && len(self.sidecar.PairedPeers()) != 0 {
+		return errors.New("paired reach has no transferable peer proof")
+	}
 	return nil
-}
-
-// An unanswered peer keeps its last reach state. An explicit pairing refusal removes the peer from the snapshot.
-func forwardingCommunityPairedFrames(ctx context.Context, peers []PairedPeer, reach func(ctx context.Context, peerId Id) (*PairReach, error), timeout time.Duration) [][]byte {
-	frames := make([][]byte, 0, len(peers))
-	for _, peer := range peers {
-		reachCtx, cancel := context.WithTimeout(ctx, timeout)
-		answer, err := reach(reachCtx, peer.SidecarId)
-		cancel()
-		if errors.Is(err, ErrIslandPairingUnknown) || errors.Is(err, ErrIslandPairingRefused) {
-			continue
-		}
-		frame := &ForwarderCommunityPairedFrame{SidecarId: peer.SidecarId}
-		if err == nil && answer != nil {
-			paired := BridgePairedPeerOf(peer.SidecarId, answer)
-			frame.Answered, frame.Address, frame.Derivation, frame.Routes = true, paired.Address, paired.Derivation, paired.Routes
-		}
-		frames = append(frames, frame.Marshal())
-	}
-	if len(frames) == 0 {
-		return [][]byte{(&ForwarderCommunityPairedFrame{}).Marshal()}
-	}
-	return frames
 }

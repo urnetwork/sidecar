@@ -664,8 +664,8 @@ func TestSocketListenSystemPublishRefusesANonReceiver(t *testing.T) {
 }
 
 // evs/store's admission (§9.9, D-SOCK-17, D-PROTO-25): a restricted Hello is admitted there alone, step 6 is the
-// storage service's classifier at the tip, any error denied, with no config, no grant and no position wait; §20's stop
-// holds back no store stream (QD-1573); and every other namespace denies a restricted peer.
+// storage service's classifier at the tip, with no policy or position wait. An unloaded state asks the dialer to
+// retry. §20's stop holds back no store stream (QD-1573), and every other namespace denies a restricted peer.
 func TestStorageSocketAdmission(t *testing.T) {
 	fixture := newTestAdmissionFixture(t, SocketStoreName)
 	fixture.dialerPeer.IdentityPublicKey = bytes.Repeat([]byte{0x22}, 32)
@@ -698,11 +698,15 @@ func TestStorageSocketAdmission(t *testing.T) {
 	if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != testAccepted {
 		t.Fatalf("a restricted caller: %v", code)
 	}
-	for _, err := range []error{ErrStoragePeerRefused, ErrStoragePeerUnknown, errors.New("any")} {
+	for _, err := range []error{ErrStoragePeerRefused, errors.New("any")} {
 		refuse = err
 		if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != protocol.StreamRejectCode_SR_DENIED {
 			t.Errorf("%v: %v", err, code)
 		}
+	}
+	refuse = ErrStoragePeerUnknown
+	if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != protocol.StreamRejectCode_SR_RETRY {
+		t.Errorf("an unloaded store: %v", code)
 	}
 	refuse = nil
 	// a position past this device's state waits for nothing on evs/store

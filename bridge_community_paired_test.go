@@ -13,6 +13,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -71,8 +73,11 @@ func (self *testBridgeCompileNet) pairedCheck(answers ...*BridgePairedPeer) []*B
 	}
 	taken, _ := bridgePairedAnswers(answers)
 	block := &bridge.BridgeBlock{Ipv4Prefix: CommunityBridgeBlock(self.networkId)}
-	island := newBridgePairedIsland(self.networkId, bridgePairedBlocks(block, state.TimeMs()), self.ledgerOf(self.log), DefaultBridgeCompileSettings().PairedRouteMaxCount)
-	return island.check(bridgePairedCandidates(state, acl, taken, state.TimeMs()))
+	t := state.TimeMs()
+	settings := DefaultBridgeCompileSettings()
+	classifier := bridgeCompiler{acl: acl, aclLocal: self.view().AclLocal(), t: t, now: time.UnixMilli(t), settings: settings}
+	island := newBridgePairedIsland(state, bridgePairedBlocks(block, t), self.ledgerOf(self.log), settings.PairedRouteMaxCount, classifier.ruleInForce)
+	return island.check(bridgePairedCandidates(state, acl, taken, t))
 }
 
 // sidecarId's i-th derivation in the network's derived block, as 32 bits.
@@ -200,7 +205,7 @@ func TestBridgePairedRoutes(t *testing.T) {
 		}
 		link := entry.GetLinks()[0]
 		if Id(link.GetTargetSidecarId()) != paired.sidecarId || Id(link.GetTargetClientId()) != testBridgeCompileClientId(paired, 1) ||
-			!bytes.Equal(link.GetTargetIdentityPublicKey(), paired.publicKey()) || Id(link.GetTargetMemberId()) != net.ownerMemberId {
+			!bytes.Equal(link.GetTargetIdentityKeySha256(), testSigningKeyHash(paired.publicKey())) || Id(link.GetTargetMemberId()) != net.ownerMemberId {
 			t.Errorf("the link of %v: %v", prefix, link)
 		}
 	}
@@ -231,6 +236,176 @@ func TestBridgePairedRoutes(t *testing.T) {
 	if prefixes := served.ServedRoutes.Prefixes(paired.sidecarId); !slices.Equal(prefixes, []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.51.100.0/24")}) {
 		t.Errorf("served routes %v", prefixes)
 	}
+}
+
+// A local refusal ends both directions before the person's revocation lands, even with a cached reach answer.
+func TestBridgePairedLocalRefusalRemovesReach(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	peer := net.paired("refused until the local revocation")
+	answer := testBridgePairedAnswer(t, net.networkId, peer.sidecarId, 0, "192.0.2.0/24")
+	local := net.pairedLocal(answer)
+	local.RefusedPairedPeers = []Id{peer.sidecarId}
+	compiled, rules := testBridgeCompile(t, net.view(), local)
+	if slices.Contains(compiled.LinkTargets, peer.sidecarId) {
+		t.Fatal("the locally refused device still has an outgoing link")
+	}
+	for _, subject := range rules.GetSubjects() {
+		if Id(subject.GetSidecarId()) == peer.sidecarId {
+			t.Fatal("the locally refused device still has inbound reach")
+		}
+	}
+}
+
+// An admin's local claim reserves its address. The peer's route and name require a checked reach answer.
+func TestBridgePairedAddressRequiresReach(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	addresses := net.ledgerOf(net.log).Addresses()
+	paired := net.paired(testBridgePairedLabel(t, "bridge assigned peer %d", func(sidecarId Id) bool {
+		first := testBridgePairedIpv4(t, net.networkId, sidecarId, 0)
+		second := testBridgePairedIpv4(t, net.networkId, sidecarId, 1)
+		return first != second && !slices.ContainsFunc(addresses, func(address *BridgeLedgerAddress) bool {
+			return address.HostBits == first&0xffff || address.HostBits == second&0xffff
+		})
+	}))
+	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: paired.sidecarId.Bytes(), Name: "paired"},
+	}})
+	claimed := testBridgePairedIpv4(t, net.networkId, paired.sidecarId, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, net.bridgeAddress(paired, claimed))
+	if address := net.ledgerOf(net.log).Address(paired.sidecarId); address == nil || address.HostBits != claimed&0xffff {
+		t.Fatalf("the test's signed local claim was not held: %+v", address)
+	}
+	badAnswer := testBridgePairedAnswer(t, net.networkId, paired.sidecarId, 0)
+	badAnswer.Derivation = CommunityBridgeDerivationCount
+	unknown := net.local()
+	unknown.StorageModeUnverified = true
+	for _, test := range []struct {
+		name  string
+		local *BridgeCompileLocal
+	}{
+		{name: "no answer", local: net.pairedLocal()},
+		{name: "invalid answer", local: net.pairedLocal(badAnswer)},
+		{name: "unknown storage mode", local: unknown},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			compiled, rules := testBridgeCompile(t, net.view(), test.local)
+			if testBridgePairedLinked(rules, paired.sidecarId) || testBridgeCompileEntry(rules, testBridgePairedHost(claimed)) != nil {
+				t.Fatal("the local claim routed the peer without a checked answer")
+			}
+			if address, found := compiled.State.GetNames()["paired"]; found {
+				t.Fatalf("the local claim published the peer's name at %v", bridgeAddressOf(address))
+			}
+		})
+	}
+	checked := testBridgePairedIpv4(t, net.networkId, paired.sidecarId, 1)
+	answer := testBridgePairedAnswer(t, net.networkId, paired.sidecarId, 1)
+	compiled, rules := testBridgeCompile(t, net.view(), net.pairedLocal(answer))
+	if targets := testBridgePairedTargets(testBridgeCompileEntry(rules, testBridgePairedHost(checked))); !slices.Equal(targets, []Id{paired.sidecarId}) {
+		t.Fatalf("the checked address links %v", targets)
+	}
+	if testBridgeCompileEntry(rules, testBridgePairedHost(claimed)) != nil || compiled.State.GetNames()["paired"] != checked {
+		t.Fatal("the local claim was routed or the checked address was absent from names")
+	}
+}
+
+// A known hosted tier retains the normal verified ledger routes for a bit-5 admission.
+func TestBridgePairedKnownHostedUsesTheLocalLedger(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	paired := net.paired("hosted peer with bit 5")
+	address := testBridgeIpv4(100, 80, 6, 7)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, net.bridgeAddress(paired, address))
+	const subnet = "192.0.2.0/24"
+	net.standingRoute(paired, "hosted subnet", testBridgePairedWire(t, subnet))
+	local := net.local()
+	local.AnswerServedRoutes = true
+	compiled, rules := testBridgeCompile(t, net.view(), local)
+	for _, prefix := range []*bridge.BridgeIpv4Prefix{testBridgePairedHost(address), testBridgePairedWire(t, subnet)} {
+		if got := testBridgePairedTargets(testBridgeCompileEntry(rules, prefix)); !slices.Equal(got, []Id{paired.sidecarId}) {
+			t.Fatalf("a known hosted rule for %v lost its link: %v", prefix, got)
+		}
+	}
+	if got := compiled.ServedRoutes.Prefixes(paired.sidecarId); !slices.Equal(got, []netip.Prefix{netip.MustParsePrefix(subnet)}) {
+		t.Fatalf("the hosted subnet was absent: %v", got)
+	}
+	local.StorageModeUnverified = true
+	compiled, rules = testBridgeCompile(t, net.view(), local)
+	if testBridgePairedLinked(rules, paired.sidecarId) || len(compiled.ServedRoutes.Prefixes(paired.sidecarId)) != 0 {
+		t.Fatal("unknown mode used the hosted addresses and subnet")
+	}
+}
+
+// A paired peer's signed local subnet and delegated client cannot supply reach. Its authenticated answer is the
+// only subnet input and both links use its own verified binding.
+func TestBridgePairedUsesOwnBindingAndReachRoutes(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	peer := net.paired("paired device with local filings")
+	delegatedClient := testConfigId("paired delegation host client")
+	delegatedKey := testConfigDeviceKey("paired delegation host key").Public().(ed25519.PublicKey)
+	net.mustPost(peer, bridge.SignedType_SIGNED_DELEGATION, net.hostForwardingStatement(peer, "paired host", delegatedClient, delegatedKey))
+	if delegation := net.log.State().ForwardingDelegation(peer.sidecarId); !bytes.Equal(delegation.GetHostClientId(), delegatedClient.Bytes()) {
+		t.Fatalf("the test's delegation did not stand: %v", delegation)
+	}
+	const declared = "192.0.2.0/24"
+	const localOnly = "198.51.100.0/24"
+	net.standingRoute(peer, "paired local route also in reach", testBridgePairedWire(t, declared))
+	net.standingRoute(peer, "paired route only in the local ledger", testBridgePairedWire(t, localOnly))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_BRIDGE_EGRESS, net.bridgeEgress(net.host.sidecarId,
+		bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, &bridge.BridgeEgressBody{ExitSidecarIds: [][]byte{peer.sidecarId.Bytes()}, RequireDefaultEgress: true}))
+	answer := testBridgePairedAnswer(t, net.networkId, peer.sidecarId, 0, declared)
+	noReach := net.pairedLocal()
+	noReach.AnswerServedRoutes = true
+	compiled, rules := testBridgeCompile(t, net.view(), noReach)
+	if testBridgePairedLinked(rules, peer.sidecarId) || len(compiled.ServedRoutes.Prefixes(peer.sidecarId)) != 0 {
+		t.Fatal("a paired device's local filing supplied reach")
+	}
+	local := net.pairedLocal(answer)
+	local.AnswerServedRoutes = true
+	compiled, rules = testBridgeCompile(t, net.view(), local)
+	for _, prefix := range []string{answer.Address + "/32", declared} {
+		entry := testBridgeCompileEntry(rules, testBridgePairedWire(t, prefix))
+		if links := entry.GetLinks(); len(links) != 1 || Id(links[0].GetTargetSidecarId()) != peer.sidecarId ||
+			Id(links[0].GetTargetClientId()) != testBridgeCompileClientId(peer, 1) || len(links[0].GetTargetClientPublicKey()) != 0 {
+			t.Fatalf("%s links through the wrong client: %v", prefix, entry)
+		}
+	}
+	if testBridgeCompileEntry(rules, testBridgePairedWire(t, localOnly)) != nil ||
+		!slices.Equal(compiled.ServedRoutes.Prefixes(peer.sidecarId), []netip.Prefix{netip.MustParsePrefix(declared)}) {
+		t.Fatal("a subnet absent from checked reach remained routed")
+	}
+	if egress := rules.GetEgress(); !egress.GetRequireDefaultEgress() || len(egress.GetExits()) != 0 {
+		t.Fatalf("the paired peer became a default exit or the required egress policy was lost: %v", egress)
+	}
+}
+
+// A live local drain wins the collision through its effective deadline. The paired route then takes the subnet
+// even while the withdrawn local filing is retained by the ledger.
+func TestBridgePairedSubnetsTakeOverAfterLocalDrain(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	peer := net.paired("bridge peer after drain")
+	const subnet = "192.0.2.0/24"
+	prefix := testBridgePairedWire(t, subnet)
+	ruleId := net.standingRoute(net.peer, "draining local collision", prefix)
+	net.mustPost(net.peer, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, net.bridgeWithdraw(ruleId, bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN))
+	deadline := net.timeMs + DefaultBridgeCompileSettings().DrainMinimum.Milliseconds()
+	answer := testBridgePairedAnswer(t, net.networkId, peer.sidecarId, 0, subnet)
+	check := func(at int64, want Id, drops []string) {
+		t.Helper()
+		// The fixture dates a sequenced entry one second after its statement time.
+		net.timeMs = at - time.Second.Milliseconds()
+		net.mustPost(net.host, bridge.SignedType_SIGNED_BRIDGE_EGRESS, net.bridgeEgress(net.host.sidecarId, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, nil))
+		if rule := net.ledgerOf(net.log).Rule(ruleId); rule == nil || rule.Withdrawn == nil {
+			t.Fatal("the local drain was not retained in the ledger")
+		}
+		_, rules := testBridgeCompile(t, net.view(), net.pairedLocal(answer))
+		if targets := testBridgePairedTargets(testBridgeCompileEntry(rules, prefix)); !slices.Equal(targets, []Id{want}) {
+			t.Fatalf("at %d from deadline: %v links %v, want %v", at-deadline, prefix, targets, want)
+		}
+		if got := testBridgePairedDrops(net.pairedCheck(answer)[0]); !slices.Equal(got, drops) {
+			t.Fatalf("at %d from deadline: drops %v, want %v", at-deadline, got, drops)
+		}
+	}
+	check(deadline-1, net.peer.sidecarId, []string{subnet + "=own"})
+	check(deadline, peer.sidecarId, nil)
 }
 
 // Route row: an island's own route wins a prefix of a paired device's that overlaps it, which is dropped and reported,

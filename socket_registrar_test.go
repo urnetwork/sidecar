@@ -85,7 +85,7 @@ func newTestSocketRing(t testing.TB, current string, previous string, rotatedAtM
 	return ring
 }
 
-// Stands in for Sidecar.Sign: Ed25519 by a synthetic identity key, counting what it signs, refusing while refuse is
+// Stands in for Sidecar.Sign: the signing seam by a synthetic identity key, counting what it signs, refusing while refuse is
 // set as a Locked sidecar would.
 type testSocketSigner struct {
 	privateKey ed25519.PrivateKey
@@ -115,13 +115,13 @@ func (self *testSocketSigner) sign(purpose string, signedType bridge.SignedType,
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: testSigningKeyFromSeed(self.privateKey.Seed()).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
 
-func (self *testSocketSigner) publicKey() ed25519.PublicKey {
-	return self.privateKey.Public().(ed25519.PublicKey)
+func (self *testSocketSigner) publicKey() []byte {
+	return testSigningKeyFromSeed(self.privateKey.Seed()).PublicKey()
 }
 
 func (self *testSocketSigner) count() int {
@@ -626,7 +626,7 @@ func checkTestSocketClaim(t testing.TB, signer *testSocketSigner, registration *
 		t.Fatal(err)
 	}
 	err := bridge.VerifySigned(signed, SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION,
-		bridge.SignedKeyAlgEd25519, signer.publicKey())
+		bridge.SignedKeyAlgSigning, signer.publicKey())
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}

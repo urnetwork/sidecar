@@ -86,6 +86,7 @@ type PairingIsland struct {
 	reach     map[sidecar.Id]*sidecar.PairReach
 	heldCount int
 	fileCount int
+	unpairs   map[string]map[sidecar.Id][]byte
 }
 
 // The island's store's verified state as its classifier reads it: the newest the island's log gave.
@@ -244,6 +245,7 @@ func (self *PairingNet) Island(name string) (*PairingIsland, error) {
 	island := &PairingIsland{
 		net: self, name: name, sidecarId: sidecar.NewId(), clientId: sidecar.NewId(), states: &pairingIslandStates{},
 		tagged: map[sidecar.Id]bool{}, reach: map[sidecar.Id]*sidecar.PairReach{},
+		unpairs: map[string]map[sidecar.Id][]byte{},
 	}
 	fs := sidecar.StorageFs(NewFakeFs(nil, nil))
 	if self.args.NewFs != nil {
@@ -383,7 +385,7 @@ func (self *PairingIsland) Restart() error {
 	started := self.harness
 	self.stateLock.Unlock()
 	stopped.Close()
-	// as the storage component's reconcile lists a paired island again
+	// as storage reconciliation restores the listing and resumes pending hand-offs
 	return started.SyncListen()
 }
 
@@ -444,25 +446,27 @@ func (self *PairingIsland) Counts() (heldCount int, fileCount int) {
 	return self.heldCount, self.fileCount
 }
 
-// What the island's log holds of peerId: the identity key its row names, nil for no row, whether the row is a
+// What the island's log holds of peerId: the identity key hash in its row, zero for no row, whether the row is a
 // standing bit-5 admission, and whether it is revoked.
-func (self *PairingIsland) Admission(peerId sidecar.Id) (identityPublicKey []byte, standing bool, revoked bool) {
+func (self *PairingIsland) Admission(peerId sidecar.Id) (identityKeySha256 [bridge.SigningKeyHashSize]byte, standing bool, revoked bool) {
 	snapshot := self.states.current()
 	if snapshot == nil {
-		return nil, false, false
+		return
 	}
 	row := snapshot.Config.SidecarRow(peerId)
 	if row == nil {
-		return nil, false, false
+		return
 	}
-	identityPublicKey = bytes.Clone(row.GetIdentityPublicKey())
+	if keySha256 := row.GetIdentityKeySha256(); len(keySha256) == bridge.SigningKeyHashSize {
+		identityKeySha256 = [bridge.SigningKeyHashSize]byte(keySha256)
+	}
 	switch {
 	case row.GetRevokedAt() != 0:
 		revoked = true
 	case row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0:
 		standing = true
 	}
-	return identityPublicKey, standing, revoked
+	return identityKeySha256, standing, revoked
 }
 
 // The island's log's position.
@@ -527,7 +531,7 @@ func (self *pairingIslandHost) Retired() bool {
 	return self.island.retired
 }
 
-func (self *pairingIslandHost) Admission(peerId sidecar.Id) ([]byte, bool, bool) {
+func (self *pairingIslandHost) Admission(peerId sidecar.Id) ([bridge.SigningKeyHashSize]byte, bool, bool) {
 	return self.island.Admission(peerId)
 }
 
@@ -538,8 +542,8 @@ func (self *pairingIslandHost) Paired() []sidecar.PairedPeer {
 		return peers
 	}
 	for _, sidecarId := range snapshot.Config.SidecarIds() {
-		if key, standing, _ := self.island.Admission(sidecarId); standing {
-			peers = append(peers, sidecar.PairedPeer{SidecarId: sidecarId, IdentityPublicKey: key})
+		if keySha256, standing, _ := self.island.Admission(sidecarId); standing {
+			peers = append(peers, sidecar.PairedPeer{SidecarId: sidecarId, IdentityKeySha256: keySha256})
 		}
 	}
 	return peers
@@ -553,7 +557,7 @@ func (self *pairingIslandHost) HoldAdmit(ctx context.Context, peerId sidecar.Id,
 		NetworkId:         island.net.networkId.Bytes(),
 		SidecarId:         peerId.Bytes(),
 		IdentityPublicKey: bytes.Clone(peerKey),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          island.world.OwnerMemberId().Bytes(),
 		Capabilities:      uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED),
 	})
@@ -570,13 +574,48 @@ func (self *pairingIslandHost) HoldAdmit(ctx context.Context, peerId sidecar.Id,
 	}, nil
 }
 
-func (self *pairingIslandHost) Revoke(ctx context.Context, peerId sidecar.Id) ([]byte, error) {
+func (self *pairingIslandHost) SignUnpair(peerId sidecar.Id) []byte {
 	island := self.island
-	return island.post(ctx, nil, func() []byte {
-		return island.world.SignAsOwner(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
-			Header: island.world.Header(), SidecarId: peerId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED,
-		})
+	island.logLock.Lock()
+	defer island.logLock.Unlock()
+	return island.world.SignAsOwner(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: island.world.Header(), SidecarId: peerId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED,
 	})
+}
+
+func (self *pairingIslandHost) ApplyUnpair(ctx context.Context, peerId sidecar.Id, signed []byte) error {
+	_, err := self.island.post(ctx, signed, nil)
+	return err
+}
+
+func (self *pairingIslandHost) KeepUnpair(prefix string, peerId sidecar.Id, record []byte) error {
+	island := self.island
+	island.stateLock.Lock()
+	defer island.stateLock.Unlock()
+	if island.unpairs[prefix] == nil {
+		island.unpairs[prefix] = map[sidecar.Id][]byte{}
+	}
+	island.unpairs[prefix][peerId] = bytes.Clone(record)
+	return nil
+}
+
+func (self *pairingIslandHost) DropUnpair(prefix string, peerId sidecar.Id) error {
+	island := self.island
+	island.stateLock.Lock()
+	defer island.stateLock.Unlock()
+	delete(island.unpairs[prefix], peerId)
+	return nil
+}
+
+func (self *pairingIslandHost) LoadUnpairs(prefix string) (map[sidecar.Id][]byte, error) {
+	island := self.island
+	island.stateLock.Lock()
+	defer island.stateLock.Unlock()
+	records := make(map[sidecar.Id][]byte, len(island.unpairs[prefix]))
+	for peerId, signed := range island.unpairs[prefix] {
+		records[peerId] = bytes.Clone(signed)
+	}
+	return records, nil
 }
 
 func (self *pairingIslandHost) Tagged(ctx context.Context, clientId sidecar.Id) (bool, error) {

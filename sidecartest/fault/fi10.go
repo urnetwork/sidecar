@@ -9,7 +9,11 @@
 //     a device in either state counts no one and no one counts it (§6.4's witness row);
 //   - a fork under one epoch alarms or reads unwitnessed: two devices whose pins conflict at one position,
 //     an auth digest, a generation's commitment, a ref's chain or an epoch's authenticator, each end the
-//     run having alarmed fork or not having witnessed since the conflict was first seen.
+//     run having alarmed fork or not having witnessed since the conflict was first seen. Two devices of two
+//     current stores, an island's device and a paired one of another island (D-PROTO-26), compare only
+//     generations and ref heads: their auth pins name two logs under the one network_id and their epochs
+//     two stores' groups, so only a commitment or a ref's chain conflicts between them
+//     (HeadCheckNet.OtherStores).
 //
 // The third clause reads every pair of devices on one network, so it holds a schedule to making forked
 // devices meet, directly or through peers: across a split where no HeadCheck path crosses, §2.8 says the
@@ -63,7 +67,7 @@ var _ = RegisterInvariant(10, func(ctx context.Context, oracle *Oracle) error {
 		conflicted := map[sidecar.Id]string{}
 		for i, a := range sides {
 			for _, b := range sides[i+1:] {
-				if conflict := fi10Conflict(a, b); conflict != "" {
+				if conflict := fi10ConflictAcross(a, b, headCheck.OtherStores(a, b)); conflict != "" {
 					conflicted[a.SidecarId] = conflict + " with " + b.Name
 					conflicted[b.SidecarId] = conflict + " with " + a.Name
 				}
@@ -97,11 +101,17 @@ func fi10Withheld(side *sidecartest.HeadCheckSidecar) bool {
 }
 
 // The first conflict between two devices' pins at one position, or empty: §6.4's auth, gens, groups and
-// refs rows, each read as the FORK row reads it.
+// refs rows, each read as the FORK row reads it, the devices of one current store.
 func fi10Conflict(a *sidecartest.HeadCheckSidecar, b *sidecartest.HeadCheckSidecar) string {
+	return fi10ConflictAcross(a, b, false)
+}
+
+// fi10Conflict, but for two devices of two current stores (otherStores) the gens and refs rows alone, as their
+// HeadCheck compares them (D-PROTO-26).
+func fi10ConflictAcross(a *sidecartest.HeadCheckSidecar, b *sidecartest.HeadCheckSidecar, otherStores bool) string {
 	pinA := a.AuthSource().Pin()
 	pinB := b.AuthSource().Pin()
-	if version := min(pinA.GetVersion(), pinB.GetVersion()); 0 < version {
+	if version := min(pinA.GetVersion(), pinB.GetVersion()); 0 < version && !otherStores {
 		chainA, keptA := a.AuthSource().ChainAt(version)
 		chainB, keptB := b.AuthSource().ChainAt(version)
 		if keptA && keptB && !bytes.Equal(chainA, chainB) {
@@ -114,10 +124,12 @@ func fi10Conflict(a *sidecartest.HeadCheckSidecar, b *sidecartest.HeadCheckSidec
 			return fmt.Sprintf("a generation fork at %d", genA.GetGeneration())
 		}
 	}
-	for _, groupA := range a.Device.Heads.GroupHeads(b.SidecarId) {
-		groupB, held := b.Device.Heads.GroupHead(sidecar.Id(groupA.GetGroupId()))
-		if held && groupB.GetEpoch() == groupA.GetEpoch() && !bytes.Equal(groupA.GetEpochAuthenticator(), groupB.GetEpochAuthenticator()) {
-			return fmt.Sprintf("an epoch fork at %d", groupA.GetEpoch())
+	if !otherStores {
+		for _, groupA := range a.Device.Heads.GroupHeads(b.SidecarId) {
+			groupB, held := b.Device.Heads.GroupHead(sidecar.Id(groupA.GetGroupId()))
+			if held && groupB.GetEpoch() == groupA.GetEpoch() && !bytes.Equal(groupA.GetEpochAuthenticator(), groupB.GetEpochAuthenticator()) {
+				return fmt.Sprintf("an epoch fork at %d", groupA.GetEpoch())
+			}
 		}
 	}
 	for _, refA := range a.Device.Heads.RefHeads(b.SidecarId) {

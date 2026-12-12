@@ -139,18 +139,15 @@ type testSocketSidecar struct {
 	networkId   connect.Id
 	clientId    connect.Id
 	sidecarId   connect.Id
-	identityKey ed25519.PrivateKey
+	identityKey *bridge.SigningSeamKey
 	token       string
 }
 
 // A sidecar of networkId with a token for SocketsAudience.
 func (self *testSocketWorld) newSidecar(networkId connect.Id) *testSocketSidecar {
 	self.t.Helper()
-	_, identityKey, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		self.t.Fatal(err)
-	}
 	sidecarId := testSocketId()
+	identityKey := sidecartest.TestSigningKey("socket sidecar " + sidecarId.String())
 	listener := &testSocketSidecar{
 		networkId:   networkId,
 		clientId:    testSocketId(),
@@ -170,11 +167,11 @@ func (self *testSocketWorld) newSidecar(networkId connect.Id) *testSocketSidecar
 
 // The sidecar's public identity key.
 func (self *testSocketSidecar) publicKey() []byte {
-	return self.identityKey.Public().(ed25519.PublicKey)
+	return self.identityKey.PublicKey()
 }
 
 // A marshaled §6 Signed by key over the claim (§9.5).
-func testSocketSignClaim(t *testing.T, key ed25519.PrivateKey, claim *protocol.SocketRegistrationClaim) []byte {
+func testSocketSignClaim(t *testing.T, key *bridge.SigningSeamKey, claim *protocol.SocketRegistrationClaim) []byte {
 	t.Helper()
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(claim)
 	if err != nil {
@@ -182,7 +179,7 @@ func testSocketSignClaim(t *testing.T, key ed25519.PrivateKey, claim *protocol.S
 	}
 	signed := &bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(key, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Signature: key.Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 	}
 	claimBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)

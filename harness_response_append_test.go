@@ -418,7 +418,7 @@ func (self *testHarnessAssistantAppendWorld) signedRows(t *testing.T) map[string
 		}
 		header := stored.Header
 		if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-			bridge.SignedKeyAlgEd25519, self.recordWorld.auth.publicKey); err != nil {
+			bridge.SignedKeyAlgSigning, self.recordWorld.auth.publicKey); err != nil {
 			t.Fatalf("record %d failed the fixture writer signature: %v", i+1, err)
 		}
 		if max(entry.Version, recordEntryVersion) != recordEntryVersion || !bytes.Equal(signed.GetSignerId(), writerId.Bytes()) ||
