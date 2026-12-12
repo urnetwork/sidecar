@@ -770,11 +770,11 @@ func evsCheckRefRulesWalked(statement *EvsStatement, changes evsChangeWalk, path
 // of this client passed while this one was in flight answers ErrEvsReadStale where the store cannot place it, so the
 // caller reads again before it reads any path (see the file header).
 func (self *EvsVerifier) VerifyHead(ctx context.Context, read *EvsHeadRead) (*EvsVerifiedHead, error) {
-	return self.verifyHead(ctx, read, evsKeepEnvelopes)
+	return self.verifyHead(ctx, read, evsKeepEnvelopes, 0)
 }
 
 // The same verification for a private consumer that needs fewer fields after each signature passes.
-func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, retain evsWalkRetention) (*EvsVerifiedHead, error) {
+func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, retain evsWalkRetention, wireVersion uint64) (*EvsVerifiedHead, error) {
 	head := read.Head
 	if head == nil {
 		return nil, fmt.Errorf("%w: a read with no head", ErrEvsReplyInvalid)
@@ -811,7 +811,7 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 	if head.GetVersion() < read.FromVersion {
 		return nil, fmt.Errorf("%w: a head below the version read from", ErrEvsHeadForked)
 	}
-	input := &evsWalkInput{memory: read.Statements, retain: retain}
+	input := &evsWalkInput{memory: read.Statements, retain: retain, wireVersion: wireVersion}
 	byteCount := int64(0)
 	for _, statement := range read.Statements {
 		byteCount += int64(len(statement.GetStatement()))
@@ -823,7 +823,7 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 			return nil, err
 		}
 		if gap {
-			return self.judgeHead(self.gapHead(ctx, verified, read, retain))
+			return self.judgeHead(self.gapHead(ctx, verified, read, retain, wireVersion))
 		}
 		defer self.client.closeLogTranscript(paged)
 		cursor := newEvsLogCursor(paged)
@@ -831,7 +831,7 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 		input.cursor, input.ctx, input.fromVersion = cursor, ctx, read.FromVersion
 	}
 	if byteCount > self.client.settings.CatchUpByteCount {
-		return self.judgeHead(self.gapHead(ctx, verified, read, retain))
+		return self.judgeHead(self.gapHead(ctx, verified, read, retain, wireVersion))
 	}
 	walked, err := self.walkInput(ctx, read.RepoId, read.RefId, read.FromVersion, read.FromChain, input, head.GetVersion())
 	if err != nil {
@@ -887,7 +887,7 @@ func (self *EvsVerifier) alarmHeadAgainst(verified *EvsVerifiedHead, mine *EvsPi
 // chain to the head is not checked, since C before the first of them is not known here. One pinned before what the
 // reader retains is checked on its signature and on the ref rules that need no state at its pin (QD-1178;
 // VerifyStatement), as evs's word the gap already is: a reply carrying none of them would be taken as the head alone.
-func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead, read *EvsHeadRead, retain evsWalkRetention) (*EvsVerifiedHead, error) {
+func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead, read *EvsHeadRead, retain evsWalkRetention, wireVersion uint64) (*EvsVerifiedHead, error) {
 	verified.Gap = true
 	verified.Statements = nil
 	verified.FromVersion = verified.Version
@@ -914,7 +914,7 @@ func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead,
 		if err := evsCheckExactHeadVersion(parsed.Push, statement.GetVersion()); err != nil {
 			return nil, err
 		}
-		retain.apply(parsed)
+		retain.apply(parsed, statement.GetVersion(), wireVersion)
 		verified.Statements = append(verified.Statements, &EvsVerifiedStatement{Version: statement.GetVersion(), Statement: parsed})
 	}
 	verified.FromVersion = first - 1
@@ -1000,7 +1000,7 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 			// Its digest matched the original config pass. Reuse the same parsed push for the rule pass.
 			statement = input.placed[len(walked)].Statement
 		} else {
-			input.retain.apply(statement)
+			input.retain.apply(statement, expected, input.wireVersion)
 		}
 		pushId, _ := IdFromBytes(statement.Push.GetPushId())
 		chain = EvsChainNext(chain, pushId, statement.Sha256)

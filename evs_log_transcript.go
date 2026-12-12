@@ -194,10 +194,13 @@ const (
 )
 
 // This parse belongs to this walk. The signed bytes from the caller's own window stay untouched.
-func (self evsWalkRetention) apply(statement *EvsStatement) {
+func (self evsWalkRetention) apply(statement *EvsStatement, version uint64, wireVersion uint64) {
 	switch self {
 	case evsKeepWire:
 		statement.Signed = nil
+		if wireVersion != 0 && wireVersion != version {
+			statement.Bytes = nil
+		}
 	case evsKeepChanges:
 		statement.Signed, statement.Bytes = nil, nil
 	}
@@ -210,6 +213,8 @@ type evsWalkInput struct {
 	cursor      *evsLogCursor
 	ctx         context.Context
 	retain      evsWalkRetention
+	// A private single-version reply needs wire bytes only for this commit. Zero keeps every one.
+	wireVersion uint64
 	// When checking previously placed config statements, stop at their end and confirm each digest.
 	placed []*EvsVerifiedStatement
 	err    error

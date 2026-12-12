@@ -256,7 +256,7 @@ func TestEvsLogTranscriptPrivateHeadRetention(t *testing.T) {
 			count = 1
 		}
 		for _, keep := range []evsWalkRetention{evsKeepEnvelopes, evsKeepWire, evsKeepChanges} {
-			head, err := client.verifier.verifyHead(t.Context(), read, keep)
+			head, err := client.verifier.verifyHead(t.Context(), read, keep, 0)
 			if err != nil || head.Gap != gap || head.Chain != chain || len(head.Statements) != count {
 				t.Fatalf("retention %d, gap %t, error %v", keep, gap, err)
 			}
@@ -314,6 +314,90 @@ func TestEvsLogTranscriptPathReadAndPlan(t *testing.T) {
 		if !ok || held.Statement != result.replies[0].Statement ||
 			!bytes.Equal(held.Statement.Bytes, world.commits[version-1].statement) || (held.Statement.Signed != nil) != plan {
 			t.Fatalf("plan %t, wrong envelope at version %d", plan, version)
+		}
+	}
+}
+
+// A private file read can release unrelated envelopes even when the served version is in the
+// middle of the log, outside the reply's window. Its later changes still disprove a stale reply.
+func TestEvsLogTranscriptSinglePathKeepsOnlyServedWire(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "file", content: []byte("first")})
+	reader := world.reader(t, evsTestId("reader"))
+	if _, _, err := evsTestRead(t, reader, world, "file"); err != nil {
+		t.Fatal(err)
+	}
+	world.window = 1
+	reader.client.settings.LogRequestStatementCount = 1
+	world.push(&evsTestChange{path: "before", content: []byte("unrelated")})
+	served := world.push(&evsTestChange{path: "file", content: []byte("second")})
+	world.push(&evsTestChange{path: "after", content: []byte("unrelated")})
+	repo := reader.client.Repo(world.repoId)
+	before := evsTestTranscriptChunks(t, reader.client)
+	result, err := repo.read(t.Context(), world.refId, []string{"file"}, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result.objects.close()
+	if result.head.Gap || len(result.head.Statements) != 3 || world.logPageCount != 3 ||
+		evsTestTranscriptChunks(t, reader.client) != before {
+		t.Fatalf("private walk, %d versions in %d pages, gap %t", len(result.head.Statements), world.logPageCount, result.head.Gap)
+	}
+	for _, held := range result.head.Statements {
+		commit := world.commits[held.Version-1]
+		statement := held.Statement
+		if statement.Signed != nil || statement.Sha256 != commit.parsed.Sha256 || held.Chain != commit.chain ||
+			!proto.Equal(statement.Push, commit.parsed.Push) || len(statement.Changes) != len(commit.parsed.Changes) {
+			t.Fatalf("lost a checked field at version %d", held.Version)
+		}
+		if held.Version == served {
+			if statement != result.replies[0].Statement || !bytes.Equal(statement.Bytes, commit.statement) {
+				t.Fatal("the holder lost the exact statement of the served version")
+			}
+		} else if statement.Bytes != nil {
+			t.Fatalf("kept unrelated wire at version %d", held.Version)
+		}
+	}
+	world.push(&evsTestChange{path: "file", content: []byte("third")})
+	world.serveVersion["file"] = 2
+	if _, _, err := evsTestRead(t, reader, world, "file"); !errors.Is(err, ErrEvsEntryRefused) {
+		t.Fatalf("the walk missed a later change, error %v", err)
+	}
+}
+
+// A drop can be placed by digest without a supplied version. A directory can carry several
+// deltas. Neither can select just one commit. Exercise the fallback on a gap's own window too.
+func TestEvsLogTranscriptSinglePathGapAndDrop(t *testing.T) {
+	world := newEvsTestWorld(t)
+	for i := range 3 {
+		world.push(&evsTestChange{path: fmt.Sprint("file", i), content: []byte("one")})
+	}
+	client := world.reader(t, evsTestId("reader")).client
+	client.settings.CatchUpByteCount = 1
+	repo := client.Repo(world.repoId)
+	start := EvsChainStart(world.repoId, world.refId)
+	version := &protocol.EvsIndexVersion{CommitVersion: 2}
+	for _, path := range []*protocol.EvsReadPathReply{
+		{Version: version},
+		{Version: version, State: protocol.EvsReadPathState_EVS_READ_PATH_DROP_PENDING},
+		{Version: version, Deltas: []*protocol.EvsIndexVersion{{CommitVersion: 1}}},
+		{Removal: &protocol.EvsRemovalMarker{RemovalVersion: 2}},
+	} {
+		reply := &evsReadReply{head: world.headSummaryWithLock(), paths: []*protocol.EvsReadPathReply{path}}
+		for i, commit := range world.commits {
+			reply.statements = append(reply.statements, &protocol.EvsReadStatement{Version: uint64(i + 1), Statement: commit.statement})
+		}
+		head, err := repo.verifyReplyHead(t.Context(), world.refId, reply, 0, start, nil, evsKeepWire)
+		if err != nil || !head.Gap || len(head.Statements) != len(world.commits) || reply.statements != nil {
+			t.Fatalf("gap or private window, error %v", err)
+		}
+		for _, held := range head.Statements {
+			needed := path.GetState() != 0 || path.GetRemoval() != nil || len(path.GetDeltas()) != 0 || held.Version == 2
+			statement := held.Statement
+			if statement.Signed != nil || needed && !bytes.Equal(statement.Bytes, world.commits[held.Version-1].statement) ||
+				!needed && statement.Bytes != nil {
+				t.Fatalf("state %v, version %d, needed wire %t", path.GetState(), held.Version, needed)
+			}
 		}
 	}
 }
