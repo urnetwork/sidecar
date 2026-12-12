@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,6 +16,8 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Builds a synthetic archive with history that a declared-steps partial must never display.
@@ -31,14 +34,15 @@ func testProgramShareArchive(t *testing.T, work string) []byte {
 	return testAgentxGzip(t, raw)
 }
 
-// Uses a complete archive before rendering any declaration bytes.
+// Only the frozen record's archive binding is in scope for this partial.
+func testProgramShareBinding(archive []byte) *protocol.ProgramShareBody {
+	digest := sha256.Sum256(archive)
+	return &protocol.ProgramShareBody{AgentxSha256: digest[:], AgentxSize: uint64(len(archive))}
+}
+
 func testRenderProgramShareWork(archive []byte) (string, error) {
-	preview, err := readAgentxWorkPreview(bytes.NewReader(archive), nil)
-	if err != nil {
-		return "", err
-	}
 	var markup strings.Builder
-	err = renderProgramShareDeclaredSteps(&markup, preview)
+	err := renderProgramShareDeclaredSteps(&markup, testProgramShareBinding(archive), bytes.NewReader(archive), nil)
 	return markup.String(), err
 }
 
@@ -120,6 +124,86 @@ func TestProgramShareDeclaredStepsOmitLegacy(t *testing.T) {
 	markup, err := testRenderProgramShareWork(testProgramShareArchive(t, ""))
 	if err != nil || markup != "" {
 		t.Fatalf("legacy declaration rendered %q, %v", markup, err)
+	}
+}
+
+// Changing only gzip's timestamp preserves the complete tar, declaration and rendered text.
+// Each file must still be bound to its own compressed digest, including the legacy case.
+func TestProgramShareDeclaredStepsBindFrozenBytes(t *testing.T) {
+	for _, work := range []string{testProgramShareWorkSteps(3), ""} {
+		original := testProgramShareArchive(t, work)
+		changed := bytes.Clone(original)
+		changed[4] ^= 1
+		first, err := testRenderProgramShareWork(original)
+		if err != nil || (first == "") != (work == "") {
+			t.Fatalf("original declaration rendered %q, %v", first, err)
+		}
+		if second, err := testRenderProgramShareWork(changed); err != nil || second != first {
+			t.Fatalf("timestamp changed the declaration, %v", err)
+		}
+		var markup strings.Builder
+		err = renderProgramShareDeclaredSteps(&markup, testProgramShareBinding(original), bytes.NewReader(changed), nil)
+		if markup.Len() != 0 || !errors.Is(err, agentxRefusal("frozen share archive")) {
+			t.Fatalf("substituted archive rendered %q, %v", markup.String(), err)
+		}
+	}
+}
+
+func TestProgramShareDeclaredStepsRequireBinding(t *testing.T) {
+	archive := testProgramShareArchive(t, testProgramShareWorkSteps(3))
+	valid := testProgramShareBinding(archive)
+	for _, share := range []*protocol.ProgramShareBody{
+		nil,
+		{AgentxSize: valid.AgentxSize},
+		{AgentxSize: valid.AgentxSize, AgentxSha256: valid.AgentxSha256[:sha256.Size-1]},
+		{AgentxSize: valid.AgentxSize, AgentxSha256: append(bytes.Clone(valid.AgentxSha256), 0)},
+		{AgentxSize: valid.AgentxSize, AgentxSha256: valid.AgentxSha256, RevokedMillis: 1},
+		{AgentxSha256: valid.AgentxSha256},
+		{AgentxSize: ^uint64(0), AgentxSha256: valid.AgentxSha256},
+	} {
+		input := bytes.NewReader(archive)
+		var markup strings.Builder
+		err := renderProgramShareDeclaredSteps(&markup, share, input, nil)
+		if markup.Len() != 0 || input.Len() != len(archive) || !errors.Is(err, agentxRefusal("frozen share archive")) {
+			t.Fatalf("invalid binding read %d bytes and rendered %q, %v", len(archive)-input.Len(), markup.String(), err)
+		}
+	}
+}
+
+func TestProgramShareDeclaredStepsBoundArchiveSize(t *testing.T) {
+	archive := testProgramShareArchive(t, testProgramShareWorkSteps(3))
+	valid := testProgramShareBinding(archive)
+	settings := DefaultProgramSettings()
+	settings.CompressedMaxByteCount = int64(len(archive))
+	var markup strings.Builder
+	err := renderProgramShareDeclaredSteps(&markup, valid, bytes.NewReader(archive), settings)
+	if err != nil || markup.Len() == 0 {
+		t.Fatalf("exact archive limit, %v", err)
+	}
+	settings.CompressedMaxByteCount--
+	input := bytes.NewReader(archive)
+	markup.Reset()
+	err = renderProgramShareDeclaredSteps(&markup, valid, input, settings)
+	if input.Len() != len(archive) || markup.Len() != 0 || !errors.Is(err, agentxRefusal("frozen share archive")) {
+		t.Fatalf("excess declared size read %d bytes and rendered %q, %v", len(archive)-input.Len(), markup.String(), err)
+	}
+
+	for _, test := range []struct {
+		name string
+		size uint64
+		data []byte
+	}{
+		{"size too small", valid.AgentxSize - 1, archive},
+		{"size too large", valid.AgentxSize + 1, archive},
+		{"truncated", valid.AgentxSize, archive[:len(archive)-1]},
+		{"trailing byte", valid.AgentxSize, append(bytes.Clone(archive), 0)},
+	} {
+		share := &protocol.ProgramShareBody{AgentxSize: test.size, AgentxSha256: valid.AgentxSha256}
+		markup.Reset()
+		err := renderProgramShareDeclaredSteps(&markup, share, bytes.NewReader(test.data), nil)
+		if markup.Len() != 0 || !errors.Is(err, errAgentxRefused) {
+			t.Fatalf("%s rendered %q, %v", test.name, markup.String(), err)
+		}
 	}
 }
 

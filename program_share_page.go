@@ -5,9 +5,12 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"html/template"
 	"io"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 const (
@@ -51,11 +54,27 @@ type programShareDeclaredStepsView struct {
 	Compact   *programShareCompactSteps
 }
 
-// Writes the partial under the graph after the caller admits the viewer to the frozen share.
-// The caller supplies the preview of those same approved archive bytes. The graph page's
-// same-origin assets include the declared_steps stylesheet and focus enhancement.
-func renderProgramShareDeclaredSteps(writer io.Writer, preview *agentxWorkPreview) error {
-	if preview == nil || preview.declaredWork == nil {
+// The graph handler must admit the viewer and supply the current verified share record.
+// Bind the preview to the exact compressed bytes that record names before writing any HTML.
+func renderProgramShareDeclaredSteps(writer io.Writer, share *protocol.ProgramShareBody, input io.Reader, settings *ProgramSettings) error {
+	const mismatch = agentxRefusal("frozen share archive")
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	if share == nil || share.RevokedMillis != 0 || input == nil || len(share.AgentxSha256) != sha256.Size ||
+		share.AgentxSize == 0 || settings.CompressedMaxByteCount <= 0 || share.AgentxSize > uint64(settings.CompressedMaxByteCount) {
+		return mismatch
+	}
+	digest := [sha256.Size]byte(share.AgentxSha256)
+	archive := &agentxByteLimit{reader: input, remaining: int64(share.AgentxSize), refusal: mismatch}
+	preview, err := readAgentxWorkPreview(archive, settings)
+	if err != nil {
+		return err
+	}
+	if archive.remaining != 0 || preview.archive.sourceSha256 != digest {
+		return mismatch
+	}
+	if preview.declaredWork == nil {
 		return nil
 	}
 	work := preview.declaredWork
