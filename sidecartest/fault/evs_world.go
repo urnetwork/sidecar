@@ -572,7 +572,6 @@ func (self *EvsWorld) creator() *EvsWorldDevice {
 
 // The schedule's first step: see the file header. Run it as the creator's actor, which is the first writer's name.
 func (self *EvsWorld) Setup(ctx context.Context, net *Net) error {
-	inspect := sidecartest.InspectContext(ctx)
 	if err := self.setupLocal(net); err != nil {
 		return err
 	}
@@ -587,6 +586,13 @@ func (self *EvsWorld) Setup(ctx context.Context, net *Net) error {
 		}})
 	}
 	sidecartest.RegisterEvsTwins(fakes.Redis)
+	return self.setupRepo(ctx, net)
+}
+
+// Starts an independent repo after Setup has configured this network on the Net. A second repo
+// shares its network's gates, balance and Redis scripts, and runs under distinct instance names.
+func (self *EvsWorld) setupRepo(ctx context.Context, net *Net) error {
+	inspect := sidecartest.InspectContext(ctx)
 	view := self.appendView()
 	SetAuthorizationView(net, self.NetworkId, view)
 
