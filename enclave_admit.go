@@ -200,7 +200,7 @@ func (self *EnclaveAdmitter) admission(place *enclaveAdmitPlace, args *EnclaveAd
 	switch {
 	case args.SidecarId == (Id{}):
 		return nil, fmt.Errorf("%w: no sidecar", ErrEnclaveAdmitInvalid)
-	case !configIdentityKeyValid(args.IdentityPublicKey, configIdentityAlgDouble):
+	case !configIdentityKeyValid(args.IdentityPublicKey):
 		return nil, fmt.Errorf("%w: the identity key", ErrEnclaveAdmitInvalid)
 	case args.ProfileExpiresMs <= place.state.TimeMs():
 		return nil, fmt.Errorf("%w: the image profile has expired", ErrEnclaveAdmitInvalid)

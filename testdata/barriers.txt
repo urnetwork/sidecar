@@ -242,6 +242,13 @@ barrier config.run.checked config_rows_only.go
 barrier config_client.confirm.after config_client.go
 barrier config_client.confirm.before config_client.go
 barrier config_client.unconfirmed config_client.go
+barrier config_sequencer.adopt.published storage_log_adopt.go
+barrier config_sequencer.adopt.verified storage_log_adopt.go
+barrier config_sequencer.adopt.written storage_log_adopt.go
+barrier config_sequencer.appended storage_log.go
+barrier config_sequencer.put.after storage_log.go
+barrier config_sequencer.put.before storage_log.go
+barrier config_sequencer.verified storage_log.go
 barrier config_writer.plan.tip config_writer.go
 barrier config_writer.sign.tip config_writer.go
 barrier daemon.claims.choose.after daemon_claims.go
@@ -944,8 +951,10 @@ barrier rpc.hello_catch_up.after rpc_admission.go
 barrier rpc.hello_catch_up.before rpc_admission.go
 barrier rpc.hello_pin.after rpc_admission.go
 barrier rpc.hello_pin.after rpc_pins.go
+barrier rpc.hello_pin.after rpc_restricted.go
 barrier rpc.hello_pin.before rpc_admission.go
 barrier rpc.hello_pin.before rpc_pins.go
+barrier rpc.hello_pin.before rpc_restricted.go
 barrier rpc.hello_result.after rpc_hello.go
 barrier rpc.hello_result.before rpc_hello.go
 barrier rpc.peer_take.before rpc_peer.go
@@ -1003,6 +1012,7 @@ barrier sidecar.generation.start.after sidecar_generation.go
 barrier sidecar.generation.start.before sidecar_generation.go
 barrier sidecar.generation.stop.after sidecar_generation.go
 barrier sidecar.generation.stop.before sidecar_generation.go
+barrier sidecar.store_opened.before sidecar_component.go
 barrier sidecar_config_follower.stand.after sidecar_config_follower.go
 barrier sidecar_config_follower.stand.before sidecar_config_follower.go
 barrier smtp.dkim_answer.after smtp_dkim_answer.go
@@ -1085,6 +1095,8 @@ barrier storage.backend.sync.after storage_backend_object.go
 barrier storage.backend.sync.before storage_backend_object.go
 barrier storage.backend.write.after storage_backend_object.go
 barrier storage.backend.write.before storage_backend_object.go
+barrier storage_backend_wake.send.after storage_backend_wake.go
+barrier storage_backend_wake.send.before storage_backend_wake.go
 barrier storage_clock.deletion.after storage_clock.go
 barrier storage_clock.deletion.before storage_clock.go
 barrier storage_gates.inbound.begin.after storage_gates.go
@@ -1097,6 +1109,11 @@ barrier storage_push.hint.after storage_push.go
 barrier storage_push.hint.before storage_push.go
 barrier storage_quota.count.after storage_quota.go
 barrier storage_quota.count.before storage_quota.go
+barrier storage_service.close.after storage_service.go
+barrier storage_service.close.before storage_service.go
+barrier storage_service.open.after storage_service.go
+barrier storage_stream.open.after storage_stream.go
+barrier storage_stream.open.before storage_stream.go
 barrier storage_tasks.run.after storage_tasks.go
 barrier storage_tasks.run.before storage_tasks.go
 barrier stream.accept.after stream_listen.go
@@ -1283,10 +1300,12 @@ secret reader_private_key record_secret_match.go
 secret record_entry_key record_capture.go
 secret record_entry_key record_chain.go
 secret record_entry_key record_deposit.go
+secret record_entry_key record_open_stream.go
 secret record_entry_key record_seal.go
 secret record_entry_salt record_capture.go
 secret record_entry_salt record_chain.go
 secret record_entry_salt record_deposit.go
+secret record_entry_salt record_open_stream.go
 secret record_entry_salt record_seal.go
 secret record_log_key record_log.go
 secret record_reach_visitor_key record_reach.go

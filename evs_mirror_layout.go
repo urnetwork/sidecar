@@ -66,11 +66,6 @@ const (
 	evsMirrorRefDirectory = "refs"
 )
 
-// §11.8's log page bound: versions 64n to 64n+63, their window entries, statements and chain ends, at most ~290 KiB
-// (§11.8's objects and size rows; owner decision 821): 64 statements of StatementMaxByteCount's 4,334 bytes, each
-// signed by the identity key's 3,373-byte double signature, are about 275 KiB of it.
-const EvsLogPageMaxByteCount = 290 * 1024
-
 // A number's digits in a mirror name: a u64 at its widest.
 const evsMirrorNumberDigitCount = 20
 
@@ -110,7 +105,7 @@ func (self EvsMirrorFamily) maxByteCount() int64 {
 	case EvsMirrorStatements:
 		return int64(DefaultEvsFormatSettings().StatementMaxByteCount)
 	case EvsMirrorLogPages:
-		return EvsLogPageMaxByteCount
+		return DefaultEvsFormatSettings().LogPageMaxByteCount
 	case EvsMirrorRecords:
 		return EvsBatchMaxRecordByteCount
 	case EvsMirrorSegments:

@@ -156,7 +156,7 @@ func DefaultDirectoryCardSettings() *DirectoryCardSettings {
 		WorkerItemCount:    1,
 		ItemsByteCount:     12800,
 		CardFileByteCount:  16 * 1024,
-		RepoFileByteCount:  DirectoryRepoFileByteCount,
+		RepoFileByteCount:  8 * 1024,
 		FileStepByteCount:  DirectoryFileStepByteCount,
 		PinPositionCount:   DirectoryPinPositionCount,
 		EndedKeepTime:      DirectoryEndedKeepTime,

@@ -459,6 +459,9 @@ func TestReadReceiptsBudget(t *testing.T) {
 		return &protocol.EvsPushRequest{Statement: built.Statement.Bytes, Payload: built.Payload}
 	}
 	token := fixture.token(reader, "deposit")
+	fixture.engine.settings.ReadReceiptMaxByteCount = 4096
+	requireRefusal(t, fixture.post(token, receipt("over custom limit", 8192)), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
+	fixture.engine.settings.ReadReceiptMaxByteCount = 0
 	requireRefusal(t, fixture.post(token, receipt("large", 8704)), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
 	fixture.requireCommitted(fixture.post(token, receipt("first", 8192)), 1)
 	limited := fixture.post(token, receipt("second", 8192))

@@ -210,7 +210,7 @@ func (self *Subprotocol) runHello(ctx context.Context, clientId connect.Id, dead
 		// with no binding to show, no peer could verify this side
 		return &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED, Message: "no binding to show"}
 	}
-	if !self.selfAdmitted() {
+	if !self.selfAdmitted() && !self.restrictedSessionsOn() {
 		// until a SidecarAdmit names this sidecar in its own verified state, it gets no peer (§5.6)
 		return &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE, Message: "this sidecar is not admitted"}
 	}

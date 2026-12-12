@@ -56,7 +56,7 @@ func newTestTeamScopeNet(t *testing.T) *testTeamScopeNet {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  net.owner.sidecarId.Bytes(),
-			Signature: testIdentitySign(net.owner.key, purpose, signedType, body),
+			Signature: net.owner.signingKey().Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}

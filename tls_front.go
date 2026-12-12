@@ -146,6 +146,10 @@ type TlsFrontSettings struct {
 	// reading.
 	ReachReceiptMaxCount int
 
+	// Bytes per full session or link cookie. This wire width leaves room within 4 KiB for
+	// the name, suffix and attributes. Listeners must agree on it to find the last part.
+	// A different value is invalid.
+	CookiePartByteCount int
 	// A __Host-ur-link cookie's life, capped by its token's expiry: 12 h (QD-134).
 	LinkCookieLifetime time.Duration
 	// The most a link token's Signed takes: 4 KiB, a reading past a TlsLinkToken's ~3.6 KB signed, the identity key's
@@ -166,8 +170,8 @@ type TlsFrontSettings struct {
 	// signs no one in.
 	InviteMaxCount int
 	// The longest charge grant a session keeps from the token response, for the charge binds (tls_charge_bind.go):
-	// 2 KiB, the format's own bound (TlsChargeGrantSettings.MaxByteCount, the one default). A longer one is dropped and
-	// counted, and the session holds none.
+	// 8 KiB, the format's own bound (TlsChargeGrantSettings.MaxByteCount, the one default). A longer one is dropped and
+	// counted, and the session holds none. A session holding one takes its cookie's parts (tls_session.go).
 	ChargeGrantMaxByteCount int
 	// The longest a request waits for its connection's charge bind, and the longest the bind's call to tlsedge runs:
 	// 5 s, the plan's (tls-signin plan section 3), at most MaxCallTimeout. Past it the bind counts as unanswered: under
@@ -229,6 +233,7 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		DeviceLoginLifetime:        10 * time.Minute,
 		EdgeLoginMaxByteCount:      4 * 1024,
 		ReachReceiptMaxCount:       4096,
+		CookiePartByteCount:        3840,
 		LinkCookieLifetime:         12 * time.Hour,
 		LinkTokenMaxByteCount:      4 * 1024,
 		VisitorTokenLifetime:       5 * time.Minute,
@@ -273,6 +278,8 @@ func (self *TlsFrontSettings) validate() error {
 		self.LinkTokenMaxByteCount < 1, self.EdgeLoginMaxByteCount < 1, self.ReachReceiptMaxCount < 1,
 		self.InviteMaxCount < 0, self.ChargeGrantMaxByteCount < 0, self.NetworkNameMaxByteCount < 1:
 		return fmt.Errorf("%w: a tls front count is positive", errInvalidSettings)
+	case self.CookiePartByteCount != DefaultTlsFrontSettings().CookiePartByteCount:
+		return fmt.Errorf("%w: the cookie part width is fixed across listeners", errInvalidSettings)
 	case self.VisitorTokenLifetime < self.VisitorTokenReuse:
 		return fmt.Errorf("%w: a visitor token is reused within its life", errInvalidSettings)
 	case MaxCallTimeout < self.ChargeBindTimeout:

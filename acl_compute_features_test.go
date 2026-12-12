@@ -351,7 +351,7 @@ func TestAuthFeatureOlderBuildWithholds(t *testing.T) {
 func TestAuthFeatureFirstHeadSettings(t *testing.T) {
 	net := newTestConfigNet(t)
 	sign := func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-		signature := testIdentitySign(net.owner.key, purpose, signedType, body)
+		signature := net.owner.signingKey().Sign(purpose, signedType, body)
 		return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: signature, Type: uint32(signedType)}, nil
 	}
 	bare, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
@@ -402,7 +402,7 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 		signedDefaults++
 		return &bridge.Signed{
 			Body: body, SignerId: net.owner.sidecarId.Bytes(), Type: uint32(signedType),
-			Signature: testIdentitySign(net.owner.key, purpose, signedType, body),
+			Signature: net.owner.signingKey().Sign(purpose, signedType, body),
 		}, nil
 	}
 	if same, err := configHeadWithAuthFeatures(bare, sign, implicitTagOwners); err != nil || same != bare ||
@@ -474,7 +474,7 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 	kind := bridge.SignedType_SIGNED_SERVICE_SETTINGS
 	wire := testConfigMarshal(t, &bridge.Signed{
 		Body: body, SignerId: net.owner.sidecarId.Bytes(), Type: uint32(kind),
-		Signature: testIdentitySign(net.owner.key, bridge.SignedPurposeAuthority, kind, body),
+		Signature: net.owner.signingKey().Sign(bridge.SignedPurposeAuthority, kind, body),
 	})
 	zero, err := bare.WithFile(ConfigHeadServiceSettingsPath, wire)
 	if err != nil {

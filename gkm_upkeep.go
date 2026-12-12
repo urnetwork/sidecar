@@ -43,6 +43,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -531,8 +532,12 @@ func clearGkmReaderKeySeeds(records []*gkmReaderKeyRecord) {
 	}
 }
 
-// Writes a record.
+// Writes a record that upkeep can decode again under the same settings.
 func (self *GkmUpkeep) putReaderKeyRecord(record *gkmReaderKeyRecord) error {
+	maxByteCount := min(uint64(max(0, self.settings.ReaderKeySignedMaxByteCount)), math.MaxUint32)
+	if maxByteCount < uint64(len(record.signed)) {
+		return fmt.Errorf("%w: a ReaderKey record's Signed is %d bytes, limit %d", ErrGkmMalformed, len(record.signed), maxByteCount)
+	}
 	encoded := record.encode()
 	defer clear(encoded)
 	return self.args.Secrets.Put(gkmReaderKeyRecordName(record.keySha256), encoded)
@@ -868,25 +873,6 @@ func (self *GkmUpkeep) ack(ctx context.Context, now time.Time) {
 
 // The namespace of keychain.ur gkm's upkeep keeps its ReaderKeys and KeyPackage times under (§5.9).
 const gkmUpkeepSecretsNamespace = "gkm"
-
-// The args a GkmApi takes from this Sidecar for the network it is enrolled in: the gkm url, SidecarApi's transport,
-// ServiceToken, GrantedServiceToken and ForgetServiceToken, which drops a token gkm answered 401 so the call's one
-// retry presents a new one, the clock and settings.Gkm. The caller sets the repo scopes its verified state gives
-// (SetRepoScopes).
-func (self *Sidecar) GkmApiArgs() (*GkmApiArgs, error) {
-	if self.enrolledNetworkId() == nil || self.sidecarApi == nil {
-		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
-	}
-	return &GkmApiArgs{
-		GkmUrl:              self.settings.GkmUrl,
-		Transport:           self.sidecarApi.Transport(),
-		ServiceToken:        self.ServiceToken,
-		GrantedServiceToken: self.GrantedServiceToken,
-		ForgetServiceToken:  self.ForgetServiceToken,
-		Settings:            self.settings.Gkm,
-		Clock:               self.clock,
-	}, nil
-}
 
 // The args GkmUpkeep takes from this Sidecar: its sidecar_id, Sign, its network's keychain under gkm's namespace,
 // the registered holds, events, the clock, the log and settings.Gkm, with api and hints. What only MLS and the

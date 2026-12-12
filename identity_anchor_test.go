@@ -114,7 +114,7 @@ func testDelegationAdmitArgs(t *testing.T) (*sidecarDelegationAdmitArgs, []byte)
 // §5.6, §7.8, C-03: the daemon signs its own SidecarAdmit with the Delegation's key, carrying exactly its tags and its
 // not_after, and keeps only the reader seed: the signing seed is erased whatever happens, and the bundle's reader
 // seed is erased once kept. The key is the double key the bundle's seed makes (§6.9; owner decision 821): the signature
-// holds both halves and passes only whole, key_id is the key's hash, as the row holds it, and no key rides along.
+// holds both halves, key_id is the key's hash as the row holds it, and the public key rides with the admission.
 func TestDelegationKeepsOnlyReaderSeed(t *testing.T) {
 	args, delegationKey := testDelegationAdmitArgs(t)
 	readerSeed := bytes.Clone(args.bundle.DelegationReaderSeed)
@@ -122,14 +122,15 @@ func TestDelegationKeepsOnlyReaderSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(args.bundle.DelegationSigningSeed, make([]byte, 32)) {
+	if !bytes.Equal(args.bundle.DelegationSigningSeed, make([]byte, bridge.SigningKeySeedSize)) {
 		t.Error("the signing seed was not erased")
 	}
 	if len(delegationKey) != bridge.SigningPublicKeySize || len(signed.GetSignature()) != bridge.SigningSignatureSize ||
-		len(signed.GetPublicKey()) != 0 {
+		!bytes.Equal(signed.GetPublicKey(), delegationKey) {
 		t.Fatalf("a key of %d bytes, a signature of %d, a carried key of %d", len(delegationKey), len(signed.GetSignature()), len(signed.GetPublicKey()))
 	}
-	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedKeyAlgDouble, delegationKey); err != nil {
+	if _, err := bridge.VerifySignedByHash(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		bridge.SignedKeyAlgDouble, args.delegation.GetPubkeySha256()); err != nil {
 		t.Fatalf("the Delegation's signature: %v", err)
 	}
 	for name, edit := range map[string]func(signed *bridge.Signed){
@@ -196,7 +197,11 @@ func TestDelegationAdmitRefusals(t *testing.T) {
 	}
 
 	for name, edit := range map[string]func(args *sidecarDelegationAdmitArgs){
-		"ended": func(args *sidecarDelegationAdmitArgs) { args.delegation.EndedAt = 3 },
+		"no identity":   func(args *sidecarDelegationAdmitArgs) { args.identity = nil },
+		"no Delegation": func(args *sidecarDelegationAdmitArgs) { args.delegation = nil },
+		"no pin":        func(args *sidecarDelegationAdmitArgs) { args.at = nil },
+		"no randomness": func(args *sidecarDelegationAdmitArgs) { args.random = nil },
+		"ended":         func(args *sidecarDelegationAdmitArgs) { args.delegation.EndedAt = 3 },
 		"another id": func(args *sidecarDelegationAdmitArgs) {
 			id := sha256.Sum256(args.bundle.DelegationId)
 			args.delegation.DelegationId = id[:]

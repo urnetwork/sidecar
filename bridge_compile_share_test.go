@@ -71,19 +71,23 @@ func (self *testBridgeShareWorld) activatedShare() (*BridgeShareInvite, *BridgeF
 
 // §17.9's X side: the host's rules carry the share from its grant file and the pinned tables, its two targets with
 // their aliases' host bits and lengths and their protocols and ports, under the activation's grant and the accepting
-// network; the state carries the pinned ShareKey; and a host the share does not name compiles nothing of it.
+// network, and both the rules and state carry the ShareKey hash. A host the share does not name compiles nothing.
 func TestAShareCompilesFromItsGrantFileAndPinnedTables(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
 	invite, filing, sharePublicKey := world.activatedShare()
 	row := world.server.row(invite.ShareId)
 	local := &BridgeCompileLocal{SidecarId: world.hostId, ShareTables: []*BridgeShareRow{row}}
-	compiled, rules := testBridgeCompile(t, world.compileView(), local)
+	// The sealed targets carry the host's key, which can be checked against its admission row without a key store.
+	view := world.compileView()
+	view.state = configCopyState(view.state)
+	view.state.signingKeys = nil
+	compiled, rules := testBridgeCompile(t, view, local)
 	if len(rules.GetShares()) != 1 {
 		t.Fatalf("%d shares compiled: %v", len(rules.GetShares()), compiled.Alarms)
 	}
 	share := rules.GetShares()[0]
 	if !bytes.Equal(share.GetShareId(), invite.ShareId.Bytes()) || !bytes.Equal(share.GetAcceptingNetworkId(), world.other.Bytes()) ||
-		!bytes.Equal(share.GetSharePublicKey(), sharePublicKey) || !bytes.Equal(share.GetGrantId(), filing.GrantId) {
+		!bytes.Equal(share.GetShareKeySha256(), testSigningKeyHash(sharePublicKey)) || !bytes.Equal(share.GetGrantId(), filing.GrantId) {
 		t.Fatalf("the share: %v", share)
 	}
 	want := []*bridge.BridgeRuleShareTarget{

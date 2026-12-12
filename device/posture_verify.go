@@ -92,7 +92,7 @@ func newPostureSidecarRow(row *bridge.SidecarRow) (*postureSidecarRow, bool) {
 	if len(row.GetSidecarId()) != postureIdByteCount || len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
 		return nil, false
 	}
-	if alg := row.GetIdentityAlg(); alg != "" && alg != postureIdentityAlg {
+	if row.GetIdentityAlg() != postureIdentityAlg {
 		return nil, false
 	}
 	facts := &postureSidecarRow{
