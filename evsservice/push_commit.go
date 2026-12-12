@@ -335,7 +335,7 @@ func (self *pushAttempt) cost() (sidecar.WriteCost, error) {
 			{Kind: WriteOperationDelete, Count: 1},
 			{Kind: WriteOperationCreate, ObjectByteCount: recordByteCount, Count: 1},
 			{Kind: WriteOperationCreate, Count: 1},
-			{Kind: WriteOperationCreate, ObjectByteCount: sidecar.EvsLogPageMaxByteCount, Count: 1.0 / EvsLogPageVersionCount},
+			{Kind: WriteOperationCreate, ObjectByteCount: self.settings.logPageMaxByteCount(), Count: 1.0 / EvsLogPageVersionCount},
 		},
 	}
 	return PricePush(self.engine.priceTable, operations)

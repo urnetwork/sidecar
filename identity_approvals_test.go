@@ -296,7 +296,7 @@ func TestSafetyNumberTakesTheKeyHash(t *testing.T) {
 func TestConsentedDeviceAdmitsItsMembersDevice(t *testing.T) {
 	world := newAlarmTestWorld(t)
 	newDevice := NewId()
-	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, 32)})
+	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeySize)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestConsentedDeviceAdmitsItsMembersDevice(t *testing.T) {
 	}
 	admit := &protocol.SidecarAdmit{}
 	proto.Unmarshal(posted[0].GetBody(), admit)
-	if !bytes.Equal(admit.GetSidecarId(), newDevice.Bytes()) || !bytes.Equal(admit.GetMemberId(), world.memberId.Bytes()) || admit.GetIdentityAlg() != "ed25519" {
+	if !bytes.Equal(admit.GetSidecarId(), newDevice.Bytes()) || !bytes.Equal(admit.GetMemberId(), world.memberId.Bytes()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
 		t.Errorf("%+v", admit)
 	}
 }

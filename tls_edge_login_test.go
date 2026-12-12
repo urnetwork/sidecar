@@ -1000,7 +1000,7 @@ func TestTlsEdgeLoginKeepsAPairGrantInPartsABrowserKeeps(t *testing.T) {
 		if 4096 < len(line) {
 			t.Errorf("%s's Set-Cookie takes %d bytes", cookie.Name, len(line))
 		}
-		if cookie.Name != tlsSessionCookiePartName(len(parts)) || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" ||
+		if cookie.Name != fixture.settings.sessionCookies().partName(len(parts)) || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" ||
 			cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge != int(fixture.settings.SessionLifetime/time.Second) {
 			t.Errorf("part %d: %s", len(parts), cookie.Name)
 		}
@@ -1014,7 +1014,7 @@ func TestTlsEdgeLoginKeepsAPairGrantInPartsABrowserKeeps(t *testing.T) {
 	for _, part := range parts {
 		request.AddCookie(&http.Cookie{Name: part.Name, Value: part.Value})
 	}
-	session := fixture.front.sessions.openSession(newTlsHttpSessionView(request, tlsFrontTestServerName).session, tlsFrontTestOrigin,
+	session := fixture.front.sessions.openSession(newTlsHttpSessionView(request, tlsFrontTestServerName, fixture.settings).session, tlsFrontTestOrigin,
 		fixture.clock.Now())
 	if session == nil || session.chargeGrant != grant {
 		t.Fatal("the parts did not open the session with its grant")

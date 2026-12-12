@@ -523,7 +523,7 @@ func newTestConfigNetNamed(t *testing.T, label string) *testConfigNet {
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
 			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
 		}},

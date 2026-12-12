@@ -371,7 +371,7 @@ func bridgeRouteLinkTarget(link *bridge.BridgeRuleLink, shareDigests map[BridgeL
 		ClientId:  connect.Id(link.GetTargetClientId()),
 		SidecarId: connect.Id(link.GetTargetSidecarId()),
 	}
-	copy(target.IdentityPublicKey[:], link.GetTargetIdentityPublicKey())
+	copy(target.IdentityKeySha256[:], link.GetTargetIdentityKeySha256())
 	// an app host's pinned device client key; checkBridgeRuleLink holds it to 32 bytes or none
 	copy(target.HostClientPublicKey[:], link.GetTargetClientPublicKey())
 	// a share link's share and network; checkBridgeRuleLink holds them to 16 bytes each, together, or neither

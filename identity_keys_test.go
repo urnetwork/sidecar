@@ -277,11 +277,11 @@ func TestSignWhileLockedIsAnError(t *testing.T) {
 	}
 }
 
-// The seam key of an identity seed a test holds (the signing seam, SIGNATURES-821.md §2 step 2): one line for a switch
-// track to change.
+// The seam key of an identity seed a test holds (the signing seam, SIGNATURES-821.md §2 step 2): the double key of the
+// seed, its signatures deterministic.
 func testIdentitySigningKey(t testing.TB, seed []byte) *bridge.SigningSeamKey {
 	t.Helper()
-	key, err := bridge.SigningKeyFromSeed(seed)
+	key, err := bridge.TestSigningKeyFromSeed(seed)
 	if err != nil {
 		t.Fatal(err)
 	}

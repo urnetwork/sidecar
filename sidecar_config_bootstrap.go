@@ -3,7 +3,9 @@
 // The first CLI device runs §7.9's bootstrap from its config follower. A sealed draft retains the
 // repo, Genesis time and exact first push until EVS activates the config repo and accepts that push,
 // with the first head's files a retry cannot draw again: the network's first bridge block and a Team's
-// starter, whose atom and rule ids are random.
+// starter, whose atom and rule ids are random. It keeps each statement the bootstrap signed too, the
+// Genesis and base 1 among them: the identity key's double signature is hedged (§6.9; owner decision
+// 821), so a retry that signed the same body again would post another Genesis and another base 1.
 //
 // On Community the same bootstrap makes an island's own Genesis (storage_island.go; D-EVS-73, D-TEAM-34): the log it
 // reads and posts to is the island's handle.Log(), this device's own storage service in process, and never api; an
@@ -43,6 +45,38 @@ type sidecarFirstConfigDraft struct {
 	Chain       [sha256.Size]byte
 	SignedPush  []byte
 	Payload     []byte
+	// The last Signed the bootstrap made of each kind, by its purpose and type, kept before the bootstrap uses it, so a
+	// retry that signs the same body again takes back the same bytes (sign). One of each kind: a retry draws another
+	// bridge block, which replaces the last, so retries do not grow the draft.
+	Signed map[string][]byte `json:",omitempty"`
+}
+
+// The identity key's Signed over body, as signedType under purpose: the one this draft kept of that kind when it signed
+// the same body, or a new one kept in its place before it is answered.
+func (self *sidecarFirstConfigDraft) sign(running *Sidecar, secrets SidecarSecrets, purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
+	name := fmt.Sprintf("%s/%d", purpose, signedType)
+	if kept, found := self.Signed[name]; found {
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(kept, signed); err != nil || signed.GetType() != uint32(signedType) {
+			return nil, ErrSidecarStoreFailed
+		}
+		if bytes.Equal(signed.GetBody(), body) {
+			return signed, nil
+		}
+	}
+	signed, err := running.Sign(purpose, signedType, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := proto.Marshal(signed)
+	if err != nil {
+		return nil, err
+	}
+	if self.Signed == nil {
+		self.Signed = map[string][]byte{}
+	}
+	self.Signed[name] = encoded
+	return signed, self.keep(secrets)
 }
 
 // The head the kept push sealed, from the head a retry drew: its bridge block, or none, and a Team's starter files.
@@ -163,8 +197,9 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	result, err := BootstrapNetwork(ctx, &ConfigBootstrapArgs{
 		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
 		OwnerMemberId: draft.OwnerMemberId, ConfigRepoId: draft.RepoId, GenesisTime: time.UnixMilli(draft.TimeMillis),
+		// what a retry signs again it takes back from the draft, so it posts the same Genesis and base 1
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-			return running.Sign(purpose, signedType, body, nil)
+			return draft.sign(running, secrets, purpose, signedType, body)
 		},
 		Publisher: logClient, Projection: logClient,
 		// an island's first head takes the network's derived block (bridge_address_policy.go)

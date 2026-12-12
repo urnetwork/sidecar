@@ -138,16 +138,22 @@ type TlsFrontSettings struct {
 	// How long a members-device login waits for its device's statement, its nonce and its __Host-ur-device-pre
 	// cookie: 10 min, a reading, as a pending edge login.
 	DeviceLoginLifetime time.Duration
-	// The most an edge-login statement's Signed takes: 1 KiB, a reading past a TlsEdgeLogin's ~200 B.
+	// The most an edge-login statement's Signed takes: 4 KiB, a reading past a TlsEdgeLogin's ~3.6 KB signed, the
+	// identity key's double signature 3,373 B of it (owner decision 821).
 	EdgeLoginMaxByteCount int
 
 	// Reach receipts one endpoint holds in memory before it writes them all early, never dropping one: 4,096, a
 	// reading.
 	ReachReceiptMaxCount int
 
+	// Bytes per full session or link cookie. This wire width leaves room within 4 KiB for
+	// the name, suffix and attributes. Listeners must agree on it to find the last part.
+	// A different value is invalid.
+	CookiePartByteCount int
 	// A __Host-ur-link cookie's life, capped by its token's expiry: 12 h (QD-134).
 	LinkCookieLifetime time.Duration
-	// The most a link token's Signed takes: 1 KiB, a reading past a TlsLinkToken's ~200 B.
+	// The most a link token's Signed takes: 4 KiB, a reading past a TlsLinkToken's ~3.6 KB signed, the identity key's
+	// double signature 3,373 B of it (owner decision 821).
 	LinkTokenMaxByteCount int
 
 	// The longest a TlsVisitorToken lives, exp less its minting: §13.7's 5 min, and never past its session's end
@@ -225,10 +231,11 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		JwksRefetchMinInterval:     1 * time.Minute,
 		ReturnPathMaxByteCount:     2 * 1024,
 		DeviceLoginLifetime:        10 * time.Minute,
-		EdgeLoginMaxByteCount:      1024,
+		EdgeLoginMaxByteCount:      4 * 1024,
 		ReachReceiptMaxCount:       4096,
+		CookiePartByteCount:        3840,
 		LinkCookieLifetime:         12 * time.Hour,
-		LinkTokenMaxByteCount:      1024,
+		LinkTokenMaxByteCount:      4 * 1024,
 		VisitorTokenLifetime:       5 * time.Minute,
 		VisitorTokenReuse:          1 * time.Minute,
 		VisitorTokenCacheMaxCount:  4096,
@@ -271,6 +278,8 @@ func (self *TlsFrontSettings) validate() error {
 		self.LinkTokenMaxByteCount < 1, self.EdgeLoginMaxByteCount < 1, self.ReachReceiptMaxCount < 1,
 		self.InviteMaxCount < 0, self.ChargeGrantMaxByteCount < 0, self.NetworkNameMaxByteCount < 1:
 		return fmt.Errorf("%w: a tls front count is positive", errInvalidSettings)
+	case self.CookiePartByteCount != DefaultTlsFrontSettings().CookiePartByteCount:
+		return fmt.Errorf("%w: the cookie part width is fixed across listeners", errInvalidSettings)
 	case self.VisitorTokenLifetime < self.VisitorTokenReuse:
 		return fmt.Errorf("%w: a visitor token is reused within its life", errInvalidSettings)
 	case MaxCallTimeout < self.ChargeBindTimeout:

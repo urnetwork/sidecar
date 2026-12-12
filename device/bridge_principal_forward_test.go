@@ -210,20 +210,23 @@ func TestVerifyPrincipalRefusesEachForwardingMismatchAlone(t *testing.T) {
 		{name: "an Ed25519 forwarding key, its hash the state's", mutate: func(contract *principalTestContract, test *egressTest) {
 			// one form at a landing: a forwarding key is a double key, so a single key's signature admits nothing even
 			// under a hash the state lists
-			seamKey := principalSeamKey(bytes.Repeat([]byte{0xFB}, bridge.SigningSeedByteCount))
-			test.input.BridgeState.Identities[0].ForwardKeySha256 = sidecartest.SigningKeyHashOf(seamKey.PublicKey())
+			// under a hash the state lists; the seam's keys are all double keys now, so the single key is crypto/ed25519's
+			single := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0xFB}, ed25519.SeedSize))
+			singlePublicKey := single.Public().(ed25519.PublicKey)
+			test.input.BridgeState.Identities[0].ForwardKeySha256 = sidecartest.SigningKeyHashOf(singlePublicKey)
 			test.republish()
 			body, err := proto.MarshalOptions{Deterministic: true}.Marshal(principalTestDelegation())
 			if err != nil {
 				t.Fatal(err)
 			}
+			signedBytes := bridge.SignedBytes(bridge.SignedPurposeWindowDelegation, bridge.SignedType_SIGNED_WINDOW_DELEGATION, body)
 			contract.delegation, err = proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 				Body:      body,
 				SignerId:  subjectDelegationId,
-				KeyId:     sidecartest.SigningKeyHashOf(seamKey.PublicKey()),
-				Signature: seamKey.Sign(bridge.SignedPurposeWindowDelegation, bridge.SignedType_SIGNED_WINDOW_DELEGATION, body),
+				KeyId:     sidecartest.SigningKeyHashOf(singlePublicKey),
+				Signature: ed25519.Sign(single, signedBytes),
 				Type:      uint32(bridge.SignedType_SIGNED_WINDOW_DELEGATION),
-				PublicKey: seamKey.PublicKey(),
+				PublicKey: singlePublicKey,
 			})
 			if err != nil {
 				t.Fatal(err)

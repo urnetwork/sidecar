@@ -115,10 +115,9 @@ func testConfigBody(t testing.TB, signedType bridge.SignedType) []byte {
 
 // body as the signer signs it, under signedType's purpose.
 func testConfigSign(signedType bridge.SignedType, body []byte) *bridge.Signed {
-	signedBytes := bridge.SignedBytes(configStatementTypes[signedType].purpose, signedType, body)
 	return &bridge.Signed{
 		Body:      body,
-		Signature: testConfigKey.SignMessage(signedBytes),
+		Signature: testConfigKey.Sign(configStatementTypes[signedType].purpose, signedType, body),
 		Type:      uint32(signedType),
 	}
 }
@@ -129,7 +128,7 @@ func testConfigSignedBytes(t testing.TB, signedType bridge.SignedType) []byte {
 }
 
 func testConfigVerify(signed *bridge.Signed, purpose string, signedType bridge.SignedType) error {
-	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, testConfigPublicKey())
+	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, testConfigPublicKey())
 }
 
 // An encoding's top-level fields, each a whole record: tag and value.

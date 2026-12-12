@@ -482,9 +482,11 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 		// the row holds the key's hash (D-TEAM-44); the key is the Genesis's or the store's (ConfigState.IdentityKey)
 		identityKeySha256 := sidecar.GetIdentityKeySha256()
 		genesisDevice := bytes.Equal(sidecar.GetSidecarId(), state.genesis.GetOwnerSidecarId())
-		if !(len(identityKeySha256) == 0 && genesisDevice) &&
-			(len(identityKeySha256) != bridge.SigningKeyHashSize || (sidecar.GetIdentityAlg() != "" && sidecar.GetIdentityAlg() != configIdentityAlgEd25519)) {
+		if len(identityKeySha256) != bridge.SigningKeyHashSize && !(len(identityKeySha256) == 0 && genesisDevice) {
 			return fmt.Errorf("rows: sidecars[%d].identity_key_sha256", i)
+		}
+		if !configIdentityRowAlgValid(sidecar, genesisDevice) {
+			return fmt.Errorf("rows: sidecars[%d].identity_alg", i)
 		}
 		state.sidecars[sidecarId] = sidecar
 	}

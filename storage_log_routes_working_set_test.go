@@ -59,7 +59,7 @@ func configLogLargeRows(t *testing.T, world *sidecartest.ConfigLogSuiteWorld, by
 			SidecarId:         world.OwnerSidecarId().Bytes(),
 			AdmissionSigners:  [][]byte{world.OwnerSidecarId().Bytes()},
 			IdentityKeySha256: identityKeySha256[:],
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          world.OwnerMemberId().Bytes(),
 			AdmissionSha256:   genesisChain[:],
 		}},

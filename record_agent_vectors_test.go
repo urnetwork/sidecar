@@ -196,7 +196,7 @@ func TestRecordAgentSignedVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityPublicKey := identityKey.Public().(ed25519.PublicKey)
+	identityPublicKey := testIdentityPublicKey(identityKey)
 	for _, vector := range computed.Vectors {
 		body := vector.body()
 		changed := append(bytes.Clone(body), '!')

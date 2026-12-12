@@ -205,7 +205,7 @@ func TestBridgePairedRoutes(t *testing.T) {
 		}
 		link := entry.GetLinks()[0]
 		if Id(link.GetTargetSidecarId()) != paired.sidecarId || Id(link.GetTargetClientId()) != testBridgeCompileClientId(paired, 1) ||
-			!bytes.Equal(link.GetTargetIdentityPublicKey(), paired.publicKey()) || Id(link.GetTargetMemberId()) != net.ownerMemberId {
+			!bytes.Equal(link.GetTargetIdentityKeySha256(), testSigningKeyHash(paired.publicKey())) || Id(link.GetTargetMemberId()) != net.ownerMemberId {
 			t.Errorf("the link of %v: %v", prefix, link)
 		}
 	}

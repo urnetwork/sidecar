@@ -62,7 +62,9 @@ var (
 type SignedKeyAlg int
 
 const (
-	// An Ed25519 public key of 32 bytes: identity keys, agent subkeys and share keys.
+	// An Ed25519 public key of 32 bytes, signing alone. No kind of key decision 821 names signs so any more, each
+	// having switched to SignedKeyAlgDouble, the identity key last; a sockets service's ticket key still does
+	// (socket_ticket.go), until sig-old-out.
 	SignedKeyAlgEd25519 SignedKeyAlg = iota + 1
 	// A P-256 public key as a SEC 1 uncompressed point of 65 bytes, with a DER signature over the signed
 	// bytes (§16.6's ecdsa-p256-sha256).
@@ -73,8 +75,8 @@ const (
 	// A double signing key (D-PROTO-27; signing_key.go): Ed25519 and ML-DSA-65, both of which must verify. Its
 	// record holds either the 1,984-byte key, which the check uses, or the key's 32-byte hash (SigningKeyHash),
 	// in which case the check takes the key from Signed.public_key and refuses one whose hash differs. Identity,
-	// recovery, Delegation, forwarding and share keys switch to it one kind at a time, each as its switch track
-	// lands; recovery keys have (VerifyRecoverySigned).
+	// recovery, Delegation, forwarding and share keys all sign with it, each kind having switched as its track
+	// landed, the identity key last (sig-switch-identity); a recovery key's statements check by VerifyRecoverySigned.
 	SignedKeyAlgDouble
 )
 

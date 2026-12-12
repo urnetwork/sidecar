@@ -7,7 +7,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -572,7 +571,7 @@ func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination s
 	header.NotAfterMs = now.Add(24 * time.Hour).UnixMilli()
 	admit, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.SidecarAdmit{
 		Header: header, NetworkId: id.Bytes(), SidecarId: phone.sidecarId.Bytes(),
-		IdentityPublicKey: phone.key.Public().(ed25519.PublicKey), IdentityAlg: "ed25519", MemberId: env.ownerMemberId.Bytes(),
+		IdentityPublicKey: IdentityPublicKeyOf(phone.key), IdentityAlg: "mldsa65-ed25519", MemberId: env.ownerMemberId.Bytes(),
 	})
 	if err != nil {
 		return err

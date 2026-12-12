@@ -193,10 +193,10 @@ func TestSessionEntryHeaderVerifiesWithItsBodyApart(t *testing.T) {
 	}
 }
 
-// The seam key (protocol/bridge's signing seam) a test seed holds: byte-identical to ed25519.NewKeyFromSeed(seed)
-// until a switch track turns the seam to the double key.
+// The seam key (protocol/bridge's signing seam) a test seed holds: the double key of the seed, its signatures
+// deterministic.
 func testSigningKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
+	key, err := bridge.TestSigningKeyFromSeed(seed)
 	if err != nil {
 		panic(err)
 	}

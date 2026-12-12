@@ -158,7 +158,7 @@ type fs30World struct {
 
 // A device of the world with its own key and store.
 func (self *fs30World) device(name string) (*fs30Device, error) {
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (self *fs30World) device(name string) (*fs30Device, error) {
 	}
 	device := &fs30Device{sidecarId: sidecar.NewId(), key: key, store: store}
 	device.streams = self.streams.For(device.sidecarId)
-	self.fixture.IdentityKeys[device.sidecarId] = publicKey
+	self.fixture.IdentityKeys[device.sidecarId] = sidecartest.IdentityPublicKeyOf(key)
 	return device, nil
 }
 
@@ -181,7 +181,7 @@ func (self *fs30World) publish() {
 func (self *fs30World) open(device *fs30Device) (*sidecar.SidecarRecord, error) {
 	return sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
 		Store:             device.store,
 		Sign:              device.sign,
 		Runs:              sidecartest.NewFakeRunView(),

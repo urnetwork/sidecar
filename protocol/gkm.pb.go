@@ -151,7 +151,7 @@ type UrMlsCredential struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	SidecarId             []byte                 `protobuf:"bytes,1,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // durable leaf identity (§5)
 	IdentityPublicKey     []byte                 `protobuf:"bytes,2,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"`
-	IdentityAlg           string                 `protobuf:"bytes,3,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                                   // §5; ed25519 in v0
+	IdentityAlg           string                 `protobuf:"bytes,3,opt,name=identity_alg,json=identityAlg,proto3" json:"identity_alg,omitempty"`                                   // §5; the whole key, "mldsa65-ed25519" (QD-1733)
 	MlsSignaturePublicKey []byte                 `protobuf:"bytes,4,opt,name=mls_signature_public_key,json=mlsSignaturePublicKey,proto3" json:"mls_signature_public_key,omitempty"` // rotated by self-update
 	CipherSuite           uint32                 `protobuf:"varint,5,opt,name=cipher_suite,json=cipherSuite,proto3" json:"cipher_suite,omitempty"`
 	NotAfter              int64                  `protobuf:"varint,6,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`                           // 0x0010 (owner decision 44)

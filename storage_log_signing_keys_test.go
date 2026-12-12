@@ -96,7 +96,7 @@ func TestConfigSequencerFindsRowKeysPastRetention(t *testing.T) {
 	deviceId := sidecar.NewId()
 	pin, err := core.AppendStatement(ctx, id, world.SignAsOwner(bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header: world.Header(), NetworkId: id.Bytes(), SidecarId: deviceId.Bytes(),
-		IdentityPublicKey: deviceKey.PublicKey(), IdentityAlg: "ed25519", MemberId: world.OwnerMemberId().Bytes(),
+		IdentityPublicKey: deviceKey.PublicKey(), IdentityAlg: "mldsa65-ed25519", MemberId: world.OwnerMemberId().Bytes(),
 	}))
 	if err != nil {
 		t.Fatal(err)

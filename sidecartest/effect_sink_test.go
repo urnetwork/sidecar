@@ -54,8 +54,9 @@ func (self *sinkTestLog) FileUse(use *protocol.ApprovalUseBody, runId *sidecar.I
 // One member approving from one device, the requester another of the member's, at one pin.
 type sinkTestStates struct {
 	member, phone, laptop sidecar.Id
-	phoneKey              ed25519.PublicKey
-	pin                   *bridge.AuthPin
+	// the phone's identity key, the double key (owner decision 821)
+	phoneKey []byte
+	pin      *bridge.AuthPin
 }
 
 func (self *sinkTestStates) Pin() *bridge.AuthPin { return self.pin }
@@ -112,13 +113,13 @@ func TestEffectSinkThroughTheGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	phonePublic, phoneKey, err := ed25519.GenerateKey(nil)
+	_, phoneKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	chain := sha256.Sum256([]byte("sink test chain"))
 	states := &sinkTestStates{
-		member: sidecar.NewId(), phone: sidecar.NewId(), laptop: sidecar.NewId(), phoneKey: phonePublic,
+		member: sidecar.NewId(), phone: sidecar.NewId(), laptop: sidecar.NewId(), phoneKey: IdentityPublicKeyOf(phoneKey),
 		pin: &bridge.AuthPin{Version: 1, Chain: chain[:]},
 	}
 	log := &sinkTestLog{approvalIdDecisions: map[sidecar.Id]*sidecar.StoredApprovalDecision{}}

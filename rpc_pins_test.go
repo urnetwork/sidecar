@@ -15,18 +15,19 @@ import (
 )
 
 // The pin file's vectors, computed apart from this code: "URPIN", version 1, the key's hash and generation 3, for the
-// seam key 0x21..0x40 and for a double key's 1,984 bytes of 0xa1.
+// 32 bytes 0x21..0x40, an Ed25519 key's size, and for a double key's 1,984 bytes of 0xa1: the file is the same size
+// whatever the key's.
 func TestIdentityPinVector(t *testing.T) {
-	seamKey := make([]byte, bridge.SigningPublicKeyByteCount)
-	for i := range seamKey {
-		seamKey[i] = byte(0x21 + i)
+	shortKey := make([]byte, 32)
+	for i := range shortKey {
+		shortKey[i] = byte(0x21 + i)
 	}
 	for _, vector := range []struct {
 		name string
 		key  []byte
 		file string
 	}{
-		{name: "a seam key", key: seamKey, file: "555250494e019ee10ff9cb499ab59dde27d57ef404783c9f4e0377770594d55da396da1c9a230000000000000003"},
+		{name: "a 32-byte key", key: shortKey, file: "555250494e019ee10ff9cb499ab59dde27d57ef404783c9f4e0377770594d55da396da1c9a230000000000000003"},
 		{
 			name: "a double key",
 			key:  bytes.Repeat([]byte{0xa1}, bridge.SigningPublicKeySize),
@@ -49,7 +50,7 @@ func TestIdentityPinVector(t *testing.T) {
 		}
 	}
 	for name, encoded := range map[string][]byte{
-		"a short file":     newIdentityPin(seamKey, 3).encode()[:45],
+		"a short file":     newIdentityPin(shortKey, 3).encode()[:45],
 		"another version":  append([]byte("URPIN\x02"), make([]byte, 40)...),
 		"generation 0":     append(append([]byte("URPIN\x01"), make([]byte, 32)...), make([]byte, 8)...),
 		"a key, not a pin": append(append([]byte("URPIN\x01"), bytes.Repeat([]byte{0xa1}, bridge.SigningPublicKeySize)...), 0, 0, 0, 0, 0, 0, 0, 3),

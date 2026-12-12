@@ -449,7 +449,7 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 		t.Fatal("the replacement signer is not the Genesis Owner")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgSigning, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("the ordinary default replacement is unsigned: %v", err)
 	}
 

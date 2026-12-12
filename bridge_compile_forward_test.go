@@ -98,7 +98,7 @@ func TestCompileLinksAnAppHostByItsForwardingDelegationsHostClient(t *testing.T)
 	if Id(link.GetTargetClientId()) != hostClientId || !bytes.Equal(link.GetTargetClientPublicKey(), hostClientKey) {
 		t.Fatalf("the app host's link targets %x pinning %x", link.GetTargetClientId(), link.GetTargetClientPublicKey())
 	}
-	if Id(link.GetTargetSidecarId()) != net.peer.sidecarId || !bytes.Equal(link.GetTargetIdentityPublicKey(), net.peer.publicKey()) {
+	if Id(link.GetTargetSidecarId()) != net.peer.sidecarId || !bytes.Equal(link.GetTargetIdentityKeySha256(), testSigningKeyHash(net.peer.publicKey())) {
 		t.Fatalf("the app host's link names sidecar %x", link.GetTargetSidecarId())
 	}
 	if Id(link.GetTargetClientId()) == testBridgeCompileClientId(net.peer, 1) {

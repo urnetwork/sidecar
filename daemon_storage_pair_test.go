@@ -50,7 +50,7 @@ func newDaemonStoragePairTestSidecar(t *testing.T) (*Sidecar, *testActAuthority,
 	t.Cleanup(engine.close)
 	engine.deps.listen = func(ctx context.Context, wanted bool) error { return nil }
 	engine.deps.applyRevoke = func(ctx context.Context, peerId Id, signed []byte) error {
-		if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, peerId); err != nil {
+		if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, identity.SidecarId, peerId); err != nil {
 			return err
 		}
 		log, err := sidecar.storeLogClient()

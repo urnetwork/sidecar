@@ -406,11 +406,7 @@ func (self *Evacuator) readLogPage(ctx context.Context, cluster sidecar.BlobClus
 	if !errors.Is(err, ErrEvsRecordEvacuated) {
 		return logPage, err
 	}
-	pageBytes, err := self.locator.ReadLogPage(ctx, cluster, repoId, refId, page)
-	if err != nil {
-		return nil, err
-	}
-	logPage, err = ParseLogPage(repoId, refId, page, pageBytes)
+	logPage, err = self.logPages.readPackedLogPage(ctx, self.locator, cluster, repoId, refId, page)
 	if err != nil {
 		return nil, err
 	}

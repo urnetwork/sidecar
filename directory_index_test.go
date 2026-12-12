@@ -78,7 +78,8 @@ func testDirectoryIndexCard(writer Id, seq uint64, writtenMillis int64, items ..
 	}
 }
 
-// body as a file's content: a Signed of signedType by signer, whose signature no decoder here judges.
+// body as a file's content: a Signed of signedType by signer, whose signature, of the double signature's size, no
+// decoder here judges.
 func testDirectoryIndexSigned(t testing.TB, signer Id, signedType bridge.SignedType, body proto.Message) []byte {
 	t.Helper()
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
@@ -86,7 +87,7 @@ func testDirectoryIndexSigned(t testing.TB, signer Id, signedType bridge.SignedT
 		t.Fatal(err)
 	}
 	content, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
-		Body: encoded, SignerId: signer.Bytes(), Signature: bytes.Repeat([]byte{0x11}, bridge.SigningSignatureByteCount), Type: uint32(signedType),
+		Body: encoded, SignerId: signer.Bytes(), Signature: bytes.Repeat([]byte{0x11}, bridge.SigningSignatureSize), Type: uint32(signedType),
 	})
 	if err != nil {
 		t.Fatal(err)

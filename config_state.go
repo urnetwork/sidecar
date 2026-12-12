@@ -41,8 +41,9 @@ const (
 	configNonceByteCount = 16
 	// A delegation_id, a SHA-256 (§10.5's d).
 	configDelegationIdByteCount = sha256.Size
-	// SidecarAdmit.identity_alg in v0 (§7.9).
-	configIdentityAlgEd25519 = "ed25519"
+	// SidecarAdmit.identity_alg, the one value (§7.9): the double key, ML-DSA-65 and Ed25519 (§6.9; owner decision
+	// 821).
+	configIdentityAlgDouble = "mldsa65-ed25519"
 )
 
 // Tunables of a ConfigLog. §7.9's 4,096, 1,024, 4 MiB and 7 days are protocol constants, not these.
@@ -834,9 +835,15 @@ func (self *ConfigState) openProposalRows() []*bridge.ProposalRow {
 	return rows
 }
 
-// Checks an Ed25519 identity key's form, as a SidecarAdmit or a Genesis carries it.
-func configIdentityKeyValid(identityKey []byte, identityAlg string) bool {
-	return len(identityKey) == bridge.SigningPublicKeyByteCount && (identityAlg == "" || identityAlg == configIdentityAlgEd25519)
+// Checks the full key's form. Genesis and authenticated callers carry the key without an algorithm field.
+func configIdentityKeyValid(identityKey []byte) bool {
+	return len(identityKey) == bridge.SigningPublicKeySize
+}
+
+// A hashless Genesis owner's row may omit the algorithm because its key comes from Genesis itself.
+func configIdentityRowAlgValid(row *bridge.SidecarRow, genesisDevice bool) bool {
+	return row.GetIdentityAlg() == configIdentityAlgDouble ||
+		(genesisDevice && len(row.GetIdentityKeySha256()) == 0 && row.GetIdentityAlg() == "")
 }
 
 // A state being built from the one before it: each map is copied on its first write and each row on its own, so the

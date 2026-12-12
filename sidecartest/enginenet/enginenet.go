@@ -98,6 +98,8 @@ type Engines struct {
 	stateLock sync.Mutex
 	// every request the exchange asked the scope source, in order
 	scopeRequests []*sidecartest.FakeApiScopeRequest
+	// each statement a bootstrap signed, by the SHA-256 of its signer's id and its signed bytes (signOnce)
+	bootstrapSigned map[[sha256.Size]byte]*bridge.Signed
 }
 
 // evs and gkm on net's host behind the real gate, the Net's api serving their origins and minting their scopes.

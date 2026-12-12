@@ -638,7 +638,7 @@ func (self *fs148PairWorld) bridgeReach(from string, to string, routed bool) fun
 					continue
 				}
 				if !bytes.Equal(link.GetTargetClientId(), peer.ClientId().Bytes()) ||
-					!bytes.Equal(link.GetTargetIdentityPublicKey(), peer.IdentityPublicKey()) {
+					!bytes.Equal(link.GetTargetIdentityKeySha256(), sidecartest.SigningKeyHashOf(peer.IdentityPublicKey())) {
 					return fmt.Errorf("%s's bridge linked %s to a different client or key", from, to)
 				}
 				var ipv4 [4]byte
