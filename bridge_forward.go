@@ -461,6 +461,10 @@ type ForwarderArgs struct {
 	Heads ConfigHeadReader
 	// Nil opens no generation, so every sealed body stays pending.
 	Gkm ForwarderGkm
+	// What the sidecar role handed for a Community network (bridge_forward_community.go), whose readers stand as
+	// Projection, Heads and Gkm, and whose tier and paired devices go into each compile. Nil is Pro's and Team's: no
+	// paired device, and api's tier.
+	Community *ForwarderCommunity
 	// GET /sidecar/identity/<sidecar_id>'s current binding as api signed it, which the Forwarder verifies under the
 	// identity key its judged state admits. Nil fetches none, so every link waits.
 	Binding func(ctx context.Context, sidecarId Id) ([]byte, error)
@@ -885,6 +889,12 @@ func (self *Forwarder) start() {
 	compiled, err := self.records.compiled()
 	if err != nil {
 		self.log.Warningf("[forward]%s the last compile's record did not read: %v", self.args.NetworkId, err)
+	}
+	// A previous build could compile unsigned paired reach data. Its digest
+	// distinguishes that state from both hosted and the verified empty set.
+	if compiled != nil && len(compiled.CommunityPairedDigest) != 0 &&
+		!slices.Equal(compiled.CommunityPairedDigest, forwarderCommunityPairedDigest(true, nil)) {
+		compiled = nil
 	}
 	tip, err := self.records.tip()
 	if err != nil {

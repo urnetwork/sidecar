@@ -68,6 +68,7 @@ bridge_compile_share.go
 bridge_forward.go
 bridge_forward_client.go
 bridge_forward_client_connect.go
+bridge_forward_community.go
 bridge_forward_compile.go
 bridge_forward_follow.go
 bridge_forward_heads.go
