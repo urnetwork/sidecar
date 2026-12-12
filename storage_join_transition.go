@@ -21,6 +21,7 @@ type storageJoinTransition struct {
 	resuming  *StorageStoreRef
 }
 
+// Keeps the verified anchor and pauses sealing before replacing the current store clients.
 func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *StorageJoinCandidate, follower *SidecarConfigFollower) bool {
 	replica := self.registeredMemberReplica()
 	if (replica == nil || replica.follower != follower) && (follower.args == nil || follower.args.PrepareStoreJoin == nil) {
@@ -55,6 +56,7 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 	return self.advanceStorageJoin(ctx)
 }
 
+// Resumes client replacement and records completion once the follower confirms the selected holder.
 func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	join := self.storageJoin()
 	transition := join.transition
@@ -124,6 +126,7 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 	return true
 }
 
+// Ends the store switch, updates sealing and wakes replica observers.
 func (self *Sidecar) finishStorageJoinTransition(cancelled bool) {
 	join := self.storageJoin()
 	join.transition = nil
@@ -132,6 +135,7 @@ func (self *Sidecar) finishStorageJoinTransition(cancelled bool) {
 	self.memberReplicaChanged()
 }
 
+// Retires the old follower and obtains a function to start the replacement clients.
 func (self *Sidecar) prepareStorageJoinFollower(ctx context.Context, follower *SidecarConfigFollower) (func() error, error) {
 	if err := follower.retireForStoreJoin(ctx); err != nil {
 		return nil, err
@@ -232,6 +236,7 @@ func (self *Sidecar) resumeStorageJoinSelection(ctx context.Context, transition 
 	return true
 }
 
+// Checks the joined pin, holder designation and device admission against the active and saved selection.
 func checkStorageJoinFollower(sidecar *Sidecar, anchor *SidecarAnchor, state *ConfigState, selection uint64) (StorageStoreRef, error) {
 	if state == nil || !state.OnChain(anchor.Head) || !bytes.Equal(state.genesisChain[:], anchor.GenesisSha256) {
 		return StorageStoreRef{}, fmt.Errorf("%w: the joined store does not reach the verified join pin", ErrSidecarAnchorMismatch)
@@ -254,6 +259,7 @@ func checkStorageJoinFollower(sidecar *Sidecar, anchor *SidecarAnchor, state *Co
 	return inUse, nil
 }
 
+// Closes the old replica and returns a restart function that preserves its presence check and attachment.
 func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() error {
 	replica.presenceLock.Lock()
 	presence := replica.presence
@@ -277,6 +283,7 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	}
 }
 
+// Removes the member replica's evs component if this leg still holds it.
 func (self *Sidecar) detachMemberEvsForJoin(client *EvsClient) bool {
 	leg, ok := self.leg.(*sidecarConnectLeg)
 	if !ok {
@@ -290,8 +297,10 @@ func (self *Sidecar) detachMemberEvsForJoin(client *EvsClient) bool {
 	return false
 }
 
+// A transport for clients that outlive their store selection.
 type retiredStorageEndpoint struct{}
 
+// Closes the request body and reports the retired store as unreachable.
 func (retiredStorageEndpoint) RoundTrip(request *http.Request) (*http.Response, error) {
 	if request.Body != nil {
 		request.Body.Close()
@@ -299,7 +308,7 @@ func (retiredStorageEndpoint) RoundTrip(request *http.Request) (*http.Response, 
 	return nil, ErrStorageStoreUnreachable
 }
 
-// RetireStorageClientEndpoints prevents retained clients from making later attempts after the host retires a store.
+// Prevents retained clients from contacting the store after the host retires it.
 func RetireStorageClientEndpoints(evs *EvsClient, gkm *GkmApi) {
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: retiredStorageEndpoint{}, PeerAuthenticated: true}
 	if evs != nil {

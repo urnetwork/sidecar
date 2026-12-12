@@ -455,6 +455,7 @@ func (self *SidecarConfigFollower) setVerifiedStoreSelection(client *ConfigClien
 	return rebound
 }
 
+// Records a verified state only while its store selection is active and its Genesis still matches.
 func (self *SidecarConfigFollower) noteOrdinaryStoreState(client *ConfigClient, state *ConfigState, selection uint64) {
 	if state == nil || selection == 0 || client.Fork() != nil {
 		return
@@ -1216,6 +1217,7 @@ func (self *SidecarConfigFollower) installJoinedAuthority(anchor *SidecarAnchor,
 	return remove, nil
 }
 
+// Records the selection when the restored pin and holder match the saved join anchor.
 func (self *SidecarConfigFollower) seedJoinedStoreSelection(client *ConfigClient, state *ConfigState, anchor *SidecarAnchor, ref StorageStoreRef, selection uint64) {
 	pin := state.Pin()
 	if ref.HolderId != nil && anchor.joinedHolderId == *ref.HolderId &&
@@ -1325,6 +1327,7 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 	return client, handle, nil
 }
 
+// Reads the Genesis digest directly when supported, falling back to the first projection page.
 func readStorageConfigGenesisDigest(ctx context.Context, client ConfigProjectionReader, store SidecarStore) ([sha256.Size]byte, bool, error) {
 	if streaming, ok := client.(interface {
 		readConfigGenesisDigest(context.Context, SidecarStore) ([sha256.Size]byte, bool, error)

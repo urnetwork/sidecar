@@ -209,10 +209,12 @@ type joinedStoreHeadCheckAuth struct {
 	state *ConfigState
 }
 
+// Returns the pin of the state that verified the joined store selection.
 func (self *joinedStoreHeadCheckAuth) Pin() *bridge.AuthPin {
 	return self.state.Pin()
 }
 
+// Returns a copy of the chain digest at a position retained by the captured state.
 func (self *joinedStoreHeadCheckAuth) ChainAt(version uint64) ([]byte, bool) {
 	chain, ok := self.state.chainAt(version)
 	if !ok {
@@ -221,10 +223,12 @@ func (self *joinedStoreHeadCheckAuth) ChainAt(version uint64) ([]byte, bool) {
 	return bytes.Clone(chain[:]), true
 }
 
+// Checks a proof against the state captured for this store selection.
 func (self *joinedStoreHeadCheckAuth) VerifyAuthProof(ctx context.Context, entries [][]byte, through *bridge.AuthPin) error {
 	return verifyConfigAuthProofAt(self.state, entries, through)
 }
 
+// Serves retained entries only while the follower still holds this exact snapshot.
 func (self *joinedStoreHeadCheckAuth) AuthProof(after uint64) ([][]byte, error) {
 	return self.ConfigClient.authProofAt(after, self.state)
 }

@@ -194,6 +194,7 @@ func (self *ConfigLog) restoreEntries(count int, entryAt configReplayEntryLookup
 	return nil
 }
 
+// Reads a retained entry by index and returns its verbatim bytes when available.
 type configReplayEntryLookup func(int) (*bridge.AuthEntry, []byte, error)
 
 // Builds S(b) for the base at baseIndex (DESIGN-DETAILS 5.2.4's StartAtBase): its checks and, for a full reader, its

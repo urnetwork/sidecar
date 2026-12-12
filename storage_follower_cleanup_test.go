@@ -194,7 +194,7 @@ func TestStorageFollowerRetainedScratchReadIsRetryable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		page.index = storageFollowerFaultRows{page.index, backend, content}
+		page.index = storageFollowerFaultRows{configProjectionIndex: page.index, backend: backend, content: content}
 		_, _, err = client.applyProjection(t.Context(), nil, page)
 		err = page.finish(err)
 		if !errors.Is(err, ErrSidecarStoreFailed) || !errors.Is(err, ErrConfigRowsUnavailable) ||

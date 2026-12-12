@@ -164,6 +164,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error) {
 	}, nil
 }
 
+// Removes a matching component from the leg, detaches it from the running generation and closes it.
 func (self *Sidecar) removeComponent(component SidecarComponent) bool {
 	leg, ok := self.leg.(*sidecarConnectLeg)
 	if !ok || !leg.removeComponentIf(component.Name(), component) {
@@ -266,6 +267,7 @@ func (self *sidecarConnectGeneration) detach(name string) {
 	self.detachComponent(name, nil)
 }
 
+// Cancels the matching attachment and drains its queue after releasing the generation lock.
 func (self *sidecarConnectGeneration) detachComponent(name string, expected SidecarComponent) {
 	var attachment *sidecarComponentAttachment
 	func() {
@@ -339,6 +341,7 @@ func (self *sidecarConnectLeg) addComponent(component SidecarComponent) error {
 	return nil
 }
 
+// Reports whether the expected component remains registered on this leg.
 func (self *sidecarConnectLeg) listedComponent(expected SidecarComponent) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -352,6 +355,7 @@ func (self *sidecarConnectLeg) removeComponent(name string) bool {
 	return self.removeComponentIf(name, nil)
 }
 
+// Removes by name, requiring a match with the expected component when supplied.
 func (self *sidecarConnectLeg) removeComponentIf(name string, expected SidecarComponent) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -362,6 +366,7 @@ func (self *sidecarConnectLeg) removeComponentIf(name string, expected SidecarCo
 	return len(self.components) < before
 }
 
+// Matches names and also checks equality when the expected component can be compared.
 func sameSidecarComponent(component, expected SidecarComponent) bool {
 	return component.Name() == expected.Name() && (!reflect.ValueOf(expected).Comparable() || component == expected)
 }

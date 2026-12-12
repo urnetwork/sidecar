@@ -29,16 +29,19 @@ type storageJoinAnchorRecord struct {
 
 const storageJoinAnchorRecordVersion = 1
 
+// The sealed record name for one joining device and Genesis.
 func storageJoinAnchorName(sidecarId Id, genesisSha256 []byte) string {
 	return "join-anchor-" + sidecarId.String() + "-" + hex.EncodeToString(genesisSha256)
 }
 
+// Checks that the current network, sidecar and identity key still match the candidate.
 func (self *Sidecar) storageJoinIdentityMatches(candidate *StorageJoinCandidate) bool {
 	identity, networkId := self.currentIdentity(), self.enrolledNetworkId()
 	return identity != nil && networkId != nil && *networkId == candidate.networkId &&
 		identity.SidecarId == candidate.joiningSidecarId && sha256.Sum256(identity.IdentityPublicKey) == candidate.joiningKeySha256
 }
 
+// Saves the candidate's verified head while the enrollment still matches the joining device.
 func (self *Sidecar) keepStorageJoinAnchor(candidate *StorageJoinCandidate) error {
 	if !self.enrollLock.TryLock() {
 		return ErrSidecarNoIdentity
@@ -66,6 +69,7 @@ func (self *Sidecar) keepStorageJoinAnchor(candidate *StorageJoinCandidate) erro
 	return writeStorageJoinAnchor(store, &record)
 }
 
+// Encodes and commits the join record in the device's sealed store.
 func writeStorageJoinAnchor(store SidecarStore, record *storageJoinAnchorRecord) error {
 	body, err := json.Marshal(record)
 	if err != nil {
@@ -82,6 +86,7 @@ func writeStorageJoinAnchor(store SidecarStore, record *storageJoinAnchorRecord)
 	return writer.Commit()
 }
 
+// Reads the saved join pin for this device and the selected network store's Genesis, if present.
 func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
 	identity := self.currentIdentity()
 	if ref.Mode != StorageModeNetwork || ref.HolderId == nil || identity == nil || *ref.HolderId == identity.SidecarId ||

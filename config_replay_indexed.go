@@ -12,6 +12,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The decoded rows and acl alongside the digest and length of the original projection.
 type configIndexedProjection struct {
 	rows      *bridge.ProjectionRows
 	acl       *protocol.AclRows
@@ -19,10 +20,12 @@ type configIndexedProjection struct {
 	byteCount int64
 }
 
+// Opens a stored projection by the digest named in its base header.
 type configIndexedProjectionSource interface {
 	indexedProjection(digest [sha256.Size]byte) (BlobSource, error)
 }
 
+// Uses indexed rows for private replay and leaves retained or unindexed bytes to the ordinary reader.
 func (self *ConfigLog) readIndexedProjection(source ConfigRowsSource, header *bridge.ProjectionHeader) (*configIndexedProjection, error) {
 	if !self.rowsOnly || !self.indexedReplay {
 		return nil, nil
@@ -93,6 +96,7 @@ func decodeIndexedProjection(source BlobSource, digest [sha256.Size]byte, byteCo
 	return &configIndexedProjection{rows: rows, acl: acl, digest: digest, byteCount: byteCount}, nil
 }
 
+// Checks the stored length and digest against the base header before decoding any rows.
 func checkIndexedProjectionBytes(source BlobSource, digest [sha256.Size]byte, byteCount int64) error {
 	if source == nil || byteCount < 0 || configRowsMaxByteCount < byteCount || source.Size() != byteCount {
 		return fmt.Errorf("%w: rows size differs from rows_byte_count", bridge.ErrBaseRefused)
@@ -107,6 +111,7 @@ func checkIndexedProjectionBytes(source BlobSource, digest [sha256.Size]byte, by
 	return nil
 }
 
+// Borrows a field from the read window or copies it when it crosses the window boundary.
 func configIndexedFieldBytes(wire *recordWireReader, field *recordWireField) ([]byte, error) {
 	if wire.windowStart <= field.start && field.end <= wire.windowEnd {
 		return wire.window[field.start-wire.windowStart : field.end-wire.windowStart], nil

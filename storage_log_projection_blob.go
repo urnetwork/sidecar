@@ -10,6 +10,7 @@ import (
 	"sync"
 )
 
+// Hashes the complete signed Genesis directly from its stored bytes.
 func storageConfigGenesisDigest(body BlobSource) ([sha256.Size]byte, error) {
 	digest := sha256.New()
 	if _, err := io.Copy(digest, io.NewSectionReader(body, 0, body.Size())); err != nil {
@@ -18,6 +19,7 @@ func storageConfigGenesisDigest(body BlobSource) ([sha256.Size]byte, error) {
 	return [sha256.Size]byte(digest.Sum(nil)), nil
 }
 
+// Streams a projection into sealed storage for the caller to read and close.
 func (self *StorageLogClient) readConfigProjectionBlobs(ctx context.Context, after uint64, store SidecarStore) (*ConfigProjectionBlobPage, error) {
 	var page *ConfigProjectionBlobPage
 	decode := storageLogSuccessDecoder(func(body io.Reader, limit int64) error {

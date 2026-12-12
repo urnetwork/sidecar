@@ -855,6 +855,7 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 	return true
 }
 
+// Stops and closes the current network listener, if any.
 func (self *storageJoin) closeNetworkListener() {
 	if self.networkListener != nil {
 		self.stopNetworkListener()
@@ -863,6 +864,7 @@ func (self *storageJoin) closeNetworkListener() {
 	}
 }
 
+// Returns the Genesis to advertise while this identity remains eligible to serve the network store.
 func storageJoinListenGenesis(state *ConfigState, identity *SidecarIdentity, now time.Time) []byte {
 	if state == nil || identity == nil || state.NetworkId() != identity.NetworkId {
 		return nil
@@ -1135,6 +1137,7 @@ func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *Storage
 	return follower != nil && self.startStorageJoinTransition(ctx, candidate, follower)
 }
 
+// Saves the joined holder and Genesis for restart and notifies storage observers.
 func (self *Sidecar) keepCompletedStorageJoin(candidate *StorageJoinCandidate) {
 	holderId := candidate.HolderId
 	if err := self.writeStorageJoinRecord(&storageJoinRecord{HolderId: holderId, GenesisSha256: slices.Clone(candidate.GenesisSha256)}); err != nil &&
@@ -1154,6 +1157,7 @@ func (self *Sidecar) keepCompletedStorageJoin(candidate *StorageJoinCandidate) {
 	self.storageJoin().changed()
 }
 
+// Tries to select the verified holder while the candidate still matches the enrollment.
 func (self *Sidecar) moveToVerifiedStorageJoin(candidate *StorageJoinCandidate) bool {
 	// An enrollment change can wait for the worker that is completing this join.
 	if !self.enrollLock.TryLock() {
@@ -1181,6 +1185,7 @@ func (self *Sidecar) moveToVerifiedStorageJoin(candidate *StorageJoinCandidate) 
 	return err == nil
 }
 
+// Records the completed join in memory and marks the network store as used.
 func (self *Sidecar) markStorageJoinComplete(candidate *StorageJoinCandidate) {
 	join := self.storageJoin()
 	join.stateLock.Lock()
@@ -1348,6 +1353,7 @@ type storageJoinRefusedError struct {
 	reason string
 }
 
+// Reports why the storage join was refused.
 func (self *storageJoinRefusedError) Error() string {
 	return "storage join: " + self.reason
 }

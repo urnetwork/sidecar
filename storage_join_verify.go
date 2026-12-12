@@ -15,6 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Reads a sealed projection page after the supplied log position.
 type storageJoinProjectionReader func(context.Context, uint64) (*ConfigProjectionBlobPage, error)
 
 // Verify into a private log. A refused page, canceled read or wrong final pin
@@ -43,6 +44,7 @@ func storageJoinVerify(ctx context.Context, settings *ConfigLogSettings, network
 	return nil, storageJoinRefused("the log is longer than a join reads")
 }
 
+// The private replay state carried across pages of one candidate's log.
 type storageJoinVerifier struct {
 	settings   *ConfigLogSettings
 	networkId  Id
@@ -56,6 +58,7 @@ type storageJoinVerifier struct {
 	prefix  *storageJoinRetainedPrefix
 }
 
+// Advances the private log and returns the verified candidate only on the final page.
 func (self *storageJoinVerifier) verifyPage(ctx context.Context, page *ConfigProjectionBlobPage) (*storageJoinVerified, error) {
 	if err := self.verifyGenesis(page); err != nil {
 		return nil, err
@@ -150,6 +153,7 @@ func (self *storageJoinVerifier) verifyPage(ctx context.Context, page *ConfigPro
 	return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: state.genesisChain, state: state}, nil
 }
 
+// Checks the first page's signed Genesis against the listing and any later copy against the same digest.
 func (self *storageJoinVerifier) verifyGenesis(page *ConfigProjectionBlobPage) error {
 	genesis, err := page.Genesis()
 	if err != nil {
@@ -192,11 +196,13 @@ func (self *storageJoinVerifier) verifyGenesis(page *ConfigProjectionBlobPage) e
 	return nil
 }
 
+// The current page's indexed rows for the private join verifier.
 type storageJoinRowsSource struct {
 	ConfigNoRowsSource
 	page *ConfigProjectionBlobPage
 }
 
+// Opens the matching rows in the current sealed page.
 func (self storageJoinRowsSource) indexedProjection(digest [sha256.Size]byte) (BlobSource, error) {
 	return self.page.OpenRows(digest)
 }
@@ -212,6 +218,7 @@ type storageJoinRetainedPrefix struct {
 	count int
 }
 
+// Starts a bounded entry spool and a separate offset index in scratch storage.
 func newStorageJoinRetainedPrefix(store SidecarStore, maxBytes int64) *storageJoinRetainedPrefix {
 	budget := NewBlobBudget(0)
 	return &storageJoinRetainedPrefix{body: NewBlobWriter(store, budget), index: NewBlobWriter(store, budget), limit: maxBytes}
@@ -219,6 +226,7 @@ func newStorageJoinRetainedPrefix(store SidecarStore, maxBytes int64) *storageJo
 
 const storageJoinRetainedIndexByteCount = 16
 
+// Stores one retained entry and indexes its offset and length within the prefix budget.
 func (self *storageJoinRetainedPrefix) append(entry BlobSource) error {
 	size := entry.Size()
 	if self.limit-self.bytes < size {
@@ -242,6 +250,7 @@ func (self *storageJoinRetainedPrefix) append(entry BlobSource) error {
 	return nil
 }
 
+// Discards both unfinished streams of a retained prefix.
 func (self *storageJoinRetainedPrefix) abort() {
 	if self != nil {
 		self.body.Abort()
@@ -249,6 +258,7 @@ func (self *storageJoinRetainedPrefix) abort() {
 	}
 }
 
+// Seals both streams and replays the retained prefix one indexed entry at a time.
 func (self *storageJoinRetainedPrefix) restore(ctx context.Context, log *ConfigLog, source ConfigRowsSource) (restoreErr error) {
 	body, err := self.body.Blob()
 	if err != nil {
