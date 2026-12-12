@@ -221,13 +221,26 @@ func (self *Sidecar) storageStateRecord() (*StorageStateRecord, error) {
 // Changes the network's storage.state by change, writing it before the copy in memory moves. A record that reads Failed
 // is never written over.
 func (self *Sidecar) updateStorageStateRecord(change func(record *StorageStateRecord)) error {
+	return self.updateStorageStateRecordFor(nil, change)
+}
+
+// Applies an update only to the storage directory of the expected enrollment, or to the active one for a nil id.
+func (self *Sidecar) updateStorageStateRecordFor(expected *Id, change func(record *StorageStateRecord)) error {
 	self.storage.recordLock.Lock()
 	defer self.storage.recordLock.Unlock()
 	store, networkId, err := self.storageStateStore()
 	if err != nil {
 		return err
 	}
-	record, err := self.storageStateRecord()
+	if expected != nil && networkId != *expected {
+		return errStorageStateNoNetwork
+	}
+	var record *StorageStateRecord
+	if expected == nil {
+		record, err = self.storageStateRecord()
+	} else {
+		record, err = readStorageStateRecord(store)
+	}
 	if err != nil {
 		return err
 	}

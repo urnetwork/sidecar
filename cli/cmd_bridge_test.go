@@ -299,6 +299,7 @@ func TestUrBridgePrintsTheListingAndItsFilings(t *testing.T) {
 	daemon := &testUrBridgeDaemon{}
 	networkId := sidecar.NewId()
 	owner := sidecar.NewId()
+	paired, meeting := sidecar.NewId(), sidecar.NewId()
 	cli, out, _ := startTestUrSocketCli(t,
 		daemon.method(sidecar.DaemonMethodBridgeStatus, false, func(callCount int) (any, error) {
 			return &sidecar.DaemonBridgeStatusReply{
@@ -307,6 +308,11 @@ func TestUrBridgePrintsTheListingAndItsFilings(t *testing.T) {
 					Block: "100.80.0.0/16", PreviousBlock: "100.70.0.0/16", SharedBlock: true,
 					Addresses: []string{"100.80.3.9"},
 					Names:     []*sidecar.DaemonBridgeName{{Name: "db.acme.internal", Address: "100.80.4.10"}},
+					Paired: []*sidecar.DaemonBridgePaired{
+						{SidecarId: paired, Address: "100.80.9.14", Derivation: 2, Routes: []string{"192.0.2.0/24"},
+							Dropped: []*sidecar.DaemonBridgePairedDrop{{Prefix: "10.1.0.0/24", Reason: string(sidecar.BridgePairedDropOwn)}}},
+						{SidecarId: meeting, MeetsSidecarId: &owner, MoverSidecarId: &meeting},
+					},
 					Rules: []*sidecar.DaemonBridgeRule{
 						{RuleId: "aa01", Kind: "route", Owner: owner, State: "active", Prefixes: []string{"10.1.0.0/24"}},
 						{RuleId: "bb02", Kind: "map", Owner: owner, Own: true, State: "pending", Prefixes: []string{"100.80.3.9/32"}, Ports: []string{"tcp:5432"}},
@@ -335,6 +341,9 @@ func TestUrBridgePrintsTheListingAndItsFilings(t *testing.T) {
 		"waiting    3 for link",
 		"block      100.80.0.0/16", "draining   100.70.0.0/16", "another network on this host holds the same block",
 		"address    100.80.3.9", "name       100.80.4.10 db.acme.internal",
+		"paired     " + paired.String() + " at 100.80.9.14",
+		"route    192.0.2.0/24", "dropped  10.1.0.0/24 (own)",
+		"meets    " + owner.String() + ", next address needed for " + meeting.String(),
 		"route      10.1.0.0/24 by " + owner.String() + " (active), aa01",
 		"map        100.80.3.9/32 tcp:5432 by this host (pending), bb02",
 		"pins       7 pinned, 4 routed unpinned", "carved     1 local addresses", "conflicts  2 routes",
