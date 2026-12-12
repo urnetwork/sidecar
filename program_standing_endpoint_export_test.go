@@ -24,7 +24,11 @@ func EnrolledStandingHostForTest(t *testing.T, writer Id, seed []byte, clock Clo
 // A distinct local keychain and client key for each device, even on the same network.
 func enrolledStandingHost(t *testing.T, network, writer Id, seed []byte, clock Clock) *Sidecar {
 	t.Helper()
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	return enrolledStandingHostOn(t, network, writer, seed, clock, newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore()))
+}
+
+func enrolledStandingHostOn(t *testing.T, network, writer Id, seed []byte, clock Clock, instance *SidecarInstance) *Sidecar {
+	t.Helper()
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +54,13 @@ func enrolledStandingHost(t *testing.T, network, writer Id, seed []byte, clock C
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return standingHostFromIdentity(t, instance, identity, clock)
+}
+
+func standingHostFromIdentity(t *testing.T, instance *SidecarInstance, identity *SidecarIdentity, clock Clock) *Sidecar {
+	t.Helper()
+	network := identity.NetworkId
+	secrets := instance.secrets(network, sidecarCoreSecretsNamespace)
 	settings := DefaultSidecarSettings()
 	settings.Clock = clock
 	host := &Sidecar{
@@ -144,6 +155,11 @@ func RequireStandingReviewOnlyForTest(t *testing.T, host *Sidecar, definition *R
 func EnrolledStandingDeviceForTest(t *testing.T, network, writer Id, seed []byte, clock Clock, authority SidecarAuthority) *Sidecar {
 	t.Helper()
 	host := enrolledStandingHost(t, network, writer, seed, clock)
+	return attachStandingAuthority(t, host, authority)
+}
+
+func attachStandingAuthority(t *testing.T, host *Sidecar, authority SidecarAuthority) *Sidecar {
+	t.Helper()
 	host.eventCallbacks = NewCallbackList[func(sidecarQueuedEvent)]()
 	t.Cleanup(host.InstallAuthority(authority))
 	return host

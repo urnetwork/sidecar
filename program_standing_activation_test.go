@@ -21,6 +21,17 @@ import (
 // One approved schedule over the Sidecars' own records. Only the authorization
 // facts, policy root, clock, storage and stream transport belong to the fixture.
 func TestProgramStandingRegisteredEnrolledActivation(t *testing.T) {
+	testStandingActivation(t, false)
+}
+
+// A signed schedule outlives an interrupted ledger append. Startup must finish
+// that one reservation from the registered lookup, without a second File.
+func TestProgramStandingRegisteredEnrolledRecovery(t *testing.T) {
+	testStandingActivation(t, true)
+}
+
+func testStandingActivation(t *testing.T, interrupt bool) {
+	t.Helper()
 	ctx := t.Context()
 	world := newTestRecordWorld(t)
 	world.clock.Advance(time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).Sub(world.clock.Now()))
@@ -38,9 +49,8 @@ func TestProgramStandingRegisteredEnrolledActivation(t *testing.T) {
 		authority.SetConsented(device.sidecarId, world.memberId, true)
 	}
 	authority.SetPin(auth.Pin())
-	enrolled := func(device *testRecordDevice) (*sidecar.Sidecar, *sidecar.SidecarRecord) {
+	bind := func(device *testRecordDevice, host *sidecar.Sidecar) *sidecar.SidecarRecord {
 		t.Helper()
-		host := sidecar.EnrolledStandingDeviceForTest(t, network, device.sidecarId, device.key.Seed(), world.clock, authority)
 		if identity := host.Identity(); identity == nil || identity.NetworkId != network || identity.SidecarId != device.sidecarId ||
 			!bytes.Equal(identity.IdentityPublicKey, auth.IdentityKey(device.sidecarId)) {
 			t.Fatal("the bound identity is not this vault writer")
@@ -56,24 +66,37 @@ func TestProgramStandingRegisteredEnrolledActivation(t *testing.T) {
 		if err := record.DrainSpool(ctx); err != nil {
 			t.Fatal(err)
 		}
-		return host, record
+		return record
 	}
-	requester, record := enrolled(laptop)
-	approver, answers := enrolled(phone)
+	enrolled := func(device *testRecordDevice) *sidecar.Sidecar {
+		t.Helper()
+		return sidecar.EnrolledStandingDeviceForTest(t, network, device.sidecarId, device.key.Seed(), world.clock, authority)
+	}
+	var restart *sidecar.StandingRestartForTest
+	var requester *sidecar.Sidecar
+	if interrupt {
+		restart = sidecar.NewStandingRestartForTest(network)
+		requester = restart.Enroll(t, laptop.sidecarId, laptop.key.Seed(), world.clock, authority)
+	} else {
+		requester = enrolled(laptop)
+	}
+	record := bind(laptop, requester)
+	approver := enrolled(phone)
+	answers := bind(phone, approver)
 	sources := sidecar.StandingGateSourcesForTest(t, auth, authority, world.memberId, laptop.sidecarId, phone.sidecarId)
-	install := func() (*sidecar.ApprovalGate, func()) {
+	install := func(expectedRecoveries int) (*sidecar.ApprovalGate, func()) {
 		t.Helper()
 		gate, remove, err := requester.InstallApprovalGateIfAbsent(sources)
 		if err != nil || gate == nil || remove == nil {
 			t.Fatalf("install native gate: %v", err)
 		}
 		t.Cleanup(remove)
-		if reconciled, err := gate.Reconcile(ctx); err != nil || reconciled != 0 {
+		if reconciled, err := gate.Reconcile(ctx); err != nil || reconciled != expectedRecoveries {
 			t.Fatalf("unexpected unresolved approvals: %d, %v", reconciled, err)
 		}
 		return gate, remove
 	}
-	gate, remove := install()
+	gate, remove := install(0)
 	store, err := requester.ProgramStore()
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +213,37 @@ func TestProgramStandingRegisteredEnrolledActivation(t *testing.T) {
 		t.Fatalf("expected one unspent device decision: %+v, %v", status, err)
 	}
 	world.clock.Advance(time.Second)
+	if restart != nil {
+		interruption := restart.InterruptOutcome(approvalId)
+		if result, err := standing.File(ctx, review); result != nil || !errors.Is(err, interruption) {
+			t.Fatalf("expected the interrupted outcome, got %+v, %v", result, err)
+		}
+		// Replicate the already signed entry. The phone must observe it before
+		// recovery, without a corresponding use or a successful File result.
+		if err := record.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		entryId := standingEffectBeforeRecovery(t, answers, world.vaultId, request)
+		old := assertStandingUnresolved(t, requester, request)
+		remove()
+		requester = restart.Reopen(t, requester, world.clock, authority)
+		record = bind(laptop, requester)
+		if fresh := assertStandingUnresolved(t, requester, request); fresh == old {
+			t.Fatal("reused the original ledger")
+		}
+		reopened, _ := install(1)
+		if reopened == gate {
+			t.Fatal("reused the original approval gate")
+		}
+		if n, err := reopened.Reconcile(ctx); err != nil || n != 0 {
+			t.Fatalf("second reconciliation recorded %d outcomes: %v", n, err)
+		}
+		if err := record.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertStandingActivation(t, requester, answers, world.vaultId, request, review.Approval.Schedule.ScheduleId, entryId, program)
+		return
+	}
 	filed, err := standing.File(ctx, review)
 	if err != nil || filed == nil || filed.ScheduleId != review.Approval.Schedule.ScheduleId {
 		t.Fatalf("spend the phone's decision: %+v, %v", filed, err)
@@ -199,20 +253,67 @@ func TestProgramStandingRegisteredEnrolledActivation(t *testing.T) {
 	}
 	// Reopen the gate over its own ledger. A retry must return the original outcome.
 	remove()
-	install()
+	install(0)
 	if again, err := standing.File(ctx, review); err != nil || again == nil || *again != *filed {
 		t.Fatalf("replayed filing: %+v, %v", again, err)
 	}
 	if err := record.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	assertStandingActivation(t, requester, answers, world.vaultId, request, filed, program)
+	assertStandingActivation(t, requester, answers, world.vaultId, request, filed.ScheduleId, filed.ScheduleEntryId, program)
+}
+
+// Verify the durable input to startup on both sides of the reopen.
+func assertStandingUnresolved(t *testing.T, requester *sidecar.Sidecar, request *sidecar.StoredApprovalRequest) *sidecar.ApprovalLedger {
+	t.Helper()
+	id := request.ApprovalId()
+	action := request.Action.ActionId(id)
+	key := sidecar.ApprovalEffectKey(id, action)
+	payload := request.Action.PayloadSha256()
+	ledger, err := requester.ApprovalLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := ledger.State(id)
+	if err != nil || state == nil || !bytes.Equal(state.Request, request.Bytes) || len(state.Decisions) != 1 ||
+		len(state.Reserves) != 1 || len(state.Outcomes) != 0 || state.Cancel != nil {
+		t.Fatalf("expected one reserved approval with no outcome: %v", err)
+	}
+	pending, err := ledger.Unresolved()
+	if err != nil || len(pending) != 1 || pending[0].Err != nil || pending[0].ApprovalId != id || pending[0].Uncertain {
+		t.Fatalf("the unfinished use was not recoverable: %v", err)
+	}
+	reserve := pending[0].Reserve
+	if reserve == nil || reserve.UseIndex != 0 || !bytes.Equal(reserve.ActionId, action[:]) || !bytes.Equal(reserve.EffectKey, key[:]) ||
+		!bytes.Equal(reserve.PayloadSha256, payload[:]) || !bytes.Equal(reserve.Canonical, request.Action.Bytes) {
+		t.Fatal("the unfinished reservation did not bind the approved action")
+	}
+	return ledger
+}
+
+func standingEffectBeforeRecovery(t *testing.T, phone *sidecar.SidecarRecord, vault sidecar.Id, request *sidecar.StoredApprovalRequest) sidecar.Id {
+	t.Helper()
+	reader := phone.Reader()
+	if err := reader.Sync(t.Context(), vault); err != nil {
+		t.Fatal(err)
+	}
+	if _, complete := reader.Streams(vault); !complete {
+		t.Fatal("incomplete view of the vault before recovery")
+	}
+	action := request.Action.ActionId(request.ApprovalId())
+	entries, _ := reader.EntriesOfKinds(vault, 0, sidecar.RecordKindProgramSchedule, sidecar.RecordKindApprovalUse)
+	if len(entries) != 1 || entries[0].Kind() != sidecar.RecordKindProgramSchedule ||
+		entries[0].State != sidecar.RecordEntryLive || entries[0].BodyInvalid ||
+		len(entries[0].SignedBytes) == 0 || !bytes.Equal(entries[0].Header.Header.GetActionId(), action[:]) {
+		t.Fatal("expected one signed effect and no completed use before recovery")
+	}
+	return entries[0].EntryId
 }
 
 // The native ledger and the other device's independent read must agree on the
 // one approval, one use and the signed schedule entry that use activated.
 func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRecord *sidecar.SidecarRecord,
-	vault sidecar.Id, request *sidecar.StoredApprovalRequest, filed *sidecar.ProgramStandingFiled, program *sidecar.Program) {
+	vault sidecar.Id, request *sidecar.StoredApprovalRequest, scheduleId, entryId sidecar.Id, program *sidecar.Program) {
 	t.Helper()
 	ctx := t.Context()
 	approvalId := request.ApprovalId()
@@ -230,13 +331,13 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 	state, err := ledger.State(approvalId)
 	if err != nil || state == nil || !bytes.Equal(state.Request, request.Bytes) || len(state.Decisions) != 1 ||
 		len(state.Reserves) != 1 || len(state.Outcomes) != 1 || state.Cancel != nil {
-		t.Fatalf("unexpected approval ledger after retry: %v", err)
+		t.Fatalf("unexpected approval ledger after activation: %v", err)
 	}
 	reserve, outcome := state.Reserves[0], state.Outcomes[0]
 	if reserve.UseIndex != 0 || !bytes.Equal(reserve.ActionId, actionId[:]) || !bytes.Equal(reserve.EffectKey, effectKey[:]) ||
 		!bytes.Equal(reserve.PayloadSha256, payload[:]) || !bytes.Equal(reserve.Canonical, request.Action.Bytes) ||
 		outcome.State != sidecar.ApprovalOutcomeDone || !bytes.Equal(outcome.ActionId, actionId[:]) ||
-		!bytes.Equal(outcome.EffectRef, filed.ScheduleEntryId[:]) {
+		!bytes.Equal(outcome.EffectRef, entryId[:]) {
 		t.Fatal("the reservation and final effect do not bind the activated schedule")
 	}
 
@@ -265,9 +366,9 @@ func assertStandingActivation(t *testing.T, requester *sidecar.Sidecar, phoneRec
 	body := &protocol.ProgramScheduleBody{}
 	manifest := testStandingManifest(t, program)
 	if err := proto.Unmarshal(entry.Body, body); err != nil ||
-		entry.EntryId != filed.ScheduleEntryId || sidecar.RecordSource(header.GetSource()) != sidecar.RecordSourceApprover ||
+		entry.EntryId != entryId || sidecar.RecordSource(header.GetSource()) != sidecar.RecordSourceApprover ||
 		!bytes.Equal(header.GetWriterSidecarId(), requester.Identity().SidecarId.Bytes()) ||
-		!bytes.Equal(body.GetApprovalId(), approvalId[:]) || !bytes.Equal(body.GetScheduleId(), filed.ScheduleId[:]) ||
+		!bytes.Equal(body.GetApprovalId(), approvalId[:]) || !bytes.Equal(body.GetScheduleId(), scheduleId[:]) ||
 		!bytes.Equal(body.GetProgramId(), program.Id[:]) || !bytes.Equal(body.GetManifestSha256(), manifest[:]) ||
 		len(body.GetReplaces()) != 0 || body.GetState() != 1 {
 		t.Fatalf("the active version does not bind this approval and manifest: %v", err)
