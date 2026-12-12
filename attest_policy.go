@@ -236,6 +236,8 @@ type ComputePolicyProvider struct {
 	Models []*ComputePolicyModel `json:"models"`
 	// The measurement profiles its evidence must match one of.
 	Profiles []*ComputePolicyProfile `json:"profiles"`
+	// The signed transport for remote TEE inference (§6.6).
+	Transport *ComputePolicyTeeTransport `json:"transport,omitempty"`
 }
 
 // A provider's own root.
@@ -960,6 +962,11 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 		}
 		if computePolicyDuplicate(models) {
 			return computePolicyFormatError("providers.%s.models names a model twice", provider.Id)
+		}
+		if provider.Transport != nil {
+			if err := provider.Transport.check(provider, settings); err != nil {
+				return err
+			}
 		}
 		for _, profile := range provider.Profiles {
 			if err := self.checkProfile(provider, profile, settings); err != nil {
