@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"testing"
 	"time"
 
@@ -17,16 +18,22 @@ import (
 // keychain. The Sidecar builds its own record and signs through Sidecar.Sign.
 func EnrolledStandingHostForTest(t *testing.T, writer Id, seed []byte, clock Clock) *Sidecar {
 	t.Helper()
+	return enrolledStandingHost(t, NewId(), writer, seed, clock)
+}
+
+// A distinct local keychain and client key for each device, even on the same network.
+func enrolledStandingHost(t *testing.T, network, writer Id, seed []byte, clock Clock) *Sidecar {
+	t.Helper()
 	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
-	network, client := NewId(), NewId()
+	client := NewId()
 	if _, err := instance.createKeychain(network); err != nil {
 		t.Fatal(err)
 	}
 	secrets := instance.secrets(network, sidecarCoreSecretsNamespace)
-	keys := &sidecarIdentityKeys{identitySeed: bytes.Clone(seed), clientKeySeed: testConfigDeviceKey("standing review client").Seed()}
+	keys := &sidecarIdentityKeys{identitySeed: bytes.Clone(seed), clientKeySeed: testConfigDeviceKey("standing review client " + writer.String()).Seed()}
 	defer keys.erase()
 	binding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
 		NetworkId: network, SidecarId: writer, ClientId: client, Generation: 1, IssuedAt: clock.Now(),
@@ -130,4 +137,44 @@ func RequireStandingReviewOnlyForTest(t *testing.T, host *Sidecar, definition *R
 	if err != nil || head.Seq != definition.Seq || head.Leaf != definition.Leaf || record.writer.backlogged() {
 		t.Fatalf("the journal moved past the definition or has unsealed drafts: %v", err)
 	}
+}
+
+// EnrolledStandingDeviceForTest binds one enrolled device to the shared synthetic
+// authority. Filing an approval raises the normal pending event on this Sidecar.
+func EnrolledStandingDeviceForTest(t *testing.T, network, writer Id, seed []byte, clock Clock, authority SidecarAuthority) *Sidecar {
+	t.Helper()
+	host := enrolledStandingHost(t, network, writer, seed, clock)
+	host.eventCallbacks = NewCallbackList[func(sidecarQueuedEvent)]()
+	t.Cleanup(host.InstallAuthority(authority))
+	return host
+}
+
+// StandingGateSourcesForTest gives the native gate a one-member, device-only test
+// rule and the vault's identity keys at its own pin. The gate, ledger, approvals
+// log and effect lookup are the requester's, with no standing or automatic grant.
+func StandingGateSourcesForTest(t *testing.T, auth RecordAuthView, authority SidecarRevokeAuthority, member, requester, phone Id) *ApprovalGateSources {
+	t.Helper()
+	pin := auth.Pin()
+	if requester == phone || len(pin.GetChain()) != sha256.Size {
+		t.Fatal("two devices and a pinned authorization state are required")
+	}
+	state := &testApprovalStates{
+		approvers: []Id{member},
+		testSpendFixtureState: &testSpendFixtureState{
+			pin: pin, chains: map[uint64][sha256.Size]byte{pin.GetVersion(): [sha256.Size]byte(pin.GetChain())},
+			identityKeys: map[Id][]byte{}, approvalCapable: map[[2]Id]bool{},
+			rule: &testSpendFixtureRule{
+				count: 1, named: []Id{member},
+				evidence: []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE},
+			},
+		},
+	}
+	for _, id := range []Id{requester, phone} {
+		if owner, ok := auth.Member(id); !ok || owner != member || !authority.ApprovalCapable(id) {
+			t.Fatal("device is not admitted and approval-capable for this member")
+		}
+		state.identityKeys[id] = auth.IdentityKey(id)
+		state.approvalCapable[[2]Id{id, member}] = true
+	}
+	return &ApprovalGateSources{States: func() (ApprovalStates, error) { return state, nil }}
 }
