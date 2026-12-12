@@ -17,7 +17,7 @@ import (
 )
 
 // TestGkmBoundsHoldSection106sObjects: a sealed GroupInfo at the most leaves whose epoch object carries it inline,
-// every member's path filled, within EpochGroupInfoMaxByteCount; a ReaderKey within ReaderKeyMaxByteCount, which is
+// every member's path filled, within EpochGroupInfoMaxByteCount; a ReaderKey within ReaderKeySignedMaxByteCount, which is
 // the client's bound too; staged and late ReaderWraps and a RecoveryWrap within DeliveryMaxByteCount; a GenRotate,
 // with a drop key too, within StatementMaxByteCount; a KeyPackage within ObjectMaxByteCount. Then the bodies: a wrap
 // batch of WrapBatchMaxCount deliveries, a ladder of LadderMaxCount GenRotates and a KeyPackage upload of
@@ -37,8 +37,8 @@ func TestGkmBoundsHoldSection106sObjects(t *testing.T) {
 	if err := settings.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if settings.ReaderKeyMaxByteCount != int64(client.ReaderKeySignedMaxByteCount) {
-		t.Errorf("gkm holds a ReaderKey to %d B and the client to %d", settings.ReaderKeyMaxByteCount, client.ReaderKeySignedMaxByteCount)
+	if settings.ReaderKeySignedMaxByteCount != int64(client.ReaderKeySignedMaxByteCount) {
+		t.Errorf("gkm holds a ReaderKey to %d B and the client to %d", settings.ReaderKeySignedMaxByteCount, client.ReaderKeySignedMaxByteCount)
 	}
 	for _, bound := range []struct {
 		name         string
@@ -46,7 +46,7 @@ func TestGkmBoundsHoldSection106sObjects(t *testing.T) {
 		maxByteCount int64
 	}{
 		{name: sidecartest.GroupsBenchSealedGroupInfo, count: client.GroupInfoInlineLeafCount, maxByteCount: settings.EpochGroupInfoMaxByteCount},
-		{name: sidecartest.GroupsBenchReaderKey, maxByteCount: settings.ReaderKeyMaxByteCount},
+		{name: sidecartest.GroupsBenchReaderKey, maxByteCount: settings.ReaderKeySignedMaxByteCount},
 		{name: sidecartest.GroupsBenchReaderWrap, maxByteCount: settings.DeliveryMaxByteCount},
 		{name: sidecartest.GroupsBenchReaderWrapLate, maxByteCount: settings.DeliveryMaxByteCount},
 		{name: sidecartest.GroupsBenchRecoveryWrap, maxByteCount: settings.DeliveryMaxByteCount},
@@ -97,7 +97,7 @@ func TestGkmBoundsHoldSection106sObjects(t *testing.T) {
 	}
 	readerKeys := &protocol.GkmReaderKeysReply{}
 	for range max(client.ReaderKeysBatchCount, gkmReaderKeysMaxCount) {
-		readerKeys.ReaderKeys = append(readerKeys.ReaderKeys, signedOf(settings.ReaderKeyMaxByteCount))
+		readerKeys.ReaderKeys = append(readerKeys.ReaderKeys, signedOf(settings.ReaderKeySignedMaxByteCount))
 	}
 	if size := int64(proto.Size(readerKeys)); client.ReplyMaxByteCount < size {
 		t.Errorf("a reader-keys answer of %d B, past the client's %d", size, client.ReplyMaxByteCount)

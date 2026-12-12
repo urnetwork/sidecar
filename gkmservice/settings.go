@@ -17,6 +17,7 @@ package gkmservice
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -139,10 +140,8 @@ type GkmServiceSettings struct {
 	KeyPackageKindCacheCount int
 	// §10.6's own row: a ReaderKey at most once per 24 h per sidecar after its first.
 	ReaderKeyUploadInterval time.Duration
-	// The most bytes of a Signed ReaderKey an upload or gkm/rk/ holds: 8 KiB, past §10.6's 4.7 KB, the X-Wing key's
-	// 1,216 B, its fields and the identity key's 3,373-byte double signature (owner decision 821). A format value whose
-	// default is the client's (sidecar.GkmSettings.ReaderKeySignedMaxByteCount), so the two sides keep one.
-	ReaderKeyMaxByteCount int64
+	// The signed ReaderKey's envelope bound on uploads, reads and retention. Non-positive uses the format default.
+	ReaderKeySignedMaxByteCount int64
 	// Reads that one POST /gkm/reader-keys issues at once.
 	ReaderKeysReadConcurrency int
 	// Reads that one POST /gkm/delegation-keys issues at once, the same bound for the same shape of batch (QD-637).
@@ -281,14 +280,14 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		StagedRate:          GkmRate{Count: 60, Interval: 1 * time.Hour},
 		KeyPackageClaimRate: GkmRate{Count: 10, Interval: 1 * time.Minute},
 
-		KeyPackageOneTimeMaxCount: 128,
-		KeyPackageLowCount:        32,
-		KeyPackageMaxLifetime:     90 * 24 * time.Hour,
-		KeyPackageKindCacheCount:  256 * 1024,
-		ReaderKeyUploadInterval:   24 * time.Hour,
-		ReaderKeyMaxByteCount:     int64(sidecar.DefaultGkmSettings().ReaderKeySignedMaxByteCount),
-		ReaderKeysReadConcurrency: 16,
-		WelcomesReplyMaxCount:     1024,
+		KeyPackageOneTimeMaxCount:   128,
+		KeyPackageLowCount:          32,
+		KeyPackageMaxLifetime:       90 * 24 * time.Hour,
+		KeyPackageKindCacheCount:    256 * 1024,
+		ReaderKeyUploadInterval:     24 * time.Hour,
+		ReaderKeySignedMaxByteCount: int64(sidecar.DefaultGkmSettings().ReaderKeySignedMaxByteCount),
+		ReaderKeysReadConcurrency:   16,
+		WelcomesReplyMaxCount:       1024,
 
 		WelcomePointerListMaxCount: 64 * 1024,
 
@@ -328,6 +327,14 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 
 		Prices: DefaultGkmWritePrices(),
 	}
+}
+
+// The signed ReaderKey's configured bound or the Sidecar format default.
+func (self *GkmServiceSettings) readerKeySignedMaxByteCount() int64 {
+	if 0 < self.ReaderKeySignedMaxByteCount {
+		return min(self.ReaderKeySignedMaxByteCount, math.MaxInt64-1)
+	}
+	return int64(sidecar.DefaultGkmSettings().ReaderKeySignedMaxByteCount)
 }
 
 // Refuses a value the design's argument cannot take.
@@ -394,7 +401,6 @@ func (self *GkmServiceSettings) Validate() error {
 		{name: "ReformClosingStallAge", value: int64(self.ReformClosingStallAge)},
 		{name: "WrapBatchMaxCount", value: int64(self.WrapBatchMaxCount)},
 		{name: "DeliveryMaxByteCount", value: self.DeliveryMaxByteCount},
-		{name: "ReaderKeyMaxByteCount", value: self.ReaderKeyMaxByteCount},
 		{name: "WrapPutConcurrency", value: int64(self.WrapPutConcurrency)},
 		{name: "WrapBatchStartDeadline", value: int64(self.WrapBatchStartDeadline)},
 		{name: "WrapsReplyMaxCount", value: int64(self.WrapsReplyMaxCount)},

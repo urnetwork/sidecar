@@ -205,17 +205,18 @@ func (self *pushAttempt) receiptOnly() bool {
 	return reads && !writes
 }
 
-// A receipt-only depositor's receipts: each at most EvsSettings.ReadReceiptMaxByteCount, 256 a UTC day per repo.
+// Holds a receipt-only depositor to the receipt size limit and the daily quota per repo.
 func (self *pushAttempt) countReadReceipts() *pushOutcome {
 	if !self.receiptOnly() {
 		return nil
 	}
+	maxByteCount := self.settings.readReceiptMaxByteCount()
 	for _, change := range self.payload.Changes {
 		entry, err := parseEvsEntryVersion(change.EntryVersion)
 		if err != nil {
 			return refusedOutcome(newEvsCheckRefusal(EvsCheckReasonInvalid, "an entry version that does not parse").Reply(self.pushId))
 		}
-		if maxByteCount := self.settings.ReadReceiptMaxByteCount; uint64(maxByteCount) < entry.GetPaddedSize() {
+		if uint64(maxByteCount) < entry.GetPaddedSize() {
 			reply := evsQuotaRefusalReply(&sidecar.QuotaRefusal{LimitKey: evsReadReceiptBytesLimitKey, Limit: maxByteCount, Used: int64(entry.GetPaddedSize())})
 			reply.PushId = self.pushId.Bytes()
 			reply.Paths = []*protocol.EvsTokenPath{change.TokenPath.Proto()}

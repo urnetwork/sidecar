@@ -598,7 +598,7 @@ func TestDirectoryRepoFilePathRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if written.Seq != 1 || written.StoredByteCount%2048 != 0 || sidecar.DirectoryRepoFileByteCount < written.ByteCount {
+	if written.Seq != 1 || written.StoredByteCount%2048 != 0 || sidecar.DefaultDirectoryCardSettings().RepoFileByteCount < written.ByteCount {
 		t.Fatalf("the repo file written: %+v", written)
 	}
 	n0 := world.directoryAuth.Tip().Pin()

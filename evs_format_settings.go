@@ -20,11 +20,9 @@ type EvsFormatSettings struct {
 	// signature grew, 64 B to its 3,373-byte double signature and a byte of length (owner decision 821), so a
 	// statement's own fields keep the room they had. A statement past it is refused, never trimmed.
 	StatementMaxByteCount int
-	// A log page, log/<repo>/<ref>/<n>, as built and as read: 290 KiB (§11.8's objects and size rows under owner
-	// decision 821), its 64 versions' 64 B window entries and Signed EvsPush statements with C at both ends. 64
-	// statements at StatementMaxByteCount, each with its tag and length, take 277,568 B of it, so every page a writer
-	// builds fits, and a page past it is a fault (EVS-FORMAT.md's EvsLogPage).
-	LogPageMaxByteCount int
+	// §11.8's log page holds its window entries, chain ends and original signed statements, up to 290 KiB.
+	// Sixty-four statements at StatementMaxByteCount take 277,568 bytes with their field tags and lengths.
+	LogPageMaxByteCount int64
 	// How far an ordinary file-mode push's signed base can precede the head it commits on (§11.8).
 	FileBaseMaxLag uint64
 	// The paths one read names: 64 (§11.9's request row), past which a writer or a mirror reads in batches.

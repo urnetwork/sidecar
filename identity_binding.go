@@ -41,6 +41,16 @@ const (
 	sidecarBindingIdentityPurpose = "binding-identity"
 )
 
+// The enclosing binding's size limit, independent of the fixed public key and signature widths.
+type SidecarIdentityBindingSettings struct {
+	// A canonical binding takes about 5.5 KB. The default decoder accepts up to 8 KiB.
+	MaxByteCount int
+}
+
+func DefaultSidecarIdentityBindingSettings() *SidecarIdentityBindingSettings {
+	return &SidecarIdentityBindingSettings{MaxByteCount: 8 * 1024}
+}
+
 // A binding that does not decode, is not canonical, has a field out of its format, or whose signatures do not
 // verify. The error says which and never repeats the bytes.
 var ErrSidecarBindingInvalid = errors.New("sidecar identity binding invalid")
@@ -127,7 +137,15 @@ func newSidecarIdentityBinding(binding *SidecarIdentityBinding, identitySeed []b
 // nothing about whether those keys belong to this sidecar_id: the caller checks the identity key against its pin or
 // the config, and the client id and key against the session or token it holds (§6.4, §5.15).
 func VerifySidecarIdentityBinding(signedBinding []byte) (*SidecarIdentityBinding, error) {
-	if len(signedBinding) == 0 || DefaultSidecarProtocolSettings().IdentityBindingMaxByteCount < len(signedBinding) {
+	return DefaultSidecarIdentityBindingSettings().Verify(signedBinding)
+}
+
+// Checks the binding under these settings. A nil or non-positive setting uses the default bound.
+func (self *SidecarIdentityBindingSettings) Verify(signedBinding []byte) (*SidecarIdentityBinding, error) {
+	if self == nil || self.MaxByteCount <= 0 {
+		self = DefaultSidecarIdentityBindingSettings()
+	}
+	if len(signedBinding) == 0 || self.MaxByteCount < len(signedBinding) {
 		return nil, fmt.Errorf("%w: its size", ErrSidecarBindingInvalid)
 	}
 	signed := &bridge.SignedSidecarIdentityBinding{}

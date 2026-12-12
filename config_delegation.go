@@ -33,18 +33,14 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// §7.8's and §10.5's sizes and bounds, which every reader holds alike.
-const (
-	// A Delegation's not_after is at most this long after the entry that carries it (7.8).
-	configDelegationMaxLifetimeMs = int64(90 * 24 * 60 * 60 * 1000)
-	// An X-Wing public key, Delegation.reader_xwing_public_key's size (§10.5).
-	configXwingPublicKeyByteCount = 1216
-)
+// An X-Wing public key, Delegation.reader_xwing_public_key's size (§10.5).
+const configXwingPublicKeyByteCount = 1216
 
 // Registers Delegation's and DelegationRevoke's rules.
 func init() {
@@ -68,13 +64,17 @@ func init() {
 // signer. The key is the one Signed.public_key carries once its hash is the row's, which the log's store then keeps,
 // or with none carried the store's, found by the row's hash (§6.9's "the key"; SigningKeyStore); with neither there is
 // no key, and the signer is refused. Only a SidecarAdmit and an AdmissionConfirm take such a signer; whether the
-// Delegation may still sign is the type's rule. A forwarding Delegation's key is no signer of the log at all: it admits
-// nothing (D-TEAM-33), so a statement whose signer resolves to one is refused here, at api and at every reader.
+// Delegation may still sign is the type's rule. WebAuthn evidence is reserved for identity signers (§6.9). A forwarding
+// Delegation's key is no signer of the log at all: it admits nothing (D-TEAM-33), so a statement whose signer resolves
+// to one is refused here, at api and at every reader.
 func (self *ConfigState) verifyDelegationSigner(signed *bridge.Signed, purpose string, signedType bridge.SignedType) (ConfigSigner, error) {
 	switch signedType {
 	case bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedType_SIGNED_ADMISSION_CONFIRM:
 	default:
 		return ConfigSigner{}, fmt.Errorf("%w: a Delegation's key signs no %s", ErrConfigSigner, signedType)
+	}
+	if signed.GetWebauthn() != nil {
+		return ConfigSigner{}, fmt.Errorf("%w: %w: a Delegation cannot carry WebAuthn evidence", ErrConfigSigner, bridge.ErrSignedEvidence)
 	}
 	delegation := self.delegations[string(signed.GetSignerId())]
 	if delegation == nil {
@@ -120,6 +120,14 @@ func configDelegationTagIds(tagBytes [][]byte) ([]Id, error) {
 	return tagIds, nil
 }
 
+// The lifetime bound shared by all of this log's states.
+func (self *ConfigState) delegationMaxLifetime() time.Duration {
+	if self.history != nil && self.history.settings != nil && self.history.settings.DelegationMaxLifetime > 0 {
+		return self.history.settings.DelegationMaxLifetime
+	}
+	return DefaultConfigLogSettings().DelegationMaxLifetime
+}
+
 // A Delegation: its fields' forms and bounds, a delegation_id no state held before, and one standing member device of
 // an Owner, Admin or Network admin, not read_only, that may apply each of its tags (§8's tagOwners). Its pubkey is a
 // whole double key, 1,984 B (§6.9): one half alone, the 32-byte Ed25519 key or the 1,952-byte ML-DSA-65 key, or any
@@ -138,6 +146,7 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 		return err
 	}
 	notAfter := delegation.GetNotAfter()
+	maxLifetime := state.delegationMaxLifetime()
 	switch {
 	case len(tagIds) == 0:
 		return fmt.Errorf("%w: a Delegation names no tag", ErrConfigRule)
@@ -149,8 +158,9 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 		return fmt.Errorf("%w: a Delegation that admits nothing", ErrConfigRule)
 	case notAfter <= statement.timeMs:
 		return fmt.Errorf("%w: a Delegation needs a not_after to come", ErrConfigRule)
-	case statement.timeMs+configDelegationMaxLifetimeMs < notAfter:
-		return fmt.Errorf("%w: a Delegation's not_after more than 90 days on", ErrConfigRule)
+	case uint64(notAfter)-uint64(statement.timeMs) > uint64(maxLifetime.Milliseconds()):
+		// The timestamps are ordered, so the unsigned difference is their exact elapsed time.
+		return fmt.Errorf("%w: a Delegation's not_after exceeds %s", ErrConfigRule, maxLifetime)
 	case state.delegations[string(statement.id[:])] != nil:
 		return fmt.Errorf("%w: a delegation_id declared before", ErrConfigRule)
 	}

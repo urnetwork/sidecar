@@ -32,7 +32,7 @@ const gkmReaderKeysMaxCount = 256
 
 // POST /gkm/reader-key: the token's own sidecar's new ReaderKey.
 func (self *GkmEngine) serveReaderKeyUpload(request *GkmRequest) {
-	body, ok := request.ReadBody(self.settings.ReaderKeyMaxByteCount)
+	body, ok := request.ReadBody(self.settings.readerKeySignedMaxByteCount())
 	if !ok {
 		return
 	}
@@ -55,7 +55,7 @@ func (self *GkmEngine) serveReaderKeyUpload(request *GkmRequest) {
 	key := GkmReaderKeyKey(request.SidecarId)
 	// what stands at the key: equal bytes are this upload's retry, and other bytes newer than a day refuse it
 	judge := func() (done bool, etag string) {
-		held, info, err := readGkmObject(request.Ctx, cluster, key, self.settings.ReaderKeyMaxByteCount)
+		held, info, err := readGkmObject(request.Ctx, cluster, key, self.settings.readerKeySignedMaxByteCount())
 		switch {
 		case errors.Is(err, sidecar.ErrBlobNotFound):
 			return false, ""
@@ -108,7 +108,7 @@ func (self *GkmEngine) serveReaderKeyRead(request *GkmRequest) {
 		request.Unavailable()
 		return
 	}
-	held, _, err := readGkmObject(request.Ctx, cluster, GkmReaderKeyKey(sidecarId), self.settings.ReaderKeyMaxByteCount)
+	held, _, err := readGkmObject(request.Ctx, cluster, GkmReaderKeyKey(sidecarId), self.settings.readerKeySignedMaxByteCount())
 	switch {
 	case errors.Is(err, sidecar.ErrBlobNotFound):
 		request.NotFound()
@@ -175,7 +175,7 @@ func (self *GkmEngine) serveReaderKeysRead(request *GkmRequest) {
 
 // A sidecar's stored ReaderKey, or an empty Signed for none.
 func (self *GkmEngine) readReaderKey(ctx context.Context, cluster sidecar.BlobCluster, sidecarId sidecar.Id) (*bridge.Signed, error) {
-	held, _, err := readGkmObject(ctx, cluster, GkmReaderKeyKey(sidecarId), self.settings.ReaderKeyMaxByteCount)
+	held, _, err := readGkmObject(ctx, cluster, GkmReaderKeyKey(sidecarId), self.settings.readerKeySignedMaxByteCount())
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
 		return &bridge.Signed{}, nil
 	}

@@ -21,6 +21,15 @@
 // (QD-1032): with the client's prefix settings off, the defaults, no timer runs and FilePrefixRules files nothing,
 // answering ErrAclPrefixRulesDeferred.
 //
+// A store a device holds raises its own hints (§6.8's Local stores, §9.9's kind 2; STORAGE-814 T43): where the
+// transport the client reaches its store over carries a hints stream (StorageHintSource: the holder's evs/store, or
+// this device's own service in process), each generation keeps that stream open into a holder lane of its push feed
+// (runHolderHints), so the subscription above hears the holder's hints as it hears the resident's, and so do gkm's
+// hints and every other subscriber of the feed. A swap of the client's store (SetStoreEndpoint) closes the old
+// store's stream and opens the new one's; the hosted store carries none, its hints being api's. A holder keeps its
+// leases in memory, lost at its restart, so each time the stream's reset completes the subscriptions re-create
+// theirs at once (holderHintsOpened; §11.10's Local stores).
+//
 // connect legs only: the sidecar_http leg runs no component (§18.10). Safe for concurrent use.
 
 package sidecar
@@ -87,6 +96,74 @@ func (self *Sidecar) EvsClient() *EvsClient {
 	return nil
 }
 
+// The hints stream of the store the client reaches now: nil for the hosted store, whose hints are api's, and for a
+// transport that carries none.
+func (self *EvsComponent) storeHintSource() StorageHintSource {
+	endpoint := self.client.http.currentEndpoint()
+	if !endpoint.peerAuthenticated {
+		return nil
+	}
+	source, _ := endpoint.transport.(StorageHintSource)
+	return source
+}
+
+// Keeps the hints stream of the store the client reaches open into a holder lane of the generation's push feed (the
+// file header), following each swap of that store, until env.Ctx ends. A generation whose dispatcher has no push
+// client runs none, as it subscribes to none.
+func (self *EvsComponent) runHolderHints(env *SidecarEnv) {
+	if env.Subprotocol == nil {
+		return
+	}
+	for env.Ctx.Err() == nil {
+		// before the endpoint is read, so a swap between the two is not missed
+		swapped := self.client.http.endpointSwapped()
+		stop := func() {}
+		if source := self.storeHintSource(); source != nil {
+			lane, err := env.Subprotocol.HolderLane(source.HintHolderId())
+			if err != nil {
+				return
+			}
+			stopFeed, err := source.FeedHints(env.Ctx, lane, self.holderHintsOpened)
+			if err != nil {
+				self.client.log.Warningf("[evs]the store's hints did not open: %v", err)
+			} else {
+				stop = stopFeed
+			}
+		}
+		select {
+		case <-env.Ctx.Done():
+		case <-swapped:
+		}
+		// waits for the stream to close, so a device holds at most one hints stream to a holder (§9.9's count)
+		stop()
+	}
+}
+
+// The holder's hints stream opened and its reset completed (StorageHintDialerArgs.Opened): a holder that restarted
+// lost every lease it kept in memory, so the subscriptions re-create theirs at once (§11.10's Local stores). The next
+// round lists the caller's live leases on each subscribed repo, leases again each one the holder no longer holds and
+// reads the repo fresh, as the hourly resync does; a holder that kept them is asked a listing a repo and nothing more.
+// A store's handful of devices makes no storm of it, so no random wait comes first, as one does after api's incomplete
+// reset on a background daemon. A device with no subscription asks nothing. It never blocks.
+func (self *EvsComponent) holderHintsOpened() {
+	subscriber := self.client.subscriber
+	owed := func() bool {
+		subscriber.stateLock.Lock()
+		defer subscriber.stateLock.Unlock()
+		if len(subscriber.subscriptions) == 0 {
+			return false
+		}
+		now := self.client.clock.Now()
+		if subscriber.resetResyncAt.IsZero() || now.Before(subscriber.resetResyncAt) {
+			subscriber.resetResyncAt = now
+		}
+		return true
+	}()
+	if owed {
+		subscriber.wakeRounds()
+	}
+}
+
 // Follows one generation: subscribes to its push feed's evs: family, whose hints its queue carries until env.Ctx
 // ends. A generation whose dispatcher has no push client yet attaches without hints.
 func (self *EvsComponent) Attach(env *SidecarEnv) error {
@@ -113,6 +190,8 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 		self.client.log.Warningf("[evs]subscriptions did not start: %v", err)
 	}
 	go self.runMapper(env.Ctx)
+	// the hints of a store a device holds, into this generation's push feed
+	go self.runHolderHints(env)
 	// the prefix rules' repairs and owed pin pushes, on a device whose composition repairs (DESIGN-DETAILS 16.2.8)
 	go self.runPrefixRepair(env.Ctx)
 	// a reconnect: the owned refs' queues held for want of an enrolled client build on this generation (DESIGN-DETAILS

@@ -42,10 +42,10 @@ func testLogPageStatements(statement []byte) [][]byte {
 // the bound is refused before it parses, and evs's admission prices a page at the bound.
 func TestLogPageHoldsSixtyFourStatementsAtTheirBound(t *testing.T) {
 	format := sidecar.DefaultEvsFormatSettings()
-	if full := testLogPageByteCount(testLogPageStatements(make([]byte, format.StatementMaxByteCount))); format.LogPageMaxByteCount < full {
+	if full := testLogPageByteCount(testLogPageStatements(make([]byte, format.StatementMaxByteCount))); format.LogPageMaxByteCount < int64(full) {
 		t.Errorf("64 statements of %d B make a page of %d B, past %d", format.StatementMaxByteCount, full, format.LogPageMaxByteCount)
 	}
-	if past := testLogPageByteCount(testLogPageStatements(make([]byte, 5*1024))); past <= format.LogPageMaxByteCount {
+	if past := testLogPageByteCount(testLogPageStatements(make([]byte, 5*1024))); int64(past) <= format.LogPageMaxByteCount {
 		t.Errorf("64 statements of 5 KiB make a page of %d B, within %d", past, format.LogPageMaxByteCount)
 	}
 	// past the bound the size refuses it; at the bound it is parsed, and zeros do not parse
@@ -121,7 +121,7 @@ func TestDoubleSignatureWritesAgainstSection19s9(t *testing.T) {
 	}
 	recordByteCount := sidecar.EvsBatchRecordHeaderByteCount + len(sidecar.EvsPushRecordBody(statement, built.Payload))
 	pageByteCount := testLogPageByteCount(testLogPageStatements(statement))
-	if format.LogPageMaxByteCount < pageByteCount {
+	if format.LogPageMaxByteCount < int64(pageByteCount) {
 		t.Errorf("a page of 64 such statements is %d B, past %d", pageByteCount, format.LogPageMaxByteCount)
 	}
 	t.Logf("a push of k = 3: its statement %d B (%d B under a 64-byte signature), its record %d B, a page of 64 such %d B", len(statement), len(singleBytes), recordByteCount, pageByteCount)
@@ -174,5 +174,5 @@ func TestDoubleSignatureWritesAgainstSection19s9(t *testing.T) {
 	gate := 43 + added(fourKiB, 1)
 	t.Logf("D-TEST-11 at 2x year one: %.2f KiB a push on 4 KiB blocks, %.3f DWPD; %.2f KiB on 1 KiB blocks, %.3f DWPD", gate, testDwpd(400, gate), 33+added(oneKiB, 1), testDwpd(400, 33+added(oneKiB, 1)))
 	// evs's admission prices a page at its bound (push_commit.go's cost): its share a push, against format 1's 70 KiB
-	t.Logf("admission's page share a push on 4 KiB blocks: %.2f KiB at %d B, %.2f at 70 KiB", create(fourKiB, int64(format.LogPageMaxByteCount))/EvsLogPageVersionCount, format.LogPageMaxByteCount, create(fourKiB, 70*1024)/EvsLogPageVersionCount)
+	t.Logf("admission's page share a push on 4 KiB blocks: %.2f KiB at %d B, %.2f at 70 KiB", create(fourKiB, format.LogPageMaxByteCount)/EvsLogPageVersionCount, format.LogPageMaxByteCount, create(fourKiB, 70*1024)/EvsLogPageVersionCount)
 }

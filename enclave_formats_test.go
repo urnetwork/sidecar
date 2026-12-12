@@ -263,7 +263,8 @@ func TestParseEnclaveBootstrapRefusesUnknownAndTrailing(t *testing.T) {
 	}
 }
 
-// Step 4's keys for a test incarnation: fresh X-Wing keys for P and the ReaderKey, fresh Ed25519 keys for the rest.
+// Step 4's keys for a test incarnation: fresh X-Wing keys for P and the ReaderKey, a fresh identity key through the
+// signing seam, and fresh Ed25519 keys for the SSH host key and the ClientKey, which stay Ed25519.
 func testEnclaveKeys(t *testing.T) (*protocol.EnclavePublicKeys, hpke.PrivateKey) {
 	t.Helper()
 	provisioningKey, err := hpke.MLKEM768X25519().GenerateKey()
@@ -281,10 +282,17 @@ func testEnclaveKeys(t *testing.T) (*protocol.EnclavePublicKeys, hpke.PrivateKey
 		}
 		return publicKey
 	}
+	identityKey := func() []byte {
+		seed := make([]byte, bridge.SigningSeedByteCount)
+		if _, err := rand.Read(seed); err != nil {
+			t.Fatal(err)
+		}
+		return testConfigSigningKeyOfSeed(seed).PublicKey()
+	}
 	return &protocol.EnclavePublicKeys{
 		ProvisioningPublicKey: provisioningKey.PublicKey().Bytes(),
 		SshHostPublicKey:      edKey(),
-		IdentityPublicKey:     edKey(),
+		IdentityPublicKey:     identityKey(),
 		ClientPublicKey:       edKey(),
 		ReaderPublicKey:       readerKey.PublicKey().Bytes(),
 	}, provisioningKey
@@ -427,7 +435,7 @@ func TestEnclaveSetupStatementRefusals(t *testing.T) {
 		name      string
 		signed    *bridge.Signed
 		signerId  Id
-		publicKey ed25519.PublicKey
+		publicKey []byte
 		mutate    func(binding *EnclaveSetupBinding)
 	}{
 		{name: "another signer's key", signed: otherSigned, signerId: signerId, publicKey: keys.identityPublicKey()},

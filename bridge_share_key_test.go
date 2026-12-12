@@ -109,7 +109,7 @@ func TestCertifyMakesANewSeedEachCert(t *testing.T) {
 	nowMs := keys.clock.Now().UnixMilli()
 	for _, file := range []*bridge.BridgeShareSigner{first, second} {
 		cert, err := bridge.VerifyShareCert(file.GetShareCert(), &bridge.ShareCertCheck{
-			ShareId: shareId.Bytes(), SharePublicKey: sharePublicKey, NowMs: nowMs, Generation: 7,
+			ShareId: shareId.Bytes(), ShareKeySha256: testSigningKeyHash(sharePublicKey), NowMs: nowMs, Generation: 7,
 		})
 		if err != nil {
 			t.Fatal(err)

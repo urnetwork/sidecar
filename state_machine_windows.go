@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && !ios_extension
 
 // The machine id on Windows, for sidecar.json's hash (§5.9).
 

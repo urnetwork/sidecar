@@ -34,13 +34,13 @@ import (
 var testChainJson []byte
 
 // The test key of testdata/config/chain.json.
-var testConfigKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5A}, ed25519.SeedSize))
+var testConfigKey = testConfigSigningKeyOfSeed(bytes.Repeat([]byte{0x5A}, bridge.SigningSeedByteCount))
 
 // Above no real field number, so an encoding holding it is always unknown.
 const testConfigUnknownField = protowire.Number(9999)
 
 func testConfigPublicKey() []byte {
-	return testIdentityPublicKey(testConfigKey)
+	return testConfigKey.PublicKey()
 }
 
 // The registered types in number order, so a failure reads the same on every run.
@@ -117,7 +117,7 @@ func testConfigBody(t testing.TB, signedType bridge.SignedType) []byte {
 func testConfigSign(signedType bridge.SignedType, body []byte) *bridge.Signed {
 	return &bridge.Signed{
 		Body:      body,
-		Signature: testIdentitySign(testConfigKey, configStatementTypes[signedType].purpose, signedType, body),
+		Signature: testConfigKey.Sign(configStatementTypes[signedType].purpose, signedType, body),
 		Type:      uint32(signedType),
 	}
 }

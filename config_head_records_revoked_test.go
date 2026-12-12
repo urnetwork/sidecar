@@ -93,7 +93,7 @@ func testRevokedSignerAdmit(world *testWriterWorld, signer testWriterDevice, dev
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
+		IdentityPublicKey: device.publicKey(),
 		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	})); err != nil {

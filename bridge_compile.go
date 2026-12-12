@@ -699,24 +699,32 @@ func (self *bridgeCompiler) names() map[string]uint32 {
 	return names
 }
 
-// Each subject's identity: its SidecarRow's key hash, admission, revocation and suspension, and its live forwarding
-// Delegation's id and key hash (owner decision 197; DESIGN-DETAILS 4.7; D-TEAM-44). Each hash is of a key the state
-// finds (IdentityKey, ForwardingKey), so a key the store cannot find leaves its hash empty and the host admits nothing
-// under it.
+// Each standing subject's identity: its SidecarRow's key hash, admission, revocation and suspension, and its live
+// forwarding Delegation's id and key hash (owner decision 197; DESIGN-DETAILS 4.7; D-TEAM-44). The host verifies the
+// key a WindowDelegation carries against these hashes, so compiling the pins needs only the authenticated rows.
 func (self *bridgeCompiler) identities(rules *bridge.BridgeRules) []*bridge.BridgeIdentity {
 	identities := []*bridge.BridgeIdentity{}
+	genesis := self.state.Genesis()
 	for _, subject := range rules.GetSubjects() {
 		sidecarId := Id(subject.GetSidecarId())
 		row := self.state.SidecarRow(sidecarId)
 		identity := &bridge.BridgeIdentity{
-			SidecarId:         sidecarId.Bytes(),
-			IdentityKeySha256: bridgeCompileKeyHash(self.state.IdentityKey(sidecarId)),
-			AdmittedAt:        row.GetAdmittedAt(),
-			Revoked:           row.GetRevokedAt() != 0,
-			Suspended:         self.state.Suspended(sidecarId),
+			SidecarId:  sidecarId.Bytes(),
+			AdmittedAt: row.GetAdmittedAt(),
+			Revoked:    row.GetRevokedAt() != 0,
+			Suspended:  self.state.Suspended(sidecarId),
 		}
-		if delegationId, publicKey, ok := self.state.ForwardingKey(sidecarId); ok {
-			identity.ForwardDelegationId, identity.ForwardKeySha256 = delegationId, bridgeCompileKeyHash(publicKey)
+		switch keyHash := row.GetIdentityKeySha256(); {
+		case len(keyHash) == bridge.SigningKeyHashSize:
+			identity.IdentityKeySha256 = bytes.Clone(keyHash)
+		case len(keyHash) == 0 && bytes.Equal(genesis.GetOwnerSidecarId(), sidecarId[:]):
+			identity.IdentityKeySha256 = bridgeCompileKeyHash(genesis.GetOwnerIdentityPublicKey())
+		}
+		// reachPass already checked that every subject stands at this pin. A dropped key cannot admit a delegation.
+		if forwarding := self.state.ForwardingDelegation(sidecarId); forwarding.GetKeyDroppedAt() == 0 &&
+			len(forwarding.GetPubkeySha256()) == bridge.SigningKeyHashSize {
+			identity.ForwardDelegationId = bytes.Clone(forwarding.GetDelegationId())
+			identity.ForwardKeySha256 = bytes.Clone(forwarding.GetPubkeySha256())
 		}
 		identities = append(identities, identity)
 	}
@@ -730,9 +738,8 @@ func (self *bridgeCompiler) identities(rules *bridge.BridgeRules) []*bridge.Brid
 // stays, revoked or not, its key with it (config_admit.go), and the Genesis gives its device the key no row gives; so it
 // is read here at S(n), which holds no S(b-1) when its reader started at b. The base's Signed names the signer: the
 // log's window (config_state_at.go) keeps b's entry from b on, read as keptEntryAt reads it, which the extension legs
-// do not link, and held to b's (n, A_n). The key must verify the Signed, as the judge's did. Nil before base 1, and
-// where the window holds no entry at b or the key does not verify it: the posture then has a key fewer to try, which
-// fails closed.
+// do not link, and held to b's (n, A_n). The key the base carries must match the signer's admitted key and verify the
+// Signed, as the judge's did. Nil before base 1, and where the window holds no entry at b or the key does not verify it.
 func bridgeCompileBaseSignerKey(state *ConfigState) []byte {
 	if state.base == nil || state.history == nil {
 		return nil
@@ -754,8 +761,8 @@ func bridgeCompileBaseSignerKey(state *ConfigState) []byte {
 	if err != nil {
 		return nil
 	}
-	key := state.IdentityKey(signerId)
-	if len(key) != bridge.SigningPublicKeyByteCount || bridge.VerifySigned(signed, bridge.SignedPurposeAuthority,
+	key := signed.GetPublicKey()
+	if !state.IdentityKeyMatches(signerId, key) || bridge.VerifySigned(signed, bridge.SignedPurposeAuthority,
 		bridge.SignedType_SIGNED_PROJECTION_HEADER, bridge.SignedKeyAlgSigning, key) != nil {
 		return nil
 	}

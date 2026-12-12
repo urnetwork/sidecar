@@ -114,6 +114,24 @@ func TestBindingVerifiesBothSignatures(t *testing.T) {
 	}
 }
 
+// The byte bound applies to the enclosing binding while both signature widths stay fixed.
+func TestBindingVerificationUsesItsSizeSetting(t *testing.T) {
+	signed := testSignedBinding(t)
+	settings := DefaultSidecarIdentityBindingSettings()
+	settings.MaxByteCount = len(signed) - 1
+	if _, err := settings.Verify(signed); !errors.Is(err, ErrSidecarBindingInvalid) {
+		t.Fatalf("a binding past the configured limit: %v", err)
+	}
+	settings.MaxByteCount = len(signed)
+	if _, err := settings.Verify(signed); err != nil {
+		t.Fatalf("a binding at the configured limit: %v", err)
+	}
+	settings.MaxByteCount = 0
+	if _, err := settings.Verify(signed); err != nil {
+		t.Fatalf("the default limit: %v", err)
+	}
+}
+
 // Each signature alone, a signature moved to the other slot, or one key signing both, is refused: a copied token's
 // holder cannot bind a key without the identity key, nor the identity key bind without the ClientKey (§5.7). The
 // identity signature is the double signature, so either half of it alone is refused too, the Ed25519 half of the
@@ -260,7 +278,7 @@ func TestBindingRefusesFieldsOutOfFormat(t *testing.T) {
 	if _, err := VerifySidecarIdentityBinding(nil); !errors.Is(err, ErrSidecarBindingInvalid) {
 		t.Errorf("nothing: %v", err)
 	}
-	if _, err := VerifySidecarIdentityBinding(make([]byte, DefaultSidecarProtocolSettings().IdentityBindingMaxByteCount+1)); !errors.Is(err, ErrSidecarBindingInvalid) {
+	if _, err := VerifySidecarIdentityBinding(make([]byte, DefaultSidecarIdentityBindingSettings().MaxByteCount+1)); !errors.Is(err, ErrSidecarBindingInvalid) {
 		t.Errorf("past the bound: %v", err)
 	}
 }

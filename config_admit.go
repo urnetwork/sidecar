@@ -40,6 +40,22 @@ import (
 const configKnownCapabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) |
 	uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
 
+// Capability bit 4, persistent_disk: an enclave incarnation whose data disk outlives it (Enclave admissions, Indexers;
+// owner decisions 816, 817). Only an enclave admission carries it, bit 3's or one under tag:enclave-<id>, so it rides
+// the enclaves feature's hold (config_enclave.go); anywhere else it is refused.
+const configCapabilityPersistentDisk = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
+
+// Capability bit 5, paired: a Community island's admission of a member device it is paired with, for reach alone (§7.9's
+// pair row; D-TEAM-42, D-ACL-29). It needs no feature, so M2's readers hold its rules: the row is no member device
+// for leaves, keys, consent, signatures or k of n (configRowSigner, config_leaves.go, gkm_holders.go, acl_consent.go),
+// and acl_state.go classes it for reach rules alone.
+const configCapabilityPaired = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
+
+// Whether a row carries capability bit 5, paired.
+func configRowPaired(row *bridge.SidecarRow) bool {
+	return row.GetCapabilities()&configCapabilityPaired != 0
+}
+
 // Registers the admission and removal rules.
 func init() {
 	registerConfigStatementRule(configStatementRule{
@@ -485,10 +501,17 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	if err != nil {
 		return err
 	}
+	if prior := state.sidecars[admission.sidecarId]; prior != nil && (configRowPaired(prior) || admit.GetCapabilities()&configCapabilityPaired != 0) {
+		// a same-sidecar_id replacement, bit 5 to full at a join or full to bit 5 at a removal, and an unpaired
+		// revocation's lift by a later bit-5 admission: answered (QD-1570, QD-1561) but neither the rule nor
+		// SidecarRow's revoke reason is in the design yet, so every verifier refuses them alike, the closed direction;
+		// nothing files them before M5
+		return fmt.Errorf("%w: a sidecar_id admitted before: a paired admission's replacement or lift is held", ErrConfigRule)
+	}
 	if state.sidecars[admission.sidecarId] != nil || bytes.Equal(state.genesis.GetOwnerSidecarId(), admission.sidecarId.Bytes()) {
 		return fmt.Errorf("%w: a sidecar_id admitted before", ErrConfigRule)
 	}
-	if !configIdentityKeyValid(admit.GetIdentityPublicKey(), admit.GetIdentityAlg()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
+	if !configIdentityKeyValid(admit.GetIdentityPublicKey()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
 		return fmt.Errorf("%w: the identity key", ErrConfigRule)
 	}
 	// capability bit 3, tag:enclave or a claimed enclave tag: the enclave rules alone judge it, under the enclaves
@@ -497,8 +520,14 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 		statement.rowSigner, err = state.checkEnclaveAdmission(statement, admit, admission)
 		return err
 	}
+	if admit.GetCapabilities()&configCapabilityPaired != 0 {
+		statement.rowSigner, err = state.checkPairedAdmission(statement, admit, admission)
+		return err
+	}
 	memberDevice := !admission.tagged && !admission.ephemeral
 	switch {
+	case admit.GetCapabilities()&configCapabilityPersistentDisk != 0:
+		return fmt.Errorf("%w: bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id>", ErrConfigRule)
 	case memberDevice && admit.GetNotAfter() != 0:
 		return fmt.Errorf("%w: a member device's admission carrying not_after", ErrConfigRule)
 	case !memberDevice && admit.GetNotAfter() <= statement.timeMs:
@@ -519,6 +548,37 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	}
 	statement.rowSigner, err = state.admitSigners(statement.signers, admission, statement.timeMs)
 	return err
+}
+
+// A SidecarAdmit carrying bit 5 (§7.9's pair row; D-TEAM-41, D-TEAM-42): an untagged, non-ephemeral device of a member
+// of this state, with no not_after and bit 5 alone, signed by one standing config_signer device of an Owner, k = 1, on
+// the person's comparison of the pairing number and no server's word, never by a Delegation or a recovery key; refused
+// while a store indexer's designation stands, since no device pairs while its network has a network store (retire).
+// Readers know no tier: a Pro or Team network has no island, and its log takes the admission by the same rule, which
+// grants nothing there but reach.
+func (self *ConfigState) checkPairedAdmission(statement *configStatement, admit *protocol.SidecarAdmit, admission *configAdmission) (ConfigSigner, error) {
+	switch {
+	case admission.tagged || admission.ephemeral:
+		return ConfigSigner{}, fmt.Errorf("%w: bit 5 admits an untagged member device alone", ErrConfigRule)
+	case admit.GetCapabilities() != configCapabilityPaired:
+		return ConfigSigner{}, fmt.Errorf("%w: bit 5 is carried alone", ErrConfigRule)
+	case admit.GetNotAfter() != 0:
+		return ConfigSigner{}, fmt.Errorf("%w: a member device's admission carrying not_after", ErrConfigRule)
+	case self.members[admission.memberId] == nil:
+		return ConfigSigner{}, fmt.Errorf("%w: an admission naming one who is no member", ErrConfigRule)
+	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
+		return ConfigSigner{}, fmt.Errorf("%w: a paired admission takes one device's signature", ErrConfigSigner)
+	}
+	if _, standing := self.StoreIndexer(); standing {
+		return ConfigSigner{}, fmt.Errorf("%w: no device pairs while a store indexer's designation stands", ErrConfigRule)
+	}
+	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
+		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER
+	})
+	if !ok {
+		return ConfigSigner{}, fmt.Errorf("%w: a paired admission is an Owner's device's own", ErrConfigAuthority)
+	}
+	return signer, nil
 }
 
 // Whether a Delegation's key signed among signers.
@@ -631,6 +691,12 @@ func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) er
 	}
 	switch revoke.GetReason() {
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:
+		// §7.9's unpair row: a bit-5 admission's alone, read as removed; it rotates nothing, the device having held no
+		// key (config_leaves.go's MayCommit, gkm_holders.go)
+		if !configRowPaired(row) {
+			return fmt.Errorf("%w: unpaired names no paired admission", ErrConfigRule)
+		}
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:
 		if !row.GetEphemeral() {
 			return fmt.Errorf("%w: reaped names no ephemeral admission", ErrConfigRule)
