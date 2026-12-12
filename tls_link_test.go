@@ -5,6 +5,8 @@ package sidecar
 import (
 	"encoding/base64"
 	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -79,13 +81,28 @@ func tlsLinkTestOpen(t *testing.T, client *http.Client, link string) *http.Respo
 	return response
 }
 
-// A navigation to path carrying linkCookie's value.
-func tlsLinkTestVisit(t *testing.T, client *http.Client, value string) *http.Response {
+// Navigates with the exact set of cookies supplied by the caller.
+func tlsLinkTestVisitParts(t *testing.T, client *http.Client, cookies ...*http.Cookie) *http.Response {
 	t.Helper()
 	request := tlsFrontTestNavigation(t, http.MethodGet, "/shared")
-	request.AddCookie(&http.Cookie{Name: tlsLinkCookieName, Value: value})
+	for _, cookie := range cookies {
+		request.AddCookie(cookie)
+	}
 	response, _ := tlsFrontTestDo(t, client, request)
 	return response
+}
+
+// Sends even malformed tokens in the same parts as a browser, so each refusal checks the token.
+func tlsLinkTestVisit(t *testing.T, client *http.Client, value string) *http.Response {
+	t.Helper()
+	parts := DefaultTlsFrontSettings().linkCookies()
+	var cookies []*http.Cookie
+	for len(value) != 0 {
+		size := min(len(value), parts.partByteCount)
+		cookies = append(cookies, parts.cookie(len(cookies), value[:size], 0))
+		value = value[size:]
+	}
+	return tlsLinkTestVisitParts(t, client, cookies...)
 }
 
 // QD-134's trade: the link's token becomes __Host-ur-link holding the same token, 12 h or the token's expiry, then a
@@ -93,6 +110,11 @@ func tlsLinkTestVisit(t *testing.T, client *http.Client, value string) *http.Res
 func TestTlsLinkTradesATokenForACookie(t *testing.T) {
 	fixture, publisher, grant := newTlsLinkFixture(t)
 	client := fixture.httpClient(tlsAlpnHttp11)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Jar = jar
 	signed := publisher.token(t, grant.GrantIds[0], tlsFrontTestServerName, fixture.clock.Now().Add(24*time.Hour))
 	link := TlsLinkUrl(tlsFrontTestServerName, signed)
 	if want := "https://" + tlsFrontTestServerName + "/.well-known/ur/link?t=" + base64.RawURLEncoding.EncodeToString(signed); link != want {
@@ -102,15 +124,29 @@ func TestTlsLinkTradesATokenForACookie(t *testing.T) {
 	if response.StatusCode != http.StatusFound || response.Header.Get("Location") != "/" || response.Header.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("trade: %d to %q", response.StatusCode, response.Header.Get("Location"))
 	}
-	cookie := tlsEdgeTestCookie(response, tlsLinkCookieName)
-	if cookie == nil || cookie.Value != base64.RawURLEncoding.EncodeToString(signed) || !cookie.Secure || !cookie.HttpOnly ||
-		cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" || cookie.MaxAge != int((12*time.Hour)/time.Second) {
-		t.Fatalf("cookie %+v", cookie)
+	parts := response.Cookies()
+	if len(parts) != 2 {
+		t.Fatalf("guest token in %d cookies", len(parts))
+	}
+	for index, line := range response.Header.Values("Set-Cookie") {
+		cookie, err := http.ParseSetCookie(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(line) > 4096 || cookie.Name != []string{"__Host-ur-link", "__Host-ur-link-1"}[index] ||
+			!cookie.Secure || !cookie.HttpOnly || cookie.Domain != "" || cookie.Path != "/" ||
+			cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge != int((12*time.Hour)/time.Second) {
+			t.Fatalf("cookie part %d, %d bytes, wrong size or attributes", index, len(line))
+		}
+	}
+	if parts[0].Value+parts[1].Value != base64.RawURLEncoding.EncodeToString(signed) {
+		t.Fatal("the cookies did not keep the exact signed token")
 	}
 	if dials, _ := fixture.backend.counts(); dials != 0 {
 		t.Fatalf("%d dials during the trade", dials)
 	}
-	if response := tlsLinkTestVisit(t, client, cookie.Value); response.StatusCode != http.StatusOK {
+	// The jar alone carries the response's cookies into the redirected request.
+	if response, _ := tlsFrontTestDo(t, client, tlsFrontTestNavigation(t, http.MethodGet, "/")); response.StatusCode != http.StatusOK {
 		t.Fatalf("with the cookie: %d", response.StatusCode)
 	}
 	if request := fixture.backend.nextRequest(t); 0 < len(request.header.Values("Cookie")) {
@@ -119,10 +155,57 @@ func TestTlsLinkTradesATokenForACookie(t *testing.T) {
 
 	// a token ending within 12 h caps the cookie
 	shortLived := publisher.token(t, grant.GrantIds[0], tlsFrontTestServerName, fixture.clock.Now().Add(90*time.Minute))
-	if cookie := tlsEdgeTestCookie(tlsLinkTestOpen(t, client, TlsLinkUrl(tlsFrontTestServerName, shortLived)), tlsLinkCookieName); cookie == nil ||
-		cookie.MaxAge != int((90*time.Minute)/time.Second) {
-		t.Errorf("a short token's cookie %+v", cookie)
+	short := tlsLinkTestOpen(t, client, TlsLinkUrl(tlsFrontTestServerName, shortLived)).Cookies()
+	if len(short) != len(parts) {
+		t.Fatalf("short token in %d cookies", len(short))
 	}
+	for index, part := range short {
+		if part.MaxAge != int((90*time.Minute)/time.Second) {
+			t.Errorf("short token cookie %d lasts %d seconds", index, part.MaxAge)
+		}
+	}
+}
+
+// Only the verified token passes, independent of cookie header order. Mixing two valid
+// links, omitting either part or duplicating one cannot reach the backend.
+func TestTlsLinkChecksTheJoinedCookieOnEveryRequest(t *testing.T) {
+	fixture, publisher, grant := newTlsLinkFixture(t)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	open := func() []*http.Cookie {
+		signed := publisher.token(t, grant.GrantIds[0], tlsFrontTestServerName, fixture.clock.Now().Add(time.Hour))
+		cookies := tlsLinkTestOpen(t, client, TlsLinkUrl(tlsFrontTestServerName, signed)).Cookies()
+		if len(cookies) != 2 {
+			t.Fatalf("guest token in %d cookies", len(cookies))
+		}
+		return cookies
+	}
+	first, second := open(), open()
+	for name, cookies := range map[string][]*http.Cookie{
+		"first alone": first[:1],
+		"last alone":  first[1:],
+		"mixed":       {first[0], second[1]},
+		"duplicate":   {first[0], first[1], second[1]},
+	} {
+		if response := tlsLinkTestVisitParts(t, client, cookies...); response.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: status %d", name, response.StatusCode)
+		}
+	}
+	request := tlsFrontTestNavigation(t, http.MethodGet, "/shared")
+	request.Header.Set(tlsHttpHeaderFetchSite, "cross-site")
+	request.Header.Set(tlsHttpHeaderFetchMode, "cors")
+	for _, cookie := range first {
+		request.AddCookie(cookie)
+	}
+	if response, _ := tlsFrontTestDo(t, client, request); response.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-site fetch: status %d", response.StatusCode)
+	}
+	if dials, _ := fixture.backend.counts(); dials != 0 {
+		t.Fatalf("backend dialed %d times before a valid request", dials)
+	}
+	if response := tlsLinkTestVisitParts(t, client, first[1], first[0]); response.StatusCode != http.StatusOK {
+		t.Fatalf("reversed cookies: status %d", response.StatusCode)
+	}
+	fixture.backend.nextRequest(t)
 }
 
 // QD-134: a link is reusable until its grant ends, so it trades again and again; a revoked grant, the grant's own
@@ -266,5 +349,48 @@ func TestTlsLinkTokenSigning(t *testing.T) {
 	}
 	if _, err := SignTlsLinkToken(first, wrongType); err == nil {
 		t.Error("a sign answering another statement passed")
+	}
+}
+
+// The token limit applies to the entire encoded value, independently of the width of each cookie.
+func TestTlsLinkCookiePartsRespectBothSettings(t *testing.T) {
+	settings := DefaultTlsFrontSettings()
+	for _, size := range []int{settings.CookiePartByteCount + 1, 0, -1} {
+		settings.CookiePartByteCount = size
+		if settings.validate() == nil {
+			t.Errorf("accepted a %d-byte part", size)
+		}
+	}
+	settings.CookiePartByteCount = 4
+	settings.LinkTokenMaxByteCount = 7
+	if err := settings.validate(); err != nil {
+		t.Fatal(err)
+	}
+	parts := settings.linkCookies()
+	value := base64.RawURLEncoding.EncodeToString([]byte("example"))
+	recorder := httptest.NewRecorder()
+	parts.set(recorder, httptest.NewRequest(http.MethodGet, "/", nil), value, 60)
+	cookies := recorder.Result().Cookies()
+	if len(cookies) != 3 {
+		t.Fatalf("token in %d cookies", len(cookies))
+	}
+	read := func() string {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		for _, cookie := range cookies {
+			request.AddCookie(cookie)
+		}
+		return parts.value(request)
+	}
+	if read() != value {
+		t.Fatal("lost a token at its setting")
+	}
+	cookies[2].Value += "x"
+	if read() != "" {
+		t.Error("accepted a joined value past its setting")
+	}
+	cookies[2].Value = cookies[2].Value[:len(cookies[2].Value)-1]
+	cookies[0].Value += "x"
+	if read() != "" {
+		t.Error("accepted an oversized first part")
 	}
 }

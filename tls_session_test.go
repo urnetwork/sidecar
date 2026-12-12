@@ -336,30 +336,31 @@ func TestTlsSessionVersionsDoNotCross(t *testing.T) {
 	}
 }
 
-// A session's value is set in parts of tlsSessionCookiePartByteCount and read back joined in order alone: the parts
+// A session's value is set in parts of CookiePartByteCount and read back joined in order alone: the parts
 // open it in whatever order the Cookie header lists them; the first part alone, a part missing, two parts in each
 // other's place, or no first part open nothing; a stale part after a short session's one is never read; and a session
 // set where a longer one stood ends each later part the request carried, and no other cookie.
 func TestTlsSessionPartsJoinInOrderAlone(t *testing.T) {
+	cookieParts := DefaultTlsFrontSettings().sessionCookies()
 	sealer, err := newTlsSessionSealer(newTlsFrontTestSecrets(), NewId())
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
 	long := &tlsSession{kind: tlsSessionKindMembers, memberId: NewId(), issueTime: now, expireTime: now.Add(time.Hour),
-		chargeGrant: strings.Repeat("g", 2*tlsSessionCookiePartByteCount)}
+		chargeGrant: strings.Repeat("g", 2*cookieParts.partByteCount)}
 	longValue, err := sealer.sealSession(tlsFrontTestOrigin, long)
 	if err != nil {
 		t.Fatal(err)
 	}
 	recorder := httptest.NewRecorder()
-	tlsSetSessionCookies(recorder, httptest.NewRequest(http.MethodGet, "/", nil), longValue, 3600)
+	cookieParts.set(recorder, httptest.NewRequest(http.MethodGet, "/", nil), longValue, 3600)
 	parts := (&http.Response{Header: recorder.Header()}).Cookies()
 	if len(parts) != 3 {
 		t.Fatalf("%d parts", len(parts))
 	}
 	for index, part := range parts {
-		if part.Name != tlsSessionCookiePartName(index) || tlsSessionCookiePartByteCount < len(part.Value) || part.MaxAge != 3600 {
+		if part.Name != cookieParts.partName(index) || cookieParts.partByteCount < len(part.Value) || part.MaxAge != 3600 {
 			t.Errorf("part %d: %s of %d bytes", index, part.Name, len(part.Value))
 		}
 	}
@@ -368,7 +369,7 @@ func TestTlsSessionPartsJoinInOrderAlone(t *testing.T) {
 		for _, cookie := range cookies {
 			request.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
 		}
-		return sealer.openSession(tlsSessionCookieValue(request), tlsFrontTestOrigin, now)
+		return sealer.openSession(cookieParts.value(request), tlsFrontTestOrigin, now)
 	}
 	if session := open(parts[2], parts[0], parts[1]); session == nil || session.chargeGrant != long.chargeGrant {
 		t.Fatal("the parts did not open the session whole")
@@ -399,7 +400,7 @@ func TestTlsSessionPartsJoinInOrderAlone(t *testing.T) {
 		request.AddCookie(&http.Cookie{Name: part.Name, Value: part.Value})
 	}
 	recorder = httptest.NewRecorder()
-	tlsSetSessionCookies(recorder, request, shortValue, 3600)
+	cookieParts.set(recorder, request, shortValue, 3600)
 	set := map[string]*http.Cookie{}
 	for _, cookie := range (&http.Response{Header: recorder.Header()}).Cookies() {
 		set[cookie.Name] = cookie

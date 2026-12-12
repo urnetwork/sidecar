@@ -146,6 +146,9 @@ type TlsFrontSettings struct {
 	// reading.
 	ReachReceiptMaxCount int
 
+	// Bytes of a session or link token per cookie. Positive and at most the default, which leaves
+	// room within 4 KiB for the name, suffix and attributes. All listeners use the same width.
+	CookiePartByteCount int
 	// A __Host-ur-link cookie's life, capped by its token's expiry: 12 h (QD-134).
 	LinkCookieLifetime time.Duration
 	// The most a link token's Signed takes: 4 KiB, a reading past a TlsLinkToken's ~3.6 KB signed, the identity key's
@@ -229,6 +232,7 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		DeviceLoginLifetime:        10 * time.Minute,
 		EdgeLoginMaxByteCount:      4 * 1024,
 		ReachReceiptMaxCount:       4096,
+		CookiePartByteCount:        3840,
 		LinkCookieLifetime:         12 * time.Hour,
 		LinkTokenMaxByteCount:      4 * 1024,
 		VisitorTokenLifetime:       5 * time.Minute,
@@ -273,6 +277,8 @@ func (self *TlsFrontSettings) validate() error {
 		self.LinkTokenMaxByteCount < 1, self.EdgeLoginMaxByteCount < 1, self.ReachReceiptMaxCount < 1,
 		self.InviteMaxCount < 0, self.ChargeGrantMaxByteCount < 0, self.NetworkNameMaxByteCount < 1:
 		return fmt.Errorf("%w: a tls front count is positive", errInvalidSettings)
+	case self.CookiePartByteCount < 1 || DefaultTlsFrontSettings().CookiePartByteCount < self.CookiePartByteCount:
+		return fmt.Errorf("%w: a cookie part must fit a browser cookie", errInvalidSettings)
 	case self.VisitorTokenLifetime < self.VisitorTokenReuse:
 		return fmt.Errorf("%w: a visitor token is reused within its life", errInvalidSettings)
 	case MaxCallTimeout < self.ChargeBindTimeout:
