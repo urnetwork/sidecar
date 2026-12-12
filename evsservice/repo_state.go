@@ -60,7 +60,8 @@ func repoStateRefusal(object *protocol.EvsRepoObject) *EvsRepoRefusal {
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ keying")
 	case protocol.EvsRepoState_EVS_REPO_DELETED:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, "repo/ deleted")
-	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, "repo/ arriving")
 	case protocol.EvsRepoState_EVS_REPO_MOVING:
 		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, "repo/ moving")
@@ -105,6 +106,9 @@ func transitionRepo(ctx context.Context, cluster sidecar.BlobCluster, repos *Rep
 		next, err := decide(read)
 		if err != nil || next == nil {
 			return read, err
+		}
+		if read.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE && next.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+			next.MigrationActivationReceipt = nil
 		}
 		if err := sidecar.CheckEvsRepoTransition(read.Object, next); err != nil {
 			return nil, err
@@ -209,6 +213,7 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 			case state == protocol.EvsRepoState_EVS_REPO_MOVING && sameMigration:
 				next.State = protocol.EvsRepoState_EVS_REPO_ACTIVE
 				next.MigrationId = nil
+				next.MigrationSourceCut = nil
 				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_ACTIVE:
 				return nil, nil
@@ -236,6 +241,7 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 			next.State = protocol.EvsRepoState_EVS_REPO_ARRIVING
 			next.MigrationId = migrationId.Bytes()
 			next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
+			next.MigrationSourceCut = nil
 			next.StateMs = at.UnixMilli()
 			return next, nil
 		}

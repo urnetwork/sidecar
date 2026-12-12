@@ -13,7 +13,7 @@
 //     own listen grant decides it at step 7 (§9.10, §15.4). Nor has §13.9's system publish, whose audience is
 //     public: each receiver's own smtp/25/mx listen grant decides it at step 7 (system_publish.go). denied
 //  4. the paying network, the listener's for an edge Find and else the caller's, spent in §20.7's over-limit
-//     snapshot: quota
+//     snapshot: quota, save on evs/store, where it marks the tickets direct-only (QD-1573)
 //  5. the failed tickets: each verified and held by the caller, else dropped (tickets.go)
 //  6. one Pick: no_listener, busy, or a primary and a backup, each with its stored lease
 //  7. the newest view S', and if it moved, step 3's verdicts again on S'. Then the listener check on each
@@ -31,8 +31,10 @@
 //     caller's sidecar as dialer_sidecar_id, its listener's subject (QD-989), and on no other name
 //
 // evs/store (D-SOCK-17, namespace_store.go): holder required exactly there, a sidecar of the name's own network
-// alone, no dial or listener check, the spent check kept, the named holder alone picked, and a ticket of
-// policy_version 0 with no grant and no {svc_} pair.
+// alone, no dial or listener check, the named holder alone picked, and a ticket of policy_version 0 with no grant and
+// no {svc_} pair. The spent check is kept, and on evs/store a spent network's tickets are marked direct-only rather
+// than refused, since its device still reaches its store's holder on a direct path, its dialer refusing a relayed one
+// (§20.6; storage-plan-spent-direct-path, QD-1573).
 //
 // Who may Find what (§9.4's table). tls/ and smtp/ names are their edges' to dial, so a sidecar's Find of one
 // is denied; a blinded name is dialed within its own network (§6.4), so an edge's Find of one, or a sidecar's
@@ -173,8 +175,14 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 	}
 
 	// 4
+	directOnly := false
 	if self.gate.Spent(payerNetworkId) {
-		return nil, socketRefusalOf(sidecar.SocketErrorCodeQuota, self.settings.QuotaRetryAfter)
+		if name.namespace != sidecar.SocketNamespaceStore {
+			return nil, socketRefusalOf(sidecar.SocketErrorCodeQuota, self.settings.QuotaRetryAfter)
+		}
+		// a spent network still reaches its own store's holder, on a direct path alone (§20.6; QD-1573): relays stay
+		// refused, as CreateContract refuses its relayed contracts, and the ticket tells the dialer so
+		directOnly = true
 	}
 
 	// 5
@@ -292,6 +300,7 @@ func (self *SocketsService) find(r *http.Request) (*sidecar.SocketFindResult, *s
 			policyVersion:   policyVersion,
 			grant:           passed.grant,
 			backup:          0 < index,
+			directOnly:      directOnly,
 			now:             now,
 		})
 		if err != nil {
@@ -469,12 +478,17 @@ func (self *SocketsService) checkPicked(
 		switch check {
 		case socketListenerPassed:
 			grant := dialGrant
-			if grant == nil {
+			switch {
+			case grant == nil:
 				// smtp/, and the system publish: the receiver's own listen grant is what the ticket rests on
 				grant = &socketTicketGrant{}
 				if listen != nil {
 					grant = &socketTicketGrant{grantId: listen.GrantId, grantExpireMillis: listen.GrantExpireMillis}
 				}
+			case name.namespace == sidecar.SocketNamespaceTls && socketCommunityViewOf(view):
+				// Community's tls/, whose grants never reach the service: the ticket ends where the listener's
+				// registration said its publish ends (D-TLS-16, QD-1576; namespace_tls.go)
+				grant = tlsCommunityTicketGrant(listener)
 			}
 			ticketed = append(ticketed, &socketTicketedListener{listener: listener, grant: grant})
 		case socketListenerRefused:
@@ -495,11 +509,13 @@ func (self *SocketsService) checkPicked(
 //
 // Refused: the listener's client is in the removed-client set, or a kill names the name; else, on any name
 // but ur/, MayListen for the listener's stored sidecar on the name, and on tls/ MayPublish for it, refuse, a
-// grant that has run out by time since the listener's last heartbeat included. On §13.9's system publish the
-// listener's own smtp/25/mx listen stands in for both, and its verdict is the one returned (system_publish.go). A
-// ur/ listener is a platform client its service authorizes (§9.4), so nothing more is asked of it. A lease
-// admitted above view's position is unjudged, and its position is handed to the gate as evidence. A lease written
-// before leases kept their sidecar reads as none, which no gate allows: its next heartbeat writes it again.
+// grant that has run out by time since the listener's last heartbeat included; on a Community view, which holds no
+// grant, a tls/ lease whose registration's stated expiry has come is refused the same way (D-TLS-16's time box,
+// namespace_tls.go). On §13.9's system publish the listener's own smtp/25/mx listen stands in for both, and its
+// verdict is the one returned (system_publish.go). A ur/ listener is a platform client its service authorizes (§9.4),
+// so nothing more is asked of it. A lease admitted above view's position is unjudged, and its position is handed to
+// the gate as evidence. A lease written before leases kept their sidecar reads as none, which no gate allows: its next
+// heartbeat writes it again.
 func (self *SocketsService) checkListener(view SocketGateView, networkId connect.Id, name *socketParsedName, listener *SocketStoreListener, now time.Time) (socketListenerCheck, *SocketGateVerdict) {
 	listenerClientId := listener.Candidate.ListenerClientId
 	if self.removedClients.contains(listenerClientId, now) || self.killSet.kills(networkId, name, now) {
@@ -532,6 +548,9 @@ func (self *SocketsService) checkListener(view SocketGateView, networkId connect
 	if name.namespace == sidecar.SocketNamespaceTls {
 		publish := view.MayPublish(request, now)
 		if publish == nil || !publish.Allowed {
+			return socketListenerRefused, nil
+		}
+		if socketCommunityViewOf(view) && !tlsCommunityStatedLive(listener, now) {
 			return socketListenerRefused, nil
 		}
 	}

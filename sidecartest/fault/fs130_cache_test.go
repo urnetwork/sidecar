@@ -64,6 +64,11 @@ func (self *fs130Holder) HintHolderId() sidecar.Id {
 	return self.holderId
 }
 
+// This holder serves a single authenticated test store.
+func (self *fs130Holder) HintStoreGenesis() [sha256.Size]byte {
+	return sha256.Sum256([]byte("fs130 network store genesis"))
+}
+
 // No hints stream: the reader's reads alone are this row's.
 func (self *fs130Holder) FeedHints(ctx context.Context, lane *sidecar.PushHolderLane, opened func()) (func(), error) {
 	return func() {}, nil

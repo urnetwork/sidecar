@@ -44,8 +44,8 @@ const (
 const sidecarDelegationReaderKeyRecordName = "delegation_reader_key"
 
 var (
-	// A safety number's input is not two 32-byte values.
-	ErrSidecarSafetyNumber = errors.New("a safety number needs a 32-byte genesis hash and a 32-byte identity key")
+	// A safety number's input is not two 32-byte values: a genesis hash and an identity key's hash.
+	ErrSidecarSafetyNumber = errors.New("a safety number needs a 32-byte genesis hash and an identity key's 32-byte hash")
 	// A self-admission that the bundle, the Delegation's row or this sidecar's identity cannot make: refused,
 	// nothing signed.
 	ErrSidecarDelegationAdmit = errors.New("the Delegation cannot admit this sidecar")
@@ -65,7 +65,7 @@ func (self *Sidecar) admittedBy(authority SidecarAuthority) bool {
 	if authority == nil || identity == nil {
 		return false
 	}
-	admission := authority.Admission(identity.SidecarId)
+	admission := admissionForKeyHash(authority, identity.SidecarId)
 	if admission == nil || admission.Row == nil || !bytes.Equal(admission.Row.GetSidecarId(), identity.SidecarId.Bytes()) {
 		return false
 	}
@@ -80,23 +80,33 @@ func (self *Sidecar) admittedBy(authority SidecarAuthority) bool {
 }
 
 // The safety number of a device's identity key in a network (plan-CORE-safety-number): digest =
-// SHA-256("urnetwork-sidecar-v1/safety-number" || 0x00 || genesis_sha256 || identity_public_key), N the digest read
-// big-endian, and the number N mod 10^60, 60 decimal digits zero-padded. genesisSha256 is SHA-256(Signed Genesis), A_0.
-// ur and SidecarApprovals show it alike (FormatSafetyNumber), so an admitter compares the same digits the device shows.
-func SafetyNumber(genesisSha256 []byte, identityPublicKey []byte) (string, error) {
-	if len(genesisSha256) != sha256.Size || len(identityPublicKey) != bridge.SigningPublicKeyByteCount {
+// SHA-256("urnetwork-sidecar-v1/safety-number" || 0x00 || genesis_sha256 || identity key's hash), both 32 bytes, N the
+// digest read big-endian, and the number N mod 10^60, 60 decimal digits zero-padded. genesisSha256 is SHA-256(Signed
+// Genesis), A_0. The key's hash is bridge.SigningKeyHash, the hash rows, pins and links hold (§6.9; D-TEAM-44), so the
+// input stays 32 bytes whatever the key's size (question sig-plan-safety-number-input, QD-1731): a device hashes its
+// own key, and an admitter its request's key or the admission row's identity_key_sha256. The hash is its own type, so
+// a whole key, of the same 32 bytes while the key is Ed25519, is never taken for it. A zero hash names no key. ur and
+// SidecarApprovals show it alike (FormatSafetyNumber), so an admitter compares the same digits the device shows.
+func SafetyNumber(genesisSha256 []byte, identityKeySha256 [bridge.SigningKeyHashSize]byte) (string, error) {
+	if len(genesisSha256) != sha256.Size || identityKeySha256 == ([bridge.SigningKeyHashSize]byte{}) {
 		return "", ErrSidecarSafetyNumber
 	}
 	hash := sha256.New()
 	hash.Write([]byte(sidecarSafetyNumberDomain))
 	hash.Write([]byte{0x00})
 	hash.Write(genesisSha256)
-	hash.Write(identityPublicKey)
-	number := new(big.Int).SetBytes(hash.Sum(nil))
+	hash.Write(identityKeySha256[:])
+	return sidecarNumberDigits(hash.Sum(nil)), nil
+}
+
+// A digest as §5.6's numbers show it, the safety number and the pairing number alike: read big-endian, mod 10^60, and
+// written as 60 decimal digits, zero-padded.
+func sidecarNumberDigits(digest []byte) string {
+	number := new(big.Int).SetBytes(digest)
 	modulus := new(big.Int).Exp(big.NewInt(10), big.NewInt(sidecarSafetyNumberDigitCount), nil)
 	number.Mod(number, modulus)
 	digits := number.String()
-	return strings.Repeat("0", sidecarSafetyNumberDigitCount-len(digits)) + digits, nil
+	return strings.Repeat("0", sidecarSafetyNumberDigitCount-len(digits)) + digits
 }
 
 // A safety number as ur and the apps show it: 12 groups of 5 digits, in three lines of 4 groups. Anything but 60
@@ -117,9 +127,9 @@ func FormatSafetyNumber(number string) string {
 	return strings.Join(lines, "\n")
 }
 
-// This sidecar's own safety number, over the genesis its anchor holds and its identity key: what `ur login` shows a
-// device with no invite's or auth key's anchor, and what its admitter must see before signing its admission (§5.6's
-// genesis row). ErrSidecarStoreAbsent before an anchor is recorded, ErrSidecarNoIdentity before enrollment.
+// This sidecar's own safety number, over the genesis its anchor holds and its identity key's hash: what `ur login`
+// shows a device with no invite's or auth key's anchor, and what its admitter must see before signing its admission
+// (§5.6's genesis row). ErrSidecarStoreAbsent before an anchor is recorded, ErrSidecarNoIdentity before enrollment.
 func (self *Sidecar) SafetyNumber() (string, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -129,7 +139,7 @@ func (self *Sidecar) SafetyNumber() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return SafetyNumber(anchor.GenesisSha256, identity.IdentityPublicKey)
+	return SafetyNumber(anchor.GenesisSha256, bridge.SigningKeyHash(identity.IdentityPublicKey))
 }
 
 // What a pre-approved key's self-admission is made from: the bundle, the Delegation's row as the verified log holds
@@ -150,18 +160,23 @@ type sidecarDelegationAdmitArgs struct {
 }
 
 // The SidecarAdmit a pre-approved key's Delegation signs for this sidecar (§5.6, §7.8, C-03): exactly the bundle's
-// tag_ids and, unless ephemeral, the Delegation's not_after, which is no earlier than its own; signed_id the
-// delegation_id and key_id SHA-256 of the Delegation's public key (§6.9's Signers). Refuses a bundle whose Delegation
-// the row does not name, a Delegation that has ended, a bundle with no tags, a signing seed whose key is not the
-// Delegation's, and a row with no not_after. The signing seed is erased whatever the outcome; the caller keeps the
-// reader seed (keepDelegationReaderKey) and erases the bundle.
+// tag_ids and, unless ephemeral, the Delegation's not_after, which is no earlier than its own; signer_id the
+// delegation_id and key_id the hash of the Delegation's key, bridge.SigningKeyHash, the hash its row holds (§6.9's
+// Signers; QD-1729). The bundle's 32-byte signing seed makes the Delegation's double key (§6.9: an Ed25519 and an
+// ML-DSA-65 half, each derived from the seed), which signs it with both halves (owner decision 821). The bundle keeps
+// its size. The self-admission carries the public key so a verifier can check it against the row's hash even when its
+// store does not have the key yet (§6.9). Refuses a bundle whose Delegation the row does not name, a Delegation that
+// has ended, a bundle with no tags, a signing seed whose key is not the Delegation's, and a row with no not_after.
+// The signing seed is erased whatever the outcome; the caller keeps the reader seed (keepDelegationReaderKey) and
+// erases the bundle.
 func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed, error) {
-	bundle := args.bundle
-	if bundle == nil || args.identity == nil || args.delegation == nil || args.at == nil {
+	if args == nil || args.bundle == nil {
 		return nil, ErrSidecarDelegationAdmit
 	}
+	bundle := args.bundle
 	defer clear(bundle.DelegationSigningSeed)
-	if len(bundle.DelegationSigningSeed) != bridge.SigningSeedByteCount {
+	if args.identity == nil || args.delegation == nil || args.at == nil || args.random == nil ||
+		len(bundle.DelegationSigningSeed) != bridge.SigningKeySeedSize {
 		return nil, ErrSidecarDelegationAdmit
 	}
 	testHookSecret("delegation_signing_seed", bundle.DelegationSigningSeed)
@@ -178,16 +193,17 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 	if delegationNotAfter <= 0 {
 		return nil, fmt.Errorf("%w: the Delegation has no not_after", ErrSidecarDelegationAdmit)
 	}
-	signingKey, err := bridge.SigningKeyFromSeed(bundle.DelegationSigningSeed)
+	signingKey, err := bridge.NewSigningKey(bundle.DelegationSigningSeed)
 	if err != nil {
 		return nil, ErrSidecarDelegationAdmit
 	}
+	// the key whose hash the row's pubkey_sha256 holds is the one the log takes this Delegation's admissions from, and
+	// that hash is the statement's key_id (§6.9's Signers; QD-1729)
 	publicKey := signingKey.PublicKey()
-	// the row's pubkey is the one key the log takes this Delegation's admissions from (§6.9's Signers)
-	if !bytes.Equal(args.delegation.GetPubkey(), publicKey) {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	if !bytes.Equal(args.delegation.GetPubkeySha256(), keyHash[:]) {
 		return nil, fmt.Errorf("%w: the signing seed is not the Delegation's key", ErrSidecarDelegationAdmit)
 	}
-	keyId := bridge.SigningPublicKeyHash(publicKey)
 	nonce := make([]byte, configNonceByteCount)
 	if _, err := io.ReadFull(args.random, nonce); err != nil {
 		return nil, fmt.Errorf("no randomness for a nonce: %w", err)
@@ -202,7 +218,7 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		NetworkId:         args.networkId.Bytes(),
 		SidecarId:         args.identity.SidecarId.Bytes(),
 		IdentityPublicKey: bytes.Clone(args.identity.IdentityPublicKey),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		Ephemeral:         args.ephemeral,
 	}
 	for _, tagId := range bundle.TagIds {
@@ -217,13 +233,17 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		return nil, err
 	}
 	signedType := bridge.SignedType_SIGNED_SIDECAR_ADMIT
-	signature := signingKey.Sign(bridge.SignedPurposeAuthority, signedType, body)
+	signature, err := signingKey.Sign(bridge.SignedPurposeAuthority, signedType, body)
+	if err != nil {
+		return nil, err
+	}
 	return &bridge.Signed{
 		Type:      uint32(signedType),
 		SignerId:  bytes.Clone(bundle.DelegationId),
-		KeyId:     keyId[:],
+		KeyId:     keyHash[:],
 		Body:      body,
 		Signature: signature,
+		PublicKey: publicKey,
 	}, nil
 }
 

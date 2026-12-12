@@ -68,6 +68,8 @@ type GkmEngineDeps struct {
 	// Handlers a test serves in place of the table's, by pattern, to hold the guard to rows whose handlers have not
 	// landed.
 	testServes map[string]func(engine *GkmEngine, request *GkmRequest)
+	// Only the local holder shares this with its retention tasks and migration driver.
+	migrationWrites *gkmMigrationWrites
 }
 
 // The engine. See the file header.
@@ -304,6 +306,13 @@ func (self *GkmEngine) guard(route *GkmRoute, serve func(engine *GkmEngine, requ
 		if self.isDraining() {
 			request.Unavailable()
 			return
+		}
+		if writes := self.deps.migrationWrites; route.Write && writes != nil {
+			if !writes.enter() {
+				request.Unavailable()
+				return
+			}
+			defer writes.leave()
 		}
 		if !self.authenticate(request) || !request.parsePath() || !request.admitToken() ||
 			!request.checkStanding() || !request.checkMember() {
@@ -663,7 +672,11 @@ func (self *GkmRequest) AuthorizeGroup(groupId sidecar.Id) bool {
 // most RepoCacheTtl. A handler calls this again right before each write it issues, so a write in flight at a shred
 // lands before §11.12 repeats the group's deletion. false once it has answered the refusal.
 func (self *GkmRequest) CheckRepoWritable() bool {
-	object, err := self.engine.repos.read(self.Ctx, self.Cluster, self.RepoId)
+	read := self.engine.repos.read
+	if self.route.RepoState == gkmRepoStateArriving || self.route.RepoState == gkmRepoStateActiveFresh {
+		read = self.engine.repos.readFresh
+	}
+	object, err := read(self.Ctx, self.Cluster, self.RepoId)
 	switch {
 	case err == nil:
 	case errors.Is(err, errGkmRepoNotFound):
@@ -683,7 +696,7 @@ func (self *GkmRequest) CheckRepoWritable() bool {
 	switch self.route.RepoState {
 	case gkmRepoStateAny:
 		allowed = true
-	case gkmRepoStateActive:
+	case gkmRepoStateActive, gkmRepoStateActiveFresh:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE
 	case gkmRepoStateKeying:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_KEYING
@@ -692,12 +705,13 @@ func (self *GkmRequest) CheckRepoWritable() bool {
 			state == protocol.EvsRepoState_EVS_REPO_DELETED && self.engine.host.GatesOrClosed().Reseed()
 	case gkmRepoStateMigration:
 		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_KEYING ||
-			state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+			state == protocol.EvsRepoState_EVS_REPO_ARRIVING || state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING ||
 			state == protocol.EvsRepoState_EVS_REPO_DELETED && self.engine.host.GatesOrClosed().Reseed()
 	case gkmRepoStateActiveOrArriving:
-		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		allowed = state == protocol.EvsRepoState_EVS_REPO_ACTIVE || state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+			state == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
 	case gkmRepoStateArriving:
-		allowed = state == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		allowed = gkmMigrationOpen(object)
 	}
 	if !allowed {
 		self.Forbidden()
@@ -736,17 +750,16 @@ func (self *GkmEngine) resolveGroup(ctx context.Context, groupId sidecar.Id, can
 		if err != nil {
 			return false, err
 		}
-		forms, err := self.forms.forms(ctx, cluster, repoId)
+		var form *gkmForm
+		if newestOnly {
+			form, err = readGkmLatestForm(ctx, cluster, repoId, self.settings, self.settings.ObjectMaxByteCount)
+		} else {
+			form, err = self.forms.forGroup(ctx, cluster, repoId, groupId)
+		}
 		if err != nil {
 			return false, err
 		}
-		formNames := false
-		if newestOnly {
-			formNames = 0 < len(forms) && forms[len(forms)-1].GroupId == groupId
-		} else {
-			formNames = slices.ContainsFunc(forms, func(form *gkmForm) bool { return form.GroupId == groupId })
-		}
-		if !formNames {
+		if form == nil || form.GroupId != groupId {
 			return false, nil
 		}
 		ownerRepoId, found, err := self.owners.owner(ctx, cluster, groupId)
@@ -790,6 +803,20 @@ func (self *GkmEngine) resolveGroup(ctx context.Context, groupId sidecar.Id, can
 		}
 	}
 	return sidecar.Id{}, false, nil
+}
+
+// Reads the form that authorizes this group's write after the guard, independently of a complete-list cache.
+func (self *GkmEngine) currentGroupForm(request *GkmRequest, groupId sidecar.Id) (*gkmForm, bool) {
+	form, err := readGkmLatestForm(request.Ctx, request.Cluster, request.RepoId, self.settings, self.settings.ObjectMaxByteCount)
+	if err != nil {
+		self.answerStoreError(request, err)
+		return nil, false
+	}
+	if form == nil || form.GroupId != groupId {
+		request.Forbidden()
+		return nil, false
+	}
+	return form, true
 }
 
 // The repo's cluster from place/. A read takes §11.8's 404 cached 5 s. A write is answered 404 only by a read of

@@ -61,22 +61,24 @@ type BridgeSignFunction func(ctx context.Context, delegation *bridge.WindowDeleg
 
 // Fetches the identity binding of a link's target client (§5.5): the marshalled SignedSidecarIdentityBinding api
 // answers for it, from GET /sidecar/identity?client_id=<id> or the binding of GET /sidecar/identity/<sidecar_id> that
-// names the client. The link verifies it against the identity key the rules pin before it trusts the client key it
-// names, so neither the host nor api is trusted. Called off the packet path, once per link build.
+// names the client. The link verifies it under the identity key it carries whole, which must hash to the one the rules
+// pin, before it trusts the client key it names, so neither the host nor api is trusted. Called off the packet path,
+// once per link build.
 type BridgeTargetKeyFunction func(ctx context.Context, targetSidecarId connect.Id, targetClientId connect.Id) ([]byte, error)
 
-// What a link reaches, one link per target (Q-BRIDGE-2): the target's client and sidecar, the identity key the rules
-// pin for it (BridgeRuleLink.target_identity_public_key), and on a share link its share, the sharing network the
-// target is a sidecar of and the digest of the aliases the link carries (§17.9; BRIDGE-M6-05), zero on a link of this
-// network. For an app host the rules also pin the client's own key (BridgeRuleLink.target_client_public_key): the
-// device client its live forwarding Delegation names, which its identity key signed (§17.9's target row; owner
-// decision 197). Such a link holds every contract to that key and fetches no binding, since GET /sidecar/identity names
-// the sidecar's own client, never the device's. A change of the pinned key, or of a share link's aliases, which C18's
-// source half fixes when the link is built, is another target, so the link is built anew.
+// What a link reaches, one link per target (Q-BRIDGE-2): the target's client and sidecar, the hash of the identity key
+// the rules pin for it (BridgeRuleLink.target_identity_key_sha256; D-TEAM-44), and on a share link its share, the
+// sharing network the target is a sidecar of and the digest of the aliases the link carries (§17.9; BRIDGE-M6-05), zero
+// on a link of this network. For an app host the rules also pin the client's own key
+// (BridgeRuleLink.target_client_public_key): the device client its live forwarding Delegation names, which its identity
+// key signed (§17.9's target row; owner decision 197). Such a link holds every contract to that key and fetches no
+// binding, since GET /sidecar/identity names the sidecar's own client, never the device's. A change of the pinned key,
+// or of a share link's aliases, which C18's source half fixes when the link is built, is another target, so the link is
+// built anew.
 type BridgeLinkTarget struct {
 	ClientId          connect.Id
 	SidecarId         connect.Id
-	IdentityPublicKey [ed25519.PublicKeySize]byte
+	IdentityKeySha256 [bridge.SigningKeyHashSize]byte
 	ShareId           connect.Id
 	// A share link's sharing network, which the target's binding must name; zero on a link of this network.
 	TargetNetworkId connect.Id
@@ -999,10 +1001,13 @@ func verifyBridgeTargetBinding(signedBinding []byte, target BridgeLinkTarget, ne
 	if !bytes.Equal(body.GetSidecarId(), target.SidecarId.Bytes()) || !bytes.Equal(body.GetClientId(), target.ClientId.Bytes()) {
 		return nil, fault("another sidecar or client")
 	}
-	if !bytes.Equal(body.GetIdentityPublicKey(), target.IdentityPublicKey[:]) {
+	// the binding carries the whole double key, which must be the one whose hash the rules pin (D-TEAM-44)
+	identityKey := body.GetIdentityPublicKey()
+	if len(identityKey) != bridge.SigningPublicKeySize || bridge.SigningKeyHash(identityKey) != target.IdentityKeySha256 {
 		return nil, fault("an identity key other than the pinned one")
 	}
-	if len(body.GetClientPublicKey()) != ed25519.PublicKeySize || bytes.Equal(body.GetClientPublicKey(), body.GetIdentityPublicKey()) {
+	// the ClientKey is never the identity key's Ed25519 half (§5.5)
+	if len(body.GetClientPublicKey()) != ed25519.PublicKeySize || bytes.Equal(body.GetClientPublicKey(), identityKey[:ed25519.PublicKeySize]) {
 		return nil, fault("its client key")
 	}
 	if body.GetGeneration() < 1 || body.GetIssuedAtMs() <= 0 {
@@ -1013,7 +1018,7 @@ func verifyBridgeTargetBinding(signedBinding []byte, target BridgeLinkTarget, ne
 		return nil, fault("the ClientKey's signature")
 	}
 	identitySignedBytes := bridge.SignedBytes(bridgeBindingIdentityPurpose, bridge.SignedType_SIGNED_SIDECAR_BINDING, signed.GetBody())
-	if !ed25519.Verify(target.IdentityPublicKey[:], identitySignedBytes, signed.GetIdentitySignature()) {
+	if !bridge.VerifySigningMessage(identityKey, identitySignedBytes, signed.GetIdentitySignature()) {
 		return nil, fault("the identity key's signature")
 	}
 	return ed25519.PublicKey(bytes.Clone(body.GetClientPublicKey())), nil

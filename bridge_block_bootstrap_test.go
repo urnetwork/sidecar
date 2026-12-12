@@ -13,7 +13,6 @@ package sidecar_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"io"
@@ -68,7 +67,7 @@ func testBlockBootstrap(world *testWriterWorld, device testWriterDevice, random 
 		NetworkId:         world.networkId,
 		OwnerMemberId:     device.memberId,
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.SigningKeyOf(device.key).PublicKey(),
 		Sign:              device.sign(),
 		ConfigRepoId:      world.repoId,
 		Heads:             world.heads.For(device.sidecarId, device.key),
@@ -387,7 +386,7 @@ func TestBootstrapNetworkKeepsTheBlockItsFilesHold(t *testing.T) {
 		NetworkId:         world.networkId,
 		OwnerMemberId:     world.owner.memberId,
 		SidecarId:         world.owner.sidecarId,
-		IdentityPublicKey: world.owner.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.SigningKeyOf(world.owner.key).PublicKey(),
 		Sign:              world.owner.sign(),
 		ConfigRepoId:      world.repoId,
 		Heads:             world.heads.For(world.owner.sidecarId, world.owner.key),
@@ -511,8 +510,8 @@ func TestConcurrentWritersDrawOneFirstBridgeBlock(t *testing.T) {
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         desktop.sidecarId.Bytes(),
-		IdentityPublicKey: desktop.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: sidecartest.SigningKeyOf(desktop.key).PublicKey(),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          desktop.memberId.Bytes(),
 	})); err != nil {
 		t.Fatal(err)
@@ -597,8 +596,8 @@ func TestAWritersNextHeadReSignsTheBlockARevokedDeviceDrew(t *testing.T) {
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         desktop.sidecarId.Bytes(),
-		IdentityPublicKey: desktop.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: sidecartest.SigningKeyOf(desktop.key).PublicKey(),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          desktop.memberId.Bytes(),
 	})); err != nil {
 		t.Fatal(err)

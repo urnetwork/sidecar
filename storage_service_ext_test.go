@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -251,6 +252,9 @@ func TestStorageServicePushReadAndHintEndToEnd(t *testing.T) {
 	if code, reply := storageServiceTestDo(t, client, http.MethodPost, "/evs/v1/push?v=7", []byte("sealed bytes"), nil); code != http.StatusNoContent {
 		t.Fatalf("push: %d %s", code, reply)
 	}
+	// the push hinted before it answered, and its batch goes once the router's clock passes CoalesceInterval (§6.8's
+	// 100 ms) from it
+	world.clock.Advance(sidecar.DefaultSidecarStorageSettings().Hints.CoalesceInterval)
 	frame, err = reader.Next()
 	if err != nil || frame.Hint == nil || frame.Hint.GetTopic() != storageServiceTestTopic || frame.Hint.GetVersion() != 7 || frame.Hint.GetSeq() != 1 {
 		t.Fatalf("hint: %v, %v", frame, err)
@@ -263,6 +267,122 @@ func TestStorageServicePushReadAndHintEndToEnd(t *testing.T) {
 	}
 	if code, reply := storageServiceTestDo(t, client, http.MethodGet, "/gkm/probe", nil, nil); code != http.StatusOK || !strings.HasPrefix(reply, "gkm /gkm/probe") {
 		t.Fatalf("gkm: %d %q", code, reply)
+	}
+}
+
+type storageServiceHintWriteConn struct {
+	net.Conn
+	writing chan struct{}
+}
+
+func (self *storageServiceHintWriteConn) Write(body []byte) (int, error) {
+	close(self.writing)
+	return self.Conn.Write(body)
+}
+
+func TestStorageServiceHintOverflowInterruptsWrite(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	args := world.args(&storageServiceTestEngines{})
+	args.Settings = sidecar.DefaultSidecarStorageSettings()
+	args.Settings.Hints.StreamQueueMaxCount = 1
+	service, err := sidecar.OpenStorageService(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.Close() })
+	client, server := net.Pipe()
+	defer client.Close()
+	conn := &storageServiceHintWriteConn{Conn: server, writing: make(chan struct{})}
+	done := make(chan error, 1)
+	peer := world.ownPeer()
+	go func() { done <- service.ServeStream(t.Context(), conn, peer) }()
+	header := sidecar.StoreOpenHeader(protocol.StoreOpenKind_STORE_OPEN_HINTS)
+	if _, err := client.Write(header[:]); err != nil {
+		t.Fatal(err)
+	}
+	ctx := storageSocketNetContext(t)
+	select {
+	case <-conn.writing:
+	case err := <-done:
+		t.Fatalf("stream ended before writing its reset: %v", err)
+	case <-ctx.Done():
+		t.Fatal("stream never started writing its reset")
+	}
+
+	// The peer never reads the reset. Overflow must still close the stream and unblock its writer.
+	router := service.Push()
+	for version := uint64(1); version <= 2; version += 1 {
+		if err := router.Hint(ctx, []connect.Id{connect.Id(peer.ClientId)}, &sidecar.ClientHint{Topic: storageServiceTestTopic, Version: version}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stats := router.Stats(); stats.ResetCount != 1 || stats.StreamCount != 0 {
+		t.Fatalf("router stats after overflow: %+v", stats)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the blocked write completed without an error")
+		}
+	case <-ctx.Done():
+		t.Fatal("overflow left the stream blocked writing its reset")
+	}
+}
+
+// The router's team is the store's log (§6.8's Local stores): each entry the service's sequencer lands reaches an open
+// stream as team at its position, with the kind api's sequencer gives it, and a reopened service's first reset carries
+// the log's tip, its router's memory having started empty.
+func TestStorageServiceHintsCarryTheLogsTeam(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	log := sidecartest.NewConfigLogSuiteWorldFor(t.Context(), nil, world.networkId, sidecar.NewId(), sidecar.NewId())
+	// the log's entries are signed on its clock, which the store's sequencer shares, or they expire
+	world.clock = log.Clock()
+	world.osClock = newStorageTestOsClock(world.clock)
+	service := world.open(t, &storageServiceTestEngines{})
+	// a subscriber as the service's classifier gives it to the router, which a kind 2 stream reaches
+	stream, err := service.Push().OpenStream(storageTestAdmittedPeer(world.networkId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reset := storageHintTestReset(t, stream); len(reset) != 0 {
+		t.Fatalf("a store with no log reset %v", reset)
+	}
+	sequencer := sidecartest.ConfigSequencerAdmission{Core: service.ConfigSequencer()}
+	// base 1, after which the log's clock moves a second, past the router's batch
+	if err := log.Start(sequencer); err != nil {
+		t.Fatal(err)
+	}
+	hint := storageTestNextFrame(t, stream).Hint
+	if hint.GetTopic() != sidecar.PushTopicTeam || hint.GetVersion() != 1 || hint.GetSeq() != 1 ||
+		hint.GetKind() != uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED) {
+		t.Fatalf("base 1's hint %+v", hint)
+	}
+	pin, err := sequencer.AppendStatement(t.Context(), world.networkId, log.MemberAdmit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.SetTip(pin)
+	hint = storageTestNextFrame(t, stream).Hint
+	if hint.GetTopic() != sidecar.PushTopicTeam || hint.GetVersion() != 2 || hint.GetSeq() != 2 ||
+		hint.GetKind() != uint32(protocol.MessageType_MEMBERSHIP_CHANGED) {
+		t.Fatalf("the member admission's hint %+v", hint)
+	}
+	stream.Close()
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// the holder restarts: its router starts from the log's tip, which its first reset carries
+	reopened := world.open(t, &storageServiceTestEngines{})
+	if version := reopened.Push().TeamVersion(); version != 2 {
+		t.Fatalf("the reopened router's team %d", version)
+	}
+	again, err := reopened.Push().OpenStream(storageTestAdmittedPeer(world.networkId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if reset := storageHintTestReset(t, again); len(reset) != 1 || reset[sidecar.PushTopicTeam] != 2 {
+		t.Fatalf("the reopened store's reset %v", reset)
 	}
 }
 
@@ -302,8 +422,9 @@ func TestStorageServiceOpensASecondStoreBesideTheFirst(t *testing.T) {
 	}
 }
 
-// The routes: evs and gkm by prefix, the store's unmounted routes and every unnamed path 404, Authorization and Cookie
-// never reach an engine, a Mount takes the Sidecar's route by its access, and a peer of another network is refused.
+// The routes: evs and gkm by prefix, a local store's own evs routes to evs, the store's unmounted routes and every
+// unnamed path 404, Authorization and Cookie never reach an engine, a Mount takes the Sidecar's route by its access, and
+// a peer of another network is refused.
 func TestStorageServiceRoutesByAccess(t *testing.T) {
 	world := newStorageServiceTestWorld()
 	service := world.open(t, &storageServiceTestEngines{})
@@ -313,7 +434,13 @@ func TestStorageServiceRoutesByAccess(t *testing.T) {
 	if code, reply := storageServiceTestDo(t, client, http.MethodGet, "/evs/v1/anything", nil, header); code != http.StatusOK || reply != `evs /evs/v1/anything auth="" cookie=""` {
 		t.Fatalf("evs: %d %q", code, reply)
 	}
-	for _, path := range []string{"/evs/v1/store/pair", "/mail/v1/remote/inbox", "/other"} {
+	// §11.12's store row: GET /evs/v1/store/objects and /evs/v1/store/object/<key> are evs's on a local store
+	for _, path := range []string{sidecar.StorageStoreObjectsRoute, sidecar.StorageStoreObjectRoutePrefix + "seg/1"} {
+		if code, reply := storageServiceTestDo(t, client, http.MethodGet, path, nil, header); code != http.StatusOK || reply != `evs `+path+` auth="" cookie=""` {
+			t.Fatalf("%s: %d %q", path, code, reply)
+		}
+	}
+	for _, path := range []string{"/evs/v1/store/pair", "/evs/v1/store/objectsx", "/evs/v1/store/object", "/mail/v1/remote/inbox", "/other"} {
 		if code, _ := storageServiceTestDo(t, client, http.MethodGet, path, nil, nil); code != http.StatusNotFound {
 			t.Fatalf("%s unmounted answered %d", path, code)
 		}

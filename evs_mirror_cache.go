@@ -61,6 +61,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
@@ -320,8 +321,9 @@ func evsCachePageSummaryOf(entries []*evsCacheEntry) evsCachePageSummary {
 
 // The cache's own file: the key a version's name is keyed under, and the page count the index was made with.
 type evsCacheKeyRecord struct {
-	Key       []byte `json:"key"`
-	PageCount int    `json:"page_count"`
+	Key               []byte `json:"key"`
+	PageCount         int    `json:"page_count"`
+	IndexedDropLayout bool   `json:"indexed_drop_layout,omitempty"`
 }
 
 // One client's cache: see the file header. It holds no reference to its client, so the registry's weak key lets the
@@ -333,6 +335,7 @@ type evsMirrorCache struct {
 
 	lock         sync.Mutex
 	loaded       bool
+	legacyDrops  bool
 	capByteCount int64
 	key          []byte
 	offline      map[Id]bool
@@ -369,6 +372,9 @@ func (self *EvsClient) mirrorCache() *evsMirrorCache {
 	}, key)
 	return cache
 }
+
+// Serializes initial key creation for clients opening the same cache concurrently.
+var evsCacheKeyProvisionLock sync.Mutex
 
 // The holder of the store this client reaches where it is another device (§11.11): the cache's and the offline
 // reads' rule. False on Pro's and Team's hosted store, whose endpoint is not peer-authenticated, on an island and on
@@ -592,19 +598,9 @@ func (self *evsMirrorCache) loadWithLock() error {
 	if err != nil {
 		return err
 	}
-	record, err := evsCacheReadJson[evsCacheKeyRecord](root, evsCacheKeyName)
+	record, err := self.cacheKeyRecord(root)
 	if err != nil {
 		return err
-	}
-	if record == nil {
-		pageCount := min(max(self.settings.CachePageCount, 1), evsCacheMaxPageCount)
-		record = &evsCacheKeyRecord{Key: make([]byte, 32), PageCount: pageCount}
-		if _, err := cryptorand.Read(record.Key); err != nil {
-			return err
-		}
-		if err := evsCacheWriteJson(root, evsCacheKeyName, record); err != nil {
-			return err
-		}
 	}
 	if len(record.Key) != 32 || record.PageCount < 1 || evsCacheMaxPageCount < record.PageCount {
 		return fmt.Errorf("%w: the cache's key", ErrSidecarStoreFailed)
@@ -623,7 +619,15 @@ func (self *evsMirrorCache) loadWithLock() error {
 			offline[repoId] = true
 		}
 	}
-	self.key = record.Key
+	// DROP scans and mirror publications use the key and layout without holding the page lock.
+	// A reload of the offline choices must leave both immutable for the life of this cache.
+	legacyDrops := !record.IndexedDropLayout
+	if self.key == nil {
+		self.key = record.Key
+		self.legacyDrops = legacyDrops
+	} else if !bytes.Equal(self.key, record.Key) || self.legacyDrops != legacyDrops {
+		return fmt.Errorf("%w: the cache key or DROP layout changed during reload", ErrSidecarStoreFailed)
+	}
 	self.offline = offline
 	self.pages = make([]evsCachePageSummary, record.PageCount)
 	self.total = evsCachePageSummary{}
@@ -638,8 +642,29 @@ func (self *evsMirrorCache) loadWithLock() error {
 	return nil
 }
 
+// Reads or provisions the one HMAC key shared by clients of this cache's sealed store.
+func (self *evsMirrorCache) cacheKeyRecord(root SidecarStore) (*evsCacheKeyRecord, error) {
+	evsCacheKeyProvisionLock.Lock()
+	defer evsCacheKeyProvisionLock.Unlock()
+	record, err := evsCacheReadJson[evsCacheKeyRecord](root, evsCacheKeyName)
+	if err != nil || record != nil {
+		return record, err
+	}
+	pageCount := min(max(self.settings.CachePageCount, 1), evsCacheMaxPageCount)
+	record = &evsCacheKeyRecord{Key: make([]byte, 32), PageCount: pageCount, IndexedDropLayout: true}
+	if _, err := cryptorand.Read(record.Key); err != nil {
+		return nil, err
+	}
+	return record, evsCacheWriteJson(root, evsCacheKeyName, record)
+}
+
 // A small sealed JSON file of root's, nil where there is none.
 func evsCacheReadJson[T any](root SidecarStore, name string) (*T, error) {
+	return evsCacheReadJsonOrEmpty[T](root, name, false)
+}
+
+// Legacy cancellation markers alone could be authenticated, zero-length files.
+func evsCacheReadJsonOrEmpty[T any](root SidecarStore, name string, allowEmpty bool) (*T, error) {
 	reader, err := root.Open(name)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, nil
@@ -648,12 +673,16 @@ func evsCacheReadJson[T any](root SidecarStore, name string) (*T, error) {
 		return nil, err
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, 1024*1024))
+	const maxByteCount = 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(reader, maxByteCount+1))
 	if err != nil {
 		return nil, err
 	}
 	value := new(T)
-	if err := json.Unmarshal(data, value); err != nil {
+	if allowEmpty && len(data) == 0 {
+		return value, nil
+	}
+	if len(data) > maxByteCount || json.Unmarshal(data, value) != nil {
 		return nil, fmt.Errorf("%w: the cache's %s", ErrSidecarStoreFailed, name)
 	}
 	return value, nil
@@ -864,6 +893,7 @@ func (self *evsMirrorCache) putWithLock(repoId Id, entry *evsCacheEntry, now tim
 	return nil
 }
 
+// Checks that an indexed file still opens after an interrupted cache write.
 func (self *evsMirrorCache) fileExists(repoId Id, name string) (bool, error) {
 	store, err := self.repoStore(repoId)
 	if err != nil {
@@ -1064,14 +1094,16 @@ type evsCacheStoreRef struct {
 
 // A version a read verified, as the cache keeps it: what an offline read reconstructs from (evs_read_offline.go).
 type evsCachedVersion struct {
-	refId         Id
-	path          string
-	version       uint64
-	commitVersion uint64
-	headVersion   uint64
-	headChain     [sha256.Size]byte
-	reseedId      []byte
-	store         evsCacheStoreRef
+	refId          Id
+	path           string
+	version        uint64
+	commitVersion  uint64
+	headVersion    uint64
+	headChain      [sha256.Size]byte
+	reseedId       []byte
+	excludedDropId *Id
+	store          evsCacheStoreRef
+	changePath     [][]byte
 	// the statement and entry as evs served them and the read verified them
 	statement []byte
 	entry     []byte
@@ -1090,15 +1122,17 @@ type evsCachedVersion struct {
 
 // A cached version's stored form.
 type evsCachedVersionRecord struct {
-	RefId         string            `json:"ref_id"`
-	Path          string            `json:"path"`
-	Version       uint64            `json:"version"`
-	CommitVersion uint64            `json:"commit_version"`
-	HeadVersion   uint64            `json:"head_version"`
-	HeadChain     [sha256.Size]byte `json:"head_chain"`
-	ReseedId      []byte            `json:"reseed_id,omitempty"`
-	Statement     []byte            `json:"statement"`
-	Store         evsCacheStoreRef  `json:"store"`
+	RefId          string            `json:"ref_id"`
+	Path           string            `json:"path"`
+	Version        uint64            `json:"version"`
+	CommitVersion  uint64            `json:"commit_version"`
+	HeadVersion    uint64            `json:"head_version"`
+	HeadChain      [sha256.Size]byte `json:"head_chain"`
+	ReseedId       []byte            `json:"reseed_id,omitempty"`
+	ExcludedDropId *Id               `json:"excluded_drop_id,omitempty"`
+	Statement      []byte            `json:"statement"`
+	Store          evsCacheStoreRef  `json:"store"`
+	ChangePath     [][]byte          `json:"change_path,omitempty"`
 	// the entry with each inline record's body cut out, Inline saying where each was, and the whole entry's SHA-256
 	Entry          []byte               `json:"entry"`
 	Inline         []evsCachedInline    `json:"inline,omitempty"`
@@ -1143,9 +1177,9 @@ func (self *evsCachedVersion) record() *evsCachedVersionRecord {
 	sum := sha256.Sum256(self.entry)
 	record := &evsCachedVersionRecord{
 		RefId: self.refId.String(), Path: self.path, Version: self.version, CommitVersion: self.commitVersion,
-		HeadVersion: self.headVersion, HeadChain: self.headChain, ReseedId: self.reseedId,
+		HeadVersion: self.headVersion, HeadChain: self.headChain, ReseedId: self.reseedId, ExcludedDropId: self.excludedDropId,
 		Statement: self.statement, Entry: entry, Inline: self.inline, EntrySha256: sum[:],
-		Store: self.store, ErasureVersion: self.erasureVersion, ErasureChain: self.erasureChain,
+		Store: self.store, ChangePath: self.changePath, ErasureVersion: self.erasureVersion, ErasureChain: self.erasureChain,
 		ProvenanceRead: self.provenanceRead, Objects: self.objects, CachedAtMs: self.cachedAt.UnixMilli(),
 	}
 	if provenance := self.provenance; provenance != nil {
@@ -1168,9 +1202,10 @@ func (self *evsCachedVersionRecord) cached() (*evsCachedVersion, error) {
 	}
 	cached := &evsCachedVersion{
 		refId: refId, path: self.Path, version: self.Version, commitVersion: self.CommitVersion, headVersion: self.HeadVersion,
-		headChain: self.HeadChain, reseedId: self.ReseedId,
+		headChain: self.HeadChain, reseedId: self.ReseedId, excludedDropId: self.ExcludedDropId,
 		statement: self.Statement, entry: self.Entry, inline: self.Inline, erasureVersion: self.ErasureVersion,
-		store: self.Store, erasureChain: self.ErasureChain, provenanceRead: self.ProvenanceRead, objects: self.Objects,
+		store: self.Store, changePath: self.ChangePath, erasureChain: self.ErasureChain,
+		provenanceRead: self.ProvenanceRead, objects: self.Objects,
 		cachedAt: time.UnixMilli(self.CachedAtMs).UTC(),
 	}
 	if provenance := self.Provenance; provenance != nil {
@@ -1406,7 +1441,7 @@ func (self *evsMirrorCache) putVersionWithLock(repoId Id, cached *evsCachedVersi
 // Keeps what a verified, reconstructed read of a version carried (evs_read.go's evsReadCache): its segment ranges
 // and slots, then the version. Each segment the mirror's family or the cache holds whole is named, never copied.
 func (self *EvsClient) cacheRead(
-	repoId Id, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
+	ctx context.Context, repoId Id, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
 	store evsCacheStoreRef, erasurePin *EvsPin, swapped <-chan struct{},
 ) error {
 	now := self.clock.Now()
@@ -1417,7 +1452,53 @@ func (self *EvsClient) cacheRead(
 	}
 	search := verified.Entry.GetVersioning() == uint32(protocol.EvsVersioning_EVS_VERSIONING_INDEX)
 	cache := self.mirrorCache()
+	select {
+	case <-swapped:
+		return nil
+	default:
+	}
 	cache.lock.Lock()
+	err = cache.loadWithLock()
+	cache.lock.Unlock()
+	if err != nil {
+		return err
+	}
+	cached := &evsCachedVersion{
+		refId: result.refId, path: args.Path, version: verified.Entry.GetVersion(), commitVersion: verified.CommitVersion,
+		headVersion: result.head.Version, headChain: result.head.Chain, statement: verified.Statement.Bytes,
+		entry: verified.EntryBytes, changePath: verified.ChangePath.Components(),
+		store: store, provenanceRead: args.Provenance && evsProvenanceRead != nil, cachedAt: now,
+	}
+	cached.reseedId = evsCacheReseedOf(result.head)
+	if erasurePin != nil {
+		cached.erasureVersion, cached.erasureChain = erasurePin.Version, &erasurePin.Chain
+	}
+	// Upgrading a legacy cancellation can wait for the config log and reenter this cache.
+	// Scan without the page lock and recheck the evidence revision before admitting the read.
+	scope, finish := cache.holdDropScope(repoId, result.refId, store, cached.reseedId)
+	defer finish()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		revision := scope.observe()
+		deadline, err := cache.checkDrop(ctx, repoId, cached, verified.Statement, result.keys, now, result.head)
+		if err != nil {
+			if errors.Is(err, ErrEvsDropped) {
+				return nil
+			}
+			return err
+		}
+		now = self.clock.Now()
+		if !deadline.IsZero() && !now.Before(deadline) {
+			continue
+		}
+		cache.lock.Lock()
+		if revision == scope.observe() {
+			break
+		}
+		cache.lock.Unlock()
+	}
 	defer cache.lock.Unlock()
 	select {
 	case <-swapped:
@@ -1429,18 +1510,6 @@ func (self *EvsClient) cacheRead(
 	}
 	if cache.offline[repoId] {
 		pins |= EvsCachePinOffline
-	}
-	cached := &evsCachedVersion{
-		refId: result.refId, path: args.Path, version: verified.Entry.GetVersion(), commitVersion: verified.CommitVersion,
-		headVersion: result.head.Version, headChain: result.head.Chain, statement: verified.Statement.Bytes,
-		entry: verified.EntryBytes,
-		store: store, provenanceRead: args.Provenance && evsProvenanceRead != nil, cachedAt: now,
-	}
-	if ask := result.head.ask; ask != nil && ask.pin != nil && ask.pin.Loss != nil {
-		cached.reseedId = ask.pin.Loss.IncidentId
-	}
-	if erasurePin != nil {
-		cached.erasureVersion, cached.erasureChain = erasurePin.Version, &erasurePin.Chain
 	}
 	if cached.provenanceRead && info.Provenance != nil {
 		provenance := *info.Provenance

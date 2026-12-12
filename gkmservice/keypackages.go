@@ -297,11 +297,11 @@ func (self *GkmEngine) newestGroup(ctx context.Context, repoId sidecar.Id) (side
 	if err != nil {
 		return sidecar.Id{}, false
 	}
-	forms, err := self.forms.forms(ctx, cluster, repoId)
-	if err != nil || len(forms) == 0 {
+	form, err := self.forms.latest(ctx, cluster, repoId)
+	if err != nil || form == nil {
 		return sidecar.Id{}, false
 	}
-	return forms[len(forms)-1].GroupId, true
+	return form.GroupId, true
 }
 
 // POST /gkm/key-packages/claim: a GkmKeyPackageClaimRequest, answered by the claimed KeyPackage.

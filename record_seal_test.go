@@ -39,7 +39,7 @@ func testRecordSigner(sidecarId Id, key ed25519.PrivateKey) func(string, bridge.
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  sidecarId.Bytes(),
-			Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: testRecordSigningKey(key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -125,7 +125,7 @@ func testRecordSealedFixture() *testRecordSealedInputs {
 		return append(random, bytes.Repeat([]byte{nonce}, 24)...)
 	}
 	return &testRecordSealedInputs{
-		seed:    bytes.Repeat([]byte{0x99}, ed25519.SeedSize),
+		seed:    bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount),
 		writer:  Id(bytes.Repeat([]byte{0x33}, 16)),
 		logId:   logId,
 		slotId:  Id(bytes.Repeat([]byte{0x09}, 16)),
@@ -154,7 +154,8 @@ func testRecordComputeSealed(t *testing.T) *testRecordSealedVectors {
 	vectors := &testRecordSealedVectors{
 		Comment: "RECORD-M3-01's golden sealed entries: a writer's first two entries in one log, each drawing its " +
 			"entry_id, key, salt and nonce from random, in that order, then pushed in one slot at key_index 0 and 1. " +
-			"Ed25519 signs deterministically, so the bytes follow from the inputs. go test -run " +
+			"The identity key is the seed's double key, which a test signs deterministically, both halves, so the bytes " +
+			"follow from the inputs. go test -run " +
 			"TestRecordSealedGoldenEntries -update-record-sealed rewrites this file.",
 		IdentitySeed:    hex.EncodeToString(inputs.seed),
 		WriterSidecarId: hex.EncodeToString(inputs.writer[:]),
@@ -229,7 +230,7 @@ func TestRecordSealedGoldenEntries(t *testing.T) {
 	}
 
 	inputs := testRecordSealedFixture()
-	publicKey := ed25519.NewKeyFromSeed(testRecordHex(t, vectors.IdentitySeed)).Public().(ed25519.PublicKey)
+	publicKey := testIdentityPublicKey(ed25519.NewKeyFromSeed(testRecordHex(t, vectors.IdentitySeed)))
 	if len(vectors.Entries) != 2 {
 		t.Fatalf("%d entries", len(vectors.Entries))
 	}
@@ -242,7 +243,7 @@ func TestRecordSealedGoldenEntries(t *testing.T) {
 		if !bytes.Equal(signed.GetBody(), testRecordHex(t, c.Header)) {
 			t.Errorf("entry %d: the Signed holds another header", index)
 		}
-		err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, publicKey)
+		err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, publicKey)
 		if err != nil {
 			t.Errorf("entry %d: %v", index, err)
 		}

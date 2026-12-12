@@ -46,6 +46,14 @@ type ConfigSequencerSettings struct {
 	EntryMaxByteCount     int64
 	Clock                 Clock
 	Verifier              *ConfigLogSettings
+	// The look-up a network's verifier asks for a key its rows name by hash
+	// that no entry it applied carried (§6.9's keys row; D-TEAM-44): api's,
+	// over the network's identity rows, so a verifier loaded from a base's
+	// rows once retention took the entries before it finds the keys those
+	// entries named. Nil asks nothing past the keys the network's verifiers
+	// applied, which the sequencer keeps while it holds the network. Unused
+	// where Verifier names a store of its own.
+	SigningKeyFetcher func(networkId Id) SigningKeyFetcher
 	// A holder persists restores and interrupted adoptions in its store's control
 	// files. A hosted writer instead uses its caller's adoption and reseed gates.
 	Control ConfigSequencerControl
@@ -116,6 +124,11 @@ type configSequencerNetwork struct {
 	bases      []configSequencerBase
 	lastTick   *time.Time
 	checkpoint ConfigSequencerCheckpoint
+	// the keys its rows name by hash that its verifiers applied or the
+	// look-up found (D-TEAM-44), kept through clearVerifier while the
+	// sequencer holds the network, so a verifier loaded again from a base's
+	// rows still finds them; nil until the first load
+	signingKeys *SigningKeyStore
 }
 
 // One base the cached verifier applied: its pin, its signed header's SHA-256,
@@ -276,6 +289,19 @@ func (self *configSequencerNetwork) clearVerifier() {
 	self.lastTick = nil
 }
 
+// After an entry read from the store failed to apply to the cached verifier:
+// a malformed or misplaced entry (ErrConfigEntryMalformed: another network's,
+// one at another position) leaves the verified state, which the entry did not
+// change, for a retry once the store holds the right entry, so a misrouted
+// write never costs the verified tip (api's rule before the shared core); a
+// fork, missing history or anything else drops the verifier, and the next
+// operation reads the store afresh.
+func (self *configSequencerNetwork) clearVerifierAfter(err error) {
+	if !errors.Is(err, ErrConfigEntryMalformed) {
+		self.clearVerifier()
+	}
+}
+
 // A refusal or an outage as the log's routes answer it: the http status,
 // api's code, the tip where one is known, and for local_store_moved the
 // holder the store moved to.
@@ -416,18 +442,19 @@ type configSequencerEntry struct {
 
 // Parses an entry's bytes for the network and computes its chain digest.
 // Refuses position 0, another network's entry, and a base whose header names
-// no rows digest.
+// no rows digest, each ErrConfigEntryMalformed, as the verifier's Apply calls
+// them.
 func parseConfigSequencerEntry(id Id, body []byte) (*configSequencerEntry, error) {
 	entry := &bridge.AuthEntry{}
 	if err := proto.Unmarshal(body, entry); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
 	}
 	if entry.GetN() == 0 || !bytes.Equal(id.Bytes(), entry.GetNetworkId()) {
-		return nil, errors.New("config entry has the wrong network or position")
+		return nil, fmt.Errorf("%w: config entry has the wrong network or position", ErrConfigEntryMalformed)
 	}
 	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
 	}
 	parsed := &configSequencerEntry{
 		bytes: body,
@@ -437,14 +464,24 @@ func parseConfigSequencerEntry(id Id, body []byte) (*configSequencerEntry, error
 	if entry.GetKind() == bridge.AuthEntryKindBase {
 		_, header, err := configParseBase(entry)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
 		}
 		if len(header.GetRowsSha256()) != sha256.Size {
-			return nil, errors.New("config base has no rows digest")
+			return nil, fmt.Errorf("%w: config base has no rows digest", ErrConfigEntryMalformed)
 		}
 		parsed.header = header
 	}
 	return parsed, nil
+}
+
+// Parses the entry stored at position, refusing one that names another
+// position as ErrConfigEntryMalformed.
+func parseConfigSequencerEntryAt(id Id, body []byte, position uint64) (*configSequencerEntry, error) {
+	entry, err := parseConfigSequencerEntry(id, body)
+	if err == nil && entry.pin.GetVersion() != position {
+		err = fmt.Errorf("%w: entry %d is stored at position %d", ErrConfigEntryMalformed, entry.pin.GetVersion(), position)
+	}
+	return entry, err
 }
 
 // Reads and parses the entry stored at position, refusing one that names
@@ -454,11 +491,7 @@ func (self *ConfigSequencer) entry(ctx context.Context, id Id, position uint64) 
 	if err != nil {
 		return nil, err
 	}
-	entry, err := parseConfigSequencerEntry(id, body)
-	if err == nil && entry.pin.GetVersion() != position {
-		err = fmt.Errorf("entry %d is stored at position %d", entry.pin.GetVersion(), position)
-	}
-	return entry, err
+	return parseConfigSequencerEntryAt(id, body, position)
 }
 
 // Visits the position keys in bounded pages. stop may end the walk without
@@ -527,6 +560,27 @@ func (self *ConfigSequencer) apply(ctx context.Context, network *configSequencer
 	return nil
 }
 
+// The rules a network's verifier runs under: Verifier's, with the network's
+// own key store where Verifier names none, made at its first load and kept
+// through clearVerifier (signingKeys), so a verifier loaded again from a base's
+// rows finds the keys an earlier one applied, and asking the network's
+// SigningKeyFetcher at a miss. Called under the network's gate.
+func (self *ConfigSequencer) verifierSettings(network *configSequencerNetwork) *ConfigLogSettings {
+	if self.settings.Verifier.SigningKeys != nil {
+		return self.settings.Verifier
+	}
+	if network.signingKeys == nil {
+		var fetcher SigningKeyFetcher
+		if self.settings.SigningKeyFetcher != nil {
+			fetcher = self.settings.SigningKeyFetcher(network.id)
+		}
+		network.signingKeys = newConfigSigningKeyStoreOn(nil, nil, fetcher)
+	}
+	verifier := *self.settings.Verifier
+	verifier.SigningKeys = network.signingKeys
+	return &verifier
+}
+
 // Loads a cold verifier. From Genesis, and after the first retained base, it
 // verifies one entry at a time. A retained anchor uses the existing rows-only
 // start rule and need only keep the first base's tail.
@@ -556,12 +610,15 @@ func (self *ConfigSequencer) load(ctx context.Context, network *configSequencerN
 			genesis = genesisHint
 		}
 	}
-	log, err := NewConfigLogRowsOnly(self.settings.Verifier, genesis)
+	verifier := self.verifierSettings(network)
+	log, err := NewConfigLogRowsOnly(verifier, genesis)
 	if err != nil {
 		return err
 	}
 	if log.State().NetworkId() != network.id {
-		return errors.New("genesis names another network")
+		// a misrouted rebuild: the run is refused whole, as
+		// RestoreConfigLogRowsOnly refuses it for a network-scoped reader
+		return &ConfigRunError{Reason: "genesis names another network"}
 	}
 
 	var anchor []*configSequencerEntry
@@ -588,7 +645,7 @@ func (self *ConfigSequencer) load(ctx context.Context, network *configSequencerN
 		for _, part := range anchor {
 			retained.Entries = append(retained.Entries, part.bytes)
 		}
-		network.log, err = RestoreConfigLogRowsOnly(self.settings.Verifier, retained, self.rowsSource(ctx), nil)
+		network.log, err = RestoreConfigLogRowsOnly(verifier, retained, self.rowsSource(ctx), nil)
 		if err != nil {
 			return false, err
 		}
@@ -613,7 +670,9 @@ func (self *ConfigSequencer) load(ctx context.Context, network *configSequencerN
 }
 
 // Brings a cached verifier up to every consecutive durable entry this store
-// currently holds. A store write remains the linearization point.
+// currently holds. A store write remains the linearization point. A malformed
+// or misplaced next entry answers its error and keeps the verified state
+// (clearVerifierAfter).
 func (self *ConfigSequencer) catchUp(ctx context.Context, network *configSequencerNetwork) error {
 	if network.log == nil {
 		return self.load(ctx, network, nil)
@@ -628,7 +687,7 @@ func (self *ConfigSequencer) catchUp(ctx context.Context, network *configSequenc
 			err = self.apply(ctx, network, entry)
 		}
 		if err != nil {
-			network.clearVerifier()
+			network.clearVerifierAfter(err)
 			return err
 		}
 	}
@@ -853,15 +912,12 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 		if held == nil {
 			held = body
 		}
-		entry, err := parseConfigSequencerEntry(id, held)
-		if err == nil && entry.pin.GetVersion() != n {
-			err = fmt.Errorf("entry %d is stored at position %d", entry.pin.GetVersion(), n)
-		}
+		entry, err := parseConfigSequencerEntryAt(id, held, n)
 		if err == nil {
 			err = self.apply(ctx, network, entry)
 		}
 		if err != nil {
-			network.clearVerifier()
+			network.clearVerifierAfter(err)
 			return nil, configSequencerUnavailable(tip, err)
 		}
 		if !bytes.Equal(held, body) {
@@ -1363,6 +1419,12 @@ func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, 
 	})
 	if err != nil {
 		return nil, err
+	}
+	// An authenticated holder already at its verified tip can acknowledge it without repeating an entry.
+	if authorize != nil && len(plan.entries) == 0 && !plan.more && network.log != nil {
+		if pin := network.log.Pin(); pin.GetVersion() != 0 {
+			plan.tip = pin
+		}
 	}
 	return plan, nil
 }

@@ -253,8 +253,10 @@ type SocketsSettings struct {
 	// §9.5's and §9.6's field sizes and defaults, which a page's and a Find's shape checks read: the root's one
 	// object, at the protocol's values (QD-702).
 	Format *sidecar.SocketFormatSettings
-	// The most bytes one registrations call's body holds: 4 MiB, a page of 1,024 entries, each at most a token
-	// path, a seal, a claim and the rest in base64 and JSON. A longer body is invalid.
+	// The most bytes one registrations call's body holds: 9 MiB, a page of 1,024 entries, each at most a token
+	// path, a seal, a claim and the rest in base64 and JSON: the 4 KiB an entry had, and the 4,412 base64 bytes more
+	// a claim the identity key's double signature signs takes (Format.ClaimMaxByteCount; owner decision 821). A
+	// longer body is invalid.
 	RegistrationsMaxBodyByteCount int
 	// The most bytes one Find's body holds: 64 KiB, two failed tickets, K client ids and the rest in base64 and
 	// JSON, many times over. A longer body is invalid.
@@ -327,7 +329,7 @@ func DefaultSocketsSettings() *SocketsSettings {
 		ListenersMaxBodyByteCount: 4 * 1024,
 
 		Format:                        sidecar.DefaultSocketFormatSettings(),
-		RegistrationsMaxBodyByteCount: 4 * 1024 * 1024,
+		RegistrationsMaxBodyByteCount: 9 * 1024 * 1024,
 		FindMaxBodyByteCount:          64 * 1024,
 		FindMaxClientIdCount:          64,
 		CertifiedNameMaxCount:         64,

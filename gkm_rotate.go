@@ -200,7 +200,7 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 
 		enclave := configRowEnclave(state.SidecarRow(client.args.SidecarId))
 		// a generation gkm already holds past this one is a winner, as a 412's is
-		newer, err := client.args.Api.Generations(ctx, self.repoId, pins.groupId, parent.GetGeneration())
+		newer, err := client.generationPage(ctx, self.repoId, pins.groupId, parent.GetGeneration())
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +233,7 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			// gkm takes a STAGED delivery only while gen/<g*+1> is absent (§10.6): where a claim of it stands now,
 			// another rotator claimed while this one staged, and the race was the claim's (§10.7's KF6: rotations race
 			// only on gen/<g+1>), so the next pass takes the winner as the 412 branch does; else gkm's state is ahead
-			standing, readErr := client.args.Api.Generations(ctx, self.repoId, pins.groupId, parent.GetGeneration())
+			standing, readErr := client.generationPage(ctx, self.repoId, pins.groupId, parent.GetGeneration())
 			if readErr != nil || len(standing.GetGenerations()) == 0 {
 				return nil, err
 			}
@@ -452,7 +452,7 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 			return nil, nil, err
 		}
 		// unknown: what stands at gen/<g+1> says what happened
-		standing, readErr := client.args.Api.Generations(ctx, self.repoId, groupId, generation-1)
+		standing, readErr := client.generationPage(ctx, self.repoId, groupId, generation-1)
 		if readErr != nil {
 			return nil, nil, readErr
 		}
@@ -574,10 +574,32 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 		RepoId: self.repoId, Generation: generation, Parent: parent, ParentPoisoned: parentPoisoned,
 		StagedDeliveries: staged, DropKeyLifetime: client.settings.DropKeyLifetime, Now: now,
 	}
+	if parent != nil {
+		form, err := client.movedFormFor(self.repoId, groupId, parent.Rotate.GetGeneration())
+		if err != nil {
+			return nil, err
+		}
+		if form != nil && parent.Rotate.GetGeneration() == form.generation {
+			checkArgs.movedParent = form
+		}
+	}
 	if group != nil {
 		checkArgs.LeafWrapRoster = group.Roster()
 	}
-	verdict, err := CheckRotation(state, checkArgs)
+	moved, err := client.movedFormFor(self.repoId, groupId, generationNumber)
+	if err != nil {
+		return nil, err
+	}
+	var verdict GkmVerdict
+	if moved == nil {
+		verdict, err = CheckRotation(state, checkArgs)
+	} else {
+		raw, encodeErr := gkmSignedBytes(generation.Signed)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		_, err = client.parseMovedGeneration(ctx, self.repoId, moved, generationNumber, raw, generation.Signed)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -623,17 +645,21 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 // the rotation check's. One that waits, or whose pin this device no longer retains, is refused nothing.
 func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, generation *GkmGeneration, deliveries []*GkmDelivery, now time.Time) (*EvsRepoKey, []*gkmRefusedDelivery, error) {
 	client := self.client
+	moved, err := client.movedFormFor(self.repoId, groupId, generation.Rotate.GetGeneration())
+	if err != nil {
+		return nil, nil, err
+	}
 	refusedDeliveries := []*gkmRefusedDelivery{}
 	for _, delivery := range deliveries {
 		if GkmDeliveryKind(delivery.Body.GetDeliveryKind()) != GkmDeliveryLate {
 			continue
 		}
-		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, Now: now}
+		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
 		if deliveryVerdict, err := CheckDelivery(state, deliveryArgs); err == nil && deliveryVerdict.Refused {
 			refusedDeliveries = append(refusedDeliveries, &gkmRefusedDelivery{delivery: delivery, verdict: deliveryVerdict})
 		}
 	}
-	if leafWrap := generation.Rotate.GetLeafWrap(); leafWrap != nil {
+	if leafWrap := generation.Rotate.GetLeafWrap(); leafWrap != nil && moved == nil {
 		if group, err := client.loadGroup(groupId); err == nil && group.Epoch() == leafWrap.GetEpoch() {
 			kek, err := MlsKek(group, self.repoId)
 			if err != nil {
@@ -657,7 +683,7 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 			continue
 		}
 		// read from groupId's wrap paths, which a re-formed group's deliveries of its ladder's generations name
-		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, Now: now}
+		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
 		opened, deliveryVerdict, err := GkmUseDelivery(state, deliveryArgs, client.args.SidecarId.Bytes(), privateKey)
 		if err == nil && deliveryVerdict.Passed() && opened != nil {
 			return opened, refusedDeliveries, nil
@@ -821,16 +847,15 @@ func (self *GkmGroupClient) MarkMigrationRotation(repoId Id, cause GkmCause) err
 	return self.args.Secrets.Put(gkmMigrationRotationRecordName(repoId), []byte{gkmRecordVersion, byte(cause)})
 }
 
-// The floor a moved repo's ladder generation answers to in this store's log (§10.5's merge row, D-KEYS-29): for a repo
-// a merge marked on this device (MarkMigrationRotation) whose pinned group is the one its adopted GroupForm made, and
-// for a generation that form's ladder carried from the source store, the form's pin and the mark's cause. The ladder's
-// own pins lie in the source store's log, which this store's never reaches or judges, so this device's rotation from
-// such a generation and its LATE delivery of one are held at or past the form's pin instead, and the rotation takes
-// the cause the merge planned rather than one judged at its parent's pin. moved is false for any other repo or
-// generation, which answers to its own pin as ever; so it is on a device the merge did not mark, any but its driver,
-// which waits for the driver's rotation.
+// The signed moved form's destination pin and cause for a generation it carried. Writers and deliverers use that
+// floor even on a device that did not drive the move. The local mark still covers a legacy ordinary re-form.
 func (self *gkmGroupManager) movedFloor(pins *gkmRepoPins, generation uint64) (floor *bridge.AuthPin, cause GkmCause, moved bool, err error) {
 	client := self.client
+	if form, err := client.movedFormFor(self.repoId, pins.groupId, generation); err != nil {
+		return nil, 0, false, err
+	} else if form != nil {
+		return form.auth, form.moved.Cause, true, nil
+	}
 	cause, marked, err := client.migrationRotation(self.repoId)
 	if err != nil || !marked {
 		return nil, 0, false, err

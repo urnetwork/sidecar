@@ -173,6 +173,12 @@ type Net struct {
 	// the requesting daemons' approval worlds (approval_suite.go), which FI-7's oracle reads
 	approvalWorlds []*ApprovalWorld
 
+	// what SetAdmissionTier put in place of api's log (§22.8's tier rule), nil for api's
+	admissionTier func(tier *AdmissionTier) error
+
+	// each holder's store (Net.Store), made at first use
+	stores map[*TestSidecar]*LocalStore
+
 	// what ended past ClientCloseTimeout, for Close to report at its end (closeFailed), and whether it has, after
 	// which closeFailed reports at once
 	closeFailures       []error
@@ -246,7 +252,14 @@ func (self *Net) Close() {
 		clear(self.engines)
 	}()
 	for _, engine := range engines {
-		engine.Close()
+		// a process a crash point killed, with no Kill step after it (a schedule that ended there), stops at its
+		// first fake call as a dead actor does: it closes on a goroutine of its own, so its end is not the caller's
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			engine.Close()
+		}()
+		<-done
 	}
 	if self.closeHost != nil {
 		self.closeHost()
@@ -530,4 +543,21 @@ func (self *Net) DriveCounters(clusterId string) *DriveCounters {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.driveCounters[clusterId]
+}
+
+// The store holder's storage service holds (§22.4; owner decision 816): its island or the network store, a directory of
+// its own, store-<network_id>, on a disk of its own that shares the Net's clock and fault queue. Made at the first ask
+// and the same store after; the storage service opens it as the holder's process (LocalStore.Open).
+func (self *Net) Store(holder *TestSidecar) *LocalStore {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.stores == nil {
+		self.stores = map[*TestSidecar]*LocalStore{}
+	}
+	store, ok := self.stores[holder]
+	if !ok {
+		store = NewLocalStore(NewFakeFs(self.faults, nil), "store-"+holder.NetworkId().String(), self.clock)
+		self.stores[holder] = store
+	}
+	return store
 }

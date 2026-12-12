@@ -9,6 +9,9 @@
 //	          signed bytes); evidence that does not verify against a live key of this sidecar's signs nothing
 //	sign      each statement by the identity key (Sidecar.Sign), the countersignature riding each with its own
 //	          inclusion path
+//	remove    on Community, each SidecarRevoke but unpaired and each MemberRevoke kept as pending-remove/<id> before the
+//	          statements are, and posted to api's remove-client {signed} once they are kept, ahead of every config post
+//	          (identity_remove_api.go); Pro and Team keep none
 //	keep      every signed statement in keychain.ur's pending records (identity_pending.go) before any is posted
 //	post      each to POST /network/config/delta in act order, testHookBarrier around each, a stale revocation re-checked
 //	          first; a statement whose answer is lost stays pending with the rest of its act, and PostPendingStatements
@@ -368,20 +371,6 @@ func (self *sidecarAct) CountersignedBytes() ([]byte, bool, error) {
 	return bytes.Clone(self.countersigned), presence, nil
 }
 
-// The verifier's key algorithm of a registered presence key, false for a key that is not one.
-func sidecarPresenceKeyAlg(key *bridge.KeyRow) (bridge.SignedKeyAlg, bool) {
-	if key.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_PRESENCE {
-		return 0, false
-	}
-	switch key.GetAlg() {
-	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256:
-		return bridge.SignedKeyAlgWebAuthnEs256, true
-	case bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256:
-		return bridge.SignedKeyAlgEcdsaP256, true
-	}
-	return 0, false
-}
-
 // The countersignature statement i carries: evidence with its act fields set.
 func (self *sidecarAct) countersignatureAt(evidence *bridge.WebAuthnEvidence, index int) (*bridge.WebAuthnEvidence, error) {
 	path, err := bridge.PresenceActPath(self.digests(), uint32(index))
@@ -396,7 +385,7 @@ func (self *sidecarAct) countersignatureAt(evidence *bridge.WebAuthnEvidence, in
 }
 
 // Takes evidence over the countersigned bytes CountersignedBytes answered, verifying it for every statement against
-// the live presence key its key_id names (bridge.VerifyPresenceCountersign), as api and every member device will. A
+// the live presence key its key_id names (VerifyPresenceCountersignature), as api and every member device will. A
 // remote-mode app's second call (CORE-M8-03). ErrSidecarActPresence when it does not verify.
 func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 	if self.countersigned == nil || self.ran {
@@ -414,10 +403,6 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 	if key == nil {
 		return fmt.Errorf("%w: no live presence key of this sidecar's has that key_id", ErrSidecarActPresence)
 	}
-	keyAlg, ok := sidecarPresenceKeyAlg(key)
-	if !ok {
-		return fmt.Errorf("%w: the key is no presence key", ErrSidecarActPresence)
-	}
 	for index, statement := range self.statements {
 		countersignature, err := self.countersignatureAt(evidence, index)
 		if err != nil {
@@ -429,12 +414,72 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 			Type:     uint32(statement.signedType),
 			Webauthn: countersignature,
 		}
-		if err := bridge.VerifyPresenceCountersign(signed, statement.purpose, keyAlg, key.GetPublicKey()); err != nil {
+		if err := VerifyPresenceCountersignature(signed, statement.purpose, key); err != nil {
 			return fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}
 	}
 	self.evidence = proto.Clone(evidence).(*bridge.WebAuthnEvidence)
 	return nil
+}
+
+// One statement as a presence decision is signed (§16.6's presence channel; D-MCP-43; owner decision 821's answer 2):
+// the identity key's double signature over body as signedType under purpose (Sign), with the countersignature beside
+// it of a presence key over the act of that one statement, act_size 1, index 0 and no path, so no presence key signs
+// anything alone. check is asked once over the act's countersigned bytes, PresenceActBytes(this sidecar, 1, the
+// statement's leaf), before anything is signed; key resolves the evidence's key_id to the presence key the caller
+// takes, nil for none, and the countersignature must verify under that row (VerifyPresenceCountersignature) before the
+// identity key signs. A check that fails or is refused, or evidence that names no key the caller takes or does not
+// verify, signs nothing: ErrSidecarActPresence. The act is the statement's own and goes through no runner: the caller
+// files the Signed where its kind goes (record_approval_decide.go), and §7.9's presence row covers no approval.
+func (self *Sidecar) signPresenceCountersigned(
+	purpose string,
+	signedType bridge.SignedType,
+	body []byte,
+	check SidecarPresenceCheck,
+	key func(keyId []byte) *bridge.KeyRow,
+) (*bridge.Signed, error) {
+	identity := self.Identity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	if check == nil || key == nil {
+		return nil, fmt.Errorf("%w: no presence check", ErrSidecarActPresence)
+	}
+	root, err := bridge.PresenceActRoot([][sha256.Size]byte{bridge.SignedBytesSha256(purpose, signedType, body)})
+	if err != nil {
+		return nil, err
+	}
+	evidence, err := check(bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
+	}
+	if evidence == nil || len(evidence.GetKeyId()) == 0 || len(evidence.GetSignature()) == 0 {
+		return nil, fmt.Errorf("%w: no evidence", ErrSidecarActPresence)
+	}
+	row := key(evidence.GetKeyId())
+	if row == nil {
+		return nil, fmt.Errorf("%w: no presence key this act takes has that key_id", ErrSidecarActPresence)
+	}
+	countersignature := proto.Clone(evidence).(*bridge.WebAuthnEvidence)
+	countersignature.ActSize = 1
+	countersignature.ActIndex = 0
+	countersignature.ActPath = nil
+	// checked before the identity key signs, so evidence that does not verify signs nothing
+	countersigned := &bridge.Signed{
+		Body:     body,
+		SignerId: identity.SidecarId.Bytes(),
+		Type:     uint32(signedType),
+		Webauthn: countersignature,
+	}
+	if err := VerifyPresenceCountersignature(countersigned, purpose, row); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
+	}
+	signed, err := self.Sign(purpose, signedType, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	signed.Webauthn = countersignature
+	return signed, nil
 }
 
 // Runs the act: the presence check where the log requires one, check being called with the countersigned bytes unless
@@ -445,6 +490,49 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 // statement api refuses is dropped (ErrSidecarActRefused); one whose answer is lost stays pending with the rest of its
 // act, ErrSidecarActPending, and PostPendingStatements retries the same bytes in the same order.
 func (self *sidecarAct) Run(ctx context.Context, check SidecarPresenceCheck) ([]*bridge.AuthPin, error) {
+	signedStatements, err := self.sign(ctx, check)
+	if err != nil {
+		return nil, err
+	}
+	return self.file(ctx, signedStatements)
+}
+
+// A held act (§7.9's pair row): its statements signed, after the presence check where the log covers them, and kept
+// in memory alone, neither in the pending records nor posted, until File. Dropping it, or a kill, leaves nothing: no
+// record, no post, no entry.
+type sidecarHeldAct struct {
+	act              *sidecarAct
+	signedStatements []*sidecarPendingStatement
+	filed            bool
+}
+
+// Runs the act's check and signs its statements as Run does, but keeps them in memory alone: the answer files them on
+// demand. ErrSidecarActPresence and every other error of Run's signing half sign nothing.
+func (self *sidecarAct) Hold(ctx context.Context, check SidecarPresenceCheck) (*sidecarHeldAct, error) {
+	signedStatements, err := self.sign(ctx, check)
+	if err != nil {
+		return nil, err
+	}
+	return &sidecarHeldAct{act: self, signedStatements: signedStatements}, nil
+}
+
+// Files a held act's statements as Run's second half does: kept in the pending records, then posted in act order.
+// ErrSidecarActState once filed.
+func (self *sidecarHeldAct) File(ctx context.Context) ([]*bridge.AuthPin, error) {
+	if self == nil || self.filed {
+		return nil, ErrSidecarActState
+	}
+	self.filed = true
+	return self.act.file(ctx, self.signedStatements)
+}
+
+// The held statements' Signed bytes, in act order. Copies.
+func (self *sidecarHeldAct) Signed() [][]byte {
+	return self.act.Signed()
+}
+
+// Run's first half: the check where the log covers the act, then each statement signed, nothing kept or posted.
+func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([]*sidecarPendingStatement, error) {
 	if len(self.statements) == 0 || self.ran {
 		return nil, ErrSidecarActState
 	}
@@ -521,12 +609,26 @@ func (self *sidecarAct) Run(ctx context.Context, check SidecarPresenceCheck) ([]
 		}
 		self.signed = append(self.signed, bytes.Clone(signedBytes))
 	}
+	return signedStatements, nil
+}
+
+// Run's second half: keep the removals and statements, then post the removals at api before the log statements.
+func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPendingStatement) ([]*bridge.AuthPin, error) {
+	// on Community, each revocation's removal at api is kept first (identity_remove_api.go)
+	removes, err := self.keepRemovesAtApi(signedStatements)
+	if err != nil {
+		return nil, err
+	}
 	// every statement is kept before any is posted, so a kill between two posts retries the rest's same bytes
-	for _, pending := range signedStatements {
+	for index, pending := range signedStatements {
 		if err := self.sidecar.keepPendingStatement(pending); err != nil {
+			// no removal is left to go to api for a statement this act did not keep
+			self.takeBackRemovesAtApi(removes, signedStatements[index:])
 			return nil, err
 		}
 	}
+	// the removals at api go at once, ahead of the write queue and whatever the holder's state
+	self.sidecar.postRemovesAtApi(ctx, removes)
 	pins := make([]*bridge.AuthPin, 0, len(signedStatements))
 	for _, pending := range signedStatements {
 		pin, err := self.sidecar.postPendingInOrder(ctx, pending)

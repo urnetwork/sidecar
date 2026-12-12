@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -31,15 +32,20 @@ import (
 
 // What NewStorageLogClient takes; nil takes the defaults.
 type StorageLogClientSettings struct {
-	// The largest answer read: a projection page as the log writes it.
+	// The largest answer read, including a projection page as the log writes it.
 	ReplyMaxByteCount int64
+	// The largest refusal body decoded. Zero uses the default.
+	RefusalMaxByteCount int64
 	// nil is real time.
 	Clock Clock
 }
 
-// The defaults: answers up to 16 MiB, on real time.
+// The defaults, on real time.
 func DefaultStorageLogClientSettings() *StorageLogClientSettings {
-	return &StorageLogClientSettings{ReplyMaxByteCount: 16 * 1024 * 1024}
+	return &StorageLogClientSettings{
+		ReplyMaxByteCount:   16 * 1024 * 1024,
+		RefusalMaxByteCount: 64 * 1024,
+	}
 }
 
 // The code of the log's 409 once its store's log is sequenced by another holder (§7.9's handoff row).
@@ -48,11 +54,13 @@ const storageLogMovedCode = "local_store_moved"
 // The code of api's 409 for a network whose log a local store holds, which names no holder.
 const storageLogLocalCode = "local_store"
 
+const storageLogProjectionRoute = "GET /network/config/projection"
+
 // The log's 409 local_store_moved: the store handed its log on, and Holder sequences it now. A claim of the holder
 // that answered, never followed on its word alone (Sidecar.FollowStoreMoved). It is the refusal's *SidecarApiError
 // too, through Unwrap, so a caller that reads a status or a code reads it as before.
 type StorageLogMovedError struct {
-	// The destination's sidecar_id as the answer names it; the zero Id where it names none that parses.
+	// The destination's sidecar_id, or the zero Id for a handoff to the hosted store.
 	Holder Id
 	// The refusal itself: its route, status and code.
 	Err *SidecarApiError
@@ -69,19 +77,28 @@ func (self *StorageLogMovedError) Unwrap() error {
 }
 
 // A non-2xx answer as its error: the *SidecarApiError every backend's caller reads, inside a *StorageLogMovedError
-// where the answer is 409 local_store_moved.
+// where the answer is 409 local_store_moved with a valid destination. The handoff guard omits the holder for hosted.
 func storageLogRefusal(apiError *SidecarApiError, body []byte) error {
 	if apiError.Status != http.StatusConflict || apiError.Code != storageLogMovedCode {
 		return apiError
 	}
-	moved := &StorageLogMovedError{Err: apiError}
 	named := struct {
-		Holder string `json:"holder"`
+		Holder json.RawMessage `json:"holder"`
 	}{}
-	if json.Unmarshal(body, &named) == nil {
-		if holder, err := ParseId(named.Holder); err == nil {
-			moved.Holder = holder
+	if err := json.Unmarshal(body, &named); err != nil {
+		return apiError
+	}
+	moved := &StorageLogMovedError{Err: apiError}
+	if len(named.Holder) != 0 {
+		var holderText string
+		if err := json.Unmarshal(named.Holder, &holderText); err != nil {
+			return apiError
 		}
+		holder, err := ParseId(holderText)
+		if err != nil {
+			return apiError
+		}
+		moved.Holder = holder
 	}
 	return moved
 }
@@ -92,6 +109,8 @@ type StorageLogClient struct {
 	transport http.RoundTripper
 	settings  StorageLogClientSettings
 	clock     Clock
+	// The current store selection's typed refusal observer.
+	observeStoreMove func(error)
 }
 
 var _ ConfigLogClient = (*StorageLogClient)(nil)
@@ -101,10 +120,17 @@ func NewStorageLogClient(baseUrl string, transport http.RoundTripper, settings *
 	if settings == nil {
 		settings = DefaultStorageLogClientSettings()
 	}
-	return &StorageLogClient{baseUrl: baseUrl, transport: transport, settings: *settings, clock: clockOrReal(settings.Clock)}
+	config := *settings
+	if config.RefusalMaxByteCount <= 0 {
+		config.RefusalMaxByteCount = DefaultStorageLogClientSettings().RefusalMaxByteCount
+	}
+	return &StorageLogClient{baseUrl: baseUrl, transport: transport, settings: config, clock: clockOrReal(config.Clock)}
 }
 
-// Sends one request with no credential and reads its JSON answer into result.
+// Reads a successful response body under the client's reply limit.
+type storageLogSuccessDecoder func(io.Reader, int64) error
+
+// Sends one request with no credential. A successful answer can stream into its caller's decoder.
 func (self *StorageLogClient) send(ctx context.Context, route string, method string, path string, args any, result any) error {
 	var body []byte
 	if args != nil {
@@ -128,12 +154,36 @@ func (self *StorageLogClient) send(ctx context.Context, route string, method str
 		return fmt.Errorf("storage log %s: %w", route, err)
 	}
 	defer response.Body.Close()
-	reply, more, err := readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
+	success := 200 <= response.StatusCode && response.StatusCode < 300
+	if decode, ok := result.(storageLogSuccessDecoder); ok && success {
+		err := decode(response.Body, self.settings.ReplyMaxByteCount)
+		if errors.Is(err, ErrBlobTooLarge) {
+			return fmt.Errorf("storage log %s: an answer past %d bytes: %w", route, self.settings.ReplyMaxByteCount, ErrSidecarApiReply)
+		}
+		if err != nil {
+			return fmt.Errorf("storage log %s: %w: %w", route, ErrSidecarApiReply, err)
+		}
+		return nil
+	}
+	replyLimit := self.settings.ReplyMaxByteCount
+	if !success {
+		replyLimit = min(replyLimit, self.settings.RefusalMaxByteCount)
+	}
+	reply, more, err := readSidecarApiBody(response.Body, replyLimit)
 	if err != nil {
 		return fmt.Errorf("storage log %s: the answer was cut short: %w", route, ErrSidecarApiReply)
 	}
-	if response.StatusCode < 200 || 300 <= response.StatusCode {
-		return storageLogRefusal(newSidecarApiError(route, response, reply, self.clock.Now), reply)
+	if !success {
+		if more {
+			return fmt.Errorf("%w: %w", ErrSidecarApiReply, newSidecarApiError(route, response, nil, self.clock.Now))
+		}
+		refusal := storageLogRefusal(newSidecarApiError(route, response, reply, self.clock.Now), reply)
+		if ctx.Err() == nil && self.observeStoreMove != nil {
+			if _, moved := refusal.(*StorageLogMovedError); moved {
+				self.observeStoreMove(refusal)
+			}
+		}
+		return refusal
 	}
 	if more {
 		return fmt.Errorf("storage log %s: an answer past %d bytes: %w", route, self.settings.ReplyMaxByteCount, ErrSidecarApiReply)
@@ -154,21 +204,25 @@ func storageLogPin(route string, reply *sidecarConfigPinReply) (*bridge.AuthPin,
 
 // GET /network/config/projection?after=.
 func (self *StorageLogClient) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
-	route := "GET /network/config/projection"
-	query := url.Values{"after": []string{strconv.FormatUint(after, 10)}}
 	reply := &sidecarConfigProjectionReply{}
-	if err := self.send(ctx, route, http.MethodGet, "/network/config/projection?"+query.Encode(), nil, reply); err != nil {
+	if err := self.readConfigProjection(ctx, after, reply); err != nil {
 		return nil, err
 	}
 	projection := &ConfigProjection{SignedGenesis: reply.Genesis, Entries: reply.Entries, Rows: reply.Rows, More: reply.More}
 	if reply.Tip != nil {
-		tip, err := storageLogPin(route, reply.Tip)
+		tip, err := storageLogPin(storageLogProjectionRoute, reply.Tip)
 		if err != nil {
 			return nil, err
 		}
 		projection.Tip = tip
 	}
 	return projection, nil
+}
+
+// Requests the projection after a position, using the caller's reply type or streaming decoder.
+func (self *StorageLogClient) readConfigProjection(ctx context.Context, after uint64, result any) error {
+	query := url.Values{"after": []string{strconv.FormatUint(after, 10)}}
+	return self.send(ctx, storageLogProjectionRoute, http.MethodGet, "/network/config/projection?"+query.Encode(), nil, result)
 }
 
 // POST /network/config/delta.
@@ -201,7 +255,7 @@ func (self *StorageLogClient) PostConfigProjection(ctx context.Context, base *Co
 		if errors.As(err, &apiError) {
 			switch apiError.Status {
 			case http.StatusConflict:
-				if apiError.Code == storageLogMovedCode || apiError.Code == storageLogLocalCode {
+				if errors.Is(err, ErrSidecarApiReply) || apiError.Code == storageLogMovedCode || apiError.Code == storageLogLocalCode {
 					return nil, err
 				}
 				return nil, fmt.Errorf("%w: %w", ErrConfigTipMoved, err)

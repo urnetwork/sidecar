@@ -96,9 +96,11 @@ type FakeEnclaveGuestKeys struct {
 	// P, nil once the bundle was opened and P erased.
 	Provisioning hpke.PrivateKey
 	SshHost      ed25519.PrivateKey
-	Identity     ed25519.PrivateKey
-	Client       ed25519.PrivateKey
-	Reader       hpke.PrivateKey
+	// The incarnation's identity key, a double key like any sidecar's; EnclavePublicKeys names it by its 32-byte hash
+	// (§6.9's SigningKeyHash; QD-1736).
+	Identity *bridge.SigningSeamKey
+	Client   ed25519.PrivateKey
+	Reader   hpke.PrivateKey
 }
 
 // See the file header.
@@ -537,17 +539,22 @@ func (self *FakeEnclaveGuest) makeKeys(bootstrap []byte, payload []byte, checkPa
 	if err != nil {
 		return err
 	}
+	identity, err := bridge.TestSigningKeyFromSeed(fakeBytes(self.provider.seed, label+"identity", bridge.SigningSeedByteCount))
+	if err != nil {
+		return err
+	}
 	keys := &FakeEnclaveGuestKeys{
 		Provisioning: provisioning,
 		SshHost:      ed25519Key("ssh host"),
-		Identity:     ed25519Key("identity"),
+		Identity:     identity,
 		Client:       ed25519Key("client"),
 		Reader:       reader,
 	}
+	identityKeySha256 := bridge.SigningKeyHash(identity.PublicKey())
 	publicKeys := &protocol.EnclavePublicKeys{
 		ProvisioningPublicKey: provisioning.PublicKey().Bytes(),
 		SshHostPublicKey:      keys.SshHost.Public().(ed25519.PublicKey),
-		IdentityPublicKey:     keys.Identity.Public().(ed25519.PublicKey),
+		IdentityPublicKey:     identityKeySha256[:],
 		ClientPublicKey:       keys.Client.Public().(ed25519.PublicKey),
 		ReaderPublicKey:       reader.PublicKey().Bytes(),
 	}

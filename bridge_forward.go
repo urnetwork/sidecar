@@ -63,7 +63,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"errors"
@@ -73,6 +72,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -418,11 +418,12 @@ type ForwarderReaderKey struct {
 // The component's forwarding key sets as the Forwarder uses them (DESIGN-DETAILS 4.2.2's key store, 4.2.6's slots). The
 // private halves stay behind it: nothing here crosses to the sidecar role (KeysStayPut). Safe for concurrent use.
 type ForwarderKeys interface {
-	// The current slot's forwarding Delegation and the Ed25519 public key it names; false while no key set is
-	// current, which signs nothing.
-	Delegation() (delegationId [sha256.Size]byte, publicKey ed25519.PublicKey, ok bool)
-	// Signs message with the current slot's forwarding private key.
-	Sign(message []byte) ([]byte, error)
+	// The current slot's forwarding Delegation and the public key it names, a double signing key's 1,984 bytes (§6.9;
+	// owner decision 821); false while no key set is current, which signs nothing.
+	Delegation() (delegationId [sha256.Size]byte, publicKey []byte, ok bool)
+	// The current slot's forwarding key's double signature over bridge.SignedBytes(purpose, signedType, body),
+	// bridge.SigningSignatureSize bytes, which the key's holder makes through bridge.SigningKey's Sign.
+	Sign(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error)
 	// The reader keys handed off so far, the current slot's first and then the next slot's, which a newer Delegation
 	// names before it is promoted (4.2.6's C7 to C8). None before the first hand-off.
 	ReaderKeys() ([]ForwarderReaderKey, error)
@@ -542,6 +543,16 @@ type Forwarder struct {
 	clockCheck chan struct{}
 	hint       *MonitorValue[forwarderHint]
 	records    *forwarderRecords
+	// the head the newest compile read, whose keys/<hex hash> files its rows-only log takes the keys its rows name by
+	// hash from (§6.9's keys row; D-TEAM-44); run stores it, and a state's look-up reads it from any goroutine
+	signingHead atomic.Pointer[ConfigHead]
+	// the keys every compile's log keeps and finds by hash (§6.9's keys row; D-TEAM-44), for the forwarder's life, as
+	// readers keep the keys they have used: at a miss, signingHead's keys/<hex hash>, then api's GET
+	// /sidecar/signing-key where the projection reader answers it (ForwardingClient does, on F's allowlist), so a
+	// compile judging from a base past an admission, after a restart or a fold, finds the key its rows name
+	signingKeys *SigningKeyStore
+	// the api look-up signingKeys asks, which a compile asks once a hash (forwarderKeyFetcher); nil for none
+	keyFetcher *forwarderKeyFetcher
 	bindings   *BridgeBindingCache
 	lateAsks   *GkmLateAsks
 
@@ -624,8 +635,56 @@ func NewForwarder(ctx context.Context, args *ForwarderArgs) (*Forwarder, error) 
 
 		headConditions: map[string]SidecarHeadAlarm{},
 	}
+	var api SigningKeyFetcher
+	if fetcher, ok := args.Projection.(SigningKeyFetcher); ok {
+		self.keyFetcher = &forwarderKeyFetcher{api: fetcher, missed: map[[bridge.SigningKeyHashSize]byte]error{}}
+		api = self.keyFetcher
+	}
+	self.signingKeys = newConfigSigningKeyStoreOn(nil, func() SigningKeyConfigReader {
+		if head := self.signingHead.Load(); head != nil {
+			return head
+		}
+		return nil
+	}, api)
 	go self.run()
 	return self, nil
+}
+
+// api's GET /sidecar/signing-key as a compile asks it (Forwarder.signingKeys): a hash it did not answer, unknown or
+// unreachable, is not asked again until the next compile (forget), so a state's many reads of a key api does not hold
+// cost one request a compile. Safe for concurrent use.
+type forwarderKeyFetcher struct {
+	api SigningKeyFetcher
+
+	stateLock sync.Mutex
+	missed    map[[bridge.SigningKeyHashSize]byte]error
+}
+
+// api's answer for keyHash, or what it answered when this compile last asked and it gave no key.
+func (self *forwarderKeyFetcher) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	self.stateLock.Lock()
+	err, missed := self.missed[keyHash]
+	self.stateLock.Unlock()
+	if missed {
+		return nil, err
+	}
+	publicKey, err := self.api.GetSigningKey(ctx, keyHash)
+	if err != nil {
+		self.stateLock.Lock()
+		self.missed[keyHash] = err
+		self.stateLock.Unlock()
+	}
+	return publicKey, err
+}
+
+// Asks again, at a compile's start, each hash api did not answer before.
+func (self *forwarderKeyFetcher) forget() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.missed)
 }
 
 // A team hint: the log holds an entry at position, 0 for one that names none. Never blocks.

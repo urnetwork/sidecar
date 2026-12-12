@@ -34,7 +34,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"errors"
@@ -191,12 +190,12 @@ type bridgeNetForwarderKeys struct {
 
 var _ sidecar.ForwarderKeys = (*bridgeNetForwarderKeys)(nil)
 
-func (self *bridgeNetForwarderKeys) Delegation() ([sha256.Size]byte, ed25519.PublicKey, bool) {
-	return [sha256.Size]byte(self.forwarding.DelegationId), self.forwarding.Key.Public().(ed25519.PublicKey), true
+func (self *bridgeNetForwarderKeys) Delegation() ([sha256.Size]byte, []byte, bool) {
+	return [sha256.Size]byte(self.forwarding.DelegationId), self.forwarding.Key.PublicKey(), true
 }
 
-func (self *bridgeNetForwarderKeys) Sign(message []byte) ([]byte, error) {
-	return SigningKeyOf(self.forwarding.Key).SignMessage(message), nil
+func (self *bridgeNetForwarderKeys) Sign(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error) {
+	return self.forwarding.Key.Sign(purpose, signedType, body)
 }
 
 func (self *bridgeNetForwarderKeys) ReaderKeys() ([]sidecar.ForwarderReaderKey, error) {
@@ -624,7 +623,7 @@ func (self *BridgeNet) StartAppHost(hostDevice *BridgeNetDevice, settings *Bridg
 		NetworkId:           self.NetworkId().Bytes(),
 		GenesisSha256:       genesisChain[:],
 		SidecarId:           hostDevice.SidecarId().Bytes(),
-		IdentityPublicKey:   hostDevice.Device.PublicKey(),
+		IdentityKeySha256:   SigningKeyHashOf(hostDevice.Device.PublicKey()),
 		ForwardDelegationId: bytes.Clone(app.forwarding.DelegationId),
 	}
 	if err := host.startForwarder(nil); err != nil {
@@ -1014,6 +1013,15 @@ func NewBridgeNetLaggingProjection(api sidecar.ConfigProjectionReader, n uint64)
 // Serves through n from here on.
 func (self *BridgeNetLaggingProjection) SetThrough(n uint64) {
 	self.through.Store(n)
+}
+
+// api's GET /sidecar/signing-key/<hex hash>, which a lagging api answers as it did (sidecar.SigningKeyFetcher): the
+// wrapped projection's where it answers one, else none.
+func (self *BridgeNetLaggingProjection) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	if fetcher, ok := self.api.(sidecar.SigningKeyFetcher); ok {
+		return fetcher.GetSigningKey(ctx, keyHash)
+	}
+	return nil, sidecar.ErrSigningKeyUnknown
 }
 
 func (self *BridgeNetLaggingProjection) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {

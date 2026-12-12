@@ -30,11 +30,11 @@ import "protocol/envelope.proto";
 
 option go_package = "github.com/urnetwork/sidecar/protocol";
 
-message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 1 KiB signed
+message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 5 KiB signed (owner decision 821)
   bytes repo_id = 1; bytes ref_id = 2; uint32 ref_kind = 3; bytes owner_sidecar_id = 4;
   bytes push_id = 5;                    // 16 random bytes; names this statement only (11.8)
   uint64 base_version = 6; bytes base_chain = 7;        // the head it read: v and C_v
-  repeated EvsChange changes = 8;       // every change, while the signed statement stays <= 1 KiB
+  repeated EvsChange changes = 8;       // every change, while the signed statement stays within its bound
   bytes sealed_metadata_sha256 = 9;     // commits, messages, provenance, epoch_authenticator, EvsImport
   uint64 generation = 10; uint64 path_epoch = 11;
   AuthPin auth = 12;                    // the authorization pin (n, A_n), §7.9
@@ -139,6 +139,7 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   uint64 version = 3; bytes chain = 4;  // the moved head: v and C_v as the source held them
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
+  AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it
@@ -391,6 +392,10 @@ enum EvsRepoState {
   EVS_REPO_MOVED = 8;                   // the source's once the destination verified every object: every route answers
                                         // 409 MOVED naming the destination's mode, its objects freed by the shred's
                                         // phases 1 to 6 and this kept as its tombstone for the store's life
+  EVS_REPO_MERGE_ARRIVING = 9;          // a cross-log copy may stage history whose source authorization is not judged here
+  EVS_REPO_MERGE_SEALED = 10;           // that copy is closed to new history while activation fences and verifies its refs
+  EVS_REPO_WHOLE_ARRIVING = 11;         // a whole move reserved before intake, which opens only after binding the frozen source
+  EVS_REPO_WHOLE_SEALED = 12;           // the whole arrival's registered witnesses and replay are closed to writes
 }
 
 // A store's mode (11.13.1; D-EVS-72, D-EVS-73): the hosted store of Pro and Team, a Community network's network store
@@ -513,6 +518,13 @@ message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of
   bytes migration_id = 11;              // arriving, moving and moved: the migration's identity, 16 random bytes, which a
                                         // move back up turns arriving again by If-Match (QD-1559)
   EvsStoreMode moved_to = 12;           // moved: the destination's mode, which every route's 409 MOVED names
+  bytes migration_source_genesis = 13; // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
+  bytes migration_witness_update = 14; // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
+  uint64 moved_gkm_floor = 15;           // the last carried generation; a hidden whole arrival expects the source's floor
+  uint64 migration_witness_revision = 16; // changes on each whole arrival registration; zero outside whole arrival
+  bytes migration_group_forms = 17;    // whole arrival only: present once frozen source form count and digest are bound
+  bytes migration_activation_receipt = 18; // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests
+  bytes migration_source_cut = 19;       // moving or moved in a cross-log migration: this source cut's random identity
 }
 
 message EvsRepoPlacement {              // place/<repo_id>, <= 256 B, on the first metadata cluster; written once (11.8)
@@ -565,7 +577,7 @@ message EvsDropMark {                   // format 2 (11.7), which format-1 write
   uint64 through_version = 2;
 }
 
-message EvsLogPage {                    // log/<repo>/<ref>/<n>, <= 70 KiB: versions 64n to 64n+63, built alike by any
+message EvsLogPage {                    // log/<repo>/<ref>/<n>, <= 290 KiB: versions 64n to 64n+63, built alike by any
                                         // writer, so a 412 on equal bytes is success
   uint64 page = 1;                      // n
   bytes first_chain = 2;                // C_(64n-1); page 0, which starts at version 1, holds C_0
@@ -921,11 +933,15 @@ message EvsReadObject {                 // a stored object or a range of one; on
   bool missing = 6;                     // evs found no such object, so body is empty
 }
 
-message EvsRefsReply {                  // GET .../refs[?moved_after=] (11.9, 11.10)
+// GET .../refs (11.9, 11.10) omits placeholders. Without refs_after, moved_after can narrow the listing
+// by push sequence. An absent or unplaceable moved_after returns every ref with all set.
+// For migration, refs_after pages physical heads in ref ID order, up to limit per page. A page containing
+// only placeholders has no rows. Follow the Evs-Refs-Next header until it says end, even for an empty page.
+message EvsRefsReply {
   uint32 format = 1;                    // repo/'s object format (11.6)
-  uint64 push_sequence = 2;             // {evsq_<repo_id>}
-  repeated EvsHeadSummary refs = 3;     // a placeholder head is absent
-  bool all = 4;                         // every ref is listed: no moved_after, or one {evsh_} cannot place (11.9)
+  uint64 push_sequence = 2;             // {evsq_<repo_id>}, omitted with refs_after
+  repeated EvsHeadSummary refs = 3;     // with refs_after, only ref_id, version and chain, no push_sequence
+  bool all = 4;                         // with refs_after, true only when the first page is also the last
 }
 message EvsLogReply {                   // GET .../log?ref=&since=, at most 1,000 statements
   repeated EvsReadStatement statements = 1;

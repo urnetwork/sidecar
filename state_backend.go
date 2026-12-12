@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -55,6 +56,28 @@ type SidecarStoreBackend interface {
 	OpenAppend(path string) (SidecarStoreBackendAppendFile, bool, error)
 }
 
+// Optional on a SidecarStore or SidecarStoreBackend. Visits just the file names immediately
+// inside directory in bounded batches, without holding a store lock during the visit.
+// A missing directory is empty. The first read or visitor error stops the walk.
+type SidecarStoreDirectFileWalker interface {
+	WalkDirectFiles(directory string, visit func(name string) error) error
+}
+
+// Directory entries held at once by the bounded walkers.
+const sidecarStoreDirectFileBatch = 64
+
+// A backend that can durably remove a subtree without listing its files.
+type sidecarStoreDirectoryRemover interface {
+	RemoveDirectory(path string) error
+}
+
+// An optional operation on a store and its backend for a directory containing only files. A caller that
+// owns the directory can compare this count with distinct authenticated point reads without holding a list.
+// A missing directory has count zero. Each directory read returns at most pageCount names.
+type sidecarFlatFileCounter interface {
+	CountFlatFiles(ctx context.Context, directory string, pageCount int) (int, error)
+}
+
 // A file open at its end, which every Write extends. Not safe for concurrent use: one appender at a
 // time per path, which state_log.go's per-path lock keeps.
 type SidecarStoreBackendAppendFile interface {
@@ -83,13 +106,19 @@ type SidecarStoreBackendFile interface {
 
 // The last three of a write's steps, in their order. The caller still holds file for Discard.
 func commitBackendFile(backend SidecarStoreBackend, file SidecarStoreBackendFile, path string) error {
+	_, err := swapBackendFile(backend, file, path)
+	return err
+}
+
+// Reports whether readers see the new file, even when making its name durable failed.
+func swapBackendFile(backend SidecarStoreBackend, file SidecarStoreBackendFile, path string) (bool, error) {
 	if err := file.Sync(); err != nil {
-		return err
+		return false, err
 	}
 	if err := file.Rename(path); err != nil {
-		return err
+		return false, err
 	}
-	return backend.SyncDirectory(path)
+	return true, backend.SyncDirectory(path)
 }
 
 // A scratch file's commit: the Rename alone, with no fsync of the file or its directory, since nothing a
@@ -195,6 +224,19 @@ func (self *memoryStoreBackend) Remove(path string) error {
 	return nil
 }
 
+// Forgets every file below the directory while retaining other paths with the same name prefix.
+func (self *memoryStoreBackend) RemoveDirectory(path string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	prefix := path + "/"
+	for name := range self.pathContents {
+		if strings.HasPrefix(name, prefix) {
+			delete(self.pathContents, name)
+		}
+	}
+	return nil
+}
+
 // Walks the map, which is small wherever this backend is used.
 func (self *memoryStoreBackend) List(prefix string) ([]SidecarStoreEntry, error) {
 	self.stateLock.Lock()
@@ -209,6 +251,63 @@ func (self *memoryStoreBackend) List(prefix string) ([]SidecarStoreEntry, error)
 		return strings.Compare(a.Name, b.Name)
 	})
 	return entries, nil
+}
+
+// Walks one directory a bounded page at a time and visits it outside the map lock.
+func (self *memoryStoreBackend) WalkDirectFiles(directory string, visit func(string) error) error {
+	prefix, after := directory+"/", ""
+	page := make([]string, 0, sidecarStoreDirectFileBatch)
+	for {
+		page = page[:0]
+		self.stateLock.Lock()
+		for path := range self.pathContents {
+			name, ok := strings.CutPrefix(path, prefix)
+			if !ok || name <= after || strings.Contains(name, "/") {
+				continue
+			}
+			index, _ := slices.BinarySearch(page, name)
+			if index == sidecarStoreDirectFileBatch {
+				continue
+			}
+			if len(page) == sidecarStoreDirectFileBatch {
+				page = page[:len(page)-1]
+			}
+			page = slices.Insert(page, index, name)
+		}
+		self.stateLock.Unlock()
+		for _, name := range page {
+			if err := visit(name); err != nil {
+				return err
+			}
+		}
+		if len(page) < sidecarStoreDirectFileBatch {
+			return nil
+		}
+		after = page[len(page)-1]
+	}
+}
+
+// Counts a flat directory directly in the map, retaining no names.
+func (self *memoryStoreBackend) CountFlatFiles(ctx context.Context, directory string, pageCount int) (int, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, file := self.pathContents[directory]; file || pageCount <= 0 {
+		return 0, ErrSidecarStoreFailed
+	}
+	prefix := directory + "/"
+	count := 0
+	for path := range self.pathContents {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if name, ok := strings.CutPrefix(path, prefix); ok {
+			if name == "" || strings.Contains(name, "/") {
+				return 0, ErrSidecarStoreFailed
+			}
+			count++
+		}
+	}
+	return count, ctx.Err()
 }
 
 // No temp file outlives a process here, but an instance opened again on this backend in one process

@@ -74,11 +74,13 @@ const (
 	evsMirrorCacheDirectory = "cache"
 )
 
-// §11.8's log page bound: versions 64n to 64n+63, their window entries, statements and chain ends.
-const EvsLogPageMaxByteCount = 70 * 1024
-
 // A number's digits in a mirror name: a u64 at its widest.
 const evsMirrorNumberDigitCount = 20
+
+// The JSON produced by RaiseRef has exactly two hex strings, a uint64 and an int64. This also bounds
+// authenticated point reads when resuming a migration without a complete inventory.
+const evsMirrorRefMaxByteCount = len(`{"ref_id":"","version":,"chain":"","mirrored_at_ms":}`) +
+	2*len(Id{}) + 2*sha256.Size + 2*evsMirrorNumberDigitCount
 
 var (
 	// An immutable mirror object put again with other bytes. The mirror keeps what it holds.
@@ -116,7 +118,7 @@ func (self EvsMirrorFamily) maxByteCount() int64 {
 	case EvsMirrorStatements:
 		return int64(DefaultEvsFormatSettings().StatementMaxByteCount)
 	case EvsMirrorLogPages:
-		return EvsLogPageMaxByteCount
+		return DefaultEvsFormatSettings().LogPageMaxByteCount
 	case EvsMirrorRecords:
 		return EvsBatchMaxRecordByteCount
 	case EvsMirrorSegments:
@@ -349,6 +351,8 @@ type evsMirrorRefRecord struct {
 // One repo's sealed mirror.
 type EvsMirrorStore struct {
 	repoId Id
+	// The migration-specific sealed replay ledger is present alongside these objects.
+	migrationReplay bool
 	// the evs component's directory narrowed to mirror/<repo>
 	store SidecarStore
 
@@ -548,9 +552,12 @@ func (self *EvsMirrorStore) Ref(refId Id) (*EvsMirrorRef, bool, error) {
 		return nil, false, err
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(reader)
+	data, err := io.ReadAll(io.LimitReader(reader, int64(evsMirrorRefMaxByteCount)+1))
 	if err != nil {
 		return nil, false, err
+	}
+	if evsMirrorRefMaxByteCount < len(data) {
+		return nil, false, fmt.Errorf("%w: oversized mirrored ref", ErrSidecarStoreFailed)
 	}
 	record := &evsMirrorRefRecord{}
 	if err := json.Unmarshal(data, record); err != nil {

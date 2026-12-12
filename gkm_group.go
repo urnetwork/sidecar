@@ -108,7 +108,7 @@ type GkmAlarm struct {
 	Detail    string
 }
 
-// The X-Wing key a member's current RecoveryBind publishes, with the hash of the binding's Ed25519 key, which names
+// The X-Wing key a member's current RecoveryBind publishes, with the binding's signing key hash (§6.9), which names
 // the binding in a RecoveryWrap's path (§10.6, §10.8).
 type GkmRecoveryKey struct {
 	XwingPublicKey   []byte
@@ -124,6 +124,9 @@ type GkmGroupClientArgs struct {
 	Sign GkmSignFunction
 	// The network's keychain.ur under gkm's namespace (§5.9).
 	Secrets SidecarSecrets
+	// The network's root sealed store for private proofs, listing cursors and replay drafts.
+	// A native keychain supplies this by default and determines the storage namespace.
+	Store SidecarStore
 	// The draft MLS engine. Nil for v0 clients, which give every holder a KeyDelivery.
 	Mls MlsEngine
 	// The private key of a ReaderKey this sidecar signed, by its key's digest: GkmUpkeep.ReaderPrivateKey. Nil opens
@@ -174,6 +177,7 @@ type GkmGroupClientArgs struct {
 // One sidecar's group flows. See the file header.
 type GkmGroupClient struct {
 	args       *GkmGroupClientArgs
+	records    gkmClientRecords
 	settings   *GkmSettings
 	clock      Clock
 	log        Logger
@@ -248,7 +252,12 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 	if settings == nil {
 		settings = DefaultGkmSettings()
 	}
+	records, err := newGkmClientRecords(args.NetworkId, args.Store, args.Secrets)
+	if err != nil {
+		return nil, err
+	}
 	return &GkmGroupClient{
+		records:            records,
 		args:               args,
 		settings:           settings,
 		clock:              clockOrReal(args.Clock),
@@ -620,7 +629,7 @@ func decodeGkmHeldGeneration(encoded []byte) (*gkmHeldGeneration, error) {
 	flags := encoded[1]
 	signedByteCount := int(binary.BigEndian.Uint32(encoded[2:6]))
 	rest := encoded[6:]
-	if len(rest) < signedByteCount {
+	if signedByteCount < 0 || len(rest) < signedByteCount {
 		return nil, malformed
 	}
 	generation, err := gkmStoredGeneration(rest[:signedByteCount])
@@ -684,6 +693,10 @@ func (self *GkmGroupClient) newestHeldGeneration(repoId Id) (*gkmHeldGeneration,
 // Keeps a generation. A record already there at g with another commitment is a fork and is never replaced; one with
 // the same commitment gains the key or the poison this one carries, and loses neither.
 func (self *GkmGroupClient) putHeldGeneration(repoId Id, held *gkmHeldGeneration) error {
+	defer lockGkmRepoRecords(repoId)()
+	if err := self.records.checkForgotten(repoId); err != nil {
+		return err
+	}
 	rotate := held.generation.Rotate
 	existing, err := self.heldGeneration(repoId, rotate.GetGeneration())
 	switch {
@@ -843,22 +856,27 @@ func (self *GkmGroupClient) loadGroup(groupId Id) (MlsGroup, error) {
 // gen/<g> of a group, fetched and verified under the identity keys the state admits; ErrGkmKeyMissing when gkm
 // holds none.
 func (self *GkmGroupClient) fetchGeneration(ctx context.Context, state GkmAuthView, repoId Id, groupId Id, generation uint64) (*GkmGeneration, error) {
+	signedBytes, err := self.fetchGenerationBytes(ctx, repoId, groupId, generation)
+	if err != nil {
+		return nil, err
+	}
+	// a re-formed group's ladder names its old group (gkm_reform.go)
+	return self.parseServedGeneration(ctx, state, repoId, groupId, generation, signedBytes)
+}
+
+// Reads gen/<g> as signed, without choosing how to authenticate a re-formed group's ladder.
+func (self *GkmGroupClient) fetchGenerationBytes(ctx context.Context, repoId Id, groupId Id, generation uint64) ([]byte, error) {
 	if generation == 0 {
 		return nil, fmt.Errorf("%w: generation 0", ErrGkmKeyMissing)
 	}
-	reply, err := self.args.Api.Generations(ctx, repoId, groupId, generation-1)
+	reply, err := self.generationPage(ctx, repoId, groupId, generation-1)
 	if err != nil {
 		return nil, err
 	}
 	if len(reply.GetGenerations()) == 0 {
 		return nil, fmt.Errorf("%w: gkm holds no gen/%d", ErrGkmKeyMissing, generation)
 	}
-	signedBytes, err := gkmSignedBytes(reply.GetGenerations()[0])
-	if err != nil {
-		return nil, err
-	}
-	// a re-formed group's ladder names its old group (gkm_reform.go)
-	return self.parseServedGeneration(ctx, state, repoId, groupId, generation, signedBytes)
+	return gkmSignedBytes(reply.GetGenerations()[0])
 }
 
 // A Welcome this device's commit owes its joiners: written to the keychain before the commit is uploaded, so a kill
@@ -1106,16 +1124,16 @@ func (self *GkmGroupClient) repoOfGroup(ctx context.Context, groupId Id) (Id, bo
 		return Id{}, false, nil
 	}
 	for _, repoId := range self.args.ReaderRepoIds() {
-		forms, err := self.args.Api.Forms(ctx, repoId)
+		signed, err := self.serviceForm(ctx, repoId, Id{})
 		if err != nil {
 			if _, refused := GkmErrorOf(err); refused {
 				continue
 			}
 			return Id{}, false, err
 		}
-		if signedForms := forms.GetForms(); 0 < len(signedForms) {
+		if signed != nil {
 			form := &protocol.GroupForm{}
-			if err := proto.Unmarshal(signedForms[len(signedForms)-1].GetBody(), form); err == nil && bytes.Equal(form.GetGroupId(), groupId.Bytes()) {
+			if err := proto.Unmarshal(signed.GetBody(), form); err == nil && bytes.Equal(form.GetGroupId(), groupId.Bytes()) {
 				return repoId, true, nil
 			}
 		}
@@ -1132,19 +1150,18 @@ func (self *GkmGroupClient) isGroupOfRepo(ctx context.Context, repoId Id, groupI
 	} else if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
 		return false, err
 	}
-	forms, err := self.args.Api.Forms(ctx, repoId)
+	signed, err := self.serviceForm(ctx, repoId, Id{})
 	if err != nil {
 		if _, refused := GkmErrorOf(err); refused {
 			return false, nil
 		}
 		return false, err
 	}
-	signedForms := forms.GetForms()
-	if len(signedForms) == 0 {
+	if signed == nil {
 		return false, nil
 	}
 	form := &protocol.GroupForm{}
-	if err := proto.Unmarshal(signedForms[len(signedForms)-1].GetBody(), form); err != nil {
+	if err := proto.Unmarshal(signed.GetBody(), form); err != nil {
 		return false, nil
 	}
 	return bytes.Equal(form.GetGroupId(), groupId.Bytes()), nil
@@ -1610,12 +1627,12 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 		if !agentRepo.Form {
 			continue
 		}
-		reply, err := self.args.Api.Forms(ctx, repoId)
+		signed, err := self.serviceForm(ctx, repoId, Id{})
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if 0 < len(reply.GetForms()) {
+		if signed != nil {
 			// formed already: this device joins by its Welcome
 			continue
 		}

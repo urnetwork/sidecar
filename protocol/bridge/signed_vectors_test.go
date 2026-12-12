@@ -66,8 +66,10 @@ type testDoubleVector struct {
 	Refusal      string `json:"refusal"`
 }
 
-// The SHA-256 of testdata/signed/vectors.json before sig-key added the double statements.
-const testLegacySignedVectorsSha256 = "326f0aea7587a59d7ff952d0928ed0033368d33fad93ed2ee0823a2bd49dd537"
+// The SHA-256 of testdata/signed/vectors.json without its double statements: the file sig-key left, as sig-presence
+// (D-MCP-43) then rewrote its presence-key statements, which now sign their KeyRegister's own proof, and added the
+// refusals of those keys' signatures over anything else. Nothing else in it moved.
+const testLegacySignedVectorsSha256 = "221efc517f4961641cbc0c7f1c196ffdef1e2e4fcd7d88fa391750e71bfca2b7"
 
 // §6.9's signed bytes and their SHA-256.
 type testSignedBytesVector struct {
@@ -336,14 +338,23 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 		p256Public := hex.EncodeToString(publicKey)
 
 		ed25519Signed := testSignEd25519(purpose, signedType, testBody)
-		ecdsaSigned := testSignP256(t, key, purpose, signedType, testBody)
-		assertion := testGoodWebAuthnAssertion(t, purpose, signedType, testBody)
-		webAuthnSigned := assertion.sign(t, key, purpose, signedType, testBody)
+		// A presence key signs alone only its KeyRegister's own proof (D-MCP-43), so its statements are proofs, and the
+		// same keys' signatures over another statement, a decision among them, are refused whatever their bytes.
+		proofPurpose, proofType := testProofPurpose, testProofType
+		ecdsaSigned := testSignP256(t, key, proofPurpose, proofType, testBody)
+		webAuthnSigned := testGoodWebAuthnAssertion(t, proofPurpose, proofType, testBody).
+			sign(t, key, proofPurpose, proofType, testBody)
 		signedFrom := func(origin string) *Signed {
-			originAssertion := testGoodWebAuthnAssertion(t, purpose, signedType, testBody)
+			originAssertion := testGoodWebAuthnAssertion(t, proofPurpose, proofType, testBody)
 			originAssertion.origin = origin
-			return originAssertion.sign(t, key, purpose, signedType, testBody)
+			return originAssertion.sign(t, key, proofPurpose, proofType, testBody)
 		}
+		ecdsaStatement := testSignP256(t, key, purpose, signedType, testBody)
+		webAuthnStatement := testGoodWebAuthnAssertion(t, purpose, signedType, testBody).
+			sign(t, key, purpose, signedType, testBody)
+		decisionType := SignedType_SIGNED_APPROVAL_DECISION
+		webAuthnDecision := testGoodWebAuthnAssertion(t, "approval", decisionType, testBody).
+			sign(t, key, "approval", decisionType, testBody)
 		countersigned := testCountersignedAct(t, testActStatements(3), testEcdsaPresenceCheck(t, key))[0]
 		withAssertion := proto.CloneOf(ed25519Signed)
 		withAssertion.Webauthn = proto.CloneOf(webAuthnSigned.Webauthn)
@@ -356,21 +367,22 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 				ExpectedType: uint32(signedType), Signed: testHexSigned(t, ed25519Signed),
 			},
 			{
-				Name: "ecdsa-p256-sha256", KeyAlg: "ecdsa-p256-sha256", PublicKey: p256Public, Purpose: purpose,
-				ExpectedType: uint32(signedType), Signed: testHexSigned(t, ecdsaSigned),
+				Name: "ecdsa-p256-sha256 over its KeyRegister's own proof", KeyAlg: "ecdsa-p256-sha256",
+				PublicKey: p256Public, Purpose: proofPurpose, ExpectedType: uint32(proofType),
+				Signed: testHexSigned(t, ecdsaSigned),
 			},
 			{
-				Name: "webauthn-es256", KeyAlg: "webauthn-es256", PublicKey: p256Public, Purpose: purpose,
-				ExpectedType: uint32(signedType), Signed: testHexSigned(t, webAuthnSigned),
+				Name: "webauthn-es256 over its KeyRegister's own proof", KeyAlg: "webauthn-es256", PublicKey: p256Public,
+				Purpose: proofPurpose, ExpectedType: uint32(proofType), Signed: testHexSigned(t, webAuthnSigned),
 			},
 			{
 				Name: "webauthn-es256 from the other fixture origin, an android one", KeyAlg: "webauthn-es256",
-				PublicKey: p256Public, Purpose: purpose, ExpectedType: uint32(signedType),
+				PublicKey: p256Public, Purpose: proofPurpose, ExpectedType: uint32(proofType),
 				Signed: testHexSigned(t, signedFrom(testFixtureOrigins(t)[1])),
 			},
 			{
 				Name: "webauthn-es256 from a debug-signed android build", KeyAlg: "webauthn-es256",
-				PublicKey: p256Public, Purpose: purpose, ExpectedType: uint32(signedType),
+				PublicKey: p256Public, Purpose: proofPurpose, ExpectedType: uint32(proofType),
 				Signed: testHexSigned(t, signedFrom(testDebugBuildOrigin())), Refusal: "ErrSignedEvidence",
 			},
 			{
@@ -411,8 +423,28 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 			},
 			{
 				Name: "an es256 assertion as ecdsa-p256-sha256", KeyAlg: "ecdsa-p256-sha256", PublicKey: p256Public,
-				Purpose: purpose, ExpectedType: uint32(signedType), Signed: testHexSigned(t, webAuthnSigned),
+				Purpose: proofPurpose, ExpectedType: uint32(proofType), Signed: testHexSigned(t, webAuthnSigned),
 				Refusal: "ErrSignedEvidence",
+			},
+			{
+				Name:   "ecdsa-p256-sha256 over a statement, which a presence key never signs alone",
+				KeyAlg: "ecdsa-p256-sha256", PublicKey: p256Public, Purpose: purpose, ExpectedType: uint32(signedType),
+				Signed: testHexSigned(t, ecdsaStatement), Refusal: "ErrSignedKey",
+			},
+			{
+				Name:   "webauthn-es256 over a statement, which a presence key never signs alone",
+				KeyAlg: "webauthn-es256", PublicKey: p256Public, Purpose: purpose, ExpectedType: uint32(signedType),
+				Signed: testHexSigned(t, webAuthnStatement), Refusal: "ErrSignedKey",
+			},
+			{
+				Name: "webauthn-es256 over an approval decision, a passkey's approval alone", KeyAlg: "webauthn-es256",
+				PublicKey: p256Public, Purpose: "approval", ExpectedType: uint32(decisionType),
+				Signed: testHexSigned(t, webAuthnDecision), Refusal: "ErrSignedKey",
+			},
+			{
+				Name: "ecdsa-p256-sha256 over a KeyRegister under another purpose", KeyAlg: "ecdsa-p256-sha256",
+				PublicKey: p256Public, Purpose: purpose, ExpectedType: uint32(proofType),
+				Signed: testHexSigned(t, testSignP256(t, key, purpose, proofType, testBody)), Refusal: "ErrSignedKey",
 			},
 		}
 
@@ -771,8 +803,9 @@ func testBuildDoubleVectors(t testing.TB) []*testDoubleVector {
 	}
 }
 
-// The legacy path stays byte-identical: the file without its double statements is the file as it was before them,
-// so the Ed25519, ECDSA and WebAuthn vectors, signatures included, did not move.
+// The legacy path stays byte-identical: the file without its double statements is the file as it was before them, as
+// sig-presence deliberately rewrote it (testLegacySignedVectorsSha256), so no other Ed25519, ECDSA or WebAuthn vector,
+// signatures included, moved.
 func TestSignedVectorsLegacyUnchanged(t *testing.T) {
 	vectors := testReadSignedVectors(t)
 	vectors.Double = nil

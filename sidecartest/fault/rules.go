@@ -44,10 +44,12 @@ import (
 // worlds, on fake clocks of their own, touch no store; FS-45's, FS-47's and FS-61's cases and clauses step
 // their fakes and models a step at a time and pass no barrier, as their file headers say; FS-44's clauses
 // two hosts on one balance and edge killed before its post do the same over the fake Quota; and FS-27's
-// twin, the untainted run keeping its grant, passes none either. FS-27's case and FS-44's case and other
-// clauses pass barriers and run every seed.
+// twin, the untainted run keeping its grant, passes none either. FS-134's key deliveries and restarts run
+// inside their steps. The migration callbacks give the explorer no barrier to order. FS-136's evs clauses
+// (gate_m2_out.go) step the fake Quota and evs's gate the same way. FS-27's case and FS-44's case and
+// other clauses pass barriers and run every seed.
 func exploreOneOrderCases() []string {
-	return []string{"FS-27", "FS-44", "FS-45", "FS-47", "FS-61", "FS-116", "FS-117", "FS-118"}
+	return []string{"FS-27", "FS-44", "FS-45", "FS-47", "FS-61", "FS-116", "FS-117", "FS-118", "FS-134", "FS-136"}
 }
 
 // What CheckRow ran for one case.

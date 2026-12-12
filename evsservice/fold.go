@@ -97,6 +97,8 @@ type EvsFoldRequest struct {
 	// Past it, by this process's clock, the fold issues nothing more and answers ErrEvsFoldDeferred: a page-out's
 	// share of step 7's 5 s. Zero: none.
 	Deadline time.Time
+	// The authenticated arrival that owns the immediate replay fold. Background folds carry no arrival.
+	arrival *protocol.EvsRepoObject
 }
 
 // What one fold did.
@@ -339,6 +341,11 @@ func (self *Folder) Fold(ctx context.Context, request *EvsFoldRequest) (*EvsFold
 // folded_through to head's version by Horizon (§11.7's when row (4)). As a page-out's fold, it never waits for
 // budget and gives up at deadline.
 func (self *Folder) FoldAll(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, head *EvsStoredHead, headReadAt time.Time, deadline time.Time) (*EvsFoldResult, error) {
+	return self.foldAll(ctx, cluster, repoId, refId, head, headReadAt, deadline, nil)
+}
+
+// Folds the exact replay's prior head, while each write can still use that arrival.
+func (self *Folder) foldAll(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, head *EvsStoredHead, headReadAt time.Time, deadline time.Time, arrival *protocol.EvsRepoObject) (*EvsFoldResult, error) {
 	return self.Fold(ctx, &EvsFoldRequest{
 		Cluster:    cluster,
 		RepoId:     repoId,
@@ -349,6 +356,7 @@ func (self *Folder) FoldAll(ctx context.Context, cluster sidecar.BlobCluster, re
 		Rank:       sidecar.WriteP2RankPageOutFold,
 		NoWait:     true,
 		Deadline:   deadline,
+		arrival:    arrival,
 	})
 }
 
@@ -926,7 +934,7 @@ func (self *foldRun) acquire(byteCount int64) (sidecar.WriteGrant, error) {
 
 // §11.13's skip row, as each write issues.
 func (self *foldRun) recheckRepo(ctx context.Context) error {
-	return self.folder.recheckRepo(ctx, self.cluster, self.request.RepoId)
+	return self.folder.recheckFoldRepo(ctx, self.cluster, self.request.RepoId, self.request.arrival)
 }
 
 // An entry's newest event: its newest folded version's commit, its marker's removal or its table's newest delta.

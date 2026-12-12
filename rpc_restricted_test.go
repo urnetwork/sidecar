@@ -91,7 +91,7 @@ func TestRestrictedNoStateJoiner(t *testing.T) {
 	}
 	for _, c := range []struct {
 		from, to *testRpcSide
-	}{{a, b}, {b, a}} {
+	}{{from: a, to: b}, {from: b, to: a}} {
 		peer, ok := c.from.subprotocol.PeerIdentity(Id(c.to.clientId))
 		if !ok || !peer.Restricted {
 			t.Errorf("%s's view: %+v", c.from.sidecarId, peer)
@@ -197,6 +197,14 @@ func TestRestrictedRefusesCallsAndOpensOffItsList(t *testing.T) {
 	_, err = b.subprotocol.OpenStream(t.Context(), Id(a.clientId), &StreamOpenRequest{Target: testStreamTarget})
 	if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_PERMISSION_DENIED {
 		t.Fatalf("an open to a restricted peer: %v", err)
+	}
+
+	// a target nothing listens on answers as one that did not opt in, never RETRY, so the answer tells a restricted
+	// peer nothing of what b listens on
+	_, err = a.subprotocol.OpenStream(t.Context(), Id(b.clientId), &StreamOpenRequest{Target: "examplenet:unlistened"})
+	var unlistened *StreamRejectError
+	if !errors.As(err, &unlistened) || unlistened.Code != protocol.StreamRejectCode_SR_INVALID {
+		t.Fatalf("an open of a target nothing listens on: %v", err)
 	}
 
 	closed := testStreamAccepting(t, b, testStreamTarget)

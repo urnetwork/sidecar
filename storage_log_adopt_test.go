@@ -3,8 +3,6 @@
 package sidecar_test
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"testing"
 
@@ -44,7 +42,7 @@ type configAdoptWitnesses struct {
 	pins          []*bridge.AuthPin
 	ownerDeviceId sidecar.Id
 	phoneId       sidecar.Id
-	phoneKey      ed25519.PublicKey
+	phoneKey      []byte
 }
 
 func newConfigAdoptWitnesses(t *testing.T) configAdoptWitnesses {
@@ -90,16 +88,13 @@ func (self *configAdoptWitnesses) post(t *testing.T, typ bridge.SignedType, body
 	self.pins = append(self.pins, pin)
 }
 
-func (self *configAdoptWitnesses) admit(t *testing.T, memberId sidecar.Id) (sidecar.Id, ed25519.PublicKey) {
+func (self *configAdoptWitnesses) admit(t *testing.T, memberId sidecar.Id) (sidecar.Id, []byte) {
 	t.Helper()
-	key, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	deviceId := sidecar.NewId()
+	key := bridge.TestSigningKey("config adoption " + deviceId.String()).PublicKey()
 	self.post(t, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header: self.world.Header(), NetworkId: self.world.NetworkId().Bytes(), SidecarId: deviceId.Bytes(),
-		IdentityPublicKey: key, IdentityAlg: "ed25519", MemberId: memberId.Bytes(),
+		IdentityPublicKey: key, IdentityAlg: "mldsa65-ed25519", MemberId: memberId.Bytes(),
 	})
 	return deviceId, key
 }

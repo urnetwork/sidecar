@@ -294,6 +294,9 @@ type ConfigLog struct {
 	keptFrom uint64
 	// the rows of the current and previous bases, by rows_sha256
 	baseRows map[[sha256.Size]byte][]byte
+	// A transient keyless verifier for a retained run already indexed on disk.
+	// Its rows source provides private buffers, and the run owns their storage.
+	indexedReplay bool
 	// guards fork, which the follower records while other goroutines read it through Fork
 	stateLock sync.Mutex
 	// once set, every Apply returns it. The follower alone writes it, under stateLock, so its own reads may skip the
@@ -341,20 +344,25 @@ type configRingEntry struct {
 // owner's device is the one config writer. The Genesis's own signature must verify under the key it names (TOFU,
 // §7.9's Anchor); which genesis to trust is the caller's, from an invite's or a bundle's hash (CORE-M2-06).
 func NewConfigLog(settings *ConfigLogSettings, signedGenesis []byte) (*ConfigLog, error) {
-	if settings == nil {
-		settings = DefaultConfigLogSettings()
-	}
 	genesis, err := configParseGenesis(signedGenesis)
 	if err != nil {
 		return nil, err
 	}
+	return newConfigLog(settings, genesis, bridge.GenesisChain(signedGenesis), bytes.Clone(signedGenesis)), nil
+}
+
+// signedGenesis is owned by the log. A private rows-only join can discard the
+// envelope after it has verified Genesis and hashed the exact wire bytes.
+func newConfigLog(settings *ConfigLogSettings, genesis *bridge.Genesis, genesisChain [sha256.Size]byte, signedGenesis []byte) *ConfigLog {
+	if settings == nil {
+		settings = DefaultConfigLogSettings()
+	}
 	networkId, _ := IdFromBytes(genesis.GetNetworkId())
-	genesisChain := bridge.GenesisChain(signedGenesis)
 	self := &ConfigLog{
 		settings:      settings,
 		log:           loggerOrDefault(settings.Log),
 		networkId:     networkId,
-		signedGenesis: bytes.Clone(signedGenesis),
+		signedGenesis: signedGenesis,
 		keptFrom:      1,
 		baseRows:      map[[sha256.Size]byte][]byte{},
 		authFeatures:  AuthFeaturesImplemented(),
@@ -374,18 +382,25 @@ func NewConfigLog(settings *ConfigLogSettings, signedGenesis []byte) (*ConfigLog
 		chains:       [][sha256.Size]byte{genesisChain},
 		chainsFrom:   0,
 		history:      self.history,
+		signingKeys:  configLogSigningKeys(settings),
 	}
+	state.keepSigningKey(genesis.GetOwnerIdentityPublicKey())
 	self.history.reset(state, nil)
 	self.state.Store(state)
-	return self, nil
+	return self
 }
 
-// Parses and checks a Signed Genesis: its type, its ids' sizes and its signature under the key it names.
+// Decodes the complete Signed Genesis before checking its contents.
 func configParseGenesis(signedGenesis []byte) (*bridge.Genesis, error) {
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(signedGenesis, signed); err != nil {
 		return nil, fmt.Errorf("%w: genesis: %w", ErrConfigEntryMalformed, err)
 	}
+	return configVerifyGenesis(signed)
+}
+
+// Checks a Signed Genesis's fields, owner identity signer and signature under the key the body names.
+func configVerifyGenesis(signed *bridge.Signed) (*bridge.Genesis, error) {
 	message, err := ParseConfigStatement(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_GENESIS, signed.GetBody())
 	if err != nil {
 		return nil, fmt.Errorf("%w: genesis: %w", ErrConfigEntryMalformed, err)
@@ -393,11 +408,14 @@ func configParseGenesis(signedGenesis []byte) (*bridge.Genesis, error) {
 	genesis := message.(*bridge.Genesis)
 	if len(genesis.GetNetworkId()) != len(Id{}) || len(genesis.GetConfigRepoId()) != len(Id{}) ||
 		len(genesis.GetOwnerMemberId()) != len(Id{}) || len(genesis.GetOwnerSidecarId()) != len(Id{}) ||
-		!configIdentityKeyValid(genesis.GetOwnerIdentityPublicKey(), "") {
+		!configIdentityKeyValid(genesis.GetOwnerIdentityPublicKey()) {
 		return nil, fmt.Errorf("%w: genesis fields", ErrConfigEntryMalformed)
 	}
+	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) || len(signed.GetKeyId()) != 0 {
+		return nil, fmt.Errorf("%w: genesis identity signer", ErrConfigEntryMalformed)
+	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_GENESIS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		return nil, fmt.Errorf("%w: genesis: %w", ErrConfigEntryMalformed, err)
 	}
 	return genesis, nil
@@ -546,6 +564,13 @@ func (self *ConfigLog) stopAtFork(fork *ConfigForkError) error {
 // when it does not. An error is ErrConfigFork, ErrConfigEntryAhead or ErrConfigEntryMalformed, and leaves the state
 // as it was.
 func (self *ConfigLog) Apply(entryBytes []byte, rowsSource ConfigRowsSource) (ConfigVerdict, error) {
+	return self.applyEntry(nil, entryBytes, rowsSource)
+}
+
+// A replay supplying a decoded entry transfers its own verbatim bytes
+// with it. A private join supplies no raw envelope. Public Apply supplies
+// only the caller's bytes and must copy them before retention.
+func (self *ConfigLog) applyEntry(entry *bridge.AuthEntry, entryBytes []byte, rowsSource ConfigRowsSource) (ConfigVerdict, error) {
 	barrierKey := self.networkId.String()
 	testHookBarrier("config.apply.before", barrierKey)
 	defer testHookBarrier("config.apply.after", barrierKey)
@@ -553,9 +578,12 @@ func (self *ConfigLog) Apply(entryBytes []byte, rowsSource ConfigRowsSource) (Co
 	if fork := self.stopped(); fork != nil {
 		return ConfigVerdict{}, fork
 	}
-	entry := &bridge.AuthEntry{}
-	if err := proto.Unmarshal(entryBytes, entry); err != nil {
-		return ConfigVerdict{}, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
+	owned := entry != nil
+	if entry == nil {
+		entry = &bridge.AuthEntry{}
+		if err := proto.Unmarshal(entryBytes, entry); err != nil {
+			return ConfigVerdict{}, fmt.Errorf("%w: %w", ErrConfigEntryMalformed, err)
+		}
 	}
 	if !bytes.Equal(entry.GetNetworkId(), self.networkId.Bytes()) {
 		return ConfigVerdict{}, fmt.Errorf("%w: another network's entry", ErrConfigEntryMalformed)
@@ -578,7 +606,10 @@ func (self *ConfigLog) Apply(entryBytes []byte, rowsSource ConfigRowsSource) (Co
 	}
 
 	var next *ConfigState
-	kept := &configKeptEntry{n: entry.GetN(), chain: chain, entry: entry, entryBytes: bytes.Clone(entryBytes), verdictHeld: true}
+	if !owned {
+		entryBytes = bytes.Clone(entryBytes)
+	}
+	kept := &configKeptEntry{n: entry.GetN(), chain: chain, entry: entry, entryBytes: entryBytes, verdictHeld: true}
 	kept.verdict = ConfigVerdict{Pin: &bridge.AuthPin{Version: entry.GetN(), Chain: bytes.Clone(chain[:])}, Kind: entry.GetKind()}
 	switch entry.GetKind() {
 	case bridge.AuthEntryKindBase:
@@ -766,10 +797,11 @@ func (self *ConfigState) verifySigner(signed *bridge.Signed, purpose string, sig
 		if identityKey == nil {
 			return ConfigSigner{}, fmt.Errorf("%w: no sidecar admitted with this id", ErrConfigSigner)
 		}
-		if row := self.sidecars[sidecarId]; row != nil && !configIdentityKeyValid(identityKey, row.GetIdentityAlg()) {
+		genesisDevice := bytes.Equal(signed.GetSignerId(), self.genesis.GetOwnerSidecarId())
+		if row := self.sidecars[sidecarId]; row != nil && !configIdentityRowAlgValid(row, genesisDevice) {
 			return ConfigSigner{}, fmt.Errorf("%w: identity algorithm %q", ErrConfigSigner, row.GetIdentityAlg())
 		}
-		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, identityKey); err != nil {
 			return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigSigner, err)
 		}
 		return ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: sidecarId}, nil

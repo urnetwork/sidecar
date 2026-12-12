@@ -499,6 +499,22 @@ func TestAllowRouteAnswersByTheRoutesTheCompileHoldsInForce(t *testing.T) {
 			t.Errorf("the engine routes to %s", refused.label)
 		}
 	}
+	oldBridge := engine.NewBridgeRouteRefusals()
+	oldBridge(2, []Id{net.peer.sidecarId}, false)
+	engine.InstallRoutes(served)
+	oldBridge(1, nil, false)
+	if allows(home, desktop) {
+		t.Error("a reinstalled route or an older result lifted the local refusal")
+	}
+	newBridge := engine.NewBridgeRouteRefusals()
+	oldBridge(3, nil, false)
+	if allows(home, desktop) {
+		t.Error("the previous bridge lifted the local refusal")
+	}
+	newBridge(1, nil, false)
+	if !allows(home, desktop) {
+		t.Error("the new bridge did not restore the compiled route")
+	}
 	engine.InstallRoutes(nil)
 	if allows(home, desktop) {
 		t.Error("with the routes cleared the engine routes to a prefix")
