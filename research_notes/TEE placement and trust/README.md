@@ -50,17 +50,18 @@ This folder holds both halves. The trust claim is tested in this file, policy.md
 
 ### Paper notes for this research (in factury's research/papers)
 
-- **The trust researcher's:** `badram-2024.md`, `battering-ram-2025.md`, `wiretap-2025.md`, `tee-fail-ddr5-interposition-2025.md`, `ddrop-2026.md`, `mind-the-gap-proof-of-cloud-2026.md`, `amd-sev-snp-primer-2026.md`, `amd-sev-snp-whitepaper-2020.md`, `intel-tdx-whitepaper-2020.md`.
+- **The trust researcher's:** `badram-2025.md`, `battering-ram-2025.md`, `wiretap-2025.md`, `teefail-2026.md`, `ddrop-2026.md`, `mind-the-gap-proof-of-cloud-2026.md`, `amd-sev-snp-primer-2026.md`, `amd-sev-snp-whitepaper-2020.md`, `intel-tdx-whitepaper-2020.md`.
 - **Shared:** `rezabek-proof-of-cloud-2025.md`, which the economics research wrote first and the trust research extended, so there is one note per paper. The economics research's notes are named in placement-and-policy.md.
-- **The GPU agent's:** `gu-blueprint-bootstrap-bridge-gpu-cc-2026.md`, `zhou-openpcc-2026.md`, `song-cross-gpu-host-memory-timing-2026.md`, `wang-cpu-gpu-tee-survey-2026.md`, `kostal-tdx-cgpu-ear-profile-2026.md`, `nvidia-hopper-cc-whitepaper-2023.md`, `nvidia-secure-ai-whitepaper-2025.md`. It also extended `zhu-hopper-confidential-computing-2024.md`.
+- **The GPU agent's:** `gu-gpu-confidential-computing-2507.02770.md`, `zhou-openpcc-2026.md`, `song-cross-gpu-host-memory-timing-2026.md`, `wang-cpu-gpu-tee-survey-2026.md`, `kostal-tdx-cgpu-ear-profile-2026.md`, `nvidia-hopper-cc-whitepaper-2023.md`, `nvidia-secure-ai-whitepaper-2025.md`. It also extended `zhu-hopper-confidential-computing-2024.md`.
 - **The side-channel agent's:** `stackwarp-2026.md`, `tdxray-2026.md`, `mior-2026.md`, `aspbreaker-2026.md`, `whisper-leak-2025.md`, `heckler-2024.md`, `cachewarp-2024.md`, `llm-keylogging-2024.md`.
+- **Filed with the entry:** `remote-timing-attacks-llm-inference-2410.17175.md` (quoted in §4.3.1 and D-TEE-15's reasons) and `milan-root-vcek-seed-2605.12990.md` (quoted in the report), written when the notes were filed, with every quote checked against the PDF.
 
 **Licenses that allow a copy in factury:**
 - DDRop (CC BY 4.0);
 - Proof of Cloud (CC BY-SA 4.0);
 - Mior (CC BY 4.0);
 - Whisper Leak (CC0);
-- WireTap (CC BY-NC-SA 4.0, non-commercial only: the owner's call).
+- WireTap (CC BY-NC-SA 4.0, non-commercial only): link only.
 
 Every other note says to link only.
 

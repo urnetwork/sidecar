@@ -75,7 +75,7 @@ No mechanism was found on Hopper or Blackwell in the bounce-buffer modes.
 - The GPU evidence was genuine and fresh. "We note that this TDX VM honestly performs the CC attestation process on the cloud server, returning the results to us" (p. 12, footnote 2). The authors add that "a provider could multiplex a single H100 to provide attestations for hundreds of instances" (p. 12).
 - The site puts it plainly: "Although Nvidia CC provides remotely verifiable attestation quotes, they are not bound to the identity of a specific CVM or even the CPU running it", and "As TEE.fail does not directly attack any Nvidia CC elements, there are no mitigations from the Nvidia CC side" (tee.fail, FAQ).
 - The authors told NVIDIA in June 2025 (p. 3). No NVIDIA statement was found.
-- The factury note is `tee-fail-ddr5-interposition-2025.md`, written by another researcher.
+- The factury note is `teefail-2026.md`, written by another researcher.
 
 ### 2.2 Bounce buffers: what the host still sees, and what they cost
 
@@ -245,8 +245,8 @@ NVIDIA code and bulletins:
 - NVIDIA developer forums: "Cryptographic binding between NVIDIA GPU attestation and actual CUDA execution context" (opened 2026-10-05; last post 2026-11-03), https://forums.developer.nvidia.com/t/cryptographic-binding-between-nvidia-gpu-attestation-and-actual-cuda-execution-context/385119; "RIM Bundle Not Found on H200 Attestation" (2026-09-08), https://forums.developer.nvidia.com/t/rim-bundle-not-found-on-h200-attestation/382686
 
 Papers and drafts (factury notes in factury's research/papers):
-- Z. Gu et al., "Blueprint, Bootstrap, and Bridge: A Security Look at NVIDIA GPU Confidential Computing", MLSys 2026, arXiv 2507.02770v2 (2026-04-17); v1 (2025-07-03) was titled "NVIDIA GPU Confidential Computing Demystified". CC BY 4.0. Note: `gu-blueprint-bootstrap-bridge-gpu-cc-2026.md`.
-- J. Chuang et al., "TEE.fail: Breaking Trusted Execution Environments via DDR5 Memory Bus Interposition", IEEE S&P 2026; PDF dated 2025-10-26. https://tee.fail/files/paper.pdf and https://tee.fail/. Note by another researcher: `tee-fail-ddr5-interposition-2025.md`.
+- Z. Gu et al., "Blueprint, Bootstrap, and Bridge: A Security Look at NVIDIA GPU Confidential Computing", MLSys 2026, arXiv 2507.02770v2 (2026-04-17); v1 (2025-07-03) was titled "NVIDIA GPU Confidential Computing Demystified". CC BY 4.0. Note: `gu-gpu-confidential-computing-2507.02770.md`.
+- J. Chuang et al., "TEE.fail: Breaking Trusted Execution Environments via DDR5 Memory Bus Interposition", IEEE S&P 2026; PDF dated 2025-10-26. https://tee.fail/files/paper.pdf and https://tee.fail/. Note by another researcher: `teefail-2026.md`.
 - J. Zhu et al., "Confidential Computing on NVIDIA Hopper GPUs: A Performance Benchmark Study", arXiv 2409.03992v4 (2024-11-05). Note by another researcher, extended: `zhu-hopper-confidential-computing-2024.md`.
 - H. Zhou et al., "OpenPCC: Open and Confidential LLM Serving on Commodity TEEs", arXiv 2606.11145v1 (2026-06-09). CC BY-NC-ND 4.0. Note: `zhou-openpcc-2026.md`.
 - W. Song et al., "A Footprint-Sensitive Cross-GPU Timing Channel Through the Shared Host Memory Subsystem", arXiv 2611.27115v1 (2026-11-20). CC BY 4.0. Note: `song-cross-gpu-host-memory-timing-2026.md`.
