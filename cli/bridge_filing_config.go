@@ -88,10 +88,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
 		Grants: engine,
 		States: func() (sidecar.ApprovalStates, error) {
-			if follower.Client() != client || client.Fork() != nil {
-				return nil, sidecar.ErrApprovalNoState
-			}
-			return sidecar.NewConfigApprovalStates(client.State(), false, follower.AclLocal())
+			return follower.ApprovalStates(client)
 		},
 		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
 		Auto: urBridgeAutoApprover(running),
