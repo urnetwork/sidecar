@@ -9,6 +9,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"testing"
