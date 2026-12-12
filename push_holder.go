@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A holder lane of the push feed (§6.8's Local stores, §9.9's hints stream; D-PROTO-24): a Community device takes
 // its store's hints from the holder over evs/store's kind 2 stream (storage_hints.go's dialer), not from api, and
 // each holder's stream feeds the client's one machine (push_state.go) through a lane of its own:

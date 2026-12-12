@@ -93,6 +93,12 @@ type SidecarStorageState struct {
 	PairingPending bool
 }
 
+// The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
+const (
+	StorageGraceKindLapse  = "lapse"
+	StorageGraceKindChosen = "chosen"
+)
+
 // §5.4's modes.
 const (
 	StorageModeHosted  StorageMode = "hosted"
