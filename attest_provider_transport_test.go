@@ -120,15 +120,19 @@ func TestComputePolicyTeeTransportValidatesSignedDescriptor(t *testing.T) {
 	testAttestWantFormatRefusal(t, "model id spanning segments", bytes.Replace(withTransport, anchor, replacement, 1))
 }
 
+// A sitting that has enabled transport can sign a replacement and reissue the verified policy.
 func TestPolicyBuilderPreservesTeeTransport(t *testing.T) {
-	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
-	legacy := testAttestBuildFirst(t, builder)
+	guarded, keys, clock := newTestAttestBuilder(t, false, testAttestNow)
+	legacy := testAttestBuildFirst(t, guarded)
 	provider := legacy.Policy.Provider("teetest")
 	if provider == nil || provider.Transport != nil || bytes.Contains(legacy.Document, []byte(`"transport"`)) {
 		t.Fatal("legacy builder output changed")
 	}
 	withTransport := *provider
 	withTransport.Transport = testComputePolicyTeeTransport()
+	settings := DefaultComputePolicyBuildSettings()
+	settings.TeeTransportSignable = true
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, Clock: clock})
 	build, err := builder.Build(&ComputePolicyBuildArgs{
 		Previous: legacy.Policy,
 		Changes:  &ComputePolicyChangeSet{Providers: []*ComputePolicyProvider{&withTransport}},
@@ -140,6 +144,9 @@ func TestPolicyBuilderPreservesTeeTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document)
+	if _, err := guarded.Verify(build.Document, signature, testAttestCertificateOf(t, keys.policy)); err != nil {
+		t.Fatalf("the signing gate prevented verification of a valid signature: %v", err)
+	}
 	verified, err := keys.verifier(false).Verify(build.Document, signature, testAttestNow)
 	if err != nil {
 		t.Fatal(err)
@@ -155,5 +162,68 @@ func TestPolicyBuilderPreservesTeeTransport(t *testing.T) {
 	reissuedProvider := reissued.Policy.Provider("teetest")
 	if reissuedProvider == nil || !reflect.DeepEqual(reissuedProvider.Transport, withTransport.Transport) {
 		t.Fatal("policy reissue did not keep the transport")
+	}
+}
+
+// The default applies to the complete policy, including a later provider and a transport kept from a prior sitting.
+func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
+	changes := testAttestReleaseChanges()
+	provider := changes.Providers[0]
+	provider.Transport = testComputePolicyTeeTransport()
+	earlier := &ComputePolicyProvider{
+		Id:      "teeearlier",
+		Cpus:    provider.Cpus,
+		Schemes: provider.Schemes,
+		Label:   provider.Label,
+	}
+	changes.Providers = []*ComputePolicyProvider{earlier, provider}
+	release := testAttestProductionRelease("FixtureOnlyAlias")
+	release.ApprovedIdentities = append(release.ApprovedIdentities, earlier.Id)
+	for _, staging := range []bool{false, true} {
+		args := &ComputePolicyBuilderArgs{Staging: staging, Clock: newTestAttestClock(testAttestNow), ProductionRelease: release}
+		guarded := NewComputePolicyBuilder(args)
+		wantRefusal := func(step string, err error) {
+			t.Helper()
+			testAttestWantBuildRefused(t, step, err, errComputePolicyBuildTeeTransport)
+			if err == nil || !strings.Contains(err.Error(), "provider "+provider.Id+" ") {
+				t.Errorf("%s %s omitted the provider carrying transport: %v", guarded.Namespace(), step, err)
+			}
+		}
+		first := &ComputePolicyBuildArgs{Changes: changes}
+		refused, err := guarded.Build(first)
+		wantRefusal("build", err)
+		if refused != nil {
+			t.Fatal("the default builder returned a policy carrying transport")
+		}
+
+		args.Settings = DefaultComputePolicyBuildSettings()
+		args.Settings.TeeTransportSignable = true
+		enabled := NewComputePolicyBuilder(args)
+		built, err := enabled.Build(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := enabled.CheckSignable(built.Document); err != nil {
+			t.Fatal(err)
+		}
+		signable, err := guarded.CheckSignable(built.Document)
+		wantRefusal("sign", err)
+		if signable != nil {
+			t.Fatal("the default signer accepted a document built elsewhere")
+		}
+		_, err = guarded.Build(&ComputePolicyBuildArgs{Previous: built.Policy})
+		wantRefusal("reissue", err)
+
+		// Replacing the provider without its descriptor makes the policy readable again.
+		restored, err := guarded.Build(&ComputePolicyBuildArgs{
+			Previous: built.Policy,
+			Changes:  &ComputePolicyChangeSet{Providers: testAttestReleaseChanges().Providers},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := guarded.CheckSignable(restored.Document); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
