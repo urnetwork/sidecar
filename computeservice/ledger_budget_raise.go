@@ -22,11 +22,17 @@
 // the projection, and the answer is the stored row (ComputeBudgetRaiseAnswer), which a repeat under the key answers
 // again: the device's effect lookup (§16.3's table, sidecar/compute_budget_raise.go).
 //
+// On Community (QD-1544, question storage-plan-compute-budget-raise; D-CACL-9) the route answers 403 approval_refused,
+// reason community, before anything is parsed or written: the broker reads no budget there, so a raise has nothing to
+// lift and no projection's rule to spend under, and a person raises a budget in the network's compute block, which its
+// devices bind on alone. Pro and Team raise as above.
+//
 // Refusals: 400 invalid for a body, action or key that does not read; 403 approval_refused, its reason the spend
-// check's code or subject, for decisions that do not spend or a subject no raise lifts, writing nothing; 409 spent once
-// every use is taken; 503 unavailable for a store or state that did not answer, the device's retry completing what
-// committed. A raise approved once and retried adds nothing (§16.3's trap). Nothing here reads or logs the decisions'
-// summaries, which no Signed carries, or anything sealed; the service log notes the approval's id alone.
+// check's code, subject or community, for decisions that do not spend, a subject no raise lifts or a Community
+// network, writing nothing; 409 spent once every use is taken; 503 unavailable for a store or state that did not
+// answer, the device's retry completing what committed. A raise approved once and retried adds nothing (§16.3's trap).
+// Nothing here reads or logs the decisions' summaries, which no Signed carries, or anything sealed; the service log
+// notes the approval's id alone.
 
 package computeservice
 
@@ -58,15 +64,30 @@ const computeBudgetRaiseActionVersion = 5
 const (
 	// The raise names another sidecar or a member of the network, whose budgets no kind 21 lifts.
 	computeBudgetRaiseReasonSubject = "subject"
+	// The network is Community's, whose budgets the broker does not read: its devices' compute block raises them
+	// (QD-1544).
+	computeBudgetRaiseReasonCommunity = "community"
 )
 
-// Kind 21's check before its handler: the caller's verified state must be loaded, since the spend check judges on it.
-// The rest of the gate runs in the handler, in the effect's own transaction (approval_kinds.go).
+// Kind 21's check before its handler: a Community caller is refused (the file header), and otherwise the caller's
+// verified state must be loaded, since the spend check judges on it. The rest of the gate runs in the handler, in the
+// effect's own transaction (approval_kinds.go).
 func computeBudgetRaiseAdmit(request *ComputeRequest) *ComputeRefusal {
+	if refusal := computeBudgetRaiseCommunity(request.Caller); refusal != nil {
+		return refusal
+	}
 	if request.Caller == nil || request.Caller.Snapshot == nil || request.Caller.Snapshot.Config == nil {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	return nil
+}
+
+// The refusal of a Community caller's raise (QD-1544), nil for any other caller.
+func computeBudgetRaiseCommunity(caller *ComputeCaller) *ComputeRefusal {
+	if caller == nil || !caller.Community {
+		return nil
+	}
+	return &ComputeRefusal{Code: ComputeRefusalApprovalRefused, Reason: computeBudgetRaiseReasonCommunity}
 }
 
 // A request the route parsed: the decisions and the action, the approval, the effect key's column and the raise.
@@ -206,6 +227,15 @@ func computeBudgetRaiseAnswerOf(raise *model.ComputeBudgetRaise) *protocol.Compu
 
 // The route's handler (see the file header).
 func computeBudgetRaiseHandler(request *ComputeRequest) {
+	// the gate refused already; a gate of a test's that admits a Community caller still reaches no spend check
+	if refusal := computeBudgetRaiseCommunity(request.Caller); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
+	if request.Caller == nil || request.Caller.Snapshot == nil || request.Caller.Snapshot.Config == nil {
+		request.Unavailable()
+		return
+	}
 	ledger := request.Engine().Settings().Broker.ledger()
 	body := &protocol.ComputeBudgetRaiseRequest{}
 	if !request.ReadMessage(body) {

@@ -11,6 +11,13 @@
 // Every answer of the state is three-valued, and only an answer of the state allows: a network whose state is not
 // loaded answers 503, never an allow.
 //
+// On Community (D-CACL-9; owner decision 816) api holds no authorization log, policy or projection of the network, so
+// the state holds none for the broker to read. A caller there is the token's sidecar client of the network as the
+// exchange issued it, counting to the network's one member, its owner (ComputeCaller.Community): the broker reads no
+// role, tag, budget, floor or provider list, and enforces the balance, holds, rates and §16.5's default budgets and
+// ceilings by sidecar and agent id, while the network's compute block binds on its devices alone. Pro and Team keep
+// the projection and every check.
+//
 // Beside the caller, the broker reads §16.6's authorization features from the same state: a network whose newest
 // base turns on a feature this release does not implement is held, 503 upgrade_required, until the broker updates.
 //
@@ -93,6 +100,11 @@ type ComputeCaller struct {
 	// The verified state the caller was read from, for the areas' own reads of the projection; nil from a state that
 	// keeps none, which an area reading it answers as unknown.
 	Snapshot *sidecar.AclGateSnapshot
+	// The network keeps its log in a local store, Community's (D-CACL-9): the caller is the token's sidecar client of
+	// the network, MemberId is the network's one member, its owner, whom every charge counts to, and nothing else is
+	// read: no role, tag, consent or capability, and no Snapshot. An area applies §16.5's defaults where it would read
+	// the projection.
+	Community bool
 }
 
 // Whether the caller is a tagged sidecar.
@@ -100,16 +112,17 @@ func (self *ComputeCaller) Tagged() bool {
 	return 0 < len(self.TagIds)
 }
 
-// The newest verified authorization state the broker holds, per network. Safe for concurrent use. CheckRevocation
-// may do I/O, under ctx; the others answer from memory, so they may run on every request.
+// The newest verified authorization state the broker holds, per network. Safe for concurrent use. Where Community
+// storage is enabled, the broker confirms that the current tier agrees with the cached state before allowing.
 type ComputeAuthState interface {
 	// nil when no rev/ object voids the token's client, sidecar or member; ErrComputeTokenRevoked when one does; any
 	// other error when the broker cannot tell, which answers 503.
 	CheckRevocation(ctx context.Context, principal *sidecar.Principal) error
 	// The caller when the newest verified state holds the token's ur_sidecar_id as an admitted, unrevoked sidecar of
-	// the token's network in standing: not parked, suspended or past its not_after. Denied otherwise.
+	// the token's network in standing: not parked, suspended or past its not_after. Denied otherwise. On Community, a
+	// Community caller for a token naming a sidecar (the file header).
 	Caller(principal *sidecar.Principal) (*ComputeCaller, ComputeAuthAnswer)
-	// The authorization features the network's newest verified base turns on.
+	// The authorization features the network's newest verified base turns on; none on Community, which has no base.
 	Features(networkId sidecar.Id) (ComputeAuthFeatures, ComputeAuthAnswer)
 }
 

@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // A migration's record (§11.13.1's resume row): migrate/<migration_id>.json in the mover's sealed store, the whole
 // SidecarMigration with each repo's step, written by a Commit that swaps the file in at once after every step and
 // before the next starts, so a kill or a power loss leaves the record at the last step done. Every step it names runs
@@ -65,6 +67,7 @@ func (self *StorageMigrationEngine) load() error {
 	return nil
 }
 
+// Loads one migration record from the engine's sealed directory.
 func (self *StorageMigrationEngine) readRecord(name string) (*SidecarMigration, error) {
 	reader, err := self.args.Store.Open(name)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -92,7 +95,7 @@ func (self *StorageMigrationEngine) readRecord(name string) (*SidecarMigration, 
 // A record's bound: far above any network's repos' steps, far below the working set.
 const storageMigrateRecordMaxByteCount = 1024 * 1024
 
-// Writes migration's record, then keeps it as the engine's.
+// Writes migration's record, then keeps it as the engine's and tells Changed.
 func (self *StorageMigrationEngine) save(migration *SidecarMigration) error {
 	data, err := json.Marshal(migration)
 	if err != nil {
@@ -113,7 +116,10 @@ func (self *StorageMigrationEngine) save(migration *SidecarMigration) error {
 		return err
 	}
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	self.byId[migration.MigrationId] = migration.clone()
+	self.stateLock.Unlock()
+	if changed := self.args.Changed; changed != nil {
+		changed()
+	}
 	return nil
 }

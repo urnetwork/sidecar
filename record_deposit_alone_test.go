@@ -257,7 +257,7 @@ func TestRecordDepositBatchParseStreamsAnEntryAlone(t *testing.T) {
 	writer := Id(bytes.Repeat([]byte{0x33}, 16))
 	logId := Id(bytes.Repeat([]byte{0x44}, 16))
 	privateKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount))
-	publicKey := privateKey.Public().(ed25519.PublicKey)
+	publicKey := testIdentityPublicKey(privateKey)
 	var batch *Blob
 	var entryDigest [sha256.Size]byte
 	var entryByteCount int64
@@ -519,9 +519,9 @@ func newTestRecordIngestWorld(t *testing.T, textByteCount int) *testRecordIngest
 		ingesterKey: ingesterKey,
 	}
 	world.auth = &testRecordDepositAuth{
-		fuzzRecordAuth: &fuzzRecordAuth{pin: pin, writerId: world.ingesterId, logId: world.logId, publicKey: ingesterKey.Public().(ed25519.PublicKey)},
+		fuzzRecordAuth: &fuzzRecordAuth{pin: pin, writerId: world.ingesterId, logId: world.logId, publicKey: testIdentityPublicKey(ingesterKey)},
 		depositorId:    depositorId,
-		depositorKey:   depositorKey.Public().(ed25519.PublicKey),
+		depositorKey:   testIdentityPublicKey(depositorKey),
 	}
 	store := evsTestDiskStore(t)
 	var batch *Blob
@@ -565,7 +565,7 @@ func (self *testRecordIngestWorld) record(t *testing.T, store SidecarStore) *Sid
 	t.Helper()
 	record, err := NewSidecarRecord(&SidecarRecordArgs{
 		SidecarId:         self.ingesterId,
-		IdentityPublicKey: self.ingesterKey.Public().(ed25519.PublicKey),
+		IdentityPublicKey: testIdentityPublicKey(self.ingesterKey),
 		Store:             store,
 		Sign:              testRecordSigner(self.ingesterId, self.ingesterKey),
 		Streams:           self.streams,

@@ -246,12 +246,13 @@ func newFsKeysBudgetWorld(t *testing.T) *fsKeysBudgetWorld {
 	}
 	t.Cleanup(engine.Close)
 	world.engine = engine
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	world.writer = &fsKeysBudgetDevice{sidecarId: sidecar.NewId(), privateKey: privateKey}
-	world.state.identityKeys[world.writer.sidecarId] = publicKey
+	// the writer's identity key, the double key of privateKey's seed that its sign signs with (owner decision 821)
+	world.state.identityKeys[world.writer.sidecarId] = IdentityPublicKeyOf(privateKey)
 	world.reader = sidecar.NewId()
 	readerSigned, _, err := sidecar.NewGkmReaderKey(world.reader, clock.Now(), clock.Now().Add(6*24*time.Hour), world.writer.sign)
 	if err != nil {

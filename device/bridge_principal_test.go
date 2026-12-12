@@ -56,6 +56,7 @@ func principalTestSign(t *testing.T, delegation *bridge.WindowDelegation, key *b
 		SignerId:  delegation.GetSubjectSidecarId(),
 		Signature: key.Sign(bridge.SignedPurposeWindowDelegation, signedType, body),
 		Type:      uint32(signedType),
+		PublicKey: key.PublicKey(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +74,7 @@ func principalTestSigned(t *testing.T, delegation *bridge.WindowDelegation) []by
 			SignerId:  delegation.GetSubjectSidecarId(),
 			Signature: key.Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
+			PublicKey: key.PublicKey(),
 		}, nil
 	}, nil)
 	if err != nil {
@@ -397,9 +399,10 @@ func TestResolveEgressRechecksThePrincipalPerFlow(t *testing.T) {
 	}
 }
 
-// The seam key of a test seed (protocol/bridge's signing seam): a switch track changes this line, not each test's key.
+// The seam key of a test seed (protocol/bridge's signing seam): the double key of the seed, its signatures
+// deterministic.
 func principalSeamKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
+	key, err := bridge.TestSigningKeyFromSeed(seed)
 	if err != nil {
 		panic(err)
 	}

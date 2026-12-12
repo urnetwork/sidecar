@@ -497,9 +497,13 @@ func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() err
 	// the first of the exchange's invalid_scope answers to this call, zero while none came
 	var scopeRefusedAt time.Time
 	for attempt := 0; ; attempt += 1 {
+		if err := self.checkQueuedSend(ctx); err != nil {
+			return err
+		}
 		err := call()
 		if err == nil || ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) ||
-			errors.Is(err, errEvsRawBodyUnread) || errors.Is(err, ErrEvsHolderOffline) {
+			errors.Is(err, errEvsRawBodyUnread) || errors.Is(err, ErrEvsHolderOffline) ||
+			errors.Is(err, errEvsQueueStoreChanged) {
 			return err
 		}
 		if self.settings.PushRetryCount <= attempt {

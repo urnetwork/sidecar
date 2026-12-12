@@ -31,7 +31,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,6 +174,209 @@ func TestEvsQueueResolvesAnOnlineTrysAttempt(t *testing.T) {
 	_ = client
 }
 
+// The first online FILE POST observes the complete durable journal. A kill before recording its reply resolves
+// from the verified history without another statement POST.
+func TestEvsQueueJournalsFirstOnlineFileBeforePosting(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "seed.txt", []byte("seed"))
+	const effectKey = "online-file"
+	client := writer.test.client
+	transport := writer.holder.next
+	var queueId Id
+	postCount := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			return transport.RoundTrip(request)
+		}
+		postCount += 1
+		entry, ok, err := client.QueueLookup(effectKey)
+		if err != nil || !ok || entry.State != EvsQueueWaiting {
+			t.Fatalf("first POST had no durable effect record: %+v, %v, %v", entry, ok, err)
+		}
+		queueId = entry.QueueId
+		if count := client.QueueCount(); count != 0 {
+			t.Fatalf("foreground attempt reported as waiting: %d", count)
+		}
+		store, err := client.writeQueue().store()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(request.Body)
+		request.Body.Close()
+		message := &protocol.EvsPushRequest{}
+		if err != nil || proto.Unmarshal(body, message) != nil {
+			t.Fatalf("first push body: %v", err)
+		}
+		statement, err := ParseEvsStatement(message.GetStatement())
+		if err != nil {
+			t.Fatal(err)
+		}
+		pushId, err := IdFromBytes(statement.Push.GetPushId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix := evsQueueFileAttemptName(queueId, pushId)
+		requests, err := evsCacheReadJson[evsQueueFileRequests](store, prefix+"requests")
+		if err != nil || requests == nil || requests.Push == nil {
+			t.Fatalf("exact request journal before POST: %+v, %v", requests, err)
+		}
+		reader, err := store.Open(requests.Push.name(prefix + "push-"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(saved, body) {
+			t.Fatal("journaled body differs from first POST")
+		}
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		return transport.RoundTrip(request)
+	})
+	client.writeQueue().killAt = func(point string) error {
+		if point == "online.after-post" {
+			return errEvsQueueTestKill
+		}
+		return nil
+	}
+	write := func(args *EvsWriteArgs) { args.EffectKey = effectKey }
+	_, err := writer.writeWith(t, "online.txt", []byte("committed"), write)
+	if !errors.Is(err, errEvsQueueKilled) || postCount != 1 {
+		t.Fatalf("lost result after first POST: %v, %d posts", err, postCount)
+	}
+	writer.restart(t)
+	if _, err := writer.writeWith(t, "online.txt", []byte("committed"), write); !errors.Is(err, ErrEvsQueueEffectExists) {
+		t.Fatalf("effect retry attempted another write: %v", err)
+	}
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, queueId)
+	if postCount != 1 {
+		t.Fatalf("history recovery sent %d POSTs", postCount)
+	}
+}
+
+// A new Genesis at the same holder cannot claim an unresolved foreground request.
+func TestEvsQueueKeepsAnOnlineAttemptAtItsOriginalStore(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	client.writeQueue().killAt = func(point string) error {
+		if point == "sent" {
+			return errEvsQueueTestKill
+		}
+		return nil
+	}
+	_, err := writer.writeWith(t, "online.txt", []byte("waiting"), func(args *EvsWriteArgs) {
+		args.EffectKey = "at original store"
+	})
+	if !errors.Is(err, errEvsQueueKilled) || writer.holder.pushCount() != 0 {
+		t.Fatalf("first POST went past the kill: %v", err)
+	}
+	writer.restart(t)
+	writer.holder.genesis = [32]byte{2}
+	writer.hold(t)
+	client = writer.test.client
+	if err := client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) {
+		t.Fatalf("a different Genesis could resolve the first store's attempt: %v", err)
+	}
+	entry, ok, err := client.QueueLookup("at original store")
+	if err != nil || !ok || entry.State != EvsQueueWaiting || writer.holder.pushCount() != 0 {
+		t.Fatalf("the first store's request was not kept: %+v, %v, %v", entry, ok, err)
+	}
+}
+
+// A restarted depositor can ask only about the exact request it posted, even if its reply was lost.
+func TestEvsQueueJournalsAndReplaysTheFirstOnlineDeposit(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+		Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	const effectKey = "online-deposit"
+	var originalRequest []byte
+	var queueId Id
+	posts, uploads := 0, 0
+	handler := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPut {
+			record := requirePreparedQueueEffect(t, client, effectKey, EvsQueueKindDeposit)
+			queueId = record.QueueId
+			uploads += 1
+			writer.server.serveSegment(response, request)
+			return
+		}
+		posts += 1
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if posts == 1 {
+			entry, ok, err := client.QueueLookup(effectKey)
+			if err != nil || !ok || entry.State != EvsQueueWaiting || entry.Kind != EvsQueueKindDeposit {
+				t.Fatalf("the deposit reached the holder before its journal: %+v, %v, %v", entry, ok, err)
+			}
+			if queueId != entry.QueueId {
+				t.Fatal("the first POST used a different work item from the segment PUT")
+			}
+			store, err := client.writeQueue().store()
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries, err := store.List(evsQueueWaitingPrefix)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("deposit queue before POST: %v, %v", entries, err)
+			}
+			record, err := client.writeQueue().readRecord(store, entries[0].Name)
+			if err != nil || record.Deposit == nil || !bytes.Equal(record.Deposit.Request, body) {
+				t.Fatalf("journaled deposit bytes differ from first POST: %v", err)
+			}
+			originalRequest = body
+		} else if !bytes.Equal(originalRequest, body) {
+			t.Fatal("a restart prepared another deposit")
+		}
+		reply, err := proto.Marshal(&protocol.EvsPushReply{Version: 1, DepositHead: &protocol.EvsDepositHead{
+			Version: 1, Chain: evsTestBytes("queue deposit head", 32),
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := response.Write(reply); err != nil {
+			t.Fatal(err)
+		}
+	})
+	writer.holder.next = &evsTestTransport{handler: handler}
+	client.writeQueue().killAt = func(point string) error {
+		if point == "online.after-post" {
+			return errEvsQueueTestKill
+		}
+		return nil
+	}
+	body := []byte("accepted exactly once")
+	_, err = writer.repo.Deposit(t.Context(), &EvsDepositArgs{
+		Body: bytes.NewReader(body), Size: int64(len(body)), EffectKey: effectKey,
+	})
+	if !errors.Is(err, errEvsQueueKilled) || posts != 1 || uploads != 1 {
+		t.Fatalf("lost deposit result: %v, %d POSTs, %d uploads", err, posts, uploads)
+	}
+	writer.restart(t)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry := writer.entry(t, queueId)
+	if entry.State != EvsQueueCommitted || entry.EntryId == (EvsToken{}) || posts != 2 || uploads != 1 {
+		t.Fatalf("replayed deposit: %+v, %d POSTs, %d uploads", entry, posts, uploads)
+	}
+}
+
 // A kill after an attempt was kept SENT and before its first POST: the restarted D cannot tell whether it reached the
 // holder, so the change stays pending, the round stopping, until the statement's own bound and JournalResolveMargin
 // pass with the head read showing no such push; then it is planned again under a new push id and commits once, the
@@ -206,20 +411,10 @@ func TestEvsQueueResolvesAKilledAttemptOnce(t *testing.T) {
 	if writer.postedStatementCount() != posted {
 		t.Fatal("a statement was posted before the kill")
 	}
-	kept := func() *evsQueueRecord {
-		queue := writer.test.client.writeQueue()
-		queue.lock.Lock()
-		defer queue.lock.Unlock()
-		store, err := queue.store()
-		if err != nil {
-			t.Fatal(err)
-		}
-		record, err := queue.readRecord(store, evsQueueWaitingName(1))
-		if err != nil || len(record.Attempts) != 1 || record.Failures != 0 {
-			t.Fatalf("the record after the kill: %+v, %v", record, err)
-		}
-		return record
-	}()
+	kept, err := writer.test.client.writeQueue().oldest(nil)
+	if err != nil || kept == nil || len(kept.Attempts) != 1 || kept.Failures != 0 {
+		t.Fatalf("the record after the kill: %+v, %v", kept, err)
+	}
 	killedPushId := kept.Attempts[0].PushId
 
 	writer.restart(t)
@@ -264,7 +459,7 @@ func TestEvsQueueRecoversAFinishedOutcomeBeforeDelivery(t *testing.T) {
 	secondId := writer.queue(t, "finish/ready.txt", secondContent, 2, nil)
 
 	queue := writer.test.client.writeQueue()
-	record, err := queue.oldest()
+	record, err := queue.oldest(nil)
 	if err != nil || record == nil || record.QueueId != firstId {
 		t.Fatalf("the first change: %+v, %v", record, err)
 	}
@@ -392,6 +587,7 @@ func TestEvsQueueRevocationsGoFirst(t *testing.T) {
 	writer.holder.goAway()
 	queueId := writer.queue(t, "first/a.txt", []byte("a"), 1, nil)
 	writer.holder.comeBack()
+	checksBeforeRound := len(order)
 	writer.server.stateLock.Lock()
 	writer.server.onPush = func(statement *EvsStatement) {
 		order = append(order, "push")
@@ -400,15 +596,20 @@ func TestEvsQueueRevocationsGoFirst(t *testing.T) {
 	if err := client.DeliverQueue(context.Background()); !errors.Is(err, errEvsQueueFirst) || !errors.Is(err, ErrSidecarActPending) {
 		t.Fatalf("a round while a revocation is pending: %v", err)
 	}
-	if client.QueueCount() != 1 || len(order) != 1 {
+	if client.QueueCount() != 1 || len(order) != checksBeforeRound+1 {
 		t.Fatalf("the round sent %v", order)
 	}
 	pending = false
 	if err := client.DeliverQueue(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(order) != "[first first push]" {
+	if len(order) < 3 || order[len(order)-1] != "push" {
 		t.Fatalf("the order %v", order)
+	}
+	for _, step := range order[:len(order)-1] {
+		if step != "first" {
+			t.Fatalf("the order %v", order)
+		}
 	}
 	writer.requireCommittedOnceInOrder(t, queueId)
 }
@@ -615,7 +816,7 @@ func TestEvsQueueWaitingChecksItsContent(t *testing.T) {
 	if err != nil || len(waiting) != 2 || waiting[0].QueueId != ids[0] || waiting[1].QueueId != ids[1] {
 		t.Fatalf("the waiting list: %d, %v", len(waiting), err)
 	}
-	record, err := client.writeQueue().oldest()
+	record, err := client.writeQueue().oldest(nil)
 	if err != nil || record.QueueId != ids[0] {
 		t.Fatalf("the oldest: %v", err)
 	}
@@ -711,4 +912,674 @@ func TestEvsQueueOtherActAwayAnswersHolderOffline(t *testing.T) {
 	if err := world.sidecar.postQueuedRevocations(context.Background()); err != nil {
 		t.Fatalf("QueueFirst with nothing pending: %v", err)
 	}
+}
+
+// A foreground send already has a sequence number. It owns that sequence while its response is in flight.
+func TestEvsQueueOrdersALaterWriteBehindForegroundSent(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "ordered.txt", []byte("seed"))
+	client := writer.test.client
+	transport := writer.holder.next
+	var firstId, secondId Id
+	fenced := false
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") && !fenced {
+			fenced = true
+			entry, ok, err := client.QueueLookup("first-foreground")
+			if err != nil || !ok {
+				t.Fatalf("first journal record: %+v, %v, %v", entry, ok, err)
+			}
+			firstId = entry.QueueId
+			secondId = writer.queue(t, "ordered.txt", []byte("two"), 1, func(args *EvsWriteArgs) {
+				args.IfQueued = &firstId
+			})
+			if err := client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueOnline) {
+				t.Fatalf("delivery overtook the foreground send: %v", err)
+			}
+		}
+		return transport.RoundTrip(request)
+	})
+	if _, err := writer.writeWith(t, "ordered.txt", []byte("one"), func(args *EvsWriteArgs) {
+		args.EffectKey = "first-foreground"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, firstId, secondId)
+	writer.requireRead(t, "ordered.txt", []byte("two"))
+}
+
+// The selected source only dispatches records from its Genesis. Old records stay available to status and effect lookup.
+func TestEvsQueueDeliversPastAHeldStoreOrLegacyRecord(t *testing.T) {
+	for _, name := range []string{"other-genesis", "legacy"} {
+		t.Run(name, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			writer.commit(t, "same.txt", []byte("seed"))
+			writer.holder.goAway()
+			oldId := writer.queue(t, "same.txt", []byte("parked"), 1, nil)
+			if name == "legacy" {
+				queue := writer.test.client.writeQueue()
+				record, err := queue.oldest(nil)
+				if err != nil || record == nil {
+					t.Fatalf("old record: %+v, %v", record, err)
+				}
+				store, err := queue.store()
+				if err != nil {
+					t.Fatal(err)
+				}
+				record.Source = nil
+				if err := queue.writeRecord(store, record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writer.restart(t)
+			writer.holder.genesis = [32]byte{2}
+			writer.hold(t)
+			writer.holder.goAway()
+			if _, err := writer.writeWith(t, "same.txt", []byte("wrong base"), func(args *EvsWriteArgs) {
+				args.IfQueued = &oldId
+			}); !evsQueueConflictOf(err) {
+				t.Fatalf("a previously selected source supplied the base: %v", err)
+			}
+			newId := writer.queue(t, "same.txt", []byte("selected"), 2, nil)
+			writer.holder.comeBack()
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			writer.requireCommitted(t, newId)
+			if entry := writer.entry(t, oldId); entry.State != EvsQueueWaiting {
+				t.Fatalf("the parked record changed: %+v", entry)
+			}
+			writer.requireRead(t, "same.txt", []byte("selected"))
+		})
+	}
+}
+
+// A revocation can be added while a request is in flight. Recheck it before the next mutation attempt.
+func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "retry.txt", []byte("seed"))
+	client := writer.test.client
+	client.settings.PushRetryCount = 2
+	client.settings.ReadRetryWait = 0
+	const effectKey = "foreground retry while revoked"
+	pending := false
+	client.args.QueueFirst = func(context.Context) error {
+		if pending {
+			return ErrSidecarActPending
+		}
+		return nil
+	}
+	transport := writer.holder.next
+	posts := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			return transport.RoundTrip(request)
+		}
+		posts++
+		pending = true
+		refusal, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_WAIT})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Body.Close()
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(refusal)),
+		}, nil
+	})
+	id := writer.queue(t, "retry.txt", []byte("awaits revocation"), 1, func(args *EvsWriteArgs) {
+		args.EffectKey = effectKey
+	})
+	if posts != 1 {
+		t.Fatalf("a retry passed the pending revocation: %d POSTs", posts)
+	}
+	if entry, ok, err := client.QueueLookup(effectKey); err != nil || !ok || entry.QueueId != id || entry.State != EvsQueueWaiting {
+		t.Fatalf("durable attempt after revocation: %+v, %v, %v", entry, ok, err)
+	}
+	if err := client.DeliverQueue(t.Context()); !errors.Is(err, ErrSidecarActPending) || posts != 1 {
+		t.Fatalf("background delivery with revocation: %v, %d POSTs", err, posts)
+	}
+}
+
+// A MOVING refusal proves the first send did not apply. If the move aborts, retry its exact request at the source.
+func TestEvsQueueReplaysTheSameFileRequestAfterAnAbortedMove(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "seed.txt", []byte("seed"))
+	transport := writer.holder.next
+	var first []byte
+	posts := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			return transport.RoundTrip(request)
+		}
+		data, err := io.ReadAll(request.Body)
+		request.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		posts++
+		if posts == 1 {
+			first = data
+			refusal, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVING})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &http.Response{
+				StatusCode: http.StatusConflict, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(refusal)),
+			}, nil
+		}
+		if !bytes.Equal(first, data) {
+			t.Fatal("the source received a different statement or request after the abort")
+		}
+		request.Body = io.NopCloser(bytes.NewReader(data))
+		return transport.RoundTrip(request)
+	})
+	queueId := writer.queue(t, "cutover.txt", []byte("same request after abort"), 1, nil)
+	writer.restart(t)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 2 {
+		t.Fatalf("source POSTs across the aborted move: %d", posts)
+	}
+	writer.requireCommittedOnceInOrder(t, queueId)
+}
+
+// A crash before the seal leaves the signed statement, every PART body and the seal-only slots durable.
+func TestEvsQueueRetainsMultipartSlotsBeforeTheFirstPart(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	signer := newEvsTestSigner("multipart journal")
+	plan := evsTestSlotPlan(t, signer, "multipart journal", 1025, 2)
+	built, _ := evsTestBuildAndCheck(t, signer, plan)
+	slotBytes := bytes.Clone(built.SlotBodies)
+	if len(built.Parts) < 2 || len(slotBytes) == 0 {
+		t.Fatal("multipart fixture has no parts or seal-only slots")
+	}
+	attempt := &evsPushAttempt{
+		pushId: plan.PushId, built: built, refMode: plan.RefMode, scope: evsScopeWrite,
+		partReceipts: make([][]*protocol.EvsUploadReceipt, len(built.Parts)),
+		partStaged:   make([][]byte, len(built.Parts)),
+	}
+	queue := client.writeQueue()
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := &evsQueueRecord{QueueId: NewId()}
+	if err := queue.keepFileRequests(store, record, attempt); err != nil {
+		t.Fatal(err)
+	}
+	prefix := evsQueueFileAttemptName(record.QueueId, attempt.pushId)
+	requests, err := evsCacheReadJson[evsQueueFileRequests](store, prefix+"requests")
+	if err != nil || requests == nil || len(requests.PartSizes) != len(built.Parts) {
+		t.Fatalf("multipart request manifest: %+v, %v", requests, err)
+	}
+	client.settings.PartConcurrency = 1
+	var partBodies [][]byte
+	var sealBody []byte
+	interrupted := errors.New("parts stopped before sealing")
+	killed := false
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		// A canceled PART can still reach the transport after the first one fails.
+		if err := request.Context().Err(); err != nil {
+			request.Body.Close()
+			return nil, err
+		}
+		data, err := io.ReadAll(request.Body)
+		request.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := &protocol.EvsPushReply{}
+		if strings.HasSuffix(request.URL.Path, "/push") {
+			sealBody = data
+			reply.Version = 8
+		} else if !killed {
+			template, err := evsQueueSealTemplate(store, prefix, requests.SealTemplate, built.Statement.Bytes)
+			if err != nil || !bytes.Equal(template.GetSlotBodies(), slotBytes) {
+				t.Fatalf("seal-only slots before first PART: %v", err)
+			}
+			killed = true
+			return nil, interrupted
+		} else {
+			partBodies = append(partBodies, data)
+			reply.Place = &protocol.EvsPlace{Minute: 100, Seq: uint32(len(partBodies)), Length: uint32(len(data))}
+		}
+		encoded, err := proto.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(encoded))}, nil
+	})
+	ctx, endpoint := client.http.withQueueEndpoint(t.Context())
+	source, err := client.queueSource(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Source = &source
+	repo := client.Repo(plan.RepoId)
+	retryCount := client.settings.PushRetryCount
+	client.settings.PushRetryCount = 0
+	_, err = repo.sendParts(ctx, attempt)
+	client.settings.PushRetryCount = retryCount
+	if !errors.Is(err, interrupted) {
+		t.Fatalf("initial part interrupted: %v", err)
+	}
+	if seal, err := evsCacheReadJson[evsQueueWireFile](store, prefix+"seal"); err != nil || seal != nil {
+		t.Fatalf("seal journal before parts completed: %+v, %v", seal, err)
+	}
+	stmt := built.Statement
+	expectedParts := len(built.Parts)
+	built.Close()
+	writer.restart(t)
+	client = writer.test.client
+	client.settings.PartConcurrency = 1
+	ctx, _ = client.http.withQueueEndpoint(t.Context())
+	store, err = client.writeQueue().store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err = evsCacheReadJson[evsQueueFileRequests](store, prefix+"requests")
+	if err != nil || requests == nil {
+		t.Fatalf("multipart manifest after restart: %+v, %v", requests, err)
+	}
+	reply, err := client.Repo(plan.RepoId).replayFileParts(ctx, store, prefix, stmt, requests, nil)
+	if err != nil || reply.GetVersion() != 8 || len(partBodies) != expectedParts {
+		t.Fatalf("replayed multipart push: %v, %v, %d parts", reply, err, len(partBodies))
+	}
+	for index, data := range partBodies {
+		reader, err := store.Open(evsQueuePartName(prefix, index))
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := io.ReadAll(reader)
+		reader.Close()
+		if err != nil || !bytes.Equal(data, saved) {
+			t.Fatalf("part %d changed after restart: %v", index, err)
+		}
+	}
+	seal := &protocol.EvsPushRequest{}
+	if err := proto.Unmarshal(sealBody, seal); err != nil || !bytes.Equal(seal.GetStatement(), stmt.Bytes) ||
+		!bytes.Equal(seal.GetSlotBodies(), slotBytes) || len(seal.GetPartPlaces()) != expectedParts {
+		t.Fatalf("replayed seal lost the statement, slots or places: %v", err)
+	}
+}
+
+// A first POST may commit before its reply is lost. A later retry can be refused by a pre-handler guard.
+func TestEvsQueueKeepsAnAmbiguousAttemptAfterALaterRefusal(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	client.settings.PushRetryCount = 1
+	writer.holder.goAway()
+	queueId := writer.queue(t, "uncertain.txt", []byte("committed before a lost reply"), 1, nil)
+	writer.holder.comeBack()
+	transport := writer.holder.next
+	posts := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			return transport.RoundTrip(request)
+		}
+		posts++
+		if posts == 1 {
+			response, err := transport.RoundTrip(request)
+			if err != nil || response.StatusCode != http.StatusOK {
+				t.Fatalf("first push: %v, %v", response, err)
+			}
+			response.Body.Close()
+			return nil, errEvsQueueTestLost
+		}
+		request.Body.Close()
+		encoded, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(encoded)),
+		}, nil
+	})
+	err := client.DeliverQueue(t.Context())
+	var unsettled *evsUnsettledPushError
+	if !errors.As(err, &unsettled) || posts != 2 {
+		t.Fatalf("delivery with a lost reply and later refusal: %v, %d POSTs", err, posts)
+	}
+	record, err := client.writeQueue().oldest(nil)
+	if err != nil || record == nil || len(record.Attempts) != 1 {
+		t.Fatalf("unsettled attempt after a later refusal: %+v, %v", record, err)
+	}
+	original := record.Attempts[0].PushId
+	writer.restart(t)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry := writer.requireCommitted(t, queueId)
+	if entry.PushId == nil || *entry.PushId != original || posts != 2 {
+		t.Fatalf("resolved original commit: %+v, %d POSTs", entry, posts)
+	}
+}
+
+// A source-qualified read pin still supplies the queued base after its inline content is evicted.
+func TestEvsQueueKeepsVerifiedReadBaseAfterInlineEviction(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	const path = "inline.txt"
+	if _, err := phone.write(t, path, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	// Read on the device that will queue the edit. requireRead uses a fresh reader.
+	content, first, err := evsReadOfflineTestRead(t.Context(), writer.test, writer.world.repoId, &EvsReadArgs{Path: path})
+	if err != nil || first == nil || first.Version == 0 || string(content) != "first" {
+		t.Fatalf("writer's initial read: %q, %+v, %v", content, first, err)
+	}
+	client := writer.test.client
+	store, err := client.mirrorCache().repoStore(writer.world.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inline, err := store.List(evsCacheInlineDirectory); err != nil || len(inline) == 0 {
+		t.Fatalf("cached inline records: %v, %v", inline, err)
+	}
+	if err := client.SetCacheCap(1); err != nil {
+		t.Fatal(err)
+	}
+	if inline, err := store.List(evsCacheInlineDirectory); err != nil || len(inline) != 0 {
+		t.Fatalf("inline records after eviction: %v, %v", inline, err)
+	}
+	writer.holder.goAway()
+	id := writer.queue(t, path, []byte("stale edit"), 1, nil)
+	record, err := client.writeQueue().oldest(nil)
+	if err != nil || record == nil || len(record.Writes) != 1 ||
+		record.Writes[0].IfVersion == nil || *record.Writes[0].IfVersion != first.Version {
+		t.Fatalf("saved source-qualified base: %+v, %v", record, err)
+	}
+	if _, err := phone.write(t, path, []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.comeBack()
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if entry := writer.entry(t, id); entry.State != EvsQueueConflict {
+		t.Fatalf("write based on the evicted version: %+v", entry)
+	}
+	writer.requireRead(t, path, []byte("second"))
+}
+
+// A complete queue record, with durable content and its effect index, exists before its first segment reaches EVS.
+func requirePreparedQueueEffect(t *testing.T, client *EvsClient, effectKey string, kind EvsQueueKind) *evsQueueRecord {
+	t.Helper()
+	entry, ok, err := client.QueueLookup(effectKey)
+	if err != nil || !ok || entry.State != EvsQueueWaiting || entry.Kind != kind {
+		t.Fatalf("first upload had no prepared queue effect: %+v, %v, %v", entry, ok, err)
+	}
+	queue := client.writeQueue()
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := evsCacheReadJson[evsQueueEffectNote](store, queue.effectName(effectKey))
+	if err != nil || note == nil {
+		t.Fatalf("queue effect at first upload: %+v, %v", note, err)
+	}
+	record, err := queue.readRecord(store, evsQueueWaitingName(note.Seq))
+	if err != nil || record.Filling || record.QueueId != entry.QueueId || record.Source == nil ||
+		len(record.Attempts) != 0 || record.Deposit != nil {
+		t.Fatalf("queue record at first upload: %+v, %v", record, err)
+	}
+	content := record.Body
+	if kind == EvsQueueKindFile {
+		content = record.Writes[0].Content
+	}
+	if content == nil {
+		t.Fatal("prepared operation has no durable content")
+	}
+	if err := queue.checkContent(record.RepoId, record.QueueId, content); err != nil {
+		t.Fatalf("prepared content at first upload: %v", err)
+	}
+	return record
+}
+
+func TestEvsQueuePreparesFileBeforeFirstSegmentAndRecoversAfterRestart(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	const effectKey = "dies during first segment"
+	var queueId Id
+	transport := writer.holder.next
+	uploads := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method == http.MethodPut {
+			uploads++
+			if uploads == 1 {
+				record := requirePreparedQueueEffect(t, client, effectKey, EvsQueueKindFile)
+				queueId = record.QueueId
+				if record.Writes[0].IfVersion == nil || *record.Writes[0].IfVersion != 0 {
+					t.Fatalf("prepared file lacks its absent base: %+v", record.Writes[0])
+				}
+				request.Body.Close()
+				return nil, errEvsQueueKilled
+			}
+		}
+		return transport.RoundTrip(request)
+	})
+	path, content := "segment.bin", evsTestContent("first segment", 70*1024)
+	retryCount := client.settings.PushRetryCount
+	client.settings.PushRetryCount = 0
+	_, err := writer.writeWith(t, path, content, func(args *EvsWriteArgs) {
+		args.EffectKey = effectKey
+	})
+	client.settings.PushRetryCount = retryCount
+	if !errors.Is(err, errEvsQueueKilled) || uploads != 1 || writer.postedStatementCount() != 0 {
+		t.Fatalf("interrupted first segment: %v, %d uploads, %d statements", err, uploads, writer.postedStatementCount())
+	}
+	writer.restart(t)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, queueId)
+	writer.requireRead(t, path, content)
+}
+
+// A definitive refusal clears that deposit attempt, even when its replacement cannot reach the holder yet.
+func TestEvsQueueRebuildsADefinitivelyRefusedDepositAfterRestart(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+		Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	var first []byte
+	posts := 0
+	writer.holder.next = &evsTestTransport{handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPut {
+			writer.server.serveSegment(response, request)
+			return
+		}
+		message := &protocol.EvsPushRequest{}
+		body, err := io.ReadAll(request.Body)
+		if err != nil || proto.Unmarshal(body, message) != nil {
+			t.Fatalf("deposit request: %v", err)
+		}
+		statement, err := ParseEvsStatementFormat2(message.GetStatement())
+		if err != nil {
+			t.Fatal(err)
+		}
+		posts++
+		var reply proto.Message
+		var status int
+		if posts == 1 {
+			first = bytes.Clone(statement.Push.GetPushId())
+			writer.holder.goAway()
+			status = http.StatusConflict
+			reply = &protocol.EvsRefusalReply{
+				PushId: first, Code: protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE,
+				DepositHead: &protocol.EvsDepositHead{Version: 1, Chain: evsTestBytes("refusing deposit head", 32)},
+			}
+		} else {
+			if bytes.Equal(statement.Push.GetPushId(), first) || statement.Push.GetBaseVersion() != 1 {
+				t.Fatalf("replacement deposit did not build on the refusal's head: %v", statement.Push)
+			}
+			status = http.StatusOK
+			reply = &protocol.EvsPushReply{Version: 2, DepositHead: &protocol.EvsDepositHead{
+				Version: 2, Chain: evsTestBytes("accepted deposit head", 32),
+			}}
+		}
+		encoded, err := proto.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.WriteHeader(status)
+		response.Write(encoded)
+	})}
+	body := []byte("retry after a definitive refusal")
+	result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{
+		Body: bytes.NewReader(body), Size: int64(len(body)),
+	})
+	if err != nil || result == nil || result.Queued == nil || posts != 1 {
+		t.Fatalf("the interrupted replacement was not queued: %+v, %v, %d posts", result, err, posts)
+	}
+	id := result.Queued.QueueId
+	writer.restart(t)
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry := writer.requireCommitted(t, id)
+	if posts != 2 || entry.CommitVersion != 2 {
+		t.Fatalf("the replacement deposit did not commit once: %+v, %d posts", entry, posts)
+	}
+}
+
+func TestEvsQueueKeepsDepositHeadsAtTheirOriginalGenesis(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	first, err := client.queueSource(client.http.currentEndpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refId := EvsDepositRefId(writer.world.repoId, client.args.Identity().SidecarId)
+	head := &protocol.EvsDepositHead{Version: 3, Chain: evsTestBytes("first deposit head", 32)}
+	if err := writer.repo.keepDepositHeadAt(&first, refId, head); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.genesis = [32]byte{2}
+	other, err := client.queueSource(client.http.currentEndpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cached, err := writer.repo.depositHeadAt(&other, refId); err != nil || cached.GetVersion() != 0 {
+		t.Fatalf("the other Genesis inherited a deposit head: %v, %v", cached, err)
+	}
+	writer.restart(t)
+	if cached, err := writer.repo.depositHeadAt(&first, refId); err != nil || !proto.Equal(cached, head) {
+		t.Fatalf("original deposit head after restart: %v, %v", cached, err)
+	}
+}
+
+// A deposit cannot pass a FILE already waiting at the holder, and a FILE behind that deposit must wait through a
+// pending revocation and restart. Check push IDs on the wire because FILE and deposit use different ref histories.
+func TestEvsQueueOrdersFileAndDepositAcrossRestart(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.test.client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("ordered deposit group"), Generation: 1,
+		Commitment: evsTestBytes("ordered deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	var posted []Id
+	writer.holder.next = &evsTestTransport{handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			writer.server.ServeHTTP(response, request)
+			return
+		}
+		data, err := io.ReadAll(request.Body)
+		message := &protocol.EvsPushRequest{}
+		if err != nil || proto.Unmarshal(data, message) != nil {
+			t.Fatalf("read push: %v", err)
+		}
+		statement, err := ParseEvsStatement(message.GetStatement())
+		if errors.Is(err, ErrEvsFormatUnsupported) {
+			statement, err = ParseEvsStatementFormat2(message.GetStatement())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		posted = append(posted, Id(statement.Push.GetPushId()))
+		if statement.Push.GetRefKind() != uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT) {
+			request.Body = io.NopCloser(bytes.NewReader(data))
+			writer.server.ServeHTTP(response, request)
+			return
+		}
+		signer := writer.world.signer.sidecarId
+		refId := EvsDepositRefId(repoId, signer)
+		if !bytes.Equal(statement.Push.GetRefId(), refId[:]) || !bytes.Equal(statement.Push.GetSignerSidecarId(), signer[:]) {
+			t.Fatal("unexpected depositor or ref")
+		}
+		if err := statement.Verify(writer.world.config.IdentityKey(signer)); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := proto.Marshal(&protocol.EvsPushReply{Version: 1, DepositHead: &protocol.EvsDepositHead{
+			Version: 1, Chain: evsTestBytes("ordered deposit head", 32),
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := response.Write(reply); err != nil {
+			t.Fatal(err)
+		}
+	})}
+	writer.holder.goAway()
+	first := writer.queue(t, "ordered.txt", []byte("first"), 1, nil)
+	writer.holder.comeBack()
+	body := []byte("second")
+	deposit, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || deposit == nil || deposit.Queued == nil || deposit.Queued.Count != 2 {
+		t.Fatalf("deposit behind the waiting file: %+v, %v", deposit, err)
+	}
+	second := deposit.Queued.QueueId
+	third := writer.queue(t, "ordered.txt", []byte("third"), 3, func(args *EvsWriteArgs) {
+		args.IfQueued = &first
+	})
+	writer.restart(t)
+	waiting, err := writer.test.client.QueueWaiting(true)
+	if err != nil || len(waiting) != 3 || waiting[0].QueueId != first || waiting[1].QueueId != second ||
+		waiting[2].QueueId != third || waiting[1].Kind != EvsQueueKindDeposit || len(posted) != 0 {
+		t.Fatalf("durable order before delivery: %+v, %v, posts %v", waiting, err, posted)
+	}
+	writer.test.client.args.QueueFirst = func(context.Context) error {
+		if len(posted) != 0 {
+			return ErrSidecarActPending
+		}
+		return nil
+	}
+	if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueFirst) || !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("delivery with a revocation after the first file: %v", err)
+	}
+	if len(posted) != 1 || posted[0] != *writer.requireCommitted(t, first).PushId ||
+		writer.entry(t, second).State != EvsQueueWaiting || writer.entry(t, third).State != EvsQueueWaiting {
+		t.Fatalf("a later change passed the revocation: %v", posted)
+	}
+	writer.restart(t)
+	writer.test.client.args.QueueFirst = func(context.Context) error { return nil }
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry := writer.requireCommitted(t, second)
+	if entry.EntryId == (EvsToken{}) || len(posted) != 3 || posted[1] != *entry.PushId ||
+		posted[2] != *writer.requireCommitted(t, third).PushId || writer.test.client.QueueCount() != 0 {
+		t.Fatalf("delivery order across refs: %+v, posts %v", entry, posted)
+	}
+	writer.requireCommittedOnceInOrder(t, first, third)
+	writer.requireRead(t, "ordered.txt", []byte("third"))
 }

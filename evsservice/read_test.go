@@ -677,6 +677,71 @@ func TestRefsListsCommittedHeads(t *testing.T) {
 	}
 }
 
+func TestRefsMigrationPagesAdvancePastPlaceholders(t *testing.T) {
+	fixture := newPushFixture(t, func(settings *EvsSettings) { settings.RefsListPageCount = 1 })
+	token := fixture.token(fixture.check.signerId, "r")
+	fixture.commitOne(protocol.EvsRefMode_EVS_REF_FILE, "a")
+	repoId := fixture.check.repoId
+	placeholder := sidecar.Id{}
+	raw, err := proto.Marshal(&protocol.EvsHead{Fence: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, HeadKey(repoId, placeholder), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	request := func(after string) (*protocol.EvsRefsReply, string) {
+		t.Helper()
+		before := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpList)
+		recorder := fixture.call(token, http.MethodGet, "/refs?refs_after="+after+"&limit=2", nil)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("inventory: %d (%s)", recorder.Code, refusalOf(t, recorder).GetCode())
+		}
+		if got := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpList) - before; got != 1 {
+			t.Fatalf("one page made %d LIST calls", got)
+		}
+		reply := &protocol.EvsRefsReply{}
+		if err := proto.Unmarshal(recorder.Body.Bytes(), reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply, recorder.Header().Get(sidecar.EvsMigrationRefsNextHeader)
+	}
+	first, next := request("")
+	if len(first.GetRefs()) != 0 || first.GetAll() || next != sidecar.EvsKeyId(placeholder) {
+		t.Fatalf("placeholder page: %v, next %q", first, next)
+	}
+	second, next := request(next)
+	held, err := fixture.engine.heads.ReadCluster(fixture.ctx, fixture.cluster, repoId, fixture.check.refId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &protocol.EvsHeadSummary{RefId: fixture.check.refId.Bytes(), Version: held.Version(), Chain: held.Head.GetChain()}
+	if second.GetFormat() != 1 || second.GetAll() || len(second.GetRefs()) != 1 ||
+		!proto.Equal(second.GetRefs()[0], want) || next != sidecar.EvsMigrationRefsEnd {
+		t.Fatalf("last inventory page: %v, next %q", second, next)
+	}
+	for _, path := range []string{
+		"/refs?refs_after=bad",
+		"/refs?refs_after=%zz",
+		"/refs?refs_after=%zz&limit=1",
+		"/refs?refs_after=;limit=1",
+		"/refs?refs_after=&refs_after=%zz",
+		"/refs?refs_after=&refs_after=",
+		"/refs?refs_after=&limit=%zz",
+		"/refs?refs_after=&limit=1&limit=1",
+		"/refs?limit=1",
+		"/refs?refs_after=&limit=0",
+		"/refs?refs_after=&limit=129",
+		"/refs?refs_after=&moved_after=0",
+	} {
+		before := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpList)
+		requireRefusal(t, fixture.call(token, http.MethodGet, path, nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		if fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpList) != before {
+			t.Fatalf("%s listed heads before refusing a malformed page", path)
+		}
+	}
+}
+
 // GET .../log pages statements from since, at most LogReplyStatementCount an answer, next_version 0 at the head.
 func TestLogPagesStatements(t *testing.T) {
 	fixture := newPushFixture(t, func(settings *EvsSettings) { settings.LogReplyStatementCount = 2 })
@@ -684,8 +749,9 @@ func TestLogPagesStatements(t *testing.T) {
 	for _, label := range []string{"a", "b", "c"} {
 		fixture.commitOne(protocol.EvsRefMode_EVS_REF_FILE, label)
 	}
-	page := func(since uint64) *protocol.EvsLogReply {
-		recorder := fixture.call(token, http.MethodGet, "/log?ref="+sidecar.EvsKeyId(fixture.check.refId)+"&since="+strconv.FormatUint(since, 10), nil)
+	path := "/log?ref=" + sidecar.EvsKeyId(fixture.check.refId)
+	page := func(since uint64, query string) *protocol.EvsLogReply {
+		recorder := fixture.call(token, http.MethodGet, path+"&since="+strconv.FormatUint(since, 10)+query, nil)
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("log: %d", recorder.Code)
 		}
@@ -695,11 +761,11 @@ func TestLogPagesStatements(t *testing.T) {
 		}
 		return reply
 	}
-	first := page(1)
+	first := page(1, "")
 	if len(first.GetStatements()) != 2 || first.GetStatements()[0].GetVersion() != 1 || first.GetNextVersion() != 3 {
 		t.Fatalf("page 1: %v", first)
 	}
-	second := page(3)
+	second := page(3, "")
 	if len(second.GetStatements()) != 1 || second.GetStatements()[0].GetVersion() != 3 || second.GetNextVersion() != 0 {
 		t.Fatalf("page 2: %v", second)
 	}
@@ -715,10 +781,27 @@ func TestLogPagesStatements(t *testing.T) {
 	if !bytes.Equal(chain[:], fixture.head().Head.GetChain()) {
 		t.Fatal("the log's statements do not chain to the head")
 	}
-	if empty := page(4); len(empty.GetStatements()) != 0 || empty.GetNextVersion() != 0 {
+	if empty := page(4, ""); len(empty.GetStatements()) != 0 || empty.GetNextVersion() != 0 {
 		t.Fatalf("past the head: %v", empty)
 	}
-	requireRefusal(t, fixture.call(token, http.MethodGet, "/log?ref="+sidecar.EvsKeyId(fixture.check.refId)+"&since=0", nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	if limited := page(1, "&limit=1"); len(limited.GetStatements()) != 1 || limited.GetNextVersion() != 2 {
+		t.Fatalf("limited page: %v", limited)
+	}
+	if limited := page(1, "&limit=3"); len(limited.GetStatements()) != 2 || limited.GetNextVersion() != 3 {
+		t.Fatalf("page above the server's limit: %v", limited)
+	}
+	if limited := page(1, "&l%69mit=%31"); len(limited.GetStatements()) != 1 || limited.GetNextVersion() != 2 {
+		t.Fatalf("encoded page limit: %v", limited)
+	}
+	for _, query := range []string{
+		"&since=0", "&since=1&limit=", "&since=1&limit=0", "&since=1&limit=1001",
+		"&since=1&ref=" + sidecar.EvsKeyId(fixture.check.refId), "&since=1&ref=%zz",
+		"&since=1&since=1", "&since=1&s%69nce=2", "&since=1&since=%zz",
+		"&since=1&limit=%zz", "&since=1&lim%zzit=1", "&since=1&limit=1;other=1",
+		"&since=1&limit=1&limit=1", "&since=1&limit=2&l%69mit=1", "&since=1&limit=1&limit=%zz",
+	} {
+		requireRefusal(t, fixture.call(token, http.MethodGet, path+query, nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	}
 }
 
 // The objects a read names: a slot whole, a push record by its version, and a missing one marked so.

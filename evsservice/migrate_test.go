@@ -1,10 +1,13 @@
 package evsservice
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
@@ -52,6 +55,11 @@ func (self *migrateFixture) putRepoObject(object *protocol.EvsRepoObject) {
 // The repo arriving under the fixture's migration, as the destination's place row leaves it.
 func (self *migrateFixture) arriving() {
 	self.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ARRIVING, MigrationId: self.migrationId.Bytes()})
+}
+
+// A whole move's reserved destination before its frozen source is bound.
+func (self *migrateFixture) wholeArriving() {
+	self.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, MigrationId: self.migrationId.Bytes()})
 }
 
 // One POST .../migrate of body under the admin's token.
@@ -131,7 +139,8 @@ func TestMigrateKeepsTheQuotaGate(t *testing.T) {
 
 // The same-id rule's server half (FS-132, FS-133): a destination takes a migration's history only into an arrival of
 // the repo. One that holds the repo active refuses the take 404 NOT_FOUND and leaves its history as it was; one that
-// never placed it answers 404 from the guard; a moved tombstone answers 409 MOVED naming its mode.
+// never placed it answers 404 from the guard; a moved tombstone answers 409 MOVED naming its mode, to the take and to
+// a recovery's re-seed alike.
 func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
 	fixture := newMigrateFixture(t)
 	written := fixture.plan()
@@ -150,6 +159,13 @@ func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
 	if refusalOf(t, recorder).GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND {
 		t.Fatalf("MOVED names %s", refusalOf(t, recorder).GetMovedTo())
 	}
+	// a recovery's re-seed of the tombstone, with sidecar.yml's reseed on, answers the same and takes nothing
+	fixture.gate(true)
+	recorder = fixture.reseed(body)
+	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if refusalOf(t, recorder).GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND || fixture.head().Version() != 1 {
+		t.Fatalf("a re-seed of a moved repo: MOVED names %s, head at %d", refusalOf(t, recorder).GetMovedTo(), fixture.head().Version())
+	}
 
 	unplaced := newEvsFixture(t)
 	repoId, admin := testId("unplaced"), testId("sidecar-a")
@@ -160,12 +176,66 @@ func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
 	}
 }
 
-// A merge's EvsMoved is not built here: the call fails closed, 400 refusing nothing, and writes nothing.
-func TestMigrateRefusesAMergesEvsMovedClosed(t *testing.T) {
+func TestMigrateFilesAndServesTheSignedBoundary(t *testing.T) {
 	fixture := newMigrateFixture(t)
 	fixture.arriving()
-	recorder := fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodPost, "/migrate", &protocol.EvsMigrateRequest{Moved: []byte("a signed EvsMoved")})
-	requireRefusal(t, recorder, http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	check := fixture.check
+	plan := fixture.kept()
+	fixture.create(plan, "a")
+	fixture.requireCommitted(fixture.migrate(fixture.reseedBody(plan)), 1)
+	head := fixture.head()
+	genesis := sha256.Sum256([]byte("source Genesis"))
+	args := sidecar.EvsMovedArgs{
+		RepoId: check.repoId, RefId: check.refId, Version: head.Version(), Chain: [sha256.Size]byte(head.Head.GetChain()),
+		MigrationId: fixture.migrationId, SourceGenesisSha256: genesis[:],
+	}
+	sign := func(args *sidecar.EvsMovedArgs) []byte {
+		signed, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(check.otherKey, check.otherId)), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed
+	}
+	post := func(body *protocol.EvsMigrateRequest) *httptest.ResponseRecorder {
+		return fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodPost, "/migrate", body)
+	}
+	invalid := protocol.EvsRefusalCode_EVS_REFUSAL_INVALID
+	boundary := sign(&args)
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: []byte("invalid")}), http.StatusBadRequest, invalid)
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: boundary}), http.StatusBadRequest, invalid)
+	fixture.appendState(check.signingKey, []sidecar.Id{check.signerId, check.otherId}, check.otherId)
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: boundary, Slot: []byte("slot")}), http.StatusBadRequest, invalid)
+	wrongMigration := args
+	wrongMigration.MigrationId = testId("another migration")
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: sign(&wrongMigration)}), http.StatusBadRequest, invalid)
+	wrongHead := args
+	wrongHead.Version++
+	stale := protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: sign(&wrongHead)}), http.StatusConflict, stale)
+	if stored := fixture.engine.readReseedStatement(fixture.ctx, fixture.cluster, check.repoId, check.refId); len(stored) != 0 {
+		t.Fatal("a refused boundary was stored")
+	}
+
+	// An equivalent signed body can arrive in different envelope bytes. Keep the original envelope in the store.
+	retry := protowire.AppendTag(bytes.Clone(boundary), 100, protowire.VarintType)
+	retry = protowire.AppendVarint(retry, 1)
+	for _, signed := range [][]byte{boundary, boundary, retry} {
+		fixture.requireCommitted(post(&protocol.EvsMigrateRequest{Moved: signed}), head.Version())
+	}
+	otherGenesis := sha256.Sum256([]byte("another source Genesis"))
+	otherBoundary := args
+	otherBoundary.SourceGenesisSha256 = otherGenesis[:]
+	requireRefusal(t, post(&protocol.EvsMigrateRequest{Moved: sign(&otherBoundary)}), http.StatusConflict, stale)
+
+	fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+	for _, pin := range []uint64{0, head.Version()} {
+		request := &protocol.EvsReadRequest{RefId: check.refId.Bytes(), PinVersion: pin, Fresh: true}
+		reply := fixture.read(fixture.token(check.signerId), request)
+		if len(reply.objects) != 1 || reply.objects[0].GetKind() != protocol.EvsReadObjectKind_EVS_READ_OBJECT_RESEED ||
+			!bytes.Equal(reply.objects[0].GetBody(), boundary) {
+			t.Fatalf("pin %d: the read did not carry the signed boundary", pin)
+		}
+	}
 }
 
 // The place row: PUT ?migration= places the repo arriving under the migration, its retry answering 200; a second

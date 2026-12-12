@@ -29,11 +29,7 @@
 package sidecar
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"errors"
-	"io"
-	"sync"
 
 	"github.com/urnetwork/connect"
 
@@ -59,106 +55,21 @@ func restrictedPinName(sidecarId Id) string {
 	return "restricted-pins/" + sidecarId.String()
 }
 
-// First-use pins for restricted peers, in the Subprotocol's sealed store. Same form and rules as M1's
-// firstUseIdentityPins. Safe for concurrent use.
-type restrictedIdentityPins struct {
-	store SidecarStore
-
-	pinLock       sync.Mutex
-	sidecarIdPins map[Id]*identityPin
-}
-
-func newRestrictedIdentityPins(store SidecarStore) *restrictedIdentityPins {
-	return &restrictedIdentityPins{store: store, sidecarIdPins: map[Id]*identityPin{}}
-}
-
-// The stored pin, nil for none. Called with pinLock held.
-func (self *restrictedIdentityPins) loadWithLock(sidecarId Id) (*identityPin, error) {
-	if pin, ok := self.sidecarIdPins[sidecarId]; ok {
-		return pin, nil
-	}
-	reader, err := self.store.Open(restrictedPinName(sidecarId))
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	encoded, err := io.ReadAll(io.LimitReader(reader, int64(identityPinByteCount)+1))
-	if err != nil {
-		return nil, err
-	}
-	pin, err := decodeIdentityPin(encoded)
-	if err != nil {
-		return nil, err
-	}
-	self.sidecarIdPins[sidecarId] = pin
-	return pin, nil
-}
-
-// Writes pin durably, then keeps it. Called with pinLock held.
-func (self *restrictedIdentityPins) storeWithLock(sidecarId Id, pin *identityPin) error {
-	testHookBarrier("rpc.hello_pin.before", sidecarId.String())
-	defer testHookBarrier("rpc.hello_pin.after", sidecarId.String())
-	writer, err := self.store.Create(restrictedPinName(sidecarId))
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(pin.encode()); err != nil {
-		return err
-	}
-	if err := writer.Commit(); err != nil {
-		return err
-	}
-	self.sidecarIdPins[sidecarId] = pin
-	return nil
-}
-
-// The first binding for a sidecar_id pins its key; a later one must name it, at no lower generation.
-func (self *restrictedIdentityPins) checkPin(sidecarId Id, identityPublicKey []byte, generation int64) error {
-	if len(identityPublicKey) != ed25519.PublicKeySize || generation < 1 {
-		return errHelloPinMismatch
-	}
-	self.pinLock.Lock()
-	defer self.pinLock.Unlock()
-	pin, err := self.loadWithLock(sidecarId)
-	if err != nil {
-		return err
-	}
-	if pin == nil {
-		pin = &identityPin{generation: generation}
-		copy(pin.identityPublicKey[:], identityPublicKey)
-		return self.storeWithLock(sidecarId, pin)
-	}
-	if !bytes.Equal(pin.identityPublicKey[:], identityPublicKey) {
-		return errHelloPinMismatch
-	}
-	if generation < pin.generation {
-		return errHelloGenerationBelow
-	}
-	if pin.generation < generation {
-		return self.storeWithLock(sidecarId, &identityPin{identityPublicKey: pin.identityPublicKey, generation: generation})
-	}
-	return nil
+// First-use pins for restricted peers, in the Subprotocol's sealed store: M1's firstUseIdentityPins
+// (rpc_pins.go), its form and rules, in restricted-pins/. Safe for concurrent use.
+func newRestrictedIdentityPins(store SidecarStore) *firstUseIdentityPins {
+	return newFirstUseIdentityPinsNamed(store, restrictedPinName)
 }
 
 // Drops sidecarId's first-use pin: its admission verified, and the ordinary pin replaces it.
-func (self *restrictedIdentityPins) drop(sidecarId Id) error {
+func (self *firstUseIdentityPins) drop(sidecarId Id) error {
 	self.pinLock.Lock()
 	defer self.pinLock.Unlock()
 	delete(self.sidecarIdPins, sidecarId)
-	if err := self.store.Remove(restrictedPinName(sidecarId)); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+	if err := self.store.Remove(self.pinName(sidecarId)); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 		return err
 	}
 	return nil
-}
-
-// Hello's step 6 for a peer the admission source refused with pinErr, while restricted sessions are on:
-// the restricted first-use pin. Answers nil when the peer may hold a restricted session.
-func (self *Subprotocol) checkRestrictedPin(sidecarId Id, identityPublicKey []byte, generation int64) error {
-	return self.restrictedPins.checkPin(sidecarId, identityPublicKey, generation)
 }
 
 // What step 5b does with a frame from a restricted peer.
@@ -221,9 +132,10 @@ func (self *Subprotocol) restrictedCallRefusal(peerId connect.Id, messageType pr
 	return &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED, Message: "a restricted session carries no such call"}
 }
 
-// An open toward a restricted peer goes only where its caller says it means a pre-admission target.
-func (self *Subprotocol) restrictedOpenRefusal(peerId connect.Id, request *StreamOpenRequest) *SubprotocolError {
-	if request.Restricted || !self.restrictedSessionsOn() || !self.peerRestricted(peerId) {
+// An open toward a restricted peer goes only where its caller says it means a pre-admission target
+// (StreamOpenRequest.Restricted, which preAdmission carries: stream_open.go is on no ios_extension leg).
+func (self *Subprotocol) restrictedOpenRefusal(peerId connect.Id, preAdmission bool) *SubprotocolError {
+	if preAdmission || !self.restrictedSessionsOn() || !self.peerRestricted(peerId) {
 		return nil
 	}
 	return &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED, Message: "a restricted session carries no such open"}
@@ -248,7 +160,7 @@ func (self *Subprotocol) restrictedStands(sourceId connect.Id, peer *Subprotocol
 	if stateVersion == peer.AdmissionVersion {
 		return true
 	}
-	if self.admissions.Admitted() && admissionStanding(authority.Admission(peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) == nil {
+	if self.admissions.Admitted() && admissionStanding(admissionForKeyHash(authority, peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) == nil {
 		self.forgetPeerIdentity(sourceId, peer)
 		return false
 	}
@@ -276,7 +188,7 @@ func (self *Subprotocol) restrictedStateVersion() uint64 {
 	return 0
 }
 
-// SetRestrictedSessions turns D-PROTO-25's restricted sessions on or off for every dispatcher this
+// Turns D-PROTO-25's restricted sessions on or off for every dispatcher this
 // sidecar runs from now on and those running: on for Community only, which the storage component sets.
 // Off, Pro and Team are unchanged.
 func (self *Sidecar) SetRestrictedSessions(on bool) {

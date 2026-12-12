@@ -47,7 +47,16 @@ var (
 
 // The seed of Y's ShareSigner of a generation.
 func shareTestSignerSeed(generation uint64) []byte {
-	return bytes.Repeat([]byte{0x5A, byte(generation)}, bridge.SigningSeedByteCount/2)
+	return bytes.Repeat([]byte{0x5A, byte(generation)}, bridge.SigningKeySeedSize/2)
+}
+
+// Y's ShareSigner of a generation, a double signing key (§6.9; owner decision 821).
+func shareTestSignerKey(generation uint64) *bridge.SigningKey {
+	key, err := bridge.NewSigningKey(shareTestSignerSeed(generation))
+	if err != nil {
+		panic(err)
+	}
+	return key
 }
 
 // The host's rules (egressTestFixture's) with share A's targets: a served subnet over TCP/443, this host's address on
@@ -237,7 +246,7 @@ func TestParseBridgeRulesHoldsSharesToTheirForm(t *testing.T) {
 		"a target index twice":   func(rules *bridge.BridgeRules) { rules.Shares[0].Targets[1].Index = 0 },
 		"a share twice":          func(rules *bridge.BridgeRules) { rules.Shares[1].ShareId = rules.Shares[0].ShareId },
 		"a share with no target": func(rules *bridge.BridgeRules) { rules.Shares[1].Targets = nil },
-		"a short ShareKey":       func(rules *bridge.BridgeRules) { rules.Shares[0].SharePublicKey = rules.Shares[0].SharePublicKey[:16] },
+		"a short ShareKey hash":  func(rules *bridge.BridgeRules) { rules.Shares[0].ShareKeySha256 = rules.Shares[0].ShareKeySha256[:16] },
 		"a zero network":         func(rules *bridge.BridgeRules) { rules.Shares[0].AcceptingNetworkId = make([]byte, 16) },
 		"ports with no protocol": func(rules *bridge.BridgeRules) {
 			rules.Shares[0].Targets[1].Ports = []*bridge.BridgePortRange{{First: 1, Last: 2}}
@@ -274,7 +283,7 @@ func shareTestRuleLink(seed byte, shareId []byte, networkId []byte) *bridge.Brid
 	return &bridge.BridgeRuleLink{
 		TargetClientId:          clientId[:],
 		TargetSidecarId:         sidecartest.BridgeFixtureSidecarId(seed),
-		TargetIdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey(),
+		TargetIdentityKeySha256: sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey()),
 		Weight:                  1,
 		ShareId:                 shareId,
 		TargetNetworkId:         networkId,
@@ -329,9 +338,9 @@ func shareTestCert(t testing.TB, share byte, generation uint64, notAfterMs int64
 	cert, err := bridge.ShareCertSigned(&bridge.ShareCert{
 		ShareId:          sidecartest.BridgeFixtureShareId(share),
 		ConfigGeneration: generation,
-		SignerPublicKey:  principalSeamKey(shareTestSignerSeed(generation)).PublicKey(),
+		SignerPublicKey:  shareTestSignerKey(generation).PublicKey(),
 		NotAfterMs:       notAfterMs,
-	}, sidecartest.BridgeFixtureShareKey(key).Seed(), nil)
+	}, sidecartest.BridgeFixtureShareKeySeed(key), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

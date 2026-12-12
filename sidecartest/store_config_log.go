@@ -326,6 +326,9 @@ func (self *configLogSuiteEnv) sign(signer configLogSuiteDevice, signedType brid
 		Signature: SigningKeyOf(signer.key).Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	}
+	if sidecar.SignedCarriesSignerKey(signedType) {
+		signed.PublicKey = SigningKeyOf(signer.key).PublicKey()
+	}
 	signedBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	return signedBytes
 }
@@ -337,7 +340,7 @@ func (self *configLogSuiteEnv) genesis(owner configLogSuiteDevice, configRepo *c
 		ConfigRepoId:           configRepo.repoId.Bytes(),
 		OwnerMemberId:          owner.memberId.Bytes(),
 		OwnerSidecarId:         owner.sidecarId.Bytes(),
-		OwnerIdentityPublicKey: owner.key.Public().(ed25519.PublicKey),
+		OwnerIdentityPublicKey: IdentityPublicKeyOf(owner.key),
 		TimeMs:                 self.clock.Now().UnixMilli(),
 	})
 }
@@ -346,14 +349,14 @@ func (self *configLogSuiteEnv) genesis(owner configLogSuiteDevice, configRepo *c
 // (A_0, as base 1's compile gives the row).
 func (self *configLogSuiteEnv) baseOneRows(owner configLogSuiteDevice, signedGenesis []byte) []byte {
 	genesisChain := bridge.GenesisChain(signedGenesis)
-	genesisKeyHash := bridge.SigningKeyHash(owner.key.Public().(ed25519.PublicKey))
+	genesisKeyHash := bridge.SigningKeyHash(IdentityPublicKeyOf(owner.key))
 	rows, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.ProjectionRows{
 		Members: []*bridge.MemberRow{{MemberId: owner.memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{owner.sidecarId.Bytes()},
 			IdentityKeySha256: genesisKeyHash[:],
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          owner.memberId.Bytes(),
 			AdmissionSha256:   genesisChain[:],
 		}},
@@ -432,8 +435,8 @@ func (self *configLogSuiteEnv) sidecarAdmit(device configLogSuiteDevice) []byte 
 		Header:            self.header(),
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: IdentityPublicKeyOf(device.key),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	})
 }
@@ -1140,10 +1143,14 @@ func (self *ConfigLogSuiteWorld) SignAsOwner(signedType bridge.SignedType, body 
 	return self.env.sign(self.env.owner, signedType, body)
 }
 
+// The read a sequencer may offer beside its appends. A case that needs it passes without running for a sequencer that
+// has none, so server's old copy stays green until storage-log-server moves it onto the core.
 type configLogStoreReader interface {
 	ReadConfigProjection(context.Context, sidecar.Id, uint64) (*sidecar.ConfigProjection, error)
 }
 
+// A second sequencer over the same cluster, cold, reads from 0 the Genesis, base 1 with its rows and a statement
+// verbatim, through the tip the first answered.
 func caseConfigLogRead(env *configLogSuiteEnv) error {
 	first := env.sequencer()
 	reader, ok := env.sequencer().(configLogStoreReader)
@@ -1173,6 +1180,7 @@ func caseConfigLogRead(env *configLogSuiteEnv) error {
 	return nil
 }
 
+// The double identity key the owner's first device used to sign Genesis, as a route test's caller presents it.
 func (self *ConfigLogSuiteWorld) OwnerIdentityPublicKey() []byte {
-	return bytes.Clone(self.env.owner.key.Public().(ed25519.PublicKey))
+	return IdentityPublicKeyOf(self.env.owner.key)
 }

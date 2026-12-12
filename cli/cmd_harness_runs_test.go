@@ -6,6 +6,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,10 +19,12 @@ import (
 // A daemon target that answers the runs methods as a test sets them.
 type testUrHarnessRunsTarget struct {
 	testUrDaemonTarget
-	stateLock sync.Mutex
-	asked     []*sidecar.HarnessRunsParams
-	expiries  []bool
-	switches  []bool
+	stateLock      sync.Mutex
+	asked          []*sidecar.HarnessRunsParams
+	expiries       []bool
+	switches       []bool
+	underHarness   bool
+	ancestryChecks int
 }
 
 func (self *testUrHarnessRunsTarget) harnessRuns(ctx context.Context, params *sidecar.HarnessRunsParams) (*sidecar.SessionSizes, error) {
@@ -32,6 +37,14 @@ func (self *testUrHarnessRunsTarget) harnessRuns(ctx context.Context, params *si
 		VaultByteCount: 40 * 1024 * 1024, Largest: []*sidecar.SessionRunSize{big},
 		Caps: &sidecar.SessionCapState{StorageLimit: 48 * 1024 * 1024, NetworkCap: 43 * 1024 * 1024, NetworkUsed: 40 * 1024 * 1024, NetworkUsedEstimated: true,
 			MemberShare: 1, MemberCap: 48 * 1024 * 1024, MemberUsed: 31 * 1024 * 1024, Warning: sidecar.SessionCapNetwork, ExpiryNeed: 6 * 1024 * 1024}}, nil
+}
+
+// Counts the ancestry checks before any search can reach the record.
+func (self *testUrHarnessRunsTarget) harnessRunsUnderHarness(_ context.Context, _ *sidecar.DaemonCall) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.ancestryChecks++
+	return self.underHarness
 }
 
 func (self *testUrHarnessRunsTarget) harnessRunsExpire(ctx context.Context, params *sidecar.HarnessRunsExpireParams, pid int, confirmed bool) (*sidecar.SessionExpired, error) {
@@ -86,5 +99,114 @@ func TestUrHarnessRunsSizesBlobsApart(t *testing.T) {
 	cli, _, _ = newTestUrCli(daemon.socketPath)
 	if code := cli.main(context.Background(), []string{"ur", "harness", "runs", "--expire", "--cap=everything"}); code == urExitOk {
 		t.Fatal("a cap that is none was taken")
+	}
+}
+
+// Search requires the confirmed control caller and a readable ancestry, independently of listing.
+func TestUrHarnessRunsSearchRefusesHookAndHarnessBeforeReading(t *testing.T) {
+	target := &testUrHarnessRunsTarget{underHarness: true}
+	var search, list *sidecar.DaemonMethod
+	for _, method := range urHarnessRunsMethods(target) {
+		switch method.Name {
+		case sidecar.HarnessDaemonMethodRunsSearch:
+			search = method
+		case sidecar.HarnessDaemonMethodRuns:
+			list = method
+		}
+	}
+	if search == nil || !search.Network || !search.Confirm || list == nil || list.Confirm ||
+		slices.Contains(nativeHostRelayedMethods, sidecar.HarnessDaemonMethodRunsSearch) {
+		t.Fatalf("wrong listing or search authority: list=%+v search=%+v", list, search)
+	}
+
+	params := json.RawMessage(`{"network":"device-network","query":"owned text"}`)
+	for _, call := range []*sidecar.DaemonCall{
+		{Params: params, Confirmed: true, Sidecar: &sidecar.Sidecar{}, Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, PeerPid: 42}},
+		{Params: params, Confirmed: true, Sidecar: &sidecar.Sidecar{}, Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}},
+		{Params: params, Sidecar: &sidecar.Sidecar{}, Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, PeerPid: 42}},
+		{Params: params, Confirmed: true, Sidecar: &sidecar.Sidecar{}, Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, PeerPid: 42}},
+	} {
+		if result, err := search.Handler(t.Context(), call); result != nil || !errors.Is(err, sidecar.ErrHarnessPersonOnly) {
+			t.Fatalf("an unauthorized search: %+v, %v", result, err)
+		}
+	}
+	if target.ancestryChecks != 1 {
+		t.Fatalf("ancestry was checked %d times", target.ancestryChecks)
+	}
+	target.underHarness = false
+	call := &sidecar.DaemonCall{Params: params, Confirmed: true, Sidecar: &sidecar.Sidecar{}, NetworkId: sidecar.NewId(),
+		Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, PeerPid: 42}}
+	if result, err := search.Handler(t.Context(), call); result != nil || err == nil || errors.Is(err, sidecar.ErrHarnessPersonOnly) {
+		t.Fatalf("a resolved Sidecar without this network cannot serve the authorized search: %+v, %v", result, err)
+	}
+	call.Params = json.RawMessage(`{"query":"owned text","log":"another-vault"}`)
+	if result, err := search.Handler(t.Context(), call); result != nil || err == nil || strings.Contains(err.Error(), "owned text") {
+		t.Fatalf("a query carrying a vault override: %+v, %v", result, err)
+	}
+	if result, err := list.Handler(t.Context(), &sidecar.DaemonCall{Params: params}); result != nil || err == nil {
+		t.Fatalf("the legacy route accepted a query: %+v, %v", result, err)
+	}
+}
+
+// A confirmed native app call reaches the selected member's Sidecar and searches a held run.
+func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
+	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	runs, err := running.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.Create(world.ctx, &sidecar.RunFile{RunId: run.RunId, Harness: sidecar.HarnessRunHarnessName}); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := running.SessionJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "searchable member prompt"
+	now := world.net.Clock().Now()
+	item := sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), "", now, sidecar.NewHarnessPiUserMessage(text, nil, now.UnixMilli()))
+	encoded, err := item.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.Journal(world.ctx, run, &sidecar.SessionNode{Key: item.Id(), Type: sidecar.SessionNodeMessage, Item: encoded}); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.SessionReader().Open(world.ctx, vault, run.RunId); err != nil {
+		t.Fatal(err)
+	}
+
+	network := running.Identity().NetworkId
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.AddSidecar(network, running); err != nil {
+			t.Fatal(err)
+		}
+		if err := registerUrDaemonMethods(daemon, "test", &urDaemonNetwork{daemon: daemon}, osKeyStoreKeyFile,
+			func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, _, _ := newTestUrCli(started.socketPath)
+	client, err := sidecar.DialDaemon(world.ctx, started.socketPath, cli.hello(sidecar.DaemonModeControl))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	params := &sidecar.HarnessRunsSearchParams{Network: network.String(), SessionSearchFilter: sidecar.SessionSearchFilter{Query: text}}
+	var result sidecar.SessionSearchResult
+	if err := client.Call(world.ctx, sidecar.HarnessDaemonMethodRunsSearch, params, true, &result); err != nil ||
+		len(result.Runs) != 1 || result.Runs[0].RunId != run.RunId || result.Incomplete != nil {
+		t.Fatalf("the confirmed member search returned %+v, %v", result, err)
+	}
+
+	params.Network = sidecar.NewId().String()
+	err = client.Call(world.ctx, sidecar.HarnessDaemonMethodRunsSearch, params, true, &result)
+	var refusal *sidecar.DaemonRpcError
+	if !errors.As(err, &refusal) || refusal.Code != sidecar.DaemonRpcFailedPrecondition || strings.Contains(err.Error(), text) {
+		t.Fatalf("another selected network returned %v", err)
 	}
 }

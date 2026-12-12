@@ -40,7 +40,12 @@
 // evs-store, and the claim's mark and store_genesis to the ones the dial expects. No listen grant is asked: evs/store
 // takes none on any tier. The open carries the stream's StoreOpen header as its early data (§9.9's header row), and is
 // marked restricted, a pre-admission target, so a holder whose admission this device's state does not yet hold, or
-// that holds this device unadmitted, still reaches it (D-PROTO-25). Dial and every other entry refuse the name.
+// that holds this device unadmitted, still reaches it (D-PROTO-25). Dial and every other entry refuse the name. A
+// spent network's Find marks its ticket direct-only (§20.6; storage-plan-spent-direct-path, QD-1573): its holder is
+// reached on a direct path alone, and its dialer refuses a relayed one. A sidecar pair is relay-only until P2P is
+// tested (FS-126; rpc_subprotocol.go's peerLaneOpts), so no stream here can be held to a direct path: the ticket is
+// refused before its Hello, whose bytes a relay would carry too, and the Dial ends at once with quota, since every
+// Find marks the network's tickets alike until a grant reopens it.
 //
 // Sidecar.DialPinned is pairing's reach (storage-pair-route; §7.9's pair row): a blinded name dialed to one pinned
 // sidecar, whose verified Hello must name it, with no listen grant asked, since an island's pairing gives its paired
@@ -192,6 +197,8 @@ const (
 	socketAttemptDenied
 	socketAttemptQuota
 	socketAttemptInvalid
+	// a spent network's direct-only evs/store ticket, which no relayed path may carry (QD-1573): the Dial ends
+	socketAttemptSpent
 )
 
 // One ticket's attempt.
@@ -414,6 +421,11 @@ func (self *socketDialer) attemptStore(ctx context.Context, target *socketDialTa
 	if !bytes.Equal(ticket.GetNetworkId(), target.networkId.Bytes()) || !bytes.Equal(ticket.GetDialerClientId(), self.clientId.Bytes()) ||
 		ticket.GetName() != SocketStoreName || len(ticket.GetNameToken()) != 0 {
 		return &socketAttempt{kind: socketAttemptRefused}
+	}
+	// a spent network's ticket goes on a direct path alone, and no stream here is held to one (see the file header):
+	// refused before the Hello, so no byte leaves for it
+	if ticket.GetDirectOnly() {
+		return &socketAttempt{kind: socketAttemptSpent}
 	}
 	listenerClientId, err := IdFromBytes(ticket.GetListenerClientId())
 	if err != nil {
@@ -664,6 +676,9 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 				return attempt.conn, nil
 			case socketAttemptDenied:
 				return nil, &SocketCodeError{Err: ErrSocketDenied}
+			case socketAttemptSpent:
+				// every Find marks the network's tickets alike until a grant reopens it (§20.6), so none is asked again
+				return nil, &SocketCodeError{Err: ErrSocketQuota}
 			case socketAttemptTimeout:
 				reason = SocketFailedReasonTimeout
 				note(&SocketCodeError{Err: ErrSocketNoListener})

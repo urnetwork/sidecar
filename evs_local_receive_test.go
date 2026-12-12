@@ -18,6 +18,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -353,10 +355,20 @@ func TestEvsLocalReceiveOwnedRefQueues(t *testing.T) {
 type evsQueuedGitTestHolder struct {
 	http.RoundTripper
 	holderId Id
+	genesis  [32]byte
 }
 
 func (self *evsQueuedGitTestHolder) HintHolderId() Id {
 	return self.holderId
+}
+
+func (self *evsQueuedGitTestHolder) StorageGenesisSha256() [32]byte {
+	return self.genesis
+}
+
+// Cache reads refer to the same store as queued writes.
+func (self *evsQueuedGitTestHolder) HintStoreGenesis() [32]byte {
+	return self.StorageGenesisSha256()
 }
 
 func (self *evsQueuedGitTestHolder) FeedHints(context.Context, *PushHolderLane, func()) (func(), error) {
@@ -368,7 +380,9 @@ func TestEvsLocalReceiveQueuesGitBehindPendingRevocation(t *testing.T) {
 	publisher := newEvsTestPublisher(t)
 	receiver := newEvsTestReceiver(t, publisher)
 	client := publisher.writer.test.client
-	holder := &evsQueuedGitTestHolder{RoundTripper: client.args.Transport, holderId: evsTestId("git store holder")}
+	holder := &evsQueuedGitTestHolder{
+		RoundTripper: client.args.Transport, holderId: evsTestId("git store holder"), genesis: [32]byte{1},
+	}
 	if err := client.SetStoreEndpoint(StorageEndpoint{
 		Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true,
 	}); err != nil {
@@ -788,5 +802,497 @@ func TestEvsLocalReceivePublishesBranchesBeforeTags(t *testing.T) {
 	}
 	if kinds != "bbtt" {
 		t.Fatalf("published in the order %q", kinds)
+	}
+}
+
+// The same holder may open another Genesis. Its old Git journal is only eligible on the original store.
+func TestEvsLocalReceiveKeepsQueuedGitAtItsOriginalStore(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	client := publisher.writer.test.client
+	holderId := evsTestId("git store holder")
+	setHolder := func(genesis byte) {
+		holder := &evsQueuedGitTestHolder{
+			RoundTripper: client.args.Transport, holderId: holderId, genesis: [32]byte{genesis},
+		}
+		if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setHolder(1)
+	owned := string(EvsOwnedRefName(client.args.Identity().SidecarId, "work"))
+	dir := receiver.clone()
+	receiver.commit(dir, map[string]string{"a.txt": "waiting\n"})
+	if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/"+owned); !ok {
+		t.Fatalf("queue the local ref: %s", out)
+	}
+	refId := publisher.ref(owned).refId
+	git := receiver.mount.receiver
+	journal, err := git.engine.state.journal(refId)
+	if err != nil || journal.Source == nil || journal.Source.HolderId != holderId ||
+		journal.Source.GenesisSha256 != ([32]byte{1}) || len(journal.Updates) != 1 {
+		t.Fatalf("durable origin of Git update: %+v, %v", journal, err)
+	}
+	setHolder(2)
+	if err := git.publishQueued(t.Context(), refId); !errors.Is(err, errEvsQueueStoreChanged) {
+		t.Fatalf("unrelated Genesis received the Git journal: %v", err)
+	}
+	if version := receiver.headVersion(owned); version != 0 {
+		t.Fatalf("the Git update committed on another Genesis at %d", version)
+	}
+	setHolder(1)
+	if err := git.publishQueued(t.Context(), refId); err != nil {
+		t.Fatal(err)
+	}
+	if version := receiver.headVersion(owned); version != 1 {
+		t.Fatalf("the Git update on its original store is at %d", version)
+	}
+}
+
+// A shared update accepted locally still belongs to the queue after a restart. An unanswered attempt may yet land.
+// Only after the bound and margin pass with the holder's head unchanged may another attempt replace it.
+func TestEvsLocalReceiveRecoversAcknowledgedSharedQueue(t *testing.T) {
+	for _, retryPending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retryPending=%v", retryPending), func(t *testing.T) {
+			publisher := newEvsTestPublisher(t)
+			receiver := newEvsTestReceiver(t, publisher)
+			client := publisher.writer.test.client
+			holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
+			var away, losePost atomic.Bool
+			away.Store(true)
+			holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if away.Load() || losePost.Load() && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {
+					if request.Body != nil {
+						request.Body.Close()
+					}
+					return nil, &EvsHolderOfflineError{HolderId: holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}
+				}
+				return client.args.Transport.RoundTrip(request)
+			})
+			if err := client.SetStoreEndpoint(StorageEndpoint{
+				Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			dir := receiver.clone()
+			tip := receiver.commit(dir, map[string]string{"a.txt": "accepted offline\n"})
+			if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+				t.Fatalf("the shared push away from the holder: %s", out)
+			}
+			if !evsOidEqual(receiver.local("refs/heads/main"), &tip) || receiver.headVersion("main") != 0 {
+				t.Fatal("the local ref must move before the holder receives the update")
+			}
+			ctx := t.Context()
+			refId := publisher.ref("main").refId
+			away.Store(false)
+			losePost.Store(true)
+			if err := receiver.mount.receiver.publishQueued(ctx, refId); err != nil {
+				t.Fatal(err)
+			}
+			losePost.Store(false)
+			restarted := newEvsGitReceiver(receiver.mounts, receiver.mount)
+			if err := restarted.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			journal, err := restarted.engine.state.journal(refId)
+			if err != nil || journal.Source == nil || journal.Source.HolderId != holder.holderId ||
+				journal.Source.GenesisSha256 != holder.genesis || len(journal.Attempts) != 1 || len(journal.Updates) != 1 ||
+				journal.Updates[0].State != EvsJournalSent || journal.Updates[0].New != evsOidText(&tip) || publisher.posted() != 0 {
+				t.Fatalf("the unanswered push after restart: %+v, %v, %d posts", journal, err, publisher.posted())
+			}
+			uncertain := journal.Attempts[0].PushId
+			if retryPending {
+				if err := restarted.publishQueued(ctx, refId); err != nil {
+					t.Fatal(err)
+				}
+				journal, err = restarted.engine.state.journal(refId)
+				if err != nil || len(journal.Attempts) != 1 || journal.Attempts[0].PushId != uncertain || publisher.posted() != 0 {
+					t.Fatalf("the first attempt was still pending: %+v, %v, %d posts", journal, err, publisher.posted())
+				}
+			}
+			publisher.writer.test.clock.advance(time.Hour)
+			if err := restarted.resolve(ctx, refId); err != nil {
+				t.Fatal(err)
+			}
+			journal, err = restarted.engine.state.journal(refId)
+			if err != nil || len(journal.Attempts) != 0 || len(journal.Updates) != 1 ||
+				journal.Updates[0].State != EvsJournalLocal || journal.Updates[0].New != evsOidText(&tip) {
+				t.Fatalf("the acknowledged update after its first attempt expired: %+v, %v", journal, err)
+			}
+			if err := restarted.publishQueued(ctx, refId); err != nil {
+				t.Fatal(err)
+			}
+			ref, err := restarted.engine.GitRef(ctx, refId)
+			if err != nil || !evsOidEqual(ref.Tip, &tip) || receiver.headVersion("main") != 1 || publisher.posted() != 1 {
+				t.Fatalf("the delivered update: %+v, %v, %d posts", ref, err, publisher.posted())
+			}
+			if statuses, err := restarted.JournalStatus(); err != nil || len(statuses) != 0 {
+				t.Fatalf("the journal after delivery: %+v, %v", statuses, err)
+			}
+		})
+	}
+}
+
+// A shared push that went straight from RECEIVED to SENT never answered ok. Its remote holder alone gives no
+// evidence of local acceptance, even when a daemon restarts with its attempt still unresolved.
+func TestEvsLocalReceiveKeepsUnacknowledgedSharedPushOutOfQueue(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	client := publisher.writer.test.client
+	holder := &evsQueuedGitTestHolder{
+		RoundTripper: client.args.Transport, holderId: evsTestId("git store holder"), genesis: [32]byte{1},
+	}
+	if err := client.SetStoreEndpoint(StorageEndpoint{
+		Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dir := receiver.clone()
+	receiver.commit(dir, map[string]string{"a.txt": "unacknowledged\n"})
+	evsLocalReceiveKillHook = func(point string) error {
+		if point == "publish.sent" {
+			return errors.New("killed before post")
+		}
+		return nil
+	}
+	out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main")
+	evsLocalReceiveKillHook = nil
+	if ok || !strings.Contains(out, "remote outcome pending") {
+		t.Fatalf("the interrupted receive: %v, %s", ok, out)
+	}
+	ctx := t.Context()
+	refId := publisher.ref("main").refId
+	restarted := newEvsGitReceiver(receiver.mounts, receiver.mount)
+	if err := restarted.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := restarted.engine.state.journal(refId)
+	if err != nil || journal.Source == nil || len(journal.Attempts) != 1 || len(journal.Updates) != 1 ||
+		journal.Updates[0].State != EvsJournalSent || journal.Updates[0].Kind != EvsJournalKindReceive {
+		t.Fatalf("the interrupted foreground attempt: %+v, %v", journal, err)
+	}
+	publisher.writer.test.clock.advance(time.Hour)
+	if err := restarted.resolve(ctx, refId); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.publishQueued(ctx, refId); err != nil {
+		t.Fatal(err)
+	}
+	if statuses, err := restarted.JournalStatus(); err != nil || len(statuses) != 0 ||
+		receiver.local("refs/heads/main") != nil || publisher.posted() != 0 {
+		t.Fatalf("a failed receive entered the queue: %+v, %v, %d posts", statuses, err, publisher.posted())
+	}
+}
+
+// A read that starts before expiry can miss a still-valid attempt. Hold its reply until that exact signed push
+// lands and the clock passes the margin. Only a subsequent fresh read can resolve the attempt.
+func TestEvsLocalReceiveSharedQueueHeadStraddlesExpiry(t *testing.T) {
+	checkSharedGitQueueResolution(t, "late-head")
+}
+
+// A resolver that cannot reach its holder should wait the offline retry interval. Once the holder answers,
+// a still-valid attempt waits for the journal's next resolution. Neither case sends a new push.
+func TestEvsLocalReceiveSharedQueueRetriesOfflineResolve(t *testing.T) {
+	checkSharedGitQueueResolution(t, "offline")
+}
+
+// EVS reaches an authenticated peer without its own token. Replay can still lack an enrolled client at GKM.
+func TestEvsLocalReceiveSharedQueueKeepsAttemptWhileGkmHasNoClient(t *testing.T) {
+	checkSharedGitQueueResolution(t, "no-client")
+}
+
+type evsSharedGitNoClientGkm struct {
+	GkmClient
+	asks atomic.Int32
+}
+
+func (self *evsSharedGitNoClientGkm) RepoKey(context.Context, Id, uint64) (*EvsRepoKey, error) {
+	self.asks.Add(1)
+	return nil, ErrSidecarServiceTokenNoClient
+}
+
+func checkSharedGitQueueResolution(t *testing.T, schedule string) {
+	t.Helper()
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	client := publisher.writer.test.client
+	clock := publisher.writer.test.clock
+	holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
+	var away atomic.Bool
+	away.Store(true)
+	var offlineReads atomic.Int32
+	var delayed *http.Request
+	var expiry time.Time
+	reads := 0
+	holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		offline := &EvsHolderOfflineError{HolderId: holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}
+		if away.Load() {
+			if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") {
+				offlineReads.Add(1)
+			}
+			if request.Body != nil {
+				request.Body.Close()
+			}
+			return nil, offline
+		}
+		if delayed == nil && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {
+			data, err := io.ReadAll(request.Body)
+			request.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			delayed = request.Clone(context.WithoutCancel(request.Context()))
+			delayed.Body = io.NopCloser(bytes.NewReader(data))
+			return nil, offline
+		}
+		response, err := client.args.Transport.RoundTrip(request)
+		if err == nil && !expiry.IsZero() && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") {
+			reads += 1
+			// Replay reads the empty head first. The second snapshot is the one used to judge the attempt.
+			if reads == 2 {
+				if !clock.Now().Before(expiry) || receiver.headVersion("main") != 0 {
+					t.Fatal("the head must be captured before the first push lands and before expiry")
+				}
+				applied, err := client.args.Transport.RoundTrip(delayed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				applied.Body.Close()
+				if applied.StatusCode != http.StatusOK || receiver.headVersion("main") != 1 {
+					t.Fatalf("the delayed signed push did not commit: %d", applied.StatusCode)
+				}
+				clock.advance(expiry.Add(client.settings.JournalResolveMargin + time.Millisecond).Sub(clock.Now()))
+			}
+		}
+		return response, err
+	})
+	if err := client.SetStoreEndpoint(StorageEndpoint{
+		Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dir := receiver.clone()
+	tip := receiver.commit(dir, map[string]string{"a.txt": "accepted offline\n"})
+	if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the shared push away from the holder: %s", out)
+	}
+	ctx := t.Context()
+	refId := publisher.ref("main").refId
+	away.Store(false)
+	if err := receiver.mount.receiver.publishQueued(ctx, refId); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newEvsGitReceiver(receiver.mounts, receiver.mount)
+	before, err := restarted.engine.state.journal(refId)
+	if err != nil || len(before.Attempts) != 1 || before.Attempts[0].Parts || delayed == nil || publisher.posted() != 0 {
+		t.Fatalf("the first POST must still be in flight: %+v, %v", before, err)
+	}
+	attempt := before.Attempts[0]
+	if schedule == "no-client" {
+		if err := restarted.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		applied, err := client.args.Transport.RoundTrip(delayed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		applied.Body.Close()
+		if applied.StatusCode != http.StatusOK || receiver.headVersion("main") != 1 {
+			t.Fatalf("the signed push did not commit: %d", applied.StatusCode)
+		}
+		offline := &evsSharedGitNoClientGkm{GkmClient: client.args.Gkm}
+		client.args.Gkm = offline
+		restarted.queueRound(ctx)
+		client.args.Gkm = offline.GkmClient
+		journal, err := restarted.engine.state.journal(refId)
+		if offline.asks.Load() == 0 {
+			t.Fatal("the resolver never asked GKM for the committed version")
+		}
+		if err != nil || len(journal.Attempts) != 1 || *journal.Attempts[0] != *attempt ||
+			len(journal.Updates) != 1 || journal.Updates[0].State != EvsJournalSent {
+			t.Fatalf("the unresolved signed attempt was lost at GKM: %+v, %v", journal, err)
+		}
+		restarted.reconnected()
+		clock.advance(client.settings.JournalResolveInterval)
+		restarted.queueRound(ctx)
+		status, err := restarted.JournalStatus()
+		if err != nil || len(status) != 0 || publisher.posted() != 1 {
+			t.Fatalf("the reconnected receiver failed to settle once: %+v, %v, %d posts", status, err, publisher.posted())
+		}
+		return
+	}
+	if schedule == "offline" {
+		away.Store(true)
+		if err := restarted.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		offlineReads.Store(0)
+		checkRetry := func(interval time.Duration) {
+			t.Helper()
+			restarted.queueRound(ctx)
+			due, next := restarted.dueQueue()
+			if len(due) != 0 || !next.Equal(clock.Now().Add(interval)) {
+				t.Errorf("next resolution in %v, want %v, due %v", next.Sub(clock.Now()), interval, due)
+			}
+			journal, err := restarted.engine.state.journal(refId)
+			if err != nil || len(journal.Attempts) != 1 || *journal.Attempts[0] != *attempt ||
+				len(journal.Updates) != 1 || journal.Updates[0].State != EvsJournalSent || publisher.posted() != 0 {
+				t.Fatalf("the pending attempt changed: %+v, %v, %d posts", journal, err, publisher.posted())
+			}
+		}
+		checkRetry(client.settings.QueueRetryInterval)
+		if offlineReads.Load() == 0 {
+			t.Fatal("the queue never tried to read the holder's head")
+		}
+		away.Store(false)
+		clock.advance(client.settings.QueueRetryInterval)
+		checkRetry(client.settings.JournalResolveInterval)
+		return
+	}
+	expiry = time.UnixMilli(attempt.TimeMs).Add(evsStatementPostBound)
+	if err := restarted.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 2 || publisher.posted() != 1 || !clock.Now().After(expiry.Add(client.settings.JournalResolveMargin)) {
+		t.Fatalf("missed the delayed snapshot: %d reads, %d posts", reads, publisher.posted())
+	}
+	after, err := restarted.engine.state.journal(refId)
+	if err != nil || len(after.Attempts) != 1 || *after.Attempts[0] != *attempt ||
+		len(after.Updates) != 1 || after.Updates[0].State != EvsJournalSent {
+		t.Errorf("the pre-expiry snapshot retired the in-flight attempt: %+v, %v", after, err)
+	}
+	if err := restarted.publishQueued(ctx, refId); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := restarted.engine.GitRef(ctx, refId)
+	if err != nil || !evsOidEqual(ref.Tip, &tip) || receiver.headVersion("main") != 1 || publisher.posted() != 1 {
+		t.Fatalf("the fresh read must recover the original push: %+v, %v, %d posts", ref, err, publisher.posted())
+	}
+	if statuses, err := restarted.JournalStatus(); err != nil || len(statuses) != 0 {
+		t.Fatalf("the journal after verified delivery: %+v, %v", statuses, err)
+	}
+}
+
+// Before the shared acceptance marker, a successful offline receive wrote LOCAL with KindReceive. Recreate that
+// exact durable record after a stock Git push. A legacy SENT alone remains ambiguous even when the local tip agrees.
+func TestEvsLocalReceiveSharedQueueUpgrade(t *testing.T) {
+	for _, schedule := range []string{"local", "local-with-newer", "sent"} {
+		t.Run(schedule, func(t *testing.T) {
+			publisher := newEvsTestPublisher(t)
+			receiver := newEvsTestReceiver(t, publisher)
+			client := publisher.writer.test.client
+			holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
+			var away, blockPost atomic.Bool
+			away.Store(true)
+			holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if away.Load() || blockPost.Load() && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {
+					if request.Body != nil {
+						request.Body.Close()
+					}
+					return nil, &EvsHolderOfflineError{HolderId: holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}
+				}
+				return client.args.Transport.RoundTrip(request)
+			})
+			selectStore := func(endpoint *evsQueuedGitTestHolder) {
+				t.Helper()
+				if err := client.SetStoreEndpoint(StorageEndpoint{
+					Url: client.args.EvsUrl, Transport: endpoint, PeerAuthenticated: true,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			selectStore(holder)
+			dir := receiver.clone()
+			push := func(text string) EvsGitOid {
+				t.Helper()
+				tip := receiver.commit(dir, map[string]string{"a.txt": text})
+				if out, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+					t.Fatalf("the shared push away from the holder: %s", out)
+				}
+				return tip
+			}
+			tip := push("accepted before upgrade\n")
+			ctx := t.Context()
+			refId := publisher.ref("main").refId
+			git := receiver.mount.receiver
+			restoreOldKind := func(state EvsJournalState) {
+				t.Helper()
+				err := git.withApply(ctx, refId, func() error {
+					journal, err := git.engine.state.journal(refId)
+					if err != nil || journal.Source == nil || journal.Source.HolderId != holder.holderId ||
+						journal.Source.GenesisSha256 != holder.genesis || len(journal.Updates) != 1 ||
+						journal.Updates[0].State != state || journal.Updates[0].New != evsOidText(&tip) {
+						t.Fatalf("unexpected journal before upgrade: %+v, %v", journal, err)
+					}
+					journal.Updates[0].Kind = EvsJournalKindReceive
+					return git.engine.state.writeJournal(refId, journal)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			count := 1
+			if schedule != "sent" {
+				restoreOldKind(EvsJournalLocal)
+				if schedule == "local-with-newer" {
+					tip = push("accepted after upgrade\n")
+					count += 1
+				}
+			}
+			other := *holder
+			other.genesis = [32]byte{2}
+			selectStore(&other)
+			if err := git.publishQueued(ctx, refId); !errors.Is(err, errEvsQueueStoreChanged) {
+				t.Fatalf("the wrong Genesis reached the old journal: %v", err)
+			}
+			selectStore(holder)
+			away.Store(false)
+			blockPost.Store(true)
+			if err := git.publishQueued(ctx, refId); err != nil {
+				t.Fatal(err)
+			}
+			blockPost.Store(false)
+			if schedule == "sent" {
+				restoreOldKind(EvsJournalSent)
+			}
+			restarted := newEvsGitReceiver(receiver.mounts, receiver.mount)
+			if err := restarted.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			journal, err := restarted.engine.state.journal(refId)
+			if err != nil || len(journal.Attempts) != 1 || len(journal.Updates) != count || publisher.posted() != 0 {
+				t.Fatalf("the interrupted first delivery: %+v, %v", journal, err)
+			}
+			for _, update := range journal.Updates {
+				want := EvsJournalKindQueue
+				if schedule == "sent" {
+					want = EvsJournalKindReceive
+				}
+				if update.State != EvsJournalSent || update.Kind != want {
+					t.Errorf("the durable attempt has update %+v, want kind %v", update, want)
+				}
+			}
+			publisher.writer.test.clock.advance(time.Hour)
+			if err := restarted.resolve(ctx, refId); err != nil {
+				t.Fatal(err)
+			}
+			status, err := restarted.JournalStatus()
+			if schedule == "sent" {
+				if err != nil || len(status) != 0 || publisher.posted() != 0 {
+					t.Fatalf("an unmarked SENT was promoted: %+v, %v", status, err)
+				}
+				return
+			}
+			if err != nil || len(status) != 1 || status[0].Pending || status[0].Queued != count {
+				t.Fatalf("accepted updates after the dead attempt: %+v, %v", status, err)
+			}
+			if err := restarted.publishQueued(ctx, refId); err != nil {
+				t.Fatal(err)
+			}
+			ref, err := restarted.engine.GitRef(ctx, refId)
+			if err != nil || !evsOidEqual(ref.Tip, &tip) || receiver.headVersion("main") != 1 || publisher.posted() != 1 {
+				t.Fatalf("the upgraded ref: %+v, %v, %d posts", ref, err, publisher.posted())
+			}
+		})
 	}
 }

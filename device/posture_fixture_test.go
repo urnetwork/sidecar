@@ -71,6 +71,10 @@ type postureFixture struct {
 	nonce   byte
 	// filler bytes in each AclRows, so rows can be made large
 	aclFillerByteCount int
+	// what a signer's Signed carries in public_key in place of its own key, nil for none; unset, its own key
+	carried func(sidecar *postureFixtureSidecar) []byte
+	// set, the sidecar whose key signs in place of the named signer's, under the named signer's id
+	forger *postureFixtureSidecar
 }
 
 // A synthetic id of 16 bytes.
@@ -114,13 +118,20 @@ func newPostureFixture(t testing.TB) *postureFixture {
 
 // A Signed's bytes over body, by sidecar's identity key.
 func (self *postureFixture) sign(sidecar *postureFixtureSidecar, purpose string, signedType bridge.SignedType, body []byte) []byte {
+	key := sidecar.key
+	if self.forger != nil {
+		key = self.forger.key
+	}
 	signed := &bridge.Signed{
 		Body:      body,
 		SignerId:  sidecar.id,
-		Signature: sidecar.key.Sign(purpose, signedType, body),
+		Signature: key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 		// rows hold the key's hash, so the signer carries its key (question sig-plan-device-key-source)
 		PublicKey: sidecar.publicKey(),
+	}
+	if self.carried != nil {
+		signed.PublicKey = self.carried(sidecar)
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
@@ -151,7 +162,7 @@ func (self *postureFixture) rows(hasDocument bool) []byte {
 	}
 	for _, sidecar := range self.sidecars {
 		row := &bridge.SidecarRow{
-			SidecarId: sidecar.id, IdentityKeySha256: postureFixtureKeyHash(sidecar.publicKey()), IdentityAlg: "ed25519", AdmittedAt: 1,
+			SidecarId: sidecar.id, IdentityKeySha256: postureFixtureKeyHash(sidecar.publicKey()), IdentityAlg: "mldsa65-ed25519", AdmittedAt: 1,
 		}
 		if sidecar.member != nil {
 			row.MemberId = sidecar.member.id
@@ -279,7 +290,7 @@ func (self *postureFixture) tick() uint64 {
 // The Pending this device's sidecar role sends.
 func (self *postureFixture) pending() *bridge.Pending {
 	return &bridge.Pending{
-		NetworkId: self.networkId, GenesisSha256: self.anchor[:], SidecarId: self.self.id, IdentityPublicKey: self.self.publicKey(),
+		NetworkId: self.networkId, GenesisSha256: self.anchor[:], SidecarId: self.self.id, IdentityKeySha256: postureFixtureKeyHash(self.self.publicKey()),
 	}
 }
 
@@ -489,9 +500,10 @@ func postureAlarmed(decision PostureDecision, kind PostureAlarmKind) bool {
 	})
 }
 
-// The seam key of a test seed (protocol/bridge's signing seam): a switch track changes this line, not each test's key.
+// The seam key of a test seed (protocol/bridge's signing seam): the double key of the seed, its signatures
+// deterministic.
 func postureSeamKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
+	key, err := bridge.TestSigningKeyFromSeed(seed)
 	if err != nil {
 		panic(err)
 	}

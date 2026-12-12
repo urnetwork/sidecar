@@ -16,6 +16,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The holder of a network store as a device's dial meets it: a kind 1 stream is served handler over HTTP/1.1 and a
@@ -63,6 +65,7 @@ type storageCurrentRemoteTestHolder struct {
 	conns []net.Conn
 }
 
+// Opens the test holder's HTTP listener and hint router.
 func newStorageCurrentRemoteTestHolder(t testing.TB, handler http.Handler) *storageCurrentRemoteTestHolder {
 	t.Helper()
 	settings := DefaultStorageHintRouterSettings()
@@ -114,6 +117,7 @@ func (self *storageCurrentRemoteTestHolder) remoteDial(checked *StorageHolder) S
 	return self.dial
 }
 
+// Opens a local pipe and serves HTTP or hints after verifying the opening frame.
 func (self *storageCurrentRemoteTestHolder) dial(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 	defer func() {
 		select {
@@ -239,6 +243,7 @@ func (self *storageCurrentRemoteTestHolder) awaitServed(t *testing.T, clock *evs
 	}
 }
 
+// Allows new streams after the holder went away.
 func (self *storageCurrentRemoteTestHolder) comeBack() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -322,6 +327,448 @@ func storageCurrentRemoteTestUse(t *testing.T, test *evsTestClient, device *Side
 	return handle
 }
 
+// A typed refusal through either facade can move the selection only where the tier permits it.
+func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) {
+	evsMoved, err := proto.Marshal(&protocol.EvsRefusalReply{
+		Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name    string
+		log     bool
+		paid    bool
+		move    bool
+		restart bool
+		want    StorageMode
+	}{
+		{name: "evs", paid: true, want: StorageModeHosted},
+		{name: "log", log: true, paid: true, want: StorageModeHosted},
+		{name: "tier still community", want: StorageModeNetwork},
+		{name: "open move", log: true, paid: true, move: true, want: StorageModeNetwork},
+		{name: "open move after restart", log: true, paid: true, move: true, restart: true, want: StorageModeNetwork},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := evsMoved
+			if test.log {
+				body = []byte("{\"code\":\"local_store_moved\"}")
+			}
+			answer := &storageCurrentTestAnswer{status: http.StatusConflict, body: body}
+			holder := newStorageCurrentRemoteTestHolder(t, answer)
+			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+			device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, "{}"))
+			if test.paid {
+				device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			}
+			if test.move {
+				if err := device.BeginStoreMoveDurably(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.restart {
+				restarted := newTestStorageSidecar(t, device.instance, holder.peer.SidecarId)
+				restarted.sidecarApi = device.sidecarApi
+				restarted.setStorageRemoteDial(holder.remoteDial)
+				storageCurrentTestCloseRemotes(t, restarted)
+				device = restarted
+			}
+			var callErr error
+			if test.log {
+				log, err := device.storeLogClient()
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, callErr = log.ReadConfigProjection(t.Context(), 0)
+			} else {
+				fixture := newEvsTestClient(t, answer, newEvsTestStore(t))
+				args, err := device.EvsClientArgs(fixture.client.args.Gkm, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client, err := NewEvsClient(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				callErr = client.http.callMessage(t.Context(), storeHandleTestReadCall(), nil)
+			}
+			if _, moved := StorageMoveClaimOf(callErr); !moved {
+				t.Fatalf("the caller lost the typed refusal: %v", callErr)
+			}
+			if _, inUse := device.StorageStoreRefs(); inUse.Mode != test.want {
+				t.Fatalf("InUse after MOVED: %+v, want %s", inUse, test.want)
+			}
+		})
+	}
+}
+
+// A delayed response from the previous handle leaves the current selection in place.
+func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	answer := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		close(entered)
+		select {
+		case <-release:
+		case <-request.Context().Done():
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte("{\"code\":\"local_store_moved\"}"))
+	})
+	holder := newStorageCurrentRemoteTestHolder(t, answer)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	source := device.CurrentStore()
+	log, err := source.LogClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), testSocketAwaitTimeout)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := log.ReadConfigProjection(ctx, 0)
+		result <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-result:
+		t.Fatalf("the source did not receive its request: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	storageCurrentTestDesignate(device, holder.holderId, "new name")
+	active := device.RefreshCurrentStore()
+	if active.Name != "new name" {
+		t.Fatalf("the new selection was not made: %+v", active)
+	}
+	if ref, err := device.setCurrentStoreGenesis(storageCurrentTestGenesis("an earlier read"), source, false); !errors.Is(err, ErrStorageMoveUnnamed) || !ref.Equal(active) {
+		t.Fatalf("an earlier read changed the new selection: %+v, %v", ref, err)
+	}
+	device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	unblock()
+	select {
+	case err := <-result:
+		if _, moved := StorageMoveClaimOf(err); !moved {
+			t.Fatalf("the caller lost the typed refusal: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, inUse := device.StorageStoreRefs(); !inUse.Equal(active) {
+		t.Fatalf("an earlier selection's response changed InUse: %+v", inUse)
+	}
+}
+
+// The standing follower follows a replacement holder only under its existing signed Genesis.
+func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
+	signedGenesis := []byte("synthetic signed Genesis")
+	genesis := bridge.GenesisChain(signedGenesis)
+	body, err := json.Marshal(&sidecarConfigProjectionReply{Genesis: signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := &storageCurrentTestAnswer{status: http.StatusOK, body: body}
+	first := newStorageCurrentRemoteTestHolder(t, answer)
+	first.genesis = genesis[:]
+	continuation := newStorageCurrentRemoteTestHolder(t, answer)
+	continuation.holderId = evsTestId("continuing indexer")
+	continuation.genesis = genesis[:]
+	other := newStorageCurrentRemoteTestHolder(t, answer)
+	other.holderId = evsTestId("different indexer")
+	device := newStorageCurrentRemoteTestDevice(t, first, nil)
+	device.setStorageRemoteDial(func(holder *StorageHolder) StorageHolderDial {
+		switch holder.SidecarId {
+		case first.holderId:
+			return first.remoteDial(holder)
+		case continuation.holderId:
+			return continuation.remoteDial(holder)
+		case other.holderId:
+			return other.remoteDial(holder)
+		default:
+			return nil
+		}
+	})
+	kept := make(chan struct{})
+	close(kept)
+	projection := &sidecarConfigFollowerProjection{
+		follower: &SidecarConfigFollower{sidecar: device}, source: device.RefreshCurrentStore(),
+		genesisChain: genesis, kept: kept, scratch: storageTestAuthlogStore(t, device),
+	}
+	if _, err := projection.ReadConfigProjection(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	storageCurrentTestDesignate(device, continuation.holderId, "next desk")
+	if _, err := device.completeStoreJoin(continuation.genesis, &continuation.holderId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projection.ReadConfigProjection(t.Context(), 1); err != nil ||
+		!continuation.sawRoute(http.MethodGet, "/network/config/projection") {
+		t.Fatalf("the continuing holder did not serve the follower: %v", err)
+	}
+	storageCurrentTestDesignate(device, other.holderId, "other desk")
+	if _, err := device.completeStoreJoin(other.genesis, &other.holderId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projection.ReadConfigProjection(t.Context(), 1); !errors.Is(err, ErrSidecarAnchorMismatch) ||
+		other.sawRoute(http.MethodGet, "/network/config/projection") {
+		t.Fatalf("the old anchor was used for another log: %v", err)
+	}
+}
+
+func TestStorageCurrentRemoteGenesisProofNeedsACompleteResponse(t *testing.T) {
+	signedGenesis := []byte("synthetic signed Genesis")
+	body, err := json.Marshal(&sidecarConfigProjectionReply{Genesis: signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	numeric := string(body[:len(body)-1]) + `,"genesis":[` + strings.Repeat("null,", len(signedGenesis)-1) + `null]}`
+	destination := NewId()
+	for _, test := range []struct {
+		name   string
+		answer *storageCurrentTestAnswer
+		moved  bool
+	}{
+		{name: "complete", answer: &storageCurrentTestAnswer{status: http.StatusOK, body: body}},
+		{name: "numeric", answer: &storageCurrentTestAnswer{status: http.StatusOK, body: []byte(numeric)}},
+		{name: "truncated", answer: &storageCurrentTestAnswer{status: http.StatusOK, body: body[:len(body)-1]}},
+		{name: "moved", answer: &storageCurrentTestAnswer{status: http.StatusConflict,
+			body: []byte(`{"code":"local_store_moved","holder":"` + destination.String() + `"}`)}, moved: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			holder := newStorageCurrentRemoteTestHolder(t, test.answer)
+			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+			client, err := device.CurrentStore().LogClient()
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, found, err := readStorageConfigGenesisDigest(t.Context(), client, storageTestAuthlogStore(t, device))
+			if test.moved {
+				var moved *StorageLogMovedError
+				if found || !errors.As(err, &moved) || moved.Holder != destination {
+					t.Fatalf("the proof lost its typed moved refusal: %v", err)
+				}
+			} else if test.name == "truncated" {
+				if found || !errors.Is(err, ErrSidecarApiReply) {
+					t.Fatalf("the proof accepted the Genesis in a truncated response: %v", err)
+				}
+			} else if err != nil || !found || digest != bridge.GenesisChain(signedGenesis) {
+				t.Fatalf("the proof did not verify the complete response: %v", err)
+			}
+		})
+	}
+}
+
+func storageTestAuthlogStore(t *testing.T, device *Sidecar) SidecarStore {
+	t.Helper()
+	store, err := device.LocalStore().Directory("store-proof-authlog", sidecarAuthlogClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// A verified join invalidates the first-use Genesis still in flight from the old store.
+func TestStorageCurrentRemoteFirstUseRejectsGenesisFromBeforeJoin(t *testing.T) {
+	owner := testConfigDevice{sidecarId: NewId(), memberId: NewId(), key: testConfigDeviceKey("first-use storage test")}
+	network := &testConfigNet{t: t}
+	signedGenesis := network.sign(owner, bridge.SignedType_SIGNED_GENESIS, &bridge.Genesis{
+		NetworkId: testNetworkId.Bytes(), ConfigRepoId: NewEvsRepoId().Bytes(), OwnerMemberId: owner.memberId.Bytes(),
+		OwnerSidecarId: owner.sidecarId.Bytes(), OwnerIdentityPublicKey: owner.publicKey(), TimeMs: testConfigStartMs,
+	})
+	body, err := json.Marshal(&sidecarConfigProjectionReply{Genesis: signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name      string
+		bootstrap bool
+	}{
+		{name: "first-use follower"},
+		{name: "first owner reads existing Genesis", bootstrap: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			instance, _, _ := enrolledInstance(t)
+			deviceId := NewId()
+			device := newTestStorageSidecar(t, instance, deviceId)
+			device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: deviceId})
+			device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			storageCurrentTestCloseRemotes(t, device)
+
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			device.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
+				answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+					close(entered)
+					select {
+					case <-release:
+						return syntheticResponse(request, http.StatusOK, string(body), nil), nil
+					case <-request.Context().Done():
+						return nil, request.Context().Err()
+					}
+				},
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), testSocketAwaitTimeout)
+			defer cancel()
+			settings := DefaultSidecarConfigFollowerSettings()
+			settings.AnchorReadTimeout = testSocketAwaitTimeout
+			follower := &SidecarConfigFollower{ctx: ctx, sidecar: device, settings: settings, log: NewNoopLogger(),
+				args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: test.bootstrap},
+			}
+			result := make(chan error, 1)
+			go func() { result <- follower.trustFirstUse(testNetworkId) }()
+			select {
+			case <-entered:
+			case err := <-result:
+				t.Fatalf("the hosted GET did not start: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+
+			holderId := NewId()
+			device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+			storageCurrentTestDesignate(device, holderId, "joined holder")
+			joinedGenesis := storageCurrentTestGenesis("a separately verified joined log")
+			if ref, err := device.completeStoreJoin(joinedGenesis, &holderId); err != nil || !bytes.Equal(ref.GenesisSha256, joinedGenesis) {
+				t.Fatalf("the verified join did not select its store: %+v, %v", ref, err)
+			}
+			unblock()
+			select {
+			case err := <-result:
+				if !errors.Is(err, ErrStorageMoveUnnamed) {
+					t.Fatalf("the delayed read was not rejected: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if anchor, err := device.Anchor(); !errors.Is(err, ErrSidecarStoreAbsent) {
+				t.Fatalf("a delayed hosted Genesis was recorded: %+v, %v", anchor, err)
+			}
+		})
+	}
+}
+
+// An enrollment change cannot redirect a verified first-use write into another network's keychain.
+func TestStorageCurrentRemoteFirstUseAnchorKeepsItsEnrollment(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	enrollTestNetwork(t, instance, otherTestNetworkId)
+	deviceId := NewId()
+	device := newTestStorageSidecar(t, instance, deviceId)
+	device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: deviceId})
+	device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	source, err := device.firstUseStore(testNetworkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSecrets := instance.secrets(otherTestNetworkId, sidecarCoreSecretsNamespace)
+	otherId := NewId()
+	replaceEnrollment := func() {
+		device.stateLock.Lock()
+		defer device.stateLock.Unlock()
+		networkId := otherTestNetworkId
+		device.networkId = &networkId
+		device.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: otherId}
+		device.coreSecrets = newSecrets
+	}
+	genesis := storageCurrentTestGenesis("the original enrollment")
+	if err := device.trustFirstUseAtStore(source, genesis, func() error {
+		// Enrollment takes this lock before changing the identity and its keychain.
+		if device.enrollLock.TryLock() {
+			replaceEnrollment()
+			device.enrollLock.Unlock()
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if networkId := device.enrolledNetworkId(); networkId == nil || *networkId != testNetworkId {
+		t.Fatal("enrollment changed during the guarded anchor write")
+	}
+	if anchor, err := readSidecarAnchor(source.secrets); err != nil || !bytes.Equal(anchor.GenesisSha256, genesis) {
+		t.Fatalf("the original enrollment's anchor: %+v, %v", anchor, err)
+	}
+	device.enrollLock.Lock()
+	replaceEnrollment()
+	device.enrollLock.Unlock()
+	if err := device.trustFirstUseAtStore(source, genesis, nil); !errors.Is(err, ErrSidecarNoIdentity) {
+		t.Fatalf("an earlier enrollment's proof was not refused: %v", err)
+	}
+	if anchor, err := readSidecarAnchor(newSecrets); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("another enrollment received the old Genesis: %+v, %v", anchor, err)
+	}
+}
+
+// Checks the paid hosted destination's Genesis before following its log or writing a base.
+func TestStorageCurrentRemoteFollowerProbesHostedGenesisBeforeRebinding(t *testing.T) {
+	for _, matched := range []bool{true, false} {
+		name := "matching log"
+		if !matched {
+			name = "different log"
+		}
+		t.Run(name, func(t *testing.T) {
+			signedGenesis := []byte("synthetic Signed Genesis")
+			genesis := bridge.GenesisChain(signedGenesis)
+			if !matched {
+				signedGenesis = []byte("a different log's Genesis")
+			}
+			body, err := json.Marshal(&sidecarConfigProjectionReply{Genesis: signedGenesis})
+			if err != nil {
+				t.Fatal(err)
+			}
+			published, err := json.Marshal(&sidecarConfigPinReply{N: 2, Chain: genesis[:]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := newStorageCurrentRemoteTestHolder(t, &storageCurrentTestAnswer{
+				status: http.StatusConflict, body: []byte("{\"code\":\"local_store_moved\"}"),
+			})
+			holder.genesis = genesis[:]
+			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+			reads, writes := 0, 0
+			device.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
+				answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+					if request.Method == http.MethodPost {
+						writes += 1
+						return syntheticResponse(request, http.StatusOK, string(published), nil), nil
+					}
+					reads += 1
+					return syntheticResponse(request, http.StatusOK, string(body), nil), nil
+				},
+			})
+			kept := make(chan struct{})
+			close(kept)
+			projection := &sidecarConfigFollowerProjection{
+				follower: &SidecarConfigFollower{sidecar: device}, source: device.RefreshCurrentStore(),
+				genesisChain: genesis, kept: kept,
+			}
+			device.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			if _, err := projection.ReadConfigProjection(t.Context(), 2); !errors.As(err, new(*StorageLogMovedError)) {
+				t.Fatalf("source refused with %v", err)
+			}
+			if ref := device.RefreshCurrentStore(); ref.Mode != StorageModeHosted || len(ref.GenesisSha256) != 0 {
+				t.Fatalf("hosted switch should start without a verified Genesis: %+v", ref)
+			}
+			_, err = projection.ReadConfigProjection(t.Context(), 2)
+			if !matched {
+				if !errors.Is(err, ErrSidecarAnchorMismatch) || reads != 1 || writes != 0 ||
+					len(device.RefreshCurrentStore().GenesisSha256) != 0 {
+					t.Fatalf("different log was taken: reads %d, writes %d, %v", reads, writes, err)
+				}
+				return
+			}
+			if err != nil || reads != 2 || !bytes.Equal(device.RefreshCurrentStore().GenesisSha256, genesis[:]) {
+				t.Fatalf("matching hosted log did not bind: reads %d, %v", reads, err)
+			}
+			base := &ConfigBasePublish{SignedHeader: []byte("signed"), Rows: []byte("rows")}
+			if pin, err := projection.PublishConfigBase(t.Context(), base); err != nil || pin.GetVersion() != 2 || writes != 1 {
+				t.Fatalf("base did not reach the rebound hosted log: writes %d, %v", writes, err)
+			}
+		})
+	}
+}
+
 // The states device's storage events carry, from now on.
 func storageCurrentRemoteTestStates(device *Sidecar) chan *SidecarStorageState {
 	states := make(chan *SidecarStorageState, 1024)
@@ -358,6 +805,7 @@ func storageCurrentRemoteTestCloseIdle(handle *StorageStoreHandle) {
 	handle.Evs().Transport.(interface{ CloseIdleConnections() }).CloseIdleConnections()
 }
 
+// Member EVS reads over the peer-authenticated store use no bearer token.
 func TestStorageCurrentRemoteReadsOverEvsStoreWithNoToken(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "docs/a.txt", content: []byte("first")})
@@ -471,6 +919,7 @@ func storageCurrentRemoteTestAlarms(reader *evsTestClient) []string {
 	return alarms
 }
 
+// The same EVS checks reject forged entries, heads and content over the remote transport.
 func TestStorageCurrentRemoteRefusesWhatHostedEvsRefuses(t *testing.T) {
 	lie := func(world *evsTestWorld, tell func()) {
 		world.stateLock.Lock()
@@ -605,6 +1054,7 @@ func TestStorageCurrentRemoteRefusesWhatHostedEvsRefuses(t *testing.T) {
 	}
 }
 
+// A member sends its signed EVS push through the holder transport.
 func TestStorageCurrentRemotePushesOverEvsStore(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	holder := newStorageCurrentRemoteTestHolder(t, writer.server)
@@ -676,6 +1126,7 @@ func TestStorageCurrentRemotePushesOverEvsStore(t *testing.T) {
 	}
 }
 
+// EVS, GKM and log requests report the holder offline and recover after it returns.
 func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
@@ -820,6 +1271,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	}
 }
 
+// The holder's hints reach the member generation and refresh its subscription leases.
 func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	world := newEvsTestWorld(t)
 	leases := newEvsTestLeases(world)
@@ -901,12 +1353,6 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	if change := listened.last(); change.Version != version || !slices.Equal(change.Paths, []string{"docs"}) || change.SignerSidecarId != world.signer.sidecarId {
 		t.Fatalf("the hinted change %+v", change)
 	}
-	if got := test.client.hintedVersion(world.repoId, world.refId); got != version {
-		t.Fatalf("the client was hinted %d", got)
-	}
-	if got := pushClient.Version(topic); got != 1 {
-		t.Fatalf("the feed holds the repo's topic at %d", got)
-	}
 	if _, credentials, _ := holder.seen(); len(credentials) != 0 || storageCurrentRemoteTestMinted(test) != 0 {
 		t.Fatalf("the subscription showed the holder %q", credentials)
 	}
@@ -929,6 +1375,19 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	if wake, err := gkmHintWakeOf(gkmNotice); err != nil || wake == nil || wake.Kind != protocol.GkmHintKind_GKM_HINT_COMMIT ||
 		wake.GroupId == nil || *wake.GroupId != groupId || wake.Generation != 3 {
 		t.Fatalf("the gkm wake %+v of %+v: %v", wake, gkmNotice, err)
+	}
+	// The sequential holder stream dispatched the EVS notice before this GKM wake.
+	// Wait for the EVS queue to consume it even if the initial resync delivered the change first.
+	evsQueueDrained := make(chan struct{})
+	if !queue.offer(0, func(context.Context) { close(evsQueueDrained) }) {
+		t.Fatal("the generation refused the EVS hint barrier")
+	}
+	testSocketAwait(t, evsQueueDrained, "the EVS hint queue barrier")
+	if got := test.client.hintedVersion(world.repoId, world.refId); got != version {
+		t.Fatalf("the client was hinted %d", got)
+	}
+	if got := pushClient.Version(topic); got != 1 {
+		t.Fatalf("the feed holds the repo's topic at %d", got)
 	}
 
 	// the client's store swaps away: the holder's stream closes, and none stands to a store the client left
@@ -1004,6 +1463,7 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	}
 }
 
+// The dial carries a verified Genesis from the selected store or the existing enrollment anchor.
 func TestStorageCurrentRemoteDialsOnlyUnderAGenesisItTrusts(t *testing.T) {
 	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
 	instance, _, _ := enrolledInstance(t)

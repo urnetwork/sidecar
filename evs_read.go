@@ -212,19 +212,24 @@ type evsProvenanceReadFunction func(ctx context.Context, repo *EvsRepo, result *
 var evsProvenanceRead evsProvenanceReadFunction
 
 // Keeps a verified read with the chain it used, under the cache context captured before the read started.
-type evsReadCacheFunction func(result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo)
+type evsReadCacheFunction func(
+	ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
+)
+
+// Records a DROP from a verified read, including a history read that releases no file bytes.
+type evsReadDropFunction func(*EvsRepo, *evsHttpEndpoint, *EvsVerifiedHead, string, *EvsVerifiedPath) error
 
 // A pass of ReadHead or ReadVersion the store's holder did not answer (§11.11's offline row; evs_read_offline.go):
 // the version from the cache, as verified when fetched and as of the device's pins, else EVS_HOLDER_OFFLINE at once
 // for a caller that will not wait, else the pass again once the holder answers.
 type evsReadOfflineFunction func(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, error)
 
-// The cache and the offline reads of every leg that reaches a held store, which evs_read_offline.go registers from
-// its init: nil on the forwarding role's legs and the js legs, where a read caches nothing and an offline holder's
-// error reaches the caller as it came. Written only by init.
+// The held store's cache and offline reads, registered by init in evs_read_offline.go. The sidecar_http,
+// sidecar_page and ios_extension builds leave these hooks nil and pass holder errors through unchanged.
 var (
-	evsReadCache   func(repo *EvsRepo) evsReadCacheFunction
-	evsReadOffline evsReadOfflineFunction
+	evsReadCache       func(repo *EvsRepo) evsReadCacheFunction
+	evsReadOffline     evsReadOfflineFunction
+	evsObserveReadDrop evsReadDropFunction
 )
 
 // Called before any object of a read is decrypted, with the ids of the objects it names (segments and slots): the
@@ -258,7 +263,15 @@ func (self *EvsClient) preDecrypt(ctx context.Context, repoId Id, refId Id, obje
 	if repo == nil {
 		return fmt.Errorf("%w: a repo the state does not hold", ErrEvsNoConfig)
 	}
-	if aclRepoKindOwnerBound(repo.GetKind()) && !slices.Contains(state.RepoWriters(repoId), self.args.Identity().SidecarId) {
+	if !aclRepoKindOwnerBound(repo.GetKind()) {
+		return nil
+	}
+	writers := state.RepoWriters(repoId)
+	identity := self.args.Identity()
+	if identity == nil {
+		return ErrEvsNoConfig
+	}
+	if !slices.Contains(writers, identity.SidecarId) {
 		return ErrEvsReceiptGate
 	}
 	return nil
@@ -425,6 +438,8 @@ func (self *evsReadKeys) tokenPathIn(ctx context.Context, names [][]byte, epoch 
 type evsReadPath struct {
 	path  string
 	names [][]byte
+	// A private file read keeps the exact wire statement for proofs but can release its decoded envelope.
+	wireOnly bool
 	// 0 the newest version, else that older version; the ref version its push committed at when known (history's
 	// prev_commit_version), and the push the newer version names as its predecessor, which E4 reads
 	version       uint64
@@ -488,6 +503,12 @@ type evsReadRound struct {
 // the head and every path, checks the read records, pins the head and raises the records, all before the caller
 // decrypts anything. A path's own failure fails the read: the caller asked for it.
 func (self *EvsRepo) read(ctx context.Context, refId Id, paths []string, version uint64, fresh bool) (*evsReadResult, error) {
+	// A single private path uses the exact bytes for proofs, provenance and holder caching.
+	// Plans that can return an EvsGitHeadMovedError call readWithin directly and keep both forms.
+	if len(paths) == 1 {
+		path := &evsReadPath{path: paths[0], version: version, wireOnly: true}
+		return self.readPaths(ctx, refId, []*evsReadPath{path}, fresh)
+	}
 	return self.readWithin(ctx, refId, paths, version, fresh, nil)
 }
 
@@ -562,12 +583,18 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 			return self.readRoundFromPin(ctx, refId, keys, paths, true, false, budget)
 		}
 	}
-	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask)
+	retain := evsKeepEnvelopes
+	if len(paths) == 1 && paths[0].wireOnly {
+		retain = evsKeepWire
+	}
+	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask, retain)
 	if err != nil {
 		objects.close()
 		return nil, err
 	}
-	return &evsReadRound{reply: reply, objects: objects, head: head, keys: keys, refPinVersion: refPinVersion}, nil
+	return &evsReadRound{
+		reply: reply, objects: objects, head: head, keys: keys, refPinVersion: refPinVersion,
+	}, nil
 }
 
 // POST .../read for one request of the ref's head, held to this device's own pushes (the file header's own pushes
@@ -596,10 +623,32 @@ func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, requ
 	return reply, objects, nil
 }
 
+// An ordinary private read uses the exact wire bytes of the version it was served, for alarms,
+// provenance and holder caching. Checking every other change against the path needs its parsed
+// push and changes alone (verifyUnchangedSince). Zero keeps every envelope's bytes, including on
+// DROP replies that can identify a statement by body hash and on listings with multiple deltas.
+// This hint never selects what to verify. A bogus commit still has to pass statementAt.
+func (self *evsReadReply) singleWireVersion() uint64 {
+	if len(self.paths) != 1 {
+		return 0
+	}
+	path := self.paths[0]
+	if path.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_STATE_UNSPECIFIED ||
+		path.GetRemoval() != nil || path.GetBase() != nil || len(path.GetDeltas()) != 0 ||
+		path.GetDropVersion() != 0 || len(path.GetDropId()) != 0 || len(path.GetDropBody()) != 0 || len(path.GetDropStatement()) != 0 {
+		return 0
+	}
+	return path.GetVersion().GetCommitVersion()
+}
+
 // VerifyHead over a reply of postReadSeeingOwnPushes, read from fromVersion and C there at the pin ask holds, and,
 // the head verified, what it shows of this device's own pushes noted (noteOwnPushesShown).
-func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsReadReply, fromVersion uint64, fromChain [sha256.Size]byte, ask *evsPinAsk) (*EvsVerifiedHead, error) {
-	head, err := self.client.verifier.VerifyHead(ctx, &EvsHeadRead{
+func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsReadReply, fromVersion uint64, fromChain [sha256.Size]byte, ask *evsPinAsk, retain evsWalkRetention) (*EvsVerifiedHead, error) {
+	var wireVersion uint64
+	if retain == evsKeepWire {
+		wireVersion = reply.singleWireVersion()
+	}
+	head, err := self.client.verifier.verifyHead(ctx, &EvsHeadRead{
 		RepoId:      self.repoId,
 		RefId:       refId,
 		Head:        reply.head,
@@ -608,9 +657,13 @@ func (self *EvsRepo) verifyReplyHead(ctx context.Context, refId Id, reply *evsRe
 		Statements:  reply.statements,
 		Behind:      reply.behind,
 		ask:         ask,
-	})
+	}, retain, wireVersion)
 	if err != nil {
 		return nil, err
+	}
+	if retain != evsKeepEnvelopes {
+		// This private reply belongs to the round. Its remaining checks use the verified walk.
+		reply.statements = nil
 	}
 	self.noteOwnPushesShown(refId, reply, head.Version, !head.Gap)
 	return head, nil
@@ -678,10 +731,13 @@ type evsReadReply struct {
 	statements []*protocol.EvsReadStatement
 	behind     uint64
 	paths      []*protocol.EvsReadPathReply
+	endpoint   *evsHttpEndpoint
 	// The ref's Signed EvsReseed as evs keeps it, served after a head below the request's pin_version (§11.13;
 	// QD-725); nil when the reply carried none. Unverified: EvsVerifier.AcceptReseed checks it. A merged ref's
 	// EvsMoved, which the same frame carries with every head, is never left here (acceptMovedServed).
 	reseed []byte
+	// The exact moved witness verified from this reply, if it supplied one.
+	moved []byte
 	// Set by postReadSeeingOwnPushes: whether the request this answers was sent fresh, and the version this device's
 	// own push on the ref had committed at when it was, which the head is noted against only once it verifies
 	// (EvsRepo.noteOwnPushesShown)
@@ -712,7 +768,7 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 	}
 	defer response.Body.Close()
 	objects := newEvsReadObjectsWithin(self, budget)
-	reply := &evsReadReply{}
+	reply := &evsReadReply{endpoint: response.endpoint}
 	frames := NewEvsReadFrames(response.Body)
 	// each object's body is in its blob before the next frame is read, so the frames lend it rather than copy it
 	frames.borrowBodies = true
@@ -950,7 +1006,7 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 		info.Path = args.Path
 		info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
 		if keep != nil {
-			keep(result, verified, args, info)
+			keep(ctx, result, verified, args, info)
 		}
 		return info, nil
 	}
@@ -975,7 +1031,7 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	info.Path = args.Path
 	info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
 	if keep != nil {
-		keep(result, verified, args, info)
+		keep(ctx, result, verified, args, info)
 	}
 	return info, nil
 }
@@ -1011,7 +1067,7 @@ func evsFileInfoOf(refId Id, head *EvsVerifiedHead, verified *EvsVerifiedPath) *
 // does not verify is warned of and dropped: the history below it is then judged as any, and refuses where its pins
 // lie in another log.
 func (self *EvsClient) acceptMovedServed(repoId Id, request *protocol.EvsReadRequest, reply *evsReadReply) {
-	if reply.reseed == nil || !evsSignedIsMoved(reply.reseed) {
+	if reply.reseed == nil || !EvsSignedIsMoved(reply.reseed) {
 		return
 	}
 	moved := reply.reseed
@@ -1021,9 +1077,12 @@ func (self *EvsClient) acceptMovedServed(repoId Id, request *protocol.EvsReadReq
 		return
 	}
 	if kept := self.MovedBoundary(repoId, refId); kept != nil && bytes.Equal(kept.Signed, moved) {
+		reply.moved = moved
 		return
 	}
 	if _, err := self.verifier.AcceptMoved(moved, repoId, refId); err != nil {
 		self.log.Warningf("[evs]the EvsMoved served for repo %s ref %s is refused: %v", repoId, refId, err)
+	} else {
+		reply.moved = moved
 	}
 }

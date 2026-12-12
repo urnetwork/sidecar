@@ -485,6 +485,13 @@ func (self *Sidecar) renewQueuedRevocation(pending *sidecarPendingStatement) (*s
 // pending, so no queued write reaches the holder ahead of it (§7.10).
 func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 	postErr := self.PostPendingStatements(ctx)
+	removes, err := self.pendingRemoves()
+	if err != nil {
+		return err
+	}
+	if len(removes) != 0 {
+		return fmt.Errorf("%w: a revocation's client removal is still pending", ErrSidecarActPending)
+	}
 	pendings, err := self.pendingStatements()
 	if err != nil {
 		return err
@@ -507,11 +514,6 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 // and the other acts go on. Answers the first error that left a statement pending; a refusal drops its statement and is
 // not returned.
 func (self *Sidecar) PostPendingStatements(ctx context.Context) error {
-	// a Community revocation's removal at api goes first, ahead of the write queue (identity_remove_api.go)
-	if left, err := self.postPendingRemoves(ctx); err != nil && 0 < left {
-		self.log.Infof("[identity]%d removals at api go again: %s", left, err)
-		self.retryPendingRemoves()
-	}
 	pendings, err := self.pendingStatements()
 	if err != nil {
 		return err
@@ -521,8 +523,12 @@ func (self *Sidecar) PostPendingStatements(ctx context.Context) error {
 
 // Posts pendings as PostPendingStatements posts what is pending. One that no longer stands when its turn comes, which
 // another post landed, refused or dropped unposted since pendings was read, is passed over, so it is not posted twice
-// or posted past the re-check that dropped it.
+// or posted past the re-check that dropped it. Every pending removal at api goes first, ahead of the write queue and
+// whatever the holder's state, so the daemon's repost at a generation's start, which comes here, posts a removal a
+// kill left (identity_remove_api.go); one api leaves unanswered goes to the retry loop, and no error of a removal's is
+// answered here.
 func (self *Sidecar) postPendingStatements(ctx context.Context, pendings []*sidecarPendingStatement) error {
+	self.repostPendingRemoves(ctx)
 	var firstErr error
 	for _, run := range sidecarPendingRuns(pendings) {
 		for _, pending := range run {

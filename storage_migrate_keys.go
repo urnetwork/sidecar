@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Keys across a migration (§11.13.1's keys row, §10.5's handoff and merge rows, D-KEYS-29; owner decision 816).
 //
@@ -10,21 +10,15 @@
 //	         engine's Groups hook runs: StorageMigrateKeys.Groups)
 //	deliver  then RK_g to each destination holder lacking it, a LATE delivery each judged at the destination's state
 //	         when it is made, so a sidecar revoked between the move and its delivery gets none; a RecoveryWrap of RK_g
-//	         to each reading member's current binding, judged the same way, the driver's own member's written as a
-//	         rebind's re-wrap is and another member's carried by the first write's rotation; wraps to recipients the
-//	         destination does not admit stay behind
+//	         to each reading member's current binding. A verified moved form author can wrap to those bindings
+//	         under the destination's policy. Wraps to recipients the destination does not admit stay behind.
 //	waits    a holder with no key to seal to yet, a state the driver may not deliver at, or a delivery gkm itself
 //	         refuses is neither delivered nor refused: the carry goes on to the others, and a later run tries it again
 //	         (StorageMigrateKeysResult.Waiting)
 //	rotate   the first write there waits for a rotation at the destination's pin, cause REMOVE where a source holder
-//	         is no destination holder, else REQUEST (MarkRotation, which GkmGroupClient.EnsureWritable runs:
-//	         gkm_access.go); the mark is kept with the form, before the repo's history moves, so a write the cut-over
-//	         queued for the destination, the driver's deliveries and its rotation all answer to the form's pin, the
-//	         ladder's own pins lying in the source store's log (gkm_rotate.go's movedFloor). The deliveries' plan
-//	         raises a REQUEST mark to REMOVE where the source then holds one the destination does not, and never
-//	         lowers one; the rotation takes REMOVE too where this store's holders shrank past the form's pin or one
-//	         expired since the moved generation (gkm_rotate.go). A write that rotated before that plan keeps its
-//	         cause, its wraps having reached this store's holders alone either way
+//	         is no destination holder, else REQUEST. Every writer uses the signed moved form's cause and pin for
+//	         its carried generations. A destination holder lost after the form also calls for REMOVE. Before
+//	         publication the driver checks that the signed form still covers the source's frozen ladder and cause.
 //	resume   each repo's progress is a record beside the migration's, migrate/<migration>-<repo>.keys in the mover's
 //	         sealed store, saved after each act, so a kill anywhere, between a repo's free and its deliveries among
 //	         them, resumes and delivers each once (Resume runs every repo's a migration left); gkm's create-once PUT
@@ -32,29 +26,15 @@
 //	islands  each island's groups and generations are its own: nothing here opens a key of one store in another but
 //	         the moved repo's own, and only to the destination's holders
 //
-// Incomplete, each failing closed:
-//
-//   - the engine runs Form through its Groups hook, but no step after its free calls Deliver or Resume, and
-//     Sidecar.StorageMigrations() wires no keys api (storage_migrate.go is the engine's);
-//   - gkm takes a RecoveryWrap of a generation gen/ already holds from the member's own device alone, and serves a
-//     member's wraps to that member alone, so the driver writes its own member's and can neither copy nor re-wrap
-//     another's: that member's waits (StorageMigrateKeysResult.Waiting) until the first write's rotation at the
-//     destination's pin, which stages every reading member's and whose ladder opens RK_g
-//     (GkmGroupClient.RecoveryWrapMigration); until then such a member's recovery code opens the moved repo in the
-//     source's copy alone;
-//   - a destination member judges a ladder generation, and a LATE delivery of one, at the generation's own pin
-//     (gkm_verify_rotation.go, gkm_verify_delivery.go, gkmservice's wraps), which a merge leaves in the source
-//     store's log: until those take the form's pin for a moved repo, only the driver, which the merge marked, acts
-//     across the boundary, and the others wait. gkm answers a LATE delivery pinned below gen/<g>'s own pin 403, so
-//     where the source's log ran longer than the destination's the driver's deliveries wait
-//     (GkmMigrationWaits) until the first write's rotation, at the destination's pin, whose own wraps reach every
-//     holder and whose ladder opens RK_g.
+// Production cross-log migration requires a provider for independently verified policy and key clients, a
+// destination statement filer, and an exact source freeze. The driver leaves the move pending when any is absent.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -86,12 +66,27 @@ type StorageMigrateKeysApi interface {
 	MarkRotation(ctx context.Context, repoId Id, cause GkmCause) error
 }
 
+// The verified GKM provider binds its form and final source proof to the recorded migration.
+type storageMigrateVerifiedForms interface {
+	formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error
+	checkMovedCutover(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error
+}
+
+// The signed destination GroupForm selected by the key carry, needed to bind protected activation.
+type storageMigrateActivationKeys interface {
+	MigrationGroupFormDigest(migrationId Id, repoId Id) ([sha256.Size]byte, error)
+}
+
+// A recovery carry that can confirm the exact current binding and group under the state used for delivery.
+type storageMigrateBindingRecovery interface {
+	recoveryWrap(ctx context.Context, migrationId Id, repoId Id, memberId []byte, completed string) (string, error)
+}
+
 // A delivery or a recovery wrap the destination's state refused when it was made: no holder there any more.
 var ErrStorageMigrateKeysRefused = errors.New("storage: the destination does not admit this recipient")
 
 // A delivery or a recovery wrap nothing was written for yet, which a later run tries again: the recipient published
-// no key to seal to, the driver may not hand the generation on at its state, or the wrap is another member's, which
-// the first write's rotation carries.
+// no key to seal to, or the driver may not hand the generation on at its state.
 var ErrStorageMigrateKeysWaits = errors.New("storage: this delivery waits")
 
 // The barriers a test stops the keys carry at, after each recorded act.
@@ -151,6 +146,8 @@ type storageMigrateKeysRecord struct {
 	Refused   []string `json:"refused,omitempty"`
 	Recovered []string `json:"recovered,omitempty"`
 	Marked    bool     `json:"marked,omitempty"`
+	// A completed GKM recovery delivery per member, tied to the exact binding, group and generation.
+	RecoveryReceipts map[string]string `json:"recovery_receipts,omitempty"`
 }
 
 // What one repo's carry did: the Readmit and wizard's view of it.
@@ -201,7 +198,23 @@ func (self *StorageMigrateKeys) Form(ctx context.Context, migrationId Id, repoId
 		return nil
 	}
 	if !record.Formed {
-		if err := self.api.Form(ctx, repoId); err != nil {
+		var err error
+		if carry, ok := self.api.(storageMigrateVerifiedForms); ok {
+			if record.Cause == 0 {
+				plan, err := self.planKeys(ctx, repoId)
+				if err != nil {
+					return err
+				}
+				record.Cause = uint32(plan.Cause)
+				if err := self.save(record); err != nil {
+					return err
+				}
+			}
+			err = carry.formMoved(ctx, migrationId, repoId, GkmCause(record.Cause))
+		} else {
+			err = self.api.Form(ctx, repoId)
+		}
+		if err != nil {
 			return err
 		}
 		record.Formed = true
@@ -222,15 +235,11 @@ func (self *StorageMigrateKeys) mark(ctx context.Context, record *storageMigrate
 		return nil
 	}
 	if record.Cause == 0 {
-		source, err := self.api.SourceHolders(ctx, record.RepoId)
+		plan, err := self.planKeys(ctx, record.RepoId)
 		if err != nil {
 			return err
 		}
-		destination, err := self.api.DestinationHolders(ctx, record.RepoId)
-		if err != nil {
-			return err
-		}
-		record.Cause = uint32(PlanStorageMigrateKeys(source, destination).Cause)
+		record.Cause = uint32(plan.Cause)
 	}
 	if err := self.api.MarkRotation(ctx, record.RepoId, GkmCause(record.Cause)); err != nil {
 		return err
@@ -239,26 +248,38 @@ func (self *StorageMigrateKeys) mark(ctx context.Context, record *storageMigrate
 	return self.save(record)
 }
 
-// The deliveries, recovery wraps and the rotation's mark of a moved repo, after its free (see the file header's
-// deliver, rotate and resume rows). Run again after a kill, it makes each act once.
-func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, repoId Id) (*StorageMigrateKeysResult, error) {
-	record, err := self.load(migrationId, repoId)
+// The carry under the two stores' currently verified policies.
+func (self *StorageMigrateKeys) planKeys(ctx context.Context, repoId Id) (*StorageMigrateKeysPlan, error) {
+	source, err := self.api.SourceHolders(ctx, repoId)
 	if err != nil {
 		return nil, err
 	}
+	destination, err := self.api.DestinationHolders(ctx, repoId)
+	if err != nil {
+		return nil, err
+	}
+	return PlanStorageMigrateKeys(source, destination), nil
+}
+
+// Records the holders and rotation cause before free, when the source's policy is still reachable.
+func (self *StorageMigrateKeys) PrepareDeliveries(ctx context.Context, migrationId Id, repoId Id) error {
+	record, err := self.load(migrationId, repoId)
+	if err != nil {
+		return err
+	}
+	return self.prepareDeliveries(ctx, record)
+}
+
+// Preserves the delivery plan until the carry completes. The destination still rechecks each recipient at delivery.
+func (self *StorageMigrateKeys) prepareDeliveries(ctx context.Context, record *storageMigrateKeysRecord) error {
 	if !record.Formed {
-		return nil, fmt.Errorf("%w: repo %s's group is not formed at the destination", ErrStorageMigrationState, repoId)
+		return fmt.Errorf("%w: repo %s's group is not formed at the destination", ErrStorageMigrationState, record.RepoId)
 	}
 	if !record.Planned {
-		source, err := self.api.SourceHolders(ctx, repoId)
+		plan, err := self.planKeys(ctx, record.RepoId)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		destination, err := self.api.DestinationHolders(ctx, repoId)
-		if err != nil {
-			return nil, err
-		}
-		plan := PlanStorageMigrateKeys(source, destination)
 		record.Deliver = storageMigrateHolderNames(plan.Deliver)
 		record.Recovery = storageMigrateHolderNames(plan.Recovery)
 		record.Behind = storageMigrateHolderNames(plan.Behind)
@@ -267,13 +288,27 @@ func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, rep
 		if record.Cause == 0 || plan.Cause == GkmCauseRemove && GkmCause(record.Cause) != GkmCauseRemove {
 			record.Cause, record.Marked = uint32(plan.Cause), false
 		}
+		if carry, ok := self.api.(storageMigrateVerifiedForms); ok {
+			if err := carry.checkMovedCutover(ctx, record.MigrationId, record.RepoId, GkmCause(record.Cause)); err != nil {
+				return err
+			}
+		}
 		record.Planned = true
 		if err := self.save(record); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	// the mark before any delivery: the driver's own deliveries and its rotation answer to the form's pin
-	if err := self.mark(ctx, record); err != nil {
+	return self.mark(ctx, record)
+}
+
+// Delivers the moved repo's keys after free, recording each result so a restart resumes at the next recipient.
+func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, repoId Id) (*StorageMigrateKeysResult, error) {
+	record, err := self.load(migrationId, repoId)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.prepareDeliveries(ctx, record); err != nil {
 		return nil, err
 	}
 	waiting := 0
@@ -316,25 +351,59 @@ func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, rep
 			return nil, err
 		}
 	}
+	boundRecovery, _ := self.api.(storageMigrateBindingRecovery)
+	recovered := 0
+	if boundRecovery == nil {
+		recovered = len(record.Recovered)
+	}
 	for _, name := range record.Recovery {
-		if slices.Contains(record.Recovered, name) || slices.Contains(record.Refused, name) {
+		refused := slices.Contains(record.Refused, name)
+		if boundRecovery == nil && (slices.Contains(record.Recovered, name) || refused) {
 			continue
 		}
 		holder, err := storageMigrateHolderOf(name)
 		if err != nil {
 			return nil, err
 		}
-		// judged at its own state too: the api reads the member's binding as the destination has it now
-		err = self.api.RecoveryWrap(ctx, repoId, holder.Id)
+		// Recheck the current binding on resumed GKM deliveries, even if the member's previous binding was covered.
+		past := record.RecoveryReceipts[name]
+		var receipt string
+		if boundRecovery == nil {
+			err = self.api.RecoveryWrap(ctx, repoId, holder.Id)
+		} else {
+			receipt, err = boundRecovery.recoveryWrap(ctx, migrationId, repoId, holder.Id, past)
+		}
 		switch {
 		case err == nil:
-			record.Recovered = append(record.Recovered, name)
+			recovered++
+			if boundRecovery == nil {
+				record.Recovered = append(record.Recovered, name)
+			} else {
+				if receipt == past && !refused {
+					continue
+				}
+				if record.RecoveryReceipts == nil {
+					record.RecoveryReceipts = make(map[string]string)
+				}
+				record.RecoveryReceipts[name] = receipt
+				record.Refused = slices.DeleteFunc(record.Refused, func(refused string) bool { return refused == name })
+			}
 		case errors.Is(err, ErrStorageMigrateKeysRefused):
+			if refused && past == "" {
+				continue
+			}
+			delete(record.RecoveryReceipts, name)
+			if refused {
+				break
+			}
 			record.Refused = append(record.Refused, name)
 		case errors.Is(err, ErrStorageMigrateKeysWaits):
-			// nothing written and nothing recorded: the next run tries it again
 			waiting += 1
-			continue
+			if boundRecovery == nil || past == "" && !refused {
+				continue
+			}
+			delete(record.RecoveryReceipts, name)
+			record.Refused = slices.DeleteFunc(record.Refused, func(refused string) bool { return refused == name })
 		default:
 			return nil, err
 		}
@@ -347,7 +416,7 @@ func (self *StorageMigrateKeys) Deliver(ctx context.Context, migrationId Id, rep
 	}
 	return &StorageMigrateKeysResult{
 		RepoId: repoId, Delivered: len(record.Delivered), Refused: len(record.Refused), Waiting: waiting,
-		Recovered: len(record.Recovered), Behind: len(record.Behind), Cause: GkmCause(record.Cause),
+		Recovered: recovered, Behind: len(record.Behind), Cause: GkmCause(record.Cause),
 	}, nil
 }
 
@@ -532,24 +601,28 @@ func (self *storageMigrateGkmKeys) Deliver(ctx context.Context, repoId Id, holde
 	return ErrStorageMigrateKeysWaits
 }
 
-// gkm's rebind re-wrap for the driver's own member, and the first write's rotation for another's
-// (GkmGroupClient.RecoveryWrapMigration), which judges the member at the destination's state and writes nothing for
-// one that state gives no reading binding.
+// Wraps the key to a reading member's current destination binding.
 func (self *storageMigrateGkmKeys) RecoveryWrap(ctx context.Context, repoId Id, memberId []byte) error {
+	_, err := self.recoveryWrap(ctx, Id{}, repoId, memberId, "")
+	return err
+}
+
+// Rechecks the member's binding before accepting a saved receipt or recording a new one.
+func (self *storageMigrateGkmKeys) recoveryWrap(ctx context.Context, migrationId Id, repoId Id, memberId []byte, completed string) (string, error) {
 	id, err := IdFromBytes(memberId)
 	if err != nil {
-		return fmt.Errorf("%w: a keys record's member", ErrSidecarStoreFailed)
+		return "", fmt.Errorf("%w: a keys record's member", ErrSidecarStoreFailed)
 	}
-	outcome, err := self.destination.RecoveryWrapMigration(ctx, repoId, id)
+	outcome, receipt, err := self.destination.recoveryWrapMigration(ctx, repoId, id, migrationId, completed)
 	switch {
 	case err != nil:
-		return err
+		return "", err
 	case outcome == GkmMigrationDelivered:
-		return nil
+		return receipt, nil
 	case outcome == GkmMigrationNoHolder:
-		return ErrStorageMigrateKeysRefused
+		return "", ErrStorageMigrateKeysRefused
 	}
-	return ErrStorageMigrateKeysWaits
+	return "", ErrStorageMigrateKeysWaits
 }
 
 // The destination client's mark of the first write's rotation (GkmGroupClient.MarkMigrationRotation), kept in its

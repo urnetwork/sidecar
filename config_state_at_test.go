@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -122,6 +123,70 @@ func TestStateAtServesThePreviousBaseToTheTip(t *testing.T) {
 	}
 	if _, err := net.log.StateAt(&bridge.AuthPin{Version: 1, Chain: make([]byte, 7)}); !errors.Is(err, ErrConfigPinOffChain) {
 		t.Errorf("a malformed pin: %v", err)
+	}
+}
+
+// Advancing the window releases the dropped prefix and its cached states. A reader that already took the old
+// view can still finish its rebuild, even when the cache no longer admits that position.
+func TestStateAtRetiresThePreviousWindow(t *testing.T) {
+	net := newTestConfigNetEvery(t, 64)
+	net.admitMemberDevice("before the fold")
+	expired := net.n - 1
+	if verdict := net.fold(net.owner, net.n, 2); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	from := net.n
+	net.admitMemberDevice("after the fold")
+	retained := net.n - 1
+	history := net.log.history
+	for _, k := range []uint64{expired, retained} {
+		testConfigStateAtEqual(t, net, k)
+	}
+
+	// Leave room for another base so an ordinary append cannot accidentally detach either array.
+	before := history.view.Load()
+	reader := *before
+	reader.states = append(make([]*ConfigState, 0, len(before.states)+1), before.states...)
+	reader.entries = append(make([]*configKeptEntry, 0, len(before.entries)+1), before.entries...)
+	history.view.Store(&reader)
+	cached := history.rebuilt(retained, &reader)
+	if cached == nil || history.rebuilt(expired, &reader) == nil {
+		t.Fatal("both positions must be cached before the fold")
+	}
+
+	if verdict := net.fold(net.owner, net.n, 3); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	current := history.view.Load()
+	if current.from != from || current.tip.n != net.n {
+		t.Fatalf("window %d to %d, want %d to %d", current.from, current.tip.n, from, net.n)
+	}
+	offset := from - reader.from
+	if &current.states[0] == &reader.states[offset] || &current.entries[0] == &reader.entries[offset] {
+		t.Error("the current window keeps the backing array of a dropped prefix")
+	}
+	if !slices.Equal(reader.states, before.states) || !slices.Equal(reader.entries, before.entries) {
+		t.Fatal("the fold changed a reader's snapshot")
+	}
+	if history.rebuilt(expired, &reader) != nil || history.rebuilt(retained, current) != cached {
+		t.Error("the cache did not keep just the in-range rebuild")
+	}
+
+	// Finish the old reader's rebuild after the new window has been published.
+	late, err := history.rebuild(&reader, expired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testConfigStatesEqual(t, late, net.statesAt[expired])
+	history.keepRebuilt(late)
+	if history.rebuilt(expired, &reader) != nil {
+		t.Error("a late rebuild returned a retired position to the cache")
+	}
+	if _, err := net.log.StateAt(late.Pin()); !errors.Is(err, ErrConfigPinNotRetained) {
+		t.Errorf("retired pin gave %v", err)
+	}
+	for k := from; k <= net.n; k += 1 {
+		testConfigStateAtEqual(t, net, k)
 	}
 }
 

@@ -69,7 +69,14 @@ import (
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// The local checks of one confirmed file write at signing and on each attempt to send it.
+type evsFileWriteGuard struct {
+	sign       func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error)
+	beforeSend func(statement *EvsStatement) error
+}
 
 // What WritePaths writes.
 type EvsWritePathsArgs struct {
@@ -90,11 +97,15 @@ type EvsWritePathsArgs struct {
 	// the write's one blob budget, which its content, its plans' reads of the previous versions and its diffs share
 	// (owner decision 815): Write's, which its content's copy took first; nil for one writePathsPlanned makes
 	budget *BlobBudget
+	// Keeps the planned change and its base durable before the first segment upload.
+	beforeUpload func(plan *EvsWritePlan) error
 	// the write queue's (evs_queue.go): called with each attempt built, before its statement's first POST, so the
 	// attempt is kept SENT before anything of it may commit; its error ends the write there, nothing posted. Nil for
 	// none. A write split into halves (evs_write_split.go) sends its halves with none, the queue's writes being one
 	// path each, which never split
 	sent func(plan *EvsWritePlan, attempt *evsPushAttempt) error
+	// The guard of an explicitly scoped single file write. Ordinary writes leave it unset.
+	guard *evsFileWriteGuard
 }
 
 // What a committed WritePaths did.
@@ -150,9 +161,23 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	// on Community, away from the store's holder or behind a change already waiting: the write queue (the file
 	// header's queue paragraph)
-	queue := self.client.queueWhereHeld()
-	if queue != nil {
-		queued, err := queue.enqueueWrite(ctx, self, &evsQueueWriteInput{args: args, content: content, onlyBehind: true})
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	endpoint, err := self.client.http.endpointFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var queue *evsQueue
+	var source evsCacheStoreRef
+	if _, remote := self.client.cacheHolderOf(endpoint); remote {
+		queue = self.client.writeQueue()
+		var err error
+		source, err = self.client.queueSource(endpoint)
+		if err != nil {
+			return nil, err
+		}
+		queued, err := queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
+			args: args, content: content, onlyBehind: true, source: source,
+		})
 		if err != nil || queued != nil {
 			return queued, err
 		}
@@ -168,26 +193,70 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
 		LimitedUse: args.LimitedUse, budget: budget,
 	}
-	// the attempt the try may have sent before it met the holder away, which the queue resolves before sending again
-	var attempts []*evsQueueAttempt
+	var online evsQueueOnline
+	var joined *EvsWriteResult
 	if queue != nil {
-		writePathsArgs.sent = func(plan *EvsWritePlan, attempt *evsPushAttempt) error {
-			// an earlier attempt of this write was answered, which is why it was built again: this one alone is open
-			attempts = []*evsQueueAttempt{evsQueueAttemptOf(plan, attempt, writePathsArgs.Writes)}
+		writePathsArgs.beforeUpload = func(plan *EvsWritePlan) error {
+			if online.record != nil {
+				return nil
+			}
+			var base *uint64
+			for _, path := range plan.Paths {
+				if path.Path == args.Path {
+					baseVersion := path.BaseEntryVersion
+					base = &baseVersion
+					break
+				}
+			}
+			var err error
+			joined, err = queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
+				args: args, content: content, source: source, online: &online, base: base,
+			})
+			if err != nil {
+				return err
+			}
+			if online.record == nil {
+				return errEvsQueueEnqueued
+			}
 			return nil
+		}
+		writePathsArgs.sent = func(plan *EvsWritePlan, attempt *evsPushAttempt) error {
+			if err := queue.keepFileAttempt(online.record, plan, attempt, writePathsArgs.Writes); err != nil {
+				return err
+			}
+			return queue.noteSent(online.record)
 		}
 	}
 	result, err := self.WritePaths(ctx, writePathsArgs)
+	if errors.Is(err, errEvsQueueEnqueued) {
+		return joined, nil
+	}
+	if record := online.record; record != nil {
+		if err != nil {
+			queued, finishErr := queue.finishOnlineFailure(record, err)
+			if finishErr != nil || ctx.Err() != nil {
+				return nil, errors.Join(finishErr, ctx.Err())
+			}
+			return &EvsWriteResult{Queued: queued}, nil
+		}
+		if err := queue.killed("online.after-post"); err != nil {
+			return nil, err
+		}
+		pushId := result.PushId
+		record.State, record.PushId = EvsQueueCommitted, &pushId
+		record.CommitVersion, record.PathVersions = result.Version, result.PathVersions
+		if err := queue.end(record); err != nil {
+			return nil, err
+		}
+	}
 	offline, away := EvsHolderOfflineOf(err)
-	if queue != nil && ctx.Err() == nil && (away || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING)) {
-		return queue.enqueueWrite(ctx, self, &evsQueueWriteInput{args: args, content: content, offline: offline, attempts: attempts})
+	if queue != nil && ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst)) {
+		return queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
+			args: args, content: content, offline: offline, source: source,
+		})
 	}
 	if err != nil {
 		return nil, err
-	}
-	if queue != nil {
-		// the version a write queued later is held to (evs_queue.go's base row)
-		queue.noteWritten(self.repoId, args.RefName, args.Path, result.PathVersions[0], args.Remove)
 	}
 	return &EvsWriteResult{PushId: result.PushId, Version: result.Version, PathVersion: result.PathVersions[0]}, nil
 }
@@ -263,6 +332,9 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			// another writer created a path this write created: the write's content would replace theirs
 			return nil, creationPlan, creationErr
 		case errors.Is(err, errEvsWriteSplits):
+			if args.sent != nil {
+				return nil, plan, fmt.Errorf("%w: a journaled write cannot split into separate pushes", ErrEvsWriteInvalid)
+			}
 			// its new slots' bodies pass one push's (QD-819): its halves, each its own write (evs_write_split.go)
 			return self.writeSplit(ctx, args)
 		case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH_DUE):
@@ -380,13 +452,18 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		// before any upload: a write past one push's slot bodies splits, or fails closed (evs_write_split.go)
 		return nil, plan, err
 	}
+	if args.beforeUpload != nil {
+		if err := args.beforeUpload(plan); err != nil {
+			return nil, plan, err
+		}
+	}
 	var beforePost func(attempt *evsPushAttempt) error
 	if args.sent != nil {
 		beforePost = func(attempt *evsPushAttempt) error {
 			return args.sent(plan, attempt)
 		}
 	}
-	pushId, reply, err := self.sendSealedNoting(ctx, sealed, rebuilds, nil, beforePost)
+	pushId, reply, err := self.sendSealedChecked(ctx, sealed, rebuilds, nil, beforePost, args.guard)
 	if err != nil {
 		return nil, plan, err
 	}

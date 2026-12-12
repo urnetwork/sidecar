@@ -481,3 +481,31 @@ func TestUrListenersWiringAdaptsTheBridge(t *testing.T) {
 		t.Error("no claim where ur tun ip auto may claim")
 	}
 }
+
+// Plain island listings ask once like the section's opening, while every read still excludes the own view.
+// A live peer and a first unanswered peer are distinct from a file and a device that never published.
+func TestUrListenersIslandRefreshOnOpen(t *testing.T) {
+	list := testUrListenersList(time.Now())
+	list.Lists = sidecar.ListenersAppListsOwn
+	list.Devices[1].AskedLive = true
+	list.Devices[2].Updated = ""
+	list.Devices[2].Badge = sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeOffline)
+	fake := &testUrListenersDaemon{t: t, status: &sidecar.DaemonListenersStatusReply{Bound: true, Confirmed: true}, list: list}
+	cli, stdout, _ := newTestUrListenersCli(t, fake)
+	if code := cli.main(t.Context(), []string{"ur", "listeners"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	views := fake.callsOf(sidecar.DaemonMethodListenersView)
+	if len(views) != 2 || len(fake.callsOf(sidecar.DaemonMethodListenersRefresh)) != 1 {
+		t.Fatalf("opening calls: %+v", fake.taken())
+	}
+	for _, view := range views {
+		if strings.Contains(view.params, `"include_own_view":true`) {
+			t.Errorf("plain listing asked for the own view: %s", view.params)
+		}
+	}
+	if text := stdout.String(); !strings.Contains(text, "asked live") || !strings.Contains(text, "offline") ||
+		strings.Contains(text, "no list yet") {
+		t.Errorf("island listing: %s", text)
+	}
+}

@@ -44,8 +44,8 @@ func (self *EvsRepo) queuedRecord(refName []byte, path string) (*evsQueueRecord,
 }
 
 func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path string) (*evsQueueRecord, int, error) {
-	holderId, active := self.client.cacheHolder()
-	if !active {
+	source, sourceErr := self.client.queueSource(self.client.http.currentEndpoint())
+	if sourceErr != nil {
 		return nil, 0, nil
 	}
 	if err := queue.loadWithLock(); err != nil {
@@ -61,7 +61,7 @@ func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path 
 	if refName == nil {
 		refName = EvsMainRefName
 	}
-	note, err := queue.pathNote(store, queue.pathName(self.repoId, refName, path))
+	note, err := queue.pathNote(store, queue.pathName(&source, self.repoId, refName, path))
 	if err != nil || note.QueueId == nil {
 		return nil, 0, err
 	}
@@ -73,7 +73,7 @@ func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path 
 	if err != nil || record.QueueId != *note.QueueId {
 		return nil, 0, err
 	}
-	if record.HolderId == nil || *record.HolderId != holderId {
+	if queue.foreground[record.QueueId] || record.Source == nil || *record.Source != source {
 		return nil, 0, nil
 	}
 	if needs, err := self.client.needsReceipt(self.repoId); err != nil {

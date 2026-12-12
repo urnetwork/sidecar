@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -22,14 +21,18 @@ import (
 type configPushesTestRef struct {
 	repoId Id
 	refId  Id
-	key    ed25519.PrivateKey
+	key    *bridge.SigningSeamKey
 	// pushes[v-1] makes version v, chains[v] is C_v
 	pushes [][]byte
 	chains [][sha256.Size]byte
 }
 
 func newConfigPushesTestRef(t *testing.T, repoId Id) *configPushesTestRef {
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	seed := make([]byte, bridge.SigningSeedByteCount)
+	if _, err := rand.Read(seed); err != nil {
+		t.Fatal(err)
+	}
+	key, err := bridge.SigningKeyFromSeed(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +47,7 @@ func (self *configPushesTestRef) sign(push *protocol.EvsPush) []byte {
 	signed, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  push.GetSignerSidecarId(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body)),
+		Signature: self.key.Sign("evs-push", bridge.SignedType_SIGNED_EVS_PUSH, body),
 		Type:      uint32(bridge.SignedType_SIGNED_EVS_PUSH),
 	})
 	return signed
@@ -180,7 +183,7 @@ func TestConfigLogChecksConfigPushesAtItsTip(t *testing.T) {
 			SidecarId:         net.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{net.owner.sidecarId.Bytes()},
 			IdentityKeySha256: testSigningKeyHash(net.owner.publicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          net.ownerMemberId.Bytes(),
 			AdmissionSha256:   genesisChain[:],
 		}},

@@ -1,6 +1,7 @@
-// §22.5's push vectors and §11.6's checks row: statements inline within 1 KiB and under changes_root past it, parts
-// past 1 MiB or 1,024 entry writes, each checked over the bytes as received, tampering refused before adoption, an
-// unsorted change list refused (FS-10's case), and a one-change statement at depth 32 still within 1 KiB.
+// §22.5's push vectors and §11.6's checks row: statements inline within their bound (StatementMaxByteCount, 4,334 B
+// under owner decision 821) and under changes_root past it, parts past 1 MiB or 1,024 entry writes, each checked over
+// the bytes as received, tampering refused before adoption, an unsorted change list refused (FS-10's case), and a
+// one-change statement at depth 32 still within its bound.
 
 package sidecar
 
@@ -30,13 +31,10 @@ type evsTestSigner struct {
 	privateKey ed25519.PrivateKey
 }
 
-// The seam key a fixed test seed holds: the seed of a golden vector, so its bytes stay those of the vector.
+// The seam key a fixed test seed holds: the seed of a golden vector, its double signatures deterministic
+// (testSigningKeyFromSeed), so its bytes stay those of the vector.
 func evsTestSigningKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
-	if err != nil {
-		panic(err)
-	}
-	return key
+	return testSigningKeyFromSeed(seed)
 }
 
 // The seam key of a fixture's identity key, which fixtures hold as an ed25519.PrivateKey because the config
@@ -307,8 +305,8 @@ func TestEvsSmallPushStaysInline(t *testing.T) {
 	}
 }
 
-// Past 1 KiB the changes move under changes_root, their covering prefixes within 512 B covering every change, and
-// every entry version's proof reaches the root.
+// Past the statement's bound the changes move under changes_root, their covering prefixes within 512 B covering every
+// change, and every entry version's proof reaches the root.
 func TestEvsLargePushFallsBackToChangesRoot(t *testing.T) {
 	signer := newEvsTestSigner("writer")
 	built, checked := evsTestBuildAndCheck(t, signer, evsTestPlan(t, signer, "large", 300))
@@ -330,7 +328,7 @@ func TestEvsLargePushFallsBackToChangesRoot(t *testing.T) {
 }
 
 // §22.5: at depth 32, a one-change statement still fits inline, or falls back to changes_root with a cover that keeps
-// it within 1 KiB.
+// it within its bound.
 func TestEvsDepthThirtyTwoOneChangeStatementFits(t *testing.T) {
 	signer := newEvsTestSigner("writer")
 	plan := evsTestPlan(t, signer, "deep", 0)
@@ -466,8 +464,8 @@ func TestEvsExactHeadStatement(t *testing.T) {
 	}
 }
 
-// A statement past 1 KiB is refused, never trimmed; and every shape rule refuses with its code: format 2's flags and
-// fields as needing format 2, the rest as INVALID.
+// A statement past its bound is refused, never trimmed; and every shape rule refuses with its code: format 2's flags
+// and fields as needing format 2, the rest as INVALID.
 func TestEvsStatementShapeRefusals(t *testing.T) {
 	signer := newEvsTestSigner("writer")
 	base := evsTestBuiltInline(t, signer).Statement.Push
@@ -509,7 +507,7 @@ func TestEvsStatementShapeRefusals(t *testing.T) {
 	statementBytes := resign(long)
 	padded := append(bytes.Clone(statementBytes), make([]byte, DefaultEvsFormatSettings().StatementMaxByteCount+1-len(statementBytes))...)
 	if _, err := ParseEvsStatement(padded); !errors.Is(err, ErrEvsPushInvalid) {
-		t.Errorf("a statement past 1 KiB: %v", err)
+		t.Errorf("a statement past its bound: %v", err)
 	}
 	otherType, _ := proto.Marshal(&bridge.Signed{Body: []byte{}, SignerId: signer.sidecarId.Bytes(), Signature: make([]byte, 64), Type: uint32(bridge.SignedType_SIGNED_EVS_RESEED)})
 	if _, err := ParseEvsStatement(otherType); !errors.Is(err, ErrEvsPushInvalid) {

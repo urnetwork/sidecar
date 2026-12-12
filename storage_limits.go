@@ -8,8 +8,9 @@
 //	                kept from the last one; with none kept, hosted, since no store of this device's is known
 //
 // Every Community rule is conditioned on the tier (the handoff's rule): Pro and Team read hosted whatever else holds.
-// The store indexer, a standing IndexerSet's store designation in the verified config, is storage-current-store's to
-// answer (StorageStoreRef); until a source is set (setStorageHolderSource), a Community network reads island.
+// The store indexer, a standing IndexerSet's store designation in the verified config (ConfigState.StoreIndexer), makes
+// the mode network only once this device's join to it verifies, which storage-network-store answers from M5 through
+// setStorageHolderSource; until a source is set, a Community network reads island.
 
 package sidecar
 
@@ -22,9 +23,10 @@ import (
 // The limits cache.
 type storageLimitsCache struct {
 	// guarded by sidecarStorageDevice.stateLock
-	limits *QuotaLimits
+	limits    *QuotaLimits
+	networkId *Id
 	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
-	// false while there is none; nil before storage-current-store sets it
+	// false while there is none; nil before storage-network-store sets it
 	holderSource func() (*Id, string, bool)
 }
 
@@ -41,14 +43,33 @@ func (self *Sidecar) StorageLimits() (*QuotaLimits, bool) {
 
 // Keeps limits as api's newest answer, the mode it gives in storage.state, and announces the change.
 func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
+	self.setNetworkStorageLimits(self.enrolledNetworkId(), limits)
+}
+
+// Keeps an answer under the enrollment that requested it.
+func (self *Sidecar) setNetworkStorageLimits(networkId *Id, limits *QuotaLimits) {
 	if limits == nil {
 		return
 	}
 	self.storage.stateLock.Lock()
 	self.storage.limits.limits = limits
+	self.storage.limits.networkId = networkId
 	self.storage.stateLock.Unlock()
-	mode, holderId, holderName := self.storageModeAndHolder()
-	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+	mode, holderId, holderName := self.knownStorageModeAndHolder()
+	if mode == "" {
+		self.StorageChanged()
+		return
+	}
+	if err := self.updateStorageStateRecordFor(networkId, func(record *StorageStateRecord) {
+		// Older records have only the last-known store. Keep that selection before replacing the recorded tier.
+		if record.StoreInUse == nil {
+			previous := &storageStateStoreRef{
+				Mode: StorageMode(record.LastMode), HolderId: record.LastHolderId, Name: record.LastHolder,
+			}
+			if previous.valid() {
+				record.StoreInUse = previous
+			}
+		}
 		record.LastMode = string(mode)
 		record.LastHolderId = holderId
 		record.LastHolder = holderName
@@ -58,7 +79,7 @@ func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
 	self.StorageChanged()
 }
 
-// Sets who holds the network store (storage-current-store's seam): nil reads no store indexer.
+// Sets who holds the network store (storage-network-store's seam, once a join verifies): nil reads no store indexer.
 func (self *Sidecar) setStorageHolderSource(source func() (*Id, string, bool)) {
 	self.storage.stateLock.Lock()
 	self.storage.limits.holderSource = source
@@ -71,11 +92,15 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 	if api == nil {
 		return errors.New("storage limits: no api")
 	}
+	networkId := self.enrolledNetworkId()
 	limits, err := api.Limits(ctx)
 	if err != nil {
 		return err
 	}
-	self.setStorageLimits(limits)
+	if current := self.enrolledNetworkId(); networkId == nil || current == nil || *current != *networkId {
+		return errStorageStateNoNetwork
+	}
+	self.setNetworkStorageLimits(networkId, limits)
 	return nil
 }
 
@@ -112,23 +137,51 @@ func (self *Sidecar) StorageMode() StorageMode {
 
 // The mode, and the holder's sidecar_id and config device name outside hosted.
 func (self *Sidecar) storageModeAndHolder() (StorageMode, *Id, string) {
+	mode, holderId, holderName := self.knownStorageModeAndHolder()
+	if mode == "" {
+		return StorageModeHosted, nil, ""
+	}
+	return mode, holderId, holderName
+}
+
+// The paired bridge's storage mode. An unknown mode stays empty so the bridge can distinguish it from hosted.
+func (self *Sidecar) PairedBridgeStorageMode() StorageMode {
+	mode, _, _ := self.knownStorageModeAndHolder()
+	return mode
+}
+
+// Reads current tier evidence and the last saved mode before the first limits answer.
+func (self *Sidecar) knownStorageModeAndHolder() (StorageMode, *Id, string) {
+	networkId := self.enrolledNetworkId()
 	self.storage.stateLock.Lock()
 	limits := self.storage.limits.limits
+	limitsNetwork := self.storage.limits.networkId
 	holderSource := self.storage.limits.holderSource
 	self.storage.stateLock.Unlock()
+	if limitsNetwork != nil && (networkId == nil || *limitsNetwork != *networkId) {
+		limits = nil
+	}
 	if limits == nil {
 		record, err := self.storageStateRecord()
-		if err != nil || record.LastMode == "" {
-			return StorageModeHosted, nil, ""
+		if err != nil {
+			return "", nil, ""
 		}
 		mode := StorageMode(record.LastMode)
-		if mode == StorageModeHosted {
+		switch mode {
+		case StorageModeHosted:
 			return mode, nil, ""
+		case StorageModeIsland, StorageModeNetwork:
+			return mode, record.LastHolderId, record.LastHolder
+		default:
+			return "", nil, ""
 		}
-		return mode, record.LastHolderId, record.LastHolder
 	}
-	if limits.Tier != storageTierCommunity {
+	switch limits.Tier {
+	case "pro", "team":
 		return StorageModeHosted, nil, ""
+	case storageTierCommunity:
+	default:
+		return "", nil, ""
 	}
 	if holderSource != nil {
 		if holderId, holderName, ok := holderSource(); ok && holderId != nil {
@@ -141,19 +194,6 @@ func (self *Sidecar) storageModeAndHolder() (StorageMode, *Id, string) {
 		return StorageModeIsland, nil, ""
 	}
 	id := identity.SidecarId
-	return StorageModeIsland, &id, self.storageThisDeviceName()
-}
-
-// This device's config device name, "" where it carries none or the config is not read yet.
-func (self *Sidecar) storageThisDeviceName() string {
-	devices, err := self.Devices()
-	if err != nil {
-		return ""
-	}
-	for _, device := range devices {
-		if device.This {
-			return device.Name
-		}
-	}
-	return ""
+	// Route selection runs while following the config log. It only needs the local holder's identity.
+	return StorageModeIsland, &id, ""
 }

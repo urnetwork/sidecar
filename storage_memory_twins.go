@@ -19,6 +19,24 @@ import (
 	"time"
 )
 
+// Shred retries check that an ack key is absent, without loading its fields.
+const GkmAckExistsScriptName = "gkm_ack_exists"
+
+// Mirrors Redis EXISTS for a single group acknowledgement key, including one with no creation time.
+func GkmAckExistsTwin(call *RedisTwinCall) (*RedisReply, error) {
+	if len(call.Keys) != 1 {
+		return nil, fmt.Errorf("%s takes one key", GkmAckExistsScriptName)
+	}
+	exists, err := call.Exists(call.Keys[0])
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return RedisIntegerReply(1), nil
+	}
+	return RedisIntegerReply(0), nil
+}
+
 // Binds each evs script's twin to its Name through register: FakeRedis's RegisterScript, or StorageMemory's at its
 // construction.
 func RegisterEvsRedisTwins(register func(name string, twin RedisTwin)) {

@@ -181,7 +181,7 @@ message BridgeRuleEntry {
   BridgeIpv4Prefix prefix = 1; BridgeRuleEntryKind kind = 2; repeated BridgeRuleLink links = 3;
 }
 message BridgeRuleLink {
-  bytes target_client_id = 1; bytes target_sidecar_id = 2; bytes target_identity_public_key = 3;
+  bytes target_client_id = 1; bytes target_sidecar_id = 2; bytes target_identity_key_sha256 = 3;
   bytes target_member_id = 4; bytes rule_id = 5; uint32 weight = 6; bytes site_id = 7; int64 draining_since = 8;
   int64 drain_until = 9; bytes share_id = 10; bytes target_network_id = 11; bytes target_client_public_key = 12;
 }
@@ -213,7 +213,7 @@ message BridgeRuleEgress {
 // QD-670), landing with BridgeRules' shares; §17.9's fences write X's pin and the share seal's bodies. In-process
 // rows: none reaches a server.
 message BridgeRuleShare {
-  bytes share_id = 1; bytes accepting_network_id = 2; bytes share_public_key = 3; bytes grant_id = 4;
+  bytes share_id = 1; bytes accepting_network_id = 2; bytes share_key_sha256 = 3; bytes grant_id = 4;
   int64 expires = 5; repeated BridgeRuleShareTarget targets = 6;
 }
 message BridgeRuleShareTarget {
@@ -676,7 +676,32 @@ message ListenersFile {
   repeated ListenersEntry entries = 6;
 }
 message ListenersRequest { bytes device_scope = 1; bool include_own_view = 2; }
-message ListenersResult { bytes file = 1; repeated ListenersEntry own_view_entries = 2; }
+// asker_view, §26.8's Community island row's answer to an asker outside the host's store (D-LSTN-14), which it names
+// {overlay_address, derivation_i, private_name, badges} without numbers: numbered in the order written, its badge §26.7's
+// words (storage-plan-wire-numbers, QD-1580; storage-listeners-community).
+message ListenersResult {
+  bytes file = 1; repeated ListenersEntry own_view_entries = 2; ListenersAskerView asker_view = 3;
+}
+enum ListenersAskerBadgeKind {
+  LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED = 0; LISTENERS_ASKER_BADGE_KIND_REACHABLE = 1;
+  LISTENERS_ASKER_BADGE_KIND_BLOCKED = 2; LISTENERS_ASKER_BADGE_KIND_SHARED_PORT = 3;
+  LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS = 4;
+}
+enum ListenersAskerAdmits {
+  LISTENERS_ASKER_ADMITS_UNSPECIFIED = 0; LISTENERS_ASKER_ADMITS_NO_POLICY = 1;
+  LISTENERS_ASKER_ADMITS_LISTENERS_RULE = 2; LISTENERS_ASKER_ADMITS_RULE = 3; LISTENERS_ASKER_ADMITS_AUDIENCE = 4;
+  LISTENERS_ASKER_ADMITS_SOCKET_RULE = 5;
+}
+enum ListenersAskerFix {
+  LISTENERS_ASKER_FIX_UNSPECIFIED = 0; LISTENERS_ASKER_FIX_NO_LISTENERS_RULE = 1; LISTENERS_ASKER_FIX_NARROWED = 2;
+  LISTENERS_ASKER_FIX_NETWORK_ACK = 3; LISTENERS_ASKER_FIX_UNEVALUATED = 4;
+}
+message ListenersAskerBadge {
+  ListenersAskerBadgeKind kind = 1; ListenersAskerAdmits admits = 2; bytes grant_id = 3; ListenersAskerFix fix = 4;
+}
+message ListenersAskerView {
+  string overlay_address = 1; uint32 derivation_i = 2; string private_name = 3; repeated ListenersAskerBadge badges = 4;
+}
 
 // sidecar/protocol/compute.proto
 // DESIGN-COMPUTE.md §14.3's POST compute/v1/budget/raise, §16.3's kind 21, whose bodies the design gives no fence:
@@ -1129,6 +1154,20 @@ var testFenceAdditions = []struct {
 	field    testFenceField
 	question string
 }{
+	// A cross-log arrival is bound to the Genesis the driver verified (QD-1555).
+	{message: "EvsRepoObject", field: testFenceField{name: "migration_source_genesis", number: 13, typeName: "bytes"}, question: "storage-plan-merge-unverified-statements (QD-1555)"},
+	// A cross-log arrival remains hidden while a witness replacement has an unsettled If-Match.
+	{message: "EvsRepoObject", field: testFenceField{name: "migration_witness_update", number: 14, typeName: "bytes"}, question: "storage-plan-merge-unverified-statements (QD-1555)"},
+	// An active merge cannot write under a generation from the source log (§10.5, D-KEYS-29).
+	{message: "EvsRepoObject", field: testFenceField{name: "moved_gkm_floor", number: 15, typeName: "uint64"}, question: "the GKM merge rule in §10.5"},
+	{message: "EvsRepoObject", field: testFenceField{name: "migration_witness_revision", number: 16, typeName: "uint64"}, question: "the whole-move witness and resume rules in §11.13.1"},
+	{message: "EvsRepoObject", field: testFenceField{name: "migration_group_forms", number: 17, typeName: "bytes"}, question: "the whole-move verification rule in §11.13.1"},
+	{message: "EvsRepoObject", field: testFenceField{name: "migration_activation_receipt", number: 18, typeName: "bytes"}, question: "the state and resume rules in §11.13.1"},
+	{message: "EvsRepoObject", field: testFenceField{name: "migration_source_cut", number: 19, typeName: "bytes"}, question: "the source cut and resume rules in §11.13.1"},
+	// §11.9 judges the boundary's signer at its own destination pin (owner decision 816).
+	{message: "EvsMoved", field: testFenceField{name: "auth", number: 7, typeName: "AuthPin"}, question: "the EvsMoved signer rule in §11.9"},
+	// A moved GroupForm vouches for its carried ladder and the required first rotation (§10.5, D-KEYS-29).
+	{message: "GroupForm", field: testFenceField{name: "moved", number: 6, typeName: "bytes"}, question: "the GKM merge rule in §10.5"},
 	// DESIGN-COMPUTE.md §11.10's IndexerSet naming an enclave, and the row that keeps its designation and the time its
 	// Team's reception counts from (ENC-M14-03; compute-plan-enc-readings, QD-1243), past the owner's store at 6 and 7
 	// (QD-1551)
@@ -1146,6 +1185,8 @@ var testFenceAdditions = []struct {
 	{message: "ApprovalDecision", field: testFenceField{name: "basis", number: 17, typeName: "StandingBasis"}, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "program_id", number: 13, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
 	{message: "SessionEntryBody", field: testFenceField{name: "schedule_id", number: 14, typeName: "bytes"}, question: "compute-plan-prog-record-formats (QD-1516)"},
+	// §20.6's spent Community device reaching its store's holder on a direct path alone: Find marks its evs/store ticket
+	{message: "SocketTicket", field: testFenceField{name: "direct_only", number: 17, typeName: "bool"}, question: "storage-plan-spent-direct-path (QD-1573)"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the
@@ -1193,6 +1234,11 @@ type testFenceValueAddition struct {
 // that holds its answer. Each joins the fence it extends, as testFenceAdditions' fields do, and one the design comes
 // to write fails until its line here leaves.
 var testFenceValueAdditions = []testFenceValueAddition{
+	// The hidden copy and its durable activation fence (QD-1555).
+	{enum: "EvsRepoState", name: "EVS_REPO_MERGE_ARRIVING", number: 9, question: "storage-plan-merge-unverified-statements (QD-1555)"},
+	{enum: "EvsRepoState", name: "EVS_REPO_MERGE_SEALED", number: 10, question: "storage-plan-merge-unverified-statements (QD-1555)"},
+	{enum: "EvsRepoState", name: "EVS_REPO_WHOLE_ARRIVING", number: 11, question: "the whole-move witness and resume rules in §11.13.1"},
+	{enum: "EvsRepoState", name: "EVS_REPO_WHOLE_SEALED", number: 12, question: "the whole-move witness and resume rules in §11.13.1"},
 	// DESIGN-COMPUTE.md §12.5's and §11.7's own ssh key of a sidecar, registered by itself (ENC-M14-03)
 	{enum: "KeyPurpose", name: "KEY_PURPOSE_SSH", number: 3, question: "compute-plan-enc-readings"},
 	// owner decision 811's two audiences
@@ -1241,18 +1287,8 @@ var testOwner821Fields = []struct {
 	current string
 	track   string
 }{
-	{"BridgeState", testFenceField{name: "base_signer_identity_key_sha256", number: 10, typeName: "bytes"}, "base_signer_identity_public_key", "sig-rows-bridge"},
-	{"BridgeIdentity", testFenceField{name: "identity_key_sha256", number: 2, typeName: "bytes"}, "identity_public_key", "sig-rows-bridge"},
-	{"BridgeIdentity", testFenceField{name: "forward_key_sha256", number: 7, typeName: "bytes"}, "forward_public_key", "sig-rows-bridge"},
-	{"BridgeShareKey", testFenceField{name: "key_sha256", number: 2, typeName: "bytes"}, "public_key", "sig-rows-bridge"},
-	{"Pending", testFenceField{name: "identity_key_sha256", number: 4, typeName: "bytes"}, "identity_public_key", "sig-rows-bridge"},
-	{"BridgeShareGrant", testFenceField{name: "share_key_sha256", number: 3, typeName: "bytes"}, "share_public_key", "sig-rows-bridge"},
-	{"RecoveryBind", testFenceField{name: "signing_key_sha256", number: 4, typeName: "bytes"}, "ed25519_public_key_sha256", "sig-switch-recovery"},
-	{"RecoveryBindBody", testFenceField{name: "signing_public_key", number: 2, typeName: "bytes"}, "ed25519_public_key", "sig-switch-recovery"},
-	{"RecoveryRebind", testFenceField{name: "signing_key_sha256", number: 4, typeName: "bytes"}, "ed25519_public_key_sha256", "sig-switch-recovery"},
 	{"Hello", testFenceField{name: "session_proof", number: 8, typeName: "bytes"}, "", "sig-session-proof"},
 	{"SignedSocketTicket", testFenceField{name: "mac", number: 4, typeName: "bytes"}, "", "sig-tickets"},
-	{"LogSettingsBody", testFenceField{name: "note_mldsa_public_key", number: 7, typeName: "bytes"}, "", "sig-record-note"},
 }
 
 // Check the future shape against the written fence first. The ordinary two-way comparison then holds the
@@ -1282,26 +1318,6 @@ func testOwner821WireFences(fences *testFences) (*testFences, []string) {
 			copy.fields[index].name = gap.current
 		}
 		current.messages[gap.message] = &copy
-	}
-
-	// sig-presence adds the SSH key algorithms, at the exact numbers owner decision 821 writes.
-	if enum := current.enums["KeyAlg"]; enum != nil {
-		copy := *enum
-		copy.values = maps.Clone(enum.values)
-		for _, future := range []struct {
-			name   string
-			number int32
-		}{{"KEY_ALG_SSH_RSA", 4}, {"KEY_ALG_SSH_MLDSA44_ED25519", 5}} {
-			if copy.values[future.name] != future.number {
-				findings = append(findings, fmt.Sprintf("owner decision 821: KeyAlg.%s differs from the planned value %d (sig-presence)",
-					future.name, future.number))
-				continue
-			}
-			delete(copy.values, future.name)
-		}
-		current.enums["KeyAlg"] = &copy
-	} else {
-		findings = append(findings, "owner decision 821: the fence for KeyAlg is missing (sig-presence)")
 	}
 
 	// sig-session-proof adds the entire SessionProof declaration.

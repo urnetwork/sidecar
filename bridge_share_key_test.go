@@ -36,6 +36,16 @@ func newTestBridgeShareKeys(t testing.TB) *testBridgeShareKeys {
 	return &testBridgeShareKeys{store: store, clock: clock, keyring: keyring}
 }
 
+// The double signing key a ShareKey's or ShareSigner's seed holds (§6.9; owner decision 821).
+func bridgeTestShareSigningKey(t testing.TB, seed []byte) *bridge.SigningKey {
+	t.Helper()
+	key, err := bridge.NewSigningKey(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 // Create keeps one ShareKey a share: a second accept, or a resumed one, answers the key the first made, and a keyring
 // opened again over the store holds it.
 func TestAShareKeyIsCreatedOnce(t *testing.T) {
@@ -99,7 +109,7 @@ func TestCertifyMakesANewSeedEachCert(t *testing.T) {
 	nowMs := keys.clock.Now().UnixMilli()
 	for _, file := range []*bridge.BridgeShareSigner{first, second} {
 		cert, err := bridge.VerifyShareCert(file.GetShareCert(), &bridge.ShareCertCheck{
-			ShareId: shareId.Bytes(), SharePublicKey: sharePublicKey, NowMs: nowMs, Generation: 7,
+			ShareId: shareId.Bytes(), ShareKeySha256: testSigningKeyHash(sharePublicKey), NowMs: nowMs, Generation: 7,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -107,7 +117,7 @@ func TestCertifyMakesANewSeedEachCert(t *testing.T) {
 		if cert.GetConfigGeneration() != 7 || file.GetConfigGeneration() != 7 || cert.GetNotAfterMs() != nowMs+(168*time.Hour).Milliseconds() {
 			t.Errorf("the cert: %v", cert)
 		}
-		if !bytes.Equal(cert.GetSignerPublicKey(), bridgeTestSeamKey(file.GetSignerSeed()).PublicKey()) {
+		if !bytes.Equal(cert.GetSignerPublicKey(), bridgeTestShareSigningKey(t, file.GetSignerSeed()).PublicKey()) {
 			t.Error("the cert certifies another key than the file's seed")
 		}
 	}

@@ -45,6 +45,7 @@ import (
 type evsQueueTestHolder struct {
 	next     http.RoundTripper
 	holderId Id
+	genesis  [32]byte
 
 	stateLock sync.Mutex
 	away      bool
@@ -60,6 +61,15 @@ var errEvsQueueTestLost = errors.New("the holder's link dropped before its answe
 
 func (self *evsQueueTestHolder) HintHolderId() Id {
 	return self.holderId
+}
+
+func (self *evsQueueTestHolder) StorageGenesisSha256() [32]byte {
+	return self.genesis
+}
+
+// Cache reads refer to the same store as queued writes.
+func (self *evsQueueTestHolder) HintStoreGenesis() [32]byte {
+	return self.StorageGenesisSha256()
 }
 
 func (self *evsQueueTestHolder) FeedHints(ctx context.Context, lane *PushHolderLane, opened func()) (func(), error) {
@@ -133,7 +143,9 @@ type evsQueueTestWriter struct {
 func newEvsQueueTestWriter(t *testing.T) *evsQueueTestWriter {
 	t.Helper()
 	writer := newEvsTestWriter(t)
-	holder := &evsQueueTestHolder{next: &evsTestTransport{handler: writer.server}, holderId: evsTestId("holder")}
+	holder := &evsQueueTestHolder{
+		next: &evsTestTransport{handler: writer.server}, holderId: evsTestId("holder"), genesis: [32]byte{1},
+	}
 	queueWriter := &evsQueueTestWriter{evsTestWriter: writer, holder: holder}
 	queueWriter.hold(t)
 	return queueWriter
@@ -721,21 +733,16 @@ func TestEvsQueueContentStaysPastTheCacheCap(t *testing.T) {
 	if _, err := writer.repo.ReadQueued(ctx, &EvsReadArgs{Path: "cap/big.bin"}, out); err != nil || !bytes.Equal(out.Bytes(), content) {
 		t.Fatalf("the chunked content read back: %v", err)
 	}
-	// a chunk of the second change overwritten with another's bytes
-	queue := client.writeQueue()
-	record := func() *evsQueueRecord {
-		queue.lock.Lock()
-		defer queue.lock.Unlock()
-		store, err := queue.store()
-		if err != nil {
-			t.Fatal(err)
-		}
-		record, err := queue.readRecord(store, evsQueueWaitingName(2))
-		if err != nil || record.QueueId != brokenId {
-			t.Fatalf("the second record: %v", err)
-		}
-		return record
-	}()
+	// The online seed also took a sequence number. Find the second waiting change by path.
+	record, count, err := writer.repo.queuedRecord(nil, "cap/broken.bin")
+	if err != nil || count != 2 || record == nil || record.QueueId != brokenId {
+		t.Fatalf("second waiting change %s: %+v, %d waiting, %v", brokenId, record, count, err)
+	}
+	if len(record.Writes) != 1 || record.Writes[0] == nil ||
+		record.Writes[0].Content == nil || len(record.Writes[0].Content.Chunks) != 2 {
+		t.Fatalf("expected a two-chunk write: %+v", record.Writes)
+	}
+	// Overwrite the second chunk with another's bytes.
 	cacheStore, err := client.mirrorCache().repoStore(writer.world.repoId)
 	if err != nil {
 		t.Fatal(err)

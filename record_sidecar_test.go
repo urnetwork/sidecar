@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A Sidecar's record waits for its network and identity, is built once, and spools what it cannot route.
@@ -25,7 +26,7 @@ func TestSidecarRecordFailsClosedUntilBound(t *testing.T) {
 	if _, err := sidecar.Record(); !errors.Is(err, ErrSidecarNoIdentity) {
 		t.Fatalf("before an identity: %v", err)
 	}
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, 32)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
 	record, err := sidecar.Record()
 	if err != nil {
 		t.Fatal(err)

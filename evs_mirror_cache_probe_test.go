@@ -33,6 +33,11 @@ func (self *evsMirrorCacheProbeHolder) HintHolderId() Id {
 	return self.holderId
 }
 
+// The probe's endpoint keeps the same authenticated test store through the partition.
+func (self *evsMirrorCacheProbeHolder) HintStoreGenesis() [sha256.Size]byte {
+	return sha256.Sum256([]byte("working set fixture"))
+}
+
 func (self *evsMirrorCacheProbeHolder) FeedHints(ctx context.Context, lane *PushHolderLane, opened func()) (func(), error) {
 	return func() {}, nil
 }

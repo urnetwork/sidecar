@@ -525,9 +525,10 @@ func approvalDevicesPresenceCheck(key *FixturePresenceKey, asked *int) sidecar.S
 
 // A phone app with a CLI, with and without a presence key, on both of §16.6's profiles: the phone's approver side in
 // local mode signs the CLI's request by device, which the CLI spends; the phone's own request, with the member's live
-// key, by presence through its signer over the decision's §6.9 bytes, which the spend check takes from the phone and
-// from no other spender (FS-124's app-host decision case); with no signer, or a key the member does not hold, its own
-// request signs nothing.
+// key, by presence: the phone's identity signature with its signer's countersignature over the decision's act of one
+// beside it (D-MCP-43), which the spend check takes from the phone and from no other spender (FS-124's app-host
+// decision case), while the key's signature alone over the same decision spends for no one; with no signer, or a key
+// the member does not hold, its own request signs nothing.
 func TestPhoneAppWithACliDecides(t *testing.T) {
 	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256} {
 		for _, presenceKey := range []bool{false, true} {
@@ -595,12 +596,27 @@ func TestPhoneAppWithACliDecides(t *testing.T) {
 				}
 				filed := log.decisions(t)
 				decision := filed[len(filed)-1]
-				if decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) || !bytes.Equal(decision.Signed.GetKeyId(), key.KeyId) {
+				if decision.Decision.GetChannel() != uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE) || len(decision.Signed.GetKeyId()) != 0 ||
+					!bytes.Equal(decision.Signed.GetSignerId(), phoneId.Bytes()) || !bytes.Equal(decision.Signed.GetWebauthn().GetKeyId(), key.KeyId) {
 					t.Fatalf("%s: the phone's presence decision: %+v", alg, decision.Decision)
 				}
 				now := devices.net.Clock().Now()
 				if err := sidecar.Spendable(decision, &sidecar.SpendInput{Action: ownAction, Spender: phoneId, Now: now}, world.State(), nil); err != nil {
 					t.Fatalf("%s: the phone's presence decision does not spend for the phone: %v", alg, err)
+				}
+				// the key's signature alone over the same decision decides nothing
+				aloneBytes, err := proto.Marshal(key.Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, decision.Signed.GetBody()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				alone, err := sidecar.ParseStoredApprovalDecision(aloneBytes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				aloneRefusal := &sidecar.SpendRefusal{}
+				err = sidecar.Spendable(alone, &sidecar.SpendInput{Action: ownAction, Spender: phoneId, Now: now}, world.State(), nil)
+				if !errors.As(err, &aloneRefusal) || aloneRefusal.Code != sidecar.SpendRefusalSigner {
+					t.Fatalf("%s: the presence key's signature alone spends: %v", alg, err)
 				}
 				// twin: no other spender takes it
 				refusal := &sidecar.SpendRefusal{}

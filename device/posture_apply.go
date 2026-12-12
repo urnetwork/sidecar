@@ -5,18 +5,25 @@
 // generation no committed manifest names, then the manifest, and only then publishes and raises the floor. So a call
 // that fails, or a kill at any step, leaves the posture and its store as they were, and nothing is in force that a
 // restart would not restore. A restart verifies what it restores: the base by §7.9's keyless rule under a config
-// writer in its own rows, or under the key its manifest kept where those rows do not name the signer that verified it
-// (QD-1193), the rows by their hash, the entries since by their chain to the pin, the state's pin on that chain and its
-// has_document against the rows, the pin against the floor, before any packet.
+// writer in its own rows, or under the key whose hash its manifest kept where those rows do not name the signer that
+// verified it (QD-1193), the rows by their hash, the entries since by their chain to the pin, the state's pin on that
+// chain and its has_document against the rows, the pin against the floor, before any packet.
+//
+// Keys by hash (owner decision 821; D-TEAM-44; question sig-plan-device-key-source, QD-1732). The rows, a state, the
+// Pending and the manifest hold a signing key's bridge.SigningKeyHash and never the key. The key a signature is
+// checked under is the one its statement carries in Signed.public_key, and only once its hash is the one held for
+// that signer: a statement that carries no key, another's, or a key no hash here names verifies under nothing. So the
+// store keeps every key it needs inside the entries it keeps, each held to a hash, and a restart re-checks from the
+// store alone, asking nobody.
 //
 // Whose signature a base needs (QD-1193). Between states, a config writer's in the rows the posture holds, S(n-1) as it
 // knows it; a base whose signer those rows do not name at all, as a writer admitted after them, is followed by its
 // chain alone and waits for a compile, as a base of another config head does, while the denials after it apply under
 // the rows held. Under a state, whose compile judged its run, the signer's identity key may also come from the base's
 // own rows, from the identities the state names, or from the key the state says its newest base verified under at
-// S(b-1) (base_signer_identity_public_key, QD-1200), which covers a signer no rule lets reach this host, one revoked
-// since, and one the tail promoted; and the signature, prev_chain, rows_sha256 and versions are checked as ever. A state
-// at or past a base the posture followed takes that base.
+// S(b-1) (base_signer_identity_key_sha256, QD-1200), which covers a signer no rule lets reach this host, one revoked
+// since, and one the tail promoted, each a hash the base's carried key is held to; and the signature, prev_chain,
+// rows_sha256 and versions are checked as ever. A state at or past a base the posture followed takes that base.
 //
 // Called only with the posture's operationLock held, which is what every *WithLock and postureOperation method
 // assumes.
@@ -53,10 +60,11 @@ type postureBase struct {
 	hasDocument      bool
 	adminMemberRoles map[[postureIdByteCount]byte]bridge.MemberRole
 	writers          map[[postureIdByteCount]byte]*postureSidecarRow
-	// the identity key the base's signature verified under, where its own rows do not name its signer a standing
-	// config writer under that key: one the previous base's rows or a state vouched for (QD-1193), which the manifest
-	// keeps for a restart to verify it under; nil where its own rows name it
-	signerPublicKey []byte
+	// the bridge.SigningKeyHash of the identity key the base's signature verified under, where its own rows do not name
+	// its signer a standing config writer under that key: one the previous base's rows or a state vouched for
+	// (QD-1193), which the manifest keeps for a restart to verify the base's carried key against; nil where its own
+	// rows name it
+	signerKeySha256 []byte
 }
 
 // What a posture holds once its store holds anything. Each call that changes it builds a new one: nothing here is
@@ -67,10 +75,14 @@ type postureHeld struct {
 	networkId         []byte
 	anchor            []byte
 	sidecarId         []byte
-	identityPublicKey []byte
+	identityKeySha256 []byte
 	documentSeenAt    uint64
 	shareCerts        []postureShareCert
 	fork              bool
+	// The ShareKey pins in the same compiled rules the live policy uses, immutable once published.
+	shareCertPins map[string][]byte
+	// A compiled share has retained evidence that failed verification under its pin.
+	shareCertsUnverified bool
 	// the newest denial verified and not held past OverlayMaxCount, 0 none: pending until a state at or past it
 	overlayFullThroughN uint64
 
@@ -113,7 +125,7 @@ func (self *postureHeld) postureState() PostureState {
 	case postureStoredLegacy:
 		return PostureLegacy
 	case postureStoredEnforcing:
-		if self.fork || self.overlayFullThroughN != 0 {
+		if self.fork || self.overlayFullThroughN != 0 || self.shareCertsUnverified {
 			return PosturePending
 		}
 		if self.base.hasDocument || self.base.entry.GetN() <= self.documentSeenAt || self.bridgeState.GetHasDocument() ||
@@ -158,7 +170,7 @@ func (self *postureHeld) manifest() *postureManifest {
 		networkId:           self.networkId,
 		anchor:              self.anchor,
 		sidecarId:           self.sidecarId,
-		identityPublicKey:   self.identityPublicKey,
+		identityKeySha256:   self.identityKeySha256,
 		documentSeenAt:      self.documentSeenAt,
 		shareCerts:          self.shareCerts,
 		fork:                self.fork,
@@ -170,7 +182,7 @@ func (self *postureHeld) manifest() *postureManifest {
 		manifest.baseEntry = self.base.entryBytes
 		manifest.rowsRecord = self.base.rowsRecord
 		manifest.rowsSha256 = self.base.rowsSha256[:]
-		manifest.baseSignerPublicKey = self.base.signerPublicKey
+		manifest.baseSignerKeySha256 = self.base.signerKeySha256
 		manifest.entriesRecord = self.entriesRecord
 		manifest.entriesSha256 = self.entriesSha256
 		manifest.entriesCount = self.entriesCount
@@ -190,6 +202,11 @@ func (self *postureHeld) recordNames() map[string]bool {
 			if name != "" {
 				names[name] = true
 			}
+		}
+	}
+	for _, shareCert := range self.shareCerts {
+		if name := shareCert.recordName(); name != "" {
+			names[name] = true
 		}
 	}
 	return names
@@ -379,6 +396,85 @@ func (self *Posture) readRecord(name string, maxByteCount int) ([]byte, [posture
 	return content, sha256.Sum256(content), nil
 }
 
+// Reads and checks each certificate at restart without retaining the referenced bytes in memory.
+func (self *Posture) verifyShareCertRecords(shareCerts []postureShareCert, pins map[string][]byte) error {
+	if len(shareCerts) == 0 {
+		return nil
+	}
+	if max(defaultPostureShareCertMaxCount, self.settings.ShareCertMaxCount) < len(shareCerts) {
+		return fmt.Errorf("%w: share certificates past the count limit", ErrPostureStoreFailed)
+	}
+	var previousId []byte
+	for _, shareCert := range shareCerts {
+		if bytes.Compare(previousId, shareCert.shareId) >= 0 {
+			return fmt.Errorf("%w: share certificate ids out of order", ErrPostureStoreFailed)
+		}
+		previousId = shareCert.shareId
+		if err := self.verifyShareCertRecord(shareCert, pins[string(shareCert.shareId)]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Rechecks retained evidence for each share whose pin a compile brought or changed.
+func (self *Posture) verifyNewShareCertPins(shareCerts []postureShareCert, previousPins, pins map[string][]byte) error {
+	for _, shareCert := range shareCerts {
+		shareId := string(shareCert.shareId)
+		pin := pins[shareId]
+		if pin == nil || bytes.Equal(pin, previousPins[shareId]) {
+			continue
+		}
+		if err := self.verifyShareCertRecord(shareCert, pin); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ShareKey pins from the same validated share rules as live contract admission.
+func (self *Posture) shareCertPins(state *bridge.BridgeState) map[string][]byte {
+	if len(state.GetRules()) == 0 {
+		return nil
+	}
+	rules, err := ParseBridgeRules(state.GetRules(), self.bridgeSettings)
+	if err != nil || len(rules.GetShares()) == 0 {
+		// The bridge admits shares only under valid rules.
+		return nil
+	}
+	pins := make(map[string][]byte, len(rules.GetShares()))
+	for _, share := range rules.GetShares() {
+		pins[string(share.GetShareId())] = share.GetShareKeySha256()
+	}
+	return pins
+}
+
+// Verifies a record's identity and, when its pin is available, its double signature and generation.
+func (self *Posture) verifyShareCertRecord(shareCert postureShareCert, pin []byte) error {
+	content := shareCert.cert
+	if name := shareCert.recordName(); name != "" {
+		stored, certSha256, err := self.readRecord(name, self.shareCertMaxByteCount)
+		if err != nil {
+			return fmt.Errorf("%w: read a share certificate: %w", ErrPostureStoreFailed, err)
+		}
+		recordSha256 := postureShareCertRecordSha256(shareCert.shareId, shareCert.generation, certSha256)
+		if len(stored) == 0 || !bytes.Equal(recordSha256[:], shareCert.recordSha256) {
+			return fmt.Errorf("%w: a share certificate other than the manifest names", ErrPostureStoreFailed)
+		}
+		content = stored
+	}
+	if pin != nil {
+		err := bridge.VerifyStoredShareCert(content, &bridge.ShareCertCheck{
+			ShareId: shareCert.shareId, ShareKeySha256: pin, Generation: shareCert.generation,
+			Settings: &bridge.ShareCertSettings{MaxByteCount: self.shareCertMaxByteCount},
+		})
+		if err != nil {
+			return fmt.Errorf("%w: a stored share certificate: %w", ErrPostureStoreFailed, err)
+		}
+	}
+	return nil
+}
+
 // What a held state is when the store does not verify, or sits below the floor: pending, keeping what the manifest
 // says of the anchor, the ids, the latch, the fork, a full overlay's position and the share certificates, so a next
 // state can restore enforcement and never a lower one.
@@ -389,9 +485,9 @@ func postureHeldUnverified(manifest *postureManifest) *postureHeld {
 		if len(manifest.networkId) == postureIdByteCount && len(manifest.anchor) == postureDigestByteCount {
 			held.networkId = manifest.networkId
 			held.anchor = manifest.anchor
-			if len(manifest.sidecarId) == postureIdByteCount && len(manifest.identityPublicKey) == bridge.SigningPublicKeyByteCount {
+			if len(manifest.sidecarId) == postureIdByteCount && len(manifest.identityKeySha256) == bridge.SigningKeyHashSize {
 				held.sidecarId = manifest.sidecarId
-				held.identityPublicKey = manifest.identityPublicKey
+				held.identityKeySha256 = manifest.identityKeySha256
 			}
 		}
 		held.documentSeenAt = manifest.documentSeenAt
@@ -496,6 +592,11 @@ func (self *Posture) loadStore() (*postureHeld, *postureManifest, []PostureAlarm
 	default:
 		return unreadable(fmt.Errorf("%w: manifest state %d", ErrPostureStoreFailed, manifest.stored))
 	}
+	held.shareCertPins = self.shareCertPins(held.bridgeState)
+	if err := self.verifyShareCertRecords(manifest.shareCerts, held.shareCertPins); err != nil {
+		return postureHeldUnverified(manifest), manifest,
+			[]PostureAlarm{postureAlarmOf(PostureAlarmStoreUnverified, manifest.pinN, err)}
+	}
 	self.removeGarbage(held, names)
 	return held, manifest, nil
 }
@@ -534,10 +635,10 @@ func (self *Posture) verifyStored(manifest *postureManifest) (*postureHeld, erro
 	if parsed.entry.GetKind() != bridge.AuthEntryKindBase {
 		return nil, failed("a base of kind %d", parsed.entry.GetKind())
 	}
-	if len(manifest.baseSignerPublicKey) != 0 && len(manifest.baseSignerPublicKey) != bridge.SigningPublicKeyByteCount {
-		return nil, failed("a base signer key that is no Ed25519 key")
+	if len(manifest.baseSignerKeySha256) != 0 && len(manifest.baseSignerKeySha256) != bridge.SigningKeyHashSize {
+		return nil, failed("a base signer key hash of %d bytes, no key's hash", len(manifest.baseSignerKeySha256))
 	}
-	base, err := self.readBase(parsed, manifest.rowsRecord, nil, manifest.anchor, &postureBaseVouch{storedPublicKey: manifest.baseSignerPublicKey})
+	base, err := self.readBase(parsed, manifest.rowsRecord, nil, manifest.anchor, &postureBaseVouch{storedKeySha256: manifest.baseSignerKeySha256})
 	if err != nil {
 		return nil, err
 	}
@@ -697,8 +798,10 @@ type postureBaseVouch struct {
 	// signer's key, past them the identity key the state's identities name for the signer, and last the key the state
 	// says its newest base verified under (QD-1200).
 	state *bridge.BridgeState
-	// The key a committed manifest kept for the base, which its signature verified under when it was taken.
-	storedPublicKey []byte
+	// The hash of the key a committed manifest kept for the base, which its signature verified under when it was taken;
+	// the key is the one the base carries in Signed.public_key (D-TEAM-44; QD-1732), so a restart re-checks it from what
+	// the posture stores alone.
+	storedKeySha256 []byte
 }
 
 // Reads a stored base's rows twice, hashing, then for the config writers, and checks the base under its signer. With
@@ -751,6 +854,15 @@ func (self *Posture) readBase(parsed *postureEntry, rowsRecord string, previous 
 	}
 	// the keys that may be its signer's, in order: the judge's config writer, then what vouches for it
 	candidates := [][]byte{}
+	// the key the base carries, where its bridge.SigningKeyHash is keyHash: a state and a manifest hold hashes alone
+	carriedByHash := func(keyHash []byte) []byte {
+		carried := signed.GetPublicKey()
+		if len(keyHash) != bridge.SigningKeyHashSize || len(carried) != bridge.SigningPublicKeyByteCount ||
+			bridge.SigningKeyHash(carried) != [bridge.SigningKeyHashSize]byte(keyHash) {
+			return nil
+		}
+		return carried
+	}
 	addCandidate := func(key []byte) {
 		if len(key) == bridge.SigningPublicKeyByteCount && !slices.ContainsFunc(candidates, func(candidate []byte) bool { return bytes.Equal(candidate, key) }) {
 			candidates = append(candidates, key)
@@ -767,19 +879,19 @@ func (self *Posture) readBase(parsed *postureEntry, rowsRecord string, previous 
 				if !bytes.Equal(identity.GetSidecarId(), signerId[:]) {
 					continue
 				}
-				if stateKey != nil && !bytes.Equal(stateKey, identity.GetIdentityPublicKey()) {
+				if stateKey != nil && !bytes.Equal(stateKey, identity.GetIdentityKeySha256()) {
 					stateKey = nil
 					break
 				}
-				stateKey = identity.GetIdentityPublicKey()
+				stateKey = identity.GetIdentityKeySha256()
 			}
-			addCandidate(stateKey)
+			addCandidate(carriedByHash(stateKey))
 			// the key the state's compile says its newest base verified under at S(b-1), its signer's identity key
 			// whether or not a rule lets that signer reach this host and whether or not it stands now (QD-1200); the
 			// base's signature must verify under it as under any other
-			addCandidate(vouch.state.GetBaseSignerIdentityPublicKey())
+			addCandidate(carriedByHash(vouch.state.GetBaseSignerIdentityKeySha256()))
 		}
-		addCandidate(vouch.storedPublicKey)
+		addCandidate(carriedByHash(vouch.storedKeySha256))
 	}
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("%w: a base by no config writer", ErrPostureRefused)
@@ -810,7 +922,8 @@ func (self *Posture) readBase(parsed *postureEntry, rowsRecord string, previous 
 		writers:          writers,
 	}
 	if !bytes.Equal(standingKey(writers), signerPublicKey) {
-		base.signerPublicKey = bytes.Clone(signerPublicKey)
+		signerKeySha256 := bridge.SigningKeyHash(signerPublicKey)
+		base.signerKeySha256 = signerKeySha256[:]
 	}
 	return base, nil
 }
@@ -835,6 +948,9 @@ type postureOperation struct {
 	vouching *bridge.BridgeState
 	// the state's bytes to write, nil when unchanged
 	stateBytes []byte
+	// the content-addressed certificate written before the manifest that first references it
+	shareCertRecord string
+	shareCertBytes  []byte
 	// records this call wrote that the next manifest may not name
 	written []string
 	// a manifest write was tried, after which its records may be named and are left for the next commit
@@ -1243,7 +1359,7 @@ func (self *postureOperation) applyStatement(parsed *postureEntry, batchIds map[
 		}
 		return postureOutcomeNeutral, nil
 	}
-	if statement.ownSignOut(next.networkId, next.sidecarId, next.identityPublicKey) {
+	if statement.ownSignOut(next.networkId, next.sidecarId, next.identityKeySha256) {
 		self.wiped = true
 		return postureOutcomeDenied, nil
 	}
@@ -1455,6 +1571,17 @@ func (self *postureOperation) commit() error {
 	}
 	next.generation = self.generation
 	manifestBytes := next.manifest().encode()
+	if self.posture.settings.ManifestMaxByteCount < len(manifestBytes) {
+		return fmt.Errorf("%w: the manifest is over its bound", ErrPostureStoreFailed)
+	}
+	if self.shareCertRecord != "" {
+		if err := store.Write(self.shareCertRecord, func(writer io.Writer) error {
+			_, err := writer.Write(self.shareCertBytes)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
 	testHookBarrier("posture.commit.before", "")
 	self.manifestTried = true
 	if err := store.Write(postureManifestName, func(writer io.Writer) error {
@@ -1532,8 +1659,8 @@ func (self *Posture) setPendingWithLock(pending *bridge.Pending) (PostureDecisio
 	if pending == nil || len(pending.GetNetworkId()) != postureIdByteCount || len(pending.GetGenesisSha256()) != postureDigestByteCount {
 		return refuse(PostureAlarmMalformed, fmt.Errorf("%w: a Pending with no network or anchor", ErrPostureRefused))
 	}
-	hasIds := len(pending.GetSidecarId()) != 0 || len(pending.GetIdentityPublicKey()) != 0
-	if hasIds && (len(pending.GetSidecarId()) != postureIdByteCount || len(pending.GetIdentityPublicKey()) != bridge.SigningPublicKeyByteCount) {
+	hasIds := len(pending.GetSidecarId()) != 0 || len(pending.GetIdentityKeySha256()) != 0
+	if hasIds && (len(pending.GetSidecarId()) != postureIdByteCount || len(pending.GetIdentityKeySha256()) != bridge.SigningKeyHashSize) {
 		return refuse(PostureAlarmMalformed, fmt.Errorf("%w: a Pending with a malformed id or key", ErrPostureRefused))
 	}
 	next := operation.next
@@ -1544,11 +1671,11 @@ func (self *Posture) setPendingWithLock(pending *bridge.Pending) (PostureDecisio
 		if !sameAnchor {
 			return refuse(PostureAlarmAnchor, fmt.Errorf("%w: a Pending for another network or anchor while enforcing", ErrPostureRefused))
 		}
-		if !hasIds || (bytes.Equal(next.sidecarId, pending.GetSidecarId()) && bytes.Equal(next.identityPublicKey, pending.GetIdentityPublicKey())) {
+		if !hasIds || (bytes.Equal(next.sidecarId, pending.GetSidecarId()) && bytes.Equal(next.identityKeySha256, pending.GetIdentityKeySha256())) {
 			return self.refuseWithLock(nil, nil)
 		}
 		// a new enrollment's id and key, after an admin's revocation: no state changes
-		next.sidecarId, next.identityPublicKey = bytes.Clone(pending.GetSidecarId()), bytes.Clone(pending.GetIdentityPublicKey())
+		next.sidecarId, next.identityKeySha256 = bytes.Clone(pending.GetSidecarId()), bytes.Clone(pending.GetIdentityKeySha256())
 		return operation.finish(nil)
 	case postureStoredPending:
 		if next.networkId != nil && !sameNetwork {
@@ -1565,7 +1692,7 @@ func (self *Posture) setPendingWithLock(pending *bridge.Pending) (PostureDecisio
 		overlayFullThroughN: next.overlayFullThroughN,
 	}
 	if hasIds {
-		held.sidecarId, held.identityPublicKey = bytes.Clone(pending.GetSidecarId()), bytes.Clone(pending.GetIdentityPublicKey())
+		held.sidecarId, held.identityKeySha256 = bytes.Clone(pending.GetSidecarId()), bytes.Clone(pending.GetIdentityKeySha256())
 	}
 	operation.next = held
 	return operation.finish(nil)
@@ -1720,6 +1847,16 @@ func (self *Posture) setStateWithLock(state *bridge.BridgeState, log *PostureLog
 	if kind, err := operation.checkFloor(); err != nil {
 		return refuse(kind, statePinN, err)
 	}
+	previousPins := next.shareCertPins
+	if next.shareCertsUnverified {
+		previousPins = nil
+	}
+	next.shareCertPins = self.shareCertPins(state)
+	shareCertErr := self.verifyNewShareCertPins(next.shareCerts, previousPins, next.shareCertPins)
+	next.shareCertsUnverified = shareCertErr != nil
+	if shareCertErr != nil {
+		operation.alarm(PostureAlarmStoreUnverified, statePinN, shareCertErr)
+	}
 	next.stored = postureStoredEnforcing
 	next.bridgeState = state
 	operation.stateBytes = stateBytes
@@ -1733,7 +1870,7 @@ func (self *Posture) setStateWithLock(state *bridge.BridgeState, log *PostureLog
 	if next.overlayFullThroughN <= statePinN {
 		next.overlayFullThroughN = 0
 	}
-	return operation.finish(nil)
+	return operation.finish(shareCertErr)
 }
 
 // Whether entry bytes chain from held's pin.
@@ -1817,7 +1954,7 @@ func (self *Posture) applyDeltasWithLock(log *PostureLog) (PostureDecision, erro
 			return self.refuseWithLock(operation.alarms, refused)
 		}
 		statement, _, err := parsePostureStatement(parsed.entry)
-		if err != nil || statement == nil || !statement.ownSignOut(next.networkId, next.sidecarId, next.identityPublicKey) {
+		if err != nil || statement == nil || !statement.ownSignOut(next.networkId, next.sidecarId, next.identityKeySha256) {
 			operation.alarm(PostureAlarmStatementRefused, parsed.entry.GetN(), refused)
 			return self.refuseWithLock(operation.alarms, refused)
 		}
@@ -1849,29 +1986,40 @@ func (self *Posture) setForkWithLock(fork bool) (PostureDecision, error) {
 }
 
 // RaiseShareCert's work.
-func (self *Posture) raiseShareCertWithLock(shareId []byte, generation uint64, signedCert []byte) error {
-	if len(shareId) == 0 || len(signedCert) == 0 {
-		return fmt.Errorf("%w: a share certificate with no share or bytes", ErrPostureRefused)
+func (self *Posture) raiseShareCertWithLock(shareId, verifiedPin []byte, generation uint64, signedCert []byte) error {
+	if len(shareId) != postureIdByteCount || generation == 0 || len(signedCert) == 0 {
+		return fmt.Errorf("%w: a share certificate with an invalid share, generation or size", ErrPostureRefused)
+	}
+	if self.shareCertMaxByteCount < len(signedCert) {
+		return fmt.Errorf("%w: a share certificate past its byte limit", ErrPostureRefused)
+	}
+	held := self.held
+	if !held.postureState().Enforcing() {
+		return fmt.Errorf("%w: only an enforcing posture keeps share certificates", ErrPostureRefused)
+	}
+	if verifiedPin != nil && !bytes.Equal(verifiedPin, held.shareCertPins[string(shareId)]) {
+		return fmt.Errorf("%w: the share's pin changed before admission", ErrPostureRefused)
+	}
+	index := slices.IndexFunc(held.shareCerts, func(shareCert postureShareCert) bool {
+		return bytes.Equal(shareCert.shareId, shareId)
+	})
+	switch {
+	case 0 <= index && generation < held.shareCerts[index].generation:
+		return fmt.Errorf("%w: a share certificate below the newest kept", ErrPostureRefused)
+	case 0 <= index && generation == held.shareCerts[index].generation:
+		return nil
+	case index < 0 && self.settings.ShareCertMaxCount <= len(held.shareCerts):
+		return fmt.Errorf("%w: past the %d share certificates kept", ErrPostureRefused, self.settings.ShareCertMaxCount)
 	}
 	operation := self.newOperation()
 	next := operation.next
-	if next.stored != postureStoredEnforcing {
-		return fmt.Errorf("%w: only an enforcing posture keeps share certificates", ErrPostureRefused)
-	}
-	index := slices.IndexFunc(next.shareCerts, func(shareCert postureShareCert) bool {
-		return bytes.Equal(shareCert.shareId, shareId)
-	})
-	shareCert := postureShareCert{shareId: bytes.Clone(shareId), generation: generation, cert: bytes.Clone(signedCert)}
-	switch {
-	case 0 <= index && generation < next.shareCerts[index].generation:
-		return fmt.Errorf("%w: a share certificate below the newest kept", ErrPostureRefused)
-	case 0 <= index && generation == next.shareCerts[index].generation:
-		return nil
-	case 0 <= index:
+	operation.shareCertBytes = bytes.Clone(signedCert)
+	recordSha256 := postureShareCertRecordSha256(shareId, generation, sha256.Sum256(operation.shareCertBytes))
+	shareCert := postureShareCert{shareId: bytes.Clone(shareId), generation: generation, recordSha256: recordSha256[:]}
+	operation.shareCertRecord = shareCert.recordName()
+	if 0 <= index {
 		next.shareCerts[index] = shareCert
-	case self.settings.ShareCertMaxCount <= len(next.shareCerts):
-		return fmt.Errorf("%w: past the %d share certificates kept", ErrPostureRefused, self.settings.ShareCertMaxCount)
-	default:
+	} else {
 		next.shareCerts = append(next.shareCerts, shareCert)
 		slices.SortFunc(next.shareCerts, func(a postureShareCert, b postureShareCert) int {
 			return bytes.Compare(a.shareId, b.shareId)

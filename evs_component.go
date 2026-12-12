@@ -91,7 +91,7 @@ func (self *EvsComponent) Client() *EvsClient {
 
 // The enrolled member's verified client, or the daemon's current EVS component. A stopped replica withholds both.
 func (self *Sidecar) EvsClient() *EvsClient {
-	if self.ctx != nil && self.ctx.Err() != nil {
+	if (self.ctx != nil && self.ctx.Err() != nil) || self.StorageJoinRebinding() {
 		return nil
 	}
 	if replica := self.registeredMemberReplica(); replica != nil {

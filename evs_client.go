@@ -89,6 +89,8 @@ type EvsClientArgs struct {
 	// The store handle's endpoint is peer-authenticated (sidecar_store_handle.go): no token is minted or sent, a 401
 	// re-mints nothing, and ServiceToken and ForgetServiceToken may be nil. False on Pro and Team.
 	PeerAuthenticated bool
+	// The current store selection's typed refusal observer.
+	observeStoreMove func(error)
 	// Sidecar.Sign: the identity key, which signs every statement.
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
@@ -260,15 +262,18 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			settings:           args.Settings,
 			clock:              clock,
 		},
-		pins:           NewEvsPinStore(args.Store, args.Settings),
+		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
 		gateRefusals:   map[evsRefKey]*evsGateRefusal{},
 		refEpochs:      map[evsRefKey]*evsRefEpoch{},
 		epochs:         newEvsClientEpochs(),
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
 	}
-	if args.PeerAuthenticated {
-		self.http.setEndpoint(StorageEndpoint{Url: args.EvsUrl, Transport: args.Transport, PeerAuthenticated: true})
+	if args.PeerAuthenticated || args.observeStoreMove != nil {
+		self.http.setEndpoint(StorageEndpoint{
+			Url: args.EvsUrl, Transport: args.Transport, Token: args.ServiceToken, ForgetToken: args.ForgetServiceToken,
+			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove,
+		})
 	}
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)

@@ -6,7 +6,6 @@ package socketsservice_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"net/http"
 	"testing"
 
@@ -121,13 +120,11 @@ func TestGateCommunityClaimSignatureIsTheDialers(t *testing.T) {
 	process := world.newProcess(nil)
 	community := world.newSidecar(testSocketId())
 	process.gate.SetCommunity(community.networkId, true)
-	_, unrelated, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// a claim is signed by an identity key, through the signing seam: this one no sidecar of the world holds
+	unrelated := sidecartest.TestSigningKey("an unrelated identity key")
 	nameToken := testSocketTokenPath(t, 1)
 	registration := community.blindedRegistration(t, nameToken)
-	registration.Claim = testSocketSignClaim(t, sidecartest.SigningKeyOf(unrelated), &protocol.SocketRegistrationClaim{
+	registration.Claim = testSocketSignClaim(t, unrelated, &protocol.SocketRegistrationClaim{
 		NetworkId: community.networkId.Bytes(),
 		NameToken: nameToken,
 		ListenId:  registration.ListenId.Bytes(),
@@ -140,7 +137,7 @@ func TestGateCommunityClaimSignatureIsTheDialers(t *testing.T) {
 
 	pro := testSocketEnrolledListener(world, process)
 	proRegistration := pro.blindedRegistration(t, nameToken)
-	proRegistration.Claim = testSocketSignClaim(t, sidecartest.SigningKeyOf(unrelated), &protocol.SocketRegistrationClaim{
+	proRegistration.Claim = testSocketSignClaim(t, unrelated, &protocol.SocketRegistrationClaim{
 		NetworkId: pro.networkId.Bytes(),
 		NameToken: nameToken,
 		ListenId:  proRegistration.ListenId.Bytes(),

@@ -1,6 +1,7 @@
 // Hosted authorization-log routes for a fake api. Ordinary reads and appends
 // use the same sequencer as a store holder. The fake keeps only the hosted
 // binding and forwarding checks and the fault fixtures.
+
 package sidecartest
 
 import (
@@ -78,7 +79,8 @@ func (self *FakeApi) configCore() *sidecar.ConfigSequencer {
 }
 
 // The keys every verifier of this api keeps, in memory and unbounded, as api's own look-up finds every key of the
-// network (§6.9's keys row). The caller holds stateLock.
+// network (§6.9's keys row): one store for the sequencer's every log, so a log it restores from a base's rows finds
+// the keys the entries before that base named. The caller holds stateLock.
 func (self *FakeApi) configSigningKeysWithLock() *sidecar.SigningKeyStore {
 	if self.configSigningKeys == nil {
 		keySettings := sidecar.DefaultSidecarSigningKeySettings()
@@ -127,16 +129,22 @@ func configLogSuiteAnswer(pin *bridge.AuthPin, err error) (*bridge.AuthPin, erro
 	return nil, err
 }
 
+// §7.9's statement row, through the shared core: the retry identity, then the verdict at the tip, then the append. A
+// refusal comes back as a *ConfigLogRefusal.
 func (self *FakeApi) AppendStatement(ctx context.Context, networkId sidecar.Id, signed []byte) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.configCore().AppendStatement(ctx, networkId, signed))
 }
 
+// §7.9's base row, through the shared core: a retry of the same base answers its entry; else the verdict at the tip
+// and the config head's descent from configPushes, the rows, then the entry, and for base 1 the genesis after it
+// (plan-TEAM-genesis-custody). genesis is nil but for base 1.
 func (self *FakeApi) AppendBase(ctx context.Context, networkId sidecar.Id, signedHeader []byte, rows []byte, genesis []byte, configPushes [][]byte) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.configCore().AppendBase(ctx, networkId, &sidecar.ConfigLogBase{
 		SignedHeader: signedHeader, Rows: rows, Genesis: genesis, ConfigPushes: configPushes,
 	}))
 }
 
+// §7.9's tick row, through the shared core: api's own facts, checked by readers by content.
 func (self *FakeApi) AppendTick(ctx context.Context, networkId sidecar.Id, tick *bridge.ApiTick) (*bridge.AuthPin, error) {
 	return configLogSuiteAnswer(self.configCore().AppendTick(ctx, networkId, tick))
 }
@@ -213,6 +221,8 @@ func (self *FakeApi) putFixtureEntry(ctx context.Context, key string, entry []by
 	return false, errors.New("the store never took the fixture entry")
 }
 
+// Withholds the entry at n from every later read, as a server hiding it would: a read stops before it, so a reader
+// that holds proof of it treats itself as withheld (§7.9's retain row).
 func (self *FakeApi) DropEntry(networkId sidecar.Id, n uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -222,18 +232,29 @@ func (self *FakeApi) DropEntry(networkId sidecar.Id, n uint64) {
 	self.configDropped[networkId][n] = true
 }
 
+// The newest entry's pin as the store holds it, nil before base 1.
 func (self *FakeApi) Tip(ctx context.Context, networkId sidecar.Id) (*bridge.AuthPin, error) {
 	return self.configCore().Tip(ctx, networkId)
 }
 
+// What GET /network/config/projection answers.
 type FakeApiProjection struct {
+	// The Signed Genesis, verbatim, when the read starts at 0.
 	SignedGenesis []byte
-	Entries       [][]byte
-	Rows          map[[sha256.Size]byte][]byte
-	Tip           *bridge.AuthPin
-	More          bool
+	// The entries after the position asked, verbatim and in order, from the retention point when that position is
+	// before it; at most a page.
+	Entries [][]byte
+	// The rows of each base among Entries, by rows_sha256.
+	Rows map[[sha256.Size]byte][]byte
+	// The pin of the page's last entry, the store's newest unless More; nil when the page holds none.
+	Tip *bridge.AuthPin
+	// More entries follow the last one.
+	More bool
 }
 
+// Reads the log through the shared core: the entries after after, a page at most, withholding what DropEntry
+// dropped, with the rows of their bases when withRows and, from 0, the genesis. ErrFakeApiGenesisMissing while entry
+// 1 exists without entry 0.
 func (self *FakeApi) ReadProjection(ctx context.Context, networkId sidecar.Id, after uint64, withRows bool) (*FakeApiProjection, error) {
 	read := self.configCore().ReadEntries
 	if withRows {
@@ -258,8 +279,11 @@ func (self *FakeApi) rowsSource(ctx context.Context) sidecar.ConfigRowsOnlySourc
 	}
 }
 
+// Entry 1 exists and entry 0 does not yet: base 1's genesis step has not landed (plan-TEAM-genesis-custody #3, 503).
+// The core's own error, so matching either matches both.
 var ErrFakeApiGenesisMissing = sidecar.ErrConfigSequencerGenesisMissing
 
+// The JSON shapes of §7.9's routes, which server's handlers answer alike (TEAM-M2-13, connect/api/bringyour.yml).
 type fakeApiConfigPin struct {
 	N     uint64 `json:"n"`
 	Chain []byte `json:"chain"`

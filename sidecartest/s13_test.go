@@ -142,7 +142,7 @@ func (self *s13World) publish() {
 
 func (self *s13World) device(admin bool) *s13Device {
 	t := self.t
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func (self *s13World) device(admin bool) *s13Device {
 	if err := self.streams.Grant(self.directoryId, device.sidecarId, RecordStreamsScope{Read: true, Write: true, Admin: admin}); err != nil {
 		t.Fatal(err)
 	}
-	self.recordFixture.IdentityKeys[device.sidecarId] = publicKey
+	self.recordFixture.IdentityKeys[device.sidecarId] = IdentityPublicKeyOf(key)
 	self.recordFixture.Members[device.sidecarId] = memberId
 	repo := self.recordFixture.Repos[self.directoryId]
 	repo.Readers = append(repo.Readers, device.sidecarId)
@@ -172,7 +172,7 @@ func (self *s13World) open(device *s13Device) {
 		t.Fatal(err)
 	}
 	record, err := sidecar.OpenSidecarRecord(self.t.Context(), &sidecar.SidecarRecordArgs{
-		SidecarId: device.sidecarId, IdentityPublicKey: device.key.Public().(ed25519.PublicKey), Store: recordStore, Sign: device.sign,
+		SidecarId: device.sidecarId, IdentityPublicKey: IdentityPublicKeyOf(device.key), Store: recordStore, Sign: device.sign,
 		Streams: self.streams.For(device.sidecarId), Auth: func() sidecar.RecordAuthView { return self.recordAuth.Tip() },
 		Clock: self.clock, Settings: sidecar.DefaultSidecarSettings().Record,
 	})

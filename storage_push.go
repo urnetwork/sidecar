@@ -135,7 +135,8 @@ type storageHintClient struct {
 	// what the table counts for it (TableMaxByteCount)
 	byteCount int64
 	// its open streams, oldest first
-	streams []*StorageHintStream
+	streams        []*StorageHintStream
+	lastResetEpoch uint64
 	// when a hint last reached it or a stream of its opened or ended, and the router's tick then, for its life and the
 	// table's bound
 	touchedAt   time.Time
@@ -380,6 +381,11 @@ func (self *StorageHintRouter) Stats() StorageHintRouterStats {
 // current one for HintSidecars from now: its reset first, the client's table, then every later hint. Any other class
 // of peer gets no stream, since a hint names the store's repos and groups.
 func (self *StorageHintRouter) OpenStream(peer *StoragePeer) (*StorageHintStream, error) {
+	return self.openStream(peer, nil)
+}
+
+// cancel interrupts the transport's blocked I/O if the router ends its stream.
+func (self *StorageHintRouter) openStream(peer *StoragePeer, cancel context.CancelFunc) (*StorageHintStream, error) {
 	if peer == nil || peer.ClientId == (Id{}) {
 		return nil, errors.New("storage hint stream: no client")
 	}
@@ -409,6 +415,7 @@ func (self *StorageHintRouter) OpenStream(peer *StoragePeer) (*StorageHintStream
 	stream := &StorageHintStream{
 		router:       self,
 		clientId:     peer.ClientId,
+		cancel:       cancel,
 		resetEpoch:   self.epoch,
 		resetPending: true,
 		resetTopics:  slices.Sorted(maps.Keys(client.topicVersions)),
@@ -463,6 +470,7 @@ type StorageHintFrame struct {
 type StorageHintStream struct {
 	router   *StorageHintRouter
 	clientId Id
+	cancel   context.CancelFunc
 
 	stateLock sync.Mutex
 	// the reset's parts still to give: the table as it stood at the open, its topics sorted
@@ -519,6 +527,9 @@ func (self *StorageHintStream) endWithLock(err error) {
 	self.hints = nil
 	self.ready = nil
 	self.notifyWithLock()
+	if self.cancel != nil {
+		self.cancel()
+	}
 }
 
 // endWithLock, taking the lock.
@@ -549,6 +560,24 @@ func (self *StorageHintStream) resetPartWithLock() *protocol.PushReset {
 // The next frame: the reset's parts in order, then each hint with its seq, waiting until one is queued. The stream's
 // end is its error, ErrStorageHintStreamReset or ErrStorageHintStreamClosed, and ctx's end is ctx's error.
 func (self *StorageHintStream) Next(ctx context.Context) (*StorageHintFrame, error) {
+	frame, err := self.next(ctx)
+	if err == nil && frame.Reset.GetComplete() {
+		self.markResetDelivered()
+	}
+	return frame, err
+}
+
+// Records a reset after its last part reached the subscriber.
+func (self *StorageHintStream) markResetDelivered() {
+	self.router.stateLock.Lock()
+	defer self.router.stateLock.Unlock()
+	if client := self.router.clients[self.clientId]; client != nil {
+		client.lastResetEpoch = max(client.lastResetEpoch, self.resetEpoch)
+	}
+}
+
+// Reads the next frame without treating it as written on the socket.
+func (self *StorageHintStream) next(ctx context.Context) (*StorageHintFrame, error) {
 	// the wait for the open batch's end, armed once for the batch however often a hint wakes this: a wait for a time,
 	// never a timeout from a reading (QD-1425)
 	var dueAt time.Time

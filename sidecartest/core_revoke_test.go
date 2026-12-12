@@ -8,7 +8,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 	"time"
@@ -69,7 +68,7 @@ func TestRevokeDeviceLandsOnTheFakeApi(t *testing.T) {
 			NetworkId:         env.networkId.Bytes(),
 			SidecarId:         sidecarId.Bytes(),
 			IdentityPublicKey: identityPublicKey,
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          env.ownerMemberId.Bytes(),
 		})
 		authority.AdmitSidecar(&FakeAuthorityAdmission{SidecarId: sidecarId, MemberId: env.ownerMemberId, IdentityPublicKey: identityPublicKey})
@@ -82,7 +81,7 @@ func TestRevokeDeviceLandsOnTheFakeApi(t *testing.T) {
 	}
 	authority.SetPin(pin)
 	admit(identity.SidecarId, identity.IdentityPublicKey)
-	admit(phone.sidecarId, phone.key.Public().(ed25519.PublicKey))
+	admit(phone.sidecarId, IdentityPublicKeyOf(phone.key))
 	authority.SetConsented(identity.SidecarId, env.ownerMemberId, true)
 	defer laptop.Sidecar().InstallAuthority(authority)()
 	effects := &coreRevokeEffects{}

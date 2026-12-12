@@ -62,6 +62,7 @@ import (
 	"fmt"
 	"iter"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -238,7 +239,7 @@ type AclEngine struct {
 	stateLock sync.Mutex
 	installed atomic.Pointer[aclEngineInstall]
 	// the subnet routes in force the bridge compile last answered, nil before the first InstallRoutes
-	servedRoutes atomic.Pointer[AclServedRoutes]
+	servedRoutes atomic.Pointer[aclEngineServedRoutes]
 }
 
 // An engine for the sidecar, with nothing installed: every check refuses until the first Install. states may be nil,
@@ -353,8 +354,76 @@ func (self *AclEngine) grantsWaitForKey() bool {
 // installed state already holds takes.
 func (self *AclEngine) InstallRoutes(servedRoutes *AclServedRoutes) {
 	testHookBarrier("acl_engine.install_routes.before", self.sidecarId.String())
-	self.servedRoutes.Store(servedRoutes)
+	self.updateServedRoutes(func(next *aclEngineServedRoutes) bool {
+		next.compiled = servedRoutes
+		return true
+	})
 	testHookBarrier("acl_engine.install_routes.after", self.sidecarId.String())
+}
+
+// A compiled route snapshot with the current bridge's transient refusals.
+type aclEngineServedRoutes struct {
+	compiled  *AclServedRoutes
+	effective *AclServedRoutes
+	owner     *byte
+	version   uint64
+	refused   map[Id]bool
+	pending   bool
+}
+
+// Supplies a versioned setter for the daemon bridge's local reach limits. A replacement bridge takes ownership,
+// so late updates from the previous bridge have no effect.
+func (self *AclEngine) NewBridgeRouteRefusals() func(uint64, []Id, bool) {
+	owner := new(byte)
+	self.updateServedRoutes(func(next *aclEngineServedRoutes) bool {
+		next.owner, next.version = owner, 0
+		return true
+	})
+	return func(version uint64, peers []Id, pending bool) {
+		refused := make(map[Id]bool, len(peers))
+		for _, peer := range peers {
+			refused[peer] = true
+		}
+		self.updateServedRoutes(func(next *aclEngineServedRoutes) bool {
+			if next.owner != owner || next.version >= version {
+				return false
+			}
+			next.version, next.refused, next.pending = version, refused, pending
+			return true
+		})
+	}
+}
+
+// Publishes a compile or a refusal without losing a concurrent update to the other.
+func (self *AclEngine) updateServedRoutes(update func(*aclEngineServedRoutes) bool) {
+	for {
+		previous := self.servedRoutes.Load()
+		next := &aclEngineServedRoutes{}
+		if previous != nil {
+			*next = *previous
+		}
+		if !update(next) {
+			return
+		}
+		next.effective = next.compiled
+		if next.pending {
+			next.effective = nil
+		} else if next.compiled != nil && len(next.refused) != 0 {
+			next.effective = &AclServedRoutes{routes: slices.Clone(next.compiled.routes)}
+			next.effective.routes = slices.DeleteFunc(next.effective.routes, func(route AclServedRoute) bool { return next.refused[route.Advertiser] })
+		}
+		if self.servedRoutes.CompareAndSwap(previous, next) {
+			return
+		}
+	}
+}
+
+// The route snapshot the device currently allows the engine to use.
+func (self *AclEngine) effectiveServedRoutes() *AclServedRoutes {
+	if snapshot := self.servedRoutes.Load(); snapshot != nil {
+		return snapshot.effective
+	}
+	return nil
 }
 
 // The installed state's (n, A_n), nil before the first Install.
@@ -480,7 +549,7 @@ func (self *AclEngine) AllowRoute(source AclSubject, address netip.Addr, ipProto
 	if viaResolved.deny != 0 {
 		return aclDeny(viaResolved.deny)
 	}
-	servedRoutes := self.servedRoutes.Load()
+	servedRoutes := self.effectiveServedRoutes()
 	address = address.Unmap()
 	public := aclAddressPublic(address)
 	rule := state.findResourceRule(&sourceResolved, nowMs, protocol.AclAction_ACL_ACTION_ROUTE, func(rule *aclRule) bool {
@@ -582,7 +651,7 @@ func (self *AclEngine) Check(subject AclSubject, action protocol.AclAction, reso
 			}))
 		}
 		if action == protocol.AclAction_ACL_ACTION_ROUTE {
-			return answer(installed.routeThrough(subject, destination, nowMs, self.servedRoutes.Load()))
+			return answer(installed.routeThrough(subject, destination, nowMs, self.effectiveServedRoutes()))
 		}
 	case AclResourceSocket:
 		return answer(state.resourceDecision(subject, nowMs, action, func(rule *aclRule) bool {
@@ -625,7 +694,7 @@ func (self *AclEngine) Check(subject AclSubject, action protocol.AclAction, reso
 		return answer(self.AllowAlias(subject, action, resource.Name, now))
 	case AclResourceIp:
 		if action == protocol.AclAction_ACL_ACTION_ROUTE {
-			return answer(state.findRouteToPrefix(subject, resource.Cidr, nowMs, installed, self.servedRoutes.Load()))
+			return answer(state.findRouteToPrefix(subject, resource.Cidr, nowMs, installed, self.effectiveServedRoutes()))
 		}
 	}
 	return AclCheck{Reason: AclReasonNoGrant}

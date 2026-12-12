@@ -92,7 +92,7 @@ func configLogUnadmitted() error {
 // paired or suspended sidecar, one not standing now, and a key that differs
 // from its row's.
 func (self *ConfigLogRoutes) admitted(state *ConfigState, caller ConfigLogCaller) (bool, error) {
-	if caller.SidecarId == (Id{}) || (!caller.InProcess && !configIdentityKeyValid(caller.IdentityPublicKey, "")) {
+	if caller.SidecarId == (Id{}) || (!caller.InProcess && !configIdentityKeyValid(caller.IdentityPublicKey)) {
 		return false, configLogUnadmitted()
 	}
 	if state == nil {
@@ -111,7 +111,8 @@ func (self *ConfigLogRoutes) admitted(state *ConfigState, caller ConfigLogCaller
 	if len(caller.IdentityPublicKey) == 0 && caller.InProcess {
 		return true, nil
 	}
-	if !bytes.Equal(caller.IdentityPublicKey, state.IdentityKey(caller.SidecarId)) {
+	// the row holds the key's hash (D-TEAM-44): the caller's key is the row's when it hashes to it
+	if !state.IdentityKeyMatches(caller.SidecarId, caller.IdentityPublicKey) {
 		return false, configLogUnadmitted()
 	}
 	return true, nil

@@ -1,11 +1,14 @@
 //go:build ios_extension
 
-// The forwarding role cannot sign record entries, reconcile writer streams or
-// recover their journals. Shared record and receipt callers fail before any I/O.
+// The forwarding role cannot sign record entries, reconcile writer streams, recover
+// their journals or export a session body. Shared callers fail before any I/O.
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // A forwarding host opens neither the record store nor its writer.
 func (self *Sidecar) Record() (*SidecarRecord, error) {
@@ -45,4 +48,9 @@ func (self *recordWriter) finishCaptureWithLock() error {
 // No draft or spool entry can be sealed by a forwarding delegation.
 func (self *recordWriter) sealRoutes(draft *recordSpoolDraft, routes *recordRoutes, captureId []byte) ([]*RecordEntryRef, error) {
 	return nil, ErrRecordStreamsUnavailable
+}
+
+// The forwarding role has no session redactor, so it refuses session body exports.
+func sessionExportPii(redactor *Redactor, entry *RecordReadEntry) ([]byte, int, error) {
+	return nil, 0, fmt.Errorf("%w: this leg cannot hash a session body's addresses, so it exports none", ErrRecordExportArgs)
 }

@@ -79,6 +79,22 @@ type SidecarStorageHintsSettings struct {
 	TableMaxByteCount int64
 	// 64 KiB: the largest hints frame a device reads from its holder, far past a reset part's 48 versions.
 	FrameMaxByteCount int
+	// 1 s: how long a holder's batch of wakes waits from its first, so a burst of pushes is one POST /sidecar/hint
+	// (D-PROTO-24; storage_backend_wake.go).
+	WakeBatchInterval time.Duration
+	// 64: the items one POST /sidecar/hint carries, D-PROTO-24's most; a larger value sends 64.
+	WakeItemMaxCount int
+	// 4,096: the (repo, sidecar) wakes a holder keeps to ask api for, the newest version of each; past it a new one is
+	// dropped, which its subscriber's next wake or resync covers.
+	WakePendingMaxCount int
+	// 30 s: how long a holder waits after a POST /sidecar/hint that failed other than by 429.
+	WakeRetryInterval time.Duration
+	// 1 s: how long it waits after a 429 that named no retry_after_ms.
+	WakeRateLimitInterval time.Duration
+	// 4,096: the clients whose sidecar a holder remembers, from their requests and their hints streams, so it can ask
+	// api for one whose stream is closed; past it the one named longest ago is forgotten, and is not woken until it
+	// reaches the store again.
+	WakeTargetMaxCount int
 }
 
 // The hints' defaults (§6.8; D-CORE-24).
@@ -91,11 +107,26 @@ func defaultSidecarStorageHintsSettings() *SidecarStorageHintsSettings {
 		ClientStreamMaxCount: 2,
 		TableMaxByteCount:    8 * 1024 * 1024,
 		FrameMaxByteCount:    64 * 1024,
+
+		WakeBatchInterval:     1 * time.Second,
+		WakeItemMaxCount:      64,
+		WakePendingMaxCount:   4096,
+		WakeRetryInterval:     30 * time.Second,
+		WakeRateLimitInterval: 1 * time.Second,
+		WakeTargetMaxCount:    4096,
 	}
 }
 
-// Island pairing's settings.
+// Island pairing's settings (§7.9's pair and unpair rows; STORAGE-814.md's limits as settings).
 type SidecarStoragePairingSettings struct {
+	// 5 min: how long pairing stays open on this device once the person opens it: the pairing route answers offer,
+	// confirm and cancel only meanwhile, and an unfiled pairing ends with it.
+	PairingOpenTimeout time.Duration
+	// 7 days: how long an ended or retired pairing stays listed by storage.pairings.
+	EndedRetention time.Duration
+	// 30 s, HolderRetryInterval's default: the wait between tries of an unpairing's hand-off to the peer, which
+	// retries until it lands.
+	UnpairRetryInterval time.Duration
 }
 
 // Store migrations' settings (storage-migrate-engine).
@@ -124,6 +155,15 @@ type SidecarStorageDeviceSettings struct {
 	// 15 min: how often the component asks api GET /sidecar/limits again while a generation runs, its last answer
 	// cached for the store's quota and StorageMode with no I/O.
 	LimitsRefreshInterval time.Duration
+	// 10 min: how often a Community device holding its island lists evs/store for its network store's holder, beside
+	// each start and each foreground (§7.9's discover and join rows; storage-network-store's join, storage_join.go).
+	ListenersListInterval time.Duration
+	// 64: the most projection pages a join reads from one holder per pass.
+	JoinReadPageCount int
+	// 16 MiB, like the log client: the largest wire page, also the limit on the entry prefix needed to start at a retained base.
+	JoinReadPageByteCount int64
+	// 60 s: how long one pass's read of one listed holder's log may take, its dial included.
+	JoinReadTimeout time.Duration
 }
 
 // D-CORE-24's defaults for this leg: a daemon's, but on the phone legs and js, which are app hosts and browsers, a
@@ -142,7 +182,11 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		ReserveByteCount:       1024 * 1024 * 1024,
 		OsBackup:               true,
 		Hints:                  defaultSidecarStorageHintsSettings(),
-		Pairing:                &SidecarStoragePairingSettings{},
+		Pairing: &SidecarStoragePairingSettings{
+			PairingOpenTimeout:  5 * time.Minute,
+			EndedRetention:      7 * 24 * time.Hour,
+			UnpairRetryInterval: 30 * time.Second,
+		},
 		Migrate: &SidecarStorageMigrateSettings{
 			CopyRoundCount:     3,
 			CopyRangeByteCount: 1024 * 1024,
@@ -153,6 +197,10 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 		Device: &SidecarStorageDeviceSettings{
 			StatusEventInterval:   5 * time.Second,
 			LimitsRefreshInterval: 15 * time.Minute,
+			ListenersListInterval: 10 * time.Minute,
+			JoinReadPageCount:     64,
+			JoinReadPageByteCount: 16 * 1024 * 1024,
+			JoinReadTimeout:       60 * time.Second,
 		},
 	}
 	if sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker {
@@ -162,11 +210,13 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 }
 
 // An app host's and a browser's values (D-CORE-24): a 2 GiB cache and 4 MiB of in-process state, a held store's
-// hints table 512 KiB of it.
+// hints table 512 KiB of it, and its wakes through api 512 waiting and 512 clients' sidecars kept, some 100 KiB.
 func ApplyAppHostStorageSettings(settings *SidecarStorageSettings) {
 	settings.CacheByteCount = 2 * 1024 * 1024 * 1024
 	settings.MemoryByteCount = 4 * 1024 * 1024
 	if settings.Hints != nil {
 		settings.Hints.TableMaxByteCount = 512 * 1024
+		settings.Hints.WakePendingMaxCount = 512
+		settings.Hints.WakeTargetMaxCount = 512
 	}
 }

@@ -42,7 +42,7 @@ func testForwardingKeys(label string) *bridge.ForwardingKeys {
 	digest := sha256.Sum256([]byte("forwarding reader key " + label))
 	return &bridge.ForwardingKeys{
 		KeySetId:             testConfigId("forwarding key set " + label).Bytes(),
-		ForwardPublicKey:     bridgeTestSeamKeyOf(testConfigDeviceKey("forwarding key " + label)).PublicKey(),
+		ForwardPublicKey:     testForwardingKey("forwarding key " + label).PublicKey(),
 		ReaderXwingPublicKey: bytes.Repeat(digest[:], configXwingPublicKeyByteCount/sha256.Size),
 		ClientPublicKey:      testConfigDeviceKey("forwarding client " + label).Public().(ed25519.PublicKey),
 	}
@@ -238,7 +238,7 @@ func TestForwardingSetupHandsOffAfterSixSteps(t *testing.T) {
 	genesisChain := bridge.GenesisChain(world.net.signedGenesis)
 	pending := handOff.GetPending()
 	if !bytes.Equal(pending.GetNetworkId(), world.net.networkId.Bytes()) || !bytes.Equal(pending.GetGenesisSha256(), genesisChain[:]) ||
-		!bytes.Equal(pending.GetSidecarId(), world.hostId.Bytes()) || !bytes.Equal(pending.GetIdentityPublicKey(), identity.IdentityPublicKey) {
+		!bytes.Equal(pending.GetSidecarId(), world.hostId.Bytes()) || !bytes.Equal(pending.GetIdentityKeySha256(), testSigningKeyHash(identity.IdentityPublicKey)) {
 		t.Errorf("the hand-off's Pending: %v", pending)
 	}
 	forwardClientId := world.forwardClients[string(keys.GetClientPublicKey())]
@@ -543,6 +543,10 @@ func (self *testForwardingWorld) pair() {
 		self.t.Fatal(err)
 	}
 	identity := self.sidecar.currentIdentity()
+	// Pairing opens the network's keychain before recording the enrollment.
+	if _, err := instance.createKeychain(identity.NetworkId); err != nil {
+		self.t.Fatal(err)
+	}
 	if err := instance.RecordNetwork(SidecarNetworkRecord{
 		NetworkId: identity.NetworkId, ClientId: identity.ClientId, SidecarId: identity.SidecarId, ConnectInstanceId: NewId(), Child: true,
 	}); err != nil {
@@ -647,10 +651,15 @@ func TestForwardingSetupRefusesKeysItCannotTake(t *testing.T) {
 	world := newTestForwardingWorld(t)
 	ctx := context.Background()
 	for name, edit := range map[string]func(keys *bridge.ForwardingKeys){
-		"a short key set id":     func(keys *bridge.ForwardingKeys) { keys.KeySetId = keys.KeySetId[:8] },
-		"a short forwarding key": func(keys *bridge.ForwardingKeys) { keys.ForwardPublicKey = keys.ForwardPublicKey[:31] },
-		"a short reader key":     func(keys *bridge.ForwardingKeys) { keys.ReaderXwingPublicKey = keys.ReaderXwingPublicKey[:1215] },
-		"no client key":          func(keys *bridge.ForwardingKeys) { keys.ClientPublicKey = nil },
+		"a short key set id": func(keys *bridge.ForwardingKeys) { keys.KeySetId = keys.KeySetId[:8] },
+		"a short forwarding key": func(keys *bridge.ForwardingKeys) {
+			keys.ForwardPublicKey = keys.ForwardPublicKey[:bridge.SigningPublicKeySize-1]
+		},
+		"an Ed25519 forwarding key alone": func(keys *bridge.ForwardingKeys) {
+			keys.ForwardPublicKey = keys.ForwardPublicKey[:ed25519.PublicKeySize]
+		},
+		"a short reader key": func(keys *bridge.ForwardingKeys) { keys.ReaderXwingPublicKey = keys.ReaderXwingPublicKey[:1215] },
+		"no client key":      func(keys *bridge.ForwardingKeys) { keys.ClientPublicKey = nil },
 		"a host client, unpaired": func(keys *bridge.ForwardingKeys) {
 			keys.HostClientId, keys.HostClientPublicKey = NewId().Bytes(), keys.ClientPublicKey
 		},

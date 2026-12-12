@@ -2,9 +2,10 @@
 // forward set is its sidecar S's forwarding Delegation, which S signs for the keys its app's VPN component generated.
 //
 //	Delegation        by forward_sidecar_id's own identity key alone, S standing: admitted, not revoked, not parked and
-//	                    not read_only; no tag_ids, max_admits 0 and not_after 0; an Ed25519 pubkey and a 1,216-byte
-//	                    X-Wing reader key; host_client_id and host_client_public_key both set or both empty. None of
-//	                    D-TEAM-30's agent rules judge it: no tag owner, no Owner's or Admin's device, no 90 days
+//	                    not read_only; no tag_ids, max_admits 0 and not_after 0; a pubkey that is a double signing
+//	                    key's 1,984 bytes (§6.9; owner decision 821) and a 1,216-byte X-Wing reader key; host_client_id
+//	                    and host_client_public_key both set or both empty. None of D-TEAM-30's agent rules judge it:
+//	                    no tag owner, no Owner's or Admin's device, no 90 days
 //	its key           signs no log statement: api and every reader refuse a SidecarAdmit or AdmissionConfirm whose
 //	                    signer resolves to one; it signs only S's WindowDelegations, which hosts verify (§17.9)
 //	DelegationRevoke  since_n 0 only, from S, a device allowed to revoke S (§5.6) or an Owner's or Admin's device; one
@@ -119,7 +120,7 @@ func configCheckForwardingDelegation(state *ConfigState, statement *configStatem
 		return fmt.Errorf("%w: a forwarding Delegation with max_admits, which admits nothing", ErrConfigRule)
 	case delegation.GetNotAfter() != 0:
 		return fmt.Errorf("%w: a forwarding Delegation with a not_after", ErrConfigRule)
-	case len(delegation.GetPubkey()) != ed25519.PublicKeySize:
+	case len(delegation.GetPubkey()) != bridge.SigningPublicKeySize:
 		return fmt.Errorf("%w: a forwarding key of %d bytes", ErrConfigRule, len(delegation.GetPubkey()))
 	case len(delegation.GetReaderXwingPublicKey()) != configXwingPublicKeyByteCount:
 		return fmt.Errorf("%w: a reader key of %d bytes", ErrConfigRule, len(delegation.GetReaderXwingPublicKey()))
@@ -314,10 +315,10 @@ func (self *ConfigState) ForwardingDelegation(sidecarId Id) *bridge.DelegationRo
 	return self.forwarding()[sidecarId]
 }
 
-// The forwarding key in force for the sidecar at this state: its live forwarding Delegation's id and Ed25519 key,
-// false when it has none live, its key is dropped, or the sidecar does not stand at the state's time. What a host
-// admits the sidecar's WindowDelegations under (§17.9's verify), and what a compile puts in BridgeIdentity's
-// forward_delegation_id and forward_public_key.
+// The forwarding key in force for the sidecar at this state: its live forwarding Delegation's id and its double
+// signing key, 1,984 bytes, false when it has none live, its key is dropped, or the sidecar does not stand at the
+// state's time. What a host admits the sidecar's WindowDelegations under (§17.9's verify), and what a compile puts in
+// BridgeIdentity's forward_delegation_id and, as the key's bridge.SigningKeyHash, forward_key_sha256.
 func (self *ConfigState) ForwardingKey(sidecarId Id) (delegationId []byte, publicKey []byte, ok bool) {
 	row := self.forwarding()[sidecarId]
 	if row == nil || row.GetKeyDroppedAt() != 0 {

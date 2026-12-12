@@ -4,12 +4,14 @@
 // key its sidecar's forwarding Delegation names.
 //
 // A delegation it signs has subject S, the sidecar the forwarding Delegation belongs to, signer_id the Delegation's
-// 32-byte id, key_id the SHA-256 of the forwarding public key, and not_after_ms at most the window client's
-// strict_exp (§7.4) and at most WindowDelegationMaxLifetime away. A host verifies it by the signer's length alone
-// (bridge.VerifyWindowDelegationAdmission), under the forward_public_key its state lists for S while the Delegation is
-// live. The signer refuses another network or subject, a target the state in force links to nowhere, and everything
-// while no state is in force. A share link's delegation is signed with the share's current ShareSigner
-// (BRIDGE-M6-04), which this build does not hold, and is refused.
+// 32-byte id, key_id the bridge.SigningKeyHash of the forwarding public key, which its Signed carries in public_key,
+// and not_after_ms at most the window client's strict_exp (§7.4) and at most WindowDelegationMaxLifetime away. The
+// forwarding key is a double signing key (§6.9; owner decision 821), so the signature is Ed25519 and ML-DSA-65
+// together, about 5.6 KB with the key and the body (§17.9's cost row). A host verifies it by the signer's length alone
+// (bridge.VerifyWindowDelegationAdmission), under the key whose hash its state lists for S, BridgeIdentity's
+// forward_key_sha256, while the Delegation is live. The signer refuses another network or subject, a target the state
+// in force links to nowhere, and everything while no state is in force. A share link's delegation is signed with the
+// share's current ShareSigner (BRIDGE-M6-04), which this build does not hold, and is refused.
 //
 // Neither the delegation nor the signed bytes reach a log line or an event: the bytes go to the caller, the link's
 // generator, alone. The forwarding private key stays behind Sign, with its holder (ForwarderKeys).
@@ -19,6 +21,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
@@ -67,11 +70,12 @@ type ForwardingSignerArgs struct {
 	NetworkId Id
 	// S: the sidecar the forwarding Delegation belongs to.
 	SidecarId Id
-	// The forwarding Delegation's id and the public key it names.
+	// The forwarding Delegation's id and the public key it names, bridge.SigningPublicKeySize bytes.
 	DelegationId [sha256.Size]byte
 	PublicKey    []byte
-	// Signs message with the forwarding private key, which stays with its holder.
-	Sign func(message []byte) ([]byte, error)
+	// The forwarding key's double signature over bridge.SignedBytes(purpose, signedType, body), which its holder
+	// makes through bridge.SigningKey's Sign; the private key stays with it.
+	Sign func(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error)
 	// The sidecars the state in force links to, and false while none is in force: the Forwarder's last compile.
 	LinkTargets func() ([]Id, bool)
 	Clock       Clock
@@ -83,13 +87,13 @@ type ForwardingSigner struct {
 	args     *ForwardingSignerArgs
 	settings *ForwardingSignerSettings
 	clock    Clock
-	keyId    [sha256.Size]byte
+	keyId    [bridge.SigningKeyHashSize]byte
 }
 
 // A signer over args, whose ids, key, Sign and LinkTargets are required.
 func NewForwardingSigner(args *ForwardingSignerArgs) (*ForwardingSigner, error) {
 	if args == nil || args.NetworkId == (Id{}) || args.SidecarId == (Id{}) || args.DelegationId == ([sha256.Size]byte{}) ||
-		len(args.PublicKey) != bridge.SigningPublicKeyByteCount || args.Sign == nil || args.LinkTargets == nil {
+		len(args.PublicKey) != bridge.SigningPublicKeySize || args.Sign == nil || args.LinkTargets == nil {
 		return nil, fmt.Errorf("%w: a forwarding signer needs its network, sidecar, delegation, key and state", errInvalidSettings)
 	}
 	settings := args.Settings
@@ -100,7 +104,7 @@ func NewForwardingSigner(args *ForwardingSignerArgs) (*ForwardingSigner, error) 
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &ForwardingSigner{args: args, settings: settings, clock: clock, keyId: sha256.Sum256(args.PublicKey)}, nil
+	return &ForwardingSigner{args: args, settings: settings, clock: clock, keyId: bridge.SigningKeyHash(args.PublicKey)}, nil
 }
 
 // Signs a link's WindowDelegation with the forwarding key, or refuses it with ErrForwardingDelegationRefused (the
@@ -148,14 +152,15 @@ func (self *ForwardingSigner) SignWindowDelegation(request *ForwardingSignReques
 	return signedBytes, nil
 }
 
-// The Signed envelope under the forwarding key: signer_id the Delegation's id, key_id the key's SHA-256.
+// The Signed envelope under the forwarding key: signer_id the Delegation's id, key_id the key's
+// bridge.SigningKeyHash, and the key itself in public_key.
 func (self *ForwardingSigner) sign(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 	testHookBarrier("bridge_forward.sign", "")
-	signature, err := self.args.Sign(bridge.SignedBytes(purpose, signedType, body))
+	signature, err := self.args.Sign(purpose, signedType, body)
 	if err != nil {
 		return nil, err
 	}
-	if len(signature) != bridge.SigningSignatureByteCount {
+	if len(signature) != bridge.SigningSignatureSize {
 		return nil, errors.New("a signature of the wrong length")
 	}
 	return &bridge.Signed{
@@ -164,6 +169,8 @@ func (self *ForwardingSigner) sign(purpose string, signedType bridge.SignedType,
 		KeyId:     self.keyId[:],
 		Signature: signature,
 		Type:      uint32(signedType),
+		// the host holds the key's hash alone (BridgeIdentity.forward_key_sha256; D-TEAM-44)
+		PublicKey: bytes.Clone(self.args.PublicKey),
 	}, nil
 }
 

@@ -194,7 +194,7 @@ func TestAColdReaderJudgesTheFirstBaseByTheGenesisOwner(t *testing.T) {
 			SidecarId:         forger.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{forger.sidecarId.Bytes()},
 			IdentityKeySha256: testSigningKeyHash(forger.publicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          net.ownerMemberId.Bytes(),
 			AdmissionSha256:   genesisChain[:],
 		}},
@@ -235,4 +235,30 @@ func TestAColdReaderJudgesTheFirstBaseByTheGenesisOwner(t *testing.T) {
 	if _, err := RestoreConfigLogRowsOnly(testConfigLogSettings(), retained, net.rowsOnlySource(), nil); !errors.Is(err, ErrConfigFork) || !strings.Contains(err.Error(), "no config writer") {
 		t.Errorf("a rows-only gate: %v, want the signer's fork", err)
 	}
+}
+
+// The anchor and the final state reapply the same admission independently.
+// They share unmodified rows, while head facts and later writes stay private.
+func TestConfigReplaySignerSnapshotIsolation(t *testing.T) {
+	net, second, _ := newTestConfigSecondOwnerDeviceBase(t)
+	net.source.checks = nil
+	restored, err := RestoreConfigLog(testConfigLogSettings(), net.log.Retained(), net.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(net.source.checks) != 1 || net.source.checks[0].AnchorState == nil {
+		t.Fatal("the signed base did not produce an anchor")
+	}
+	anchor := net.source.checks[0].AnchorState
+	final := restored.State()
+	if anchor.n+1 != final.n || anchor.base == final.base || anchor.headSettingsKnown || !final.headSettingsKnown {
+		t.Fatal("the signer state lost its position or shared head facts")
+	}
+	if anchor.SidecarRow(net.owner.sidecarId) != final.SidecarRow(net.owner.sidecarId) {
+		t.Fatal("the dry replay copied an unchanged admission")
+	}
+	if anchor.SidecarRow(second.sidecarId) == nil || anchor.SidecarRow(second.sidecarId) == final.SidecarRow(second.sidecarId) {
+		t.Fatal("the two tail passes did not independently admit the signer")
+	}
+	testConfigStatesEqual(t, final, net.log.State())
 }

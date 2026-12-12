@@ -177,6 +177,10 @@ type HarnessEvent struct {
 	Enclave string
 
 	fields harnessPiObject
+	// An original native assistant event carries this only as far as its synchronous recorder.
+	turnReceipt *harnessTurnReceipt
+	// An original or copied end must never fall back to the legacy recorder after it loses the receipt.
+	turnReceiptHandled bool
 }
 
 // An event of type with no members yet.
@@ -226,6 +230,10 @@ func (self *HarnessEvent) SetFieldRaw(name string, raw json.RawMessage) error {
 func (self *HarnessEvent) Clone() *HarnessEvent {
 	clone := *self
 	clone.fields = self.fields.clone()
+	if clone.Type == HarnessEventMessageEnd && clone.turnReceipt != nil {
+		clone.turnReceiptHandled = true
+	}
+	clone.turnReceipt = nil
 	return &clone
 }
 

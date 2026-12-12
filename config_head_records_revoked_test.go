@@ -31,7 +31,6 @@ package sidecar_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -94,8 +93,8 @@ func testRevokedSignerAdmit(world *testWriterWorld, signer testWriterDevice, dev
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: device.publicKey(),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	})); err != nil {
 		world.t.Fatalf("admitting %s: %v", device.sidecarId, err)

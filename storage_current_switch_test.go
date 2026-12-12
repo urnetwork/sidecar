@@ -78,6 +78,7 @@ type storageCurrentTestHeard struct {
 	refs      []StorageStoreRef
 }
 
+// Records each store selection the device announces.
 func (self *storageCurrentTestHeard) listen(sidecar *Sidecar) {
 	sidecar.AddStoreListener(func(handle *StorageStoreHandle) {
 		self.stateLock.Lock()
@@ -86,6 +87,7 @@ func (self *storageCurrentTestHeard) listen(sidecar *Sidecar) {
 	})
 }
 
+// Returns a copy of the recorded selections.
 func (self *storageCurrentTestHeard) heard() []StorageStoreRef {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -100,6 +102,7 @@ func storageCurrentTestIs(ref StorageStoreRef, mode StorageMode, holderId *Id) b
 	return holderId == nil || *ref.HolderId == *holderId
 }
 
+// Exercises the store tracker rules for a plain refresh.
 func TestStorageCurrentSwitchRefreshMovesNoStore(t *testing.T) {
 	self, holder, other := evsTestId("this device"), evsTestId("holder"), evsTestId("another holder")
 	hosted := StorageStoreRef{Mode: StorageModeHosted}
@@ -152,6 +155,7 @@ func TestStorageCurrentSwitchRefreshMovesNoStore(t *testing.T) {
 	}
 }
 
+// A new designation or tier changes Current while clients stay on InUse.
 func TestStorageCurrentSwitchADesignationOrATierMovesCurrentAlone(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
@@ -194,6 +198,7 @@ func TestStorageCurrentSwitchADesignationOrATierMovesCurrentAlone(t *testing.T) 
 	}
 }
 
+// The first known tier may replace a provisional hosted selection.
 func TestStorageCurrentSwitchFirstKnownModeReplacesHostedForWantOfAnAnswer(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	deviceId := NewId()
@@ -242,6 +247,55 @@ func TestStorageCurrentSwitchFirstKnownModeReplacesHostedForWantOfAnAnswer(t *te
 	}
 }
 
+// A quota reply can name the hosted destination before the migration has moved the device's island.
+func TestStorageCurrentSwitchQuotaKeepsInUseAcrossRestart(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	deviceId := NewId()
+	first := newTestStorageSidecar(t, instance, deviceId)
+	community := newTestSidecarApi(t, answerWith(http.StatusOK, "{\"tier\":\"free\",\"limits\":{}}"))
+	if err := first.refreshStorageLimits(t.Context(), community); err != nil {
+		t.Fatal(err)
+	}
+	original := first.SetCurrentStoreGenesis(storageCurrentTestGenesis("island before the upgrade"))
+	if !storageCurrentTestIs(original, StorageModeIsland, &deviceId) {
+		t.Fatalf("initial store: %+v", original)
+	}
+	if err := first.BeginStoreMoveDurably(); err != nil {
+		t.Fatal(err)
+	}
+	paid := newTestSidecarApi(t, answerWith(http.StatusOK, "{\"tier\":\"pro\",\"limits\":{}}"))
+	if err := first.refreshStorageLimits(t.Context(), paid); err != nil {
+		t.Fatal(err)
+	}
+	if current, inUse := first.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !inUse.Equal(original) {
+		t.Fatalf("after tier change: Current %+v, InUse %+v", current, inUse)
+	}
+
+	restarted := newTestStorageSidecar(t, instance, deviceId)
+	if current, inUse := restarted.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !inUse.Equal(original) {
+		t.Fatalf("offline restart before completion: Current %+v, InUse %+v", current, inUse)
+	}
+	if ref, err := restarted.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); !errors.Is(err, ErrStorageMoveOpen) || !ref.Equal(original) {
+		t.Fatalf("a moved answer bypassed the restarted migration: %+v, %v", ref, err)
+	}
+	if ref, err := restarted.CompleteStoreMoveTo(original); !errors.Is(err, ErrStorageMoveUnnamed) || !ref.Equal(original) {
+		t.Fatalf("a stale migration destination changed the stored selection: %+v, %v", ref, err)
+	}
+	target := StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: original.GenesisSha256}
+	completed, err := restarted.CompleteStoreMoveTo(target)
+	if err != nil || !completed.Equal(target) {
+		t.Fatalf("completed store: %+v, %v", completed, err)
+	}
+	reopened := newTestStorageSidecar(t, instance, deviceId)
+	if current, inUse := reopened.StorageStoreRefs(); !storageCurrentTestIs(current, StorageModeHosted, nil) || !current.Equal(inUse) {
+		t.Fatalf("offline restart after completion: Current %+v, InUse %+v", current, inUse)
+	}
+	if record, err := reopened.storageStateRecord(); err != nil || record.StoreMoveOpen {
+		t.Fatalf("the completed move gate was not cleared: %+v, %v", record, err)
+	}
+}
+
+// A verified join takes the named holder and its Genesis into use.
 func TestStorageCurrentSwitchJoinMovesInUseToTheDesignatedStore(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
@@ -292,6 +346,11 @@ func TestStorageCurrentSwitchJoinMovesInUseToTheDesignatedStore(t *testing.T) {
 	if refs := heard.heard(); len(refs) != 1 {
 		t.Fatalf("the listeners heard %d changes", len(refs))
 	}
+	sidecar.BeginStoreMove()
+	if again, err := sidecar.completeStoreJoin(genesis, &holderId); !errors.Is(err, ErrStorageMoveOpen) || !again.Equal(ref) {
+		t.Fatalf("a join to the store in use during a move: %+v, %v", again, err)
+	}
+	sidecar.CompleteStoreMove()
 	// an upgrade after the join: Current is hosted, and the device keeps the network store until its migration
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
 	if after := sidecar.RefreshCurrentStore(); !after.Equal(ref) {
@@ -299,6 +358,78 @@ func TestStorageCurrentSwitchJoinMovesInUseToTheDesignatedStore(t *testing.T) {
 	}
 }
 
+// The verified Genesis belongs to the holder the join checked, even if the designation changed before completion.
+func TestStorageCurrentSwitchJoinChecksTheVerifiedHolder(t *testing.T) {
+	sidecar, _ := newStorageCurrentTestSidecar(t)
+	before := sidecar.RefreshCurrentStore()
+	heard := &storageCurrentTestHeard{}
+	heard.listen(sidecar)
+	previousHolder, holderId := evsTestId("old indexer"), evsTestId("new indexer")
+	storageCurrentTestDesignate(sidecar, holderId, "new desk")
+	current, _ := sidecar.StorageStoreRefs()
+	wrongGenesis := storageCurrentTestGenesis("old indexer")
+	if ref, err := sidecar.completeStoreJoin(wrongGenesis, &previousHolder); !errors.Is(err, ErrStorageMoveUnnamed) || !ref.Equal(before) {
+		t.Fatalf("the old holder's join: %+v, %v", ref, err)
+	}
+	if after, inUse := sidecar.StorageStoreRefs(); !after.Equal(current) || !inUse.Equal(before) {
+		t.Fatalf("after a refused join: Current %+v, InUse %+v", after, inUse)
+	}
+	if refs := heard.heard(); len(refs) != 0 {
+		t.Fatalf("a refused join told the listeners %+v", refs)
+	}
+	genesis := storageCurrentTestGenesis("new indexer")
+	ref, err := sidecar.completeStoreJoin(genesis, &holderId)
+	if err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, genesis) {
+		t.Fatalf("the designated holder's join: %+v, %v", ref, err)
+	}
+}
+
+// A refresh shares the publication lock with the join that selects a new Genesis.
+func TestStorageCurrentSwitchRefreshSerializesGenesisWithAJoin(t *testing.T) {
+	device, _ := newStorageCurrentTestSidecar(t)
+	device.RefreshCurrentStore()
+	tracker := device.storeTracker()
+	holderId := evsTestId("holder selected during the refresh")
+	sampled, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	blockFirst := sync.OnceFunc(func() {
+		close(sampled)
+		<-release
+	})
+	device.storage.stateLock.Lock()
+	device.storage.limits.holderSource = func() (*Id, string, bool) {
+		blockFirst()
+		return &holderId, "desk", true
+	}
+	device.storage.stateLock.Unlock()
+	refreshed := make(chan struct{})
+	go func() {
+		device.RefreshCurrentStore()
+		close(refreshed)
+	}()
+	<-sampled
+	if tracker.notifyLock.TryLock() {
+		tracker.notifyLock.Unlock()
+		t.Fatal("refresh sampled the designation outside the selection lock")
+	}
+	genesis := storageCurrentTestGenesis("the newly joined log")
+	joined := make(chan error, 1)
+	go func() {
+		_, err := device.completeStoreJoin(genesis, &holderId)
+		joined <- err
+	}()
+	unblock()
+	<-refreshed
+	if err := <-joined; err != nil {
+		t.Fatal(err)
+	}
+	if current, inUse := device.StorageStoreRefs(); !current.Equal(inUse) || !bytes.Equal(inUse.GenesisSha256, genesis) {
+		t.Fatalf("refresh rewrote the verified selection: Current %+v, InUse %+v", current, inUse)
+	}
+}
+
+// A local move keeps its existing selection open until completion.
 func TestStorageCurrentSwitchAMoveHoldsInUseUntilItsEnd(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
@@ -315,14 +446,18 @@ func TestStorageCurrentSwitchAMoveHoldsInUseUntilItsEnd(t *testing.T) {
 		!storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
 		t.Fatalf("a moved answer during the move: %+v, %v", ref, err)
 	}
+	current, inUse := sidecar.StorageStoreRefs()
 	if ref, err := sidecar.CompleteStoreJoin(genesis); !errors.Is(err, ErrStorageMoveOpen) || !storageCurrentTestIs(ref, StorageModeIsland, &deviceId) {
 		t.Fatalf("a join during the move: %+v, %v", ref, err)
+	}
+	if after, stillInUse := sidecar.StorageStoreRefs(); !after.Equal(current) || !stillInUse.Equal(inUse) {
+		t.Fatalf("the refused join changed Current %+v or InUse %+v", after, stillInUse)
 	}
 	if refs := heard.heard(); len(refs) != 0 {
 		t.Fatalf("the listeners heard %+v during the move", refs)
 	}
 	ref := sidecar.CompleteStoreMove()
-	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, genesis) {
+	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !ref.Equal(current) {
 		t.Fatalf("InUse at the move's end: %+v", ref)
 	}
 	if refs := heard.heard(); len(refs) != 1 || !refs[0].Equal(ref) {
@@ -336,8 +471,7 @@ func TestStorageCurrentSwitchAMoveHoldsInUseUntilItsEnd(t *testing.T) {
 }
 
 // The Genesis the follower reads is the one of the store in use, whose log it follows: Current's too only where
-// Current names that store, so a store that waits for its join's move or its migration keeps the Genesis its own
-// join gave it.
+// Current names that store. While InUse is held by a move, Current keeps its prior Genesis.
 func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 	sidecar, deviceId := newStorageCurrentTestSidecar(t)
 	heard := &storageCurrentTestHeard{}
@@ -356,14 +490,11 @@ func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 		t.Fatalf("the listeners heard %d changes", len(refs))
 	}
 
-	// a move is open and the network store is joined: its Genesis is Current's, and InUse waits on the island
+	// a move is open and the network store is designated: Current moves and InUse waits on the island
 	sidecar.BeginStoreMove()
 	holderId := evsTestId("indexer")
 	storageCurrentTestDesignate(sidecar, holderId, "desk")
-	networkGenesis := storageCurrentTestGenesis("network store")
-	if _, err := sidecar.CompleteStoreJoin(networkGenesis); !errors.Is(err, ErrStorageMoveOpen) {
-		t.Fatalf("a join during the move: %v", err)
-	}
+	destination, _ := sidecar.StorageStoreRefs()
 	// the follower reads the island's log again, here under a Genesis rebuilt: the island's alone
 	rebuilt := storageCurrentTestGenesis("island rebuilt")
 	ref := sidecar.SetCurrentStoreGenesis(rebuilt)
@@ -371,8 +502,8 @@ func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 		t.Fatalf("InUse after the island's Genesis changed: %+v", ref)
 	}
 	current, inUse := sidecar.StorageStoreRefs()
-	if !storageCurrentTestIs(current, StorageModeNetwork, &holderId) || !bytes.Equal(current.GenesisSha256, networkGenesis) {
-		t.Fatalf("Current lost its join's Genesis: %+v", current)
+	if !storageCurrentTestIs(current, StorageModeNetwork, &holderId) || !current.Equal(destination) {
+		t.Fatalf("the follower changed Current: %+v", current)
 	}
 	if !inUse.Equal(ref) {
 		t.Fatalf("InUse %+v, want %+v", inUse, ref)
@@ -384,9 +515,9 @@ func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 	if again := sidecar.SetCurrentStoreGenesis(rebuilt); !again.Equal(ref) || len(heard.heard()) != 2 {
 		t.Fatalf("the same Genesis again: %+v, %d changes heard", again, len(heard.heard()))
 	}
-	// the move's end: the network store under the Genesis its join verified, not the island's
+	// the move's end uses Current's existing Genesis
 	ref = sidecar.CompleteStoreMove()
-	if !storageCurrentTestIs(ref, StorageModeNetwork, &holderId) || !bytes.Equal(ref.GenesisSha256, networkGenesis) {
+	if !ref.Equal(destination) {
 		t.Fatalf("InUse at the move's end: %+v", ref)
 	}
 
@@ -403,6 +534,7 @@ func TestStorageCurrentSwitchTheFollowersGenesisIsTheStoreInUses(t *testing.T) {
 	}
 }
 
+// A moved refusal must agree with every destination field the device can verify.
 func TestStorageCurrentSwitchFollowsMovedOnlyToTheNamedStore(t *testing.T) {
 	holderId, listed, zero := evsTestId("indexer"), evsTestId("a holder a listing claims"), Id{}
 	// with no designation the store in use is the one the tier names: whatever the answer names is followed nowhere,
@@ -497,11 +629,13 @@ type storageCurrentTestAnswer struct {
 	body   []byte
 }
 
+// Returns the configured status and response body.
 func (self *storageCurrentTestAnswer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	writer.WriteHeader(self.status)
 	writer.Write(self.body)
 }
 
+// Decodes only complete, typed EVS and authorization-log moved refusals.
 func TestStorageCurrentSwitchReadsTheClaimOfAMovedAnswer(t *testing.T) {
 	ctx := t.Context()
 	// evs's 409 MOVED names the destination's mode
@@ -578,6 +712,19 @@ func TestStorageCurrentSwitchReadsTheClaimOfAMovedAnswer(t *testing.T) {
 	_, err = logAnswer(&ConfigSequencerError{Code: storageLogMovedCode}).PostConfigDelta(ctx, []byte("signed"))
 	if claim, ok := StorageMoveClaimOf(err); !ok || claim.HolderId == nil || *claim.HolderId != (Id{}) {
 		t.Fatalf("a moved log naming no device: %+v, %v", claim, ok)
+	}
+	for _, holder := range []string{`"invalid"`, `""`, `null`, `42`} {
+		body := []byte(`{"code":"local_store_moved","holder":` + holder + `}`)
+		transport := &evsTestTransport{handler: &storageCurrentTestAnswer{status: http.StatusConflict, body: body}}
+		malformed := NewStorageLogClient(StorageServiceUrl, transport, nil)
+		_, err := malformed.PostConfigProjection(ctx, base)
+		var apiError *SidecarApiError
+		if !errors.As(err, &apiError) || apiError.Code != storageLogMovedCode || errors.Is(err, ErrConfigTipMoved) {
+			t.Fatalf("holder %s: the log's refusal was lost: %v", holder, err)
+		}
+		if claim, ok := StorageMoveClaimOf(err); ok {
+			t.Fatalf("holder %s: invalid destination read as %+v", holder, claim)
+		}
 	}
 	// local_store names no holder and is no claim; on a base it is no moved tip either, which config_tip_moved is
 	_, err = logAnswer(&ConfigSequencerError{Code: storageLogLocalCode}).PostConfigProjection(ctx, base)

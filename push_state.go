@@ -609,6 +609,10 @@ type pushFeed struct {
 
 	stateLock sync.Mutex
 	machine   *pushMachine
+	// Serializes snapshots and writes without holding stateLock during I/O.
+	storeLock chan struct{}
+	// Writes admitted under stateLock while ctx is live, drained before the next generation starts.
+	pendingWrites sync.WaitGroup
 	// subscribers by exact topic, and by family prefix (gkm:, evs:)
 	topicSubscribers  map[string]map[*pushSubscriber]bool
 	familySubscribers map[string]map[*pushSubscriber]bool
@@ -640,6 +644,7 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 		event:             event,
 		versions:          versions,
 		machine:           newPushMachine(settings, topicVersions),
+		storeLock:         make(chan struct{}, 1),
 		topicSubscribers:  map[string]map[*pushSubscriber]bool{},
 		familySubscribers: map[string]map[*pushSubscriber]bool{},
 		asks:              NewMonitorValue(pushAsks{}),
@@ -649,10 +654,13 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 	return self, nil
 }
 
-// Stops the resync loop and waits for it.
+// Stops the resync loop and waits for accepted version writes before the next feed can read them.
 func (self *pushFeed) close() {
+	self.stateLock.Lock()
 	self.cancel()
+	self.stateLock.Unlock()
 	<-self.done
+	self.pendingWrites.Wait()
 }
 
 // Asks the loop for a versions refetch: at a seq gap, an abandoned run, an undecodable frame or a poll's
@@ -736,21 +744,21 @@ func (self *pushFeed) subscribersOfWithLock(topic string) []*pushSubscriber {
 }
 
 // Runs one input through the machine and acts on what it asked: keeps the versions, raises each alarm,
-// tells the subscribers and asks for versions. Store and callbacks run with no lock held. Returns the
+// tells the subscribers and asks for versions. Store and callbacks run outside stateLock. Returns the
 // action, whose reopenHolder a holder lane reads.
 func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) *pushAction {
 	var action *pushAction
-	var topicVersions map[string]uint64
 	deliveries := []func(){}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.ctx.Err() != nil {
+			action = &pushAction{}
+			return
+		}
 		action = input(self.machine)
 		if action.changed {
-			topicVersions = make(map[string]uint64, len(self.machine.topicVersions))
-			for topic, version := range self.machine.topicVersions {
-				topicVersions[topic] = version
-			}
+			self.pendingWrites.Add(1)
 		}
 		for _, notice := range action.notices {
 			for _, subscriber := range self.subscribersOfWithLock(notice.Topic) {
@@ -760,10 +768,8 @@ func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) *pushA
 			}
 		}
 	}()
-	if topicVersions != nil {
-		if err := storePushVersions(self.store, topicVersions); err != nil {
-			self.log.Warningf("[push]versions not kept: %s\n", err)
-		}
+	if action.changed {
+		self.keepVersions()
 	}
 	for _, alarm := range action.alarms {
 		self.raiseAlarm(alarm)
@@ -775,6 +781,21 @@ func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) *pushA
 		self.resync()
 	}
 	return action
+}
+
+// Takes the latest snapshot after acquiring the write slot, so concurrent inputs cannot commit older
+// versions over newer ones.
+func (self *pushFeed) keepVersions() {
+	defer self.pendingWrites.Done()
+	self.storeLock <- struct{}{}
+	self.stateLock.Lock()
+	topicVersions := maps.Clone(self.machine.topicVersions)
+	self.stateLock.Unlock()
+	err := storePushVersions(self.store, topicVersions)
+	<-self.storeLock
+	if err != nil {
+		self.log.Warningf("[push]versions not kept: %s\n", err)
+	}
 }
 
 // head_alarm of kind rollback for a durable topic a versions page presented lower than the client holds
@@ -831,23 +852,14 @@ func (self *pushFeed) applyPoll(response *protocol.PollResponse) {
 
 // The topic's owner verified its state at version (§6.8): applied, and its alarm ended.
 func (self *pushFeed) reconcile(topic string, version uint64) {
-	changed := false
-	var topicVersions map[string]uint64
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		changed = self.machine.reconcile(topic, version)
-		if changed {
-			topicVersions = make(map[string]uint64, len(self.machine.topicVersions))
-			for topic, version := range self.machine.topicVersions {
-				topicVersions[topic] = version
-			}
-		}
-	}()
+	self.stateLock.Lock()
+	changed := self.ctx.Err() == nil && self.machine.reconcile(topic, version)
 	if changed {
-		if err := storePushVersions(self.store, topicVersions); err != nil {
-			self.log.Warningf("[push]versions not kept: %s\n", err)
-		}
+		self.pendingWrites.Add(1)
+	}
+	self.stateLock.Unlock()
+	if changed {
+		self.keepVersions()
 	}
 }
 

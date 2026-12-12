@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// The file-shaped merges (§11.12's merge table's files, mailcfg and agents rows, D-UI-6, D-SKILL-13; FS-133):
+// The file-shaped merges (§11.12's merge table's files and mailcfg rows, D-UI-6; FS-133):
 //
 //	general   a general repo's refs, each checked before anything is written: a file-mode shared ref file by file
 //	          (below), a git-mode one through the git merge (storage_migrate_merge_git.go, the desktop legs); an
@@ -20,16 +20,8 @@
 //	          destination: a repo of the migration moved or kept beside, the repo it merges into (the record
 //	          rewritten to name it), or one the destination holds already. Any other record, or a path that is no
 //	          record, refuses the merge before it writes
-//	agents    the union of both repos' paths, every card of both read first, each within the skill's card bound: an
-//	          agent the destination holds by its agent_id joins under the name the destination holds it by, so a
-//	          rerun takes the suffix its last run chose; one whose name the destination holds for another agent_id
-//	          takes §20.5's next free suffix (AgentNameWithSuffix), its card rewritten to that name, any card naming
-//	          it as parent with it, and its status and summary moving with it, its threads keeping their paths; the
-//	          member's me card is one person's on both; a path both hold keeps the destination's
 //
-// Incomplete: a renamed agent's agent/<name> repo carries its label in the config (RepoCreate.label_mac), which this
-// merge cannot rewrite, so the merge refuses where a card it would rename names an agent repo. The union is written
-// in path order, each entry carrying its own time, not in time order. On the compute legs, as the agents files are.
+// The agents merge, D-SKILL-13's union and suffix, is agents_merge.go's (storage-compute-agents). On the compute legs.
 
 package sidecar
 
@@ -38,8 +30,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -47,11 +37,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Registers the general, mailcfg and agents merges in the process's registry.
+// Registers the general and mailcfg merges in the process's registry.
 func init() {
 	RegisterStorageMerge(protocol.RepoKind_REPO_KIND_GENERAL, storageMergeGeneral)
 	RegisterStorageMerge(protocol.RepoKind_REPO_KIND_MAILCFG, storageMergeMailcfg)
-	RegisterStorageMerge(protocol.RepoKind_REPO_KIND_AGENTS, storageMergeAgents)
 }
 
 // One ref of a general repo's merge.
@@ -286,166 +275,4 @@ func storageMergeCreateBytes(ctx context.Context, args *StorageMergeArgs, refNam
 		return storageMergeOther, err
 	}
 	return storageMergeCreate(ctx, args, refName, filePath, BlobOf(content), &EvsFileInfo{GitOid: oid}, versioning)
-}
-
-// One agent's rename in an agents merge: its name in the destination.
-type storageMergeAgent struct {
-	from, to AgentName
-}
-
-// The cards of an agents repo by name.
-func storageMergeAgentNames(ctx context.Context, repo *EvsRepo) (map[string]bool, error) {
-	names := map[string]bool{}
-	listing, err := repo.List(ctx, &EvsReadArgs{Path: agentCardDirectory})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return names, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range listing.Entries {
-		if name, ok := strings.CutSuffix(string(entry.Name), agentCardFileSuffix); ok && entry.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE {
-			names[name] = true
-		}
-	}
-	return names, nil
-}
-
-// An agent's card as its repo holds it, bounded by the skill's card bound.
-func storageMergeReadCard(ctx context.Context, repo *EvsRepo, filePath string, settings *SkillSettings) (*AgentCard, error) {
-	out := &bytes.Buffer{}
-	if _, err := repo.ReadHead(ctx, &EvsReadArgs{Path: filePath, MaxByteCount: int64(settings.CardMaxByteCount)}, out); err != nil {
-		if errors.Is(err, ErrEvsReadTooLarge) {
-			return nil, fmt.Errorf("%w: a card past its bound", ErrStorageMergeRefused)
-		}
-		return nil, err
-	}
-	card, err := ParseAgentCard(out.Bytes(), settings)
-	if err != nil {
-		return nil, fmt.Errorf("%w: a card that does not parse: %w", ErrStorageMergeRefused, err)
-	}
-	return card, nil
-}
-
-// See the file header's agents row: the renames planned from both repos' cards, then the union written.
-func storageMergeAgents(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
-	settings := DefaultSkillSettings()
-	sourceNames, err := storageMergeAgentNames(ctx, args.Source)
-	if err != nil {
-		return nil, err
-	}
-	destinationNames, err := storageMergeAgentNames(ctx, args.Destination)
-	if err != nil {
-		return nil, err
-	}
-	// every card of both, the destination's by its agent, so an agent the destination holds keeps the name it holds
-	// it by and a rerun takes the suffix its last run chose
-	sourceCards := map[string]*AgentCard{}
-	for name := range sourceNames {
-		if sourceCards[name], err = storageMergeReadCard(ctx, args.Source, AgentCardPath(AgentName(name)), settings); err != nil {
-			return nil, err
-		}
-	}
-	heldAs := map[Id]AgentName{}
-	for name := range destinationNames {
-		card, err := storageMergeReadCard(ctx, args.Destination, AgentCardPath(AgentName(name)), settings)
-		if err != nil {
-			return nil, err
-		}
-		if card.AgentId != (Id{}) {
-			heldAs[card.AgentId] = AgentName(name)
-		}
-	}
-	taken := map[string]bool{}
-	for name := range destinationNames {
-		taken[name] = true
-	}
-	for name := range sourceNames {
-		taken[name] = true
-	}
-	renames := map[AgentName]*storageMergeAgent{}
-	for _, name := range slices.Sorted(maps.Keys(sourceNames)) {
-		card := sourceCards[name]
-		if held, ok := heldAs[card.AgentId]; ok && card.AgentId != (Id{}) {
-			// one agent: its paths join under the destination's name for it, the destination's kept where both hold one
-			if held != AgentName(name) {
-				renames[AgentName(name)] = &storageMergeAgent{from: AgentName(name), to: held}
-			}
-			continue
-		}
-		if !destinationNames[name] || card.Person() {
-			// a name the destination lacks, or the member's own me card, which is one person's on both
-			continue
-		}
-		if card.AgentRepo != (Id{}) {
-			return nil, fmt.Errorf("%w: an agent whose name the destination holds names an agent repo, whose label this merge cannot move", ErrStorageMergeRefused)
-		}
-		renamed := AgentName("")
-		for suffix := 2; renamed == ""; suffix += 1 {
-			if candidate := AgentNameWithSuffix(AgentName(name), suffix, settings); !taken[string(candidate)] {
-				renamed = candidate
-			}
-		}
-		taken[string(renamed)] = true
-		renames[AgentName(name)] = &storageMergeAgent{from: AgentName(name), to: renamed}
-	}
-	// a path's place in the destination: a renamed agent's card, status and summary under its new name
-	target := func(filePath string) string {
-		for _, directory := range []string{agentCardDirectory, agentStatusDirectory, agentSummaryDirectory} {
-			rest, ok := strings.CutPrefix(filePath, directory+"/")
-			if !ok || strings.Contains(rest, "/") {
-				continue
-			}
-			for from, rename := range renames {
-				if suffix, ok := strings.CutPrefix(rest, string(from)); ok && strings.HasPrefix(suffix, ".") {
-					return directory + "/" + string(rename.to) + suffix
-				}
-			}
-		}
-		return filePath
-	}
-	result := &StorageMergeResult{}
-	err = storageMergeWalk(ctx, args.Source, EvsMainRefName, func(filePath string) error {
-		destinationPath := target(filePath)
-		if strings.HasPrefix(filePath, agentCardDirectory+"/") && strings.HasSuffix(filePath, agentCardFileSuffix) {
-			card, err := storageMergeReadCard(ctx, args.Source, filePath, settings)
-			if err != nil {
-				return err
-			}
-			rename, parentRename := renames[card.Name], renames[card.Parent]
-			if rename != nil || parentRename != nil {
-				if rename != nil {
-					card.Name = rename.to
-				}
-				if parentRename != nil {
-					card.Parent = parentRename.to
-				}
-				encoded, err := EncodeAgentCard(card, settings)
-				if err != nil {
-					return err
-				}
-				outcome, err := storageMergeCreateBytes(ctx, args, EvsMainRefName, destinationPath, encoded, EvsVersioningKeepSetting)
-				if err != nil {
-					return err
-				}
-				result.count(outcome)
-				return nil
-			}
-		}
-		blob, info, err := storageMergeReadBlob(ctx, args.Source, args.Store, EvsMainRefName, filePath, 0)
-		if err != nil {
-			return err
-		}
-		defer blob.Close()
-		outcome, err := storageMergeCreate(ctx, args, EvsMainRefName, destinationPath, blob, info, EvsVersioningKeepSetting)
-		if err != nil {
-			return err
-		}
-		result.count(outcome)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
 }

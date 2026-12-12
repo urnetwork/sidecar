@@ -615,6 +615,18 @@ func ParseGenRotate(objectBytes []byte, groupId Id, generation uint64, identityK
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
 	}
+	rotate, err := parseGkmGenRotateBody(signed)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(rotate.GetGroupId(), groupId.Bytes()) || rotate.GetGeneration() != generation {
+		return nil, fmt.Errorf("%w: gen/%d of another group or generation", ErrGkmMalformed, generation)
+	}
+	return &GkmGeneration{Signed: signed, SignerId: signerId, Rotate: rotate}, nil
+}
+
+// A GenRotate's body held to its unconditional format.
+func parseGkmGenRotateBody(signed *bridge.Signed) (*protocol.GenRotate, error) {
 	rotate := &protocol.GenRotate{}
 	if err := proto.Unmarshal(signed.GetBody(), rotate); err != nil {
 		return nil, fmt.Errorf("%w: GenRotate: %w", ErrGkmMalformed, err)
@@ -622,10 +634,7 @@ func ParseGenRotate(objectBytes []byte, groupId Id, generation uint64, identityK
 	if err := checkGkmGenRotate(rotate); err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(rotate.GetGroupId(), groupId.Bytes()) || rotate.GetGeneration() != generation {
-		return nil, fmt.Errorf("%w: gen/%d of another group or generation", ErrGkmMalformed, generation)
-	}
-	return &GkmGeneration{Signed: signed, SignerId: signerId, Rotate: rotate}, nil
+	return rotate, nil
 }
 
 // GenRotate's format: its ids, digests and seals at their sizes, a cause, an auth pin and a time, a parent and

@@ -154,7 +154,8 @@ func testRecordComputeSealed(t *testing.T) *testRecordSealedVectors {
 	vectors := &testRecordSealedVectors{
 		Comment: "RECORD-M3-01's golden sealed entries: a writer's first two entries in one log, each drawing its " +
 			"entry_id, key, salt and nonce from random, in that order, then pushed in one slot at key_index 0 and 1. " +
-			"Ed25519 signs deterministically, so the bytes follow from the inputs. go test -run " +
+			"The identity key is the seed's double key, which a test signs deterministically, both halves, so the bytes " +
+			"follow from the inputs. go test -run " +
 			"TestRecordSealedGoldenEntries -update-record-sealed rewrites this file.",
 		IdentitySeed:    hex.EncodeToString(inputs.seed),
 		WriterSidecarId: hex.EncodeToString(inputs.writer[:]),
@@ -229,7 +230,7 @@ func TestRecordSealedGoldenEntries(t *testing.T) {
 	}
 
 	inputs := testRecordSealedFixture()
-	publicKey := ed25519.NewKeyFromSeed(testRecordHex(t, vectors.IdentitySeed)).Public().(ed25519.PublicKey)
+	publicKey := testIdentityPublicKey(ed25519.NewKeyFromSeed(testRecordHex(t, vectors.IdentitySeed)))
 	if len(vectors.Entries) != 2 {
 		t.Fatalf("%d entries", len(vectors.Entries))
 	}

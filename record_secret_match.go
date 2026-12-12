@@ -4,11 +4,12 @@
 // matches, and its errors never echo an input that does (mcp/tool.go). A SecretMatcher matches two things:
 //
 //	credentials  the values the daemon holds that grant something, read from the network's keychain.ur (§5.9): the
-//	             client's bearer token (by_jwt); the identity key's and the ClientKey's seeds and their Ed25519 private
-//	             keys; the X-Wing seeds of the reader keys it keeps, whose private keys' bytes they are (QD-1444):
-//	             enrollment's first ReaderKey, every generation gkm's upkeep keeps, a replaced or lapsed one until 30
-//	             days past its not_after (§10.5), and a Delegation's reader seed (§7.8); each live agent subkey's
-//	             Ed25519 seed and private key (identity_agent.go, QD-1449); on a leg that runs them, the tls
+//	             client's bearer token (by_jwt); the identity key's seed, its halves' seeds and its Ed25519 half's
+//	             private key (§6.9), and the ClientKey's seed and Ed25519 private key; the X-Wing seeds of the reader
+//	             keys it keeps, whose private keys' bytes they are (QD-1444): enrollment's first ReaderKey, every
+//	             generation gkm's upkeep keeps, a replaced or lapsed one until 30 days past its not_after (§10.5), and
+//	             a Delegation's reader seed (§7.8); each live agent subkey's Ed25519 seed and private key
+//	             (identity_agent.go, QD-1449); on a leg that runs them, the tls
 //	             component's device key, its pending successor and the front's session root, and every DKIM key smtp
 //	             keeps (record_secret_match_components.go, QD-1449); the connect identity a client generation keeps
 //	             (§5.9's connect_identity): its seed and the keys that derive from it, the sequence certificate's key
@@ -44,6 +45,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The class a credential's match reports.
@@ -174,10 +177,11 @@ func (self *Sidecar) SecretMatcher() (*SecretMatcher, error) {
 		return nil, fmt.Errorf("secret matcher: %w", err)
 	}
 	defer record.keys.erase()
-	for _, seed := range [][]byte{record.keys.identitySeed, record.keys.clientKeySeed} {
-		if len(seed) != ed25519.SeedSize {
-			continue
-		}
+	// the identity key's seed with its two halves' (a double key, §6.9), the ClientKey's with its Ed25519 private key
+	if identityForms, err := bridge.SigningKeySecretForms(record.keys.identitySeed); err == nil {
+		credentials = append(credentials, identityForms...)
+	}
+	if seed := record.keys.clientKeySeed; len(seed) == ed25519.SeedSize {
 		credentials = append(credentials, bytes.Clone(seed), []byte(ed25519.NewKeyFromSeed(seed)))
 	}
 	readerKeyCredentials, err := loadSidecarReaderKeyCredentials(secrets, gkmSettings)

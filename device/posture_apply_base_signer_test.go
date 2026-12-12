@@ -1,10 +1,10 @@
-// QD-1200 on the fixture network: a compiled state carries the key its newest base verified under at S(b-1)
-// (BridgeState.base_signer_identity_public_key), and under the state the posture tries it for that base's signer past
-// the rows' writers and the state's identities. So a state takes a later writer's save whose signer no rule lets reach
-// this host, a save whose signer was revoked before the compile, which a new device re-anchors on, and a base by a
-// writer the tail promoted; a state whose key does not verify its base is refused. As posture-later-writer-base built
-// it, each such state was refused with base_refused, a new device staying pending, unless its identities named the
-// signer.
+// QD-1200 on the fixture network: a compiled state carries the hash of the key its newest base verified under at
+// S(b-1) (BridgeState.base_signer_identity_key_sha256), and under the state the posture tries it for that base's signer
+// past the rows' writers and the state's identities. So a state takes a later writer's save whose signer no rule lets
+// reach this host, a save whose signer was revoked before the compile, which a new device re-anchors on, and a base by
+// a writer the tail promoted; a state whose key does not verify its base is refused. As posture-later-writer-base
+// built it, each such state was refused with base_refused, a new device staying pending, unless its identities named
+// the signer.
 
 package device
 
@@ -20,7 +20,7 @@ import (
 // this host, and which says its newest base verified under baseSignerKey.
 func (self *postureLaterWriterFixture) stateWithBaseSigner(n uint64, hasDocument bool, baseSignerKey []byte, sidecars ...*postureFixtureSidecar) *bridge.BridgeState {
 	state := self.stateNaming(n, hasDocument, sidecars...)
-	state.BaseSignerIdentityPublicKey = baseSignerKey
+	state.BaseSignerIdentityKeySha256 = postureFixtureKeyHash(baseSignerKey)
 	return state
 }
 
@@ -55,7 +55,7 @@ func TestAStateTakesALaterAdminsSaveWhoseSignerNoRuleLetsReachTheHost(t *testing
 		t.Errorf("after the state: base %d, waiting %v, untaken %d", posture.held.base.entry.GetN(), decision.Waiting, posture.held.untakenBaseN)
 	}
 	manifest, err := decodePostureManifest(store.record(postureManifestName))
-	if err != nil || !bytes.Equal(manifest.baseSignerPublicKey, fixture.second.publicKey()) {
+	if err != nil || !bytes.Equal(manifest.baseSignerKeySha256, postureFixtureKeyHash(fixture.second.publicKey())) {
 		t.Fatalf("the manifest keeps no signer key for the save: %v", err)
 	}
 	_, restored := NewPosture(store.survivor(), settings)
@@ -125,7 +125,7 @@ func TestAStateTakesABaseByAWriterTheTailPromoted(t *testing.T) {
 	if err != nil || decision.State != PostureEnforcingDocument || decision.Pin.GetVersion() != promoted || posture.held.base.entry.GetN() != promoted {
 		t.Fatalf("the state naming the promoted writer's key: %v, %v, %v, %v", err, decision.State, decision.Pin, decision.Alarms)
 	}
-	if manifest, err := decodePostureManifest(store.record(postureManifestName)); err != nil || !bytes.Equal(manifest.baseSignerPublicKey, fixture.aliceLaptop.publicKey()) {
+	if manifest, err := decodePostureManifest(store.record(postureManifestName)); err != nil || !bytes.Equal(manifest.baseSignerKeySha256, postureFixtureKeyHash(fixture.aliceLaptop.publicKey())) {
 		t.Errorf("the manifest keeps no signer key for the base: %v", err)
 	}
 	if _, restored := NewPosture(store.survivor(), settings); len(restored.Alarms) != 0 || postureDecisionSays(restored) != postureDecisionSays(decision) {

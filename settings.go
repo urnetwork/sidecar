@@ -57,6 +57,13 @@ type SidecarSettings struct {
 	// and empty here reports none.
 	AppVersion string
 
+	// The key exchange a sidecar's TLS to URnetwork's own services offers and accepts (§6.9; D-PROTO-29):
+	// X25519MLKEM768 alone, and validate refuses any other group, so the rule has no off switch. connect's platform
+	// transports take it only in its PlatformTransports' post-quantum mode, and keep Chrome's hello by default
+	// (question sig-plan-chrome-hello). Read on the connect legs; the sidecar_http leg's fetch takes the browser's
+	// (§18.8).
+	ServiceKeyExchange *ServiceKeyExchangeSettings
+
 	// Client generations, empty on the sidecar_http leg.
 	Connect *SidecarConnectSettings
 	// §6.6's bounds.
@@ -772,8 +779,13 @@ type GkmSettings struct {
 	// no enrolled client, ends the call at once. Non-positive asks once.
 	ExchangeRetryCount int
 	// The most one answer may hold: 16 MiB, past an epochs page carrying a 1,000-leaf group's sealed GroupInfo of
-	// about 2.8 MB (§10.6's sizes).
+	// about 2.8 MB (§10.6's sizes), and past the dark MLS code's, about 8 MB with QD-1733's credential carrying the
+	// whole double key, and past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner decision 821).
 	ReplyMaxByteCount int64
+	// The reply bound for one page of signed generations while a migration carries or verifies a ladder.
+	MovedLadderReplyMaxByteCount int64
+	// One historical signed GroupForm up to the service object limit and its protobuf envelope.
+	GroupReplyMaxByteCount int64
 	// How often every hint handler refetches whatever its hints would have told it, so a lost hint costs at most
 	// this: 1 h (§6.8's hourly resync).
 	ResyncInterval time.Duration
@@ -800,8 +812,9 @@ type GkmSettings struct {
 	// How often a sidecar reads its own ReaderKey back from gkm to compare it with those it signed: 24 h
 	// (g0-recheck-0-readerkey-forgery #2).
 	ReaderKeySelfCheckInterval time.Duration
-	// The most bytes the Signed ReaderKey in one of upkeep's keychain records may take: 4 KiB, past its key's 1,216 B,
-	// its fields and a signature. A record holding more is malformed.
+	// The most bytes the Signed ReaderKey in one of upkeep's keychain records may take: 8 KiB, past its 4.7 KB, its
+	// key's 1,216 B, its fields and the identity key's 3,373-byte double signature (§10.6; owner decision 821). A
+	// record holding more is malformed.
 	ReaderKeySignedMaxByteCount int
 	// A ReaderKey upload that failed is tried again this long after, between passes, so a device whose upload went
 	// before its state gave it a scope to present, or while the token exchange or gkm was still loading its network's
@@ -956,7 +969,7 @@ func DefaultGkmSettings() *GkmSettings {
 		ReaderKeyLifetime:            7 * 24 * time.Hour,
 		ReaderKeyKeepAfterNotAfter:   30 * 24 * time.Hour,
 		ReaderKeySelfCheckInterval:   24 * time.Hour,
-		ReaderKeySignedMaxByteCount:  4 * 1024,
+		ReaderKeySignedMaxByteCount:  8 * 1024,
 		ReaderKeyRetryWait:           1 * time.Second,
 		ReaderKeyRetryFactor:         2,
 		ReaderKeyRetryMaxWait:        1 * time.Minute,
@@ -998,6 +1011,8 @@ func DefaultGkmSettings() *GkmSettings {
 		CommitSendCount:              3,
 		CreateGroupDrawCount:         4,
 		LadderBatchCount:             64,
+		MovedLadderReplyMaxByteCount: 1200 * 1024,
+		GroupReplyMaxByteCount:       4*1024*1024 + 5,
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
 	}
@@ -1257,8 +1272,9 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Instance:         "default",
 		AppVersion:       Version,
 
-		Connect:          defaultSidecarConnectSettings(),
-		ProtocolSettings: DefaultSidecarProtocolSettings(),
+		Connect:            defaultSidecarConnectSettings(),
+		ServiceKeyExchange: DefaultServiceKeyExchangeSettings(),
+		ProtocolSettings:   DefaultSidecarProtocolSettings(),
 		TokenRefreshSettings: &SidecarTokenRefreshSettings{
 			RefreshWindowStart:         0.4,
 			RefreshWindowEnd:           0.5,

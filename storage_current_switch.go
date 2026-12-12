@@ -29,8 +29,7 @@
 // local_store_moved names the device that took the store, which is not the island Current names for them, so
 // FollowStoreMoved refuses it and their switch is the removal's own completion (storage-moves).
 //
-// InUse is kept in memory: a device that restarts reads Current, since §5.9's storage.state records the last mode
-// alone.
+// storage.state keeps the last selected InUse separately from the network's latest mode and holder.
 package sidecar
 
 import (
@@ -156,10 +155,32 @@ func StorageMoveClaimOf(err error) (StorageMoveClaim, bool) {
 // caller may ask again once it has read the limits or the log; ErrStorageMoveOpen while a move this device runs is
 // open.
 func (self *Sidecar) FollowStoreMoved(claim StorageMoveClaim) (StorageStoreRef, error) {
+	return self.followStoreMoved(nil, claim)
+}
+
+// Checks the selection that received the refusal and the current authority under the same notification lock.
+func (self *Sidecar) followStoreMoved(sourceSelection *uint64, claim StorageMoveClaim) (StorageStoreRef, error) {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	tracker := self.storeTracker()
-	inUse, _ := tracker.move(&current, nil, storageSwitchRefresh, known)
+	var inUse StorageStoreRef
+	if sourceSelection == nil {
+		var err error
+		inUse, _, err = tracker.moveWithNotifyLock(&current, nil, storageSwitchRefresh, known)
+		if err != nil {
+			return inUse, err
+		}
+		current = self.currentStoreRef()
+	} else {
+		var active bool
+		inUse, active = tracker.activeSelection(*sourceSelection, false)
+		if !active {
+			return inUse, fmt.Errorf("%w: the response came from an earlier store selection", ErrStorageMoveUnnamed)
+		}
+	}
 	if !known || storageSameStore(inUse, current) {
 		return inUse, fmt.Errorf("%w: the store in use is the one they name", ErrStorageMoveUnnamed)
 	}
@@ -185,27 +206,96 @@ func (self *Sidecar) FollowStoreMoved(claim StorageMoveClaim) (StorageStoreRef, 
 			return inUse, fmt.Errorf("%w: the answer names another holder", ErrStorageMoveUnnamed)
 		}
 	}
-	inUse, atCurrent := tracker.move(&current, nil, storageSwitchNamed, known)
+	var genesis []byte
+	if sourceSelection != nil {
+		// The new store must get its own Genesis. A remote whole move can carry it forward only when the
+		// source's verified log names the new holder as the store indexer.
+		genesis = []byte{}
+		if current.Mode == StorageModeNetwork {
+			genesis = self.verifiedMovedStoreGenesis(inUse, current)
+			if genesis == nil {
+				return inUse, fmt.Errorf("%w: the named network store has no verified continuation", ErrStorageMoveUnnamed)
+			}
+		}
+	}
+	inUse, atCurrent, err := tracker.moveWithNotifyLock(&current, genesis, storageSwitchNamed, known)
+	if err != nil {
+		return inUse, err
+	}
 	if !atCurrent {
 		return inUse, ErrStorageMoveOpen
 	}
 	return inUse, nil
 }
 
+// The verified active store lineage, where its signed designation names the destination's holder.
+func (self *Sidecar) verifiedMovedStoreGenesis(source StorageStoreRef, destination StorageStoreRef) []byte {
+	if len(source.GenesisSha256) != sha256.Size || destination.HolderId == nil {
+		return nil
+	}
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return nil
+	}
+	state := follower.VerifiedState()
+	if state == nil || !bytes.Equal(source.GenesisSha256, state.genesisChain[:]) {
+		return nil
+	}
+	indexer, ok := state.StoreIndexer()
+	if !ok || indexer.SidecarId != *destination.HolderId {
+		return nil
+	}
+	return source.GenesisSha256
+}
+
+// Completes a verified migration to the mode, holder and Genesis in its durable handoff. The tier or designation
+// must still name that destination. A failed check or durable write leaves the current selection in use.
+func (self *Sidecar) CompleteStoreMoveTo(expected StorageStoreRef) (StorageStoreRef, error) {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
+	known := self.storageModeKnown()
+	current := self.currentStoreRef()
+	target := storageStateStoreRef(expected)
+	if !known || !target.valid() || len(expected.GenesisSha256) != sha256.Size || current.Mode != expected.Mode ||
+		!storageSameStore(current, expected) {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		return tracker.inUse.clone(), fmt.Errorf("%w: the migration destination no longer agrees with Current", ErrStorageMoveUnnamed)
+	}
+	inUse, _, err := tracker.moveWithNotifyLock(&current, expected.GenesisSha256, storageSwitchComplete, known)
+	return inUse, err
+}
+
 // A join verified (the file header's join row): InUse becomes the network store Current names, dialed under
 // genesisSha256, the SHA-256 of the store's Signed Genesis that the join held the listing's store_genesis and the
 // safety number to. The answer is InUse after the call. ErrStorageMoveUnnamed where no network store is designated,
-// or the digest is not one; ErrStorageMoveOpen while a move this device runs is open, whose completion moves InUse.
+// or the digest is not one; ErrStorageMoveOpen while a move this device runs is open.
 func (self *Sidecar) CompleteStoreJoin(genesisSha256 []byte) (StorageStoreRef, error) {
+	return self.completeStoreJoin(genesisSha256, nil)
+}
+
+// Completes a verified join only if holderId still names the designated holder. A nil holderId uses Current.
+func (self *Sidecar) completeStoreJoin(genesisSha256 []byte, holderId *Id) (StorageStoreRef, error) {
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
-	tracker := self.storeTracker()
-	if len(genesisSha256) != sha256.Size || !known || current.Mode != StorageModeNetwork || current.HolderId == nil {
-		inUse, _ := tracker.move(&current, nil, storageSwitchRefresh, known)
-		return inUse, fmt.Errorf("%w: a join needs a designated network store and its Genesis", ErrStorageMoveUnnamed)
+	if len(genesisSha256) != sha256.Size || !known || current.Mode != StorageModeNetwork || current.HolderId == nil ||
+		(holderId != nil && *holderId != *current.HolderId) {
+		inUse, _, err := tracker.moveWithNotifyLock(&current, nil, storageSwitchRefresh, known)
+		if err != nil {
+			return inUse, err
+		}
+		return inUse, fmt.Errorf("%w: a join needs the designated network store and its Genesis", ErrStorageMoveUnnamed)
 	}
-	current.GenesisSha256 = bytes.Clone(genesisSha256)
-	inUse, atCurrent := tracker.move(&current, genesisSha256, storageSwitchNamed, known)
+	inUse, atCurrent, err := tracker.moveWithNotifyLock(&current, genesisSha256, storageSwitchNamed, known)
+	if err != nil {
+		return inUse, err
+	}
 	if !atCurrent {
 		return inUse, ErrStorageMoveOpen
 	}

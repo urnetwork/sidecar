@@ -252,51 +252,17 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 		if kind != RecordKindSessionEntry && kind != RecordKindSessionBlob {
 			continue
 		}
-		run, ok := runs[runId]
-		if !ok {
-			run = &SessionRunSize{RunId: runId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), FirstMillis: header.GetTimeMillis(), Open: open[runId]}
-			runs[runId] = run
-		}
-		if agentId := header.GetAgentId(); len(agentId) == len(Id{}) && run.AgentId == nil {
-			id := recordIdOf(agentId)
-			run.AgentId = &id
-		}
-		run.FirstMillis = min(run.FirstMillis, header.GetTimeMillis())
-		run.LastMillis = max(run.LastMillis, header.GetTimeMillis())
-		switch {
-		case entry.State.KeyGone():
-			run.ErasedCount += 1
-		case entry.State == RecordEntryWithheld:
-			run.WithheldCount += 1
-		case entry.State == RecordEntryDropped:
-			run.DroppedCount += 1
-		}
+		run := sessionRunSizeAdd(runs[runId], runId, open[runId], entry, size)
+		runs[runId] = run
 		if kind == RecordKindSessionEntry {
-			run.NodeCount += 1
-			run.NodeByteCount += size
 			sizes.NodeByteCount += size
 		} else {
-			run.BlobCount += 1
-			run.BlobByteCount += size
 			sizes.BlobByteCount += size
 		}
 	}
 	for runId, run := range runs {
 		for _, entry := range contexts[runId] {
-			body := &protocol.ContextBody{}
-			if entry.Body == nil || proto.Unmarshal(entry.Body, body) != nil {
-				continue
-			}
-			if body.GetAgentLabel() != "" {
-				run.AgentLabel = body.GetAgentLabel()
-			}
-			if body.GetModel() != "" {
-				run.Model = body.GetModel()
-			}
-			if continues := body.GetContinuesRunId(); len(continues) == len(Id{}) {
-				id := recordIdOf(continues)
-				run.ContinuesRunId = &id
-			}
+			sessionRunSizeContext(run, entry)
 		}
 	}
 	byAgent := map[Id]*SessionSizeGroup{}
@@ -320,19 +286,10 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 		sizes.Largest = all[:min(len(all), self.settings.WarningRunCount)]
 	}
 	if !filter.BySize {
-		slices.SortStableFunc(all, func(a *SessionRunSize, b *SessionRunSize) int {
-			if order := cmp.Compare(b.LastMillis, a.LastMillis); order != 0 {
-				return order
-			}
-			return a.RunId.Cmp(b.RunId)
-		})
+		slices.SortStableFunc(all, sessionRunSizeNewest)
 	}
 	for _, run := range all {
-		switch {
-		case filter.RunId != nil && run.RunId != *filter.RunId:
-		case filter.AgentId != nil && (run.AgentId == nil || *run.AgentId != *filter.AgentId):
-		case filter.AgentLabel != "" && run.AgentLabel != filter.AgentLabel:
-		default:
+		if sessionRunSizeMatches(run, filter) {
 			sizes.Runs = append(sizes.Runs, run)
 		}
 	}
@@ -342,6 +299,69 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 		}
 	}
 	return sizes, nil
+}
+
+// Adds a session node or blob's header to its run's row.
+func sessionRunSizeAdd(run *SessionRunSize, runId Id, open bool, entry *RecordReadEntry, size int64) *SessionRunSize {
+	header := entry.Header.Header
+	if run == nil {
+		run = &SessionRunSize{RunId: runId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()), FirstMillis: header.GetTimeMillis(), Open: open}
+	}
+	if agentId := header.GetAgentId(); len(agentId) == len(Id{}) && run.AgentId == nil {
+		id := recordIdOf(agentId)
+		run.AgentId = &id
+	}
+	run.FirstMillis = min(run.FirstMillis, header.GetTimeMillis())
+	run.LastMillis = max(run.LastMillis, header.GetTimeMillis())
+	switch {
+	case entry.State.KeyGone():
+		run.ErasedCount += 1
+	case entry.State == RecordEntryWithheld:
+		run.WithheldCount += 1
+	case entry.State == RecordEntryDropped:
+		run.DroppedCount += 1
+	}
+	if entry.Kind() == RecordKindSessionEntry {
+		run.NodeCount += 1
+		run.NodeByteCount += size
+	} else {
+		run.BlobCount += 1
+		run.BlobByteCount += size
+	}
+	return run
+}
+
+// Adds the run's label, model and continuation from a held context entry.
+func sessionRunSizeContext(run *SessionRunSize, entry *RecordReadEntry) {
+	body := &protocol.ContextBody{}
+	if entry.Body == nil || proto.Unmarshal(entry.Body, body) != nil {
+		return
+	}
+	if body.GetAgentLabel() != "" {
+		run.AgentLabel = body.GetAgentLabel()
+	}
+	if body.GetModel() != "" {
+		run.Model = body.GetModel()
+	}
+	if continues := body.GetContinuesRunId(); len(continues) == len(Id{}) {
+		id := recordIdOf(continues)
+		run.ContinuesRunId = &id
+	}
+}
+
+// Orders recently active runs first, with the run id breaking ties.
+func sessionRunSizeNewest(a, b *SessionRunSize) int {
+	if order := cmp.Compare(b.LastMillis, a.LastMillis); order != 0 {
+		return order
+	}
+	return a.RunId.Cmp(b.RunId)
+}
+
+// Applies the run and agent filters to a row.
+func sessionRunSizeMatches(run *SessionRunSize, filter *SessionSizesFilter) bool {
+	return (filter.RunId == nil || run.RunId == *filter.RunId) &&
+		(filter.AgentId == nil || (run.AgentId != nil && *run.AgentId == *filter.AgentId)) &&
+		(filter.AgentLabel == "" || run.AgentLabel == filter.AgentLabel)
 }
 
 // Adds run to its group.
@@ -374,6 +394,11 @@ func (self *SessionStorage) tree(ctx context.Context, vaultId Id, runId Id) ([]*
 	if err != nil {
 		return nil, err
 	}
+	return sessionTreeOf(view), nil
+}
+
+// Projects the verified view into the run tree's metadata rows.
+func sessionTreeOf(view *SessionRunView) []*SessionTreeNode {
 	tree := []*SessionTreeNode{}
 	for _, node := range view.Nodes {
 		row := &SessionTreeNode{State: node.State, Untrusted: node.Untrusted}
@@ -404,7 +429,7 @@ func (self *SessionStorage) tree(ctx context.Context, vaultId Id, runId Id) ([]*
 		}
 		tree = append(tree, row)
 	}
-	return tree, nil
+	return tree
 }
 
 // The warning's one tap (see the file header's expire row): the oldest blobs erased until history is under

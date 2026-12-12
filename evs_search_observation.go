@@ -15,7 +15,7 @@ import (
 // A search observation can only augment a read record at the very same verified head and effective version.
 // A concurrent read, removal, eviction or reseed therefore cannot revive an older name.
 func (self *EvsPinStore) observeSearchFile(repo Id, args *EvsReadArgs, info *EvsFileInfo, auth *bridge.AuthPin) error {
-	if args.Version != 0 || info.Version == 0 || info.HeadVersion == 0 || len(auth.GetChain()) != sha256.Size {
+	if !self.bound.Load() || args.Version != 0 || info.Version == 0 || info.HeadVersion == 0 || len(auth.GetChain()) != sha256.Size {
 		return nil
 	}
 	self.writeLock.Lock()

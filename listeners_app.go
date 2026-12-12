@@ -13,7 +13,7 @@
 //	          may not import device/ (D-SDK-20); and no address claim, since an app device claims none (owner decision
 //	          484). It serves the live ask while bound
 //	list      ListenersComponent.AppList: §26.8's List answer over the viewer's view: the person's acknowledgment of
-//	          listeners:publish and its current version, lists all, and every device with its name, private name,
+//	          listeners:publish and its current version, the store scope, and every device with its name, private name,
 //	          address, whose it is, whether it is online, its list's time, its withheld reason and its badge, and its
 //	          entries with address, private name, description, kind, protocol, badge and the rule the badge names; the
 //	          own-view and hidden entries only where include_own_view asks; each entry's openable mark (§26.10)
@@ -25,8 +25,8 @@
 //	          person's acknowledgment covers this device and stands below the current version, never on a tagged
 //	          device, at which no person sits. Only the person's own act answers it (AckDisclosure)
 //
-// Showing changes nothing (R-LSTN-6). lists is "all" in every answer: a Community island's own store (owner decision
-// 816's "own") is not built here, and this build reads no island. Safe for concurrent use.
+// Showing changes nothing (R-LSTN-6). A Community island lists its own store and held live answers ("own").
+// A network store lists every admitted device ("all"). Safe for concurrent use.
 
 package sidecar
 
@@ -55,8 +55,11 @@ const (
 	ListenersAppDisclosureAcknowledged = "acknowledged"
 	ListenersAppDisclosureRequired     = "required"
 	ListenersAppDisclosureGrace        = "grace"
-	// every device's stored list; an island's own (owner decision 816) is not built here
+	// every device's stored list
 	ListenersAppListsAll = "all"
+	// a Community island's: this device's store holds only its own island's files, every peer's coming by the live
+	// ask (D-LSTN-14; ListenersView.Island)
+	ListenersAppListsOwn = "own"
 )
 
 // The prompts' file in the listeners' sealed store, and its format.
@@ -243,7 +246,7 @@ type ListenersAppList struct {
 	Disclosure string `json:"disclosure"`
 	// listeners:publish's current version, which a request names; absent where none reads
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
-	// all: every device's stored list (an island's own is not built here)
+	// all: every device's stored list; own: a Community island's (D-LSTN-14)
 	Lists   string                `json:"lists"`
 	Devices []*ListenersAppDevice `json:"devices"`
 }
@@ -259,6 +262,8 @@ type ListenersAppDevice struct {
 	Whose string `json:"whose"`
 	// its list is younger than OfflineAge or it answered a live ask as young; this device always
 	Online bool `json:"online"`
+	// An answer from another island, held only for this view.
+	AskedLive bool `json:"asked_live,omitempty"`
 	// its list's write time, or a live answer's, UTC to the minute; "" for none
 	Updated string `json:"updated"`
 	// §26.6's word, or null
@@ -452,6 +457,9 @@ func ListenersAppListOf(view *ListenersView, disclosure *ListenersAppDisclosure,
 	if view == nil {
 		return list
 	}
+	if view.Island {
+		list.Lists = ListenersAppListsOwn
+	}
 	for _, deviceView := range view.Devices {
 		list.Devices = append(list.Devices, listenersAppDeviceOf(deviceView, options, overlay, settings))
 	}
@@ -466,6 +474,7 @@ func listenersAppDeviceOf(deviceView *ListenersDeviceView, options *ListenersApp
 		Name:        deviceView.ClientName,
 		PrivateName: deviceView.PrivateName,
 		Whose:       string(deviceView.Group),
+		AskedLive:   deviceView.AskedLive,
 		Truncated:   deviceView.Truncated,
 		Suspended:   deviceView.Suspended,
 		Badge:       listenersAppBadgeWords[deviceView.Badge.Kind],

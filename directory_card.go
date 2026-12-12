@@ -8,9 +8,9 @@
 //
 //	card    a Signed DirectoryCard, by the sidecar's identity key under purpose directory, SIGNED_DIRECTORY_CARD:
 //	        network_id, its own sidecar_id, seq, at (§7.9's pin as written), written_millis, at most 16 items, at most
-//	        one worker item first and then runs, in at most 16,188 B (QD-858), and version 1; the whole Signed at most
-//	        16 KiB, eight steps, which every card within its items' bytes fits, and past which a writer puts none and
-//	        a reader parses none
+//	        one worker item first and then runs, in at most 12,800 B (§16.11 under owner decision 821), and version 1;
+//	        the whole Signed, its double signature 3,373 B of it, at most 16 KiB, eight steps, which every card within
+//	        its items' bytes fits, and past which a writer puts none and a reader parses none
 //	write   WriteCard puts the items it is given, less those that show no more: a withdrawal, which a card says by
 //	        leaving the item out, an ended or handed-off item 24 h after its renewal, an active one past its stale 24 h.
 //	        Each passes DirectoryCheckItem with this sidecar as who; past a cap the writer refuses
@@ -120,16 +120,18 @@ type DirectoryCardSettings struct {
 	ItemCount int
 	// Worker items among them, first: 1.
 	WorkerItemCount int
-	// The items' bytes, each item's field tag and length included: 16,188 B (QD-858, amending QD-834's 16,192), the
-	// most at which every Signed card fits CardFileByteCount.
+	// The items' bytes, each item's field tag and length included: 12,800 B (§16.11's card row under owner decision
+	// 821, which took QD-858's 16,188 down by the identity key's double signature), within the most at which every
+	// Signed card fits CardFileByteCount, 12,878.
 	ItemsByteCount int
 	// A card file's bytes, the Signed and all, past which a writer puts none and a reader parses none: 16 KiB, §20.4's
 	// directory_card_bytes, eight steps. A card whose items are within ItemsByteCount fits it whatever its seq, its
-	// position and its written_millis: the card's and the Signed's own fields take at most 196 B, with those three
-	// varints at their widest. The bound stands on its own on both sides, so settings that raise ItemsByteCount alone
-	// still put and parse no larger file.
+	// position and its written_millis: the card's and the Signed's own fields take at most 3,506 B, the 3,373-byte
+	// double signature with its tag and length 3,376 of them, with those three varints at their widest. The bound
+	// stands on its own on both sides, so settings that raise ItemsByteCount alone still put and parse no larger file.
 	CardFileByteCount int
-	// A repo file's bytes: 4 KiB.
+	// A repo file's bytes: 8 KiB (§16.11's repo file row under owner decision 821), an announcement padded to its
+	// steps and the Signed's 3,376 bytes of double signature.
 	RepoFileByteCount int
 	// The step cards and repo files are stored padded to: 2 KiB.
 	FileStepByteCount int
@@ -152,9 +154,9 @@ func DefaultDirectoryCardSettings() *DirectoryCardSettings {
 	return &DirectoryCardSettings{
 		ItemCount:          DirectoryCardItemCount,
 		WorkerItemCount:    1,
-		ItemsByteCount:     16188,
+		ItemsByteCount:     12800,
 		CardFileByteCount:  16 * 1024,
-		RepoFileByteCount:  DirectoryRepoFileByteCount,
+		RepoFileByteCount:  8 * 1024,
 		FileStepByteCount:  DirectoryFileStepByteCount,
 		PinPositionCount:   DirectoryPinPositionCount,
 		EndedKeepTime:      DirectoryEndedKeepTime,
@@ -192,7 +194,8 @@ func directoryCardItemsByteCount(items []*protocol.Announcement) int {
 }
 
 // The Signed a card or repo file carries, from content within maxByteCount, of signedType, signed by an identity key:
-// a 16 B signer_id, a 64 B signature, and neither a key_id nor WebAuthn evidence.
+// a 16 B signer_id, the double signature's 3,373 B (§6.9; owner decision 821), and neither a key_id nor WebAuthn
+// evidence.
 func directoryDecodeSignedFile(name string, content []byte, maxByteCount int, signedType bridge.SignedType) (*bridge.Signed, error) {
 	if err := directoryBound(name, content, maxByteCount); err != nil {
 		return nil, err
@@ -208,7 +211,7 @@ func directoryDecodeSignedFile(name string, content []byte, maxByteCount int, si
 		return nil, directoryRefusal("%s with a signer_id of %d bytes", name, len(signed.GetSignerId()))
 	case len(signed.GetKeyId()) != 0, signed.GetWebauthn() != nil:
 		return nil, directoryRefusal("%s signed by another key than an identity key", name)
-	case len(signed.GetSignature()) != 64:
+	case len(signed.GetSignature()) != bridge.SigningSignatureSize:
 		return nil, directoryRefusal("%s with a signature of %d bytes", name, len(signed.GetSignature()))
 	}
 	return signed, nil

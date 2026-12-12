@@ -19,18 +19,18 @@
 //	         the storage status's holder and reachability): it asks again at the holder link's next change of state,
 //	         at an endpoint swap, or every EvsSettings.OfflineReadRetryInterval, until it is answered or its ctx ends
 //
-// The reads these registrations serve are the held store's alone, so they link on the legs that reach one, every leg
-// but the js legs and the forwarding role's, as storage_current_remote.go does: on those the seams stay nil, a read
-// caches nothing, and an offline holder's error reaches the caller as it came. Lists and histories are not read from
-// the cache: they answer EVS_HOLDER_OFFLINE as before.
+// These registrations share storage_current_remote.go's build constraints. The sidecar_http, sidecar_page and
+// ios_extension builds leave the hooks nil and pass holder errors through unchanged. Lists and histories
+// always answer EVS_HOLDER_OFFLINE when the holder is away.
 
 package sidecar
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -41,20 +41,78 @@ import (
 func init() {
 	evsReadCache = evsCacheBeginRead
 	evsReadOffline = evsReadOfflineFile
+	evsObserveReadDrop = evsCacheObserveDrop
+	evsMirrorCachedDrops = evsCacheMirrorDropStore
 }
 
 // Uses one endpoint snapshot for both parts of the store identity.
 func (self *EvsClient) cacheReadStore() (evsCacheStoreRef, bool) {
-	endpoint := self.http.currentEndpoint()
+	return self.cacheReadStoreOf(self.http.currentEndpoint())
+}
+
+// A peer-authenticated transport must name the Genesis bound to its holder.
+func (self *storageRemoteTransport) HintStoreGenesis() [sha256.Size]byte {
+	if len(self.store.holder.StoreGenesis) != sha256.Size {
+		return [sha256.Size]byte{}
+	}
+	return [sha256.Size]byte(self.store.holder.StoreGenesis)
+}
+
+// The authenticated source for this immutable endpoint, including test and adapter transports.
+func (self *EvsClient) cacheReadStoreOf(endpoint *evsHttpEndpoint) (evsCacheStoreRef, bool) {
+	if endpoint == nil {
+		return evsCacheStoreRef{}, false
+	}
 	holderId, ok := self.cacheHolderOf(endpoint)
 	if !ok {
 		return evsCacheStoreRef{}, false
 	}
-	store := evsCacheStoreRef{HolderId: holderId}
-	if transport, ok := endpoint.transport.(*storageRemoteTransport); ok {
-		copy(store.GenesisSha256[:], transport.store.holder.StoreGenesis)
+	transport, ok := endpoint.transport.(interface{ HintStoreGenesis() [sha256.Size]byte })
+	if !ok {
+		return evsCacheStoreRef{}, false
 	}
-	return store, true
+	store := evsCacheStoreRef{HolderId: holderId, GenesisSha256: transport.HintStoreGenesis()}
+	return store, store.GenesisSha256 != ([sha256.Size]byte{})
+}
+
+// Keeps the checked path's cutoff under the store that actually answered, even if a replacement is now selected.
+func evsCacheObserveDrop(
+	repo *EvsRepo, endpoint *evsHttpEndpoint, head *EvsVerifiedHead, path string, verified *EvsVerifiedPath,
+) error {
+	client := repo.client
+	source, active := client.cacheReadStoreOf(endpoint)
+	if !active || verified.dropLineage == nil || verified.dropStatement == nil {
+		return nil
+	}
+	now := client.clock.Now()
+	cache := client.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	if err := cache.loadWithLock(); err != nil {
+		return err
+	}
+	return cache.keepPathDrop(repo.repoId, head, path, source, verified, now)
+}
+
+// Opens mirror DROP evidence for the answering store.
+func evsCacheMirrorDropStore(
+	client *EvsClient, endpoint *evsHttpEndpoint, head *EvsVerifiedHead,
+) (*evsMirrorCacheDropStore, error) {
+	source, active := client.cacheReadStoreOf(endpoint)
+	if !active {
+		return nil, nil
+	}
+	cache := client.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	if err := cache.loadWithLock(); err != nil {
+		return nil, err
+	}
+	store, err := cache.repoStore(head.RepoId)
+	if err != nil {
+		return nil, err
+	}
+	return &evsMirrorCacheDropStore{cache: cache, store: store, source: source, head: head}, nil
 }
 
 // Captures the selected endpoint and erasure pin before any objects are fetched. An online read can finish
@@ -71,13 +129,13 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 		client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
 		return nil
 	}
-	return func(result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo) {
+	return func(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo) {
 		switch {
 		case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected,
 			result.head == nil, result.searchReceipt != nil, result.objects == nil:
 			return
 		}
-		if err := client.cacheRead(repo.repoId, result, verified, args, info, store, erasurePin, swapped); err != nil {
+		if err := client.cacheRead(ctx, repo.repoId, result, verified, args, info, store, erasurePin, swapped); err != nil {
 			client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
 		}
 	}
@@ -141,8 +199,9 @@ func (self *EvsClient) holderChanged() <-chan struct{} {
 // MaxByteCount, the receipt gate's refusal, content that fails its checks).
 func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, bool, error) {
 	client := self.client
-	store, ok := client.cacheReadStore()
-	if !ok || store.HolderId != offline.HolderId {
+	endpoint := client.http.endpoint.Load()
+	store, ok := client.cacheReadStoreOf(endpoint)
+	if !ok || store.HolderId != offline.HolderId || client.http.endpoint.Load() != endpoint {
 		return nil, false, nil
 	}
 	if ruled, err := self.prefixRuled(); err != nil || ruled != nil {
@@ -186,7 +245,7 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	case args.Provenance && evsProvenanceRead != nil && !cached.provenanceRead:
 		return nil, false, nil
 	}
-	if ok, err := self.cachedPinsMatch(refId, cached); err != nil || !ok {
+	if ok, err := self.cachedPinsMatch(refId, cached, record); err != nil || !ok {
 		return nil, false, err
 	}
 	statement, err := ParseEvsStatement(cached.statement)
@@ -195,6 +254,28 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	}
 	if err != nil {
 		client.log.Warningf("[evs]a cached statement of repo %s: %v", self.repoId, err)
+		return nil, false, nil
+	}
+	keys := newEvsReadKeys(self)
+	checkDrop := func() (time.Time, error) {
+		return cache.checkDrop(ctx, self.repoId, cached, statement, keys, client.clock.Now(), nil)
+	}
+	if _, err := checkDrop(); err != nil {
+		if errors.Is(err, ErrEvsDropped) {
+			if selected, active := client.cacheReadStoreOf(endpoint); !active || selected != store {
+				return nil, false, nil
+			}
+			if ok, pinErr := self.cachedPinsMatch(refId, cached, record); pinErr != nil || !ok {
+				return nil, false, pinErr
+			}
+			if client.http.endpoint.Load() != endpoint {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		if !errors.Is(err, errEvsCacheDropUnresolved) {
+			client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
+		}
 		return nil, false, nil
 	}
 	entry := &protocol.EvsEntryVersion{}
@@ -208,7 +289,7 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	result := &evsReadResult{
 		refId:        refId,
 		head:         head,
-		keys:         newEvsReadKeys(self),
+		keys:         keys,
 		paths:        []*evsReadPath{{path: args.Path, version: args.Version}},
 		replies:      []*EvsVerifiedPath{verified},
 		objects:      newEvsReadObjects(client),
@@ -236,21 +317,61 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	if err != nil {
 		return nil, false, err
 	}
-	// Cache reconstruction can take time. Recheck the selection and pins before releasing plaintext.
-	if selected, active := client.cacheReadStore(); !active || selected != store {
-		return nil, false, nil
-	}
-	if ok, err := self.cachedPinsMatch(refId, cached); err != nil || !ok {
-		return nil, false, err
-	}
-	if record != nil {
-		current, ok, err := client.pins.ReadRecord(self.repoId, refId, args.Path)
-		if err != nil {
+	scope, finish := cache.holdDropScope(self.repoId, refId, store, cached.reseedId)
+	defer finish()
+	pins := client.pins
+	// Authorize release against one revision of both evidence indexes and recheck the other authorities afterward.
+	for {
+		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		if !ok || current.EntryVersion != record.EntryVersion || current.CommitVersion != record.CommitVersion {
+		if client.http.endpoint.Load() != endpoint {
 			return nil, false, nil
 		}
+		revision := scope.observe()
+		deadline, dropErr := checkDrop()
+		selected, active := client.cacheReadStoreOf(endpoint)
+		if !active || selected != store {
+			return nil, false, nil
+		}
+		now := client.clock.Now()
+		ready, again, err := func() (bool, bool, error) {
+			// Neither lock may wait after the clock sample. Identity and clock callbacks have finished.
+			if !scope.lock.TryLock() {
+				return false, true, nil
+			}
+			defer scope.lock.Unlock()
+			if scope.revision != revision {
+				return false, true, nil
+			}
+			if !pins.stateLock.TryLock() {
+				return false, true, nil
+			}
+			defer pins.stateLock.Unlock()
+			if !self.cachedPinsMatchWithLock(refId, cached, record) || client.http.endpoint.Load() != endpoint {
+				return false, false, nil
+			}
+			if errors.Is(dropErr, errEvsCacheDropUnresolved) {
+				return false, false, nil
+			}
+			if dropErr != nil {
+				return false, false, dropErr
+			}
+			if !deadline.IsZero() && !now.Before(deadline) {
+				return false, true, nil
+			}
+			// Release linearizes while the pins and DROP revision are held and the endpoint token still matches.
+			return true, false, nil
+		}()
+		if again {
+			pins.stateLock.Lock()
+			pins.stateLock.Unlock()
+			continue
+		}
+		if !ready {
+			return nil, false, err
+		}
+		break
 	}
 	if _, err := io.Copy(out, content.Reader()); err != nil {
 		return nil, false, err
@@ -278,31 +399,39 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	return info, true, nil
 }
 
-// Checks that the cached version belongs to the history of both pins still held by the device.
-func (self *EvsRepo) cachedPinsMatch(refId Id, cached *evsCachedVersion) (bool, error) {
-	pin, ok, err := self.client.pins.Pin(self.repoId, EvsErasureRefId(self.repoId))
-	if err != nil {
+// Checks both pins and the selected path's read record in the same live snapshot.
+func (self *EvsRepo) cachedPinsMatch(refId Id, cached *evsCachedVersion, record *EvsReadRecord) (bool, error) {
+	pins := self.client.pins
+	if err := pins.load(); err != nil {
 		return false, err
 	}
-	if ok {
-		if cached.erasureVersion != pin.Version || cached.erasureChain == nil || *cached.erasureChain != pin.Chain {
-			return false, nil
-		}
-	} else if cached.erasureVersion != 0 || cached.erasureChain != nil {
-		return false, nil
-	}
-	pin, ok, err = self.client.pins.Pin(self.repoId, refId)
-	return ok && cached.matchesHeadPin(pin), err
+	pins.stateLock.Lock()
+	defer pins.stateLock.Unlock()
+	return self.cachedPinsMatchWithLock(refId, cached, record), nil
 }
 
-// A later head can extend this cached history. A reseed can reuse the same version numbers with a different history.
-func (self *evsCachedVersion) matchesHeadPin(pin *EvsPin) bool {
-	if pin.Version < self.headVersion || (pin.Version == self.headVersion && pin.Chain != self.headChain) {
+// Checks the cached history while the shared pin authority is held.
+func (self *EvsRepo) cachedPinsMatchWithLock(refId Id, cached *evsCachedVersion, record *EvsReadRecord) bool {
+	state := self.client.pins.repoIdRepos[self.repoId]
+	if state == nil {
 		return false
 	}
-	var reseedId []byte
-	if pin.Loss != nil {
-		reseedId = pin.Loss.IncidentId
+	if pin := state.refIdPins[EvsErasureRefId(self.repoId)]; pin != nil {
+		if cached.erasureVersion != pin.Version || cached.erasureChain == nil || *cached.erasureChain != pin.Chain {
+			return false
+		}
+	} else if cached.erasureVersion != 0 || cached.erasureChain != nil {
+		return false
 	}
-	return bytes.Equal(self.reseedId, reseedId)
+	pin := state.refIdPins[refId]
+	if pin == nil || !cached.matchesHeadPin(pin) {
+		return false
+	}
+	if record != nil {
+		current := state.reads[evsReadKey{refId: refId, path: cached.path}]
+		if current == nil || current.EntryVersion != record.EntryVersion || current.CommitVersion != record.CommitVersion {
+			return false
+		}
+	}
+	return true
 }

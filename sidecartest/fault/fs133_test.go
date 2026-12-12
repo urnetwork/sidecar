@@ -8,6 +8,10 @@ import (
 	"testing"
 )
 
+func TestFs133Rules(t *testing.T) {
+	checkMigrationOneOrder(t, "FS-133")
+}
+
 func TestFs133Clashes(t *testing.T) {
 	registration := Lookup("FS-133", "", TierT2)
 	if registration == nil {

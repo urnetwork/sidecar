@@ -108,7 +108,13 @@ func ChooseBridgeBlock(random io.Reader) (*bridge.BridgeIpv4Prefix, error) {
 // BridgeBlock with no block before it, signed by sign as an admin's device signs a head's record (§17.8's BridgeBlock
 // row). BootstrapNetwork writes it into the first head, and WithBridgeBlock into a writer's next head.
 func bridgeFirstBlockRecord(sign ConfigSignFunction, random io.Reader) ([]byte, error) {
-	prefix, err := ChooseBridgeBlock(random)
+	return bridgePolicyFirstBlockRecord(hostedBridgeAddressPolicy{}, sign, random)
+}
+
+// bridgeFirstBlockRecord under policy: on Community the derived block (§17.4's Community addresses; an island's
+// Genesis takes it in its first head).
+func bridgePolicyFirstBlockRecord(policy bridgeAddressPolicy, sign ConfigSignFunction, random io.Reader) ([]byte, error) {
+	prefix, err := policy.firstBlock(random)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +142,12 @@ func bridgeFirstBlockRecord(sign ConfigSignFunction, random io.Reader) ([]byte, 
 // heads drawn from one blockless head one lands and the other's save conflicts, and its retry reads the first one's
 // block and draws none. Two re-signing at once leave one record alike.
 func WithBridgeBlock(state *ConfigState, head *ConfigHead, sign ConfigSignFunction, random io.Reader) (*ConfigHead, error) {
+	return withPolicyBridgeBlock(hostedBridgeAddressPolicy{}, state, head, sign, random)
+}
+
+// WithBridgeBlock under policy, whose firstBlock a head holding none takes: on Community the derived block
+// (Sidecar.withBridgeBlock).
+func withPolicyBridgeBlock(policy bridgeAddressPolicy, state *ConfigState, head *ConfigHead, sign ConfigSignFunction, random io.Reader) (*ConfigHead, error) {
 	if head == nil {
 		return head, nil
 	}
@@ -144,7 +156,7 @@ func WithBridgeBlock(state *ConfigState, head *ConfigHead, sign ConfigSignFuncti
 	}
 	var block *bridge.BridgeBlock
 	if !head.HasFile(ConfigHeadBridgeBlockPath) {
-		prefix, err := ChooseBridgeBlock(random)
+		prefix, err := policy.firstBlock(random)
 		if err != nil {
 			return nil, fmt.Errorf("first bridge block: %w", err)
 		}

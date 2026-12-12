@@ -10,9 +10,7 @@ package sidecar_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
-	"github.com/urnetwork/sidecar/sidecartest"
 	"testing"
 	"time"
 
@@ -21,6 +19,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A dns_set action as the daemon builds it.
@@ -70,6 +69,12 @@ func (self *testRecordWorld) approvalRequest(requester *testRecordDevice, action
 // approver's device decision on request, channel device, as stored.
 func (self *testRecordDevice) decide(request *sidecar.StoredApprovalRequest) []byte {
 	self.t.Helper()
+	return self.decideOn(request, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, nil)
+}
+
+// Signs a decision on the given channel and optionally countersigns the act with a presence key.
+func (self *testRecordDevice) decideOn(request *sidecar.StoredApprovalRequest, channel protocol.ApprovalChannel, presenceKey *sidecartest.FixturePresenceKey) []byte {
+	self.t.Helper()
 	requestSha256 := request.Sha256()
 	payloadSha256 := request.Action.PayloadSha256()
 	decision := &protocol.ApprovalDecision{
@@ -80,7 +85,7 @@ func (self *testRecordDevice) decide(request *sidecar.StoredApprovalRequest) []b
 		Uses:               1,
 		NotAfterMillis:     request.Request.GetNotAfterMillis(),
 		ApproverMemberId:   self.world.memberId.Bytes(),
-		Channel:            uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE),
+		Channel:            uint32(channel),
 		RequesterSidecarId: request.Request.GetRequesterSidecarId(),
 		AuthPin:            self.world.auth.Tip().Pin(),
 		Version:            1,
@@ -94,6 +99,12 @@ func (self *testRecordDevice) decide(request *sidecar.StoredApprovalRequest) []b
 		SignerId:  self.sidecarId.Bytes(),
 		Signature: sidecartest.SigningKeyOf(self.key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
+	}
+	if presenceKey != nil {
+		act := []*sidecartest.FixturePresenceStatement{{Purpose: sidecar.ApprovalPurpose, Signed: signed}}
+		if err := presenceKey.Countersign(self.sidecarId.Bytes(), act); err != nil {
+			self.t.Fatal(err)
+		}
 	}
 	stored, err := proto.Marshal(signed)
 	if err != nil {
@@ -152,7 +163,7 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !decision.Binds(request) || decision.Verify(bridge.SignedKeyAlgSigning, approver.key.Public().(ed25519.PublicKey)) != nil {
+	if !decision.Binds(request) || decision.Verify(bridge.SignedKeyAlgSigning, sidecartest.IdentityPublicKeyOf(approver.key)) != nil {
 		t.Error("the decision does not bind or verify")
 	}
 	if pending, err := approverRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {

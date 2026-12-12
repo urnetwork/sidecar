@@ -108,6 +108,15 @@ func (self *Fs130Link) HintHolderId() sidecar.Id {
 	return self.holderId
 }
 
+func (self *Fs130Link) StorageGenesisSha256() [sha256.Size]byte {
+	return sha256.Sum256([]byte("fs130 queue store Genesis"))
+}
+
+// Cache reads refer to the same store as queued writes.
+func (self *Fs130Link) HintStoreGenesis() [sha256.Size]byte {
+	return self.StorageGenesisSha256()
+}
+
 // No hints stream: the queue's rounds are this row's, each a step's.
 func (self *Fs130Link) FeedHints(ctx context.Context, lane *sidecar.PushHolderLane, opened func()) (func(), error) {
 	return func() {}, nil

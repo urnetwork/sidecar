@@ -182,13 +182,16 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 	if err != nil {
 		return err
 	}
-	stream, err := self.hints.OpenStream(classified)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := self.hints.openStream(classified, cancel)
 	if err != nil {
 		return err
 	}
 	defer stream.Close()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// Closing the connection also wakes a write blocked on a slow subscriber.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	// the dialer writes nothing: a read returns only once it closed
 	go func() {
 		var discard [1]byte
@@ -196,7 +199,7 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 		cancel()
 	}()
 	for {
-		frame, err := stream.Next(ctx)
+		frame, err := stream.next(ctx)
 		if err != nil {
 			return err
 		}
@@ -206,6 +209,9 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 		}
 		if err := writeStorageHintFrame(conn, message); err != nil {
 			return err
+		}
+		if frame.Reset.GetComplete() {
+			stream.markResetDelivered()
 		}
 	}
 }
@@ -219,7 +225,10 @@ func writeStorageHintFrame(writer io.Writer, message proto.Message) error {
 	frame := make([]byte, 4+len(body))
 	binary.BigEndian.PutUint32(frame, uint32(len(body)))
 	copy(frame[4:], body)
-	_, err = writer.Write(frame)
+	written, err := writer.Write(frame)
+	if err == nil && written != len(frame) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 

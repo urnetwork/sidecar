@@ -165,6 +165,8 @@ func socketSuiteCases() []socketSuiteCase {
 		{name: "an ACME pick takes the highest claim, the lowest id on a tie, and no backup", run: caseSocketAcmePickTakesTheNewestClaim},
 		{name: "a removal says whether each listener's set still holds an edge name", run: caseSocketRemovalSaysWhetherEdgeEntriesRemain},
 		{name: SocketSuiteCaseHolderPick, run: caseSocketHolderPick},
+		{name: SocketSuiteCaseCountLiveNames, run: caseSocketCountLiveNames},
+		{name: SocketSuiteCaseStatedExpiry, run: caseSocketLeaseKeepsTheStatedExpiry},
 	}
 }
 
@@ -2480,6 +2482,147 @@ func caseSocketHolderPick(env *socketSuiteEnv) error {
 	}
 	if pick.Outcome != socketsservice.SocketPickNoListener {
 		return fmt.Errorf("an absent holder's pick: %+v", pick)
+	}
+	return nil
+}
+
+// Community's tls_endpoints reading (D-TLS-16, D-SOCK-19; storage-community-tls).
+const SocketSuiteCaseCountLiveNames = "a live-name count takes the network's live edge names under a prefix, each once, exclusions left out"
+
+// CountLiveNames counts each live edge name of the network under the prefix once, however many listeners hold it,
+// leaves out what it is told to, and counts no token path, no other prefix, no other network and no ended lease.
+func caseSocketCountLiveNames(env *socketSuiteEnv) error {
+	networkId := socketSuiteId()
+	otherNetworkId := socketSuiteId()
+	firstClientId := socketSuiteId()
+	secondClientId := socketSuiteId()
+	shared := "tls/443/shared"
+	first := []*sidecar.SocketRegistration{
+		socketSuiteRegistration(shared),
+		socketSuiteRegistration("tls/8443/shared"),
+		socketSuiteRegistration(sidecar.SocketSystemPublishName),
+		socketSuiteRegistration("smtp/25/mx"),
+		socketSuiteRegistration(""),
+		socketSuiteRegistration(""),
+	}
+	if err := env.mustApplyWhole(networkId, firstClientId, 1, first...); err != nil {
+		return err
+	}
+	if err := env.mustApplyWhole(otherNetworkId, socketSuiteId(), 1, socketSuiteRegistration("tls/443/elsewhere")); err != nil {
+		return err
+	}
+	env.clock.Advance(env.settings.Lease / 2)
+	if err := env.mustApplyWhole(networkId, secondClientId, 1, socketSuiteRegistration(shared), socketSuiteRegistration("tls/443/later")); err != nil {
+		return err
+	}
+	count := func(exclude ...string) (int, error) {
+		return env.store.CountLiveNames(env.ctx, networkId, "tls/", exclude)
+	}
+	for _, want := range []struct {
+		exclude []string
+		count   int
+	}{
+		{exclude: nil, count: 4},
+		{exclude: []string{sidecar.SocketSystemPublishName}, count: 3},
+		{exclude: []string{sidecar.SocketSystemPublishName, shared}, count: 2},
+		{exclude: []string{sidecar.SocketSystemPublishName, "tls/443/absent"}, count: 3},
+	} {
+		got, err := count(want.exclude...)
+		if err != nil {
+			return err
+		}
+		if got != want.count {
+			return fmt.Errorf("excluding %q: %d live names, want %d", want.exclude, got, want.count)
+		}
+	}
+	if got, err := env.store.CountLiveNames(env.ctx, socketSuiteId(), "tls/", nil); err != nil || got != 0 {
+		return fmt.Errorf("a network with no names: %d, %v", got, err)
+	}
+	// the first client's leases end; the second's shared and later stand
+	env.clock.Advance(env.settings.Lease - env.settings.Lease/2)
+	got, err := count(sidecar.SocketSystemPublishName)
+	if err != nil {
+		return err
+	}
+	if got != 2 {
+		return fmt.Errorf("once the first client's leases end: %d live names, want 2", got)
+	}
+	return nil
+}
+
+// What a tls/ registration states as its expiry, kept with its lease (sock-1; QD-1576; storage-community-tls).
+const SocketSuiteCaseStatedExpiry = "a lease keeps the expiry its registration's newest call states"
+
+// A lease keeps what its registration states as its expiry, which a Community tls/ ticket carries as its grant's end:
+// a listing and a pick read it back, the next call's replaces it, a call stating none reads none, and another listener
+// of the name keeps its own.
+func caseSocketLeaseKeepsTheStatedExpiry(env *socketSuiteEnv) error {
+	networkId := socketSuiteId()
+	clientId := socketSuiteId()
+	otherClientId := socketSuiteId()
+	name := socketSuiteEdgeName()
+	stated := env.clock.Now().Add(time.Hour).UnixMilli()
+	registration := socketSuiteRegistration(name)
+	registration.GrantExpireMillis = stated
+	other := socketSuiteRegistration(name)
+	other.GrantExpireMillis = stated + time.Minute.Milliseconds()
+	if err := env.mustApplyWhole(networkId, clientId, 1, registration); err != nil {
+		return err
+	}
+	if err := env.mustApplyWhole(networkId, otherClientId, 1, other); err != nil {
+		return err
+	}
+	// what the listing and every pick read for each listener
+	read := func() (map[connect.Id]int64, error) {
+		stateds := map[connect.Id]int64{}
+		listeners, err := env.store.ListListeners(env.ctx, networkId, registration.NameKey())
+		if err != nil {
+			return nil, err
+		}
+		for _, listener := range listeners {
+			stateds[listener.Candidate.ListenerClientId] = listener.Registration.GrantExpireMillis
+		}
+		for _, draw := range []uint32{0, 1 << 31} {
+			pick, err := env.pick(networkId, registration.NameKey(), socketSuiteId(), draw, draw)
+			if err != nil {
+				return nil, err
+			}
+			if pick.Outcome != socketsservice.SocketPickFound || pick.Primary == nil {
+				return nil, fmt.Errorf("a pick answered %v", pick.Outcome)
+			}
+			for _, listener := range []*socketsservice.SocketStoreListener{pick.Primary, pick.Backup} {
+				if listener == nil {
+					continue
+				}
+				if listed, found := stateds[listener.Candidate.ListenerClientId]; !found || listed != listener.Registration.GrantExpireMillis {
+					return nil, fmt.Errorf("a pick reads %d where the listing reads %d", listener.Registration.GrantExpireMillis, listed)
+				}
+			}
+		}
+		return stateds, nil
+	}
+	for _, want := range []struct {
+		setVersion uint64
+		stated     int64
+	}{
+		{setVersion: 0, stated: stated},
+		// the next call states a later expiry, as a listener whose publish was renewed sends at once
+		{setVersion: 2, stated: stated + time.Hour.Milliseconds()},
+		{setVersion: 3, stated: 0},
+	} {
+		if 0 < want.setVersion {
+			registration.GrantExpireMillis = want.stated
+			if err := env.mustApplyWhole(networkId, clientId, want.setVersion, registration); err != nil {
+				return err
+			}
+		}
+		stateds, err := read()
+		if err != nil {
+			return err
+		}
+		if stateds[clientId] != want.stated || stateds[otherClientId] != other.GrantExpireMillis {
+			return fmt.Errorf("the leases read %d and %d, want %d and %d", stateds[clientId], stateds[otherClientId], want.stated, other.GrantExpireMillis)
+		}
 	}
 	return nil
 }

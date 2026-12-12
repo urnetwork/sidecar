@@ -9,13 +9,14 @@
 //
 // The pin is the identity key, never the client key: each re-pair binds generation n+1 under the same
 // identity key on a new client (§5.8), so the client key changes and the identity key does not. A pin
-// also keeps the highest generation seen, so a binding below it is refused: a replayed older generation
-// cannot stand in for the newer one.
+// holds the key by its hash, bridge.SigningKeyHash (§6.9's key hash), as rows and links do (owner
+// decision 821; D-TEAM-44): the binding carries the whole key, and a pin compares its hash, the same 32
+// bytes whatever the key's size. A pin also keeps the highest generation seen, so a binding below it is
+// refused: a replayed older generation cannot stand in for the newer one.
 
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -50,17 +51,37 @@ type identityPinAdmission struct {
 	stateVersion uint64
 }
 
-// One sidecar_id's pin as stored: its identity key and the highest generation seen.
+// One sidecar_id's pin as stored: its identity key's hash and the highest generation seen.
 type identityPin struct {
-	identityPublicKey [bridge.SigningPublicKeyByteCount]byte
+	// bridge.SigningKeyHash of the identity key
+	identityKeySha256 [bridge.SigningKeyHashSize]byte
 	generation        int64
 }
 
-// The pin file's form: a magic and version byte, the 32-byte key, then the generation, big endian.
+// A pin of identityPublicKey, the whole key a verified binding carries, at generation.
+func newIdentityPin(identityPublicKey []byte, generation int64) *identityPin {
+	return &identityPin{identityKeySha256: bridge.SigningKeyHash(identityPublicKey), generation: generation}
+}
+
+// Whether the pin names identityPublicKey: the key's hash is the pin's.
+func (self *identityPin) holds(identityPublicKey []byte) bool {
+	return bridge.SigningKeyHash(identityPublicKey) == self.identityKeySha256
+}
+
+// Whether admission names the pinned key: the hash its row holds is the pin's (admissionIdentityKeySha256), so a
+// pin and an admission compare as two hashes and no key store is asked.
+func (self *identityPin) namedBy(admission *AclSidecar) bool {
+	identityKeySha256, ok := admissionIdentityKeySha256(admission)
+	return ok && identityKeySha256 == self.identityKeySha256
+}
+
+// The pin file's form: a magic and version byte, the identity key's 32-byte hash, then the generation,
+// big endian: 46 bytes, as when the pin held a 32-byte key. Nothing has shipped, so a file from before
+// holds a key where its hash goes and matches nothing: test networks are made again.
 const (
 	identityPinMagic     = "URPIN"
 	identityPinVersion   = 1
-	identityPinByteCount = len(identityPinMagic) + 1 + bridge.SigningPublicKeyByteCount + 8
+	identityPinByteCount = len(identityPinMagic) + 1 + bridge.SigningKeyHashSize + 8
 )
 
 // The pin's file bytes.
@@ -68,7 +89,7 @@ func (self *identityPin) encode() []byte {
 	encoded := make([]byte, 0, identityPinByteCount)
 	encoded = append(encoded, identityPinMagic...)
 	encoded = append(encoded, identityPinVersion)
-	encoded = append(encoded, self.identityPublicKey[:]...)
+	encoded = append(encoded, self.identityKeySha256[:]...)
 	return binary.BigEndian.AppendUint64(encoded, uint64(self.generation))
 }
 
@@ -78,9 +99,9 @@ func decodeIdentityPin(encoded []byte) (*identityPin, error) {
 		return nil, fmt.Errorf("%w: a pin file of another form", ErrSidecarStoreFailed)
 	}
 	pin := &identityPin{}
-	keyStart := len(identityPinMagic) + 1
-	copy(pin.identityPublicKey[:], encoded[keyStart:keyStart+bridge.SigningPublicKeyByteCount])
-	pin.generation = int64(binary.BigEndian.Uint64(encoded[keyStart+bridge.SigningPublicKeyByteCount:]))
+	hashStart := len(identityPinMagic) + 1
+	copy(pin.identityKeySha256[:], encoded[hashStart:hashStart+bridge.SigningKeyHashSize])
+	pin.generation = int64(binary.BigEndian.Uint64(encoded[hashStart+bridge.SigningKeyHashSize:]))
 	if pin.generation < 1 {
 		return nil, fmt.Errorf("%w: a pin below generation 1", ErrSidecarStoreFailed)
 	}
@@ -89,9 +110,12 @@ func decodeIdentityPin(encoded []byte) (*identityPin, error) {
 
 // M1's identityPinSource: first use per sidecar_id, in the Subprotocol's sealed store, one file a
 // sidecar_id under pins/. A read or write that fails refuses the binding, so a store fault never reads as
-// a first use.
+// a first use. D-PROTO-25's restricted peers are pinned by the same rules in files of their own,
+// restricted-pins/ (rpc_restricted.go).
 type firstUseIdentityPins struct {
 	store SidecarStore
+	// the file a sidecar_id's pin is kept in: identityPinName, or restrictedPinName
+	pinName func(sidecarId Id) string
 
 	// Serializes each check's read and write, so two first uses of one sidecar_id cannot both pin. It is
 	// held across the store's I/O, which is why it is its own lock and never stateLock: nothing a packet
@@ -103,8 +127,14 @@ type firstUseIdentityPins struct {
 
 // Pins kept in store, read as each sidecar_id first shows.
 func newFirstUseIdentityPins(store SidecarStore) *firstUseIdentityPins {
+	return newFirstUseIdentityPinsNamed(store, identityPinName)
+}
+
+// Pins kept in store in the files pinName names.
+func newFirstUseIdentityPinsNamed(store SidecarStore, pinName func(sidecarId Id) string) *firstUseIdentityPins {
 	return &firstUseIdentityPins{
 		store:         store,
+		pinName:       pinName,
 		sidecarIdPins: map[Id]*identityPin{},
 	}
 }
@@ -119,7 +149,7 @@ func (self *firstUseIdentityPins) loadWithLock(sidecarId Id) (*identityPin, erro
 	if pin, ok := self.sidecarIdPins[sidecarId]; ok {
 		return pin, nil
 	}
-	reader, err := self.store.Open(identityPinName(sidecarId))
+	reader, err := self.store.Open(self.pinName(sidecarId))
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, nil
 	}
@@ -143,7 +173,7 @@ func (self *firstUseIdentityPins) loadWithLock(sidecarId Id) (*identityPin, erro
 func (self *firstUseIdentityPins) storeWithLock(sidecarId Id, pin *identityPin) error {
 	testHookBarrier("rpc.hello_pin.before", sidecarId.String())
 	defer testHookBarrier("rpc.hello_pin.after", sidecarId.String())
-	writer, err := self.store.Create(identityPinName(sidecarId))
+	writer, err := self.store.Create(self.pinName(sidecarId))
 	if err != nil {
 		return err
 	}
@@ -158,9 +188,9 @@ func (self *firstUseIdentityPins) storeWithLock(sidecarId Id, pin *identityPin) 
 	return nil
 }
 
-// See identityPinSource. The first binding for a sidecar_id pins it; a later one must name the pinned
-// key and no lower generation, and a higher generation is recorded before this answers. First use knows
-// no admission, so the answer's admission is always nil.
+// See identityPinSource. The first binding for a sidecar_id pins its key's hash; a later one must name a
+// key of that hash and no lower generation, and a higher generation is recorded before this answers.
+// First use knows no admission, so the answer's admission is always nil.
 func (self *firstUseIdentityPins) checkPin(ctx context.Context, sidecarId Id, identityPublicKey []byte, generation int64) (*identityPinAdmission, error) {
 	if len(identityPublicKey) != bridge.SigningPublicKeyByteCount || generation < 1 {
 		return nil, errHelloPinMismatch
@@ -172,18 +202,16 @@ func (self *firstUseIdentityPins) checkPin(ctx context.Context, sidecarId Id, id
 		return nil, err
 	}
 	if pin == nil {
-		pin = &identityPin{generation: generation}
-		copy(pin.identityPublicKey[:], identityPublicKey)
-		return nil, self.storeWithLock(sidecarId, pin)
+		return nil, self.storeWithLock(sidecarId, newIdentityPin(identityPublicKey, generation))
 	}
-	if !bytes.Equal(pin.identityPublicKey[:], identityPublicKey) {
+	if !pin.holds(identityPublicKey) {
 		return nil, errHelloPinMismatch
 	}
 	if generation < pin.generation {
 		return nil, errHelloGenerationBelow
 	}
 	if pin.generation < generation {
-		raised := &identityPin{identityPublicKey: pin.identityPublicKey, generation: generation}
+		raised := &identityPin{identityKeySha256: pin.identityKeySha256, generation: generation}
 		return nil, self.storeWithLock(sidecarId, raised)
 	}
 	return nil, nil

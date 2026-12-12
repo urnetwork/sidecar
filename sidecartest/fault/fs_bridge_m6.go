@@ -35,7 +35,6 @@ package fault
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -598,7 +597,7 @@ func Fs38ShareRefusals(net *Net) *Schedule {
 			return world.share.Cert(7, now().Add(7*24*time.Hour+2*time.Minute), nil)
 		}},
 		{name: "a cert not by the pinned ShareKey", cert: func() []byte {
-			return world.share.Cert(7, now().Add(time.Hour), ed25519.NewKeyFromSeed(make([]byte, bridge.SigningSeedByteCount)))
+			return world.share.Cert(7, now().Add(time.Hour), make([]byte, bridge.SigningKeySeedSize))
 		}},
 	}
 	steps := []*Step{fsShareSetup(world, DefaultFs38ShareSettings())}

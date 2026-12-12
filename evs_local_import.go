@@ -702,6 +702,7 @@ func (self *evsImporter) nextHelperNumber() uint32 {
 // One push of the ref of name to new, nil deleting it, under its publish lock alone, from the state replay holds,
 // then replayed: an import push carries its commits under its own EvsImport.
 func (self *evsImporter) publish(ctx context.Context, name []byte, refId Id, new *EvsGitOid) error {
+	ctx, _ = self.repo.client.http.withQueueEndpoint(ctx)
 	release, err := self.sync.LockPublish(ctx, refId)
 	if err != nil {
 		return err

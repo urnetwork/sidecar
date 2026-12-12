@@ -17,8 +17,8 @@
 //	         and the caller, who heard nothing, writes again
 //	kinds    file (a Write's write or removal) and deposit (a Deposit's body) are built here; record and outbox are the
 //	         record and mail tracks' (STORAGE-814 T47, T76), which make them through this queue, and delivery ends one
-//	         it cannot deliver refused (EVS_QUEUE_KIND); git is the local tier's, whose journal keeps a git update on
-//	         desktop (evs_local_receive.go) and which QueueStatus counts beside these
+//	         it cannot deliver refused (EVS_QUEUE_KIND). Desktop Git reservations use the same source order,
+//	         with the objects and signed attempt journal held by their original mount (evs_local_queue.go).
 //	content  a write's content and a deposit's body go to the cache (evs_mirror_cache.go) as chunks of
 //	         QueueChunkByteCount, each kept as a segment named by SHA-256 of its queue_id, index and bytes under the
 //	         queued pin, which no eviction passes, so a queue may hold the cache past its cap (§11.11's evict row); the
@@ -86,7 +86,7 @@ const (
 	EvsQueueWaiting EvsQueueState = "waiting"
 	// Delivered: committed at the holder.
 	EvsQueueCommitted EvsQueueState = "committed"
-	// Delivered into a conflict: PATH_CONFLICT, which its caller resolves as it would online (§11.11's queue row).
+	// A file PATH_CONFLICT or a stale Git TIP with no unique commit to preserve (§11.11).
 	EvsQueueConflict EvsQueueState = "conflict"
 	// Refused for good, with its code.
 	EvsQueueRefused EvsQueueState = "refused"
@@ -150,7 +150,20 @@ const (
 	evsQueueRecordMaxByteCount = 1024 * 1024
 	// queue_id and the chunk's index lead each chunk's bytes, so no two chunks share a segment id
 	evsQueueChunkPrefixByteCount = 16 + 4
+	evsQueueBarrierSent          = "evs.queue.sent"
 )
+
+// A position in the authenticated holder's queue. The mount keeps the objects and signed attempts.
+type evsQueueGit struct {
+	RefId       Id     `json:"ref_id"`
+	LocalSeq    uint64 `json:"local_seq"`
+	Old         string `json:"old,omitempty"`
+	New         string `json:"new,omitempty"`
+	Pin         string `json:"pin,omitempty"`
+	Accepted    bool   `json:"accepted,omitempty"`
+	Covered     bool   `json:"covered,omitempty"`
+	TipConflict bool   `json:"tip_conflict,omitempty"`
+}
 
 // One change as the queue keeps it: queue/r/<seq> while it waits, queue/d/<queue_id> once it ended.
 type evsQueueRecord struct {
@@ -158,6 +171,7 @@ type evsQueueRecord struct {
 	QueueId Id           `json:"queue_id"`
 	Seq     uint64       `json:"seq"`
 	Kind    EvsQueueKind `json:"kind"`
+	Git     *evsQueueGit `json:"git,omitempty"`
 	RepoId  Id           `json:"repo_id"`
 	// the ref's name bytes, nil for main
 	RefName []byte `json:"ref_name,omitempty"`
@@ -173,9 +187,10 @@ type evsQueueRecord struct {
 	Tainted    bool `json:"tainted,omitempty"`
 	LimitedUse bool `json:"limited_use,omitempty"`
 	// the holder it was made away from, its name "" where none was heard
-	HolderId *Id    `json:"holder_id,omitempty"`
-	Holder   string `json:"holder,omitempty"`
-	MadeMs   int64  `json:"made_ms"`
+	HolderId *Id               `json:"holder_id,omitempty"`
+	Holder   string            `json:"holder,omitempty"`
+	Source   *evsCacheStoreRef `json:"source,omitempty"`
+	MadeMs   int64             `json:"made_ms"`
 	// written before its content and cleared after it (the file header's record row)
 	Filling bool `json:"filling,omitempty"`
 	// each attempt sent and not yet resolved, kept before its statement's first POST
@@ -222,10 +237,12 @@ type evsQueueAttempt struct {
 	PushId          Id     `json:"push_id"`
 	RefId           Id     `json:"ref_id"`
 	StatementSha256 []byte `json:"statement_sha256"`
+	Statement       []byte `json:"statement,omitempty"`
 	BaseVersion     uint64 `json:"base_version"`
 	BaseChain       []byte `json:"base_chain"`
 	TimeMs          int64  `json:"time_ms"`
 	Parts           bool   `json:"parts,omitempty"`
+	ReplayUnapplied bool   `json:"replay_unapplied,omitempty"`
 	// each write's path version, should the attempt be found in the history
 	PathVersions []uint64 `json:"path_versions,omitempty"`
 }
@@ -247,6 +264,7 @@ func evsQueueAttemptOf(plan *EvsWritePlan, attempt *evsPushAttempt, writes []*Ev
 	}
 	if statement := attempt.built.Statement; statement != nil {
 		queued.StatementSha256 = bytes.Clone(statement.Sha256[:])
+		queued.Statement = bytes.Clone(statement.Bytes)
 		queued.TimeMs = statement.Push.GetTimeMs()
 	}
 	for _, write := range writes {
@@ -289,7 +307,7 @@ type EvsQueueEntry struct {
 	CommitVersion uint64
 	PathVersions  []uint64
 	EntryId       EvsToken
-	// conflict and refused: the code, PATH_CONFLICT for a conflict
+	// conflict and refused: the code, PATH_CONFLICT or TIP for a conflict
 	Code string
 	// the queue's count while it waits, 0 once it ended
 	Count int
@@ -320,6 +338,10 @@ type evsQueue struct {
 	// loaded, for the status source, which takes no lock
 	loadedOnce atomic.Bool
 	key        []byte
+	// Foreground callers own these SENT records until they receive an answer or release them to delivery.
+	foreground map[Id]bool
+	// Each source's durable changes, including those a foreground caller owns.
+	pendingBySource map[evsCacheStoreRef]int
 	// the highest seq kept, waiting or ended
 	lastSeq uint64
 	// the holder the newest change was made away from
@@ -382,6 +404,21 @@ func (self *EvsClient) checkQueuedRevocations(ctx context.Context) error {
 	return nil
 }
 
+// Rechecks the selected route and revocation order before each mutation attempt.
+func (self *EvsClient) checkQueuedSend(ctx context.Context) error {
+	selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint)
+	if !ok {
+		return nil
+	}
+	if selected.owner != self.http || self.http.endpoint.Load() != selected.configured {
+		return errEvsQueueStoreChanged
+	}
+	if _, remote := self.cacheHolderOf(selected.endpoint); remote {
+		return self.checkQueuedRevocations(ctx)
+	}
+	return nil
+}
+
 // A test's kill, which ends a round where it stands, nothing written after it.
 var errEvsQueueKilled = errors.New("evs: the write queue's round was killed")
 
@@ -393,6 +430,12 @@ func (self *evsQueue) killed(point string) error {
 		}
 	}
 	return nil
+}
+
+// May stop a test process after SENT is durable and before its first statement POST.
+func (self *evsQueue) noteSent(record *evsQueueRecord) error {
+	testHookBarrier(evsQueueBarrierSent, record.QueueId.String())
+	return self.killed("sent")
 }
 
 // Each client's queue, kept beside it for its life: the client's struct is on the ios_extension legs, which link none.
@@ -483,6 +526,7 @@ func (self *evsQueue) loadWithLock() error {
 		return err
 	}
 	waiting := int64(0)
+	pendingBySource := map[evsCacheStoreRef]int{}
 	lastSeq := uint64(0)
 	var holderId *Id
 	var holder string
@@ -521,7 +565,12 @@ func (self *evsQueue) loadWithLock() error {
 			reindex = true
 			continue
 		}
-		waiting += 1
+		if record.Source != nil {
+			pendingBySource[*record.Source] += 1
+		}
+		if !self.foreground[record.QueueId] {
+			waiting += 1
+		}
 		for _, write := range record.Writes {
 			if write.After != nil {
 				requiredOutcomes[*write.After] = struct{}{}
@@ -560,6 +609,7 @@ func (self *evsQueue) loadWithLock() error {
 	if self.key == nil {
 		// no change was ever queued nor noted
 		self.lastSeq = lastSeq
+		self.pendingBySource = pendingBySource
 		self.waitingCount.Store(waiting)
 		self.loaded = true
 		self.loadedOnce.Store(true)
@@ -607,6 +657,7 @@ func (self *evsQueue) loadWithLock() error {
 	self.lastSeq = lastSeq
 	self.holderId, self.holder = holderId, holder
 	self.conflicts, self.refused = conflicts, refused
+	self.pendingBySource = pendingBySource
 	self.waitingCount.Store(waiting)
 	self.loaded = true
 	self.loadedOnce.Store(true)
@@ -692,7 +743,14 @@ func (self *evsQueue) writeRecord(store SidecarStore, record *evsQueueRecord) er
 	if record.State != EvsQueueWaiting {
 		name = evsQueueEndedName(record.QueueId)
 	}
-	return evsCacheWriteJson(store, name, record)
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if evsQueueRecordMaxByteCount < len(data) {
+		return fmt.Errorf("%w: a record past %d bytes", ErrEvsQueueInvalid, evsQueueRecordMaxByteCount)
+	}
+	return evsCacheWriteBytes(store, name, data)
 }
 
 // The HMAC of parts under the queue's key, hex: a name no path or effect key shows in.
@@ -706,12 +764,22 @@ func (self *evsQueue) keyed(label string, parts ...[]byte) string {
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
-// A path's index name: repo, ref and path.
-func (self *evsQueue) pathName(repoId Id, refName []byte, path string) string {
+func evsQueueRefName(refName []byte) []byte {
 	if refName == nil {
-		refName = EvsMainRefName
+		return EvsMainRefName
 	}
-	return evsQueuePathPrefix + self.keyed("evs queue path", repoId[:], refName, []byte(path))
+	return refName
+}
+
+// The path and its last written or queued version belong to one authenticated store.
+func (self *evsQueue) pathName(source *evsCacheStoreRef, repoId Id, refName []byte, path string) string {
+	refName = evsQueueRefName(refName)
+	if source == nil {
+		return evsQueuePathPrefix + self.keyed("evs queue path", repoId[:], refName, []byte(path))
+	}
+	return evsQueuePathPrefix + self.keyed(
+		"evs queue store path", source.HolderId[:], source.GenesisSha256[:], repoId[:], refName, []byte(path),
+	)
 }
 
 // An effect key's index name.
@@ -742,7 +810,7 @@ func (self *evsQueue) writePathNote(store SidecarStore, name string, note *evsQu
 // Names a waiting record in its paths' and effect key's indexes, where it is the newest of each.
 func (self *evsQueue) indexWithLock(store SidecarStore, record *evsQueueRecord) error {
 	for _, write := range record.Writes {
-		name := self.pathName(record.RepoId, record.RefName, write.Path)
+		name := self.pathName(record.Source, record.RepoId, record.RefName, write.Path)
 		note, err := self.pathNote(store, name)
 		if err != nil {
 			return err
@@ -755,6 +823,10 @@ func (self *evsQueue) indexWithLock(store SidecarStore, record *evsQueueRecord) 
 			}
 		}
 	}
+	return self.indexEffectWithLock(store, record)
+}
+
+func (self *evsQueue) indexEffectWithLock(store SidecarStore, record *evsQueueRecord) error {
 	if record.EffectKey != "" {
 		name := self.effectName(record.EffectKey)
 		note, err := evsCacheReadJson[evsQueueEffectNote](store, name)
@@ -785,8 +857,9 @@ type evsQueueWriteInput struct {
 	onlyBehind bool
 	// the holder's refusal an online try met, nil for a write queued behind others
 	offline *EvsHolderOfflineError
-	// what an online try may have sent before it met the holder away
-	attempts []*evsQueueAttempt
+	source  evsCacheStoreRef
+	online  *evsQueueOnline
+	base    *uint64
 }
 
 // Queues a Write (see the file header's base row): its queued answer, or a conflict at once. nil, nil where
@@ -799,7 +872,10 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 		if err := self.loadWithLock(); err != nil {
 			return nil, err
 		}
-		if input.onlyBehind && self.waitingCount.Load() == 0 && args.IfQueued == nil {
+		if err := self.checkNewEffectWithLock(args.EffectKey); err != nil {
+			return nil, err
+		}
+		if input.onlyBehind && self.pendingBySource[input.source] == 0 && args.IfQueued == nil {
 			return nil, nil
 		}
 		store, err := self.store()
@@ -809,16 +885,22 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 		if err := self.keyWithLock(store); err != nil {
 			return nil, err
 		}
-		refName := args.RefName
-		if refName == nil {
-			refName = EvsMainRefName
-		}
+		refName := evsQueueRefName(args.RefName)
 		write := &evsQueueWrite{
 			Path: args.Path, Mode: args.Mode, Remove: args.Remove, Versioning: args.Versioning, ForceCheckpoint: args.ForceCheckpoint,
 		}
-		note, err := self.pathNote(store, self.pathName(repo.repoId, refName, args.Path))
+		note, err := self.pathNote(store, self.pathName(&input.source, repo.repoId, refName, args.Path))
 		if err != nil {
 			return nil, err
+		}
+		if note.QueueId != nil {
+			predecessor, err := self.recordWithLock(store, *note.QueueId, note.Seq)
+			if err != nil {
+				return nil, err
+			}
+			if predecessor == nil || predecessor.Source == nil || *predecessor.Source != input.source {
+				note.QueueId, note.Seq = nil, 0
+			}
 		}
 		switch {
 		case args.IfQueued != nil:
@@ -837,8 +919,10 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 		case args.IfBaseVersion != nil:
 			base := *args.IfBaseVersion
 			write.IfBaseVersion = &base
+		case input.base != nil:
+			write.IfVersion = input.base
 		default:
-			write.IfVersion = self.knownVersion(ctx, repo, refName, args.Path, note)
+			write.IfVersion = self.knownVersion(ctx, repo, refName, args.Path, input.source, note)
 		}
 		seq, queueId := self.nextWithLock()
 		if input.content != nil {
@@ -851,10 +935,14 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 			Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindFile, RepoId: repo.repoId,
 			RefName: args.RefName, Writes: []*evsQueueWrite{write}, EffectKey: args.EffectKey, AgentId: args.AgentId,
 			Tainted: args.Tainted, LimitedUse: args.LimitedUse, MadeMs: self.client.clock.Now().UnixMilli(),
-			Filling: true, Attempts: input.attempts, State: EvsQueueWaiting,
+			Filling: true, State: EvsQueueWaiting, Source: &input.source,
+		}
+		foreground := input.online
+		if self.pendingBySource[input.source] != 0 {
+			foreground = nil
 		}
 		self.noteHolderWithLock(record, input.offline)
-		return self.stageWithLock(store, record, func() error {
+		return self.stageWithLock(store, record, foreground, func() error {
 			if write.Content == nil {
 				return nil
 			}
@@ -864,24 +952,22 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 	if err != nil || queued == nil {
 		return nil, err
 	}
-	self.wakeDelivery()
-	self.changed()
+	if input.online == nil || input.online.record == nil {
+		self.wakeDelivery()
+		self.changed()
+	}
 	return &EvsWriteResult{Queued: queued}, nil
 }
 
 // What enqueueDeposit takes.
 type evsQueueDepositInput struct {
-	args *EvsDepositArgs
-	body *Blob
-	// as evsQueueWriteInput's
-	onlyBehind bool
-	offline    *EvsHolderOfflineError
-	// the request an online try prepared and may have posted, which delivery replays first; nil for none
-	request *evsDepositRequest
+	args   *EvsDepositArgs
+	body   *Blob
+	source evsCacheStoreRef
+	online *evsQueueOnline
 }
 
-// Queues a Deposit: its body kept as a write's content is, sealed at delivery under the drop key then current. nil,
-// nil where input.onlyBehind and nothing waits.
+// Stages a deposit before preparing its exact request and uploading its segments.
 func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput) (*EvsDepositResult, error) {
 	queued, err := func() (*EvsQueued, error) {
 		self.lock.Lock()
@@ -889,8 +975,8 @@ func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput)
 		if err := self.loadWithLock(); err != nil {
 			return nil, err
 		}
-		if input.onlyBehind && self.waitingCount.Load() == 0 {
-			return nil, nil
+		if err := self.checkNewEffectWithLock(input.args.EffectKey); err != nil {
+			return nil, err
 		}
 		store, err := self.store()
 		if err != nil {
@@ -906,24 +992,32 @@ func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput)
 		}
 		record := &evsQueueRecord{
 			Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindDeposit, RepoId: repo.repoId,
-			Body: body, Deposit: input.request, EffectKey: input.args.EffectKey, MadeMs: self.client.clock.Now().UnixMilli(),
-			Filling: true, State: EvsQueueWaiting,
+			Body: body, EffectKey: input.args.EffectKey, MadeMs: self.client.clock.Now().UnixMilli(),
+			Filling: true, State: EvsQueueWaiting, Source: &input.source,
 		}
-		self.noteHolderWithLock(record, input.offline)
-		return self.stageWithLock(store, record, func() error {
+		foreground := input.online
+		if self.pendingBySource[input.source] != 0 {
+			foreground = nil
+		}
+		self.noteHolderWithLock(record, nil)
+		return self.stageWithLock(store, record, foreground, func() error {
 			return self.keepContentChunks(repo.repoId, queueId, input.body, body)
 		})
 	}()
 	if err != nil || queued == nil {
 		return nil, err
 	}
-	self.wakeDelivery()
-	self.changed()
+	if input.online == nil || input.online.record == nil {
+		self.wakeDelivery()
+		self.changed()
+	}
 	return &EvsDepositResult{Queued: queued}, nil
 }
 
 // Publishes a waiting record once its content is durable. The filling record names every chunk before any is written.
-func (self *evsQueue) stageWithLock(store SidecarStore, record *evsQueueRecord, keep func() error) (*EvsQueued, error) {
+func (self *evsQueue) stageWithLock(
+	store SidecarStore, record *evsQueueRecord, online *evsQueueOnline, keep func() error,
+) (*EvsQueued, error) {
 	err := self.writeRecord(store, record)
 	if err == nil && keep != nil {
 		err = keep()
@@ -933,11 +1027,11 @@ func (self *evsQueue) stageWithLock(store SidecarStore, record *evsQueueRecord, 
 		self.wakeDelivery()
 		return nil, errors.Join(err, self.removeWaitingWithLock(store, record))
 	}
-	return self.publishWithLock(store, record)
+	return self.publishWithLock(store, record, online)
 }
 
 // Commits a staged change and returns the answer for its caller once its content is durable.
-func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord) (*EvsQueued, error) {
+func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord, online *evsQueueOnline) (*EvsQueued, error) {
 	record.Filling = false
 	if err := self.writeRecord(store, record); err != nil {
 		self.loaded = false
@@ -949,6 +1043,17 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 		self.loaded = false
 		self.client.log.Warningf("[evs]the write queue's index of change %s: %v", record.QueueId, err)
 	}
+	if record.Source != nil {
+		self.pendingBySource[*record.Source] += 1
+	}
+	if online != nil {
+		if self.foreground == nil {
+			self.foreground = map[Id]bool{}
+		}
+		self.foreground[record.QueueId] = true
+		online.record = record
+		return &EvsQueued{QueueId: record.QueueId}, nil
+	}
 	count := self.waitingCount.Add(1)
 	return &EvsQueued{QueueId: record.QueueId, Count: int(count)}, nil
 }
@@ -956,9 +1061,14 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 // The holder a record waits for: the refusal's, else the one the queue last heard, else the store's.
 func (self *evsQueue) noteHolderWithLock(record *evsQueueRecord, offline *EvsHolderOfflineError) {
 	switch {
-	case offline != nil:
+	case offline != nil && (record.Source == nil || offline.HolderId == record.Source.HolderId):
 		holderId := offline.HolderId
 		self.holderId, self.holder = &holderId, offline.Holder
+	case record.Source != nil:
+		holderId := record.Source.HolderId
+		if self.holderId == nil || *self.holderId != holderId {
+			self.holderId, self.holder = &holderId, ""
+		}
 	case self.holderId == nil:
 		if holderId, ok := self.client.cacheHolder(); ok {
 			self.holderId = &holderId
@@ -970,58 +1080,41 @@ func (self *evsQueue) noteHolderWithLock(record *evsQueueRecord, offline *EvsHol
 	}
 }
 
-// The newest version of a path this device knows (the file header's base row): its read record's entry version, or
-// the version its own last write landed at where that is newer, 0 where that write removed it; nil where it knows
-// neither, or the ref's id cannot be had away from the holder.
-func (self *evsQueue) knownVersion(ctx context.Context, repo *EvsRepo, refName []byte, path string, note *evsQueuePathNote) *uint64 {
+// The latest verified read from this store, or the last write noted for this store where that is newer.
+func (self *evsQueue) knownVersion(
+	ctx context.Context, repo *EvsRepo, refName []byte, path string, source evsCacheStoreRef, note *evsQueuePathNote,
+) *uint64 {
 	var known *uint64
 	if refId, err := repo.resolveRefId(ctx, refName, nil); err == nil {
 		if record, ok, err := self.client.pins.ReadRecord(repo.repoId, refId, path); err == nil && ok && record.EntryVersion != 0 {
-			version := record.EntryVersion
-			known = &version
+			if self.readBaseMatchesStore(repo.repoId, refId, path, record, source) {
+				version := record.EntryVersion
+				known = &version
+			}
 		}
 	}
 	if note.Written != nil && (known == nil || *known < *note.Written) {
 		version := *note.Written
 		if note.WrittenRemoved {
-			// read back as absent: a removal's version is the one it removed past
 			version = 0
 		}
-		known = &version
+		return &version
 	}
 	return known
 }
 
-// Notes the version this device's own write of a path landed at, so a later write queued away from the holder is held
-// to it (the file header's base row): each committed write's, online or delivered. A failure only logs.
-func (self *evsQueue) noteWritten(repoId Id, refName []byte, path string, version uint64, removed bool) {
-	err := func() error {
-		self.lock.Lock()
-		defer self.lock.Unlock()
-		if err := self.loadWithLock(); err != nil {
-			return err
-		}
-		store, err := self.store()
-		if err != nil {
-			return err
-		}
-		if err := self.keyWithLock(store); err != nil {
-			return err
-		}
-		name := self.pathName(repoId, refName, path)
-		note, err := self.pathNote(store, name)
-		if err != nil {
-			return err
-		}
-		if note.Written != nil && version < *note.Written {
-			return nil
-		}
-		note.Written, note.WrittenRemoved = &version, removed
-		return self.writePathNote(store, name, note)
-	}()
-	if err != nil {
-		self.client.log.Warningf("[evs]the write queue's note of a write of repo %s: %v", repoId, err)
+func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record *EvsReadRecord, source evsCacheStoreRef) bool {
+	cache := self.client.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
+		return false
 	}
+	pathKey := cache.pathKeyOf(repoId, refId, path)
+	name := cache.versionName(pathKey, record.EntryVersion)
+	cached, err := cache.versionRecordWithLock(repoId, name, cache.pathPage(pathKey))
+	return err == nil && cached != nil && cached.RefId == refId.String() && cached.Path == path &&
+		cached.Version == record.EntryVersion && cached.CommitVersion == record.CommitVersion && cached.Store == source
 }
 
 func (self *evsQueue) chunkByteCount() int64 {
@@ -1105,6 +1198,9 @@ func (self *evsQueue) dropContent(record *evsQueueRecord) error {
 // Removes a waiting record after its cache chunks have been removed, so cleanup can be retried after a failure.
 func (self *evsQueue) removeWaitingWithLock(store SidecarStore, record *evsQueueRecord) error {
 	if err := self.dropContent(record); err != nil {
+		return err
+	}
+	if err := self.dropFileRequests(store, record.QueueId); err != nil {
 		return err
 	}
 	return store.Remove(evsQueueWaitingName(record.Seq))
@@ -1211,25 +1307,41 @@ func (self *evsQueue) contentBlob(repoId Id, queueId Id, content *evsQueueConten
 	return blob, nil
 }
 
-// The oldest waiting change, nil where none waits.
-func (self *evsQueue) oldest() (*evsQueueRecord, error) {
+// The oldest record for the selected source. Other stores' records remain visible in status.
+func (self *evsQueue) oldest(source *evsCacheStoreRef) (*evsQueueRecord, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if err := self.loadWithLock(); err != nil {
 		return nil, err
 	}
-	if self.waitingCount.Load() == 0 {
+	if self.waitingCount.Load() == 0 && len(self.foreground) == 0 {
 		return nil, nil
+	}
+	if source != nil && self.pendingBySource[*source] == 0 {
+		return nil, errEvsQueueStoreChanged
 	}
 	store, err := self.store()
 	if err != nil {
 		return nil, err
 	}
 	entries, err := store.List(evsQueueWaitingPrefix)
-	if err != nil || len(entries) == 0 {
+	if err != nil {
 		return nil, err
 	}
-	return self.readRecord(store, entries[0].Name)
+	for _, entry := range entries {
+		record, err := self.readRecord(store, entry.Name)
+		if err != nil {
+			return nil, err
+		}
+		if source != nil && (record.Source == nil || *record.Source != *source) {
+			continue
+		}
+		if self.foreground[record.QueueId] {
+			return nil, errEvsQueueOnline
+		}
+		return record, nil
+	}
+	return nil, nil
 }
 
 // Keeps a waiting record as it now stands: what delivery writes before each POST, and its failures.
@@ -1249,11 +1361,15 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
+		foreground := self.foreground[record.QueueId]
+		delete(self.foreground, record.QueueId)
 		store, err := self.store()
 		if err != nil {
+			self.loaded = false
 			return err
 		}
 		record.Attempts = nil
+		record.Deposit = nil
 		record.EndedMs = self.client.clock.Now().UnixMilli()
 		if err := self.writeRecord(store, record); err != nil {
 			self.loaded = false
@@ -1263,7 +1379,15 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 			self.loaded = false
 			return err
 		}
-		self.waitingCount.Add(-1)
+		if !foreground {
+			self.waitingCount.Add(-1)
+		}
+		if record.Source != nil {
+			self.pendingBySource[*record.Source] -= 1
+			if self.pendingBySource[*record.Source] == 0 {
+				delete(self.pendingBySource, *record.Source)
+			}
+		}
 		switch record.State {
 		case EvsQueueConflict:
 			self.conflicts += 1
@@ -1272,6 +1396,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		}
 		return nil
 	}()
+	self.wakeDelivery()
 	if err != nil {
 		return err
 	}
@@ -1282,7 +1407,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 // Finishes a durable outcome. The waiting record is removed last so restart can repeat unfinished cleanup.
 func (self *evsQueue) finishWithLock(store SidecarStore, record *evsQueueRecord) error {
 	for i, write := range record.Writes {
-		name := self.pathName(record.RepoId, record.RefName, write.Path)
+		name := self.pathName(record.Source, record.RepoId, record.RefName, write.Path)
 		note, err := self.pathNote(store, name)
 		if err != nil {
 			return err
@@ -1564,7 +1689,7 @@ func (self *EvsClient) QueueWaiting(check bool) ([]*EvsQueueEntry, error) {
 			if err != nil {
 				return nil, err
 			}
-			if !record.Filling {
+			if !record.Filling && !queue.foreground[record.QueueId] {
 				records = append(records, record)
 			}
 		}

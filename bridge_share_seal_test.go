@@ -54,7 +54,7 @@ func TestBridgeShareSealRoundTripsEachLabel(t *testing.T) {
 	for label, body := range map[BridgeShareLabel]proto.Message{
 		BridgeShareLabelTargets:   testBridgeShareTargets(24, 32),
 		BridgeShareLabelAliases:   &bridge.BridgeShareAliases{Aliases: []*bridge.BridgeShareAlias{{Index: 0, AliasHostBits: 0x8000, Length: 24}}},
-		BridgeShareLabelShareKey:  &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeyByteCount)},
+		BridgeShareLabelShareKey:  &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)},
 		BridgeShareLabelShortfall: &bridge.BridgeShareShortfall{Index: 2, Length: 18, FreeAddressCount: 900, LargestFreeLength: 23},
 	} {
 		accepting := y
@@ -200,7 +200,7 @@ func testBridgeShareVectorInputs() []struct {
 	}{
 		{label: BridgeShareLabelTargets, body: testBridgeShareTargets(24, 32)},
 		{label: BridgeShareLabelAliases, body: &bridge.BridgeShareAliases{Aliases: []*bridge.BridgeShareAlias{{Index: 0, AliasHostBits: 0x8000, Length: 24}, {Index: 1, AliasHostBits: 0x8101, Length: 32}}}},
-		{label: BridgeShareLabelShareKey, body: &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeyByteCount)}},
+		{label: BridgeShareLabelShareKey, body: &bridge.BridgeShareKeyBody{SharePublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)}},
 		{label: BridgeShareLabelShortfall, body: &bridge.BridgeShareShortfall{Index: 2, Length: 18, FreeAddressCount: 900, LargestFreeLength: 23}},
 	}
 }

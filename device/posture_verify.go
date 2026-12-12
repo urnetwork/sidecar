@@ -46,6 +46,9 @@ const (
 	postureDigestByteCount = sha256.Size
 )
 
+// A row's identity_alg: the double key's, the one value (§7.9; owner decision 821).
+const postureIdentityAlg = "mldsa65-ed25519"
+
 // ProjectionRows' fields (auth.proto) and AclRows' has_document (acl.proto, §8.8).
 const (
 	postureRowsFieldMembers       protowire.Number = 1
@@ -89,7 +92,7 @@ func newPostureSidecarRow(row *bridge.SidecarRow) (*postureSidecarRow, bool) {
 	if len(row.GetSidecarId()) != postureIdByteCount || len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
 		return nil, false
 	}
-	if alg := row.GetIdentityAlg(); alg != "" && alg != "ed25519" {
+	if row.GetIdentityAlg() != postureIdentityAlg {
 		return nil, false
 	}
 	facts := &postureSidecarRow{
@@ -705,19 +708,21 @@ func (self *postureStatement) rowIds() [][postureIdByteCount]byte {
 	return ids
 }
 
-// Whether this is a Signed SidecarRevoke of sidecarId, signed by sidecarId, for networkId, verifying under
-// identityPublicKey: the sidecar's own sign-out, the one input that wipes a posture (plan-SDK-pending-sidecar-id).
+// Whether this is a Signed SidecarRevoke of sidecarId, signed by sidecarId, for networkId, verifying under the key it
+// carries in Signed.public_key once that key's bridge.SigningKeyHash is identityKeySha256 (D-TEAM-44; QD-1732): the
+// sidecar's own sign-out, the one input that wipes a posture (plan-SDK-pending-sidecar-id).
 // Another sidecar's sign-out, or an admin's revocation of this one, is not.
-func (self *postureStatement) ownSignOut(networkId []byte, sidecarId []byte, identityPublicKey []byte) bool {
-	if self.sidecarRevoke == nil || len(sidecarId) != postureIdByteCount || len(identityPublicKey) != bridge.SigningPublicKeyByteCount {
+func (self *postureStatement) ownSignOut(networkId []byte, sidecarId []byte, identityKeySha256 []byte) bool {
+	if self.sidecarRevoke == nil || len(sidecarId) != postureIdByteCount || len(identityKeySha256) != bridge.SigningKeyHashSize {
 		return false
 	}
 	if !bytes.Equal(self.sidecarRevoke.GetSidecarId(), sidecarId) || !bytes.Equal(self.signerId[:], sidecarId) ||
 		!bytes.Equal(self.header.GetNetworkId(), networkId) {
 		return false
 	}
-	return bridge.VerifySigned(self.signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
-		bridge.SignedKeyAlgSigning, identityPublicKey) == nil
+	_, err := bridge.VerifySignedByHash(self.signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		bridge.SignedKeyAlgSigning, identityKeySha256)
+	return err == nil
 }
 
 // A Suspend signer's class (§8.8): owner or sponsor below admin.

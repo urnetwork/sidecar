@@ -30,11 +30,14 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The type of each envelope in envelopes, in order.
+// The type of each message in envelopes, in order: a chunked message once, at its first chunk, as a Hello under the
+// double-signed binding goes in two (§6.5; owner decision 821).
 func testEnvelopeTypes(envelopes []*protocol.Envelope) []string {
 	types := []string{}
 	for _, envelope := range envelopes {
-		types = append(types, protocol.MessageType(envelope.Type).String())
+		if envelope.GetChunk().GetIndex() == 0 {
+			types = append(types, protocol.MessageType(envelope.Type).String())
+		}
 	}
 	return types
 }
