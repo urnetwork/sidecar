@@ -104,6 +104,7 @@ barrier bridge_listeners.close.after device/bridge_listeners.go
 barrier bridge_listeners.close.before device/bridge_listeners.go
 barrier bridge_listeners.swap.after device/bridge_listeners.go
 barrier bridge_listeners.swap.before device/bridge_listeners.go
+barrier bridge_local_reach.resolve.before device/bridge_state.go
 barrier bridge_pin.write device/bridge_pin.go
 barrier bridge_pin_entry.mark_down.after device/bridge_pin_entry.go
 barrier bridge_pin_entry.mark_down.before device/bridge_pin_entry.go
@@ -650,6 +651,8 @@ barrier identity.recover.file.after identity_recover.go
 barrier identity.recover.file.before identity_recover.go
 barrier identity.recovery_bind.after identity_recovery_bind.go
 barrier identity.recovery_bind.before identity_recovery_bind.go
+barrier identity.remove_api.post.after identity_remove_api.go
+barrier identity.remove_api.post.before identity_remove_api.go
 barrier identity.revoke.cosign.after identity_revoke_cosign.go
 barrier identity.revoke.cosign.before identity_revoke_cosign.go
 barrier identity.revoke.effects.after identity_revoke_device.go
@@ -951,10 +954,8 @@ barrier rpc.hello_catch_up.after rpc_admission.go
 barrier rpc.hello_catch_up.before rpc_admission.go
 barrier rpc.hello_pin.after rpc_admission.go
 barrier rpc.hello_pin.after rpc_pins.go
-barrier rpc.hello_pin.after rpc_restricted.go
 barrier rpc.hello_pin.before rpc_admission.go
 barrier rpc.hello_pin.before rpc_pins.go
-barrier rpc.hello_pin.before rpc_restricted.go
 barrier rpc.hello_result.after rpc_hello.go
 barrier rpc.hello_result.before rpc_hello.go
 barrier rpc.peer_take.before rpc_peer.go
