@@ -56,14 +56,14 @@ func (self *testRecordWriter) sign(purpose string, signedType bridge.SignedType,
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecartest.SigningKeyOf(self.key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
 
 // The writer's identity public key.
 func (self *testRecordWriter) publicKey() []byte {
-	return self.key.Public().(ed25519.PublicKey)
+	return sidecartest.IdentityPublicKeyOf(self.key)
 }
 
 // A process's life: a chain store opened on what the store holds now.

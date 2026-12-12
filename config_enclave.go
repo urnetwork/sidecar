@@ -165,7 +165,10 @@ func (self *ConfigState) checkEnclaveAdmission(statement *configStatement, admit
 	if !ok {
 		return ConfigSigner{}, fmt.Errorf("%w: an admission under a claimed enclave tag that names no tag:enclave", ErrConfigRule)
 	}
-	known := configKnownCapabilities | configCapabilityEnclave
+	// bit 4, persistent_disk, rides beside either shape under this feature's hold (Enclave admissions; owner decisions
+	// 816, 817), and nowhere else (config_admit.go)
+	known := configKnownCapabilities | configCapabilityEnclave | configCapabilityPersistentDisk
+	shape := admit.GetCapabilities() &^ configCapabilityPersistentDisk
 	switch {
 	case admission.ephemeral:
 		return ConfigSigner{}, fmt.Errorf("%w: an enclave's incarnation is never ephemeral", ErrConfigRule)
@@ -173,10 +176,10 @@ func (self *ConfigState) checkEnclaveAdmission(statement *configStatement, admit
 		return ConfigSigner{}, fmt.Errorf("%w: an enclave's admission needs a not_after to come", ErrConfigRule)
 	case admit.GetCapabilities()&^known != 0:
 		return ConfigSigner{}, fmt.Errorf("%w: unknown capability bits %#x", ErrConfigRule, admit.GetCapabilities()&^known)
-	case enclave.Agents && admit.GetCapabilities() != configCapabilityEnclave:
+	case enclave.Agents && shape != configCapabilityEnclave:
 		return ConfigSigner{}, fmt.Errorf("%w: an agents' enclave carries bit 3 alone, never read_only or invited", ErrConfigRule)
-	case !enclave.Agents && admit.GetCapabilities() != 0:
-		return ConfigSigner{}, fmt.Errorf("%w: the indexer enclave's admission carries no capability bit", ErrConfigRule)
+	case !enclave.Agents && shape != 0:
+		return ConfigSigner{}, fmt.Errorf("%w: the indexer enclave's admission carries no capability bit but bit 4", ErrConfigRule)
 	}
 	acl, err := self.Acl()
 	if err != nil {
@@ -388,6 +391,9 @@ func configCheckEnclaveIndexerSet(state *ConfigState, statement *configStatement
 		return fmt.Errorf("%w: an enclave is designated at network scope alone", ErrConfigRule)
 	case !designation.GetRetire() && len(designation.GetSealedServices()) == 0:
 		return fmt.Errorf("%w: a designation of no service", ErrConfigRule)
+	case designation.GetStore():
+		// IndexerSet.store by enclave_id: its incarnations' bit-4 check is not built, so it is refused (config_indexer.go)
+		return fmt.Errorf("%w: a store designation names the indexer enclave's admission, never its enclave_id", ErrConfigRule)
 	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
 		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
 	}

@@ -22,9 +22,11 @@ import (
 // keeps no root key of its own. NewSidecar (sidecar_new_connect.go on connect legs) sets what is set
 // once, and the run loop (sidecar_core.go) alone starts and ends the client generations.
 type Sidecar struct {
-	host     SidecarHost
-	settings *SidecarSettings
-	log      Logger
+	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
+	restrictedSessions atomic.Bool
+	host               SidecarHost
+	settings           *SidecarSettings
+	log                Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
@@ -91,6 +93,8 @@ type Sidecar struct {
 	revokePlans sidecarRevokePlans
 	// The k > 1 revocations this device proposed, watched for their completing cosign (identity_revoke_device.go).
 	revokeWatches sidecarRevokeWatches
+	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
+	apiRemovalRetry sidecarApiRemovalRetry
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
@@ -105,6 +109,7 @@ type Sidecar struct {
 	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
 	memberReplicaLock sync.Mutex
 	memberReplica     interface{ Close() }
+	memberReplicaWake chan struct{}
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.
 	mail atomic.Value
 	// What an executed drop reaches beside the mirror and the index cache (state_drop_apply.go). Held as any, as search

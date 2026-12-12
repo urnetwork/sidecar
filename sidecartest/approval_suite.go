@@ -191,11 +191,11 @@ type ApprovalWorldDevice struct {
 }
 
 // The identity key's public half.
-func (self *ApprovalWorldDevice) identityKey() ed25519.PublicKey {
+func (self *ApprovalWorldDevice) identityKey() []byte {
 	if self.Key == nil {
 		return self.PublicKey
 	}
-	return self.Key.Public().(ed25519.PublicKey)
+	return IdentityPublicKeyOf(self.Key)
 }
 
 // A device from a fixed seed, so a world repeats.
@@ -632,7 +632,6 @@ func (self *ApprovalWorld) open(ctx context.Context, instance string) (any, erro
 		States: func() (sidecar.ApprovalStates, error) {
 			return self.State(), nil
 		},
-		Counter:  NewFakePresenceCounter(),
 		Clock:    clock,
 		Settings: settings,
 	}

@@ -68,14 +68,18 @@ type SocketTicketKey struct {
 }
 
 // Holds §9.6's rules on a ticket's own fields, which both ends apply: every id is whole, and exactly one
-// of name and name_token says what is dialed. A plaintext name is an edge name, tls/, smtp/ or ur/, in
-// canonical form (D-SOCK-13), and only the first segment decides that: which ports and hosts a
-// namespace takes is §9.4's to refuse at registration and Find, so a later port needs no ticket change.
+// of name and name_token says what is dialed. A plaintext name is an edge name, tls/, smtp/ or ur/, or
+// evs/store (D-SOCK-17), in canonical form (D-SOCK-13), and only the first segment decides an edge name's
+// namespace: which ports and hosts a namespace takes is §9.4's to refuse at registration and Find, so a later
+// port needs no ticket change.
 //
 // dialer_sidecar_id is a whole id or none, and only a ur/ ticket carries one (QD-989, owner decision 560):
 // the service names the dialer's sidecar there alone, for a ur/ listener to read its subject from, while
-// tls/, smtp/, blinded and edge tickets name none. A ur/ ticket with none is well formed, and what its
-// subject then is, none, is its listener's to refuse.
+// tls/, smtp/, evs/store, blinded and edge tickets name none. A ur/ ticket with none is well formed, and what
+// its subject then is, none, is its listener's to refuse.
+//
+// direct_only marks an evs/store ticket alone (storage-plan-spent-direct-path, QD-1573): Find marks a spent
+// network's, whose device still reaches its store's holder, on a direct path alone (§20.6).
 func checkSocketTicket(ticket *protocol.SocketTicket) error {
 	if ticket == nil {
 		return fmt.Errorf("%w: no ticket", ErrSocketTicketMalformed)
@@ -105,6 +109,9 @@ func checkSocketTicket(ticket *protocol.SocketTicket) error {
 	if name != "" && len(nameToken) != 0 {
 		return fmt.Errorf("%w: both a name and a token path", ErrSocketTicketMalformed)
 	}
+	if ticket.GetDirectOnly() && name != SocketStoreName {
+		return fmt.Errorf("%w: a direct-only ticket outside evs/store", ErrSocketTicketMalformed)
+	}
 	if name == "" {
 		segmentCount := len(nameToken) / socketTokenByteCount
 		if len(nameToken)%socketTokenByteCount != 0 || segmentCount < 1 || socketNameMaxSegmentCount < segmentCount {
@@ -127,8 +134,17 @@ func checkSocketTicket(ticket *protocol.SocketTicket) error {
 			return fmt.Errorf("%w: a dialer sidecar outside ur/", ErrSocketTicketMalformed)
 		}
 		return nil
+	case SocketNamespaceStore:
+		// evs/store, the store socket's one name, in the clear (D-SOCK-17)
+		if name != SocketStoreName {
+			return fmt.Errorf("%w: an evs/ name other than evs/store", ErrSocketTicketMalformed)
+		}
+		if len(dialerSidecarId) != 0 {
+			return fmt.Errorf("%w: a dialer sidecar outside ur/", ErrSocketTicketMalformed)
+		}
+		return nil
 	}
-	return fmt.Errorf("%w: a plaintext name outside the edge namespaces", ErrSocketTicketMalformed)
+	return fmt.Errorf("%w: a plaintext name outside the edge namespaces and evs/store", ErrSocketTicketMalformed)
 }
 
 // What StreamOpen.ticket carries once marshaled, for a key the service holds under keyId. Signs exactly

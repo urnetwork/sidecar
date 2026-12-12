@@ -30,11 +30,17 @@ import (
 type agentsMergeTest struct {
 	t             *testing.T
 	world         *testAgentCardsWorld
+	sourceWorld   *testAgentCardsWorld
 	settings      *SkillSettings
 	sourceId      Id
 	destinationId Id
 	labels        *agentsMergeTestLabels
 	targets       map[Id]Id
+}
+
+// The repo ID used by the fake reader and writer.
+func (self *testAgentsRepoAs) RepoId() Id {
+	return self.repo.repoId
 }
 
 // The engine's join step as a test stands it in: each label the merge asks for, filed in the world's log.
@@ -57,17 +63,18 @@ func (self *agentsMergeTestLabels) Label(ctx context.Context, label *AgentsMerge
 	return nil
 }
 
-// Two empty agents repos in a fresh world, the destination the member's agents repo its readers read.
+// Two empty agents repos with independently configured standing singletons.
 func newAgentsMergeTest(t *testing.T) *agentsMergeTest {
 	t.Helper()
 	world := newTestAgentCardsWorld(t)
+	sourceWorld := newTestAgentCardsWorld(t)
 	test := &agentsMergeTest{
-		t: t, world: world, settings: world.settings, sourceId: testConfigId("island agents"),
+		t: t, world: world, sourceWorld: sourceWorld, settings: world.settings, sourceId: testConfigId("island agents"),
 		destinationId: testConfigId("network agents"), labels: &agentsMergeTestLabels{world: world},
 	}
 	world.repo(test.sourceId)
 	world.repo(test.destinationId)
-	// the destination is the member's agents repo its readers read
+	sourceWorld.agentsRepos[sourceWorld.member] = test.sourceId
 	world.agentsRepos[world.member] = test.destinationId
 	return test
 }
@@ -93,10 +100,11 @@ func (self *agentsMergeTest) card(name AgentName, agentId Id, sidecarId Id, pare
 }
 
 // The person's me card.
-func (self *agentsMergeTest) meCard() []byte {
+func (self *agentsMergeTest) meCard(repoId Id) []byte {
 	self.t.Helper()
 	encoded, err := EncodeAgentCard(&AgentCard{
-		Name: AgentNameMe, MemberId: self.world.member, Harness: "ur-harness 1.0", Started: self.world.now(),
+		Name: AgentNameMe, MemberId: self.world.member, AgentRepo: repoId,
+		Harness: "ur-harness 1.0", Started: self.world.now(),
 	}, self.settings)
 	if err != nil {
 		self.t.Fatal(err)
@@ -157,11 +165,14 @@ func (self *agentsMergeTest) mergeWith(args *AgentsMergeArgs) (*StorageMergeResu
 	if args.Clock == nil {
 		args.Clock = world.clock
 	}
+	destinationAuthority := &testAgentsAuthority{world: world}
+	sourceAuthority := &testAgentsAuthority{world: self.sourceWorld}
 	run, err := NewAgentsMerge(args).over(&StorageMergeArgs{
 		MigrationId: testConfigId("agents migration"), Kind: protocol.RepoKind_REPO_KIND_AGENTS, Targets: self.targets,
 		SourceLabel: "Pixel", Store: newTestAgentsStore(), Settings: DefaultStorageMergeSettings(),
 	}, &testAgentsRepoAs{repo: world.repo(self.sourceId), signer: world.laptop},
-		&testAgentsRepoAs{repo: world.repo(self.destinationId), signer: world.laptop}, world.laptop, &testAgentsAuthority{world: world})
+		&testAgentsRepoAs{repo: world.repo(self.destinationId), signer: world.laptop},
+		world.laptop, sourceAuthority, destinationAuthority)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +256,7 @@ func TestAgentsMergeTakesTheUnionAndSuffixesATakenName(t *testing.T) {
 	laptop, phone := world.laptop, world.phone
 	ana, bob, dee := testConfigId("ana on the island"), testConfigId("bob on the island"), testConfigId("dee")
 	otherAna, thirdAna := testConfigId("ana on the network store"), testConfigId("a third ana")
-	anaRepo, bobRepo := testConfigId("ana's repo"), testConfigId("bob's repo")
+	anaRepo, bobRepo, meRepo := testConfigId("ana's repo"), testConfigId("bob's repo"), testConfigId("the me repo")
 	status, summary := test.status(AgentStateWorking, "running the migration's tests"), test.summary("ana's summary")
 	test.put(test.sourceId, laptop, AgentCardPath("ana"), test.card("ana", ana, laptop, "", anaRepo), false, &ana)
 	test.put(test.sourceId, laptop, "status/ana.json", status, false, &ana)
@@ -253,7 +264,7 @@ func TestAgentsMergeTakesTheUnionAndSuffixesATakenName(t *testing.T) {
 	test.put(test.sourceId, laptop, AgentCardPath("bob"), test.card("bob", bob, laptop, "ana", bobRepo), false, &bob)
 	test.put(test.sourceId, laptop, AgentCardPath("dee"), test.card("dee", dee, laptop, "", Id{}), false, &dee)
 	test.put(test.sourceId, laptop, "summary/dee.md", test.summary("dee's summary, the island's"), false, &dee)
-	test.put(test.sourceId, phone, AgentCardPath(AgentNameMe), test.meCard(), false, nil)
+	test.put(test.sourceId, phone, AgentCardPath(AgentNameMe), test.meCard(meRepo), false, nil)
 	thread, err := NewAgentThreadId()
 	if err != nil {
 		t.Fatal(err)
@@ -301,12 +312,19 @@ func TestAgentsMergeTakesTheUnionAndSuffixesATakenName(t *testing.T) {
 	if got := string(test.landed("summary/dee.md").data); !strings.Contains(got, "the network's") {
 		t.Errorf("dee's summary: %q", got)
 	}
-	if !bytes.Equal(test.landed("notes/plan.md").data, []byte("the plan")) || !test.landedCard(AgentNameMe).Person() {
-		t.Error("the note or the me card did not land")
+	if !bytes.Equal(test.landed("notes/plan.md").data, []byte("the plan")) {
+		t.Error("the note did not land")
+	}
+	if me := test.landedCard(AgentNameMe); !me.Person() || me.AgentRepo != meRepo {
+		t.Errorf("the me card: %+v", me)
 	}
 	wantLabels := []*AgentsMergeLabel{
 		{MigrationId: testConfigId("agents migration"), RepoId: anaRepo, Name: "ana-3", LabelMac: world.labelKey.Mac("ana-3")},
 		{MigrationId: testConfigId("agents migration"), RepoId: bobRepo, Name: "bob", LabelMac: world.labelKey.Mac("bob")},
+		{
+			MigrationId: testConfigId("agents migration"), RepoId: meRepo,
+			Name: AgentNameMe, LabelMac: world.labelKey.Mac(AgentNameMe),
+		},
 	}
 	if len(test.labels.asked) != len(wantLabels) {
 		t.Fatalf("labels asked: %+v", test.labels.asked)
@@ -385,15 +403,84 @@ func TestAgentsMergeRefusesAnotherSidecarsAgentBeforeItWrites(t *testing.T) {
 	}
 }
 
+// A card valid only in the source still counts when deciding whether this device can carry the whole repo.
+func TestAgentsMergeRefusesSourceOnlyCardsBeforeCopying(t *testing.T) {
+	test := newAgentsMergeTest(t)
+	world := test.world
+	delete(world.members, world.phone)
+	docs := testConfigId("docs on the island phone")
+	card := test.card("docs", docs, world.phone, "", Id{})
+	test.put(test.sourceId, world.phone, AgentCardPath("docs"), card, false, &docs)
+	test.put(test.sourceId, world.laptop, "notes/plan.md", []byte("the plan"), false, nil)
+	_, err := test.merge()
+	if !errors.Is(err, ErrStorageMergeRefused) || !strings.Contains(err.Error(), "docs") {
+		t.Fatalf("the merge: %v", err)
+	}
+	if test.pathCount() != 0 || len(test.labels.asked) != 0 {
+		t.Fatalf("a refused merge wrote %d paths and asked %d labels", test.pathCount(), len(test.labels.asked))
+	}
+}
+
+// A driver without the same source member cannot carry even a file outside the agents layout.
+func TestAgentsMergeRequiresTheSameMemberInBothStores(t *testing.T) {
+	test := newAgentsMergeTest(t)
+	world := test.world
+	test.sourceWorld.members[world.laptop] = world.otherMember
+	test.put(test.sourceId, world.laptop, "notes/plan.md", []byte("the plan"), false, nil)
+	if _, err := test.merge(); !errors.Is(err, ErrStorageMergeRefused) || test.pathCount() != 0 {
+		t.Fatalf("the merge wrote %d paths: %v", test.pathCount(), err)
+	}
+}
+
+// The driver and repo kind are insufficient without the standing singleton from each store's own log.
+func TestAgentsMergeRequiresTheStandingSingletonInBothStores(t *testing.T) {
+	for _, testCase := range []struct {
+		store   string
+		missing bool
+	}{
+		{store: "source"}, {store: "destination"},
+		{store: "source", missing: true}, {store: "destination", missing: true},
+	} {
+		name := testCase.store + " noncanonical"
+		if testCase.missing {
+			name = testCase.store + " missing"
+		}
+		t.Run(name, func(t *testing.T) {
+			test := newAgentsMergeTest(t)
+			world := test.world
+			config := world
+			if testCase.store == "source" {
+				config = test.sourceWorld
+			}
+			if testCase.missing {
+				delete(config.agentsRepos, world.member)
+			} else {
+				config.agentsRepos[world.member] = testConfigId("a different standing agents repo")
+			}
+			test.put(test.sourceId, world.laptop, "notes/plan.md", []byte("the plan"), false, nil)
+			_, err := test.merge()
+			if !errors.Is(err, ErrStorageMergeRefused) || !strings.Contains(err.Error(), "the "+testCase.store+" must") {
+				t.Fatalf("the merge: %v", err)
+			}
+			if test.pathCount() != 0 || len(test.labels.asked) != 0 {
+				t.Fatal("a refused merge changed files or labels")
+			}
+		})
+	}
+}
+
 // The default labels are the destination's log as it stands: a carried agent's repo whose label the log does not
 // hold refuses the merge before it writes, and once the log binds the repo, where it merged into another, to the
 // name the agent takes there, the card lands naming that repo.
 func TestAgentsMergeLabelsBindOnlyWhatTheDestinationsLogHolds(t *testing.T) {
 	test := newAgentsMergeTest(t)
 	world := test.world
+	source := test.sourceWorld
 	ana, otherAna := testConfigId("ana"), testConfigId("the network's ana")
 	anaRepo, mergedRepo := testConfigId("ana's repo"), testConfigId("the repo ana's merged into")
 	test.targets = map[Id]Id{anaRepo: mergedRepo}
+	source.agentRepos[mergedRepo] = world.member
+	source.agentRepoLabels[mergedRepo] = world.labelKey.Mac("ana-2")
 	test.put(test.sourceId, world.laptop, AgentCardPath("ana"), test.card("ana", ana, world.laptop, "", anaRepo), false, &ana)
 	test.put(test.destinationId, world.phone, AgentCardPath("ana"), test.card("ana", otherAna, world.phone, "", Id{}), false, &otherAna)
 	paths := test.pathCount()
@@ -519,6 +606,84 @@ func TestAgentsMergeCopiesReadNoMoreTrustedThanTheirSources(t *testing.T) {
 	list, err := world.client(laptop).List(world.ctx, &AgentListArgs{})
 	if err != nil || len(list.Agents) != 1 || list.Agents[0].Trusted {
 		t.Fatalf("fix as the destination's readers take it: %+v, %v", list, err)
+	}
+}
+
+// Consent in the destination cannot clean text its original writer was not trusted to write in the source.
+func TestAgentsMergeDoesNotBorrowDestinationTrust(t *testing.T) {
+	test := newAgentsMergeTest(t)
+	world := test.world
+	source := test.sourceWorld
+	source.consented[world.laptop] = false
+	source.members[world.phone] = world.otherMember
+	fix := testConfigId("fix")
+	cardPath := AgentCardPath("fix")
+	statusPath := agentStatusPath("fix")
+	summaryPath := AgentSummaryPath("fix")
+	test.put(test.sourceId, world.laptop, cardPath, test.card("fix", fix, world.laptop, "", Id{}), false, &fix)
+	test.put(test.sourceId, world.laptop, statusPath, test.status(AgentStateWorking, "testing"), false, &fix)
+	test.put(test.sourceId, world.laptop, summaryPath, test.summary("a summary"), false, &fix)
+	thread, err := NewAgentThreadId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, data := test.message(thread, 1, AgentMessageFrom{MemberId: world.member, Person: true}, "a message")
+	test.put(test.sourceId, world.laptop, message.Path(), data, false, nil)
+	notice := &AgentMessage{
+		Id:      AgentSupportNoticeId(AgentMessageSupportFrom, "100171", 1),
+		Thread:  AgentSupportThreadId(AgentMessageSupportFrom, "100171"),
+		Seq:     1,
+		From:    AgentMessageFrom{Support: true},
+		Kind:    AgentMessageKindSupport,
+		Created: world.now(),
+		Support: &AgentMessageSupport{
+			Product: AgentMessageSupportFrom, Entry: "100171", Seq: 1, Type: "note", Status: "in_progress",
+		},
+	}
+	noticeData, err := EncodeAgentMessage(notice, test.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.put(test.sourceId, world.phone, notice.Path(), noticeData, false, nil)
+	if _, err := test.merge(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{cardPath, statusPath, summaryPath, message.Path()} {
+		if !test.landed(path).tainted {
+			t.Errorf("%s landed untainted", path)
+		}
+	}
+	if test.holds(notice.Path()) {
+		t.Error("a support notice from another member in the source landed")
+	}
+}
+
+// An ordinary source path follows consented writers across a tagged rewrite, removal and recreation.
+func TestAgentsMergeOrdinaryPathsFollowConsentedSourceWriters(t *testing.T) {
+	test := newAgentsMergeTest(t)
+	world := test.world
+	const keptPath = "notes/plan.md"
+	const removedPath = "notes/retired.md"
+	const taggedPath = "notes/tagged.md"
+	kept := []byte("the member's plan")
+	tagged := []byte("tagged text")
+	test.put(test.sourceId, world.phone, keptPath, kept, false, nil)
+	test.put(test.sourceId, world.cloud, keptPath, tagged, false, nil)
+	test.put(test.sourceId, world.cloud, keptPath, nil, false, nil)
+	test.put(test.sourceId, world.cloud, keptPath, tagged, false, nil)
+	test.put(test.sourceId, world.phone, removedPath, []byte("a retired plan"), false, nil)
+	test.put(test.sourceId, world.phone, removedPath, nil, false, nil)
+	test.put(test.sourceId, world.cloud, removedPath, tagged, false, nil)
+	test.put(test.sourceId, world.cloud, taggedPath, tagged, false, nil)
+	result, err := test.merge()
+	if err != nil || result.Written != 1 {
+		t.Fatalf("the merge: %+v, %v", result, err)
+	}
+	if version := test.landed(keptPath); !bytes.Equal(version.data, kept) || !version.tainted {
+		t.Fatalf("the carried version: %+v", version)
+	}
+	if test.holds(removedPath) || test.holds(taggedPath) {
+		t.Fatal("the merge copied a removed or tagged-only file")
 	}
 }
 
@@ -719,6 +884,48 @@ func TestAgentsMergeRefusesInconsistentAgentRepoTargets(t *testing.T) {
 	}
 }
 
+// An existing card can join a same-agent source only when the moving repo will be reachable from that card.
+func TestAgentsMergeJoinedCardKeepsItsMovingRepoReachable(t *testing.T) {
+	test := newAgentsMergeTest(t)
+	world := test.world
+	ana := testConfigId("ana")
+	sourceRepo, destinationRepo := testConfigId("ana's source repo"), testConfigId("ana's destination repo")
+	cardPath := AgentCardPath("ana")
+	statusPath := agentStatusPath("ana")
+	test.put(test.sourceId, world.laptop, cardPath, test.card("ana", ana, world.laptop, "", sourceRepo), false, &ana)
+	test.put(test.destinationId, world.laptop, cardPath,
+		test.card("ana", ana, world.laptop, "", destinationRepo), false, &ana)
+	test.put(test.sourceId, world.laptop, statusPath, test.status(AgentStateWorking, "testing"), false, &ana)
+	requireRefusal := func(reason string) {
+		t.Helper()
+		if _, err := test.merge(); !errors.Is(err, ErrStorageMergeRefused) || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("the joined card: %v", err)
+		}
+		if test.pathCount() != 1 || len(test.labels.asked) != 0 {
+			t.Fatal("a refused join changed files or labels")
+		}
+	}
+	requireRefusal("would move away")
+	test.targets = map[Id]Id{sourceRepo: sourceRepo}
+	requireRefusal("would move away")
+	test.targets = map[Id]Id{sourceRepo: destinationRepo}
+	requireRefusal("does not bind")
+	world.agentRepos[destinationRepo] = world.otherMember
+	world.agentRepoLabels[destinationRepo] = world.labelKey.Mac("ana")
+	requireRefusal("does not bind")
+	world.agentRepos[destinationRepo] = world.member
+	world.agentRepoLabels[destinationRepo] = world.labelKey.Mac("other")
+	requireRefusal("does not bind")
+	world.agentRepoLabels[destinationRepo] = world.labelKey.Mac("ana")
+	result, err := test.merge()
+	if err != nil || result.Written != 1 || result.Kept != 1 || !test.holds(statusPath) {
+		t.Fatalf("joining a card with the mapped target: %+v, %v", result, err)
+	}
+	if card := test.landedCard("ana"); card.AgentRepo != destinationRepo {
+		t.Fatalf("the joined card references %s, wanted %s", card.AgentRepo, destinationRepo)
+	}
+}
+
 func TestAgentsMergeRefusesARacedCardWithADifferentRepo(t *testing.T) {
 	test := newAgentsMergeTest(t)
 	world := test.world
@@ -740,7 +947,7 @@ func TestAgentsMergeRefusesARacedCardWithADifferentRepo(t *testing.T) {
 }
 
 // The registry's merge for agents repos is this one, and run as the engine runs it over evs it holds every file to
-// its writer through the destination client's verified state, refusing where that client reads none; with the
+// its writer through its repo client's verified state, refusing where that client reads none; with the
 // judgments given, a card and a message cross two stand-in stores, the message's copy passing the inbox guard of an
 // agents repo, which refuses a write without the guard's grant.
 func TestAgentsMergeRunsFromTheRegistryOverEvs(t *testing.T) {
@@ -752,8 +959,13 @@ func TestAgentsMergeRunsFromTheRegistryOverEvs(t *testing.T) {
 	test.destination.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_AGENTS
 	driver := test.source.world.signer.sidecarId
 	agents := newTestAgentCardsWorld(t)
-	agents.members[driver] = agents.member
-	agents.consented[driver] = true
+	destinationAgents := newTestAgentCardsWorld(t)
+	for _, world := range []*testAgentCardsWorld{agents, destinationAgents} {
+		world.members[driver] = world.member
+		world.consented[driver] = true
+	}
+	agents.agentsRepos[agents.member] = test.args.Source.RepoId()
+	destinationAgents.agentsRepos[destinationAgents.member] = test.args.Destination.RepoId()
 	fix := testConfigId("fix")
 	card, err := EncodeAgentCard(&AgentCard{
 		Name: "fix", AgentId: fix, SidecarId: driver, Harness: "ur-harness 1.0", Model: "local-gemma", Started: agents.now(),
@@ -791,8 +1003,14 @@ func TestAgentsMergeRunsFromTheRegistryOverEvs(t *testing.T) {
 	if _, err := StorageMerges().Lookup(protocol.RepoKind_REPO_KIND_AGENTS)(t.Context(), test.args); !errors.Is(err, ErrStorageMergeRefused) || test.posted() != posted {
 		t.Fatalf("the registry's merge with no verified state: %v", err)
 	}
-	merge := NewAgentsMerge(&AgentsMergeArgs{Authority: func(ctx context.Context, merge *StorageMergeArgs) (AgentsAuthority, error) {
-		return &testAgentsAuthority{world: agents}, nil
+	checked := map[*EvsRepo]bool{}
+	authorities := map[*EvsRepo]AgentsAuthority{
+		test.args.Source:      &testAgentsAuthority{world: agents},
+		test.args.Destination: &testAgentsAuthority{world: destinationAgents},
+	}
+	merge := NewAgentsMerge(&AgentsMergeArgs{Authority: func(ctx context.Context, repo *EvsRepo) (AgentsAuthority, error) {
+		checked[repo] = true
+		return authorities[repo], nil
 	}})
 	result, err := merge.Merge(t.Context(), test.args)
 	if err != nil {
@@ -800,6 +1018,9 @@ func TestAgentsMergeRunsFromTheRegistryOverEvs(t *testing.T) {
 	}
 	if result.Written != 2 {
 		t.Fatalf("the merge: %+v", result)
+	}
+	if !checked[test.args.Source] || !checked[test.args.Destination] {
+		t.Fatal("the merge did not check each repo's authority")
 	}
 	// read back through a fresh client of the merging device, which an owner-bound repo's receipt gate passes as its
 	// writer, nothing the merge's client cached helping it: each copy this device's own clean push, as its source was
@@ -830,6 +1051,24 @@ func TestAgentsMergeRunsFromTheRegistryOverEvs(t *testing.T) {
 	again, err := merge.Merge(t.Context(), test.args)
 	if err != nil || again.Written != 0 || again.Kept != 2 {
 		t.Fatalf("a rerun: %+v, %v", again, err)
+	}
+	// EVS permits the source push. The agents path rule ignores it and alarms on the source repo.
+	test.write(test.source, "notes/ignored.md", []byte("not eligible to write an ordinary path"))
+	agents.consented[driver] = false
+	var alarms []SidecarEvent
+	test.args.Source.Client().args.Emit = func(event SidecarEvent) {
+		if event.Kind == SidecarEventRecordAlarm {
+			alarms = append(alarms, event)
+		}
+	}
+	again, err = merge.Merge(t.Context(), test.args)
+	if err != nil || again.Written != 0 || again.Kept != 2 {
+		t.Fatalf("a rerun with a disallowed source author: %+v, %v", again, err)
+	}
+	if len(alarms) != 1 || alarms[0].RecordAlarm != SidecarRecordAlarmPathRule ||
+		alarms[0].RepoId == nil || *alarms[0].RepoId != test.args.Source.RepoId() ||
+		alarms[0].SidecarId == nil || *alarms[0].SidecarId != driver || alarms[0].Path != "" {
+		t.Fatalf("the source path alarms: %+v", alarms)
 	}
 }
 

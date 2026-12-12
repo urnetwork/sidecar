@@ -12,6 +12,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -120,6 +121,32 @@ func TestStorageMigrateMergeFilesKeepsBothWhereBothChanged(t *testing.T) {
 	test.write(test.source, "notes/report.txt", []byte("the source's report, changed again"))
 	if _, err := storageMergeGeneral(t.Context(), test.args); !errors.Is(err, ErrStorageMergeRefused) {
 		t.Fatalf("a kept copy over another file: %v", err)
+	}
+}
+
+// Files with identical contents and differing modes survive a merge alongside one another.
+func TestStorageMigrateMergeFilesKeepsDifferingFileModes(t *testing.T) {
+	const filePath = "tool.sh"
+	const besidePath = "tool (Pixel).sh"
+	const script = "#!/bin/sh\n"
+	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	test.write(test.destination, filePath, []byte(script))
+	_, err := test.source.repo.Write(t.Context(), &EvsWriteArgs{
+		Path: filePath, Content: strings.NewReader(script), Size: int64(len(script)), Mode: EvsGitModeExecutable,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.destination.server.know(besidePath)
+	result, err := storageMergeGeneral(t.Context(), test.args)
+	if err != nil || result.Beside != 1 {
+		t.Fatalf("the merge: %+v, %v", result, err)
+	}
+	for file, mode := range map[string]uint32{filePath: EvsGitModeFile, besidePath: EvsGitModeExecutable} {
+		got, info, err := test.destination.read(t, file)
+		if err != nil || string(got) != script || info.Mode != mode {
+			t.Fatalf("%s reads %q with metadata %+v, %v; wanted %q and mode %o", file, got, info, err, script, mode)
+		}
 	}
 }
 

@@ -219,7 +219,7 @@ func (self *SearchRemoteServer) Handle(ctx context.Context, request *Subprotocol
 	}
 	// Check the authenticated Hello key against the same state that governs this page.
 	if key := request.Peer.IdentityPublicKey; len(key) != 0 {
-		if row := state.SidecarRow(requesterId); row == nil || !bytes.Equal(row.GetIdentityPublicKey(), key) {
+		if row := state.SidecarRow(requesterId); row == nil || !bytes.Equal(state.IdentityKey(requesterId), key) {
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAUTHENTICATED}
 		}
 	}

@@ -35,7 +35,7 @@ func (self *storageCluster) List(ctx context.Context, keyPrefix string, startAft
 	backend := self.backend
 	objects := []*BlobInfo{}
 	deadline := BlobRequestDeadline(ctx, backend.clock.Now(), backend.settings.RequestTimeout)
-	more, err := backend.list(ctx, keyPrefix, startAfter, limit, deadline, func(object *storageObject, key string) {
+	more, err := backend.list(ctx, keyPrefix, startAfter, limit, deadline, nil, func(object *storageObject, key string) {
 		info := object.header.info(key)
 		// a listing carries no metadata (host_blobs.go)
 		info.Metadata = nil
@@ -64,7 +64,7 @@ func (self *StorageBackend) ListObjects(ctx context.Context, after string, limit
 	}
 	objects := []*StorageObject{}
 	deadline := self.clock.Now().Add(self.settings.RequestTimeout)
-	more, err := self.list(ctx, "", after, limit, deadline, func(object *storageObject, key string) {
+	more, err := self.list(ctx, "", after, limit, deadline, nil, func(object *storageObject, key string) {
 		objects = append(objects, &StorageObject{
 			Key:       key,
 			ByteCount: object.header.bodyByteCount,
@@ -126,7 +126,7 @@ func (self *StorageBackend) countPage(ctx context.Context, counting *storageCoun
 	pageByteCount := int64(0)
 	fileCount := 0
 	lastKey := cursor
-	_, err = self.walk(ctx, "", "", cursor, func(key string, path string) (bool, error) {
+	_, err = self.walk(ctx, "", "", cursor, nil, func(key string, path string) (bool, error) {
 		if fileCount == self.settings.CountPageCount {
 			more = true
 			return false, nil
@@ -155,8 +155,8 @@ func (self *StorageBackend) countPage(ctx context.Context, counting *storageCoun
 }
 
 // The objects under keyPrefix after startAfter, at most limit of them, each opened for its header and closed, and
-// whether more follow.
-func (self *StorageBackend) list(ctx context.Context, keyPrefix string, startAfter string, limit int, deadline time.Time, visit func(object *storageObject, key string)) (bool, error) {
+// whether more follow. includeKey may skip a key or an entire directory, given its key prefix ending in '/'.
+func (self *StorageBackend) list(ctx context.Context, keyPrefix string, startAfter string, limit int, deadline time.Time, includeKey func(string) bool, visit func(object *storageObject, key string)) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -182,7 +182,7 @@ func (self *StorageBackend) list(ctx context.Context, keyPrefix string, startAft
 	}
 	count := 0
 	more := false
-	_, err = self.walk(ctx, directoryKey, namePrefix, startAfter, func(key string, path string) (bool, error) {
+	_, err = self.walk(ctx, directoryKey, namePrefix, startAfter, includeKey, func(key string, path string) (bool, error) {
 		if count == limit {
 			more = true
 			return false, nil
@@ -235,7 +235,10 @@ type storageWalkName struct {
 // Visits every object's key under directoryKey whose name there begins with namePrefix, after the key after, in key
 // order, with its path, until visit answers false or an error. Answers false once visit did. The caller holds the
 // list's lock.
-func (self *StorageBackend) walk(ctx context.Context, directoryKey string, namePrefix string, after string, visit func(key string, path string) (bool, error)) (bool, error) {
+func (self *StorageBackend) walk(ctx context.Context, directoryKey string, namePrefix string, after string, includeKey func(string) bool, visit func(key string, path string) (bool, error)) (bool, error) {
+	if includeKey != nil && !includeKey(directoryKey) {
+		return true, nil
+	}
 	last := ""
 	for {
 		if err := ctx.Err(); err != nil {
@@ -254,9 +257,9 @@ func (self *StorageBackend) walk(ctx context.Context, directoryKey string, nameP
 			var goOn bool
 			switch name.kind {
 			case StorageFileDirectory:
-				goOn, err = self.walk(ctx, key, "", after, visit)
+				goOn, err = self.walk(ctx, key, "", after, includeKey, visit)
 			case StorageFileRegular:
-				if !strings.Contains(key, "/") {
+				if !strings.Contains(key, "/") || (includeKey != nil && !includeKey(key)) {
 					// a file in the store's own directory, which holds no object
 					continue
 				}

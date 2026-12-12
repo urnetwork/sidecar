@@ -34,7 +34,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"errors"
@@ -191,12 +190,12 @@ type bridgeNetForwarderKeys struct {
 
 var _ sidecar.ForwarderKeys = (*bridgeNetForwarderKeys)(nil)
 
-func (self *bridgeNetForwarderKeys) Delegation() ([sha256.Size]byte, ed25519.PublicKey, bool) {
-	return [sha256.Size]byte(self.forwarding.DelegationId), self.forwarding.Key.Public().(ed25519.PublicKey), true
+func (self *bridgeNetForwarderKeys) Delegation() ([sha256.Size]byte, []byte, bool) {
+	return [sha256.Size]byte(self.forwarding.DelegationId), self.forwarding.Key.PublicKey(), true
 }
 
-func (self *bridgeNetForwarderKeys) Sign(message []byte) ([]byte, error) {
-	return SigningKeyOf(self.forwarding.Key).SignMessage(message), nil
+func (self *bridgeNetForwarderKeys) Sign(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error) {
+	return self.forwarding.Key.Sign(purpose, signedType, body)
 }
 
 func (self *bridgeNetForwarderKeys) ReaderKeys() ([]sidecar.ForwarderReaderKey, error) {
@@ -484,6 +483,10 @@ type BridgeNetAppHostSettings struct {
 	// Whether every compile is held at its admission from the start until ReleaseCompiles, so the posture the role
 	// restored is what it enforces until the schedule lets a compile run.
 	HoldCompiles bool
+	// Whether the Forwarder reads through a Community feed over its store, as an app's VPN component does
+	// (bridge_net_community.go): api's answers until SetLocalStore marks the network's log local_store, and then only
+	// what its sidecar role hands (RunCommunityRole).
+	Community bool
 }
 
 // What an app host holds beside BridgeNetHost's fields.
@@ -504,6 +507,8 @@ type bridgeNetAppHost struct {
 
 	stateLock sync.Mutex
 	forwarder *sidecar.Forwarder
+	// the feed the Forwarder reads through, nil without Community
+	community *sidecar.ForwarderCommunity
 	alarms    []BridgeNetForwarderAlarm
 	// moves at each alarm recorded
 	alarmCount *connect.MonitorValue[int]
@@ -624,7 +629,7 @@ func (self *BridgeNet) StartAppHost(hostDevice *BridgeNetDevice, settings *Bridg
 		NetworkId:           self.NetworkId().Bytes(),
 		GenesisSha256:       genesisChain[:],
 		SidecarId:           hostDevice.SidecarId().Bytes(),
-		IdentityPublicKey:   hostDevice.Device.PublicKey(),
+		IdentityKeySha256:   SigningKeyHashOf(hostDevice.Device.PublicKey()),
 		ForwardDelegationId: bytes.Clone(app.forwarding.DelegationId),
 	}
 	if err := host.startForwarder(nil); err != nil {
@@ -685,6 +690,15 @@ func (self *BridgeNetHost) startForwarder(restart *BridgeNetForwarderRestart) er
 	if wrap != nil {
 		projection = wrap(projection)
 	}
+	var heads sidecar.ConfigHeadReader = world.admission.heads
+	var gkm sidecar.ForwarderGkm = world.gkm
+	var community *sidecar.ForwarderCommunity
+	if app.settings.Community {
+		var err error
+		if community, projection, heads, gkm, err = self.communityReaders(projection, heads, gkm); err != nil {
+			return err
+		}
+	}
 	forwarder, err := sidecar.NewForwarder(self.ctx, &sidecar.ForwarderArgs{
 		NetworkId:     world.NetworkId(),
 		SidecarId:     self.Device.SidecarId(),
@@ -692,8 +706,9 @@ func (self *BridgeNetHost) startForwarder(restart *BridgeNetForwarderRestart) er
 		ConfigRepoId:  world.admission.ConfigRepoId(),
 		ConfigGroupId: world.gkm.groupId,
 		Projection:    projection,
-		Heads:         world.admission.heads,
-		Gkm:           world.gkm,
+		Heads:         heads,
+		Gkm:           gkm,
+		Community:     community,
 		Binding:       world.signedBinding,
 		Store:         app.forwarderStore,
 		Keys:          app.keys,
@@ -713,6 +728,7 @@ func (self *BridgeNetHost) startForwarder(restart *BridgeNetForwarderRestart) er
 	}
 	app.stateLock.Lock()
 	app.forwarder = forwarder
+	app.community = community
 	app.stateLock.Unlock()
 	return nil
 }
@@ -1014,6 +1030,15 @@ func NewBridgeNetLaggingProjection(api sidecar.ConfigProjectionReader, n uint64)
 // Serves through n from here on.
 func (self *BridgeNetLaggingProjection) SetThrough(n uint64) {
 	self.through.Store(n)
+}
+
+// api's GET /sidecar/signing-key/<hex hash>, which a lagging api answers as it did (sidecar.SigningKeyFetcher): the
+// wrapped projection's where it answers one, else none.
+func (self *BridgeNetLaggingProjection) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	if fetcher, ok := self.api.(sidecar.SigningKeyFetcher); ok {
+		return fetcher.GetSigningKey(ctx, keyHash)
+	}
+	return nil, sidecar.ErrSigningKeyUnknown
 }
 
 func (self *BridgeNetLaggingProjection) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {

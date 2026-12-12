@@ -71,7 +71,7 @@ func TestDaemonRegistersTheEventsMethod(t *testing.T) {
 	// the native host's list is status, events and storage's plain methods, each a method that signs nothing and
 	// carries no secret
 	if !slices.Equal(nativeHostRelayedMethods, []string{urMethodStatus, sidecar.DaemonMethodEvents,
-		sidecar.DaemonMethodStorageStatus, sidecar.DaemonMethodStorageCache}) {
+		sidecar.DaemonMethodStorageStatus, sidecar.DaemonMethodStorageCache, sidecar.DaemonMethodStoragePairings}) {
 		t.Errorf("the native host relays %v", nativeHostRelayedMethods)
 	}
 }

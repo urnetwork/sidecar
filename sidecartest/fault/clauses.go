@@ -127,4 +127,7 @@ var registeredClauses = []*ClauseRegistration{
 	RegisterClause("FS-116", "", "unfunded backlog takes only its share", Fs116UnfundedBacklogTakesOnlyItsShare),
 	RegisterClause("FS-116", "", "low prices converge and hold the bound", Fs116LowPricesConvergeAndHoldTheBound),
 	RegisterClause("FS-116", "", "allowance ramps back after a storm", Fs116AllowanceRampsBackAfterAStorm),
+
+	// an ERASE and a slot-keyed repo's slots on the local tier's holder H, beside the registered crashes (fs127.go)
+	RegisterClause("FS-127", "", "erase", Fs127Erase),
 }

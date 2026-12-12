@@ -1046,7 +1046,7 @@ func TestAclSuspendDropsTheDelegationsKey(t *testing.T) {
 	})
 	rows.Sidecars = append(rows.Sidecars, &bridge.SidecarRow{
 		SidecarId: agent.sidecarId.Bytes(), AdmissionSigners: [][]byte{delegationId}, AdmittedAt: net.n,
-		IdentityPublicKey: agent.publicKey(), IdentityAlg: configIdentityAlgEd25519, TagIds: [][]byte{tagId.Bytes()},
+		IdentityKeySha256: testSigningKeyHash(agent.publicKey()), IdentityAlg: configIdentityAlgDouble, TagIds: [][]byte{tagId.Bytes()},
 		Sponsor: net.ownerMemberId.Bytes(), DelegationId: delegationId, NotAfter: testConfigStartMs + 24*60*60*1000,
 	})
 	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {

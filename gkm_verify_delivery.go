@@ -49,6 +49,8 @@ type GkmDeliveryCheckArgs struct {
 	// in (QD-074 rule 7). Zero reads gen/<g>'s. A caller sets it only for the group it pinned, along a form chain it
 	// verified.
 	GroupId Id
+	// A verified moved form carrying this generation, if it was signed in another authorization log.
+	moved *gkmVerifiedForm
 	// This device's clock.
 	Now time.Time
 }
@@ -98,6 +100,9 @@ func CheckDelivery(view GkmAuthView, args *GkmDeliveryCheckArgs) (GkmVerdict, er
 	at := time.UnixMilli(rotate.GetTimeMs())
 	switch GkmDeliveryKind(body.GetDeliveryKind()) {
 	case GkmDeliveryStaged:
+		if args.moved != nil {
+			return gkmRefuse(GkmRefusalDelivery, "a STAGED delivery of a moved generation"), nil
+		}
 		if body.GetAuth() != nil || body.GetTimeMs() != 0 {
 			return gkmRefuse(GkmRefusalMalformed, "a STAGED delivery with an auth pin or a time"), nil
 		}
@@ -106,8 +111,12 @@ func CheckDelivery(view GkmAuthView, args *GkmDeliveryCheckArgs) (GkmVerdict, er
 		}
 	case GkmDeliveryLate:
 		pin = body.GetAuth()
-		if pin.GetVersion() < rotate.GetAuth().GetVersion() {
-			return gkmRefuse(GkmRefusalPinFloor, "a LATE delivery's pin %d below gen/<g>'s %d", pin.GetVersion(), rotate.GetAuth().GetVersion()), nil
+		floor := rotate.GetAuth()
+		if args.moved != nil {
+			floor = args.moved.auth
+		}
+		if pin.GetVersion() < floor.GetVersion() {
+			return gkmRefuse(GkmRefusalPinFloor, "a LATE delivery's pin %d below the floor %d", pin.GetVersion(), floor.GetVersion()), nil
 		}
 		if body.GetTimeMs() < rotate.GetTimeMs() {
 			return gkmRefuse(GkmRefusalTime, "a LATE delivery before gen/<g>'s time"), nil

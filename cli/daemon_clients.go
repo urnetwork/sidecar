@@ -148,16 +148,25 @@ func urNetworkEvsClient(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
 // running's clients, made at the first call with their component on the Sidecar, and kept until it closes;
 // ErrSidecarClosed once it has.
 func urNetworkClientsOf(running *sidecar.Sidecar) (*urNetworkClients, error) {
+	return urNetworkClientsOfStore(running, false)
+}
+
+func urNetworkClientsOfStore(running *sidecar.Sidecar, joining bool) (*urNetworkClients, error) {
 	urNetworkClientsLock.Lock()
 	defer urNetworkClientsLock.Unlock()
 	if clients := urNetworkClientsBySidecar[running]; clients != nil {
 		return clients, nil
 	}
+	if !joining && running.StorageJoinRebinding() {
+		return nil, sidecar.ErrStorageStoreUnreachable
+	}
 	clients := newUrNetworkClients(running, urDaemonClients, urDaemonGkmClient)
-	if _, err := running.AddComponent(&urNetworkClientsComponent{clients: clients}); err != nil {
+	remove, err := running.AddComponent(&urNetworkClientsComponent{clients: clients})
+	if err != nil {
 		clients.cancel()
 		return nil, err
 	}
+	clients.removeComponent = remove
 	running.BindMemberSearch(clients.ctx, clients.evsClient)
 	urNetworkClientsBySidecar[running] = clients
 	return clients, nil
@@ -204,6 +213,17 @@ type urNetworkClients struct {
 	readerRepoId sidecar.Id
 	// stops following the store this Sidecar's clients use
 	removeStore func()
+	// removes the generation-bound clients when a join changes their Genesis
+	removeComponent func()
+	removeEvs       func()
+
+	// orders every swap of the clients' store, the listener's and a build's (keepStore), so no older store lands after a
+	// newer one; taken before stateLock, never under it
+	storeLock sync.Mutex
+	// under storeLock: the newest store the listener heard that this device can reach, and how many calls it has heard,
+	// so a client built across a move takes the store the move named
+	storeHeard *sidecar.StorageStoreHandle
+	storeMoves uint64
 }
 
 // running's clients, nothing built yet, the EvsClient's key client to come from gkmHook.
@@ -224,18 +244,29 @@ func newUrNetworkClients(running *sidecar.Sidecar, args *urDaemonClientsArgs, gk
 }
 
 // Points the built evs and gkm clients at the store this Sidecar's clients now use (D-CORE-21): each swaps atomically,
-// and a client built later takes the handle from its args. A store this device cannot reach leaves them where they are.
+// and a client built later takes the handle from its args, or this one where the move came while it was built
+// (keepStore). A store this device cannot reach leaves them where they are. The Sidecar's store listener, called in
+// order of change.
 func (self *urNetworkClients) storeMoved(handle *sidecar.StorageStoreHandle) {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	self.storeMoves += 1
 	if handle.Err() != nil {
 		self.log.Warningf("[ur]the store moved where this device cannot reach it: %s", handle.Err())
 		return
 	}
+	self.storeHeard = handle
 	self.stateLock.Lock()
 	evs, api, closed := self.evs, self.api, self.closed
 	self.stateLock.Unlock()
 	if closed {
 		return
 	}
+	self.pointAtStoreWithLock(handle, evs, api)
+}
+
+// Points evs and api, either nil, at handle's endpoints. Under storeLock.
+func (self *urNetworkClients) pointAtStoreWithLock(handle *sidecar.StorageStoreHandle, evs *sidecar.EvsClient, api *sidecar.GkmApi) {
 	if evs != nil {
 		if err := evs.SetStoreEndpoint(handle.Evs()); err != nil {
 			self.log.Warningf("[ur]evs kept its store: %s", err)
@@ -245,6 +276,50 @@ func (self *urNetworkClients) storeMoved(handle *sidecar.StorageStoreHandle) {
 		if err := api.SetStoreEndpoint(handle.Gkm()); err != nil {
 			self.log.Warningf("[ur]gkm kept its store: %s", err)
 		}
+	}
+}
+
+// How many calls the store listener has heard, which a build reads before its client takes its endpoint (keepStore).
+func (self *urNetworkClients) storeMovesHeard() uint64 {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	return self.storeMoves
+}
+
+// Takes a client just kept, built since the listener had heard moves calls, past a move it missed: where the listener
+// heard more meanwhile, it found the client unbuilt, so evs and api, either nil, take the newest store it heard that
+// this device can reach, as a built client would have.
+func (self *urNetworkClients) keepStore(moves uint64, evs *sidecar.EvsClient, api *sidecar.GkmApi) {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	self.stateLock.Lock()
+	closed := self.closed
+	self.stateLock.Unlock()
+	if closed || self.storeMoves == moves || self.storeHeard == nil {
+		return
+	}
+	self.pointAtStoreWithLock(self.storeHeard, evs, api)
+}
+
+func retireUrNetworkClientsForJoin(running *sidecar.Sidecar) {
+	urNetworkClientsLock.Lock()
+	clients := urNetworkClientsBySidecar[running]
+	urNetworkClientsLock.Unlock()
+	if clients == nil {
+		return
+	}
+	clients.close()
+	clients.storeLock.Lock()
+	clients.stateLock.Lock()
+	evs, api, removeEvs := clients.evs, clients.api, clients.removeEvs
+	clients.stateLock.Unlock()
+	sidecar.RetireStorageClientEndpoints(evs, api)
+	clients.storeLock.Unlock()
+	if removeEvs != nil {
+		removeEvs()
+	}
+	if clients.removeComponent != nil {
+		clients.removeComponent()
 	}
 }
 
@@ -299,6 +374,16 @@ func (self *urNetworkClients) groupBuilt() <-chan struct{} {
 	return self.groupBuiltSignal
 }
 
+// The live clients the daemon's verified follower serves. HeadCheck can ask before either has been built.
+func (self *urNetworkClients) headCheckClients() (*sidecar.GkmGroupClient, *sidecar.EvsClient) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return nil, nil
+	}
+	return self.group, self.evs
+}
+
 // The network's GkmApi, gkm hint intake and key upkeep, built at the first call once the Sidecar knows its network and
 // identity. The upkeep publishes and renews the device's ReaderKey.
 func (self *urNetworkClients) intake() (*sidecar.GkmApi, *sidecar.GkmHints, error) {
@@ -315,6 +400,8 @@ func (self *urNetworkClients) intake() (*sidecar.GkmApi, *sidecar.GkmHints, erro
 	if hints != nil {
 		return api, hints, nil
 	}
+	// before the api takes its endpoint from the store handle, so a move while it is built is not missed
+	moves := self.storeMovesHeard()
 	apiArgs, err := self.running.GkmApiArgs()
 	if err != nil {
 		return nil, nil, err
@@ -351,6 +438,7 @@ func (self *urNetworkClients) intake() (*sidecar.GkmApi, *sidecar.GkmHints, erro
 		hints.Close()
 		return nil, nil, errUrClientsClosed
 	}
+	self.keepStore(moves, nil, api)
 	self.setRepoScopes()
 	return api, hints, nil
 }
@@ -569,6 +657,8 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 	if self.gkmHook == nil {
 		return nil, errUrNoKeyClient
 	}
+	// before the client takes its endpoint from the store handle, so a move while it is built is not missed
+	moves := self.storeMovesHeard()
 	gkm, err := self.gkmHook(self.running)
 	if err != nil {
 		return nil, err
@@ -596,7 +686,8 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		// git's service refuses for want of the tier, naming it, and the rest of evs runs on
 		self.log.Warningf("[ur]network %s serves no local git tier: %s", client.NetworkId(), err)
 	}
-	if _, err := self.running.AddComponent(sidecar.NewEvsComponent(client)); err != nil {
+	removeEvs, err := self.running.AddComponent(sidecar.NewEvsComponent(client))
+	if err != nil {
 		client.Close()
 		return nil, err
 	}
@@ -607,12 +698,15 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 			return false
 		}
 		self.evs = client
+		self.removeEvs = removeEvs
 		return true
 	}()
 	if !kept {
+		removeEvs()
 		// the Sidecar closed meanwhile, and its component with it
 		return nil, errUrClientsClosed
 	}
+	self.keepStore(moves, client, nil)
 	return client, nil
 }
 

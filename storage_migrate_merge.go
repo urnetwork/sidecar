@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Merges by kind (§11.12's merge table, D-EVS-78, D-UI-6; FS-133): a clash's merge writes the source's content into
 // the destination's repo through this device, which reads both stores.
@@ -18,7 +18,8 @@
 //	          writes the source's versions past each ref's fork as a write queue would (storage_migrate_replay.go),
 //	          the union kinds take the union; a repo whose source extends the destination writes its later versions
 //	          by the same replay, its first version check that fails a destination that moved meanwhile
-//	          (ErrStorageMergeConflict), and a prefix writes nothing
+//	          (ErrStorageMergeConflict), and a prefix writes nothing. Group inboxes and listeners always use their
+//	          own merges for later versions, since a replay would sign other devices' records as this device
 //	memory    a files merge and a replay read each version into a Blob (blob.go), never whole in memory past the
 //	          budget, and list a directory at a time: §11.15's working set; a mailcfg record is read whole within
 //	          RecordMaxByteCount, an agent's files within the skill's read bounds (agents_merge.go), and a config's
@@ -35,6 +36,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -80,6 +82,8 @@ func DefaultStorageMergeSettings() *StorageMergeSettings {
 type StorageMergeArgs struct {
 	MigrationId Id
 	Kind        protocol.RepoKind
+	// The canonical address verified in mailcfg when a general group inbox matches another.
+	GroupAddress string
 	// The source's repo and the destination's it merges into, each through this device's client of its store: one id
 	// for a same-id repo, whose Forks name each ref's last common version; nil Forks for two repos.
 	Source      *EvsRepo
@@ -231,14 +235,120 @@ func (self *storageMigrationRun) mergeTargets() map[Id]Id {
 	return targets
 }
 
+// Only an explicit merge choice may target another repo.
+func storageMigrateMergeTarget(repo *SidecarMigrationRepo, clash *SidecarMigrationClash) Id {
+	if clash != nil && clash.WithRepoId != nil {
+		return *clash.WithRepoId
+	}
+	return repo.RepoId
+}
+
+// Use the selected client's own verified ACL and live identity. Listener writes belong to each admitted writer,
+// while the source lifecycle needs a consented config writer (§26.6).
+func storageMigrateRequireListenerRights(client *EvsClient, repoId Id, required AclEvsRights) error {
+	view, err := client.verifier.config()
+	if err != nil {
+		return err
+	}
+	holder, ok := view.(interface{ Acl() (*AclState, error) })
+	if !ok || client.args.Identity == nil {
+		return fmt.Errorf("%w: no verified listener authority", ErrStorageMigrationIncomplete)
+	}
+	acl, err := holder.Acl()
+	if err != nil {
+		return err
+	}
+	identity := client.args.Identity()
+	if identity == nil || identity.NetworkId != client.NetworkId() || acl == nil || acl.Repo(repoId).GetKind() != protocol.RepoKind_REPO_KIND_LISTENERS {
+		return ErrSidecarActNoAuthority
+	}
+	access := acl.EvsAccess(AclSidecarSubject(identity.SidecarId), repoId, AclTokenAudienceEvs, client.clock.Now())
+	if !access.Rights.Has(required) {
+		return fmt.Errorf("%w: insufficient rights on listeners repo %s", ErrSidecarActNoAuthority, repoId)
+	}
+	return nil
+}
+
+// Check both selected stores before cutting the source and again on resume. A saved route from an older engine
+// may predate classification of listeners, whose versionless files only their own publishers sign (§26.6).
+func (self *storageMigrationRun) checkListenerMerge(ctx context.Context, repo *SidecarMigrationRepo, route storageMigrateRoute) error {
+	// The same log must identify its standing singleton at both ends. A stale destination catalog
+	// cannot turn a missing listener row into permission to place a new repo.
+	if route == storageMigrateRouteMove || route == storageMigrateRouteKeepBoth {
+		return fmt.Errorf("%w: no standing listener target on the selected destination", ErrStorageMigrationIncomplete)
+	}
+	unclassified := repo.Kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	if unclassified && (self.listeners == nil || self.source != self.listeners.source || self.destination != self.listeners.destination) {
+		return fmt.Errorf("%w: an unclassified merge requires both selected stores", ErrStorageMigrationIncomplete)
+	}
+	if self.listeners != nil && (unclassified || repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS) {
+		if err := self.listeners.verify(ctx); err != nil {
+			return err
+		}
+	}
+	source, err := storageMigrateRepoRow(self.migration.Source, self.source, repo)
+	if err != nil {
+		return err
+	}
+	var clash *SidecarMigrationClash
+	if route == storageMigrateRouteMerge {
+		clash = self.migration.clashOfRepo(repo.RepoId)
+	}
+	target := &SidecarMigrationRepo{RepoId: storageMigrateMergeTarget(repo, clash), Kind: repo.Kind}
+	destination, err := storageMigrateRepoRow(*self.migration.Destination, self.destination, target)
+	if err != nil {
+		return err
+	}
+	if unclassified && (source.GetKind() == protocol.RepoKind_REPO_KIND_UNSPECIFIED || source.GetKind() != destination.GetKind() ||
+		!bytes.Equal(source.GetRepoId(), repo.RepoId.Bytes()) || !bytes.Equal(destination.GetRepoId(), target.RepoId.Bytes()) ||
+		!aclRepoRowStands(source) || !aclRepoRowStands(destination) ||
+		route == storageMigrateRouteMerge && (clash == nil || clash.WithRepoId == nil || clash.Kind != source.GetKind())) {
+		return fmt.Errorf("%w: an unclassified merge needs matching standing repo rows", ErrStorageMigrationIncomplete)
+	}
+	const listeners = protocol.RepoKind_REPO_KIND_LISTENERS
+	if source.GetKind() != listeners && destination.GetKind() != listeners {
+		return nil
+	}
+	if repo.Kind != listeners || repo.GroupAddress != "" || self.listeners == nil ||
+		self.source != self.listeners.source || self.destination != self.listeners.destination ||
+		self.source == self.destination || self.source.NetworkId() != self.destination.NetworkId() ||
+		storageSameStore(self.migration.Source, *self.migration.Destination) {
+		return fmt.Errorf("%w: the listeners merge no longer matches both stores", ErrStorageMigrationIncomplete)
+	}
+	if route == storageMigrateRouteMerge && (clash == nil || clash.WithRepoId == nil || clash.Kind != repo.Kind) {
+		return fmt.Errorf("%w: the selected listeners clash has no matching target", ErrStorageMigrationIncomplete)
+	}
+	if err := storageMigrateRequireListenerRights(self.source, repo.RepoId, AclEvsRead|AclEvsAdmin); err != nil {
+		return err
+	}
+	if repo.Step == SidecarMigrationStepMerged && !repo.ListenerMergeApplied {
+		return fmt.Errorf("%w: the saved merge predates the listener handler", ErrStorageMigrationIncomplete)
+	}
+	if repo.Step == SidecarMigrationStepMerged || route == storageMigrateRoutePrefix {
+		// A prefix writes nothing. A refork that changes the route to an extension rechecks write access.
+		if err := storageMigrateRequireListenerRights(self.destination, target.RepoId, AclEvsRead); err != nil {
+			return err
+		}
+	} else {
+		if err := storageMigrateRequireListenerRights(self.destination, target.RepoId, AclEvsRead|AclEvsWrite); err != nil {
+			return err
+		}
+		if self.engine.merges().Lookup(repo.Kind) == nil {
+			return fmt.Errorf("%w: no listeners merge", ErrStorageMergeRefused)
+		}
+	}
+	// A config row, a raw ref listing and a saved handler result cannot prove what the destination holds.
+	if self.listeners.checkData == nil {
+		return fmt.Errorf("%w: these stores cannot attest an existing listeners repo transfer", ErrStorageMigrationIncomplete)
+	}
+	return self.listeners.checkData(ctx, self.migration.MigrationId, repo.clone(), target.RepoId, route)
+}
+
 // What repo's merge is given: the destination's repo its clash meets, else its own id.
 func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *SidecarMigrationClash) *StorageMergeArgs {
-	destinationId := repo.RepoId
-	if clash != nil && clash.WithRepoId != nil {
-		destinationId = *clash.WithRepoId
-	}
+	destinationId := storageMigrateMergeTarget(repo, clash)
 	args := &StorageMergeArgs{
-		MigrationId: self.migration.MigrationId, Kind: repo.Kind,
+		MigrationId: self.migration.MigrationId, Kind: repo.Kind, GroupAddress: repo.GroupAddress,
 		Source: self.source.Repo(repo.RepoId), Destination: self.destination.Repo(destinationId), Targets: self.mergeTargets(),
 		SourceLabel: storageMigrateSourceLabel(self.migration), Store: self.engine.args.Store,
 		Config: self.engine.args.Config, ScratchDir: self.engine.args.ScratchDir, GitPath: self.engine.args.GitPath,
@@ -257,23 +367,37 @@ func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *Si
 // prefix's none. A refusal reopens the clash without merge; a version check a same-id repo's replay meets reopens it
 // as diverged.
 func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrationRepo, route storageMigrateRoute) error {
-	switch route {
-	case storageMigrateRoutePrefix:
+	if repo.GroupAddress == "" && storageMigrateIsGroupInbox(self.source, repo.RepoId) && route != storageMigrateRoutePrefix {
+		return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: the group inbox has no verified address", ErrStorageMergeRefused))
+	}
+	if route == storageMigrateRoutePrefix {
 		return nil
-	case storageMigrateRouteExtends:
-		_, err := storageMigrateReplay(ctx, self.mergeArgs(repo, nil))
-		if errors.Is(err, ErrStorageMergeConflict) || errors.Is(err, ErrStorageMergeRefused) {
-			return self.reopen(ctx, repo, SidecarMigrationMerge, err)
+	}
+	var clash *SidecarMigrationClash
+	if route == storageMigrateRouteMerge {
+		clash = self.migration.clashOfRepo(repo.RepoId)
+	}
+	merge := storageMigrateReplay
+	if route != storageMigrateRouteExtends || repo.GroupAddress != "" || repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
+		merge = self.engine.merges().Lookup(storageMigrateMergeKind(repo))
+		if merge == nil {
+			return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: no merge of a %s repo", ErrStorageMergeRefused, repo.Kind))
 		}
-		return err
 	}
-	merge := self.engine.merges().Lookup(repo.Kind)
-	if merge == nil {
-		return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: no merge of a %s repo", ErrStorageMergeRefused, repo.Kind))
+	args := self.mergeArgs(repo, clash)
+	args.KeepBoth = route == storageMigrateRouteMerge
+	if args.GroupAddress != "" {
+		if err := self.checkGroupMerge(ctx, args); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return self.reopen(ctx, repo, "", err)
+		}
 	}
-	args := self.mergeArgs(repo, self.migration.clashOfRepo(repo.RepoId))
-	args.KeepBoth = true
 	if _, err := merge(ctx, args); err != nil {
+		if errors.Is(err, errStorageConfigReviewChanged) {
+			return self.reopen(ctx, repo, "", err)
+		}
 		if errors.Is(err, ErrStorageMergeRefused) || errors.Is(err, ErrStorageMergeConflict) {
 			return self.reopen(ctx, repo, SidecarMigrationMerge, err)
 		}

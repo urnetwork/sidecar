@@ -13,7 +13,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
 
@@ -35,11 +34,14 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		Api:                    api,
 		Sign:                   self.Sign,
 		Secrets:                self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
+		Store:                  self.instance.Store(networkId),
 		Mls:                    mls,
 		RecoveryKeyAt:          self.gkmRecoveryKeyAt,
 		OwnRecoveryKey:         self.sealOwnRecoveryBinding,
 		AwaitingRecoveryAnchor: self.RecoveryAwaitingAnchor,
 		Alarm:                  self.raiseGkmAlarm,
+		SealAllowed:            self.groupSealAllowed(),
+		ReportFork:             self.reportHeadFork,
 		Settings:               self.settings.Gkm,
 		Clock:                  self.clock,
 		Log:                    self.log,
@@ -95,7 +97,7 @@ func (self *Sidecar) MlsEngineArgs(admissionSha256 []byte, check MlsCredentialCh
 	}
 	return &MlsEngineArgs{
 		SidecarId:         identity.SidecarId,
-		IdentityPublicKey: ed25519.PublicKey(bytes.Clone(identity.IdentityPublicKey)),
+		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
 		AdmissionSha256:   bytes.Clone(admissionSha256),
 		Sign:              self.Sign,
 		Store:             self.instance.Store(networkId),

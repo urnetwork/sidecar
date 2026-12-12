@@ -733,7 +733,11 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 					refName: args.RefName, repoKind: repo.GetKind(), groupInbox: AclRepoIsInbox(repo),
 					budget: budget,
 				}
-				if err := plan.setRef(head, args.RefName, self.client.args.Identity().SidecarId, rekeyOnly); err != nil {
+				identity := self.client.args.Identity()
+				if identity == nil {
+					return ErrEvsNoConfig
+				}
+				if err := plan.setRef(head, args.RefName, identity.SidecarId, rekeyOnly); err != nil {
 					return err
 				}
 				// a ref with no head, which the read sent no path of: the push commits only as the one that creates

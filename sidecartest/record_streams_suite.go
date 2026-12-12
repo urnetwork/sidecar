@@ -526,10 +526,11 @@ func caseRecordStreamsReceiptBudget(ctx context.Context, world RecordStreamsWorl
 		return err
 	}
 	receipts := world.For(receiptId)
-	// past 4 KiB: evs answers its size cap 403 QUOTA_LIMIT where §11.12 says 429, so either answers
-	oversize := errOf(receipts.Deposit(ctx, repoId, recordStreamsSuiteDeposit(world, receiptId, 5*1024)))
-	if wantRecordStreamRefusal("a 5 KiB receipt", oversize, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) != nil {
-		if err := wantRecordStreamRefusal("a 5 KiB receipt", oversize, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED); err != nil {
+	// past 8 KiB, the bound under the double signature (owner decision 821): evs answers its size cap 403 QUOTA_LIMIT
+	// where §11.12 says 429, so either answers
+	oversize := errOf(receipts.Deposit(ctx, repoId, recordStreamsSuiteDeposit(world, receiptId, 9*1024)))
+	if wantRecordStreamRefusal("a 9 KiB receipt", oversize, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) != nil {
+		if err := wantRecordStreamRefusal("a 9 KiB receipt", oversize, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED); err != nil {
 			return err
 		}
 	}
@@ -542,8 +543,8 @@ func caseRecordStreamsReceiptBudget(ctx context.Context, world RecordStreamsWorl
 		return err
 	}
 	// Another depositor is not a receipt-only one: no such cap.
-	if _, err := world.For(depositorId).Deposit(ctx, repoId, recordStreamsSuiteDeposit(world, depositorId, 5*1024)); err != nil {
-		return fmt.Errorf("a 5 KiB deposit from a writer's depositor: %v", err)
+	if _, err := world.For(depositorId).Deposit(ctx, repoId, recordStreamsSuiteDeposit(world, depositorId, 9*1024)); err != nil {
+		return fmt.Errorf("a 9 KiB deposit from a writer's depositor: %v", err)
 	}
 	world.Advance(24 * time.Hour)
 	if _, err := receipts.Deposit(ctx, repoId, recordStreamsSuiteDeposit(world, receiptId, 1024)); err != nil {

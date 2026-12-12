@@ -66,7 +66,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -748,6 +747,19 @@ func (self *evsSubscriber) startMarksWithLock(state *evsSubscriptionState, pins 
 	}
 }
 
+// The subscriber raises changes from the verified push, inline changes, covering prefixes and chain.
+// Keep those without either copy of the signature. The head and its caller retain the full statement.
+func evsDeliveryStatement(verified *EvsVerifiedStatement) *EvsVerifiedStatement {
+	if verified.Statement.Bytes == nil && verified.Statement.Signed == nil {
+		return verified
+	}
+	change := *verified.Statement
+	change.Bytes, change.Signed = nil, nil
+	held := *verified
+	held.Statement = &change
+	return &held
+}
+
 // A head the client's pin of its ref was raised to, or that the pin stands past on its history: what EvsVerifier.Pin
 // and HeadCheck's catch-up hand the subscriber. For a ref a subscription follows, the statements the head carried
 // past the ref's mark are held for its delivery, a gap head is noted, and a delivery is owed (see the file header's
@@ -787,7 +799,7 @@ func (self *evsSubscriber) notePinned(head *EvsVerifiedHead) {
 					// the delivery reads the rest from the log
 					break
 				}
-				mark.versionStatements[statement.Version] = statement
+				mark.versionStatements[statement.Version] = evsDeliveryStatement(statement)
 			}
 		}
 		mark.owed = true
@@ -1577,51 +1589,17 @@ func (self *evsSubscriber) owedChanges(ctx context.Context, key evsRefKey, mark 
 // head read's are (EvsVerifier's walk): what a delivery raises where no pin raise carried them. gap where their bytes
 // pass §11.9's catch-up budget first, CatchUpByteCount, past which nothing more is read.
 func (self *evsSubscriber) walkLog(ctx context.Context, key evsRefKey, version uint64, chain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, bool, error) {
-	statements := []*protocol.EvsReadStatement{}
-	byteCount := int64(0)
-	for since := version + 1; since <= throughVersion; {
-		reply := &protocol.EvsLogReply{}
-		err := self.client.http.callMessage(ctx, &evsCall{
-			route:  "GET /evs/v1/repos/{repo_id}/log",
-			method: http.MethodGet,
-			path: "/evs/v1/repos/" + evsUrlId(key.repoId) + "/log?ref=" + evsUrlId(key.refId) +
-				"&since=" + strconv.FormatUint(since, 10),
-			repoId: key.repoId,
-			role:   evsScopeRead,
-			retry:  true,
-		}, reply)
-		if err != nil {
-			return nil, false, err
-		}
-		page := reply.GetStatements()
-		if len(page) == 0 {
-			break
-		}
-		for _, statement := range page {
-			if throughVersion < statement.GetVersion() {
-				break
-			}
-			byteCount += int64(len(statement.GetStatement()))
-			if self.client.settings.CatchUpByteCount < byteCount {
-				return nil, true, nil
-			}
-			statements = append(statements, statement)
-		}
-		last := page[len(page)-1].GetVersion()
-		if throughVersion <= last {
-			break
-		}
-		next := reply.GetNextVersion()
-		if next == 0 {
-			// a log that stopped at its cached head: the next version is asked for, which evs reads or answers empty
-			next = last + 1
-		}
-		if next <= since {
-			return nil, false, fmt.Errorf("%w: a log page that does not move forward", ErrEvsReplyInvalid)
-		}
-		since = next
+	remaining := self.client.settings.CatchUpByteCount
+	limits := evsLogPageLimits{through: throughVersion, remaining: &remaining}
+	blob, gap, err := self.client.spoolLog(ctx, key.repoId, key.refId, version+1, limits, evsLogRange)
+	if err != nil || gap {
+		return nil, gap, err
 	}
-	walked, err := self.client.verifier.walk(ctx, key.repoId, key.refId, version, chain, statements, throughVersion)
+	defer self.client.closeLogTranscript(blob)
+	cursor := newEvsLogCursor(blob)
+	defer cursor.reader.Close()
+	input := &evsWalkInput{cursor: cursor, ctx: ctx, retain: evsKeepChanges}
+	walked, err := self.client.verifier.walkInput(ctx, key.repoId, key.refId, version, chain, input, throughVersion)
 	return walked, false, err
 }
 

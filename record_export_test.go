@@ -106,8 +106,8 @@ func TestRecordExportLineVerifiesFromItself(t *testing.T) {
 		t.Fatalf("%d lines", len(plain))
 	}
 	keys := map[sidecar.Id]ed25519.PublicKey{
-		world.admin.sidecarId:  world.admin.key.Public().(ed25519.PublicKey),
-		world.member.sidecarId: world.member.key.Public().(ed25519.PublicKey),
+		world.admin.sidecarId:  sidecartest.IdentityPublicKeyOf(world.admin.key),
+		world.member.sidecarId: sidecartest.IdentityPublicKeyOf(world.member.key),
 	}
 	for i, line := range plain {
 		for _, field := range []string{"salt", "body", "fields", "agent_label"} {
@@ -134,7 +134,7 @@ func TestRecordExportLineVerifiesFromItself(t *testing.T) {
 			t.Fatal(err)
 		}
 		writerId := sidecar.Id(signed.GetSignerId())
-		if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, keys[writerId]); err != nil {
+		if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, keys[writerId]); err != nil {
 			t.Fatalf("a line's header does not verify under its writer's key: %v", err)
 		}
 		header, err := sidecar.ParseStoredRecordHeader(signed.GetBody())

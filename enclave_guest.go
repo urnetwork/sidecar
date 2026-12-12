@@ -18,7 +18,8 @@
 //	firewall   ENC-M14-11's table goes in before anything dials or listens, closed (mode none), and the scratch volume
 //	           is formatted under keys made in memory where the image has one; either failing stops the boot
 //	keys       step 4: the identity key, ClientKey seed, X-Wing ReaderKey, SSH host key and the one-use X-Wing key P, each
-//	           a seed from crypto/rand held in memory alone, testHookSecret at each
+//	           a seed from crypto/rand held in memory alone, testHookSecret at each; the identity key a double key, which
+//	           the public keys and H name by its 32-byte hash (QD-1736)
 //	evidence   step 5: each nonce the long poll brings is answered once with this TEE's own quote or report on
 //	           ur-enclave-v1's report data, SHA-512 over the nonce, SHA-256(B) and H (EnclaveGuestQuoter: configfs-tsm
 //	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), the five public keys, and with a SEV-SNP report the
@@ -68,6 +69,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The launch input's names: identifiers of the image's and the providers' adapters'.
@@ -401,19 +403,20 @@ type enclaveGuestKeys struct {
 
 // Step 4's keys from crypto/rand, refusing a seed the X-Wing KEM does not take.
 func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
-	seed := func(kind string) []byte {
-		seed := make([]byte, 32)
+	seed := func(kind string, byteCount int) []byte {
+		seed := make([]byte, byteCount)
 		// never fails: since Go 1.24 a broken system generator crashes the program instead
 		cryptorand.Read(seed)
 		testHookSecret(kind, seed)
 		return seed
 	}
+	// X-Wing's seeds are 32 bytes, the identity key's the signing seam's, the SSH host key's and the ClientKey's Ed25519's
 	keys := &enclaveGuestKeys{
-		provisioningSeed: seed("enclave_provisioning_key"),
-		sshHostSeed:      seed("enclave_ssh_host_key"),
-		identitySeed:     seed("identity_key"),
-		clientKeySeed:    seed("ClientKey"),
-		readerKeySeed:    seed("ReaderKey"),
+		provisioningSeed: seed("enclave_provisioning_key", 32),
+		sshHostSeed:      seed("enclave_ssh_host_key", ed25519.SeedSize),
+		identitySeed:     seed("identity_key", bridge.SigningSeedByteCount),
+		clientKeySeed:    seed("ClientKey", ed25519.SeedSize),
+		readerKeySeed:    seed("ReaderKey", 32),
 	}
 	xWingPublic := func(seed []byte) ([]byte, error) {
 		privateKey, err := hpke.MLKEM768X25519().NewPrivateKey(seed)
@@ -425,6 +428,13 @@ func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
 	ed25519Public := func(seed []byte) []byte {
 		return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
 	}
+	// the identity key is a double key, which the keys and H name by its 32-byte hash (QD-1736)
+	identityKey, err := bridge.NewSigningKey(keys.identitySeed)
+	if err != nil {
+		keys.erase()
+		return nil, err
+	}
+	identityKeySha256 := bridge.SigningKeyHash(identityKey.PublicKey())
 	provisioningPublic, err := xWingPublic(keys.provisioningSeed)
 	if err != nil {
 		keys.erase()
@@ -438,7 +448,7 @@ func newEnclaveGuestKeys() (*enclaveGuestKeys, error) {
 	keys.public = &protocol.EnclavePublicKeys{
 		ProvisioningPublicKey: provisioningPublic,
 		SshHostPublicKey:      ed25519Public(keys.sshHostSeed),
-		IdentityPublicKey:     ed25519Public(keys.identitySeed),
+		IdentityPublicKey:     identityKeySha256[:],
 		ClientPublicKey:       ed25519Public(keys.clientKeySeed),
 		ReaderPublicKey:       readerPublic,
 	}

@@ -77,6 +77,12 @@ type EvsReadArgs struct {
 	// past it is refused with ErrEvsReadTooLarge once its fields open, before a record of its chain is fetched or read,
 	// so a caller bounded to far less never has a 2 GiB file read (the evs_read tools; owner decision 815).
 	MaxByteCount int64
+	// ReadHead and ReadVersion, where the store's holder is another device that cannot be reached (§11.11's offline
+	// row; D-EVS-76): a version this device's cache holds is read from it either way, and of content it lacks the read
+	// answers EVS_HOLDER_OFFLINE (*EvsHolderOfflineError, naming the holder) at once rather than wait for the holder
+	// to come back, as an MCP tool asks (§16; D-MCP-36). A read that does not ask waits, until its ctx ends. A Fresh
+	// read asks for the holder's head, which no cache answers, so it is never read from the cache.
+	NoWait bool
 }
 
 // One file version as a read shows it, verified against its signed statement (§11.9).
@@ -113,6 +119,21 @@ type EvsFileInfo struct {
 	// Where a DROP that passed this device's checks lists the version and its window has not ended, drop_pending: the
 	// version reads, with its drop named (§11.9). Nil for every other version; a dropped one reads EvsDroppedError.
 	Drop *EvsDropState
+	// Where the store's holder was away and the version came from this device's cache (§11.11's offline row): the
+	// holder, and when the version was fetched and verified. Nil for a version the store served.
+	Offline *EvsOfflineRead
+}
+
+// A version read from this device's cache while its store's holder was away (§11.11's offline row; D-EVS-76): as
+// verified when it was fetched, and as of the device's pins, never below the path's read record (FI-32).
+type EvsOfflineRead struct {
+	// The holder, its config device name ("" where the device has not read it) and since when it is away: the app's
+	// "on <Holder>, offline".
+	HolderId Id
+	Holder   string
+	Since    time.Time
+	// When this device fetched the version from the holder and verified it.
+	CachedAt time.Time
 }
 
 // How a push's provenance reads (QD-159).
