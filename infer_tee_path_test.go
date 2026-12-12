@@ -832,6 +832,13 @@ func (self *testTeePathWorld) brokerRequest(ctx context.Context, method string, 
 	return self.dialer.server.Client().Do(request)
 }
 
+// Record every synthetic request, including attempts that miss all signed routes.
+func (self *testTeePathWorld) recordRequest(received *testTeeReceived) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.received = append(self.received, received)
+}
+
 // Every synthetic host's answers, by the host and path each request names.
 func (self *testTeePathWorld) serve(writer http.ResponseWriter, request *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(request.Body, 1<<20))
@@ -865,14 +872,11 @@ func (self *testTeePathWorld) serve(writer http.ResponseWriter, request *http.Re
 			continue
 		}
 		received.provider = provider.id
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.received = append(self.received, received)
-		}()
+		self.recordRequest(received)
 		serve(provider)
 		return
 	}
+	self.recordRequest(received)
 	writer.WriteHeader(http.StatusNotFound)
 }
 
@@ -1354,13 +1358,16 @@ func (self testTeeBudgetFunc) Admit(ctx context.Context, call *InferCall) error 
 	return self(ctx, call)
 }
 
-// An unstarted Sidecar with its registered inference components serves a sealed fixture answer through its public
-// router. A ticket that lapses between the router's check and dispatch must stop the registered path before evidence.
+// One Sidecar router serves the same model on two signed providers. A crossed model pin or a ticket that lapses
+// between the router's check and dispatch stops the registered path before evidence.
 func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	world := newTestTeePathEndpoints(t, nil)
-	provider := world.providers[0]
+	if len(world.providers) != 2 || world.providers[0].id == world.providers[1].id ||
+		world.providers[0].modelId == world.providers[1].modelId {
+		t.Fatal("the fixture needs two distinct providers and model pins")
+	}
 	tdx := world.chutes.tdx
 	attest := &testAttestGateWorld{testAttestStoreWorld: newTestAttestStoreWorld(t)}
 	attest.clock = tdx.clock
@@ -1397,10 +1404,12 @@ func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 		brokerConstructions++
 		return world.broker
 	})
-	registerInferProviderHalf(provider.id, func(settings *InferSettings) (InferProviderHalf, error) {
-		return world.half(provider.id, settings)
-	})
-	t.Cleanup(func() { delete(inferProviderHalfRegistrations, provider.id) })
+	for _, provider := range world.providers {
+		registerInferProviderHalf(provider.id, func(settings *InferSettings) (InferProviderHalf, error) {
+			return world.half(provider.id, settings)
+		})
+		t.Cleanup(func() { delete(inferProviderHalfRegistrations, provider.id) })
+	}
 
 	registrations := slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations), func(registration *sidecarComputeRegistration) bool {
 		return registration.name != computeInferComponentName && registration.name != inferRunSaltsComponentName &&
@@ -1434,65 +1443,95 @@ func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 	}
 
 	// Supply the catalog and account facts locally. The checker reads the Sidecar's real policy gate.
-	internalRouter.remoteCatalog, internalRouter.remoteCatalogErr = &testInferRemoteCatalog{entries: world.catalogEntries()}, nil
+	catalog := &testInferRemoteCatalog{entries: world.catalogEntries()}
+	internalRouter.remoteCatalog, internalRouter.remoteCatalogErr = catalog, nil
 	checker := internalRouter.checker.(*inferSourceChecker)
 	checker.sources = testTeeCheckSources(checker.sources.Policy)
 	salts, err := sidecar.InferRunSalts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	runId := Id{0x1}
-	request := world.request(provider.id)
-	request.RunId = &runId
-	saltLine := testInferSaltLineOf(t, salts, request)
 
+	// A real pin of the other provider still breaks the first provider's signed selection.
+	request := world.request(world.providers[0].id)
+	request.RunId = &Id{0x1}
+	catalog.entries[0].Remote.ProviderModelId = world.providers[1].modelId
 	stream, err := router.Infer(ctx, request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	events := testInferDrain(t, stream)
-	if len(events) == 0 || events[len(events)-1].Kind != InferEventEnd || testInferText(events) != strings.Join(provider.answer, "") {
-		t.Fatalf("the fixture answer did not complete: %v", testInferKinds(events))
+	if len(events) != 1 || events[0].Kind != InferEventError {
+		t.Fatalf("a crossed provider pin produced %v", testInferKinds(events))
 	}
-	attestations := testTeeEventsOf(events, InferEventAttestation)
-	texts := testTeeEventsOf(events, InferEventText)
-	if len(attestations) != 1 || len(texts) == 0 || slices.Index(events, attestations[0]) >= slices.Index(events, texts[0]) {
-		t.Fatal("the verified attestation did not precede the fixture text")
-	}
-	usage := testTeeEventsOf(events, InferEventUsage)
-	if len(usage) != 1 || usage[0].Usage.InputTokens != provider.sealedUsage.InputTokens ||
-		usage[0].Usage.OutputTokens != provider.sealedUsage.OutputTokens {
-		t.Fatal("the fixture answer did not show its sealed usage")
-	}
+	testInferErrorOf(t, events[0].Error, InferErrorTeeUnverified)
 	prepares, invokes := world.broker.asked()
-	if len(prepares) != 1 || len(invokes) != 1 {
-		t.Fatalf("the fixture broker received %d prepares and %d invokes", len(prepares), len(invokes))
+	if len(prepares) != 0 || len(invokes) != 0 || len(world.requests()) != 0 || len(world.dialer.asked()) != 0 {
+		t.Fatal("a crossed provider pin reached the fixture endpoints")
 	}
-	prepare, invoke := prepares[0], invokes[0]
-	instance := provider.instance(invoke.InstanceId)
-	result := attestations[0].Attest
-	if instance == nil || result.GetInstanceId() != invoke.InstanceId || result.GetProvider() != provider.id ||
-		result.GetProviderModelId() != provider.modelId || result.GetPolicyVersion() != policy.Version {
-		t.Fatal("the attestation did not identify the fixture instance on the signed selection")
-	}
-	key := sha256.Sum256(instance.publicKey())
-	if !bytes.Equal(result.GetKeySha256(), key[:]) || prepare.RequestId != invoke.RequestId ||
-		prepare.ProviderModelId != provider.modelId || invoke.ProviderModelId != provider.modelId ||
-		invoke.Route != provider.transport.Invoke || !slices.Equal(invoke.Headers, provider.transport.InvokeHeaders) {
-		t.Fatal("the invoke did not use the attested key and signed selection")
-	}
-	opened := provider.openedBodies()
-	var body testTeeBody
-	if len(opened) != 1 || json.Unmarshal([]byte(opened[0]), &body) != nil || len(body.Messages) != 2 ||
-		body.Messages[0].Content != saltLine || body.Messages[1].Content != testTeePathPrompt {
-		t.Fatal("the fixture instance did not open the prompt with the Sidecar's run salt")
-	}
-	if got := world.endpointsOf(provider.id); !slices.Equal(got, []string{"evidence", "instances", "invoke"}) ||
-		len(world.requests()) != len(got) {
-		t.Fatalf("the fixture did not use only the evidence, instance and invoke routes: %v", got)
-	}
-	if got := world.dialer.asked(); !slices.Equal(got, []string{provider.transport.Evidence.Host + ":443"}) {
-		t.Fatalf("the device evidence tunnel addressed %v", got)
+	catalog.entries = world.catalogEntries()
+
+	routes := []string{"evidence", "instances", "invoke"}
+	for i, provider := range world.providers {
+		request := world.request(provider.id)
+		request.RunId = &Id{byte(i + 1)}
+		prompt := testTeePathPrompt + " for " + provider.id
+		request.Messages[0].Parts[0].Text = prompt
+		saltLine := testInferSaltLineOf(t, salts, request)
+		stream, err := router.Infer(ctx, request)
+		if err != nil {
+			t.Fatalf("%s: %v", provider.id, err)
+		}
+		events := testInferDrain(t, stream)
+		if len(events) == 0 || events[len(events)-1].Kind != InferEventEnd || testInferText(events) != strings.Join(provider.answer, "") {
+			t.Fatalf("%s did not complete its own answer: %v", provider.id, testInferKinds(events))
+		}
+		attestations := testTeeEventsOf(events, InferEventAttestation)
+		texts := testTeeEventsOf(events, InferEventText)
+		if len(attestations) != 1 || len(texts) == 0 || slices.Index(events, attestations[0]) >= slices.Index(events, texts[0]) {
+			t.Fatalf("%s did not attest once before the first token", provider.id)
+		}
+		usage := testTeeEventsOf(events, InferEventUsage)
+		if len(usage) != 1 || usage[0].Usage.InputTokens != provider.sealedUsage.InputTokens ||
+			usage[0].Usage.OutputTokens != provider.sealedUsage.OutputTokens {
+			t.Fatalf("%s did not show its sealed usage", provider.id)
+		}
+		prepares, invokes := world.broker.asked()
+		if len(prepares) != i+1 || len(invokes) != i+1 {
+			t.Fatalf("after %s the broker received %d prepares and %d invokes", provider.id, len(prepares), len(invokes))
+		}
+		prepare, invoke := prepares[i], invokes[i]
+		instance := provider.instance(invoke.InstanceId)
+		result := attestations[0].Attest
+		if instance == nil || result.GetInstanceId() != invoke.InstanceId || result.GetProvider() != provider.id ||
+			result.GetProviderModelId() != provider.modelId || result.GetPolicyVersion() != policy.Version {
+			t.Fatalf("%s's attestation did not identify its signed selection", provider.id)
+		}
+		instances := provider.transport.InstanceList
+		instances.Path = strings.Replace(instances.Path, "{model}", provider.modelId, 1)
+		if prepare.Name != request.Model || prepare.Provider != provider.id || prepare.ProviderModelId != provider.modelId ||
+			prepare.PolicyVersion != policy.Version || prepare.InstanceList != instances {
+			t.Fatalf("%s's prepare did not use its signed model and instance list", provider.id)
+		}
+		key := sha256.Sum256(instance.publicKey())
+		if !bytes.Equal(result.GetKeySha256(), key[:]) || prepare.RequestId != invoke.RequestId ||
+			invoke.Name != request.Model || invoke.Provider != provider.id || invoke.ProviderModelId != provider.modelId ||
+			invoke.PolicyVersion != policy.Version || invoke.Method != http.MethodPost || !invoke.Stream ||
+			invoke.Route != provider.transport.Invoke || !slices.Equal(invoke.Headers, provider.transport.InvokeHeaders) {
+			t.Fatalf("%s's invoke did not use the attested key and signed selection", provider.id)
+		}
+		opened := provider.openedBodies()
+		var body testTeeBody
+		if len(opened) != 1 || json.Unmarshal([]byte(opened[0]), &body) != nil || body.Model != provider.modelId ||
+			len(body.Messages) != 2 || body.Messages[0].Content != saltLine || body.Messages[1].Content != prompt {
+			t.Fatalf("%s did not open its own model, prompt and run salt", provider.id)
+		}
+		if got := world.endpointsOf(provider.id); !slices.Equal(got, routes) || len(world.requests()) != (i+1)*len(routes) {
+			t.Fatalf("%s's call used unexpected routes: %v", provider.id, got)
+		}
+		if got := world.dialer.asked(); len(got) != i+1 || got[i] != provider.transport.Evidence.Host+":443" {
+			t.Fatalf("%s's evidence tunnel addressed %v", provider.id, got)
+		}
 	}
 	world.requireNoPromptOutside(t)
 
@@ -1502,7 +1541,7 @@ func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 	})
 	stream, err = router.Infer(ctx, request)
 	if err != nil {
-		t.Fatalf("the second call did not dispatch past the router's check: %v", err)
+		t.Fatalf("the expiring call did not dispatch past the router's check: %v", err)
 	}
 	events = testInferDrain(t, stream)
 	if len(events) != 1 || events[0].Kind != InferEventError {
@@ -1516,7 +1555,7 @@ func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 		t.Fatalf("the registered path refused %v with gate lapse %v", refused, gateErr)
 	}
 	prepares, invokes = world.broker.asked()
-	if len(prepares) != 1 || len(invokes) != 1 || len(world.requests()) != 3 || len(world.dialer.asked()) != 1 {
+	if len(prepares) != 2 || len(invokes) != 2 || len(world.requests()) != 2*len(routes) || len(world.dialer.asked()) != 2 {
 		t.Fatal("a call with a lapsed ticket reached the fixture endpoints")
 	}
 	if sharedRouter, err := sidecar.InferRouter(); err != nil || sharedRouter != router || brokerConstructions != 1 {
