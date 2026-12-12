@@ -355,23 +355,23 @@ func TestTlsLinkTokenSigning(t *testing.T) {
 // The token limit applies to the entire encoded value, independently of the width of each cookie.
 func TestTlsLinkCookiePartsRespectBothSettings(t *testing.T) {
 	settings := DefaultTlsFrontSettings()
-	for _, size := range []int{settings.CookiePartByteCount + 1, 0, -1} {
+	for _, size := range []int{settings.CookiePartByteCount + 1, settings.CookiePartByteCount - 1, 1, 0, -1} {
 		settings.CookiePartByteCount = size
 		if settings.validate() == nil {
 			t.Errorf("accepted a %d-byte part", size)
 		}
 	}
-	settings.CookiePartByteCount = 4
-	settings.LinkTokenMaxByteCount = 7
+	settings = DefaultTlsFrontSettings()
+	settings.LinkTokenMaxByteCount = 3000
 	if err := settings.validate(); err != nil {
 		t.Fatal(err)
 	}
 	parts := settings.linkCookies()
-	value := base64.RawURLEncoding.EncodeToString([]byte("example"))
+	value := base64.RawURLEncoding.EncodeToString(make([]byte, settings.LinkTokenMaxByteCount))
 	recorder := httptest.NewRecorder()
 	parts.set(recorder, httptest.NewRequest(http.MethodGet, "/", nil), value, 60)
 	cookies := recorder.Result().Cookies()
-	if len(cookies) != 3 {
+	if len(cookies) != 2 {
 		t.Fatalf("token in %d cookies", len(cookies))
 	}
 	read := func() string {
@@ -384,11 +384,11 @@ func TestTlsLinkCookiePartsRespectBothSettings(t *testing.T) {
 	if read() != value {
 		t.Fatal("lost a token at its setting")
 	}
-	cookies[2].Value += "x"
+	cookies[1].Value += "x"
 	if read() != "" {
 		t.Error("accepted a joined value past its setting")
 	}
-	cookies[2].Value = cookies[2].Value[:len(cookies[2].Value)-1]
+	cookies[1].Value = cookies[1].Value[:len(cookies[1].Value)-1]
 	cookies[0].Value += "x"
 	if read() != "" {
 		t.Error("accepted an oversized first part")
