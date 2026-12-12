@@ -1,9 +1,10 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The TEE path through its normal entry, the router, over the real checks: one signed test policy with two synthetic TEE
-// providers, each with its own signed transport, instances and ML-KEM-768 keys, answered from one loopback TLS listener
-// by the host each request names; a broker fake that prepares from their instance endpoints and relays to the route it
-// is given; and the device's own evidence read through the verifier's tunnel.
+// providers, each with its own signed transport, instances and ML-KEM-768 keys. A broker fake prepares from their
+// instance endpoints and relays to the route it is given. The device reads evidence through the verifier's tunnel.
+// The registered Sidecar test uses in-memory TLS and a broker recorder. The other router tests share a loopback
+// listener across the synthetic hosts, including for the stalled stream.
 //
 // Both providers share the one remote binding the signed transport reads today, chutes-e2e-v1 with its invoke header
 // set, each under its own identity, hosts, model pins, profile and keys; the envelope is a synthetic ML-KEM-768 one under
@@ -17,10 +18,16 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -28,7 +35,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"regexp"
 	"slices"
@@ -623,6 +632,12 @@ func (self *testTeeDisputes) filed() []*protocol.InferDispute {
 	return slices.Clone(self.disputes)
 }
 
+// The test can read back the evidence addresses the device dialed.
+type testTeePathDialer interface {
+	attestTlsDialer
+	asked() []string
+}
+
 // The router over the real checks and the TEE path, the two synthetic providers, and the broker fake.
 type testTeePathWorld struct {
 	t         *testing.T
@@ -632,7 +647,7 @@ type testTeePathWorld struct {
 	// the envelope format the halves name
 	envelopeId string
 	policy     *ComputePolicy
-	dialer     *testAttestDialer
+	dialer     testTeePathDialer
 	verifier   *AttestVerifier
 	gate       *testInferPolicySource
 	pathGate   *testTeeGate
@@ -642,6 +657,8 @@ type testTeePathWorld struct {
 	direct     *testInferPath
 	engine     *testInferEngine
 	router     *inferRouter
+	// nil serves broker requests directly to a recorder.
+	brokerServer *httptest.Server
 	// the support log the path writes to, none where nil
 	supportLog *SupportLog
 	// the path is built with no charge check
@@ -652,12 +669,12 @@ type testTeePathWorld struct {
 }
 
 // The synthetic endpoints, with change made to the providers before the policy is signed over them.
-func newTestTeePathEndpoints(t *testing.T, change func(world *testTeePathWorld)) *testTeePathWorld {
+func newTestTeePathEndpoints(t *testing.T, chutes *testChutesWorld, change func(world *testTeePathWorld)) *testTeePathWorld {
 	t.Helper()
 	world := &testTeePathWorld{
 		t:          t,
 		settings:   DefaultInferSettings(),
-		chutes:     newTestChutesWorld(t),
+		chutes:     chutes,
 		envelopeId: testTeePathEnvelope,
 		providers: []*testTeeProvider{
 			newTestTeeProvider(t, "teeone", "synth-0001", "instance-a1", "instance-a2", "instance-a3"),
@@ -696,15 +713,252 @@ func newTestTeePathEndpoints(t *testing.T, change func(world *testTeePathWorld))
 	world.policy = testInferTeeAdmissionSign(t, tdx.policy)
 	tdx.policy = world.policy
 	tdx.serve()
+	return world
+}
 
-	world.dialer = newTestAttestDialer(t, http.HandlerFunc(world.serve))
+// A single HTTP/1.1 exchange per pipe, with an ephemeral test root and a certificate for the fixture's hosts.
+type testTeePipeDialer struct {
+	t       *testing.T
+	roots   *x509.CertPool
+	server  *tls.Config
+	handler http.Handler
+
+	stateLock sync.Mutex
+	addresses []string
+}
+
+// The verifier and collateral client each trust only their own test root.
+func newTestTeePipeDialer(t *testing.T, handler http.Handler, hosts ...string) *testTeePipeDialer {
+	t.Helper()
+	root := newTestCollateralPki(t, "TEE fixture root", nil, true, nil)
+	leaf := newTestCollateralPki(t, hosts[0], root, false, func(template *x509.Certificate) {
+		template.DNSNames = hosts
+		template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	})
+	roots := x509.NewCertPool()
+	roots.AddCert(root.certificate)
+	return &testTeePipeDialer{
+		t:       t,
+		roots:   roots,
+		handler: handler,
+		server: &tls.Config{
+			Certificates:           []tls.Certificate{{Certificate: [][]byte{leaf.certificate.Raw}, PrivateKey: leaf.key}},
+			NextProtos:             []string{"http/1.1"},
+			SessionTicketsDisabled: true,
+		},
+	}
+}
+
+// The device gets a handshaken TLS connection to the named evidence or collateral host.
+func (self *testTeePipeDialer) DialTls(ctx context.Context, address string) (*tls.Conn, error) {
+	self.stateLock.Lock()
+	self.addresses = append(self.addresses, address)
+	self.stateLock.Unlock()
+	target, err := ParseAttestTunnelTarget(address)
+	if err != nil || target.Port != 443 {
+		return nil, fmt.Errorf("unexpected fixture address %q", address)
+	}
+	client, server := net.Pipe()
+	done := make(chan struct{})
+	self.t.Cleanup(func() {
+		server.Close()
+		client.Close()
+		<-done
+	})
+	go func() {
+		defer close(done)
+		// Close the raw end after the response. Two simultaneous close alerts can block on an unbuffered pipe.
+		defer server.Close()
+		if err := server.SetDeadline(time.Now().Add(testInferWait)); err != nil {
+			self.t.Error(err)
+			return
+		}
+		conn := tls.Server(server, self.server)
+		if err := conn.Handshake(); err != nil {
+			self.t.Errorf("%s TLS handshake: %v", address, err)
+			return
+		}
+		request, err := http.ReadRequest(bufio.NewReader(conn))
+		if err != nil {
+			self.t.Errorf("%s HTTP request: %v", address, err)
+			return
+		}
+		defer request.Body.Close()
+		state := conn.ConnectionState()
+		if state.ServerName != target.Host || request.Host != target.Host ||
+			state.NegotiatedProtocol != "http/1.1" || request.Proto != "HTTP/1.1" {
+			self.t.Errorf("unexpected TLS or HTTP target for %s", address)
+			return
+		}
+		request.TLS = &state
+		recorder := httptest.NewRecorder()
+		self.handler.ServeHTTP(recorder, request)
+		response := recorder.Result()
+		response.Close = true
+		response.ContentLength = int64(recorder.Body.Len())
+		if err := response.Write(conn); err != nil {
+			self.t.Errorf("%s HTTP response: %v", address, err)
+		}
+	}()
+	conn := tls.Client(client, &tls.Config{
+		ServerName: target.Host,
+		RootCAs:    self.roots,
+		MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"http/1.1"},
+		Time:       func() time.Time { return testAttestNow },
+	})
+	if err := conn.HandshakeContext(ctx); err != nil {
+		client.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// All requested tunnel addresses in order.
+func (self *testTeePipeDialer) asked() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.addresses)
+}
+
+// Serve the four signed items testTdxWorld.serve scripts, with the original path, query and issuer headers.
+func newTestTeePipeCache(t *testing.T, tdx *testTdxWorld) {
+	t.Helper()
+	cache := &testCollateralServer{answers: map[string]*testCollateralAnswer{}}
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		cache.stateLock.Lock()
+		cache.requests = append(cache.requests, request.Clone(context.Background()))
+		answer := cache.answers[request.URL.Path+"?"+request.URL.RawQuery]
+		cache.stateLock.Unlock()
+		if request.Method != http.MethodGet || answer == nil {
+			http.NotFound(writer, request)
+			return
+		}
+		for name, value := range answer.header {
+			writer.Header().Set(name, value)
+		}
+		writer.WriteHeader(answer.status)
+		writer.Write(answer.body)
+	})
+	dialer := newTestTeePipeDialer(t, handler, "collateral.test")
+	client, err := NewAttestCollateralClient(&AttestCollateralClientArgs{
+		Settings:        tdx.settings,
+		CacheUrl:        "https://collateral.test",
+		CacheHttpClient: attestTunnelHttpClient(dialer),
+		Clock:           tdx.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tdx.cache = cache
+	tdx.client = client
+}
+
+// newTestChutesWorld starts a TCP collateral server during construction. Assemble the same synthetic platform
+// with its test PKI, measurements, quote builder and signed collateral, using pipes for both verifier transports.
+func newTestTeePipeEndpoints(t *testing.T) *testTeePathWorld {
+	t.Helper()
+	root := testTdxPki(t, "Intel SGX Root CA", nil, true, func(template *x509.Certificate) {
+		template.CRLDistributionPoints = []string{testTdxRootCrlPoint}
+	})
+	platformCa := testTdxPki(t, "Intel SGX PCK Platform CA", root, true, nil)
+	fmspc, err := hex.DecodeString(testTdxFmspc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pceId, err := hex.DecodeString(testTdxPceId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pck := testTdxPki(t, "Intel SGX PCK Certificate", platformCa, false, func(template *x509.Certificate) {
+		template.SubjectKeyId = bytes.Repeat([]byte{0x7c}, 20)
+		template.BasicConstraintsValid = true
+		template.CRLDistributionPoints = []string{"https://pcs.vendor.example/sgx/certification/v4/pckcrl?ca=platform"}
+		template.ExtraExtensions = []pkix.Extension{testTdxSgxExtension(t, testTdxPpid, 5, 13, pceId, fmspc)}
+	})
+	attestationKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tdx := &testTdxWorld{
+		t:              t,
+		clock:          newTestAttestClock(testAttestNow),
+		settings:       DefaultAttestSettings(),
+		root:           root,
+		platformCa:     platformCa,
+		tcbSigner:      testTdxPki(t, "Intel SGX TCB Signing", root, false, nil),
+		pck:            pck,
+		attestationKey: attestationKey,
+		collateral: testTdxCollateral{
+			issued:       testAttestNow.Add(-time.Hour),
+			nextUpdate:   testAttestNow.Add(29 * 24 * time.Hour),
+			evaluation:   17,
+			status:       ComputePolicyTdxUpToDate,
+			moduleStatus: ComputePolicyTdxUpToDate,
+		},
+	}
+	newTestTeePipeCache(t, tdx)
+	body := &tdx.body
+	copy(body.teeTcbSvn[:], []byte{3, 0, 2})
+	body.tdAttributes = attestTdxAttributeSeptVeDisable
+	copy(body.xfam[:], []byte{0xe7, 0x1a, 0x06})
+	copy(body.mrTd[:], bytes.Repeat([]byte{0x11}, len(body.mrTd)))
+	for i, value := range []byte{0x21, 0x22, 0x23} {
+		copy(body.rtmrs[i][:], bytes.Repeat([]byte{value}, len(body.rtmrs[i])))
+	}
+	bootstrap := sha256.Sum256([]byte("a test enclave's bootstrap bundle"))
+	image := sha512.Sum384(append(make([]byte, sha512.Size384), bytes.Repeat([]byte{0x31}, sha512.Size384)...))
+	body.rtmrs[3] = sha512.Sum384(append(image[:], attestRtmrEventDigest(bootstrap[:])...))
+	tdx.profile = &ComputePolicyProfile{
+		GuestVersion: "1.0.0",
+		Cpu:          ComputePolicyCpuTdx,
+		Mrtd:         hex.EncodeToString(body.mrTd[:]),
+		Rtmr0:        hex.EncodeToString(body.rtmrs[0][:]),
+		Rtmr1:        hex.EncodeToString(body.rtmrs[1][:]),
+		Rtmr2:        hex.EncodeToString(body.rtmrs[2][:]),
+		Rtmr3:        hex.EncodeToString(body.rtmrs[3][:]),
+		Xfam:         hex.EncodeToString(body.xfam[:]),
+		ExpiresMs:    testAttestNow.Add(30 * 24 * time.Hour).UnixMilli(),
+		Review:       ComputePolicyReviewReproduced,
+	}
+	tdx.policy = &ComputePolicy{
+		Version:    3,
+		NotAfterMs: testAttestNow.Add(60 * 24 * time.Hour).UnixMilli(),
+		Roots:      ComputePolicyRoots{IntelSgx: []string{root.sha256()}},
+		Tcb: ComputePolicyTcb{
+			Tdx:     ComputePolicyTdxTcb{Statuses: []string{ComputePolicyTdxUpToDate}, MinTcbEvaluationDataNumber: 17},
+			MaxAges: []*ComputePolicyMaxAge{{Vendor: ComputePolicyVendorIntel, CollateralDays: 7, RevocationDays: 7}},
+		},
+	}
+	vmKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmRoot := newTestChutesPki(t, "sek8s-vm-root-ca", vmKey, nil, true)
+	leaf := newTestChutesPki(t, "attestation-service", testChutesRsaKey(), vmRoot, false)
+	tdx.provider = &ComputePolicyProvider{
+		Cpus:    []string{ComputePolicyCpuTdx},
+		Schemes: []string{ComputePolicySchemeChutesE2e},
+		Label:   ComputeLabelAp,
+		Roots:   []*ComputePolicyProviderRoot{{Name: "sek8s-vm-root-ca", Sha256: vmRoot.sha256()}},
+	}
+	platform := &testChutesWorld{t: t, tdx: tdx, root: vmRoot, leaf: leaf, reportSpki: leaf.certificate.RawSubjectPublicKeyInfo}
+	world := newTestTeePathEndpoints(t, platform, nil)
+	hosts := []string{}
+	for _, provider := range world.providers {
+		hosts = append(hosts, provider.transport.Evidence.Host)
+	}
+	world.dialer = newTestTeePipeDialer(t, http.HandlerFunc(world.serve), hosts...)
 	return world
 }
 
 // The endpoints and a router with test-owned path and check sources.
 func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *testTeePathWorld {
 	t.Helper()
-	world := newTestTeePathEndpoints(t, change)
+	world := newTestTeePathEndpoints(t, newTestChutesWorld(t), change)
+	dialer := newTestAttestDialer(t, http.HandlerFunc(world.serve))
+	world.dialer = dialer
+	world.brokerServer = dialer.server
 	tdx := world.chutes.tdx
 	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
 		Policy:     func() (*ComputePolicy, error) { return world.gate.PolicyCurrent() },
@@ -819,9 +1073,13 @@ func (self *testTeePathWorld) half(provider string, settings *InferSettings) (In
 	return &testTeeHalf{provider: provider, envelope: &testTeeEnvelope{id: self.envelopeId}}, nil
 }
 
-// A request of the broker's to a provider's host, through the listener every synthetic host shares.
+// Both broker transports dispatch the requested host, headers and body to the same provider handler.
 func (self *testTeePathWorld) brokerRequest(ctx context.Context, method string, host string, path string, header http.Header, body []byte) (*http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, method, self.dialer.server.URL+path, bytes.NewReader(body))
+	base := "https://" + host
+	if self.brokerServer != nil {
+		base = self.brokerServer.URL
+	}
+	request, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -829,7 +1087,16 @@ func (self *testTeePathWorld) brokerRequest(ctx context.Context, method string, 
 	for name, values := range header {
 		request.Header[name] = values
 	}
-	return self.dialer.server.Client().Do(request)
+	if self.brokerServer != nil {
+		return self.brokerServer.Client().Do(request)
+	}
+	defer request.Body.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	recorder := httptest.NewRecorder()
+	self.serve(recorder, request)
+	return recorder.Result(), nil
 }
 
 // Record every synthetic request, including attempts that miss all signed routes.
@@ -1363,7 +1630,7 @@ func (self testTeeBudgetFunc) Admit(ctx context.Context, call *InferCall) error 
 func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	world := newTestTeePathEndpoints(t, nil)
+	world := newTestTeePipeEndpoints(t)
 	if len(world.providers) != 2 || world.providers[0].id == world.providers[1].id ||
 		world.providers[0].modelId == world.providers[1].modelId {
 		t.Fatal("the fixture needs two distinct providers and model pins")
