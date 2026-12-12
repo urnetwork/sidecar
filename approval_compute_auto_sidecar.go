@@ -1,11 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // What auto_ok reads of the network (DESIGN-COMPUTE §27.9, §27.10, §16.6; CACL-M13-01), on the device legs that run
-// the safety classifier (§27.5): this sidecar's auto_capable for a member, read from its verified state; whether the
-// evidence list governing an action admits auto, read from the policy its follower compiled at that state's head; and
-// ApprovalAutoAllowed, which joins that list with the compute block's approvals.auto, the network's say on whether
-// the classifier may decide a kind. SAFE's SafetyComponent takes them as its AutoCapable and policy sources
-// (safety_component.go); SAFE signs, and these only judge.
+// the safety classifier (§27.5). The verified state supplies auto_capable for a member. Its compiled policy supplies
+// the network's one approvals.auto switch (QD-1676). SAFE checks the person's mode and acknowledgment separately.
 //
 // Every read fails closed: no identity, no verified state or no compiled policy answers ErrApprovalNoState, which
 // auto_ok takes as an ask. Safe for concurrent use: each read takes the follower's current state and holds no lock of
@@ -19,18 +16,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Whether the network lets the classifier decide an approval of kind (DESIGN-COMPUTE §27.9's auto_ok): kind one of the
-// five automatic approvals take (23 to 27), no requests rule governing the action, since no grant takes channel 4, the
-// network's compute block letting auto decide kind (ComputePolicyView.ApprovalAutoAllowed, all five by default), and
-// the governing evidence list admitting auto (AclLocalPolicy.EvidenceAdmitsAuto). Either policy nil answers no.
+// The classifier can decide only kinds 23 to 27 and no requests rule's action. The network must allow it
+// both in the supplied view and in the compiled policy that a spend will check.
 func ApprovalAutoAllowed(view *ComputePolicyView, local *AclLocalPolicy, kind SidecarActionKind, ruleId []byte) bool {
-	switch {
-	case view == nil || local == nil:
-		return false
-	case !slices.Contains(aclComputeApprovalKindsAll, kind) || 0 < len(ruleId):
-		return false
-	}
-	return view.ApprovalAutoAllowed(kind) && local.EvidenceAdmitsAuto(ruleId)
+	return len(ruleId) == 0 && slices.Contains(aclComputeApprovalKindsAll, kind) &&
+		view.ApprovalAutoAllowed(kind) && local.approvalAutoAllowed()
 }
 
 // This sidecar's auto_capable for memberId (AclState.AutoCapable) at its verified state and that state's time: whether
@@ -55,42 +45,27 @@ func (self *Sidecar) AutoCapable(memberId Id) (bool, error) {
 	return acl.AutoCapable(identity.SidecarId, memberId, state.timeMs), nil
 }
 
-// The compiled policy at this sidecar's verified state's head, ErrApprovalNoState while none is.
-func (self *Sidecar) approvalAutoLocal() (*AclLocalPolicy, error) {
-	follower := self.ConfigFollower()
-	if follower == nil {
-		return nil, ErrApprovalNoState
-	}
-	local := follower.AclLocal()
-	if local == nil {
-		return nil, ErrApprovalNoState
-	}
-	return local, nil
-}
-
-// Whether the evidence list governing action admits auto, as this device compiled the network's document
-// (AclLocalPolicy.EvidenceAdmitsAuto).
+// Compatibility for the safety reader. The compiled network switch governs automatic approvals.
 func (self *Sidecar) EvidenceAdmitsAuto(action *protocol.CanonicalAction) (bool, error) {
-	if action == nil {
-		return false, nil
+	allowed, err := self.ApprovalAutoAllowed(SidecarActionKind(action.GetKind()), action)
+	if err == ErrComputePolicyUnread {
+		return false, ErrApprovalNoState
 	}
-	local, err := self.approvalAutoLocal()
-	if err != nil {
-		return false, err
-	}
-	return local.EvidenceAdmitsAuto(action.GetRuleId()), nil
+	return allowed, err
 }
 
 // Whether this sidecar's network lets the classifier decide action of kind: the package's ApprovalAutoAllowed over its
 // compute block (Sidecar.ComputePolicy) and its compiled policy.
 func (self *Sidecar) ApprovalAutoAllowed(kind SidecarActionKind, action *protocol.CanonicalAction) (bool, error) {
-	view, err := self.ComputePolicy()
+	if action == nil || SidecarActionKind(action.GetKind()) != kind {
+		return false, nil
+	}
+	view, local, err := self.computePolicy()
 	if err != nil {
 		return false, err
 	}
-	local, err := self.approvalAutoLocal()
-	if err != nil {
-		return false, err
+	if local == nil {
+		return false, ErrApprovalNoState
 	}
 	return ApprovalAutoAllowed(view, local, kind, action.GetRuleId()), nil
 }

@@ -29,7 +29,7 @@ const testComputeBlockFull = `{"compute": {
   "calendar": {"enabled": false, "egress": "direct"},
   "connect": {"enabled": true, "services": ["google-calendar"], "generic": false, "custom": true, "egress": "auto"},
   "support": {"egress": "persons", "agents": true, "logs": false},
-  "approvals": {"auto": ["fetch_unlisted_url", "service_write"]},
+  "approvals": {"auto": false},
   "disclosures": {"inference:engy": "c3RhdGVtZW50"},
   "history": {"member_share": 0.25},
 }}`
@@ -83,7 +83,7 @@ func TestComputeBlockParseDefaults(t *testing.T) {
 	if block.Support.Egress != "persons" || !*block.Support.Agents || *block.Support.Logs {
 		t.Errorf("support: %+v", block.Support)
 	}
-	if !slices.Equal(block.Approvals.Auto, []SidecarActionKind{SidecarActionFetchUnlistedUrl, SidecarActionServiceWrite}) {
+	if block.Approvals == nil || block.Approvals.AutoAllowed || block.Approvals.Auto != nil {
 		t.Errorf("approvals: %+v", block.Approvals)
 	}
 	if !slices.Equal(block.Disclosures, []AclComputeDisclosure{{Id: "inference:engy", Statement: "c3RhdGVtZW50"}}) {
@@ -95,9 +95,31 @@ func TestComputeBlockParseDefaults(t *testing.T) {
 	if subjects := block.selectors(); len(subjects) != 3 || subjects[2].String() != "tag:exit" {
 		t.Errorf("the block's selectors: %v", subjects)
 	}
-	// approvals may name none, which sends every approval to a person
-	if none := testComputeBlockParsed(t, `{"compute": {"approvals": {"auto": []}}}`); none.Approvals == nil || len(none.Approvals.Auto) != 0 {
-		t.Errorf("approvals naming none: %+v", none.Approvals)
+}
+
+// A block-alone record and a document's block take the same single boolean. Neither accepts the old list of kinds.
+func TestComputeBlockApprovalBoolean(t *testing.T) {
+	for value, want := range map[string]bool{"false": false, "true": true} {
+		source := `{"compute": {"approvals": {"auto": ` + value + `}}}`
+		record, err := ParseAclComputeRecord([]byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, block := range []*AclComputeBlock{record, testComputeBlockParsed(t, source)} {
+			if block.Approvals == nil || block.Approvals.AutoAllowed != want || block.Approvals.Auto != nil {
+				t.Errorf("%s: approvals %+v", source, block.Approvals)
+			}
+		}
+	}
+	for _, value := range []string{`[]`, `["service_write"]`, `"false"`, `1`, `{}`, `null`} {
+		source := []byte(`{"compute": {"approvals": {"auto": ` + value + `}}}`)
+		_, docErr := ParseAclPolicy(source)
+		_, recordErr := ParseAclComputeRecord(source)
+		for _, err := range []error{docErr, recordErr} {
+			if !errors.Is(err, ErrAclPolicyInvalid) || !strings.Contains(err.Error(), "compute.approvals.auto: invalid acl policy: not true or false") {
+				t.Errorf("%s: %v", source, err)
+			}
+		}
 	}
 }
 
@@ -129,8 +151,8 @@ func TestComputeBlockUnknownKeyRefused(t *testing.T) {
 		`{"compute": {"calendar": {"exit": "tag:exit"}}}`:                                                  "exits names its exit",
 		`{"compute": {"fetch": {"egress": "exits", "exit": "group:a"}}}`:                                   "an exit that is no tag: or sidecar:",
 		`{"compute": {"support": {"egress": "some"}}}`:                                                     "an unknown support egress",
-		`{"compute": {"approvals": {"auto": ["dns_set"]}}}`:                                                "a kind automatic approvals do not decide",
-		`{"compute": {"approvals": {"auto": ["tainted_send", "tainted_send"]}}}`:                           "a kind given twice",
+		`{"compute": {"approvals": {"auto": true, "kinds": []}}}`:                                          "an unknown key",
+		`{"compute": {"approvals": {"auto": false, "auto": true}}}`:                                        "a key given twice",
 		`{"compute": {"approvals": {}}}`:                                                                   "approvals with no auto",
 		`{"compute": {"disclosures": {"engy": "c3RhdGVtZW50"}}}`:                                           "not a disclosure id",
 		`{"compute": {"disclosures": {"inference:Engy": "c3RhdGVtZW50"}}}`:                                 "not a disclosure id",
