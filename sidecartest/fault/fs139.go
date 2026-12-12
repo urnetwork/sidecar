@@ -30,6 +30,8 @@ import (
 	"net/http/httptest"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
@@ -50,7 +52,8 @@ type fs139World struct {
 	// the store's verified state, which every honest device and the holder evaluate (AclEngine)
 	store *sidecar.AclState
 	// X: a client of the network the store does not admit
-	x sidecar.Id
+	x         sidecar.Id
+	xClientId sidecar.Id
 }
 
 // The gate's source over the fake api, as AclGateApiSource reads server's internal route: api's local_store marker,
@@ -181,7 +184,7 @@ func (self *fs139World) setup(ctx context.Context, net *Net) error {
 
 	// X: a client of the network at api, which the store's policy never admitted
 	self.x = sidecar.NewId()
-	self.api.AddSidecarClient(networkId, self.x, sidecartest.TestSigningKey("fs139 x").PublicKey())
+	self.xClientId, _ = self.api.AddSidecarClient(networkId, self.x, sidecartest.TestSigningKey("fs139 x").PublicKey())
 	return nil
 }
 
@@ -238,12 +241,67 @@ func (self *fs139World) storeRefuses(now time.Time) error {
 	return nil
 }
 
+// Check custody behind the marker after every step, including R's revocation. X stays a client in
+// both twins. Only a gate with the store's verified policy should refuse X's dial as Y does.
+func (self *fs139World) gateCustody() Invariant {
+	return NewInvariant("FS-139 gate policy follows log custody", func(ctx context.Context, _ *Oracle) error {
+		if self.signer == nil || self.api == nil || self.cache == nil || self.view == nil || self.store == nil {
+			return errors.New("the gate or Y's verified state is missing")
+		}
+		networkId := self.signer.NetworkId()
+		if status, _, ok := self.api.SidecarIdentity(self.x); !ok || status != "active" || self.api.ClientRemoved(self.xClientId) {
+			return errors.New("X is no longer an active client")
+		}
+		if self.api.LocalStore(networkId) != self.community {
+			return errors.New("api's local_store marker disagrees with the tier")
+		}
+		projection, err := self.api.ReadProjection(ctx, networkId, 0, true)
+		if err != nil {
+			return fmt.Errorf("reading api's projection: %w", err)
+		}
+		snapshot, status := self.cache.State(networkId)
+		if self.community {
+			if len(projection.SignedGenesis) != 0 || len(projection.Entries) != 0 || len(projection.Rows) != 0 || projection.Tip != nil || projection.More {
+				return errors.New("api holds a Community projection")
+			}
+			if status != sidecar.AclGateLocalStore || snapshot != nil {
+				return fmt.Errorf("the Community gate lost its local-store status (%d)", status)
+			}
+		} else {
+			if status != sidecar.AclGateLoaded || snapshot == nil || snapshot.Acl == nil {
+				return fmt.Errorf("the Pro gate lost its verified state (%d)", status)
+			}
+			if !bytes.Equal(projection.SignedGenesis, self.signer.SignedGenesis()) || len(projection.Rows) == 0 || projection.More ||
+				projection.Tip == nil || !proto.Equal(projection.Tip, snapshot.Pin) || !proto.Equal(projection.Tip, self.store.Pin()) {
+				return errors.New("api, the Pro gate and Y disagree on the signed log")
+			}
+		}
+		now := self.signer.Clock().Now()
+		x := sidecar.AclSidecarSubject(self.x)
+		path := []byte("a token path")
+		store := self.store.MayDialSocket(x, path, now)
+		if store.Allowed {
+			return errors.New("Y's policy admitted X's dial")
+		}
+		gate := self.view.MayDialSocket(networkId, x, path, now)
+		if self.community {
+			if !gate.Allowed || gate.Reason != sidecar.AclReasonLocalStore {
+				return fmt.Errorf("the Community gate did not pass X on membership (%s)", gate.Reason)
+			}
+		} else if gate.Allowed || gate.Reason != store.Reason {
+			return fmt.Errorf("the Pro gate answered %s for X's dial, Y refused it for %s", gate.Reason, store.Reason)
+		}
+		return nil
+	})
+}
+
 // See the file header.
 func Fs139Community(_ *Net) *Schedule {
 	world := &fs139World{community: true}
 	return &Schedule{
 		Id:    "FS-139",
 		Tiers: []Tier{TierT2},
+		Check: []Invariant{world.gateCustody()},
 		Steps: []*Step{
 			{Actor: "setup", Action: world.setup},
 			{Actor: "gates", Action: func(_ context.Context, _ *Net) error {
@@ -267,6 +325,7 @@ func Fs139Pro(_ *Net) *Schedule {
 		Id:      "FS-139",
 		Tiers:   []Tier{TierT2},
 		Refuses: "the Pro twin's gates refusing X, whom the store's policy does not admit",
+		Check:   []Invariant{world.gateCustody()},
 		Steps: []*Step{
 			{Actor: "setup", Action: world.setup},
 			{Actor: "gates", Action: func(_ context.Context, _ *Net) error {
