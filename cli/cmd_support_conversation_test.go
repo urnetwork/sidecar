@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -240,12 +241,9 @@ func TestUrSupportAgentSendAndReportAnswerReleaseOff(t *testing.T) {
 	}
 }
 
-// support.page answers the person's own conversation a page at a time from the network's enrolled store, marking
-// nothing read; support.mark_read, a Confirm method, moves the person's mark. Both refuse a caller under a harness, and
-// a network the Sidecar's enrollment does not serve.
-func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
-	defer cancel()
+// Enrolls the owner's device and seals three unread replies under its signed member.
+func newTestUrSupportReading(t *testing.T, ctx context.Context) (*sidecar.Sidecar, sidecar.Id) {
+	t.Helper()
 	world := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(world.Close)
 	tier, err := world.AdmissionTier()
@@ -288,6 +286,165 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 	if err := writer.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	return running, member
+}
+
+// Support pages and confirmed marks go through the same local daemon as ur support. The command sees the
+// selected reply change only after confirmation, and an explicit show still marks the reply it prints.
+func TestUrSupportPageAndMarkReadThroughDaemon(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	running, member := newTestUrSupportReading(t, ctx)
+	identity := running.Identity()
+	network := identity.NetworkId.String()
+	directory := shortTestDirectory(t)
+	started := startTestUrDaemon(t, directory, nil)
+	if err := started.daemon.AddSidecar(identity.NetworkId, running); err != nil {
+		t.Fatal(err)
+	}
+	target := &urDaemonNetwork{daemon: started.daemon}
+	if err := registerUrDaemonMethods(started.daemon, "test", target, osKeyStoreKeyFile,
+		func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	cli.cwd = func() (string, error) { return directory, nil }
+	state := func() []byte {
+		t.Helper()
+		store, err := running.LocalStore().Directory("support", "support")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := store.Open("state.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	list := func(newest, middle, oldest int) {
+		t.Helper()
+		stdout.Reset()
+		if code := cli.main(ctx, []string{"ur", "support", "--json", "--network=" + network}); code != urExitOk || stderr.Len() != 0 {
+			t.Fatalf("ur support exited %d with %d bytes on stderr", code, stderr.Len())
+		}
+		var reply urSupportListReply
+		if err := json.Unmarshal(stdout.Bytes(), &reply); err != nil || len(reply.Items) != 3 || strings.Contains(stdout.String(), "Synthetic") {
+			t.Fatalf("expected three stubs without message text, got %d items, %v", len(reply.Items), err)
+		}
+		want := []int{newest, middle, oldest}
+		for i, entry := range []string{"100173", "100172", "100171"} {
+			item := reply.Items[i]
+			if item == nil || item.Entry != entry || item.Replies != 1 || item.UnreadReplies != want[i] {
+				t.Fatalf("unexpected entry or unread count at list position %d", i)
+			}
+		}
+	}
+	before := state()
+	list(1, 1, 1)
+
+	// The app methods travel over control sessions. The daemon resolves the network and obtains the peer pid.
+	scope := &urSupportParams{
+		Network: network, SidecarId: identity.SidecarId.String(), Generation: identity.Generation, MemberId: member,
+	}
+	var reading urSupportReadingScopeReply
+	if err := cli.callDaemon(ctx, urMethodSupportReading, scope, false, &reading); err != nil || reading.ReadingScope == "" {
+		t.Fatalf("opening the reading scope failed, %v", err)
+	}
+	page := func(after string, entries ...string) *sidecar.SupportPage {
+		t.Helper()
+		params := &urSupportParams{Network: network, ReadingScope: reading.ReadingScope, After: after, Limit: 2}
+		var result sidecar.SupportPage
+		if err := cli.callDaemon(ctx, urMethodSupportPage, params, false, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.V != 1 || len(result.Items) != len(entries) {
+			t.Fatalf("page version %d with %d items", result.V, len(result.Items))
+		}
+		for i, entry := range entries {
+			item := result.Items[i]
+			if item == nil || item.Stub == nil || item.Stub.Entry != entry || len(item.Messages) != 2 {
+				t.Fatalf("unexpected item at page position %d", i)
+			}
+			reply := item.Messages[1]
+			if reply == nil || reply.SupportReadMessage == nil || !reply.Reply || reply.Seq != 2 || reply.Text != "Synthetic reply." {
+				t.Fatalf("missing reply at page position %d", i)
+			}
+		}
+		return &result
+	}
+	first := page("", "100173", "100172")
+	if first.Cursor == "" || !first.Items[0].Messages[1].Unread || !first.Items[1].Messages[1].Unread {
+		t.Fatal("the first page lost its cursor or an unread reply")
+	}
+	if last := page(first.Cursor, "100171"); last.Cursor != "" || !last.Items[0].Messages[1].Unread {
+		t.Fatal("the last page lost its unread reply or returned a further cursor")
+	}
+	list(1, 1, 1)
+	if !bytes.Equal(state(), before) {
+		t.Fatal("listing or paging changed the stored conversation")
+	}
+
+	shown := first.Items[1]
+	mark := urSupportParams{
+		Network: network, ReadingScope: reading.ReadingScope, Entry: shown.Stub.Entry, Seq: shown.Messages[1].Seq,
+	}
+	refuse := func(params urSupportParams, confirmed bool, code int) {
+		t.Helper()
+		err := cli.callDaemon(ctx, urMethodSupportMarkRead, &params, confirmed, nil)
+		var refusal *sidecar.DaemonRpcError
+		if !errors.As(err, &refusal) || refusal.Code != code {
+			t.Fatalf("expected read mark refusal %d, got %v", code, err)
+		}
+		if !bytes.Equal(state(), before) {
+			t.Fatalf("read mark refusal %d changed the stored conversation", code)
+		}
+	}
+	refuse(mark, false, sidecar.DaemonRpcConfirmationRequired)
+	other := mark
+	other.Network = sidecar.NewId().String()
+	refuse(other, true, sidecar.DaemonRpcFailedPrecondition)
+	other = mark
+	other.ReadingScope = sidecar.NewId().String()
+	refuse(other, true, sidecar.DaemonRpcFailed)
+	list(1, 1, 1)
+	if err := cli.callDaemon(ctx, urMethodSupportMarkRead, &mark, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	list(1, 0, 1)
+	again := page("", "100173", "100172")
+	if !again.Items[0].Messages[1].Unread || again.Items[1].Messages[1].Unread {
+		t.Fatal("the page disagrees with the command about the marked reply")
+	}
+
+	tty := &testTty{}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	stdout.Reset()
+	if code := cli.main(ctx, []string{"ur", "support", "show", "100171", "--json", "--network=" + network}); code != urExitOk ||
+		stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Fatalf("ur support show exited %d with %d bytes on stdout and %d on stderr", code, stdout.Len(), stderr.Len())
+	}
+	var item sidecar.SupportReadResult
+	if err := json.Unmarshal(tty.written.Bytes(), &item); err != nil || item.Entry != "100171" || len(item.Messages) != 2 ||
+		item.Messages[1] == nil || !item.Messages[1].Reply || item.Messages[1].Text != "Synthetic reply." {
+		t.Fatalf("ur support show did not print the selected reply on the terminal, %v", err)
+	}
+	list(1, 0, 0)
+}
+
+// support.page answers the person's own conversation a page at a time from the network's enrolled store, marking
+// nothing read; support.mark_read, a Confirm method, moves the person's mark. Both refuse a caller under a harness, and
+// a network the Sidecar's enrollment does not serve.
+func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	running, member := newTestUrSupportReading(t, ctx)
+	identity := running.Identity()
+	network := identity.NetworkId
 	client, err := running.Support()
 	if err != nil {
 		t.Fatal(err)
