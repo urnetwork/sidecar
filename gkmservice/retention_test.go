@@ -2,7 +2,9 @@ package gkmservice
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strconv"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Runs a whole sweep pass, page by page.
@@ -399,15 +402,363 @@ func TestGkmShredGroupDeletesTheGroupAndIsSafeToRepeat(t *testing.T) {
 	if fieldValues, _ := fixture.host.Redis.HashGetAll(fixture.ctx, GkmAckRedisKey(world.groupId)); len(fieldValues) != 0 {
 		t.Errorf("step 3 left {gka_}")
 	}
-	if fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil {
-		t.Fatalf("step 3 deleted the forms the repeat reads")
+	if fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil || fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil {
+		t.Fatalf("step 3 deleted the binding the repeat reads")
 	}
 	// a commit in flight at step 3 lands after it
 	world.putEpoch(2)
 	fixture.clock.Advance(10 * time.Minute)
 	shred(true)
-	if len(world.standingEpochs(2)) != 0 || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil {
-		t.Errorf("step 6 left a straggler or the forms")
+	if len(world.standingEpochs(2)) != 0 || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil ||
+		fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) != nil {
+		t.Errorf("step 6 left a straggler, an owner or the forms")
 	}
 	shred(true)
+}
+
+// An arriving repo can have a form before it acquires the marker. It cannot select another
+// repo's group by filing that form, even after valid forms and across a page boundary.
+func TestGkmShredGroupChecksEveryOwnerBeforeDeleting(t *testing.T) {
+	world := newGkmReconcilerWorld(t)
+	fixture := world.fixture
+	cluster := fixture.cluster("meta-2")
+	settings := *fixture.settings
+	settings.ListPageCount = 1
+	world.putEpoch(1)
+	world.putAck(testId("leaf"), 1, fixture.clock.Now())
+	wrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
+	fixture.put("meta-1", wrap, gkmTestRecoveryCiphertext(1))
+	otherRepo := testId("other repo")
+	otherGroup := testId("other group")
+	fixture.placeRepo(otherRepo, "meta-2", protocol.EvsRepoState_EVS_REPO_ARRIVING)
+	fixture.fileForm(otherRepo, "meta-2", 1, otherGroup)
+	body := fixture.marshal(&protocol.GroupForm{RepoId: otherRepo.Bytes(), GroupId: world.groupId.Bytes(), Generation: 1})
+	fixture.put("meta-2", GkmFormKey(otherRepo, 2), fixture.marshal(&bridge.Signed{
+		Body: body, Type: uint32(bridge.SignedType_SIGNED_GROUP_FORM),
+	}))
+	for _, final := range []bool{false, true} {
+		err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, otherRepo, final, &settings)
+		if !errors.Is(err, errGkmStoreFault) {
+			t.Fatalf("a form naming another repo's group, final=%v: %v", final, err)
+		}
+	}
+	if fixture.object("meta-2", GkmGroupOwnerKey(otherGroup)) == nil ||
+		fixture.object("meta-2", GkmFormKey(otherRepo, 1)) == nil ||
+		fixture.object("meta-2", GkmFormKey(otherRepo, 2)) == nil ||
+		fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil ||
+		fixture.object("meta-2", GkmEpochKey(world.groupId, 1)) == nil || fixture.object("meta-1", wrap) == nil {
+		t.Fatal("the refused shred changed an object")
+	}
+	if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField); err != nil || !found {
+		t.Fatalf("a foreign form deleted the group's acks: %v", err)
+	}
+}
+
+// An ack hash spans metadata clusters. A second repo with the same group id on a different
+// cluster makes deletion ambiguous, including the recovery wraps on that cluster.
+func TestGkmShredGroupRefusesConflictingClusterOwners(t *testing.T) {
+	world := newGkmReconcilerWorld(t)
+	fixture := world.fixture
+	fixture.fileForm(testId("other repo"), "meta-1", 1, world.groupId)
+	world.putAck(testId("leaf"), 1, fixture.clock.Now())
+	wrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
+	fixture.put("meta-1", wrap, gkmTestRecoveryCiphertext(1))
+	err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings)
+	if !errors.Is(err, errGkmStoreFault) || fixture.object("meta-1", wrap) == nil || fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil {
+		t.Fatalf("conflicting markers did not stop the shred: %v", err)
+	}
+	if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField); err != nil || !found {
+		t.Fatalf("conflicting markers lost the acks: %v", err)
+	}
+}
+
+// Interrupt the dependent deletes and the final two deletes, including an owner deletion whose
+// answer never arrived. Each restart has only the remaining objects as evidence of progress.
+func TestGkmShredGroupRestartsAcrossTheFinalDeletes(t *testing.T) {
+	world := newGkmReconcilerWorld(t)
+	fixture := world.fixture
+	cluster := fixture.cluster("meta-2")
+	settings := *fixture.settings
+	settings.ListPageCount = 1
+	world.putEpoch(1)
+	world.putEpoch(2)
+	owner := GkmGroupOwnerKey(world.groupId)
+	form := GkmFormKey(world.repoId, 1)
+	wrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
+	fixture.put("meta-1", wrap, gkmTestRecoveryCiphertext(1))
+	shred := func() error {
+		return ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, true, &settings)
+	}
+	for _, failure := range []struct {
+		key    string
+		result sidecartest.FaultResult
+	}{
+		{key: GkmEpochKey(world.groupId, 2), result: sidecartest.FailBeforeApply},
+		{key: wrap, result: sidecartest.FailBeforeApply},
+		{key: owner, result: sidecartest.ApplyThenDrop},
+		{key: form, result: sidecartest.FailBeforeApply},
+	} {
+		if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+			Op: sidecartest.FaultOpDelete, KeyPrefix: failure.key, Result: failure.result,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var unknown *sidecar.BlobUnknownError
+		if err := shred(); !errors.As(err, &unknown) {
+			t.Fatalf("interrupting %s: %v", failure.key, err)
+		}
+		wantOwner := failure.key != owner && failure.key != form
+		if got := fixture.object("meta-2", owner) != nil; got != wantOwner || fixture.object("meta-2", form) == nil {
+			t.Fatalf("interrupted at %s with owner=%v, want %v and a form", failure.key, got, wantOwner)
+		}
+		if !wantOwner && (fixture.object("meta-1", wrap) != nil || len(world.standingEpochs(2)) != 0) {
+			t.Fatal("the marker was deleted before the group was empty")
+		}
+	}
+	if err := shred(); err != nil || fixture.object("meta-2", form) != nil {
+		t.Fatalf("final retry: %v", err)
+	}
+}
+
+// A form left by itself can be retired. It cannot authorize cleanup of a group whose owner
+// is missing while its epochs, acks or recovery wraps still stand.
+func TestGkmShredGroupMissingOwnerCannotSelectData(t *testing.T) {
+	for _, kind := range []string{"epoch", "ack", "wrap"} {
+		world := newGkmReconcilerWorld(t)
+		fixture := world.fixture
+		cluster := fixture.cluster("meta-2")
+		if err := cluster.Delete(fixture.ctx, GkmGroupOwnerKey(world.groupId)); err != nil {
+			t.Fatal(err)
+		}
+		wrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
+		switch kind {
+		case "epoch":
+			world.putEpoch(1)
+		case "ack":
+			world.putAck(testId("leaf"), 1, fixture.clock.Now())
+		case "wrap":
+			fixture.put("meta-1", wrap, gkmTestRecoveryCiphertext(1))
+		}
+		for _, final := range []bool{false, true} {
+			err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, final, fixture.settings)
+			if !errors.Is(err, errGkmStoreFault) || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil {
+				t.Fatalf("marker missing with %s remaining, final=%v: %v", kind, final, err)
+			}
+		}
+		_, ack, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField)
+		if err != nil || kind == "ack" && !ack || kind == "epoch" && len(world.standingEpochs(1)) == 0 ||
+			kind == "wrap" && fixture.object("meta-1", wrap) == nil {
+			t.Fatalf("the unowned %s was lost: %v", kind, err)
+		}
+	}
+}
+
+// A matching repository id alone cannot authorize cleanup under a marker from another network.
+func TestGkmShredGroupRequiresTheRepositoryNetworkOnEveryMarker(t *testing.T) {
+	for _, network := range [][]byte{nil, {1}, sidecar.Id{}.Bytes(), testId("another network").Bytes()} {
+		world := newGkmReconcilerWorld(t)
+		fixture := world.fixture
+		cluster := fixture.cluster("meta-2")
+		world.putEpoch(1)
+		other := testId("another group")
+		fixture.fileForm(world.repoId, "meta-2", 2, other)
+		ownerKey := GkmGroupOwnerKey(other)
+		if err := cluster.Delete(fixture.ctx, ownerKey); err != nil {
+			t.Fatal(err)
+		}
+		fixture.put("meta-2", ownerKey, fixture.marshal(&protocol.GkmGroupOwner{RepoId: world.repoId.Bytes(), NetworkId: network}))
+		if keys, err := RepoAckKeys(fixture.ctx, cluster, world.repoId); !errors.Is(err, errGkmStoreFault) || keys != nil {
+			t.Fatalf("unexpected network authorized an ack snapshot: %v, %v", keys, err)
+		}
+		for _, final := range []bool{false, true} {
+			err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, final, fixture.settings)
+			if !errors.Is(err, errGkmStoreFault) || len(world.standingEpochs(1)) != 1 || fixture.object("meta-2", ownerKey) == nil {
+				t.Fatalf("unexpected owner network %x, final=%v: %v", network, final, err)
+			}
+		}
+	}
+}
+
+// The first group still has its marker. A later form has lost its marker, but its surviving
+// objects prove that this is not a retry after all dependent deletes succeeded.
+func TestGkmShredGroupPreflightsMixedHistoriesBeforeAnyDeletion(t *testing.T) {
+	for _, kind := range []string{"epoch", "ack without since", "recovery", "legacy recovery"} {
+		world := newGkmReconcilerWorld(t)
+		fixture := world.fixture
+		cluster := fixture.cluster("meta-2")
+		settings := *fixture.settings
+		settings.ListPageCount = 1
+		world.putEpoch(1)
+		world.putAck(testId("first leaf"), 1, fixture.clock.Now())
+		firstWrap := GkmRecoveryWrapKey(world.memberId, world.groupId, 1, "00000000000000a1", "00000000000000b1")
+		fixture.put("meta-1", firstWrap, gkmTestRecoveryCiphertext(1))
+		other := testId("unbound group")
+		fixture.fileForm(world.repoId, "meta-2", 2, other)
+		if err := cluster.Delete(fixture.ctx, GkmGroupOwnerKey(other)); err != nil {
+			t.Fatal(err)
+		}
+		field := sidecar.EvsKeyId(testId("second leaf"))
+		var key string
+		switch kind {
+		case "epoch":
+			key = GkmEpochKey(other, 1)
+			fixture.put("meta-2", key, []byte("synthetic epoch"))
+		case "ack without since":
+			if err := fixture.host.Redis.HashSet(fixture.ctx, GkmAckRedisKey(other), map[string][]byte{
+				field: gkmAckValue(2, fixture.clock.Now()),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		case "recovery", "legacy recovery":
+			key = GkmRecoveryWrapKey(world.memberId, other, 1, "00000000000000a2", "00000000000000b2")
+			if kind == "legacy recovery" {
+				key += "/extra"
+			}
+			fixture.put("meta-1", key, gkmTestRecoveryCiphertext(2))
+		}
+		err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, true, &settings)
+		if !errors.Is(err, errGkmStoreFault) || len(world.standingEpochs(1)) != 1 || fixture.object("meta-1", firstWrap) == nil ||
+			fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil ||
+			fixture.object("meta-2", GkmFormKey(world.repoId, 2)) == nil {
+			t.Fatalf("mixed history with %s did not stop before deletion: %v", kind, err)
+		}
+		if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField); err != nil || !found {
+			t.Fatalf("mixed history with %s lost earlier acks: %v", kind, err)
+		}
+		switch kind {
+		case "epoch":
+			if fixture.object("meta-2", key) == nil {
+				t.Fatal("lost a markerless epoch")
+			}
+		case "ack without since":
+			if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(other), field); err != nil || !found {
+				t.Fatalf("lost a markerless ack without since: %v", err)
+			}
+		default:
+			if fixture.object("meta-1", key) == nil {
+				t.Fatal("lost a markerless recovery wrap")
+			}
+		}
+	}
+}
+
+// Legacy migration admitted opaque suffixes below a member and group.
+func TestGkmShredGroupCoversNestedLegacyRecoveryKeys(t *testing.T) {
+	world := newGkmMigrateWorld(t, protocol.EvsRepoState_EVS_REPO_ARRIVING)
+	fixture := world.fixture
+	fixture.fileForm(world.repoId, "meta-2", 1, world.groupId)
+	key := GkmRecoveryWrapKey(testId("member"), world.groupId, 1, "0123456789abcdef", "fedcba9876543210") + "/extra"
+	if status := world.migrate(key, []byte("legacy recovery")); status != http.StatusOK || fixture.object("meta-2", key) == nil {
+		t.Fatalf("legacy recovery migration: %d", status)
+	}
+	world.setRepoState(protocol.EvsRepoState_EVS_REPO_MOVED, testId("migration"))
+	err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings)
+	if err != nil || fixture.object("meta-2", key) != nil {
+		t.Fatalf("legacy recovery survived: %v", err)
+	}
+}
+
+// A missing repository or unavailable ack store cannot prove that the final pass is safe.
+func TestGkmShredGroupRequiresBothStores(t *testing.T) {
+	world := newGkmReconcilerWorld(t)
+	fixture := world.fixture
+	cluster := fixture.cluster("meta-2")
+	host := fixture.host.ServiceHost()
+	world.putEpoch(1)
+	withoutRedis := *host
+	withoutRedis.Redis = nil
+	if err := ShredGroup(fixture.ctx, &withoutRedis, cluster, world.repoId, true, fixture.settings); err == nil {
+		t.Fatal("shred succeeded without Redis")
+	}
+	if err := cluster.Delete(fixture.ctx, GkmEvsRepoKey(world.repoId)); err != nil {
+		t.Fatal(err)
+	}
+	err := ShredGroup(fixture.ctx, host, cluster, world.repoId, true, fixture.settings)
+	if !errors.Is(err, errGkmRepoNotFound) || len(world.standingEpochs(1)) != 1 {
+		t.Fatalf("missing repository did not stop the shred: %v", err)
+	}
+}
+
+func TestGkmShredAckPresenceOnBothMemoryStores(t *testing.T) {
+	fixture := newGkmFixture(t)
+	memory, err := sidecar.NewStorageMemory(t.Context(), fixture.clock, sidecartest.NewFakeSequenceCeiling(0), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(memory.Close)
+	key := GkmAckRedisKey(testId("ack presence"))
+	for _, redis := range []sidecar.Redis{fixture.host.Redis, memory} {
+		check := func(want int64) {
+			t.Helper()
+			reply, err := redis.RunScript(t.Context(), gkmAckExistsScript, []string{key}, nil)
+			if err != nil || reply == nil || reply.Kind != sidecar.RedisReplyInteger || reply.Integer != want {
+				t.Fatalf("ack presence on %T: %v, %v, want %d", redis, reply, err, want)
+			}
+		}
+		check(0)
+		if err := redis.HashSet(t.Context(), key, map[string][]byte{"leaf": []byte("ack")}); err != nil {
+			t.Fatal(err)
+		}
+		check(1)
+		if err := redis.Delete(t.Context(), []string{key}); err != nil {
+			t.Fatal(err)
+		}
+		check(0)
+	}
+}
+
+type gkmShredBrokenPage struct {
+	sidecar.BlobCluster
+	groupId   sidecar.Id
+	malformed string
+}
+
+func (self *gkmShredBrokenPage) List(ctx context.Context, prefix string, after string, count int) ([]*sidecar.BlobInfo, bool, error) {
+	if prefix == GkmGroupPrefix(self.groupId) && after == GkmEpochKey(self.groupId, 1) {
+		switch self.malformed {
+		case "outside prefix":
+			return []*sidecar.BlobInfo{{Key: GkmGroupOwnerKey(testId("z-other"))}}, false, nil
+		case "nested path":
+			return []*sidecar.BlobInfo{{Key: prefix + "extra/../owner"}}, false, nil
+		case "lost owner":
+			return nil, false, nil
+		}
+	}
+	return self.BlobCluster.List(ctx, prefix, after, count)
+}
+
+// The first page has an owned epoch and the second page is invalid. Even the valid first page must survive.
+func TestGkmShredGroupPreflightsEveryOwnedPage(t *testing.T) {
+	world := newGkmReconcilerWorld(t)
+	fixture := world.fixture
+	world.putEpoch(1)
+	world.putAck(testId("leaf"), 1, fixture.clock.Now())
+	settings := *fixture.settings
+	settings.ListPageCount = 1
+	for _, malformed := range []string{"outside prefix", "nested path", "lost owner"} {
+		cluster := &gkmShredBrokenPage{BlobCluster: fixture.cluster("meta-2"), groupId: world.groupId, malformed: malformed}
+		for _, final := range []bool{false, true} {
+			err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), cluster, world.repoId, final, &settings)
+			if !errors.Is(err, errGkmStoreFault) || len(world.standingEpochs(1)) != 1 ||
+				fixture.object("meta-2", GkmGroupOwnerKey(world.groupId)) == nil ||
+				fixture.object("meta-2", GkmFormKey(world.repoId, 1)) == nil {
+				t.Fatalf("%s, final=%v did not stop before the first delete: %v", malformed, final, err)
+			}
+			if _, found, err := fixture.host.Redis.HashGet(fixture.ctx, GkmAckRedisKey(world.groupId), gkmAckSinceField); err != nil || !found {
+				t.Fatalf("%s lost the ack family: %v", malformed, err)
+			}
+		}
+	}
+}
+
+func TestGkmShredGroupRefusesMalformedRecoveryInASelectedGroup(t *testing.T) {
+	world := newGkmReconcilerWorld(t)
+	fixture := world.fixture
+	world.putEpoch(1)
+	key := gkmRecoveryKeyPrefix + "invalid-member/" + sidecar.EvsKeyId(world.groupId) + "/legacy"
+	fixture.put("meta-1", key, []byte("synthetic recovery"))
+	err := ShredGroup(fixture.ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings)
+	if !errors.Is(err, errGkmStoreFault) || len(world.standingEpochs(1)) != 1 || fixture.object("meta-1", key) == nil {
+		t.Fatalf("invalid recovery key in a selected group did not stop cleanup: %v", err)
+	}
 }

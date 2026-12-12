@@ -664,8 +664,8 @@ func (self *FsKeysWorld) admit(label string) *FsKeysDevice {
 			AdmissionSha256:   admission[:],
 			AdmittedAt:        position,
 			LiveSince:         position,
-			IdentityPublicKey: signer.PublicKey(),
-			IdentityAlg:       "ed25519",
+			IdentityKeySha256: fsKeysKeyHash(signer.PublicKey()),
+			IdentityAlg:       "mldsa65-ed25519",
 		},
 		admissionSha256:   admission[:],
 		readerPrivateKeys: map[string]hpke.PrivateKey{},
@@ -2109,4 +2109,10 @@ func (self *fsKeysWorldState) RecoveryCoverage(principal *sidecar.Principal, mem
 
 func (self *fsKeysWorldState) RepoRecoveryBindings(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) (map[sidecar.Id][]byte, gkmservice.GkmAuthAnswer) {
 	return gkmservice.RecoveryBindingsOf(self.tip(), repoId, now)
+}
+
+// The hash a row holds of a key (D-TEAM-44; QD-1729).
+func fsKeysKeyHash(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }

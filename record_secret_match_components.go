@@ -3,7 +3,7 @@
 // The keys Sidecar.SecretMatcher holds of the components the page Worker does not run (I-7, QD-1449), each read from
 // this network's keychain.ur (§5.9) by its component's own decoding, and failing closed as the matcher's reads do:
 //
-//	tls        the device key and its pending successor (tls_key.go, §13.8), P-256: each scalar, its PKCS #8 bytes and
+//	tls        the device key and its pending successor (tls_key.go, §13.8), P-384: each scalar, its PKCS #8 bytes and
 //	           their PEM; and the front's session root (tls_session.go, §7.8), the 32 bytes its cookie keys derive from
 //	smtp-dkim  every selector's private key (smtp_dkim_keys.go, §14.6), RSA-2048: its PKCS #8 bytes, as the keychain
 //	           keeps them, and their PEM
@@ -97,7 +97,7 @@ func loadSidecarComponentKeyCredentials(secrets SidecarSecrets) ([][]byte, error
 	return credentials, nil
 }
 
-// A device key's private forms, each a copy the caller clears: its P-256 scalar, as the keychain keeps it, its PKCS #8
+// A device key's private forms, each a copy the caller clears: its P-384 scalar, as the keychain keeps it, its PKCS #8
 // bytes and their PEM. errTlsDeviceKeyFormat for a key that does not encode, which its decoding has already refused.
 func tlsDeviceKeyCredentials(key *TlsDeviceKey) ([][]byte, error) {
 	scalar, err := key.privateKey.Bytes()

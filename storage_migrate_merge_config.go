@@ -486,53 +486,44 @@ func (self *StorageMigrationEngine) ApproveConfigMerge(ctx context.Context, clas
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
 	}
-	migrations, err := self.List()
+	migration, clash, release, err := self.claimClash(clashId)
 	if err != nil {
 		return nil, err
 	}
-	for _, migration := range migrations {
-		clash := migration.clash(clashId)
-		if clash == nil {
-			continue
-		}
-		if !clash.Review {
-			return nil, fmt.Errorf("%w: no review waits", ErrStorageMigrationState)
-		}
-		if self.isRunning(migration.MigrationId) {
-			return nil, ErrStorageMigrationRunning
-		}
-		offered := map[string]bool{}
-		for _, item := range clash.ReviewItems {
-			offered[item.Id] = true
-		}
-		kept := []string{}
-		for _, id := range approved {
-			if !offered[id] {
-				return nil, fmt.Errorf("%w: %q is not an item of the review", ErrStorageClashChoice, id)
-			}
-			if !slices.Contains(kept, id) {
-				kept = append(kept, id)
-			}
-		}
-		clash.Approved, clash.Reviewed, clash.Review = kept, true, false
-		if err := self.save(migration); err != nil {
-			return nil, err
-		}
-		if hook := self.args.Barrier; hook != nil {
-			if err := hook(StorageMigrateBarrierResolve, migration.MigrationId, clash.RepoId); err != nil {
-				return nil, err
-			}
-		}
-		if migration.openClash() {
-			return migration.clone(), nil
-		}
-		migration.State = SidecarMigrationRunning
-		if err := self.save(migration); err != nil {
-			return nil, err
-		}
-		return self.run(ctx, migration.MigrationId)
+	defer release()
+	if !clash.Review {
+		return nil, fmt.Errorf("%w: no review waits", ErrStorageMigrationState)
 	}
-	return nil, fmt.Errorf("%w: no migration holds the clash", ErrStorageClashChoice)
+	offered := map[string]bool{}
+	for _, item := range clash.ReviewItems {
+		offered[item.Id] = true
+	}
+	kept := []string{}
+	for _, id := range approved {
+		if !offered[id] {
+			return nil, fmt.Errorf("%w: %q is not an item of the review", ErrStorageClashChoice, id)
+		}
+		if !slices.Contains(kept, id) {
+			kept = append(kept, id)
+		}
+	}
+	clash.Approved, clash.Reviewed, clash.Review = kept, true, false
+	if err := self.save(migration); err != nil {
+		return nil, err
+	}
+	if hook := self.args.Barrier; hook != nil {
+		if err := hook(StorageMigrateBarrierResolve, migration.MigrationId, clash.RepoId); err != nil {
+			return nil, err
+		}
+	}
+	if migration.openClash() {
+		return migration.clone(), nil
+	}
+	migration.State = SidecarMigrationRunning
+	if err := self.save(migration); err != nil {
+		return nil, err
+	}
+	return self.runClaimed(ctx, migration)
 }
 
 // One or more approved items no longer match the merger's current plan.

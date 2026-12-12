@@ -484,6 +484,25 @@ func printUrBridgeStatus(cli *urCli, reply *sidecar.DaemonBridgeStatusReply) {
 	for _, name := range list.Names {
 		cli.printf("  name       %s %s\n", name.Address, name.Name)
 	}
+	for _, peer := range list.Paired {
+		switch {
+		case peer.Refused:
+			cli.printf("  paired     %s (reach answer refused)\n", peer.SidecarId)
+		case peer.Address != "":
+			cli.printf("  paired     %s at %s\n", peer.SidecarId, peer.Address)
+		default:
+			cli.printf("  paired     %s\n", peer.SidecarId)
+		}
+		for _, prefix := range peer.Routes {
+			cli.printf("    route    %s\n", prefix)
+		}
+		for _, drop := range peer.Dropped {
+			cli.printf("    dropped  %s (%s)\n", drop.Prefix, drop.Reason)
+		}
+		if peer.MeetsSidecarId != nil && peer.MoverSidecarId != nil {
+			cli.printf("    meets    %s, next address needed for %s\n", *peer.MeetsSidecarId, *peer.MoverSidecarId)
+		}
+	}
 	for _, rule := range list.Rules {
 		what := strings.Join(append(append([]string{}, rule.Prefixes...), rule.Ports...), " ")
 		owner := rule.Owner.String()

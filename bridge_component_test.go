@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,12 +90,18 @@ func (self testBridgeHook) FriendsAndFamilyEgress() bool { return false }
 
 // A device role that holds what it is handed as a posture would and records each call.
 type testBridgeSink struct {
-	events    *testBridgeEvents
-	hook      connect.EgressHook
-	stateLock sync.Mutex
-	decision  BridgeSinkDecision
+	events       *testBridgeEvents
+	hook         connect.EgressHook
+	stateLock    sync.Mutex
+	decision     BridgeSinkDecision
+	installed    *bridge.BridgeState
+	refusedReach []Id
+	pendingReach bool
+	reachVersion uint64
 	// what SetState answers in place of taking a state, as a posture refuses one it cannot verify; nil takes it
 	refusal error
+	// Holds a matching SetState before it takes effect, even as subsequent writes start failing.
+	installBlock atomic.Pointer[testBridgePairedInstallBlock]
 }
 
 func (self *testBridgeSink) SetPending(pending *bridge.Pending) error {
@@ -109,11 +116,23 @@ func (self *testBridgeSink) SetPending(pending *bridge.Pending) error {
 
 func (self *testBridgeSink) SetState(state *bridge.BridgeState, log *BridgeStateLog) error {
 	n := state.GetAuth().GetVersion()
+	var inFlight bool
+	if block := self.installBlock.Load(); block != nil {
+		rules := &bridge.BridgeRules{}
+		if err := proto.Unmarshal(state.GetRules(), rules); err != nil {
+			return err
+		}
+		if testBridgePairedLinked(rules, block.peerId) {
+			inFlight = true
+			block.waiting <- struct{}{}
+			<-block.release
+		}
+	}
 	var refusal error
 	refused := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.refusal != nil {
+		if self.refusal != nil && !inFlight {
 			refusal = self.refusal
 			return true
 		}
@@ -122,6 +141,7 @@ func (self *testBridgeSink) SetState(state *bridge.BridgeState, log *BridgeState
 		}
 		self.decision.State = BridgeSinkEnforcing
 		self.decision.StatePin = proto.Clone(state.GetAuth()).(*bridge.AuthPin)
+		self.installed = state
 		if self.decision.Pin.GetVersion() < n {
 			self.decision.Pin = proto.Clone(state.GetAuth()).(*bridge.AuthPin)
 		}
@@ -137,6 +157,43 @@ func (self *testBridgeSink) SetState(state *bridge.BridgeState, log *BridgeState
 	}
 	self.events.add(fmt.Sprintf("state %d of %d entries", n, len(log.Entries)))
 	return nil
+}
+
+// The barrier immediately before a device takes a matching compiled state.
+type testBridgePairedInstallBlock struct {
+	peerId  Id
+	waiting chan struct{}
+	release chan struct{}
+}
+
+// The test's device role can hold a reach refusal independently of its accepted state.
+func (self *testBridgeSink) SetLocalReachRefusals(version uint64, sidecars []Id, pending bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.reachVersion >= version {
+		return
+	}
+	self.reachVersion = version
+	self.refusedReach = slices.Clone(sidecars)
+	self.pendingReach = pending
+	if len(sidecars) != 0 || pending {
+		self.events.add(fmt.Sprintf("live reach limits %v pending %v", sidecars, pending))
+	}
+}
+
+// Checks the last accepted rules and the independent local refusal the device role applies to them.
+func (self *testBridgeSink) pairedLinkInForce(t *testing.T, peerId Id) bool {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.pendingReach || slices.Contains(self.refusedReach, peerId) || self.installed == nil {
+		return false
+	}
+	rules := &bridge.BridgeRules{}
+	if err := proto.Unmarshal(self.installed.GetRules(), rules); err != nil {
+		t.Fatal(err)
+	}
+	return testBridgePairedLinked(rules, peerId)
 }
 
 func (self *testBridgeSink) ApplyDeltas(log *BridgeStateLog) error {
@@ -199,8 +256,10 @@ type testBridgeComponentWorld struct {
 	alarms      []SidecarBridgeAlarm
 	// what a component built after it is set hands each compile's routes in force, nil for none
 	servedRoutes func(servedRoutes *AclServedRoutes)
+	bridgeHeads  ConfigHeadReader
 	// the config's generation keys a component built after it is set opens sealed bodies with, nil for none held
 	repoKeyAt func(generation uint64) *EvsRepoKey
+	pairing   BridgePairingSource
 }
 
 func newTestBridgeComponentWorld(t *testing.T) *testBridgeComponentWorld {
@@ -225,7 +284,11 @@ func newTestBridgeComponentWorld(t *testing.T) *testBridgeComponentWorld {
 // A component over the world's client, closed at the test's end.
 func (self *testBridgeComponentWorld) component() *BridgeComponent {
 	self.t.Helper()
-	return self.componentOver(self.heads, NewNoopLogger())
+	heads := self.bridgeHeads
+	if heads == nil {
+		heads = self.heads
+	}
+	return self.componentOver(heads, NewNoopLogger())
 }
 
 // component, reading heads from heads and logging to log.
@@ -241,6 +304,7 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 		Rows:         self.net.source,
 		RepoKeyAt:    self.repoKeyAt,
 		ServedRoutes: self.servedRoutes,
+		Pairing:      self.pairing,
 		Emit: func(event SidecarEvent) {
 			if event.Kind == SidecarEventBridgeAlarm {
 				self.stateLock.Lock()
@@ -298,6 +362,530 @@ func (self *testBridgeComponentWorld) awaitRunTurn(component *BridgeComponent) {
 	}
 }
 
+// The peer asked and when that ask is canceled.
+type testBridgePairedAsk struct {
+	peerId Id
+	done   <-chan struct{}
+}
+
+// The result the test returns from a reach ask.
+type testBridgePairedResult struct {
+	reach *PairReach
+	err   error
+}
+
+// Paired devices whose reach answers and local refusals the test controls independently.
+type testBridgePairedSource struct {
+	peers     []PairedPeer
+	asks      chan testBridgePairedAsk
+	replies   chan testBridgePairedResult
+	callbacks *CallbackList[SidecarEventFunction]
+	// When set, an ask can return a late answer after its client generation ends. The test closes this at cleanup.
+	stopLateAnswers <-chan struct{}
+
+	stateLock sync.Mutex
+	refused   map[Id]bool
+	mode      StorageMode
+}
+
+// The reach source for the fixture's signed paired admissions, in the order the worker asks them.
+func newTestBridgePairedSource(peers ...testConfigDevice) *testBridgePairedSource {
+	source := &testBridgePairedSource{
+		asks:      make(chan testBridgePairedAsk),
+		replies:   make(chan testBridgePairedResult),
+		callbacks: NewCallbackList[SidecarEventFunction](),
+		refused:   map[Id]bool{},
+		mode:      StorageModeIsland,
+	}
+	for _, peer := range peers {
+		source.peers = append(source.peers, PairedPeer{SidecarId: peer.sidecarId, IdentityKeySha256: bridge.SigningKeyHash(peer.publicKey())})
+	}
+	return source
+}
+
+// The source's current storage mode.
+func (self *testBridgePairedSource) PairedBridgeStorageMode() StorageMode {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.mode
+}
+
+// The peers that stand in their pairings.
+func (self *testBridgePairedSource) PairedPeers() []PairedPeer {
+	return slices.DeleteFunc(slices.Clone(self.peers), func(peer PairedPeer) bool { return self.IslandPairingPeerRefused(peer.SidecarId) })
+}
+
+// Records the ask and waits for the test's answer or the worker's cancellation.
+func (self *testBridgePairedSource) IslandPairReach(ctx context.Context, peerId Id) (*PairReach, error) {
+	select {
+	case self.asks <- testBridgePairedAsk{peerId: peerId, done: ctx.Done()}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	stop := ctx.Done()
+	if self.stopLateAnswers != nil {
+		stop = self.stopLateAnswers
+	}
+	select {
+	case <-stop:
+		return nil, ctx.Err()
+	case answer := <-self.replies:
+		return answer.reach, answer.err
+	}
+}
+
+// Waits for the expected peer's ask and lets the test observe its cancellation.
+func (self *testBridgePairedSource) awaitAsk(t *testing.T, peerId Id) testBridgePairedAsk {
+	t.Helper()
+	select {
+	case ask := <-self.asks:
+		if ask.peerId != peerId {
+			t.Fatalf("the worker asked %v, wanted %v", ask.peerId, peerId)
+		}
+		return ask
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatalf("the worker did not ask %v", peerId)
+		return testBridgePairedAsk{}
+	}
+}
+
+// Returns the supplied answer or error to the worker's current request.
+func (self *testBridgePairedSource) reply(t *testing.T, answer *BridgePairedPeer, err error) {
+	t.Helper()
+	result := testBridgePairedResult{err: err}
+	if answer != nil {
+		result.reach = &PairReach{Address: answer.Address, Derivation: answer.Derivation, Routes: answer.Routes}
+	}
+	select {
+	case self.replies <- result:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the worker did not take the paired reach result")
+	}
+}
+
+// The local refusal, which the component reads even when a reach ask is in flight.
+func (self *testBridgePairedSource) IslandPairingPeerRefused(peerId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.refused[peerId]
+}
+
+// Registers a callback for local storage changes.
+func (self *testBridgePairedSource) AddEventCallback(callback SidecarEventFunction) func() {
+	id := self.callbacks.Add(callback)
+	return func() { self.callbacks.Remove(id) }
+}
+
+// Locally refuses the peer and delivers the storage event that a production pairing emits.
+func (self *testBridgePairedSource) refuse(peerId Id) {
+	self.stateLock.Lock()
+	self.refused[peerId] = true
+	self.stateLock.Unlock()
+	self.storageChanged()
+}
+
+// Changes the storage mode and raises the daemon's storage event.
+func (self *testBridgePairedSource) setMode(mode StorageMode) {
+	self.stateLock.Lock()
+	self.mode = mode
+	self.stateLock.Unlock()
+	self.storageChanged()
+}
+
+// Notifies the daemon's subscribers of the source's current storage mode.
+func (self *testBridgePairedSource) storageChanged() {
+	event := SidecarEvent{Kind: SidecarEventStorage, Storage: &SidecarStorageState{Mode: string(self.PairedBridgeStorageMode())}}
+	for _, callback := range self.callbacks.Get() {
+		callback(event)
+	}
+}
+
+// The Community component over a signed block and verified admissions. A route event describes the sink's
+// accepted state, listing each paired device's subnets in the fixture's peer order.
+func (self *testBridgeComponentWorld) pairedComponent(source *testBridgePairedSource, peers ...testConfigDevice) *BridgeComponent {
+	self.t.Helper()
+	self.host = self.net.owner
+	self.heads.stateLock.Lock()
+	self.heads.blockRecord = self.net.sign(self.net.owner, bridge.SignedType_SIGNED_BRIDGE_BLOCK,
+		&bridge.BridgeBlock{Ipv4Prefix: CommunityBridgeBlock(self.net.networkId)})
+	self.heads.stateLock.Unlock()
+	self.publish()
+	self.caughtUp(self.client)
+	self.pairing = source
+	self.servedRoutes = func(routes *AclServedRoutes) {
+		byPeer := make([][]netip.Prefix, 0, len(peers))
+		for _, peer := range peers {
+			byPeer = append(byPeer, routes.Prefixes(peer.sidecarId))
+		}
+		self.events.add(fmt.Sprintf("paired routes %v", byPeer))
+	}
+	component := self.component()
+	for _, peer := range peers {
+		component.bindings.Record(&BridgeBinding{
+			SidecarId: peer.sidecarId, ClientId: testBridgeCompileClientId(peer, 1), IdentityPublicKey: peer.publicKey(), Generation: 1,
+		}, self.clock.Now())
+	}
+	return component
+}
+
+// Waits for a route event at or after the given index and loads the rules after the compile finishes recording them.
+func (self *testBridgeComponentWorld) pairedRules(component *BridgeComponent, from int, routes string) *bridge.BridgeRules {
+	self.t.Helper()
+	want := "paired routes " + routes
+	self.events.waitFor(self.t, want, func(event string) bool {
+		return event == want && slices.Contains(self.events.list()[from:], event)
+	})
+	self.awaitRunTurn(component)
+	rules := &bridge.BridgeRules{}
+	if err := proto.Unmarshal(component.Compiled().State.GetRules(), rules); err != nil {
+		self.t.Fatal(err)
+	}
+	return rules
+}
+
+// A blocked reach ask leaves the daemon able to compile. A verified answer adds routes, and a local refusal removes
+// them and the cached status while the next ask is still blocked.
+func TestBridgePairedComponentCompilesWithTheReachAnswer(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	peer := world.net.admitPaired("bridge component pair")
+	const subnet = "192.0.2.0/24"
+	answer := testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 2, subnet)
+	paired := newTestBridgePairedSource(peer)
+	component := world.pairedComponent(paired, peer)
+	clientId := testBridgeCompileClientId(peer, 1)
+	paired.awaitAsk(t, peer.sidecarId)
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	world.pairedRules(component, 0, "[[]]")
+	paired.reply(t, answer, nil)
+	rules := world.pairedRules(component, 0, "[["+subnet+"]]")
+	for _, prefix := range []string{answer.Address + "/32", subnet} {
+		entry := testBridgeCompileEntry(rules, testBridgePairedWire(t, prefix))
+		if links := entry.GetLinks(); len(links) != 1 || Id(links[0].GetTargetClientId()) != clientId ||
+			Id(links[0].GetTargetSidecarId()) != peer.sidecarId {
+			t.Fatalf("the paired route for %s: %v", prefix, entry)
+		}
+	}
+
+	component.paired.refresh()
+	paired.awaitAsk(t, peer.sidecarId)
+	from := len(world.events.list())
+	paired.refuse(peer.sidecarId)
+	if answers := component.PairedReachAnswers(); len(answers) != 0 {
+		t.Fatalf("the status still lists locally refused reach: %+v", answers)
+	}
+	rules = world.pairedRules(component, from, "[[]]")
+	if testBridgePairedLinked(rules, peer.sidecarId) || testBridgeCompileEntry(rules, testBridgePairedWire(t, subnet)) != nil {
+		t.Fatal("a locally refused peer retained a route while its reach refresh was blocked")
+	}
+}
+
+// A failed refresh withdraws the first peer from the daemon and its status while the next peer's ask is pending.
+func TestBridgePairedRefreshWithdrawsFailedAnswer(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	first := world.net.admitPaired("first bridge reach refresh")
+	firstIP := testBridgePairedIpv4(t, world.net.networkId, first.sidecarId, 0)
+	second := world.net.admitPaired(testBridgePairedLabel(t, "second bridge reach refresh %d", func(sidecarId Id) bool {
+		return testBridgePairedIpv4(t, world.net.networkId, sidecarId, 0) != firstIP
+	}))
+	firstAnswer := testBridgePairedAnswer(t, world.net.networkId, first.sidecarId, 0, "192.0.2.0/24")
+	secondAnswer := testBridgePairedAnswer(t, world.net.networkId, second.sidecarId, 0, "198.51.100.0/24")
+	paired := newTestBridgePairedSource(first, second)
+	heads := &testBridgePairedHeadReader{ConfigHeadReader: world.heads}
+	world.bridgeHeads = heads
+	component := world.pairedComponent(paired, first, second)
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	paired.awaitAsk(t, first.sidecarId)
+	paired.reply(t, firstAnswer, nil)
+	paired.awaitAsk(t, second.sidecarId)
+	world.pairedRules(component, 0, "[[192.0.2.0/24] []]")
+	paired.reply(t, secondAnswer, nil)
+	world.pairedRules(component, 0, "[[192.0.2.0/24] [198.51.100.0/24]]")
+
+	component.paired.refresh()
+	paired.awaitAsk(t, first.sidecarId)
+	block := &testBridgePairedHeadBlock{waiting: make(chan struct{}, 1), release: make(chan struct{})}
+	defer func() {
+		if heads.block.CompareAndSwap(block, nil) {
+			close(block.release)
+		}
+	}()
+	heads.block.Store(block)
+	if err := component.onRun(func() { component.wantCompileAt(world.clock.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-block.waiting:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the compile did not block reading the head")
+	}
+	from := len(world.events.list())
+	paired.reply(t, nil, ErrIslandPairingRefused)
+	paired.awaitAsk(t, second.sidecarId)
+	if answers := component.PairedReachAnswers(); len(answers) != 1 || !sameBridgePairedPeer(answers[0], secondAnswer) {
+		t.Fatalf("the blocked second ask left the wrong status answers: %+v", answers)
+	}
+	wantLimit := fmt.Sprintf("live reach limits %v pending false", []Id{first.sidecarId})
+	world.events.waitFor(t, "the failed peer's live route refusal during the blocked compile", func(event string) bool {
+		return event == wantLimit
+	})
+	if world.sink.pairedLinkInForce(t, first.sidecarId) || !world.sink.pairedLinkInForce(t, second.sidecarId) {
+		t.Fatal("the live router did not narrow only the first peer during the blocked compile")
+	}
+	heads.block.Store(nil)
+	close(block.release)
+	rules := world.pairedRules(component, from, "[[] [198.51.100.0/24]]")
+	if testBridgePairedLinked(rules, first.sidecarId) || !testBridgePairedLinked(rules, second.sidecarId) ||
+		testBridgeCompileEntry(rules, testBridgePairedWire(t, firstAnswer.Address+"/32")) != nil ||
+		testBridgeCompileEntry(rules, testBridgePairedWire(t, firstAnswer.Routes[0])) != nil {
+		t.Fatal("the first peer retained a route, or the blocked second peer lost its last verified route")
+	}
+}
+
+// A client Attach clears old reach at once and discards a successful old-generation result that returns late.
+func TestBridgePairedAttachInvalidatesOldReach(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	peer := world.net.admitPaired("bridge reattached reach")
+	oldAnswer := testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 0, "192.0.2.0/24")
+	newAnswer := testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 1, "198.51.100.0/24")
+	paired := newTestBridgePairedSource(peer)
+	stopped := make(chan struct{})
+	defer close(stopped)
+	paired.stopLateAnswers = stopped
+	component := world.pairedComponent(paired, peer)
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	paired.awaitAsk(t, peer.sidecarId)
+	paired.reply(t, oldAnswer, nil)
+	world.pairedRules(component, 0, "[[192.0.2.0/24]]")
+
+	component.paired.refresh()
+	oldAsk := paired.awaitAsk(t, peer.sidecarId)
+	from := len(world.events.list())
+	env, end := world.generation()
+	defer end()
+	if err := component.Attach(env); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-oldAsk.done:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("Attach did not cancel the old reach ask")
+	}
+	if answers := component.PairedReachAnswers(); len(answers) != 0 {
+		t.Fatalf("Attach retained the old reach answer: %+v", answers)
+	}
+	if rules := world.pairedRules(component, from, "[[]]"); testBridgePairedLinked(rules, peer.sidecarId) {
+		t.Fatal("Attach retained the old peer's routes")
+	}
+	paired.reply(t, oldAnswer, nil)
+	paired.awaitAsk(t, peer.sidecarId)
+	if answers := component.PairedReachAnswers(); len(answers) != 0 {
+		t.Fatalf("a canceled ask restored old reach: %+v", answers)
+	}
+	paired.reply(t, newAnswer, nil)
+	rules := world.pairedRules(component, from, "[[198.51.100.0/24]]")
+	if entry := testBridgeCompileEntry(rules, testBridgePairedWire(t, newAnswer.Address+"/32")); !slices.Equal(testBridgePairedTargets(entry), []Id{peer.sidecarId}) ||
+		testBridgeCompileEntry(rules, testBridgePairedWire(t, oldAnswer.Routes[0])) != nil {
+		t.Fatal("the new generation did not install only the new reach")
+	}
+}
+
+// The config follower keeps reading its synthetic head while the bridge's separate read can fail on demand.
+type testBridgePairedHeadReader struct {
+	ConfigHeadReader
+	unavailable atomic.Bool
+	block       atomic.Pointer[testBridgePairedHeadBlock]
+}
+
+// The barrier a test holds in a bridge head read.
+type testBridgePairedHeadBlock struct {
+	waiting chan struct{}
+	release chan struct{}
+}
+
+// Reads the head unless this test is simulating a failure to obtain its bytes.
+func (self *testBridgePairedHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	if self.unavailable.Load() {
+		return nil, ErrConfigHeadUnavailable
+	}
+	if block := self.block.Load(); block != nil {
+		select {
+		case block.waiting <- struct{}{}:
+		default:
+		}
+		select {
+		case <-block.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return self.ConfigHeadReader.ReadConfigHead(ctx, configVersion, configHeadSha256)
+}
+
+// The previous posture's paired links stay locally refused when a new generation or storage mode fails to install
+// its first compile. The retry replaces the old state before releasing the local refusal.
+func TestBridgePairedInstalledFenceSurvivesCompileFailure(t *testing.T) {
+	for _, scenario := range []struct {
+		name         string
+		headFails    bool
+		changeMode   bool
+		localRefusal bool
+	}{
+		{name: "attach with unreadable head", headFails: true},
+		{name: "attach with rejected state"},
+		{name: "network store transition with rejected state", changeMode: true},
+		{name: "local refusal with blocked peer and rejected state", localRefusal: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			world := newTestBridgeComponentWorld(t)
+			peer := world.net.admitPaired("bridge link in the old posture")
+			answer := testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 2, "192.0.2.0/24")
+			paired := newTestBridgePairedSource(peer)
+			heads := &testBridgePairedHeadReader{ConfigHeadReader: world.heads}
+			world.bridgeHeads = heads
+			component := world.pairedComponent(paired, peer)
+			if err := component.SetDeviceRole(world.sink); err != nil {
+				t.Fatal(err)
+			}
+			paired.awaitAsk(t, peer.sidecarId)
+			paired.reply(t, answer, nil)
+			world.pairedRules(component, 0, "[[192.0.2.0/24]]")
+			if !world.sink.pairedLinkInForce(t, peer.sidecarId) {
+				t.Fatal("the prior posture did not install the paired link")
+			}
+			world.sink.stateLock.Lock()
+			oldState := world.sink.installed
+			if !scenario.headFails {
+				world.sink.refusal = errors.New("the posture rejected this compile")
+			}
+			world.sink.stateLock.Unlock()
+			heads.unavailable.Store(scenario.headFails)
+			from := len(world.events.list())
+			if scenario.changeMode || scenario.localRefusal {
+				if scenario.changeMode {
+					paired.setMode(StorageModeNetwork)
+				} else {
+					component.paired.refresh()
+					paired.awaitAsk(t, peer.sidecarId)
+					paired.refuse(peer.sidecarId)
+				}
+				world.events.waitFor(t, "the rejected state", func(event string) bool {
+					return strings.HasSuffix(event, " refused")
+				})
+			} else {
+				env, end := world.generation()
+				defer end()
+				if err := component.Attach(env); err != nil {
+					t.Fatal(err)
+				}
+				world.events.waitFor(t, "the new generation's provider", func(event string) bool { return event == "provider" })
+				paired.awaitAsk(t, peer.sidecarId)
+			}
+			world.awaitRunTurn(component)
+			world.sink.stateLock.Lock()
+			installed := world.sink.installed
+			refused := slices.Clone(world.sink.refusedReach)
+			world.sink.refusal = nil
+			world.sink.stateLock.Unlock()
+			if installed != oldState || !slices.Equal(refused, []Id{peer.sidecarId}) || world.sink.pairedLinkInForce(t, peer.sidecarId) {
+				t.Fatalf("failed compile left the old paired link in service or did not use the exact paired row: %v", refused)
+			}
+			heads.unavailable.Store(false)
+			var retryAt time.Time
+			if err := component.onRun(func() { retryAt = component.compileRetryAt }); err != nil || retryAt.IsZero() {
+				t.Fatalf("the failed paired compile did not schedule retry: %v %v", retryAt, err)
+			}
+			world.clock.Advance(retryAt.Sub(world.clock.Now()))
+			rules := world.pairedRules(component, from, "[[]]")
+			world.sink.stateLock.Lock()
+			refused = slices.Clone(world.sink.refusedReach)
+			world.sink.stateLock.Unlock()
+			if len(refused) != 0 || testBridgePairedLinked(rules, peer.sidecarId) || world.sink.pairedLinkInForce(t, peer.sidecarId) {
+				t.Fatal("the successful compile must replace the stale pair before releasing its local refusal")
+			}
+		})
+	}
+}
+
+// A mode change must refuse the peers a still-pending posture write will introduce, including peers absent from the
+// previous installed pin. A failed corrective compile leaves that live restriction in force.
+func TestBridgePairedFenceCoversAStateStillInstalling(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	peer := world.net.device("peer first seen in the blocked state", world.net.ownerMemberId)
+	paired := newTestBridgePairedSource(peer)
+	heads := &testBridgePairedHeadReader{ConfigHeadReader: world.heads}
+	world.bridgeHeads = heads
+	component := world.pairedComponent(paired, peer)
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	paired.awaitAsk(t, peer.sidecarId)
+	world.pairedRules(component, 0, "[[]]")
+	oldPin := world.sink.Decision().StatePin
+	oldState, err := world.client.Log().StateAt(oldPin)
+	if err != nil || oldState.SidecarRow(peer.sidecarId) != nil {
+		t.Fatalf("the installed state must predate the peer's admission: %v", err)
+	}
+
+	headBlock := &testBridgePairedHeadBlock{waiting: make(chan struct{}, 1), release: make(chan struct{})}
+	heads.block.Store(headBlock)
+	defer func() {
+		if heads.block.CompareAndSwap(headBlock, nil) {
+			close(headBlock.release)
+		}
+	}()
+	world.net.admitDevice(world.net.owner, peer, configCapabilityPaired)
+	world.publish()
+	world.caughtUp(world.client)
+	block := &testBridgePairedInstallBlock{peerId: peer.sidecarId, waiting: make(chan struct{}, 1), release: make(chan struct{})}
+	world.sink.installBlock.Store(block)
+	defer func() {
+		if world.sink.installBlock.CompareAndSwap(block, nil) {
+			close(block.release)
+		}
+	}()
+	select {
+	case <-headBlock.waiting:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the new admission did not reach the head barrier")
+	}
+	paired.reply(t, testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 2, "192.0.2.0/24"), nil)
+	select {
+	case <-component.paired.changed:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the paired answer did not reach the component")
+	}
+	heads.block.Store(nil)
+	close(headBlock.release)
+	select {
+	case <-block.waiting:
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatal("the state introducing the peer never reached the device's install barrier")
+	}
+	if !proto.Equal(world.sink.Decision().StatePin, oldPin) {
+		t.Fatal("the new state was installed before releasing the barrier")
+	}
+	paired.setMode(StorageModeNetwork)
+	wantLimit := fmt.Sprintf("live reach limits %v pending false", []Id{peer.sidecarId})
+	world.events.waitFor(t, "the fence covering the in-flight peer", func(event string) bool { return event == wantLimit })
+
+	world.sink.stateLock.Lock()
+	world.sink.refusal = errors.New("the corrective state cannot install")
+	world.sink.stateLock.Unlock()
+	world.sink.installBlock.Store(nil)
+	close(block.release)
+	world.events.waitFor(t, "the rejected corrective state", func(event string) bool { return strings.HasSuffix(event, " refused") })
+	world.awaitRunTurn(component)
+	if pin := world.sink.Decision().StatePin; pin.GetVersion() <= oldPin.GetVersion() || world.sink.pairedLinkInForce(t, peer.sidecarId) {
+		t.Fatal("the old write could install the peer's route past the newer restriction")
+	}
+}
+
 // A device role set before its first state is anchored pending at the network, then takes a state at the client's tip
 // with the log run from its base; an entry after it rises to a state at the new tip, and no state is ever handed below
 // one in force.
@@ -345,7 +933,7 @@ func TestTheComponentHandsEachCompilesRoutesInForceToTheEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.events.waitFor(t, "the first compile's routes", func(event string) bool { return event == "routes []" })
-	if engine.servedRoutes.Load() == nil {
+	if engine.effectiveServedRoutes() == nil {
 		t.Error("the engine holds no routes after a compile that answered none in force")
 	}
 
@@ -353,7 +941,7 @@ func TestTheComponentHandsEachCompilesRoutesInForceToTheEngine(t *testing.T) {
 	n := world.post(world.peer, bridge.SignedType_SIGNED_BRIDGE_ROUTE, route)
 	world.events.waitFor(t, "the route's compile", func(event string) bool { return event == "routes [192.168.7.0/24]" })
 	world.events.waitFor(t, "a state at the route", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d ", n)) })
-	served := engine.servedRoutes.Load()
+	served := engine.effectiveServedRoutes()
 	if !served.serves(world.peer.sidecarId, netip.MustParseAddr("192.168.7.20")) || served.serves(world.host.sidecarId, netip.MustParseAddr("192.168.7.20")) ||
 		served.serves(world.peer.sidecarId, netip.MustParseAddr("192.168.8.20")) {
 		t.Errorf("the engine's routes: the desktop's %v, the laptop's %v", served.Prefixes(world.peer.sidecarId), served.Prefixes(world.host.sidecarId))
@@ -420,7 +1008,7 @@ func TestAStateTheDeviceRoleDoesNotHoldHandsTheEngineNoRoutes(t *testing.T) {
 			t.Fatalf("a state the role did not hold handed the engine routes: %v", events[from:to])
 		}
 	}
-	if served := engine.servedRoutes.Load(); !served.serves(world.peer.sidecarId, netip.MustParseAddr("192.168.10.20")) {
+	if served := engine.effectiveServedRoutes(); !served.serves(world.peer.sidecarId, netip.MustParseAddr("192.168.10.20")) {
 		t.Errorf("the engine's routes once the role took a state again: %v", served.Prefixes(world.peer.sidecarId))
 	}
 }

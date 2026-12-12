@@ -296,6 +296,7 @@ func NewStorageMemory(ctx context.Context, clock Clock, ceiling StorageSequenceC
 		streamAdded:     make(chan struct{}),
 	}
 	self.subscriber = newStorageMemorySubscriber(cancelCtx, settings.KeyEventQueueCount)
+	self.twins[GkmAckExistsScriptName] = GkmAckExistsTwin
 	RegisterEvsRedisTwins(func(name string, twin RedisTwin) {
 		self.twins[name] = twin
 	})

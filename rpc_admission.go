@@ -17,7 +17,8 @@
 //     UNAUTHENTICATED, and it gets no second catch-up while the state stays at the position that one
 //     left it unknown at (HelloUnknownPeerCount of them remembered), so a peer cannot make each Hello
 //     cost a follow of the log;
-//   - the admission's identity key, else UNAUTHENTICATED and key_changed;
+//   - an identity key whose hash matches the admission row, or the Genesis owner's key if the row has no hash,
+//     else UNAUTHENTICATED and key_changed.
 //   - a generation no lower than the highest this side has seen for the sidecar_id, which persists as
 //     M1's pins did, so a replayed older binding cannot stand in for a newer one.
 //
@@ -45,7 +46,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -57,6 +57,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -96,6 +97,7 @@ func cloneAclSidecar(admission *AclSidecar) *AclSidecar {
 	}
 	clone := *admission
 	clone.TagIds = slices.Clone(admission.TagIds)
+	clone.IdentityKey = bytes.Clone(admission.IdentityKey)
 	if admission.Row != nil {
 		clone.Row = proto.CloneOf(admission.Row)
 	}
@@ -246,7 +248,7 @@ func (self *admissionIdentityPins) noteKnown(sidecarId Id) {
 // See identityPinSource and the file header: the admission must stand and name the binding's key, and
 // the generation reach the floor, which a higher one raises before this answers.
 func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, identityPublicKey []byte, generation int64) (*identityPinAdmission, error) {
-	if len(identityPublicKey) != ed25519.PublicKeySize || generation < 1 {
+	if len(identityPublicKey) != bridge.SigningPublicKeyByteCount || generation < 1 {
 		return nil, errHelloPinMismatch
 	}
 	authority := self.admissions.Authority()
@@ -255,7 +257,7 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 	}
 	// the position first, so the admission read after it is at least as new
 	stateVersion := authority.Pin().GetVersion()
-	admission := authority.Admission(sidecarId)
+	admission := admissionForKeyHash(authority, sidecarId)
 	if admission == nil {
 		if self.unknownAt(sidecarId, stateVersion) {
 			// a catch-up already left it unknown here, and the state has not moved since
@@ -269,7 +271,7 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 			return nil, errHelloNotAdmitted
 		}
 		stateVersion = authority.Pin().GetVersion()
-		admission = authority.Admission(sidecarId)
+		admission = admissionForKeyHash(authority, sidecarId)
 		if admission == nil {
 			self.noteUnknown(sidecarId, stateVersion)
 			return nil, errHelloUnadmitted
@@ -285,7 +287,8 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 	if err := self.dropFirstUsePinsWithLock(authority); err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(admission.Row.GetIdentityPublicKey(), identityPublicKey) {
+	admittedKeyHash, known := admissionIdentityKeySha256(admission)
+	if !known || admittedKeyHash != bridge.SigningKeyHash(identityPublicKey) {
 		return nil, errHelloPinMismatch
 	}
 	floor, err := self.loadGenerationWithLock(sidecarId)
@@ -300,7 +303,9 @@ func (self *admissionIdentityPins) checkPin(ctx context.Context, sidecarId Id, i
 			return nil, err
 		}
 	}
-	return &identityPinAdmission{admission: cloneAclSidecar(admission), stateVersion: stateVersion}, nil
+	verifiedAdmission := cloneAclSidecar(admission)
+	verifiedAdmission.IdentityKey = bytes.Clone(identityPublicKey)
+	return &identityPinAdmission{admission: verifiedAdmission, stateVersion: stateVersion}, nil
 }
 
 // Runs the authority's catch-up, or joins one in flight, waiting at most DefaultCallTimeout on this
@@ -401,8 +406,7 @@ func (self *admissionIdentityPins) dropFirstUsePinsWithLock(authority SidecarAut
 			pin = nil
 		}
 		if pin != nil {
-			if admission := authority.Admission(sidecarId); admission != nil && admission.Row != nil &&
-				!bytes.Equal(admission.Row.GetIdentityPublicKey(), pin.identityPublicKey[:]) {
+			if admission := admissionForKeyHash(authority, sidecarId); admission != nil && admission.Row != nil && !pin.namedBy(admission) {
 				conflictId := sidecarId
 				self.raiseEvent(SidecarEvent{Kind: SidecarEventKeyChanged, SidecarId: &conflictId})
 			}
@@ -485,7 +489,7 @@ func (self *Subprotocol) selfAdmitted() bool {
 // compare. Under M1's first-use pins, or with no Hello standing, this answers true and changes nothing:
 // the gate's own check is the identity gate's.
 func (self *Subprotocol) peerAdmissionStands(sourceId connect.Id) bool {
-	if self.admissions == nil {
+	if self.admissions == nil && self.restrictedSessions == nil {
 		return true
 	}
 	var peer *SubprotocolPeerIdentity
@@ -497,6 +501,12 @@ func (self *Subprotocol) peerAdmissionStands(sourceId connect.Id) bool {
 		}
 	}()
 	if peer == nil {
+		return true
+	}
+	if peer.Restricted {
+		return self.restrictedStands(sourceId, peer)
+	}
+	if self.admissions == nil {
 		return true
 	}
 	authority := self.admissions.Authority()
@@ -518,7 +528,7 @@ func (self *Subprotocol) peerAdmissionStands(sourceId connect.Id) bool {
 		}
 		return true
 	}
-	if !self.admissions.Admitted() || admissionStanding(authority.Admission(peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) != nil {
+	if !self.admissions.Admitted() || admissionStanding(admissionForKeyHash(authority, peer.SidecarId), peer.SidecarId, self.clock.Now().UnixMilli()) != nil {
 		self.forgetPeerIdentity(sourceId, peer)
 		return false
 	}

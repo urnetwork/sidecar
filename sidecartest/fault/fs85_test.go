@@ -241,7 +241,7 @@ func (self *dirWorld) publish() {
 // A device admitted in both states as a member device of memberId, writing and reading the directory; admin also
 // gives it admin scope at evs and makes it a directory admin.
 func (self *dirWorld) device(name string, memberId sidecar.Id, admin bool) (*dirDevice, error) {
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func (self *dirWorld) device(name string, memberId sidecar.Id, admin bool) (*dir
 	if err := self.streams.Grant(self.directoryId, device.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true, Admin: admin}); err != nil {
 		return nil, err
 	}
-	self.recordFixture.IdentityKeys[device.sidecarId] = publicKey
+	self.recordFixture.IdentityKeys[device.sidecarId] = sidecartest.IdentityPublicKeyOf(key)
 	self.recordFixture.Members[device.sidecarId] = memberId
 	repo := self.recordFixture.Repos[self.directoryId]
 	repo.Readers = append(repo.Readers, device.sidecarId)
@@ -272,7 +272,7 @@ func (self *dirWorld) open(ctx context.Context, device *dirDevice) error {
 	}
 	record, err := sidecar.OpenSidecarRecord(ctx, &sidecar.SidecarRecordArgs{
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(device.key),
 		Store:             recordStore,
 		Sign:              device.sign,
 		Streams:           self.streams.For(device.sidecarId),

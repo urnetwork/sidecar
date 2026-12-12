@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // One store of the clash tests: the lifecycle and listing routes a run calls, each repo's state as its move route
@@ -173,6 +174,8 @@ type storageClashTest struct {
 	rename bool
 	// each store's mailcfg reader
 	mailConfig StorageMigrationMailConfigFunction
+	// An independent inventory and transfer check for the two real signed test histories.
+	checkListenerData func(context.Context, Id, *SidecarMigrationRepo, Id, storageMigrateRoute) error
 	// what the rename seam was given, in order
 	renamed []string
 	// the Groups hook's answer for a repo, nil for none
@@ -259,6 +262,18 @@ func (self *storageClashTest) engine() *StorageMigrationEngine {
 	engine, err := NewStorageMigrationEngine(args)
 	if err != nil {
 		self.t.Fatal(err)
+	}
+	engine.openListenerStores = func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef) (*storageMigrationListenerStores, error) {
+		if source.Mode != StorageModeIsland || storageMigrateHolder(source) != self.pixel || destination.Mode != StorageModeHosted {
+			return nil, errors.New("unexpected listener store selection")
+		}
+		return &storageMigrationListenerStores{
+			source: self.sourceClient, destination: self.destinationClient,
+			refresh:   func(ctx context.Context) error { return ctx.Err() },
+			repos:     func(context.Context) ([]*SidecarMigrationRepo, error) { return self.held, nil },
+			close:     func() {},
+			checkData: self.checkListenerData,
+		}, nil
 	}
 	return engine
 }
@@ -398,6 +413,39 @@ func (self *storageClashTestRepoRows) Repo(repoId Id) *protocol.AclRepo {
 	return self.rows[repoId]
 }
 
+// A listener view whose device's consent and effective repo rights can change independently on each store.
+type storageClashTestListenerView struct {
+	GkmAuthView
+	fixture *aclTestFixture
+}
+
+func (self *storageClashTestListenerView) Acl() (*AclState, error) {
+	return NewAclState(self.fixture.rows, self.fixture.view)
+}
+
+// Keep the client's own ID on both stores. As in aclTestFixture.invitedDevice, an admin signed
+// the member's first admission. Only the source makes this device a config writer.
+func storageClashTestListenerAcl(client *EvsClient, repoId Id, admin bool) {
+	fixture := newAclTestFixture()
+	id := client.args.Identity().SidecarId
+	role := bridge.MemberRole_MEMBER_ROLE_MEMBER
+	if admin {
+		role = bridge.MemberRole_MEMBER_ROLE_ADMIN
+	}
+	fixture.view.sidecars[id] = &AclSidecar{
+		MemberId: fixture.member(role),
+		Row: &bridge.SidecarRow{
+			SidecarId: id.Bytes(), AdmittedAt: fixture.next(),
+			AdmissionSigners: [][]byte{evsTestId("listener inviter").Bytes()},
+			Capabilities:     uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED),
+		},
+	}
+	fixture.view.configWriters[id] = admin
+	fixture.rows.Repos = []*protocol.AclRepo{{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_LISTENERS}}
+	view := &storageClashTestListenerView{GkmAuthView: client.args.Config(), fixture: fixture}
+	client.args.Config = func() GkmAuthView { return view }
+}
+
 // Installs two independent sets of verified repo rows, with the inboxes designated by groupIds.
 func storageClashTestInboxRows(test *storageClashTest, groupIds ...Id) {
 	for client, repos := range map[*EvsClient][]*SidecarMigrationRepo{test.sourceClient: test.repos, test.destinationClient: test.held} {
@@ -410,6 +458,11 @@ func storageClashTestInboxRows(test *storageClashTest, groupIds ...Id) {
 			rows.rows[repo.RepoId] = row
 		}
 		client.args.Config = func() GkmAuthView { return rows }
+		for _, repo := range repos {
+			if repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
+				storageClashTestListenerAcl(client, repo.RepoId, client == test.sourceClient)
+			}
+		}
 	}
 }
 
@@ -431,7 +484,6 @@ func TestStorageMigrateClashMatchesVerifiedGroupByAddress(t *testing.T) {
 	source := test.sourceRepo("group", general, "project inbox", 10)
 	source.Address = "TEAM@Widgets.Root.Example"
 	destination := test.heldRepo("group", general, "another display name")
-	destination.Address = address
 	files := test.sourceRepo("files", general, "notes", 1000)
 	test.heldRepo("files", general, "notes")
 	storageClashTestInboxRows(test, source.RepoId, destination.RepoId)
@@ -523,6 +575,27 @@ func TestStorageMigrateClashRefusesUnverifiedGroupAddresses(t *testing.T) {
 		if calls := test.source.moves(); len(calls) != 0 {
 			t.Errorf("%s: source moved without a verified binding: %v", invalid, calls)
 		}
+	}
+}
+
+// A group with no catalog hint can be found from one proved address, but two proved addresses are ambiguous.
+func TestStorageMigrateClashDiscoversUniqueSignedGroupAddress(t *testing.T) {
+	const address = "team@acme.root.example"
+	store, authority := newMailConfigTestWorld(t)
+	kind := protocol.MailAddressKind_MAIL_ADDRESS_GROUP
+	creator := testMailConfigPhoneId
+	content := testMailConfigAddressBytes(t, kind, testMailConfigGroupId, creator)
+	store.commit(testMailConfigAddressPath(t, address), creator, content)
+	store.commit("addr/wrong/misfiled@acme.root.example", creator, content)
+	other := testMailConfigAddressBytes(t, kind, testMailConfigMailboxId, creator)
+	store.commit(testMailConfigAddressPath(t, "different@acme.root.example"), creator, other)
+	config := newMailConfigTestDevice(t, store, authority, creator, nil).config
+	if got, err := storageMigrateGroupAddress(t.Context(), config, testMailConfigGroupId, ""); err != nil || got != address {
+		t.Fatalf("the discovered address: %q, %v", got, err)
+	}
+	store.commit(testMailConfigAddressPath(t, "also-team@acme.root.example"), creator, content)
+	if _, err := storageMigrateGroupAddress(t.Context(), config, testMailConfigGroupId, ""); !errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Fatalf("two verified addresses: %v", err)
 	}
 }
 
@@ -738,6 +811,190 @@ func TestStorageMigrateClashKeepsAChoiceAcrossAKill(t *testing.T) {
 	}
 	if calls := test.destination.callsOf(heldPhotos.RepoId); len(calls) != 0 {
 		t.Fatalf("the merge placed or moved the destination's repo: %v", calls)
+	}
+}
+
+// A second answer cannot interleave with the first answer's durable checkpoint.
+func TestStorageMigrateClashClaimsAnswerThroughCheckpoint(t *testing.T) {
+	test := newStorageClashTest(t)
+	repo := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
+	engine := test.engine()
+	test.propose(engine)
+	migration := test.startClashed(engine)
+	clashId := *storageClashTestClashOf(t, migration, repo).ClashId
+	test.kill = StorageMigrateBarrierResolve
+	barrier := engine.args.Barrier
+	engine.args.Barrier = func(at StorageMigrateBarrier, migrationId Id, repoId Id) error {
+		if at == StorageMigrateBarrierResolve {
+			if _, err := engine.ResolveClash(t.Context(), clashId, string(SidecarMigrationMerge), SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationRunning) {
+				t.Fatalf("a second answer while the first held the migration: %v", err)
+			}
+		}
+		return barrier(at, migrationId, repoId)
+	}
+	if _, err := engine.ResolveClash(t.Context(), clashId, string(SidecarMigrationSkip), SidecarActConfirmed); !errors.Is(err, errStorageMigrateKill) {
+		t.Fatalf("the answer interrupted after its checkpoint: %v", err)
+	}
+	done, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || done.repo(repo.RepoId).Step != SidecarMigrationStepSkipped {
+		t.Fatalf("starting with the recorded answer: %v, %v", done, err)
+	}
+}
+
+func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
+	test := newStorageClashTest(t)
+	engine := test.engine()
+	holder := test.pixel
+	first := evsTestBytes("island Genesis", 32)
+	second := evsTestBytes("other island Genesis", 32)
+	proposal := &StorageMigrationProposal{
+		MigrationId: test.migrationId, Reason: SidecarMigrationUpgrade,
+		Source: StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: evsTestBytes("source Genesis", 32)},
+		Destinations: []StorageStoreRef{
+			{Mode: StorageModeIsland, HolderId: &holder, GenesisSha256: bytes.Clone(first)},
+			{Mode: StorageModeIsland, HolderId: &holder, GenesisSha256: bytes.Clone(second)},
+		},
+		Repos: []*SidecarMigrationRepo{},
+	}
+	opened := false
+	engine.args.Client = func(context.Context, StorageStoreRef) (*EvsClient, error) {
+		opened = true
+		return nil, errors.New("unexpected store open")
+	}
+	migration, err := engine.Propose(t.Context(), proposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal.Destinations[0].GenesisSha256[0] ^= 1
+	migration.Source.GenesisSha256[0] ^= 1
+	*migration.Destinations[1].HolderId = evsTestId("a changed holder")
+	if _, err := engine.Start(t.Context(), test.migrationId, holder, SidecarActConfirmed); !errors.Is(err, errInvalidSettings) || opened {
+		t.Fatalf("ambiguous destination: opened %t, %v", opened, err)
+	}
+	current, err := engine.Get(test.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.State != SidecarMigrationPending || current.Destination != nil ||
+		!current.Source.Equal(proposal.Source) || !bytes.Equal(current.Destinations[0].GenesisSha256, first) ||
+		!bytes.Equal(current.Destinations[1].GenesisSha256, second) || *current.Destinations[1].HolderId != holder {
+		t.Fatalf("the candidate references changed: %+v", current)
+	}
+}
+
+// A mode change on one holder is a refresh. Even a previously saved prefix cannot run a cut on the shared service.
+func TestStorageMigrateClashRejectsSameHolderAcrossModes(t *testing.T) {
+	for _, mode := range []StorageMode{StorageModeIsland, StorageModeNetwork} {
+		t.Run(string(mode), func(t *testing.T) {
+			test := newStorageClashTest(t)
+			repo := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 10)
+			engine := test.engine()
+			engine.args.Client = func(context.Context, StorageStoreRef) (*EvsClient, error) {
+				t.Fatal("a same-holder migration opened a store client")
+				return nil, nil
+			}
+			source := StorageStoreRef{Mode: mode, HolderId: &test.pixel, GenesisSha256: evsTestBytes("shared Genesis", 32)}
+			destination := source.clone()
+			destination.Mode = StorageModeNetwork
+			if mode == StorageModeNetwork {
+				destination.Mode = StorageModeIsland
+			}
+			if storageMigrationScopeDigest(source) == storageMigrationScopeDigest(destination) || !storageRefreshMoves(source, destination, false) {
+				t.Fatal("the fixture needs distinct client scopes and an in-place mode change")
+			}
+			other := evsTestId("another holder")
+			distinct := destination.clone()
+			distinct.HolderId = &other
+			if err := storageMigrateCheckHolders(source, distinct); err != nil {
+				t.Fatalf("different holders: %v", err)
+			}
+			_, err := engine.Propose(t.Context(), &StorageMigrationProposal{
+				MigrationId: test.migrationId, Reason: SidecarMigrationStoreMoved, Source: source,
+				Destinations: []StorageStoreRef{destination}, Repos: test.repos,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := engine.Start(t.Context(), test.migrationId, test.pixel, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationIncomplete) {
+				t.Fatalf("same-holder start: %v", err)
+			}
+			saved, err := engine.Get(test.migrationId)
+			if err != nil || saved.State != SidecarMigrationPending || saved.Destination != nil {
+				t.Fatalf("the pending proposal changed: %+v, %v", saved, err)
+			}
+			saved.State, saved.Destination, saved.Detected = SidecarMigrationRunning, &destination, true
+			saved.Repos[0].SameId, saved.Repos[0].Step = StorageMigrateSameIdPrefix, SidecarMigrationStepForked
+			if err := engine.save(saved); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationIncomplete) {
+				t.Fatalf("same-holder prefix resume: %v", err)
+			}
+			if len(test.source.callsOf(repo.RepoId)) != 0 || len(test.destination.callsOf(repo.RepoId)) != 0 {
+				t.Fatal("a same-holder migration touched the service")
+			}
+		})
+	}
+}
+
+func TestStorageMigrateClashCrossLogRequiresVerifiedRelease(t *testing.T) {
+	test := newStorageClashTest(t)
+	general := protocol.RepoKind_REPO_KIND_GENERAL
+	same := test.sourceRepo("same", general, "same", 10)
+	named := test.sourceRepo("notes", general, "notes", 10)
+	listeners := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 10)
+	test.heldRepo("same", general, "same").RepoId = same.RepoId
+	test.heldRepo("notes", general, "notes")
+	test.heldRepo("listeners", listeners.Kind, "").RepoId = listeners.RepoId
+	storageClashTestInboxRows(test)
+	test.merges = StorageMerges()
+	test.merges.Register(listeners.Kind, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
+		t.Fatal("a listeners handler ran for a protected arrival")
+		return nil, nil
+	})
+	migration := &SidecarMigration{MigrationId: test.migrationId, Repos: test.repos,
+		Destination: &StorageStoreRef{Mode: StorageModeHosted}}
+	run := &storageMigrationRun{engine: test.engine(), migration: migration,
+		source: test.sourceClient, destination: test.destinationClient, mergeAccess: &StorageMigrationMergeAccess{}}
+	if err := run.detect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range test.repos {
+		clash := storageClashTestClashOf(t, migration, repo)
+		if !slices.Equal(clash.Choices, []SidecarMigrationResolution{SidecarMigrationSkip}) {
+			t.Fatalf("cross-log choices for %s: %v", repo.Name, clash.Choices)
+		}
+	}
+	for _, route := range []storageMigrateRoute{storageMigrateRouteMerge, storageMigrateRoutePrefix, storageMigrateRouteExtends} {
+		if step, err := run.repoStep(t.Context(), same, route); step != same.Step || !errors.Is(err, ErrStorageMigrationIncomplete) {
+			t.Fatalf("recorded logical route %d: %s, %v", route, step, err)
+		}
+	}
+	// A restart with a protected cut still needs a verified release, even without the original access provider.
+	run.mergeAccess = nil
+	cut := evsTestId("protected listener cut")
+	listeners.SourceCutId = &cut
+	for _, saved := range []SidecarMigrationStep{SidecarMigrationStepCut, SidecarMigrationStepForked, SidecarMigrationStepMerged} {
+		listeners.Step = saved
+		step, err := run.repoStep(t.Context(), listeners, storageMigrateRouteExtends)
+		if step != saved || !errors.Is(err, ErrStorageMigrationIncomplete) || listeners.SourceCutId == nil || *listeners.SourceCutId != cut {
+			t.Fatalf("protected listeners at %s: %s, %v", saved, step, err)
+		}
+	}
+	if len(test.source.callsOf(same.RepoId)) != 0 || len(test.source.callsOf(named.RepoId)) != 0 || len(test.source.callsOf(listeners.RepoId)) != 0 {
+		t.Fatal("unavailable cross-log routes changed the source")
+	}
+}
+
+func TestStorageMigrateClashDetectionKeepsStartedArrivals(t *testing.T) {
+	repo := &SidecarMigrationRepo{Step: SidecarMigrationStepVerified, BoundaryFiled: true, ActivationDigest: evsTestBytes("arrival", 32)}
+	cut := evsTestId("source cut")
+	repo.SourceCutId = &cut
+	run := &storageMigrationRun{migration: &SidecarMigration{Repos: []*SidecarMigrationRepo{repo}}}
+	if err := run.detect(t.Context()); err != nil || repo.Step != SidecarMigrationStepVerified || !repo.BoundaryFiled ||
+		*repo.SourceCutId != cut || len(run.migration.Clashes) != 0 {
+		t.Fatalf("an older verified arrival was reconsidered: %+v, %v", repo, err)
 	}
 }
 
@@ -1058,6 +1315,448 @@ func TestStorageMigrateClashSameIdExtendsMovesOnlyLaterVersions(t *testing.T) {
 	}
 	if calls := test.storageClashTest.destination.callsOf(repo.RepoId); len(calls) != 0 {
 		t.Fatalf("the destination's repo was placed or moved: %v", calls)
+	}
+}
+
+// Branches the initially common config into two independently readable listener views.
+func (self *storageSameIdTest) useListenerRows() {
+	config := self.source.world.config
+	config.repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
+	self.destination.world.config = &evsTestConfig{
+		identityKeys: maps.Clone(config.identityKeys), writers: slices.Clone(config.writers), readers: slices.Clone(config.readers),
+		repo: proto.Clone(config.repo).(*protocol.AclRepo),
+	}
+	storageClashTestListenerAcl(self.sourceClient, self.source.world.repoId, true)
+	storageClashTestListenerAcl(self.destinationClient, self.destination.world.repoId, false)
+	self.checkListenerData = self.checkListenerTransfer
+}
+
+// These stores have exactly one shared file ref by construction. Compare each signed head with the store's
+// independent inventory, check the agreed prefix, then read back the mover's file before authorizing release.
+func (self *storageSameIdTest) checkListenerTransfer(ctx context.Context, migrationId Id, repo *SidecarMigrationRepo, targetId Id, route storageMigrateRoute) error {
+	if self.migrationId != migrationId || repo.RepoId != self.source.world.repoId || targetId != self.destination.world.repoId ||
+		route != storageMigrateRouteExtends && route != storageMigrateRoutePrefix || len(repo.Forks) != 1 {
+		return ErrStorageMigrationIncomplete
+	}
+	fork := repo.Forks[0]
+	if fork.RefId != self.source.world.refId || fork.RefId != self.destination.world.refId ||
+		fork.Kind != protocol.EvsRefKind_EVS_REF_SHARED || fork.Mode != protocol.EvsRefMode_EVS_REF_FILE ||
+		fork.Version != min(fork.SourceVersion, fork.DestinationVersion) ||
+		(route == storageMigrateRouteExtends) != (fork.SourceVersion > fork.Version) {
+		return ErrStorageMigrationIncomplete
+	}
+	for _, writer := range []*evsTestWriter{self.source, self.destination} {
+		version, chain := writer.world.head()
+		if version == 0 {
+			continue
+		}
+		head, err := writer.repo.readHeadAlone(ctx, fork.RefId, true)
+		if err != nil {
+			return err
+		}
+		if head.Version != version || head.Chain != chain || head.Gap {
+			return ErrStorageMigrationIncomplete
+		}
+	}
+	if repo.Step != SidecarMigrationStepForked && repo.Step != SidecarMigrationStepMerged {
+		// The destination can still advance before the engine reforks after cutting.
+		return nil
+	}
+	from, _ := self.source.world.head()
+	to, _ := self.destination.world.head()
+	if from != fork.SourceVersion || to < fork.DestinationVersion ||
+		repo.Step == SidecarMigrationStepForked && to != fork.DestinationVersion ||
+		fork.Version > 0 && self.source.world.commits[fork.Version-1].chain != self.destination.world.commits[fork.Version-1].chain {
+		return ErrStorageMigrationIncomplete
+	}
+	if repo.Step == SidecarMigrationStepForked || route == storageMigrateRoutePrefix {
+		return nil
+	}
+	me := self.destinationClient.args.Identity().SidecarId
+	path := ListenersFilePath(me)
+	if self.source.world.paths[path] == nil {
+		if to != fork.DestinationVersion {
+			return ErrStorageMigrationIncomplete
+		}
+		return nil
+	}
+	source, signer, err := self.source.read(self.t, path)
+	if err != nil || signer.SignerSidecarId != me {
+		return ErrStorageMigrationIncomplete
+	}
+	destination, signer, err := self.destination.read(self.t, path)
+	if err != nil || signer.SignerSidecarId != me || !bytes.Equal(source, destination) {
+		return ErrStorageMigrationIncomplete
+	}
+	return nil
+}
+
+// A listeners repo with a later file on the source. Both catalogs omit the kind as an older inventory can.
+func newStorageListenerExtensionTest(t *testing.T) *storageSameIdTest {
+	t.Helper()
+	test := newStorageSameIdTest(t, nil)
+	test.write(test.source, "s/"+evsTestId("another device").String(), []byte("another device's file"))
+	test.useListenerRows()
+	test.repos[0].Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	test.held[0].Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	test.merges = NewStorageMergeRegistry()
+	return test
+}
+
+// A listener extension runs its registered handler after the cut, using both original clients and the recorded fork.
+// A kill after the handler resumes at release without replaying any file.
+func TestStorageMigrateClashSameIdExtendsListeners(t *testing.T) {
+	test := newStorageListenerExtensionTest(t)
+	test.repos[0].Admin = false
+	id := test.repos[0].RepoId
+	calls := 0
+	test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		calls += 1
+		if args.Kind != protocol.RepoKind_REPO_KIND_LISTENERS || args.MigrationId != test.migrationId || args.KeepBoth ||
+			args.Source.Client() != test.sourceClient || args.Destination.Client() != test.destinationClient ||
+			args.Source.RepoId() != id || args.Destination.RepoId() != id || args.Targets[id] != id ||
+			len(args.Forks) != 1 || args.Forks[0].Version != 0 || args.Forks[0].SourceVersion != 1 {
+			t.Fatalf("listeners handler received %+v", args)
+		}
+		if moves := test.storageClashTest.source.callsOf(id); !slices.Equal(moves, []string{"move EVS_REPO_MOVING"}) {
+			t.Fatalf("source before the handler: %v", moves)
+		}
+		return &StorageMergeResult{}, nil
+	})
+	engine := test.engine()
+	// The ordinary clients can both expose this device's current follower. Neither that pair nor the ordinary
+	// catalog can establish the destination's standing listener row.
+	engine.args.Client = func(context.Context, StorageStoreRef) (*EvsClient, error) { return test.sourceClient, nil }
+	engine.args.Repos = func(context.Context, StorageStoreRef) ([]*SidecarMigrationRepo, error) {
+		t.Fatal("the run used the ordinary catalog for a listener extension")
+		return nil, nil
+	}
+	test.propose(engine)
+	test.kill = StorageMigrateBarrierMerge
+	if _, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed); !errors.Is(err, errStorageMigrateKill) {
+		t.Fatalf("kill before release: %v", err)
+	}
+	current := test.destinationClient.args.Config
+	test.destinationClient.args.Config = func() GkmAuthView { return &evsTestConfig{} }
+	paused, err := test.engine().Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if !errors.Is(err, ErrStorageMigrationIncomplete) || paused.State != SidecarMigrationPaused ||
+		paused.Repos[0].Step != SidecarMigrationStepMerged || calls != 1 || len(test.storageClashTest.source.moves()) != 1 {
+		t.Fatalf("a missing destination row after the handler: %+v, %v", paused, err)
+	}
+	test.destinationClient.args.Config = current
+	acl := current().(*storageClashTestListenerView).fixture
+	acl.admission(test.destinationClient.args.Identity().SidecarId).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	done, err := test.engine().Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || done.Repos[0].SameId != StorageMigrateSameIdExtends || calls != 1 {
+		t.Fatalf("listeners migration: %+v, %v, %d handler calls", done, err, calls)
+	}
+	if posted, _ := test.destination.server.sentCounts(); posted != 0 {
+		t.Fatal("the engine replayed a listener file outside its handler")
+	}
+	if moves := test.storageClashTest.source.callsOf(id); !slices.Equal(moves, []string{"move EVS_REPO_MOVING", "move EVS_REPO_MOVED"}) {
+		t.Fatalf("source after resume: %v", moves)
+	}
+}
+
+// An older prefix can be saved after a generic merge without recording its kind. The ordinary clients may
+// share a missing or stale row. Only independently selected, matching standing rows can rule out listeners.
+func TestStorageMigrateClashUntypedMergedPrefixRequiresClassification(t *testing.T) {
+	const general = protocol.RepoKind_REPO_KIND_GENERAL
+	for _, evidence := range []string{"missing rows", "stale ordinary rows", "no provider", "unknown kind", "other repo", "listeners", "general"} {
+		t.Run(evidence, func(t *testing.T) {
+			test := newStorageClashTest(t)
+			source := test.sourceRepo("legacy", general, "legacy", 10)
+			target := test.heldRepo("legacy", general, "legacy")
+			target.RepoId = source.RepoId
+			switch evidence {
+			case "missing rows", "stale ordinary rows":
+				test.sourceClient.args.Config = func() GkmAuthView { return &evsTestConfig{} }
+				test.destinationClient.args.Config = func() GkmAuthView { return &evsTestConfig{} }
+			case "unknown kind":
+				target.Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+				storageClashTestInboxRows(test)
+			case "other repo":
+				storageClashTestInboxRows(test)
+				other := &protocol.AclRepo{RepoId: evsTestId("different").Bytes(), Kind: general}
+				test.destinationClient.args.Config = func() GkmAuthView { return &evsTestConfig{repo: other} }
+			case "listeners":
+				source.Kind, target.Kind = protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_LISTENERS
+				storageClashTestInboxRows(test)
+			default:
+				storageClashTestInboxRows(test)
+			}
+			source.Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+			engine := test.engine()
+			test.propose(engine)
+			saved, err := engine.Get(test.migrationId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved.State, saved.Detected, saved.Destination = SidecarMigrationRunning, true, &saved.Destinations[0]
+			saved.Repos[0].Step, saved.Repos[0].SameId = SidecarMigrationStepMerged, StorageMigrateSameIdPrefix
+			if err := engine.save(saved); err != nil {
+				t.Fatal(err)
+			}
+			test.source.states[evsUrlId(source.RepoId)] = protocol.EvsRepoState_EVS_REPO_MOVING
+			resumed := test.engine()
+			if evidence != "missing rows" {
+				ordinary := newEvsTestClient(t, test.source, newEvsTestStore(t)).client
+				stale := &evsTestConfig{repo: &protocol.AclRepo{RepoId: source.RepoId.Bytes(), Kind: general}}
+				ordinary.args.Config = func() GkmAuthView { return stale }
+				resumed.args.Client = func(context.Context, StorageStoreRef) (*EvsClient, error) { return ordinary, nil }
+			}
+			if evidence == "no provider" {
+				resumed.openListenerStores = nil
+			}
+			migration, err := resumed.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+			moves := test.source.callsOf(source.RepoId)
+			if evidence == "general" {
+				if err != nil || migration.State != SidecarMigrationDone || !slices.Equal(moves, []string{"move EVS_REPO_MOVED"}) {
+					t.Fatalf("confirmed nonlistener prefix: %+v, %v, %v", migration, err, moves)
+				}
+				return
+			}
+			if !errors.Is(err, ErrStorageMigrationIncomplete) || migration.State != SidecarMigrationPaused ||
+				migration.Repos[0].Step != SidecarMigrationStepMerged || len(moves) != 0 || len(test.destination.callsOf(source.RepoId)) != 0 {
+				t.Fatalf("unproven legacy prefix: %+v, %v, %v", migration, err, moves)
+			}
+		})
+	}
+}
+
+// A verified prefix leaves the destination untouched. A standing reader can confirm its signed head.
+func TestStorageMigrateClashListenersPrefixReadOnlyDestination(t *testing.T) {
+	path := ListenersFilePath(newEvsTestSigner("world writer").sidecarId)
+	test := newStorageSameIdTest(t, map[string]string{path: "common"})
+	test.useListenerRows()
+	test.repos[0].Kind, test.held[0].Kind = protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_LISTENERS
+	acl := test.destinationClient.args.Config().(*storageClashTestListenerView).fixture
+	acl.admission(test.destinationClient.args.Identity().SidecarId).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	test.merges = NewStorageMergeRegistry()
+	engine := test.engine()
+	test.propose(engine)
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err != nil || migration.State != SidecarMigrationDone || migration.Repos[0].SameId != StorageMigrateSameIdPrefix {
+		t.Fatalf("read-only prefix: %+v, %v", migration, err)
+	}
+	if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.destination.callsOf(test.repos[0].RepoId)) != 0 {
+		t.Fatal("the authenticated prefix changed a read-only destination")
+	}
+}
+
+// A missing destination singleton is not a new repo to place. Even an earlier repo in the run must stay put.
+func TestStorageMigrateClashListenersMissingFromDestination(t *testing.T) {
+	test := newStorageClashTest(t)
+	first := test.sourceRepo("files", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	listeners := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 10)
+	storageClashTestInboxRows(test)
+	engine := test.engine()
+	test.propose(engine)
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if !errors.Is(err, ErrStorageMigrationIncomplete) || migration.State != SidecarMigrationPaused {
+		t.Fatalf("missing destination listener: %+v, %v", migration, err)
+	}
+	for _, repo := range []*SidecarMigrationRepo{first, listeners} {
+		if len(test.source.callsOf(repo.RepoId)) != 0 || len(test.destination.callsOf(repo.RepoId)) != 0 {
+			t.Fatal("a mixed run changed a repo without a standing destination listener")
+		}
+	}
+}
+
+// Even a prefix that looks identical in both listings needs authenticated preservation evidence.
+func TestStorageMigrateClashListenersRequireDataBeforeCut(t *testing.T) {
+	for _, relation := range []StorageMigrateSameId{StorageMigrateSameIdExtends, StorageMigrateSameIdPrefix} {
+		t.Run(string(relation), func(t *testing.T) {
+			test := newStorageSameIdTest(t, map[string]string{"s/" + evsTestId("other").String(): "common"})
+			test.useListenerRows()
+			if relation == StorageMigrateSameIdExtends {
+				test.write(test.source, ListenersFilePath(test.source.world.signer.sidecarId), []byte("later"))
+			}
+			test.repos[0].Kind, test.held[0].Kind = protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_LISTENERS
+			test.merges = NewStorageMergeRegistry()
+			test.merges.Register(test.repos[0].Kind, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
+				t.Fatal("the handler ran on an unauthenticated inventory")
+				return nil, nil
+			})
+			test.checkListenerData = nil
+			engine := test.engine()
+			test.propose(engine)
+			migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+			if !errors.Is(err, ErrStorageMigrationIncomplete) || migration.State != SidecarMigrationPaused || migration.Repos[0].SameId != relation {
+				t.Fatalf("unverified inventories: %+v, %v", migration, err)
+			}
+			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
+				t.Fatal("the source or destination changed without data evidence")
+			}
+		})
+	}
+}
+
+// An older generic replay, a vanished proof provider and a handler that lost the mover's file
+// must all leave a stopped source intact. None may rerun the handler to manufacture a receipt.
+func TestStorageMigrateClashListenersMergedRequiresPreservation(t *testing.T) {
+	for _, missing := range []string{"legacy marker", "provider", "destination file"} {
+		t.Run(missing, func(t *testing.T) {
+			test := newStorageListenerExtensionTest(t)
+			if missing == "destination file" {
+				test.write(test.source, ListenersFilePath(test.source.world.signer.sidecarId), []byte("this device's file"))
+			}
+			calls := 0
+			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
+				calls += 1
+				return &StorageMergeResult{}, nil
+			})
+			engine := test.engine()
+			test.propose(engine)
+			test.kill = StorageMigrateBarrierMerge
+			if _, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed); !errors.Is(err, errStorageMigrateKill) {
+				t.Fatalf("kill before release: %v", err)
+			}
+			saved, err := engine.Get(test.migrationId)
+			if err != nil || !saved.Repos[0].ListenerMergeApplied {
+				t.Fatalf("missing listener checkpoint: %+v, %v", saved, err)
+			}
+			switch missing {
+			case "legacy marker":
+				saved.Repos[0].ListenerMergeApplied = false
+				if err := engine.save(saved); err != nil {
+					t.Fatal(err)
+				}
+			case "provider":
+				test.checkListenerData = nil
+			}
+			migration, err := test.engine().Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+			if !errors.Is(err, ErrStorageMigrationIncomplete) || migration.State != SidecarMigrationPaused ||
+				migration.Repos[0].Step != SidecarMigrationStepMerged || calls != 1 {
+				t.Fatalf("unproven listener release: %+v, %v, %d handler calls", migration, err, calls)
+			}
+			if moves := test.storageClashTest.source.callsOf(test.repos[0].RepoId); !slices.Equal(moves, []string{"move EVS_REPO_MOVING"}) {
+				t.Fatalf("source without evidence: %v", moves)
+			}
+		})
+	}
+}
+
+// Effective listener authority can change between detecting an extension and cutting its source.
+func TestStorageMigrateClashListenersRequireAuthorityBeforeCut(t *testing.T) {
+	for _, change := range []string{"source consent lost", "source missing admission signer", "destination read only", "destination suspended"} {
+		t.Run(change, func(t *testing.T) {
+			test := newStorageListenerExtensionTest(t)
+			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
+				t.Fatal("the handler ran after authority changed")
+				return nil, nil
+			})
+			detected := false
+			test.detected = func() {
+				detected = true
+				client := test.destinationClient
+				if change == "source consent lost" || change == "source missing admission signer" {
+					client = test.sourceClient
+				}
+				fixture := client.args.Config().(*storageClashTestListenerView).fixture
+				id := client.args.Identity().SidecarId
+				switch change {
+				case "source consent lost":
+					fixture.admission(id).Row.Capabilities = 0
+				case "source missing admission signer":
+					fixture.admission(id).Row.AdmissionSigners = nil
+				case "destination read only":
+					fixture.admission(id).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+				case "destination suspended":
+					fixture.rows.Suspensions = []*protocol.AclSuspension{{Subject: id.Bytes()}}
+				}
+			}
+			engine := test.engine()
+			test.propose(engine)
+			migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+			if !detected {
+				t.Fatalf("migration stopped before the authority change: %v", err)
+			}
+			if !errors.Is(err, ErrSidecarActNoAuthority) || migration.State != SidecarMigrationPaused {
+				t.Fatalf("after %s: %+v, %v", change, migration, err)
+			}
+			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
+				t.Fatal("the source or destination changed without authority")
+			}
+		})
+	}
+}
+
+// An endpoint swap, a source-only follower and missing trusted store anchors are insufficient for a listener run.
+func TestStorageMigrateClashListenersRequireIndependentCatalogs(t *testing.T) {
+	for _, missing := range []string{"provider", "independent follower", "trusted Genesis"} {
+		t.Run(missing, func(t *testing.T) {
+			test := newStorageListenerExtensionTest(t)
+			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
+				t.Fatal("an unverified listener handler ran")
+				return nil, nil
+			})
+			engine := test.engine()
+			switch missing {
+			case "provider":
+				engine.openListenerStores = nil
+			case "independent follower":
+				test.destinationClient.args.Config = test.sourceClient.args.Config
+			case "trusted Genesis":
+				var sidecar *Sidecar
+				engine.openListenerStores = sidecar.openMigrationListenerStores
+			}
+			test.propose(engine)
+			if _, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationIncomplete) {
+				t.Fatalf("missing %s: %v", missing, err)
+			}
+			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
+				t.Fatal("the source or destination changed before the selected policies verified")
+			}
+		})
+	}
+}
+
+// With no listener handler the person can only leave the repo on its source, even if the histories agree so far.
+func TestStorageMigrateClashListenersExtensionWithoutHandler(t *testing.T) {
+	test := newStorageListenerExtensionTest(t)
+	engine := test.engine()
+	test.propose(engine)
+	migration := test.startClashed(engine)
+	clash := storageClashTestClashOf(t, migration, test.repos[0])
+	if clash.Reason != SidecarMigrationClashSameId || clash.Kind != protocol.RepoKind_REPO_KIND_LISTENERS ||
+		!slices.Equal(clash.Choices, []SidecarMigrationResolution{SidecarMigrationSkip}) {
+		t.Fatalf("listeners clash: %+v", clash)
+	}
+	if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
+		t.Fatal("the source or destination changed without a listener handler")
+	}
+}
+
+// A saved listener extension cannot cut the source if either store's verified row no longer matches.
+func TestStorageMigrateClashListenersExtensionRechecksBothStores(t *testing.T) {
+	for _, side := range []string{"source", "destination"} {
+		t.Run(side, func(t *testing.T) {
+			test := newStorageListenerExtensionTest(t)
+			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
+				t.Fatal("a handler ran with mismatched stores")
+				return nil, nil
+			})
+			engine := test.engine()
+			test.propose(engine)
+			test.kill = StorageMigrateBarrierDetect
+			if _, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed); !errors.Is(err, errStorageMigrateKill) {
+				t.Fatalf("kill after detection: %v", err)
+			}
+			client := test.sourceClient
+			if side == "destination" {
+				client = test.destinationClient
+			}
+			client.args.Config = func() GkmAuthView {
+				return &evsTestConfig{repo: &protocol.AclRepo{RepoId: test.repos[0].RepoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL}}
+			}
+			if _, err := test.engine().Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationIncomplete) {
+				t.Fatalf("mismatched %s on resume: %v", side, err)
+			}
+			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
+				t.Fatal("the source or destination changed after its listener row changed")
+			}
+		})
 	}
 }
 

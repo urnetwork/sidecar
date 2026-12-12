@@ -13,7 +13,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -45,10 +44,104 @@ func evsMovedTestArgs(world *evsTestWorld, version uint64, chain [sha256.Size]by
 func evsMovedTestAdmin(world *evsTestWorld) *evsTestSigner {
 	admin := newEvsTestSigner("destination admin")
 	world.config.stateLock.Lock()
-	world.config.identityKeys[admin.sidecarId] = admin.privateKey.Public().(ed25519.PublicKey)
+	world.config.identityKeys[admin.sidecarId] = admin.publicKey()
+	if world.config.rows == nil {
+		world.config.rows = map[Id]*bridge.SidecarRow{}
+	}
+	world.config.rows[admin.sidecarId] = &bridge.SidecarRow{SidecarId: admin.sidecarId.Bytes()}
 	world.config.stateLock.Unlock()
 	world.config.repo.Admins = append(world.config.repo.Admins, &protocol.AclRepoAdminRow{SidecarId: admin.sidecarId.Bytes()})
 	return admin
+}
+
+// This test view supplies explicit synthetic admins for the pinned witness tests.
+func (self *evsTestConfig) EvsAdminAtPin(repoId Id, sidecarId Id) (bool, error) {
+	return EvsRepoAdminIn(self, repoId, sidecarId), nil
+}
+
+func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
+	world := newEvsTestWorld(t)
+	admin := evsMovedTestAdmin(world)
+	historical := world.config
+	current := &evsTestConfig{
+		pinVersion: 2,
+		states:     map[uint64]GkmAuthView{1: historical},
+		repo:       &protocol.AclRepo{RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL},
+	}
+	args := evsMovedTestArgs(world, 1, [sha256.Size]byte{1})
+	args.Auth = historical.Pin()
+	boundary, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); err != nil {
+		t.Fatalf("the historical admin's already filed boundary: %v", err)
+	}
+	current.atErr = ErrGkmAuthNotRetained
+	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); !errors.Is(err, ErrGkmAuthNotRetained) {
+		t.Fatalf("a pruned authorization pin: %v", err)
+	}
+	current.atErr = nil
+	args.Auth.Chain[0] ^= 1
+	fork, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, fork, world.repoId, world.refId); !errors.Is(err, ErrGkmAuthOffChain) {
+		t.Fatalf("a boundary on another destination chain: %v", err)
+	}
+	args.Auth = nil
+	legacy, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(current, legacy, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a legacy boundary by a removed admin: %v", err)
+	}
+}
+
+func TestEvsMovedUsesEffectiveRepoAdminAtTheSignedPin(t *testing.T) {
+	signer := newEvsTestSigner("implicit directory admin")
+	memberId, directoryId, vaultId := NewId(), NewId(), NewId()
+	state := &ConfigState{
+		n: 2, chain: [sha256.Size]byte{1}, timeMs: aclTestNow.UnixMilli(), base: &configBase{},
+		genesis: &bridge.Genesis{
+			OwnerSidecarId: signer.sidecarId.Bytes(), OwnerMemberId: memberId.Bytes(),
+			OwnerIdentityPublicKey: signer.publicKey(), ConfigRepoId: NewId().Bytes(),
+		},
+		members: map[Id]*bridge.MemberRow{
+			memberId: {MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER},
+		},
+		sidecars: map[Id]*bridge.SidecarRow{
+			signer.sidecarId: {SidecarId: signer.sidecarId.Bytes(), MemberId: memberId.Bytes(), AdmittedAt: 1},
+		},
+		aclRows: &protocol.AclRows{Repos: []*protocol.AclRepo{
+			{RepoId: directoryId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY},
+			{
+				RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: memberId.Bytes(),
+				Admins: []*protocol.AclRepoAdminRow{{SidecarId: signer.sidecarId.Bytes(), At: 1}},
+			},
+		}},
+	}
+	for _, test := range []struct {
+		repoId Id
+		want   error
+	}{
+		{repoId: directoryId},
+		{repoId: vaultId, want: ErrEvsStatementRefused},
+	} {
+		args := &EvsMovedArgs{
+			RepoId: test.repoId, RefId: NewId(), Version: 1, Chain: [sha256.Size]byte{2},
+			MigrationId: NewId(), SourceGenesisSha256: evsTestBytes("source Genesis", sha256.Size), Auth: state.Pin(),
+		}
+		boundary, err := SignEvsMoved(signer.sign, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyEvsMoved(state, boundary, test.repoId, args.RefId); !errors.Is(err, test.want) {
+			t.Fatalf("repo %s: got %v, want %v", test.repoId, err, test.want)
+		}
+	}
 }
 
 func TestEvsMovedSignedIsWhatAReaderAccepts(t *testing.T) {
@@ -73,7 +166,7 @@ func TestEvsMovedSignedIsWhatAReaderAccepts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !evsSignedIsMoved(signed) || evsSignedIsMoved([]byte("no Signed")) {
+	if !EvsSignedIsMoved(signed) || EvsSignedIsMoved([]byte("no Signed")) {
 		t.Error("an EvsMoved is not told from other bytes")
 	}
 	if _, err := reader.client.verifier.AcceptMoved(signed, world.repoId, evsTestId("another ref")); !errors.Is(err, ErrEvsStatementRefused) {
@@ -178,6 +271,26 @@ func TestEvsMovedBoundaryOffTheChainBreaksTheWalk(t *testing.T) {
 	}
 	if _, _, err := evsTestRead(t, reader, world, "a.txt"); !errors.Is(err, ErrEvsChainBroken) {
 		t.Fatalf("a boundary off the chain: %v", err)
+	}
+}
+
+func TestEvsMovedKnownSignerStillNeedsChainProof(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("first")})
+	world.push(&evsTestChange{path: "b.txt", content: []byte("second")})
+	admin := evsMovedTestAdmin(world)
+	reader := world.reader(t, evsTestId("reader"))
+	evsMovedTestAccept(t, world, admin, reader, 2)
+	verify := reader.client.verifier
+	if _, err := verify.verifyAlone(t.Context(), world.commits[0].statement, world.repoId, world.refId, 1); err != nil {
+		t.Fatalf("the statement at its signed boundary's version: %v", err)
+	}
+	if _, err := verify.verifyAlone(t.Context(), world.commits[1].statement, world.repoId, world.refId, 1); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a valid signature for a different statement at version 1: %v", err)
+	}
+	wrongChain := sha256.Sum256([]byte("unrelated chain"))
+	if _, err := verify.Walk(t.Context(), world.repoId, world.refId, 0, wrongChain, 1); !errors.Is(err, ErrEvsChainBroken) {
+		t.Fatalf("a partial walk that cannot reach the moved boundary: %v", err)
 	}
 }
 
@@ -425,7 +538,11 @@ func TestEvsMovedPayloadIsHeldToTheUnjudgedRules(t *testing.T) {
 		t.Fatalf("a payload pinned off this log with no boundary: %v", err)
 	}
 	evsMovedTestAccept(t, world, admin, reader, 2)
-	if err := reader.client.verifier.VerifyPayloadRefRules(statement, world.repoId, world.refId, statement.Changes, nil); err != nil {
+	verified, err := reader.client.verifier.verifyAlone(t.Context(), statement.Bytes, world.repoId, world.refId, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.client.verifier.VerifyPayloadRefRules(verified, world.repoId, world.refId, verified.Changes, nil); err != nil {
 		t.Fatalf("a moved statement's payload: %v", err)
 	}
 }
@@ -495,6 +612,7 @@ func TestEvsMovedFiledPerRefAtTheCutOver(t *testing.T) {
 
 	destination := &evsMovedTestDestination{repoId: world.repoId}
 	driver := newEvsTestClient(t, destination, newEvsTestStore(t))
+	driver.client.args.Config = func() GkmAuthView { return world.config }
 	repo := driver.client.Repo(world.repoId)
 	args := &EvsMovedFileArgs{MigrationId: migrationId, SourceGenesisSha256: genesis[:]}
 	ctx := context.Background()
@@ -555,6 +673,7 @@ func TestEvsMovedFiledPerRefAtTheCutOver(t *testing.T) {
 		taken := destination.moved[i]
 		if boundary.Version != head.Version || boundary.Chain != head.Chain || boundary.MigrationId != migrationId ||
 			!bytes.Equal(boundary.SourceGenesisSha256, genesis[:]) || boundary.SignerId != admin.sidecarId ||
+			!proto.Equal(boundary.Auth, world.config.Pin()) ||
 			taken.RefId != entry.RefId || !bytes.Equal(taken.Signed, entry.Signed) {
 			t.Fatalf("the filed EvsMoved of ref %s names %+v", entry.RefId, boundary)
 		}
@@ -760,6 +879,8 @@ type evsMovedTestLongLog struct {
 	// writer's over that one push, which a fold never checks
 	signed *bridge.Signed
 	push   *protocol.EvsPush
+	// A synthetic statement body for testing the page reader at the larger signature size.
+	wireStatement []byte
 
 	stateLock sync.Mutex
 	// the log calls answered, and the statements they carried
@@ -788,6 +909,9 @@ func (self *evsMovedTestLongLog) pushId(version uint64) Id {
 
 // The statement at version, the same bytes at every call.
 func (self *evsMovedTestLongLog) statement(version uint64) []byte {
+	if self.wireStatement != nil {
+		return self.wireStatement
+	}
 	push := proto.Clone(self.push).(*protocol.EvsPush)
 	push.PushId = self.pushId(version).Bytes()
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(push)
@@ -813,17 +937,27 @@ func (self *evsMovedTestLongLog) chainAt(version uint64) [sha256.Size]byte {
 }
 
 func (self *evsMovedTestLongLog) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
-	since, err := strconv.ParseUint(request.URL.Query().Get("since"), 10, 64)
+	query := request.URL.Query()
+	since, err := strconv.ParseUint(query.Get("since"), 10, 64)
 	if err != nil || since == 0 || request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/log") {
 		writer.WriteHeader(http.StatusNotFound)
 		return
 	}
+	limit := uint64(evsMovedTestLogPageCount)
+	if query.Has("limit") {
+		requested, err := strconv.ParseUint(query.Get("limit"), 10, 64)
+		if err != nil || requested == 0 {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		limit = min(limit, requested)
+	}
 	reply := &protocol.EvsLogReply{}
-	for version := since; version <= self.versionCount && version < since+evsMovedTestLogPageCount; version += 1 {
+	for version := since; version <= self.versionCount && version < since+limit; version += 1 {
 		reply.Statements = append(reply.Statements, &protocol.EvsReadStatement{Version: version, Statement: self.statement(version)})
 	}
-	if since+evsMovedTestLogPageCount <= self.versionCount {
-		reply.NextVersion = since + evsMovedTestLogPageCount
+	if since+limit <= self.versionCount {
+		reply.NextVersion = since + limit
 	}
 	self.stateLock.Lock()
 	self.callCount += 1
@@ -854,12 +988,10 @@ func (self *evsMovedTestLongLog) reader(t *testing.T) (*evsTestClient, *EvsMoved
 	return reader, boundary
 }
 
-// A boundary's proof reads the moved history's log once, a page of evs's at a time, and keeps a chain a page: a
-// history of two pages and a half costs three log calls to fold, none to ask for again, and one for each statement or
-// walk's end it then vouches for; a reader set to ask for less than evs's page proves the same and reads each page
-// over, which is why the setting's default is the page.
+// The fold reads each moved version once, whether it uses the default page limit or a smaller page setting.
 func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
-	const versionCount = 2*evsMovedTestLogPageCount + evsMovedTestLogPageCount/2
+	pageCount := uint64(DefaultEvsSettings().MovedFoldPageCount)
+	versionCount := 2*pageCount + pageCount/2
 	log := newEvsMovedTestLongLog(t, versionCount)
 	reader, boundary := log.reader(t)
 	ctx := context.Background()
@@ -871,15 +1003,15 @@ func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stride != evsMovedTestLogPageCount || len(chains) != 4 || chains[versionCount] != boundary.Chain ||
-			chains[evsMovedTestLogPageCount] != log.chainAt(evsMovedTestLogPageCount) {
+		if stride != pageCount || len(chains) != 4 || chains[versionCount] != boundary.Chain ||
+			chains[pageCount] != log.chainAt(pageCount) {
 			t.Fatalf("the proof keeps %d chains %d apart", len(chains), stride)
 		}
-		if calls, statements := log.served(); calls != 3 || statements != versionCount {
+		if calls, statements := log.served(); calls != 3 || uint64(statements) != versionCount {
 			t.Fatalf("the fold of %d versions read %d statements in %d log calls", versionCount, statements, calls)
 		}
 	}
-	for i, version := range []uint64{1, evsMovedTestLogPageCount, evsMovedTestLogPageCount + 1, versionCount} {
+	for i, version := range []uint64{1, pageCount, pageCount + 1, versionCount} {
 		if err := verifier.vouchMovedStatement(ctx, boundary, version, sha256.Sum256(log.statement(version))); err != nil {
 			t.Errorf("the history's statement at %d: %v", version, err)
 		}
@@ -892,13 +1024,13 @@ func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
 	}
 	// a walk's end at a kept chain reads nothing, and one between two reads on to the next
 	calls, _ := log.served()
-	if err := verifier.vouchMovedChain(ctx, boundary, 2*evsMovedTestLogPageCount, log.chainAt(2*evsMovedTestLogPageCount)); err != nil {
+	if err := verifier.vouchMovedChain(ctx, boundary, 2*pageCount, log.chainAt(2*pageCount)); err != nil {
 		t.Errorf("a walk's end at a kept chain: %v", err)
 	}
 	if after, _ := log.served(); after != calls {
 		t.Errorf("a walk's end at a kept chain read %d log pages", after-calls)
 	}
-	const between = evsMovedTestLogPageCount + evsMovedTestLogPageCount/2
+	between := pageCount + pageCount/2
 	if err := verifier.vouchMovedChain(ctx, boundary, between, log.chainAt(between)); err != nil {
 		t.Errorf("a walk's end between two kept chains: %v", err)
 	}
@@ -909,15 +1041,27 @@ func TestEvsMovedFoldReadsEachLogPageOnce(t *testing.T) {
 		t.Errorf("a walk's end the history does not hold: %v", err)
 	}
 
-	// asking for a quarter of evs's page proves the same history and reads every page four times over
+	// Smaller pages prove the same history without fetching any statements twice.
 	quarter, kept := log.reader(t)
-	quarter.client.settings.MovedFoldPageCount = evsMovedTestLogPageCount / 4
+	quarter.client.settings.MovedFoldPageCount = int(pageCount / 4)
 	calls, statements := log.served()
 	stride, chains, err := quarter.client.verifier.movedChains(ctx, kept)
-	if err != nil || stride != evsMovedTestLogPageCount/4 || len(chains) != 11 || chains[versionCount] != boundary.Chain {
+	if err != nil || stride != pageCount/4 || len(chains) != 11 || chains[versionCount] != boundary.Chain {
 		t.Fatalf("a reader of quarter pages keeps %d chains %d apart: %v", len(chains), stride, err)
 	}
-	if afterCalls, afterStatements := log.served(); afterCalls-calls != 10 || afterStatements-statements <= versionCount {
+	if afterCalls, afterStatements := log.served(); afterCalls-calls != 10 || uint64(afterStatements-statements) != versionCount {
 		t.Errorf("a reader of quarter pages read %d statements in %d log calls", afterStatements-statements, afterCalls-calls)
+	}
+}
+
+func TestEvsMovedFoldRefusesExcessStatementObjects(t *testing.T) {
+	serve := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		// Two empty EvsLogReply.statements fields fit easily in the byte budget, but the request asks for one.
+		writer.Write([]byte{0x0a, 0, 0x0a, 0})
+	})
+	reader := newEvsTestClient(t, serve, newEvsTestStore(t))
+	_, err := reader.client.readLogWithin(t.Context(), evsTestId("repo"), evsTestId("ref"), 1, 1, evsMovedFoldReplyDefaultByteCount)
+	if !errors.Is(err, ErrEvsReplyInvalid) {
+		t.Fatalf("a page with excess statement objects: %v", err)
 	}
 }

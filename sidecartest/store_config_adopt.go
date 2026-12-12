@@ -1,9 +1,12 @@
+// The conformance suite for the authorization log's adoption (§7.9's handoff, upgrade, downgrade and restore rows;
+// FS-135 and FS-136's log clauses): run on a bare core over FakeBlobs here, and on api's wrapper at T3 once
+// storage-log-server delegates to the same core, so an adoption relies only on what both do.
+
 package sidecartest
 
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -26,6 +29,7 @@ type ConfigLogMemoryControl struct {
 	records   map[string][]byte
 }
 
+// A copy of the named control file, ErrBlobNotFound when none was written.
 func (self *ConfigLogMemoryControl) ReadControl(_ context.Context, name string) ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -36,6 +40,7 @@ func (self *ConfigLogMemoryControl) ReadControl(_ context.Context, name string) 
 	return bytes.Clone(body), nil
 }
 
+// Replaces the named control file with a copy of body.
 func (self *ConfigLogMemoryControl) WriteControl(_ context.Context, name string, body []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -46,6 +51,7 @@ func (self *ConfigLogMemoryControl) WriteControl(_ context.Context, name string,
 	return nil
 }
 
+// Removes the named control file; removing an absent one is no error.
 func (self *ConfigLogMemoryControl) DeleteControl(_ context.Context, name string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -53,8 +59,11 @@ func (self *ConfigLogMemoryControl) DeleteControl(_ context.Context, name string
 	return nil
 }
 
+// Makes a tier's sequencer core over a cluster, with its control files and hooks, nil for none: the suite reopens one
+// over the same cluster and control to stand in for a restarted holder.
 type ConfigLogAdoptFactory func(Clock, sidecar.BlobCluster, sidecar.ConfigSequencerControl, *sidecar.ConfigSequencerHooks) *sidecar.ConfigSequencer
 
+// A core on the default settings with clock, control and hooks, and a silent verifier log: T2's ConfigLogAdoptFactory.
 func NewConfigLogFixtureSequencer(clock Clock, cluster sidecar.BlobCluster, control sidecar.ConfigSequencerControl, hooks *sidecar.ConfigSequencerHooks) *sidecar.ConfigSequencer {
 	settings := sidecar.DefaultConfigSequencerSettings()
 	settings.Clock = clock
@@ -63,12 +72,14 @@ func NewConfigLogFixtureSequencer(clock Clock, cluster sidecar.BlobCluster, cont
 	return sidecar.NewConfigSequencer(cluster, settings, hooks)
 }
 
+// A source log to adopt: its world, the whole log read from 0 and the config pushes from version 1.
 type ConfigLogAdoptFixture struct {
 	World      *ConfigLogSuiteWorld
 	Projection *sidecar.ConfigProjection
 	Pushes     [][]byte
 }
 
+// Starts a network on a core the factory makes over cluster, admits one member, and reads the log back whole.
 func NewConfigLogAdoptFixture(ctx context.Context, cluster sidecar.BlobCluster, factory ConfigLogAdoptFactory) (*ConfigLogAdoptFixture, error) {
 	world := NewConfigLogSuiteWorld(ctx, cluster)
 	source := ConfigSequencerAdmission{Core: factory(world.Clock(), cluster, &ConfigLogMemoryControl{}, nil)}
@@ -85,10 +96,12 @@ func NewConfigLogAdoptFixture(ctx context.Context, cluster sidecar.BlobCluster, 
 	return &ConfigLogAdoptFixture{World: world, Projection: projection, Pushes: world.ConfigPushes(0, 1)}, nil
 }
 
+// The source log checked as a handoff's destination checks it (VerifyConfigHandoff).
 func (self *ConfigLogAdoptFixture) Handoff() (*sidecar.ConfigAdoptedRun, error) {
 	return sidecar.VerifyConfigHandoff(self.Projection.SignedGenesis, self.Projection.Entries, self.Projection.Rows, self.Pushes)
 }
 
+// The source log as its owner's device uploads it for a restore or a site loss.
 func (self *ConfigLogAdoptFixture) RestoreUpload() sidecar.ConfigAdoptUpload {
 	return sidecar.ConfigAdoptUpload{SidecarId: self.World.OwnerSidecarId(), Upload: &sidecar.ConfigReseedUpload{
 		SignedGenesis: self.Projection.SignedGenesis, Entries: self.Projection.Entries, Rows: self.Projection.Rows,
@@ -354,7 +367,7 @@ func configLogAdoptHistoricalDescent(ctx context.Context, cluster sidecar.BlobCl
 	if err := proto.Unmarshal(pushes[1], historical); err != nil {
 		return err
 	}
-	if err := bridge.VerifySigned(historical, "evs-push", bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgEd25519, writerKey); err != nil {
+	if err := bridge.VerifySigned(historical, "evs-push", bridge.SignedType_SIGNED_EVS_PUSH, bridge.SignedKeyAlgSigning, writerKey); err != nil {
 		return fmt.Errorf("the historical writer's push did not verify at its own state: %w", err)
 	}
 	postBase := func(rows *bridge.ProjectionRows, configPushes [][]byte) error {
@@ -535,11 +548,18 @@ func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination s
 	if err := world.Start(sequencer); err != nil {
 		return err
 	}
-	recoveryKey := env.device(env.ownerMemberId).key
-	publicKey := recoveryKey.Public().(ed25519.PublicKey)
-	keyDigest := sha256.Sum256(publicKey)
+	recoveryEntropy := sha256.Sum256([]byte("config adoption test recovery " + id.String()))
+	code, err := sidecar.NewRecoveryCode(bytes.NewReader(recoveryEntropy[:]))
+	if err != nil {
+		return err
+	}
+	recoveryKeys, err := code.Keys()
+	if err != nil {
+		return err
+	}
+	defer recoveryKeys.Erase()
 	bind := world.SignAsOwner(bridge.SignedType_SIGNED_RECOVERY_BIND, &protocol.RecoveryBind{
-		Header: env.header(), MemberId: env.ownerMemberId.Bytes(), Ed25519PublicKeySha256: keyDigest[:],
+		Header: env.header(), MemberId: env.ownerMemberId.Bytes(), SigningKeySha256: recoveryKeys.KeySha256(),
 		SealedBody: []byte("fixture recovery binding"),
 	})
 	if _, err := env.post(sequencer, bind); err != nil {
@@ -551,7 +571,7 @@ func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination s
 	header.NotAfterMs = now.Add(24 * time.Hour).UnixMilli()
 	admit, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.SidecarAdmit{
 		Header: header, NetworkId: id.Bytes(), SidecarId: phone.sidecarId.Bytes(),
-		IdentityPublicKey: phone.key.Public().(ed25519.PublicKey), IdentityAlg: "ed25519", MemberId: env.ownerMemberId.Bytes(),
+		IdentityPublicKey: IdentityPublicKeyOf(phone.key), IdentityAlg: "mldsa65-ed25519", MemberId: env.ownerMemberId.Bytes(),
 	})
 	if err != nil {
 		return err
@@ -565,10 +585,11 @@ func configLogAdoptBindsVerifierRules(ctx context.Context, source, destination s
 		return err
 	}
 	kind := bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL
-	message, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
-		Body: body, SignerId: env.ownerMemberId.Bytes(), KeyId: publicKey, Type: uint32(kind),
-		Signature: ed25519.Sign(recoveryKey, bridge.SignedBytes(bridge.SignedPurposeAuthority, kind, body)),
-	})
+	signed, err := recoveryKeys.Sign(env.ownerMemberId, bridge.SignedPurposeAuthority, kind, body)
+	if err != nil {
+		return err
+	}
+	message, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
 		return err
 	}

@@ -212,10 +212,26 @@ func (self *EvsClient) epochFresh(state *evsRefEpoch) bool {
 // it places on the pinned history is returned as read, below the pin (evs_pin_store.go's header). A head evs's cache
 // served below this device's own last push is asked for again, fresh (evs_read.go's own pushes row).
 func (self *EvsRepo) readHeadAlone(ctx context.Context, refId Id, fresh bool) (*EvsVerifiedHead, error) {
+	return self.readHeadWith(ctx, refId, fresh, evsKeepEnvelopes)
+}
+
+// Read and pin the head for a caller that needs only its metadata. The pin and any subscription
+// see every checked version before the last private reference to the walk is released.
+func (self *EvsRepo) readHeadSummary(ctx context.Context, refId Id, fresh bool) (*EvsVerifiedHead, error) {
+	head, err := self.readHeadWith(ctx, refId, fresh, evsKeepChanges)
+	if err != nil {
+		return nil, err
+	}
+	head.Statements = nil
+	return head, nil
+}
+
+// Both forms have the same in-flight pin, stale-read retries and reseed handling.
+func (self *EvsRepo) readHeadWith(ctx context.Context, refId Id, fresh bool, retain evsWalkRetention) (*EvsVerifiedHead, error) {
 	done := self.client.pins.beginRead(self.repoId, refId)
 	defer done()
 	for staleCount := 0; ; staleCount += 1 {
-		head, err := self.readHeadAloneFromPin(ctx, refId, fresh, true)
+		head, err := self.readHeadAloneFromPin(ctx, refId, fresh, true, retain)
 		if !errors.Is(err, ErrEvsReadStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
 			return head, err
 		}
@@ -225,7 +241,7 @@ func (self *EvsRepo) readHeadAlone(ctx context.Context, refId Id, fresh bool) (*
 
 // readHeadAlone's one read, taking a head below the pin under the ref's EvsReseed at most once (reseed), judged against
 // the pin it asks at.
-func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh bool, reseed bool) (*EvsVerifiedHead, error) {
+func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh bool, reseed bool, retain evsWalkRetention) (*EvsVerifiedHead, error) {
 	fromVersion := uint64(0)
 	fromChain := EvsChainStart(self.repoId, refId)
 	ask, err := self.client.pins.ask(self.repoId, refId)
@@ -252,11 +268,11 @@ func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh b
 			return nil, err
 		}
 		if again {
-			return self.readHeadAloneFromPin(ctx, refId, true, false)
+			return self.readHeadAloneFromPin(ctx, refId, true, false, retain)
 		}
 	}
 	// verified, and only then what it shows of this device's own pushes noted (evs_read.go's own pushes row)
-	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask)
+	head, err := self.verifyReplyHead(ctx, refId, reply, fromVersion, fromChain, ask, retain)
 	if err != nil {
 		return nil, err
 	}
@@ -883,7 +899,7 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		}
 		state := self.client.refEpochState(self.repoId, refId)
 		if state == nil {
-			if _, err := self.readHeadAlone(ctx, refId, roundFresh); err != nil {
+			if _, err := self.readHeadSummary(ctx, refId, roundFresh); err != nil {
 				return nil, err
 			}
 			roundFresh = false
@@ -894,7 +910,7 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 			return nil, err
 		}
 		if needFresh {
-			if _, err := self.readHeadAlone(ctx, refId, roundFresh); err != nil {
+			if _, err := self.readHeadSummary(ctx, refId, roundFresh); err != nil {
 				return nil, err
 			}
 			roundFresh = false
@@ -1232,6 +1248,17 @@ func (self *EvsRepo) finishRead(ctx context.Context, refId Id, keys *evsReadKeys
 	if err := self.client.verifier.Pin(head); err != nil {
 		round.objects.close()
 		return nil, err
+	}
+	if evsObserveReadDrop != nil {
+		for i, path := range paths {
+			verified := verifiedPaths[i]
+			if path.token == nil && verified.Drop != nil {
+				if err := evsObserveReadDrop(self, round.reply.endpoint, head, path.path, verified); err != nil {
+					round.objects.close()
+					return nil, err
+				}
+			}
+		}
 	}
 	self.client.noteVerifiedHead(self.repoId, refId, head.Head)
 	if err := self.client.pins.DropReadRecords(self.repoId, dropped); err != nil {

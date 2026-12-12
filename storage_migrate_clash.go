@@ -153,6 +153,150 @@ func storageMigrateMergeKind(repo *SidecarMigrationRepo) protocol.RepoKind {
 	return repo.Kind
 }
 
+// Both EVS clients and the catalog used by a listener run come from the same pair of selected stores.
+type storageMigrationListenerStores struct {
+	source      *EvsClient
+	destination *EvsClient
+	refresh     func(context.Context) error
+	repos       func(context.Context) ([]*SidecarMigrationRepo, error)
+	close       func()
+	// Bound to these two holders. Before mutation, verify the inventories and any fork the step will use.
+	// At release, require fresh, authenticated evidence of the stopped source and the preserved destination.
+	checkData func(ctx context.Context, migrationId Id, repo *SidecarMigrationRepo, targetId Id, route storageMigrateRoute) error
+}
+
+// Refuse two endpoint wrappers over the same follower, even when both catalogs report the expected repo id.
+func (self *storageMigrationListenerStores) verify(ctx context.Context) error {
+	if err := self.refresh(ctx); err != nil {
+		return err
+	}
+	from, err := self.source.verifier.config()
+	if err != nil {
+		return err
+	}
+	to, err := self.destination.verifier.config()
+	if err != nil {
+		return err
+	}
+	if from == to || self.source == self.destination || self.source.NetworkId() != self.destination.NetworkId() {
+		return fmt.Errorf("%w: listeners require independent verified views of the same network", ErrStorageMigrationIncomplete)
+	}
+	return nil
+}
+
+// The same log can be served by two holders. Follow each one separately, including when their Genesis matches.
+func (self *Sidecar) openMigrationListenerStores(ctx context.Context, source StorageStoreRef, destination StorageStoreRef) (*storageMigrationListenerStores, error) {
+	if err := storageMigrateCheckHolders(source, destination); err != nil {
+		return nil, err
+	}
+	if len(source.GenesisSha256) != sha256.Size || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) ||
+		[sha256.Size]byte(source.GenesisSha256) == ([sha256.Size]byte{}) {
+		return nil, fmt.Errorf("%w: listeners require two distinct stores anchored to the same trusted Genesis", ErrStorageMigrationIncomplete)
+	}
+	from, err := self.OpenStorageMigrationStore(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	to, err := self.OpenStorageMigrationStore(ctx, destination)
+	if err != nil {
+		from.Close()
+		return nil, err
+	}
+	return &storageMigrationListenerStores{
+		source: from.Evs, destination: to.Evs,
+		// The activation proof for a new group cannot attest an existing repo's per-writer merge.
+		// Leave checkData unset until the stores can attest this transfer, including an unchanged prefix.
+		refresh: func(ctx context.Context) error {
+			if _, err := from.Refresh(ctx); err != nil {
+				return err
+			}
+			_, err := to.Refresh(ctx)
+			return err
+		},
+		repos: func(ctx context.Context) ([]*SidecarMigrationRepo, error) {
+			state, err := to.Refresh(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return storageMigrationReposFrom(state, to.driver.expected.SidecarId, to.Evs.clock.Now())
+		},
+		close: func() {
+			to.Close()
+			from.Close()
+		},
+	}, nil
+}
+
+// Older inventories omit the kind. A logical transfer must rule out listeners before using ordinary replay
+// or releasing a source, even when the saved meeting was a prefix and no write was needed.
+func (self *storageMigrationRun) unclassifiedMerge(repo *SidecarMigrationRepo) bool {
+	if repo.Finished() || repo.Kind != protocol.RepoKind_REPO_KIND_UNSPECIFIED {
+		return false
+	}
+	switch self.routeOf(repo) {
+	case storageMigrateRouteMerge, storageMigrateRoutePrefix, storageMigrateRouteExtends:
+		return true
+	}
+	return false
+}
+
+// The ordinary client's row is only a hint to open the selected stores. It cannot authorize a listener move.
+func (self *storageMigrationRun) selectListenerStores(ctx context.Context) error {
+	var candidates []*SidecarMigrationRepo
+	for _, repo := range self.migration.Repos {
+		if repo.Finished() {
+			continue
+		}
+		if repo.Kind != protocol.RepoKind_REPO_KIND_LISTENERS && !self.unclassifiedMerge(repo) {
+			row, _ := self.source.Repo(repo.RepoId).repoRow()
+			if row.GetKind() != protocol.RepoKind_REPO_KIND_LISTENERS {
+				continue
+			}
+		}
+		if self.routeOf(repo) != storageMigrateRouteSkip {
+			candidates = append(candidates, repo)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	if self.engine.openListenerStores == nil {
+		return fmt.Errorf("%w: repo classification requires independently verified store clients and catalog", ErrStorageMigrationIncomplete)
+	}
+	views, err := self.engine.openListenerStores(ctx, self.migration.Source.clone(), self.migration.Destination.clone())
+	if err != nil {
+		return err
+	}
+	if err := views.verify(ctx); err != nil {
+		views.close()
+		return err
+	}
+	for _, repo := range candidates {
+		row, err := storageMigrateRepoRow(self.migration.Source, views.source, repo)
+		if err != nil {
+			views.close()
+			return err
+		}
+		if row.GetKind() != protocol.RepoKind_REPO_KIND_LISTENERS {
+			if self.unclassifiedMerge(repo) {
+				// checkListenerMerge verifies both standing rows against the saved target at each step.
+				continue
+			}
+			views.close()
+			return fmt.Errorf("%w: the selected source does not hold listeners repo %s", ErrStorageMigrationIncomplete, repo.RepoId)
+		}
+		if err := storageMigrateRequireListenerRights(views.source, repo.RepoId, AclEvsRead|AclEvsAdmin); err != nil {
+			views.close()
+			return err
+		}
+		repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
+		repo.Admin, repo.AdminDeviceId = true, nil
+	}
+	self.listeners = views
+	self.source, self.destination = views.source, views.destination
+	return nil
+}
+
 // Reads a signed standing group marker from this store's verified config.
 func storageMigrateIsGroupInbox(client *EvsClient, repoId Id) bool {
 	row, err := client.Repo(repoId).repoRow()
@@ -165,17 +309,51 @@ func storageMigrateGroupInboxRow(row *protocol.AclRepo, repoId Id) bool {
 		row.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && row.GetInbox() == protocol.RepoInbox_REPO_INBOX_GROUP
 }
 
-// Authenticates the mailbox binding in the address's signed history before using it as a singleton key.
-func (self *storageMigrationRun) classifyGroupInbox(ctx context.Context, ref StorageStoreRef, client *EvsClient, repo *SidecarMigrationRepo) error {
-	repo.GroupAddress = ""
-	row, err := client.Repo(repo.RepoId).repoRow()
+// A catalog may omit the kind. Read one verified view for both singleton checks, binding listeners to a standing
+// row for this exact repo in the selected store.
+func storageMigrateRepoRow(ref StorageStoreRef, client *EvsClient, repo *SidecarMigrationRepo) (*protocol.AclRepo, error) {
+	view, err := client.verifier.config()
+	var row *protocol.AclRepo
+	if err == nil {
+		row = view.Repo(repo.RepoId)
+		if row == nil {
+			err = ErrEvsNoConfig
+		}
+	}
 	if err != nil && repo.Kind == protocol.RepoKind_REPO_KIND_GENERAL && repo.Address != "" {
-		return fmt.Errorf("%w: group inbox metadata for %s: %w", ErrStorageMigrationIncomplete, repo.RepoId, err)
+		return nil, fmt.Errorf("%w: group inbox metadata for %s: %w", ErrStorageMigrationIncomplete, repo.RepoId, err)
+	}
+	const listeners = protocol.RepoKind_REPO_KIND_LISTENERS
+	if repo.Kind != listeners && row.GetKind() != listeners {
+		return row, nil
+	}
+	if (repo.Kind != listeners && repo.Kind != protocol.RepoKind_REPO_KIND_UNSPECIFIED) || row.GetKind() != listeners ||
+		!bytes.Equal(row.GetRepoId(), repo.RepoId.Bytes()) || !aclRepoRowStands(row) || row.GetInbox() != protocol.RepoInbox_REPO_INBOX_NONE {
+		return nil, fmt.Errorf("%w: no matching standing listeners row for %s", ErrStorageMigrationIncomplete, repo.RepoId)
+	}
+	state, ok := view.(*ConfigState)
+	if ok && state.NetworkId() != client.NetworkId() ||
+		len(ref.GenesisSha256) != 0 && (!ok || !bytes.Equal(ref.GenesisSha256, state.genesisChain[:])) {
+		return nil, fmt.Errorf("%w: listeners repo %s belongs to another store", ErrStorageMigrationIncomplete, repo.RepoId)
+	}
+	return row, nil
+}
+
+// Identifies listeners and authenticates a group inbox's mailbox binding before using either as a singleton key.
+func (self *storageMigrationRun) classifyRepo(ctx context.Context, ref StorageStoreRef, client *EvsClient, repo *SidecarMigrationRepo) error {
+	repo.GroupAddress = ""
+	row, err := storageMigrateRepoRow(ref, client, repo)
+	if err != nil {
+		return err
+	}
+	if row.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+		repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
+		return nil
 	}
 	if !storageMigrateGroupInboxRow(row, repo.RepoId) {
 		return nil
 	}
-	if repo.Address == "" || self.engine.args.MailConfig == nil {
+	if self.engine.args.MailConfig == nil {
 		return fmt.Errorf("%w: group inbox %s needs a verified mailcfg address", ErrStorageMigrationIncomplete, repo.RepoId)
 	}
 	config, err := self.engine.args.MailConfig(ctx, ref, client, repo.Address)
@@ -185,29 +363,87 @@ func (self *storageMigrationRun) classifyGroupInbox(ctx context.Context, ref Sto
 	if config == nil {
 		return fmt.Errorf("%w: group inbox %s has no mailcfg", ErrStorageMigrationIncomplete, repo.RepoId)
 	}
-	zone, _, err := config.zone()
+	address, err := storageMigrateGroupAddress(ctx, config, repo.RepoId, repo.Address)
 	if err != nil {
 		return fmt.Errorf("%w: group inbox %s: %w", ErrStorageMigrationIncomplete, repo.RepoId, err)
 	}
-	recipient, err := ParseMailRecipient(zone.Root, repo.Address)
-	if err != nil || recipient.Kind != MailAddressKindName {
-		return fmt.Errorf("%w: group inbox %s has no valid address", ErrStorageMigrationIncomplete, repo.RepoId)
-	}
-	name, ok := config.recipientName(recipient)
-	if !ok {
-		return fmt.Errorf("%w: group inbox %s address is outside its mailcfg zone", ErrStorageMigrationIncomplete, repo.RepoId)
-	}
-	replay, err := config.replay(ctx, name, nil)
-	if err != nil {
-		return fmt.Errorf("%w: group inbox %s: %w", ErrStorageMigrationIncomplete, repo.RepoId, err)
-	}
-	record := replay.record
-	if record == nil || record.address.GetKind() != protocol.MailAddressKind_MAIL_ADDRESS_GROUP || record.mailboxRepoId != repo.RepoId {
-		return fmt.Errorf("%w: mailcfg does not bind the address to group inbox %s", ErrStorageMigrationIncomplete, repo.RepoId)
+	if address == "" {
+		return fmt.Errorf("%w: mailcfg does not bind an address to group inbox %s", ErrStorageMigrationIncomplete, repo.RepoId)
 	}
 	repo.Kind = protocol.RepoKind_REPO_KIND_GENERAL
-	repo.GroupAddress = name.key
+	repo.GroupAddress = address
 	return nil
+}
+
+// A catalog address names a lookup. Without one, discover an unambiguous binding one mailcfg shard at a time.
+func storageMigrateGroupAddress(ctx context.Context, config *MailConfig, repoId Id, hint string) (string, error) {
+	zone, _, err := config.zone()
+	if err != nil {
+		return "", err
+	}
+	if hint != "" {
+		recipient, err := ParseMailRecipient(zone.Root, hint)
+		if err != nil || recipient.Kind != MailAddressKindName {
+			return "", ErrMailRecipientInvalid
+		}
+		name, ok := config.recipientName(recipient)
+		if !ok {
+			return "", ErrMailRecipientInvalid
+		}
+		match, err := storageMigrateGroupAddressRecord(ctx, config, repoId, name)
+		if err != nil || !match {
+			return "", err
+		}
+		return name.key, nil
+	}
+	if err := config.store.Refresh(ctx); err != nil {
+		return "", err
+	}
+	shards, err := config.store.List(ctx, mailAddressFamily)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	address := ""
+	for _, shard := range shards {
+		directory := mailAddressFamily + "/" + shard
+		names, err := config.store.List(ctx, directory)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		for _, child := range names {
+			name, ok := mailConfigAddressName(zone, child)
+			if !ok || name.path != directory+"/"+child {
+				continue
+			}
+			match, err := storageMigrateGroupAddressRecord(ctx, config, repoId, name)
+			if err != nil {
+				return "", err
+			}
+			if match {
+				if address != "" && address != name.key {
+					return "", fmt.Errorf("%w: group inbox has multiple signed addresses", ErrStorageMigrationIncomplete)
+				}
+				address = name.key
+			}
+		}
+	}
+	return address, nil
+}
+
+// Replays each version under the normal mailcfg creator and update rules, including signed removals.
+func storageMigrateGroupAddressRecord(ctx context.Context, config *MailConfig, repoId Id, name *mailConfigName) (bool, error) {
+	replay, err := config.replay(ctx, name, nil)
+	if err != nil {
+		return false, err
+	}
+	record := replay.record
+	return record != nil && record.address.GetKind() == protocol.MailAddressKind_MAIL_ADDRESS_GROUP && record.mailboxRepoId == repoId, nil
 }
 
 // Rechecks a selected group's destination before the merge. Its source binding was verified when the person chose
@@ -219,7 +455,7 @@ func (self *storageMigrationRun) checkGroupMerge(ctx context.Context, args *Stor
 	destination := &SidecarMigrationRepo{
 		RepoId: args.Destination.RepoId(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Address: args.GroupAddress,
 	}
-	if err := self.classifyGroupInbox(ctx, *self.migration.Destination, args.Destination.Client(), destination); err != nil {
+	if err := self.classifyRepo(ctx, *self.migration.Destination, args.Destination.Client(), destination); err != nil {
 		return err
 	}
 	if destination.GroupAddress != args.GroupAddress {
@@ -262,20 +498,24 @@ func (self *Sidecar) storageMigrationMailConfig(ctx context.Context, ref Storage
 	if network.Label == "" {
 		return nil, ErrMailConfigNoZone
 	}
-	recipient, err := ParseMailRecipient(network.Root, address)
-	if err != nil || recipient.Kind != MailAddressKindName || !recipient.Zone.OfNetwork(network) {
-		return nil, ErrMailRecipientInvalid
+	scopeLabel := ""
+	if address != "" {
+		recipient, err := ParseMailRecipient(network.Root, address)
+		if err != nil || recipient.Kind != MailAddressKindName || !recipient.Zone.OfNetwork(network) {
+			return nil, ErrMailRecipientInvalid
+		}
+		scopeLabel = recipient.Zone.Scope
 	}
 	var configRepoId Id
 	var found bool
-	if recipient.Zone.Scope == "" {
+	if scopeLabel == "" {
 		configRepoId, _, found = mailRepoOfKind(acl, protocol.RepoKind_REPO_KIND_MAILCFG, mailRepoNetworkConfig)
 	} else if mail, ok := self.mail.Load().(*MailClient); ok && mail.networkId == client.NetworkId() {
 		binding, _, err := mail.bound()
 		if err != nil {
 			return nil, err
 		}
-		if scope, ok := mailScopeOf(binding.Scopes, acl, recipient.Zone.Scope); ok {
+		if scope, ok := mailScopeOf(binding.Scopes, acl, scopeLabel); ok {
 			configRepoId, found = mailScopeConfigRepo(acl, scope.MemberId)
 		}
 	}
@@ -289,7 +529,7 @@ func (self *Sidecar) storageMigrationMailConfig(ctx context.Context, ref Storage
 	repo := client.Repo(configRepoId)
 	store := &mailConfigEvsStore{mailEvsStore: newMailEvsStore(repo, nil, nil)}
 	return newMailConfig(store, &MailConfigArgs{
-		Repo: repo, Network: func() NetworkLabelRow { return network }, Scope: recipient.Zone.Scope,
+		Repo: repo, Network: func() NetworkLabelRow { return network }, Scope: scopeLabel,
 		Authority: &MailConfigAclAuthority{Engine: engine}, Clock: client.clock,
 	}), nil
 }
@@ -348,27 +588,43 @@ func newStorageMigrateHeld(repos []*SidecarMigrationRepo) (*storageMigrateHeld, 
 	return held, nil
 }
 
+// Only repos that have not started can receive a new route. Older records may predate clash detection.
+func (self *SidecarMigrationRepo) needsClashDetection() bool {
+	return self.Step == SidecarMigrationStepNone || self.Step == SidecarMigrationStepInventoried
+}
+
 // See the file header's match, order and choices rows: the migration's detected clashes, recorded with each repo's
 // same-id meeting, replacing any earlier detection's and keeping the clashes a run raised.
 func (self *storageMigrationRun) detect(ctx context.Context) error {
 	migration := self.migration
-	listed := self.engine.args.Repos != nil
+	if !slices.ContainsFunc(migration.Repos, (*SidecarMigrationRepo).needsClashDetection) {
+		return nil
+	}
+	listed := self.listeners != nil || self.engine.args.Repos != nil
 	held, err := newStorageMigrateHeld(nil)
 	if err != nil {
 		return err
 	}
 	hasSourceGroup := false
 	for _, repo := range migration.Repos {
-		if repo.Finished() {
+		if !repo.needsClashDetection() {
 			continue
 		}
-		if err := self.classifyGroupInbox(ctx, migration.Source, self.source, repo); err != nil {
+		if err := self.classifyRepo(ctx, migration.Source, self.source, repo); err != nil {
 			return err
+		}
+		if repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS && self.listeners == nil && self.mergeAccess == nil {
+			return fmt.Errorf("%w: listeners require an independently verified source", ErrStorageMigrationIncomplete)
 		}
 		hasSourceGroup = hasSourceGroup || repo.GroupAddress != ""
 	}
 	if listed {
-		repos, err := self.engine.args.Repos(ctx, *migration.Destination)
+		var repos []*SidecarMigrationRepo
+		if self.listeners != nil {
+			repos, err = self.listeners.repos(ctx)
+		} else {
+			repos, err = self.engine.args.Repos(ctx, *migration.Destination)
+		}
 		if err != nil {
 			return err
 		}
@@ -376,13 +632,13 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 		for _, repo := range repos {
 			if !hasSourceGroup && storageMigrateIsGroupInbox(self.destination, repo.RepoId) {
 				// An unrelated inbox cannot collide with a general repo by its display name.
-				if source := migration.repo(repo.RepoId); source != nil && !source.Finished() {
+				if source := migration.repo(repo.RepoId); source != nil && source.needsClashDetection() {
 					return fmt.Errorf("%w: repo %s is a group inbox only in the destination", ErrStorageMigrationIncomplete, repo.RepoId)
 				}
 				continue
 			}
 			copied := repo.clone()
-			if err := self.classifyGroupInbox(ctx, *migration.Destination, self.destination, copied); err != nil {
+			if err := self.classifyRepo(ctx, *migration.Destination, self.destination, copied); err != nil {
 				return err
 			}
 			verified = append(verified, copied)
@@ -394,13 +650,16 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 	label := storageMigrateSourceLabel(migration)
 	clashes := []*SidecarMigrationClash{}
 	for _, repo := range storageMigrateClashOrder(migration.Repos) {
-		if repo.Finished() {
+		if !repo.needsClashDetection() {
 			continue
 		}
 		repo.ClashId, repo.SameId, repo.Forks = nil, StorageMigrateSameIdNone, nil
 		sameId := false
 		if listed {
 			if match := held.byId[repo.RepoId]; match != nil {
+				if (match.Kind == protocol.RepoKind_REPO_KIND_LISTENERS) != (repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS) {
+					return fmt.Errorf("%w: repo %s is a listeners repo in only one store", ErrStorageMigrationIncomplete, repo.RepoId)
+				}
 				if match.GroupAddress != repo.GroupAddress {
 					return fmt.Errorf("%w: group inbox %s does not have the same verified address in both stores", ErrStorageMigrationIncomplete, repo.RepoId)
 				}
@@ -417,16 +676,25 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 		mergeKind := storageMigrateMergeKind(repo)
 		hasMerge := self.mergeOffered(mergeKind)
 		clash := &SidecarMigrationClash{RepoId: repo.RepoId, Name: repo.Name, Kind: mergeKind}
-		if sameId {
+		if sameId && self.mergeAccess != nil {
+			clash.Reason = SidecarMigrationClashSameId
+			clash.WithRepoId = storageMigrateCloneId(&repo.RepoId)
+			clash.Choices = storageMigrateChoices(false, false)
+		} else if sameId {
 			relation, forks, err := storageMigrateSameIdOf(ctx, self.source, self.destination, repo.RepoId)
 			if err != nil {
 				return err
 			}
 			repo.SameId, repo.Forks = relation, forks
-			if relation != StorageMigrateSameIdDiverged {
+			switch {
+			case relation == StorageMigrateSameIdDiverged:
+				clash.Reason = SidecarMigrationClashDiverged
+			case relation == StorageMigrateSameIdExtends && mergeKind == protocol.RepoKind_REPO_KIND_LISTENERS && !hasMerge:
+				// Replaying another device's file as this device would violate its writer binding.
+				clash.Reason = SidecarMigrationClashSameId
+			default:
 				continue
 			}
-			clash.Reason = SidecarMigrationClashDiverged
 			clash.WithRepoId = storageMigrateCloneId(&repo.RepoId)
 			// keep both needs a second id (D-TEST-20)
 			clash.Choices = storageMigrateChoices(false, hasMerge)
@@ -463,14 +731,18 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 	for i, clash := range clashes {
 		clash.Order = i + 1
 	}
-	migration.Clashes = append(slices.DeleteFunc(migration.Clashes, func(clash *SidecarMigrationClash) bool { return clash.ClashId != nil }), clashes...)
+	migration.Clashes = append(slices.DeleteFunc(migration.Clashes, func(clash *SidecarMigrationClash) bool {
+		repo := migration.repo(clash.RepoId)
+		return clash.ClashId != nil && repo != nil && repo.needsClashDetection()
+	}), clashes...)
 	return nil
 }
 
 // Whether a clash of kind offers merge: a registered merge, and for the config a config writer's seam to sign through
 // (storage_migrate_merge_config.go), so an engine with none never offers a merge it would refuse.
 func (self *storageMigrationRun) mergeOffered(kind protocol.RepoKind) bool {
-	if self.engine.merges().Lookup(kind) == nil {
+	// Releasing a source on a different log needs a destination receipt. A logical merge has no arrival receipt.
+	if self.mergeAccess != nil || self.engine.merges().Lookup(kind) == nil {
 		return false
 	}
 	return kind != protocol.RepoKind_REPO_KIND_CONFIG || self.engine.args.Config != nil
@@ -730,6 +1002,7 @@ func (self *storageMigrationRun) restoreReopenedSource(ctx context.Context, repo
 		return err
 	}
 	repo.Step = SidecarMigrationStepInventoried
+	repo.SourceCutId = nil
 	if err := self.save(); err != nil {
 		return fmt.Errorf("%w: %w", errStorageMigrateRestorePending, err)
 	}

@@ -1,0 +1,187 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A selected store's log projection in the scoped client tests.
+type storageMigrationTestProjection func(ctx context.Context, after uint64) (*ConfigProjection, error)
+
+// ReadConfigProjection serves the fixture's exact projection.
+func (self storageMigrationTestProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return self(ctx, after)
+}
+
+type storageMigrationTestSigningKeys struct {
+	ConfigProjectionReader
+	lookup func([bridge.SigningKeyHashSize]byte) ([]byte, error)
+}
+
+func (self storageMigrationTestSigningKeys) GetSigningKey(_ context.Context, hash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.lookup(hash)
+}
+
+// The scoped reader accepts only the selected network and Genesis, even if a different log is validly signed.
+func TestStorageMigrationStoreChecksSignedGenesis(t *testing.T) {
+	selected := newTestConfigNetOf(t, "selected migration network")
+	other := newTestConfigNetOf(t, "different migration network")
+	reader := storageMigrationTestProjection(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		return &ConfigProjection{SignedGenesis: selected.signedGenesis}, nil
+	})
+	expected := bridge.GenesisChain(selected.signedGenesis)
+	_, repoId, err := storageMigrationCheckGenesis(t.Context(), reader, selected.networkId, expected)
+	if err != nil || repoId != testConfigId("config repo") {
+		t.Fatalf("the selected config repo: %s, %v", repoId, err)
+	}
+	if _, _, err := storageMigrationCheckGenesis(t.Context(), reader, selected.networkId, bridge.GenesisChain(other.signedGenesis)); !errors.Is(err, ErrConfigClientGenesis) {
+		t.Fatalf("another Genesis: %v", err)
+	}
+	if _, _, err := storageMigrationCheckGenesis(t.Context(), reader, other.networkId, expected); !errors.Is(err, ErrConfigClientGenesis) {
+		t.Fatalf("Genesis of another network: %v", err)
+	}
+	scoped := &storageMigrationProjection{
+		reader: storageMigrationTestProjection(func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+			return &ConfigProjection{SignedGenesis: other.signedGenesis}, nil
+		}),
+		genesis: expected,
+		first:   &ConfigProjection{SignedGenesis: selected.signedGenesis},
+	}
+	if _, err := scoped.ReadConfigProjection(t.Context(), 0); err != nil {
+		t.Fatalf("the first verified page: %v", err)
+	}
+	if _, err := scoped.ReadConfigProjection(t.Context(), 1); !errors.Is(err, ErrConfigClientGenesis) {
+		t.Fatalf("the later change of Genesis: %v", err)
+	}
+}
+
+// A name change retains its store scope, while changed holders and Geneses get independent pins and keys.
+func TestStorageMigrationStoreScopeBindsHolderAndGenesis(t *testing.T) {
+	first, second := evsTestId("migration holder one"), evsTestId("migration holder two")
+	ref := StorageStoreRef{Mode: StorageModeIsland, HolderId: &first, GenesisSha256: evsTestBytes("migration Genesis", 32), Name: "old"}
+	scope := storageMigrationScopeDigest(ref)
+	renamed := ref.clone()
+	renamed.Name = "new"
+	if storageMigrationScopeDigest(renamed) != scope || storageMigrationCheckHandle(ref, renamed) != nil {
+		t.Fatal("a display name change altered the scope or handle")
+	}
+	otherHolder := ref.clone()
+	otherHolder.HolderId = &second
+	if storageMigrationScopeDigest(otherHolder) == scope || !errors.Is(storageMigrationCheckHandle(ref, otherHolder), ErrStorageMigrationIncomplete) {
+		t.Fatal("a different holder reused the selected scope")
+	}
+	otherGenesis := ref.clone()
+	otherGenesis.GenesisSha256 = evsTestBytes("other migration Genesis", 32)
+	if storageMigrationScopeDigest(otherGenesis) == scope || !errors.Is(storageMigrationCheckHandle(ref, otherGenesis), ErrStorageMigrationIncomplete) {
+		t.Fatal("a different Genesis reused the selected scope")
+	}
+}
+
+func TestStorageMigrationStoreRefusesRetainedIdentityAfterLockOrRevocation(t *testing.T) {
+	identity := &SidecarIdentity{
+		NetworkId: evsTestId("migration driver network"), SidecarId: evsTestId("migration driver sidecar"),
+		IdentityPublicKey: evsTestSigningKey(evsTestBytes("migration driver key", bridge.SigningSeedByteCount)).PublicKey(),
+	}
+	sidecar := &Sidecar{identity: identity.clone(), lifecycle: sidecarLifecycle{state: SidecarStateOffline}}
+	driver := storageMigrationDriver{ctx: t.Context(), sidecar: sidecar, expected: identity}
+	live := driver.identity()
+	if live == nil || !bytes.Equal(live.IdentityPublicKey, identity.IdentityPublicKey) {
+		t.Fatal("the offline driver's matching identity was refused")
+	}
+	live.IdentityPublicKey[0] ^= 1
+	if current := driver.identity(); current == nil || !bytes.Equal(current.IdentityPublicKey, identity.IdentityPublicKey) {
+		t.Fatal("changing the callback's copy altered the scoped identity")
+	}
+	for _, state := range []SidecarState{SidecarStateLocked, SidecarStateRevoked} {
+		t.Run(string(state), func(t *testing.T) {
+			sidecar.stateLock.Lock()
+			sidecar.lifecycle.state = state
+			sidecar.stateLock.Unlock()
+			if retained := sidecar.currentIdentity(); retained == nil || retained.SidecarId != identity.SidecarId ||
+				!bytes.Equal(retained.IdentityPublicKey, identity.IdentityPublicKey) {
+				t.Fatal("the fixture needs the original identity to remain in memory")
+			}
+			if driver.identity() != nil {
+				t.Fatal("the EVS identity callback supplied a driver after its lifecycle stopped")
+			}
+			if signed, err := driver.sign("gen-rotate", bridge.SignedType_SIGNED_GEN_ROTATE, nil, nil); signed != nil || !errors.Is(err, ErrSidecarNoIdentity) {
+				t.Fatalf("scoped signer: %v, %v", signed, err)
+			}
+			store := &StorageMigrationStoreClients{projection: &storageMigrationProjection{}, driver: driver}
+			if verified, err := store.Refresh(t.Context()); verified != nil || !errors.Is(err, ErrSidecarNoIdentity) {
+				t.Fatalf("refresh after local authority ended: %v, %v", verified, err)
+			}
+		})
+	}
+}
+
+// Reaching a valid base is insufficient when the selected endpoint advertises a later or different head.
+func TestStorageMigrationStoreRefusesIncompleteVerifiedFollow(t *testing.T) {
+	network := newTestConfigNetOf(t, "migration follow network")
+	oldTip := network.log.Pin()
+	network.createRepo("migration follow new repo")
+	projection := &storageMigrationProjection{genesis: bridge.GenesisChain(network.signedGenesis)}
+	client := &ConfigClient{clock: &mailTestClock{now: time.UnixMilli(network.timeMs)}}
+	client.configLog.Store(network.log)
+	identity := &SidecarIdentity{
+		NetworkId: network.networkId, SidecarId: network.owner.sidecarId, IdentityPublicKey: network.owner.publicKey(),
+	}
+	tip := network.log.Pin()
+	projection.rememberTip(&ConfigProjection{Tip: tip, More: true})
+	if _, err := projection.verifiedState(client, identity); !errors.Is(err, ErrConfigClientWithheld) {
+		t.Fatalf("the unfinished page: %v", err)
+	}
+	projection.rememberTip(&ConfigProjection{Tip: &bridge.AuthPin{Version: tip.GetVersion(), Chain: evsTestBytes("another tip", 32)}})
+	if _, err := projection.verifiedState(client, identity); !errors.Is(err, ErrConfigClientWithheld) {
+		t.Fatalf("the mismatched tip: %v", err)
+	}
+	projection.rememberTip(&ConfigProjection{Tip: oldTip})
+	if _, err := projection.verifiedState(client, identity); !errors.Is(err, ErrConfigClientWithheld) {
+		t.Fatalf("a verified ancestor advertised as the tip: %v", err)
+	}
+	projection.rememberTip(&ConfigProjection{Tip: tip})
+	if state, err := projection.verifiedState(client, identity); err != nil || state == nil {
+		t.Fatalf("the verified tip: %v, %v", state, err)
+	}
+	identity.IdentityPublicKey = network.device("other migration driver", network.ownerMemberId).publicKey()
+	if _, err := projection.verifiedState(client, identity); !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Fatalf("the selected driver with a different key: %v", err)
+	}
+}
+
+func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
+	network := newTestConfigNetOf(t, "migration signing-key lookup")
+	reader := storageMigrationTestProjection(func(context.Context, uint64) (*ConfigProjection, error) {
+		return &ConfigProjection{SignedGenesis: network.signedGenesis, Tip: network.log.Pin()}, nil
+	})
+	projection := &storageMigrationProjection{reader: reader, genesis: bridge.GenesisChain(network.signedGenesis)}
+	if _, ok := projection.withSigningKeys().(storageMigrationSigningKeyFetcher); ok {
+		t.Fatal("a projection without a key source advertised one")
+	}
+	key := network.owner.publicKey()
+	hash := bridge.SigningKeyHash(key)
+	projection.reader = storageMigrationTestSigningKeys{ConfigProjectionReader: reader, lookup: func(got [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+		if got != hash {
+			t.Fatalf("requested key hash %x, want %x", got, hash)
+		}
+		return key, nil
+	}}
+	wrapped := projection.withSigningKeys()
+	fetcher, ok := wrapped.(storageMigrationSigningKeyFetcher)
+	if !ok {
+		t.Fatal("the selected log's key lookup was lost")
+	}
+	if got, err := fetcher.GetSigningKey(t.Context(), hash); err != nil || !bytes.Equal(got, key) {
+		t.Fatalf("the selected log's signing key: %x, %v", got, err)
+	}
+	if _, err := wrapped.ReadConfigProjection(t.Context(), 0); err != nil {
+		t.Fatalf("the selected log's Genesis: %v", err)
+	}
+}

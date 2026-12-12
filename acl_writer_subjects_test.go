@@ -128,7 +128,7 @@ func TestAclWriterVerifiesClientBindings(t *testing.T) {
 			t.Fatal(err)
 		}
 		reply, err := json.Marshal(sidecarIdentityReply{SidecarId: &net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey(),
-			IdentityAlg: "ed25519", Status: "active", Binding: signed})
+			IdentityAlg: "mldsa65-ed25519", Status: "active", Binding: signed})
 		if err != nil {
 			t.Fatal(err)
 		}

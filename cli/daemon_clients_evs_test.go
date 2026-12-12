@@ -297,7 +297,7 @@ func TestDaemonAdmitsADeviceTheGateHolds(t *testing.T) {
 			NetworkId:         networkId.Bytes(),
 			SidecarId:         deviceId.Bytes(),
 			IdentityPublicKey: deviceKey.PublicKey(),
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          network.Owner().MemberId.Bytes(),
 		}
 	})
@@ -874,7 +874,7 @@ func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
 			NetworkId:         networkId.Bytes(),
 			SidecarId:         identity.SidecarId.Bytes(),
 			IdentityPublicKey: identity.IdentityPublicKey,
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          ownerMemberId.Bytes(),
 		}
 	})

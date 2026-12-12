@@ -141,7 +141,7 @@ func TestComputeExitSelectorsLinkExitRoutesInForce(t *testing.T) {
 			target := Id(link.GetTargetSidecarId())
 			got = append(got, target)
 			if Id(link.GetTargetClientId()) != testBridgeCompileClientId(testConfigDevice{sidecarId: target}, 1) ||
-				!bytes.Equal(link.GetTargetIdentityPublicKey(), net.log.State().IdentityKey(target)) ||
+				!bytes.Equal(link.GetTargetIdentityKeySha256(), testSigningKeyHash(net.log.State().IdentityKey(target))) ||
 				!bytes.Equal(link.GetRuleId(), net.exitRuleIds[target]) || link.GetWeight() != 1 || len(link.GetShareId()) != 0 {
 				t.Errorf("%s's link to %s: %v", selector, target, link)
 			}
@@ -249,12 +249,12 @@ func TestSignWindowDelegationSignsForAComputeExit(t *testing.T) {
 	tagExit := AclSelector{Kind: AclSelectorTag, Name: "exit"}
 	compiled, _ := testBridgeCompile(t, net.viewUnder(net.policy(&tagExit, nil, nil, "")), net.computeLocal())
 	seed := sha256.Sum256([]byte("compute exits identity"))
-	identityKey := ed25519.NewKeyFromSeed(seed[:])
-	identity := &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.host.sidecarId, IdentityPublicKey: identityKey.Public().(ed25519.PublicKey)}
+	identityKey := bridgeTestSeamKey(seed[:])
+	identity := &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.host.sidecarId, IdentityPublicKey: identityKey.PublicKey()}
 	sign := func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return &bridge.Signed{
 			Body: body, SignerId: identity.SidecarId.Bytes(), Type: uint32(signedType),
-			Signature: ed25519.Sign(identityKey, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: identityKey.Sign(purpose, signedType, body),
 		}, nil
 	}
 	clientSeed := sha256.Sum256([]byte("compute exits window client"))

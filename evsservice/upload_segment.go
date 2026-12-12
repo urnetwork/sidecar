@@ -10,8 +10,8 @@
 //     to it, when its admin's uploads are taken; a request the guard passed marked is taken only so, and refused
 //     403 SCOPE otherwise, as the guard would have refused it), the repo's facts from the projection, and the body's
 //     length, known and within a segment's 8 MiB;
-//  2. the storage gate (quota_gate.go): a closure upload through ChargeClosure, any other through CheckUpload,
-//     §20.7's QuotaRefusal on a refusal;
+//  2. the storage gate (quota_gate.go): a closure upload through ChargeClosure, any other through CheckUpload, one
+//     into a mail repo judged as a deposit in a downgrade's grace, §20.7's QuotaRefusal on a refusal;
 //  3. §19.9's cohort limit (cluster_limit.go): while the repo's metadata cluster stands at it, 507 CLUSTER_FULL with
 //     Retry-After for what the storage limit refuses, a re-seed upload passing and a closure upload held to the
 //     closure bounds as at the limit;
@@ -137,6 +137,9 @@ func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalRep
 func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 	closure := request.Http.URL.Query().Get("closure") == evsUploadClosureQueryValue
 	read, err := self.repos.Read(request.Ctx, request.Cluster, request.RepoId)
+	if err == nil && sidecar.EvsRepoWholeArrival(read.Object.GetState()) {
+		read, err = self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
+	}
 	if request.reseedAdmitted {
 		switch {
 		case errors.Is(err, sidecar.ErrEvsRepoNotFound):
@@ -162,10 +165,10 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		return true
-	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING:
 		// the migration's take row lands a repo's history with its segments (§11.12's Migration; migrate.go): its
 		// admin's uploads, never a closure's, under the storage limit as any upload (the quota gate kept)
-		if !closure && request.Rights.Has(sidecar.AclEvsAdmin) {
+		if !closure && request.Rights.Has(sidecar.AclEvsAdmin) && sidecar.EvsRepoOpenArrival(read.Object) {
 			return true
 		}
 	case protocol.EvsRepoState_EVS_REPO_DELETED:
@@ -261,7 +264,7 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 			return
 		}
 	default:
-		if refusal := deps.Quota.CheckUpload(networkId, reseed); refusal != nil {
+		if refusal := deps.Quota.CheckUpload(networkId, reseed, QuotaMailRepo(facts.Kind, facts.Inbox)); refusal != nil {
 			request.Refuse(evsQuotaRefusalReply(refusal))
 			return
 		}

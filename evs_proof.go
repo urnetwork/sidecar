@@ -124,6 +124,9 @@ type EvsVerifiedPath struct {
 	// Format 2: the version is listed by a DROP that passed this reader's checks (evs_drop_verify.go): drop_pending or
 	// dropped by this device's clock; nil for every other version, one whose drop failed them among them.
 	Drop *EvsDropState
+	// The checked DROP body and the lineage the verifier named and matched to this path.
+	dropStatement *EvsStatement
+	dropLineage   *protocol.EvsDropPath
 }
 
 // A removal of a path, or of a prefix holding it, that the reader's own walk holds and evs no longer names: the

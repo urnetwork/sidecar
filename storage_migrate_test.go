@@ -1,11 +1,14 @@
+//go:build !ios_extension && !sidecar_http
+
 // The migration engine's own rules (storage-migrate-engine), apart from any store: a proposal's checks, the record a
-// restarted engine reads, a person's act alone, a pause of a migration with no run, the bar, the settings' defaults
-// and a whole move failing closed. The moves themselves are sidecartest's (storage_world_test.go).
+// restarted engine reads, a person's act alone, a pause of a migration with no run, the bar and its status fields, the
+// settings' defaults and a whole move failing closed. The moves themselves are sidecartest's (storage_world_test.go).
 
 package sidecar_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -121,5 +124,131 @@ func TestStorageMigrateSettingsDefaults(t *testing.T) {
 	}
 	if 4*1024*1024 <= settings.CopyRangeByteCount {
 		t.Fatal("a copy read past the working set")
+	}
+}
+
+// A record as a run leaves it, written where the engine keeps it.
+func storageMigrateTestRecord(t *testing.T, store sidecar.SidecarStore, migration *sidecar.SidecarMigration) {
+	t.Helper()
+	data, err := json.Marshal(migration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Create("migrate/" + migration.MigrationId.String() + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// FS-141's pending state at the status (§11.13.1's bar row; §5.4's SidecarStorageState): a proposed migration shows
+// with no bytes yet; a running one with each repo's bytes until its free; a repo the person skipped keeps its bar
+// standing once its migration is done (QD-1572), and a later migration that frees it clears it; a done migration
+// shows nothing more, its state still the newest's.
+func TestStorageMigrateBarFillsTheStorageStatus(t *testing.T) {
+	store := sidecartest.NewFakeStore().Root()
+	engine := storageMigrateTestEngine(t, store)
+	state := &sidecar.SidecarStorageState{}
+	engine.FillStorageStatus(state)
+	if state.Migrations != 0 || state.MigrationBytes != 0 || state.Migration != "" {
+		t.Fatalf("no migration filled %+v", state)
+	}
+
+	proposedId := sidecar.NewId()
+	if _, err := engine.Propose(t.Context(), storageMigrateTestProposal(proposedId, sidecar.NewId())); err != nil {
+		t.Fatal(err)
+	}
+	state = &sidecar.SidecarStorageState{}
+	engine.FillStorageStatus(state)
+	if state.Migrations != 1 || state.MigrationBytes != 0 || state.Migration != string(sidecar.SidecarMigrationPending) {
+		t.Fatalf("a proposed migration filled %+v", state)
+	}
+
+	// records as runs leave them, read by a restarted engine
+	kept, skipped, moving := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	holderId := sidecar.NewId()
+	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}
+	island := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId}
+	doneId := sidecar.NewId()
+	storageMigrateTestRecord(t, store, &sidecar.SidecarMigration{
+		MigrationId: doneId, Reason: sidecar.SidecarMigrationDowngrade, State: sidecar.SidecarMigrationDone,
+		Source: source, Destinations: []sidecar.StorageStoreRef{island}, Destination: &island,
+		Repos: []*sidecar.SidecarMigrationRepo{
+			{RepoId: kept, Admin: true, ByteCount: 1000, Step: sidecar.SidecarMigrationStepFreed},
+			{RepoId: skipped, Admin: true, ByteCount: 300, Step: sidecar.SidecarMigrationStepSkipped},
+		},
+	})
+	runningId := sidecar.NewId()
+	storageMigrateTestRecord(t, store, &sidecar.SidecarMigration{
+		MigrationId: runningId, Reason: sidecar.SidecarMigrationDowngrade, State: sidecar.SidecarMigrationRunning,
+		Source: source, Destinations: []sidecar.StorageStoreRef{island}, Destination: &island,
+		Repos: []*sidecar.SidecarMigrationRepo{
+			{RepoId: moving, Admin: true, ByteCount: 50, Step: sidecar.SidecarMigrationStepCopied},
+		},
+	})
+	restarted := storageMigrateTestEngine(t, store)
+	pending := restarted.Pending()
+	if len(pending) != 3 {
+		t.Fatalf("the bar shows %d repos", len(pending))
+	}
+	byRepo := map[sidecar.Id]*sidecar.SidecarMigrationBarRepo{}
+	for _, repo := range pending {
+		byRepo[repo.Repo.RepoId] = repo
+	}
+	if repo := byRepo[skipped]; repo == nil || repo.State != sidecar.SidecarMigrationDone || repo.Repo.Step != sidecar.SidecarMigrationStepSkipped {
+		t.Fatalf("the skipped repo's bar: %+v", repo)
+	}
+	if repo := byRepo[moving]; repo == nil || repo.State != sidecar.SidecarMigrationRunning {
+		t.Fatalf("the moving repo's bar: %+v", repo)
+	}
+	if byRepo[kept] != nil {
+		t.Fatal("a freed repo shows its bar")
+	}
+	state = &sidecar.SidecarStorageState{}
+	restarted.FillStorageStatus(state)
+	if state.Migrations != 3 || state.MigrationBytes != 350 || state.Migration != string(sidecar.SidecarMigrationRunning) {
+		t.Fatalf("the bar's status %+v", state)
+	}
+	// another source's count stands where it is the larger
+	state = &sidecar.SidecarStorageState{Migrations: 5}
+	restarted.FillStorageStatus(state)
+	if state.Migrations != 5 {
+		t.Fatalf("the bar took %d over the service's 5", state.Migrations)
+	}
+
+	// a later migration frees the skipped repo, and every migration ends done
+	laterId := sidecar.NewId()
+	storageMigrateTestRecord(t, store, &sidecar.SidecarMigration{
+		MigrationId: laterId, Reason: sidecar.SidecarMigrationDesignated, State: sidecar.SidecarMigrationDone,
+		Source: source, Destinations: []sidecar.StorageStoreRef{island}, Destination: &island,
+		Repos: []*sidecar.SidecarMigrationRepo{
+			{RepoId: skipped, Admin: true, ByteCount: 300, Step: sidecar.SidecarMigrationStepFreed},
+		},
+	})
+	for _, migrationId := range []sidecar.Id{proposedId, runningId} {
+		migration, err := restarted.Get(migrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		migration.State = sidecar.SidecarMigrationDone
+		for _, repo := range migration.Repos {
+			repo.Step = sidecar.SidecarMigrationStepFreed
+		}
+		storageMigrateTestRecord(t, store, migration)
+	}
+	final := storageMigrateTestEngine(t, store)
+	if pending := final.Pending(); len(pending) != 0 {
+		t.Fatalf("the bar shows %d repos once every repo moved", len(pending))
+	}
+	state = &sidecar.SidecarStorageState{}
+	final.FillStorageStatus(state)
+	if state.Migrations != 0 || state.MigrationBytes != 0 || state.Migration != string(sidecar.SidecarMigrationDone) {
+		t.Fatalf("the bar's status once done %+v", state)
 	}
 }

@@ -56,11 +56,6 @@ func validConfigAdoptionPin(pin *bridge.AuthPin) bool {
 	return pin != nil && len(pin.GetChain()) == sha256.Size
 }
 
-// Whether two pins are both set and name the same position and chain.
-func equalConfigAdoptionPin(a *bridge.AuthPin, b *bridge.AuthPin) bool {
-	return a != nil && b != nil && a.GetVersion() == b.GetVersion() && bytes.Equal(a.GetChain(), b.GetChain())
-}
-
 // Loads the network's checkpoint from the control files: empty when there is
 // none, an error for a malformed one. A sequencer with no control reads
 // nothing.
@@ -193,7 +188,7 @@ func (self *ConfigSequencer) followStatementPin(ctx context.Context, network *co
 	entry, err := self.entry(ctx, network.id, tip.GetVersion()+1)
 	if err == nil {
 		if err := self.apply(ctx, network, entry); err != nil {
-			network.clearVerifier()
+			network.clearVerifierAfter(err)
 			return false, configSequencerUnavailable(tip, err)
 		}
 		return true, nil

@@ -6,8 +6,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -163,8 +161,8 @@ type gkmUpkeepFixture struct {
 	api        *gkmTestUpkeepApi
 	upkeep     *GkmUpkeep
 	sidecarId  Id
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
+	publicKey  []byte
+	privateKey *bridge.SigningSeamKey
 	role       GkmUpkeepRole
 	ackGroups  []*GkmAckGroup
 	events     []SidecarEvent
@@ -172,10 +170,8 @@ type gkmUpkeepFixture struct {
 }
 
 func newGkmUpkeepFixture(t *testing.T, role GkmUpkeepRole) *gkmUpkeepFixture {
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	privateKey := bridge.TestSigningKey("gkm upkeep fixture")
+	publicKey := privateKey.PublicKey()
 	fixture := &gkmUpkeepFixture{
 		t:          t,
 		clock:      newGkmTestClock(),
@@ -186,6 +182,7 @@ func newGkmUpkeepFixture(t *testing.T, role GkmUpkeepRole) *gkmUpkeepFixture {
 		privateKey: privateKey,
 		role:       role,
 	}
+	var err error
 	fixture.upkeep, err = newGkmUpkeep(context.Background(), &GkmUpkeepArgs{
 		SidecarId: fixture.sidecarId,
 		Api:       fixture.api,
@@ -210,7 +207,7 @@ func (self *gkmUpkeepFixture) sign(purpose string, signedType bridge.SignedType,
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.privateKey.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -473,15 +470,12 @@ func TestGkmUpkeepReplacesTheLastResortKeyPackageAfterAJoinThroughIt(t *testing.
 // A running upkeep on a test clock, its loop started, with hints when given.
 func startGkmTestUpkeep(t *testing.T, clock *gkmTestClock, hints *GkmHints, api *gkmTestUpkeepApi) *GkmUpkeep {
 	t.Helper()
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	privateKey := bridge.TestSigningKey("gkm upkeep")
 	upkeep, err := NewGkmUpkeep(context.Background(), &GkmUpkeepArgs{
 		SidecarId: NewId(),
 		Api:       api,
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
-			return &bridge.Signed{Body: bytes.Clone(body), Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)), Type: uint32(signedType)}, nil
+			return &bridge.Signed{Body: bytes.Clone(body), Signature: privateKey.Sign(purpose, signedType, body), Type: uint32(signedType)}, nil
 		},
 		Secrets: newGkmTestSecrets(),
 		CreateKeyPackage: func(lastResort bool) (*MlsKeyPackage, error) {
@@ -858,15 +852,40 @@ func TestGkmSettingsRefuseWhatTheDesignCannotTake(t *testing.T) {
 	}
 }
 
-// A ReaderKey record's Signed is held to GkmSettings.ReaderKeySignedMaxByteCount (QD-702), which replaced a constant
-// of upkeep's: at the default 4 KiB a record of a real key's size decodes, and with the bound below its Signed the same
-// bytes are refused as malformed.
+// Upkeep rejects a fresh key that would exceed its local record limit before saving or uploading it.
+func TestGkmUpkeepChecksReaderKeySizeBeforeSavingOrUploading(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	now := fixture.clock.Now()
+	fixture.upkeep.settings.ReaderKeySignedMaxByteCount = 4 * 1024
+	if err := fixture.upkeep.keepReaderKey(t.Context(), now); !errors.Is(err, ErrGkmMalformed) {
+		t.Fatalf("a double-signed ReaderKey past the configured limit: %v", err)
+	}
+	if names, err := fixture.secrets.List(gkmUpkeepReaderKeyPrefix); err != nil || len(names) != 0 {
+		t.Fatalf("a refused ReaderKey left %d keychain records: %v", len(names), err)
+	}
+	if _, tried := fixture.api.readerKeyCounts(); tried != 0 {
+		t.Fatalf("a refused ReaderKey was uploaded %d times", tried)
+	}
+
+	fixture.upkeep.settings.ReaderKeySignedMaxByteCount = DefaultGkmSettings().ReaderKeySignedMaxByteCount
+	if err := fixture.upkeep.keepReaderKey(t.Context(), now); err != nil {
+		t.Fatalf("ReaderKey upkeep under the default limit: %v", err)
+	}
+	if held := fixture.heldDigests(); len(held) != 1 || !bytes.Equal(held[0], fixture.upkeep.CurrentReaderKeySha256()) {
+		t.Fatal("upkeep did not keep one readable, published ReaderKey")
+	}
+	if taken, tried := fixture.api.readerKeyCounts(); taken != 1 || tried != 1 {
+		t.Fatalf("the default limit gave %d successful uploads in %d tries", taken, tried)
+	}
+}
+
+// The reader holds each local record to the same configured signed size limit.
 func TestGkmReaderKeyRecordIsHeldToItsSettingsBound(t *testing.T) {
 	body, err := proto.Marshal(&protocol.ReaderKey{XwingPublicKey: bytes.Repeat([]byte{7}, 1216)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	signed, err := proto.Marshal(&bridge.Signed{Body: body, Signature: bytes.Repeat([]byte{8}, 64)})
+	signed, err := proto.Marshal(&bridge.Signed{Body: body, Signature: bytes.Repeat([]byte{8}, bridge.SigningSignatureSize)})
 	if err != nil {
 		t.Fatal(err)
 	}

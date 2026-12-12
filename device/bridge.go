@@ -95,6 +95,10 @@ type Bridge struct {
 	operationLock sync.Mutex
 	// Revoke's narrowing, each held until a state at or past its position; under operationLock
 	revocations []PostureOverlayEntry
+	// Temporary reach restrictions are visible to packets before a pending posture write finishes.
+	localReach atomic.Pointer[bridgeLocalReach]
+	// The reach restriction last incorporated in the compiled hook and DNS zone, under operationLock.
+	adoptedLocalReach *bridgeLocalReach
 	// when the hook's state was last published; under operationLock
 	publishedAt time.Time
 	// under operationLock: this device's local addresses, nil while unknown (SetLocalAddresses); each link entry's
@@ -132,7 +136,7 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 	if err != nil {
 		return nil, err
 	}
-	posture, decision := NewPosture(store, settings.PostureSettings)
+	posture, decision := newPosture(store, settings.PostureSettings, settings)
 	cancelCtx, cancel := context.WithCancel(ctx)
 	reject := NewBridgeRejectClient(nil, settings)
 	self := &Bridge{
@@ -162,6 +166,8 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 	self.policy.SetShareRatchet(posture)
 	self.zoneView = &bridgeZoneView{bridge: self}
 	self.resolver = NewBridgeResolverClient(cancelCtx, self.zone.Load, nil, settings)
+	self.resolver.zoneAnswer = self.localZoneAnswer
+	self.resolver.zoneReach = self.zoneReach
 	self.resolver.discovery = self.discovery.Load
 	self.translate = &bridgeTranslateClient{bridge: self}
 	self.hook = &bridgeEgressHook{BridgeEgressPolicy: self.policy, bridge: self}

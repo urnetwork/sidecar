@@ -2,8 +2,9 @@
 // ML-DSA-65, and a signature that is both, each over the same signed bytes. Both must verify: a half missing, short,
 // long or wrong refuses the whole, so neither half ever stands alone.
 //
-// Nothing uses it yet: it stands beside SignedKeyAlgEd25519 until each kind of key switches (SIGNATURES-821.md §2).
-// New code signs and checks only through these functions, never through crypto/ed25519 or crypto/mldsa itself.
+// Each kind of key decision 821 names moved to it as its switch track landed (SIGNATURES-821.md §2), the identity key
+// last, which took the signing seam's names with it (signing_seam.go). New code signs and checks only through these
+// functions, never through crypto/ed25519 or crypto/mldsa itself.
 
 package bridge
 
@@ -83,6 +84,24 @@ func (key *SigningKey) PublicKey() []byte {
 	return bytes.Clone(key.publicKey)
 }
 
+// The byte strings a leak of the key of seed would show, for a secret matcher (I-7): the seed itself, the Ed25519
+// half's seed and its 64-byte private key, and the ML-DSA-65 half's seed. Copies, which the caller clears.
+func SigningKeySecretForms(seed []byte) ([][]byte, error) {
+	if len(seed) != SigningKeySeedSize {
+		return nil, fmt.Errorf("%w: %d bytes", ErrSigningKeySeed, len(seed))
+	}
+	ed25519Seed, err := hkdf.Key(sha256.New, seed, nil, signingEd25519Info, ed25519.SeedSize)
+	if err != nil {
+		return nil, err
+	}
+	mlDsaSeed, err := hkdf.Key(sha256.New, seed, nil, signingMlDsa65Info, mldsa.PrivateKeySize)
+	if err != nil {
+		clear(ed25519Seed)
+		return nil, err
+	}
+	return [][]byte{bytes.Clone(seed), ed25519Seed, []byte(ed25519.NewKeyFromSeed(ed25519Seed)), mlDsaSeed}, nil
+}
+
 // SHA-256("urnetwork-sidecar-v1/signing-key" || 0x00 || publicKey), 32 B. It hashes whatever it is given; a caller
 // that needs a valid key checks its length first.
 func SigningKeyHash(publicKey []byte) [SigningKeyHashSize]byte {
@@ -107,20 +126,36 @@ func (key *SigningKey) sign(purpose string, signedType SignedType, body []byte, 
 	if !signedPurposeUsable(purpose) {
 		return nil, fmt.Errorf("%w: %q", ErrSignedPurpose, purpose)
 	}
-	signedBytes := SignedBytes(purpose, signedType, body)
+	return key.signMessage(SignedBytes(purpose, signedType, body), deterministic)
+}
+
+// The double signature over message as it is, 3,373 B, its ML-DSA half hedged: for a layout that signs bytes other
+// than SignedBytes, as §7.9's genesis_sig does. Both halves sign it as they sign SignedBytes, ML-DSA under the same
+// context, so such a message keeps itself apart from every SignedBytes by a label of its own.
+func (key *SigningKey) SignMessage(message []byte) ([]byte, error) {
+	return key.signMessage(message, false)
+}
+
+// SignMessage, its ML-DSA half deterministic (FIPS 204's deterministic variant): for test vectors only, which every
+// leg rebuilds to the byte, as §6.9 has them; what the product signs is hedged (SignMessage).
+func (key *SigningKey) SignMessageDeterministic(message []byte) ([]byte, error) {
+	return key.signMessage(message, true)
+}
+
+func (key *SigningKey) signMessage(message []byte, deterministic bool) ([]byte, error) {
 	options := &mldsa.Options{Context: signingMlDsaContext}
 	var mlDsaSignature []byte
 	var err error
 	if deterministic {
-		mlDsaSignature, err = key.mlDsaKey.SignDeterministic(signedBytes, options)
+		mlDsaSignature, err = key.mlDsaKey.SignDeterministic(message, options)
 	} else {
-		mlDsaSignature, err = key.mlDsaKey.Sign(nil, signedBytes, options)
+		mlDsaSignature, err = key.mlDsaKey.Sign(nil, message, options)
 	}
 	if err != nil {
 		return nil, err
 	}
 	signature := make([]byte, 0, SigningSignatureSize)
-	signature = append(signature, ed25519.Sign(key.ed25519Key, signedBytes)...)
+	signature = append(signature, ed25519.Sign(key.ed25519Key, message)...)
 	return append(signature, mlDsaSignature...), nil
 }
 
@@ -129,6 +164,11 @@ func (key *SigningKey) sign(purpose string, signedType SignedType, body []byte, 
 // ErrSignedSignature for a signature of another length or either half failing.
 func Verify(publicKey []byte, purpose string, signedType SignedType, body []byte, signature []byte) error {
 	return verifyDouble(publicKey, SignedBytes(purpose, signedType, body), signature)
+}
+
+// Checks a double signature over message as it is, as SignMessage made it, with Verify's checks and refusals.
+func VerifyMessage(publicKey []byte, message []byte, signature []byte) error {
+	return verifyDouble(publicKey, message, signature)
 }
 
 func verifyDouble(publicKey []byte, signedBytes []byte, signature []byte) error {

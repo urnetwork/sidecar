@@ -186,7 +186,7 @@ func (self *fs19M8World) enroll(ctx context.Context, net *Net, admission *sideca
 		NetworkId:         admission.NetworkId().Bytes(),
 		SidecarId:         page.SidecarId().Bytes(),
 		IdentityPublicKey: page.IdentityPublicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          owner.MemberId.Bytes(),
 		Ephemeral:         true,
 		NotAfter:          admission.Clock().Now().Add(self.settings.BurnerLife).UnixMilli(),

@@ -46,6 +46,23 @@ type StorageMigrateReadmit struct {
 	// An agent's Delegation, or a tagged server's sponsor.
 	DelegationId []byte `json:"delegation_id,omitempty"`
 	Sponsor      *Id    `json:"sponsor,omitempty"`
+	// The destination previously revoked this identity. Re-enrollment there requires a new sidecar id.
+	RequiresNewId bool `json:"requires_new_id,omitempty"`
+}
+
+// Copies a stored readmission list so callers can edit their view without changing the migration record.
+func cloneStorageMigrateReadmit(readmit []*StorageMigrateReadmit) []*StorageMigrateReadmit {
+	copied := slices.Clone(readmit)
+	for i, entry := range copied {
+		clone := *entry
+		clone.DelegationId = bytes.Clone(entry.DelegationId)
+		if entry.Sponsor != nil {
+			sponsor := *entry.Sponsor
+			clone.Sponsor = &sponsor
+		}
+		copied[i] = &clone
+	}
+	return copied
 }
 
 // The sidecars admitted only in source, sorted by id (see the file header's list row).
@@ -53,17 +70,24 @@ func StorageMigrateReadmitList(source StorageMigrateReadmitView, destination Sto
 	readmit := []*StorageMigrateReadmit{}
 	for _, sidecarId := range source.SidecarIds() {
 		row := source.SidecarRow(sidecarId)
-		if !gkmRowStanding(row) || gkmRowStanding(destination.SidecarRow(sidecarId)) {
+		destinationRow := destination.SidecarRow(sidecarId)
+		if !gkmRowStanding(row) || gkmRowStanding(destinationRow) {
 			continue
 		}
 		if row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0 {
 			continue
 		}
+		revokedAtDestination := destinationRow.GetRevokedAt() != 0
 		switch {
 		case 0 < len(row.GetDelegationId()):
-			readmit = append(readmit, &StorageMigrateReadmit{SidecarId: sidecarId, Kind: StorageMigrateReadmitAgent, DelegationId: bytes.Clone(row.GetDelegationId())})
+			readmit = append(readmit, &StorageMigrateReadmit{
+				SidecarId: sidecarId, Kind: StorageMigrateReadmitAgent, DelegationId: bytes.Clone(row.GetDelegationId()),
+				RequiresNewId: revokedAtDestination,
+			})
 		case 0 < len(row.GetTagIds()):
-			entry := &StorageMigrateReadmit{SidecarId: sidecarId, Kind: StorageMigrateReadmitTagged}
+			entry := &StorageMigrateReadmit{
+				SidecarId: sidecarId, Kind: StorageMigrateReadmitTagged, RequiresNewId: revokedAtDestination,
+			}
 			if sponsor, err := IdFromBytes(row.GetSponsor()); err == nil {
 				entry.Sponsor = &sponsor
 			}
@@ -86,7 +110,8 @@ type StorageMigrateGrant struct {
 
 // Whether destination admits subjectId: a standing sidecar there, or one of its members.
 func storageMigrateAdmits(destination StorageMigrateReadmitView, subjectId Id) bool {
-	return gkmRowStanding(destination.SidecarRow(subjectId)) || destination.Member(subjectId) != nil
+	row := destination.SidecarRow(subjectId)
+	return (gkmRowStanding(row) && !configRowPaired(row)) || destination.Member(subjectId) != nil
 }
 
 // Files again at the destination each grant whose subject it admits, by file (the driver's signer under the

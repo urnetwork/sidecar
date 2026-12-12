@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // CreateRepo asks PrivateCreate before a private create files or sends anything, and hands RepoCreated the repo once
@@ -104,7 +105,7 @@ func TestSidecarAnnounceCreatedRepoOutsideATeam(t *testing.T) {
 	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings()}
 	networkId := testNetworkId
 	sidecar.networkId = &networkId
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, 32)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
 	memberId := NewId()
 	quiet := []*EvsRepoCreated{
 		{RepoId: NewId(), Kind: protocol.RepoKind_REPO_KIND_GENERAL},

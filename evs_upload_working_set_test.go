@@ -47,6 +47,11 @@ type evsWriteWorkingSetBackend struct {
 	SidecarStoreBackend
 }
 
+// Passes the bounded directory count to the same OS backend as a migration on disk.
+func (self evsWriteWorkingSetBackend) CountFlatFiles(ctx context.Context, directory string, pageCount int) (int, error) {
+	return self.SidecarStoreBackend.(sidecarFlatFileCounter).CountFlatFiles(ctx, directory, pageCount)
+}
+
 // A temp file whose Sync does nothing.
 func (self evsWriteWorkingSetBackend) CreateTemp() (SidecarStoreBackendFile, error) {
 	file, err := self.SidecarStoreBackend.CreateTemp()
