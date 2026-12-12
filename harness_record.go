@@ -1111,6 +1111,7 @@ func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*Harness
 	return nodes, nil
 }
 
+// Registers the session journal and recorder as Harness sources.
 func init() {
 	RegisterHarnessSources("session", installHarnessSessionSources)
 }

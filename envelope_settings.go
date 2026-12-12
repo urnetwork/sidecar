@@ -221,6 +221,7 @@ func (self *SidecarProtocolSettings) headCheckMaxProofBodyByteCount() int64 {
 	return entryByteCount + entryByteCount*int64(framingByteCount)/int64(minEntryByteCount)
 }
 
+// Every encoded AuthEntry needs at least the previous chain digest and its field tag and length.
 func minHeadCheckProofEntryByteCount() int {
 	return protowire.SizeTag(3) + protowire.SizeBytes(sha256.Size)
 }

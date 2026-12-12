@@ -16,6 +16,15 @@ import (
 	"time"
 )
 
+// The query and reply headers of the bounded migration ref inventory on GET .../refs.
+const (
+	EvsMigrationRefsAfterParameter = "refs_after"
+	EvsMigrationRefsNextHeader     = "Evs-Refs-Next"
+	EvsMigrationRefsEnd            = "end"
+	// The largest requested number of physical heads in one inventory page.
+	EvsMigrationRefsPageMaxCount = 128
+)
+
 // What an EvsClient reads.
 type EvsSettings struct {
 	// The longest one call to evs takes, its body streamed: 55 s, the lb's 60 s idle bound less a margin, since a
@@ -52,6 +61,16 @@ type EvsSettings struct {
 	PushPartReadCount int
 	// The most versions one History walks: 1,000, a page of the log's.
 	HistoryVersionCount int
+	// Versions requested per page of a merged history's proof (§11.13.1): 128, keeping a page of double-signed
+	// statements inside MovedFoldReplyByteCount.
+	MovedFoldPageCount int
+	// The reply bound for one page of a moved history's proof, up to 640 KiB to leave room to decode it under §11.15.
+	MovedFoldReplyByteCount int64
+	// The most chains a merged ref's boundary proof keeps in memory, C_0 and the boundary's own beside them: 1,024,
+	// under 64 KiB for any history, a longer one keeping them further apart.
+	MovedVouchChainCount int
+	// Physical heads per migration inventory page, up to the route maximum of 128.
+	MigrationRefPageCount int
 	// The trees a replay's tree builder keeps decoded, least recently used out: 64 MiB (DESIGN-DETAILS 8.2.2's
 	// settings), which with the sink's pending chunk and one commit's changes is all a replay holds in memory.
 	TreeCacheByteCount int64
@@ -388,6 +407,10 @@ func DefaultEvsSettings() *EvsSettings {
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
+		MovedFoldPageCount:       128,
+		MovedFoldReplyByteCount:  evsMovedFoldReplyDefaultByteCount,
+		MovedVouchChainCount:     1024,
+		MigrationRefPageCount:    EvsMigrationRefsPageMaxCount,
 		TreeCacheByteCount:       64 * 1024 * 1024,
 		ObjectSinkChunkByteCount: 64 * 1024 * 1024,
 		OverlayBaseSearchCount:   10000,

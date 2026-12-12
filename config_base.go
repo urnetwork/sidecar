@@ -457,6 +457,7 @@ func (self *ConfigLog) stateFromBase(previous *ConfigState, kept *configKeptEntr
 	return next, rows, nil
 }
 
+// Builds the state at a base from its decoded rows before applying the tail.
 func (self *ConfigLog) stateFromProjection(previous *ConfigState, kept *configKeptEntry, header *bridge.ProjectionHeader, rows *bridge.ProjectionRows, acl *protocol.AclRows) (*configStateBuilder, error) {
 	next := newConfigStateBuilder(previous, kept.n, kept.chain, kept.entry.GetTimeMs())
 	state := next.state
@@ -523,6 +524,7 @@ func configLoadRows(state *ConfigState, rows *bridge.ProjectionRows) error {
 	return configLoadRowsWithAcl(state, rows, nil)
 }
 
+// Builds the state's indexes from the projection, decoding its acl when the caller has not supplied one.
 func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl *protocol.AclRows) error {
 	for i, scope := range rows.GetTeamScopes() {
 		if err := configCheckTeamScope(scope); err != nil {

@@ -8,6 +8,7 @@ package evsservice
 
 import (
 	"errors"
+	"net/url"
 	"strconv"
 
 	"github.com/urnetwork/sidecar"
@@ -17,7 +18,12 @@ import (
 // See the file header.
 func (self *EvsEngine) serveLog(request *EvsRequest) {
 	evsLogReplyMaxStatementCount := uint64(sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount)
-	query := request.Http.URL.Query()
+	// A malformed limit must never fall back to the full log page.
+	query, err := url.ParseQuery(request.Http.URL.RawQuery)
+	if err != nil || len(query["ref"]) != 1 || len(query["since"]) != 1 || len(query["limit"]) > 1 {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
 	refId, err := parseEvsHexId(query.Get("ref"))
 	if err != nil {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)

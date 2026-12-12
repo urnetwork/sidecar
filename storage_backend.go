@@ -943,7 +943,7 @@ func (self *StorageBackend) learnStamps(ctx context.Context) error {
 		next := after
 		deadline := self.clock.Now().Add(self.settings.RequestTimeout)
 		var err error
-		more, err = self.list(ctx, "", after, self.settings.CountPageCount, deadline, func(object *storageObject, key string) {
+		more, err = self.list(ctx, "", after, self.settings.CountPageCount, deadline, EvsStoreObjectExportable, func(object *storageObject, key string) {
 			latestMs = max(latestMs, object.header.lastModified.UnixMilli())
 			next = key
 		})
@@ -1032,6 +1032,8 @@ func (self *StorageExportHold) open(ctx context.Context, key string, visit func(
 			return err
 		}
 		switch {
+		case !EvsStoreObjectExportable(key):
+			return ErrBlobNotFound
 		case asideName != "":
 			path = asideName
 		case isFresh:
@@ -1063,7 +1065,7 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 	}
 	live := []*listed{}
 	deadline := backend.clock.Now().Add(backend.settings.RequestTimeout)
-	more, err = backend.list(ctx, keyPrefix, after, limit, deadline, func(object *storageObject, key string) {
+	more, err = backend.list(ctx, keyPrefix, after, limit, deadline, EvsStoreObjectExportable, func(object *storageObject, key string) {
 		live = append(live, &listed{
 			object: &StorageObject{
 				Key:       key,
@@ -1088,7 +1090,7 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 	}
 	asideKeys := []string{}
 	for key := range self.hold.aside {
-		if after < key && strings.HasPrefix(key, keyPrefix) && !(more && next < key) {
+		if after < key && strings.HasPrefix(key, keyPrefix) && !(more && next < key) && EvsStoreObjectExportable(key) {
 			asideKeys = append(asideKeys, key)
 		}
 	}
@@ -1162,6 +1164,9 @@ func (self *StorageExportHold) Open(ctx context.Context, object *StorageObject) 
 // the caller removes nothing) and a replace by a copy, and names a write the stamp alone would not tell from the
 // snapshot's. It never fails the write: what it cannot keep loses the hold.
 func (self *StorageBackend) holdBefore(key string, path string, stamp time.Time, isDelete bool) (moved bool) {
+	if !EvsStoreObjectExportable(key) {
+		return false
+	}
 	stampMs := stamp.UnixMilli()
 	self.holdLock.Lock()
 	if !isDelete {

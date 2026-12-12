@@ -371,8 +371,8 @@ type aclEngineServedRoutes struct {
 	pending   bool
 }
 
-// NewBridgeRouteRefusals supplies a versioned setter for the daemon bridge's local reach limits. A replacement bridge
-// takes ownership, while a late update from the previous one cannot change what the engine reads.
+// Supplies a versioned setter for the daemon bridge's local reach limits. A replacement bridge takes ownership,
+// so late updates from the previous bridge have no effect.
 func (self *AclEngine) NewBridgeRouteRefusals() func(uint64, []Id, bool) {
 	owner := new(byte)
 	self.updateServedRoutes(func(next *aclEngineServedRoutes) bool {

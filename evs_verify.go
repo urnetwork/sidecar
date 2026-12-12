@@ -162,11 +162,14 @@ type EvsVerifier struct {
 	client *EvsClient
 	// a statement pinned above the reader's state is withheld at once, never waited for (withholdingAhead)
 	withholdAhead bool
+	// the client's merged refs' verified boundaries, one set shared by every verifier of the client
+	// (evs_moved_statement.go)
+	moved *evsMovedBoundaries
 }
 
 // The verifier of client's reads.
 func newEvsVerifier(client *EvsClient) *EvsVerifier {
-	return &EvsVerifier{client: client}
+	return &EvsVerifier{client: client, moved: newEvsMovedBoundaries()}
 }
 
 // This verifier, withholding at once a statement pinned above the reader's state rather than waiting for its log to
@@ -174,7 +177,7 @@ func newEvsVerifier(client *EvsClient) *EvsVerifier {
 // on the follow, under its followLock, that the wait would wait on. A base's head holds no push pinned at or past the
 // base, whose chain value covers that head, so its reader loses nothing by not waiting.
 func (self *EvsVerifier) withholdingAhead() *EvsVerifier {
-	return &EvsVerifier{client: self.client, withholdAhead: true}
+	return &EvsVerifier{client: self.client, withholdAhead: true, moved: self.moved}
 }
 
 // One statement as the walk verified it: its parse, its version and C at that version.
@@ -301,6 +304,15 @@ func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool 
 		}
 	}
 	return false
+}
+
+// Checks whether sidecarId is one of repoId's standing admins in state, as re-seed and unpinned moved statements require.
+func EvsRepoAdminIn(state GkmAuthView, repoId Id, sidecarId Id) bool {
+	if state == nil {
+		return false
+	}
+	repo := state.Repo(repoId)
+	return repo != nil && evsRepoAdmin(state, repo, sidecarId)
 }
 
 // Parses and checks one statement as received for repoId and refId: format 1's shape, its signature by the identity
@@ -500,10 +512,14 @@ func (self *EvsVerifier) verifyPayloadRefRulesWalked(statement *EvsStatement, re
 	if err != nil {
 		return err
 	}
-	state, err := newest.At(push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
-	if err != nil && !unjudged {
-		return fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+	var state GkmAuthView
+	unjudged := statement.movedUnjudged
+	if !unjudged {
+		state, err = newest.At(push.GetAuth())
+		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
+		if err != nil && !unjudged {
+			return fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+		}
 	}
 	signerId, err := IdFromBytes(push.GetSignerSidecarId())
 	if err != nil {
@@ -798,6 +814,11 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 		self.alarmFork(read.RepoId, read.RefId, pin, head.GetVersion(), headChain)
 		return nil, ErrEvsHeadForked
 	}
+	if err := evsMovedHeadCheck(self.client.MovedBoundary(read.RepoId, read.RefId), head.GetVersion(), headChain); err != nil {
+		// a merged ref's head at its EvsMoved's version is the one its admin signed (storage_migrate_boundary.go)
+		self.client.alarm(read.RepoId, read.RefId, SidecarEvsAlarmTamper, "", nil)
+		return nil, err
+	}
 	verified := &EvsVerifiedHead{
 		RepoId:      read.RepoId,
 		RefId:       read.RefId,
@@ -918,7 +939,9 @@ func (self *EvsVerifier) gapHead(ctx context.Context, verified *EvsVerifiedHead,
 		if statement.GetVersion() != first+uint64(i) {
 			return nil, fmt.Errorf("%w: the window's statements skip a version", ErrEvsChainBroken)
 		}
-		parsed, err := self.VerifyStatement(ctx, statement.GetStatement(), read.RepoId, read.RefId)
+		// one at or below a merged ref's EvsMoved is taken as the boundary row takes a statement alone
+		// (storage_migrate_boundary.go)
+		parsed, err := self.verifyAlone(ctx, statement.GetStatement(), read.RepoId, read.RefId, statement.GetVersion())
 		if err != nil {
 			return nil, err
 		}
@@ -993,6 +1016,8 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 	walked := []*EvsVerifiedStatement{}
 	chain := fromChain
 	expected := fromVersion + 1
+	// Every moved statement is held to the chain that reaches the EvsMoved's C_v.
+	boundary := self.client.MovedBoundary(repoId, refId)
 	for _, read := range statements {
 		if read.GetVersion() < expected {
 			// one the caller already held, as a page overlapping the window gives
@@ -1001,7 +1026,7 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 		if read.GetVersion() != expected || throughVersion < read.GetVersion() {
 			return nil, fmt.Errorf("%w: a statement at version %d where %d was due", ErrEvsChainBroken, read.GetVersion(), expected)
 		}
-		statement, err := self.VerifyStatement(ctx, read.GetStatement(), repoId, refId)
+		statement, err := self.verifyWalked(ctx, read.GetStatement(), repoId, refId, expected, boundary)
 		if err != nil {
 			// a format-2 construct, no config, and a pin this device's state is still behind once the wait ends prove
 			// nothing against the signer: only a failed signature, shape or rule alarms, a signer no retained row admits
@@ -1022,6 +1047,10 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 		}
 		pushId, _ := IdFromBytes(statement.Push.GetPushId())
 		chain = EvsChainNext(chain, pushId, statement.Sha256)
+		if err := evsMovedChainCheck(boundary, expected, chain); err != nil {
+			self.client.alarm(repoId, refId, SidecarEvsAlarmTamper, "", nil)
+			return nil, err
+		}
 		walked = append(walked, &EvsVerifiedStatement{Version: expected, Statement: statement, Chain: chain})
 		expected += 1
 	}
@@ -1031,7 +1060,13 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 	if expected <= throughVersion {
 		return nil, fmt.Errorf("%w: the statements stop at version %d, short of %d", ErrEvsChainBroken, expected-1, throughVersion)
 	}
-	if err := evsCheckWalkRules(walked, fromVersion, fromChain); err != nil {
+	if boundary != nil && len(walked) != 0 && throughVersion < boundary.Version {
+		// Fold the remainder of the log to connect this partial walk to the signed boundary.
+		if err := self.vouchMovedChain(ctx, boundary, throughVersion, chain); err != nil {
+			return nil, err
+		}
+	}
+	if err := evsCheckWalkRulesMoved(walked, fromVersion, fromChain, boundary); err != nil {
 		self.client.alarm(repoId, refId, SidecarEvsAlarmVersionRule, "", nil)
 		return nil, err
 	}

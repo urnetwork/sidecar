@@ -338,6 +338,8 @@ type EvsPageOutRequest struct {
 	// Past it, by this process's clock, the page-out gives up and pages nothing: step 7's 5 s from step 4's reads,
 	// less what step 7 needs.
 	Deadline time.Time
+	// The arrival that authorized this synchronous page-out as part of migration replay.
+	arrival *protocol.EvsRepoObject
 }
 
 // What step 7's head takes from step 6's page-out.
@@ -417,6 +419,7 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 			Rank:       sidecar.WriteP2RankPageOutFold,
 			NoWait:     true,
 			Deadline:   request.Deadline,
+			arrival:    request.arrival,
 		})
 		if err != nil {
 			return behind(err)
@@ -468,7 +471,7 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 		ByteCount: price,
 		Funded:    true,
 		Recheck: func(ctx context.Context) error {
-			return self.recheckRepo(ctx, request.Cluster, request.RepoId)
+			return self.recheckFoldRepo(ctx, request.Cluster, request.RepoId, request.arrival)
 		},
 	})
 	if err != nil {
@@ -508,4 +511,32 @@ func (self *Folder) recheckRepo(ctx context.Context, cluster sidecar.BlobCluster
 		return err
 	}
 	return checkRepoWritable(read, self.settings.InstanceFormat)
+}
+
+// A replay must fold the history it is about to page or move into a new path epoch. Each issued write
+// proves that the exact same arrival is still open. Ordinary and background callers use the normal gate.
+func (self *Folder) recheckFoldRepo(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, arrival *protocol.EvsRepoObject) error {
+	if arrival == nil {
+		return self.recheckRepo(ctx, cluster, repoId)
+	}
+	read, err := self.repos.ReadFresh(ctx, cluster, repoId)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(arrival.GetRepoId(), repoId.Bytes()) || !sameOpenArrival(read.Object, arrival) {
+		return fmt.Errorf("%w: migration arrival has closed or changed", ErrEvsFoldRepoState)
+	}
+	if !read.FormatWithin(self.settings.InstanceFormat) {
+		return fmt.Errorf("%w: repo/ format %d at an instance of format %d", ErrEvsFoldRepoFormat, read.Object.GetFormat(), self.settings.InstanceFormat)
+	}
+	if arrival.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		closed, err := migrationPathMapClosed(ctx, cluster, repoId, arrival)
+		if err != nil {
+			return err
+		}
+		if closed {
+			return fmt.Errorf("%w: migration replay is closing", ErrEvsFoldRepoState)
+		}
+	}
+	return nil
 }

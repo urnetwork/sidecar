@@ -489,6 +489,9 @@ barrier evs.log_page.put.after evsservice/logpage.go
 barrier evs.log_page.put.before evsservice/logpage.go
 barrier evs.migrate.raise.after evsservice/repo_format.go
 barrier evs.migrate.raise.before evsservice/repo_format.go
+barrier evs.migrate.whole_witness.before_seal evsservice/migrate_whole_activate.go
+barrier evs.migrate.whole_witness.registered evsservice/migrate_prior_witness.go
+barrier evs.migrate.witness_put.before evsservice/migrate_witness.go
 barrier evs.part.append.after evsservice/push_part.go
 barrier evs.part.append.before evsservice/push_part.go
 barrier evs.pin.raise.after evs_verify.go

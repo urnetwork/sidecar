@@ -21,6 +21,9 @@ import (
 	"slices"
 	"strconv"
 
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -161,22 +164,41 @@ func (self *EvsClient) CatchUpRef(ctx context.Context, through *protocol.RefHead
 
 // The ref's statements from version since through version through, paging GET .../log.
 func (self *EvsClient) readLog(ctx context.Context, repoId Id, refId Id, since uint64, through uint64) ([]*protocol.EvsReadStatement, error) {
+	return self.readLogWithin(ctx, repoId, refId, since, through, 0)
+}
+
+// Reads a log range. With a reply byte limit, it also asks the service to send only versions in the range.
+func (self *EvsClient) readLogWithin(ctx context.Context, repoId Id, refId Id, since uint64, through uint64, replyByteLimit int64) ([]*protocol.EvsReadStatement, error) {
 	statements := []*protocol.EvsReadStatement{}
+	bounded := 0 < replyByteLimit
 	for since <= through {
 		reply := &protocol.EvsLogReply{}
-		err := self.http.callMessage(ctx, &evsCall{
+		path := "/evs/v1/repos/" + evsUrlId(repoId) + "/log?ref=" + evsUrlId(refId) + "&since=" + strconv.FormatUint(since, 10)
+		remaining := through - since + 1
+		if bounded {
+			if replyByteLimit == 0 {
+				return nil, fmt.Errorf("%w: the log range exhausted its reply byte limit", ErrEvsReplyInvalid)
+			}
+			path += "&limit=" + strconv.FormatUint(remaining, 10)
+		}
+		call := &evsCall{
 			route:  "GET /evs/v1/repos/{repo_id}/log",
 			method: http.MethodGet,
-			path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/log?ref=" + evsUrlId(refId) + "&since=" + strconv.FormatUint(since, 10),
+			path:   path,
 			repoId: repoId,
 			role:   evsScopeRead,
 			retry:  true,
-		}, reply)
+		}
+		readByteCount, err := self.readLogPage(ctx, call, reply, remaining, replyByteLimit)
 		if err != nil {
 			return nil, err
 		}
+		replyByteLimit -= readByteCount
 		page := reply.GetStatements()
-		for _, statement := range page {
+		for index, statement := range page {
+			if bounded && statement.GetVersion() != since+uint64(index) {
+				return nil, fmt.Errorf("%w: a log page with nonconsecutive versions", ErrEvsChainBroken)
+			}
 			if through < statement.GetVersion() {
 				return statements, nil
 			}
@@ -186,8 +208,11 @@ func (self *EvsClient) readLog(ctx context.Context, repoId Id, refId Id, since u
 			return statements, nil
 		}
 		next := reply.GetNextVersion()
+		last := page[len(page)-1].GetVersion()
+		if bounded && next != 0 && next != last+1 {
+			return nil, fmt.Errorf("%w: a log cursor that skips or repeats a version", ErrEvsChainBroken)
+		}
 		if next == 0 {
-			last := page[len(page)-1].GetVersion()
 			if through <= last {
 				return statements, nil
 			}
@@ -202,4 +227,32 @@ func (self *EvsClient) readLog(ctx context.Context, repoId Id, refId Id, since u
 		since = next
 	}
 	return statements, nil
+}
+
+// A bounded page limits both its wire bytes and the number of statement objects the decoder can allocate.
+func (self *EvsClient) readLogPage(ctx context.Context, call *evsCall, reply *protocol.EvsLogReply, remaining uint64, replyByteLimit int64) (int64, error) {
+	if replyByteLimit == 0 {
+		return 0, self.http.callMessage(ctx, call, reply)
+	}
+	body, err := self.http.do(ctx, call, min(replyByteLimit, self.settings.ReplyMaxByteCount))
+	if err != nil {
+		return 0, err
+	}
+	for fields := body; len(fields) != 0; {
+		number, _, byteCount := protowire.ConsumeField(fields)
+		if byteCount < 0 {
+			return 0, fmt.Errorf("%w: malformed log page", ErrEvsReplyInvalid)
+		}
+		if number == 1 { // EvsLogReply.statements.
+			if remaining == 0 {
+				return 0, fmt.Errorf("%w: too many statements in a log page", ErrEvsReplyInvalid)
+			}
+			remaining--
+		}
+		fields = fields[byteCount:]
+	}
+	if err := proto.Unmarshal(body, reply); err != nil {
+		return 0, fmt.Errorf("%w: malformed log page", ErrEvsReplyInvalid)
+	}
+	return int64(len(body)), nil
 }

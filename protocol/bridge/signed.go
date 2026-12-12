@@ -20,6 +20,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"strings"
 )
 
@@ -134,6 +136,33 @@ func VerifySigned(signed *Signed, purpose string, expectedType SignedType, keyAl
 	return verifySigned(signed, purpose, expectedType, keyAlg, publicKey, webAuthnOrigins[:])
 }
 
+// Checks the same identity signature as VerifySigned and returns the verified SignedBytesSha256. The caller
+// supplies the envelope without Body and a size-checked section of the original wire bytes. The current pure
+// signature providers still require one contiguous message. Read directly into it after the domain prefix.
+func VerifySignedIdentityFrom(signed *Signed, purpose string, expectedType SignedType, keyAlg SignedKeyAlg, publicKey []byte, body *io.SectionReader) ([sha256.Size]byte, error) {
+	if keyAlg != SignedKeyAlgEd25519 && keyAlg != SignedKeyAlgDouble {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: identity algorithm %d", ErrSignedKey, int(keyAlg))
+	}
+	if body == nil || signed.GetBody() != nil {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: expected one detached body", ErrSignedMissing)
+	}
+	var message []byte
+	err := verifySignedMessage(signed, purpose, expectedType, keyAlg, publicKey, nil, func() ([]byte, error) {
+		prefix := SignedBytes(purpose, expectedType, nil)
+		if body.Size() < 0 || int64(math.MaxInt-len(prefix)) < body.Size() {
+			return nil, fmt.Errorf("%w: invalid signed body length", ErrSignedMissing)
+		}
+		message = make([]byte, len(prefix)+int(body.Size()))
+		copy(message, prefix)
+		_, err := io.ReadFull(io.NewSectionReader(body, 0, body.Size()), message[len(prefix):])
+		return message, err
+	})
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return sha256.Sum256(message), nil
+}
+
 // VerifySigned's checks with origins in place of webAuthnOrigins. Only tests pass another list, the fixture
 // origins in testdata/, so no test needs a release's value (QD-073).
 func verifySigned(
@@ -143,6 +172,22 @@ func verifySigned(
 	keyAlg SignedKeyAlg,
 	publicKey []byte,
 	origins []string,
+) error {
+	return verifySignedMessage(signed, purpose, expectedType, keyAlg, publicKey, origins, func() ([]byte, error) {
+		return SignedBytes(purpose, expectedType, signed.GetBody()), nil
+	})
+}
+
+// Resolve the envelope and trusted record before reading the identity signature's message. Both body
+// sources use the same evidence, key binding and pure signature checks.
+func verifySignedMessage(
+	signed *Signed,
+	purpose string,
+	expectedType SignedType,
+	keyAlg SignedKeyAlg,
+	publicKey []byte,
+	origins []string,
+	identityMessage func() ([]byte, error),
 ) error {
 	if signed == nil {
 		return ErrSignedMissing
@@ -168,7 +213,11 @@ func verifySigned(
 		if len(publicKey) != ed25519.PublicKeySize {
 			return fmt.Errorf("%w: ed25519 public key of %d bytes", ErrSignedKey, len(publicKey))
 		}
-		if !ed25519.Verify(publicKey, SignedBytes(purpose, expectedType, signed.GetBody()), signed.GetSignature()) {
+		message, err := identityMessage()
+		if err != nil {
+			return err
+		}
+		if !ed25519.Verify(publicKey, message, signed.GetSignature()) {
 			return ErrSignedSignature
 		}
 		return nil
@@ -181,7 +230,11 @@ func verifySigned(
 		if err != nil {
 			return err
 		}
-		return verifyDouble(doubleKey, SignedBytes(purpose, expectedType, signed.GetBody()), signed.GetSignature())
+		message, err := identityMessage()
+		if err != nil {
+			return err
+		}
+		return verifyDouble(doubleKey, message, signed.GetSignature())
 
 	case SignedKeyAlgEcdsaP256:
 		if err := checkPresenceKeySigns(purpose, expectedType); err != nil {

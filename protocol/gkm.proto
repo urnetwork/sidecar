@@ -85,6 +85,7 @@ message GroupForm {              // §6 Signed, purpose group-form, at gkm/repo/
   AuthPin auth = 5;              // the signer's state when it signs (QD-643): members judge the signer by 10.6's rule
                                  //   at this pin where their retained log reaches it, and gkm holds it to its newest
                                  //   state as it holds a claim's, on the chain and not ahead
+  bytes moved = 6;               // a merge's id (16), source Genesis SHA-256 (32), ladder SHA-256 (32), rotation cause (1)
 }
 
 // commit rides gkm:<group_id>, and the rest the per-client gkm topic (10.14).

@@ -144,7 +144,7 @@ func (self *Sidecar) storageModeAndHolder() (StorageMode, *Id, string) {
 	return mode, holderId, holderName
 }
 
-// PairedBridgeStorageMode is the known storage mode, empty while neither limits nor the last recorded mode establishes it.
+// The paired bridge's storage mode. An unknown mode stays empty so the bridge can distinguish it from hosted.
 func (self *Sidecar) PairedBridgeStorageMode() StorageMode {
 	mode, _, _ := self.knownStorageModeAndHolder()
 	return mode

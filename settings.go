@@ -782,6 +782,10 @@ type GkmSettings struct {
 	// about 2.8 MB (§10.6's sizes), and past the dark MLS code's, about 8 MB with QD-1733's credential carrying the
 	// whole double key, and past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner decision 821).
 	ReplyMaxByteCount int64
+	// The reply bound for one page of signed generations while a migration carries or verifies a ladder.
+	MovedLadderReplyMaxByteCount int64
+	// One historical signed GroupForm up to the service object limit and its protobuf envelope.
+	GroupReplyMaxByteCount int64
 	// How often every hint handler refetches whatever its hints would have told it, so a lost hint costs at most
 	// this: 1 h (§6.8's hourly resync).
 	ResyncInterval time.Duration
@@ -1007,6 +1011,8 @@ func DefaultGkmSettings() *GkmSettings {
 		CommitSendCount:              3,
 		CreateGroupDrawCount:         4,
 		LadderBatchCount:             64,
+		MovedLadderReplyMaxByteCount: 1200 * 1024,
+		GroupReplyMaxByteCount:       4*1024*1024 + 5,
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
 	}

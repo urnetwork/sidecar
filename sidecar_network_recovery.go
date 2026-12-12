@@ -114,7 +114,7 @@ func (self *networkRecovery) ReadRecoveryHead(ctx context.Context, top *EvsRepoK
 	if err != nil || configRepoId != top.RepoId() {
 		return nil, nil, ErrGkmRecoveryAnchor
 	}
-	groupId, err := self.GkmGroupClient.manager(configRepoId).formedGroupId(ctx)
+	groupId, err := self.GkmGroupClient.manager(configRepoId).formedGroupId(ctx, state)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)
 	}

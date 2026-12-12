@@ -126,6 +126,7 @@ func (self *Sidecar) headSealAllowed(groupId Id) error {
 	return self.headSealAllowedAt(groupId, nil)
 }
 
+// Checks the store's sealing status, the optional generation and any stop for this group.
 func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
 	statuses := &self.headCheckStatuses
 	statuses.stateLock.Lock()

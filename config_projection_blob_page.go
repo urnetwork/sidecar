@@ -102,8 +102,8 @@ func DecodeConfigProjectionBlobs(input io.Reader, store SidecarStore, maxReplyBy
 	return page, nil
 }
 
-// readConfigProjectionWire applies the route's existing wire limit. Its
-// consumer reads each body field completely before the next field.
+// Reads a projection within the route's byte limit. The consumer reads
+// each body field completely before the next field.
 func readConfigProjectionWire(input io.Reader, maxReplyBytes int64, page *ConfigProjectionBlobPage, hosted bool,
 	readBodies func(string, *bridge.ConfigLogJSONReader) error) error {
 	if maxReplyBytes <= 0 {

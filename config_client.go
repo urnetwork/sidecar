@@ -1733,6 +1733,7 @@ func (self *ConfigClient) AuthProof(after uint64) ([][]byte, error) {
 	return self.authProofAt(after, nil)
 }
 
+// Copies the retained proof after a position, checking the expected snapshot when supplied.
 func (self *ConfigClient) authProofAt(after uint64, expected *ConfigState) ([][]byte, error) {
 	self.followLock.Lock()
 	defer self.followLock.Unlock()
@@ -1768,6 +1769,7 @@ func (self *ConfigClient) VerifyAuthProof(ctx context.Context, entries [][]byte,
 	return verifyConfigAuthProofAt(self.State(), entries, through)
 }
 
+// Checks the chain and statement signatures from the given snapshot through the target pin.
 func verifyConfigAuthProofAt(state *ConfigState, entries [][]byte, through *bridge.AuthPin) error {
 	if state == nil || len(entries) == 0 || through == nil {
 		return ErrHeadCheckProofInvalid

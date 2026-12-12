@@ -11,6 +11,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// An entry's decoded metadata and the span of its body in the source.
 type storageJoinWireEntry struct {
 	*bridge.AuthEntry
 	body BlobSource
@@ -71,6 +72,7 @@ func readStorageJoinEntry(source BlobSource) (*storageJoinWireEntry, error) {
 	return result, nil
 }
 
+// Loads the selected body span into the entry when replay needs it.
 func (self *storageJoinWireEntry) loadBody() error {
 	if self.body == nil {
 		return nil
@@ -160,6 +162,7 @@ func readStorageJoinSignedGenesis(source BlobSource) (*bridge.Signed, error) {
 	return signed, nil
 }
 
+// Reads a field's payload, returning nil for an absent or empty field.
 func readStorageJoinField(reader *BlobReader, field *recordWireField) ([]byte, error) {
 	if field.byteCount() == 0 {
 		return nil, nil
@@ -167,6 +170,7 @@ func readStorageJoinField(reader *BlobReader, field *recordWireField) ([]byte, e
 	return readStorageJoinWireBytes(reader, field.value, field.byteCount())
 }
 
+// Copies the requested byte range and reports a short read.
 func readStorageJoinWireBytes(reader io.ReaderAt, offset int64, size int64) ([]byte, error) {
 	if int64(int(size)) != size {
 		return nil, ErrBlobTooLarge

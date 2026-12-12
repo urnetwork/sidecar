@@ -47,6 +47,7 @@ type SidecarIdentityBindingSettings struct {
 	MaxByteCount int
 }
 
+// The default size limit for a signed binding, a fresh value each call.
 func DefaultSidecarIdentityBindingSettings() *SidecarIdentityBindingSettings {
 	return &SidecarIdentityBindingSettings{MaxByteCount: 8 * 1024}
 }

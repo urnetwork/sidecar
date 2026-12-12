@@ -33,6 +33,7 @@ import (
 // The rules that find PII, by id: the ones record.redact.pii governs.
 var sessionPiiRuleIds = sync.OnceValue(readSessionPiiRuleIds)
 
+// Collects the ids of the compiled redaction rules marked as PII.
 func readSessionPiiRuleIds() map[string]bool {
 	ids := map[string]bool{}
 	for _, compiled := range redactCompiledRules() {

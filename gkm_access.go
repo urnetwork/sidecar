@@ -175,6 +175,10 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 	if err := GkmDirectoryRepoCheck(repo); err != nil {
 		return nil, err
 	}
+	// a repo a merge moved in rotates at this store's pin before its first write here (§10.5's merge row)
+	if err := self.migrationRotateInFlow(ctx); err != nil {
+		return nil, err
+	}
 
 	// 2 and 3, unless gkm cannot be reached (KF7); a token refused for good ends the write here
 	err = self.takeGenerationsInFlow(ctx, state)
@@ -195,6 +199,10 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 		if err := self.commitAndRotateInFlow(ctx, state); err != nil {
 			return nil, err
 		}
+	}
+	// A writer can learn the moved form during catch-up, without a local mark from the migration driver.
+	if err := self.migrationRotateInFlow(ctx); err != nil {
+		return nil, err
 	}
 
 	// 4
@@ -305,26 +313,55 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 			return err
 		}
 	}
-	names, err := self.args.Secrets.List(gkmRepoRecordName(repoId, ""))
-	if err != nil {
-		return err
-	}
-	// the pins last: a shred a kill cut short is found again by them and finished
-	pinsName := gkmRepoRecordName(repoId, "pins")
-	for _, name := range names {
-		if name == pinsName {
-			continue
-		}
-		if err := self.args.Secrets.Delete(name); err != nil {
-			return err
-		}
-	}
-	if err := self.args.Secrets.Delete(pinsName); err != nil {
+	if err := self.records.forget(repoId); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.repoIdHeads, repoId)
 	delete(self.repoIdWantAskedAt, repoId)
+	return nil
+}
+
+// Rotates before a write when the adopted moved form or a legacy local mark requires it. A retry keeps its
+// obligation until a rotation past the carried generation stands.
+func (self *gkmGroupManager) migrationRotateInFlow(ctx context.Context) error {
+	client := self.client
+	cause, marked, err := client.migrationRotation(self.repoId)
+	if err != nil {
+		return err
+	}
+	form, err := client.adoptedForm(self.repoId)
+	if err != nil {
+		return err
+	}
+	if !marked && (form == nil || form.moved == nil) {
+		return nil
+	}
+	pins, err := client.repoPins(self.repoId)
+	if err != nil {
+		return err
+	}
+	if form != nil && form.moved != nil {
+		if form.groupId != pins.groupId {
+			return nil // this device has yet to adopt the carried group
+		}
+		cause = form.moved.Cause
+	}
+	top, err := client.newestHeldGeneration(self.repoId)
+	if err != nil {
+		return err
+	}
+	// a generation past the form's already names the new group at this store's pin: the re-form's finishing rotation,
+	// or another writer's, was the merge's, and nothing rotates twice
+	rotated := form != nil && form.groupId == pins.groupId && form.generation < top.generation.Rotate.GetGeneration()
+	if !rotated {
+		if _, err := self.rotateInFlow(ctx, cause); err != nil {
+			return fmt.Errorf("%w: the moved repo's first rotation: %w", ErrGkmWait, err)
+		}
+	}
+	if marked {
+		return client.args.Secrets.Delete(gkmMigrationRotationRecordName(self.repoId))
+	}
 	return nil
 }

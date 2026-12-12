@@ -295,6 +295,9 @@ func (self *storageExportRun) objects() ([]byte, uint64, error) {
 			return nil, 0, err
 		}
 		for _, object := range objects {
+			if !EvsStoreObjectExportable(object.Key) {
+				continue
+			}
 			if err := list.Add(object); err != nil {
 				return nil, 0, err
 			}
@@ -404,7 +407,7 @@ func (self *storageExportRun) removeStale() error {
 			if name == self.directory+"/"+StorageExportListName || name == self.directory+"/"+StorageExportManifestName {
 				return nil
 			}
-			if key, ok := storageExportObjectKey(self.directory, name); ok {
+			if key, ok := storageExportObjectKey(self.directory, name); ok && EvsStoreObjectExportable(key) {
 				object, err := self.args.Source.Stat(self.ctx, key)
 				if err != nil {
 					return err

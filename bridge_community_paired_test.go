@@ -283,9 +283,9 @@ func TestBridgePairedAddressRequiresReach(t *testing.T) {
 		name  string
 		local *BridgeCompileLocal
 	}{
-		{"no answer", net.pairedLocal()},
-		{"invalid answer", net.pairedLocal(badAnswer)},
-		{"unknown storage mode", unknown},
+		{name: "no answer", local: net.pairedLocal()},
+		{name: "invalid answer", local: net.pairedLocal(badAnswer)},
+		{name: "unknown storage mode", local: unknown},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			compiled, rules := testBridgeCompile(t, net.view(), test.local)

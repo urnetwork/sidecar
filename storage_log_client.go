@@ -127,6 +127,7 @@ func NewStorageLogClient(baseUrl string, transport http.RoundTripper, settings *
 	return &StorageLogClient{baseUrl: baseUrl, transport: transport, settings: config, clock: clockOrReal(config.Clock)}
 }
 
+// Reads a successful response body under the client's reply limit.
 type storageLogSuccessDecoder func(io.Reader, int64) error
 
 // Sends one request with no credential. A successful answer can stream into its caller's decoder.
@@ -218,6 +219,7 @@ func (self *StorageLogClient) ReadConfigProjection(ctx context.Context, after ui
 	return projection, nil
 }
 
+// Requests the projection after a position, using the caller's reply type or streaming decoder.
 func (self *StorageLogClient) readConfigProjection(ctx context.Context, after uint64, result any) error {
 	query := url.Values{"after": []string{strconv.FormatUint(after, 10)}}
 	return self.send(ctx, storageLogProjectionRoute, http.MethodGet, "/network/config/projection?"+query.Encode(), nil, result)

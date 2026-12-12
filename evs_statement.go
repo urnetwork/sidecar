@@ -84,6 +84,9 @@ type EvsStatement struct {
 	Push            *protocol.EvsPush
 	Changes         []*EvsCheckedChange
 	ChangedPrefixes []EvsTokenPath
+
+	// The verifier checks the moved chain in place of the statement's source authorization pin.
+	movedUnjudged bool
 }
 
 // A field that must be 16 bytes.

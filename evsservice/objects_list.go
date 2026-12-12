@@ -116,7 +116,8 @@ func (self *EvsEngine) serveObjectsList(request *EvsRequest) {
 	}
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED,
-		protocol.EvsRepoState_EVS_REPO_ARRIVING:
+		protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 	default:
 		request.RefuseRepo(repoStateRefusal(read.Object))
 		return

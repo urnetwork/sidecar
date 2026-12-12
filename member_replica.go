@@ -60,6 +60,7 @@ func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) 
 	return self.openMemberReplicaWith(ctx, browserSignIn, nil)
 }
 
+// The presence check and optional attachment to carry over when a join replaces the replica.
 type memberReplicaStoreJoin struct {
 	presence SidecarPresenceCheck
 	attach   func(*MemberReplica) error
@@ -68,11 +69,12 @@ type memberReplicaStoreJoin struct {
 // The join owns replica construction while it changes the selected store.
 var memberReplicaJoinPending func(*Sidecar) bool
 
-// StorageJoinRebinding reports when a verified join is replacing this Sidecar's store clients.
+// Reports whether a verified join is replacing this Sidecar's store clients.
 func (self *Sidecar) StorageJoinRebinding() bool {
 	return memberReplicaJoinPending != nil && memberReplicaJoinPending(self)
 }
 
+// Reuses a matching live replica or opens its replacement with any settings carried over by a join.
 func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bool, join *memberReplicaStoreJoin) (*MemberReplica, error) {
 	self.memberReplicaLock.Lock()
 	defer self.memberReplicaLock.Unlock()
@@ -122,12 +124,12 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	return replica, nil
 }
 
-// Done closes when this replica retires. Its callers can cancel work scoped to its verified store.
+// Closes when the replica retires so callers can stop work tied to its store.
 func (self *MemberReplica) Done() <-chan struct{} {
 	return self.ctx.Done()
 }
 
-// WatchMemberReplica reads the current composition and the signal for its next lifecycle or readiness change.
+// Returns the current replica and a signal for its next lifecycle or readiness change.
 func (self *Sidecar) WatchMemberReplica() (*MemberReplica, <-chan struct{}) {
 	self.memberReplicaLock.Lock()
 	defer self.memberReplicaLock.Unlock()
@@ -141,12 +143,14 @@ func (self *Sidecar) WatchMemberReplica() (*MemberReplica, <-chan struct{}) {
 	return replica, self.memberReplicaWake
 }
 
+// Wakes observers to check the current replica and its readiness.
 func (self *Sidecar) memberReplicaChanged() {
 	self.memberReplicaLock.Lock()
 	defer self.memberReplicaLock.Unlock()
 	self.notifyMemberReplicaWithLock()
 }
 
+// Signals the current watchers and clears their channel while holding the replica lock.
 func (self *Sidecar) notifyMemberReplicaWithLock() {
 	if self.memberReplicaWake != nil {
 		close(self.memberReplicaWake)

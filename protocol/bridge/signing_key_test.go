@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"sync"
 	"testing"
 
@@ -160,6 +161,70 @@ func TestVerifySignedDouble(t *testing.T) {
 	ed := testSignEd25519("authority", SignedType_SIGNED_SIDECAR_REVOKE, testBody)
 	if err := VerifySigned(ed, "authority", SignedType_SIGNED_SIDECAR_REVOKE, SignedKeyAlgDouble, publicKey); err == nil {
 		t.Error("ed25519 passed as double")
+	}
+}
+
+func TestVerifySignedIdentityFromUsesTheExactOriginalSection(t *testing.T) {
+	const purpose = "evs-path-epoch"
+	const kind = SignedType_SIGNED_EVS_PATH_MAP
+	body := []byte{0x08, 0x81, 0x00, 0x98, 0x01, 0x07}
+	raw := append([]byte("outside"), body...)
+	raw = append(raw, 0xff)
+	section := io.NewSectionReader(bytes.NewReader(raw), int64(len("outside")), int64(len(body)))
+	if _, err := section.Seek(2, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	double := testDoubleKey(t, "detached")
+	key := double.PublicKey()
+	keyHash := SigningKeyHash(key)
+	carried := testSignDouble(t, double, purpose, kind, body)
+	carried.PublicKey = key
+	ed := testSignEd25519(purpose, kind, body)
+	ed.PublicKey = []byte("ignored by Ed25519")
+	for _, tc := range []struct {
+		signed *Signed
+		alg    SignedKeyAlg
+		key    []byte
+	}{
+		{signed: ed, alg: SignedKeyAlgEd25519, key: testEd25519Public()},
+		{signed: carried, alg: SignedKeyAlgDouble, key: key},
+		{signed: carried, alg: SignedKeyAlgDouble, key: keyHash[:]},
+	} {
+		if err := VerifySigned(tc.signed, purpose, kind, tc.alg, tc.key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifySignedIdentityFrom(tc.signed, purpose, kind, tc.alg, tc.key, section); err == nil {
+			t.Fatal("accepted two body sources")
+		}
+		envelope := proto.CloneOf(tc.signed)
+		envelope.Body = nil
+		got, err := VerifySignedIdentityFrom(envelope, purpose, kind, tc.alg, tc.key, section)
+		if err != nil || got != SignedBytesSha256(purpose, kind, body) {
+			t.Fatalf("algorithm %d, key size %d: %x %v", tc.alg, len(tc.key), got, err)
+		}
+		short := io.NewSectionReader(bytes.NewReader(body[:len(body)-1]), 0, int64(len(body)))
+		if _, err := VerifySignedIdentityFrom(envelope, purpose, kind, tc.alg, tc.key, short); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("partial body: %v", err)
+		}
+		if _, err := VerifySignedIdentityFrom(envelope, "other", kind, tc.alg, tc.key, section); !errors.Is(err, ErrSignedSignature) {
+			t.Fatalf("another domain: %v", err)
+		}
+		if _, err := VerifySignedIdentityFrom(envelope, purpose, SignedType_SIGNED_SIDECAR_REVOKE, tc.alg, tc.key, section); !errors.Is(err, ErrSignedTypeMismatch) {
+			t.Fatalf("another type: %v", err)
+		}
+		for _, at := range []int{0, len(envelope.Signature) - 1} {
+			envelope.Signature[at] ^= 1
+			if _, err := VerifySignedIdentityFrom(envelope, purpose, kind, tc.alg, tc.key, section); !errors.Is(err, ErrSignedSignature) {
+				t.Fatalf("changed signature at %d: %v", at, err)
+			}
+			envelope.Signature[at] ^= 1
+		}
+		if tc.alg == SignedKeyAlgDouble {
+			envelope.PublicKey[0] ^= 1
+			if _, err := VerifySignedIdentityFrom(envelope, purpose, kind, tc.alg, tc.key, section); !errors.Is(err, ErrSignedKey) {
+				t.Fatalf("unbound carried key: %v", err)
+			}
+		}
 	}
 }
 

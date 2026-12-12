@@ -279,7 +279,7 @@ func TestEvsLogReplyUnknownGroupsMatchProtobuf(t *testing.T) {
 	for _, test := range []struct {
 		depth int
 		valid bool
-	}{{10001, true}, {10002, false}, {0, false}} {
+	}{{depth: 10001, valid: true}, {depth: 10002, valid: false}, {depth: 0, valid: false}} {
 		fields := group(test.depth)
 		for _, outer := range []bool{false, true} {
 			var wire []byte

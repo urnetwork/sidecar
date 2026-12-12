@@ -34,6 +34,7 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		Api:                    api,
 		Sign:                   self.Sign,
 		Secrets:                self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
+		Store:                  self.instance.Store(networkId),
 		Mls:                    mls,
 		RecoveryKeyAt:          self.gkmRecoveryKeyAt,
 		OwnRecoveryKey:         self.sealOwnRecoveryBinding,

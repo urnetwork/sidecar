@@ -92,6 +92,7 @@ func registerComputeComponent[T any](name string, construct func(sidecar *Sideca
 // The owning files register them during package initialization.
 var sidecarEntryListeners = []func(sidecar *Sidecar, entry *SidecarAuthorityEntry){}
 
+// Adds a listener for authority installs and entries. Listeners run in registration order.
 func registerSidecarEntryListener(listener func(sidecar *Sidecar, entry *SidecarAuthorityEntry)) {
 	sidecarEntryListeners = append(sidecarEntryListeners, listener)
 }
@@ -107,6 +108,7 @@ func (self *Sidecar) notifySidecarEntryListeners(entry *SidecarAuthorityEntry) {
 // The owning files register their holds during package initialization.
 var gkmReaderKeyHolds = []func(sidecar *Sidecar, keySha256 []byte) (bool, error){}
 
+// Registers a hold that upkeep checks before erasing a ReaderKey. Panics on a nil hold.
 func registerGkmReaderKeyHold(hold func(sidecar *Sidecar, keySha256 []byte) (bool, error)) {
 	if hold == nil {
 		panic("a ReaderKey hold registered without a function")

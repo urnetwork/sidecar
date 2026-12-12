@@ -1034,7 +1034,7 @@ func TestAShortFormForACaseTheRulesItemLeavesOutFails(t *testing.T) {
 }
 
 // The gate's rules item names the cases a schedule of which the explorer runs in its short form at each gate that
-// carries them, FS-44 to FS-118's at M2's exit and FS-27 at M3's, and none elsewhere; each case it can name is a catalog
+// carries them, FS-44 through FS-136 at M2's exit and FS-27 at M3's, and none elsewhere. Each case it names is a catalog
 // case with a T2 builder registered; and FS-116's registered case, the cheapest of them, takes the short form under the
 // rules, whose report says so.
 func TestTheRulesItemNamesTheCasesTheExplorerRunsOneSeedFor(t *testing.T) {
@@ -1050,7 +1050,7 @@ func TestTheRulesItemNamesTheCasesTheExplorerRunsOneSeedFor(t *testing.T) {
 			t.Errorf("%s has no T2 builder registered, so no schedule of it takes the short form", name)
 		}
 	}
-	if names := gateOneOrderCases(catalog, gateM2OutGate); !slices.Equal(names, []string{"FS-44", "FS-45", "FS-47", "FS-61", "FS-116", "FS-117", "FS-118", "FS-136"}) {
+	if names := gateOneOrderCases(catalog, gateM2OutGate); !slices.Equal(names, []string{"FS-44", "FS-45", "FS-47", "FS-61", "FS-116", "FS-117", "FS-118", "FS-134", "FS-136"}) {
 		t.Errorf("M2's exit names %v", names)
 	}
 	if names := gateOneOrderCases(catalog, gateM3OutGate); !slices.Equal(names, []string{"FS-27"}) {
