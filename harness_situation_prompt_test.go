@@ -150,7 +150,9 @@ func TestHarnessSituationEntryEstimatesOnlyWithoutTokenizer(t *testing.T) {
 
 // Neither a new context node nor a different catalog entry may inherit the counted note.
 func TestHarnessSituationEntryDropsChangedCall(t *testing.T) {
-	for _, change := range []string{"leaf", "model", "selection", "window", "prompt", "input"} {
+	for _, change := range []string{
+		"leaf", "model", "resolution", "selection", "kind", "label", "provider model", "window", "prompt", "input",
+	} {
 		agent, prompt := harnessSituationTestPrompt(t, 1024, 128)
 		counted := false
 		prompt.countTokens = func(text string) (int64, error) {
@@ -165,8 +167,17 @@ func TestHarnessSituationEntryDropsChangedCall(t *testing.T) {
 				agent.stateLock.Lock()
 				agent.model = "other-model-high"
 				agent.stateLock.Unlock()
+			case "resolution":
+				replacement := *prompt.selection
+				prompt.selection = &replacement
 			case "selection":
 				prompt.selection.Entry = prompt.selection.Entry.clone()
+			case "kind":
+				prompt.selection.Entry.Kind = InferCatalogKindDirect
+			case "label":
+				prompt.selection.Entry.Label = ComputeLabelNone
+			case "provider model":
+				prompt.selection.Entry.Remote.ProviderModelId = "other-model"
 			case "window":
 				prompt.selection.Entry.ContextWindow--
 			case "prompt":

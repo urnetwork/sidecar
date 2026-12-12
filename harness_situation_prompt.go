@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"reflect"
 	"slices"
 )
 
@@ -29,11 +30,11 @@ func (self *harnessAgent) situationEntry(ctx context.Context, prompt *harnessSit
 	if ctx.Err() != nil || prompt == nil || prompt.selection == nil || prompt.selection.Entry == nil || prompt.inputTokens <= 0 {
 		return nil
 	}
-	selection := *prompt.selection
+	resolved := prompt.selection
+	selection := *resolved
 	inputTokens := prompt.inputTokens
 	entry := selection.Entry
 	window, output := entry.ContextWindow, entry.MaxOutput
-	mode, policy := entry.HarnessMode, entry.policyModel
 	if entry.Kind != InferCatalogKindLocal && entry.Kind != InferCatalogKindTee && entry.Kind != InferCatalogKindDirect {
 		return nil
 	}
@@ -74,12 +75,14 @@ func (self *harnessAgent) situationEntry(ctx context.Context, prompt *harnessSit
 	if number == 0 || model != selection.Name || system == "" || leaf == "" {
 		return nil
 	}
+	// A resolution holds editable model fields. A provider pin, label or kind can change without
+	// changing the canonical name. Keep the complete entry and the immutable signed selection.
+	expected := entry.clone()
 	text := self.harness.situationNote(ctx, self.id, self.run.Id(), &limits, count)
 	current, currentSystem, currentLeaf := position()
 	if text == "" || ctx.Err() != nil || current != model || currentSystem != system || currentLeaf != leaf ||
-		number != self.run.PromptCount() || inputTokens != prompt.inputTokens || prompt.selection == nil || *prompt.selection != selection ||
-		entry.ContextWindow != window || entry.MaxOutput != output || entry.HarnessMode != mode || entry.policyModel != policy ||
-		entry.Unavailable != "" || entry.Name(selection.Effort) != model || !slices.Contains(entry.Efforts, selection.Effort) {
+		number != self.run.PromptCount() || inputTokens != prompt.inputTokens || prompt.selection != resolved || *resolved != selection ||
+		entry.policyModel != expected.policyModel || !reflect.DeepEqual(entry, expected) {
 		return nil
 	}
 	return NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessSituationCustomType, text, false)
