@@ -108,7 +108,7 @@ type GkmAlarm struct {
 	Detail    string
 }
 
-// The X-Wing key a member's current RecoveryBind publishes, with the hash of the binding's Ed25519 key, which names
+// The X-Wing key a member's current RecoveryBind publishes, with the binding's signing key hash (§6.9), which names
 // the binding in a RecoveryWrap's path (§10.6, §10.8).
 type GkmRecoveryKey struct {
 	XwingPublicKey   []byte

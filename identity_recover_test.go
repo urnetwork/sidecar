@@ -13,7 +13,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -479,7 +478,7 @@ func (self *recoverTestWorld) bindBy(signer testConfigDevice, words string, gene
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := &protocol.RecoveryBindBody{XwingPublicKey: keys.XwingPublicKey(), Ed25519PublicKey: keys.Ed25519PublicKey(), GenesisSig: genesisSig}
+	body := &protocol.RecoveryBindBody{XwingPublicKey: keys.XwingPublicKey(), SigningPublicKey: keys.SigningPublicKey(), GenesisSig: genesisSig}
 	header := self.net.header()
 	current := self.net.log.State().Member(self.memberId).GetRecoveryKeySha256()
 	if len(current) == 0 {
@@ -488,7 +487,7 @@ func (self *recoverTestWorld) bindBy(signer testConfigDevice, words string, gene
 			t.Fatal(err)
 		}
 		self.post(signer, bridge.SignedType_SIGNED_RECOVERY_BIND, &protocol.RecoveryBind{
-			Header: header, MemberId: self.memberId.Bytes(), Ed25519PublicKeySha256: keys.KeySha256(), SealedBody: sealed,
+			Header: header, MemberId: self.memberId.Bytes(), SigningKeySha256: keys.KeySha256(), SealedBody: sealed,
 		})
 		return
 	}
@@ -497,7 +496,7 @@ func (self *recoverTestWorld) bindBy(signer testConfigDevice, words string, gene
 		t.Fatal(err)
 	}
 	self.post(signer, bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{
-		Header: header, MemberId: self.memberId.Bytes(), PrevSha256: bytes.Clone(current), Ed25519PublicKeySha256: keys.KeySha256(),
+		Header: header, MemberId: self.memberId.Bytes(), PrevSha256: bytes.Clone(current), SigningKeySha256: keys.KeySha256(),
 		Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE, SealedBody: sealed,
 	})
 }
@@ -713,7 +712,8 @@ func TestUntilAdmittedACodeOnlyDeviceReadsOnlyTheLogAndItsWraps(t *testing.T) {
 	keys := recoverTestKeys(t, world.words)
 	defer keys.Erase()
 	if len(posts) != 1 || bridge.SignedType(posts[0].GetType()) != bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL ||
-		!bytes.Equal(posts[0].GetSignerId(), world.memberId.Bytes()) || !bytes.Equal(posts[0].GetKeyId(), keys.Ed25519PublicKey()) {
+		!bytes.Equal(posts[0].GetSignerId(), world.memberId.Bytes()) || !bytes.Equal(posts[0].GetKeyId(), keys.KeySha256()) ||
+		!bytes.Equal(posts[0].GetPublicKey(), keys.SigningPublicKey()) || len(posts[0].GetSignature()) != bridge.SigningSignatureSize {
 		t.Fatalf("the posts: %+v", posts)
 	}
 	statementId := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, posts[0].GetBody())
@@ -767,7 +767,8 @@ func TestARecoveryAdmitsPlainlyOutsideTheAdminSetWithSelfAdmitOn(t *testing.T) {
 		t.Fatalf("the admission: %v", row)
 	}
 	posts := world.api.postsSoFar(t)
-	if len(posts) != 1 || bridge.SignedType(posts[0].GetType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT || !bytes.Equal(posts[0].GetKeyId(), keys.Ed25519PublicKey()) {
+	if len(posts) != 1 || bridge.SignedType(posts[0].GetType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT || !bytes.Equal(posts[0].GetKeyId(), keys.KeySha256()) ||
+		!bytes.Equal(posts[0].GetPublicKey(), keys.SigningPublicKey()) {
 		t.Fatalf("the posts: %+v", posts)
 	}
 	if !slices.Equal(world.groups.calls, []string{"fetch admitted=false", "anchor", "run"}) || !slices.Equal(world.heads.reads, []uint64{1}) {
@@ -1227,7 +1228,7 @@ func TestTheAnchorChecksTheHeadAndTheBindingOnItsChain(t *testing.T) {
 		return nil
 	}
 	args := func(head *ConfigHead) *recoveryCodeAnchorArgs {
-		return &recoveryCodeAnchorArgs{log: log, head: head, keyAt: keyAt, networkId: world.net.networkId, memberId: world.memberId, ed25519PublicKey: keys.Ed25519PublicKey()}
+		return &recoveryCodeAnchorArgs{log: log, head: head, keyAt: keyAt, networkId: world.net.networkId, memberId: world.memberId, signingPublicKey: keys.SigningPublicKey()}
 	}
 	head := world.heads.heads[2]
 	if err := checkRecoveryCodeAnchor(args(head)); err != nil {
@@ -1258,11 +1259,14 @@ func TestTheAnchorChecksTheHeadAndTheBindingOnItsChain(t *testing.T) {
 		edit(anchorArgs)
 		return anchorArgs
 	}
+	otherKeys := testRecoveryKeys(t, 0x77)
 	for name, failing := range map[string]*recoveryCodeAnchorArgs{
 		"a head missing a record": args(short),
 		"another genesis":         args(otherGenesis),
 		"another network":         edited(head, func(edited *recoveryCodeAnchorArgs) { edited.networkId = testConfigId("another network") }),
 		"another member":          edited(head, func(edited *recoveryCodeAnchorArgs) { edited.memberId = testConfigId("another member") }),
+		// its hash names no binding of the member's on the chain
+		"another code's signing key": edited(head, func(edited *recoveryCodeAnchorArgs) { edited.signingPublicKey = otherKeys.SigningPublicKey() }),
 	} {
 		if err := checkRecoveryCodeAnchor(failing); !errors.Is(err, ErrGkmRecoveryAnchor) {
 			t.Errorf("%s: %v", name, err)
@@ -1274,6 +1278,9 @@ func TestTheAnchorChecksTheHeadAndTheBindingOnItsChain(t *testing.T) {
 		"no ladder to the body's generation":     edited(head, func(edited *recoveryCodeAnchorArgs) { edited.keyAt = nil }),
 		"no head":                                args(nil),
 		"a log holding nothing the head reaches": edited(head, func(edited *recoveryCodeAnchorArgs) { edited.log = &trimmed }),
+		// keys erased or cut short say nothing about the network
+		"no signing key":                       edited(head, func(edited *recoveryCodeAnchorArgs) { edited.signingPublicKey = nil }),
+		"the signing key's Ed25519 half alone": edited(head, func(edited *recoveryCodeAnchorArgs) { edited.signingPublicKey = keys.SigningPublicKey()[:32] }),
 	} {
 		if err := checkRecoveryCodeAnchor(unrun); err == nil || errors.Is(err, ErrGkmRecoveryAnchor) {
 			t.Errorf("%s: %v", name, err)
@@ -1335,15 +1342,8 @@ func TestRecoveryKeepsNoCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	words := strings.Fields(world.words)
-	needles := map[string][]byte{
-		"the entropy":             entropy,
-		"the Ed25519 seed":        keys.ed25519Key.Seed(),
-		"the words":               []byte(world.words),
-		"the first words":         []byte(strings.Join(words[:4], " ")),
-		"the entropy in hex":      []byte(hex.EncodeToString(entropy)),
-		"the Ed25519 seed in hex": []byte(hex.EncodeToString(keys.ed25519Key.Seed())),
-	}
+	needles := testRecoverySecretNeedles(t, entropy, strings.Fields(world.words))
+	needles["the words as typed"] = []byte(world.words)
 	scan := func(where string, content []byte) {
 		for name, needle := range needles {
 			if bytes.Contains(content, needle) {

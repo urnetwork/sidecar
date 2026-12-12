@@ -73,7 +73,8 @@ const (
 	// A double signing key (D-PROTO-27; signing_key.go): Ed25519 and ML-DSA-65, both of which must verify. Its
 	// record holds either the 1,984-byte key, which the check uses, or the key's 32-byte hash (SigningKeyHash),
 	// in which case the check takes the key from Signed.public_key and refuses one whose hash differs. Identity,
-	// recovery, Delegation, forwarding and share keys switch to it one kind at a time; nothing uses it yet.
+	// recovery, Delegation, forwarding and share keys switch to it one kind at a time, each as its switch track
+	// lands; recovery keys have (VerifyRecoverySigned).
 	SignedKeyAlgDouble
 )
 
@@ -253,20 +254,27 @@ func verifyP256Signature(publicKey []byte, digest []byte, signature []byte) erro
 }
 
 // Checks a statement a member's recovery key signed (§7.9's Recovery), before or after its device is admitted. The
-// key has no record to resolve: a RecoveryBind seals it and rows keep only its hash, so the statement carries it in
-// Signed.key_id, and recoveryKeySha256 is the MemberRow.recovery_key_sha256 of the member its signer_id names. That
-// match is what vouches for the key, so nothing parses the body first, and VerifySigned then holds it to every rule
-// as an Ed25519 signer. An empty recoveryKeySha256, a member with no binding, refuses.
+// key has no record to resolve: a RecoveryBind seals it and rows keep only its hash, so the statement carries the
+// 1,984-byte double key in Signed.public_key and its hash (SigningKeyHash) in Signed.key_id (§6.9's signers), and
+// recoveryKeySha256 is the MemberRow.recovery_key_sha256 of the member its signer_id names. key_id must be that hash
+// and the carried key must hash to it: that match is what vouches for the key, so nothing parses the body first, and
+// VerifySigned then holds it to every rule as a double signer, both halves. An empty recoveryKeySha256, a member with
+// no binding, refuses.
 //
 // Which statements a recovery key may sign, and whether the binding may still act, are the caller's, as a signer's
-// role is for VerifySigned. Its statements need no presence countersignature, so a nil says nothing of one.
+// role is for VerifySigned. WebAuthn evidence is reserved for a presence key's own proof or an identity signer.
 func VerifyRecoverySigned(signed *Signed, purpose string, expectedType SignedType, recoveryKeySha256 []byte) error {
 	if signed == nil {
 		return ErrSignedMissing
 	}
-	publicKeySha256 := SigningPublicKeyHash(signed.GetKeyId())
-	if !bytes.Equal(publicKeySha256[:], recoveryKeySha256) {
+	if len(recoveryKeySha256) != SigningKeyHashSize {
+		return fmt.Errorf("%w: a recovery key hash of %d bytes", ErrSignedKey, len(recoveryKeySha256))
+	}
+	if !bytes.Equal(signed.GetKeyId(), recoveryKeySha256) {
 		return fmt.Errorf("%w: not the member's recovery key", ErrSignedKey)
 	}
-	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgSigning, signed.GetKeyId())
+	if signed.GetWebauthn() != nil {
+		return fmt.Errorf("%w: evidence beside a recovery signature", ErrSignedEvidence)
+	}
+	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgDouble, recoveryKeySha256)
 }

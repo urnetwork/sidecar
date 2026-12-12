@@ -2488,7 +2488,7 @@ type GkmRecoveryWrap struct {
 	GroupId          []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
 	Generation       uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`                                    // g
 	CommitmentPrefix []byte                 `protobuf:"bytes,3,opt,name=commitment_prefix,json=commitmentPrefix,proto3" json:"commitment_prefix,omitempty"` // C_g[0:8], which c8 writes as hex
-	BindingPrefix    []byte                 `protobuf:"bytes,4,opt,name=binding_prefix,json=bindingPrefix,proto3" json:"binding_prefix,omitempty"`          // SHA-256(the binding's Ed25519 key)[0:8], which b8 writes as hex
+	BindingPrefix    []byte                 `protobuf:"bytes,4,opt,name=binding_prefix,json=bindingPrefix,proto3" json:"binding_prefix,omitempty"`          // the binding's signing key hash (§6.9)[0:8], which b8 writes as hex
 	Ciphertext       []byte                 `protobuf:"bytes,5,opt,name=ciphertext,proto3" json:"ciphertext,omitempty"`                                     // RecoveryWrap_{m,g}
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache

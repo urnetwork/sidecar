@@ -111,12 +111,15 @@ func TestBridgeAliasShowsNoShareTarget(t *testing.T) {
 
 // §7.9's "before admission" row from end to end: a recovery key signs each statement it can, and a verifier holding only
 // what api holds, the RecoveryBind's clear fields compiled into a MemberRow, checks it. The key's one source is the
-// statement, as RecoveryBindBody is sealed from api, so this fails if nothing carries it. A later rebind leaves the
-// old key refused.
+// statement, its public_key, as RecoveryBindBody is sealed from api, so this fails if nothing carries it. A later
+// rebind leaves the old key refused.
 func TestRecoverySignedStatementsVerifyFromTheirRow(t *testing.T) {
-	key := testSigningKey(bytes.Repeat([]byte{0x66}, bridge.SigningSeedByteCount))
+	key, err := bridge.NewSigningKey(bytes.Repeat([]byte{0x66}, bridge.SigningKeySeedSize))
+	if err != nil {
+		t.Fatal(err)
+	}
 	publicKey := key.PublicKey()
-	publicKeySha256 := bridge.SigningPublicKeyHash(publicKey)
+	publicKeySha256 := bridge.SigningKeyHash(publicKey)
 	memberId := bytes.Repeat([]byte{0x04}, 16)
 	sidecarId := bytes.Repeat([]byte{0x05}, 16)
 	header := &bridge.StatementHeader{
@@ -127,12 +130,12 @@ func TestRecoverySignedStatementsVerifyFromTheirRow(t *testing.T) {
 	}
 
 	bind := &RecoveryBind{
-		Header:                 header,
-		MemberId:               memberId,
-		Ed25519PublicKeySha256: publicKeySha256[:],
-		SealedBody:             []byte("opaque"),
+		Header:           header,
+		MemberId:         memberId,
+		SigningKeySha256: publicKeySha256[:],
+		SealedBody:       []byte("opaque"),
 	}
-	row := &bridge.MemberRow{MemberId: bind.GetMemberId(), RecoveryKeySha256: bind.GetEd25519PublicKeySha256()}
+	row := &bridge.MemberRow{MemberId: bind.GetMemberId(), RecoveryKeySha256: bind.GetSigningKeySha256()}
 	bindBytes, err := proto.Marshal(bind)
 	if err != nil {
 		t.Fatal(err)
@@ -174,18 +177,23 @@ func TestRecoverySignedStatementsVerifyFromTheirRow(t *testing.T) {
 		{name: "AuthorityProposal", signedType: bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, statement: proposal},
 		{name: "AuthorityCosign", signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, statement: cosign},
 	}
-	otherKeySha256 := bridge.SigningPublicKeyHash(bytes.Repeat([]byte{0x08}, bridge.SigningPublicKeyByteCount))
+	otherKeySha256 := bridge.SigningKeyHash(bytes.Repeat([]byte{0x08}, bridge.SigningPublicKeySize))
 	for _, c := range cases {
 		body, err := proto.Marshal(c.statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signature, err := key.Sign(purpose, c.signedType, body)
 		if err != nil {
 			t.Fatal(err)
 		}
 		entryBody, err := proto.Marshal(&bridge.Signed{
 			Body:      body,
 			SignerId:  memberId,
-			KeyId:     publicKey,
-			Signature: key.Sign(purpose, c.signedType, body),
+			KeyId:     publicKeySha256[:],
+			Signature: signature,
 			Type:      uint32(c.signedType),
+			PublicKey: publicKey,
 		})
 		if err != nil {
 			t.Fatal(err)
