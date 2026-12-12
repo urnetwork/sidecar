@@ -388,7 +388,7 @@ func (self *islandPairTestIsland) deps() islandPairingDeps {
 			}
 			switch refusal {
 			case islandPairTestDenied:
-				return nil, &SocketCodeError{Err: ErrSocketDenied}
+				return nil, islandPairTestDeniedStream()
 			case islandPairTestRefused:
 				// as postIslandPairingForm reads the store's own 403
 				return &islandPairingPosted{answer: &IslandPairingAnswer{Refusal: IslandPairingRefusalRefused}, clientId: peer.clientId, identityPublicKey: verified}, nil

@@ -43,7 +43,8 @@ type testDiscloseWorld struct {
 	approvalId   sidecar.Id
 	// the member's vault entry of the run's context, which T's projection references
 	vaultContextId sidecar.Id
-	logKey         string
+	// the log key's two halves' vkeys, Ed25519 and then ML-DSA-44, which a recipient pins both of
+	logKeys []string
 }
 
 func newTestDiscloseWorld(t *testing.T, witnesses ...*testLogWitness) *testDiscloseWorld {
@@ -123,7 +124,8 @@ func newTestDiscloseWorldWith(t *testing.T, options *testDiscloseOptions, witnes
 		t.Fatal(err)
 	}
 	world.ingest()
-	world.logKey = testLogStatus(t, world.testLogWorld, world.adminRecord).LogKey
+	logStatus := testLogStatus(t, world.testLogWorld, world.adminRecord)
+	world.logKeys = []string{logStatus.LogKey, logStatus.LogMlDsaKey}
 	return world
 }
 
@@ -177,11 +179,12 @@ func testVerifyFailures(report *sidecar.RecordVerifyReport) []string {
 	return failures
 }
 
-// The committed vector's shape.
+// The committed vector's shape: the log key's two halves, both of which its notes verify under.
 type testPacketVector struct {
-	Comment string `json:"comment"`
-	LogKey  string `json:"log_key"`
-	Packet  string `json:"packet"`
+	Comment     string `json:"comment"`
+	LogKey      string `json:"log_key"`
+	LogMlDsaKey string `json:"log_mldsa_key"`
+	Packet      string `json:"packet"`
 }
 
 const testPacketVectorPath = "testdata/record/packets/approval.json"
@@ -238,9 +241,20 @@ func TestRecordDiscloseApprovalPacketVerifiesOffline(t *testing.T) {
 		t.Fatalf("the disclosure entry: %+v", body)
 	}
 
-	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
+	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
 	if !report.Ok || len(report.Entries) != 4 || len(report.Checkpoints) != 1 || report.LogId != world.teamRecordId {
 		t.Fatalf("a good packet: %v", testVerifyFailures(report))
+	}
+	if report.Checkpoints[0].LogKey != world.logKeys[0] || report.Checkpoints[0].LogMlDsaKey != world.logKeys[1] {
+		t.Fatalf("the note verified under %q and %q", report.Checkpoints[0].LogKey, report.Checkpoints[0].LogMlDsaKey)
+	}
+	// under either half of the log key alone the note fails, and says which half it lacks (owner decision 821)
+	for i, half := range []string{"ML-DSA-44", "Ed25519"} {
+		alone := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys[i : i+1]})
+		failures := strings.Join(testVerifyFailures(alone), "; ")
+		if alone.Ok || alone.Checkpoints[0].LogKey != "" || alone.Checkpoints[0].LogMlDsaKey != "" || !strings.Contains(failures, "no "+half) {
+			t.Fatalf("a packet under one half of its log key, without its %s half: %s", half, failures)
+		}
 	}
 	for _, key := range report.Keys {
 		if !key.TeamStated || key.Label == "" {
@@ -259,18 +273,19 @@ func TestRecordDiscloseApprovalPacketVerifiesOffline(t *testing.T) {
 	if testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{}).Ok || testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{other.String()}}).Ok {
 		t.Fatal("a packet verified without its log key")
 	}
-	if _, err := sidecar.VerifyRecordDisclosurePacket(disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}, SshKeys: true}); !errors.Is(err, sidecar.ErrRecordVerifySshUnbuilt) {
+	if _, err := sidecar.VerifyRecordDisclosurePacket(disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys, SshKeys: true}); !errors.Is(err, sidecar.ErrRecordVerifySshUnbuilt) {
 		t.Fatalf("an ssh check that is not built: %v", err)
 	}
-	if _, err := sidecar.VerifyRecordDisclosurePacket([]byte("not a packet"), &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}}); !errors.Is(err, sidecar.ErrRecordPacketUnreadable) {
+	if _, err := sidecar.VerifyRecordDisclosurePacket([]byte("not a packet"), &sidecar.RecordVerifyArgs{LogKeys: world.logKeys}); !errors.Is(err, sidecar.ErrRecordPacketUnreadable) {
 		t.Fatalf("a file that is no packet: %v", err)
 	}
 
 	if *updateRecordPackets {
 		vector, err := json.MarshalIndent(&testPacketVector{
-			Comment: "A good approval-profile packet with the log key a recipient pins: `ur record verify` passes it offline, and fails it with any byte of a note, a path, a header, a salt, a body or a decision changed (RECORD.md section 20). Made by TestRecordDiscloseApprovalPacketVerifiesOffline with -update-record-packets; every id and key is random test data.",
-			LogKey:  world.logKey,
-			Packet:  base64.StdEncoding.EncodeToString(disclosed.Packet),
+			Comment:     "A good approval-profile packet with both halves of the log key a recipient pins, its Ed25519 half and its ML-DSA-44 half (owner decision 821): `ur record verify` passes it offline, and fails it with any byte of a note, a path, a header, a salt, a body or a decision changed (RECORD.md section 20). Made by TestRecordDiscloseApprovalPacketVerifiesOffline with -update-record-packets; every id and key is random test data.",
+			LogKey:      world.logKeys[0],
+			LogMlDsaKey: world.logKeys[1],
+			Packet:      base64.StdEncoding.EncodeToString(disclosed.Packet),
 		}, "", "  ")
 		if err != nil {
 			t.Fatal(err)
@@ -297,7 +312,7 @@ func TestRecordDiscloseDecisionProfileKeepsTheRequestClosed(t *testing.T) {
 	if bytes.Contains(disclosed.Packet, []byte("set the app's address")) || bytes.Contains(disclosed.Packet, []byte("198.51.100.7")) {
 		t.Fatal("the decision profile opened the request's summary or action")
 	}
-	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
+	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
 	if !report.Ok || len(report.Entries) != 2 {
 		t.Fatalf("the decision profile's packet: %d entries, %v", len(report.Entries), testVerifyFailures(report))
 	}
@@ -359,7 +374,7 @@ func TestRecordDisclosePresenceDecisionNeedsItsRegisteredKey(t *testing.T) {
 				SidecarId: world.member.sidecarId.Bytes(), Alg: uint32(bridge.SignedKeyAlgSigning), PublicKey: identity,
 			}},
 		}
-		args := &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}}
+		args := &sidecar.RecordVerifyArgs{LogKeys: world.logKeys}
 		report := testVerifyPacket(t, testRecordMarshal(t, packet), args)
 		verified := report.Entries[0]
 		if report.Ok || verified.Approval || len(testVerifyFailures(report)) != 1 ||
@@ -490,7 +505,7 @@ func TestRecordDiscloseReceiptOnlyReaderFilesOnlyReceipts(t *testing.T) {
 	if got := len(world.entriesOf(sidecar.RecordKindDisclosure)); got != 0 {
 		t.Fatalf("a receipt-only reader filed %d disclosure entries", got)
 	}
-	if report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}}); !report.Ok {
+	if report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys}); !report.Ok {
 		t.Fatalf("the reader's packet: %v", testVerifyFailures(report))
 	}
 	// a receipt that cannot land refuses the file
@@ -536,7 +551,7 @@ func TestRecordDiscloseErasedEntryGoesAsAHeaderAlone(t *testing.T) {
 	if !disclosed.Plan.Items[0].Erased || disclosed.Plan.Items[0].Opened || bytes.Contains(disclosed.Packet, []byte("set the app's address")) {
 		t.Fatalf("an erased entry's item: %+v", disclosed.Plan.Items[0])
 	}
-	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
+	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
 	if !report.Ok || report.Entries[0].Opened {
 		t.Fatalf("an erased entry's packet: %v", testVerifyFailures(report))
 	}
@@ -602,7 +617,7 @@ func TestRecordDiscloseRunPacketCarriesTheAuthorsOpenings(t *testing.T) {
 	if !slices.Equal(kinds, want) || contentCount != 1 {
 		t.Fatalf("the run profile took %v with %d content openings", kinds, contentCount)
 	}
-	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
+	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
 	if !report.Ok {
 		t.Fatalf("the run's packet: %v", testVerifyFailures(report))
 	}
@@ -624,7 +639,7 @@ func TestRecordDiscloseRunPacketCarriesTheAuthorsOpenings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report := testVerifyPacket(t, altered, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}}); report.Ok {
+	if report := testVerifyPacket(t, altered, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys}); report.Ok {
 		t.Fatal("a packet with a content body changed verified")
 	}
 	// an opening no entry of the packet references is refused, never packed
@@ -636,9 +651,9 @@ func TestRecordDiscloseRunPacketCarriesTheAuthorsOpenings(t *testing.T) {
 	}
 }
 
-// RECORD.md section 20: a packet spanning a key rotation verifies under both log keys and fails under one. An entry
-// of the old checkpointer's cosigned batch keeps that batch's note, and one filed after the successor took over has
-// the successor's.
+// RECORD.md section 20: a packet spanning a key rotation verifies under both log keys and fails under one, and under
+// the Ed25519 or the ML-DSA-44 halves of both alone (owner decision 821). An entry of the old checkpointer's cosigned
+// batch keeps that batch's note, and one filed after the successor took over has the successor's.
 func TestRecordDisclosePacketSpansAKeyRotation(t *testing.T) {
 	witness := newTestLogWitness(t, "auditor")
 	world := newTestDiscloseWorld(t, witness)
@@ -656,30 +671,32 @@ func TestRecordDisclosePacketSpansAKeyRotation(t *testing.T) {
 	newEntry := testLogEntry(t, successorRecord)
 	// the witness does not trust the successor's key yet, so its note has no cosignature
 	testLogCheckpoint(t, world.testLogWorld, successorRecord)
-	newKey := testLogStatus(t, world.testLogWorld, successorRecord).LogKey
-	if newKey == world.logKey {
-		t.Fatal("the successor signs with the old log key")
+	newStatus := testLogStatus(t, world.testLogWorld, successorRecord)
+	newKeys := []string{newStatus.LogKey, newStatus.LogMlDsaKey}
+	if newKeys[0] == world.logKeys[0] || newKeys[1] == world.logKeys[1] {
+		t.Fatal("the successor signs with a half of the old log key")
 	}
+	allKeys := append(slices.Clone(world.logKeys), newKeys...)
 	disclosed, err := successorRecord.Disclosure().Disclose(t.Context(), &sidecar.RecordDiscloseArgs{
 		LogId: world.teamRecordId, EntryIds: []sidecar.Id{oldEntry.EntryId, newEntry.EntryId}, Confirmed: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	both := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey, newKey}})
+	both := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: allKeys})
 	if !both.Ok || len(both.Checkpoints) != 2 {
 		t.Fatalf("under both keys, %d notes: %v", len(both.Checkpoints), testVerifyFailures(both))
 	}
-	for _, keys := range [][]string{{world.logKey}, {newKey}} {
+	for _, keys := range [][]string{world.logKeys, newKeys, {world.logKeys[0], newKeys[0]}, {world.logKeys[1], newKeys[1]}} {
 		if report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: keys}); report.Ok {
-			t.Fatalf("a packet spanning the rotation verified under one key")
+			t.Fatalf("a packet spanning the rotation verified under %d of its keys' halves", len(keys))
 		}
 	}
 	// the old note carries the witness's cosignature, with its time; the successor's has none yet, so asking for
 	// the witness on every note fails and says which
 	witnessKey := witness.args().Vkey
 	cosigned := 0
-	quorum := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey, newKey}, WitnessKeys: []string{witnessKey}})
+	quorum := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: allKeys, WitnessKeys: []string{witnessKey}})
 	for _, checkpoint := range quorum.Checkpoints {
 		if len(checkpoint.Cosigned) == 1 && checkpoint.Cosigned[0].Name == "auditor" && 0 < checkpoint.Cosigned[0].TimeSeconds {
 			cosigned += 1
