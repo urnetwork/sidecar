@@ -1,0 +1,259 @@
+// Private orchestration of a single streaming attempt. No route, retry, credentials or charge wire.
+// Every ambiguous handoff leaves the durable operation for its recovery owner (§9.7).
+package computeservice
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"io"
+	"slices"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Only an independently authenticated terminal record can release a dispatched request or establish
+// what was billed. An unknown usage lookup is never evidence of non-execution. A finished record
+// binds provider billing, token counts and the exact admitted operation, including its lookup id.
+type computeTeeRecord struct {
+	operation computeTeeOperation
+	unserved  bool
+	usage     ComputeUsage
+	billing   computeUsdcRequestUsage
+}
+
+// A durable decision. A release before account admission has no account hold to drop.
+type computeTeeOutcome struct {
+	release       bool
+	accountHeld   bool
+	usage         ComputeUsage
+	units         computeUsdcUnits
+	chargeNanoUsd int64
+}
+
+// The internal result available to the future broker-owned usage encoder after both ledgers confirm.
+type computeTeeCharge struct {
+	opKey         sidecar.Id
+	usage         ComputeUsage
+	chargeNanoUsd int64
+}
+
+// The caller's authenticated selection must match the existing nine-field header. Informational
+// token maxima can never reduce a hold. Only the streaming codec has a bounded relay here.
+func (self computeTeeRequest) matches(header *protocol.ComputeInferHeader) bool {
+	return header != nil && header.Stream && header.Model == self.model && header.CatalogVersion == self.catalogVersion &&
+		bytes.Equal(header.RequestId, self.requestId[:]) &&
+		((self.agentId == (sidecar.Id{}) && len(header.AgentId) == 0) ||
+			(self.agentId != (sidecar.Id{}) && bytes.Equal(header.AgentId, self.agentId[:])))
+}
+
+// Accept only the very grant checked inside the transaction. A confirmed hold without a working
+// pre-send lookup can be released locally, but can never authorize an invoke.
+func (self *computeTeeBroker) consume(ctx context.Context, pick computeTeePick) (computeTeeOperation, error) {
+	var empty computeTeeOperation
+	hold, err := pick.terms.hold()
+	if err != nil || hold <= 0 {
+		return empty, errComputeTeeRefused
+	}
+	var locked computeTeeGrant
+	op, err := self.operations.consumeAndHold(ctx, pick, hold, func(grant computeTeeGrant, now time.Time) bool {
+		if ctx.Err() != nil || !pick.valid(grant, now) {
+			return false
+		}
+		locked = grant
+		return true
+	})
+	if err != nil || locked == (computeTeeGrant{}) || op.grant != locked || op.opKey == (sidecar.Id{}) || op.holdNanoUsd != hold {
+		// Never release an operation the store failed to identify as this invocation's fresh claim.
+		return empty, errComputeTeePending
+	}
+	if !computePrepareTokenValid(op.lookupId, self.settings.IdMaxByteCount) || !pick.valid(locked, self.now()) ||
+		ctx.Err() != nil || self.authority.canRecover(ctx, op) != nil {
+		return empty, self.beforeSend(ctx, op, false)
+	}
+	return op, nil
+}
+
+// A failure here precedes any possible provider execution. Allow bounded cleanup even when the
+// device canceled. An unresolved account or ledger write remains visible for reconciliation.
+func (self *computeTeeBroker) beforeSend(ctx context.Context, op computeTeeOperation, accountHeld bool) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.SettleTimeout)
+	defer cancel()
+	if self.release(ctx, op, accountHeld) != nil {
+		return errComputeTeePending
+	}
+	return errComputeTeeRefused
+}
+
+// Persist the release decision before touching either balance. A conflicting terminal decision,
+// lost acknowledgment or missing reservation requires reconciliation.
+func (self *computeTeeBroker) release(ctx context.Context, op computeTeeOperation, accountHeld bool) error {
+	outcome := computeTeeOutcome{release: true, accountHeld: accountHeld}
+	finished, err := self.operations.record(ctx, op, outcome)
+	if err != nil {
+		return errComputeTeePending
+	}
+	if finished {
+		return nil
+	}
+	if (accountHeld && self.account.release(ctx, op.opKey) != nil) ||
+		self.operations.finish(ctx, op, outcome) != nil {
+		return errComputeTeePending
+	}
+	return nil
+}
+
+// The relay must observe a real EOF. At the exact bound, probe one byte without ever forwarding
+// the excess byte or fabricating EOF for a prefix of the provider's response.
+type computeTeeAnswer struct {
+	io.ReadCloser
+	remaining int64
+	read      bool
+}
+
+// Count the complete answer as well as bounding each frame independently.
+func (self *computeTeeAnswer) Read(p []byte) (int, error) {
+	if self.remaining == 0 && len(p) != 0 {
+		var extra [1]byte
+		n, err := self.ReadCloser.Read(extra[:])
+		if n != 0 {
+			return 0, errComputeTeePending
+		}
+		return 0, err
+	}
+	n, err := self.ReadCloser.Read(p[:min(int64(len(p)), self.remaining)])
+	self.remaining -= int64(n)
+	self.read = self.read || n > 0
+	return n, err
+}
+
+// The sole dispatch point. The account gate and customer hold must both succeed. No alternative
+// provider is ever consulted. After handoff even a transport error can mean the call ran.
+func (self *computeTeeBroker) invoke(ctx context.Context, request computeTeeRequest, header *protocol.ComputeInferHeader,
+	envelope []byte, stream *ComputeStream) (*computeTeeCharge, error) {
+	if !self.ready() || !request.matches(header) || len(envelope) == 0 || len(envelope) > self.settings.EnvelopeMaxByteCount ||
+		!computePrepareTokenValid(header.InstanceId, self.settings.Instances.InstanceIdMaxByteCount) ||
+		!computePrepareTokenValid(header.E2ENonce, self.settings.Instances.NonceMaxByteCount) ||
+		stream == nil || stream.request == nil || stream.request.writer == nil {
+		return nil, errComputeTeeRefused
+	}
+	if _, ok := stream.request.writer.ResponseWriter.(*computeInferWriter); !ok {
+		return nil, errComputeTeeRefused
+	}
+	ctx, cancel := context.WithTimeout(ctx, self.settings.InvokeTimeout)
+	defer cancel()
+	call := ComputeInvoke{InstanceId: header.InstanceId, E2eNonce: header.E2ENonce,
+		Envelope: slices.Clone(envelope), Stream: true}
+	terms, ok := self.authorized(ctx, request)
+	if !ok {
+		return nil, errComputeTeeRefused
+	}
+	call.ModelId = terms.route.modelId
+	pick := computeTeePick{terms: terms, instance: call.InstanceId, nonceHash: sha256.Sum256([]byte(call.E2eNonce))}
+	op, err := self.consume(ctx, pick)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil || !pick.valid(op.grant, self.now()) {
+		return nil, self.beforeSend(ctx, op, false)
+	}
+	if refused := self.account.admit(ctx, op.opKey, terms.reserveUnits); refused != nil {
+		if refused.Code != ComputeRefusalCapacity {
+			return nil, errComputeTeePending
+		}
+		return nil, self.beforeSend(ctx, op, false)
+	}
+	if self.operations.beginDispatch(ctx, op) != nil {
+		return nil, errComputeTeePending
+	}
+	deadline := self.sendUntil(ctx, terms, op.grant.expires)
+	if deadline.IsZero() || !pick.valid(op.grant, self.now()) || stream.request.Ctx.Err() != nil {
+		return nil, self.beforeSend(ctx, op, true)
+	}
+	select {
+	case <-stream.closed:
+		return nil, self.beforeSend(ctx, op, true)
+	case <-stream.Done():
+		return nil, self.beforeSend(ctx, op, true)
+	case <-ctx.Done():
+		return nil, self.beforeSend(ctx, op, true)
+	default:
+	}
+	reply, err := self.adapter.invoke(ctx, terms.route, deadline, call)
+	if err != nil || reply == nil || reply.Body == nil || !computePrepareTokenValid(reply.RequestId, self.settings.IdMaxByteCount) {
+		if reply != nil && reply.Body != nil {
+			reply.Body.Close()
+		}
+		return nil, errComputeTeePending
+	}
+	answer := &computeTeeAnswer{ReadCloser: reply.Body, remaining: self.settings.AnswerMaxByteCount}
+	if relayComputeInferBody(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount) != nil || !answer.read {
+		return nil, errComputeTeePending
+	}
+	return self.settle(ctx, op, reply.RequestId)
+}
+
+// Source the actual charge only from the authenticated lookup. The stream's request id is an
+// additional cross-check, never the recovery authority. Reconciliation may have no reply id.
+// The ledger compares the entire operation to its committed admission before recording a decision.
+func (self *computeTeeBroker) settle(ctx context.Context, op computeTeeOperation, replyId string) (*computeTeeCharge, error) {
+	if !self.ready() || ctx.Err() != nil || op.opKey == (sidecar.Id{}) ||
+		!computePrepareTokenValid(op.lookupId, self.settings.IdMaxByteCount) {
+		return nil, errComputeTeePending
+	}
+	ctx, cancel := context.WithTimeout(ctx, self.settings.SettleTimeout)
+	defer cancel()
+	terms := op.grant.pick.terms
+	hold, err := terms.hold()
+	if err != nil || hold <= 0 || hold != op.holdNanoUsd || terms.account != self.account.account() {
+		return nil, errComputeTeePending
+	}
+	record, err := self.authority.authenticate(ctx, op)
+	if err != nil || ctx.Err() != nil || record.operation != op {
+		return nil, errComputeTeePending
+	}
+	if record.unserved {
+		if replyId != "" || record.usage != (ComputeUsage{}) || record.billing != (computeUsdcRequestUsage{}) ||
+			self.release(ctx, op, true) != nil {
+			return nil, errComputeTeePending
+		}
+		return nil, errComputeTeeUnserved
+	}
+	usage := record.usage
+	if usage.State != ComputeUsageFinished || usage.ModelId != terms.route.modelId ||
+		!computePrepareTokenValid(usage.RequestId, self.settings.IdMaxByteCount) ||
+		(replyId != "" && usage.RequestId != replyId) || usage.InputTokens > uint64(terms.contextWindow) ||
+		usage.OutputTokens > uint64(terms.maxOutput) || usage.CachedInputTokens > usage.InputTokens ||
+		usage.ReasoningTokens > usage.OutputTokens {
+		return nil, errComputeTeePending
+	}
+	charge, err := computeDirectUsageCharge(&usage, &protocol.InferCatalogModel{
+		InputNanoUsdPerMillion:       terms.inputPrice,
+		CachedInputNanoUsdPerMillion: terms.cachedPrice,
+		OutputNanoUsdPerMillion:      terms.outputPrice,
+	})
+	if err != nil || charge < 0 || charge > hold {
+		return nil, errComputeTeePending
+	}
+	units, err := self.authority.priceUnits(ctx, terms, usage)
+	key := computeUsdcRequestRef{account: terms.account, railId: terms.billingScope,
+		requestId: op.opKey, providerRequestId: usage.RequestId}
+	if err != nil || units < 0 || units > terms.reserveUnits || ctx.Err() != nil ||
+		record.billing != (computeUsdcRequestUsage{key: key, state: ComputeUsageFinished, units: units}) {
+		return nil, errComputeTeePending
+	}
+	outcome := computeTeeOutcome{accountHeld: true, usage: usage, units: units, chargeNanoUsd: charge}
+	finished, err := self.operations.record(ctx, op, outcome)
+	if err != nil {
+		return nil, errComputeTeePending
+	}
+	if !finished {
+		result, err := self.account.settle(ctx, computeUsdcRequestCharge{key: key, units: units}, &record.billing)
+		if err != nil || result != computeUsdcReconcileMatched || self.operations.finish(ctx, op, outcome) != nil {
+			return nil, errComputeTeePending
+		}
+	}
+	return &computeTeeCharge{opKey: op.opKey, usage: usage, chargeNanoUsd: charge}, nil
+}
