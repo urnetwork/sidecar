@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -52,6 +53,8 @@ var (
 type cloudBootMetadataInvite struct {
 	credential      *sidecar.SidecarEnrollCredential
 	holderSidecarId *sidecar.Id
+	// A partial write or an uncertain close must never cause a second boot line.
+	consoleClaimed atomic.Bool
 }
 
 // Bounds on the full exchange and the two values it can return.
