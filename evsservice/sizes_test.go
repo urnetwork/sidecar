@@ -57,10 +57,8 @@ func TestLogPageHoldsSixtyFourStatementsAtTheirBound(t *testing.T) {
 	}
 }
 
-// TestLogReplyAtItsBoundsFitsTheClient: GET .../log's answer of LogReplyStatementCount statements (§11.9's 1,000),
-// each at StatementMaxByteCount and every number at its widest, is within the client's EvsSettings.ReplyMaxByteCount,
-// which a reader holds every answer but a read stream to (evs_http.go), so no page evs serves is refused: 4,351,011 B,
-// past the 4 MiB that held 1,000 statements of 1 KiB.
+// A full GET .../log page with the widest version numbers exceeds the buffered reply limit. Only the
+// streaming reader takes that many bytes on the wire. The catch-up limit stays at §11.9's 4 MiB.
 func TestLogReplyAtItsBoundsFitsTheClient(t *testing.T) {
 	format := sidecar.DefaultEvsFormatSettings()
 	reply := &protocol.EvsLogReply{NextVersion: math.MaxUint64}
@@ -68,8 +66,12 @@ func TestLogReplyAtItsBoundsFitsTheClient(t *testing.T) {
 		reply.Statements = append(reply.Statements, &protocol.EvsReadStatement{Version: math.MaxUint64, Statement: make([]byte, format.StatementMaxByteCount)})
 	}
 	size := int64(proto.Size(reply))
-	if maxByteCount := sidecar.DefaultEvsSettings().ReplyMaxByteCount; maxByteCount < size {
-		t.Errorf("a log answer of %d statements of %d B is %d B, past the client's %d", len(reply.Statements), format.StatementMaxByteCount, size, maxByteCount)
+	client := sidecar.DefaultEvsSettings()
+	if len(reply.GetStatements()) != 1000 || size != 4351011 || size > client.LogReplyMaxByteCount {
+		t.Errorf("a log answer of %d statements of %d B is %d B, stream limit %d", len(reply.Statements), format.StatementMaxByteCount, size, client.LogReplyMaxByteCount)
+	}
+	if client.ReplyMaxByteCount != 4*1024*1024 || client.CatchUpByteCount != 4*1024*1024 {
+		t.Errorf("buffered reply limit %d, catch-up allowance %d", client.ReplyMaxByteCount, client.CatchUpByteCount)
 	}
 	t.Logf("a log answer of %d statements of %d B: %d B", len(reply.Statements), format.StatementMaxByteCount, size)
 }
@@ -170,9 +172,23 @@ func TestDoubleSignatureWritesAgainstSection19s9(t *testing.T) {
 		}
 		t.Logf("%s: +%.2f KiB a push, %.1f to %.2f KiB; §19.9's %.2f DWPD, %.3f by this count, to %.3f", figure.name, kib, figure.kib, figure.kib+kib, figure.dwpd, testDwpd(figure.pushesPerSecond, figure.kib), dwpd)
 	}
-	// D-TEST-11's gate: <= 43 KiB a push per drive at 2x year one, 0.8 DWPD at 400 pushes/s
-	gate := 43 + added(fourKiB, 1)
-	t.Logf("D-TEST-11 at 2x year one: %.2f KiB a push on 4 KiB blocks, %.3f DWPD; %.2f KiB on 1 KiB blocks, %.3f DWPD", gate, testDwpd(400, gate), 33+added(oneKiB, 1), testDwpd(400, 33+added(oneKiB, 1)))
+	// At twice year one the 4 KiB estimate exceeds both D-TEST-11 limits. The 1 KiB estimate fits.
+	// These are projections. The PM9A3 run still has to measure drive bytes, IOPS and refused pushes.
+	for _, estimate := range []struct {
+		table *PriceTable
+		base  float64
+		fits  bool
+	}{
+		{table: fourKiB, base: 43, fits: false},
+		{table: oneKiB, base: 33, fits: true},
+	} {
+		kib := estimate.base + added(estimate.table, 1)
+		dwpd := testDwpd(400, kib)
+		if (kib <= 43) != estimate.fits || (dwpd <= 0.8) != estimate.fits {
+			t.Errorf("D-TEST-11 estimate for %d B blocks at 400 pushes/s is %.3f KiB per push and %.4f DWPD, expected each limit to fit = %t", estimate.table.BlockByteCount, kib, dwpd, estimate.fits)
+		}
+		t.Logf("D-TEST-11 estimate for %d B blocks at 400 pushes/s is %.3f KiB per push and %.4f DWPD", estimate.table.BlockByteCount, kib, dwpd)
+	}
 	// evs's admission prices a page at its bound (push_commit.go's cost): its share a push, against format 1's 70 KiB
 	t.Logf("admission's page share a push on 4 KiB blocks: %.2f KiB at %d B, %.2f at 70 KiB", create(fourKiB, format.LogPageMaxByteCount)/EvsLogPageVersionCount, format.LogPageMaxByteCount, create(fourKiB, 70*1024)/EvsLogPageVersionCount)
 }

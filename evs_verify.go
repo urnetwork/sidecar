@@ -55,9 +55,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
-	"strconv"
 
 	"google.golang.org/protobuf/proto"
 
@@ -1009,27 +1007,17 @@ func evsSignerOf(statementBytes []byte) *Id {
 func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentByteCount int64) ([]*protocol.EvsReadStatement, bool, error) {
 	statements := []*protocol.EvsReadStatement{}
 	since := read.FromVersion + 1
+	remaining := self.client.settings.CatchUpByteCount - spentByteCount
 	for {
-		reply := &protocol.EvsLogReply{}
-		err := self.client.http.callMessage(ctx, &evsCall{
-			route:  "GET /evs/v1/repos/{repo_id}/log",
-			method: http.MethodGet,
-			path: "/evs/v1/repos/" + evsUrlId(read.RepoId) + "/log?ref=" + evsUrlId(read.RefId) +
-				"&since=" + strconv.FormatUint(since, 10),
-			repoId: read.RepoId,
-			role:   evsScopeRead,
-			retry:  true,
-		}, reply)
-		if err != nil {
-			return nil, false, err
+		if remaining <= 0 {
+			return nil, true, nil
 		}
-		for _, statement := range reply.GetStatements() {
-			spentByteCount += int64(len(statement.GetStatement()))
-			if self.client.settings.CatchUpByteCount < spentByteCount {
-				return nil, true, nil
-			}
-			statements = append(statements, statement)
+		limits := evsLogPageLimits{through: read.Head.GetVersion(), remaining: &remaining}
+		reply, gap, err := self.client.http.logPage(ctx, read.RepoId, read.RefId, since, limits)
+		if err != nil || gap {
+			return nil, gap, err
 		}
+		statements = append(statements, reply.GetStatements()...)
 		next := reply.GetNextVersion()
 		if next == 0 || len(reply.GetStatements()) == 0 {
 			break

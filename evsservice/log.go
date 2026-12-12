@@ -1,6 +1,6 @@
-// GET /evs/v1/repos/<id>/log?ref=&since= (§11.9; EVS1-M2-14): the ref's statements from version since, at most 1,000
-// an answer, with next_version naming where the next page starts, 0 once the answer reaches the head. Versions the
-// window holds come from the records at their entries' places, older ones from their log pages (log/<repo>/<ref>/<n>,
+// GET /evs/v1/repos/<id>/log?ref=&since=&limit= (§11.9; EVS1-M2-14) gives up to 1,000 statements from since.
+// A client may request a smaller limit. next_version names the next page and is zero at the head. Versions in the
+// window come from the records at their entries' places, older ones from their log pages (log/<repo>/<ref>/<n>,
 // which never change, so each is read once a process), and nothing is served above the head read for the answer,
 // from the cache where §11.9's cache row allows it, since every version below a head is settled.
 
@@ -14,11 +14,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// §11.9's log row: at most 1,000 statements a page.
-const evsLogReplyMaxStatementCount = 1000
-
 // See the file header.
 func (self *EvsEngine) serveLog(request *EvsRequest) {
+	evsLogReplyMaxStatementCount := uint64(sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount)
 	query := request.Http.URL.Query()
 	refId, err := parseEvsHexId(query.Get("ref"))
 	if err != nil {
@@ -29,6 +27,15 @@ func (self *EvsEngine) serveLog(request *EvsRequest) {
 	if err != nil || since == 0 {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
+	}
+	limit := uint64(self.settings.LogReplyStatementCount)
+	if query.Has("limit") {
+		count, err := strconv.ParseUint(query.Get("limit"), 10, 64)
+		if err != nil || count == 0 || evsLogReplyMaxStatementCount < count {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+		limit = min(limit, count)
 	}
 	request.NoteRefIds(refId)
 	ctx := request.Ctx
@@ -44,8 +51,8 @@ func (self *EvsEngine) serveLog(request *EvsRequest) {
 		return
 	}
 	pushes := newReadPushes(self, ctx, cluster, request.RepoId, refId, head.Head)
-	last := min(head.Version(), since+uint64(self.settings.LogReplyStatementCount)-1)
-	for version := since; version <= last; version += 1 {
+	last := since + min(head.Version()-since, limit-1)
+	for version := since; ; version += 1 {
 		push, err := pushes.at(version)
 		if err != nil {
 			if errors.Is(err, ErrEvsStatementMismatch) || errors.Is(err, sidecar.ErrEvsPushInvalid) {
@@ -56,6 +63,9 @@ func (self *EvsEngine) serveLog(request *EvsRequest) {
 			return
 		}
 		reply.Statements = append(reply.Statements, &protocol.EvsReadStatement{Version: version, Statement: push.statement.Bytes})
+		if version == last {
+			break
+		}
 	}
 	if last < head.Version() {
 		reply.NextVersion = last + 1

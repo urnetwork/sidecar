@@ -28,11 +28,14 @@ type EvsSettings struct {
 	ReadRetryMaxWait time.Duration
 	// The wait before a retry when evs names none: 1 s.
 	ReadRetryWait time.Duration
-	// The most one answer that is not a read stream may hold: 5 MiB, past every reply §11.20 gives. The largest is
-	// GET .../log's page of at most 1,000 statements (§11.9), each at most StatementMaxByteCount's 4,334 B under the
-	// identity key's double signature (owner decision 821): 4,351,011 B with every number at its widest, past the
-	// 4 MiB that held 1,000 statements of 1 KiB (evsservice's TestLogReplyAtItsBoundsFitsTheClient).
+	// The most one buffered reply may hold, 4 MiB. Read frames and log pages stream separately.
 	ReplyMaxByteCount int64
+	// Wire limit for a streamed GET .../log answer, 5 MiB. At 1,000 statements of 4,334 B with the widest
+	// version numbers a page takes 4,351,011 B. The catch-up allowance below applies as each statement arrives.
+	LogReplyMaxByteCount int64
+	// Ask for 128 statements at a time so even the widest answer fits in 544 KiB. A peer ignoring the
+	// optional limit can still send the full 1,000. Positive and capped at the protocol maximum.
+	LogRequestStatementCount int
 	// The most statements and proofs a head reader fetches to catch up from its pin (§11.9's budget): 4 MiB, a
 	// phone's, which a desktop that replays keeps. Further behind, it re-pins at the head and marks the gap.
 	CatchUpByteCount int64
@@ -376,7 +379,9 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadRetryCount:           3,
 		ReadRetryMaxWait:         30 * time.Second,
 		ReadRetryWait:            1 * time.Second,
-		ReplyMaxByteCount:        5 * 1024 * 1024,
+		ReplyMaxByteCount:        4 * 1024 * 1024,
+		LogReplyMaxByteCount:     5 * 1024 * 1024,
+		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
 		HeadReadRecordCount:      16384,
 		DeltaBaseMemoryByteCount: 1024 * 1024,

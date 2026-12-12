@@ -66,7 +66,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1578,35 +1577,21 @@ func (self *evsSubscriber) owedChanges(ctx context.Context, key evsRefKey, mark 
 // pass §11.9's catch-up budget first, CatchUpByteCount, past which nothing more is read.
 func (self *evsSubscriber) walkLog(ctx context.Context, key evsRefKey, version uint64, chain [sha256.Size]byte, throughVersion uint64) ([]*EvsVerifiedStatement, bool, error) {
 	statements := []*protocol.EvsReadStatement{}
-	byteCount := int64(0)
+	remaining := self.client.settings.CatchUpByteCount
 	for since := version + 1; since <= throughVersion; {
-		reply := &protocol.EvsLogReply{}
-		err := self.client.http.callMessage(ctx, &evsCall{
-			route:  "GET /evs/v1/repos/{repo_id}/log",
-			method: http.MethodGet,
-			path: "/evs/v1/repos/" + evsUrlId(key.repoId) + "/log?ref=" + evsUrlId(key.refId) +
-				"&since=" + strconv.FormatUint(since, 10),
-			repoId: key.repoId,
-			role:   evsScopeRead,
-			retry:  true,
-		}, reply)
-		if err != nil {
-			return nil, false, err
+		if remaining <= 0 {
+			return nil, true, nil
+		}
+		limits := evsLogPageLimits{through: throughVersion, remaining: &remaining}
+		reply, gap, err := self.client.http.logPage(ctx, key.repoId, key.refId, since, limits)
+		if err != nil || gap {
+			return nil, gap, err
 		}
 		page := reply.GetStatements()
 		if len(page) == 0 {
 			break
 		}
-		for _, statement := range page {
-			if throughVersion < statement.GetVersion() {
-				break
-			}
-			byteCount += int64(len(statement.GetStatement()))
-			if self.client.settings.CatchUpByteCount < byteCount {
-				return nil, true, nil
-			}
-			statements = append(statements, statement)
-		}
+		statements = append(statements, page...)
 		last := page[len(page)-1].GetVersion()
 		if throughVersion <= last {
 			break
