@@ -89,8 +89,9 @@ func testInviteVectorBytes(start byte, count int) []byte {
 }
 
 // The fragment's vector, computed apart from this code: version 1, genesis_sha256 0x01..0x20, the pin (7, 0x21..0x40),
-// the inviter 0x41..0x50 and its key's hash, the join secret 0x71..0x90, 153 B whatever the key's size. The keys are a
-// double key's 1,984 bytes of 0xa1 and a seam key's 32 bytes 0x21..0x40: only their hashes enter.
+// the inviter 0x41..0x50 and its key's hash, the join secret 0x71..0x90, 153 B. The key is a double key's 1,984 bytes
+// of 0xa1: only its hash enters. A key of an Ed25519 key's 32 bytes, as identity keys were before they switched (owner
+// decision 821), is refused.
 func TestMemberInviteFragmentVector(t *testing.T) {
 	for _, vector := range []struct {
 		name string
@@ -101,11 +102,6 @@ func TestMemberInviteFragmentVector(t *testing.T) {
 			name: "a double key",
 			key:  bytes.Repeat([]byte{0xa1}, bridge.SigningPublicKeySize),
 			text: "AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gAAAAAAAAAAchIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1AwZARXXB2qII6VTaXasdqsfrWFMZIUX6QO_AI4APDI0nFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-Q",
-		},
-		{
-			name: "a seam key",
-			key:  testInviteVectorBytes(0x21, 32),
-			text: "AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gAAAAAAAAAAchIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1Ce4Q_5y0matZ3eJ9V-9AR4PJ9OA3d3BZTVXaOW2hyaI3Fyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo-Q",
 		},
 	} {
 		inviterSidecarId, err := IdFromBytes(testInviteVectorBytes(0x41, 16))
@@ -144,10 +140,12 @@ func TestMemberInviteFragmentVector(t *testing.T) {
 			t.Errorf("%s: the vector parsed to %v", vector.name, parsed)
 		}
 	}
-	// a key of neither length is refused, as is a hash of another width at encoding
-	if _, err := NewMemberInviteFragment(testInviteVectorBytes(0x01, 32), &bridge.AuthPin{Version: 7, Chain: testInviteVectorBytes(0x21, 32)},
-		NewId(), bytes.Repeat([]byte{0xa1}, 33)); !errors.Is(err, ErrMemberInviteMalformed) {
-		t.Errorf("a 33-byte key: %v", err)
+	// a key of another length is refused, an Ed25519 key's among them, as is a hash of another width at encoding
+	for _, byteCount := range []int{32, 33, bridge.SigningPublicKeySize - 1} {
+		if _, err := NewMemberInviteFragment(testInviteVectorBytes(0x01, 32), &bridge.AuthPin{Version: 7, Chain: testInviteVectorBytes(0x21, 32)},
+			NewId(), bytes.Repeat([]byte{0xa1}, byteCount)); !errors.Is(err, ErrMemberInviteMalformed) {
+			t.Errorf("a %d-byte key: %v", byteCount, err)
+		}
 	}
 	short := &MemberInviteFragment{GenesisSha256: testInviteVectorBytes(0x01, 32), PinVersion: 7, PinChain: testInviteVectorBytes(0x21, 32),
 		InviterSidecarId: NewId(), InviterIdentityKeySha256: testInviteVectorBytes(0x51, 31), JoinSecret: testInviteVectorBytes(0x71, 32)}
@@ -158,7 +156,7 @@ func TestMemberInviteFragmentVector(t *testing.T) {
 
 // The join MAC's vectors, computed apart from this code: HMAC-SHA256 under the join secret 0x71..0x90 over the domain,
 // 0x00, network_id 0xa0.., invite_id 0xb0.., sidecar_id 0xc0.., the identity key's hash and member_id 0xd0..; the
-// keys a double key's 1,984 bytes of 0xa2 and a seam key's 32 bytes 0x21..0x40.
+// key a double key's 1,984 bytes of 0xa2. A key of an Ed25519 key's 32 bytes gets no MAC.
 func TestMemberInviteJoinMacVectors(t *testing.T) {
 	idOf := func(start byte) Id {
 		id, err := IdFromBytes(testInviteVectorBytes(start, 16))
@@ -174,7 +172,6 @@ func TestMemberInviteJoinMacVectors(t *testing.T) {
 		mac  string
 	}{
 		{name: "a double key", key: bytes.Repeat([]byte{0xa2}, bridge.SigningPublicKeySize), mac: "a153d6149410e5038d246e3aca892a49ef424f88ca3ad2f8146e18ffa16b0212"},
-		{name: "a seam key", key: testInviteVectorBytes(0x21, 32), mac: "3da6f22b549b92f20e5c2db299787a1d7aa5e53e9321bcd9be954178dbceea33"},
 	} {
 		join := &MemberInviteJoin{NetworkId: idOf(0xa0), InviteId: idOf(0xb0), SidecarId: idOf(0xc0), IdentityPublicKey: vector.key, MemberId: idOf(0xd0)}
 		mac, err := fragment.JoinMac(join)
@@ -195,9 +192,11 @@ func TestMemberInviteJoinMacVectors(t *testing.T) {
 			t.Errorf("%s: another key's last byte: %v", vector.name, err)
 		}
 	}
-	join := &MemberInviteJoin{NetworkId: idOf(0xa0), InviteId: idOf(0xb0), SidecarId: idOf(0xc0), IdentityPublicKey: bytes.Repeat([]byte{0xa2}, 33), MemberId: idOf(0xd0)}
-	if _, err := fragment.JoinMac(join); !errors.Is(err, ErrMemberInviteJoinRefused) {
-		t.Errorf("a 33-byte key: %v", err)
+	for _, byteCount := range []int{32, 33} {
+		join := &MemberInviteJoin{NetworkId: idOf(0xa0), InviteId: idOf(0xb0), SidecarId: idOf(0xc0), IdentityPublicKey: bytes.Repeat([]byte{0xa2}, byteCount), MemberId: idOf(0xd0)}
+		if _, err := fragment.JoinMac(join); !errors.Is(err, ErrMemberInviteJoinRefused) {
+			t.Errorf("a %d-byte key: %v", byteCount, err)
+		}
 	}
 }
 

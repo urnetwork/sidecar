@@ -402,9 +402,9 @@ func TestBudgetRaiseGateNeedsTheVerifiedState(t *testing.T) {
 	}
 }
 
-// The device's identity key from its seed, through the signing seam.
+// The device's identity key from its seed, through the signing seam: the double key, its signatures deterministic.
 func testBudgetRaiseSigningKey(seed []byte) *bridge.SigningSeamKey {
-	key, err := bridge.SigningKeyFromSeed(seed)
+	key, err := bridge.TestSigningKeyFromSeed(seed)
 	if err != nil {
 		panic(err)
 	}

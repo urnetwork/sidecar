@@ -203,7 +203,7 @@ func (self *testRecordDevice) openWith(witness sidecar.RecordLogWitness) *sideca
 	self.t.Helper()
 	record, err := sidecar.OpenSidecarRecord(self.t.Context(), &sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
-		IdentityPublicKey: self.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(self.key),
 		Store:             self.store,
 		Sign:              self.sign,
 		Spool:             self.spool,

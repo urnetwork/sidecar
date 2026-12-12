@@ -381,6 +381,7 @@ sidecar_stats.go
 sidecar_status.go
 sidecar_types.go
 sidecar_yield.go
+signing_keys.go
 smtp_proof.go
 smtp_settings.go
 socket_key_ring.go

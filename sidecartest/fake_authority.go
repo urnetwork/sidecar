@@ -315,7 +315,7 @@ func (self *FakeAuthority) AdmitSidecar(admission *FakeAuthorityAdmission) uint6
 		Capabilities:      admission.Capabilities,
 		NotAfter:          admission.NotAfter,
 		IdentityKeySha256: fakeAuthorityKeyHash(admission.IdentityPublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		Ephemeral:         admission.Ephemeral,
 		LiveSince:         at,
 	}

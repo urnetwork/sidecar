@@ -2,9 +2,9 @@
 // ML-DSA-65, and a signature that is both, each over the same signed bytes. Both must verify: a half missing, short,
 // long or wrong refuses the whole, so neither half ever stands alone.
 //
-// It stands beside SignedKeyAlgEd25519, and each kind of key moves to it as its switch track lands
-// (SIGNATURES-821.md §2). New code signs and checks only through these functions, never through crypto/ed25519 or
-// crypto/mldsa itself.
+// Each kind of key decision 821 names moved to it as its switch track landed (SIGNATURES-821.md §2), the identity key
+// last, which took the signing seam's names with it (signing_seam.go). New code signs and checks only through these
+// functions, never through crypto/ed25519 or crypto/mldsa itself.
 
 package bridge
 
@@ -82,6 +82,24 @@ func NewSigningKey(seed []byte) (*SigningKey, error) {
 // 1,984 B: the Ed25519 key || the ML-DSA-65 key. A copy.
 func (key *SigningKey) PublicKey() []byte {
 	return bytes.Clone(key.publicKey)
+}
+
+// The byte strings a leak of the key of seed would show, for a secret matcher (I-7): the seed itself, the Ed25519
+// half's seed and its 64-byte private key, and the ML-DSA-65 half's seed. Copies, which the caller clears.
+func SigningKeySecretForms(seed []byte) ([][]byte, error) {
+	if len(seed) != SigningKeySeedSize {
+		return nil, fmt.Errorf("%w: %d bytes", ErrSigningKeySeed, len(seed))
+	}
+	ed25519Seed, err := hkdf.Key(sha256.New, seed, nil, signingEd25519Info, ed25519.SeedSize)
+	if err != nil {
+		return nil, err
+	}
+	mlDsaSeed, err := hkdf.Key(sha256.New, seed, nil, signingMlDsa65Info, mldsa.PrivateKeySize)
+	if err != nil {
+		clear(ed25519Seed)
+		return nil, err
+	}
+	return [][]byte{bytes.Clone(seed), ed25519Seed, []byte(ed25519.NewKeyFromSeed(ed25519Seed)), mlDsaSeed}, nil
 }
 
 // SHA-256("urnetwork-sidecar-v1/signing-key" || 0x00 || publicKey), 32 B. It hashes whatever it is given; a caller

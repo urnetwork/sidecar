@@ -452,7 +452,7 @@ func TestCallRunsHelloAgainWhenThePeerForgot(t *testing.T) {
 	if len(requests) != 2 || requests[0].RequestId != requests[1].RequestId || runCount.Load() != 1 {
 		t.Errorf("%d sends, %d runs", len(requests), runCount.Load())
 	}
-	if hellos := testSentOfType(a, protocol.MessageType_HELLO); len(hellos) != 2 {
+	if hellos := testSentMessages(a.sent(), protocol.MessageType_HELLO); len(hellos) != 2 {
 		t.Errorf("%d Hellos", len(hellos))
 	}
 }
@@ -483,7 +483,7 @@ func TestCallAnsweredAfterItsHelloEndedRunsHelloAgain(t *testing.T) {
 	if err := caller.subprotocol.EnsureHello(t.Context(), Id(callee.clientId)); err != nil {
 		t.Fatal(err)
 	}
-	earlierHello := testFirstSent(caller.sent(), protocol.MessageType_HELLO)
+	earlierHello := testFirstSentMessage(caller.sent(), protocol.MessageType_HELLO)
 	restarted := testRestartRpcSide(pair, callee, calleeIdentity)
 	runCount := testEchoHandler(t, restarted, &HandleOptions{Mutating: true})
 
@@ -536,7 +536,7 @@ func TestCallAnsweredAfterItsHelloEndedRunsHelloAgain(t *testing.T) {
 	if runCount.Load() != 1 {
 		t.Errorf("the handler ran %d times", runCount.Load())
 	}
-	if hellos := testSentOfType(caller, protocol.MessageType_HELLO); len(hellos) != 2 {
+	if hellos := testSentMessages(caller.sent(), protocol.MessageType_HELLO); len(hellos) != 2 {
 		t.Errorf("%d Hellos, want the first and one fresh", len(hellos))
 	}
 	if refused := caller.subprotocol.stats.identityRefusedCount.Load(); refused != 1 {
@@ -595,7 +595,7 @@ func TestCallRefusedUnderAnEndedHelloLeavesANewerOne(t *testing.T) {
 	if serial := caller.subprotocol.standingHelloSerial(restarted.clientId); serial != freshSerial {
 		t.Errorf("the second call replaced the first call's fresh Hello (serial %d, then %d)", freshSerial, serial)
 	}
-	if hellos := testSentOfType(caller, protocol.MessageType_HELLO); len(hellos) != 2 {
+	if hellos := testSentMessages(caller.sent(), protocol.MessageType_HELLO); len(hellos) != 2 {
 		t.Errorf("%d Hellos, want the first and the first call's fresh one", len(hellos))
 	}
 	if runCount.Load() != 2 {
@@ -604,15 +604,18 @@ func TestCallRefusedUnderAnEndedHelloLeavesANewerOne(t *testing.T) {
 }
 
 // Past PeerQueueMessageCount handler runs from one peer, a request is answered RESOURCE_EXHAUSTED at
-// once, and the runs in flight go on.
+// once, and the runs in flight go on. The bound is 3, the most envelopes a Hello takes (§6.5), since the queue holds
+// envelopes and the Hello under the double-signed binding is chunked (owner decision 821): a bound of 1 refuses its
+// second chunk.
 func TestHandlerRunsBoundedPerPeer(t *testing.T) {
+	const bound = 3
 	pair := newTestRpcPair(t)
 	a := pair.add(nil, nil)
 	b := pair.add(nil, func(settings *SidecarProtocolSettings) {
-		settings.PeerQueueMessageCount = 1
+		settings.PeerQueueMessageCount = bound
 	})
 	release := make(chan struct{})
-	started := make(chan struct{}, 1)
+	started := make(chan struct{}, bound)
 	remove, err := b.subprotocol.Handle(testCallBlockType, func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
 		started <- struct{}{}
 		<-release
@@ -622,15 +625,20 @@ func TestHandlerRunsBoundedPerPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer remove()
-	first := testStartCall(a, context.Background(), b, testCallBlockType, nil, nil)
-	testAwait(t, started, "handler")
+	runs := []<-chan testCallResult{}
+	for range bound {
+		runs = append(runs, testStartCall(a, context.Background(), b, testCallBlockType, nil, nil))
+		testAwait(t, started, "handler")
+	}
 	_, err = a.subprotocol.Call(t.Context(), Id(b.clientId), testCallBlockType, nil, nil)
 	if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED {
 		t.Errorf("err %v", err)
 	}
 	close(release)
-	if result := testAwait(t, first, "first call"); result.err != nil || string(result.body) != "done" {
-		t.Errorf("%q, %v", result.body, result.err)
+	for _, run := range runs {
+		if result := testAwait(t, run, "a call in flight"); result.err != nil || string(result.body) != "done" {
+			t.Errorf("%q, %v", result.body, result.err)
+		}
 	}
 }
 

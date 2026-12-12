@@ -38,7 +38,7 @@ var updateTlsVectors = flag.Bool("update-tls-vectors", false, "rewrite testdata/
 // One attestation: its inputs, then what they give.
 type tlsAttestationVector struct {
 	Name string `json:"name"`
-	// The identity key's Ed25519 seed.
+	// The identity key's seed, of which the double key is made (§6.9).
 	IdentitySeed hexBytes `json:"identity_seed"`
 	NetworkId    hexBytes `json:"network_id"`
 	SidecarId    hexBytes `json:"sidecar_id"`

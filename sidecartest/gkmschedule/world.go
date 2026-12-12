@@ -665,7 +665,7 @@ func (self *FsKeysWorld) admit(label string) *FsKeysDevice {
 			AdmittedAt:        position,
 			LiveSince:         position,
 			IdentityKeySha256: fsKeysKeyHash(signer.PublicKey()),
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 		},
 		admissionSha256:   admission[:],
 		readerPrivateKeys: map[string]hpke.PrivateKey{},

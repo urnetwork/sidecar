@@ -48,7 +48,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -193,7 +192,7 @@ func (self mailCheckStore) Directory(name string, class string) (SidecarStore, e
 // The member's mailbox as or/ and o/ are read here, and the identity key of each consented device of the member,
 // which an o/ entry's signature is held to as SmtpOutboxRunner holds it. ErrMailNoMailbox for a device with no mailbox
 // of its own.
-func (self *MailClient) sendMailbox() (*mailSmtpMailbox, func(sidecarId Id) ed25519.PublicKey, error) {
+func (self *MailClient) sendMailbox() (*mailSmtpMailbox, func(sidecarId Id) []byte, error) {
 	_, parts, state, err := self.state()
 	if err != nil {
 		return nil, nil, err
@@ -206,7 +205,7 @@ func (self *MailClient) sendMailbox() (*mailSmtpMailbox, func(sidecarId Id) ed25
 	if err != nil {
 		return nil, nil, err
 	}
-	memberDeviceKey := func(sidecarId Id) ed25519.PublicKey {
+	memberDeviceKey := func(sidecarId Id) []byte {
 		if !state.ConsentedFor(sidecarId, memberId) {
 			return nil
 		}
@@ -218,7 +217,7 @@ func (self *MailClient) sendMailbox() (*mailSmtpMailbox, func(sidecarId Id) ed25
 		if len(key) != bridge.SigningPublicKeyByteCount {
 			return nil
 		}
-		return ed25519.PublicKey(bytes.Clone(key))
+		return bytes.Clone(key)
 	}
 	return newMailSmtpMailbox(parts.store(mailboxId), nil, nil, self.outboxSettings(), self.clock), memberDeviceKey, nil
 }

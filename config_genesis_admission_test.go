@@ -9,6 +9,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -22,14 +23,16 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A credential of device naming admissionSha256, signed by its identity key.
+// A credential of device naming admissionSha256, signed by its identity key. Its MLS signature key is an Ed25519 key
+// apart from the double identity key, as an engine's is: the seed's own Ed25519 key, which neither half of the double
+// key is.
 func (self *testWriterWorld) credential(device testWriterDevice, admissionSha256 []byte) *protocol.UrMlsCredential {
 	self.t.Helper()
 	signer := &sidecartest.FakeGkmSigner{SidecarId: device.sidecarId, PrivateKey: device.key}
 	encoded, err := sidecar.SignUrMlsCredential(&sidecar.UrMlsCredentialArgs{
 		SidecarId:             device.sidecarId,
 		IdentityPublicKey:     signer.PublicKey(),
-		MlsSignaturePublicKey: signer.PublicKey(),
+		MlsSignaturePublicKey: device.key.Public().(ed25519.PublicKey),
 		NotAfter:              self.clock.Now().Add(90 * 24 * time.Hour),
 		AdmissionSha256:       admissionSha256,
 	}, signer.Sign)
@@ -51,7 +54,7 @@ func (self *testWriterWorld) admitDevice(device testWriterDevice) [sha256.Size]b
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
 		IdentityPublicKey: device.publicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	})
 	if _, err := self.api.AppendStatement(self.ctx, self.networkId, signedBytes); err != nil {

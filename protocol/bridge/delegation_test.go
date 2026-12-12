@@ -256,8 +256,9 @@ func testDelegationVectorBytes(t testing.TB) []byte {
 	vectors := &testDelegationVectors{
 		Comment: "WindowDelegation vectors (sidecar design §17.9, D-BRIDGE-17): each case's signed is the Signed bytes " +
 			"a contract carries, verified against the host's view below, subject_sidecar_id being the one admitted " +
-			"identity, at now_ms; refusal names the check that refuses it, empty for one that verifies. Synthetic " +
-			"ids and keys from fixed seeds.",
+			"identity, at now_ms; refusal names the check that refuses it, empty for one that verifies. The subject's " +
+			"identity key is a double key (Ed25519 || ML-DSA-65, 1,984 B; signatures 3,373 B, the ML-DSA-65 half " +
+			"deterministic here; owner decision 821). Synthetic ids and keys from fixed seeds.",
 		NowMs:            check.NowMs,
 		SubjectSidecarId: hex.EncodeToString(testDelegationSubjectId),
 		SubjectPublicKey: hex.EncodeToString(testDelegationSubjectKey.PublicKey()),
@@ -504,9 +505,9 @@ func TestWindowDelegationSignedRoundTrips(t *testing.T) {
 	}
 }
 
-// The seam key of a test seed (the signing seam): a switch track changes this line, not each test's key.
+// The seam key of a test seed (the signing seam): the double key of the seed, its signatures deterministic.
 func testSeamKey(seed []byte) *SigningSeamKey {
-	key, err := SigningKeyFromSeed(seed)
+	key, err := TestSigningKeyFromSeed(seed)
 	if err != nil {
 		panic(err)
 	}

@@ -263,8 +263,8 @@ func TestParseEnclaveBootstrapRefusesUnknownAndTrailing(t *testing.T) {
 	}
 }
 
-// Step 4's keys for a test incarnation: fresh X-Wing keys for P and the ReaderKey, a fresh identity key through the
-// signing seam, and fresh Ed25519 keys for the SSH host key and the ClientKey, which stay Ed25519.
+// Step 4's keys for a test incarnation. The identity field holds the double key's domain-separated
+// hash (QD-1736). The other fields carry the X-Wing and Ed25519 public keys themselves.
 func testEnclaveKeys(t *testing.T) (*protocol.EnclavePublicKeys, hpke.PrivateKey) {
 	t.Helper()
 	provisioningKey, err := hpke.MLKEM768X25519().GenerateKey()
@@ -282,17 +282,11 @@ func testEnclaveKeys(t *testing.T) (*protocol.EnclavePublicKeys, hpke.PrivateKey
 		}
 		return publicKey
 	}
-	identityKey := func() []byte {
-		seed := make([]byte, bridge.SigningSeedByteCount)
-		if _, err := rand.Read(seed); err != nil {
-			t.Fatal(err)
-		}
-		return testConfigSigningKeyOfSeed(seed).PublicKey()
-	}
+	identityHash := bridge.SigningKeyHash(testRandomSigningKey().PublicKey())
 	return &protocol.EnclavePublicKeys{
 		ProvisioningPublicKey: provisioningKey.PublicKey().Bytes(),
 		SshHostPublicKey:      edKey(),
-		IdentityPublicKey:     identityKey(),
+		IdentityPublicKey:     identityHash[:],
 		ClientPublicKey:       edKey(),
 		ReaderPublicKey:       readerKey.PublicKey().Bytes(),
 	}, provisioningKey
@@ -314,6 +308,7 @@ func TestEnclavePublicKeysSha256(t *testing.T) {
 		func(keys *protocol.EnclavePublicKeys) { keys.ProvisioningPublicKey = keys.ProvisioningPublicKey[1:] },
 		func(keys *protocol.EnclavePublicKeys) { keys.SshHostPublicKey = nil },
 		func(keys *protocol.EnclavePublicKeys) { keys.IdentityPublicKey = append(keys.IdentityPublicKey, 0) },
+		func(keys *protocol.EnclavePublicKeys) { keys.IdentityPublicKey = testRandomSigningKey().PublicKey() },
 		func(keys *protocol.EnclavePublicKeys) { keys.ClientPublicKey = keys.ClientPublicKey[:16] },
 		func(keys *protocol.EnclavePublicKeys) { keys.ReaderPublicKey = nil },
 		func(keys *protocol.EnclavePublicKeys) { keys.ReaderPublicKey = keys.ProvisioningPublicKey },

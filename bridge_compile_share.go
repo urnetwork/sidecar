@@ -187,7 +187,7 @@ func (self *bridgeCompiler) shareLink(shareId Id, hostId Id, sharingNetworkId Id
 	return &bridge.BridgeRuleLink{
 		TargetClientId:          binding.ClientId.Bytes(),
 		TargetSidecarId:         hostId.Bytes(),
-		TargetIdentityPublicKey: bytes.Clone(hostKey),
+		TargetIdentityKeySha256: bridgeCompileKeyHash(hostKey),
 		Weight:                  1,
 		ShareId:                 shareId.Bytes(),
 		TargetNetworkId:         sharingNetworkId.Bytes(),

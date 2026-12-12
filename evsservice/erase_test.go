@@ -406,8 +406,9 @@ func (self *pushFixture) headOf(refId sidecar.Id) *EvsStoredHead {
 	return head
 }
 
-// §11.12's receipts: a reader of a vault that does not write it deposits receipts of at most 4 KiB, 256 a day; past
-// the count 429 RESOURCE_EXHAUSTED with retry_after_ms, past the size 403 naming evs_read_receipt_bytes.
+// §11.12's receipts: a reader of a vault that does not write it deposits receipts of at most 8 KiB under the double
+// signature (owner decision 821), 256 a day; past the count 429 RESOURCE_EXHAUSTED with retry_after_ms, past the size
+// 403 naming evs_read_receipt_bytes.
 func TestReadReceiptsBudget(t *testing.T) {
 	fixture := newPushFixture(t, nil)
 	fixture.putRepo(protocol.RepoKind_REPO_KIND_VAULT, protocol.EvsRepoState_EVS_REPO_ACTIVE)
@@ -458,9 +459,12 @@ func TestReadReceiptsBudget(t *testing.T) {
 		return &protocol.EvsPushRequest{Statement: built.Statement.Bytes, Payload: built.Payload}
 	}
 	token := fixture.token(reader, "deposit")
-	requireRefusal(t, fixture.post(token, receipt("large", 8192)), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
-	fixture.requireCommitted(fixture.post(token, receipt("first", 4096)), 1)
-	limited := fixture.post(token, receipt("second", 4096))
+	fixture.engine.settings.ReadReceiptMaxByteCount = 4096
+	requireRefusal(t, fixture.post(token, receipt("over custom limit", 8192)), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
+	fixture.engine.settings.ReadReceiptMaxByteCount = 0
+	requireRefusal(t, fixture.post(token, receipt("large", 8704)), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
+	fixture.requireCommitted(fixture.post(token, receipt("first", 8192)), 1)
+	limited := fixture.post(token, receipt("second", 8192))
 	requireRefusal(t, limited, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED)
 	if refusalOf(t, limited).GetRetryAfterMs() == 0 {
 		t.Fatal("the receipt budget's 429 carries no wait")

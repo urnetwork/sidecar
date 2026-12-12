@@ -106,8 +106,8 @@ func TestRecordExportLineVerifiesFromItself(t *testing.T) {
 		t.Fatalf("%d lines", len(plain))
 	}
 	keys := map[sidecar.Id]ed25519.PublicKey{
-		world.admin.sidecarId:  world.admin.key.Public().(ed25519.PublicKey),
-		world.member.sidecarId: world.member.key.Public().(ed25519.PublicKey),
+		world.admin.sidecarId:  sidecartest.IdentityPublicKeyOf(world.admin.key),
+		world.member.sidecarId: sidecartest.IdentityPublicKeyOf(world.member.key),
 	}
 	for i, line := range plain {
 		for _, field := range []string{"salt", "body", "fields", "agent_label"} {
