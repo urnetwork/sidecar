@@ -36,8 +36,9 @@ type EvsSettings struct {
 	// Ask for 128 statements at a time so even the widest answer fits in 544 KiB. A peer ignoring the
 	// optional limit can still send the full 1,000. Positive and capped at the protocol maximum.
 	LogRequestStatementCount int
-	// The most statements and proofs a head reader fetches to catch up from its pin (§11.9's budget): 4 MiB, a
-	// phone's, which a desktop that replays keeps. Further behind, it re-pins at the head and marks the gap.
+	// The most signed statement and proof bytes fetched to catch up from a pin (§11.9), 4 MiB. Further
+	// behind, the reader re-pins at the head and marks the gap. Framing, the retained slice across pages
+	// and the verifier's decoded objects make the operation's live memory a separate measure.
 	CatchUpByteCount int64
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 16,384.

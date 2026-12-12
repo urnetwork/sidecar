@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -14,9 +13,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"google.golang.org/protobuf/encoding/protodelim"
 	"google.golang.org/protobuf/encoding/protowire"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -67,33 +64,148 @@ func (self *evsHttp) streamLogPage(ctx context.Context, call *evsCall, limits ev
 	if maxBytes < response.ContentLength {
 		return nil, false, fmt.Errorf("%w: a log page past %d bytes", ErrEvsReplyInvalid, maxBytes)
 	}
+	if 0 < response.ContentLength {
+		maxBytes = response.ContentLength
+	}
 	return readEvsLogPage(response.Body, maxBytes, limits)
 }
 
-// EvsLogReply's field 1 is a length-delimited EvsReadStatement and field 2 the next version. Skip unknown
-// fields as proto.Unmarshal does, including groups, and bound both the wire bytes and the statement count.
-// Each statement has the same upper bound as in a read frame. Only its signed bytes spend catch-up credit.
-func readEvsLogPage(body io.Reader, maxBytes int64, limits evsLogPageLimits) (*protocol.EvsLogReply, bool, error) {
-	format := DefaultEvsFormatSettings()
-	source := &io.LimitedReader{R: body, N: min(maxBytes, math.MaxInt64-1) + 1}
-	reader := bufio.NewReader(source)
-	decode := protodelim.UnmarshalOptions{
-		UnmarshalOptions: proto.UnmarshalOptions{DiscardUnknown: true},
-		MaxSize:          int64(format.ReadFrameMaxByteCount),
-	}
-	reply := &protocol.EvsLogReply{}
+// A reader confined to one protobuf message. Read varints without a buffered reader so even the first
+// signed byte remains in the response body until we know there is credit for the whole field.
+type evsLogWireReader struct {
+	io.LimitedReader
+	scratch [1]byte
+}
+
+// Reads exactly one byte of a tag, length or other varint.
+func (self *evsLogWireReader) ReadByte() (byte, error) {
+	_, err := io.ReadFull(&self.LimitedReader, self.scratch[:])
+	return self.scratch[0], err
+}
+
+// The next top-level varint or bytes field. Returns the varint or length, leaving the bytes unread.
+// Neither message uses fixed fields or groups. Skip them as the protobuf decoder does, including its
+// distinction between a message's field numbers and those that ConsumeTag accepts inside unknown groups.
+func (self *evsLogWireReader) next() (protowire.Number, protowire.Type, uint64, error) {
 	var groups []protowire.Number
 	for {
-		tag, err := binary.ReadUvarint(reader)
-		if err == io.EOF && len(groups) == 0 && 0 < source.N {
-			return reply, false, nil
+		tag, err := binary.ReadUvarint(self)
+		if err == io.EOF && len(groups) == 0 {
+			return 0, 0, 0, io.EOF
 		}
 		number, kind := protowire.DecodeTag(tag)
-		if err != nil || !number.IsValid() || source.N == 0 {
+		if err != nil || number < protowire.MinValidNumber || len(groups) == 0 && !number.IsValid() {
+			return 0, 0, 0, ErrEvsReplyInvalid
+		}
+		var skip int64
+		switch kind {
+		case protowire.VarintType, protowire.BytesType:
+			value, err := binary.ReadUvarint(self)
+			if err != nil || kind == protowire.BytesType && uint64(self.N) < value {
+				return 0, 0, 0, ErrEvsReplyInvalid
+			}
+			if len(groups) == 0 {
+				return number, kind, value, nil
+			}
+			if kind == protowire.BytesType {
+				skip = int64(value)
+			}
+		case protowire.Fixed32Type:
+			skip = 4
+		case protowire.Fixed64Type:
+			skip = 8
+		case protowire.StartGroupType:
+			// ConsumeFieldValue admits the outer group and DefaultRecursionLimit groups below it.
+			if protowire.DefaultRecursionLimit+1 <= len(groups) {
+				return 0, 0, 0, ErrEvsReplyInvalid
+			}
+			groups = append(groups, number)
+		case protowire.EndGroupType:
+			if len(groups) == 0 || groups[len(groups)-1] != number {
+				return 0, 0, 0, ErrEvsReplyInvalid
+			}
+			groups = groups[:len(groups)-1]
+		default:
+			return 0, 0, 0, ErrEvsReplyInvalid
+		}
+		if 0 < skip {
+			if _, err := io.CopyN(io.Discard, self, skip); err != nil {
+				return 0, 0, 0, ErrEvsReplyInvalid
+			}
+		}
+	}
+}
+
+// Within one EvsReadStatement the final version and final bytes field win, in either order. Every
+// occurrence of the signed field spends the bytes actually fetched, even when a later one replaces it.
+// An unknown extension can be large. Skip it without allocating a frame.
+func readEvsLogStatement(body io.Reader, length int64, maxSigned int, remaining *int64) (*protocol.EvsReadStatement, bool, error) {
+	reader := &evsLogWireReader{LimitedReader: io.LimitedReader{R: body, N: length}}
+	statement := &protocol.EvsReadStatement{}
+	for 0 < reader.N {
+		number, kind, value, err := reader.next()
+		if err == io.EOF && reader.N == 0 {
+			break
+		}
+		if err != nil {
+			return nil, false, ErrEvsReplyInvalid
+		}
+		switch {
+		case number == 1 && kind == protowire.VarintType:
+			statement.Version = value
+		case number == 2 && kind == protowire.BytesType:
+			size := int64(value)
+			if remaining != nil && *remaining < size {
+				if int64(maxSigned) < size {
+					return nil, false, ErrEvsReplyInvalid
+				}
+				return nil, true, nil
+			}
+			var consumed int64
+			if int64(maxSigned) < size {
+				// Only a later replacement could make this entry valid.
+				statement.Statement = nil
+				consumed, err = io.CopyN(io.Discard, reader, size)
+			} else {
+				statement.Statement = make([]byte, size)
+				var n int
+				n, err = io.ReadFull(reader, statement.Statement)
+				consumed = int64(n)
+			}
+			if remaining != nil {
+				*remaining -= consumed
+			}
+			if err != nil {
+				return nil, false, ErrEvsReplyInvalid
+			}
+		case kind == protowire.BytesType:
+			if _, err := io.CopyN(io.Discard, reader, int64(value)); err != nil {
+				return nil, false, ErrEvsReplyInvalid
+			}
+		}
+	}
+	if len(statement.GetStatement()) == 0 {
+		return nil, false, ErrEvsReplyInvalid
+	}
+	return statement, false, nil
+}
+
+// EvsLogReply's field 1 is a length-delimited EvsReadStatement and field 2 the next version. One
+// extra byte distinguishes an exact fit from a chunked response that crossed the wire limit.
+func readEvsLogPage(body io.Reader, maxBytes int64, limits evsLogPageLimits) (*protocol.EvsLogReply, bool, error) {
+	format := DefaultEvsFormatSettings()
+	reader := &evsLogWireReader{LimitedReader: io.LimitedReader{R: body, N: min(maxBytes, math.MaxInt64-1) + 1}}
+	reply := &protocol.EvsLogReply{}
+	for {
+		number, kind, value, err := reader.next()
+		if err == io.EOF && 0 < reader.N {
+			return reply, false, nil
+		}
+		if err != nil || reader.N == 0 || kind == protowire.BytesType && uint64(reader.N) <= value {
 			return nil, false, fmt.Errorf("%w: a log page's framing", ErrEvsReplyInvalid)
 		}
 		switch {
-		case len(groups) == 0 && number == 1 && kind == protowire.BytesType:
+		case number == 1 && kind == protowire.BytesType:
 			if format.LogReplyMaxStatementCount <= len(reply.Statements) {
 				return nil, false, fmt.Errorf("%w: too many log statements", ErrEvsReplyInvalid)
 			}
@@ -106,52 +218,25 @@ func readEvsLogPage(body io.Reader, maxBytes int64, limits evsLogPageLimits) (*p
 				reply.NextVersion = last + 1
 				return reply, false, nil
 			}
-			statement := &protocol.EvsReadStatement{}
-			if decode.UnmarshalFrom(reader, statement) != nil || source.N == 0 ||
-				len(statement.GetStatement()) == 0 || format.StatementMaxByteCount < len(statement.GetStatement()) {
-				return nil, false, fmt.Errorf("%w: a log page's statements", ErrEvsReplyInvalid)
+			statement, gap, err := readEvsLogStatement(reader, int64(value), format.StatementMaxByteCount, limits.remaining)
+			if err != nil || gap {
+				return nil, gap, err
 			}
 			if 0 < limits.through && limits.through < statement.GetVersion() {
 				reply.NextVersion = 0
 				return reply, false, nil
-			}
-			if limits.remaining != nil {
-				size := int64(len(statement.GetStatement()))
-				if *limits.remaining < size {
-					return nil, true, nil
-				}
-				*limits.remaining -= size
 			}
 			reply.Statements = append(reply.Statements, statement)
 			if 0 < limits.through && statement.GetVersion() == limits.through {
 				reply.NextVersion = 0
 				return reply, false, nil
 			}
-		case len(groups) == 0 && number == 2 && kind == protowire.VarintType:
-			reply.NextVersion, err = binary.ReadUvarint(reader)
-		case kind == protowire.VarintType:
-			_, err = binary.ReadUvarint(reader)
-		case kind == protowire.Fixed32Type:
-			_, err = reader.Discard(4)
-		case kind == protowire.Fixed64Type:
-			_, err = reader.Discard(8)
+		case number == 2 && kind == protowire.VarintType:
+			reply.NextVersion = value
 		case kind == protowire.BytesType:
-			var size uint64
-			if size, err = binary.ReadUvarint(reader); err == nil {
-				if math.MaxInt64 < size {
-					return nil, false, ErrEvsReplyInvalid
-				}
-				_, err = io.CopyN(io.Discard, reader, int64(size))
+			if _, err := io.CopyN(io.Discard, reader, int64(value)); err != nil {
+				return nil, false, ErrEvsReplyInvalid
 			}
-		case kind == protowire.StartGroupType && len(groups) < protowire.DefaultRecursionLimit:
-			groups = append(groups, number)
-		case kind == protowire.EndGroupType && 0 < len(groups) && groups[len(groups)-1] == number:
-			groups = groups[:len(groups)-1]
-		default:
-			return nil, false, ErrEvsReplyInvalid
-		}
-		if err != nil {
-			return nil, false, fmt.Errorf("%w: a log page cut short", ErrEvsReplyInvalid)
 		}
 	}
 }

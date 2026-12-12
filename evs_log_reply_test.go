@@ -205,3 +205,89 @@ func TestEvsLogReplyFramingAndBounds(t *testing.T) {
 		}
 	}
 }
+
+// An earlier duplicate has spent its signed bytes even though the last occurrence wins. With one byte
+// short, the caller gets a gap and no byte of the next payload has been read from the response body.
+func TestEvsLogReplyChecksCreditBeforeReadingSignedBytes(t *testing.T) {
+	signed := evsTestFullLogStatement(t)
+	first := []byte("earlier")
+	entry := protoBytesField(2, first, 0)
+	entry = append(entry, protoBytesField(1, nil, 2)...)
+	entry = append(entry, protoBytesField(3, []byte("unknown"), 0)...)
+	entry = append(entry, protoBytesField(2, signed, 0)...)
+	last := protoBytesField(1, nil, 7)
+	wire := protoBytesField(1, append(entry, last...), 0)
+	total := int64(len(first) + len(signed))
+	body := bytes.NewReader(wire)
+	remaining := total - 1
+	limits := evsLogPageLimits{remaining: &remaining}
+	got, gap, err := readEvsLogPage(body, int64(len(wire)), limits)
+	if err != nil || !gap || got != nil || remaining != int64(len(signed)-1) || body.Len() != len(signed)+len(last) {
+		t.Fatalf("one short, page %t, gap %t, error %v, credit %d, unread %d", got != nil, gap, err, remaining, body.Len())
+	}
+	remaining = total
+	body.Reset(wire)
+	got, gap, err = readEvsLogPage(body, int64(len(wire)), limits)
+	want := &protocol.EvsLogReply{}
+	if decodeErr := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(wire, want); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if err != nil || gap || remaining != 0 || body.Len() != 0 || !proto.Equal(got, want) {
+		t.Fatalf("exact, gap %t, error %v, credit %d, unread %d", gap, err, remaining, body.Len())
+	}
+	// A short body after a valid length spends only what was read before the I/O error.
+	remaining = total
+	body.Reset(wire[:len(wire)-len(last)-2])
+	got, gap, err = readEvsLogPage(body, int64(len(wire)), limits)
+	if !errors.Is(err, ErrEvsReplyInvalid) || gap || got != nil || remaining != 2 {
+		t.Fatalf("cut short, page %t, gap %t, error %v, credit %d", got != nil, gap, err, remaining)
+	}
+}
+
+// Check both layers against protobuf's unknown-group limit, including the wider field numbers that
+// ConsumeTag admits inside a group. An inner field numbered like the signed statement stays unknown.
+func TestEvsLogReplyUnknownGroupsMatchProtobuf(t *testing.T) {
+	entry := append(protoBytesField(1, nil, 7), protoBytesField(2, []byte("push"), 0)...)
+	wide := protowire.AppendVarint(protowire.AppendTag(nil, protowire.MaxValidNumber+1, protowire.VarintType), 1)
+	group := func(depth int) []byte {
+		wire := bytes.Repeat([]byte{0x1b}, depth)
+		wire = append(wire, wide...)
+		wire = append(wire, protoBytesField(2, []byte("inner"), 0)...)
+		return append(wire, bytes.Repeat([]byte{0x1c}, depth)...)
+	}
+	for _, test := range []struct {
+		depth int
+		valid bool
+	}{{10001, true}, {10002, false}, {0, false}} {
+		fields := group(test.depth)
+		for _, outer := range []bool{false, true} {
+			var wire []byte
+			if outer {
+				wire = append(protoBytesField(1, entry, 0), fields...)
+			} else {
+				wire = protoBytesField(1, append(bytes.Clone(entry), fields...), 0)
+			}
+			want := &protocol.EvsLogReply{}
+			decodeErr := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(wire, want)
+			remaining := int64(4)
+			got, gap, err := readEvsLogPage(bytes.NewReader(wire), int64(len(wire)), evsLogPageLimits{remaining: &remaining})
+			if (decodeErr == nil) != test.valid || (err == nil) != test.valid || gap ||
+				test.valid && (!proto.Equal(got, want) || remaining != 0) || !test.valid && !errors.Is(err, ErrEvsReplyInvalid) {
+				t.Fatalf("depth %d, outer %t, generated %v, streamed %v, gap %t, credit %d", test.depth, outer, decodeErr, err, gap, remaining)
+			}
+		}
+	}
+}
+
+// GET .../log has its own wire limit. An extension on a statement need not fit a POST .../read frame.
+func TestEvsLogReplySkipsLargeStatementExtension(t *testing.T) {
+	entry := protoBytesField(3, make([]byte, DefaultEvsFormatSettings().ReadFrameMaxByteCount+1), 0)
+	entry = append(entry, protoBytesField(2, []byte("push"), 0)...)
+	entry = append(entry, protoBytesField(1, nil, 1)...)
+	wire := protoBytesField(1, entry, 0)
+	remaining := int64(4)
+	got, gap, err := readEvsLogPage(bytes.NewReader(wire), int64(len(wire)), evsLogPageLimits{remaining: &remaining})
+	if err != nil || gap || remaining != 0 || len(got.GetStatements()) != 1 || string(got.Statements[0].GetStatement()) != "push" {
+		t.Fatalf("large extension, gap %t, error %v, credit %d", gap, err, remaining)
+	}
+}

@@ -117,8 +117,7 @@ var directoryCardsTopNames = []string{"d", "q", "r"}
 
 // What the binding runs by.
 type DirectoryEvsCardsSettings struct {
-	// The cards ref's statements one ReadCards walks and opens: up to 1,000 statements (§11.9).
-	// The client fetches them in pages of LogRequestStatementCount. Positive.
+	// The cards ref's statements one ReadCards walks and opens. One request page by default. Positive.
 	CardsPageVersionCount int
 	// A stream's versions one ReadStreamLog answers: up to 1,000 and at most one request page. Positive.
 	LogPageVersionCount int
@@ -143,7 +142,7 @@ type DirectoryEvsCardsSettings struct {
 // §11.9's pages and bounds, RECORD.md section 5.2's levels, and room for a Team at its limit.
 func DefaultDirectoryEvsCardsSettings() *DirectoryEvsCardsSettings {
 	return &DirectoryEvsCardsSettings{
-		CardsPageVersionCount: DefaultEvsFormatSettings().LogReplyMaxStatementCount,
+		CardsPageVersionCount: DefaultEvsSettings().LogRequestStatementCount,
 		LogPageVersionCount:   DefaultEvsFormatSettings().LogReplyMaxStatementCount,
 		ReadObjectCount:       64,
 		StreamLevelCount:      DefaultRecordEvsStreamsSettings().StreamLevelCount,
