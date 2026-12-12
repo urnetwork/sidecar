@@ -144,16 +144,6 @@ type sidecarCleanups struct {
 	previews map[Id]Id
 }
 
-// What other components do at each entry an installed authority applies, after the alarms: called on the follower's
-// goroutine, so a listener must not block, and with a nil entry as an authority is installed. Written only during the
-// package's init, so read without a lock after it.
-var sidecarEntryListeners = []func(sidecar *Sidecar, entry *SidecarAuthorityEntry){}
-
-// Registers a listener of every Sidecar's entries, from an init function in its owner's file.
-func registerSidecarEntryListener(listener func(sidecar *Sidecar, entry *SidecarAuthorityEntry)) {
-	sidecarEntryListeners = append(sidecarEntryListeners, listener)
-}
-
 // Subscribes the watcher to authority's entries, ending any earlier subscription. nil ends it.
 func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 	var previous func()
@@ -185,18 +175,14 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 				kind.entryApplied(self, authority, entry)
 			}
 		}
-		for _, listener := range sidecarEntryListeners {
-			listener(self, entry)
-		}
+		self.notifySidecarEntryListeners(entry)
 	})
 	func() {
 		self.alarms.stateLock.Lock()
 		defer self.alarms.stateLock.Unlock()
 		self.alarms.removeCallback = remove
 	}()
-	for _, listener := range sidecarEntryListeners {
-		listener(self, nil)
-	}
+	self.notifySidecarEntryListeners(nil)
 }
 
 // The record as persisted, or a fresh one.

@@ -115,10 +115,11 @@ func TestOnlyClientTokensRefresh(t *testing.T) {
 	}
 }
 
-// A synthetic pair-signed client token (§7.8) with the claims given: api's header and a signature of the pair's
-// length, which nothing here checks.
+// A client token with the pair algorithm (§7.8), the given claims and a synthetic signature for unverified parsing.
 func testPairClientJwt(claims string) string {
-	signature := make([]byte, TokenPairSignatureByteCount)
+	// RSA-3072 and ML-DSA-65 signature lengths on the wire.
+	const signatureByteCount = 384 + 3309
+	signature := make([]byte, signatureByteCount)
 	for i := range signature {
 		signature[i] = byte(i)
 	}

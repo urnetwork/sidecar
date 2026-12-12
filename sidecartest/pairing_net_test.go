@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -164,6 +166,22 @@ func pairingNetTestFields(t *testing.T, object []byte) (map[string]json.RawMessa
 	}
 	slices.Sort(names)
 	return fields, names
+}
+
+// The pairing stream presents the identity that signed this island's Genesis and that base 1 admits.
+func TestPairingNetPresentsItsGenesisSigner(t *testing.T) {
+	island := newPairingNetTest(t).island("owner")
+	key := island.IdentityPublicKey()
+	var signed bridge.Signed
+	if err := proto.Unmarshal(island.genesis, &signed); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(signed.GetSignerId(), island.SidecarId().Bytes()) || !island.states.current().Config.IdentityKeyMatches(island.SidecarId(), key) {
+		t.Fatal("the pairing identity differs from the island's admitted owner")
+	}
+	if err := bridge.VerifySigned(&signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_GENESIS, bridge.SignedKeyAlgDouble, key); err != nil {
+		t.Fatalf("the pairing key does not verify its own Genesis: %v", err)
+	}
 }
 
 // D and E pair: an offer and one confirmation admit nothing, both logs take a bit-5 admission of the other device

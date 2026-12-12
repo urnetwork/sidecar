@@ -1180,7 +1180,7 @@ func caseConfigLogRead(env *configLogSuiteEnv) error {
 	return nil
 }
 
-// The Ed25519 identity key of the owner's first device, the Genesis signer, as a route test's caller presents it.
+// The double identity key the owner's first device used to sign Genesis, as a route test's caller presents it.
 func (self *ConfigLogSuiteWorld) OwnerIdentityPublicKey() []byte {
-	return bytes.Clone(self.env.owner.key.Public().(ed25519.PublicKey))
+	return IdentityPublicKeyOf(self.env.owner.key)
 }
