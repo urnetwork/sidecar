@@ -66,10 +66,10 @@ var (
 
 // What the verifier pins: nothing of it comes from the packet.
 type RecordVerifyArgs struct {
-	// The log's verifier keys, both halves of each, a successor's among them: a note must verify under an Ed25519
-	// half (type 0x01) and an ML-DSA-44 half (type 0x06) of these.
+	// Each consecutive pair pins one generation of the log key, Ed25519 (type 0x01) and ML-DSA-44 (type 0x06)
+	// in either order. A note must verify under both halves of one pair.
 	LogKeys []string
-	// The witnesses' verifier keys.
+	// Each witness counts once per checkpoint and must be independent of every pinned log key.
 	WitnessKeys []string
 	// How many of them must have cosigned each note: 0 for every one given.
 	Quorum int
@@ -277,12 +277,14 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 		return nil, err
 	}
 	logKeys := []*RecordLogVerifierKey{}
+	logPublicKeys := [][]byte{}
 	for _, vkey := range args.LogKeys {
 		key, err := ParseRecordLogVerifierKey(vkey)
 		if err != nil || (key.Type != RecordLogKeyTypeEd25519 && key.Type != RecordLogKeyTypeCosignMlDsa44) {
 			return nil, fmt.Errorf("%w: --log-key %q", ErrRecordLogNote, vkey)
 		}
 		logKeys = append(logKeys, key)
+		logPublicKeys = append(logPublicKeys, key.PublicKey)
 	}
 	witnessKeys := []*RecordLogVerifierKey{}
 	for _, vkey := range args.WitnessKeys {
@@ -334,40 +336,24 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 		if note.Origin != packet.GetOrigin() {
 			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d is of another origin", i))
 		}
-		// both halves, each under a key named the note's origin, so no witness's line stands in for the log's
-		var ed25519Key, mlDsaKey *RecordLogVerifierKey
-		for _, key := range logKeys {
-			if key.Name != note.Origin || (key.Type == RecordLogKeyTypeEd25519 && ed25519Key != nil) ||
-				(key.Type == RecordLogKeyTypeCosignMlDsa44 && mlDsaKey != nil) {
-				continue
-			}
-			_, err := note.SignedBy(key)
-			if err == nil {
-				if key.Type == RecordLogKeyTypeEd25519 {
-					ed25519Key = key
-				} else {
-					mlDsaKey = key
-				}
-				continue
-			}
-			if !errors.Is(err, ErrRecordLogNoteUnsigned) {
-				checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries a signature of %s that does not verify", i, key.Name))
-			}
-		}
-		switch {
-		case ed25519Key == nil && mlDsaKey == nil:
-			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d is under no log key given", i))
-		case ed25519Key == nil:
-			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries no Ed25519 signature by a log key given, only its ML-DSA-44 cosignature", i))
-		case mlDsaKey == nil:
-			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries no ML-DSA-44 cosignature by a log key given, only its Ed25519 signature", i))
-		default:
+		ed25519Key, mlDsaKey, err := note.SignedByLog(logKeys)
+		if err != nil {
+			checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d needs an Ed25519 and ML-DSA-44 pair pinned by consecutive --log-key values (%v)", i, err))
+		} else {
 			checkpoint.LogKey = ed25519Key.String()
 			checkpoint.LogMlDsaKey = mlDsaKey.String()
 		}
+		// Preserve the requested quorum even when a pin repeats another witness or overlaps a log key.
+		witnessedNames := map[string]bool{}
+		witnessedKeys := map[string]bool{}
 		for _, key := range witnessKeys {
+			if !key.independentWitness(note.Origin, logPublicKeys...) || witnessedNames[key.Name] || witnessedKeys[string(key.PublicKey)] {
+				continue
+			}
 			timeSeconds, err := note.SignedBy(key)
 			if err == nil {
+				witnessedNames[key.Name] = true
+				witnessedKeys[string(key.PublicKey)] = true
 				checkpoint.Cosigned = append(checkpoint.Cosigned, &RecordVerifyCosignature{Name: key.Name, TimeSeconds: timeSeconds})
 			} else if !errors.Is(err, ErrRecordLogNoteUnsigned) {
 				checkpoint.Failures = append(checkpoint.Failures, fmt.Sprintf("checkpoint %d carries a cosignature of %s that does not verify", i, key.Name))

@@ -31,6 +31,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -217,6 +218,17 @@ func ParseRecordLogVerifierKey(vkey string) (*RecordLogVerifierKey, error) {
 		return nil, fmt.Errorf("%w: a verifier key whose id is not its key's", ErrRecordLogNote)
 	}
 	return key, nil
+}
+
+// A witness has a cosigning key of its own. Renaming a log key or changing the Ed25519 signature type
+// does not make that key an independent witness.
+func (self *RecordLogVerifierKey) independentWitness(origin string, logPublicKeys ...[]byte) bool {
+	if self.Name == origin || (self.Type != RecordLogKeyTypeCosignatureV1 && self.Type != RecordLogKeyTypeCosignMlDsa44) {
+		return false
+	}
+	return !slices.ContainsFunc(logPublicKeys, func(publicKey []byte) bool {
+		return bytes.Equal(self.PublicKey, publicKey)
+	})
 }
 
 // The key as a vkey.
@@ -467,43 +479,57 @@ func (self *RecordLogNote) SignedBy(key *RecordLogVerifierKey) (uint64, error) {
 	return 0, ErrRecordLogNoteUnsigned
 }
 
-// Whether the note carries both of a log key's lines (RECORD.md section 10.2; owner decision 821): the Ed25519 half's
-// under one of keys of type 0x01, and the ML-DSA-44 half's cosignature under one of type 0x06, each key named the
-// note's origin, so no witness's line stands in for either. Answers the two keys. A half with no line is
-// ErrRecordLogNoteUnsigned, naming it; a line that names a given key and does not verify is an error, never passed
-// over for another.
+// Each consecutive pair pins one log key, its Ed25519 and ML-DSA-44 halves in either order. The origin
+// survives rotation, so it cannot tell a verifier which halves belong together. Both lines must verify under
+// one pair (RECORD.md section 10.2). A bad signature naming a pinned key remains an error.
 func (self *RecordLogNote) SignedByLog(keys []*RecordLogVerifierKey) (*RecordLogVerifierKey, *RecordLogVerifierKey, error) {
-	var ed25519Key, mlDsaKey *RecordLogVerifierKey
-	for _, key := range keys {
-		if key == nil || key.Name != self.Origin {
+	var matchedEd25519, matchedMlDsa *RecordLogVerifierKey
+	var sawEd25519, sawMlDsa bool
+	for pair := range slices.Chunk(keys, 2) {
+		if len(pair) != 2 {
+			missing := "ML-DSA-44"
+			if pair[0] != nil && pair[0].Type == RecordLogKeyTypeCosignMlDsa44 {
+				missing = "Ed25519"
+			}
+			return nil, nil, fmt.Errorf("%w: no %s half in the last log key pair", ErrRecordLogNoteUnsigned, missing)
+		}
+		ed25519Key, mlDsaKey := pair[0], pair[1]
+		if ed25519Key == nil || mlDsaKey == nil {
+			return nil, nil, ErrRecordLogNoteUnsigned
+		}
+		if ed25519Key.Type == RecordLogKeyTypeCosignMlDsa44 {
+			ed25519Key, mlDsaKey = mlDsaKey, ed25519Key
+		}
+		if ed25519Key.Type != RecordLogKeyTypeEd25519 || mlDsaKey.Type != RecordLogKeyTypeCosignMlDsa44 || ed25519Key.Name != mlDsaKey.Name {
+			return nil, nil, fmt.Errorf("%w: each log key pair needs Ed25519 and ML-DSA-44 keys for one origin", ErrRecordLogNoteUnsigned)
+		}
+		if ed25519Key.Name != self.Origin {
 			continue
 		}
-		switch {
-		case key.Type == RecordLogKeyTypeEd25519 && ed25519Key == nil:
-		case key.Type == RecordLogKeyTypeCosignMlDsa44 && mlDsaKey == nil:
-		default:
-			continue
+		_, edErr := self.SignedBy(ed25519Key)
+		if edErr != nil && !errors.Is(edErr, ErrRecordLogNoteUnsigned) {
+			return nil, nil, edErr
 		}
-		_, err := self.SignedBy(key)
-		if errors.Is(err, ErrRecordLogNoteUnsigned) {
-			continue
+		_, mlErr := self.SignedBy(mlDsaKey)
+		if mlErr != nil && !errors.Is(mlErr, ErrRecordLogNoteUnsigned) {
+			return nil, nil, mlErr
 		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if key.Type == RecordLogKeyTypeEd25519 {
-			ed25519Key = key
-		} else {
-			mlDsaKey = key
+		sawEd25519 = sawEd25519 || edErr == nil
+		sawMlDsa = sawMlDsa || mlErr == nil
+		if edErr == nil && mlErr == nil && matchedEd25519 == nil {
+			matchedEd25519, matchedMlDsa = ed25519Key, mlDsaKey
 		}
 	}
 	switch {
-	case ed25519Key == nil && mlDsaKey == nil:
-		return nil, nil, ErrRecordLogNoteUnsigned
-	case ed25519Key == nil:
-		return nil, nil, fmt.Errorf("%w: no Ed25519 signature by the log key, only its ML-DSA-44 cosignature", ErrRecordLogNoteUnsigned)
-	case mlDsaKey == nil:
+	case matchedEd25519 != nil:
+		return matchedEd25519, matchedMlDsa, nil
+	case sawEd25519 && sawMlDsa:
+		return nil, nil, fmt.Errorf("%w: the signatures belong to different log key pairs", ErrRecordLogNoteUnsigned)
+	case sawEd25519:
 		return nil, nil, fmt.Errorf("%w: no ML-DSA-44 cosignature by the log key, only its Ed25519 signature", ErrRecordLogNoteUnsigned)
+	case sawMlDsa:
+		return nil, nil, fmt.Errorf("%w: no Ed25519 signature by the log key, only its ML-DSA-44 cosignature", ErrRecordLogNoteUnsigned)
+	default:
+		return nil, nil, ErrRecordLogNoteUnsigned
 	}
-	return ed25519Key, mlDsaKey, nil
 }

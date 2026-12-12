@@ -11,6 +11,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -60,6 +61,121 @@ func TestRecordVerifyPacketVectorPasses(t *testing.T) {
 	for _, entry := range report.Entries {
 		if !entry.Inclusion || !entry.Header || !entry.Body || !entry.Content || !entry.Approval {
 			t.Errorf("a step did not pass for the %s entry: %+v", entry.Kind, entry)
+		}
+	}
+}
+
+// Both log keys sign the same checkpoint body. Either complete pair verifies, but a line from each
+// generation cannot become a third key merely because the two generations share an origin.
+func TestRecordVerifyPacketRequiresOnePinnedLogKeyPair(t *testing.T) {
+	good, pins := readTestPacketVector(t)
+	packet := &protocol.DisclosurePacket{}
+	if err := proto.Unmarshal(good, packet); err != nil {
+		t.Fatal(err)
+	}
+	original := packet.Checkpoints[0]
+	note, err := sidecar.ParseRecordLogNote(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, ed, ml := testRecordLogKey(t, "packet successor", note.Origin)
+	successor, err := sidecar.SignRecordLogNote(note.Origin, note.Size, note.Root, next, 1762387200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, oldLines := testRecordLogNoteLines(t, original)
+	_, newLines := testRecordLogNoteLines(t, successor)
+	all := []string{pins[0], pins[1], ml.String(), ed.String()}
+	for _, test := range []struct {
+		name string
+		note []byte
+		keys []string
+		want []string
+	}{
+		{"original", original, all, pins},
+		{"successor", successor, all, []string{ed.String(), ml.String()}},
+		{"old Ed25519 only", testRecordLogNoteOf(body, oldLines[0], newLines[1]), all, nil},
+		{"old ML-DSA-44 only", testRecordLogNoteOf(body, newLines[0], oldLines[1]), all, nil},
+		{"incomplete last pair", original, all[:3], nil},
+		{"grouped by algorithm", original, []string{pins[0], ed.String(), pins[1], ml.String()}, nil},
+	} {
+		packet.Checkpoints[0] = test.note
+		encoded, err := proto.Marshal(packet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := sidecar.VerifyRecordDisclosurePacket(encoded, &sidecar.RecordVerifyArgs{LogKeys: test.keys})
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		checkpoint := report.Checkpoints[0]
+		if test.want == nil {
+			if report.Ok || len(checkpoint.Failures) == 0 || checkpoint.LogKey != "" || checkpoint.LogMlDsaKey != "" {
+				t.Errorf("%s accepted a checkpoint without a pinned pair", test.name)
+			}
+		} else if !report.Ok || checkpoint.LogKey != test.want[0] || checkpoint.LogMlDsaKey != test.want[1] {
+			t.Errorf("%s failed to verify under its own pair: %v", test.name, checkpoint.Failures)
+		}
+	}
+}
+
+// The log's type 0x06 cosignature cannot count again as a witness. A separate witness counts once,
+// including when its pin repeats beside the log's own pin or the caller asks for a smaller quorum.
+func TestRecordVerifyPacketCountsIndependentWitnesses(t *testing.T) {
+	good, pins := readTestPacketVector(t)
+	packet := &protocol.DisclosurePacket{}
+	if err := proto.Unmarshal(good, packet); err != nil {
+		t.Fatal(err)
+	}
+	note, err := sidecar.ParseRecordLogNote(packet.Checkpoints[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	witness, err := mldsa.NewPrivateKey(mldsa.MLDSA44(), bytes.Repeat([]byte{0x65}, mldsa.PrivateKeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := sidecar.NewRecordLogVerifierKey("auditor", sidecar.RecordLogKeyTypeCosignMlDsa44, witness.PublicKey().Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := sidecar.RecordLogCosignMlDsa44(note.Body, key.Name, witness, 1762387260)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet.Checkpoints[0] = append(packet.Checkpoints[0], line...)
+	cosigned, err := proto.Marshal(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name      string
+		packet    []byte
+		witnesses []string
+		quorum    int
+		count     int
+		ok        bool
+	}{
+		{"log alone", good, []string{pins[1]}, 1, 0, false},
+		{"auditor", cosigned, []string{key.String()}, 0, 1, true},
+		{"both required", cosigned, []string{pins[1], key.String()}, 0, 1, false},
+		{"auditor suffices", cosigned, []string{pins[1], key.String()}, 1, 1, true},
+		{"repeated auditor", cosigned, []string{key.String(), key.String()}, 2, 1, false},
+	} {
+		report, err := sidecar.VerifyRecordDisclosurePacket(test.packet, &sidecar.RecordVerifyArgs{
+			LogKeys: pins, WitnessKeys: test.witnesses, Quorum: test.quorum,
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		checkpoint := report.Checkpoints[0]
+		if report.Ok != test.ok || len(checkpoint.Cosigned) != test.count || checkpoint.LogKey != pins[0] || checkpoint.LogMlDsaKey != pins[1] {
+			t.Errorf("%s: ok %t, witnesses %d, failures %v", test.name, report.Ok, len(checkpoint.Cosigned), checkpoint.Failures)
+		}
+		for _, cosigned := range checkpoint.Cosigned {
+			if cosigned.Name != key.Name || cosigned.TimeSeconds != 1762387260 {
+				t.Errorf("%s counted an unexpected witness: %+v", test.name, cosigned)
+			}
 		}
 	}
 }

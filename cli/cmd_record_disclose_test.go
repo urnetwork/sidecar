@@ -235,6 +235,12 @@ func TestRecordVerifyExitCodes(t *testing.T) {
 	if code := cli.main(context.Background(), append([]string{"ur", "record", "verify", good, "--format=json"}, logKeys...)); code != urExitOk || !strings.Contains(stdout.String(), `"Ok": true`) {
 		t.Errorf("the json report: exit %d: %s", code, stdout.String())
 	}
+	// A valid pair followed by a stray half is ambiguous. The log's own cosignature is no witness.
+	for _, extra := range []string{logKeys[0], "--witness=" + vector.LogMlDsaKey} {
+		if code := cli.main(context.Background(), []string{"ur", "record", "verify", good, logKeys[0], logKeys[1], extra}); code != urExitFailed {
+			t.Errorf("an incomplete pair or a log key as witness: exit %d", code)
+		}
+	}
 	// either half alone fails every note (owner decision 821)
 	for _, half := range logKeys {
 		if code := cli.main(context.Background(), []string{"ur", "record", "verify", good, half}); code != urExitFailed {

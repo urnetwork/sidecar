@@ -307,8 +307,17 @@ func recordLogSettingsValidate(body *protocol.LogSettingsBody) error {
 		recordBodyRule(1 <= body.GetFromBatch(), "from_batch 0"),
 	}
 	names := map[string]bool{}
+	witnessKeys := map[string]bool{}
 	for _, witness := range body.GetWitnesses() {
 		key, err := ParseRecordLogVerifierKey(witness.GetVkey())
+		if err == nil {
+			checks = append(checks,
+				recordBodyRule(key.independentWitness(body.GetOrigin(), body.GetNotePublicKey(), body.GetNoteMldsaPublicKey()),
+					"witness %q needs an independent cosigning key", witness.GetName()),
+				recordBodyRule(!witnessKeys[string(key.PublicKey)], "witness %q repeats a key", witness.GetName()),
+			)
+			witnessKeys[string(key.PublicKey)] = true
+		}
 		checks = append(checks,
 			recordBodyRule(err == nil && key.Name == witness.GetName(), "witness %q's verifier key", witness.GetName()),
 			recordBodyRule(recordLogWitnessUrlValid(witness.GetUrl()), "witness %q's url is not https", witness.GetName()),

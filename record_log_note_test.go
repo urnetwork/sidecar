@@ -239,8 +239,10 @@ func TestRecordLogNoteNeedsBothHalves(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := parsed.SignedByLog(both); !errors.Is(err, sidecar.ErrRecordLogNoteUnsigned) {
-			t.Errorf("%s: %v", c.name, err)
+		for _, pins := range [][]*sidecar.RecordLogVerifierKey{both, {ed25519Key, mlDsaKey, otherEd25519, otherMlDsa}} {
+			if _, _, err := parsed.SignedByLog(pins); !errors.Is(err, sidecar.ErrRecordLogNoteUnsigned) {
+				t.Errorf("%s under %d pinned halves: %v", c.name, len(pins), err)
+			}
 		}
 	}
 	invalid := []struct {

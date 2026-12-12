@@ -984,6 +984,50 @@ func TestRecordLogLeafListSurvivesItsEntriesExpiry(t *testing.T) {
 	}
 }
 
+// The same settings check governs writing and reading. Neither the exact log pin nor a log key
+// renamed as a witness can lend the checkpointer an independent cosignature.
+func TestRecordLogSettingsRequireIndependentWitnesses(t *testing.T) {
+	world := newTestLogWorld(t)
+	admin := world.admin()
+	record := admin.openWith(testLogNoWitness{t: t})
+	testLogOn(t, world, record)
+	status := testLogStatus(t, world, record)
+	ed, err := sidecar.ParseRecordLogVerifierKey(status.LogKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ml, err := sidecar.ParseRecordLogVerifierKey(status.LogMlDsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := func(keyType byte, key []byte) *sidecar.RecordLogVerifierKey {
+		t.Helper()
+		verifier, err := sidecar.NewRecordLogVerifierKey("auditor", keyType, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return verifier
+	}
+	for _, key := range []*sidecar.RecordLogVerifierKey{
+		ed, ml, renamed(sidecar.RecordLogKeyTypeCosignatureV1, ed.PublicKey), renamed(ml.Type, ml.PublicKey),
+	} {
+		err := record.Log().On(t.Context(), &sidecar.RecordLogOnArgs{
+			LogId: world.teamRecordId, Confirmed: true,
+			Witnesses: []*sidecar.RecordLogWitnessArgs{{Name: key.Name, Url: "https://auditor.witness.example/log", Vkey: key.String()}},
+		})
+		if !errors.Is(err, sidecar.ErrRecordLogSettings) {
+			t.Errorf("log key as witness %s with type %#x: %v", key.Name, key.Type, err)
+		}
+	}
+	_, _, independent := testRecordLogKey(t, "independent auditor", "auditor")
+	if err := record.Log().On(t.Context(), &sidecar.RecordLogOnArgs{
+		LogId: world.teamRecordId, Confirmed: true,
+		Witnesses: []*sidecar.RecordLogWitnessArgs{{Name: independent.Name, Url: "https://auditor.witness.example/log", Vkey: independent.String()}},
+	}); err != nil {
+		t.Fatalf("independent ML-DSA-44 witness: %v", err)
+	}
+}
+
 // Only a confirmed log admin's device turns the log on or off, on the team record alone, within section 10.1's
 // bounds; with the log off the checkpointer signs nothing.
 func TestRecordLogOnTakesAConfirmedAdminOnTheTeamRecord(t *testing.T) {
