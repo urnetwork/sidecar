@@ -10,11 +10,13 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -477,6 +479,181 @@ func TestCompileAclImplicitDocumentEvaluates(t *testing.T) {
 	}
 	if decision := state.MayListen(AclSidecarSubject(laptop), AclSocketName{PublicName: "tls/443/blog"}, aclTestNow); decision.Allowed {
 		t.Error("a standing tls/ listen without a document")
+	}
+}
+
+func TestAclImplicitTagInventoryKeepsReservedNames(t *testing.T) {
+	buildId := Id{0x22, 1}
+	mailWorkerId := Id{0x11, 1}
+	mailId := Id{0x41, 1}
+	enclaveId := Id{0x52, 1}
+	enclaveName := "enclave-" + hex.EncodeToString(enclaveId[:])
+	incarnationId := EnclaveIdTagAtom(enclaveId)
+	table := &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
+		{Name: "build", AtomId: buildId.Bytes()},
+		{Name: "enclave", AtomId: EnclaveTagAtom().Bytes()},
+		{Name: enclaveName, AtomId: incarnationId.Bytes()},
+		{Name: aclMailIndexerTag, AtomId: mailId.Bytes()},
+		{Name: "mail-worker", AtomId: mailWorkerId.Bytes()},
+	}}
+	raw := testConfigMarshal(t, table)
+	namespaces := aclImplicitTagNamespaces{
+		reservedTagNames: map[Id]string{incarnationId: enclaveName, mailId: aclMailIndexerTag},
+	}
+	inventory, err := aclReadImplicitTagInventory(Id{0x31}, true, raw, namespaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(inventory.table, table) || !slices.Equal(inventory.admissionTagIds, []Id{mailWorkerId, buildId}) {
+		t.Fatalf("reviewed table %v and ordinary IDs %v", inventory.table, inventory.admissionTagIds)
+	}
+}
+
+func TestAclImplicitTagInventoryCommitment(t *testing.T) {
+	networkId := Id{0x31}
+	raw := testConfigMarshal(t, &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
+		{Name: "build", AtomId: Id{0x22, 1}.Bytes()},
+	}})
+	cases := []struct {
+		present bool
+		raw     []byte
+		want    string
+	}{
+		{present: false, raw: nil, want: "02e9560b2e7219b98605d177afd7cef0246769b5fa5aa6c8f85c55ab4cad7028"},
+		{present: true, raw: nil, want: "5cc6d6b2ac86d471986c15cc91df29cecb3a6cc09c99e380ecc862d703e5bbc8"},
+		{present: true, raw: raw, want: "dbe199734e9cf694ff11cb6598846bdd3830c8e4a609a6107c6a7b4076059797"},
+	}
+	for _, test := range cases {
+		inventory, err := aclReadImplicitTagInventory(networkId, test.present, test.raw, aclImplicitTagNamespaces{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hex.EncodeToString(inventory.commitment[:]); got != test.want {
+			t.Errorf("presence %t and %d bytes gave %s, want %s", test.present, len(test.raw), got, test.want)
+		}
+	}
+	first, err := aclReadImplicitTagInventory(networkId, true, raw, aclImplicitTagNamespaces{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := aclReadImplicitTagInventory(Id{0x32}, true, raw, aclImplicitTagNamespaces{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.commitment == other.commitment {
+		t.Error("two network IDs gave the same reviewed commitment")
+	}
+}
+
+func TestAclImplicitTagInventoryRefusesNoncanonicalBytes(t *testing.T) {
+	build := &protocol.ConfigAtomName{Name: "build", AtomId: Id{0x22, 1}.Bytes()}
+	worker := &protocol.ConfigAtomName{Name: "worker", AtomId: Id{0x11, 1}.Bytes()}
+	table := func(atoms ...*protocol.ConfigAtomName) []byte {
+		return testConfigMarshal(t, &protocol.ConfigAtomTable{Atoms: atoms})
+	}
+	good := table(build)
+	legacy := testConfigMarshal(t, &protocol.AclRows{Atoms: []*protocol.AclAtom{{Atom: build.GetAtomId()}}})
+	unknown := protowire.AppendVarint(protowire.AppendTag(nil, 4, protowire.VarintType), 1)
+	nested := proto.Clone(build).(*protocol.ConfigAtomName)
+	nested.ProtoReflect().SetUnknown(unknown)
+	repeatedName := protowire.AppendString(protowire.AppendTag(testConfigMarshal(t, build), 1, protowire.BytesType), "build")
+	repeatedAtomId := protowire.AppendBytes(protowire.AppendTag(testConfigMarshal(t, build), 2, protowire.BytesType), build.GetAtomId())
+	asEntry := func(row []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), row)
+	}
+	cases := []struct {
+		name string
+		raw  []byte
+	}{
+		{name: "bad wire bytes", raw: []byte{0x0a, 0xff}},
+		{name: "legacy projection", raw: legacy},
+		{name: "mixed table and legacy projection", raw: append(bytes.Clone(good), legacy...)},
+		{name: "unknown table field", raw: append(bytes.Clone(good), unknown...)},
+		{name: "unknown nested field", raw: table(nested)},
+		{name: "repeated singular name", raw: asEntry(repeatedName)},
+		{name: "repeated singular atom id", raw: asEntry(repeatedAtomId)},
+		{name: "descending names", raw: table(worker, build)},
+		{name: "repeated name", raw: table(build, &protocol.ConfigAtomName{Name: "build", AtomId: worker.GetAtomId()})},
+	}
+	for _, test := range cases {
+		if _, err := aclReadImplicitTagInventory(Id{0x31}, true, test.raw, aclImplicitTagNamespaces{}); !errors.Is(err, ErrAclCompile) {
+			t.Errorf("%s gave %v", test.name, err)
+		}
+	}
+	if _, err := aclReadImplicitTagInventory(Id{0x31}, false, good, aclImplicitTagNamespaces{}); !errors.Is(err, ErrAclCompile) {
+		t.Errorf("bytes for an absent tags file gave %v", err)
+	}
+}
+
+func TestAclImplicitTagInventoryRefusesAliases(t *testing.T) {
+	buildId := Id{0x22, 1}
+	build := &protocol.ConfigAtomName{Name: "build", AtomId: buildId.Bytes()}
+	mail := &protocol.ConfigAtomName{Name: aclMailIndexerTag, AtomId: buildId.Bytes()}
+	foreign := map[Id]struct{}{buildId: {}}
+	ownMail := map[Id]string{buildId: aclMailIndexerTag}
+	cases := []struct {
+		name       string
+		atoms      []*protocol.ConfigAtomName
+		namespaces aclImplicitTagNamespaces
+	}{
+		{name: "invalid tag name", atoms: []*protocol.ConfigAtomName{{Name: "invalid tag", AtomId: buildId.Bytes()}}},
+		{name: "short atom id", atoms: []*protocol.ConfigAtomName{{Name: "build", AtomId: []byte{1}}}},
+		{name: "fixed autogroup", atoms: []*protocol.ConfigAtomName{{Name: "build", AtomId: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN).Bytes()}}},
+		{name: "fixed network wildcard", atoms: []*protocol.ConfigAtomName{{Name: "build", AtomId: aclNetworkWildcardAtom().Bytes()}}},
+		{name: "reserved enclave atom", atoms: []*protocol.ConfigAtomName{{Name: "build", AtomId: EnclaveTagAtom().Bytes()}}},
+		{name: "ordinary name shares mail atom", atoms: []*protocol.ConfigAtomName{build, mail}},
+		{name: "verified occupied atom", atoms: []*protocol.ConfigAtomName{build}, namespaces: aclImplicitTagNamespaces{foreignIds: foreign}},
+		{name: "mail aliases network wildcard", atoms: []*protocol.ConfigAtomName{{Name: aclMailIndexerTag, AtomId: aclNetworkWildcardAtom().Bytes()}}},
+		{name: "mail aliases enclave base atom", atoms: []*protocol.ConfigAtomName{{Name: aclMailIndexerTag, AtomId: EnclaveTagAtom().Bytes()}}},
+		{
+			name:       "existing mail aliases a verified group",
+			atoms:      []*protocol.ConfigAtomName{mail},
+			namespaces: aclImplicitTagNamespaces{foreignIds: foreign, reservedTagNames: ownMail},
+		},
+		{
+			name:       "another reserved name aliases mail",
+			atoms:      []*protocol.ConfigAtomName{{Name: "enclave-other", AtomId: buildId.Bytes()}},
+			namespaces: aclImplicitTagNamespaces{reservedTagNames: ownMail},
+		},
+		{
+			name:       "ordinary name aliases existing mail outside the table",
+			atoms:      []*protocol.ConfigAtomName{build},
+			namespaces: aclImplicitTagNamespaces{reservedTagNames: ownMail},
+		},
+	}
+	for _, test := range cases {
+		raw := testConfigMarshal(t, &protocol.ConfigAtomTable{Atoms: test.atoms})
+		if _, err := aclReadImplicitTagInventory(Id{0x31}, true, raw, test.namespaces); !errors.Is(err, ErrAclCompile) {
+			t.Errorf("%s gave %v", test.name, err)
+		}
+	}
+}
+
+func TestAclImplicitTagInventoryOrdinaryLimit(t *testing.T) {
+	ordinaryTagCount := DefaultAclImplicitTagSettings().AdmissionTagMaxCount
+	if ordinaryTagCount != 4096 {
+		t.Fatalf("the format's ordinary bound is %d, not 4,096", ordinaryTagCount)
+	}
+	table := &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
+		{Name: aclMailIndexerTag, AtomId: Id{0x41, 1}.Bytes()},
+	}}
+	for i := range ordinaryTagCount {
+		id := Id{0x22, byte(i >> 8), byte(i)}
+		tag := &protocol.ConfigAtomName{Name: fmt.Sprintf("tag-%04d", i), AtomId: id.Bytes()}
+		table.Atoms = append(table.Atoms, tag)
+	}
+	raw := testConfigMarshal(t, table)
+	inventory, err := aclReadImplicitTagInventory(Id{0x31}, true, raw, aclImplicitTagNamespaces{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(inventory.admissionTagIds); got != ordinaryTagCount {
+		t.Fatalf("an inventory with a reserved name gave %d ordinary IDs, want %d", got, ordinaryTagCount)
+	}
+	table.Atoms = append(table.Atoms, &protocol.ConfigAtomName{Name: "tag-extra", AtomId: Id{0x52, 1}.Bytes()})
+	raw = testConfigMarshal(t, table)
+	if _, err := aclReadImplicitTagInventory(Id{0x31}, true, raw, aclImplicitTagNamespaces{}); !errors.Is(err, ErrAclCompile) {
+		t.Errorf("an ordinary inventory past the limit gave %v", err)
 	}
 }
 

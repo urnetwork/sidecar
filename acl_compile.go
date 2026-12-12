@@ -106,10 +106,20 @@ type AclCompileInput struct {
 
 	// the head the input came from, nil for an input built by hand
 	head *ConfigHead
+	// the tags file as that head holds it, which only implicit tag owners read strictly (acl_compile_implicit_tags.go)
+	tagsFile aclCompileTagsFile
+	// L(folded_through)'s enclave tag claims, each binding its id to the one enclave name deriving it
+	tagClaims []*bridge.TagClaimRow
 }
 
 // The input a head and the log's rows at its folded_through give.
 func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileInput, error) {
+	return newAclCompileInput(head, rows, nil)
+}
+
+// NewAclCompileInput, handing observeTags, where not nil, the tags file as the head holds it: the network, whether the
+// file is present, its bytes and its table, nil for an absent file.
+func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags func(Id, bool, []byte, *protocol.ConfigAtomTable)) (*AclCompileInput, error) {
 	if head == nil || rows == nil {
 		return nil, fmt.Errorf("%w: no head or rows", ErrAclCompile)
 	}
@@ -141,6 +151,7 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 		Members:       rows.Members,
 		Sidecars:      rows.Sidecars,
 		Statements:    rows.AclStatements,
+		tagClaims:     rows.TagClaims,
 	}
 	if input.Statements == nil {
 		input.Statements = &protocol.AclRows{}
@@ -150,11 +161,20 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 		if err != nil {
 			return false, err
 		}
+		if path == ConfigHeadTagsPath {
+			input.tagsFile = aclCompileTagsFile{read: true, present: true, raw: data}
+		}
 		if data == nil {
+			if observeTags != nil && path == ConfigHeadTagsPath {
+				observeTags(networkId, true, nil, input.Tags)
+			}
 			return false, nil
 		}
 		if err := proto.Unmarshal(data, message); err != nil {
 			return false, fmt.Errorf("%w: the head's %s file", ErrAclCompile, path)
+		}
+		if observeTags != nil && path == ConfigHeadTagsPath {
+			observeTags(networkId, true, data, input.Tags)
 		}
 		return true, nil
 	}
@@ -171,6 +191,12 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	}
 	for _, table := range tables {
 		if !head.HasFile(table.path) {
+			if table.path == ConfigHeadTagsPath {
+				input.tagsFile = aclCompileTagsFile{read: true}
+				if observeTags != nil {
+					observeTags(networkId, false, nil, nil)
+				}
+			}
 			continue
 		}
 		if _, err := decode(table.path, table.target()); err != nil {
@@ -357,7 +383,13 @@ func (self *aclCompileView) CascadeVoids(signer []byte, at uint64) bool {
 // What rows drop on purpose, from the same input as CompileAcl (plan-ACL-small-readings #12). It never leaves the
 // device.
 func CompileAclLocal(input *AclCompileInput) (*AclLocalPolicy, error) {
-	compiler, err := newAclCompiler(input)
+	return compileAclLocal(input, nil)
+}
+
+// CompileAclLocal, projection, where not nil, recording the follower's preview facts as the compile runs; the policy
+// is the same either way.
+func compileAclLocal(input *AclCompileInput, projection *aclImplicitTagProjection) (*AclLocalPolicy, error) {
+	compiler, err := newAclCompilerWithProjection(input, projection)
 	if err != nil {
 		return nil, err
 	}
@@ -512,6 +544,11 @@ type aclCompiler struct {
 	socketKeys []*SocketKeys
 	// the atoms compiled so far, by id
 	atoms map[Id]*protocol.AclAtom
+	// The derived ids this compile materializes, collected for an inventory's check: the follower's private review, or
+	// a flagged head with no document's implicit tag owners (acl_compile_implicit_tags.go). Nil otherwise.
+	observedDerivedAtoms map[Id]struct{}
+	// The optional release view records selector provenance without changing any atom.
+	tagProjection *aclImplicitTagProjection
 	// a network with no document's block-alone compute record, nil for none (acl_compute_block_compile.go)
 	computeRecord *AclComputeBlock
 	// the outputs
@@ -526,12 +563,22 @@ func aclCompileRefusal(format string, a ...any) error {
 
 // Compiles both outputs.
 func newAclCompiler(input *AclCompileInput) (*aclCompiler, error) {
+	return newAclCompilerWithProjection(input, nil)
+}
+
+// newAclCompiler, projection, where not nil, observing the compile's selectors and taking its finished facts; no row
+// changes by it.
+func newAclCompilerWithProjection(input *AclCompileInput, projection *aclImplicitTagProjection) (*aclCompiler, error) {
 	self, err := newAclCompilerTables(input)
 	if err != nil {
 		return nil, err
 	}
+	self.tagProjection = projection
 	if err := self.compile(); err != nil {
 		return nil, err
+	}
+	if projection != nil {
+		projection.finish(self)
 	}
 	return self, nil
 }
@@ -759,6 +806,10 @@ func (self *aclCompiler) compile() error {
 		EvidenceDefault: aclEvidenceChannels(self.policy.EvidenceDefault),
 	}
 	self.local.HasDocument = self.hasDocument
+	// implicit tag owners refuse a listed id that any derived atom this compile materializes holds
+	if self.implicitTagOwnersApply() && self.observedDerivedAtoms == nil {
+		self.observedDerivedAtoms = map[Id]struct{}{}
+	}
 	// channel auto's admission stays on the device (DESIGN-COMPUTE §27.10), read where the document wrote its lists
 	if err := self.checkEvidenceAuto(); err != nil {
 		return err
@@ -879,7 +930,11 @@ func (self *aclCompiler) compile() error {
 	}
 	rows.Bridge = bytes.Clone(self.input.Bridge)
 	// owner decision 63's reader, under the opt-in record the log's rows hold (acl_audit.go)
-	if rows.Audit, err = self.compileAudit(); err != nil {
+	projection := self.tagProjection
+	self.tagProjection = nil
+	rows.Audit, err = self.compileAudit()
+	self.tagProjection = projection
+	if err != nil {
 		return err
 	}
 	// DESIGN-COMPUTE §16.4's compute block, under its feature, its budget subjects' atoms among the rows' atoms
@@ -888,6 +943,10 @@ func (self *aclCompiler) compile() error {
 	}
 	// DESIGN-COMPUTE §26.6's listeners block, under its feature, its subjects' atoms among the rows' atoms
 	if err := self.compileListenersBlock(); err != nil {
+		return err
+	}
+	// QD-1587's implicit tag owners, last, once every other atom is materialized (acl_compile_implicit_tags.go)
+	if err := self.compileImplicitTagOwners(); err != nil {
 		return err
 	}
 
