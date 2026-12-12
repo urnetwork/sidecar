@@ -83,13 +83,17 @@ type GkmServiceSettings struct {
 	GroupResolveRepoMaxCount int
 
 	// The most bytes of a request body a route reads: 4 MiB, past a 1,000-leaf group's sealed GroupInfo of about
-	// 2.8 MB (§10.6's sizes).
+	// 2.8 MB with the 207-B credential §10.6's sizes price, and past v0's largest bodies under the identity key's
+	// double signature (owner decision 821): a wrap batch of WrapBatchMaxCount deliveries at DeliveryMaxByteCount,
+	// 2 MiB, and a ladder of LadderMaxCount GenRotates at StatementMaxByteCount, 1 MiB. The dark MLS code's credential
+	// carries the whole double key (QD-1733), which takes its 1,000-leaf GroupInfo and Add-only commit to about 8 MB,
+	// past this: MLS's freeze sizes them (owner decision 610).
 	RequestBodyMaxByteCount int64
 	// The most bytes of one stored object a route reads: 4 MiB, the same bound.
 	ObjectMaxByteCount int64
 	// The most bytes of a Signed GroupForm or GenRotate a route reads or a gen/ object holds: 16 KiB, past a GenRotate
-	// with a drop key, about 1.7 KB (§10.6's sizes). A closing marker and a closing's verdict hold a GroupForm's
-	// bytes, so they are read within it too (reform.go).
+	// with a drop key, about 5.0 KB under the identity key's double signature (§10.6's sizes; owner decision 821). A
+	// closing marker and a closing's verdict hold a GroupForm's bytes, so they are read within it too (reform.go).
 	StatementMaxByteCount int64
 	// How many keys one LIST page asks for.
 	ListPageCount int
@@ -160,7 +164,7 @@ type GkmServiceSettings struct {
 	// so a larger one is refused, and above 16 leaves it goes to POST group-info. 160 KiB: each leaf's credential
 	// carries the identity key whole and its double signature (QD-1733; owner decision 821), 5,261 B past the 207-B
 	// Ed25519 credential under which §10.6 prices a 16-leaf GroupInfo under 50 KB, so 10 leaves measure 79,924 B and
-	// 16 about 125 KB (§22.8's groups harness).
+	// 16, every member's path filled, 123,422 B (§22.8's groups harness; TestGkmBoundsHoldSection106sObjects).
 	EpochGroupInfoMaxByteCount int64
 	// How long a group-info read stays cached for an epoch PUT's pointer check: §10.6's store operations price it as
 	// a "5 s cache". At most RepoCacheMaxTtl; non-positive caches nothing.

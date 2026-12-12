@@ -393,8 +393,8 @@ type EvsSettings struct {
 	// min, the seal's 30 min bound with margin, so a pending record whose ref's fence_ms is later is dead. Past both
 	// PushTimeBound and SealTimeBound.
 	ResolveStatementLife time.Duration
-	// gen/<g>'s bound: a Signed GenRotate with its GenLink and leaf wrap, 16 KiB, well under a metadata object's
-	// 4 KiB block count. Positive.
+	// gen/<g>'s bound: a Signed GenRotate with its GenLink and leaf wrap, 16 KiB, past §10.6's ~3.8 KB and ~5.0 KB with
+	// a drop key under the identity key's double signature (owner decision 821). Positive.
 	GenerationRecordMaxByteCount int64
 	// §11.12's push row: how many times an ERASE's slot rewrite reads and writes one slot again after a 412 or a lost
 	// answer before it leaves the slot to the reconciler, 8. Non-negative.
@@ -491,7 +491,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadHeadRetryCount:              2,
 		ReadVersionScanCount:            16 * 1024,
 		ReadCollectedAfter:              60 * time.Second,
-		LogReplyStatementCount:          evsLogReplyMaxStatementCount,
+		LogReplyStatementCount:          sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount,
 		RefsListPageCount:               1000,
 		ReadStreamRefMaxCount:           sidecar.DefaultEvsFormatSettings().ReadStreamMaxRefCount,
 		ReadStreamMaxByteCount:          sidecar.DefaultEvsFormatSettings().ReadStreamMaxByteCount,
@@ -682,8 +682,8 @@ func (self *EvsSettings) Validate() error {
 	if frameMax := sidecar.DefaultEvsFormatSettings().ReadFrameMaxByteCount; self.ReadFrameByteCount <= 0 || frameMax <= self.ReadFrameByteCount {
 		return fmt.Errorf("%w: a read frame's body %d, outside (0, %d)", ErrEvsSettings, self.ReadFrameByteCount, frameMax)
 	}
-	if self.LogReplyStatementCount <= 0 || evsLogReplyMaxStatementCount < self.LogReplyStatementCount {
-		return fmt.Errorf("%w: a log page of %d statements, outside (0, %d]", ErrEvsSettings, self.LogReplyStatementCount, evsLogReplyMaxStatementCount)
+	if limit := sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount; self.LogReplyStatementCount <= 0 || limit < self.LogReplyStatementCount {
+		return fmt.Errorf("%w: a log page of %d statements, outside (0, %d]", ErrEvsSettings, self.LogReplyStatementCount, limit)
 	}
 	if self.LeaseMaxPrefixCount <= 0 || self.LeaseLife <= 0 || self.SubscriptionRequestMaxByteCount <= 0 || self.LeaseSweepListPageCount <= 0 {
 		return fmt.Errorf("%w: a lease request's prefixes and body, a lease's life and the sweep's list page must be positive", ErrEvsSettings)

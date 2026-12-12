@@ -479,6 +479,16 @@ func (self *evsHttp) do(ctx context.Context, call *evsCall, limit int64) ([]byte
 
 // Sends call and unmarshals the 200's body into reply, which may be nil for an answer with no body.
 func (self *evsHttp) callMessage(ctx context.Context, call *evsCall, reply proto.Message) error {
+	if log, ok := reply.(*protocol.EvsLogReply); ok {
+		// Unrestricted range readers still page, including config replay. Catch-up supplies its own limits.
+		page, _, err := self.streamLogPage(ctx, call, evsLogPageLimits{})
+		if err != nil {
+			return err
+		}
+		log.Reset()
+		log.Statements, log.NextVersion = page.Statements, page.NextVersion
+		return nil
+	}
 	body, err := self.do(ctx, call, self.settings.ReplyMaxByteCount)
 	if err != nil {
 		return err

@@ -157,6 +157,8 @@ evs_git_object.go
 evs_hint.go
 evs_http.go
 evs_key.go
+evs_log_reply.go
+evs_log_transcript.go
 evs_merkle.go
 evs_mirror_layout.go
 evs_name.go

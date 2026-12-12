@@ -132,7 +132,7 @@ func buildLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, firstChain [
 		return nil, err
 	}
 	if maxByteCount < int64(len(pageBytes)) {
-		return nil, fmt.Errorf("%w: a page of %d bytes", ErrEvsLogPageInvalid, len(pageBytes))
+		return nil, fmt.Errorf("%w: a page of %d bytes, past %d", ErrEvsLogPageInvalid, len(pageBytes), maxByteCount)
 	}
 	return &LogPage{
 		Page:       page,
@@ -152,7 +152,7 @@ func ParseLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, pageBytes []
 // Holds the page to the caller's settings before decoding.
 func parseLogPage(repoId sidecar.Id, refId sidecar.Id, page uint64, pageBytes []byte, maxByteCount int64) (*LogPage, error) {
 	if maxByteCount < int64(len(pageBytes)) {
-		return nil, fmt.Errorf("%w: %d bytes", ErrEvsLogPageInvalid, len(pageBytes))
+		return nil, fmt.Errorf("%w: %d bytes, past %d", ErrEvsLogPageInvalid, len(pageBytes), maxByteCount)
 	}
 	message := &protocol.EvsLogPage{}
 	if err := proto.Unmarshal(pageBytes, message); err != nil {
@@ -285,7 +285,7 @@ func ReadLogPage(ctx context.Context, cache *LogPageCache, cluster sidecar.BlobC
 	maxByteCount := cache.settings.logPageMaxByteCount()
 	if cached, ok := cache.Get(cluster.ClusterId(), repoId, refId, page); ok {
 		if maxByteCount < int64(len(cached.Bytes)) {
-			return nil, fmt.Errorf("%w: %d bytes", ErrEvsLogPageInvalid, len(cached.Bytes))
+			return nil, fmt.Errorf("%w: %d bytes, past %d", ErrEvsLogPageInvalid, len(cached.Bytes), maxByteCount)
 		}
 		return cached, nil
 	}

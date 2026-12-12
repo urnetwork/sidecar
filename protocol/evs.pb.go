@@ -1629,7 +1629,7 @@ type EvsPush struct {
 	PushId               []byte                 `protobuf:"bytes,5,opt,name=push_id,json=pushId,proto3" json:"push_id,omitempty"` // 16 random bytes; names this statement only (11.8)
 	BaseVersion          uint64                 `protobuf:"varint,6,opt,name=base_version,json=baseVersion,proto3" json:"base_version,omitempty"`
 	BaseChain            []byte                 `protobuf:"bytes,7,opt,name=base_chain,json=baseChain,proto3" json:"base_chain,omitempty"`                                    // the head it read: v and C_v
-	Changes              []*EvsChange           `protobuf:"bytes,8,rep,name=changes,proto3" json:"changes,omitempty"`                                                         // every change, while the signed statement stays <= 1 KiB
+	Changes              []*EvsChange           `protobuf:"bytes,8,rep,name=changes,proto3" json:"changes,omitempty"`                                                         // every change, while the signed statement stays within its bound
 	SealedMetadataSha256 []byte                 `protobuf:"bytes,9,opt,name=sealed_metadata_sha256,json=sealedMetadataSha256,proto3" json:"sealed_metadata_sha256,omitempty"` // commits, messages, provenance, epoch_authenticator, EvsImport
 	Generation           uint64                 `protobuf:"varint,10,opt,name=generation,proto3" json:"generation,omitempty"`
 	PathEpoch            uint64                 `protobuf:"varint,11,opt,name=path_epoch,json=pathEpoch,proto3" json:"path_epoch,omitempty"`

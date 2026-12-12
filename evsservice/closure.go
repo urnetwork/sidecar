@@ -21,10 +21,11 @@
 //	          again. The head keeps the highest consumed_through any CONSUME carried, never falling
 //	          (plan-RECORD-depositor-spool)
 //	receipts  a reader of an owner-bound repo (vault, mailbox, secret, agents, agent) that does not write it deposits
-//	          only read receipts: each entry at most 8 KiB padded, else 403 QUOTA_LIMIT naming evs_read_receipt_bytes,
-//	          and 256 a UTC day per repo, counted once a push id through Quota.CountRate's evs_read_receipts, else 429
-//	          with retry_after_ms to the next 00:00 UTC (plan-EVS1-subscription-caps#3); evs sees only sealed bytes, so
-//	          the owner's ingest enforces the receipt's kind
+//	          only read receipts: each entry at most ReadReceiptMaxByteCount padded, 8 KiB, else 403 QUOTA_LIMIT
+//	          naming evs_read_receipt_bytes, and 256 a UTC day per repo, counted once a push id through
+//	          Quota.CountRate's evs_read_receipts, else 429 with retry_after_ms to the next 00:00 UTC
+//	          (plan-EVS1-subscription-caps#3); evs sees only sealed bytes, so the owner's ingest enforces the receipt's
+//	          kind
 //	base      BASE is 5c's whole rule at M2 (plan-EVS1-v1-unspecified#6): removals only, each naming the path's newest
 //	          version, which 5g holds, no new object, admin on an owned record-class stream; it commits with window
 //	          bit 3

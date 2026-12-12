@@ -684,8 +684,9 @@ func TestLogPagesStatements(t *testing.T) {
 	for _, label := range []string{"a", "b", "c"} {
 		fixture.commitOne(protocol.EvsRefMode_EVS_REF_FILE, label)
 	}
-	page := func(since uint64) *protocol.EvsLogReply {
-		recorder := fixture.call(token, http.MethodGet, "/log?ref="+sidecar.EvsKeyId(fixture.check.refId)+"&since="+strconv.FormatUint(since, 10), nil)
+	path := "/log?ref=" + sidecar.EvsKeyId(fixture.check.refId)
+	page := func(since uint64, query string) *protocol.EvsLogReply {
+		recorder := fixture.call(token, http.MethodGet, path+"&since="+strconv.FormatUint(since, 10)+query, nil)
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("log: %d", recorder.Code)
 		}
@@ -695,11 +696,11 @@ func TestLogPagesStatements(t *testing.T) {
 		}
 		return reply
 	}
-	first := page(1)
+	first := page(1, "")
 	if len(first.GetStatements()) != 2 || first.GetStatements()[0].GetVersion() != 1 || first.GetNextVersion() != 3 {
 		t.Fatalf("page 1: %v", first)
 	}
-	second := page(3)
+	second := page(3, "")
 	if len(second.GetStatements()) != 1 || second.GetStatements()[0].GetVersion() != 3 || second.GetNextVersion() != 0 {
 		t.Fatalf("page 2: %v", second)
 	}
@@ -715,10 +716,18 @@ func TestLogPagesStatements(t *testing.T) {
 	if !bytes.Equal(chain[:], fixture.head().Head.GetChain()) {
 		t.Fatal("the log's statements do not chain to the head")
 	}
-	if empty := page(4); len(empty.GetStatements()) != 0 || empty.GetNextVersion() != 0 {
+	if empty := page(4, ""); len(empty.GetStatements()) != 0 || empty.GetNextVersion() != 0 {
 		t.Fatalf("past the head: %v", empty)
 	}
-	requireRefusal(t, fixture.call(token, http.MethodGet, "/log?ref="+sidecar.EvsKeyId(fixture.check.refId)+"&since=0", nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	if limited := page(1, "&limit=1"); len(limited.GetStatements()) != 1 || limited.GetNextVersion() != 2 {
+		t.Fatalf("limited page: %v", limited)
+	}
+	if limited := page(1, "&limit=3"); len(limited.GetStatements()) != 2 || limited.GetNextVersion() != 3 {
+		t.Fatalf("page above the server's limit: %v", limited)
+	}
+	for _, query := range []string{"&since=0", "&since=1&limit=", "&since=1&limit=0", "&since=1&limit=1001"} {
+		requireRefusal(t, fixture.call(token, http.MethodGet, path+query, nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	}
 }
 
 // The objects a read names: a slot whole, a push record by its version, and a missing one marked so.
