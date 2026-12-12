@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A downgrade's grace as an Owner's device sees it (§5.4's SidecarStorageState; §20.7; owner decision 816; FS-136's
 // device notices): the grace source fills GraceKind, GraceEnd and GraceWarning from the limits api last gave
 // (StorageLimits, storage-daemon-core's cache, with no I/O), and on an Owner's device raises a storage event once at
@@ -39,12 +41,6 @@ const (
 	storageGraceNoticesMaxByteCount = 64 * 1024
 	// the keys kept, oldest dropped first
 	storageGraceNoticesMaxKeys = 64
-)
-
-// The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
-const (
-	StorageGraceKindLapse  = "lapse"
-	StorageGraceKindChosen = "chosen"
 )
 
 // The leads before a grace's end at which an Owner's device is warned, longest first (§20.7; owner decision 816).

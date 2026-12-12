@@ -80,15 +80,6 @@ const (
 	recordExportJobVersion   = 1
 )
 
-// The Pi format's exporter (session_export_pi.go) on the legs that read sessions; nil elsewhere, where a pi export is
-// refused.
-var recordExportPi func(ctx context.Context, export *RecordExport, args *RecordExportArgs) (*RecordExported, error)
-
-// A session entry's or blob's body with its email addresses and phone numbers hashed under redactor's
-// record.redact.pii, and how many (session_export_pii.go; DESIGN-COMPUTE §24.9, D-CTXH-11); nil on a leg that reads no
-// session body, where an export of one is refused.
-var recordExportSessionPii func(redactor *Redactor, kind RecordKind, body []byte) ([]byte, int, error)
-
 var (
 	// The request names a format, a range or a kind an export does not take.
 	ErrRecordExportArgs = errors.New("record export request invalid")
@@ -478,10 +469,7 @@ func recordExportSessionLine(line map[string]any, fields map[string]any, entry *
 	if entry.Body == nil || entry.State == RecordEntryErased {
 		return fields, nil
 	}
-	if recordExportSessionPii == nil {
-		return nil, fmt.Errorf("%w: this leg cannot hash a session body's addresses, so it exports none", ErrRecordExportArgs)
-	}
-	hashed, count, err := recordExportSessionPii(redactor, entry.Kind(), entry.Body)
+	hashed, count, err := sessionExportPii(redactor, entry)
 	if err != nil {
 		return nil, err
 	}
@@ -622,10 +610,7 @@ func (self *RecordExport) Export(ctx context.Context, args *RecordExportArgs) (*
 		return nil, err
 	}
 	if args.Format == RecordExportFormatPi {
-		if recordExportPi == nil {
-			return nil, fmt.Errorf("%w: this leg writes no pi export", ErrRecordExportArgs)
-		}
-		return recordExportPi(ctx, self, args)
+		return sessionExportPi(ctx, self, args)
 	}
 	record := self.record
 	auth := record.writer.auth()

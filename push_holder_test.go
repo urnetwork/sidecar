@@ -1,4 +1,4 @@
-//go:build !js
+//go:build !ios_extension && !js
 
 // A holder lane (push_holder.go): its own seq beside the resident's on the shared versions, the topics a holder serves
 // alone, a durable team never lowered and no alarm, a clock's fall in a reset adopted, and never GET

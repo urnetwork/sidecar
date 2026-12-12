@@ -357,9 +357,12 @@ rpc_inbound.go
 rpc_peer.go
 rpc_peer_session.go
 rpc_pins.go
+rpc_restricted.go
 rpc_search_leg.go
 rpc_send.go
 rpc_subprotocol.go
+service_tls.go
+service_tls_connect.go
 settings.go
 settings_connect.go
 settings_leg_ios.go
@@ -379,6 +382,7 @@ sidecar_queue.go
 sidecar_state.go
 sidecar_stats.go
 sidecar_status.go
+sidecar_store_handle_none.go
 sidecar_types.go
 sidecar_yield.go
 signing_keys.go
