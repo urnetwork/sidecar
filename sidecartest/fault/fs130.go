@@ -806,7 +806,8 @@ func Fs130QueueDelivered(net *Net) *Schedule {
 		// I back: D's round killed after its first change's attempt was kept SENT, before its POST
 		{Actor: "check", Action: world.Back("D", "P")},
 		{Actor: "D", Action: world.DeliverAny("D"), Background: true},
-		{Actor: "D", Await: fs130BarrierQueueSent},
+		// D's online write of shared.txt reaches SENT first. Hold its first queued delivery.
+		{Actor: "D", Await: fs130BarrierQueueSent, AwaitSkip: 1},
 		{Actor: "D", Kill: true},
 		{Actor: "D", Restart: "D"},
 		// the attempt's outcome unknown until its statement's bound and the resolve margin pass
