@@ -132,11 +132,11 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 	}); dropped != 0 {
 		t.Fatal("the fixture's cached discovery source was refused")
 	}
-	asks := []struct {
+	reverse := []string{"4", "1", "80", "100", "in-addr", "arpa"}
+	discovery := []struct {
 		name []string
 		kind uint16
 	}{
-		{[]string{"4", "1", "80", "100", "in-addr", "arpa"}, 12},
 		{[]string{"_ipp", "_tcp", "acme", "ur", "example"}, 12},
 		{[]string{"Peer Printer", "_ipp", "_tcp", "acme", "ur", "example"}, 33},
 		{[]string{"Peer Printer", "_ipp", "_tcp", "acme", "ur", "example"}, 16},
@@ -167,19 +167,46 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 		}
 	}
 	checkPrivate("peer", netip.MustParseAddr("100.80.1.4"))
-	for _, query := range asks {
+	if names := discoveryTestNames(discoveryTestRead(t, ask(reverse, 12)).answers); !slices.Equal(names, []string{"peer.acme.ur.example"}) {
+		t.Fatalf("the peer's reverse record names %v", names)
+	}
+	for _, query := range discovery {
 		if response := discoveryTestRead(t, ask(query.name, query.kind)); len(response.answers) == 0 {
 			t.Fatalf("the unrefused peer did not answer %v", query.name)
 		}
 	}
+	checkDenied := func(name []string, kind uint16) {
+		t.Helper()
+		response := discoveryTestRead(t, ask(name, kind))
+		if response.flags&0x0400 == 0 || response.rcode != 3 || len(response.answers) != 0 || len(response.additionals) != 0 {
+			t.Fatalf("%v needed a local denial, got %+v", name, response)
+		}
+	}
+
+	// Both peers remain reachable as their labels change hands. The cached printer still belongs to the
+	// first host, so it cannot be published below the second host's name.
+	renamed := proto.CloneOf(state)
+	renamed.Names["peer"], renamed.Names["ordinary"] = state.Names["ordinary"], state.Names["peer"]
+	if err := test.bridge.SetState(renamed, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkPrivate("peer", netip.MustParseAddr("100.80.1.5"))
+	checkPrivate("ordinary", netip.MustParseAddr("100.80.1.4"))
+	if targets := test.bridge.RouteTargets(printerAddr); !slices.Equal(targets, []connect.Id{peer}) {
+		t.Fatalf("the printer's subnet changed with the labels: %v", targets)
+	}
+	for _, query := range discovery {
+		checkDenied(query.name, query.kind)
+	}
+	if err := test.bridge.SetState(state, nil); err != nil {
+		t.Fatal(err)
+	}
 	checkRefusal := func(nameOwned bool) {
 		t.Helper()
 		checkPrivate("peer")
-		for _, query := range asks {
-			response := discoveryTestRead(t, ask(query.name, query.kind))
-			if response.flags&0x0400 == 0 || response.rcode != 3 || len(response.answers) != 0 || len(response.additionals) != 0 {
-				t.Fatalf("%v needed a local denial, got %+v", query.name, response)
-			}
+		checkDenied(reverse, 12)
+		for _, query := range discovery {
+			checkDenied(query.name, query.kind)
 		}
 		if addrs, _, owned := test.bridge.LocalZone().Answer("peer.acme.ur.example", 1); owned != nameOwned || len(addrs) != 0 {
 			t.Fatalf("the local zone gave the refused name addresses %v, owned %v", addrs, owned)

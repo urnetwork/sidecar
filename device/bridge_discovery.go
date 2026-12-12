@@ -301,9 +301,9 @@ func bridgeDnsSdForm(relative []string, clientName func(name string) bool) bool 
 // The answer to a query of qtype for relative, a name's labels below zone, by the file's forward table; owned false for
 // a name of none of its forms. view may be nil, which answers as a view with no instance.
 func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype uint16,
-	clientName func(name string) bool, allows func(netip.Addr, connect.Id) bool) bridgeDnsSdAnswer {
+	names *BridgeZone, allows func(netip.Addr, connect.Id) bool) bridgeDnsSdAnswer {
 	answer := bridgeDnsSdAnswer{zone: zone}
-	if !bridgeDnsSdForm(relative, clientName) {
+	if !bridgeDnsSdForm(relative, names.clientName) {
 		if len(relative) == 2 && self.hasTarget(relative[0], relative[1]) {
 			answer.owned = true
 			answer.rcode = bridgeDnsCodeNameError
@@ -333,10 +333,19 @@ func (self *BridgeDiscoveryView) answer(relative []string, zone []string, qtype 
 	}
 	visible := func(index int) bool {
 		instance := view.instances[index]
-		if clientName != nil && !clientName(bridgeDnsFold(instance.ClientName)) {
+		client := bridgeDnsFold(instance.ClientName)
+		if !names.clientName(client) {
 			return false
 		}
-		return allows == nil || allows(instance.Ipv4, instance.HostSidecarId)
+		if allows == nil {
+			return true
+		}
+		// A client label can change hands while the old host still serves the subnet. The named /32 and
+		// the advertised service address must both reach the host that supplied the cached instance.
+		host := instance.HostSidecarId
+		return host != (connect.Id{}) && slices.ContainsFunc(names.addrs[client], func(addr netip.Addr) bool {
+			return slices.Contains(names.nameTargets[addr], host) && allows(addr, host)
+		}) && allows(instance.Ipv4, host)
 	}
 	anyVisible := func(indices []int) bool {
 		return slices.ContainsFunc(indices, visible)

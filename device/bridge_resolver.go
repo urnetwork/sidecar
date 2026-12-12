@@ -365,7 +365,7 @@ func (self *BridgeResolverClient) answerDiscovery(reply bridgeResolverReply, mes
 	answer := bridgeDnsSdAnswer{}
 	for _, zoneLabels := range zone.zoneLabels {
 		if relative, found := bridgeDnsRelative(labels, zoneLabels); found {
-			if answer = view.answer(relative, zoneLabels, query.qtype, zone.clientName, allows); answer.owned {
+			if answer = view.answer(relative, zoneLabels, query.qtype, zone, allows); answer.owned {
 				break
 			}
 		}
