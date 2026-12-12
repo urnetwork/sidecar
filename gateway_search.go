@@ -33,7 +33,7 @@
 //
 // Each request whose hosted search went counts into GatewayHostedSearchNotice by harness, which `ur status` and
 // `ur gateway status` show as a warning: a harness that still sends hosted search has its own search on, which the
-// settings `ur install-harness <h> --gateway` writes turn off (§8.8).
+// settings `ur install <h> --gateway` writes turn off (§8.8).
 
 package sidecar
 
@@ -675,10 +675,10 @@ func (self *GatewayHostedSearchNoticeSnapshot) Warnings() []string {
 		if name == "" {
 			who, name = "a harness with no name", "<harness>"
 		}
-		line(who, fmt.Sprintf("`ur install-harness %s --gateway` turns its own search off.", name), count)
+		line(who, fmt.Sprintf("`ur install %s --gateway` turns its own search off.", name), count)
 	}
 	if self.Other != nil {
-		line("other harnesses", "the settings `ur install-harness <harness> --gateway` writes turn their own search off.", self.Other)
+		line("other harnesses", "the settings `ur install <harness> --gateway` writes turn their own search off.", self.Other)
 	}
 	return lines
 }

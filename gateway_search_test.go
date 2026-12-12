@@ -253,7 +253,7 @@ const (
 func TestGatewayHostedSearchAnswersMessagesUnavailable(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		hostedSearch, _ := newGatewaySearchTest(nil)
-		answer, routeBody, err := hostedSearch.AnswerMessages("claude-code", gatewaySearchTestSideRequest(stream))
+		answer, routeBody, err := hostedSearch.AnswerMessages("claude", gatewaySearchTestSideRequest(stream))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -359,11 +359,11 @@ func TestGatewayHostedSearchAnswersMessagesUnavailable(t *testing.T) {
 		}
 
 		snapshot := hostedSearch.Notice().Snapshot()
-		if len(snapshot.Harnesses) != 1 || snapshot.Harnesses[0].Harness != "claude-code" ||
+		if len(snapshot.Harnesses) != 1 || snapshot.Harnesses[0].Harness != "claude" ||
 			snapshot.Harnesses[0].Answered != 1 || snapshot.Harnesses[0].Dropped != 0 ||
 			len(snapshot.Recent) != 1 || !snapshot.Recent[0].Answered ||
 			!reflect.DeepEqual(snapshot.Recent[0].Items, []string{"web_search_20250305"}) {
-			t.Errorf("stream %v: notice %+v, want one answered claude-code side request", stream, snapshot)
+			t.Errorf("stream %v: notice %+v, want one answered claude side request", stream, snapshot)
 		}
 	}
 }
@@ -394,7 +394,7 @@ func TestGatewayHostedSearchDropsAmongOtherTools(t *testing.T) {
 	for _, c := range cases {
 		body := []byte(head + tools + `,"tool_choice":` + c.choice + `,"stream":true}`)
 		want := head + keptTools + `,"tool_choice":` + c.wantChoice + `,"stream":true}`
-		answer, got, err := hostedSearch.AnswerMessages("claude-code", body)
+		answer, got, err := hostedSearch.AnswerMessages("claude", body)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -447,8 +447,8 @@ func TestGatewayHostedSearchNoticeCounts(t *testing.T) {
 		_, err := hostedSearch.FilterResponses("codex", responses(gatewaySearchTestHosted, ""))
 		return err
 	})
-	step("claude-code's side request", func() error {
-		_, _, err := hostedSearch.AnswerMessages("claude-code", gatewaySearchTestSideRequest(true))
+	step("claude's side request", func() error {
+		_, _, err := hostedSearch.AnswerMessages("claude", gatewaySearchTestSideRequest(true))
 		return err
 	})
 	step("codex drops three items", func() error {
@@ -463,15 +463,15 @@ func TestGatewayHostedSearchNoticeCounts(t *testing.T) {
 		_, err := hostedSearch.FilterResponses("codex", responses(gatewaySearchTestShell, `"reasoning.encrypted_content"`))
 		return err
 	})
-	step("claude-code among other tools", func() error {
-		_, _, err := hostedSearch.AnswerMessages("claude-code",
+	step("claude among other tools", func() error {
+		_, _, err := hostedSearch.AnswerMessages("claude",
 			[]byte(`{"model":"m","messages":[],"tools":[{"name":"Bash","input_schema":{}},{"type":"web_search_20250305","name":"web_search"}]}`))
 		return err
 	})
 
 	snapshot := hostedSearch.Notice().Snapshot()
 	wantHarnesses := []*sidecar.GatewayHostedSearchHarnessCount{
-		{Harness: "claude-code", Dropped: 1, Answered: 1, Last: at(5)},
+		{Harness: "claude", Dropped: 1, Answered: 1, Last: at(5)},
 		{Harness: "codex", Dropped: 2, Answered: 0, Last: at(2)},
 	}
 	if !reflect.DeepEqual(snapshot.Harnesses, wantHarnesses) {
@@ -484,7 +484,7 @@ func TestGatewayHostedSearchNoticeCounts(t *testing.T) {
 	wantRecent := []*sidecar.GatewayHostedSearchNoticeEntry{
 		{Time: at(2), Harness: "codex", Api: sidecar.GatewayHostedSearchApiResponses, Items: []string{"web_search_p…", "web_search"}, ItemCount: 3},
 		{Time: at(3), Harness: "opencode", Api: sidecar.GatewayHostedSearchApiChatCompletions, Items: []string{"web_search_o…"}, ItemCount: 1},
-		{Time: at(5), Harness: "claude-code", Api: sidecar.GatewayHostedSearchApiMessages, Items: []string{"web_search_2…"}, ItemCount: 1},
+		{Time: at(5), Harness: "claude", Api: sidecar.GatewayHostedSearchApiMessages, Items: []string{"web_search_2…"}, ItemCount: 1},
 	}
 	if !reflect.DeepEqual(snapshot.Recent, wantRecent) {
 		got, _ := json.Marshal(snapshot.Recent)
@@ -496,12 +496,12 @@ func TestGatewayHostedSearchNoticeCounts(t *testing.T) {
 		t.Fatalf("%d warnings, want one for each named harness and one for the rest: %q", len(warnings), warnings)
 	}
 	wantWarnings := []string{
-		"claude-code sent hosted web search", "1 requests had it dropped and 1 were answered unavailable",
-		"`ur install-harness claude-code --gateway`",
+		"claude sent hosted web search", "1 requests had it dropped and 1 were answered unavailable",
+		"`ur install claude --gateway`",
 	}
 	for _, want := range wantWarnings {
 		if !strings.Contains(warnings[0], want) {
-			t.Errorf("claude-code's warning lacks %q: %s", want, warnings[0])
+			t.Errorf("claude's warning lacks %q: %s", want, warnings[0])
 		}
 	}
 	if !strings.Contains(warnings[1], "codex sent hosted web search") || !strings.Contains(warnings[1], at(2).UTC().Format(time.RFC3339)) ||
@@ -534,7 +534,7 @@ func TestGatewayHostedSearchWarnsForAnUnnamedHarness(t *testing.T) {
 	}
 	warnings := hostedSearch.Notice().Warnings()
 	if len(warnings) != 1 || !strings.HasPrefix(warnings[0], "a harness with no name sent hosted web search") ||
-		!strings.Contains(warnings[0], "`ur install-harness <harness> --gateway`") || strings.Contains(warnings[0], "  ") {
+		!strings.Contains(warnings[0], "`ur install <harness> --gateway`") || strings.Contains(warnings[0], "  ") {
 		t.Errorf("warnings %q, want one naming no harness with the fix's placeholder", warnings)
 	}
 }
@@ -566,7 +566,7 @@ func TestGatewayHostedSearchLeavesOtherRequestsAsTheyAre(t *testing.T) {
 		[]byte(`{"model":"m","messages":[],"tools":null}`),
 		[]byte(`{"model":"m","messages":[],"tools":[{"name":"web_search","input_schema":{}},{"type":"custom","name":"mcp__ur__web_search","input_schema":{}}]}`),
 	} {
-		answer, got, err := hostedSearch.AnswerMessages("claude-code", messages)
+		answer, got, err := hostedSearch.AnswerMessages("claude", messages)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -654,7 +654,7 @@ func TestGatewayHostedSearchMatchesEveryKeyADecoderTakes(t *testing.T) {
 	}
 
 	// the side request keyed in another case is still answered
-	answer, _, err := hostedSearch.AnswerMessages("claude-code", []byte(`{"Model":"m","TOOLS":[{"Type":"web_search_20250305","name":"web_search"}]}`))
+	answer, _, err := hostedSearch.AnswerMessages("claude", []byte(`{"Model":"m","TOOLS":[{"Type":"web_search_20250305","name":"web_search"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -686,7 +686,7 @@ func TestGatewayHostedSearchRefusesMalformedBodies(t *testing.T) {
 		if got, err := hostedSearch.FilterChatCompletions("opencode", []byte(body)); !errors.Is(err, sidecar.ErrGatewayHostedSearchMalformed) || got != nil {
 			t.Errorf("chat %s: %v, %s; want malformed", body, err, got)
 		}
-		if answer, got, err := hostedSearch.AnswerMessages("claude-code", []byte(body)); !errors.Is(err, sidecar.ErrGatewayHostedSearchMalformed) || got != nil || answer != nil {
+		if answer, got, err := hostedSearch.AnswerMessages("claude", []byte(body)); !errors.Is(err, sidecar.ErrGatewayHostedSearchMalformed) || got != nil || answer != nil {
 			t.Errorf("messages %s: %v, %s; want malformed", body, err, got)
 		}
 	}
@@ -701,7 +701,7 @@ func TestGatewayHostedSearchRefusesMalformedBodies(t *testing.T) {
 		`{"model":"m",` + tool + `,"stream":"yes"}`,
 		`{"model":"m",` + tool + `,"stream":true,"Stream":false}`,
 	} {
-		if answer, got, err := hostedSearch.AnswerMessages("claude-code", []byte(body)); !errors.Is(err, sidecar.ErrGatewayHostedSearchMalformed) || got != nil || answer != nil {
+		if answer, got, err := hostedSearch.AnswerMessages("claude", []byte(body)); !errors.Is(err, sidecar.ErrGatewayHostedSearchMalformed) || got != nil || answer != nil {
 			t.Errorf("side request %s: %v; want malformed", body, err)
 		}
 	}
@@ -775,7 +775,7 @@ func TestGatewayHostedSearchIdsFromCryptoRand(t *testing.T) {
 	hostedSearch := sidecar.NewGatewayHostedSearch(nil)
 	ids := map[string]bool{}
 	for range 2 {
-		answer, _, err := hostedSearch.AnswerMessages("claude-code", gatewaySearchTestSideRequest(false))
+		answer, _, err := hostedSearch.AnswerMessages("claude", gatewaySearchTestSideRequest(false))
 		if err != nil {
 			t.Fatal(err)
 		}

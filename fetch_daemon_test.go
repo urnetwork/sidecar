@@ -106,7 +106,7 @@ func (self *testDaemonFetchWorld) happened() []string {
 // The output is the terminal's text, every line printable.
 func TestDaemonFetchTaintsBeforeAnswer(t *testing.T) {
 	world := newTestDaemonFetchWorld(t)
-	underClaude := &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 20, ProcessStartMillis: 200}
+	underClaude := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 200}
 	other := &RunFile{RunId: NewId(), Harness: "codex", ProcessId: 21, ProcessStartMillis: 210}
 	for _, run := range []*RunFile{underClaude, other} {
 		if err := world.runs.Create(context.Background(), run); err != nil {
@@ -133,7 +133,7 @@ func TestDaemonFetchTaintsBeforeAnswer(t *testing.T) {
 
 	// a terminal outside every harness taints nothing
 	world = newTestDaemonFetchWorld(t)
-	run := &RunFile{RunId: NewId(), Harness: "claude-code", ProcessId: 20, ProcessStartMillis: 200}
+	run := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: 20, ProcessStartMillis: 200}
 	if err := world.runs.Create(context.Background(), run); err != nil {
 		t.Fatal(err)
 	}

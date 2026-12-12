@@ -521,7 +521,7 @@ func (self *GatewayFronts) checkGrantModel(ctx context.Context, grant *GatewayGr
 		Code:         GatewayErrorCodeModelNotInGrant,
 		Param:        "model",
 		MessagesType: gatewayErrorTypePermission,
-		Message: fmt.Sprintf("%s is not among the models this harness's grant allows; ur install-harness %s --gateway sets them",
+		Message: fmt.Sprintf("%s is not among the models this harness's grant allows; ur install %s --gateway sets them",
 			name, grant.Harness),
 	}
 }

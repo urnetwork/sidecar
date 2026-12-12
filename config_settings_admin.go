@@ -177,7 +177,7 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 }
 
 // The Settings fields as this device honors them now (ConfigState.TeamSettings), for ur admin settings and ur status to
-// show and ur install-harness to read: ErrSidecarActNoAuthority before a verified state.
+// show and ur install to read: ErrSidecarActNoAuthority before a verified state.
 func (self *Sidecar) TeamSettings() (*ConfigTeamSettings, error) {
 	state, err := self.configState()
 	if err != nil {

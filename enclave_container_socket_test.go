@@ -84,7 +84,7 @@ func (self *enclaveSocketTestHost) newestRun(t *testing.T) *Id {
 func (self *enclaveSocketTestHost) openRun(t *testing.T) Id {
 	runId := NewId()
 	if err := self.runs.Create(context.Background(), &RunFile{
-		RunId: runId, Harness: "claude-code", ProcessId: self.harness.Pid, ProcessStartMillis: self.harness.StartMillis,
+		RunId: runId, Harness: "claude", ProcessId: self.harness.Pid, ProcessStartMillis: self.harness.StartMillis,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +472,7 @@ func TestEnclaveContainerSocketRunBinding(t *testing.T) {
 	daemonRunId := NewId()
 	for runId, pid := range map[Id]int{entryRunId: enclaveSocketTestNsenter, daemonRunId: enclaveSocketTestDaemon} {
 		startMillis := map[int]int64{enclaveSocketTestNsenter: 5000, enclaveSocketTestDaemon: 50}[pid]
-		if err := test.runs.Create(context.Background(), &RunFile{RunId: runId, Harness: "claude-code", ProcessId: pid, ProcessStartMillis: startMillis}); err != nil {
+		if err := test.runs.Create(context.Background(), &RunFile{RunId: runId, Harness: "claude", ProcessId: pid, ProcessStartMillis: startMillis}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -508,7 +508,7 @@ func TestEnclaveContainerSocketKindsTainted(t *testing.T) {
 		t.Fatalf("the session was refused: %s", refusal)
 	}
 	// a hook of the same harness opens an untainted run between the calls
-	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude-code"})
+	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude"})
 	if refusal != "" {
 		t.Fatalf("the hook's session was refused: %s", refusal)
 	}
@@ -544,7 +544,7 @@ func TestEnclaveContainerSocketOrdersHooksBeforeCalls(t *testing.T) {
 	test.socket.onLockWait = func(harness ProcessIdentity) {
 		waiting <- harness
 	}
-	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude-code"})
+	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude"})
 	if refusal != "" {
 		t.Fatalf("the hook's session was refused: %s", refusal)
 	}

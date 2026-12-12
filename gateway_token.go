@@ -295,7 +295,7 @@ func (self *GatewayServer) grantOf(hello *DaemonHello, network string, harness s
 	case 0 < len(unread):
 		return nil, nil, nil, fmt.Errorf("%w: the grants of %s do not read now", ErrGatewayGrantUnknown, strings.Join(unread, "; "))
 	}
-	return nil, nil, nil, fmt.Errorf("%w: no grant of harness %s, agent %s: ur install-harness %s --gateway makes one",
+	return nil, nil, nil, fmt.Errorf("%w: no grant of harness %s, agent %s: ur install %s --gateway makes one",
 		ErrGatewayGrantUnknown, harness, agentLabel, harness)
 }
 

@@ -411,14 +411,14 @@ func TestSessionGatewayHookModelCallUnseenMarksContextPartial(t *testing.T) {
 		t.Errorf("a merged call counted %v", gaps)
 	}
 	harnessRun := world.bound()
-	if seen, err := world.recorder.HookModelCall(t.Context(), "claude-code", harnessRun.RunId, "req-unseen"); err != nil || seen {
+	if seen, err := world.recorder.HookModelCall(t.Context(), "claude", harnessRun.RunId, "req-unseen"); err != nil || seen {
 		t.Fatalf("a call the gateway never saw: %v, %v", seen, err)
 	}
 	if gaps := world.takeGaps(); !slices.Equal(gaps, []string{harnessRun.RunId.String() + " " + sidecar.RecordCoverageGapContextPartial}) {
 		t.Errorf("the unseen call counted %v", gaps)
 	}
 	partials := world.recorder.ContextPartial()
-	if len(partials) != 1 || partials[0].Harness != "claude-code" || partials[0].RunId != harnessRun.RunId {
+	if len(partials) != 1 || partials[0].Harness != "claude" || partials[0].RunId != harnessRun.RunId {
 		t.Fatalf("partials %+v", partials)
 	}
 	if recorded, err := world.recorder.Recorded(binding.RunId); err != nil || !recorded {

@@ -249,12 +249,12 @@ func DefaultGatewaySettings() *GatewaySettings {
 		HarnessNameByteCount: 64,
 
 		HarnessProcessNames: map[string][]string{
-			"codex":       {"codex"},
-			"claude-code": {"claude", "node"},
+			"codex":  {"codex"},
+			"claude": {"claude", "node"},
 		},
 		HarnessSessionHeaders: map[string]string{
-			"codex":       "Session-Id",
-			"claude-code": "X-Claude-Code-Session-Id",
+			"codex":  "Session-Id",
+			"claude": "X-Claude-Code-Session-Id",
 		},
 
 		KeepaliveInterval:       15 * time.Second,

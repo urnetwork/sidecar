@@ -125,7 +125,7 @@ func TestTokenHeaders(t *testing.T) {
 func TestTokenReachesOnlyItsGrant(t *testing.T) {
 	world := newTestGatewayWorld(t, false)
 	codex := world.make(&GatewayGrantsParams{Harness: "codex"}).Grants[0].Grant
-	claude := world.make(&GatewayGrantsParams{Harness: "claude-code"}).Grants[0].Grant
+	claude := world.make(&GatewayGrantsParams{Harness: "claude"}).Grants[0].Grant
 	codexToken, _, err := world.network.grants.Mint(context.Background(), codex.GrantId, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func (self *testGatewayBinder) Union(ctx context.Context, network GatewayRunNetw
 // while the port is not served.
 func TestMintBindsOnlyAHarnessProcess(t *testing.T) {
 	world := newTestGatewayWorld(t, false)
-	world.make(&GatewayGrantsParams{Harness: "claude-code"})
+	world.make(&GatewayGrantsParams{Harness: "claude"})
 	binder := &testGatewayBinder{}
 	world.server.SetRunBinder(binder)
 	hello := &DaemonHello{Mode: DaemonModeControl, PeerPid: 4242}
@@ -241,7 +241,7 @@ func TestMintBindsOnlyAHarnessProcess(t *testing.T) {
 	}
 	for i, each := range cases {
 		binder.process = each.process
-		reply, err := world.server.MintToken(context.Background(), hello, &GatewayTokenParams{Harness: "claude-code", Interactive: each.interactive})
+		reply, err := world.server.MintToken(context.Background(), hello, &GatewayTokenParams{Harness: "claude", Interactive: each.interactive})
 		if err != nil {
 			t.Fatalf("case %d: %v", i, err)
 		}
@@ -260,7 +260,7 @@ func TestMintBindsOnlyAHarnessProcess(t *testing.T) {
 		t.Errorf("a harness with no grant: %v", err)
 	}
 	world.server.Close()
-	if _, err := world.server.MintToken(context.Background(), hello, &GatewayTokenParams{Harness: "claude-code"}); !errors.Is(err, ErrGatewayNotServing) {
+	if _, err := world.server.MintToken(context.Background(), hello, &GatewayTokenParams{Harness: "claude"}); !errors.Is(err, ErrGatewayNotServing) {
 		t.Errorf("a mint while the port is not served: %v", err)
 	}
 }

@@ -9,10 +9,10 @@
 //	         list, §16.4's globs, empty for every model the person's models key allows; its budget per day and month,
 //	         none for the agent's default; its expiry; and its network, whose store holds it. One per harness and agent
 //	         label on a network: a second install makes the same grant again, changed as asked
-//	make     `ur install-harness <h> --gateway` makes one (GW-M12-07) through the daemon's gateway.grants. A grant's
+//	make     `ur install <h> --gateway` makes one (GW-M12-07) through the daemon's gateway.grants. A grant's
 //	         budget never passes the server's default for its agent: an amount above it is filed as kind 21,
 //	         compute_budget_raise, naming the grant (§16.3), for a person to approve on an approval-capable device,
-//	         since a same-user process can run ur install-harness too, and the grant stands at the default until the
+//	         since a same-user process can run ur install too, and the grant stands at the default until the
 //	         approved raise comes back. Until the defaults are readable (CACL's view, §16.4) a grant names no budget of
 //	         its own and stands at the default, the closed reading
 //	list     `ur gateway grants` lists every network's, with each one's live tokens, bound and unbound, and the
