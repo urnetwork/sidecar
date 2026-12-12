@@ -136,14 +136,13 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 		name []string
 		kind uint16
 	}{
-		{[]string{"peer", "acme", "ur", "example"}, 1},
 		{[]string{"4", "1", "80", "100", "in-addr", "arpa"}, 12},
 		{[]string{"_ipp", "_tcp", "acme", "ur", "example"}, 12},
 		{[]string{"Peer Printer", "_ipp", "_tcp", "acme", "ur", "example"}, 33},
 		{[]string{"Peer Printer", "_ipp", "_tcp", "acme", "ur", "example"}, 16},
 		{[]string{"printer", "peer", "acme", "ur", "example"}, 1},
 	}
-	ask := func(name []string, kind uint16) discoveryTestResponse {
+	ask := func(name []string, kind uint16) []byte {
 		t.Helper()
 		packet := connect.MessagePoolCopy(resolverTestUdp(5353, discoveryTestQuery(7, name, kind, 0)))
 		client := test.bridge.Route(packet)
@@ -156,29 +155,38 @@ func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
 			t.Fatalf("%v returned %d packets", name, len(responses))
 		}
 		transport := resolverTestReply(t, responses[0], 17)
-		return discoveryTestRead(t, transport[8:])
+		return transport[8:]
 	}
+	// Private A records point back to the question. DNS-SD and reverse records carry whole names.
+	checkPrivate := func(name string, want ...netip.Addr) {
+		t.Helper()
+		message := ask([]string{name, "acme", "ur", "example"}, 1)
+		answer := resolverTestReadAnswer(t, message)
+		if extra := binary.BigEndian.Uint16(message[10:12]); extra != 0 || !slices.Equal(answer.addresses, want) {
+			t.Fatalf("%s answered %v with %d additional records, want %v and no additionals", name, answer.addresses, extra, want)
+		}
+	}
+	checkPrivate("peer", netip.MustParseAddr("100.80.1.4"))
 	for _, query := range asks {
-		if response := ask(query.name, query.kind); len(response.answers) == 0 {
+		if response := discoveryTestRead(t, ask(query.name, query.kind)); len(response.answers) == 0 {
 			t.Fatalf("the unrefused peer did not answer %v", query.name)
 		}
 	}
 	checkRefusal := func(nameOwned bool) {
 		t.Helper()
+		checkPrivate("peer")
 		for _, query := range asks {
-			if response := ask(query.name, query.kind); len(response.answers) != 0 || len(response.additionals) != 0 {
+			if response := discoveryTestRead(t, ask(query.name, query.kind)); len(response.answers) != 0 || len(response.additionals) != 0 {
 				t.Fatalf("the refused peer answered %v: %+v", query.name, response)
 			}
 		}
 		if addrs, _, owned := test.bridge.LocalZone().Answer("peer.acme.ur.example", 1); owned != nameOwned || len(addrs) != 0 {
 			t.Fatalf("the local zone gave the refused name addresses %v, owned %v", addrs, owned)
 		}
-		for _, name := range []string{"local", "ordinary"} {
-			if response := ask([]string{name, "acme", "ur", "example"}, 1); len(response.answers) != 1 {
-				t.Fatalf("the %s private name lost its answer", name)
-			}
-		}
-		if response := ask([]string{"_ssh", "_tcp", "acme", "ur", "example"}, 12); len(response.answers) != 1 || len(response.additionals) == 0 {
+		checkPrivate("local", netip.MustParseAddr("100.80.1.2"))
+		checkPrivate("ordinary", netip.MustParseAddr("100.80.1.5"))
+		response := discoveryTestRead(t, ask([]string{"_ssh", "_tcp", "acme", "ur", "example"}, 12))
+		if len(response.answers) != 1 || len(response.additionals) == 0 {
 			t.Fatal("the unrelated discovery service lost its records")
 		}
 	}
