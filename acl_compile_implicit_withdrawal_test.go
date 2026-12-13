@@ -39,6 +39,25 @@ func TestAclImplicitTagOwnerAfterDocumentRemoval(t *testing.T) {
 	})
 	t.Cleanup(admission.Close)
 	owner := admission.Owner()
+	memberId, signerId, publicKey := owner.MemberId, owner.SidecarId, bytes.Clone(owner.PublicKey())
+	// A lost role or an ineligible signing device could also cause an authority refusal.
+	// Keep the original Owner and signing key fixed across the edit and each restore.
+	checkOwner := func(state *sidecar.ConfigState, acl *sidecar.AclState) error {
+		member := state.Member(memberId)
+		if !bytes.Equal(member.GetMemberId(), memberId.Bytes()) || member.GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
+			return fmt.Errorf("the original member no longer has the Owner role")
+		}
+		device := state.SidecarRow(signerId)
+		if owner.MemberId != memberId || owner.SidecarId != signerId || !bytes.Equal(owner.PublicKey(), publicKey) ||
+			!bytes.Equal(device.GetSidecarId(), signerId.Bytes()) || !bytes.Equal(device.GetMemberId(), memberId.Bytes()) ||
+			!bytes.Equal(state.IdentityKey(signerId), publicKey) {
+			return fmt.Errorf("the signing device, its member or its key changed")
+		}
+		if device.GetNotAfter() != 0 || !state.IsConfigWriter(signerId) || !acl.ConfigSigner(signerId, memberId) {
+			return fmt.Errorf("the original Owner device no longer stands as a writer and signer")
+		}
+		return nil
+	}
 	server := admission.Device("existing server", sidecar.Id{})
 	tagId := admission.Id("server tag")
 	tags, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{
@@ -65,6 +84,7 @@ func TestAclImplicitTagOwnerAfterDocumentRemoval(t *testing.T) {
 		body := admission.Admission(device, []sidecar.Id{tagId}, false, notAfter, 0)
 		return admission.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, body)
 	}
+	admission.EveryAcl(checkOwner)
 	admission.MustLand(signAdmission(server))
 
 	// Check both statements before the edit without adding a second server or leaving a delegation.
@@ -74,6 +94,13 @@ func TestAclImplicitTagOwnerAfterDocumentRemoval(t *testing.T) {
 		return admission.Sign(owner, bridge.SignedType_SIGNED_DELEGATION, body)
 	}
 	before := admission.ForkedReader(false)
+	beforeAcl, err := before.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOwner(before.State(), beforeAcl); err != nil {
+		t.Fatalf("before removal: %v", err)
+	}
 	for _, signed := range [][]byte{signAdmission(next), signDelegation()} {
 		if verdict := before.Check(signed, clock.Now().UnixMilli()); !verdict.Accepted() {
 			t.Fatalf("the explicit owner lacks authority before removal: %v", verdict.Refusal)
@@ -93,12 +120,10 @@ func TestAclImplicitTagOwnerAfterDocumentRemoval(t *testing.T) {
 		t.Fatal("expected the same tag inventory with the document removed")
 	}
 
-	// Sign again at the new tip so a stale header cannot account for a refusal.
-	statements := [][]byte{signAdmission(next), signDelegation()}
-	for _, signed := range statements {
-		admission.MustRefuse(signed, sidecar.ErrConfigAuthority)
-	}
 	check := func(state *sidecar.ConfigState, acl *sidecar.AclState) error {
+		if err := checkOwner(state, acl); err != nil {
+			return err
+		}
 		if !proto.Equal(state.Pin(), pin) || !state.AuthFeatureOn(sidecar.AuthFeatureListeners) || state.AuthFeatureOn(sidecar.AuthFeature(16)) {
 			return fmt.Errorf("unexpected tip or features after removal")
 		}
@@ -120,6 +145,13 @@ func TestAclImplicitTagOwnerAfterDocumentRemoval(t *testing.T) {
 		return nil
 	}
 	admission.EveryAcl(check)
+
+	// Sign again at the new tip so a stale header cannot account for a refusal.
+	statements := [][]byte{signAdmission(next), signDelegation()}
+	for _, signed := range statements {
+		admission.MustRefuse(signed, sidecar.ErrConfigAuthority)
+		admission.EveryAcl(check)
+	}
 	for _, rowsOnly := range []bool{false, true} {
 		reader := admission.ForkedReader(rowsOnly)
 		acl, err := reader.State().Acl()
