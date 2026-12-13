@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -109,6 +110,13 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	switch session.Service {
 	case daemonGitUploadPack:
 		verb = "upload-pack"
+		// upload-pack starts git pack-objects. Search the configured git directory first,
+		// without inheriting the daemon's PATH or using the host's system attributes.
+		path := mount.git.Path()
+		if filepath.IsAbs(path) && filepath.Clean(path) == path && filepath.Base(path) == "git" &&
+			!strings.ContainsRune(path, filepath.ListSeparator) {
+			env = append(env, "GIT_EXEC_PATH="+filepath.Dir(path), "GIT_ATTR_NOSYSTEM=1")
+		}
 	case daemonGitReceivePack:
 		verb = "receive-pack"
 		receiveSession, closeSession := mounts.OpenReceiveSession(mount, agent)
