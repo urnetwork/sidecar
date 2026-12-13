@@ -9,6 +9,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -177,5 +178,95 @@ func TestEvsLocalConflictOfATag(t *testing.T) {
 	}
 	if local := device.local(evsGitBranchPrefix + string(branches[0])); local == nil || *local != lone {
 		t.Fatalf("the branch is at %v", local)
+	}
+}
+
+// The original store stays tied to a conflict branch across a kill between the ref transaction and target journal.
+func TestEvsLocalConflictRecoversTheOriginalCommunityJournal(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	start := publisher.commit(map[string]string{"a.txt": "start\n"})
+	if _, err := publisher.publish("main", &start); err != nil {
+		t.Fatal(err)
+	}
+	device := newEvsTestDevice(t, publisher, "device b")
+	client := device.test.client
+	holderId := evsTestId("conflict holder")
+	transport := client.args.Transport
+	selectHolder := func(genesis byte) {
+		holder := &evsQueuedGitTestHolder{RoundTripper: transport, holderId: holderId, genesis: [32]byte{genesis}}
+		if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	selectHolder(1)
+	device.replay("main")
+	refId := publisher.ref("main").refId
+	local := publisher.commit(map[string]string{"a.txt": "local\n"}, start)
+	device.hold(local)
+	device.moveLocal("refs/heads/main", &local)
+	remote := publisher.commit(map[string]string{"a.txt": "remote\n"}, start)
+	if _, err := publisher.publish("main", &remote); err != nil {
+		t.Fatal(err)
+	}
+	origin := evsCacheStoreRef{HolderId: holderId, GenesisSha256: [32]byte{1}}
+	journal := &EvsJournalRef{RefName: EvsMainRefName, Source: &origin}
+	journal.add(&start, &local, EvsJournalLocal, EvsJournalKindQueue, client.clock.Now())
+	if err := device.engine.state.writeJournal(refId, journal); err != nil {
+		t.Fatal(err)
+	}
+
+	interrupted := errors.New("interrupted after the Git conflict ref transaction")
+	evsLocalApplyKillHook = func(point string) error {
+		if point == "ref" {
+			return interrupted
+		}
+		return nil
+	}
+	err := device.engine.Replay(t.Context(), refId)
+	evsLocalApplyKillHook = nil
+	if !errors.Is(err, interrupted) {
+		t.Fatalf("conflict before journal handoff: %v", err)
+	}
+	journal, err = device.engine.state.journal(refId)
+	if err != nil || journal.Conflict == nil || journal.Conflict.Commit != local || len(journal.Updates) != 1 {
+		t.Fatalf("original journal after interrupted transaction: %+v, %v", journal, err)
+	}
+	toRef, err := device.engine.repo.resolveRefId(t.Context(), journal.Conflict.RefName, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := device.mount.receiver
+	selectHolder(2)
+	if err := git.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetStoreEndpoint(StorageEndpoint{
+		Url: client.args.EvsUrl, Transport: transport, Token: client.args.ServiceToken,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := git.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	target, err := device.engine.state.journal(toRef)
+	if err != nil || len(target.Updates) != 0 {
+		t.Fatalf("another store claimed the conflict branch: %+v, %v", target, err)
+	}
+
+	selectHolder(1)
+	if err := git.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := git.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	target, err = device.engine.state.journal(toRef)
+	if err != nil || target.Source == nil || *target.Source != origin || len(target.Updates) != 1 ||
+		target.Updates[0].New != local.String() {
+		t.Fatalf("recovered target journal: %+v, %v", target, err)
+	}
+	journal, err = device.engine.state.journal(refId)
+	if err != nil || journal.Conflict != nil || len(journal.Updates) != 0 {
+		t.Fatalf("old journal after handoff: %+v, %v", journal, err)
 	}
 }

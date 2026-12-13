@@ -651,3 +651,23 @@ func TestPendingRemoveRecordRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// A revocation can have landed in the holder's log while its independent API removal is still pending.
+func TestQueuedRevocationsWaitForAnUnansweredApiRemoval(t *testing.T) {
+	world, removeApi := newRemoveTestWorld(t, true)
+	removeApi.answers = []string{"lost"}
+	if err := world.sidecar.keepPendingRemove(&sidecarPendingRemove{
+		id: NewId().String(), signed: []byte("synthetic removal"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.postQueuedRevocations(t.Context()); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("queue guard with the client removal pending: %v", err)
+	}
+	if err := world.sidecar.postQueuedRevocations(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(removeApi.removesSoFar()) != 2 {
+		t.Fatal("the pending removal was not resolved before delivery resumed")
+	}
+}

@@ -23,15 +23,24 @@
 //	          this device keeps of the ref, from each 200 and each BASE_STALE, or version 0 and C_0 for a first deposit,
 //	          which a restart with no state reaches through BASE_STALE. A depositor learns nothing else of the head
 //
+//	queue     on Community, a deposit made away from the store's holder (EVS_HOLDER_OFFLINE), or while a change waits
+//	          in the write queue, is queued (evs_queue.go; §11.11's queue row, a deposit among them): its body kept in
+//	          the cache, its answer naming its queue_id (EvsDepositResult.Queued), sealed at delivery under the drop
+//	          key then current. A request the try prepared and may have posted goes with it and is replayed, never
+//	          sealed again, until evs answers it, as a caller's saved request is; a caller's own replay
+//	          (EvsDepositArgs.pending) never queues
+//
 // Deposit refs stay at epoch 1 and take no floors, lookups or retoken (evsEpochExempt); the only waits are a
 // deposit's own, ErrGkmWait and BASE_STALE's rebuild. Every read route refuses a deposit-only principal (FS-23), so a
-// depositor never reads.
+// depositor never reads, and a queued deposit whose saved request evs no longer answers is uncertain, never sealed
+// again (EVS_QUEUE_UNCERTAIN).
 //
 // On desktop and mobile legs. Safe for concurrent use, one deposit at a time per ref.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/hpke"
 	"crypto/sha256"
@@ -66,11 +75,23 @@ type evsDepositPush struct {
 	version  uint64
 }
 
+// The cached head belongs to the authenticated source that returned it.
+func (self *EvsRepo) depositHeadName(source *evsCacheStoreRef) string {
+	if source == nil {
+		return evsDepositHeadDirectory + self.repoId.String()
+	}
+	return fmt.Sprintf("%sremote/%s/%x/%s", evsDepositHeadDirectory, source.HolderId, source.GenesisSha256, self.repoId)
+}
+
 // The newest deposit head this device keeps of refId, {0, C_0} when none.
 func (self *EvsRepo) depositHead(refId Id) (*protocol.EvsDepositHead, error) {
+	return self.depositHeadAt(nil, refId)
+}
+
+func (self *EvsRepo) depositHeadAt(source *evsCacheStoreRef, refId Id) (*protocol.EvsDepositHead, error) {
 	chain := EvsChainStart(self.repoId, refId)
 	head := &protocol.EvsDepositHead{Chain: chain[:]}
-	reader, err := self.client.args.Store.Open(evsDepositHeadDirectory + self.repoId.String())
+	reader, err := self.client.args.Store.Open(self.depositHeadName(source))
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return head, nil
 	}
@@ -101,17 +122,21 @@ func (self *EvsRepo) depositHead(refId Id) (*protocol.EvsDepositHead, error) {
 
 // Keeps head as refId's newest, unless the one kept is newer; durably, before the deposit it answers is shown.
 func (self *EvsRepo) keepDepositHead(refId Id, head *protocol.EvsDepositHead) error {
+	return self.keepDepositHeadAt(nil, refId, head)
+}
+
+func (self *EvsRepo) keepDepositHeadAt(source *evsCacheStoreRef, refId Id, head *protocol.EvsDepositHead) error {
 	if head == nil || len(head.GetChain()) != sha256.Size {
 		return fmt.Errorf("%w: a deposit head of no chain", ErrEvsReplyInvalid)
 	}
-	held, err := self.depositHead(refId)
+	held, err := self.depositHeadAt(source, refId)
 	if err != nil {
 		return err
 	}
 	if head.GetVersion() < held.GetVersion() {
 		return nil
 	}
-	writer, err := self.client.args.Store.Create(evsDepositHeadDirectory + self.repoId.String())
+	writer, err := self.client.args.Store.Create(self.depositHeadName(source))
 	if err != nil {
 		return err
 	}
@@ -146,11 +171,78 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 	if body.Size() != args.Size {
 		return nil, fmt.Errorf("%w: a body of %d bytes, not %d", ErrEvsWriteInvalid, body.Size(), args.Size)
 	}
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	endpoint, err := self.client.http.endpointFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A caller with its own checkpoint owns preparation and recovery, including the first request.
+	if args.queued || args.pending != nil || args.prepare != nil {
+		return self.depositBody(ctx, args, body)
+	}
+	if _, remote := self.client.cacheHolderOf(endpoint); !remote {
+		return self.depositBody(ctx, args, body)
+	}
+	queue := self.client.writeQueue()
+	source, err := self.client.queueSource(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	var online evsQueueOnline
+	queued, err := queue.enqueueDeposit(self, &evsQueueDepositInput{
+		args: args, body: body, source: source, online: &online,
+	})
+	if err != nil || online.record == nil {
+		return queued, err
+	}
+	record := online.record
+	preparing := *args
+	preparing.prepare = func(request *evsDepositRequest) error {
+		record.Deposit = request
+		if err := queue.keep(record); err != nil || request == nil {
+			return err
+		}
+		return queue.noteSent(record)
+	}
+	result, err := self.depositBody(ctx, &preparing, body)
+	if err != nil {
+		queued, finishErr := queue.finishOnlineFailure(record, err)
+		if finishErr != nil || ctx.Err() != nil {
+			return nil, errors.Join(finishErr, ctx.Err())
+		}
+		return &EvsDepositResult{Queued: queued}, nil
+	}
+	if err := queue.killed("online.after-post"); err != nil {
+		return nil, err
+	}
+	pushId := record.Deposit.PushId
+	record.State, record.PushId = EvsQueueCommitted, &pushId
+	record.EntryId, record.CommitVersion = result.EntryId, result.Version
+	return result, queue.end(record)
+}
+
+// Deposit's seal and send of body, args.Size bytes in a blob: see the file header.
+func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body *Blob) (*EvsDepositResult, error) {
 	oid, err := EvsGitBlobOid(body.Reader(), body.Size())
 	if err != nil {
 		return nil, err
 	}
+	endpoint, err := self.client.http.endpointFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var source *evsCacheStoreRef
+	if _, remote := self.client.cacheHolderOf(endpoint); remote {
+		origin, err := self.client.queueSource(endpoint)
+		if err != nil {
+			return nil, err
+		}
+		source = &origin
+	}
 	identity := self.client.args.Identity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
 	refId := EvsDepositRefId(self.repoId, identity.SidecarId)
 	entryId := NewEvsRandomToken()
 	request := args.pending
@@ -161,6 +253,16 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 		if err := proto.Unmarshal(request.Request, message); err != nil {
 			return nil, fmt.Errorf("%w: a saved deposit request did not parse", ErrSidecarStoreFailed)
 		}
+		statement, err := ParseEvsStatement(message.GetStatement())
+		if errors.Is(err, ErrEvsFormatUnsupported) {
+			statement, err = ParseEvsStatementFormat2(message.GetStatement())
+		}
+		if err != nil || !bytes.Equal(statement.Push.GetRepoId(), self.repoId[:]) ||
+			!bytes.Equal(statement.Push.GetRefId(), refId[:]) || !bytes.Equal(statement.Push.GetPushId(), request.PushId[:]) ||
+			!bytes.Equal(statement.Push.GetSignerSidecarId(), identity.SidecarId[:]) ||
+			statement.Push.GetRefKind() != uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT) {
+			return nil, fmt.Errorf("%w: a saved deposit request belongs to another operation", ErrSidecarStoreFailed)
+		}
 	}
 	for rebuild := 0; ; rebuild += 1 {
 		if request == nil {
@@ -168,7 +270,7 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 			if err != nil {
 				return nil, err
 			}
-			head, err := self.depositHead(refId)
+			head, err := self.depositHeadAt(source, refId)
 			if err != nil {
 				return nil, err
 			}
@@ -191,7 +293,7 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 				}
 			}
 		}
-		reply, err := self.postPushAs(ctx, request.PushId, message, evsScopeDeposit)
+		reply, err := self.postPushRequest(ctx, request.PushId, message, request.Request, evsScopeDeposit)
 		if err != nil && request == args.pending {
 			// EVS retains old outcomes for a bounded time. A refusal today can follow acceptance and
 			// consumption of the original deposit, so only replay the saved push until acceptance is proven.
@@ -199,7 +301,9 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 		}
 		if err != nil && args.prepare != nil {
 			refusal, ok := EvsErrorOf(err)
-			if !ok || refusal.OutcomeUnknown || refusal.RefusesNothing() || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+			if !ok || refusal.OutcomeUnknown || refusal.RefusesNothing() ||
+				refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED ||
+				(refusal.PushId != nil && *refusal.PushId != request.PushId) || evsQueueStoreCutover(err) {
 				return nil, err
 			}
 			if saveErr := args.prepare(nil); saveErr != nil {
@@ -208,7 +312,7 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 		}
 		switch {
 		case err == nil:
-			if err := self.keepDepositHead(refId, reply.GetDepositHead()); err != nil {
+			if err := self.keepDepositHeadAt(source, refId, reply.GetDepositHead()); err != nil {
 				return nil, err
 			}
 			return &EvsDepositResult{EntryId: entryId, Version: reply.GetVersion()}, nil
@@ -218,7 +322,7 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 			if evsError.DepositHead == nil {
 				return nil, err
 			}
-			if err := self.keepDepositHead(refId, evsError.DepositHead); err != nil {
+			if err := self.keepDepositHeadAt(source, refId, evsError.DepositHead); err != nil {
 				return nil, err
 			}
 		case rebuild < self.client.settings.PushRebuildCount && (evsNeedsRebuild(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)):

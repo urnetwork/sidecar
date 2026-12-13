@@ -54,10 +54,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -133,6 +135,8 @@ type evsPushAttempt struct {
 	refId        Id
 	// the token scope it posts under
 	scope string
+	// A queued multipart push saves the exact seal request before its first POST.
+	beforeSeal func(*protocol.EvsPushRequest) error
 	// A confirmed file write's local check before each signed request, including a retry.
 	beforeSend func() error
 	// a git-mode push in parts: when it last took its seal lease, which renewLease takes again
@@ -434,11 +438,14 @@ func (self *EvsRepo) sendPush(ctx context.Context, attempt *evsPushAttempt) (*pr
 	if 0 < len(attempt.built.Parts) {
 		return self.sendParts(ctx, attempt)
 	}
-	request := &protocol.EvsPushRequest{
-		Statement: attempt.built.Statement.Bytes, Payload: attempt.built.Payload, Receipts: attempt.receipts,
-		Staged: attempt.staged,
+	return self.postPushBody(ctx, attempt.pushId, attempt.pushRequest(), nil, attempt.scope, attempt.beforeSend)
+}
+
+func (self *evsPushAttempt) pushRequest() *protocol.EvsPushRequest {
+	return &protocol.EvsPushRequest{
+		Statement: self.built.Statement.Bytes, Payload: self.built.Payload, Receipts: self.receipts,
+		Staged: self.staged,
 	}
-	return self.postPushRequest(ctx, attempt.pushId, request, attempt.scope, attempt.beforeSend)
 }
 
 // POST .../push, the same bytes until it answers anything but a 429, a 503 or nothing.
@@ -448,11 +455,25 @@ func (self *EvsRepo) postPush(ctx context.Context, pushId Id, request *protocol.
 
 // postPush under the token scope scope: a deposit's deposit, or rw.
 func (self *EvsRepo) postPushAs(ctx context.Context, pushId Id, request *protocol.EvsPushRequest, scope string) (*protocol.EvsPushReply, error) {
-	return self.postPushRequest(ctx, pushId, request, scope, nil)
+	return self.postPushRequest(ctx, pushId, request, nil, scope)
 }
 
-// Posts the signed request under scope with an optional local check on every attempt to send it.
-func (self *EvsRepo) postPushRequest(ctx context.Context, pushId Id, request *protocol.EvsPushRequest, scope string, beforeSend func() error) (*protocol.EvsPushReply, error) {
+// Sends the exact encoded body where an earlier deposit already owns it.
+func (self *EvsRepo) postPushRequest(
+	ctx context.Context, pushId Id, request *protocol.EvsPushRequest, encoded []byte, scope string,
+) (*protocol.EvsPushReply, error) {
+	if encoded == nil {
+		return self.postPushBody(ctx, pushId, request, nil, scope, nil)
+	}
+	return self.postPushBody(ctx, pushId, nil, &evsRawBody{
+		byteCount: int64(len(encoded)), contentType: evsHttpContentType,
+		open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(encoded)), nil },
+	}, scope, nil)
+}
+
+func (self *EvsRepo) postPushBody(
+	ctx context.Context, pushId Id, request *protocol.EvsPushRequest, body *evsRawBody, scope string, beforeSend func() error,
+) (*protocol.EvsPushReply, error) {
 	call := &evsCall{
 		route:      "POST /evs/v1/repos/{repo_id}/push",
 		method:     http.MethodPost,
@@ -460,17 +481,45 @@ func (self *EvsRepo) postPushRequest(ctx context.Context, pushId Id, request *pr
 		repoId:     self.repoId,
 		role:       scope,
 		body:       request,
+		rawBody:    body,
 		beforeSend: beforeSend,
 	}
-	reply := &protocol.EvsPushReply{}
+	var reply *protocol.EvsPushReply
+	selected, bound := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint)
+	queued := false
+	if bound {
+		_, queued = self.client.cacheHolderOf(selected.endpoint)
+	}
+	unsettled := false
 	err := self.client.retryRefusingNothing(ctx, func() error {
 		reply = &protocol.EvsPushReply{}
-		return self.client.http.callMessage(ctx, call, reply)
+		err := self.client.http.callMessage(ctx, call, reply)
+		if err != nil && queued {
+			if refusal, ok := EvsErrorOf(err); ok && refusal.Recorded && !refusal.OutcomeUnknown &&
+				refusal.PushId != nil && *refusal.PushId == pushId {
+				unsettled = false
+			} else if evsPushMayHaveCommitted(err) {
+				unsettled = true
+			}
+		}
+		return err
 	})
 	if err != nil {
+		if unsettled {
+			return nil, &evsUnsettledPushError{cause: err}
+		}
 		return nil, err
 	}
 	return reply, nil
+}
+
+func evsPushMayHaveCommitted(err error) bool {
+	if refusal, ok := EvsErrorOf(err); ok {
+		return refusal.OutcomeUnknown || (refusal.Status >= http.StatusInternalServerError && !refusal.RefusesNothing())
+	}
+	// These failures are returned before a write can reach the holder.
+	return !(errors.Is(err, errEvsNoServiceToken) || errors.Is(err, ErrEvsUnauthorized) ||
+		errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst))
 }
 
 // Whether err is evs's refusal of a creation's version or base, which a fresh read of the removal standing there

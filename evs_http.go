@@ -218,8 +218,21 @@ func (self *EvsError) RefusesNothing() bool {
 	return self.Status == http.StatusTooManyRequests || self.Status == http.StatusServiceUnavailable
 }
 
-// The *EvsError err holds, and false for any other error.
+// A later refusal can leave an earlier send of the exact statement still unresolved.
+type evsUnsettledPushError struct{ cause error }
+
+func (self *evsUnsettledPushError) Error() string {
+	return fmt.Sprintf("evs: an earlier attempt may have committed: %v", self.cause)
+}
+
+func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
+
+// The *EvsError err holds. An unsettled push has no effective refusal, even if its last send met one.
 func EvsErrorOf(err error) (*EvsError, bool) {
+	var unsettled *evsUnsettledPushError
+	if errors.As(err, &unsettled) {
+		return nil, false
+	}
 	var evsError *EvsError
 	if errors.As(err, &evsError) {
 		return evsError, true
@@ -422,6 +435,32 @@ type evsHttpEndpoint struct {
 	observeStoreMove func(error)
 }
 
+// A durable queue operation may use only the endpoint selected for the operation.
+type evsHttpQueueEndpointKey struct{}
+
+var errEvsQueueStoreChanged = errors.New("evs: queued change belongs to a different or unverified store")
+
+type evsHttpQueueEndpoint struct {
+	owner      *evsHttp
+	configured *evsHttpEndpoint
+	endpoint   *evsHttpEndpoint
+}
+
+// A nil configured endpoint means the client uses its default route. Keep the same selection through the write,
+// including a write that began on a hosted route and must not switch to a remote queue midway.
+func (self *evsHttp) withQueueEndpoint(ctx context.Context) (context.Context, *evsHttpEndpoint) {
+	if selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint); ok {
+		return ctx, selected.endpoint
+	}
+	configured := self.endpoint.Load()
+	endpoint := configured
+	if endpoint == nil {
+		endpoint = self.defaultEndpoint()
+	}
+	selected := &evsHttpQueueEndpoint{owner: self, configured: configured, endpoint: endpoint}
+	return context.WithValue(ctx, evsHttpQueueEndpointKey{}, selected), endpoint
+}
+
 // A successful response and the endpoint that sent its request, including after a retry.
 type evsHttpResponse struct {
 	*http.Response
@@ -462,9 +501,24 @@ func (self *evsHttp) currentEndpoint() *evsHttpEndpoint {
 	if endpoint := self.endpoint.Load(); endpoint != nil {
 		return endpoint
 	}
+	return self.defaultEndpoint()
+}
+
+func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 	return &evsHttpEndpoint{
 		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,
 	}
+}
+
+// Uses the endpoint authorized by the operation.
+func (self *evsHttp) endpointFor(ctx context.Context) (*evsHttpEndpoint, error) {
+	if selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint); ok {
+		if selected.owner != self || selected.configured != self.endpoint.Load() {
+			return nil, errEvsQueueStoreChanged
+		}
+		return selected.endpoint, nil
+	}
+	return self.currentEndpoint(), nil
 }
 
 // An id as a route's path and query name it: 32 lowercase hex characters with no dashes, as evs parses them and as
@@ -559,9 +613,15 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt += 1 {
 		response, err := self.sendOnce(ctx, call)
-		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed && !self.currentEndpoint().peerAuthenticated {
-			tokenRenewed = true
-			response, err = self.sendWithNewToken(ctx, call)
+		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed {
+			endpoint, endpointErr := self.endpointFor(ctx)
+			if endpointErr != nil {
+				return nil, endpointErr
+			}
+			if !endpoint.peerAuthenticated {
+				tokenRenewed = true
+				response, err = self.sendWithNewToken(ctx, call, endpoint)
+			}
 		}
 		if err == nil {
 			return response, nil
@@ -591,8 +651,8 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 // Nothing was refused, so the same request, a push's same push id and bytes included, goes as it went. A token that
 // cannot be minted, as for a client, sidecar or member a rev/ object voids, whose exchange api refuses, ends the call
 // as the 401 did: ErrEvsUnauthorized, with the reason.
-func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
-	if endpoint := self.currentEndpoint(); endpoint.forgetServiceToken != nil {
+func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoint *evsHttpEndpoint) (*evsHttpResponse, error) {
+	if endpoint.forgetServiceToken != nil {
 		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(call))
 	}
 	response, err := self.sendOnce(ctx, call)
@@ -606,6 +666,10 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*evsH
 // the attempt's answer whatever came back (the file's comment); its readers close with the attempt but for a 200's,
 // which close themselves once read.
 func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
+	endpoint, err := self.endpointFor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var body []byte
 	if call.body != nil {
 		var err error
@@ -614,7 +678,6 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 			return nil, fmt.Errorf("evs %s: a body that does not marshal: %w", call.route, err)
 		}
 	}
-	endpoint := self.currentEndpoint()
 	token := ""
 	if !endpoint.peerAuthenticated {
 		var err error
@@ -656,14 +719,18 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	if call.beforeSend != nil {
-		if err := call.beforeSend(); err != nil {
-			if raw != nil {
-				raw.close()
-			}
-			stop()
-			cancel()
-			return nil, err
+		err = call.beforeSend()
+	}
+	if err == nil && ctx.Value(evsHttpQueueEndpointKey{}) != nil {
+		_, err = self.endpointFor(ctx)
+	}
+	if err != nil {
+		if raw != nil {
+			raw.close()
 		}
+		stop()
+		cancel()
+		return nil, err
 	}
 	response, err := endpoint.transport.RoundTrip(request)
 	if err != nil {

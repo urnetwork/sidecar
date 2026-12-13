@@ -1,0 +1,436 @@
+//go:build !ios_extension
+
+// The foreground side of the write queue. A caller owns its durable SENT record until it gets an answer or
+// publishes the record for delivery. A restarted queue has no foreground owners and resolves the same record.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+const evsQueueSentPrefix = "sent/"
+
+var (
+	errEvsQueueOnline       = errors.New("evs: the foreground caller still owns the queued attempt")
+	errEvsQueueNoReplay     = errors.New("evs: a FILE attempt needs verified history before resending")
+	errEvsQueueEnqueued     = errors.New("evs: the edit joined an existing queue before its first POST")
+	ErrEvsQueueEffectExists = errors.New("evs: the effect key already has a durable queue record")
+)
+
+type evsQueueOnline struct {
+	record *evsQueueRecord
+}
+
+// A source that is moving or moved leaves the queued authorization intact pending a verified handoff.
+func evsQueueStoreCutover(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+}
+
+// Takes the durable identity from the same endpoint snapshot that the HTTP operation uses.
+func (self *EvsClient) queueSource(endpoint *evsHttpEndpoint) (evsCacheStoreRef, error) {
+	holder, ok := self.cacheHolderOf(endpoint)
+	transport, hasGenesis := endpoint.transport.(interface{ StorageGenesisSha256() [sha256.Size]byte })
+	if !ok || !hasGenesis {
+		return evsCacheStoreRef{}, errEvsQueueStoreChanged
+	}
+	genesis := transport.StorageGenesisSha256()
+	if genesis == ([sha256.Size]byte{}) {
+		return evsCacheStoreRef{}, errEvsQueueStoreChanged
+	}
+	return evsCacheStoreRef{HolderId: holder, GenesisSha256: genesis}, nil
+}
+
+// An effect-key retry must resolve its existing record through QueueLookup before making another change.
+func (self *evsQueue) checkNewEffectWithLock(effectKey string) error {
+	if effectKey == "" || self.key == nil {
+		return nil
+	}
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	note, err := evsCacheReadJson[evsQueueEffectNote](store, self.effectName(effectKey))
+	if err != nil || note == nil {
+		return err
+	}
+	record, err := self.recordWithLock(store, note.QueueId, note.Seq)
+	if err == nil && record != nil {
+		return ErrEvsQueueEffectExists
+	}
+	return err
+}
+
+// Gives ownership of an unresolved foreground attempt to the delivery loop without making a second sequence number.
+func (self *evsQueue) releaseOnline(record *evsQueueRecord, offline *EvsHolderOfflineError) (*EvsQueued, error) {
+	queued, err := func() (*EvsQueued, error) {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		owned := self.foreground[record.QueueId]
+		delete(self.foreground, record.QueueId)
+		if offline != nil && record.Source.HolderId == offline.HolderId {
+			record.Holder = offline.Holder
+			self.holder = offline.Holder
+		}
+		store, err := self.store()
+		if err != nil {
+			self.loaded = false
+			return nil, err
+		}
+		if err := self.writeRecord(store, record); err != nil {
+			self.loaded = false
+			return nil, err
+		}
+		if owned {
+			self.waitingCount.Add(1)
+		}
+		return &EvsQueued{QueueId: record.QueueId, Count: int(self.waitingCount.Load())}, nil
+	}()
+	self.wakeDelivery()
+	if err == nil {
+		self.changed()
+	}
+	return queued, err
+}
+
+// Whether err is a conflict a queued write ends in: PATH_CONFLICT, evs's or the planner's, a base_version the path
+// moved past, and a removal of a path another removed meanwhile.
+func evsQueueConflictOf(err error) bool {
+	var conflict *EvsPathConflictError
+	return errors.As(err, &conflict) || errors.Is(err, ErrEvsPathMoved) || errors.Is(err, ErrEvsPathAbsent) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+}
+
+// Ends a definitive refusal or gives a recoverable change and its existing sequence to delivery.
+func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error) (*EvsQueued, error) {
+	if errors.Is(failure, errEvsQueueKilled) {
+		return nil, failure
+	}
+	refusal, refused := EvsErrorOf(failure)
+	var pushId *Id
+	if len(record.Attempts) == 1 {
+		pushId = &record.Attempts[0].PushId
+	} else if record.Deposit != nil {
+		pushId = &record.Deposit.PushId
+	}
+	offline, away := EvsHolderOfflineOf(failure)
+	unapplied := evsQueueFileUnapplied(record, failure)
+	wait := away || unapplied || evsQueueStoreCutover(failure) || errors.Is(failure, errEvsQueueFirst) ||
+		errors.Is(failure, errEvsQueueStoreChanged)
+	definitive := refused && pushId != nil && !refusal.OutcomeUnknown && !refusal.RefusesNothing() &&
+		refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED &&
+		(refusal.PushId == nil || *refusal.PushId == *pushId)
+	if !wait && (pushId == nil || definitive) {
+		record.State, record.Code = EvsQueueRefused, EvsQueueCodeInvalid
+		if refused && refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+			record.Code = strings.TrimPrefix(refusal.Code.String(), "EVS_REFUSAL_")
+		}
+		if evsQueueConflictOf(failure) {
+			record.State, record.Code = EvsQueueConflict, "PATH_CONFLICT"
+		}
+		return nil, errors.Join(failure, self.end(record))
+	}
+	queued, err := self.releaseOnline(record, offline)
+	if err != nil {
+		return nil, errors.Join(failure, err)
+	}
+	return queued, nil
+}
+
+// Replaces the pending attempt only after the new exact wire requests are durable.
+func (self *evsQueue) keepFileAttempt(
+	record *evsQueueRecord, plan *EvsWritePlan, attempt *evsPushAttempt, writes []*EvsPathWrite,
+) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	if err := self.keepFileRequests(store, record, attempt); err != nil {
+		return err
+	}
+	record.Attempts = []*evsQueueAttempt{evsQueueAttemptOf(plan, attempt, writes)}
+	return self.keep(record)
+}
+
+func evsQueueSentName(queueId Id) string {
+	return evsQueueSentPrefix + queueId.String() + "/"
+}
+
+// The journal of one signed FILE attempt. Sizes let an authenticated SidecarStore stream the exact saved body.
+type evsQueueFileRequests struct {
+	StatementSha256 [sha256.Size]byte
+	Push            *evsQueueWireFile
+	PartSizes       []int64
+	SealTemplate    *evsQueueWireFile
+}
+
+type evsQueueWireFile struct {
+	Sha256    [sha256.Size]byte
+	ByteCount int64
+}
+
+func evsQueueFileAttemptName(queueId, pushId Id) string {
+	return evsQueueSentName(queueId) + pushId.String() + "/"
+}
+
+// Saves all requests and seal-only slots before a part may be posted. The seal's places are learned later.
+func (self *evsQueue) keepFileRequests(store SidecarStore, record *evsQueueRecord, attempt *evsPushAttempt) error {
+	prefix := evsQueueFileAttemptName(record.QueueId, attempt.pushId)
+	built := attempt.built
+	requests := &evsQueueFileRequests{StatementSha256: built.Statement.Sha256}
+	if len(built.Parts) == 0 {
+		push, err := evsQueueKeepPushRequest(store, prefix+"push-", attempt.pushRequest())
+		if err != nil {
+			return err
+		}
+		requests.Push = push
+		return evsCacheWriteJson(store, prefix+"requests", requests)
+	}
+	template, err := evsQueueKeepPushRequest(store, prefix+"template-", &protocol.EvsPushRequest{
+		Statement: built.Statement.Bytes, SlotBodies: built.SlotBodies,
+	})
+	if err != nil {
+		return err
+	}
+	requests.SealTemplate = template
+	for index := range built.Parts {
+		body, err := evsPartRequestBody(
+			built.Statement.Bytes, built.PartSource(index), attempt.partReceipts[index], attempt.partStaged[index],
+		)
+		if err != nil {
+			return err
+		}
+		source, err := body.open()
+		if err != nil {
+			return err
+		}
+		err = evsQueueKeepRequest(store, evsQueuePartName(prefix, index), source, body.byteCount)
+		if closeErr := source.Close(); err != nil || closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
+		requests.PartSizes = append(requests.PartSizes, body.byteCount)
+	}
+	if err := evsCacheWriteJson(store, prefix+"requests", requests); err != nil {
+		return err
+	}
+	attempt.beforeSeal = func(request *protocol.EvsPushRequest) error {
+		_, err := evsQueueKeepSeal(store, prefix, request)
+		return err
+	}
+	return nil
+}
+
+func evsQueuePartName(prefix string, index int) string {
+	return fmt.Sprintf("%spart-%d", prefix, index)
+}
+
+// The presence of the seal record means the holder may have received its request, even after a lost answer.
+func evsQueueKeepSeal(store SidecarStore, prefix string, seal *protocol.EvsPushRequest) (*evsQueueWireFile, error) {
+	wire, err := evsQueueKeepPushRequest(store, prefix+"seal-", seal)
+	if err != nil {
+		return nil, err
+	}
+	if err := evsCacheWriteJson(store, prefix+"seal", wire); err != nil {
+		return nil, err
+	}
+	return wire, nil
+}
+
+func evsQueueKeepPushRequest(store SidecarStore, prefix string, request *protocol.EvsPushRequest) (*evsQueueWireFile, error) {
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	wire := &evsQueueWireFile{Sha256: sha256.Sum256(data), ByteCount: int64(len(data))}
+	if err := evsQueueKeepRequest(store, wire.name(prefix), bytes.NewReader(data), wire.ByteCount); err != nil {
+		return nil, err
+	}
+	return wire, nil
+}
+
+func (self *evsQueueWireFile) name(prefix string) string {
+	return fmt.Sprintf("%s%x", prefix, self.Sha256)
+}
+
+func evsQueueRawFileBody(store SidecarStore, name string, byteCount int64) *evsRawBody {
+	return &evsRawBody{
+		byteCount: byteCount, contentType: evsHttpContentType,
+		open: func() (io.ReadCloser, error) { return store.Open(name) },
+	}
+}
+
+// Restores the signed statement and slots saved before the first part. Only the holder's part places are added.
+func evsQueueSealTemplate(store SidecarStore, prefix string, wire *evsQueueWireFile, statement []byte) (*protocol.EvsPushRequest, error) {
+	format := DefaultEvsFormatSettings()
+	limit := int64(format.StatementMaxByteCount) + int64(format.SealSlotBodiesMaxByteCount) + 32
+	if wire == nil || wire.ByteCount <= 0 || limit < wire.ByteCount {
+		return nil, fmt.Errorf("%w: a seal template size", ErrEvsQueueInvalid)
+	}
+	reader, err := store.Open(wire.name(prefix + "template-"))
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, wire.ByteCount+1))
+	if err != nil {
+		return nil, err
+	}
+	template := &protocol.EvsPushRequest{}
+	if int64(len(data)) != wire.ByteCount || sha256.Sum256(data) != wire.Sha256 ||
+		proto.Unmarshal(data, template) != nil || !bytes.Equal(template.GetStatement(), statement) || len(template.GetPartPlaces()) != 0 {
+		return nil, fmt.Errorf("%w: a seal template changed", ErrEvsQueueInvalid)
+	}
+	return template, nil
+}
+
+// These unrecorded refusals prove the authenticated source did not commit this particular send.
+func evsQueueFileUnapplied(record *evsQueueRecord, err error) bool {
+	if record.Kind != EvsQueueKindFile || len(record.Attempts) != 1 {
+		return false
+	}
+	attempt := record.Attempts[0]
+	refusal, ok := EvsErrorOf(err)
+	if !ok || refusal.OutcomeUnknown || refusal.Recorded || refusal.PushId != nil && *refusal.PushId != attempt.PushId {
+		return false
+	}
+	if refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVING &&
+		!(attempt.Parts && refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) {
+		return false
+	}
+	attempt.ReplayUnapplied = true
+	return true
+}
+
+// Sends only an explicitly refused attempt, or one whose seal was never prepared. The caller first checks history.
+func (self *evsQueue) replayFileAttempt(
+	ctx context.Context, repo *EvsRepo, record *evsQueueRecord, attempt *evsQueueAttempt,
+) (*protocol.EvsPushReply, error) {
+	ctx, endpoint := self.client.http.withQueueEndpoint(ctx)
+	source, err := self.client.queueSource(endpoint)
+	if err != nil || record.Source == nil || source != *record.Source {
+		return nil, errEvsQueueStoreChanged
+	}
+	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	prefix := evsQueueFileAttemptName(record.QueueId, attempt.PushId)
+	requests, err := evsCacheReadJson[evsQueueFileRequests](store, prefix+"requests")
+	if err != nil {
+		return nil, err
+	}
+	if requests == nil {
+		return nil, errEvsQueueNoReplay
+	}
+	seal, err := evsCacheReadJson[evsQueueWireFile](store, prefix+"seal")
+	if err != nil {
+		return nil, err
+	}
+	if !attempt.ReplayUnapplied && (!attempt.Parts || seal != nil) {
+		return nil, errEvsQueueNoReplay
+	}
+	statement, err := self.client.verifier.VerifyStatement(ctx, attempt.Statement, repo.repoId, attempt.RefId)
+	if err != nil {
+		return nil, err
+	}
+	identity := self.client.args.Identity()
+	if identity == nil || !bytes.Equal(statement.Push.GetSignerSidecarId(), identity.SidecarId[:]) ||
+		!bytes.Equal(statement.Push.GetPushId(), attempt.PushId[:]) || requests.StatementSha256 != statement.Sha256 ||
+		statement.Push.GetRefMode() != uint32(protocol.EvsRefMode_EVS_REF_FILE) ||
+		int(statement.Push.GetPartCount()) != len(requests.PartSizes) || attempt.Parts != (len(requests.PartSizes) != 0) {
+		return nil, fmt.Errorf("%w: a FILE wire journal belongs to another attempt", ErrEvsQueueInvalid)
+	}
+	if attempt.ReplayUnapplied {
+		// Consume the refusal before retrying. A crash after another send needs a fresh proof of what happened.
+		attempt.ReplayUnapplied = false
+		if err := self.keep(record); err != nil {
+			return nil, err
+		}
+	}
+	if !attempt.Parts {
+		if requests.Push == nil || requests.Push.ByteCount <= 0 {
+			return nil, fmt.Errorf("%w: a FILE attempt has no saved request", ErrEvsQueueInvalid)
+		}
+		return repo.postPushBody(ctx, attempt.PushId, nil, evsQueueRawFileBody(store, requests.Push.name(prefix+"push-"), requests.Push.ByteCount), evsScopeWrite, nil)
+	}
+	return repo.replayFileParts(ctx, store, prefix, statement, requests, seal)
+}
+
+func (self *EvsRepo) replayFileParts(
+	ctx context.Context, store SidecarStore, prefix string, statement *EvsStatement, requests *evsQueueFileRequests, seal *evsQueueWireFile,
+) (*protocol.EvsPushReply, error) {
+	pushId, err := IdFromBytes(statement.Push.GetPushId())
+	if err != nil {
+		return nil, err
+	}
+	for tries := 0; ; tries++ {
+		if seal == nil {
+			template, err := evsQueueSealTemplate(store, prefix, requests.SealTemplate, statement.Bytes)
+			if err != nil {
+				return nil, err
+			}
+			places, err := self.postPartRequests(ctx, len(requests.PartSizes), func(ctx context.Context, index int) (*protocol.EvsPlace, error) {
+				byteCount := requests.PartSizes[index]
+				if byteCount <= 0 {
+					return nil, fmt.Errorf("%w: a saved part size", ErrEvsQueueInvalid)
+				}
+				return self.postPartBody(ctx, pushId, index, evsScopeWrite, evsQueueRawFileBody(store, evsQueuePartName(prefix, index), byteCount), nil)
+			})
+			if err != nil {
+				return nil, err
+			}
+			template.PartPlaces = places
+			seal, err = evsQueueKeepSeal(store, prefix, template)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if seal.ByteCount <= 0 {
+			return nil, fmt.Errorf("%w: a saved seal size", ErrEvsQueueInvalid)
+		}
+		reply, err := self.postPushBody(ctx, pushId, nil, evsQueueRawFileBody(store, seal.name(prefix+"seal-"), seal.ByteCount), evsScopeWrite, nil)
+		if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) || self.client.settings.PartsMissingRetryCount <= tries {
+			return reply, err
+		}
+		seal = nil
+	}
+}
+
+func evsQueueKeepRequest(store SidecarStore, name string, source io.Reader, byteCount int64) error {
+	writer, err := store.Create(name)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	written, err := io.Copy(writer, io.LimitReader(source, byteCount+1))
+	if err != nil {
+		return err
+	}
+	if written != byteCount {
+		return fmt.Errorf("%w: a prepared queue request changed length", ErrEvsQueueInvalid)
+	}
+	return writer.Commit()
+}
+
+func (self *evsQueue) dropFileRequests(store SidecarStore, queueId Id) error {
+	entries, err := store.List(evsQueueSentName(queueId))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := store.Remove(entry.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -517,6 +517,11 @@ func (self *storageRemoteTransport) HintHolderId() Id {
 	return self.store.holder.SidecarId
 }
 
+// The immutable store Genesis authenticated by the remote holder's claim.
+func (self *storageRemoteTransport) StorageGenesisSha256() [sha256.Size]byte {
+	return self.HintStoreGenesis()
+}
+
 // See StorageHintSource.
 func (self *storageRemoteTransport) FeedHints(ctx context.Context, lane *PushHolderLane, opened func()) (func(), error) {
 	return self.store.feedHints(ctx, lane, opened)

@@ -1230,32 +1230,9 @@ func (self *evsMirrorCache) versionWithLock(repoId Id, refId Id, path string, ve
 	pathKey := self.pathKeyOf(repoId, refId, path)
 	name := self.versionName(pathKey, version)
 	page := self.pathPage(pathKey)
-	entries, err := self.readPage(page)
-	if err != nil {
+	record, err := self.versionRecordWithLock(repoId, name, page)
+	if err != nil || record == nil {
 		return nil, "", err
-	}
-	if evsCacheFind(entries, repoId, name) < 0 {
-		return nil, "", nil
-	}
-	store, err := self.repoStore(repoId)
-	if err != nil {
-		return nil, "", err
-	}
-	reader, err := store.Open(name)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return nil, "", self.removeWithLock(repoId, name, page)
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, "", err
-	}
-	record := &evsCachedVersionRecord{}
-	if err := json.Unmarshal(data, record); err != nil {
-		return nil, "", fmt.Errorf("%w: a cached version that does not parse", ErrSidecarStoreFailed)
 	}
 	cached, err := record.cached()
 	if err != nil {
@@ -1264,12 +1241,48 @@ func (self *evsMirrorCache) versionWithLock(repoId Id, refId Id, path string, ve
 	if cached.refId != refId || cached.path != path || cached.version != version {
 		return nil, "", fmt.Errorf("%w: a cached version under another's name", ErrSidecarStoreFailed)
 	}
+	store, err := self.repoStore(repoId)
+	if err != nil {
+		return nil, "", err
+	}
 	entry, ok, err := self.spliceWithLock(repoId, store, record)
 	if err != nil || !ok {
 		return nil, "", err
 	}
 	cached.entry = entry
 	return cached, name, nil
+}
+
+// Reads sealed version metadata independently of its evictable inline records.
+func (self *evsMirrorCache) versionRecordWithLock(repoId Id, name string, page int) (*evsCachedVersionRecord, error) {
+	entries, err := self.readPage(page)
+	if err != nil {
+		return nil, err
+	}
+	if evsCacheFind(entries, repoId, name) < 0 {
+		return nil, nil
+	}
+	store, err := self.repoStore(repoId)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := store.Open(name)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, self.removeWithLock(repoId, name, page)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	record := &evsCachedVersionRecord{}
+	if err := json.Unmarshal(data, record); err != nil {
+		return nil, fmt.Errorf("%w: a cached version that does not parse", ErrSidecarStoreFailed)
+	}
+	return record, nil
 }
 
 // A cached version's whole entry: its stored bytes with each inline record's body put back where it lay, false where

@@ -1093,15 +1093,19 @@ func TestStorageCurrentRemotePushesOverEvsStore(t *testing.T) {
 		t.Fatalf("a push or a read showed the holder %q", credentials)
 	}
 
-	// the holder goes away: a push answers EVS_HOLDER_OFFLINE at once, sending nothing and waiting out no retry
+	// the holder goes away: a push answers EVS_HOLDER_OFFLINE at once, sending nothing and waiting out no retry, and
+	// Write queues it against the holder the answer names (storage-queue's evs_queue.go; §11.11's queue row)
 	holder.goAway()
 	storageCurrentRemoteTestCloseIdle(handle)
 	waited := len(writer.test.clock.waited())
 	statements, _ := writer.server.sentCounts()
-	_, err := writer.write(t, "docs/small.txt", evsTestEdited("small", 2000, 10))
-	offline, ok := EvsHolderOfflineOf(err)
-	if !ok || !errors.Is(err, ErrEvsHolderOffline) || offline.HolderId != holder.holderId || offline.Holder != "desk" {
-		t.Fatalf("a push to a holder that is away: %v", err)
+	result, err := writer.write(t, "docs/small.txt", evsTestEdited("small", 2000, 10))
+	if err != nil || result.Queued == nil {
+		t.Fatalf("a push to a holder that is away: %+v, %v", result, err)
+	}
+	status, err := writer.test.client.QueueStatus()
+	if err != nil || status.Count != 1 || status.HolderId == nil || *status.HolderId != holder.holderId || status.Holder != "desk" {
+		t.Fatalf("the queued push waits for %+v, %v", status, err)
 	}
 	if after := len(writer.test.clock.waited()); after != waited {
 		t.Fatalf("the push waited out %d retries", after-waited)
@@ -1109,13 +1113,13 @@ func TestStorageCurrentRemotePushesOverEvsStore(t *testing.T) {
 	if after, _ := writer.server.sentCounts(); after != statements {
 		t.Fatal("a push reached a holder that is away")
 	}
-	// back, and the same write lands
+	// back, and the queued write lands
 	holder.comeBack()
 	if err := device.RetryStoreHolder(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writer.write(t, "docs/small.txt", evsTestEdited("small", 2000, 10)); err != nil {
-		t.Fatalf("the push after the holder came back: %v", err)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatalf("the queued push after the holder came back: %v", err)
 	}
 	if version, _ := writer.world.head(); version != 3 {
 		t.Fatalf("the holder's head is at %d", version)
