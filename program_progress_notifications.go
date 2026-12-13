@@ -323,7 +323,7 @@ func (self *programFinishNotifications) readReceiptWithLock(path string) ([]byte
 		return nil, nil, err
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, programFinishReceiptBytes+1))
+	data, err := io.ReadAll(io.LimitReader(reader, int64(programFinishReceiptBytes)+1))
 	if err != nil {
 		return nil, nil, err
 	}
