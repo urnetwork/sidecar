@@ -23,7 +23,13 @@ import (
 
 // Only the helper's write half may close when Git finishes sending. The peer waits for that end before replying.
 func TestGitRemoteUrDrainsReplyAfterInput(t *testing.T) {
-	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+	// A short path below the private test root fits the Unix socket name even on macOS.
+	directory, err := os.MkdirTemp("", "g-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(directory) })
+	daemon := startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
 		err := daemon.RegisterMode(sidecar.DaemonModeGit, func(ctx context.Context, hello *sidecar.DaemonHello, stream io.ReadWriter) error {
 			body, err := io.ReadAll(stream)
 			if err != nil || string(body) != "0000" {

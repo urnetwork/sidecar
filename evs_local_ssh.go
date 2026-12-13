@@ -268,13 +268,22 @@ func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel,
 // Runs git <verb> <dir> with env added to the clean environment. A daemon stream ends with the command. Its close
 // unblocks a read of the client that closing the child's stdin alone cannot interrupt.
 func evsRunGitService(ctx context.Context, git *EvsGitRunner, verb string, dir string, env []string, in io.Reader, out io.Writer, errOut io.Writer, endStream func()) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	command := exec.CommandContext(ctx, git.Path(), verb, dir)
 	command.Env = git.Environment(env...)
 	command.Dir = git.home
-	command.Stdout = out
+	// The daemon leaves stderr nil so the child writes directly to the null device.
 	command.Stderr = errOut
 	stdin, err := command.StdinPipe()
 	if err != nil {
+		return 1
+	}
+	var reply io.ReadCloser
+	if endStream == nil {
+		command.Stdout = out
+	} else if reply, err = command.StdoutPipe(); err != nil {
+		stdin.Close()
 		return 1
 	}
 	if err := command.Start(); err != nil {
@@ -287,6 +296,15 @@ func evsRunGitService(ctx context.Context, git *EvsGitRunner, verb string, dir s
 		io.Copy(stdin, in)
 		stdin.Close()
 	}()
+	var replyErr error
+	if reply != nil {
+		// Wait closes the reader, so drain first on success. No implicit output copy can hold Wait after cancellation.
+		replyErr = evsDrainGitReply(ctx, out, reply)
+		if replyErr != nil {
+			cancel()
+			endStream()
+		}
+	}
 	err = command.Wait()
 	if endStream != nil {
 		endStream()
@@ -299,5 +317,23 @@ func evsRunGitService(ctx context.Context, git *EvsGitRunner, verb string, dir s
 		}
 		return 1
 	}
+	if replyErr != nil || ctx.Err() != nil {
+		return 1
+	}
 	return 0
+}
+
+// A descendant may retain the child's write descriptor after the direct Git command is killed. Interrupt
+// our reader on daemon cancellation even if that descriptor is still open. The session owner interrupts out.
+func evsDrainGitReply(ctx context.Context, out io.Writer, reply io.ReadCloser) error {
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
+		reply.Close()
+	})
+	_, err := io.Copy(out, reply)
+	if !stop() {
+		<-stopped
+	}
+	return err
 }

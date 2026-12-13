@@ -5,14 +5,147 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net"
+	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+// Neither a partial command nor an unread capabilities response should keep the helper alive before dialing.
+func TestEvsGitRemoteHelperCancelBeforeConnect(t *testing.T) {
+	for _, command := range []string{"connect git-", "capabilities\n"} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stdin, input := io.Pipe()
+			defer input.Close()
+			output, stdout := io.Pipe()
+			defer output.Close()
+			done := make(chan int, 1)
+			go func() {
+				done <- EvsGitRemoteHelper(ctx, &EvsGitRemoteHelperArgs{
+					Url:   "ur://team.example/id:" + evsTestId("commands").String(),
+					Stdin: stdin, Stdout: stdout, Stderr: io.Discard,
+				})
+			}()
+			if _, err := io.WriteString(input, command); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			cancel()
+			synctest.Wait()
+			select {
+			case code := <-done:
+				if code == 0 {
+					t.Fatalf("cancelled command %q succeeded", command)
+				}
+			default:
+				t.Fatalf("cancelled command %q still blocked", command)
+			}
+		})
+	}
+}
+
+// The peer has finished reading, but still has a reply for Git.
+type evsGitClosedSenderTest struct {
+	net.Conn
+	attempt chan string
+}
+
+func (self *evsGitClosedSenderTest) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	self.attempt <- "write"
+	return 0, io.ErrClosedPipe
+}
+
+func (self *evsGitClosedSenderTest) CloseWrite() error {
+	self.attempt <- "half-close"
+	return syscall.ENOTCONN
+}
+
+// The daemon's last bytes arrive after the sender observed a peer close. An unsent request still fails.
+func TestEvsGitRemoteHelperDrainsPeerClose(t *testing.T) {
+	for _, operation := range []string{"write", "half-close"} {
+		synctest.Test(t, func(t *testing.T) {
+			peer, stream := net.Pipe()
+			defer peer.Close()
+			defer stream.Close()
+			helper := &evsGitClosedSenderTest{Conn: stream, attempt: make(chan string, 1)}
+			command := "connect git-upload-pack\n"
+			if operation == "write" {
+				command += "0000"
+			}
+			var out bytes.Buffer
+			done := make(chan int, 1)
+			go func() {
+				done <- EvsGitRemoteHelper(t.Context(), &EvsGitRemoteHelperArgs{
+					Url:   "ur://team.example/id:" + evsTestId("tail").String(),
+					Dial:  func(context.Context, string, string) (io.ReadWriteCloser, error) { return helper, nil },
+					Stdin: strings.NewReader(command), Stdout: &out, Stderr: io.Discard,
+				})
+			}()
+			if actual := <-helper.attempt; actual != operation {
+				t.Fatalf("saw %s, wanted %s", actual, operation)
+			}
+			synctest.Wait()
+			if _, err := io.WriteString(peer, "0008NAK\n"); err != nil {
+				t.Fatalf("lost the reply after %s, %v", operation, err)
+			}
+			peer.Close()
+			if code := <-done; (code == 0) != (operation == "half-close") || out.String() != "\n0008NAK\n" {
+				t.Fatalf("%s exit %d, reply %q", operation, code, out.String())
+			}
+		})
+	}
+}
+
+// Model a descendant keeping the write descriptor open. A direct service cancellation must release the read
+// without waiting for the descendant. A successful reply must drain its tail before returning.
+func TestEvsGitReplyDrainReleasesRetainedOutput(t *testing.T) {
+	for _, retained := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reply, child := io.Pipe()
+			defer child.Close()
+			defer reply.Close()
+			var out bytes.Buffer
+			done := make(chan error, 1)
+			go func() { done <- evsDrainGitReply(ctx, &out, reply) }()
+			if _, err := io.WriteString(child, "first"); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			want := "first"
+			if retained {
+				cancel()
+			} else {
+				if _, err := io.WriteString(child, "tail"); err != nil {
+					t.Fatal(err)
+				}
+				want += "tail"
+				child.Close()
+			}
+			synctest.Wait()
+			select {
+			case err := <-done:
+				if (err != nil) != retained || out.String() != want {
+					t.Fatalf("retained %v, reply %q, %v", retained, out.String(), err)
+				}
+			default:
+				t.Fatalf("retained %v left a pending output read", retained)
+			}
+		})
+	}
+}
 
 // The hello has succeeded and both copies are blocked. Cancellation must also interrupt a blocked write to Git.
 // A clean daemon end releases the same sender without failing the command.
