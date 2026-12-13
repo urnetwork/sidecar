@@ -305,7 +305,7 @@ func TestEveryCutIsAGap(t *testing.T) {
 		{"an oversize payload", sidecar.RecordCoverageGapOversize, func(env *ingestTestEnv, harness *sidecartest.FakeHarness) {
 			payload := harness.Payload("s1", "Stop", nil)
 			hook := harness.ShellChild("ur")
-			env.server.HandleHook(context.Background(), &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: "claude-code", Cwd: env.cwd, Pid: int64(hook.Identity.Pid), PeerPid: int64(hook.Identity.Pid)},
+			env.server.HandleHook(context.Background(), &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Harness: "claude", Cwd: env.cwd, Pid: int64(hook.Identity.Pid), PeerPid: int64(hook.Identity.Pid)},
 				env.networkId, env.network, &HookEventParams{Payload: payload, ByteCount: 2 * 1024 * 1024, Oversize: true})
 		}},
 		{"a tool body past the cap", sidecar.RecordCoverageGapTruncation, func(env *ingestTestEnv, harness *sidecartest.FakeHarness) {
@@ -355,7 +355,7 @@ func TestEveryCutIsAGap(t *testing.T) {
 		if err := harness.SessionStart("s1", "startup"); err != nil {
 			t.Fatal(err)
 		}
-		runId := env.runOf("claude-code", "s1")
+		runId := env.runOf("claude", "s1")
 		c.run(env, harness)
 		if !env.hasGap(runId, c.code) {
 			t.Errorf("%s: no %s gap: %v", c.name, c.code, env.runFile(runId).Gaps)
@@ -402,10 +402,10 @@ func TestSecretRedactedBeforeSeal(t *testing.T) {
 	if len(toolCalls) != 1 || !bytes.Contains(toolCalls[0].Body.(*protocol.ToolCallBody).Output, []byte("[REDACTED:")) {
 		t.Errorf("the tool call's output: %+v", toolCalls)
 	}
-	if capture := env.ingest.Capture(env.networkId, env.runOf("claude-code", "s1")); strings.Contains(capture.Title, ingestTestSecret) || strings.Contains(capture.Prompts, ingestTestSecret) {
+	if capture := env.ingest.Capture(env.networkId, env.runOf("claude", "s1")); strings.Contains(capture.Title, ingestTestSecret) || strings.Contains(capture.Prompts, ingestTestSecret) {
 		t.Errorf("the run card carries the secret: %+v", capture)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if !env.hasGap(runId, sidecar.RecordCoverageGapRedaction) {
 		t.Error("no redaction gap")
 	}
@@ -457,7 +457,7 @@ func TestIdleCoverageThenContinues(t *testing.T) {
 	env.writeTranscript("s1", "{}\n")
 	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
 	harness.SessionStart("s1", "startup")
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	idle := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout
 	env.clock.Advance(idle / 2)
 	harness.Hook(harness.Payload("s1", "Stop", nil))
@@ -536,7 +536,7 @@ func TestRunHourCap(t *testing.T) {
 	env.server.settings.Ingest.RunHourByteCount = 150
 	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
 	harness.SessionStart("s1", "startup")
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	call := func(id string) {
 		harness.Hook(harness.Payload("s1", "PostToolUse", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}, "tool_response": strings.Repeat("y", 60), "tool_use_id": id}))
 	}
@@ -587,7 +587,7 @@ func TestScanWritesChangeAndBlob(t *testing.T) {
 	env.install()
 	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
 	harness.SessionStart("s1", "startup")
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	path := filepath.Join(env.cwd, "committed.txt")
 	input := map[string]any{"file_path": path, "old_string": "two", "new_string": "2"}
 	harness.ToolCall("s1", true, "Edit", input)
@@ -682,7 +682,7 @@ func TestOverCapFileIsHashOnlyAndGapped(t *testing.T) {
 	env.install()
 	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
 	harness.SessionStart("s1", "startup")
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	large := strings.Repeat("far past the cap\n", 4)
 	restoreEnv.write("committed.txt", large)
 	harness.ToolCall("s1", false, "Bash", map[string]any{"command": "generate"})
@@ -781,7 +781,7 @@ func TestIngestOnRecordStreams(t *testing.T) {
 	if err := harness.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	runId := env.runOf("claude-code", "s1")
+	runId := env.runOf("claude", "s1")
 	if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "Fix the build"})); err != nil {
 		t.Fatal(err)
 	}

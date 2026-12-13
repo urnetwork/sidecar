@@ -8,7 +8,7 @@
 // once, at its start, for the network it starts in (McpSessionClaims, the daemon's DaemonSessionClaims), and the
 // texts are RECORD-M6-22's, set through SetClaimsInstructions or registered from their file's init. A later change of
 // `.ur`, the harness config, the team's default or the member's choice leaves an open session on its Server and its
-// value. With no texts set there is one text, empty.
+// value. The daemon can add its installed-skill paragraph before the claims text at the same session boundary.
 //
 // Every request passes the server's middleware, which puts its McpSession in the context. A tools/call or a
 // resources/read is a call: it runs under the session's limits (limits.go), after its network resolves by §5.8's
@@ -155,6 +155,8 @@ type McpServerSettings struct {
 	Clock sidecar.Clock
 	// Nil is no logging. Never stdout.
 	Log sidecar.Logger
+	// The executable lookup for skill scope checks. Nil uses os.Executable.
+	skillExecutable func() (string, error)
 }
 
 // The server's settings from a Sidecar's, each a fresh value.
@@ -407,6 +409,7 @@ func (self *McpServer) newSessionAt(ctx context.Context, hello *sidecar.DaemonHe
 	if instructionsFor != nil {
 		session.instructions = instructionsFor(session)
 	}
+	session.instructions = self.instructionsWithSkills(ctx, session.instructions)
 	return session
 }
 

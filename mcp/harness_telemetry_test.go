@@ -59,7 +59,7 @@ func testClaudeEnv(t *testing.T, home string) map[string]any {
 // check holds; a Codex install into the same state then writes no exporter settings and leaves the pair as it is.
 func TestInstallWritesExporterSettings(t *testing.T) {
 	pair := testTelemetryPair(testTelemetryPort, "synthetic telemetry token")
-	args := testTelemetryArgs(t, "claude-code", pair)
+	args := testTelemetryArgs(t, "claude", pair)
 	testHarnessEdit(t, filepath.Join(args.Home, ".claude", "settings.json"), `"model": "sonnet"`, `"model": "sonnet",
   "env": { "PERSON_OWN": "kept" }`)
 	plan := testInstallHarness(t, args)
@@ -88,7 +88,7 @@ func TestInstallWritesExporterSettings(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the pair file: %v %v", info, err)
 	}
-	if testHarnessChanged(t, testHarnessCheck(args.StateDirectory), "claude-code", "") {
+	if testHarnessChanged(t, testHarnessCheck(args.StateDirectory), "claude", "") {
 		t.Error("a fresh install with exporter settings reads changed")
 	}
 
@@ -112,7 +112,7 @@ func TestInstallWritesExporterSettings(t *testing.T) {
 		t.Errorf("codex's install changed the pair: %+v %v", after, err)
 	}
 	check := testHarnessCheck(args.StateDirectory)
-	if testHarnessChanged(t, check, "codex", "") || testHarnessChanged(t, check, "claude-code", "") {
+	if testHarnessChanged(t, check, "codex", "") || testHarnessChanged(t, check, "claude", "") {
 		t.Error("an install reads changed beside the other")
 	}
 }
@@ -120,7 +120,7 @@ func TestInstallWritesExporterSettings(t *testing.T) {
 // Claude Code's diff with a pair against its fixtures is the golden one, the token shown by a stand-in: its exporter
 // settings as QD-822 has them, which QD-835 leaves unchanged.
 func TestTelemetryInstallDiffsAreGolden(t *testing.T) {
-	for _, harness := range []string{"claude-code"} {
+	for _, harness := range []string{"claude"} {
 		args := testTelemetryArgs(t, harness, testTelemetryPair(testTelemetryPort, "synthetic telemetry token"))
 		plan, err := PlanHarnessInstall(args)
 		if err != nil {
@@ -147,7 +147,7 @@ func TestTelemetryInstallDiffsAreGolden(t *testing.T) {
 // The diff names the stand-in, never the token, and the files written hold the token itself.
 func TestTelemetryDiffHidesToken(t *testing.T) {
 	pair := testTelemetryPair(testTelemetryPort, "synthetic telemetry token")
-	for _, harness := range []string{"claude-code"} {
+	for _, harness := range []string{"claude"} {
 		plan, err := PlanHarnessInstall(testTelemetryArgs(t, harness, pair))
 		if err != nil {
 			t.Fatal(err)
@@ -168,7 +168,7 @@ func TestTelemetryDiffHidesToken(t *testing.T) {
 
 // A re-install with the sealed pair changes nothing: the same files, the same seal, the same pair.
 func TestReinstallKeepsTelemetryPair(t *testing.T) {
-	for _, harness := range []string{"claude-code"} {
+	for _, harness := range []string{"claude"} {
 		args := testTelemetryArgs(t, harness, testTelemetryPair(testTelemetryPort, "synthetic telemetry token"))
 		testInstallHarness(t, args)
 		sealed, err := ReadHarnessTelemetry(args.StateDirectory, args.Ingest.HarnessConfigByteCount)
@@ -190,7 +190,7 @@ func TestReinstallKeepsTelemetryPair(t *testing.T) {
 // A pair drawn again since the install, a pair gone, and an exporter setting edited in the file each read as changed,
 // and a re-install with the new pair restores a config that holds.
 func TestChangedTelemetryPairReadsChanged(t *testing.T) {
-	args := testTelemetryArgs(t, "claude-code", testTelemetryPair(testTelemetryPort, "synthetic telemetry token"))
+	args := testTelemetryArgs(t, "claude", testTelemetryPair(testTelemetryPort, "synthetic telemetry token"))
 	testInstallHarness(t, args)
 	check := testHarnessCheck(args.StateDirectory)
 
@@ -199,33 +199,33 @@ func TestChangedTelemetryPairReadsChanged(t *testing.T) {
 	if err := writeHarnessTelemetry(args.StateDirectory, drawn); err != nil {
 		t.Fatal(err)
 	}
-	if !testHarnessChanged(t, check, "claude-code", "") {
+	if !testHarnessChanged(t, check, "claude", "") {
 		t.Error("a token drawn again reads unchanged")
 	}
 	// another port
 	if err := writeHarnessTelemetry(args.StateDirectory, testTelemetryPair(testTelemetryPort+1, "synthetic telemetry token")); err != nil {
 		t.Fatal(err)
 	}
-	if !testHarnessChanged(t, check, "claude-code", "") {
+	if !testHarnessChanged(t, check, "claude", "") {
 		t.Error("a port drawn again reads unchanged")
 	}
 	// gone
 	if err := os.Remove(HarnessTelemetryPath(args.StateDirectory)); err != nil {
 		t.Fatal(err)
 	}
-	if !testHarnessChanged(t, check, "claude-code", "") {
+	if !testHarnessChanged(t, check, "claude", "") {
 		t.Error("a pair gone reads unchanged")
 	}
 	// the re-install with the pair now sealed restores ur's entries
-	again := testHarnessArgs("claude-code", args.Home, args.StateDirectory)
+	again := testHarnessArgs("claude", args.Home, args.StateDirectory)
 	again.Telemetry = drawn
 	testInstallHarness(t, again)
-	if testHarnessChanged(t, check, "claude-code", "") {
+	if testHarnessChanged(t, check, "claude", "") {
 		t.Error("the re-install with the new pair reads changed")
 	}
 	// the endpoint edited in the file
 	testHarnessEdit(t, filepath.Join(args.Home, ".claude", "settings.json"), `"http://127.0.0.1:41234"`, `"http://192.0.2.1:41234"`)
-	if !testHarnessChanged(t, check, "claude-code", "") {
+	if !testHarnessChanged(t, check, "claude", "") {
 		t.Error("an edited endpoint reads unchanged")
 	}
 }
@@ -235,13 +235,13 @@ func TestChangedTelemetryPairReadsChanged(t *testing.T) {
 // written.
 func TestTelemetryRefusedOutsideUserInstalls(t *testing.T) {
 	pair := testTelemetryPair(testTelemetryPort, "synthetic telemetry token")
-	project := testHarnessArgs("claude-code", testHarnessHome(t, "claude-code"), t.TempDir())
+	project := testHarnessArgs("claude", testHarnessHome(t, "claude"), t.TempDir())
 	project.ProjectDirectory = t.TempDir()
 	project.Telemetry = pair
 	if _, err := PlanHarnessInstall(project); err == nil {
 		t.Error("a project install took a token")
 	}
-	cursor := testTelemetryArgs(t, "cursor", pair)
+	cursor := testTelemetryArgs(t, "grok", pair)
 	if _, err := PlanHarnessInstall(cursor); err == nil {
 		t.Error("cursor's install took a token")
 	}
@@ -249,23 +249,23 @@ func TestTelemetryRefusedOutsideUserInstalls(t *testing.T) {
 	if _, err := PlanHarnessInstall(codex); err == nil || !strings.Contains(err.Error(), "PostModelRequest") {
 		t.Errorf("codex's install took a token, or its refusal does not say why: %v", err)
 	}
-	if HarnessExportsTelemetry("cursor") || HarnessExportsTelemetry("codex") || !HarnessExportsTelemetry("claude-code") {
+	if HarnessExportsTelemetry("grok") || HarnessExportsTelemetry("codex") || !HarnessExportsTelemetry("claude") {
 		t.Error("the harnesses with exporters are not Claude Code alone")
 	}
-	if HarnessTelemetryNone("claude-code") != "" || !strings.Contains(HarnessTelemetryNone("codex"), "PostModelRequest") ||
-		!strings.Contains(HarnessTelemetryNone("cursor"), "documents no OpenTelemetry exporter setting") {
-		t.Errorf("the reasons: %q %q %q", HarnessTelemetryNone("claude-code"), HarnessTelemetryNone("codex"), HarnessTelemetryNone("cursor"))
+	if HarnessTelemetryNone("claude") != "" || !strings.Contains(HarnessTelemetryNone("codex"), "PostModelRequest") ||
+		!strings.Contains(HarnessTelemetryNone("grok"), "documents no OpenTelemetry exporter setting") {
+		t.Errorf("the reasons: %q %q %q", HarnessTelemetryNone("claude"), HarnessTelemetryNone("codex"), HarnessTelemetryNone("grok"))
 	}
 	for _, args := range []*HarnessInstallArgs{project, cursor, codex} {
 		if _, err := os.Stat(HarnessTelemetryPath(args.StateDirectory)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("a refused install sealed a pair: %v", err)
 		}
 	}
-	bad := testTelemetryArgs(t, "claude-code", &HarnessTelemetry{Version: harnessTelemetryVersion, Port: 0, Token: pair.Token})
+	bad := testTelemetryArgs(t, "claude", &HarnessTelemetry{Version: harnessTelemetryVersion, Port: 0, Token: pair.Token})
 	if _, err := PlanHarnessInstall(bad); err == nil {
 		t.Error("a pair with no port was taken")
 	}
-	odd := testTelemetryArgs(t, "claude-code", &HarnessTelemetry{Version: harnessTelemetryVersion, Port: testTelemetryPort, Token: "Bearer x"})
+	odd := testTelemetryArgs(t, "claude", &HarnessTelemetry{Version: harnessTelemetryVersion, Port: testTelemetryPort, Token: "Bearer x"})
 	if _, err := PlanHarnessInstall(odd); err == nil {
 		t.Error("a token that is no hex was taken")
 	}
@@ -274,7 +274,7 @@ func TestTelemetryRefusedOutsideUserInstalls(t *testing.T) {
 // The pair is written before any harness file, and a pair another install sealed since the plan stops the write
 // before any file changes.
 func TestTelemetryPairSealedFirst(t *testing.T) {
-	args := testTelemetryArgs(t, "claude-code", testTelemetryPair(testTelemetryPort, "synthetic telemetry token"))
+	args := testTelemetryArgs(t, "claude", testTelemetryPair(testTelemetryPort, "synthetic telemetry token"))
 	plan, err := PlanHarnessInstall(args)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestTelemetryPairSealedFirst(t *testing.T) {
 
 // The pair beside the seals is none of them: `ur status`'s read of the seals neither lists nor counts it.
 func TestTelemetryPairIsNoSeal(t *testing.T) {
-	args := testTelemetryArgs(t, "claude-code", testTelemetryPair(testTelemetryPort, "synthetic telemetry token"))
+	args := testTelemetryArgs(t, "claude", testTelemetryPair(testTelemetryPort, "synthetic telemetry token"))
 	testInstallHarness(t, args)
 	seals, unreadable, err := ReadHarnessSeals(args.StateDirectory, args.Ingest.HarnessConfigByteCount)
 	if err != nil || len(seals) != 1 || unreadable != 0 {
@@ -320,7 +320,7 @@ func TestTelemetryPairIsNoSeal(t *testing.T) {
 
 // With no pair named, an install writes no exporter setting: the default, while model calls are off.
 func TestNoTelemetryWritesNoExporter(t *testing.T) {
-	for _, harness := range []string{"claude-code", "codex"} {
+	for _, harness := range []string{"claude", "codex"} {
 		args := testHarnessArgs(harness, testHarnessHome(t, harness), t.TempDir())
 		plan := testInstallHarness(t, args)
 		for _, file := range plan.Files {

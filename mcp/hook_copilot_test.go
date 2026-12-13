@@ -51,8 +51,14 @@ func TestCopilotDesignHookEventsStayUnbound(t *testing.T) {
 		ToolServer:   urMcpServerName,
 		ToolName:     "dns_set",
 	}
-	if harnessAskingEvent(permission) || CursorHookAnswer(permission) != nil {
+	if harnessAskingEvent(permission) || HookAnswerFor(permission) != nil {
 		t.Fatal("a named Copilot CLI event produced approval evidence or a hook answer")
+	}
+	preTool := *permission
+	preTool.HarnessEvent = "preToolUse"
+	preTool.Kind = HookEventPreToolUse
+	if harnessAskingEvent(&preTool) || HookAnswerFor(&preTool) != nil {
+		t.Fatal("an unqualified Copilot CLI hook produced approval evidence or a hook answer")
 	}
 }
 

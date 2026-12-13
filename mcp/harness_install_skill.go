@@ -4,28 +4,21 @@
 // SKILL-M11-06): the sidecar skill's rendering for an external harness, and the support skill's beside it once
 // G-SUP-service passes, each a SKILL.md in the skills directory the harness reads, a person's or a project's (§16.7):
 //
-//	claude-code  ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
+//	claude       ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
 //	             reads nothing under .agents/
-//	codex        ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md, the Agent
-//	             Skills directory Codex reads. Nothing goes under ~/.codex/skills, which Codex no longer reads: no
-//	             copy, no link, no fallback. A file an earlier development install left there stays as it is (none
-//	             has shipped), and that install's seal names the old path, so it reads as a changed config until the
-//	             install runs again
-//	cursor       ~/.cursor/skills/<skill>/SKILL.md, a project's <project>/.cursor/skills/<skill>/SKILL.md, until the
-//	             harness is named grok (owner decision 818), whose skills §16.7 puts under ~/.agents/skills/ too
+//	codex, grok  ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md: the Agent
+//	             Skills directory Codex and Grok Build read. Earlier development installs' personal files are left
+//	             where they are.
 //
 //	shared     ~/.agents is other tools' too: an install makes only the directories its own skills' paths need, each
 //	           missing one with a new directory's mode (harnessWriteFile), and changes no existing directory's mode
 //	           and no other tool's file
 //	profile    the installed profile, which manages no Harness, and for a harness installed in an enclave the
-//	           installed-enclave one, with the being-managed lines (HarnessInstallArgs.Enclave, a template input the
-//	           seal names)
+//	           installed-enclave one, with the being-managed lines (HarnessInstallArgs.Enclave)
 //	support    support's SKILL.md only where the release's support switch is on (HarnessInstallArgs.SupportSkill,
 //	           SupportSettings.ServiceEnabled, off until G-SUP-service passes, §28.21), a template input too
-//	whole      the file is ur's whole: the install writes the rendering's bytes over whatever stands, and the seal holds
-//	           the SHA-256 of those bytes as the file's entries, so any edit, a person's or another tool's, reads as a
-//	           changed config (harness_hash.go), and a release whose rendering differs reads as one until the install
-//	           runs again
+//	whole      the install writes the rendering's bytes as a plain file. Edits to the file do not affect the harness's
+//	           config hash or taint (QD-1643)
 //
 // Nothing is written to the team directory (Q-SKILL-5, QD-1355).
 
@@ -103,7 +96,7 @@ func (self *harnessSkillFile) render(template *harnessTemplate) ([]byte, error) 
 	return nil, harnessConfigError("no skill %q", self.skill)
 }
 
-// What the seal hashes of bytes: their SHA-256, as JSON's value.
+// The former seal's representation of a skill's bytes, retained for historical status and fixtures.
 func harnessSkillEntries(content []byte) any {
 	digest := sha256.Sum256(content)
 	return map[string]any{"sha256": hex.EncodeToString(digest[:])}

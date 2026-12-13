@@ -60,7 +60,7 @@ func TestOtherRunAndRestartAreForeign(t *testing.T) {
 	// another run's shell hook on this worktree, then this run's chained edit: foreign
 	otherRunId := sidecar.NewId()
 	otherPayload := env.claudePayload("PostToolUse", "Bash", "toolu_other", map[string]any{"command": "make"})
-	if _, err := env.points.NoteEvent(ctx, env.network, env.networkId, otherRunId, env.parse("claude-code", otherPayload), otherPayload); err != nil {
+	if _, err := env.points.NoteEvent(ctx, env.network, env.networkId, otherRunId, env.parse("claude", otherPayload), otherPayload); err != nil {
 		t.Fatal(err)
 	}
 	input := map[string]any{"file_path": path, "old_string": "one", "new_string": "1"}
@@ -75,7 +75,7 @@ func TestOtherRunAndRestartAreForeign(t *testing.T) {
 	// the other run's edit of the same path inside this run's next interval
 	otherEdit := env.claudePayload("PostToolUse", "Edit", "toolu_other2", map[string]any{"file_path": path, "old_string": "1", "new_string": "x"})
 	env.write("committed.txt", "x\n")
-	if _, err := env.points.NoteEvent(ctx, env.network, env.networkId, otherRunId, env.parse("claude-code", otherEdit), otherEdit); err != nil {
+	if _, err := env.points.NoteEvent(ctx, env.network, env.networkId, otherRunId, env.parse("claude", otherEdit), otherEdit); err != nil {
 		t.Fatal(err)
 	}
 	input = map[string]any{"file_path": path, "old_string": "x", "new_string": "y"}
@@ -137,7 +137,7 @@ func TestRestorableFourConditions(t *testing.T) {
 	}
 	// the next hook's scan finds that hand edit in an interval with no edit of the path: foreign from then on
 	shell := env.claudePayload("PostToolUse", "Bash", "toolu_3", map[string]any{"command": "ls"})
-	if _, err := env.points.NoteEvent(ctx, env.network, env.networkId, env.runId, env.parse("claude-code", shell), shell); err != nil {
+	if _, err := env.points.NoteEvent(ctx, env.network, env.networkId, env.runId, env.parse("claude", shell), shell); err != nil {
 		t.Fatal(err)
 	}
 	if ok, reason, _ := point.Restorable(ctx, "committed.txt"); ok || reason != RestoreReasonShell {
@@ -226,7 +226,7 @@ func TestBaseIsStartingHeadNotIndex(t *testing.T) {
 	env.git("add", "-A")
 	env.git("commit", "-q", "-m", "third")
 	shell := env.claudePayload("PostToolUse", "Bash", "toolu_2", map[string]any{"command": "git commit"})
-	scan, err = env.points.NoteEvent(ctx, env.network, env.networkId, env.runId, env.parse("claude-code", shell), shell)
+	scan, err = env.points.NoteEvent(ctx, env.network, env.networkId, env.runId, env.parse("claude", shell), shell)
 	if err != nil {
 		t.Fatal(err)
 	}

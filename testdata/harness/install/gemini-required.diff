@@ -1,60 +1,104 @@
---- a/$HOME/.cursor/mcp.json
-+++ b/$HOME/.cursor/mcp.json
-@@ -1,5 +1,11 @@
- {
+--- a/$HOME/.gemini/settings.json
++++ b/$HOME/.gemini/settings.json
+@@ -2,12 +2,96 @@
+   // A person's own settings, which the install keeps byte for byte.
    "mcpServers": {
--    "search": { "command": "/opt/search/bin/search-mcp", "args": [] }
-+    "search": { "command": "/opt/search/bin/search-mcp", "args": [] },
+     "user-server": {"command": "/fixture/user-server", "args": ["--fixture"]},
 +    "ur": {
 +      "command": "/opt/ur/bin/ur",
 +      "args": [
 +        "mcp"
 +      ]
-+    }
-   }
- }
---- a/$HOME/.cursor/hooks.json
-+++ b/$HOME/.cursor/hooks.json
-@@ -2,7 +2,36 @@
-   "version": 1,
++    },
+   },
+   "hooksConfig": {"enabled": false},
    "hooks": {
-     "afterFileEdit": [
--      { "command": "/opt/fmt/bin/format-on-save" }
-+      { "command": "/opt/fmt/bin/format-on-save" },
+     // the person's own hook on an event ur hooks too
+     "AfterAgent": [
+       {"hooks": [{"type": "command", "command": "/fixture/notify-done"}]},
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor"
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook gemini --required"
++          }
++        ]
++      },
++    ],
++    "SessionStart": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook gemini --required"
++          }
++        ]
 +      }
 +    ],
-+    "beforeSubmitPrompt": [
++    "BeforeAgent": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor"
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook gemini --required"
++          }
++        ]
 +      }
 +    ],
-+    "beforeMCPExecution": [
++    "BeforeModel": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor",
-+        "timeout": 75
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook gemini --required"
++          }
++        ]
 +      }
 +    ],
-+    "afterShellExecution": [
++    "BeforeTool": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor"
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook gemini --required"
++          }
++        ]
 +      }
 +    ],
-+    "afterMCPExecution": [
++    "AfterTool": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor"
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook gemini --required"
++          }
++        ]
 +      }
 +    ],
-+    "stop": [
++    "AfterModel": [
 +      {
-+        "command": "/opt/ur/bin/ur hook cursor"
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook gemini --required"
++          }
++        ]
 +      }
-     ]
-   }
- }
++    ],
++    "SessionEnd": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook gemini --required"
++          }
++        ]
++      }
+     ],
+   },
+   "fixturePersonalSettings": {"keep": true},
 --- /dev/null
-+++ b/$HOME/.cursor/skills/sidecar/SKILL.md
++++ b/$HOME/.agents/skills/sidecar/SKILL.md
 @@ -0,0 +1,45 @@
 +---
 +name: sidecar

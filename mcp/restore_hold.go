@@ -185,7 +185,7 @@ func (self *RestorePoint) recordEdits(ctx context.Context, seq uint64, now time.
 		known := false
 		var before *RestoreFileState
 		switch event.Harness {
-		case cursorHookHarness:
+		case grokHookHarness:
 			if afterBytes != nil && after.Kind == RestoreKindFile {
 				if beforeBytes, ok := restoreCursorReverse(afterBytes, hookObjectRaw(payload, "edits")); ok {
 					sum := sha256.Sum256(beforeBytes)

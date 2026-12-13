@@ -135,12 +135,12 @@ func TestLimitedUseMarkSharedByHarnessProcess(t *testing.T) {
 	if err := env.claude.SessionStart("second session", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	second := env.runOf("claude-code", "second session")
+	second := env.runOf("claude", "second session")
 	other := env.harness(sidecartest.FakeHarnessClaudeCode)
 	if err := other.SessionStart("other session", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	otherRun := env.runOf("claude-code", "other session")
+	otherRun := env.runOf("claude", "other session")
 	network.hold(env.claude.Process().Identity)
 	conn := env.conn("2025-11-25")
 	env.putWith(env.general, "calendar.md", "the person's week, summarized", sidecar.NewId(), testMarkedProvenance())

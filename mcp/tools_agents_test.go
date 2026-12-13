@@ -109,11 +109,11 @@ func (self *fakeMcpAgentsNetwork) AgentsTools() (*sidecar.AgentsTools, error) {
 func TestAgentToolsSessionAgentOverMcp(t *testing.T) {
 	sessions := newMcpAgentsSessions()
 	network := &fakeMcpAgentsNetwork{fakeMcpNetwork: &fakeMcpNetwork{}}
-	labeled := &McpSession{agent: &sidecar.SidecarAgent{Label: "reviewer"}, hello: sidecar.DaemonHello{Harness: "claude-code"}}
+	labeled := &McpSession{agent: &sidecar.SidecarAgent{Label: "reviewer"}, hello: sidecar.DaemonHello{Harness: "claude"}}
 	call := &McpCall{NetworkId: sidecar.NewId(), Network: network, Session: labeled}
 	result := newMcpResult(call)
 	_, caller, err := mcpAgentsOf(call, result, sessions)
-	if err != nil || caller.Agent != "reviewer" || !caller.NameFixed || caller.DefaultName != "claude-code" {
+	if err != nil || caller.Agent != "reviewer" || !caller.NameFixed || caller.DefaultName != "claude" {
 		t.Fatalf("a labeled session: %+v, %v", caller, err)
 	}
 	bare := &McpSession{hello: sidecar.DaemonHello{Harness: "codex"}}
