@@ -269,7 +269,7 @@ func TestHygieneFailsOnTwoFilesDeclaringOneMessage(t *testing.T) {
 func TestHygieneFailsOnAConflictWithConnect(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("root linux/amd64")
-	fixture.writeSibling("connect/protocol/frame.proto", "syntax = \"proto3\";\npackage bringyour;\noption go_package = \"@connect@/protocol\";\n\nmessage Frame {\n  bytes body = 1;\n}\n")
+	fixture.writeSibling("connect/protocol/frame.proto", "syntax = \"proto3\";\npackage bringyour;\noption go_package = \"@connect@/protocol\";\n\nmessage ConnectFrame {\n  bytes body = 1;\n}\n")
 	generateProtos(t, filepath.Join(fixture.directory, "connect", "protocol"), "frame.proto")
 	fixture.writeSibling("connect/connect.go", "package connect\n\nimport (\n\t_ \"@connect@/protocol\"\n\t_ \"@glog@\"\n\t_ \"github.com/pion/sctp\"\n\t_ \"gvisor.dev/gvisor/pkg/tcpip\"\n)\n\nfunc Connect() {}\n")
 	fixture.writeSibling("connect/go.mod", fixtureFiles["connect/go.mod"]+"\nrequire google.golang.org/protobuf v1.36.12\n")
@@ -280,7 +280,7 @@ func TestHygieneFailsOnAConflictWithConnect(t *testing.T) {
 	fixture.writeSibling("connect/go.sum", string(goSum))
 	fixture.write("protocol/frame.proto", "syntax = \"proto3\";\npackage urnetwork.sidecar;\noption go_package = \"@module@/protocol\";\n\nmessage Ours {\n  bytes body = 1;\n}\n")
 	generateProtos(t, filepath.Join(fixture.directory, "sidecar", "protocol"), "frame.proto")
-	wantFindings(t, fixture.open().registryFindings(t), "linking every registering package failed")
+	wantFindings(t, fixture.open().registryFindings(t), `file "frame.proto" is already registered`)
 }
 
 // Nothing is linked twice, so nothing panics, but the name is §4.9's to keep: a file generated from
