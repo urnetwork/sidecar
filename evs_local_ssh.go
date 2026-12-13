@@ -261,13 +261,13 @@ func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel,
 		defer closeSession()
 		env = append(env, self.args.Mounts.ReceiveEnvironment(session)...)
 	}
-	return evsRunGitService(ctx, git, verb, mount.BareDir, env, channel, channel, channel.Stderr())
+	// The ssh owner still has to send exit-status before it closes the channel.
+	return evsRunGitService(ctx, git, verb, mount.BareDir, env, channel, channel, channel.Stderr(), nil)
 }
 
-// Runs git <verb> <dir> with in, out and errOut as its stdio and env added to the clean environment, answering its
-// exit code. Its stdin is copied by a goroutine that the process's exit ends, so a client that keeps its side open
-// never holds the service past its end.
-func evsRunGitService(ctx context.Context, git *EvsGitRunner, verb string, dir string, env []string, in io.Reader, out io.Writer, errOut io.Writer) int {
+// Runs git <verb> <dir> with env added to the clean environment. A daemon stream ends with the command. Its close
+// unblocks a read of the client that closing the child's stdin alone cannot interrupt.
+func evsRunGitService(ctx context.Context, git *EvsGitRunner, verb string, dir string, env []string, in io.Reader, out io.Writer, errOut io.Writer, endStream func()) int {
 	command := exec.CommandContext(ctx, git.Path(), verb, dir)
 	command.Env = git.Environment(env...)
 	command.Dir = git.home
@@ -278,13 +278,21 @@ func evsRunGitService(ctx context.Context, git *EvsGitRunner, verb string, dir s
 		return 1
 	}
 	if err := command.Start(); err != nil {
+		stdin.Close()
 		return 1
 	}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		io.Copy(stdin, in)
 		stdin.Close()
 	}()
-	if err := command.Wait(); err != nil {
+	err = command.Wait()
+	if endStream != nil {
+		endStream()
+		<-done
+	}
+	if err != nil {
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
 			return exitError.ExitCode()

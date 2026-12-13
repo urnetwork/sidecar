@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 )
 
 // A git session's <repo> that names no repo this client can serve.
@@ -71,6 +72,14 @@ func (self *EvsClient) Mounts() (*EvsMounts, error) {
 // Serves one git session (DaemonGitService): see the file header. A session that cannot be served gets git's ERR
 // line, naming the reason and nothing the caller sent.
 func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) error {
+	var endStream func()
+	if stream, ok := session.Stream.(io.Closer); ok {
+		// A cancelled command can still be waiting for its stdout to drain into the client.
+		endStream = sync.OnceFunc(func() { stream.Close() })
+		defer endStream()
+		stop := context.AfterFunc(ctx, endStream)
+		defer stop()
+	}
 	mounts := self.mounts()
 	if mounts == nil {
 		return refuseDaemonGit(session.Stream, "ur: this daemon runs no local git tier for the network")
@@ -106,7 +115,7 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	default:
 		return refuseDaemonGit(session.Stream, "ur: not a git service")
 	}
-	if code := evsRunGitService(ctx, mount.git, verb, mount.BareDir, env, session.Stream, session.Stream, io.Discard); code != 0 {
+	if code := evsRunGitService(ctx, mount.git, verb, mount.BareDir, env, session.Stream, session.Stream, io.Discard, endStream); code != 0 {
 		return fmt.Errorf("evs: git %s exited %d", verb, code)
 	}
 	return nil
@@ -132,8 +141,10 @@ type EvsGitRemoteHelperArgs struct {
 	// The remote's url, ur://<net>/<repo>.
 	Url string
 	// Dials the daemon's git mode with the hello {repo: <net>/<repo>, service}, answering the session's stream after
-	// the hello's answer.
-	Dial   func(ctx context.Context, repo string, service string) (io.ReadWriteCloser, error)
+	// the hello's answer. Close must interrupt both directions.
+	Dial func(ctx context.Context, repo string, service string) (io.ReadWriteCloser, error)
+	// After connect the helper owns stdin until the session ends. It also closes stdout on cancellation.
+	// A blocking endpoint must implement io.Closer and release pending calls when closed.
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
@@ -162,7 +173,12 @@ func EvsGitRemoteHelper(ctx context.Context, args *EvsGitRemoteHelperArgs) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	reader := bufio.NewReader(args.Stdin)
+	stdin, stdout, release, err := evsGitHelperStdio(args.Stdin, args.Stdout)
+	if err != nil {
+		return fail("git's pipes could not be opened")
+	}
+	defer release()
+	reader := bufio.NewReader(stdin)
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -174,7 +190,7 @@ func EvsGitRemoteHelper(ctx context.Context, args *EvsGitRemoteHelperArgs) int {
 		command := strings.TrimSuffix(line, "\n")
 		switch {
 		case command == "capabilities":
-			if _, err := io.WriteString(args.Stdout, "connect\n\n"); err != nil {
+			if _, err := io.WriteString(stdout, "connect\n\n"); err != nil {
 				return fail("git closed the helper")
 			}
 		case strings.HasPrefix(command, "connect "):
@@ -186,17 +202,7 @@ func EvsGitRemoteHelper(ctx context.Context, args *EvsGitRemoteHelperArgs) int {
 			if err != nil {
 				return fail("the daemon did not take the session: %v", err)
 			}
-			defer stream.Close()
-			if _, err := io.WriteString(args.Stdout, "\n"); err != nil {
-				return fail("git closed the helper")
-			}
-			go func() {
-				io.Copy(stream, reader)
-				if closer, ok := stream.(interface{ CloseWrite() error }); ok {
-					closer.CloseWrite()
-				}
-			}()
-			if _, err := io.Copy(args.Stdout, stream); err != nil {
+			if err := evsRelayGit(ctx, stream, reader, stdin, stdout); err != nil {
 				return fail("the session ended early")
 			}
 			return 0
@@ -206,4 +212,56 @@ func EvsGitRemoteHelper(ctx context.Context, args *EvsGitRemoteHelperArgs) int {
 			return fail("no command %q", command)
 		}
 	}
+}
+
+// Git may wait for the helper to exit while keeping its input open. Drain the daemon's reply after a clean
+// input end. When the daemon finishes first or the session is cancelled, unblock and join the sender.
+func evsRelayGit(ctx context.Context, stream io.ReadWriteCloser, reader *bufio.Reader, stdin io.Reader, stdout io.Writer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	closeStream := sync.OnceFunc(func() { stream.Close() })
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
+		closeStream()
+		if closer, ok := stdout.(io.Closer); ok {
+			closer.Close()
+		}
+	})
+	var sent chan struct{}
+	defer func() {
+		if !stop() {
+			<-stopped
+		}
+		closeStream()
+		if closer, ok := stdin.(io.Closer); ok {
+			closer.Close()
+		}
+		if sent != nil {
+			<-sent
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(stdout, "\n"); err != nil {
+		return err
+	}
+	sent = make(chan struct{})
+	go func() {
+		defer close(sent)
+		if _, err := io.Copy(stream, reader); err != nil {
+			cancel()
+			return
+		}
+		if half, ok := stream.(interface{ CloseWrite() error }); ok {
+			if err := half.CloseWrite(); err != nil && !errors.Is(err, ErrDaemonNoHalfClose) {
+				cancel()
+			}
+		}
+	}()
+	if _, err := io.Copy(stdout, stream); err != nil {
+		return err
+	}
+	return ctx.Err()
 }

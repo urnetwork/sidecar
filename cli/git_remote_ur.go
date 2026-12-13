@@ -47,6 +47,11 @@ func (self *urDaemonStream) Close() error {
 	return self.client.Close()
 }
 
+// Git can finish sending while the daemon still owes it the result.
+func (self *urDaemonStream) CloseWrite() error {
+	return self.client.Stream().CloseWrite()
+}
+
 // The git service the daemon's git mode hands each session to.
 func urServeGit(ctx context.Context, session *sidecar.DaemonGitSession) error {
 	if urDaemonEvsClient == nil {
