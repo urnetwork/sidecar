@@ -16,9 +16,8 @@ type agentStatusFixture struct {
 
 var agentStatusFixtures sync.Map
 
-// UseAgentStatusWriterForTest registers a clock and write callback for settings
-// before the Sidecar that owns those settings starts. Each fixture supplies
-// its own SkillSettings. The remaining Sidecar components keep their clock.
+// Registers a clock and write callback for one fixture's SkillSettings before its Sidecar starts.
+// The remaining Sidecar components keep their own clock.
 func UseAgentStatusWriterForTest(t testing.TB, settings *SkillSettings, clock Clock, written func(AgentName, error)) {
 	t.Helper()
 	if !testing.Testing() {

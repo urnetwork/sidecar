@@ -563,6 +563,7 @@ func RegisterEvsEffectLookups(running *Sidecar, client *EvsClient) func() {
 	return registerEvsEffectLookups(running, NewEvsEffectLookup(client), false)
 }
 
+// Registers lookup for each EVS effect kind on running, returning what removes every registration it made.
 func registerEvsEffectLookups(running *Sidecar, lookup SidecarEffectLookup, componentOwned bool) func() {
 	unregisters := []func(){}
 	for _, kind := range evsEffectKinds {

@@ -31,10 +31,10 @@ type EvsStoreSocketWitness struct {
 	TicketExpiresAtMillis uint64
 }
 
-// WitnessCommunityEvsStoreSocket compares one ordinary Find's primary and backup against the exact live target
-// selected by CommunityEvsStoreTarget. It checks a signed ticket and the listener's own signed claim under its
-// admitted Hello key. It never sends OPEN, config/EVS/GKM traffic over a socket or a hosted fallback, and does
-// not authorize any future use. A missing target in the returned hints is an unwitnessed socket, not a new holder.
+// Checks the primary and backup from one Find against the current Community Store target.
+// The signed ticket and listener claim must agree with the peer's admitted Hello key.
+// A missing match leaves the socket unwitnessed and the holder unchanged. This check sends no OPEN
+// or service traffic, uses no hosted fallback and grants no future access.
 func (self *Sidecar) WitnessCommunityEvsStoreSocket(ctx context.Context) (EvsStoreSocketWitness, error) {
 	target, err := self.CommunityEvsStoreTarget()
 	if err != nil {
@@ -73,6 +73,7 @@ func (self *Sidecar) WitnessCommunityEvsStoreSocket(ctx context.Context) (EvsSto
 	return witness, nil
 }
 
+// Looks for a live ticket and listener claim that still identify the designated holder after Hello.
 func (self *socketDialer) witnessCommunityStoreSocket(ctx context.Context, holder EvsStoreTarget, registrar *socketRegistrar) (EvsStoreSocketWitness, error) {
 	target, err := self.resolve(&SocketAddress{Name: communityEvsLegacySocketName}, false)
 	if err != nil {
@@ -136,6 +137,7 @@ func (self *socketDialer) witnessCommunityStoreSocket(ctx context.Context, holde
 	return EvsStoreSocketWitness{}, ErrEvsStoreSocketUnwitnessed
 }
 
+// Checks the token, network, dialer, policy version and expiry bounds of a verified ticket.
 func witnessStoreTicketNames(ticket *protocol.SocketTicket, target *socketDialTarget, clientId Id, holder EvsStoreTarget, now uint64) bool {
 	return ticket.GetName() == "" && bytes.Equal(ticket.GetNameToken(), target.nameToken) &&
 		bytes.Equal(ticket.GetNetworkId(), target.networkId.Bytes()) && bytes.Equal(ticket.GetDialerNetworkId(), target.networkId.Bytes()) &&

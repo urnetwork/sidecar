@@ -37,10 +37,12 @@ type sessionItemCapError struct {
 	partCount int
 }
 
+// Reports the remaining item size and the number of parts after cutting.
 func (self *sessionItemCapError) Error() string {
 	return fmt.Sprintf("%s: an item of %d bytes past its cap in %d parts", ErrSessionNodeRefused, self.byteCount, self.partCount)
 }
 
+// Keeps the item-cap failure in the refused-node error family.
 func (self *sessionItemCapError) Unwrap() error {
 	return ErrSessionNodeRefused
 }
@@ -279,6 +281,7 @@ func sessionPartPointers(cuts []*sessionPartCut) string {
 	return strings.Join(pointers, ", ")
 }
 
+// A candidate string or canonical work argument with its path and estimated packing savings.
 type sessionItemString struct {
 	pointer string
 	value   string
@@ -310,6 +313,7 @@ func sessionLegacyItemStrings(value any, pointer string, strings *[]*sessionItem
 	}
 }
 
+// Cuts parts until the canonical item fits its limit, including eligible work objects when enabled.
 func sessionCutPartsWithWorkArguments(value any, settings *RecordBodySettings, keepWhole func(size uint64) bool, allowWorkArguments bool) ([]byte, []*sessionPartCut, error) {
 	item, err := sessionCanonical(value)
 	if err != nil {

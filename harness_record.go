@@ -146,6 +146,7 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 	return run, sessionNode, nil
 }
 
+// Copies an entry as a session root, leaving the original parent link intact.
 func harnessSessionRootEntry(entry *HarnessPiEntry) *HarnessPiEntry {
 	root := entry.Clone()
 	root.object.remove("parentId")

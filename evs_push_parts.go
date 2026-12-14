@@ -74,6 +74,7 @@ func (self *EvsRepo) postParts(ctx context.Context, attempt *evsPushAttempt) ([]
 	})
 }
 
+// Posts parts with bounded concurrency, cancels on failure and returns the places in part order.
 func (self *EvsRepo) postPartRequests(
 	ctx context.Context, partCount int, post func(context.Context, int) (*protocol.EvsPlace, error),
 ) ([]*protocol.EvsPlace, error) {
@@ -158,6 +159,7 @@ func (self *EvsRepo) postPart(ctx context.Context, attempt *evsPushAttempt, inde
 	return self.postPartBody(ctx, attempt.pushId, index, attempt.scope, body, attempt.beforeSend)
 }
 
+// Posts the prepared body at the part's one-based position, retrying transient refusals.
 func (self *EvsRepo) postPartBody(ctx context.Context, pushId Id, index int, scope string, body *evsRawBody, beforeSend func() error) (*protocol.EvsPlace, error) {
 	call := &evsCall{
 		route:      "POST /evs/v1/repos/{repo_id}/push/{push_id}/{part}",

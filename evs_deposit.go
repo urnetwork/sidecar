@@ -88,6 +88,8 @@ func (self *EvsRepo) depositHead(refId Id) (*protocol.EvsDepositHead, error) {
 	return self.depositHeadAt(nil, refId)
 }
 
+// The newest deposit head kept of refId as source returned it, the local holder's for a nil source; {0, C_0} when
+// none is kept.
 func (self *EvsRepo) depositHeadAt(source *evsCacheStoreRef, refId Id) (*protocol.EvsDepositHead, error) {
 	chain := EvsChainStart(self.repoId, refId)
 	head := &protocol.EvsDepositHead{Chain: chain[:]}
@@ -125,6 +127,7 @@ func (self *EvsRepo) keepDepositHead(refId Id, head *protocol.EvsDepositHead) er
 	return self.keepDepositHeadAt(nil, refId, head)
 }
 
+// Keeps head as source's newest deposit head of refId, unless the head already kept there is newer.
 func (self *EvsRepo) keepDepositHeadAt(source *evsCacheStoreRef, refId Id, head *protocol.EvsDepositHead) error {
 	if head == nil || len(head.GetChain()) != sha256.Size {
 		return fmt.Errorf("%w: a deposit head of no chain", ErrEvsReplyInvalid)

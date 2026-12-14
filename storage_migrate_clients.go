@@ -14,7 +14,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// StorageMigrationStoreClients are the independently anchored clients for one side of a migration.
+// Holds the independently anchored clients for one side of a migration.
 type StorageMigrationStoreClients struct {
 	Evs    *EvsClient
 	Gkm    *GkmGroupClient
@@ -28,12 +28,12 @@ type StorageMigrationStoreClients struct {
 	release    func()
 }
 
-// Refresh verifies the selected log through its advertised tip and rechecks this device before a migration act.
+// Verifies the selected log through its advertised tip and rechecks this device before a migration act.
 func (self *StorageMigrationStoreClients) Refresh(ctx context.Context) (*ConfigState, error) {
 	return self.projection.refresh(ctx, self.Config, self.driver)
 }
 
-// Close releases the store's client scope when the migration run ends.
+// Stops the config follower and releases the store's client scope once.
 func (self *StorageMigrationStoreClients) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
@@ -76,6 +76,7 @@ type storageMigrationDriver struct {
 	expected *SidecarIdentity
 }
 
+// Returns the expected device identity only while its migration context and enrollment remain current.
 func (self storageMigrationDriver) identity() *SidecarIdentity {
 	if self.ctx.Err() != nil {
 		return nil
@@ -83,6 +84,7 @@ func (self storageMigrationDriver) identity() *SidecarIdentity {
 	return self.sidecar.storageMigrationIdentity(self.expected)
 }
 
+// Signs with the expected device and checks that the identity and returned signer still match.
 func (self storageMigrationDriver) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
 	identity := self.identity()
 	if identity == nil {
@@ -98,7 +100,7 @@ func (self storageMigrationDriver) sign(purpose string, signedType bridge.Signed
 	return signed, nil
 }
 
-// OpenStorageMigrationStore opens the selected log against a Genesis already verified by the caller.
+// Opens the selected log against a Genesis already verified by the caller.
 // Each store has separate EVS pins, authorization state and GKM generations.
 func (self *Sidecar) OpenStorageMigrationStore(ctx context.Context, ref StorageStoreRef) (*StorageMigrationStoreClients, error) {
 	identity := self.storageMigrationIdentity(nil)
@@ -363,6 +365,7 @@ type storageMigrationProjection struct {
 	last    atomic.Pointer[ConfigProjection]
 }
 
+// An optional lookup for keys named by hash in the selected log's signed rows.
 type storageMigrationSigningKeyFetcher interface {
 	GetSigningKey(context.Context, [bridge.SigningKeyHashSize]byte) ([]byte, error)
 }
@@ -378,7 +381,7 @@ func (self *storageMigrationProjection) withSigningKeys() ConfigProjectionReader
 	return self
 }
 
-// ReadConfigProjection stays on the selected log for the life of the client.
+// Reads only from the selected log and can serve the cached initial projection for a first read.
 func (self *storageMigrationProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	if self.first != nil {
 		first := self.first
@@ -454,7 +457,7 @@ type storageMigrationGkm struct {
 	configRepoId Id
 }
 
-// AuthAdvanced hands the group the same verified log as its EVS reader.
+// Updates group scopes from the same verified log as the EVS reader.
 func (self *storageMigrationGkm) AuthAdvanced(view GkmAuthView) {
 	state, ok := view.(*ConfigState)
 	if !ok || state.Base() == nil || state.genesisChain != self.genesis {
@@ -487,7 +490,7 @@ func (self *storageMigrationGkm) AuthAdvanced(view GkmAuthView) {
 	self.GkmGroupClient.AuthAdvanced(state)
 }
 
-// AuthUnconfirmed follows the ordinary config-only joining path.
+// Allows config-only joining for the expected Genesis and config repository.
 func (self *storageMigrationGkm) AuthUnconfirmed(view GkmAuthView, repoId Id) {
 	state, ok := view.(*ConfigState)
 	if ok && state.genesisChain == self.genesis && repoId == self.configRepoId {

@@ -82,11 +82,18 @@ type gatewayMessagesFixtureFront struct {
 	filtered []byte
 }
 
+// Selects the Messages wire format for the fixture.
 func (self gatewayMessagesFixtureFront) api() SessionGatewayApi { return SessionGatewayApiMessages }
-func (self gatewayMessagesFixtureFront) renderer() string       { return "gateway-fixture-messages" }
+
+// Identifies fixture output in the recorded gateway session.
+func (self gatewayMessagesFixtureFront) renderer() string { return "gateway-fixture-messages" }
+
+// Uses the Messages prefix for response IDs.
 func (self gatewayMessagesFixtureFront) responseIdPrefix() string {
 	return gatewayMessageItemIdPrefix
 }
+
+// Supplies the ping event sent while the stream is idle.
 func (self gatewayMessagesFixtureFront) keepaliveFrame() []byte { return gatewayMessagesFixturePing }
 
 // The hosted-search decision has already been made before entering the shared inference path.
@@ -211,14 +218,17 @@ func (self *gatewayMessagesFixtureProducer) message(blocks []any, stopReason any
 	}
 }
 
+// Starts the stream with an empty message before any content blocks arrive.
 func (self *gatewayMessagesFixtureProducer) open() [][]byte {
 	return [][]byte{gatewayMessagesFixtureFrame("message_start", map[string]any{"message": self.message([]any{}, nil)})}
 }
 
+// Whether a content block is open or has already finished.
 func (self *gatewayMessagesFixtureProducer) began() bool {
 	return self.block != nil || len(self.blocks) != 0
 }
 
+// Reports usage accumulated by the fixture without attestation results.
 func (self *gatewayMessagesFixtureProducer) usage() (*InferUsage, []*protocol.AttestationResult) {
 	return self.used, nil
 }
@@ -290,6 +300,7 @@ func (self *gatewayMessagesFixtureProducer) closeBlock(ctx context.Context) ([][
 	return [][]byte{gatewayMessagesFixtureFrame("content_block_stop", map[string]any{"index": index})}, nil
 }
 
+// Closes the last block and returns either the complete message or the final stream events.
 func (self *gatewayMessagesFixtureProducer) complete(ctx context.Context) ([][]byte, error) {
 	frames, err := self.closeBlock(ctx)
 	if err != nil {
@@ -307,6 +318,7 @@ func (self *gatewayMessagesFixtureProducer) complete(ctx context.Context) ([][]b
 	), nil
 }
 
+// Encodes the gateway failure as a Messages error event.
 func (self *gatewayMessagesFixtureProducer) fail(failure *gatewayError, _ bool) [][]byte {
 	return [][]byte{gatewaySseEvent("error", failure.body(SessionGatewayApiMessages))}
 }

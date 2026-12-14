@@ -47,6 +47,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Installs the queue's delivery loop and its single round.
 func init() {
 	evsQueueRunLoop = runEvsQueueDelivery
 	evsQueueDeliverOnce = func(ctx context.Context, client *EvsClient) error {
@@ -290,22 +291,26 @@ func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) e
 	return self.failed(ctx, record, err)
 }
 
+// Ends record committed by attempt at version, with the path versions the attempt wrote.
 func (self *evsQueue) commitFileAttempt(record *evsQueueRecord, attempt *evsQueueAttempt, version uint64) error {
 	pushId := attempt.PushId
 	record.State, record.PushId, record.CommitVersion, record.PathVersions = EvsQueueCommitted, &pushId, version, attempt.PathVersions
 	return self.end(record)
 }
 
+// Whether err is a refusal evs recorded for attempt's push, its outcome known.
 func evsQueueRecordedRefusal(attempt *evsQueueAttempt, err error) bool {
 	refusal, ok := EvsErrorOf(err)
 	return ok && refusal.Recorded && !refusal.OutcomeUnknown && (refusal.PushId == nil || *refusal.PushId == attempt.PushId)
 }
 
+// Whether attempt's recorded refusal asks for the change to be planned again rather than replayed.
 func evsQueueReplayRebuild(attempt *evsQueueAttempt, err error) bool {
 	return evsQueueRecordedRefusal(attempt, err) &&
 		(evsNeedsRebuild(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH))
 }
 
+// What a failed replay of record's attempt leaves: still pending, kept for another round, in conflict or refused.
 func (self *evsQueue) fileReplayFailure(ctx context.Context, repo *EvsRepo, record *evsQueueRecord, attempt *evsQueueAttempt, err error) error {
 	if errors.Is(err, errEvsQueueNoReplay) {
 		return errEvsQueuePending

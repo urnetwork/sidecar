@@ -307,6 +307,7 @@ func (self *inferRouter) inferWithCall(ctx context.Context, request *InferReques
 	return self.dispatchChecked(ctx, request, nil, nil)
 }
 
+// Checks the requested catalog resolution and records the dispatched selection when an observer is present.
 func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (*InferCall, <-chan *InferEvent, error) {
 	call, err := self.prepare(ctx, request, expected)
 	if err != nil {

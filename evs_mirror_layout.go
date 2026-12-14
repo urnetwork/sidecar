@@ -405,6 +405,8 @@ func (self *EvsMirrorStore) Put(key EvsMirrorKey, body io.Reader) error {
 	return self.putWithLock(key, body, "")
 }
 
+// Writes body under key once its length and hash hold to the key's family, keeping currentHold's marker; the caller
+// holds the store's lock.
 func (self *EvsMirrorStore) putWithLock(key EvsMirrorKey, body io.Reader, currentHold string) error {
 	name, err := key.Name()
 	if err != nil {
@@ -476,6 +478,7 @@ const (
 	evsMirrorCacheRetiredHold   = "retired"
 )
 
+// The directory of the cache's hold markers for one segment.
 func evsMirrorCacheHoldPrefix(segmentId [sha256.Size]byte) string {
 	return evsMirrorCacheHoldDirectory + "/" + hex.EncodeToString(segmentId[:]) + "/"
 }

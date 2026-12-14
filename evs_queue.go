@@ -764,6 +764,7 @@ func (self *evsQueue) keyed(label string, parts ...[]byte) string {
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
+// The ref a queued change names, main where it names none.
 func evsQueueRefName(refName []byte) []byte {
 	if refName == nil {
 		return EvsMainRefName
@@ -826,6 +827,7 @@ func (self *evsQueue) indexWithLock(store SidecarStore, record *evsQueueRecord) 
 	return self.indexEffectWithLock(store, record)
 }
 
+// Points record's effect key at record, unless a later record holds it; the caller holds the queue's lock.
 func (self *evsQueue) indexEffectWithLock(store SidecarStore, record *evsQueueRecord) error {
 	if record.EffectKey != "" {
 		name := self.effectName(record.EffectKey)
@@ -1103,6 +1105,7 @@ func (self *evsQueue) knownVersion(
 	return known
 }
 
+// Whether the mirror cache holds record's version of path from source, the store a queued change was read against.
 func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record *EvsReadRecord, source evsCacheStoreRef) bool {
 	cache := self.client.mirrorCache()
 	cache.lock.Lock()
@@ -1117,6 +1120,8 @@ func (self *evsQueue) readBaseMatchesStore(repoId, refId Id, path string, record
 		cached.Version == record.EntryVersion && cached.CommitVersion == record.CommitVersion && cached.Store == source
 }
 
+// The size of a queued content chunk: the setting, at least one byte and within a segment's room after the chunk's
+// prefix.
 func (self *evsQueue) chunkByteCount() int64 {
 	return min(max(self.client.settings.QueueChunkByteCount, 1), EvsSegmentMaxByteCount-evsQueueChunkPrefixByteCount)
 }
@@ -1228,6 +1233,7 @@ func (self *evsQueue) openContent(repoId Id, queueId Id, content *evsQueueConten
 	return &evsQueueContentReader{store: store, queueId: queueId, content: content, whole: sha256.New()}, nil
 }
 
+// Reads the kept chunks in order, failing where one is gone or the whole is not the content kept.
 func (self *evsQueueContentReader) Read(p []byte) (int, error) {
 	for {
 		if self.current == nil {
@@ -1277,6 +1283,7 @@ func (self *evsQueueContentReader) Read(p []byte) (int, error) {
 	}
 }
 
+// Closes the chunk being read, if any.
 func (self *evsQueueContentReader) Close() error {
 	if self.current != nil {
 		err := self.current.Close()

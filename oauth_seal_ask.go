@@ -930,6 +930,7 @@ func (self *deviceSealSidecarStore) readFile(ctx context.Context, repoId Id, pat
 	return readDeviceSealFile(ctx, client, repoId, path, maxByteCount)
 }
 
+// Reads the bounded seal at the repository head and returns nil when the path is absent.
 func readDeviceSealFile(ctx context.Context, client *EvsClient, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	out := &deviceSealBoundedBuffer{maxByteCount: maxByteCount}
 	info, err := client.Repo(repoId).ReadHead(ctx, &EvsReadArgs{Path: path}, out)

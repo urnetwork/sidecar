@@ -18,9 +18,9 @@ var (
 	ErrEvsStoreNotDesignated          = errors.New("evs: no standing Store designation")
 )
 
-// EvsStoreTarget is the holder identity that an already admitted Community EVS client may seek. This is not an
-// origin, a service grant or a serving-store receipt. Discovery must still bind its signed Store claim to this
-// Genesis and the stream's verified Hello to this sidecar and key. A migration has its own handoff.
+// The holder identity an admitted Community EVS client may seek. Discovery must bind the signed Store
+// claim to this Genesis and the stream's verified Hello to this sidecar and key. The designation alone
+// supplies no origin, service grant or serving-store receipt. Migration has its own handoff.
 type EvsStoreTarget struct {
 	NetworkId         Id
 	SidecarId         Id

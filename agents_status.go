@@ -759,10 +759,12 @@ func (self *AgentStatusWriter) Note(note *AgentStatusNote) {
 	self.note(note, false)
 }
 
+// Queues a status update, optionally preserving the activity of the same run.
 func (self *AgentStatusWriter) note(note *AgentStatusNote, keepActivity bool) {
 	self.noteWithToolActivity(note, nil, 0, keepActivity)
 }
 
+// Applies any tool transition under the writer lock and wakes the writer only for an accepted update.
 func (self *AgentStatusWriter) noteWithToolActivity(note *AgentStatusNote, toolCall *HarnessCall, activity harnessToolActivity, keepActivity bool) {
 	if note == nil || note.Status == nil {
 		return

@@ -182,6 +182,7 @@ const (
 	evsDiscoverAll
 )
 
+// Tracks a repo's listing baseline and retry windows independently of reads of named refs.
 type evsRefDiscoveryState struct {
 	// The last successful listing's sequence and the UTC day of the last full listing.
 	sequence uint64
@@ -1085,6 +1086,7 @@ func (self *evsSubscriber) queueDiscoveryWithLock(repoId Id, discovery evsRefDis
 	request.discovery = max(request.discovery, discovery)
 }
 
+// Clears the listing baseline and advances the epoch so an in-flight listing cannot restore it.
 func (self *evsSubscriber) invalidateDiscoveryWithLock(repoId Id) {
 	state := self.repoDiscoveries[repoId]
 	state.sequence = 0
@@ -1528,6 +1530,7 @@ func (self *evsSubscriber) listRefs(ctx context.Context, repo *EvsRepo, discover
 	return refIds, nil
 }
 
+// Returns the retry delay for a failed listing, or zero to stop retrying this failure.
 func (self *evsSubscriber) refDiscoveryRetryWait(repoId Id, err error) time.Duration {
 	wait := self.client.settings.ReadRetryWait
 	if refusal, refused := EvsErrorOf(err); refused {

@@ -19,8 +19,8 @@ var (
 	ErrIslandRecoveryUnattested = errors.New("Island recovery: no independent checkpoint at the exact export tip")
 )
 
-// islandRecoveryReplayArgs carries untrusted history, not a destination checkpoint. The caller selects the
-// network and member. The genesis hash and claimed tip can be from media and are never a source of authority.
+// Carries untrusted history for the network and member selected by the caller.
+// The genesis hash and claimed tip may come from media and confer no authority.
 type islandRecoveryReplayArgs struct {
 	networkId     Id
 	memberId      Id
@@ -83,6 +83,7 @@ type islandRecoveryAuthority struct {
 	state *ConfigState
 }
 
+// Returns the independently confirmed checkpoint's pin, or nil when the authority is absent.
 func (self *islandRecoveryAuthority) pin() *bridge.AuthPin {
 	if self == nil || self.state == nil {
 		return nil
@@ -90,7 +91,7 @@ func (self *islandRecoveryAuthority) pin() *bridge.AuthPin {
 	return self.state.Pin()
 }
 
-// confirmIslandRecoveryAuthority accepts only an independently captured exact checkpoint for the same genesis.
+// Requires an independently captured exact checkpoint for the same genesis.
 // If it matches, the authority comes from the destination state, not the replay. No other commitment or
 // signature path is implemented. A disk-only recovery cannot pass this boundary.
 func confirmIslandRecoveryAuthority(replay *islandRecoveryReplay, checkpoint *islandRecoveryTrustedCheckpoint) (*islandRecoveryAuthority, error) {
@@ -111,7 +112,7 @@ func confirmIslandRecoveryAuthority(replay *islandRecoveryReplay, checkpoint *is
 	return &islandRecoveryAuthority{state: state}, nil
 }
 
-// replayIslandRecovery starts at signed A_0 rather than trusting a cold-start base's supplied predecessor state.
+// Starts at signed A_0 so the replay does not rely on an untrusted predecessor state.
 // The caller keeps the inputs immutable during the replay and owns and erases the attended code's derived keys.
 // This precheck neither authenticates the tip nor accepts a destination, live sequencer or writer.
 func replayIslandRecovery(ctx context.Context, args *islandRecoveryReplayArgs, keys *RecoveryKeys) (*islandRecoveryReplay, error) {

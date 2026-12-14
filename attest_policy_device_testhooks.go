@@ -7,9 +7,8 @@ import (
 	"slices"
 )
 
-// InstallComputePolicyForTest changes only the policy roots, store and gate
-// on this test-owned device. The router, its checks and registered paths, and
-// the compute protocol client are the ordinary Sidecar components.
+// Replaces the policy roots, store and gate on the test device.
+// The router, its checks and registered paths, and the compute protocol client stay in place.
 func InstallComputePolicyForTest(device *Sidecar, store *ComputePolicyStore, gate *ComputePolicyGate) error {
 	if device == nil || store == nil || gate == nil || gate.store != store {
 		return errors.New("a test device, policy store and its gate are required")

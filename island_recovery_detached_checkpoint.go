@@ -35,6 +35,7 @@ type islandRecoveryDetachedCheckpoint struct {
 	witnessSha256 [sha256.Size]byte
 }
 
+// Returns a copy of the detached checkpoint's claimed position and chain.
 func (self *islandRecoveryDetachedCheckpoint) pin() *bridge.AuthPin {
 	if self == nil {
 		return nil
@@ -71,6 +72,7 @@ type islandRecoveryOriginalWriter struct {
 	key       [bridge.SigningPublicKeySize]byte
 }
 
+// Identifies the original owner and writer from signed genesis and checks any known checkpoint's lineage.
 func islandRecoveryOriginalWriterAtGenesis(state *ConfigState, memberId Id, known *islandRecoveryTrustedCheckpoint,
 	tip uint64) (*islandRecoveryOriginalWriter, error) {
 	if state.n != 0 || state.genesis == nil {
@@ -92,6 +94,7 @@ func islandRecoveryOriginalWriterAtGenesis(state *ConfigState, memberId Id, know
 	return &islandRecoveryOriginalWriter{sidecarId: sidecarId, memberId: memberId, key: [bridge.SigningPublicKeySize]byte(key)}, nil
 }
 
+// Checks that the original device still belongs to the sole owner, holds the same identity key and can write config.
 func (self *islandRecoveryOriginalWriter) eligible(state *ConfigState) bool {
 	row := state.SidecarRow(self.sidecarId)
 	return len(state.members) == 1 && state.Member(self.memberId).GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER &&
@@ -112,6 +115,7 @@ func (self *islandRecoveryOriginalWriter) checkPosition(state *ConfigState, know
 	return nil
 }
 
+// Verifies the signed BASE witness with the original writer's key and checks its predecessor and rows.
 func (self *islandRecoveryOriginalWriter) verifyAtTip(state *ConfigState, detached *islandRecoveryDetachedBase) error {
 	if state.n == math.MaxUint64 {
 		return ErrIslandRecoveryDetachedWitness

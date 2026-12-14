@@ -13,8 +13,7 @@ import (
 	"slices"
 )
 
-// WebSearchDeploymentTestArgs provides the deployment dependencies that a
-// source build lacks for a local paid search.
+// Supplies verified policy, pricing and other dependencies for local paid search in a test-owned device.
 type WebSearchDeploymentTestArgs struct {
 	PolicyStore *ComputePolicyStore
 	PolicyGate  *ComputePolicyGate
@@ -33,14 +32,13 @@ type webSearchDeploymentTestPolicy struct {
 	device *webSearchSidecarPolicy
 }
 
-// Line reads the policy through the Sidecar's gate.
+// Reads the search policy through the Sidecar's gate.
 func (self *webSearchDeploymentTestPolicy) Line(ctx context.Context) (*WebSearchPolicyLine, error) {
 	return self.device.Line(ctx)
 }
 
-// InstallWebSearchDeploymentForTest configures a test-owned device for its
-// remaining lifetime. Call after enrollment, before starting user surfaces,
-// while the test has exclusive control of the Sidecar's lifecycle.
+// Configures search for the remaining lifetime of a test-owned device. Call after enrollment
+// and before starting user surfaces, while the test controls the Sidecar's lifecycle.
 func (self *Sidecar) InstallWebSearchDeploymentForTest(args *WebSearchDeploymentTestArgs) error {
 	if args == nil || args.PolicyStore == nil || args.PolicyGate == nil || args.Pricing == nil || args.RootCAs == nil {
 		return errors.New("web search fixture needs verified policy, pricing and local TLS roots")

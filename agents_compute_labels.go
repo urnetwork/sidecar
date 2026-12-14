@@ -7,6 +7,7 @@ import (
 	"errors"
 )
 
+// Registers the local agent cards as a source of compute labels.
 func init() {
 	registerComputeLabelSources(agentsComponentName, func(sidecar *Sidecar, sources *ComputeLabelSources) error {
 		sources.Agents = func(ctx context.Context) (map[Id]*ComputeAgentCard, error) {

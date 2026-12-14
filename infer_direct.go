@@ -416,11 +416,13 @@ type inferDirectReceiptReference struct {
 	model          string
 }
 
+// Checks that the receipt identifies a request, operation and catalog version for the selected model.
 func (self *inferDirectReceiptReference) validFor(model string) bool {
 	return self != nil && self.requestId != (Id{}) && self.opKey != (Id{}) &&
 		self.catalogVersion != 0 && model != "" && self.model == model
 }
 
+// The context key for a dispatch's optional receipt reference.
 type inferDirectReceiptKey struct{}
 
 // A gateway opts in for its one dispatch. A single immutable reference may
@@ -429,11 +431,13 @@ func withInferDirectReceiptCapture(ctx context.Context) context.Context {
 	return context.WithValue(ctx, inferDirectReceiptKey{}, &atomic.Pointer[inferDirectReceiptReference]{})
 }
 
+// Returns the dispatch's receipt slot when the caller opted into capture.
 func inferDirectReceiptSlot(ctx context.Context) *atomic.Pointer[inferDirectReceiptReference] {
 	slot, _ := ctx.Value(inferDirectReceiptKey{}).(*atomic.Pointer[inferDirectReceiptReference])
 	return slot
 }
 
+// Loads the captured reference once the direct dispatch has published it.
 func inferDirectReceiptOf(ctx context.Context) *inferDirectReceiptReference {
 	if slot := inferDirectReceiptSlot(ctx); slot != nil {
 		return slot.Load()

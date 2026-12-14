@@ -409,6 +409,7 @@ func (self *SessionJournal) prepareItem(node *SessionNode, keepWhole func(uint64
 	return item, cuts, counts, err
 }
 
+// Checks that the node can be journaled without retaining any of its cut part bodies.
 func (self *SessionJournal) checkItem(node *SessionNode) error {
 	_, _, _, err := self.prepareItem(node, func(uint64) bool { return false })
 	return err

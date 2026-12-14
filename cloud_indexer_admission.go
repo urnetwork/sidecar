@@ -20,11 +20,10 @@ var (
 	ErrCloudIndexerAdmissionDecided = errors.New("the cloud indexer's admission already has a local decision")
 )
 
-// OpenCloudIndexerAdmission prepares an ordinary same-member approval for the
-// native wizard's plain VM (D-CORE-26). The caller must first read these fields
-// from the exact VM's authenticated cloud serial endpoint. This method neither
-// chooses the VM nor authorizes cloud operations. It never signs an admission.
+// Prepares a same-member approval for the native wizard's plain VM (D-CORE-26).
+// The caller must read the values from that VM's authenticated cloud serial endpoint.
 // A person confirms the returned approval through the usual approval surface.
+// This step neither signs an admission nor grants authority over the VM.
 func (self *Sidecar) OpenCloudIndexerAdmission(ctx context.Context, serialId Id, serialNumber string) (Id, error) {
 	if serialId == (Id{}) || len(serialNumber) != sidecarSafetyNumberDigitCount {
 		return Id{}, ErrCloudIndexerSerial

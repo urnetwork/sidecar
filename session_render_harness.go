@@ -399,14 +399,18 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	return nil, nil
 }
 
+// Reads older Harness journals using their original context selection rules.
 type sessionHarness1Renderer struct{}
 
+// Returns the identifier stored in legacy Harness journal entries.
 func (sessionHarness1Renderer) Id() string { return SessionRendererHarness1 }
 
+// Selects the legacy Harness input without recognizing the newer packed-work envelope.
 func (sessionHarness1Renderer) Context(path []*SessionRenderNode, systemNodeId *Id, _ func(nodeId Id) (*SessionRenderNode, bool)) (*SessionRenderInput, error) {
 	return sessionHarnessContext(path, systemNodeId, false)
 }
 
+// Selects system entries and context after the last compaction while preserving the original journal nodes.
 func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id, packedWork bool) (*SessionRenderInput, error) {
 	entries := make([]*HarnessPiEntry, 0, len(path))
 	for _, node := range path {
