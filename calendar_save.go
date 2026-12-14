@@ -704,15 +704,19 @@ func (self *Sidecar) CalendarLinksForMember(ctx context.Context, expectedMemberI
 
 // The generation and verified admission member that own a link read. A zero scope is a refusal.
 type calendarLinkReadScope struct {
-	generation *sidecarGeneration
-	memberId   Id
+	generation     *sidecarGeneration
+	memberId       Id
+	enrollmentBusy bool
 }
 
 // Checks the running identity against the keychain and committed network record, then reads its verified admission
 // and consent. A pairing or logout in progress refuses without waiting. The scan holds none of these locks.
 func (self *Sidecar) calendarLinkReadScope(store *CalendarLinkStore, expectedMemberId Id) calendarLinkReadScope {
-	if self.instance == nil || !self.enrollLock.TryLock() {
+	if self.instance == nil {
 		return calendarLinkReadScope{}
+	}
+	if !self.enrollLock.TryLock() {
+		return calendarLinkReadScope{enrollmentBusy: true}
 	}
 	defer self.enrollLock.Unlock()
 	state, changed := self.instance.State()
