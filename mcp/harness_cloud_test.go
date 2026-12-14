@@ -41,6 +41,10 @@ const testCloudKey = harnessCloudKeyPrefix + "aaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbb
 // the module. A new reader is added here by the change that adds it, which is when someone looks at what it reads.
 var testCloudEnvironmentReaders = []string{
 	"cli/cmd_connect_cloud.go",
+	// ur enclave boot's launch input where the provider hands it as the guest's environment (--launch=env): B and the
+	// per-VM token under UR_ENCLAVE_, read once and taken out of the environment, so nothing the daemon starts inherits
+	// them (DESIGN-COMPUTE §11.4; ENC-M14-10)
+	"cli/cmd_enclave_boot.go",
 	// ur gateway run's runner, which passes its whole environment on to the harness it starts, less the names it sets
 	// to its own base URL and session key, reading no variable (DESIGN-COMPUTE §8.8, Q-GW-6; GW-M12-08)
 	"cli/cmd_gateway_run.go",
@@ -620,10 +624,12 @@ func TestWitnessBoundSpoolsCapture(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		publicKey, key, err := ed25519.GenerateKey(nil)
+		_, key, err := ed25519.GenerateKey(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// the agent's identity key, the double key of key's seed (owner decision 821)
+		publicKey := sidecartest.IdentityPublicKeyOf(key)
 		// the cloud agent: tagged, so it has a sponsor and no member, and the sponsor's vault takes its deposits alone
 		agentId := sidecar.NewId()
 		sponsorId := sidecar.NewId()
@@ -660,7 +666,7 @@ func TestWitnessBoundSpoolsCapture(t *testing.T) {
 				return &bridge.Signed{
 					Body:      bytes.Clone(body),
 					SignerId:  agentId.Bytes(),
-					Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+					Signature: sidecartest.SigningKeyOf(key).Sign(purpose, signedType, body),
 					Type:      uint32(signedType),
 				}, nil
 			},

@@ -1,54 +1,96 @@
 // A store's scratch twin (state_store.go's scratchStoreOf): its files read back as any do, apart from the store's
 // own, which it neither lists nor opens, nor they its; none passes for a durable file; nothing it writes or removes is
 // synced; a rotation re-seals it as it does every file; and an instance's start sweeps it, here on the memory backend.
-// The OS backend's sweep and a blob write's pace on a disk are state_store_scratch_os_test.go's.
+// The OS backend's sync checks, sweep and throughput measurements are in state_store_scratch_os_test.go.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"maps"
+	"path"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
 
-// A backend that counts the fsyncs asked of it: each temp file's Sync and each SyncDirectory.
+var errScratchTestSync = storeFault(errors.New("injected sync failure"))
+
+// Counts requests to sync files and directories, and can make those requests fail.
 type scratchTestCountingBackend struct {
 	SidecarStoreBackend
-	fileSyncs      *atomic.Int64
-	directorySyncs *atomic.Int64
+	fileSyncs      atomic.Int64
+	directorySyncs atomic.Int64
+	rejectFileSync atomic.Bool
+	syncPaths      *scratchTestSyncPaths
 }
 
-func newScratchTestCountingBackend(backend SidecarStoreBackend) scratchTestCountingBackend {
-	return scratchTestCountingBackend{SidecarStoreBackend: backend, fileSyncs: &atomic.Int64{}, directorySyncs: &atomic.Int64{}}
+// Records directory syncs and the syncs of temp files later renamed to known paths.
+type scratchTestSyncPaths struct {
+	stateLock   sync.Mutex
+	files       map[string]int
+	directories map[string]int
 }
 
 // A temp file whose Sync is counted.
-func (self scratchTestCountingBackend) CreateTemp() (SidecarStoreBackendFile, error) {
+func (self *scratchTestCountingBackend) CreateTemp() (SidecarStoreBackendFile, error) {
 	file, err := self.SidecarStoreBackend.CreateTemp()
 	if err != nil {
 		return nil, err
 	}
-	return scratchTestCountingFile{SidecarStoreBackendFile: file, syncs: self.fileSyncs}, nil
+	return &scratchTestCountingFile{SidecarStoreBackendFile: file, backend: self}, nil
 }
 
-// Counted, then done.
-func (self scratchTestCountingBackend) SyncDirectory(path string) error {
+// Counts the request before forwarding to the backend.
+func (self *scratchTestCountingBackend) SyncDirectory(storePath string) error {
 	self.directorySyncs.Add(1)
-	return self.SidecarStoreBackend.SyncDirectory(path)
+	if syncPaths := self.syncPaths; syncPaths != nil {
+		syncPaths.stateLock.Lock()
+		syncPaths.directories[path.Dir(storePath)]++
+		syncPaths.stateLock.Unlock()
+	}
+	return self.SidecarStoreBackend.SyncDirectory(storePath)
 }
 
 // A temp file whose Sync is counted.
 type scratchTestCountingFile struct {
 	SidecarStoreBackendFile
-	syncs *atomic.Int64
+	backend   *scratchTestCountingBackend
+	syncCount int
 }
 
-// Counted, then done.
-func (self scratchTestCountingFile) Sync() error {
-	self.syncs.Add(1)
+// Counts the request before injecting a failure or forwarding to the backend.
+func (self *scratchTestCountingFile) Sync() error {
+	self.backend.fileSyncs.Add(1)
+	self.syncCount++
+	if self.backend.rejectFileSync.Load() {
+		return errScratchTestSync
+	}
 	return self.SidecarStoreBackendFile.Sync()
+}
+
+// Associates any previous syncs of the temp file with its destination.
+func (self *scratchTestCountingFile) Rename(storePath string) error {
+	if syncPaths := self.backend.syncPaths; syncPaths != nil && self.syncCount > 0 {
+		syncPaths.stateLock.Lock()
+		syncPaths.files[storePath] += self.syncCount
+		syncPaths.stateLock.Unlock()
+	}
+	return self.SidecarStoreBackendFile.Rename(storePath)
+}
+
+// One enrolled network and its evs store over backend.
+func scratchTestEnrolledInstance(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore) (*SidecarInstance, SidecarStore) {
+	t.Helper()
+	instance := newInstanceOn(t, backend, keyStore)
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, testNetworkId)
+	return instance, storeOf(t, instance, testNetworkId, evsComponentName)
 }
 
 // A scratch twin reads back what it wrote, and stands apart from its store: neither opens nor lists the other's files,
@@ -126,48 +168,55 @@ func TestAScratchFilePassesForNoDurableOne(t *testing.T) {
 	requireSealFailed(t, "a scratch file moved out", read, err)
 }
 
-// A scratch twin's writes and removals sync nothing, file or directory, where the store's sync each.
+// Exercises the scratch and durable paths over the memory backend.
 func TestScratchWritesSyncNothing(t *testing.T) {
-	backend := newScratchTestCountingBackend(NewSidecarMemoryBackend())
-	instance := newInstanceOn(t, backend, newFakeKeyStore())
-	if err := instance.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	enrollTestNetwork(t, instance, testNetworkId)
-	store := storeOf(t, instance, testNetworkId, evsComponentName)
+	backend := &scratchTestCountingBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	_, store := scratchTestEnrolledInstance(t, backend, newFakeKeyStore())
 	backend.fileSyncs.Store(0)
 	backend.directorySyncs.Store(0)
 
-	// a blob of eight chunks, read back and closed, and a scratch file written and removed
-	content := blobTestContent("synced nothing", 8*blobChunkByteCount)
-	blob, err := CopyToBlob(store, NewBlobBudget(0), newBlobTestSource("synced nothing", int64(len(content))), -1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !blob.stored || blob.chunkCount != 8 {
-		t.Fatalf("a blob of %d chunks, stored %t", blob.chunkCount, blob.stored)
-	}
-	if err := blob.Close(); err != nil {
-		t.Fatal(err)
-	}
-	scratch := scratchStoreOf(store)
-	writeStoreFile(t, scratch, "parts/1", []byte("a part in flight"))
-	if err := scratch.Remove("parts/1"); err != nil {
-		t.Fatal(err)
-	}
+	requireScratchBlobAndFileRoundTrip(t, store)
 	if files, directories := backend.fileSyncs.Load(), backend.directorySyncs.Load(); files != 0 || directories != 0 {
 		t.Fatalf("scratch writes synced %d files and %d directories", files, directories)
 	}
 
 	// the store's own, each file synced and its directory, and each removal's directory
+	content := blobTestContent("synced nothing", blobChunkByteCount)
 	for index := range 8 {
-		writeStoreFile(t, store, blobChunkName("durable", index), content[:blobChunkByteCount])
+		writeStoreFile(t, store, blobChunkName("durable", index), content)
 	}
 	if err := store.Remove(blobChunkName("durable", 0)); err != nil {
 		t.Fatal(err)
 	}
 	if files, directories := backend.fileSyncs.Load(), backend.directorySyncs.Load(); files != 8 || directories != 9 {
-		t.Fatalf("durable writes synced %d files and %d directories, not 8 and 9", files, directories)
+		t.Fatalf("durable writes and removal synced %d files and %d directories, want 8 and 9", files, directories)
+	}
+}
+
+// Writes, reads and closes a spilled blob, then writes and removes a scratch file in a separate directory.
+func requireScratchBlobAndFileRoundTrip(t *testing.T, store SidecarStore) {
+	t.Helper()
+	chunkCount := 8
+	content := blobTestContent("synced nothing", chunkCount*blobChunkByteCount)
+	blob, err := CopyToBlob(store, NewBlobBudget(0), newBlobTestSource("synced nothing", int64(len(content))), -1)
+	if err != nil {
+		t.Fatalf("writing a scratch blob returned %v", err)
+	}
+	defer blob.Close()
+	if !blob.stored || blob.chunkCount != chunkCount {
+		t.Fatalf("a blob of %d chunks, stored %t", blob.chunkCount, blob.stored)
+	}
+	read := make([]byte, len(content))
+	if n, err := blob.ReadAt(read, 0); err != nil || n != len(content) || !bytes.Equal(read, content) {
+		t.Fatalf("the scratch blob read back %d bytes with error %v", n, err)
+	}
+	if err := blob.Close(); err != nil {
+		t.Fatalf("closing a scratch blob returned %v", err)
+	}
+	scratch := scratchStoreOf(store)
+	writeStoreFile(t, scratch, "parts/1", []byte("a part in flight"))
+	if err := scratch.Remove("parts/1"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -195,21 +244,50 @@ func TestScratchFilesGoAtTheNextStart(t *testing.T) {
 	}
 }
 
-// A rotation re-seals a scratch file with every other, so a blob written before it reads after it, and the old root
-// goes.
+// A rotation re-seals a scratch blob without syncing its files or directories. Durable files and key wraps
+// still sync, and the old root goes while the scratch blob and durable files remain readable.
 func TestARotationReSealsScratchFiles(t *testing.T) {
-	instance, backend, _ := enrolledInstance(t)
-	store := storeOf(t, instance, testNetworkId, evsComponentName)
+	paths := &scratchTestSyncPaths{
+		files:       map[string]int{},
+		directories: map[string]int{},
+	}
+	backend := &scratchTestCountingBackend{SidecarStoreBackend: NewSidecarMemoryBackend(), syncPaths: paths}
+	instance, store := scratchTestEnrolledInstance(t, backend, newFakeKeyStore())
+	writeStoreFile(t, store, "kept", []byte("durable bytes"))
 	content := blobTestContent("rotated", 3*blobChunkByteCount+11)
 	blob, err := CopyToBlob(store, NewBlobBudget(0), newBlobTestSource("rotated", int64(len(content))), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer blob.Close()
+	paths.stateLock.Lock()
+	clear(paths.files)
+	clear(paths.directories)
+	paths.stateLock.Unlock()
 	if err := instance.RotateKeychain(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
+	paths.stateLock.Lock()
+	files := maps.Clone(paths.files)
+	directories := maps.Clone(paths.directories)
+	paths.stateLock.Unlock()
+	wantFiles := map[string]int{
+		unlockWrapPath:                                           2,
+		keychainWrapPath(testNetworkId):                          2,
+		networkFilePath(testNetworkId, keychainRecordsName):      1,
+		networkFilePath(testNetworkId, evsComponentName+"/kept"): 1,
+	}
+	// The rotation also syncs the network and the durable component directories before dropping the old root.
+	wantDirectories := map[string]int{
+		".":                                 2,
+		networkDirectoryPath(testNetworkId): 4,
+		networkFilePath(testNetworkId, evsComponentName): 2,
+	}
+	if !maps.Equal(files, wantFiles) || !maps.Equal(directories, wantDirectories) {
+		t.Errorf("rotation file syncs %v, want %v. Directory syncs %v, want %v", files, wantFiles, directories, wantDirectories)
+	}
 	requireRotationFinished(t, instance, backend, testNetworkId)
+	requireStoreFile(t, store, "kept", []byte("durable bytes"))
 	read := make([]byte, len(content))
 	if n, err := blob.ReadAt(read, 0); err != nil || n != len(content) || string(read) != string(content) {
 		t.Fatalf("a blob written before the rotation read %d bytes after it: %v", n, err)

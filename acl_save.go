@@ -54,17 +54,17 @@ var (
 	ErrAclSaveUnconfirmed = errors.New("acl save: no confirmed preview")
 )
 
-// The head files a save writes: the block-alone compute record among them, which a first document takes in and the
-// save removes (DESIGN-COMPUTE §16.4; AclComputeCarryRecord).
+// The head files a save writes: the block-alone compute and tls records among them, which a first document takes in
+// and the save removes (DESIGN-COMPUTE §16.4, AclComputeCarryRecord; §13.7, AclTlsCarryRecord).
 var aclSaveHeadPaths = []string{
 	ConfigHeadPolicyPath, ConfigHeadTagsPath, ConfigHeadGroupsPath, ConfigHeadRulesPath, ConfigHeadResolvePath,
-	ConfigHeadComputePath,
+	ConfigHeadComputePath, ConfigHeadTlsPath,
 }
 
 // The head files a preview stands on: what a save writes, and the labels and K_sock its compile reads.
 var aclSaveBasePaths = []string{
 	ConfigHeadPolicyPath, ConfigHeadTagsPath, ConfigHeadGroupsPath, ConfigHeadRulesPath, ConfigHeadResolvePath,
-	ConfigHeadComputePath, ConfigHeadLabelsPath, ConfigHeadSocketKeyPath,
+	ConfigHeadComputePath, ConfigHeadTlsPath, ConfigHeadLabelsPath, ConfigHeadSocketKeyPath,
 }
 
 // What resolves a document's selectors at save, beside the head's resolve file (plan-ACL-selector-resolution): the
@@ -419,6 +419,18 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 		}
 		source = carried
 	}
+	tlsRecord, err := input.Head.ReadFile(ConfigHeadTlsPath)
+	if err != nil {
+		return nil, err
+	}
+	if tlsRecord != nil {
+		// and its tls block the same way (§13.7; tls-signin-plan-route-table-store)
+		carried, err := AclTlsCarryRecord(source, tlsRecord)
+		if err != nil {
+			return nil, err
+		}
+		source = carried
+	}
 	policy, err := ParseAclPolicy(source)
 	if err != nil {
 		return nil, err
@@ -468,6 +480,9 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 		return nil, err
 	}
 	if head, err = head.WithFile(ConfigHeadComputePath, nil); err != nil {
+		return nil, err
+	}
+	if head, err = head.WithFile(ConfigHeadTlsPath, nil); err != nil {
 		return nil, err
 	}
 

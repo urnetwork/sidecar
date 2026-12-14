@@ -86,9 +86,12 @@ type urBridgeGeneration struct {
 	credentials    connect.NetworkClientCredentials
 	byJwt          string
 	sourceClientId connect.Id
-	strategy       *connect.ClientStrategy
-	apiUrl         string
-	platformUrl    string
+	// the Sidecar's settings' strategy, under their ServiceKeyExchange (sidecar.ServicePlatformClientStrategySettings)
+	strategy    *connect.ClientStrategy
+	apiUrl      string
+	platformUrl string
+	// the switch the links' window transports take, as the strategy's dials do
+	serviceKeyExchange *sidecar.ServiceKeyExchangeSettings
 }
 
 // The CLI's device.BridgeHost (the file's comment). Safe for concurrent use.
@@ -139,28 +142,11 @@ func (self *urBridgeHost) sourcePath() connect.TransferPath {
 	return connect.SourceId(self.generation.sourceClientId)
 }
 
-// device.BridgeHost: one link to target, a fixed window of one window client whose delegation sign returns.
+// device.BridgeHost: one link to target, a fixed window of one window client whose delegation sign returns, its replies
+// to the tun's writer.
 func (self *urBridgeHost) NewBridgeLink(ctx context.Context, target connect.Id, subject connect.Id, shareAliases []netip.Prefix,
 	sign func(windowClientId connect.Id, windowClientPublicKey []byte, notAfter time.Time) ([]byte, error),
 ) (connect.UserNatClient, error) {
-	var generation *urBridgeGeneration
-	newGenerator := self.newGenerator
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		generation = self.generation
-	}()
-	if generation == nil {
-		return nil, fmt.Errorf("%w: no client generation", errUrBridgeHostRefused)
-	}
-	if newGenerator == nil {
-		newGenerator = urBridgeApiGenerator
-	}
-	generator := newGenerator(ctx, generation, target)
-	provideMode, multiClientSettings, err := urBridgeLinkSettings(self.settings, shareAliases)
-	if err != nil {
-		return nil, err
-	}
 	receive := func(source connect.TransferPath, provideMode protocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
 		var receive func(connect.TransferPath, protocol.ProvideMode, *connect.IpPath, []byte)
 		func() {
@@ -172,6 +158,37 @@ func (self *urBridgeHost) NewBridgeLink(ctx context.Context, target connect.Id, 
 			receive(source, provideMode, ipPath, packet)
 		}
 	}
+	return self.buildLink(ctx, target, shareAliases, sign, receive, nil)
+}
+
+// One link's multi client to target under the current generation, as NewBridgeLink builds a route's, its replies to
+// receive and its settings as tune leaves them, nil keeping the links' own: what the egress's dedicated links to the
+// compute block's exits take, their replies to their window (cmd_fetch_egress.go). Refused with no generation.
+func (self *urBridgeHost) buildLink(ctx context.Context, target connect.Id, shareAliases []netip.Prefix,
+	sign func(windowClientId connect.Id, windowClientPublicKey []byte, notAfter time.Time) ([]byte, error),
+	receive connect.ReceivePacketFunction, tune func(settings *connect.MultiClientSettings),
+) (connect.UserNatClient, error) {
+	var generation *urBridgeGeneration
+	var newGenerator func(ctx context.Context, generation *urBridgeGeneration, target connect.Id) connect.MultiClientGenerator
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		generation, newGenerator = self.generation, self.newGenerator
+	}()
+	if generation == nil {
+		return nil, fmt.Errorf("%w: no client generation", errUrBridgeHostRefused)
+	}
+	if newGenerator == nil {
+		newGenerator = urBridgeApiGenerator
+	}
+	provideMode, multiClientSettings, err := urBridgeLinkSettings(self.settings, shareAliases)
+	if err != nil {
+		return nil, err
+	}
+	if tune != nil {
+		tune(multiClientSettings)
+	}
+	generator := newGenerator(ctx, generation, target)
 	return connect.NewRemoteUserNatMultiClient(ctx, device.NewBridgeLinkGenerator(ctx, generator, sign), receive,
 		provideMode, multiClientSettings), nil
 }
@@ -191,11 +208,19 @@ func urBridgeLinkSettings(settings *device.BridgeSettings, shareAliases []netip.
 	return protocol.ProvideMode_FriendsAndFamily, multiClientSettings, nil
 }
 
-// connect's generator for one link: target alone, minted as children of the sidecar's client through the Sidecar's api
-// with no identity reuse (device.BridgeLinkApiMultiClientGeneratorSettings).
-func urBridgeApiGenerator(ctx context.Context, generation *urBridgeGeneration, target connect.Id) connect.MultiClientGenerator {
+// connect's generator settings for one link's windows (device.BridgeLinkApiMultiClientGeneratorSettings): minted
+// through the Sidecar's api, on window transports under the Sidecar's ServiceKeyExchange, as the strategy's dials are.
+func urBridgeApiGeneratorSettings(generation *urBridgeGeneration) *connect.ApiMultiClientGeneratorSettings {
 	settings := device.BridgeLinkApiMultiClientGeneratorSettings(nil)
 	settings.ClientCredentials = generation.credentials
+	settings.PlatformTransportSettingsGenerator = sidecar.ServicePlatformTransportSettingsGenerator(generation.serviceKeyExchange)
+	return settings
+}
+
+// connect's generator for one link: target alone, minted as children of the sidecar's client through the Sidecar's api
+// with no identity reuse (urBridgeApiGeneratorSettings).
+func urBridgeApiGenerator(ctx context.Context, generation *urBridgeGeneration, target connect.Id) connect.MultiClientGenerator {
+	settings := urBridgeApiGeneratorSettings(generation)
 	sourceClientId := generation.sourceClientId
 	return connect.NewApiMultiClientGenerator(
 		ctx,

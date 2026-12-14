@@ -236,6 +236,7 @@ func TestAclGateIndexRefusesASharedSidecarAndDropsAnEvictedNetwork(t *testing.T)
 
 	settings := DefaultAclGateSettings()
 	settings.ByteBudget = 2*oneNetwork + oneNetwork/2
+	settings.PollInterval = 0
 	settings.FailureBackoff = 0
 	settings.PollInterval = 0
 	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)

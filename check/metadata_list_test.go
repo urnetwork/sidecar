@@ -79,38 +79,159 @@ type metadataListAddition struct {
 // words, which CARCH-M12-01 published, with the seventeenth fold's (v75). Each entry here waits for the next fold.
 var metadataListAdditions = []metadataListAddition{
 	{
-		// compute-plan-search-suspension-clear (QD-1374): a sanctions record's review, which clears a network's search
-		// suspension, its time and reference on compute_search_flag (SRCH-M13-08)
-		question: "compute-plan-search-suspension-clear",
-		block:    "a sanctions record for a payee the screen refused or an authorization settled by a sender other than the facilitator: network, sidecar, payee, transaction and time (§21.5);",
-		list:     "a sanctions record for a payee the screen refused or an authorization settled by a sender other than the facilitator: network, sidecar, payee, transaction and time (§21.5), and, once an operator reviews it, the review's time and reference (QD-1374);",
+		// tls-signin-plan-metadata-rows (QD-1504): what sign-in at the TLS edge stores beyond §2.8's api-11 and tls-5 (owner
+		// decisions 811 to 813; the plan's section 7), ahead of the columns tls-signin-issuer and tls-signin-charge-api create
+		// (I-18): api-11's store gains the authorization code's two columns
+		question: "tls-signin-plan-metadata-rows",
+		block:    "auth_code (api_key_id), admin_token_use; Redis {dpop_<client_id>}",
+		list:     "auth_code (api_key_id), admin_token_use, oauth_authorization_code (ur_client_id, charge_grant_seal); Redis {dpop_<client_id>}",
 	},
 	{
-		// srch-m13-03-signer-redis-families (QD-1461): the search signer's own Redis families by name, so the schema
-		// guard and the privacy harness hold every signer key to compute-10 (SRCH-M13-03); the line quoted, since the
-		// families' colons would end a plain scalar
-		question: "srch-m13-03-signer-redis-families",
-		block:    "store: compute_op, compute_charge and compute_search_flag (MG-C1, MG-C2); Redis {cmpr_<network_id>} (a network's search rate and its searches today), {cmps} (the global search limiter, no network) and {cmpa} (open search admissions, on an instance of its own); the signer's search_signer_nonce, search_signer_day, search_signer_cursor, search_signer_facilitator and search_signer_screen (MG-S1, in its own database) and its own Redis",
-		list:     "store: \"compute_op, compute_charge and compute_search_flag (MG-C1, MG-C2); Redis {cmpr_<network_id>} (a network's search rate and its searches today), {cmps} (the global search limiter, no network) and {cmpa} (open search admissions, on an instance of its own); the signer's search_signer_nonce, search_signer_day, search_signer_cursor, search_signer_facilitator and search_signer_screen (MG-S1, in its own database) and its own Redis {ssg}n:, {ssg}t: and {ssg}x: (ticket to nonce, payee, value and minute; ticket to nonce; an out-of-band settlement's transaction; each until the broker answers its report)\"",
+		// api-11's sees: edge logins for accounts and invited audiences, the visitor's network name and signing-in client, and a
+		// code's client and sealed charge grant until its redemption
+		question: "tls-signin-plan-metadata-rows",
+		block:    "edge logins for members audiences (member, network, published origin, time, nonce)",
+		list:     "edge logins for members, accounts and invited audiences (member or visitor user, network, network name and signing-in client, published origin, time, nonce); an authorization code's signing-in client, and for an accept-charge consent its charge grant sealed under a key derived from the code, until the code's redemption",
 	},
 	{
-		// dns-edge-reports-edges-redis-row (QD-1474): the Redis family the dns API keeps each connect block's report in,
-		// {dns}edges:<root>, one field a <host>/<block> (owner decisions 808 to 810; QD-1458's sixth and seventh answers;
-		// DNS-808 T2): what dns-1's store, sees and ttl gain, the ttl quoted, since the family's colon and the space after
-		// it would end a plain scalar
-		question: "dns-edge-reports-edges-redis-row",
-		block:    "Redis {dns}serial:<root>; edge snapshots",
-		list:     "Redis {dns}serial:<root>; Redis {dns}edges:<root>; edge snapshots",
+		// api-11's ttl: the seal until the code's redemption or expiry
+		question: "tls-signin-plan-metadata-rows",
+		block:    "auth codes die with their api_key_id; tokens never stored",
+		list:     "auth codes die with their api_key_id; a code's seal until its redemption or expiry; tokens never stored",
 	},
 	{
-		question: "dns-edge-reports-edges-redis-row",
-		block:    "each lb interface's public addresses, router flag and the health an edge derives from its probes;",
-		list:     "each lb interface's public addresses, router flag and the health an edge derives from its probes; each connect block's host and block names, the NS it answers behind, its served serial, whether its host's signer answers, and its probe verdict on each lb interface (owner decisions 808 to 810);",
+		// tls-5's store gains the remembered sign-ins (tls-signin-plan-remembered-sign-ins, QD-1507)
+		question: "tls-signin-plan-metadata-rows",
+		block:    "store: network_tls_charge_grant; Redis {tcr_<grant_id>}",
+		list:     "store: network_tls_charge_grant, network_tls_sign_in; Redis {tcr_<grant_id>}",
 	},
 	{
-		question: "dns-edge-reports-edges-redis-row",
-		block:    "ttl: records while published, withdrawn at once when their network is deleted (§12.5); a delegated _domainkey.<domain> apex with the verified domain's row (api-3); PTRs while smtpedge.yml lists their address; challenges and canaries at most 1 h; journal 7 d; custom-host map versions 7 d, and interface reports while the interface is in the lb inventory; suspensions until Restore or their until time; {dns}serial projects dns_root (§19.7); a replaced snapshot until the restore step has its diff, at most 24 h after the reload, and deleted at once after a reload that is not a restore's; a restore's lists 400 d, in its incident record as in admin events (api-8); canary verdicts overwritten in place; NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row",
-		list:     "ttl: \"records while published, withdrawn at once when their network is deleted (§12.5); a delegated _domainkey.<domain> apex with the verified domain's row (api-3); PTRs while smtpedge.yml lists their address; challenges and canaries at most 1 h; journal 7 d; custom-host map versions 7 d, and interface reports while the interface is in the lb inventory; suspensions until Restore or their until time; {dns}serial projects dns_root (§19.7); a replaced snapshot until the restore step has its diff, at most 24 h after the reload, and deleted at once after a reload that is not a restore's; a restore's lists 400 d, in its incident record as in admin events (api-8); canary verdicts overwritten in place; NS rows while dns.yml lists the NS; report tokens with their network_dns_zone row; {dns}edges: each block's last report, an hour after its post (api.edge_report_keep_s), soft state\"",
+		// tls-5's sees: the remembered sign-ins, this month's bytes per grant (tls-signin-plan-month-bytes, QD-1505), and that the
+		// grant row holds no address (I-13)
+		question: "tls-signin-plan-metadata-rows",
+		block:    "at tlsedge, each grant a front binds (owner decisions 812, 813)",
+		list:     "at tlsedge, each grant a front binds (owner decisions 812, 813); per visitor and published origin a remembered sign-in (network, signing-in client, first and last sign-in, whether it consented to accept_charge); this month's bytes per grant, which tls-3's roll-up adds; the grant row holds no address, the /64 or /32 riding only the signed grant",
+	},
+	{
+		// tls-5's ttl: a remembered sign-in 90 days after its last
+		question: "tls-signin-plan-metadata-rows",
+		block:    "ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry",
+		list:     "ttl: a grant's row 30 days past its expiry or revocation; the Redis mark until the grant's expiry; a remembered sign-in 90 days after its last",
+	},
+	{
+		// storage-plan-metadata-rows (QD-1556): evs-1's repo/ during a migration (owner decision 816; §11.12's Migration),
+		// which hosted evs sees in an upgrade's move up and a grace's move down (storage-wire): the states arriving,
+		// moving and moved, each with the migration's id, and moved with the destination's mode, words the owner's answer
+		// to storage-wire-readings takes as written (QD-1714)
+		question: "storage-plan-metadata-rows",
+		block:    "state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id)",
+		list:     "state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id; arriving, moving and moved, a migration's, each with the migration's id, and moved with its destination's mode, hosted, network or island, which every route's 409 MOVED names; owner decision 816)",
+	},
+	{
+		// evs-1's ttl: a moved repo's tombstone, kept for its store's life where a shredded one is kept for the network's
+		question: "storage-plan-metadata-rows",
+		block:    "then repo/<repo> becomes a shredded tombstone for the network's life (owner decision 133; §11.12)",
+		list:     "then repo/<repo> becomes a shredded tombstone for the network's life (owner decision 133; §11.12); a repo a migration moves out is freed by the same phases once its destination verifies it, its repo/<repo> kept as a moved tombstone for the store's life (owner decision 816)",
+	},
+	{
+		// storage-plan-metadata-rows (QD-1556), with storage-plan-tls-grant-expiry (QD-1576): sock-1's sees gains the
+		// expiry a tls/ registration states, SocketRegistration.grant_expire_millis, which Community's time box reads
+		// in place of a publish grant's (D-TLS-16; owner decision 816; storage-community-tls). The service judges it at
+		// each registration call and keeps the newest with the lease (m:<L>), which a Community ticket carries as its
+		// grant's end; Pro and Team, whose time box is the grant's, read it nowhere
+		question: "storage-plan-metadata-rows",
+		block:    "and the names it holds an ACME claim for with the claim sequence; per lease the listener's sidecar_id",
+		list:     "and the names it holds an ACME claim for with the claim sequence, and the expiry its registration states, which a Community network's time box reads at each call (D-TLS-16; owner decision 816); per lease the listener's sidecar_id",
+	},
+	{
+		// GAMMA-M12-01 (track gamma-m12-01): compute-7 as the owner's simplification of 2026-12-02 leaves the treasury, ahead
+		// of design-records' fold of §2.8 (CONTRACTS C-49; COMPUTE-AMENDMENTS.md CA-152). simplify-s-money-1 (QD-1637), with
+		// simplify-s-money-2 (QD-1636): compute-7's jobs are the hourly balance check, the price reads and reconciliation;
+		// the mint, spend, watch and payout jobs go, gamma's top-up and the recorded payment being an operator's commands
+		question: "simplify-s-money-1",
+		block:    "compute (K_P's signer and the catalog route) and taskworker (compute_gamma_mint, compute_gamma_spend, compute_gamma_watch, compute_payout, compute_provider_prices, compute_reconcile)",
+		list:     "compute (K_P's signer and the catalog route) and taskworker (compute_provider_balance, compute_provider_prices, compute_reconcile)",
+	},
+	{
+		// simplify-s-money-2 (QD-1636): deposits stay empty between top-ups, so no compute_gamma_deposit is built
+		question: "simplify-s-money-2",
+		block:    "compute_provider_ledger, compute_gamma_deposit, compute_gamma_op and compute_payout (MG-C2)",
+		list:     "compute_provider_ledger, compute_gamma_op and compute_payout (MG-C2)",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): no capacity check, so no {cmpv_<provider_id>}
+		question: "simplify-s-money-4-6",
+		block:    "and compute_payout (MG-C2); Redis {cmpv_<provider_id>} (each provider's capacity)",
+		list:     "and compute_payout (MG-C2)",
+	},
+	{
+		// simplify-s-money-2 (QD-1636): what gamma's top-up records, each TAO buy with its venue, order and price, its withdrawal
+		// to the mint coldkey, and the mint's cap beside its mint and spend (compute_gamma_op)
+		question: "simplify-s-money-2",
+		block:    "URnetwork's provider balances, gamma deposits, mints, spends and hotkeys (public on chain);",
+		list:     "URnetwork's provider balances as each provider answers them, and its gamma deposits, mints, caps, spends and hotkeys (public on chain), with each top-up's TAO bought at the venue, its order, amount, dollars and price, and its withdrawal to the mint coldkey (QD-1636);",
+	},
+	{
+		// simplify-s-money-1 (QD-1637), which supersedes QD-1491's words: compute_payout is one recorded payment, with no rail,
+		// asset, chain, deposit address, venue ids or state
+		question: "simplify-s-money-1",
+		block:    "URnetwork's payouts to providers that take no gamma: each payout's provider, rail, asset, chain, amount and USD cost, the venue's order and withdrawal ids, the provider's deposit address and the transaction (public on chain), the credit the provider reported, and an operator's reference for a card or invoice payment (owner decision 906; QD-1491);",
+		list:     "URnetwork's payments to providers, each as the operator who made it recorded it: its provider, its method (card, TAO or USDC to a provider that takes no gamma, or gamma's top-up), the dollars paid, the payment's reference (a receipt, a venue's withdrawal or a transaction, public on chain), who recorded it and why, when it was paid and recorded, and when and for how many dollars the provider credited it, naming no user, network or device (owner decision 906; QD-1637);",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): reconciliation in dollars opens a review of a provider's day past 1%, which
+		// compute_provider_ledger keeps
+		question: "simplify-s-money-4-6",
+		block:    "(owner decision 906; QD-1637); per provider, its id",
+		list:     "(owner decision 906; QD-1637); reconciliation's reviews of a provider's UTC day in dollars, each its gap, the job's note and an operator's close (QD-1638); per provider, its id",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): with the capacity's words gone, the catalog's are the sees' last
+		question: "simplify-s-money-4-6",
+		block:    "and its hourly price reads; each published version of the remote catalog",
+		list:     "and its hourly price reads; and each published version of the remote catalog",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): no provider's capacity is kept
+		question: "simplify-s-money-4-6",
+		block:    "QD-1237); and each provider's account as last read less the cost of what it served and the holds open there since, with no network (DESIGN-COMPUTE §10.4)",
+		list:     "QD-1237)",
+	},
+	{
+		// simplify-s-money-1 (QD-1637), with simplify-s-money-2 (QD-1636) and simplify-s-money-4-6 (QD-1638): why compute-7
+		// keeps them
+		question: "simplify-s-money-1",
+		block:    "paying providers in gamma, or by a payout those that take none, and holding no call or enclave past what a provider's account can serve (DESIGN-COMPUTE §10.4, §10.5, §10.7, §10.10)",
+		list:     "paying providers, in gamma by an operator's top-up or by an operator's recorded payment those that take none, and paging the compute rota before a provider's account runs low (DESIGN-COMPUTE §10.4, §10.5, §10.7, §10.10; QD-1636, QD-1637, QD-1638)",
+	},
+	{
+		// simplify-s-money-4-6 (QD-1638): no capacity, so compute-7's ttl is its 7 years alone
+		question: "simplify-s-money-4-6",
+		block:    "ttl: \"7 years; a capacity until the provider's next account read replaces it\"",
+		list:     "ttl: 7 years",
+	},
+	{
+		// compute-3's sees: compute_charge's overrun column, what of a direct call's amount ran past its budget
+		// reservation, which its network is charged with the rest (Q-BAL-16 by the owner, QD-1678; QD-1713)
+		question: "bal-overrun-charge-network-charge-past-room-figure",
+		block:    "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), times;",
+		list:     "units, amount, cost and what URnetwork absorbed of it (DESIGN-COMPUTE §9.7), and what of a direct call's amount ran past its budget reservation, times;",
+	},
+	{
+		// QD-1569: the hosted log waits at its frozen pin until a paid renewal's hand-back completes.
+		question: "storage-plan-renewal-handback",
+		block:    "network_acl_head; Redis {acl_<networkId>}v",
+		list:     "network_acl_head, network_config_handback; Redis {acl_<networkId>}v",
+	},
+	{
+		question: "storage-plan-renewal-handback",
+		block:    "each network's newest position and statement and base counts per minute and day for the append limits; the config repo",
+		list:     "each network's newest position and statement and base counts per minute and day for the append limits; a paid renewal's hand-back id, frozen hosted pin, request SHA-256, config version and adopted pin (QD-1569); the config repo",
+	},
+	{
+		question: "storage-plan-renewal-handback",
+		block:    "network_acl_head with its network; {acl_}v",
+		list:     "network_acl_head with its network, and the renewal's hand-back receipt until a later renewal replaces it or the head is deleted; {acl_}v",
 	},
 }
 

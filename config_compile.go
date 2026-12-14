@@ -63,6 +63,8 @@ type ConfigCompileRows struct {
 	Ring []*bridge.RingRow
 	// Every IndexerSet designation that holds at folded_through (question team-m2-07-indexer-rows).
 	Indexers []*bridge.IndexerRow
+	// Every enclave tag's claim at folded_through (DESIGN-COMPUTE §11.4; config_enclave.go).
+	TagClaims []*bridge.TagClaimRow
 }
 
 // The rows a state holds, as compile reads them: what a writer passes for its state at its fold.
@@ -83,6 +85,7 @@ func ConfigCompileRowsOf(state *ConfigState) *ConfigCompileRows {
 		Proposals:      rows.GetProposals(),
 		Ring:           rows.GetRing(),
 		Indexers:       rows.GetIndexers(),
+		TagClaims:      rows.GetTagClaims(),
 	}
 }
 
@@ -103,6 +106,7 @@ func configCompileRowsFromRows(rows *bridge.ProjectionRows) (*ConfigCompileRows,
 		Proposals:      rows.GetProposals(),
 		Ring:           rows.GetRing(),
 		Indexers:       rows.GetIndexers(),
+		TagClaims:      rows.GetTagClaims(),
 	}, nil
 }
 
@@ -112,6 +116,8 @@ func configCompileRowsFromRows(rows *bridge.ProjectionRows) (*ConfigCompileRows,
 // admission_sha256, which §10.4 has the first device's credential carry, so a reader of a row's admission hash
 // compares bytes for this device as for one a SidecarAdmit admitted (QD-825).
 func configGenesisCompileRows(genesis *bridge.Genesis, genesisChain [sha256.Size]byte) *ConfigCompileRows {
+	// the row holds the Genesis key's hash alone, which the Genesis itself resolves (D-TEAM-44)
+	identityKeySha256 := bridge.SigningKeyHash(genesis.GetOwnerIdentityPublicKey())
 	return &ConfigCompileRows{
 		Members: []*bridge.MemberRow{{
 			MemberId: bytes.Clone(genesis.GetOwnerMemberId()),
@@ -120,8 +126,8 @@ func configGenesisCompileRows(genesis *bridge.Genesis, genesisChain [sha256.Size
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         bytes.Clone(genesis.GetOwnerSidecarId()),
 			AdmissionSigners:  [][]byte{bytes.Clone(genesis.GetOwnerSidecarId())},
-			IdentityPublicKey: bytes.Clone(genesis.GetOwnerIdentityPublicKey()),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityKeySha256: identityKeySha256[:],
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          bytes.Clone(genesis.GetOwnerMemberId()),
 			AdmissionSha256:   bytes.Clone(genesisChain[:]),
 		}},
@@ -195,6 +201,7 @@ func CompileProjectionRows(head *ConfigHead, rows *ConfigCompileRows) ([]byte, e
 	projection.Proposals = configSortRows(rows.Proposals, (*bridge.ProposalRow).GetProposalId, "proposals", &sortErr)
 	projection.Indexers = configSortRows(rows.Indexers, configIndexerRowKey, "indexers", &sortErr)
 	projection.Ring = configSortRows(rows.Ring, configRingRowKey, "ring", &sortErr)
+	projection.TagClaims = configSortRows(rows.TagClaims, (*bridge.TagClaimRow).GetTagId, "tag_claims", &sortErr)
 	if sortErr != nil {
 		return nil, sortErr
 	}
@@ -325,6 +332,14 @@ func configRingRowKey(row *bridge.RingRow) []byte {
 
 // A designation's sort key, its subject then its scope: a sidecar_id that is no 16-byte id gives none.
 func configIndexerRowKey(row *bridge.IndexerRow) []byte {
+	if len(row.GetEnclaveId()) != 0 {
+		// an enclave's designation, its sidecar_id empty: a zero subject, then its scope and its enclave, so it orders as
+		// ConfigState.indexerKeys does
+		if len(row.GetEnclaveId()) != len(Id{}) || len(row.GetSidecarId()) != 0 {
+			return nil
+		}
+		return append(binary.BigEndian.AppendUint32(make([]byte, len(Id{})), row.GetScope()), row.GetEnclaveId()...)
+	}
 	if len(row.GetSidecarId()) != len(Id{}) {
 		return nil
 	}

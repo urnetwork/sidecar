@@ -167,6 +167,20 @@ func TestValidateAclPolicyRefusesExactlyTheSavingList(t *testing.T) {
 			accepted: `"grants": [{"src": ["autogroup:member"], "dst": ["sock:db"], "allow": ["dial"]}]`,
 		},
 		{
+			// §9.4's evs namespace, the store socket's alone (owner decision 816), which an application name beside it
+			// does not reach
+			name:     "the store socket",
+			want:     "namespace no policy names",
+			refused:  `"grants": [{"src": ["autogroup:member"], "dst": ["sock:evs/store"], "allow": ["dial", "listen"]}]`,
+			accepted: `"grants": [{"src": ["autogroup:member"], "dst": ["sock:evs-store"], "allow": ["dial", "listen"]}]`,
+		},
+		{
+			name:     "a socket under evs/",
+			want:     "namespace no policy names",
+			refused:  `"requests": [{"src": ["autogroup:member"], "dst": ["sock:evs/*"], "allow": ["listen"], "approver": ["autogroup:admin"]}]`,
+			accepted: `"requests": [{"src": ["autogroup:member"], "dst": ["sock:evsx/*"], "allow": ["listen"], "approver": ["autogroup:admin"]}]`,
+		},
+		{
 			name:     "network: before §12's labels",
 			want:     "§12's labels",
 			refused:  `"grants": [{"src": ["network:partner"], "dst": ["tag:db"], "allow": ["dial"]}]`,
@@ -233,6 +247,20 @@ func TestValidateAclPolicyRefusesExactlyTheSavingList(t *testing.T) {
 	}
 }
 
+// A document may narrow listener dial grants by port (§26.7).
+func TestValidateAclPolicyAcceptsListenerPorts(t *testing.T) {
+	world := newAclValidateWorld()
+	world.setPolicy(t, aclValidateDocument(`"grants": [
+	  {"src": ["autogroup:member"], "dst": ["listener:*"], "allow": ["dial"], "ip": ["tcp:443"]},
+	  {"src": ["autogroup:member"], "dst": ["listener:tag:db"], "allow": ["dial"], "ip": ["tcp:8000-8999"]}
+	]`))
+	input := world.input()
+	input.AuthFeatures = AuthFeatureListeners
+	if err := ValidateAclPolicy(&AclValidateInput{Compile: input, Limits: aclTestProLimits()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A Community document with group: refuses and a Pro one passes (owner decision 73, §20.4's acl_groups).
 func TestValidateAclPolicyHoldsTheTiersFeatures(t *testing.T) {
 	world := newAclValidateWorld()
@@ -294,5 +322,98 @@ func TestAclRowsCheckLimitsAtTheBounds(t *testing.T) {
 	}
 	if err := AclRowsCheckLimits(ruled, 0, &AclLimits{Rules: 1, Requests: 1}); !errors.Is(err, ErrAclRowsTooLarge) {
 		t.Errorf("two rules at acl_rules 1: %v", err)
+	}
+}
+
+// The sign-in fields' saving check (§13.7; owner decisions 811, 812): visitors pay other than off only on an http
+// endpoint whose audience signs visitors in, members, members-device, accounts or invited, and open routes under none
+// of link, public or raw; each refusal beside the nearest document that passes, and a field refused names itself.
+func TestValidateAclPolicyRefusesSignInFieldsWhereNoRouteOrSignInIs(t *testing.T) {
+	world := newAclValidateWorld()
+	pin := `"link_spki_sha256": "` + strings.Repeat("ab", 32) + `"`
+	publish := `"src": ["tag:db"], "dst": ["dns:app", "sock:tls/443/app"], "allow": ["publish", "listen"]`
+	grant := func(fields string) string {
+		return `"grants": [{` + publish + `, ` + fields + `}]`
+	}
+	refused := []struct {
+		name   string
+		fields string
+		field  string
+	}{
+		{name: "visitors pay under link", fields: `"audience": "link", "visitor_pays": "ask"`, field: "visitor_pays"},
+		{name: "visitors pay under public", fields: `"audience": "public", "visitor_pays": "required"`, field: "visitor_pays"},
+		{name: "visitors pay raw", fields: `"audience": "public", "app_mode": "raw", "visitor_pays": "ask"`, field: "visitor_pays"},
+		{name: "visitors pay on a raw link", fields: `"audience": "link", "app_mode": "raw", ` + pin + `, "visitor_pays": "ask"`, field: "visitor_pays"},
+		{name: "open routes under link", fields: `"audience": "link", "open_routes": true`, field: "open_routes"},
+		{name: "open routes under public", fields: `"audience": "public", "open_routes": true`, field: "open_routes"},
+		{name: "open routes raw", fields: `"audience": "public", "app_mode": "raw", "open_routes": true`, field: "open_routes"},
+		{name: "open routes on a raw link", fields: `"audience": "link", "app_mode": "raw", ` + pin + `, "open_routes": true`, field: "open_routes"},
+	}
+	for _, c := range refused {
+		err := aclValidate(world, aclValidateDocument(grant(c.fields)), aclTestProLimits(), nil)
+		var validationError *AclValidationError
+		if !errors.As(err, &validationError) || !errors.Is(err, ErrAclPolicyInvalid) {
+			t.Errorf("%s: refused as %v", c.name, err)
+			continue
+		}
+		found := false
+		for _, refusal := range validationError.Refusals {
+			found = found || (refusal.Rule == "grants[0]" && refusal.Field == c.field && strings.Contains(refusal.Reason, "§13.7"))
+		}
+		if !found {
+			t.Errorf("%s: no refusal of grants[0].%s in %v", c.name, c.field, validationError.Refusals)
+		}
+	}
+	// both under raw: each field refused by itself
+	err := aclValidate(world, aclValidateDocument(grant(`"audience": "public", "app_mode": "raw", "open_routes": true, "visitor_pays": "ask"`)), aclTestProLimits(), nil)
+	var both *AclValidationError
+	if !errors.As(err, &both) || len(both.Refusals) != 2 {
+		t.Errorf("both raw: %v", err)
+	}
+	accepted := []string{
+		`"visitor_pays": "ask"`,
+		`"audience": "members", "visitor_pays": "required", "open_routes": true`,
+		`"audience": "members-device", "visitor_pays": "ask", "open_routes": true`,
+		`"audience": "accounts", "visitor_pays": "required", "open_routes": true`,
+		`"audience": "invited", "visitor_pays": "ask", "open_routes": true`,
+		`"audience": "accounts", "app_mode": "http", "visitor_pays": "off", "open_routes": false`,
+		`"audience": "public", "visitor_pays": "off", "open_routes": false`,
+		`"audience": "link", "app_mode": "raw", ` + pin,
+	}
+	for _, fields := range accepted {
+		if err := aclValidate(world, aclValidateDocument(grant(fields)), aclTestProLimits(), nil); err != nil {
+			t.Errorf("%s: refused as %v", fields, err)
+		}
+	}
+}
+
+// A rule naming sock:evs/... is refused on every reader, not only by the writer's validation (owner decision 816;
+// §9.4): every reader's compile, CompileAcl's and CompileAclLocal's, refuses the head as it refuses a ur/ name, so no
+// head naming the store socket evaluates anywhere, and a glob on the first segment, which stays among application
+// names and share/, never reaches it.
+func TestValidateAclPolicyRefusesTheStoreSocketOnEveryReader(t *testing.T) {
+	for _, dst := range []string{"sock:evs/store", "sock:evs/x", "sock:evs/*", "sock:evs/store/x"} {
+		world := newAclValidateWorld()
+		world.setPolicy(t, aclValidateDocument(`"grants": [{"src": ["autogroup:member"], "dst": ["`+dst+`"], "allow": ["dial"]}]`))
+		if _, err := CompileAcl(world.input()); err == nil || !strings.Contains(err.Error(), "namespace no policy names") {
+			t.Errorf("%s: CompileAcl answered %v", dst, err)
+		}
+		if _, err := CompileAclLocal(world.input()); err == nil || !strings.Contains(err.Error(), "namespace no policy names") {
+			t.Errorf("%s: CompileAclLocal answered %v", dst, err)
+		}
+	}
+	// the twin: an application name beside the namespace compiles on both
+	world := newAclValidateWorld()
+	world.setPolicy(t, aclValidateDocument(`"grants": [{"src": ["autogroup:member"], "dst": ["sock:evs-store"], "allow": ["dial"]}]`))
+	if _, err := CompileAcl(world.input()); err != nil {
+		t.Errorf("an application name: %v", err)
+	}
+	if _, err := CompileAclLocal(world.input()); err != nil {
+		t.Errorf("an application name, locally: %v", err)
+	}
+	for _, name := range []string{SocketStoreName, "evs/x"} {
+		if !aclSocketMustBeNamed(name) {
+			t.Errorf("a glob reaches %s", name)
+		}
 	}
 }

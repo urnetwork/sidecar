@@ -106,6 +106,8 @@ type mailComponentRun struct {
 	env    *SidecarEnv
 	ctx    context.Context
 	cancel context.CancelFunc
+	// A fill read installed the verified read dependencies while this run was waiting for its regular bind.
+	fillBinding *MailBinding
 	// the ingestor running and its repo
 	ingestRepoId Id
 	ingestCancel context.CancelFunc
@@ -158,8 +160,183 @@ func (self *MailClient) Attach(env *SidecarEnv) error {
 	if previous != nil {
 		previous.cancel()
 	}
+	if self.sidecar != nil && self.sidecar.foregroundOf() != nil {
+		self.sidecar.wake()
+	}
 	go self.runGeneration(run)
 	return nil
+}
+
+// The grant or ordinary read admission selected before dispatching a native call.
+type mailForegroundReadScope struct {
+	client     *MailClient
+	foreground *sidecarForeground
+	grant      *sidecarForegroundWindow
+	admitted   bool
+}
+
+// Key for the Mail read admission captured before worker dispatch.
+type mailForegroundReadContextKey struct{}
+
+// Carries the admission selected now into the worker's context after dispatch.
+func (self *MailClient) CaptureForegroundFillRead() func(context.Context) context.Context {
+	scope := self.foregroundReadScope()
+	return func(ctx context.Context) context.Context {
+		return context.WithValue(ctx, mailForegroundReadContextKey{}, scope)
+	}
+}
+
+// Reads the app role's fill and ordinary admission together. A continuous host reads as usual.
+func (self *MailClient) foregroundReadScope() mailForegroundReadScope {
+	scope := mailForegroundReadScope{client: self, admitted: true}
+	if self.sidecar != nil {
+		scope.foreground = self.sidecar.foregroundOf()
+	}
+	if scope.foreground != nil {
+		scope.grant, scope.admitted = scope.foreground.fillReadWindow()
+	}
+	return scope
+}
+
+// Waits for the selected fill's generation and verified Mail read dependencies. The context cancels when either
+// ends, and check must pass before publishing the result, including when a cancellation callback has yet to run.
+// A regular app read or continuous host with no fill uses its own context and a no-op check.
+func (self *MailClient) ForegroundFillReadContext(ctx context.Context) (context.Context, context.CancelFunc, func() error, error) {
+	scope, _ := ctx.Value(mailForegroundReadContextKey{}).(mailForegroundReadScope)
+	if scope.client != self {
+		scope = self.foregroundReadScope()
+	}
+	if !scope.admitted {
+		return nil, nil, nil, ErrMailUnbound
+	}
+	if scope.grant == nil {
+		return ctx, func() {}, func() error { return nil }, nil
+	}
+	core := self.sidecar
+	foreground, grant := scope.foreground, scope.grant
+	readCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(grant.ctx, cancel)
+	for readCtx.Err() == nil && grant.ctx.Err() == nil && core.clock.Now().Before(grant.until) {
+		_, wake := core.wakes.Get()
+		run, bindingChanged := func() (*mailComponentRun, <-chan struct{}) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			run, _ := self.componentRun.(*mailComponentRun)
+			return run, self.changed
+		}()
+		var standingChanged, policyChanged <-chan struct{}
+		if follower := core.ConfigFollower(); follower != nil {
+			state, changed := follower.state.Get()
+			standingChanged = changed
+			if acl := follower.AclFollower(); acl != nil {
+				_, policyChanged = acl.GrantsChanged()
+			}
+			if run != nil && state == SidecarConfigFollowerStanding {
+				if binding := self.bindForegroundFill(foreground, grant, run, follower); binding != nil {
+					acl := binding.Engine.State()
+					stopRun := context.AfterFunc(run.ctx, cancel)
+					finish := func() {
+						stopRun()
+						stop()
+						cancel()
+					}
+					check := func() error {
+						return self.checkForegroundFillRead(readCtx, foreground, grant, run, follower, binding, acl)
+					}
+					if err := check(); err != nil {
+						finish()
+						return nil, nil, nil, err
+					}
+					return readCtx, finish, check, nil
+				}
+			}
+		}
+		select {
+		case <-readCtx.Done():
+		case <-grant.ctx.Done():
+		case <-wake:
+		case <-standingChanged:
+		case <-policyChanged:
+		case <-bindingChanged:
+		}
+	}
+	stop()
+	err := readCtx.Err()
+	cancel()
+	if err == nil {
+		err = grant.ctx.Err()
+	}
+	if err == nil {
+		err = context.DeadlineExceeded
+	}
+	return nil, nil, nil, err
+}
+
+// The result needs the original grant, generation, verified authority and reader.
+func (self *MailClient) checkForegroundFillRead(ctx context.Context, foreground *sidecarForeground, grant *sidecarForegroundWindow, run *mailComponentRun, follower *SidecarConfigFollower, binding *MailBinding, acl *AclState) error {
+	// Enter the replica before locking foreground or Mail. Opening the replica can attach a config follower.
+	evs := self.sidecar.EvsClient()
+	foreground.stateLock.Lock()
+	defer foreground.stateLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, valid := foreground.windows[grant]; !valid || foreground.stopping || grant.ctx.Err() != nil || !self.foregroundFillRunCurrentWithLock(run) {
+		return context.Canceled
+	}
+	standing, _ := follower.StandingPolicy()
+	if standing != binding.Engine || self.binding == nil || self.binding.Engine != binding.Engine || self.binding.Evs != binding.Evs ||
+		evs != binding.Evs || acl == nil || binding.Engine.State() != acl {
+		return ErrMailUnbound
+	}
+	if !self.sidecar.clock.Now().Before(grant.until) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// The component's attachment and the core's running number both name this same live generation.
+func (self *MailClient) foregroundFillRunCurrentWithLock(run *mailComponentRun) bool {
+	return self.componentRun == run && run.ctx.Err() == nil && self.sidecar.runningGenerationNumber.Value() == run.env.Identity.Generation
+}
+
+// Installs only the read dependencies. A fill must not trigger a mail pass or register outbox reconciliation.
+func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant *sidecarForegroundWindow, run *mailComponentRun, follower *SidecarConfigFollower) *MailBinding {
+	engine, _ := follower.StandingPolicy()
+	evs := self.sidecar.EvsClient()
+	if evs == nil || engine == nil || engine.State() == nil {
+		return nil
+	}
+	foreground.stateLock.Lock()
+	defer foreground.stateLock.Unlock()
+	if _, valid := foreground.windows[grant]; !valid || !self.sidecar.clock.Now().Before(grant.until) || !foreground.allowedWithLock() {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.foregroundFillRunCurrentWithLock(run) {
+		return nil
+	}
+	if standing, _ := follower.StandingPolicy(); standing != engine {
+		return nil
+	}
+	var binding MailBinding
+	if self.binding != nil {
+		binding = *self.binding
+		if binding.Evs != nil && binding.Engine != nil {
+			if binding.Evs == evs && binding.Engine == engine {
+				return self.binding
+			}
+			return nil
+		}
+	}
+	binding.Evs, binding.Engine = evs, engine
+	binding.Gkm, binding.FileStatement = evs.args.Gkm, evs.args.FileStatement
+	self.binding = &binding
+	run.fillBinding = &binding
+	return &binding
 }
 
 // Ends the component for good: the running generation's parts, then what the client built.
@@ -211,8 +388,16 @@ func (self *MailClient) seams() *mailComponentSeams {
 // generation asks the clock for nothing.
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
+	var beforeWork sidecarWorkWait
+	if self.sidecar != nil {
+		beforeWork = self.sidecar.awaitWorkItem
+	}
 	// select takes any of its ready cases at random: a change or a timer taken as the generation ended reads as the end
 	for run.ctx.Err() == nil {
+		release, err := beforeWork.begin(run.ctx)
+		if err != nil {
+			return
+		}
 		changed := func() chan struct{} {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -222,6 +407,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
 		}
+		release()
 		if run.ctx.Err() != nil {
 			// a generation that ended as the pass ran asks the clock for nothing
 			return
@@ -263,9 +449,9 @@ func (self *MailClient) stopRun(run *mailComponentRun) {
 // One pass: see the file header. False while the client has nothing to work on yet.
 func (self *MailClient) pass(run *mailComponentRun) bool {
 	ctx := run.ctx
-	self.bindFromSidecar(ctx, run.env)
+	passBound := self.bindFromSidecar(ctx, run.env)
 	binding, _, err := self.bound()
-	if err != nil {
+	if err != nil || !passBound {
 		self.replaceSmtp(run, nil)
 		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: "mail has nothing to work on yet"})
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "mail has nothing to work on yet"})
@@ -378,11 +564,18 @@ func (self *MailClient) replaceSmtp(run *mailComponentRun, next *mailComponentSm
 	}
 }
 
-// Binds what the client's Sidecar holds as it stands, where the client was made over a Sidecar.
-func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) {
+// Binds what the client's Sidecar holds as it stands. A pass that raced a fill's read bind keeps its normal wait.
+func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bool {
 	sidecar := self.sidecar
 	if sidecar == nil {
-		return
+		return true
+	}
+	var prior *MailBinding
+	appPass := env != nil && sidecar.workBoundaryOf() != nil
+	if appPass {
+		self.stateLock.Lock()
+		prior = self.binding
+		self.stateLock.Unlock()
 	}
 	binding := &MailBinding{Gate: sidecar}
 	if evs := sidecar.EvsClient(); evs != nil {
@@ -456,11 +649,23 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) {
 		if !ok || run.env != env || run.ctx.Err() != nil {
 			return false
 		}
+		// The network label read can overlap a fill's verified read bind. A stale snapshot must not put Mail back
+		// into its pre-standing state while that generation and follower still hold the verified readers.
+		if fill := run.fillBinding; fill != nil && fill == self.binding && fill != prior && (current.Evs == nil || current.Engine == nil) {
+			if follower := sidecar.ConfigFollower(); follower != nil {
+				engine, _ := follower.StandingPolicy()
+				if engine != nil && engine == fill.Engine {
+					current.Evs, current.Engine = fill.Evs, engine
+					current.Gkm, current.FileStatement = fill.Gkm, fill.FileStatement
+				}
+			}
+		}
 		if run.smtp != nil {
 			current.Sender, current.BurnerSelectors = run.smtp.sender, run.smtp.dkim
 		}
 		return true
 	})
+	return !appPass || (binding.Evs != nil && binding.Engine != nil)
 }
 
 // Starts the member's mailbox's ingestor, or moves it to a new mailbox, once the mailbox stands.

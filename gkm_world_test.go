@@ -7,6 +7,7 @@
 package sidecar_test
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"slices"
 	"testing"
@@ -80,13 +81,15 @@ func newGkmWorld(t *testing.T, kind protocol.RepoKind) *gkmWorld {
 	return world
 }
 
-// A credential for a device, naming admissionSha256 and lasting until notAfter.
+// A credential for a device, naming admissionSha256 and lasting until notAfter. Its MLS signature key is an Ed25519
+// key apart from the double identity key, as an engine's is: the seed's own Ed25519 key, which neither half of the
+// double key is.
 func (self *gkmWorld) credential(device *gkmWorldDevice, admissionSha256 []byte, notAfter time.Time) []byte {
 	self.t.Helper()
 	credential, err := sidecar.SignUrMlsCredential(&sidecar.UrMlsCredentialArgs{
 		SidecarId:             device.id,
 		IdentityPublicKey:     device.signer.PublicKey(),
-		MlsSignaturePublicKey: device.signer.PublicKey(),
+		MlsSignaturePublicKey: device.signer.PrivateKey.Public().(ed25519.PublicKey),
 		NotAfter:              notAfter,
 		AdmissionSha256:       admissionSha256,
 	}, device.signer.Sign)
@@ -108,8 +111,8 @@ func (self *gkmWorld) admit(label string, tagIds ...sidecar.Id) *gkmWorldDevice 
 		AdmissionSha256:   admission[:],
 		AdmittedAt:        position,
 		LiveSince:         position,
-		IdentityPublicKey: signer.PublicKey(),
-		IdentityAlg:       "ed25519",
+		IdentityKeySha256: testRowKeyHash(signer.PublicKey()),
+		IdentityAlg:       "mldsa65-ed25519",
 	}
 	if len(tagIds) == 0 {
 		row.MemberId = self.memberId.Bytes()
@@ -379,4 +382,10 @@ func (self *gkmWorld) genWrap(staged sidecar.MlsStagedCommit, generation *gkmWor
 		self.t.Fatal(err)
 	}
 	return genWrap
+}
+
+// The hash a row holds of a key (identity_key_sha256; D-TEAM-44).
+func testRowKeyHash(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	return keyHash[:]
 }

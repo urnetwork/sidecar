@@ -7,7 +7,6 @@ package device_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"io"
 	"slices"
@@ -51,6 +50,10 @@ func (self *stateTestCloser) take() ([]uint64, []uint64) {
 	return tags, generations
 }
 
+// How long, in real time, a state test waits for what run does before it fails: a guard only, since time here moves on
+// the fake clock alone.
+var stateTestGuard = sidecartest.Scaled(time.Minute)
+
 // A host bridge on a fake clock, taken from legacy to enforcing by a signed log, its hook bound to a fake closer.
 type stateTest struct {
 	t       *testing.T
@@ -67,7 +70,7 @@ func stateTestIdentities(fixture *sidecartest.BridgeRulesFixture) []*bridge.Brid
 	for _, subject := range fixture.Subjects {
 		identities = append(identities, &bridge.BridgeIdentity{
 			SidecarId:         sidecartest.BridgeFixtureSidecarId(subject.Sidecar),
-			IdentityPublicKey: sidecartest.BridgeFixtureIdentityKey(subject.Sidecar).Public().(ed25519.PublicKey),
+			IdentityKeySha256: sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(subject.Sidecar)).PublicKey()),
 		})
 	}
 	return identities
@@ -156,7 +159,7 @@ func (self *stateTest) drainChanges() {
 // fails a test the publish never comes to.
 func (self *stateTest) awaitChange() {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), stateTestGuard)
 	defer cancel()
 	select {
 	case <-self.changes:
@@ -171,7 +174,7 @@ func (self *stateTest) awaitChange() {
 // the timer late (TestBridgeRunPublishesForAMoveBetweenItsReadAndItsArm).
 func (self *stateTest) awaitTimerAt(at time.Time) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), stateTestGuard)
 	defer cancel()
 	for {
 		pending, added := self.clock.WatchTimers()
@@ -260,7 +263,7 @@ func (self *stateTestHeldClock) AfterAt(at time.Time) <-chan time.Time {
 // Waits for a channel a hold closes; the context is the guard that fails a test it never closes for.
 func (self *stateTest) awaitHeld(held <-chan struct{}) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), stateTestGuard)
 	defer cancel()
 	select {
 	case <-held:
@@ -272,7 +275,7 @@ func (self *stateTest) awaitHeld(held <-chan struct{}) {
 // Advances the clock to at, once run waits on a timer for it, and waits for the publish it makes.
 func (self *stateTest) advanceTo(at time.Time) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), stateTestGuard)
 	defer cancel()
 	for {
 		pending, added := self.clock.WatchTimers()
@@ -381,7 +384,7 @@ func TestBridgeGivesNoHookBeforeTheRestoredState(t *testing.T) {
 		}
 		built <- bridgeBridge
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), stateTestGuard)
 	defer cancel()
 	select {
 	case <-store.opened:

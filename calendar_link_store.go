@@ -6,9 +6,9 @@
 // and other members' enclaves see one more secret repo id and nothing of the link.
 //
 //   - List: the member's consented devices find their links by reading link.json in each of the member's own secret
-//     repos in the verified state, where one stands (the same kind holds the ACME key, the cache secret and
-//     connections), at most LinkRepoScanMaxCount repos in id order. Desktops' daemons, phones' apps and the member's
-//     agents' enclaves read them alike (CO-43); a tagged sidecar or another member's device reads none.
+//     repos in the verified state, where one stands (the same kind holds the ACME key and connections), at most
+//     LinkRepoScanMaxCount repos in id order. Desktops' daemons, phones' apps and the member's agents' enclaves read them
+//     alike (CO-43); a tagged sidecar or another member's device reads none.
 //   - Save: a person, on their own device that is not read_only, by a command confirmed on /dev/tty or in the app's UI
 //     (Confirmed). A new label makes a new repo and a new salt; a member keeps at most MemberLinkMaxCount links, so a
 //     ninth is refused. A label that stands is replaced in place: its repo id and salt kept, its secret sealed anew,
@@ -324,6 +324,12 @@ type CalendarLinkSaveArgs struct {
 	Default  bool
 	// auto, the default where empty, or direct (Q-CONN-16).
 	Egress AclComputeEgress
+	// caldav, ics: a private name of the network reached over TLS, the pin the save showed, 64 lowercase hex; empty for
+	// none (QD-1468).
+	Pin string
+	// ics: a private name of the network that is a sidecar of it, whose address is plain http (QD-1468); a caldav
+	// link's is its Url's own scheme.
+	PlainHttp bool
 }
 
 // The link args give, before its repo, salt, secret and save are set, and the value its secret seals, a copy the
@@ -340,6 +346,7 @@ func (self *CalendarLinkStore) draft(args *CalendarLinkSaveArgs) (*CalendarLink,
 		TimeZone: args.TimeZone,
 		Default:  args.Default,
 		Egress:   args.Egress,
+		Pin:      args.Pin,
 	}
 	if link.Egress == "" {
 		link.Egress = AclComputeEgressAuto
@@ -362,7 +369,7 @@ func (self *CalendarLinkStore) draft(args *CalendarLinkSaveArgs) (*CalendarLink,
 		if args.Url != "" {
 			return nil, nil, refuse("an ics address goes in the secret, never the URL")
 		}
-		address, clearUrl, err := calendarLinkIcsAddress(args.Secret, self.settings)
+		address, clearUrl, err := calendarLinkIcsAddress(args.Secret, args.PlainHttp, self.settings)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -79,6 +79,11 @@ func TestHarnessGuardRowsRefuseWithoutNamingTheTarget(t *testing.T) {
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILCFG, Operation: harnessRepoWrite, Path: path}, row: harnessGuardRowWrites},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoDelete, Path: "harness/" + path}, row: harnessGuardRowHarnessConfig},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: "vault"}, row: harnessGuardRowMailboxVault},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoRead, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoWrite, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoDelete, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoDelete, Path: "s"}, row: harnessGuardRowInboxSettings},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoSearch, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoRead, Path: "rcpt/" + path}, row: harnessGuardRowRecipients},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_AGENT, Operation: harnessRepoWrite, Path: "inbox/" + path}, row: harnessGuardRowAgentsInbox},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoWrite, Path: "inbox/x", TeamInbox: true}, row: harnessGuardRowAgentsInbox},
@@ -113,6 +118,9 @@ func TestHarnessGuardAdmitsTheOrdinaryCalls(t *testing.T) {
 		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoList, Path: ".ur-index"},
 		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_DIRECTORY, Operation: harnessRepoSearch},
 		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoRead, Path: "rcpt/x", OrdinaryFileRepo: true},
+		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoRead, Path: MailInboxPreferencesPath, OrdinaryFileRepo: true},
+		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoRead, Path: MailSpamModelPath},
+		{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: "s"},
 		{Kind: harnessTargetStatement, SignedType: bridge.SignedType_SIGNED_GRANT_ACTIVATE, OwnResource: true},
 		{Kind: harnessTargetStatement, SignedType: bridge.SignedType_SIGNED_APPROVAL_DECISION, HarnessDecision: true},
 		{Kind: harnessTargetRecordAppend, RecordKind: RecordKindNote},
@@ -126,11 +134,11 @@ func TestHarnessGuardAdmitsTheOrdinaryCalls(t *testing.T) {
 // A listing names only what the guard admits, in its order: a secret repo and a mailbox's vault family are left out,
 // never named.
 func TestHarnessGuardOmitLeavesOutRefusedItems(t *testing.T) {
-	paths := []string{"a.txt", "vault", "vault/ab/entry", "b.txt", "rcpt"}
+	paths := []string{"a.txt", "vault", "vault/ab/entry", "b.txt", "rcpt", MailInboxPreferencesPath, MailSpamModelPath}
 	kept := harnessGuardOmit(paths, func(path string) harnessGuardTarget {
 		return harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: path}
 	})
-	if strings.Join(kept, ",") != "a.txt,b.txt" {
+	if strings.Join(kept, ",") != "a.txt,b.txt,"+MailSpamModelPath {
 		t.Fatalf("kept %v", kept)
 	}
 }

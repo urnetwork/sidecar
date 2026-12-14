@@ -30,13 +30,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Every export of a session body hashes it here.
-func init() {
-	recordExportSessionPii = sessionExportPii
-}
-
 // The rules that find PII, by id: the ones record.redact.pii governs.
-var sessionPiiRuleIds = sync.OnceValue(func() map[string]bool {
+var sessionPiiRuleIds = sync.OnceValue(readSessionPiiRuleIds)
+
+// Collects the ids of the compiled redaction rules marked as PII.
+func readSessionPiiRuleIds() map[string]bool {
 	ids := map[string]bool{}
 	for _, compiled := range redactCompiledRules() {
 		if compiled.rule.pii {
@@ -44,7 +42,7 @@ var sessionPiiRuleIds = sync.OnceValue(func() map[string]bool {
 		}
 	}
 	return ids
-})
+}
 
 // text with each email address and phone number replaced by its marker under redactor's key while its
 // record.redact.pii hashes, and how many; text as it is where hashing is off. Secrets are left to the seal's own
@@ -122,10 +120,11 @@ func SessionHashPiiJson(redactor *Redactor, item []byte) ([]byte, int, error) {
 	return canonical, count, nil
 }
 
-// A session entry's or blob's stored body with its PII hashed (record_export.go's hook), and how many: the node's item,
-// or the blob's content where it is text. A body with none, or of another kind, comes back as it was.
-func sessionExportPii(redactor *Redactor, kind RecordKind, body []byte) ([]byte, int, error) {
-	switch kind {
+// Hashes PII in a session entry's item or a session blob's text and returns the number of replacements.
+// Other bodies and bodies without matches come back unchanged.
+func sessionExportPii(redactor *Redactor, entry *RecordReadEntry) ([]byte, int, error) {
+	body := entry.Body
+	switch entry.Kind() {
 	case RecordKindSessionEntry:
 		node := &protocol.SessionEntryBody{}
 		if err := proto.Unmarshal(body, node); err != nil {

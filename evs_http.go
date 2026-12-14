@@ -34,6 +34,13 @@
 // back into its path and an error frame answered as its refusal (QD-662); for a reader that asks, every frame into one
 // buffer that each object's body is lent from, never copied (owner decision 814).
 //
+// A store a device holds (owner decision 816; sidecar_store_handle.go) is reached through the endpoint SetStoreEndpoint
+// swaps in, with no token. Where its holder is another device and cannot be reached, the transport's dial answers
+// *EvsHolderOfflineError (storage_current_remote.go), which every call here hands on unchanged and never retries:
+// EVS_HOLDER_OFFLINE, naming the holder and since when (§11.20; D-SDK-37). A 409 MOVED carries the destination's mode
+// in EvsError.MovedTo, which a device follows only to the store its tier or the store's designation names
+// (storage_current_switch.go).
+//
 // Safe for concurrent use.
 
 package sidecar
@@ -49,6 +56,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -76,9 +84,60 @@ var (
 	// dropped the refused token and gone once more (the file's comment).
 	ErrEvsUnauthorized = errors.New("evs: token refused")
 	// An answer that does not hold §11.20's form: a body that does not parse, a frame past its bound, a stream cut
-	// short. Never read as a refusal.
+	// short. Its body gives no refusal evidence. The HTTP status and headers may still be available.
 	ErrEvsReplyInvalid = errors.New("evs: reply invalid")
 )
+
+// EVS_HOLDER_OFFLINE, the code of an *EvsHolderOfflineError as a tool, the sdk and the cli name it (§11.20).
+const EvsHolderOfflineCode = "EVS_HOLDER_OFFLINE"
+
+// The store's holder is another device and could not be reached: what errors.Is matches an *EvsHolderOfflineError by.
+var ErrEvsHolderOffline = errors.New("evs: the store's holder is offline")
+
+// A call that needed the store's holder while it could not be reached (§11.11, §11.13.1; D-EVS-76, D-SDK-37): the
+// device's store is held by another device, and the dial of its evs/store found no listener, got no ACCEPT in time
+// or failed some other way. Retryable: the link redials on its own, and a foreground or the person's retry redials
+// at once. The evs, gkm and log clients all answer it, since one transport carries the three. Its text names the code
+// alone, never the holder's name or id (I-13).
+type EvsHolderOfflineError struct {
+	// The holder's sidecar_id.
+	HolderId Id
+	// The holder's config device name, "" where the device has not read it: the app's "on <Holder>, offline".
+	Holder string
+	// When the holder was first found unreachable, since its last answer.
+	Since time.Time
+	// The dial's own error, for errors.Is and errors.As: ErrStorageHolderOffline, a socket code, or another.
+	Err error
+}
+
+// The code and what it means, with nothing of the holder's.
+func (self *EvsHolderOfflineError) Error() string {
+	return EvsHolderOfflineCode + ": the store's holder is offline"
+}
+
+// Whether target is ErrEvsHolderOffline; the dial's own error is matched through Unwrap.
+func (self *EvsHolderOfflineError) Is(target error) bool {
+	return target == ErrEvsHolderOffline
+}
+
+// The dial's own error.
+func (self *EvsHolderOfflineError) Unwrap() error {
+	return self.Err
+}
+
+// EvsHolderOfflineCode.
+func (self *EvsHolderOfflineError) Code() string {
+	return EvsHolderOfflineCode
+}
+
+// The *EvsHolderOfflineError err holds, and false for any other error.
+func EvsHolderOfflineOf(err error) (*EvsHolderOfflineError, bool) {
+	var offline *EvsHolderOfflineError
+	if errors.As(err, &offline) {
+		return offline, true
+	}
+	return nil, false
+}
 
 // A service token for an audience url with scopes, Sidecar.ServiceToken's shape: for an in-process caller only.
 type EvsServiceTokenFunction func(ctx context.Context, resource string, scopes []string) (string, error)
@@ -93,6 +152,20 @@ var errEvsNoServiceToken = errors.New("no service token")
 // An upload's own bytes could not be read as their count states: a local failure, which ends its call after that one
 // attempt with the source's error beside it (the file's comment).
 var errEvsRawBodyUnread = errors.New("the upload's bytes could not be read")
+
+// A call did not receive a complete response from the store. The holder may have applied it.
+type storeTransportFailure struct {
+	error
+	cause error
+}
+
+// The public error and the read failure where the public error does not already carry it.
+func (self storeTransportFailure) Unwrap() []error {
+	if self.cause == nil {
+		return []error{self.error}
+	}
+	return []error{self.error, self.cause}
+}
 
 // Every answer of evs's but a 200 (§11.20), as EvsRefusalReply carries it. Its text names the status and code and
 // never a path, an id or a token.
@@ -120,6 +193,10 @@ type EvsError struct {
 	Quota *protocol.EvsQuotaRefusal
 	// BASE_STALE, or a push's 200, on the caller's own deposit ref (plan-EVS1-deposit-head).
 	DepositHead *protocol.EvsDepositHead
+	// MOVED's moved_to: the mode of the store the repo moved to (§11.20's migration row). A claim of the store that
+	// answered, which a device follows only to the store its tier or the store's designation names
+	// (Sidecar.FollowStoreMoved).
+	MovedTo protocol.EvsStoreMode
 }
 
 // The status and code, and whether the refusal was recorded or its outcome is unknown.
@@ -160,8 +237,21 @@ func (self *EvsError) noWindowLocalCapacity() bool {
 	}
 }
 
-// The *EvsError err holds, and false for any other error.
+// A later refusal can leave an earlier send of the exact statement still unresolved.
+type evsUnsettledPushError struct{ cause error }
+
+func (self *evsUnsettledPushError) Error() string {
+	return fmt.Sprintf("evs: an earlier attempt may have committed: %v", self.cause)
+}
+
+func (self *evsUnsettledPushError) Unwrap() error { return self.cause }
+
+// The *EvsError err holds. An unsettled push has no effective refusal, even if its last send met one.
 func EvsErrorOf(err error) (*EvsError, bool) {
+	var unsettled *evsUnsettledPushError
+	if errors.As(err, &unsettled) {
+		return nil, false
+	}
 	var evsError *EvsError
 	if errors.As(err, &evsError) {
 		return evsError, true
@@ -194,6 +284,11 @@ type evsCall struct {
 	retry bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
+	// A route with a smaller refusal envelope can enforce its bound before the shared protobuf decoder.
+	// Nil uses the ordinary EVS refusal reader.
+	readRefusal func(response *http.Response, maxByteCount int64) ([]byte, error)
+	// The local check immediately before transport of a confirmed file write's signed request.
+	beforeSend func() error
 }
 
 // A file write is reading its plan before it sends a push. Each planning
@@ -342,6 +437,111 @@ type evsHttp struct {
 	forgetServiceToken EvsForgetServiceTokenFunction
 	settings           *EvsSettings
 	clock              Clock
+	// the store handle's endpoint where one was set (SetStoreEndpoint), which replaces the four fields above whole;
+	// nil sends as the fields say, as every hosted client did before the handle
+	endpoint atomic.Pointer[evsHttpEndpoint]
+
+	stateLock sync.Mutex
+	// closed and dropped at each setEndpoint, made at the first endpointSwapped; nil while nothing waits
+	swapped chan struct{}
+}
+
+// One endpoint as a call takes it, read once per attempt so a swap is atomic.
+type evsHttpEndpoint struct {
+	baseUrl            string
+	transport          http.RoundTripper
+	serviceToken       EvsServiceTokenFunction
+	forgetServiceToken EvsForgetServiceTokenFunction
+	// no token is minted or sent and a 401 re-mints nothing (sidecar_store_handle.go)
+	peerAuthenticated bool
+	// The selection that sent the attempt receives any typed move refusal.
+	observeStoreMove func(error)
+}
+
+// A durable queue operation may use only the endpoint selected for the operation.
+type evsHttpQueueEndpointKey struct{}
+
+var errEvsQueueStoreChanged = errors.New("evs: queued change belongs to a different or unverified store")
+
+type evsHttpQueueEndpoint struct {
+	owner      *evsHttp
+	configured *evsHttpEndpoint
+	endpoint   *evsHttpEndpoint
+}
+
+// A nil configured endpoint means the client uses its default route. Keep the same selection through the write,
+// including a write that began on a hosted route and must not switch to a remote queue midway.
+func (self *evsHttp) withQueueEndpoint(ctx context.Context) (context.Context, *evsHttpEndpoint) {
+	if selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint); ok {
+		return ctx, selected.endpoint
+	}
+	configured := self.endpoint.Load()
+	endpoint := configured
+	if endpoint == nil {
+		endpoint = self.defaultEndpoint()
+	}
+	selected := &evsHttpQueueEndpoint{owner: self, configured: configured, endpoint: endpoint}
+	return context.WithValue(ctx, evsHttpQueueEndpointKey{}, selected), endpoint
+}
+
+// A successful response and the endpoint that sent its request, including after a retry.
+type evsHttpResponse struct {
+	*http.Response
+	endpoint *evsHttpEndpoint
+}
+
+// Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
+func (self *evsHttp) setEndpoint(endpoint StorageEndpoint) {
+	transport := endpoint.Transport
+	if !endpoint.PeerAuthenticated {
+		transport = wrapSidecarApiTransport(transport)
+	}
+	self.endpoint.Store(&evsHttpEndpoint{
+		baseUrl: endpoint.Url, transport: transport, serviceToken: endpoint.Token, forgetServiceToken: endpoint.ForgetToken,
+		peerAuthenticated: endpoint.PeerAuthenticated, observeStoreMove: endpoint.observeStoreMove,
+	})
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.swapped != nil {
+		close(self.swapped)
+		self.swapped = nil
+	}
+}
+
+// A channel closed at the next setEndpoint. Taken before currentEndpoint is read, so a swap between the two is not
+// missed: the evs component follows the store's hints by it (evs_component.go).
+func (self *evsHttp) endpointSwapped() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.swapped == nil {
+		self.swapped = make(chan struct{})
+	}
+	return self.swapped
+}
+
+// The endpoint an attempt takes now.
+func (self *evsHttp) currentEndpoint() *evsHttpEndpoint {
+	if endpoint := self.endpoint.Load(); endpoint != nil {
+		return endpoint
+	}
+	return self.defaultEndpoint()
+}
+
+func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
+	return &evsHttpEndpoint{
+		baseUrl: self.baseUrl, transport: self.transport, serviceToken: self.serviceToken, forgetServiceToken: self.forgetServiceToken,
+	}
+}
+
+// Uses the endpoint authorized by the operation.
+func (self *evsHttp) endpointFor(ctx context.Context) (*evsHttpEndpoint, error) {
+	if selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint); ok {
+		if selected.owner != self || selected.configured != self.endpoint.Load() {
+			return nil, errEvsQueueStoreChanged
+		}
+		return selected.endpoint, nil
+	}
+	return self.currentEndpoint(), nil
 }
 
 // An id as a route's path and query name it: 32 lowercase hex characters with no dashes, as evs parses them and as
@@ -362,46 +562,84 @@ func evsCallScopes(call *evsCall) []string {
 
 // Sends call and answers the 200's body, at most limit bytes, or an *EvsError for any other answer.
 func (self *evsHttp) do(ctx context.Context, call *evsCall, limit int64) ([]byte, error) {
+	body, _, err := self.doFrom(ctx, call, limit)
+	return body, err
+}
+
+// The bounded body and the endpoint whose request got it.
+func (self *evsHttp) doFrom(ctx context.Context, call *evsCall, limit int64) ([]byte, *evsHttpEndpoint, error) {
 	response, err := self.send(ctx, call)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	body, err := readEvsResponseBody(response.Body, call.route, limit)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: the answer was cut short", ErrEvsReplyInvalid, call.route)
+		return nil, nil, err
 	}
+	return body, response.endpoint, nil
+}
+
+// Reads a bounded success body after any headers specific to its route have been checked.
+func readEvsResponseBody(reader io.Reader, route string, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if limit < int64(len(body)) {
-		return nil, fmt.Errorf("%w: %s: an answer past %d bytes", ErrEvsReplyInvalid, call.route, limit)
+		return nil, fmt.Errorf("%w: %s: an answer past %d bytes", ErrEvsReplyInvalid, route, limit)
+	}
+	if err != nil {
+		return nil, storeTransportFailure{
+			error: fmt.Errorf("%w: %s: the answer was cut short", ErrEvsReplyInvalid, route), cause: err,
+		}
 	}
 	return body, nil
 }
 
 // Sends call and unmarshals the 200's body into reply, which may be nil for an answer with no body.
 func (self *evsHttp) callMessage(ctx context.Context, call *evsCall, reply proto.Message) error {
-	body, err := self.do(ctx, call, self.settings.ReplyMaxByteCount)
-	if err != nil {
-		return err
-	}
-	if reply == nil {
+	if log, ok := reply.(*protocol.EvsLogReply); ok {
+		// Unrestricted range readers still page, including config replay. Catch-up supplies its own limits.
+		page, _, err := self.streamLogPage(ctx, call, evsLogPageLimits{})
+		if err != nil {
+			return err
+		}
+		log.Reset()
+		log.Statements, log.NextVersion = page.Statements, page.NextVersion
 		return nil
 	}
-	if err := proto.Unmarshal(body, reply); err != nil {
-		return fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
+	_, err := self.callMessageFrom(ctx, call, reply)
+	return err
+}
+
+// A protobuf call that also identifies the endpoint that answered.
+func (self *evsHttp) callMessageFrom(ctx context.Context, call *evsCall, reply proto.Message) (*evsHttpEndpoint, error) {
+	body, endpoint, err := self.doFrom(ctx, call, self.settings.ReplyMaxByteCount)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	if reply != nil {
+		if err := proto.Unmarshal(body, reply); err != nil {
+			return nil, fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
+		}
+	}
+	return endpoint, nil
 }
 
 // Sends call, retrying as call.retry allows, and answers a 200's response with its body unread, or an *EvsError.
 // The first 401 of a call takes a new token (sendWithNewToken); a second is ErrEvsUnauthorized. The caller closes the
 // body.
-func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, error) {
+func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
 	tokenRenewed := false
 	for attempt := 0; ; attempt += 1 {
 		response, err := self.sendOnce(ctx, call)
 		if errors.Is(err, ErrEvsUnauthorized) && !tokenRenewed {
-			tokenRenewed = true
-			response, err = self.sendWithNewToken(ctx, call)
+			endpoint, endpointErr := self.endpointFor(ctx)
+			if endpointErr != nil {
+				return nil, endpointErr
+			}
+			if !endpoint.peerAuthenticated {
+				tokenRenewed = true
+				response, err = self.sendWithNewToken(ctx, call, endpoint)
+			}
 		}
 		if err == nil {
 			return response, nil
@@ -437,9 +675,9 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*http.Response, e
 // Nothing was refused, so the same request, a push's same push id and bytes included, goes as it went. A token that
 // cannot be minted, as for a client, sidecar or member a rev/ object voids, whose exchange api refuses, ends the call
 // as the 401 did: ErrEvsUnauthorized, with the reason.
-func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*http.Response, error) {
-	if self.forgetServiceToken != nil {
-		self.forgetServiceToken(self.baseUrl, evsCallScopes(call))
+func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall, endpoint *evsHttpEndpoint) (*evsHttpResponse, error) {
+	if endpoint.forgetServiceToken != nil {
+		endpoint.forgetServiceToken(endpoint.baseUrl, evsCallScopes(call))
 	}
 	response, err := self.sendOnce(ctx, call)
 	if errors.Is(err, errEvsNoServiceToken) {
@@ -451,7 +689,11 @@ func (self *evsHttp) sendWithNewToken(ctx context.Context, call *evsCall) (*http
 // One attempt. A raw body goes as a fresh reader of its source, its count stated, and a local failure reading it is
 // the attempt's answer whatever came back (the file's comment); its readers close with the attempt but for a 200's,
 // which close themselves once read.
-func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Response, error) {
+func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpResponse, error) {
+	endpoint, err := self.endpointFor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var body []byte
 	if call.body != nil {
 		var err error
@@ -460,13 +702,17 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 			return nil, fmt.Errorf("evs %s: a body that does not marshal: %w", call.route, err)
 		}
 	}
-	token, err := self.serviceToken(ctx, self.baseUrl, evsCallScopes(call))
-	if err != nil {
-		return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsNoServiceToken, err)
+	token := ""
+	if !endpoint.peerAuthenticated {
+		var err error
+		token, err = endpoint.serviceToken(ctx, endpoint.baseUrl, evsCallScopes(call))
+		if err != nil {
+			return nil, fmt.Errorf("evs %s: %w: %w", call.route, errEvsNoServiceToken, err)
+		}
 	}
 	callCtx, cancel := context.WithCancel(ctx)
 	stop := self.clock.AfterFunc(self.settings.RequestTimeout, cancel)
-	request, err := http.NewRequestWithContext(callCtx, call.method, self.baseUrl+call.path, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(callCtx, call.method, endpoint.baseUrl+call.path, bytes.NewReader(body))
 	if err != nil {
 		stop()
 		cancel()
@@ -493,8 +739,24 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 	case body != nil:
 		request.Header.Set("Content-Type", evsHttpContentType)
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := self.transport.RoundTrip(request)
+	if !endpoint.peerAuthenticated {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	if call.beforeSend != nil {
+		err = call.beforeSend()
+	}
+	if err == nil && ctx.Value(evsHttpQueueEndpointKey{}) != nil {
+		_, err = self.endpointFor(ctx)
+	}
+	if err != nil {
+		if raw != nil {
+			raw.close()
+		}
+		stop()
+		cancel()
+		return nil, err
+	}
+	response, err := endpoint.transport.RoundTrip(request)
 	if err != nil {
 		stop()
 		cancel()
@@ -509,12 +771,12 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 			return nil, ctx.Err()
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
-		return nil, fmt.Errorf("evs %s: %w", call.route, err)
+		return nil, fmt.Errorf("evs %s: %w", call.route, storeTransportFailure{error: err})
 	}
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed
 		response.Body = &evsHttpBody{ReadCloser: response.Body, done: func() { stop(); cancel() }}
-		return response, nil
+		return &evsHttpResponse{Response: response, endpoint: endpoint}, nil
 	}
 	defer func() {
 		response.Body.Close()
@@ -536,8 +798,23 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*http.Respons
 		// decides it alone
 		return nil, fmt.Errorf("%w: %s", ErrEvsUnauthorized, call.route)
 	}
-	refusalBody, _ := io.ReadAll(io.LimitReader(response.Body, self.settings.ReplyMaxByteCount))
-	return nil, evsErrorOfAnswer(response, refusalBody)
+	var refusalBody []byte
+	var more bool
+	var readErr error
+	if call.readRefusal != nil {
+		refusalBody, readErr = call.readRefusal(response, self.settings.ReplyMaxByteCount)
+		if readErr != nil {
+			return nil, readErr
+		}
+	} else {
+		refusalBody, more, readErr = readSidecarApiBody(response.Body, self.settings.ReplyMaxByteCount)
+	}
+	refusal := evsErrorOfAnswer(response, refusalBody)
+	if readErr == nil && !more && ctx.Err() == nil && endpoint.observeStoreMove != nil &&
+		refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+		endpoint.observeStoreMove(refusal)
+	}
+	return nil, refusal
 }
 
 // A 200's body, which ends the call's deadline when closed.
@@ -591,6 +868,9 @@ func evsErrorOfAnswer(response *http.Response, body []byte) *EvsError {
 		evsError.NeedsFormat = reply.GetNeedsFormat()
 		evsError.Quota = reply.GetQuota()
 		evsError.DepositHead = reply.GetDepositHead()
+		if evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
+			evsError.MovedTo = reply.GetMovedTo()
+		}
 	}
 	if evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 		switch response.StatusCode {

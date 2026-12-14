@@ -6,8 +6,9 @@
 //
 //	egress       Sidecar.ServiceEgress, the route every connection's and calendar link's calls take (oauth_egress.go),
 //	             over FETCH-M13-01's dialer, the Sidecar's SidecarEgress (fetch_egress_sidecar.go), which takes auto and
-//	             exits; direct, from the device's own address, is no part of that egress, so until a dialer of the
-//	             device's own lands every public host under direct is refused before a byte leaves
+//	             exits; direct, from the device's own address, is no part of that egress, so beside it the dialer takes
+//	             CONN's own direct route (oauth_egress_direct.go, QD-1466), which on js, with no stack of its own to dial
+//	             from, refuses every public host under direct before a byte leaves
 //	overlay      the host's way to the network's private names (the daemon's bridge zone and overlay dial, an app's),
 //	             which the root cannot build since it may import no device/ (D-SDK-20): the host installs it with
 //	             Sidecar.InstallServiceEgressOverlay; until one does, no name is private, so every private name a
@@ -55,9 +56,13 @@ func newOauthComponent(sidecar *Sidecar) (*oauthComponent, error) {
 		settings = DefaultOauthSettings()
 	}
 	overlay := &serviceEgressOverlayHolder{}
+	direct, err := newSidecarServiceEgressDirect(sidecar, settings.Egress)
+	if err != nil {
+		return nil, err
+	}
 	egress, err := NewServiceEgress(&ServiceEgressArgs{
 		Settings: settings.Egress,
-		Dialer:   &sidecarServiceEgressDialer{sidecar: sidecar},
+		Dialer:   &sidecarServiceEgressDialer{sidecar: sidecar, direct: direct},
 		Overlay:  overlay,
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,

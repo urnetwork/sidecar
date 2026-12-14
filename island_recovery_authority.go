@@ -3,7 +3,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 
@@ -136,8 +135,8 @@ func replayIslandRecoveryReadOnly(ctx context.Context, args *islandRecoveryRepla
 	if keys == nil {
 		return nil, ErrIslandRecoveryUnanchored
 	}
-	edPublic, xwingPublic := keys.Ed25519PublicKey(), keys.XwingPublicKey()
-	if len(edPublic) != ed25519.PublicKeySize || len(xwingPublic) == 0 {
+	signingPublic, xwingPublic := keys.SigningPublicKey(), keys.XwingPublicKey()
+	if len(signingPublic) != bridge.SigningPublicKeySize || len(xwingPublic) == 0 {
 		return nil, ErrIslandRecoveryUnanchored
 	}
 
@@ -206,7 +205,7 @@ func replayIslandRecoveryReadOnly(ctx context.Context, args *islandRecoveryRepla
 	}
 	anchorErr := checkRecoveryCodeAnchor(&recoveryCodeAnchorArgs{
 		log: view, head: args.head, keyAt: args.keyAt, networkId: args.networkId, memberId: args.memberId,
-		ed25519PublicKey: edPublic, xwingPublicKey: xwingPublic,
+		signingPublicKey: signingPublic, xwingPublicKey: xwingPublic,
 	})
 	switch {
 	case errors.Is(anchorErr, ErrGkmRecoveryAnchor):

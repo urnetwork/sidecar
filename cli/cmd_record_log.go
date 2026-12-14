@@ -7,9 +7,9 @@
 //
 // on and off are a log admin's, confirmed on /dev/tty, and their daemon methods are Confirm ones, so nothing but a
 // confirmed control call reaches them (D-CORE-13). on names this device as the log's checkpointer, with a log key the
-// daemon draws and keeps; status prints that key as the verifier key a recipient or a witness's operator pins, each
-// witness with what it last answered, and each finding the monitor raised. --log takes "team", the default, or a
-// log's id.
+// daemon draws and keeps; status prints that key's two halves, Ed25519 and ML-DSA-44 (owner decision 821), as the
+// verifier keys a recipient or a witness's operator pins, both, each witness with what it last answered, and each
+// finding the monitor raised. --log takes "team", the default, or a log's id.
 
 package main
 
@@ -92,6 +92,7 @@ type urRecordLogStatusReply struct {
 	Origin            string                      `json:"origin"`
 	Checkpointer      *sidecar.Id                 `json:"checkpointer,omitempty"`
 	LogKey            string                      `json:"log_key,omitempty"`
+	LogMlDsaKey       string                      `json:"log_mldsa_key,omitempty"`
 	IntervalSeconds   uint32                      `json:"interval_seconds,omitempty"`
 	ThisDevice        bool                        `json:"this_device"`
 	Witnesses         []*urRecordLogWitnessStatus `json:"witnesses,omitempty"`
@@ -179,7 +180,7 @@ func (self *urDaemonNetwork) recordLogStatus(ctx context.Context, log string) (*
 	}
 	reply := &urRecordLogStatusReply{
 		LogId: status.LogId, On: status.On, Origin: status.Origin, Checkpointer: status.CheckpointerSidecarId, LogKey: status.LogKey,
-		IntervalSeconds: status.IntervalSeconds, ThisDevice: status.ThisDevice, Batch: status.Batch, Size: status.Size,
+		LogMlDsaKey: status.LogMlDsaKey, IntervalSeconds: status.IntervalSeconds, ThisDevice: status.ThisDevice, Batch: status.Batch, Size: status.Size,
 		Root: hex.EncodeToString(status.Root), WaitingLeafCount: status.WaitingLeafCount, UnbackedLeafCount: status.UnbackedLeafCount,
 		Stopped: status.Stopped, Findings: status.Findings,
 	}
@@ -348,7 +349,8 @@ func printUrRecordLogStatus(cli *urCli, reply *urRecordLogStatusReply) {
 			where = " (this device)"
 		}
 		cli.printf("checkpointer: %s%s, every %s\n", reply.Checkpointer, where, time.Duration(reply.IntervalSeconds)*time.Second)
-		cli.printf("log key: %s\n", reply.LogKey)
+		cli.printf("log key's Ed25519 half: %s\n", reply.LogKey)
+		cli.printf("log key's ML-DSA-44 half: %s\n", reply.LogMlDsaKey)
 	}
 	cli.printf("batch %d, size %d", reply.Batch, reply.Size)
 	if reply.Root != "" {

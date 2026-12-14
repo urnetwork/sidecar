@@ -56,7 +56,8 @@ func computeRouteDesign() []*ComputeRoute {
 		{Method: "POST", Pattern: "/v1/infer/dispute", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerInfer},
 		// a direct call's btauth/1 headers, after floor, providers, budget and hold (§6.6)
 		{Method: "POST", Pattern: "/v1/infer/authorize", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerInfer, Admission: true},
-		// settle a previously authorized direct call's receipt or usage record by nonce (§6.6, QD-1241)
+		// a direct call's settlement: the receipt, nonce, hash and settlement tag the device kept (§6.6's step 4), the
+		// route compute-plan-direct-settle-route's answer adds (QD-1241); no admission, since it ends a liability
 		{Method: "POST", Pattern: "/v1/infer/settle", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerInfer},
 		// one search's admission and the sealed relay to and from searchsigner; no log line (§21.5)
 		{Method: "POST", Pattern: "/v1/search/authorize", Auth: ComputeRouteAuthSidecar, Owner: computeOwnerSrch, Admission: true, NoLog: true},
@@ -91,12 +92,8 @@ func computeRouteDesign() []*ComputeRoute {
 // The design routes whose owners have not landed their handlers: every one, at CSRV-M12-01. An area removes its
 // routes in the change that registers them.
 var computeRouteUnbuilt = []string{
-	ComputeRouteTunnel,
 	ComputeRouteInferPrepare,
 	ComputeRouteInfer,
-	ComputeRouteInferDispute,
-	ComputeRouteInferSettle,
-	ComputeRouteCollateral,
 	ComputeRouteEnclaveCreate,
 	ComputeRouteEnclaveList,
 	ComputeRouteEnclaveGet,

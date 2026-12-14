@@ -1,6 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension
 
-// Host-wide searches use each network's own engine and share a single continuation cursor.
+// Host-wide searches use each network's own engine and share a single continuation cursor, one wait for syncs
+// (search_sync_wait.go) and one deadline.
 package sidecar
 
 import (
@@ -57,11 +58,13 @@ func daemonSearchAll(ctx context.Context, call *DaemonCall, params *daemonSearch
 	if err != nil {
 		return nil, err
 	}
-	hosted, err := daemonHostedCursor(ctx, networkIds, legs, &args, limit)
+	// the networks open under one wait for syncs, which comes out of the call's
+	deadline := first.tools.engine.clock.Now().Add(wait)
+	hosted, err := daemonHostedCursor(first.tools.syncWait(ctx, wait), networkIds, legs, &args, limit)
 	if err != nil {
 		return nil, err
 	}
-	return hosted.page(ctx, call, params.Progress, &args, legs, limit, first.tools.engine.clock.Now().Add(wait))
+	return hosted.page(ctx, call, params.Progress, &args, legs, limit, deadline)
 }
 
 // Opens each network through its normal search tools and binds each result to the host's full credential filter.

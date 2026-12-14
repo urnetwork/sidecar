@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // ServiceHost.Quota (§20.7), implemented by server: limits, rates, edge leases and usage, whose types
 // are operator-core's (owner decision 251). api_quota.go aliases the ones every leg decodes.
@@ -17,6 +17,15 @@ type UsageEvent = operator.UsageEvent
 
 // Quota.OverLimit's answer, keyed by network.
 type QuotaOverLimit = operator.QuotaOverLimit
+
+// A network in a downgrade's grace on the over-limit list (§20.7; owner decision 816).
+type QuotaGrace = operator.QuotaGrace
+
+// §20.7's grace kinds, QuotaLimits.GraceKind's values beside "".
+const (
+	QuotaGraceKindLapse  = operator.QuotaGraceKindLapse
+	QuotaGraceKindChosen = operator.QuotaGraceKindChosen
+)
 
 // §20.7's quota.
 type Quota = operator.Quota

@@ -45,19 +45,23 @@ var testProtoFiles = []string{
 	"protocol/core.proto",
 	"protocol/directory.proto",
 	"protocol/dns.proto",
+	"protocol/enclave.proto",
 	"protocol/envelope.proto",
 	"protocol/evs.proto",
 	"protocol/evsindex.proto",
+	"protocol/exit_addresses.proto",
 	"protocol/gkm.proto",
 	"protocol/harness.proto",
 	"protocol/infer.proto",
 	"protocol/listeners.proto",
 	"protocol/mail.proto",
+	"protocol/program.proto",
 	"protocol/push.proto",
 	"protocol/record.proto",
 	"protocol/search.proto",
 	"protocol/smtp.proto",
 	"protocol/socket.proto",
+	"protocol/storage.proto",
 	"protocol/stream.proto",
 	"protocol/support.proto",
 	"protocol/tls.proto",
@@ -258,6 +262,7 @@ func TestEnumNumbersStable(t *testing.T) {
 				"MAIL_INGRESS": 0x1701, "MAIL_HINT": 0x1702,
 				"SUPPORT_HINT": 0x1801,                             // DESIGN-COMPUTE §28.9 (support-push-topic-hint-bytes)
 				"LISTENERS":    0x1901, "LISTENERS_RESULT": 0x1902, // DESIGN-COMPUTE §26.8 (CARCH-M11-05)
+				"EXIT_ADDRESSES": 0x1903, "EXIT_ADDRESSES_RESULT": 0x1904, // DESIGN-COMPUTE §22.4 (QD-1467)
 				"CORE_HINT":        0x1A01,
 				"DNS_ZONE_CHANGED": 0x1B01, "DNS_SD_WATCH": 0x1B02, "DNS_SD_WATCH_RESULT": 0x1B03, // §12.9.1 (owner decision 778)
 			},
@@ -289,6 +294,17 @@ func TestServiceEnumNumbersStable(t *testing.T) {
 			got:  TlsHintKind_value,
 			want: map[string]int32{
 				"TLS_HINT_KIND_UNSPECIFIED": 0, "TLS_HINT_ORDER": 1, "TLS_HINT_ISSUED": 2, "TLS_HINT_REVOKED": 3,
+			},
+		},
+		{
+			// §13.7's values, the names tls-signin-plan-wire-numbers' (QD-1510)
+			name: "TlsChargeBindStatus",
+			got:  TlsChargeBindStatus_value,
+			want: map[string]int32{
+				"TLS_CHARGE_BIND_STATUS_UNSPECIFIED": 0, "TLS_CHARGE_BIND_STATUS_BOUND": 1,
+				"TLS_CHARGE_BIND_STATUS_BAD_GRANT": 2, "TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT": 3,
+				"TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX": 4, "TLS_CHARGE_BIND_STATUS_REVOKED": 5,
+				"TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY": 6,
 			},
 		},
 		{
@@ -753,15 +769,17 @@ func TestSealedStatementsShowOnlyIds(t *testing.T) {
 		{message: "BridgeEgress", fields: []string{"header", "mode", "sealed_body", "subject"}},
 		{message: "BridgeAlias", fields: []string{"header", "sealed_body"}},
 		{message: "BridgeWithdraw", fields: []string{"header", "mode", "rule_id"}},
-		// api-7 shows a Community network's store flag in the clear (owner decision 816; D-TEAM-35)
-		{message: "IndexerSet", fields: []string{"header", "retire", "scope", "sealed_services", "sidecar_id", "store"}},
+		// DESIGN-COMPUTE §11.10's designation of an enclave: its id, which the broker's compute-4 already holds, in place
+		// of a sidecar's (compute-plan-enc-readings (4), QD-1243); and api-7 shows a Community network's store flag in the
+		// clear (owner decision 816; D-TEAM-35)
+		{message: "IndexerSet", fields: []string{"enclave_id", "header", "retire", "scope", "sealed_services", "sidecar_id", "store"}},
 		{
 			message: "RecoveryBind",
-			fields:  []string{"ed25519_public_key_sha256", "header", "member_id", "prev_sha256", "sealed_body"},
+			fields:  []string{"header", "member_id", "prev_sha256", "sealed_body", "signing_key_sha256"},
 		},
 		{
 			message: "RecoveryRebind",
-			fields:  []string{"ed25519_public_key_sha256", "header", "member_id", "prev_sha256", "reason", "sealed_body"},
+			fields:  []string{"header", "member_id", "prev_sha256", "reason", "sealed_body", "signing_key_sha256"},
 		},
 		{message: "RepoVersioning", fields: []string{"header", "lock", "repo_id", "sealed_rules"}},
 		// api-7 sees that a set exists, its signer, position and padded length, never a rule (DESIGN-DETAILS 16.8)

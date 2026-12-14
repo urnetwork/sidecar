@@ -123,7 +123,23 @@ func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal
 			}
 			return nil
 		},
-		HostLabel:   func() string { return hostLabel },
+		HostLabel: func() string { return hostLabel },
+		// the listeners component's set in force (DESIGN-COMPUTE §26.8, D-LSTN-11), the one its hook holds: empty
+		// until the daemon binds the component beside the network's bridge (LSTN-M13-13)
+		Listed: func() []*sidecar.BridgeDiscoveryListedEntry {
+			component, err := running.Listeners()
+			if err != nil {
+				return nil
+			}
+			return component.ListedSet().DiscoveryEntries()
+		},
+		// the listeners read this one hide set too (DESIGN-COMPUTE §26.6, D-LSTN-12): each change builds their list
+		// again, a hide's write at once, and the set's first read lets them write at all (cmd_listeners_wire.go)
+		HidesChanged: func(hidden bool) {
+			if component, err := running.Listeners(); err == nil {
+				component.HideSetChanged(hidden)
+			}
+		},
 		Gatherer:    gatherer,
 		Viewing:     self.viewing.Load,
 		OnView:      self.onView,
@@ -190,14 +206,15 @@ func (self *urBridgeDiscovery) onView(view []*sidecar.BridgeDiscoveryViewInstanc
 	instances := make([]*device.BridgeDiscoveryInstance, 0, len(view))
 	for _, instance := range view {
 		instances = append(instances, &device.BridgeDiscoveryInstance{
-			Name:       instance.Name,
-			Service:    instance.Service,
-			Subtypes:   instance.Subtypes,
-			Port:       instance.Port,
-			Txt:        instance.Txt,
-			HostLabel:  instance.HostLabel,
-			ClientName: instance.HostName,
-			Ipv4:       instance.Address,
+			HostSidecarId: connect.Id(instance.HostSidecarId),
+			Name:          instance.Name,
+			Service:       instance.Service,
+			Subtypes:      instance.Subtypes,
+			Port:          instance.Port,
+			Txt:           instance.Txt,
+			HostLabel:     instance.HostLabel,
+			ClientName:    instance.HostName,
+			Ipv4:          instance.Address,
 		})
 	}
 	if droppedCount := self.bridge.SetDiscoveryView(instances); 0 < droppedCount && self.log != nil {

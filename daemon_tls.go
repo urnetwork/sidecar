@@ -1,13 +1,23 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// The daemon's control methods for §13.10's publish (TLS-M5-23): tls.publish, tls.unpublish and tls.status, what
-// `ur bridge public-tls` and its --stop and --status send. Each acts on the call's network through its Sidecar's
-// PublishTls, UnpublishTls and TlsPublishes, so the gate, the probe and the front are the same ones a tool's call
-// passes (I-8).
+// The daemon's control methods for §13.10's publish (TLS-M5-23) and sign-in at the TLS edge (owner decisions 811 to
+// 813), what `ur bridge public-tls` sends and the sdk's remote backend calls for the apps' BR5. Each acts on the call's
+// network through its Sidecar, so the gate, the probe, the front and the config writer are the same ones a tool's call
+// and the apps' local backend reach (I-8; tls_publish.go, tls_publish_rules.go):
+//
+//	tls.publish         PublishTlsSignIn: the publish, with its sign-in, routes, visitors pay and invites; routes and
+//	                    invites, the config repo's, only on a call the person confirmed, else refused whole
+//	tls.unpublish       ur bridge public-tls --stop <host>
+//	tls.status          ur bridge public-tls --status: this device's publishes, each with its grant's open routes and
+//	                    visitors pay and the endpoint's routes, its certificates and its CT watch
+//	tls.sign_in_state   TlsSignInState, read only: the network's names with their grants and rules
+//	tls.set_routes      SetTlsRoutes: Confirm, the person's act alone (D-CORE-13)
+//	tls.set_invites     SetTlsInvites: Confirm
 //
 // tls.publish answers the publish, or the approval its request waits on: `ur approve <id>` on an approval-capable
-// device, then the same call again. A reply holds names, an expiry and a file's path, and never a key, a token or a
-// certificate's bytes (I-7).
+// device, then the same call again. A device that is no config writer answers not_config_writer for the rules and
+// still publishes. A reply holds names, routes, invites, an expiry and a file's path, and never a key, a token, a
+// grant's bytes or a certificate's bytes (I-7).
 
 package sidecar
 
@@ -26,6 +36,12 @@ const (
 	DaemonMethodTlsUnpublish = "tls.unpublish"
 	// ur bridge public-tls --status.
 	DaemonMethodTlsStatus = "tls.status"
+	// The network's names with their grants and rules (BR5's state).
+	DaemonMethodTlsSignInState = "tls.sign_in_state"
+	// ur bridge public-tls --rules <host> --route ...: an endpoint's route table, the person's confirmed act.
+	DaemonMethodTlsSetRoutes = "tls.set_routes"
+	// ur bridge public-tls --rules <host> --invite ...: an endpoint's invite list, the person's confirmed act.
+	DaemonMethodTlsSetInvites = "tls.set_invites"
 )
 
 // tls.publish's params: §13.10's argument and flags.
@@ -37,13 +53,22 @@ type DaemonTlsPublishParams struct {
 	Port int `json:"port,omitempty"`
 	// [<local ip>:]<local port>.
 	Target string `json:"target"`
-	// Empty takes members.
+	// Empty takes members, or accounts with SignIn.
 	Audience      string   `json:"audience,omitempty"`
 	Tcp           bool     `json:"tcp,omitempty"`
 	Alpn          []string `json:"alpn,omitempty"`
 	ProxyProtocol bool     `json:"proxy_protocol,omitempty"`
 	// --expires, in milliseconds from now. 0 takes the rule's default.
 	ExpiresMs int64 `json:"expires_ms,omitempty"`
+	// --sign-in (owner decision 811).
+	SignIn bool `json:"sign_in,omitempty"`
+	// --route, the endpoint's whole table; absent leaves the table as the config holds it. Written only on a confirmed
+	// call.
+	Routes []TlsSignInRoute `json:"routes,omitempty"`
+	// --visitors-pay: off, ask or required; empty takes off (owner decisions 812, 813).
+	VisitorsPay string `json:"visitors_pay,omitempty"`
+	// --invite, the endpoint's whole invite list; absent leaves it. Written only on a confirmed call.
+	Invites []string `json:"invites,omitempty"`
 }
 
 // One publish as ur bridge public-tls prints it (§13.10 step 4).
@@ -57,6 +82,13 @@ type DaemonTlsPublishStatus struct {
 	ExpiresMs int64  `json:"expires_ms,omitempty"`
 	Audience  string `json:"audience"`
 	AppMode   string `json:"app_mode"`
+	// The grant's open_routes and visitors-pay mode as the publish asked them (owner decisions 811, 812).
+	OpenRoutes  bool   `json:"open_routes,omitempty"`
+	VisitorPays string `json:"visitor_pays,omitempty"`
+	// The endpoint's route table as this device compiled it, "/" required where the table sets none, and how many
+	// invites its list holds: tls.status's, where the audience signs visitors in.
+	Routes      []TlsSignInRoute `json:"routes,omitempty"`
+	InviteCount int              `json:"invite_count,omitempty"`
 	// "passthrough: key on this device".
 	Passthrough string `json:"passthrough"`
 	// A raw link's client key and certificate: the file's path, never its bytes.
@@ -65,12 +97,36 @@ type DaemonTlsPublishStatus struct {
 	Serving bool `json:"serving"`
 }
 
-// tls.publish's reply: the publish, or the approval it waits on.
+// tls.publish's reply: the publish, or the approval it waits on, and what became of the routes and invites it named.
 type DaemonTlsPublishReply struct {
 	Publish *DaemonTlsPublishStatus `json:"publish,omitempty"`
 	// §5.4's gate is waiting on a person: ur approve <id> on an approval-capable device (§16.6), then the publish
 	// again.
 	ApprovalId *Id `json:"approval_id,omitempty"`
+	// saved, unchanged or not_config_writer (TlsSignInRulesSaved and its peers); absent where the call named no routes
+	// or invites.
+	Rules string `json:"rules,omitempty"`
+}
+
+// tls.sign_in_state's params.
+type DaemonTlsSignInStateParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+// tls.set_routes's params: an endpoint and its whole route table.
+type DaemonTlsSetRoutesParams struct {
+	Network string `json:"network,omitempty"`
+	// tls/<port>/<host>.
+	Name   string           `json:"name"`
+	Routes []TlsSignInRoute `json:"routes"`
+}
+
+// tls.set_invites's params: an endpoint and its whole invite list.
+type DaemonTlsSetInvitesParams struct {
+	Network string `json:"network,omitempty"`
+	// tls/<port>/<host>.
+	Name    string   `json:"name"`
+	Invites []string `json:"invites"`
 }
 
 // tls.unpublish's params.
@@ -121,6 +177,8 @@ func newDaemonTlsPublishStatus(result *TlsPublishResult) *DaemonTlsPublishStatus
 		GrantId:               hex.EncodeToString(result.GrantId),
 		Audience:              result.Audience,
 		AppMode:               result.AppMode,
+		OpenRoutes:            result.OpenRoutes,
+		VisitorPays:           result.VisitorPays,
 		Passthrough:           result.Passthrough,
 		ClientCertificateFile: result.ClientCertificateFile,
 		Serving:               result.Serving,
@@ -129,6 +187,25 @@ func newDaemonTlsPublishStatus(result *TlsPublishResult) *DaemonTlsPublishStatus
 		status.ExpiresMs = result.Expires.UnixMilli()
 	}
 	return status
+}
+
+// A publish as tls.status answers it: with the endpoint's routes and invite count from local, the tls block this device
+// compiled, where its audience signs visitors in on http, so routes mean something.
+func newDaemonTlsPublishStatusWithRules(result *TlsPublishResult, local *AclLocalPolicy) *DaemonTlsPublishStatus {
+	status := newDaemonTlsPublishStatus(result)
+	audience, known := tlsPublishAudienceOf(result.Audience)
+	if !known || !tlsPublishAudienceSignsIn(audience) || result.AppMode != TlsPublishAppModeHttp {
+		return status
+	}
+	rules := local.TlsEndpointRules(result.Name)
+	status.Routes = TlsSignInRoutesOf(rules.Routes)
+	status.InviteCount = len(rules.Invites)
+	return status
+}
+
+// The sign-in backend of a call's Sidecar.
+func daemonTlsSignInBackend(call *DaemonCall) tlsSignInBackend {
+	return &sidecarTlsSignInBackend{sidecar: call.Sidecar}
 }
 
 // The origin a call's own-resource filing runs from: a person's confirmation where the ur that sent it had one.
@@ -141,6 +218,12 @@ func daemonTlsOrigin(call *DaemonCall) SidecarActOrigin {
 
 // The daemon's tls methods, which the daemon's composition registers with RegisterMethod.
 func DaemonTlsMethods() []*DaemonMethod {
+	return daemonTlsMethods(daemonTlsSignInBackend)
+}
+
+// The tls methods, the sign-in rules read and written through signIn's backend for the call: the call's Sidecar's,
+// or a test's.
+func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonMethod {
 	return []*DaemonMethod{
 		{
 			Name:    DaemonMethodTlsPublish,
@@ -150,26 +233,39 @@ func DaemonTlsMethods() []*DaemonMethod {
 				if err := decodeDaemonSocketParams(call, params); err != nil {
 					return nil, err
 				}
-				settings := &TlsPublishSettings{
-					Host:          params.Host,
-					Port:          params.Port,
-					Target:        params.Target,
-					Audience:      params.Audience,
-					Tcp:           params.Tcp,
-					Alpn:          params.Alpn,
-					ProxyProtocol: params.ProxyProtocol,
-					Expires:       time.Duration(params.ExpiresMs) * time.Millisecond,
+				settings := &TlsSignInPublishSettings{
+					Publish: &TlsPublishSettings{
+						Host:          params.Host,
+						Port:          params.Port,
+						Target:        params.Target,
+						Audience:      params.Audience,
+						SignIn:        params.SignIn,
+						VisitorPays:   params.VisitorsPay,
+						Tcp:           params.Tcp,
+						Alpn:          params.Alpn,
+						ProxyProtocol: params.ProxyProtocol,
+						Expires:       time.Duration(params.ExpiresMs) * time.Millisecond,
+					},
+					Routes:  params.Routes,
+					Invites: params.Invites,
+					// the routes and invites, the config repo's, only on a call the person confirmed (D-CORE-13); the
+					// publish itself is the gate's to approve, whoever sends it (I-8)
+					Origin: daemonTlsOrigin(call),
 				}
-				result, err := call.Sidecar.PublishTls(ctx, settings)
-				var pending *ApprovalPendingError
-				if errors.As(err, &pending) {
-					approvalId := pending.ApprovalId
-					return &DaemonTlsPublishReply{ApprovalId: &approvalId}, nil
-				}
+				// a Sidecar that runs no tls component answers that first, saving no rule, whatever the call asks
+				publish, err := call.Sidecar.tlsSignInPublish()
 				if err != nil {
 					return nil, err
 				}
-				return &DaemonTlsPublishReply{Publish: newDaemonTlsPublishStatus(result)}, nil
+				result, err := tlsPublishSignIn(ctx, signIn(call), publish, settings)
+				if err != nil {
+					return nil, err
+				}
+				reply := &DaemonTlsPublishReply{ApprovalId: result.ApprovalId, Rules: result.Rules}
+				if result.Publish != nil {
+					reply.Publish = newDaemonTlsPublishStatus(result.Publish)
+				}
+				return reply, nil
 			},
 		},
 		{
@@ -203,8 +299,9 @@ func DaemonTlsMethods() []*DaemonMethod {
 					Certificates:    []*DaemonTlsCertificateStatus{},
 					CtWatchDegraded: call.Sidecar.Status().CtWatchDegraded,
 				}
+				local := signIn(call).local()
 				for _, publish := range call.Sidecar.TlsPublishes() {
-					reply.Publishes = append(reply.Publishes, newDaemonTlsPublishStatus(publish))
+					reply.Publishes = append(reply.Publishes, newDaemonTlsPublishStatusWithRules(publish, local))
 				}
 				for _, certificate := range call.Sidecar.TlsCertificates() {
 					reply.Certificates = append(reply.Certificates, &DaemonTlsCertificateStatus{
@@ -216,6 +313,41 @@ func DaemonTlsMethods() []*DaemonMethod {
 					})
 				}
 				return reply, nil
+			},
+		},
+		{
+			Name:    DaemonMethodTlsSignInState,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonTlsSignInStateParams{}
+				if err := decodeDaemonSocketParams(call, params); err != nil {
+					return nil, err
+				}
+				return tlsSignInStateOf(signIn(call))
+			},
+		},
+		{
+			Name:    DaemonMethodTlsSetRoutes,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonTlsSetRoutesParams{}
+				if err := decodeDaemonSocketParams(call, params); err != nil {
+					return nil, err
+				}
+				return tlsSetSignInRoutes(ctx, signIn(call), params.Name, params.Routes, daemonTlsOrigin(call))
+			},
+		},
+		{
+			Name:    DaemonMethodTlsSetInvites,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonTlsSetInvitesParams{}
+				if err := decodeDaemonSocketParams(call, params); err != nil {
+					return nil, err
+				}
+				return tlsSetSignInInvites(ctx, signIn(call), params.Name, params.Invites, daemonTlsOrigin(call))
 			},
 		},
 	}

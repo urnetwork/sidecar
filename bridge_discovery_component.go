@@ -101,6 +101,10 @@ type BridgeDiscoveryArgs struct {
 	Gatherer BridgeDiscoveryGatherer
 	// The listeners' listed set, M13a's (bridge_discovery_listed.go): nil lists nothing.
 	Listed func() []*BridgeDiscoveryListedEntry
+	// Hears each change of the one hide set, a hide's or an unhide's, and the sealed settings' read at a generation's
+	// start, so the listeners, which read the set too (DESIGN-COMPUTE.md §26.6, D-LSTN-12), build their list again; it
+	// must not block. Nil tells no one.
+	HidesChanged func(hidden bool)
 	// Whether this device runs ur tun or the advertising proxy now: nil watches nothing (§17.7.1's viewer row).
 	Viewing func() bool
 	// Takes the whole view at each change, on the component's goroutine; it must not block. Nil drops it.
@@ -218,6 +222,10 @@ func (self *BridgeDiscoveryComponent) Attach(env *SidecarEnv) error {
 		return errors.New("discovery needs the generation's dispatcher")
 	}
 	self.loadState(env.Store)
+	if self.args.HidesChanged != nil {
+		// the hide set is in hand from here, which the listeners wait for
+		self.args.HidesChanged(false)
+	}
 	return self.attach(env.Ctx, env.Subprotocol)
 }
 

@@ -76,6 +76,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
 				// MCP-M3-09's reading: §7.9 requires a presence key's not_after and states none
 				PresenceKeyLifetime: 365 * 24 * time.Hour,
+				// sig-presence's reading: §7.9 requires an sshsig key's not_after and states none
+				SshSigningKeyLifetime: 365 * 24 * time.Hour,
 				// I-7's matcher (record_secret_match.go)
 				SecretMatch: &SecretMatchSettings{CredentialMinByteCount: 16},
 			},
@@ -189,19 +191,23 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				TeamRecordKeepDays:       400,
 				TeamRecordSearchableDays: 90,
 				// RECORD.md section 18
-				DepositInterval:      5 * time.Minute,
-				DepositByteCount:     1024 * 1024,
-				TimeSkewTimeout:      10 * time.Minute,
-				ChainGapTimeout:      1 * time.Hour,
-				CardInterval:         5 * time.Minute,
-				ExpiryInterval:       24 * time.Hour,
-				ExpiryDelay:          10 * time.Minute,
-				BaseInterval:         7 * 24 * time.Hour,
-				CheckpointInterval:   1 * time.Hour,
-				WitnessTimeout:       60 * time.Second,
-				WitnessFreshInterval: 24 * time.Hour,
-				WitnessMissCount:     3,
-				LeafBatchCount:       32768,
+				DepositInterval:            5 * time.Minute,
+				DepositByteCount:           1024 * 1024,
+				ReadBodyByteCount:          1024 * 1024,
+				ReadBodyWholeByteCount:     2 * 1024 * 1024,
+				ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
+				ReadAgentFieldByteCount:    64 * 1024,
+				TimeSkewTimeout:            10 * time.Minute,
+				ChainGapTimeout:            1 * time.Hour,
+				CardInterval:               5 * time.Minute,
+				ExpiryInterval:             24 * time.Hour,
+				ExpiryDelay:                10 * time.Minute,
+				BaseInterval:               7 * 24 * time.Hour,
+				CheckpointInterval:         1 * time.Hour,
+				WitnessTimeout:             60 * time.Second,
+				WitnessFreshInterval:       24 * time.Hour,
+				WitnessMissCount:           3,
+				LeafBatchCount:             32768,
 			},
 		},
 		// §5.4's search settings, a phone's on the phone legs and a Worker's memory on js (TestDefaultsAreTheLegs)
@@ -227,6 +233,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				SessionCursorCount:     16,
 				DaemonSearchCount:      4,
 				PageCpu:                2 * time.Second,
+				RecordSyncWaitTimeout:  2 * time.Second,
 				PageCandidateCount:     1000,
 				TooBroadCandidateCount: 20000,
 				PageByteCount:          64 * 1024,
@@ -329,7 +336,9 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HelloCacheTimeout:                10 * time.Minute,
 		DefaultCallTimeout:               15 * time.Second,
 		HelloUnknownPeerCount:            1024,
-		HelloResultPeerWaitCount:         1, // QD-1464's bound, not yet a row of §6.6's
+		HelloResultPeerWaitCount:         1,                // QD-1464's bound, not yet a row of §6.6's
+		HelloMaxBodyByteCount:            10240,            // §6.5's Hello row (owner decision 821)
+		HelloPartialTimeout:              10 * time.Second, // §6.5's Hello row
 		CallSendRetryInterval:            250 * time.Millisecond,
 		PeerQueueMessageCount:            64,
 		ReassemblyMaxBodyByteCount:       256 * 1024,
@@ -355,6 +364,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HeadCheckRoundOtherMemberCount:   2,
 		HeadCheckTimeout:                 10 * time.Second,
 		HeadCheckFetchTimeout:            10 * time.Minute,
+		HeadCheckMaxProofByteCount:       1024 * 1024,
 		HeadCheckUnwitnessedInterval:     10 * time.Minute,
 		WakeInterval:                     1 * time.Hour,
 		SyncRefetchInterval:              1 * time.Hour,

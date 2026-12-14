@@ -25,7 +25,7 @@ message DirectoryCard {                     // d/<h>/<sidecar_id>, from format 2
   uint64 seq = 3;                           // +1 a version; readers refuse one not above the last they accepted
   AuthPin at = 4;                           // §7.9's pin, within 4,096 positions of the reader's state
   int64 written_millis = 5;
-  repeated Announcement items = 6;          // <= 16: at most one worker item, then runs; <= 16,188 B in all
+  repeated Announcement items = 6;          // <= 16: at most one worker item, then runs; <= 12,800 B in all
   uint32 version = 7;                       // 1
 }
 message RepoAnnouncement {                  // r/<h>/<repo_id>, from format 2
@@ -60,7 +60,8 @@ message AnnounceWho {                       // attested: readers check every id 
                                             // readers display their own config's
   bytes agent_id = 4;                       // runs
   string agent_label = 5;                   // runs: [a-z0-9-]{1,64}, the daemon's normalization of §5.5's label
-  string harness = 6;                       // runs: claude-code, codex, cursor, or none (a person's task)
+  string harness = 6;                       // runs: claude, codex, grok, or none (a person's task)
+                                            // harness gains agy, gemini and copilot as each ships (owner decision 819)
   string model = 7;                         // runs: an identifier <= 64 B, or empty
   repeated bytes tag_ids = 8;               // workers: keyed tag ids (§7.9)
 }

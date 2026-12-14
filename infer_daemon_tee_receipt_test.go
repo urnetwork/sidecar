@@ -38,7 +38,7 @@ type testDaemonTeeReceiptChecker struct {
 }
 
 // Keeps the exact verifier input on the call that the real router dispatches.
-func (self *testDaemonTeeReceiptChecker) check(_ context.Context, call *InferCall) error {
+func (self *testDaemonTeeReceiptChecker) check(_ context.Context, call *InferCall, _ bool) error {
 	call.Policy, call.Floor = self.policy, self.floor
 	return nil
 }

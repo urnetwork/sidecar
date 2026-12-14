@@ -227,6 +227,127 @@ func (self *mailGroupRemovalTestGkm) EnsureWritable(ctx context.Context, repoId 
 	return self.CurrentRepoKey(ctx, repoId)
 }
 
+// A conflict keeps the replacement's membership and the original's grant,
+// even when the replacement has no member for the removal to change.
+func TestMailReposGroupRemoveRefusesReplacementOnRetry(t *testing.T) {
+	for _, alreadyMember := range []bool{false, true} {
+		fixture := newMailGroupReplacementTest(t)
+		ctx := t.Context()
+		if err := fixture.repos.AddGroupMember(ctx, fixture.config, "team", fixture.memberId); err != nil {
+			t.Fatal(err)
+		}
+		var replacementMembers []Id
+		if alreadyMember {
+			replacementMembers = []Id{fixture.memberId}
+		}
+		versionCount := fixture.mailcfg.versionCount(fixture.path)
+		fixture.mailcfg.beforeWrite = func() { fixture.replace(t, replacementMembers) }
+		if err := fixture.repos.RemoveGroupMember(ctx, fixture.config, "team", fixture.memberId); !errors.Is(err, ErrMailConfigGroupChanged) {
+			t.Fatalf("group-rm retried on a replacement with existing member %t: %v", alreadyMember, err)
+		}
+		members, repoId, err := fixture.config.GroupMembers(ctx, "team")
+		if err != nil || repoId != fixture.replacementRepoId || !slices.Equal(members, replacementMembers) ||
+			fixture.mailcfg.versionCount(fixture.path) != versionCount+2 ||
+			fixture.world.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 0 ||
+			!mailRepoGrantStands(fixture.world.state().Repo(fixture.groupRepoId), fixture.memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+			t.Fatal("a refused removal changed the replacement or revoked the original grant")
+		}
+	}
+}
+
+// Mailcfg can retain the earlier group after an unauthorized removal.
+// A held record cannot authorize a new revoke, even on a membership no-op.
+func TestMailReposGroupRemoveRefusesAHeldRecord(t *testing.T) {
+	for _, stillManages := range []bool{true, false} {
+		fixture := newMailGroupReplacementTest(t)
+		ctx := t.Context()
+		// The record is already clear, leaving only the grant half of an
+		// interrupted removal.
+		if err := fixture.world.file(fixture.adminDeviceId, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+			RepoId: fixture.groupRepoId.Bytes(), Subject: fixture.memberId.Bytes(),
+			Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, repoId, err := fixture.config.GroupMembers(ctx, "team"); err != nil || repoId != fixture.groupRepoId {
+			t.Fatal("the original group was not read")
+		}
+		fixture.mailcfg.commit(fixture.path, evsTestId("unauthorized group record signer"), nil)
+		if !stillManages {
+			fixture.authority.own(fixture.groupRepoId)
+		}
+		if err := fixture.repos.RemoveGroupMember(ctx, fixture.config, "team", fixture.memberId); !errors.Is(err, ErrMailConfigGroupChanged) {
+			t.Fatalf("a held group record with ownership %t: %v", stillManages, err)
+		}
+		if fixture.mailcfg.writeCount != 0 || fixture.mailcfg.versionCount(fixture.path) != 2 ||
+			fixture.world.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 0 ||
+			!mailRepoGrantStands(fixture.world.state().Repo(fixture.groupRepoId), fixture.memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+			t.Fatal("a held group record produced a membership write or revocation")
+		}
+	}
+}
+
+// App-facing mail calls apply to a matching group and refuse a stale repo.
+func TestMailClientGroupWritesUseSelectedRepo(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	otherId, _ := world.repos.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.repos.rebuild()
+	world.client = world.newClient()
+	world.enable()
+	repo, err := world.client.CreateGroup(ctx, &MailCreateGroupArgs{LocalPart: "team", Confirmed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupRepoId := repo.RepoId()
+	world.configAuthority.own(groupRepoId, world.device)
+	path := testMailConfigAddressPath(t, "team@acme.root.example")
+	staleRepoId := evsTestId("stale group repo")
+	versionCount := world.configRepo.versionCount(path)
+	grantCount := world.repos.filedCount(bridge.SignedType_SIGNED_REPO_GRANT)
+	gates, runs := world.gate.counts()
+	for _, err := range []error{
+		world.client.AddGroupMemberForRepo(ctx, "team", staleRepoId, otherId),
+		world.client.RemoveGroupMemberForRepo(ctx, "team", staleRepoId, otherId),
+		world.client.DeleteGroupAddress(ctx, "team", staleRepoId, MailConfigActionArgs{}),
+	} {
+		if !errors.Is(err, ErrMailConfigGroupChanged) {
+			t.Fatalf("a stale repo reached a group write: %v", err)
+		}
+	}
+	if err := world.client.AddGroupMemberForRepo(ctx, "team", Id{}, otherId); !errors.Is(err, ErrMailReposInvalid) {
+		t.Fatalf("an add with an empty expected repo: %v", err)
+	}
+	if err := world.client.RemoveGroupMemberForRepo(ctx, "team", Id{}, otherId); !errors.Is(err, ErrMailReposInvalid) {
+		t.Fatalf("a removal with an empty expected repo: %v", err)
+	}
+	if err := world.client.DeleteGroupAddress(ctx, "team", Id{}, MailConfigActionArgs{}); !errors.Is(err, ErrMailConfigInvalid) {
+		t.Fatalf("a delete with an empty expected repo: %v", err)
+	}
+	if afterGates, afterRuns := world.gate.counts(); afterGates != gates || afterRuns != runs ||
+		world.configRepo.versionCount(path) != versionCount ||
+		world.repos.filedCount(bridge.SignedType_SIGNED_REPO_GRANT) != grantCount ||
+		world.repos.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 0 {
+		t.Fatal("a mismatched group write reached the gate, store or access log")
+	}
+	if err := world.client.AddGroupMemberForRepo(ctx, "team", groupRepoId, otherId); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.client.RemoveGroupMemberForRepo(ctx, "team", groupRepoId, otherId); err != nil {
+		t.Fatal(err)
+	}
+	if world.repos.filedCount(bridge.SignedType_SIGNED_REPO_GRANT) != grantCount+1 ||
+		world.repos.filedCount(bridge.SignedType_SIGNED_REPO_REVOKE) != 1 {
+		t.Fatal("the selected group's add and removal did not file both statements")
+	}
+	if err := world.client.DeleteGroupAddress(ctx, "team", groupRepoId, MailConfigActionArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	if groups, err := world.client.Groups(ctx); err != nil || len(groups) != 0 || !mailRepoStands(world.repos.state().Repo(groupRepoId)) {
+		t.Fatal("group deletion did not retire only its address")
+	}
+}
+
 // Groups lists a group with its members, its repo and that this device manages it; People lists every member with
 // its role, the one this device is, and the addresses delivering to its mailbox; RemoveGroupMember through the client
 // takes the member out of the record and its grant away.

@@ -52,7 +52,7 @@ func newIslandAuthorityTestFixture(t *testing.T, wrongGenesis bool) *islandAutho
 	const bindType = bridge.SignedType_SIGNED_RECOVERY_BIND
 	header := net.header()
 	body := &protocol.RecoveryBindBody{
-		Ed25519PublicKey: keys.Ed25519PublicKey(), XwingPublicKey: keys.XwingPublicKey(), GenesisSig: sig,
+		SigningPublicKey: keys.SigningPublicKey(), XwingPublicKey: keys.XwingPublicKey(), GenesisSig: sig,
 	}
 	// The injected reader keeps the test history byte-stable. Production seals draw fresh nonce bytes.
 	sealed, err := SealConfigBody(key, NewConfigSealContext(bindType, header), body, bytes.NewReader(bindingGenesis[:]))
@@ -60,7 +60,7 @@ func newIslandAuthorityTestFixture(t *testing.T, wrongGenesis bool) *islandAutho
 		t.Fatal("the fixture could not seal its binding")
 	}
 	net.mustPost(net.owner, bindType, &protocol.RecoveryBind{
-		Header: header, MemberId: net.ownerMemberId.Bytes(), Ed25519PublicKeySha256: keys.KeySha256(), SealedBody: sealed,
+		Header: header, MemberId: net.ownerMemberId.Bytes(), SigningKeySha256: keys.KeySha256(), SealedBody: sealed,
 	})
 	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
 	if err != nil {

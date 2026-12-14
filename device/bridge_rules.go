@@ -11,7 +11,7 @@
 package device
 
 import (
-	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -29,10 +29,15 @@ var ErrBridgeRulesMalformed = errors.New("bridge rules malformed")
 
 // The lengths ids, rule ids and keys take in the rules (§5, §17.8, §8.8).
 const (
-	bridgeRuleIdByteCount       = 16
-	bridgeRuleRuleIdByteCount   = 32
-	bridgeRuleGrantIdByteCount  = 32
-	bridgeRuleIdentityByteCount = 32
+	bridgeRuleIdByteCount      = 16
+	bridgeRuleRuleIdByteCount  = 32
+	bridgeRuleGrantIdByteCount = 32
+	// a link pins its target's identity key by its hash (D-TEAM-44), and for an app host its device client's Ed25519
+	// ClientKey whole
+	bridgeRuleIdentityByteCount  = bridge.SigningKeyHashSize
+	bridgeRuleClientKeyByteCount = ed25519.PublicKeySize
+	// §17.9: a share's pinned ShareKey is a double signing key (§6.9; owner decision 821)
+	bridgeRuleShareKeyByteCount = bridge.SigningPublicKeySize
 	// §17.4: one IPv4 /16 per network
 	bridgeBlockLength = 16
 	// §17.4: a block's <block>.0.0/24 holds its services
@@ -215,7 +220,11 @@ func checkBridgeRules(rules *bridge.BridgeRules) error {
 	if err != nil {
 		return err
 	}
-	return checkBridgeRulesShares(rules)
+	err = checkBridgeRulesShares(rules)
+	if err != nil {
+		return err
+	}
+	return checkBridgeRulesComputeExits(rules)
 }
 
 // A malformed-rules error at a row.
@@ -322,12 +331,12 @@ func checkBridgeRuleLink(row string, link *bridge.BridgeRuleLink) error {
 	checks := []error{
 		checkBridgeRuleId(row, "target_client_id", link.GetTargetClientId(), bridgeRuleIdByteCount, false),
 		checkBridgeRuleId(row, "target_sidecar_id", link.GetTargetSidecarId(), bridgeRuleIdByteCount, false),
-		checkBridgeRuleId(row, "target_identity_public_key", link.GetTargetIdentityPublicKey(), bridgeRuleIdentityByteCount, false),
+		checkBridgeRuleId(row, "target_identity_key_sha256", link.GetTargetIdentityKeySha256(), bridgeRuleIdentityByteCount, false),
 		checkBridgeRuleId(row, "target_member_id", link.GetTargetMemberId(), bridgeRuleIdByteCount, true),
 		checkBridgeRuleId(row, "rule_id", link.GetRuleId(), bridgeRuleRuleIdByteCount, true),
 		checkBridgeRuleId(row, "share_id", link.GetShareId(), bridgeRuleIdByteCount, true),
 		checkBridgeRuleId(row, "target_network_id", link.GetTargetNetworkId(), bridgeRuleIdByteCount, true),
-		checkBridgeRuleId(row, "target_client_public_key", link.GetTargetClientPublicKey(), bridgeRuleIdentityByteCount, true),
+		checkBridgeRuleId(row, "target_client_public_key", link.GetTargetClientPublicKey(), bridgeRuleClientKeyByteCount, true),
 	}
 	for _, err := range checks {
 		if err != nil {
@@ -335,8 +344,9 @@ func checkBridgeRuleLink(row string, link *bridge.BridgeRuleLink) error {
 		}
 	}
 	if clientKey := link.GetTargetClientPublicKey(); 0 < len(clientKey) {
-		// a client key is never the identity key (§5.5), and all zero would read as no pin
-		if bytes.Equal(clientKey, link.GetTargetIdentityPublicKey()) || !bridgeRuleNonZero(clientKey) {
+		// all zero would read as no pin; that it is not the identity key's Ed25519 half (§5.5) the compiler checks,
+		// which holds the key the rules pin by hash
+		if !bridgeRuleNonZero(clientKey) {
 			return bridgeRulesFault(row, "a target_client_public_key that pins no client key")
 		}
 	}
@@ -621,8 +631,8 @@ func checkBridgeRulesSubjects(rules *bridge.BridgeRules) error {
 	return nil
 }
 
-// A subject's rows of reach: dial and exit rows with no prefix, route rows with one, each as checkBridgeRuleReach has
-// it.
+// A subject's rows of reach: dial, exit and listener rows with no prefix, route rows with one, each as
+// checkBridgeRuleReach has it.
 func checkBridgeRuleSubjectReach(row string, subject *bridge.BridgeRuleSubject) error {
 	reachRows := []struct {
 		name     string
@@ -632,6 +642,7 @@ func checkBridgeRuleSubjectReach(row string, subject *bridge.BridgeRuleSubject) 
 		{name: "dial", rows: subject.GetDial()},
 		{name: "route", rows: subject.GetRoute(), routeRow: true},
 		{name: "exit", rows: subject.GetExit()},
+		{name: "listener", rows: subject.GetListener()},
 	}
 	for _, reachRow := range reachRows {
 		for j, reach := range reachRow.rows {
@@ -659,6 +670,7 @@ func checkBridgeRulesUntagged(rules *bridge.BridgeRules) error {
 		{name: "sidecar_id", set: 0 < len(untagged.GetSidecarId())},
 		{name: "member_id", set: 0 < len(untagged.GetMemberId())},
 		{name: "client_ids", set: 0 < len(untagged.GetClientIds())},
+		{name: "addresses", set: 0 < len(untagged.GetAddresses())},
 	}
 	for _, id := range ids {
 		if id.set {
@@ -705,7 +717,7 @@ func bridgeRuleNonZero(value []byte) bool {
 }
 
 // The shares this host serves (§17.9; BridgeRules.shares): each once by its id, naming its accepting network, its
-// pinned ShareKey and its grant, with an expiry of 0 for none, and at least one target. Each target once by its index:
+// pinned ShareKey hash and its grant, with an expiry of 0 for none, and at least one target. Each target once by its index:
 // an alias of 17 to 32 bits, aligned, inside the upper /17 and, as a /32, at neither a .0 nor a .255, overlapping no
 // other alias of the share; T_i an IPv4 prefix of the alias's length; and every protocol, or TCP or UDP with ports.
 func checkBridgeRulesShares(rules *bridge.BridgeRules) error {
@@ -715,7 +727,7 @@ func checkBridgeRulesShares(rules *bridge.BridgeRules) error {
 		checks := []error{
 			checkBridgeRuleId(row, "share_id", share.GetShareId(), bridgeRuleIdByteCount, false),
 			checkBridgeRuleId(row, "accepting_network_id", share.GetAcceptingNetworkId(), bridgeRuleIdByteCount, false),
-			checkBridgeRuleId(row, "share_public_key", share.GetSharePublicKey(), bridgeRuleIdentityByteCount, false),
+			checkBridgeRuleId(row, "share_key_sha256", share.GetShareKeySha256(), bridge.SigningKeyHashSize, false),
 			checkBridgeRuleId(row, "grant_id", share.GetGrantId(), bridgeRuleGrantIdByteCount, false),
 		}
 		for _, err := range checks {

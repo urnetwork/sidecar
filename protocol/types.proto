@@ -40,6 +40,8 @@ enum MessageType {
   // 0x19 §17: bridge rules ride the config repo (owner decision 5); listeners' live ask is DESIGN-COMPUTE's
   LISTENERS = 0x1901; LISTENERS_RESULT = 0x1902; // DESIGN-COMPUTE §26.8; peer RPC on the control class too
                                               // (Appendix D's §6.11 row); reserved for LSTN by CARCH-M11-05
+  EXIT_ADDRESSES = 0x1903; EXIT_ADDRESSES_RESULT = 0x1904; // DESIGN-COMPUTE §22.4; peer RPC on a data-class contract
+                                              // only, a device asking the exit its egress window reached (QD-1467)
   CORE_HINT = 0x1A01;                         // §5; push core
   DNS_ZONE_CHANGED = 0x1B01;                  // §12; push dns
   DNS_SD_WATCH = 0x1B02; DNS_SD_WATCH_RESULT = 0x1B03; // §12.9.1, §17.7.1; peer RPC on a data-class contract only

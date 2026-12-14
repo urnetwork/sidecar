@@ -14,6 +14,8 @@ package model
 
 import (
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One credit, a US dollar, in nano-USD (D-BAL-2): a unit, not a limit.
@@ -187,13 +189,18 @@ type ComputeLedgerSettings struct {
 	PromoLapseInterval time.Duration
 	RollupDayOffset    time.Duration
 
-	// §9.7's exposure rule: a network's open direct calls may leave it at most $5 below its floor, and their
-	// shortfalls at most $5.
+	// §9.7's exposure rule, the network's exposure: its open direct calls may leave it at most $5 below its floor, and
+	// their shortfalls, how far past their budget reservations they may run, at most $5, an overrun its network is
+	// charged (Q-BAL-16 by the owner, QD-1678).
 	DirectExposureNanoUsd int64
-	// §14.7: absorbed direct-call charges past $50 in a day across networks page.
-	AbsorbedPageDayNanoUsd int64
-	// §9.11: a second direct-call mismatch within 30 days refuses a network's direct calls.
+	// §9.11: a second direct-call mismatch within 30 days refuses a network's direct calls. Must be positive.
 	DirectMismatchWindow time.Duration
+	// compute-1's ttl for a direct-call mismatch (QD-1476): 400 days, as disputes, so a review finds it well past the
+	// window; compute_rollup_day deletes it after, and with its network before. Longer than DirectMismatchWindow.
+	DirectMismatchRetention time.Duration
+	// The longest reference an operator's review of a direct-call mismatch keeps, a ticket's id, in bytes: 256, as
+	// a provider reference. A reading: §9.11 names a review and no figure (BAL-M12-21).
+	DirectMismatchReviewRefMaxByteCount int
 
 	// §9.9's floor: the smaller of $5 and FloorEnclaveTime (an hour) of the network's running enclaves' rates.
 	FloorMaxNanoUsd  int64
@@ -267,8 +274,15 @@ type ComputeLedgerSettings struct {
 	// names no figure.
 	BudgetRaiseDecisionMaxCount int
 
-	// §9.13's spend view: today so far and the 6 UTC days before it.
+	// The spend view's window for callers that omit the days parameter, including today so far. The established
+	// default is seven UTC days.
 	SpendDayCount int
+	// The explicit request limit in UTC days. Zero uses the larger of 30 days (Q-UI-13) and the configured
+	// legacy window. A positive value caps explicit requests, while an omitted day count uses SpendDayCount.
+	SpendMaxDayCount int
+	// The compact JSON byte limit for the explicit default window grouped by member. A positive value
+	// can tighten the protocol default. A nonpositive value uses that default.
+	SpendMemberAnswerMaxByteCount int64
 	// §14.3's charges route: 100 rows a page, the device's ChargesPageRowCount.
 	ChargesPageRowCount int
 	// The most rows a charges, statement or spend answer holds: 10,000, the device's AnswerMaxRowCount, past which
@@ -276,8 +290,26 @@ type ComputeLedgerSettings struct {
 	AnswerMaxRowCount int
 }
 
+// The most UTC days an explicit spend request can ask for.
+func (self *ComputeLedgerSettings) SpendRequestMaxDayCount() int {
+	if self.SpendMaxDayCount == 0 {
+		return max(protocol.DefaultComputeSpendSettings().DayCount, self.SpendDayCount)
+	}
+	return self.SpendMaxDayCount
+}
+
+// The maximum response size for the explicit default window grouped by member.
+func (self *ComputeLedgerSettings) SpendMemberAnswerByteLimit() int64 {
+	limit := protocol.DefaultComputeSpendSettings().MemberAnswerMaxByteCount
+	if self.SpendMemberAnswerMaxByteCount > 0 {
+		return min(self.SpendMemberAnswerMaxByteCount, limit)
+	}
+	return limit
+}
+
 // The ledger's defaults, the only place one is set.
 func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
+	spend := protocol.DefaultComputeSpendSettings()
 	usd := func(dollars int64) int64 {
 		return dollars * ComputeCreditNanoUsd
 	}
@@ -365,9 +397,11 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		PromoLapseInterval:     1 * time.Hour,
 		RollupDayOffset:        2 * time.Hour,
 
-		DirectExposureNanoUsd:  usd(5),
-		AbsorbedPageDayNanoUsd: usd(50),
-		DirectMismatchWindow:   30 * day,
+		DirectExposureNanoUsd:   usd(5),
+		DirectMismatchWindow:    30 * day,
+		DirectMismatchRetention: 400 * day,
+
+		DirectMismatchReviewRefMaxByteCount: 256,
 
 		FloorMaxNanoUsd:   usd(5),
 		FloorEnclaveTime:  1 * time.Hour,
@@ -408,8 +442,9 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 
 		BudgetRaiseDecisionMaxCount: 16,
 
-		SpendDayCount:       7,
-		ChargesPageRowCount: 100,
-		AnswerMaxRowCount:   10_000,
+		SpendDayCount:                 spend.LegacyDayCount,
+		SpendMemberAnswerMaxByteCount: spend.MemberAnswerMaxByteCount,
+		ChargesPageRowCount:           100,
+		AnswerMaxRowCount:             10_000,
 	}
 }

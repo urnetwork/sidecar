@@ -82,6 +82,9 @@ const (
 	MessageType_LISTENERS        MessageType = 6401
 	MessageType_LISTENERS_RESULT MessageType = 6402 // DESIGN-COMPUTE §26.8; peer RPC on the control class too
 	// (Appendix D's §6.11 row); reserved for LSTN by CARCH-M11-05
+	MessageType_EXIT_ADDRESSES        MessageType = 6403
+	MessageType_EXIT_ADDRESSES_RESULT MessageType = 6404 // DESIGN-COMPUTE §22.4; peer RPC on a data-class contract
+	// only, a device asking the exit its egress window reached (QD-1467)
 	MessageType_CORE_HINT           MessageType = 6657 // §5; push core
 	MessageType_DNS_ZONE_CHANGED    MessageType = 6913 // §12; push dns
 	MessageType_DNS_SD_WATCH        MessageType = 6914
@@ -138,6 +141,8 @@ var (
 		6145: "SUPPORT_HINT",
 		6401: "LISTENERS",
 		6402: "LISTENERS_RESULT",
+		6403: "EXIT_ADDRESSES",
+		6404: "EXIT_ADDRESSES_RESULT",
 		6657: "CORE_HINT",
 		6913: "DNS_ZONE_CHANGED",
 		6914: "DNS_SD_WATCH",
@@ -191,6 +196,8 @@ var (
 		"SUPPORT_HINT":             6145,
 		"LISTENERS":                6401,
 		"LISTENERS_RESULT":         6402,
+		"EXIT_ADDRESSES":           6403,
+		"EXIT_ADDRESSES_RESULT":    6404,
 		"CORE_HINT":                6657,
 		"DNS_ZONE_CHANGED":         6913,
 		"DNS_SD_WATCH":             6914,
@@ -229,7 +236,7 @@ var File_protocol_types_proto protoreflect.FileDescriptor
 
 const file_protocol_types_proto_rawDesc = "" +
 	"\n" +
-	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\x9f\b\n" +
+	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\xd0\b\n" +
 	"\vMessageType\x12\x15\n" +
 	"\x11MESSAGE_TYPE_NONE\x10\x00\x12\t\n" +
 	"\x05HELLO\x10\x01\x12\x10\n" +
@@ -282,7 +289,9 @@ const file_protocol_types_proto_rawDesc = "" +
 	"\tMAIL_HINT\x10\x82.\x12\x11\n" +
 	"\fSUPPORT_HINT\x10\x810\x12\x0e\n" +
 	"\tLISTENERS\x10\x812\x12\x15\n" +
-	"\x10LISTENERS_RESULT\x10\x822\x12\x0e\n" +
+	"\x10LISTENERS_RESULT\x10\x822\x12\x13\n" +
+	"\x0eEXIT_ADDRESSES\x10\x832\x12\x1a\n" +
+	"\x15EXIT_ADDRESSES_RESULT\x10\x842\x12\x0e\n" +
 	"\tCORE_HINT\x10\x814\x12\x15\n" +
 	"\x10DNS_ZONE_CHANGED\x10\x816\x12\x11\n" +
 	"\fDNS_SD_WATCH\x10\x826\x12\x18\n" +

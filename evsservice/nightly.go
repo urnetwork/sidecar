@@ -51,9 +51,6 @@ import (
 // The job's name in taskworker's registry.
 const EvsNightlyTaskName = "evs.nightly"
 
-// §11.13's floor, which no setting passes: a container no entry names goes only once it is 25 h old.
-const evsNightlyMinUnnamedContainerAge = 25 * time.Hour
-
 // Settings a run cannot work with.
 var ErrNightlyPassSettings = errors.New("evs nightly pass settings invalid")
 
@@ -79,8 +76,11 @@ type NightlyPassSettings struct {
 	// (§11.13's cost row).
 	HeadWindowAge time.Duration
 	// A container no pidx/ entry names is deleted once it is this old by its LastModified: 25 h, and never less
-	// (§11.13's resume row).
+	// than UnnamedContainerMinAge (§11.13's resume row).
 	UnnamedContainerAge time.Duration
+	// The least UnnamedContainerAge that Validate takes: §11.13's floor, 25 h, which deleting sooner would break, so
+	// changing it is a change of the design's rule.
+	UnnamedContainerMinAge time.Duration
 	// How long the closing job waits before it asks again while a shard of its night has not reported: 10 min, so a
 	// night's count lands within minutes of its last shard. The start's first ask waits as long.
 	NightlyCloseRetryInterval time.Duration
@@ -89,8 +89,11 @@ type NightlyPassSettings struct {
 	// Networks one read of the count store gives the closing job's zero writes. Must be positive.
 	NightlyCloseZeroPageSize int
 	// How long a night's sums live in Redis from the night's first write, and how old a night may be before its
-	// closing job gives it up: 48 h, §2.8's ttl for {evsn_}, which no setting passes.
+	// closing job gives it up: 48 h, and never more than NightlySumsMaxTtl.
 	NightlySumsTtl time.Duration
+	// The most NightlySumsTtl that Validate takes: §2.8's published ttl for {evsn_}, 48 h, so changing it is a change
+	// of what the metadata list publishes (I-18).
+	NightlySumsMaxTtl time.Duration
 }
 
 // One job a cluster until a cluster's repos need more (§11.13's cost row: one LIST per repo prefix a night).
@@ -102,27 +105,29 @@ func DefaultNightlyPassSettings() *NightlyPassSettings {
 		RunRepoCount:              100000,
 		ListLimit:                 1000,
 		HeadWindowAge:             26 * time.Hour,
-		UnnamedContainerAge:       evsNightlyMinUnnamedContainerAge,
+		UnnamedContainerAge:       25 * time.Hour,
+		UnnamedContainerMinAge:    25 * time.Hour,
 		NightlyCloseRetryInterval: 10 * time.Minute,
 		NightlyCloseMaxTime:       1 * time.Hour,
 		NightlyCloseZeroPageSize:  1000,
-		NightlySumsTtl:            evsNightlySumsMaxTtl,
+		NightlySumsTtl:            48 * time.Hour,
+		NightlySumsMaxTtl:         48 * time.Hour,
 	}
 }
 
 // ErrNightlyPassSettings for a value a run cannot work with.
 func (self *NightlyPassSettings) Validate() error {
 	switch {
-	case self.UnnamedContainerAge < evsNightlyMinUnnamedContainerAge:
-		return fmt.Errorf("%w: an unnamed container age of %s, under §11.13's %s", ErrNightlyPassSettings, self.UnnamedContainerAge, evsNightlyMinUnnamedContainerAge)
+	case self.UnnamedContainerMinAge <= 0 || self.UnnamedContainerAge < self.UnnamedContainerMinAge:
+		return fmt.Errorf("%w: an unnamed container age of %s, under §11.13's %s", ErrNightlyPassSettings, self.UnnamedContainerAge, self.UnnamedContainerMinAge)
 	case self.RunInterval <= 0 || self.RunMaxTime <= 0 || self.HeadWindowAge <= 0:
 		return fmt.Errorf("%w: an interval, run time or head age that is not positive", ErrNightlyPassSettings)
 	case self.ShardHexDigitCount < 0 || 2 < self.ShardHexDigitCount:
 		return fmt.Errorf("%w: %d shard digits", ErrNightlyPassSettings, self.ShardHexDigitCount)
 	case self.RunRepoCount <= 0 || self.ListLimit <= 0:
 		return fmt.Errorf("%w: a bound that is not positive", ErrNightlyPassSettings)
-	case self.NightlySumsTtl <= 0 || evsNightlySumsMaxTtl < self.NightlySumsTtl:
-		return fmt.Errorf("%w: a sums ttl of %s, outside §2.8's %s", ErrNightlyPassSettings, self.NightlySumsTtl, evsNightlySumsMaxTtl)
+	case self.NightlySumsTtl <= 0 || self.NightlySumsMaxTtl < self.NightlySumsTtl:
+		return fmt.Errorf("%w: a sums ttl of %s, outside §2.8's %s", ErrNightlyPassSettings, self.NightlySumsTtl, self.NightlySumsMaxTtl)
 	case self.NightlyCloseRetryInterval <= 0 || self.NightlyCloseMaxTime <= 0 || self.NightlyCloseZeroPageSize <= 0:
 		return fmt.Errorf("%w: a closing job's interval, run time or page that is not positive", ErrNightlyPassSettings)
 	}
@@ -547,6 +552,7 @@ func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluste
 		result.Orphans.HeldCount += orphans.HeldCount
 		result.Orphans.FailedCount += orphans.FailedCount
 		result.Orphans.MapPartDeletedCount += orphans.MapPartDeletedCount
+		result.Orphans.MigrationMapObjectDeletedCount += orphans.MigrationMapObjectDeletedCount
 		result.Orphans.More = result.Orphans.More || orphans.More
 		if orphans.Skipped != "" {
 			result.OrphanSkippedRepoCount += 1

@@ -1,9 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
-// A device's ask for its entries, and the keeper that answers asks (DESIGN-COMPUTE §25.6's row, Q-CONN-15; CONN-M13-01).
-// A device that holds no entry of a value its platform uses, a new device or one whose entry names a ReaderKey it no
-// longer keeps, cannot open the value, and no one but a device that holds it can seal it one, since the platform is
-// each device's own word and SidecarRow names none. So it asks (a read_only device, which writes nothing, cannot):
+// A device's ask for its entries, and the keeper that answers asks (DESIGN-COMPUTE §25.6's row, Q-CONN-15, as the owner's
+// simplification QD-1659 amends it: every value is held by every consented device of its owner; CONN-M13-01). A device
+// that holds no entry of a value its member's record holds, a new device or one whose entry names a ReaderKey it no
+// longer keeps, cannot open the value, and no one but a device that holds it can seal it one. So it asks (a read_only
+// device, which writes nothing, cannot):
 //
 //	seal_asks/<sidecar id, 32 hex>.json   DeviceSealAsk v1 {format, sidecar_id, platform, reader_key_sha256,
 //	                                      asked_at_ms}, one file a device, versionless where the network's format 2
@@ -11,8 +12,7 @@
 //
 // An ask is its device's own word only where the push that wrote it is that device's: the verified head names the
 // sidecar that signed it, and an ask another device wrote in its name is never answered but removed, the device it
-// names writing its own over it where it still needs an entry. So no device asks for another, and only a device the
-// owner consented to can claim a platform, its own.
+// names writing its own over it where it still needs an entry. So no device asks for another.
 //
 // DeviceSealKeeper runs on every member device, at each sync (DeviceSealSettings.SyncInterval) and when poked. Its syncs
 // fall due on SyncInterval's grid from its start, each wait set for its instant (ClockAfterAt) rather than for an
@@ -24,16 +24,16 @@
 // connection's connection.json, a calendar link's link.json), for each DeviceSealedSecret the record holds:
 //
 //   - drops the entries of devices no longer consented for the owner, a revoked device's, a withdrawn consent's and
-//     a stopped enclave incarnation's, which open for no one of the member's; and this device's own where its
-//     platform is not the value's or the key it names is erased. No entry of a consented device is dropped for its
-//     age: its device keeps the key's private half while the entry is sealed to it (below);
+//     a stopped enclave incarnation's, which open for no one of the member's; and this device's own where the key it
+//     names is erased. No entry of a consented device is dropped for its age: its device keeps the key's private half
+//     while the entry is sealed to it (below);
 //   - where this device holds an entry: re-seals it to its newest ReaderKey when it is sealed to an older one, and
-//     seals one for each consented asker of a platform the value serves, to the ReaderKey gkm serves for the asker,
-//     checked against its admitted identity key, never to a device the owner has not consented, a Team's audit reader,
-//     a tagged sidecar or a device of another platform;
-//   - removes the asks it answered, those of devices no longer consented, those no value of the record serves, and
+//     seals one for each consented asker, whatever its platform, since a device holds every value though it uses only
+//     those its platform serves (QD-1659), to the ReaderKey gkm serves for the asker, checked against its admitted
+//     identity key, never to a device the owner has not consented, a Team's audit reader or a tagged sidecar;
+//   - removes the asks it answered, those of devices no longer consented, those of a record that holds no value, and
 //     those another device wrote in an asker's name;
-//   - where this device holds no entry that opens of a value its platform uses, writes its own ask, naming its newest
+//   - where this device holds no entry that opens of a value of the record, writes its own ask, naming its newest
 //     ReaderKey, and removes it once answered.
 //
 // All of a repo's changes go in one push, each path held to the version this sync read (EvsPathWrite.IfVersion, an
@@ -251,9 +251,9 @@ type DeviceSealRepoSync struct {
 	Sealed []Id
 	// This device's own entries re-sealed to its newest ReaderKey.
 	Resealed int
-	// Entries dropped: of devices no longer consented, and this device's own of another platform or on a key it erased.
+	// Entries dropped: of devices no longer consented, and this device's own on a key it erased.
 	Dropped int
-	// Asks removed: answered, of a device no longer consented, that no value of the record serves, written by another
+	// Asks removed: answered, of a device no longer consented, of a record that holds no value, written by another
 	// device than the one each names, or this device's own once it needs none.
 	AsksRemoved int
 	// Whether this device wrote its own ask.
@@ -599,13 +599,13 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 	changed := false
 	dropped := 0
 
-	// drop what opens for none of the member's devices, and this device's own entries it cannot use; an entry of a
+	// drop what opens for none of the member's devices, and this device's own entries on a key it erased; an entry of a
 	// consented device stays whatever its age, its device holding the key's private half while it is sealed to it
 	for _, secret := range secrets {
 		for _, holder := range secret.Holders() {
 			drop := false
 			if holder == me.SidecarId {
-				drop = !secret.Platform.Serves(me.Platform) || !deviceSealKeeps(keys, secret.Entry(holder).ReaderKeySha256)
+				drop = !deviceSealKeeps(keys, secret.Entry(holder).ReaderKeySha256)
 			} else {
 				held, err := consented(holder)
 				if err != nil {
@@ -619,10 +619,9 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 	}
 
-	// the asks this keeper may answer: each its device's own word, of a consented device, with a value its platform
-	// takes that holds no entry for it sealed to the key it named; this device's own file, whoever wrote it, apart
+	// the asks this keeper may answer: each its device's own word, of a consented device, with a value that holds no
+	// entry for it sealed to the key it named; this device's own file, whoever wrote it, apart
 	var ownAsk *deviceSealAskRead
-	asksBySidecar := map[Id]*deviceSealAskRead{}
 	askerIds := []Id{}
 	for _, read := range asks {
 		if read.ask.SidecarId == me.SidecarId {
@@ -633,7 +632,6 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			// another device's push in this one's name: removed below, never answered
 			continue
 		}
-		asksBySidecar[read.ask.SidecarId] = read
 		held, err := consented(read.ask.SidecarId)
 		if err != nil {
 			return result, err
@@ -643,7 +641,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 		if slices.ContainsFunc(secrets, func(secret *DeviceSealedSecret) bool {
 			entry := secret.Entry(read.ask.SidecarId)
-			return secret.Platform.Serves(read.ask.Platform) && (entry == nil || entry.ReaderKeySha256 != read.ask.ReaderKeySha256)
+			return entry == nil || entry.ReaderKeySha256 != read.ask.ReaderKeySha256
 		}) {
 			askerIds = append(askerIds, read.ask.SidecarId)
 		}
@@ -657,7 +655,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 	}
 
-	// re-seal this device's own entries to its newest key, and seal one for each asker the value serves
+	// re-seal this device's own entries to its newest key, and seal one for each asker
 	for _, secret := range secrets {
 		own := secret.Entry(me.SidecarId)
 		if own == nil {
@@ -668,8 +666,7 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		for _, askerId := range askerIds {
 			readerKey := recipients[askerId]
 			entry := secret.Entry(askerId)
-			if readerKey != nil && secret.Platform.Serves(asksBySidecar[askerId].ask.Platform) &&
-				(entry == nil || entry.ReaderKeySha256 != hex.EncodeToString(readerKey.KeySha256)) {
+			if readerKey != nil && (entry == nil || entry.ReaderKeySha256 != hex.EncodeToString(readerKey.KeySha256)) {
 				toSeal = append(toSeal, askerId)
 			}
 		}
@@ -720,14 +717,14 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		}
 	}
 
-	// whether this device still lacks an entry that opens of a value its platform uses
+	// whether this device still lacks an entry that opens of a value of the record
 	needsEntry := slices.ContainsFunc(secrets, func(secret *DeviceSealedSecret) bool {
 		entry := secret.Entry(me.SidecarId)
-		return secret.Platform.Serves(me.Platform) && (entry == nil || !deviceSealKeeps(keys, entry.ReaderKeySha256))
+		return entry == nil || !deviceSealKeeps(keys, entry.ReaderKeySha256)
 	})
 
 	// the asks of other devices to remove: written by another device than the one each names, answered, of a device
-	// no longer consented, or that no value of the record serves
+	// no longer consented, or of a record that holds no value
 	writes := []*deviceSealWrite{}
 	for _, read := range asks {
 		ask := read.ask
@@ -740,19 +737,14 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			if err != nil {
 				return result, err
 			}
-			served := false
 			answered := true
 			for _, secret := range secrets {
-				if !secret.Platform.Serves(ask.Platform) {
-					continue
-				}
-				served = true
 				entry := secret.Entry(ask.SidecarId)
 				readerKey := recipients[ask.SidecarId]
 				answered = answered && entry != nil && (entry.ReaderKeySha256 == ask.ReaderKeySha256 ||
 					readerKey != nil && entry.ReaderKeySha256 == hex.EncodeToString(readerKey.KeySha256))
 			}
-			remove = !held || !served || answered
+			remove = !held || len(secrets) == 0 || answered
 		}
 		if remove {
 			writes = append(writes, &deviceSealWrite{Path: read.path, Remove: true, IfVersion: read.version})
@@ -904,11 +896,13 @@ func (self *deviceSealSidecarStore) evs() (*EvsClient, error) {
 
 // See deviceSealStore.
 func (self *deviceSealSidecarStore) secretRepos(memberId Id) ([]Id, error) {
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil || follower.Client() == nil || follower.Client().State() == nil {
-		return nil, errors.New("device seal: no verified authorization state")
+	host := deviceSealSidecarHost{sidecar: self.sidecar}
+	state, err := host.state()
+	if err != nil {
+		return nil, err
 	}
-	acl, err := follower.Client().State().Acl()
+	testHookBarrier("oauth_seal.repos.snapshot", memberId.String())
+	acl, err := state.Acl()
 	if err != nil {
 		return nil, err
 	}

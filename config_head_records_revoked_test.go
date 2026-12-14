@@ -31,7 +31,6 @@ package sidecar_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -94,8 +93,8 @@ func testRevokedSignerAdmit(world *testWriterWorld, signer testWriterDevice, dev
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: device.publicKey(),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	})); err != nil {
 		world.t.Fatalf("admitting %s: %v", device.sidecarId, err)
@@ -332,14 +331,14 @@ func (self *testRevokedSignerWriter) PublishConfigBase(ctx context.Context, base
 // A fold with the follower live, as the fold loop publishes one: the publish waits for the follower to apply the base it
 // landed, so a nil error is this device taking it. Bounded, so a base the follower does not take fails the test.
 func (self *testRevokedSignerWriter) fold() (*bridge.AuthPin, error) {
-	ctx, cancel := context.WithTimeout(self.world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	return self.writer.PublishBase(ctx, true)
 }
 
 // A head edit saved with the follower live, as ur admin settings saves one, its base published as fold's is.
 func (self *testRevokedSignerWriter) save(edit func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error)) (*bridge.AuthPin, error) {
-	ctx, cancel := context.WithTimeout(self.world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	return self.writer.SaveHead(ctx, edit)
 }
@@ -374,6 +373,11 @@ func (self *testRevokedSignerWriter) withheld(publish func(ctx context.Context) 
 type testRevokedSignerRetained struct {
 	reader *sidecartest.FakeApiConfigReader
 	from   uint64
+}
+
+// api's key look-up, as the reader it narrows answers it.
+func (self *testRevokedSignerRetained) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return self.reader.GetSigningKey(ctx, keyHash)
 }
 
 // api's read, less the entries below from.

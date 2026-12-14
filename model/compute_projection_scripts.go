@@ -7,7 +7,9 @@
 //	KEYS[1]  {cmp_<network_id>}, a hash: settled, unsettled (the open charges' sum), holds (the open holds' sum),
 //	         promo, floor, accrued (the running enclaves' time in their current interval, BAL-M14-01's), state,
 //	         version (a decimal string), rebuild (the mark: present while a rebuild is due), search_clause (the web
-//	         search clause's version the network accepted, BAL-M13-03's, compute_terms.go); per operation key,
+//	         search clause's version the network accepted, BAL-M13-03's, compute_terms.go); dx and ds, the open direct
+//	         calls' sums the exposure rule reads (BAL-M12-21, compute_hold_direct.go): dx each one's costliest worst
+//	         case past its hold, ds each one's shortfall, its costliest worst case past its reservation; per operation key,
 //	         h:<op> a hold, c:<op> an unsettled charge and x:<op> a finished operation's memo (v voided, s swept
 //	         unconfirmed, d dropped once booked), which expires after ProjectionMemoTtl; ur:<subject>:<budget>:<period>
 //	         the reservations of holds not yet confirmed; s:<subject> each subject with counters
@@ -19,9 +21,11 @@
 //	         (BAL-M12-16), today's and yesterday's, this month's and the last, kept BudgetCounterTtl past the last
 //	         write
 //
-// A hold field is state|kind|amount|reserve|time_ms|line count|subject|budget|period…: state u while unconfirmed,
-// c once its operation row committed. An unconfirmed hold's reservations sit in the projection's own ur: fields,
-// so a script drops one past its age with no other key; confirm moves them into the subjects' counters.
+// A hold field is state|kind|amount|reserve|time_ms|line count|subject|budget|period…, and a direct call's then
+// |costliest, its provider's costliest worst case: state u while unconfirmed, c once its operation row committed. An
+// unconfirmed hold's reservations sit in the projection's own ur: fields, so a script drops one past its age with no
+// other key; confirm moves them into the subjects' counters. Every release of a direct call's hold, whichever script
+// makes it, takes its exposure back out of dx and ds, so the sums hold the open direct calls alone.
 //
 // Numbers: Lua holds numbers as doubles, exact below 2^53, so every amount, cap and time here stays below it
 // (compute_projection.go refuses larger), sums move through HINCRBY, which Redis keeps in 64 bits, a number becomes
@@ -49,7 +53,9 @@ import (
 // call, less the unexpired promotional credit, which pays no search, §9.11) and interval (an enclave interval: down
 // to minus the floor, kept running in grace, refused once suspended); cmp_check_budgets bounds calls and searches,
 // never an enclave's running time (§16.4), and answers budget with the index, from 0, of the first line refused, so
-// the refusal names its budget and period (§6.6).
+// the refusal names its budget and period (§6.6); cmp_budget_room gives a line's room, before and after the open
+// reservations, which the direct path's reservation is cut to (compute_hold_direct.go). A direct call's hold carries
+// its costliest worst case, which cmp_take adds to dx and ds and every release takes back out (cmp_direct_add).
 const computeHoldPrelude = `
 local function cmp_int(value, what)
 	if type(value) ~= 'string' or 16 < #value or not string.match(value, '^%-?%d+$') then
@@ -145,7 +151,8 @@ end
 local function cmp_hold_parse(value)
 	local parts = cmp_split(value, '|')
 	local count = cmp_int(parts[6], 'a hold line count')
-	if #parts ~= 6 + 3 * count then
+	local direct = #parts == 7 + 3 * count
+	if #parts ~= 6 + 3 * count and not direct then
 		return error('compute: a malformed hold')
 	end
 	local hold = {
@@ -154,6 +161,9 @@ local function cmp_hold_parse(value)
 	}
 	for i = 0, count - 1 do
 		table.insert(hold.lines, {subject = parts[7 + 3 * i], budget = parts[8 + 3 * i], period = parts[9 + 3 * i]})
+	end
+	if direct then
+		hold.costliest = cmp_int(parts[#parts], 'a hold costliest worst case')
 	end
 	return hold
 end
@@ -165,7 +175,20 @@ local function cmp_hold_format(hold)
 		table.insert(parts, line.budget)
 		table.insert(parts, line.period)
 	end
+	if hold.costliest then
+		table.insert(parts, cmp_str(hold.costliest))
+	end
 	return table.concat(parts, '|')
+end
+
+-- a direct call's exposure in the projection's sums (BAL-M12-21's exposure rule): dx, its costliest worst case past its
+-- hold, and ds, its shortfall, its costliest worst case past its reservation; sign 1 as it is taken, -1 as it is
+-- released. A sum at or below zero is deleted, so it reads zero and never loosens the rule
+local function cmp_direct_add(hold, sign)
+	if hold.costliest then
+		cmp_add_or_delete(1, 'dx', sign * (hold.costliest - hold.amount))
+		cmp_add_or_delete(1, 'ds', sign * (hold.costliest - hold.reserve))
+	end
 end
 
 local function cmp_budget_index(subject)
@@ -202,6 +225,7 @@ end
 
 local function cmp_release_unconfirmed(hold)
 	cmp_add(1, 'holds', -hold.amount)
+	cmp_direct_add(hold, -1)
 	for _, line in ipairs(hold.lines) do
 		cmp_add_or_delete(1, 'ur:' .. line.subject .. ':' .. line.budget .. ':' .. line.period, -hold.reserve)
 	end
@@ -209,6 +233,7 @@ end
 
 local function cmp_release_confirmed(hold)
 	cmp_add(1, 'holds', -hold.amount)
+	cmp_direct_add(hold, -1)
 	for _, line in ipairs(hold.lines) do
 		cmp_add_or_delete(cmp_budget_index(line.subject), 'r:' .. line.budget .. ':' .. line.period, -hold.reserve)
 	end
@@ -279,24 +304,31 @@ local function cmp_check_balance(class, amount)
 	return nil
 end
 
+-- a line's room in its period: what its cap leaves past the charges, and past the charges and every open
+-- reservation, confirmed or not; a kind-21 raise lifts every budget of its subject for the period, never lowering one
+-- (BAL-M12-16)
+local function cmp_budget_room(line, periods)
+	local period = periods[line.letter]
+	local ki = cmp_budget_index(line.subject)
+	local charged = cmp_get(ki, 'c:' .. line.budget .. ':' .. period)
+	local reserved = cmp_get(ki, 'r:' .. line.budget .. ':' .. period) +
+		cmp_get(1, 'ur:' .. line.subject .. ':' .. line.budget .. ':' .. period)
+	local cap = line.cap
+	local raised = cmp_get(ki, 'k:' .. period)
+	if cap < raised then
+		cap = raised
+	end
+	return cap - charged, cap - charged - reserved
+end
+
 local function cmp_check_budgets(lines, reserve, periods)
 	local held = false
 	for i, line in ipairs(lines) do
-		local period = periods[line.letter]
-		local ki = cmp_budget_index(line.subject)
-		local charged = cmp_get(ki, 'c:' .. line.budget .. ':' .. period)
-		local reserved = cmp_get(ki, 'r:' .. line.budget .. ':' .. period) +
-			cmp_get(1, 'ur:' .. line.subject .. ':' .. line.budget .. ':' .. period)
-		-- a kind-21 raise lifts every budget of its subject for the period, never lowering one (BAL-M12-16)
-		local cap = line.cap
-		local raised = cmp_get(ki, 'k:' .. period)
-		if cap < raised then
-			cap = raised
-		end
-		if cap < charged + reserve then
+		local free, room = cmp_budget_room(line, periods)
+		if free < reserve then
 			return 'budget', i - 1
 		end
-		if cap < charged + reserved + reserve then
+		if room < reserve then
 			held = true
 		end
 	end
@@ -306,8 +338,9 @@ local function cmp_check_budgets(lines, reserve, periods)
 	return nil
 end
 
-local function cmp_take(op, kind, amount, reserve, lines, periods, now)
-	local hold = {state = 'u', kind = kind, amount = amount, reserve = reserve, time = now, lines = {}}
+-- costliest is a direct call's alone, nil for every other hold
+local function cmp_take(op, kind, amount, reserve, lines, periods, now, costliest)
+	local hold = {state = 'u', kind = kind, amount = amount, reserve = reserve, time = now, lines = {}, costliest = costliest}
 	for _, line in ipairs(lines) do
 		local period = periods[line.letter]
 		table.insert(hold.lines, {subject = line.subject, budget = line.budget, period = period})
@@ -316,6 +349,7 @@ local function cmp_take(op, kind, amount, reserve, lines, periods, now)
 	end
 	redis.call('HSET', KEYS[1], 'h:' .. op, cmp_hold_format(hold))
 	cmp_add(1, 'holds', amount)
+	cmp_direct_add(hold, 1)
 	redis.call('ZADD', KEYS[2], cmp_str(now), op)
 end
 
@@ -443,9 +477,11 @@ return {'confirmed'}
 	}
 
 	// Settlement's first script (§9.7): the hold becomes an unsettled charge of the outcome's amount, never above the
-	// hold for a kind held at its worst case, each counter moving from reservation to charge, capped at the
-	// reservation. With no hold, as after a sweep or a lost write, the charge is still counted, at the periods of its
-	// start, since its row committed.
+	// hold for a kind held at its worst case (cap 1), each counter moving from reservation to charge, capped at the
+	// reservation, which is that hold. A direct call (cap 0; BAL-M12-21) is charged the provider's whole charge, past its
+	// reservation where it runs over, and every counter takes the whole of it, the network paying the overrun past its
+	// budgets (Q-BAL-16 by the owner, QD-1678). With no hold, as after a sweep or a lost write, the charge is still
+	// counted, at the periods of its start, since its row committed.
 	//
 	// KEYS: the projection, the unconfirmed set, the counters of every subject the operation names.
 	// ARGV: op, kind, amount, cap at the hold (1 or 0), reserve, start ms, unconfirmed max age ms, memo ttl ms,
@@ -500,7 +536,7 @@ else
 	end
 end
 local counted = charged
-if reserve < counted then
+if ARGV[4] == '1' and reserve < counted then
 	counted = reserve
 end
 local ttl = cmp_int(ARGV[9], 'the counter ttl')
@@ -561,8 +597,9 @@ return {'void'}
 	}
 
 	// Settlement's last script (§9.7): for a booked batch, each operation's unsettled charge dropped, a hold it still
-	// held released with its charge counted, and settled, promo, floor and state set from the committed account only
-	// when the version passed is newer than the projection's.
+	// held released with its charge counted, capped at the hold's reservation but for a direct call's, which counts
+	// whole (QD-1678), and settled, promo, floor and state set from the committed account only when the version passed
+	// is newer than the projection's.
 	//
 	// KEYS: the projection, the unconfirmed set, the counters of every subject the batch's operations name.
 	// ARGV: version, settled, promo, floor, state, unconfirmed max age ms, memo ttl ms, counter ttl ms, the
@@ -605,7 +642,7 @@ for i = 0, count - 1 do
 		end
 		redis.call('HDEL', KEYS[1], 'h:' .. op)
 		local counted = amount
-		if hold.reserve < counted then
+		if not hold.costliest and hold.reserve < counted then
 			counted = hold.reserve
 		end
 		for _, line in ipairs(hold.lines) do
@@ -635,7 +672,8 @@ return {'dropped', cmp_str(dropped), applied}
 	// KEYS: the projection, the unconfirmed set, the counters of every subject the snapshot names or the projection
 	// listed.
 	// ARGV: version, settled, promo, floor, state, accrued, counter ttl ms, the hold count, then per hold its key,
-	// kind, amount, reserve, time ms and line count, then per line its subject, budget and period letter; the charge
+	// kind, amount, reserve, costliest worst case (a direct call's, which dx and ds take back; 0 for every other hold),
+	// time ms and line count, then per line its subject, budget and period letter; the charge
 	// count, then per charge its key, kind and amount; the counter count, then per counter its subject, budget,
 	// period (d:YYYYMMDD or m:YYYYMM) and charged amount; the raise count, then per raise in force its subject, period
 	// and raised cap (BAL-M12-16); then the web search clause's version accepted, 0 for none (BAL-M13-03).
@@ -660,11 +698,15 @@ for _ = 1, count do
 	local op = ARGV[at]
 	local hold = {
 		state = 'c', kind = ARGV[at + 1], amount = cmp_int(ARGV[at + 2], 'a hold amount'),
-		reserve = cmp_int(ARGV[at + 3], 'a hold reserve'), time = cmp_int(ARGV[at + 4], 'a hold time'), lines = {},
+		reserve = cmp_int(ARGV[at + 3], 'a hold reserve'), time = cmp_int(ARGV[at + 5], 'a hold time'), lines = {},
 	}
+	local costliest = cmp_int(ARGV[at + 4], 'a hold costliest worst case')
+	if 0 < costliest then
+		hold.costliest = costliest
+	end
 	local periods = cmp_periods(hold.time)
-	local lineCount = cmp_int(ARGV[at + 5], 'a hold line count')
-	at = at + 6
+	local lineCount = cmp_int(ARGV[at + 6], 'a hold line count')
+	at = at + 7
 	for _ = 1, lineCount do
 		local letter = ARGV[at + 2]
 		if letter ~= 'd' and letter ~= 'm' then
@@ -678,6 +720,7 @@ for _ = 1, count do
 	end
 	redis.call('HSET', KEYS[1], 'h:' .. op, cmp_hold_format(hold))
 	cmp_add(1, 'holds', hold.amount)
+	cmp_direct_add(hold, 1)
 end
 count = cmp_int(ARGV[at], 'the charge count')
 at = at + 1

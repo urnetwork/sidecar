@@ -9,7 +9,10 @@
 //	                (QD-1093), a config writer once the network's stands (QD-1108; aclNetworkMailcfgStands); vault,
 //	                mailbox and secret, and the agent_repos feature's agents and agent (DESIGN-COMPUTE §20.4): a
 //	                consented device of the owner, its member; directory: a config writer, once per network, and at
-//	                api alone the team tier (AclStatementNeedsTeamTier); config: none, since §7.9's bootstrap creates
+//	                api alone the team tier (AclStatementNeedsTeamTier); listeners, the listeners feature's
+//	                (DESIGN-COMPUTE §26.6): a config writer, once per network, deleted or not, in a personal network
+//	                as in a Team, only past the base that turns the feature on (configAclListenersFeature), which
+//	                lies past the config's first base; config: none, since §7.9's bootstrap creates
 //	                it (plan-ACL-small-readings #4). The inbox marker: group or admin on a general repo, admin a config
 //	                writer's once a network; team, the Team inbox (DESIGN-COMPUTE §20.4), a config writer's general
 //	                repo, one standing a network. label_mac, an agent repo's keyed label (QD-1434), on the agent kind
@@ -17,15 +20,18 @@
 //	                marker or label of the agent_repos feature only past the base that turns it on
 //	                (configAclAgentReposFeature)
 //	RepoAdmin       a repo admin or a config writer; in an owner-bound repo an add only by a consented device of its
-//	                owner, of a consented device of its owner (§15.7); never an add in the directory
+//	                owner, of a consented device of its owner (§15.7); never an add in the directory or the listeners
+//	                repo, whose admins their kinds fix
 //	RepoGrant       a repo admin or a config writer, in general, record, team_record and the network's mailcfg
-//	                only: never owner-bound (EvsShare there), the directory or the config
-//	RepoRevoke      a repo admin or a config writer, never in the directory or the config; in an owner-bound repo
+//	                only: never owner-bound (EvsShare there), the directory, the listeners repo or the config
+//	RepoRevoke      a repo admin or a config writer, never in the directory, the listeners repo or the config; in an
+//	                owner-bound repo
 //	                never of its owner or one of its owner's consented devices (plan-ACL-owner-bound-standing-revoke)
 //	RepoDelete      a repo admin; a RepoDelete{now} may follow one without now, nothing a RepoDelete{now}
 //	RepoRestore     a repo admin, of the newest RepoDelete without now, within 7 days of its entry
 //	RepoVersioning  a repo admin or a config writer, in an owner-bound repo a consented device of its owner; never
-//	                the directory or the config; format 1 folds the lock and skips its rules (D-PHASE-9)
+//	                the directory, the listeners repo, whose one file a writer keeps versionless, or the config;
+//	                format 1 folds the lock and skips its rules (D-PHASE-9)
 //	RepoPrefixRules a repo admin or a config writer, by RepoVersioning's test, only in a general repo that is not
 //	                deleted; sealed_rules 48 B and a positive multiple of 256 B, at most SealedMaxByteCount, read by
 //	                its length alone; fewer than SetMaxCount sets in the repo's rows (DESIGN-DETAILS 16.2.2). Code
@@ -34,7 +40,8 @@
 //	                default (acl_statement.go), and the rule stays here for their return
 //
 // A repo admin counts while it stands, and in an owner-bound repo while it is a consented device of the owner, in
-// the directory while it is consented, either way not read_only. The config takes no access-log statement: no rows
+// the directory while it is consented, either way not read_only. In the listeners repo the config writers alone are
+// its admins, each while consented, its RepoCreate's admin row counting only while its signer is one. The config takes no access-log statement: no rows
 // give it an admin and policy never widens its writers (D-ACL-13; acl-m2-02-state-readings #10). Statements on a
 // deleted repo are refused but for RepoRevoke, RepoAdmin's remove, RepoDelete{now} and RepoRestore.
 //
@@ -120,6 +127,18 @@ func configAclAgentReposFeature(state *ConfigState, statement *configStatement) 
 	return state.RequireAuthFeature(AuthFeatureAgentRepos, statement.n)
 }
 
+// §16.6's before rule for the listeners feature (DESIGN-COMPUTE §26.6): a RepoCreate of the listeners repo refused at a
+// position at or before the base that turns the feature on, alike by this reader and by one whose release predates the
+// value, which refuses it as a kind it does not know. Nil for every other statement. TEAM's configAclRules calls it
+// before the statement's own rule, on the state the entry lands on, as configAclAgentReposFeature.
+func configAclListenersFeature(state *ConfigState, statement *configStatement) error {
+	create, ok := statement.body.(*protocol.RepoCreate)
+	if !ok || statement.signedType != bridge.SignedType_SIGNED_REPO_CREATE || !aclRepoKindListeners(create.GetKind()) {
+		return nil
+	}
+	return state.RequireAuthFeature(AuthFeatureListeners, statement.n)
+}
+
 // The repo a statement names, refusing an id of the wrong size, the wildcard's zero form, a repo the rows do not
 // hold, and the config, which takes no access-log statement.
 func (self *AclState) statementRepo(repoIdBytes []byte) (*aclRepoState, error) {
@@ -147,6 +166,9 @@ func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarStat
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
 		return (repo.admins[signer.id] || signer.configWriter) && self.consentedSignerAt(signer, signer.memberId, position)
+	case aclRepoKindListeners(repo.kind):
+		// the config writers by its kind (DESIGN-COMPUTE §26.6), never a RepoAdmin row alone
+		return signer.configWriter && self.consentedSignerAt(signer, signer.memberId, position)
 	case repo.ownerBound():
 		return repo.admins[signer.id] && self.consentedSignerAt(signer, repo.ownerId, position)
 	case repo.kind == protocol.RepoKind_REPO_KIND_CONFIG:
@@ -376,6 +398,9 @@ func (self *AclState) checkRepoAdmin(statement *AclStatement, admin *protocol.Re
 		if repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
 			return nil, fmt.Errorf("%w: the directory takes no RepoAdmin add", ErrConfigRule)
 		}
+		if aclRepoKindListeners(repo.kind) {
+			return nil, fmt.Errorf("%w: the listeners repo takes no RepoAdmin add", ErrConfigRule)
+		}
 		if repo.deleted {
 			return nil, fmt.Errorf("%w: a RepoAdmin add on a deleted repo", ErrConfigRule)
 		}
@@ -451,6 +476,9 @@ func (self *AclState) checkRepoRevoke(statement *AclStatement, revoke *protocol.
 	}
 	if repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
 		return nil, fmt.Errorf("%w: the directory takes no RepoRevoke", ErrConfigRule)
+	}
+	if aclRepoKindListeners(repo.kind) {
+		return nil, fmt.Errorf("%w: the listeners repo takes no RepoRevoke", ErrConfigRule)
 	}
 	subjectId, err := aclStatementSubject(revoke.GetSubject())
 	if err != nil {
@@ -544,6 +572,9 @@ func (self *AclState) checkRepoVersioning(statement *AclStatement, versioning *p
 	}
 	if repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
 		return nil, fmt.Errorf("%w: the directory takes no RepoVersioning", ErrConfigRule)
+	}
+	if aclRepoKindListeners(repo.kind) {
+		return nil, fmt.Errorf("%w: the listeners repo takes no RepoVersioning", ErrConfigRule)
 	}
 	if repo.deleted {
 		return nil, fmt.Errorf("%w: a RepoVersioning on a deleted repo", ErrConfigRule)

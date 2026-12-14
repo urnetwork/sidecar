@@ -139,6 +139,9 @@ func (self *gkmGroupManager) mayRotate(state GkmAuthView, holders GkmHolders, at
 	if !gkmRowStanding(row) || gkmRowReadOnly(row) {
 		return fmt.Errorf("%w: a revoked, parked or read_only device signs no rotation", ErrGkmNotWriter)
 	}
+	if configRowEnclave(row) {
+		return fmt.Errorf("%w: an agents' enclave cannot sign a rotation", ErrGkmNotWriter)
+	}
 	if !gkmHolderOrCovered(state, holders, self.repoId, sidecarId, at) {
 		return fmt.Errorf("%w: no key holder at this state", ErrGkmNotWriter)
 	}
@@ -174,11 +177,18 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			return nil, fmt.Errorf("%w: generation %d is held without its key", ErrGkmKeyMissing, top.generation.Rotate.GetGeneration())
 		}
 		parent := top.generation.Rotate
-		// R1, R2: this state is at or past the generation it rotates from
-		if state.Pin().GetVersion() < parent.GetAuth().GetVersion() {
+		// R1, R2: this state is at or past the generation it rotates from, or, for a moved repo's ladder generation,
+		// whose pin lies in the source store's log, at or past the form's pin (movedFloor)
+		floor := parent.GetAuth()
+		if formFloor, _, moved, err := self.movedFloor(pins, parent.GetGeneration()); err != nil {
+			return nil, err
+		} else if moved {
+			floor = formFloor
+		}
+		if state.Pin().GetVersion() < floor.GetVersion() {
 			return nil, fmt.Errorf("%w: this state is below gen/%d's pin", ErrGkmAuthAhead, parent.GetGeneration())
 		}
-		if standing := gkmPinStanding(state, parent.GetAuth()); errors.Is(standing, ErrGkmAuthOffChain) {
+		if standing := gkmPinStanding(state, floor); errors.Is(standing, ErrGkmAuthOffChain) {
 			return nil, standing
 		}
 		now := client.clock.Now()
@@ -188,8 +198,9 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			at = parentTime
 		}
 
+		enclave := configRowEnclave(state.SidecarRow(client.args.SidecarId))
 		// a generation gkm already holds past this one is a winner, as a 412's is
-		newer, err := client.args.Api.Generations(ctx, self.repoId, pins.groupId, parent.GetGeneration())
+		newer, err := client.generationPage(ctx, self.repoId, pins.groupId, parent.GetGeneration())
 		if err != nil {
 			return nil, err
 		}
@@ -198,6 +209,9 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			if draft := self.storedDraft(); draft != nil && draft.generation.Rotate.GetGeneration() == parent.GetGeneration()+1 {
 				standing := &protocol.GenRotate{}
 				if err := proto.Unmarshal(newer.GetGenerations()[0].GetBody(), standing); err == nil && bytes.Equal(standing.GetCommitment(), draft.generation.Rotate.GetCommitment()) {
+					if enclave {
+						return nil, fmt.Errorf("%w: an agents' enclave cannot adopt its own rotation draft", ErrGkmNotWriter)
+					}
 					return self.claimed(draft)
 				}
 			}
@@ -219,11 +233,14 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			// gkm takes a STAGED delivery only while gen/<g*+1> is absent (§10.6): where a claim of it stands now,
 			// another rotator claimed while this one staged, and the race was the claim's (§10.7's KF6: rotations race
 			// only on gen/<g+1>), so the next pass takes the winner as the 412 branch does; else gkm's state is ahead
-			standing, readErr := client.args.Api.Generations(ctx, self.repoId, pins.groupId, parent.GetGeneration())
+			standing, readErr := client.generationPage(ctx, self.repoId, pins.groupId, parent.GetGeneration())
 			if readErr != nil || len(standing.GetGenerations()) == 0 {
 				return nil, err
 			}
 			continue
+		}
+		if enclave {
+			return nil, fmt.Errorf("%w: an agents' enclave cannot submit a rotation", ErrGkmNotWriter)
 		}
 		key, winner, err := self.claim(ctx, pins.groupId, draft)
 		if err != nil {
@@ -320,15 +337,34 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 	if err := self.mayRotate(state, holders, at); err != nil {
 		return nil, nil, err
 	}
-	removeDue, err := GkmRemoveDue(state, self.repoId, parent.GetAuth(), time.UnixMilli(parent.GetTimeMs()), at)
+	floor, movedCause, moved, err := self.movedFloor(pins, parent.GetGeneration())
 	if err != nil {
 		return nil, nil, err
 	}
-	if removeDue || top.poisoned {
-		cause = GkmCauseRemove
-	} else if cause == GkmCauseRemove {
-		// REMOVE only when one is due (6.2.5's RotateRepo)
-		cause = GkmCauseRequest
+	if moved {
+		// a moved repo's first rotation here: its parent's pin lies in the source store's log, where this state judges
+		// no REMOVE, so the cause is the one its merge planned from both stores' holders (§10.5's merge row), and
+		// REMOVE where this store's holders shrank past the form's pin or one expired since the parent, as any
+		// rotation's is
+		removeDue, err := GkmRemoveDue(state, self.repoId, floor, time.UnixMilli(parent.GetTimeMs()), at)
+		if err != nil {
+			return nil, nil, err
+		}
+		cause = movedCause
+		if removeDue || top.poisoned {
+			cause = GkmCauseRemove
+		}
+	} else {
+		removeDue, err := GkmRemoveDue(state, self.repoId, parent.GetAuth(), time.UnixMilli(parent.GetTimeMs()), at)
+		if err != nil {
+			return nil, nil, err
+		}
+		if removeDue || top.poisoned {
+			cause = GkmCauseRemove
+		} else if cause == GkmCauseRemove {
+			// REMOVE only when one is due (6.2.5's RotateRepo)
+			cause = GkmCauseRequest
+		}
 	}
 	args := &GkmGenerationArgs{Cause: cause, Auth: state.Pin(), Time: at, HoldersSha256: holders.Sha256()}
 	if gkmRepoTakesDeposits(state.Repo(self.repoId)) {
@@ -416,7 +452,7 @@ func (self *gkmGroupManager) claim(ctx context.Context, groupId Id, draft *gkmRo
 			return nil, nil, err
 		}
 		// unknown: what stands at gen/<g+1> says what happened
-		standing, readErr := client.args.Api.Generations(ctx, self.repoId, groupId, generation-1)
+		standing, readErr := client.generationPage(ctx, self.repoId, groupId, generation-1)
 		if readErr != nil {
 			return nil, nil, readErr
 		}
@@ -538,10 +574,32 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 		RepoId: self.repoId, Generation: generation, Parent: parent, ParentPoisoned: parentPoisoned,
 		StagedDeliveries: staged, DropKeyLifetime: client.settings.DropKeyLifetime, Now: now,
 	}
+	if parent != nil {
+		form, err := client.movedFormFor(self.repoId, groupId, parent.Rotate.GetGeneration())
+		if err != nil {
+			return nil, err
+		}
+		if form != nil && parent.Rotate.GetGeneration() == form.generation {
+			checkArgs.movedParent = form
+		}
+	}
 	if group != nil {
 		checkArgs.LeafWrapRoster = group.Roster()
 	}
-	verdict, err := CheckRotation(state, checkArgs)
+	moved, err := client.movedFormFor(self.repoId, groupId, generationNumber)
+	if err != nil {
+		return nil, err
+	}
+	var verdict GkmVerdict
+	if moved == nil {
+		verdict, err = CheckRotation(state, checkArgs)
+	} else {
+		raw, encodeErr := gkmSignedBytes(generation.Signed)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		_, err = client.parseMovedGeneration(ctx, self.repoId, moved, generationNumber, raw, generation.Signed)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -587,17 +645,21 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 // the rotation check's. One that waits, or whose pin this device no longer retains, is refused nothing.
 func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, generation *GkmGeneration, deliveries []*GkmDelivery, now time.Time) (*EvsRepoKey, []*gkmRefusedDelivery, error) {
 	client := self.client
+	moved, err := client.movedFormFor(self.repoId, groupId, generation.Rotate.GetGeneration())
+	if err != nil {
+		return nil, nil, err
+	}
 	refusedDeliveries := []*gkmRefusedDelivery{}
 	for _, delivery := range deliveries {
 		if GkmDeliveryKind(delivery.Body.GetDeliveryKind()) != GkmDeliveryLate {
 			continue
 		}
-		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, Now: now}
+		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
 		if deliveryVerdict, err := CheckDelivery(state, deliveryArgs); err == nil && deliveryVerdict.Refused {
 			refusedDeliveries = append(refusedDeliveries, &gkmRefusedDelivery{delivery: delivery, verdict: deliveryVerdict})
 		}
 	}
-	if leafWrap := generation.Rotate.GetLeafWrap(); leafWrap != nil {
+	if leafWrap := generation.Rotate.GetLeafWrap(); leafWrap != nil && moved == nil {
 		if group, err := client.loadGroup(groupId); err == nil && group.Epoch() == leafWrap.GetEpoch() {
 			kek, err := MlsKek(group, self.repoId)
 			if err != nil {
@@ -621,7 +683,7 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 			continue
 		}
 		// read from groupId's wrap paths, which a re-formed group's deliveries of its ladder's generations name
-		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, Now: now}
+		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
 		opened, deliveryVerdict, err := GkmUseDelivery(state, deliveryArgs, client.args.SidecarId.Bytes(), privateKey)
 		if err == nil && deliveryVerdict.Passed() && opened != nil {
 			return opened, refusedDeliveries, nil
@@ -767,4 +829,58 @@ func (self *GkmGroupClient) askReaderKey(now time.Time) {
 		self.log.Infof("[gkm]a late ask found no current ReaderKey: the upkeep publishes one first")
 	}
 	self.args.PublishReaderKey()
+}
+
+// The keychain record of a moved repo's first-write rotation (§10.5's merge row, D-KEYS-29): one byte, its cause.
+func gkmMigrationRotationRecordName(repoId Id) string {
+	return gkmRepoRecordName(repoId, "migrate-rotate")
+}
+
+// Marks repoId's group for a rotation at this store's pin before its first write here, after a merge moved it in:
+// cause REMOVE where a source holder is no holder here, else REQUEST, since a generation whose pin lies off this
+// store's chain covers nothing here. EnsureWritable runs it (gkm_access.go) and then drops the mark; the re-form's own
+// finishing rotation, where it comes first, is that rotation and takes the mark's cause (rotateDraft).
+func (self *GkmGroupClient) MarkMigrationRotation(repoId Id, cause GkmCause) error {
+	if cause != GkmCauseRemove && cause != GkmCauseRequest {
+		return fmt.Errorf("%w: a migration's rotation is REMOVE or REQUEST", ErrGkmMalformed)
+	}
+	return self.args.Secrets.Put(gkmMigrationRotationRecordName(repoId), []byte{gkmRecordVersion, byte(cause)})
+}
+
+// The signed moved form's destination pin and cause for a generation it carried. Writers and deliverers use that
+// floor even on a device that did not drive the move. The local mark still covers a legacy ordinary re-form.
+func (self *gkmGroupManager) movedFloor(pins *gkmRepoPins, generation uint64) (floor *bridge.AuthPin, cause GkmCause, moved bool, err error) {
+	client := self.client
+	if form, err := client.movedFormFor(self.repoId, pins.groupId, generation); err != nil {
+		return nil, 0, false, err
+	} else if form != nil {
+		return form.auth, form.moved.Cause, true, nil
+	}
+	cause, marked, err := client.migrationRotation(self.repoId)
+	if err != nil || !marked {
+		return nil, 0, false, err
+	}
+	form, err := client.adoptedForm(self.repoId)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if form == nil || form.groupId != pins.groupId || form.generation < generation || form.auth.GetVersion() == 0 {
+		return nil, 0, false, nil
+	}
+	return form.auth, cause, true, nil
+}
+
+// The cause of a marked first-write rotation, false for none.
+func (self *GkmGroupClient) migrationRotation(repoId Id) (GkmCause, bool, error) {
+	encoded, err := self.getRecord(gkmMigrationRotationRecordName(repoId))
+	if errors.Is(err, ErrGkmKeyMissing) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if len(encoded) != 2 || encoded[0] != gkmRecordVersion || !GkmCause(encoded[1]).valid() {
+		return 0, false, fmt.Errorf("%w: a migration rotation record", ErrGkmMalformed)
+	}
+	return GkmCause(encoded[1]), true, nil
 }

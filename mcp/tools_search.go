@@ -15,7 +15,9 @@
 //	guard     the repos a call names go to McpGuard as search targets, path_prefix with them, so a secret repo or a
 //	          mailbox's vault/ family is refused before anything runs; a call naming none reaches the engine's scope,
 //	          which lists no secret repo; each hit is a search target too, judged on its whole path before anything
-//	          of it is shown, and one the guard refuses is left out (QD-673)
+//	          of it is shown, and one the guard refuses is left out (QD-673); while the person's mcp_mail switch is
+//	          off, a hit in a mailbox's or a group inbox's mail families is left out too (tools_mail_switch.go's search
+//	          row; QD-1658, QD-1696)
 //	taint     include taints the run through McpResult.Untrusted, write-ahead and fsynced, before any untrusted text is
 //	          in the result, and that text sits between §16.6's markers; a failed taint fails the call (D-MCP-16)
 //	trust     the result is own until it shows another member's data, member then, and untrusted once untrusted text is
@@ -24,6 +26,10 @@
 //	          it pages, and none once it returns (§16.10's async row)
 //	secrets   a hit holding the daemon's credentials is a stub, and the framework's matcher refuses any result past that
 //	          (I-7)
+//	sign-in   a hit that shows sign-in mail is withheld as mail_list withholds a listing, its snippet "a sign-in code
+//	          from <domain> (withheld)" and its code and links masked, unless the person's sign_in_mail, read as the mail
+//	          tools read it (mcpMailWithholds), is allow, whatever model reads the result (sidecar's search_tools.go,
+//	          its sign-in row; QD-1617, QD-1630); a network that reads no switch withholds
 //	versions  results are structuredContent under the declared outputSchema, which the framework shapes for every
 //	          version from 2024-11-05 to 2026-07-28 (D-MCP-13)
 //
@@ -135,7 +141,7 @@ func mcpSearchAdmit(ctx context.Context, call *McpCall, waitMs *int, newSearch b
 }
 
 // The environment one call runs a search tool in: its session, its run's taint through the result, the markers, the
-// network's credentials as the matcher, and progress through the request's token.
+// network's credentials as the matcher, progress through the request's token, and the person's sign_in_mail switch.
 func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidecar.SearchToolEnv, error) {
 	network, ok := mcpToolNetworkOf(call)
 	if !ok {
@@ -145,6 +151,8 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 	if err != nil {
 		return nil, errMcpMatcher
 	}
+	// read once a call: while the switch is off, or cannot be read, no hit of mail is shown
+	mailOff := mcpMailSwitchCheck(ctx, call) != nil
 	return &sidecar.SearchToolEnv{
 		Session: call.Session.SearchSessionId(),
 		Taint:   result.Untrusted,
@@ -152,7 +160,11 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 		Secret:  matcher.Matches,
 		// Each hit passes the same path guard as an EVS read, including mailbox vaults and approved recipients.
 		Admit: func(repoId sidecar.Id, path string) bool {
-			return McpGuardAdmits(mcpEvsTarget(call, repoId, McpRepoSearch, path))
+			target := mcpEvsTarget(call, repoId, McpRepoSearch, path)
+			if mailOff && sidecar.MailAgentRefusedPath(target.RepoKind, target.Path, target.OrdinaryFileRepo) {
+				return false
+			}
+			return McpGuardAdmits(target)
 		},
 		Report: func(progress *sidecar.SearchToolProgress) {
 			// numbers and fixed words only (I-13)
@@ -161,6 +173,13 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 				return
 			}
 			McpProgress(ctx, float64(progress.Searched), float64(progress.Total), fmt.Sprintf("searched %d of %d partitions", progress.Searched, progress.Total))
+		},
+		// the switch the mail tools read: withhold unless the network reads allow
+		SignInMail: func(ctx context.Context) sidecar.HarnessSignInMail {
+			if mcpMailWithholds(ctx, call) {
+				return sidecar.HarnessSignInMailWithhold
+			}
+			return sidecar.HarnessSignInMailAllow
 		},
 	}, nil
 }

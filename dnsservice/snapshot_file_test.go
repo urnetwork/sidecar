@@ -55,8 +55,8 @@ func TestSnapshotFileSavesAndLoadsWhole(t *testing.T) {
 	}
 }
 
-// What a crash leaves, a temporary file beside the last whole one, is removed at open, and the whole
-// one still reads.
+// What a crash leaves, a temporary file beside the last whole one, is removed at the next open, which
+// takes the directory the dead process's lock no longer holds, and the whole one still reads.
 func TestSnapshotFileRemovesAWriteACrashLeft(t *testing.T) {
 	directory := t.TempDir()
 	file, err := NewSnapshotFile(directory, testRoot)
@@ -68,6 +68,10 @@ func TestSnapshotFileRemovesAWriteACrashLeft(t *testing.T) {
 	}
 	torn := filepath.Join(directory, dnsSnapshotFileName+dnsSnapshotTemporarySuffix)
 	if err := os.WriteFile(torn, []byte(`{"format":1,"root":"zone.example.","serial":6}`+"\n{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// the crashed process's lock goes with it
+	if err := file.release(); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := NewSnapshotFile(directory, testRoot)
@@ -225,5 +229,161 @@ func TestSnapshotWriterCoalescesAndNeverRegresses(t *testing.T) {
 	saved, err := file.Load(answerTestSettings(t))
 	if err != nil || saved.View.Serial() != 4 {
 		t.Errorf("saved %+v %v", saved, err)
+	}
+}
+
+// A second file on a directory another holds serves what the holder wrote, read-only: its open leaves the
+// holder's write in progress alone, and each write it tries is refused, writing nothing. Once the holder
+// closes, the second's next write takes the directory over, removing what the holder left half written, and
+// a third waits on the second in its turn.
+func TestSnapshotFileSecondHolderServesReadOnlyAndTakesOver(t *testing.T) {
+	directory := t.TempDir()
+	settings := answerTestSettings(t)
+	first, err := NewSnapshotFile(directory, testRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Held() {
+		t.Fatal("the first file does not hold its directory")
+	}
+	if err := first.Save(snapshotFileTestView(t, 5), 0, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	inProgress := filepath.Join(directory, dnsReplacedFilePrefix+"5-6"+dnsSnapshotFileSuffix+dnsSnapshotTemporarySuffix)
+	if err := os.WriteFile(inProgress, []byte(`{"format":1`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := NewSnapshotFile(directory, testRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Held() {
+		t.Fatal("a second file holds a held directory")
+	}
+	if _, err := os.Stat(inProgress); err != nil {
+		t.Errorf("the second's open removed the holder's write in progress: %v", err)
+	}
+	if saved, err := second.Load(settings); err != nil || saved.View.Serial() != 5 {
+		t.Fatalf("the second reads %+v %v", saved, err)
+	}
+	if err := second.Save(snapshotFileTestView(t, 6), 0, nil, nil); !errors.Is(err, ErrDnsSnapshotHeld) {
+		t.Errorf("a held directory's Save: %v", err)
+	}
+	if err := second.Discard(); !errors.Is(err, ErrDnsSnapshotHeld) {
+		t.Errorf("a held directory's Discard: %v", err)
+	}
+	older := snapshotFileTestView(t, 5)
+	newer := newTestView(t, 5+DnsRestoreSerialJump, testApexRows()...)
+	if _, err := second.KeepReplaced(older, RrsetDiff(older, newer), testSigningNow); !errors.Is(err, ErrDnsSnapshotHeld) {
+		t.Errorf("a held directory's KeepReplaced: %v", err)
+	}
+	if err := second.DeleteReplaced(&DnsReplacedSnapshot{path: inProgress}); !errors.Is(err, ErrDnsSnapshotHeld) {
+		t.Errorf("a held directory's DeleteReplaced: %v", err)
+	}
+	if saved, err := first.Load(settings); err != nil || saved.View.Serial() != 5 {
+		t.Fatalf("the refused writes changed the holder's %+v %v", saved, err)
+	}
+
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Save(snapshotFileTestView(t, 7), 0, nil, nil); !errors.Is(err, ErrDnsSnapshotClosed) {
+		t.Errorf("a closed file's Save: %v", err)
+	}
+	if err := second.Save(snapshotFileTestView(t, 6), 0, nil, nil); err != nil {
+		t.Fatalf("the second did not take the directory over: %v", err)
+	}
+	if !second.Held() {
+		t.Error("the second wrote and does not hold the directory")
+	}
+	if _, err := os.Stat(inProgress); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the takeover left the holder's half-written file: %v", err)
+	}
+	if saved, err := second.Load(settings); err != nil || saved.View.Serial() != 6 {
+		t.Errorf("after the takeover %+v %v", saved, err)
+	}
+
+	third, err := NewSnapshotFile(directory, testRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer third.Close()
+	if third.Held() {
+		t.Fatal("a third file holds the second's directory")
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !third.Held() {
+		t.Error("the third does not take the directory the second let go")
+	}
+}
+
+// A file that does not hold its directory lists the replaced snapshots it can read and leaves the rest, which
+// may be the holder's; the holder removes one that does not read.
+func TestSnapshotFileLeavesAHoldersReplacedSnapshots(t *testing.T) {
+	directory := t.TempDir()
+	first, err := NewSnapshotFile(directory, testRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	unreadable := filepath.Join(directory, dnsReplacedFilePrefix+"9-10"+dnsSnapshotFileSuffix)
+	if err := os.WriteFile(unreadable, []byte("garbage\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewSnapshotFile(directory, testRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if replaced, err := second.Replaced(); err != nil || len(replaced) != 0 {
+		t.Fatalf("the second lists %+v %v", replaced, err)
+	}
+	if _, err := os.Stat(unreadable); err != nil {
+		t.Fatalf("a file that does not hold its directory removed a replaced snapshot: %v", err)
+	}
+	if replaced, err := first.Replaced(); err != nil || len(replaced) != 0 {
+		t.Fatalf("the holder lists %+v %v", replaced, err)
+	}
+	if _, err := os.Stat(unreadable); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the holder kept a replaced snapshot that does not read: %v", err)
+	}
+}
+
+// A released file lets a successor take the directory, and takes it back for a write only while no other
+// file holds it: a block whose loop ended writes its last view only where no successor has taken over.
+func TestSnapshotFileReleaseLetsASuccessorTakeOver(t *testing.T) {
+	directory := t.TempDir()
+	first, err := NewSnapshotFile(directory, testRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if err := first.release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Save(snapshotFileTestView(t, 5), 0, nil, nil); err != nil {
+		t.Fatalf("a released file with no successor did not write: %v", err)
+	}
+	if err := first.release(); err != nil {
+		t.Fatal(err)
+	}
+	successor, err := NewSnapshotFile(directory, testRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !successor.Held() {
+		t.Fatal("the successor does not hold the released directory")
+	}
+	if err := first.Save(snapshotFileTestView(t, 6), 0, nil, nil); !errors.Is(err, ErrDnsSnapshotHeld) {
+		t.Errorf("a released file wrote over its successor: %v", err)
+	}
+	if err := successor.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Save(snapshotFileTestView(t, 6), 0, nil, nil); err != nil {
+		t.Errorf("the first did not take back a directory nobody holds: %v", err)
 	}
 }

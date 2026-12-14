@@ -8,8 +8,8 @@
 //	approval_capable(d)  d approves as a person's device on channels device, presence and harness: config_signer(d, M),
 //	                     M its member (ApprovalCapable, acl_consent.go)
 //	auto_capable(d, M)   d signs channel-4 decisions on its own runs' requests under auto_ok (§27.9):
-//	                     approval_capable(d) with M its member, or d the running incarnation of M's agents' enclave: bit
-//	                     3, its admission naming M, standing, under the network's enclaves feature (AutoCapable)
+//	                     approval_capable(d) with M its member, or d an incarnation of M's agents' enclave with a
+//	                     well-formed, standing admission under the network's enclaves feature (AutoCapable)
 //
 // config_signer's half the row alone shows, an untagged member device that is neither read_only nor ephemeral and
 // carries no bit 3 (aclConfigSignerAdmission, and configRowSigner over §7.9's rows in config_authority.go), is what each
@@ -27,11 +27,9 @@
 // otherwise change who signs in every existing network without a feature (§16.6's turning on): the question
 // cacl-m13-01-config-signer-consent holds that reading, and until it is answered these checks add bit 3 alone.
 //
-// auto_capable's enclave half reads bit 3 and the admission's member from the row, never consented, and the enclaves
-// feature from the view where the view can tell it (ConfigState can): a view that cannot, or a state before the
-// feature, answers no, so none of it holds before the network turns enclaves on (§16.6's feature table). Until ENC's
-// admission accepts bit 3 under that feature, every admission refuses the bit (config_admit.go), this build implements
-// no enclaves feature, and the half is inert. evs_member, network_tags and mailbox_seat are CACL-M14-01's.
+// auto_capable's enclave half reads the identity, sponsor, bit 3 and enclave tags from the admission row. It applies
+// only where the view reports the enclaves feature on (§16.6's feature table). evs_member, network_tags and
+// mailbox_seat are CACL-M14-01's.
 //
 // Pure, on every leg, the page Worker's included: root Id, no connect type. Nothing here creates, derives or unwraps a
 // key, and nothing linearizes.
@@ -39,6 +37,8 @@
 package sidecar
 
 import (
+	"bytes"
+
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -65,10 +65,9 @@ func (self *AclState) ConfigSigner(sidecarId Id, memberId Id) bool {
 }
 
 // §16.6's auto_capable(d, M) at nowMs: d may sign a channel-4 decision for memberId on its own runs' requests. An
-// approval-capable device of that member, or the running incarnation of the member's agents' enclave: bit 3, its
-// admission naming the member, admitted and standing at nowMs (not revoked, parked, suspended or past its not_after,
-// its member still a member), neither read_only nor ephemeral, under the network's enclaves feature. That the decision
-// is on its own request, and is spent by it alone, is the spend check's (approval_compute_auto.go).
+// approval-capable device of that member, or the member's agents' enclave with a well-formed admission for d and M,
+// standing at nowMs under the network's enclaves feature. The spend check binds the decision to its own request and
+// spender (approval_compute_auto.go).
 func (self *AclState) AutoCapable(sidecarId Id, memberId Id, nowMs int64) bool {
 	sidecar := self.sidecarState(sidecarId)
 	if sidecar == nil || memberId == (Id{}) || sidecar.memberId != memberId {
@@ -77,14 +76,18 @@ func (self *AclState) AutoCapable(sidecarId Id, memberId Id, nowMs int64) bool {
 	if self.sidecarConfigSigner(sidecar) {
 		return true
 	}
-	// the enclave half, read from the row alone: an admission valid or not, since one naming its sponsor beside its
-	// tags is no valid row until CACL-M14-01 reads bit-3 rows, never by consent
-	if !sidecar.facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) || self.view.Member(memberId) == nil {
+	row := sidecar.facts.Row
+	if row.GetCapabilities() != configCapabilityEnclave || self.view.Member(memberId) == nil {
 		return false
 	}
 	if features, tells := self.view.(aclAuthFeatureView); !tells || !features.AuthFeatureOn(AuthFeatureEnclaves) {
 		return false
 	}
-	return !sidecar.revoked && !sidecar.parked && !sidecar.suspended && !sidecar.ephemeral && !sidecar.readOnly &&
-		(sidecar.notAfterMs == 0 || nowMs < sidecar.notAfterMs)
+	enclave, ok := ConfigRowEnclaveAdmission(row)
+	if !ok || !enclave.Agents || enclave.MemberId != memberId || !bytes.Equal(row.GetSidecarId(), sidecarId.Bytes()) {
+		return false
+	}
+	notAfter := row.GetNotAfter()
+	return !sidecar.revoked && !sidecar.parked && !sidecar.suspended && !sidecar.ephemeral && !row.GetEphemeral() &&
+		notAfter != 0 && row.GetAdmittedTimeMs() < notAfter && nowMs < notAfter
 }

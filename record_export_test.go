@@ -106,8 +106,8 @@ func TestRecordExportLineVerifiesFromItself(t *testing.T) {
 		t.Fatalf("%d lines", len(plain))
 	}
 	keys := map[sidecar.Id]ed25519.PublicKey{
-		world.admin.sidecarId:  world.admin.key.Public().(ed25519.PublicKey),
-		world.member.sidecarId: world.member.key.Public().(ed25519.PublicKey),
+		world.admin.sidecarId:  sidecartest.IdentityPublicKeyOf(world.admin.key),
+		world.member.sidecarId: sidecartest.IdentityPublicKeyOf(world.member.key),
 	}
 	for i, line := range plain {
 		for _, field := range []string{"salt", "body", "fields", "agent_label"} {
@@ -134,7 +134,7 @@ func TestRecordExportLineVerifiesFromItself(t *testing.T) {
 			t.Fatal(err)
 		}
 		writerId := sidecar.Id(signed.GetSignerId())
-		if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, keys[writerId]); err != nil {
+		if err := bridge.VerifySigned(signed, sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, keys[writerId]); err != nil {
 			t.Fatalf("a line's header does not verify under its writer's key: %v", err)
 		}
 		header, err := sidecar.ParseStoredRecordHeader(signed.GetBody())
@@ -166,7 +166,7 @@ func TestRecordExportLineVerifiesFromItself(t *testing.T) {
 		}
 	}
 	context := testExportLineOf(t, full, "context")
-	if fields, ok := context["fields"].(map[string]any); !ok || fields["harness"] != "claude-code" || fields["model"] != "example-model" {
+	if fields, ok := context["fields"].(map[string]any); !ok || fields["harness"] != "claude" || fields["model"] != "example-model" {
 		t.Fatalf("the context line's fields: %v", context["fields"])
 	}
 	// fields is a convenience by proto field name: bytes as lowercase hex, repeated fields as arrays
@@ -313,6 +313,33 @@ func TestRecordExportOcsfClassAndActivityTables(t *testing.T) {
 	}
 	if !found {
 		t.Error("no context log record")
+	}
+}
+
+// Each exported OTLP line carries sidecar's service name and instrumentation scope.
+func TestRecordOtelNames(t *testing.T) {
+	world := newTestDiscloseWorld(t)
+	records, _ := testExport(t, world.adminRecord, &sidecar.RecordExportArgs{
+		LogId: world.teamRecordId, Format: sidecar.RecordExportFormatOtel, Confirmed: true,
+	})
+	if len(records) == 0 {
+		t.Fatal("the export has no log records")
+	}
+	for i, record := range records {
+		logs := record["resourceLogs"].([]any)[0].(map[string]any)
+		resource := logs["resource"].(map[string]any)
+		var serviceName any
+		for _, value := range resource["attributes"].([]any) {
+			attribute := value.(map[string]any)
+			if attribute["key"] == "service.name" {
+				serviceName = attribute["value"].(map[string]any)["stringValue"]
+				break
+			}
+		}
+		scope := logs["scopeLogs"].([]any)[0].(map[string]any)["scope"].(map[string]any)
+		if serviceName != "sidecar" || scope["name"] != "urnetwork.sidecar" {
+			t.Errorf("record %d: service.name %v, scope.name %v", i+1, serviceName, scope["name"])
+		}
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"time"
 
@@ -217,9 +218,11 @@ type ComputeProvider interface {
 	DeleteVm(ctx context.Context, vmId string) error
 
 	// How URnetwork pays it (§10): for gamma, the netuid, the provider's service hotkey and URnetwork's API-key
-	// hotkey, each this deployment's setting (D-PROV-4).
+	// hotkey; for a prepaid account an operator tops up by hand, its method and at most its netuid; each this
+	// deployment's setting from compute_gamma.yml (D-PROV-4).
 	Payment() ComputeProviderPayment
-	// What URnetwork has left at the provider, in nano-USD.
+	// What URnetwork has left at the provider, in nano-USD: the one read the balance check makes, whatever pays the
+	// provider (GAMMA-M12-10, QD-1637).
 	Balance(ctx context.Context) (operator.NanoCents, error)
 }
 
@@ -489,29 +492,91 @@ type ComputeVm struct {
 	ReadTime time.Time
 }
 
-// How URnetwork pays a provider (§10.4, §10.10).
+// How URnetwork pays a provider (§10.4, §10.10, as the owner's QD-1636 and QD-1637 amend them).
 type ComputeProviderPaymentMethod int
 
 const (
 	// Not paid through an adapter: the reference provider, and an adapter that offers no money calls.
 	ComputeProviderPaymentNone ComputeProviderPaymentMethod = 0
-	// In gamma, spent by the API-key hotkey at the provider's service (§10.4).
+	// In gamma, spent by the API-key hotkey at the provider's service (§10.4): an operator's top-up buys TAO, mints it
+	// into the provider's deposit and spends it whole in one sitting (GAMMA-M12-07).
 	ComputeProviderPaymentGamma ComputeProviderPaymentMethod = 1
-	// On an API key's account, for a provider that takes no gamma yet (Chutes, §10.10), its netuid ready for the day
-	// its subnet enables gamma.
+	// A prepaid account at the provider under URnetwork's API key, which an operator tops up by hand, by card, TAO or
+	// USDC as the provider takes it, when the balance check pages, and records with one command (QD-1637;
+	// GAMMA-M12-10, GAMMA-M12-12): the method of every provider that takes no gamma (§10.10), Chutes' when its path is
+	// built and Cathedral's USD account key at launch. Its netuid is kept for the day its subnet takes gamma and moves
+	// it to gamma's top-up by configuration. Never a user's account: the API key is URnetwork's, in vault.
 	ComputeProviderPaymentApiKey ComputeProviderPaymentMethod = 2
 )
 
-// A provider's payment setup (§10.4): the triple compute_gamma.yml lists, each this deployment's setting, read again at
-// each gate (D-PROV-4) and never a constant.
+// The method's word, as compute_gamma.yml and the treasury's commands write it.
+func (self ComputeProviderPaymentMethod) String() string {
+	switch self {
+	case ComputeProviderPaymentNone:
+		return "none"
+	case ComputeProviderPaymentGamma:
+		return "gamma"
+	case ComputeProviderPaymentApiKey:
+		return "manual"
+	}
+	return fmt.Sprintf("method %d", int(self))
+}
+
+// A provider's payment setup (§10.4, §10.10): what compute_gamma.yml lists for it, each this deployment's setting, read
+// again at each gate (D-PROV-4) and never a constant. Gamma carries its whole triple; a prepaid account names no
+// hotkey, its credential being its API key, and at most its subnet; none carries nothing.
 type ComputeProviderPayment struct {
 	Method ComputeProviderPaymentMethod
 	// The provider's subnet.
 	Netuid uint32
-	// The provider's service hotkey S_P, from its published service document.
+	// The provider's service hotkey S_P, from its published service document, SS58.
 	ServiceHotkey string
-	// URnetwork's API-key hotkey K_P at the provider.
+	// URnetwork's API-key hotkey K_P at the provider, SS58.
 	ApiKeyHotkey string
+}
+
+// Whether an operator pays the provider by hand and records it: the prepaid account's method (QD-1637), whose low
+// balance pages for a card, TAO or USDC payment that `sidecarctl compute payout record` writes (GAMMA-M12-10,
+// GAMMA-M12-12). False for gamma, which gamma's top-up pays, and for a provider paid nothing.
+func (self ComputeProviderPayment) ManualPaid() bool {
+	return self.Method == ComputeProviderPaymentApiKey
+}
+
+// An error for a setup no deployment may run under: a method this build does not know; gamma without its whole triple,
+// a subnet and two SS58 hotkeys that are not one account; a prepaid account naming a hotkey; none naming anything; a
+// subnet past the chain's u16.
+func (self ComputeProviderPayment) Validate() error {
+	if math.MaxUint16 < self.Netuid {
+		return fmt.Errorf("the netuid %d is no subnet", self.Netuid)
+	}
+	switch self.Method {
+	case ComputeProviderPaymentNone:
+		if self.Netuid != 0 || self.ServiceHotkey != "" || self.ApiKeyHotkey != "" {
+			return errors.New("a provider paid nothing names no subnet or hotkey")
+		}
+	case ComputeProviderPaymentGamma:
+		if self.Netuid == 0 {
+			return errors.New("gamma's triple names no subnet")
+		}
+		serviceHotkey, err := ParseGammaAccountId(self.ServiceHotkey)
+		if err != nil {
+			return fmt.Errorf("gamma's service hotkey: %w", err)
+		}
+		apiKeyHotkey, err := ParseGammaAccountId(self.ApiKeyHotkey)
+		if err != nil {
+			return fmt.Errorf("gamma's API-key hotkey: %w", err)
+		}
+		if serviceHotkey == apiKeyHotkey {
+			return errors.New("gamma's service and API-key hotkeys are one account")
+		}
+	case ComputeProviderPaymentApiKey:
+		if self.ServiceHotkey != "" || self.ApiKeyHotkey != "" {
+			return errors.New("a prepaid account is paid by hand and names no hotkey")
+		}
+	default:
+		return fmt.Errorf("no known method %d", int(self.Method))
+	}
+	return nil
 }
 
 // Answers ErrComputeNotOffered for every call, and its own id, so an adapter embeds it and overrides only what its

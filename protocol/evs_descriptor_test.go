@@ -134,6 +134,17 @@ func TestEvsEnumNumbersStable(t *testing.T) {
 			want: map[string]int32{
 				"EVS_REPO_STATE_UNSPECIFIED": 0, "EVS_REPO_KEYING": 1, "EVS_REPO_ACTIVE": 2, "EVS_REPO_DELETED": 3,
 				"EVS_REPO_SHREDDING": 4, "EVS_REPO_SHREDDED": 5,
+				// a migration's three, as the storage plan numbers them (storage-plan-wire-numbers)
+				"EVS_REPO_ARRIVING": 6, "EVS_REPO_MOVING": 7, "EVS_REPO_MOVED": 8,
+				"EVS_REPO_MERGE_ARRIVING": 9, "EVS_REPO_MERGE_SEALED": 10,
+				"EVS_REPO_WHOLE_ARRIVING": 11, "EVS_REPO_WHOLE_SEALED": 12,
+			},
+		},
+		{
+			name: "EvsStoreMode",
+			got:  EvsStoreMode_value,
+			want: map[string]int32{
+				"EVS_STORE_MODE_UNSPECIFIED": 0, "EVS_STORE_HOSTED": 1, "EVS_STORE_NETWORK": 2, "EVS_STORE_ISLAND": 3,
 			},
 		},
 		{
@@ -157,6 +168,9 @@ func TestEvsEnumNumbersStable(t *testing.T) {
 				"EVS_REFUSAL_PARTS_MISSING": 130, "EVS_REFUSAL_BUSY": 131, "EVS_REFUSAL_FOLD_BEHIND": 132,
 				"EVS_REFUSAL_TIME_AHEAD": 133, "EVS_REFUSAL_RESOURCE_EXHAUSTED": 134, "EVS_REFUSAL_WAIT": 135,
 				"EVS_REFUSAL_UNAVAILABLE": 136, "EVS_REFUSAL_UNAUTHENTICATED": 137,
+				// a migration's two (storage-plan-wire-numbers): MOVED final, the source's repo/ a tombstone for good,
+				// and MOVING refusing nothing, the write queue keeping the same statement for later
+				"EVS_REFUSAL_MOVED": 77, "EVS_REFUSAL_MOVING": 138,
 			},
 		},
 		{
@@ -196,7 +210,7 @@ func TestEvsRefusalCodesKeepTheirRanges(t *testing.T) {
 		switch {
 		case number < 0 || 1<<16 <= number:
 			t.Errorf("%s is %d, past the record's 2 bytes", name, number)
-		case 25 < number && number < 64, 76 < number && number < 128, 137 < number:
+		case 25 < number && number < 64, 77 < number && number < 128, 138 < number:
 			t.Errorf("%s is %d, outside the ranges EVS-FORMAT.md gives", name, number)
 		case 0 < number && number < 64:
 			recordable++
@@ -222,6 +236,8 @@ func TestEvsSealedValuesKeepTheirNumbers(t *testing.T) {
 		},
 		"EvsProvenance": {
 			"1 agent_id bytes", "2 tainted bool", "3 agent_cert bytes", "4 agent_key_id bytes", "5 agent_signature bytes",
+			// DESIGN-COMPUTE §25.10's limited_use bit (Appendix D's §11.6 row; CONN-M13-07)
+			"6 limited_use bool",
 		},
 		"EvsSealedCommit": {
 			"1 object bytes", "2 changes repeated EvsSealedChange", "3 trees repeated EvsSealedTree",

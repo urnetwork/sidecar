@@ -8,8 +8,18 @@
 //	SponsorSet  an admin's device names the member that sponsors a tagged sidecar; until one does, a removed
 //	              member's agents resolve to autogroup:admin (Sponsor)
 //
-// Store is the Owner's network-scope designation of the Community store indexer (D-TEAM-35). On hosted plans the
-// services still stand, but the Store bit is not used to select EVS.
+// IndexerSet.store (Indexers; owner decision 816) names a Community network's store indexer, the holder of its network
+// store. Readers know no tier, so its verdicts are every reader's on every tier: network scope by an Owner's device; the
+// subject neither ephemeral, read_only nor an agents' enclave's incarnation (bit 3), an indexer enclave only with bit 4
+// (persistent_disk); a store-only designation valid with no services. Its subject may be a device the designating
+// island admits with bit 5, the daemon an Owner's app is paired with (Indexers' "a member device it is paired with";
+// D-TEAM-35), whose bit-5 admission the designation then retires (acl_state.go); a designation of a paired device for
+// anything but the store, its retirement aside, is refused, since a bit-5 admission is for reach alone (§7.9's pair
+// row). The apply copies it into IndexerRow.store, ConfigIndexer.Store carries it and StoreIndexer answers the earliest
+// that stands. It is honored only on Community ("ignored on Pro and Team"): the readers that act on it, a Community
+// store's, read the tier themselves. Under the enclaves feature a designation by enclave_id never carries it: that
+// form's bit-4 check, on the incarnation the designation follows (D-TEAM-35, D-ENC-19), is not built, so it is refused
+// (the closed direction).
 //
 // A designation grants no key, grant or read: it names who runs a service within what it already reads. api sees its
 // signer, subject, scope, retire and store; services is sealed to the config's current generation (IndexerServices,
@@ -55,10 +65,12 @@ func init() {
 	})
 }
 
-// A designation's key: its subject and scope.
+// A designation's key: its subject and scope, or for an enclave's (DESIGN-COMPUTE §11.10) the enclave, its sidecarId
+// zero.
 type configIndexerKey struct {
 	sidecarId Id
 	scope     protocol.IndexerScope
+	enclaveId Id
 }
 
 // An IndexerSet: a known scope; a subject this state admits and has not revoked, neither ephemeral nor read_only, at
@@ -66,36 +78,36 @@ type configIndexerKey struct {
 // designate at that scope, or the subject itself retiring.
 func configCheckIndexerSet(state *ConfigState, statement *configStatement) error {
 	designation := statement.body.(*protocol.IndexerSet)
+	if len(designation.GetEnclaveId()) != 0 {
+		return configCheckEnclaveIndexerSet(state, statement)
+	}
 	subjectId, err := IdFromBytes(designation.GetSidecarId())
 	if err != nil {
 		return fmt.Errorf("%w: a sidecar_id of %d bytes", ErrConfigRule, len(designation.GetSidecarId()))
 	}
 	subject := state.sidecars[subjectId]
+	store := designation.GetStore() && !designation.GetRetire()
 	switch {
 	case subject == nil || subject.GetRevokedAt() != 0:
 		return fmt.Errorf("%w: a designation of no admitted sidecar", ErrConfigRule)
 	case subject.GetEphemeral() || configRowReadOnly(subject):
 		return fmt.Errorf("%w: an ephemeral or read_only subject serves nothing", ErrConfigRule)
+	case configRowPaired(subject) && !store && !designation.GetRetire():
+		// a bit-5 admission is for reach alone (§7.9's pair row), so it is designated for the store alone, as the
+		// daemon an Owner's app is paired with (Indexers; D-TEAM-35), and that designation's retirement
+		return fmt.Errorf("%w: a paired device is designated for the store alone", ErrConfigRule)
 	case designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK && designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_MEMBER:
 		return fmt.Errorf("%w: scope %d", ErrConfigRule, designation.GetScope())
-	case !designation.GetRetire() && len(designation.GetSealedServices()) == 0:
+	case !designation.GetRetire() && !store && len(designation.GetSealedServices()) == 0:
 		return fmt.Errorf("%w: a designation of no service", ErrConfigRule)
 	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
 		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
 	}
 	if designation.GetStore() {
-		if designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK || designation.GetRetire() {
+		if designation.GetRetire() {
 			return fmt.Errorf("%w: store takes a network designation, not a retirement", ErrConfigRule)
 		}
-		if configRowEnclave(subject) {
-			return fmt.Errorf("%w: an agents' enclave cannot hold the store", ErrConfigRule)
-		}
-		if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, _ Id, role bridge.MemberRole) bool {
-			return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !configRowStorePaired(state.sidecars[signerId])
-		}); !ok {
-			return fmt.Errorf("%w: a store designation needs an Owner's device", ErrConfigAuthority)
-		}
-		return nil
+		return state.checkStoreIndexerSet(statement, subject)
 	}
 	if designation.GetRetire() && statement.signers[0].SidecarId == subjectId {
 		return nil
@@ -124,9 +136,34 @@ func configCheckIndexerSet(state *ConfigState, statement *configStatement) error
 	return nil
 }
 
+// A store designation's verdicts beside configCheckIndexerSet's (Indexers; owner decision 816), on every tier: network
+// scope; no agents' enclave's incarnation (bit 3); an indexer enclave, an admission under tag:enclave-<id>, only with
+// bit 4, its data disk outliving it; and an Owner's device as its one signer.
+func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subject *bridge.SidecarRow) error {
+	designation := statement.body.(*protocol.IndexerSet)
+	enclave, isEnclave := ConfigRowEnclaveAdmission(subject)
+	switch {
+	case designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK:
+		return fmt.Errorf("%w: a store indexer is designated at network scope alone", ErrConfigRule)
+	case configRowEnclave(subject) || (isEnclave && enclave.Agents):
+		return fmt.Errorf("%w: an agents' enclave's incarnation holds no store", ErrConfigRule)
+	case isEnclave && subject.GetCapabilities()&configCapabilityPersistentDisk == 0:
+		return fmt.Errorf("%w: an indexer enclave holds the store only with bit 4", ErrConfigRule)
+	}
+	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
+		return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !configRowStorePaired(self.sidecars[signerId])
+	}); !ok {
+		return fmt.Errorf("%w: a store designation needs an Owner's device", ErrConfigAuthority)
+	}
+	return nil
+}
+
 // An IndexerSet's effect: the designation for (sidecar_id, scope) is this one, or none once it retires.
 func configApplyIndexerSet(next *configStateBuilder, statement *configStatement) error {
 	designation := statement.body.(*protocol.IndexerSet)
+	if len(designation.GetEnclaveId()) != 0 {
+		return configApplyEnclaveIndexerSet(next, statement)
+	}
 	subjectId, err := IdFromBytes(designation.GetSidecarId())
 	if err != nil || len(statement.signers) == 0 {
 		return fmt.Errorf("%w: a designation of no sidecar", ErrConfigRule)
@@ -259,6 +296,36 @@ func configRowStorePaired(row *bridge.SidecarRow) bool {
 	return row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED) != 0
 }
 
+// The store indexer at this state (Indexers; owner decision 816): of the store designations that hold and serve, the
+// earliest, by its entry then its subject, false for none. Readers know no tier, so it answers on every tier, and the
+// callers that act on it read Community's tier themselves.
+func (self *ConfigState) StoreIndexer() (ConfigIndexer, bool) {
+	var earliest ConfigIndexer
+	found := false
+	for _, indexer := range self.Indexers() {
+		if !indexer.Store {
+			continue
+		}
+		if !found || indexer.At < earliest.At || (indexer.At == earliest.At && indexer.SidecarId.Cmp(earliest.SidecarId) < 0) {
+			earliest, found = indexer, true
+		}
+	}
+	return earliest, found
+}
+
+// The subjects of the store designations that hold, unrevoked and unparked, for the acl part's retire row
+// (acl_state.go), which judges suspensions itself: Indexers reads the acl part, so it cannot be asked here.
+func (self *ConfigState) aclStoreIndexerSubjects() []Id {
+	subjects := []Id{}
+	for _, key := range self.indexerKeys() {
+		subject := self.sidecars[key.sidecarId]
+		if self.indexers[key].GetStore() && subject != nil && subject.GetRevokedAt() == 0 && subject.GetParkedAt() == 0 {
+			subjects = append(subjects, key.sidecarId)
+		}
+	}
+	return subjects
+}
+
 // The designations naming the device that hold and serve, as CORE's SidecarIndexerAuthority answers them.
 func (self *ConfigState) IndexerDesignations(sidecarId Id) []SidecarIndexerDesignation {
 	designations := []SidecarIndexerDesignation{}
@@ -280,7 +347,10 @@ func (self *ConfigState) indexerKeys() []configIndexerKey {
 		if c := a.sidecarId.Cmp(b.sidecarId); c != 0 {
 			return c
 		}
-		return cmp.Compare(a.scope, b.scope)
+		if c := cmp.Compare(a.scope, b.scope); c != 0 {
+			return c
+		}
+		return a.enclaveId.Cmp(b.enclaveId)
 	})
 	return keys
 }
@@ -301,6 +371,8 @@ func configCheckSponsorSet(state *ConfigState, statement *configStatement) error
 	switch {
 	case row == nil || row.GetRevokedAt() != 0 || len(row.GetTagIds()) == 0:
 		return fmt.Errorf("%w: a sponsor names only an admitted tagged sidecar", ErrConfigRule)
+	case configCheckEnclaveSponsorSet(row) != nil:
+		return configCheckEnclaveSponsorSet(row)
 	case state.members[sponsorId] == nil:
 		return fmt.Errorf("%w: a sponsor that is no member", ErrConfigRule)
 	case len(statement.signers) != 1:
@@ -367,7 +439,7 @@ func (self *ConfigState) searchIndexersAt(searcherId Id, repoId Id, services fun
 	repo := acl.Repo(repoId)
 	// E3
 	searcher, standing := self.standingSidecar(searcherId, nowMs)
-	if repo == nil || !standing || !configRowMemberDevice(searcher) || acl.Suspended(searcherId) {
+	if repo == nil || !standing || !configRowMemberDevice(searcher) || configRowPaired(searcher) || acl.Suspended(searcherId) {
 		return nil
 	}
 	searcherMember, _ := configRowMember(searcher)
@@ -485,14 +557,342 @@ func (self *Sidecar) Indexers() ([]ConfigIndexer, error) {
 	return state.Indexers(), nil
 }
 
+// The network's store indexer at the newest verified state (ConfigState.StoreIndexer), for `ur indexer ls`: false for
+// none, before the state stands, and on Pro and Team, whose readers ignore IndexerSet.store (owner decision 816).
+func (self *Sidecar) StoreIndexer() (Id, bool) {
+	if limits, ok := self.StorageLimits(); ok && limits.Tier != storageTierCommunity {
+		return Id{}, false
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return Id{}, false
+	}
+	indexer, ok := state.StoreIndexer()
+	return indexer.SidecarId, ok
+}
+
 // The config generation's key was not given, so services cannot be sealed: the designation is refused, never signed
 // with its services in the clear.
 var errConfigIndexerNoKey = errors.New("no key of the config's generation here: an indexer's services ride sealed to it")
 
+// One IndexerSet an Owner's or Admin's device files (DesignateIndexerSidecar), as the person chose it on /dev/tty or in
+// an app: `ur indexer add [--store]` on its host, and an app's SetStoreIndexer through storage.designate.
+type IndexerDesignation struct {
+	// The subject, a sidecar this network's state admits; the zero Id is this device. Zero with EnclaveId.
+	SidecarId Id
+	// network or member; a store designation is network's alone.
+	Scope protocol.IndexerScope
+	// The services it runs, sealed to the config's current generation (IndexerServices). A store designation may name
+	// none: a subject already designated at network scope keeps the services that designation runs, and any other
+	// holds the store alone. Every other designation names at least one.
+	Services []protocol.IndexerService
+	// IndexerSet.store: the subject holds the Community network's store (owner decision 816; D-TEAM-35).
+	Store bool
+	// The network's indexer enclave (DESIGN-COMPUTE.md §11.10) in place of SidecarId. With Store, the subject is the
+	// admission of its one standing incarnation, which readers hold to bit 4, since a store designation never names
+	// an enclave_id; without, the designation names the enclave_id.
+	EnclaveId *Id
+	// The config repo's key of its current generation, which services seal under (the GkmClient's CurrentRepoKey of
+	// the config repo); nil takes the installed config keys (InstallConfigKeys). With neither, a designation that
+	// names services, or keeps them, is refused.
+	ConfigKey func(ctx context.Context) (*EvsRepoKey, error)
+
+	// DesignateIndexer's: the caller's host is an app's, where search is refused.
+	appHost bool
+}
+
+// A store designation the signer refuses before anything is signed (STORAGE_REFUSED at storage.designate): the
+// readers' own rules for a store designation (configCheckIndexerSet, checkStoreIndexerSet), beside the signer's: the
+// tier, the leg, and a store indexer already standing, whose store moves only by a migration. Its text names no id
+// (I-13).
+var ErrIndexerStoreRefused = errors.New("store designation refused")
+
+// The refusal reasons, which storage.designate's refusal carries as its message.
+const (
+	indexerStoreRefusedScope    = "a store indexer is designated at network scope alone"
+	indexerStoreRefusedTier     = "Pro and Team keep the hosted store: a store indexer is Community's"
+	indexerStoreRefusedTierOpen = "the network's tier is not known yet"
+	indexerStoreRefusedAppHost  = "an app or browser holds only its island, never the network store"
+	indexerStoreRefusedOwner    = "a store designation needs an Owner's device"
+	indexerStoreRefusedSubject  = "the subject is no admitted, standing sidecar of this network"
+	indexerStoreRefusedServes   = "an ephemeral, read_only or agents' enclave sidecar holds no store"
+	indexerStoreRefusedPair     = "the designating device must have paired with the subject"
+	indexerStoreRefusedDisk     = "an indexer enclave holds the store only on a persistent disk (bit 4)"
+	indexerStoreRefusedEnclave  = "the indexer enclave has no one standing incarnation"
+	indexerStoreRefusedBoth     = "a designation names a sidecar or the indexer enclave, not both"
+	indexerStoreRefusedMove     = "another device is the store indexer: the store moves only by a migration (ur storage migrate)"
+	indexerStoreRefusedRetire   = "this device is the store indexer: its designation goes only with the store's move (ur storage migrate)"
+	indexerStoreRefusedServices = "the standing designation's services do not open here, so they cannot be kept"
+	indexerStoreRefusedState    = "no verified config state"
+)
+
+// A refusal for reason.
+func indexerStoreRefused(reason string) error {
+	return fmt.Errorf("%w: %s", ErrIndexerStoreRefused, reason)
+}
+
+// The verified state of an authority that is the config follower's (ConfigAuthority), or embeds it.
+type configStateAuthority interface {
+	configVerifiedState() *ConfigState
+}
+
+// The follower's newest verified state, nil before it stands.
+func (self *ConfigAuthority) configVerifiedState() *ConfigState {
+	if self == nil || self.client == nil {
+		return nil
+	}
+	return self.client.State()
+}
+
+// The installed authority's newest verified state: ErrSidecarActNoAuthority with none, or with an authority that is no
+// config follower's.
+func (self *Sidecar) verifiedConfigState() (*ConfigState, error) {
+	authority, ok := self.authority().(configStateAuthority)
+	if !ok {
+		return nil, ErrSidecarActNoAuthority
+	}
+	state := authority.configVerifiedState()
+	if state == nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	return state, nil
+}
+
+// Whether this leg is an app's or a browser's role, which never holds the network store (D-TEAM-35), as the storage
+// component reads it.
+func indexerAppHostLeg() bool {
+	return sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker
+}
+
+// The signer's verdicts on a store designation at state before anything is signed (D-TEAM-35; §7.9's Indexers), the
+// readers' rules beside them so the person hears why at once and nothing refused is signed: network scope; signerId an
+// Owner's standing device; the subject admitted and standing, neither ephemeral, read_only nor an agents' enclave;
+// a paired subject admitted by signerId; and the indexer enclave's one standing incarnation with bit 4. An existing
+// store moves to another indexer only by a migration (storage-moves). Answers the subject's sidecar_id; a refusal
+// wraps ErrIndexerStoreRefused. nowMs is the signer's clock. The tier and the leg are the Sidecar's to judge
+// (DesignateIndexerSidecar), since a state knows neither.
+func CheckStoreDesignation(state *ConfigState, signerId Id, designation *IndexerDesignation, nowMs int64) (Id, error) {
+	if state == nil || designation == nil {
+		return Id{}, indexerStoreRefused(indexerStoreRefusedState)
+	}
+	if designation.Scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+		return Id{}, indexerStoreRefused(indexerStoreRefusedScope)
+	}
+	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}}
+	if _, ok := state.anyMemberDevice(signers, max(state.timeMs, nowMs), func(_ Id, _ Id, role bridge.MemberRole) bool {
+		return role == bridge.MemberRole_MEMBER_ROLE_OWNER
+	}); !ok {
+		return Id{}, indexerStoreRefused(indexerStoreRefusedOwner)
+	}
+	subjectId := designation.SidecarId
+	if designation.EnclaveId != nil {
+		if subjectId != (Id{}) {
+			return Id{}, indexerStoreRefused(indexerStoreRefusedBoth)
+		}
+		incarnationId, ok := state.standingEnclaveIncarnation(*designation.EnclaveId, max(state.timeMs, nowMs))
+		if !ok {
+			return Id{}, indexerStoreRefused(indexerStoreRefusedEnclave)
+		}
+		subjectId = incarnationId
+	} else if subjectId == (Id{}) {
+		subjectId = signerId
+	}
+	subject, standing := state.standingSidecar(subjectId, max(state.timeMs, nowMs))
+	if !standing || subject.GetParkedAt() != 0 || state.Suspended(subjectId) {
+		return Id{}, indexerStoreRefused(indexerStoreRefusedSubject)
+	}
+	enclave, isEnclave := ConfigRowEnclaveAdmission(subject)
+	switch {
+	case subject.GetEphemeral() || configRowReadOnly(subject) || configRowEnclave(subject) ||
+		(isEnclave && enclave.Agents):
+		return Id{}, indexerStoreRefused(indexerStoreRefusedServes)
+	case isEnclave && subject.GetCapabilities()&configCapabilityPersistentDisk == 0:
+		return Id{}, indexerStoreRefused(indexerStoreRefusedDisk)
+	case configRowPaired(subject):
+		admissionSigners := subject.GetAdmissionSigners()
+		if len(admissionSigners) != 1 || !bytes.Equal(admissionSigners[0], signerId.Bytes()) {
+			return Id{}, indexerStoreRefused(indexerStoreRefusedPair)
+		}
+	}
+	if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId != subjectId {
+		return Id{}, indexerStoreRefused(indexerStoreRefusedMove)
+	}
+	return subjectId, nil
+}
+
+// The sidecar_id of the indexer enclave's one standing incarnation, the admission naming tag:enclave-<enclaveId>
+// without bit 3; false for none, or for more than one standing.
+func (self *ConfigState) standingEnclaveIncarnation(enclaveId Id, nowMs int64) (Id, bool) {
+	tagId := EnclaveIdTagAtom(enclaveId)
+	found := []Id{}
+	for sidecarId, row := range self.sidecars {
+		enclave, ok := ConfigRowEnclaveAdmission(row)
+		if !ok || enclave.Agents || enclave.EnclaveTagId != tagId {
+			continue
+		}
+		if _, standing := self.standingSidecar(sidecarId, nowMs); standing && row.GetParkedAt() == 0 && !self.Suspended(sidecarId) {
+			found = append(found, sidecarId)
+		}
+	}
+	if len(found) != 1 {
+		return Id{}, false
+	}
+	return found[0], true
+}
+
+// The services sidecarId's standing designation at scope runs, opened under the config repo's key of the generation
+// its seal names, from the installed config keys or this device's held generations; none where none stands. A
+// designation whose services do not open answers its error.
+func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, scope protocol.IndexerScope) ([]protocol.IndexerService, error) {
+	configRepoId, _ := IdFromBytes(state.Genesis().GetConfigRepoId())
+	repoKeyAt := func(generation uint64) *EvsRepoKey {
+		if keys := self.configKeys(); keys != nil {
+			if key := keys.ConfigKeyAt(generation); key != nil {
+				return key
+			}
+		}
+		return self.indexerHeldConfigKey(configRepoId, generation)
+	}
+	for _, indexer := range state.Indexers() {
+		if indexer.SidecarId != sidecarId || indexer.Scope != scope || len(indexer.SealedServices) == 0 {
+			continue
+		}
+		return indexer.OpenServices(repoKeyAt)
+	}
+	return nil, nil
+}
+
+// Designates an indexer (§7.9's IndexerSet; TEAM-M2-18; D-TEAM-27, D-TEAM-35) as the person confirmed it (origin,
+// never MCP or a hook), signed by this device: `ur indexer add`'s subject is this device, and a store designation,
+// `ur indexer add --store` on its host or an app's SetStoreIndexer (storage.designate), may name another daemon this
+// device's store admits, or the network's indexer enclave. Services ride sealed to the config's current generation
+// (designation.ConfigKey, else the installed config keys); search is refused on an app host, an indexer being an
+// always-on `ur daemon` (owner decisions 150, 197).
+//
+// A store designation is Community's (owner decision 816) and an Owner's act: on Pro and Team, with the tier not known
+// yet, on an app's or a browser's role naming itself, and wherever CheckStoreDesignation refuses, nothing is signed
+// and the answer wraps ErrIndexerStoreRefused. A re-designation of the store indexer at network scope that drops
+// store keeps it: the store moves or goes only by a migration, which signs the new and old designations itself
+// (storage-moves).
+func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *IndexerDesignation, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	if designation == nil {
+		return errors.New("no designation")
+	}
+	if origin != SidecarActConfirmed {
+		return ErrSidecarActMode
+	}
+	appHost := designation.appHost || indexerAppHostLeg()
+	services := slices.Clone(designation.Services)
+	if appHost && slices.Contains(services, protocol.IndexerService_INDEXER_SERVICE_SEARCH) {
+		return errors.New("an app host answers no remote search: search is an always-on daemon's")
+	}
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ErrSidecarNoIdentity
+	}
+	statement := &protocol.IndexerSet{Scope: designation.Scope}
+	switch {
+	case designation.Store:
+		if appHost && designation.EnclaveId == nil && (designation.SidecarId == (Id{}) || designation.SidecarId == identity.SidecarId) {
+			return indexerStoreRefused(indexerStoreRefusedAppHost)
+		}
+		if err := self.indexerStoreTier(ctx); err != nil {
+			return err
+		}
+		state, err := self.verifiedConfigState()
+		if err != nil {
+			return indexerStoreRefused(indexerStoreRefusedState)
+		}
+		subjectId, err := CheckStoreDesignation(state, identity.SidecarId, designation, self.clock.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		statement.SidecarId = subjectId.Bytes()
+		statement.Store = true
+		if len(services) == 0 {
+			if services, err = self.indexerStandingServices(state, subjectId, designation.Scope); err != nil {
+				return indexerStoreRefused(indexerStoreRefusedServices)
+			}
+		}
+	case len(services) == 0:
+		return errors.New("a designation names at least one service")
+	case designation.EnclaveId != nil:
+		if designation.SidecarId != (Id{}) {
+			return errors.New("a designation names a sidecar or an enclave, not both")
+		}
+		statement.EnclaveId = designation.EnclaveId.Bytes()
+	default:
+		subjectId := designation.SidecarId
+		if subjectId == (Id{}) {
+			subjectId = identity.SidecarId
+		}
+		statement.SidecarId = subjectId.Bytes()
+		// the store indexer's re-designation keeps store: dropping it is a migration's act (storage-moves)
+		if state, err := self.verifiedConfigState(); err == nil && designation.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+			if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == subjectId {
+				statement.Store = true
+			}
+		}
+	}
+	var seal func(header *bridge.StatementHeader, statement proto.Message) error
+	if 0 < len(services) {
+		configKey := designation.ConfigKey
+		if configKey == nil {
+			if keys := self.configKeys(); keys != nil {
+				configKey = keys.CurrentConfigKey
+			}
+		}
+		if configKey == nil {
+			return errConfigIndexerNoKey
+		}
+		repoKey, err := configKey(ctx)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errConfigIndexerNoKey, err)
+		}
+		seal = func(header *bridge.StatementHeader, statement proto.Message) error {
+			sealed, err := SealConfigBody(repoKey, NewConfigSealContext(bridge.SignedType_SIGNED_INDEXER_SET, header), &protocol.IndexerServices{Services: services}, nil)
+			if err != nil {
+				return err
+			}
+			statement.(*protocol.IndexerSet).SealedServices = sealed
+			return nil
+		}
+	}
+	act, err := self.newAct(origin)
+	if err != nil {
+		return err
+	}
+	if err := act.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, statement, seal); err != nil {
+		return err
+	}
+	_, err = act.Run(ctx, check)
+	return err
+}
+
+// nil where the network's tier is Community's: a store indexer is Community's alone. api is asked at the act, since a
+// designation is the person's and rare, and its answer kept as the limits' refresh keeps one; an answer api does not
+// give leaves the last one kept, and with none the tier is not known and the act refused (fail closed).
+func (self *Sidecar) indexerStoreTier(ctx context.Context) error {
+	if self.sidecarApi != nil {
+		if err := self.refreshStorageLimits(ctx, self.sidecarApi); err != nil {
+			self.log.Infof("[storage]the limits were not read for a store designation: %s", err)
+		}
+	}
+	limits, ok := self.StorageLimits()
+	switch {
+	case !ok:
+		return indexerStoreRefused(indexerStoreRefusedTierOpen)
+	case limits.Tier != storageTierCommunity:
+		return indexerStoreRefused(indexerStoreRefusedTier)
+	}
+	return nil
+}
+
 // Designates this device as an indexer at scope for services (TEAM-M2-18's `ur indexer add`), as the person confirmed
 // it (origin, never MCP or a hook), its services sealed to the config's current generation, whose key configKey answers
 // (the GkmClient's CurrentRepoKey of the config repo): nil holds none, and the act is refused. search is refused on an
-// app host, since an indexer is an always-on `ur daemon` (owner decisions 150, 197).
+// app host, since an indexer is an always-on `ur daemon` (owner decisions 150, 197). DesignateIndexerSidecar's, naming
+// this device; a store indexer designating itself again keeps store.
 func (self *Sidecar) DesignateIndexer(ctx context.Context, scope protocol.IndexerScope, services []protocol.IndexerService, appHost bool,
 	configKey func(ctx context.Context) (*EvsRepoKey, error), origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if appHost && slices.Contains(services, protocol.IndexerService_INDEXER_SERVICE_SEARCH) {
@@ -501,26 +901,10 @@ func (self *Sidecar) DesignateIndexer(ctx context.Context, scope protocol.Indexe
 	if len(services) == 0 {
 		return errors.New("a designation names at least one service")
 	}
-	identity := self.currentIdentity()
-	if identity == nil {
-		return ErrSidecarNoIdentity
-	}
 	if configKey == nil {
 		return errConfigIndexerNoKey
 	}
-	repoKey, err := configKey(ctx)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errConfigIndexerNoKey, err)
-	}
-	act, err := self.newAct(origin)
-	if err != nil {
-		return err
-	}
-	if err := act.addIndexerDesignation(&protocol.IndexerSet{SidecarId: identity.SidecarId.Bytes(), Scope: scope}, services, repoKey); err != nil {
-		return err
-	}
-	_, err = act.Run(ctx, check)
-	return err
+	return self.DesignateIndexerSidecar(ctx, &IndexerDesignation{Scope: scope, Services: services, ConfigKey: configKey, appHost: appHost}, origin, check)
 }
 
 // A signing primitive shared with Store designation. This only seals the services and adds the act. It does not
@@ -538,11 +922,20 @@ func (self *sidecarAct) addIndexerDesignation(designation *protocol.IndexerSet, 
 }
 
 // Retires this device's designation at scope (`ur indexer rm`), as the person confirmed it; the subject itself may sign
-// it (§7.9's IndexerSet).
+// it (§7.9's IndexerSet). The Community store indexer's network designation is refused here (ErrIndexerStoreRefused):
+// the store moves or goes by a migration alone.
 func (self *Sidecar) RetireIndexerScope(ctx context.Context, scope protocol.IndexerScope, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return ErrSidecarNoIdentity
+	}
+	// the store indexer's network designation goes only by a migration (storage-moves), which moves the store first:
+	// a retire here would leave Community's store with no holder
+	if state, err := self.verifiedConfigState(); err == nil && scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+		limits, known := self.StorageLimits()
+		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == identity.SidecarId && (!known || limits.Tier == storageTierCommunity) {
+			return indexerStoreRefused(indexerStoreRefusedRetire)
+		}
 	}
 	act, err := self.newAct(origin)
 	if err != nil {

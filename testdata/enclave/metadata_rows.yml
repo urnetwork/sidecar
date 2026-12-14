@@ -1,0 +1,55 @@
+# DESIGN-COMPUTE.md §14.3's enclave routes (ENC-M14-01's formats; their routes are ENC-M14-05's): the broker decodes
+# POST compute/v1/enclaves' EnclaveCreateRequest, the shape, provider preference and role of kind 19's create, its
+# approved decisions and the version-5 action they hash, and B with its SHA-256, and builds GET compute/v1/enclaves'
+# EnclaveView of each enclave, all under compute-4 but B, which compute-5 names in transit. The decisions and the action
+# are the bytes record.proto's ApprovalDecision and CanonicalAction roots already map (testdata/approval_compute's
+# lines). The setup address of setup over SSH is the host the broker's tunnel relays to while the incarnation is set up
+# (compute-5).
+
+EnclaveCreateRequest.shape: {number: 1, type: string, row: compute-4, sees: "shape"}
+EnclaveCreateRequest.provider_preference: {number: 2, type: repeated string, row: compute-4, sees: "provider"}
+EnclaveCreateRequest.role: {number: 3, type: EnclaveRole, row: compute-4, sees: "whether it is the network's indexer"}
+EnclaveCreateRequest.bootstrap: {number: 4, type: bytes, row: compute-5, sees: "the bootstrap B the broker carries to an enclave's VM"}
+EnclaveCreateRequest.bootstrap_sha256: {number: 5, type: bytes, row: compute-4, sees: "the bootstrap hash"}
+EnclaveCreateRequest.decisions: {number: 6, type: repeated bytes, row: compute-4, sees: "its create's approval id and use"}
+EnclaveCreateRequest.action: {number: 7, type: bytes, row: compute-4, sees: "its create's approval id and use"}
+
+EnclaveView.enclave_id: {number: 1, type: bytes, row: compute-4, sees: "per enclave: id"}
+EnclaveView.incarnation: {number: 2, type: uint64, row: compute-4, sees: "incarnations"}
+EnclaveView.state: {number: 3, type: EnclaveState, row: compute-4, sees: "states and times"}
+EnclaveView.state_ms: {number: 4, type: int64, row: compute-4, sees: "states and times"}
+EnclaveView.shape: {number: 5, type: string, row: compute-4, sees: "shape"}
+EnclaveView.provider: {number: 6, type: string, row: compute-4, sees: "provider"}
+EnclaveView.label: {number: 7, type: string, row: compute-4, sees: "the label and price per hour its create's action shows"}
+EnclaveView.price_per_hour: {number: 8, type: uint64, row: compute-4, sees: "price per hour its create's action shows"}
+EnclaveView.role: {number: 9, type: EnclaveRole, row: compute-4, sees: "whether it is the network's indexer"}
+EnclaveView.bootstrap_sha256: {number: 10, type: bytes, row: compute-4, sees: "the bootstrap hash"}
+EnclaveView.unreachable: {number: 11, type: bool, row: compute-4, sees: "states and times"}
+EnclaveView.failure: {number: 12, type: string, row: compute-4, sees: "states and times"}
+EnclaveView.setup_host: {number: 13, type: string, row: compute-5, sees: "for the tunnel, the host"}
+EnclaveView.setup_port: {number: 14, type: uint32, row: compute-5, sees: "for the tunnel, the host"}
+EnclaveView.created_ms: {number: 15, type: int64, row: compute-4, sees: "states and times"}
+
+# ENC-M14-03's fields on what api's verifier and every gate read, under the enclaves feature: an IndexerSet naming an
+# enclave and its row, the enclave tags' claims in rows, and an ssh key's registration, whose KeyRow lines already take
+# purpose ssh among "SSH public keys". api-7 names none of the first three yet: question enc-m14-01-api7-enclave-rows
+# has the fold that writes QD-1531's derived atoms write them too (QD-1532).
+IndexerSet.enclave_id: {number: 7, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains an IndexerSet naming an enclave by its id", until: M14}
+IndexerRow.enclave_id: {number: 8, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains an enclave's designation folded into rows", until: M14}
+IndexerRow.time_ms: {number: 9, type: int64, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains the time of an enclave's designation's entry", until: M14}
+ProjectionRows.tag_claims: {number: 11, type: repeated TagClaimRow, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: api-7 gains the enclave tags' claims", until: M14}
+TagClaimRow.tag_id: {number: 1, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: a claimed enclave tag's derived atom (QD-1531)", until: M14}
+TagClaimRow.member_id: {number: 2, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: the claiming sponsor", until: M14}
+TagClaimRow.admins: {number: 3, type: bool, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: a claim for the Owners and Admins", until: M14}
+TagClaimRow.sidecar_id: {number: 4, type: bytes, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: the claiming admission's sidecar", until: M14}
+TagClaimRow.at: {number: 5, type: uint64, row: api-7, pending: "QD-1532, enc-m14-01-api7-enclave-rows, for a design-records fold: the claiming admission's position", until: M14}
+
+# ENC-M14-10's evidence route bodies (§14.3's POST …/{id}/evidence, which gives none: the guest's reading, QD-1243,
+# QD-1246): the VM's post, the nonce it answers and that answer as bytes, an EnclaveEvidenceAnswer the broker relays and
+# decodes none of, and the broker's poll answer, a nonce a device put or the sealed bundle a device posted. All are
+# compute-5's, in transit.
+EnclaveVmEvidencePost.nonce: {number: 1, type: bytes, row: compute-5, sees: "nonces"}
+EnclaveVmEvidencePost.answer: {number: 2, type: bytes, row: compute-5, sees: "evidence bytes"}
+EnclaveVmEvidencePoll.nonce: {number: 1, type: bytes, row: compute-5, sees: "nonces"}
+EnclaveVmEvidencePoll.sealed_bundle: {number: 2, type: bytes, row: compute-5, sees: "sealed provisioning bundles"}
+EnclaveVmEvidencePoll.bootstrap: {number: 3, type: bytes, row: compute-5, sees: "the bootstrap B the broker carries to an enclave's VM"}

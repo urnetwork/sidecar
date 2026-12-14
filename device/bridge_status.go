@@ -1,6 +1,10 @@
 // What a bridge shows (§18.6's Status, §17.11's `ur bridge`, §17.17's waits): plain data, so the sdk can mirror it over
 // the device RPC and `ur bridge` can print it. It names states, counts, prefixes of this network's own block and
-// classes of fault, never a key, a name or a client's address (I-13).
+// classes of fault, never a key, a name or a client's address (I-13). Beside them it carries this host's own maps, each
+// with its ports, the target its person chose and its end: an app's sidecar role lists them from here, since its VPN
+// component runs them and writes no EVS (DESIGN-COMPUTE §26.5's own state, R-LSTN-9; LSTN-M13-14), and `ur bridge`
+// shows the same rules. It also carries the generation of the listed set its hook holds, by which that role sees a hook
+// that lost its set and hands it the set again (§26.7).
 
 package device
 
@@ -10,6 +14,51 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// One port range of a map.
+type BridgeMapPortRange struct {
+	First uint32
+	Last  uint32
+}
+
+// One map of this host's overlay address in the rules in force (§17.8's BridgeMap, rule 1).
+type BridgeMapStatus struct {
+	// The IP protocol number: 6, 17 or 1.
+	Protocol uint32
+	// Its ports, none for an every-port or an ICMP map.
+	Ports []BridgeMapPortRange
+	// Where it leads, its person's choice: an address of the host's network or the host itself.
+	Target netip.Addr
+	// 0 keeps the port; with one range, the range maps by offset.
+	TargetPort uint32
+	// When it ends, zero for none.
+	Expires time.Time
+}
+
+// The maps of rules as the status shows them; a map whose target does not read is left out.
+func bridgeMapStatuses(maps []*bridge.BridgeRuleMap) []BridgeMapStatus {
+	statuses := make([]BridgeMapStatus, 0, len(maps))
+	for _, ruleMap := range maps {
+		target, ok := netip.AddrFromSlice(ruleMap.GetTarget())
+		if !ok {
+			continue
+		}
+		status := BridgeMapStatus{
+			Protocol:   ruleMap.GetProtocol(),
+			Ports:      make([]BridgeMapPortRange, 0, len(ruleMap.GetPorts())),
+			Target:     target.Unmap(),
+			TargetPort: ruleMap.GetTargetPort(),
+		}
+		for _, ports := range ruleMap.GetPorts() {
+			status.Ports = append(status.Ports, BridgeMapPortRange{First: ports.GetFirst(), Last: ports.GetLast()})
+		}
+		if expires := ruleMap.GetExpires(); expires != 0 {
+			status.Expires = time.UnixMilli(expires)
+		}
+		statuses = append(statuses, status)
+	}
+	return statuses
+}
 
 // What a bridge waits on, as `ur bridge` shows it (§17.17).
 type BridgeWaitKind string
@@ -64,6 +113,11 @@ type BridgeStatus struct {
 	PolicyProfile          BridgePolicyProfile
 	PolicyGeneration       uint64
 	PrincipalVerifiedCount uint64
+	// The generation of the listed set the hook holds in force (DESIGN-COMPUTE §26.7, SetListedPorts), 0 before the
+	// first set, which a rebuilt bridge starts with. An app's sidecar role reads one below the set it last handed this
+	// hook as a hook that lost its set, a rebuilt bridge or a restarted VPN component, and hands it the set again
+	// (LSTN-M13-14).
+	ListedGeneration uint64
 
 	// The network's block, the block a change replaced and when that one stops draining; invalid before a state names
 	// one (§17.4).
@@ -78,6 +132,8 @@ type BridgeStatus struct {
 	MapCount     int
 	ServedCount  int
 	SubjectCount int
+	// This host's maps in the rules in force, each with its ports, target and end (DESIGN-COMPUTE §26.5).
+	Maps []BridgeMapStatus
 	// Rows draining at the last check of the clock: links, maps and served prefixes.
 	DrainingCount int
 	// Rows past their expiry or their drain at the last check of the clock, which stop admitting anything new.

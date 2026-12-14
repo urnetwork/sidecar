@@ -26,7 +26,8 @@
 //	                 MatchAclRequest finds for it at S(n), its approvers resolved for the grant's subject and
 //	                 destinations, who alone count toward k, its evidence the row's effective list (the format's
 //	                 three channels where the row lists none), k its approvers, and §8.6's admin clause wherever
-//	                 the grant touches another member's devices, a share or autogroup:public, which an Owner's or
+//	                 the grant touches another member's devices, a share or a publish anyone may reach (public,
+//	                 accounts or open routes; QD-1506), which an Owner's or
 //	                 Admin's decision meets whether or not the rule names it; any other action, which no requests
 //	                 rule names (dns_set, dns_delete, bridge_expose): the requester's owner or sponsor (§8.6's
 //	                 default, autogroup:self, autogroup:admin where none stands), k = 1, no admin clause, and the
@@ -235,7 +236,7 @@ func (self *ConfigSpendState) Govern(action *StoredCanonicalAction, spender Id, 
 	if err != nil {
 		return nil, err
 	}
-	adminOnly, touchedMemberIds := self.acl.grantTouches(ask, protocol.AclAudience(action.Action.GetAudience()), now.UnixMilli())
+	adminOnly, touchedMemberIds := self.acl.grantTouches(ask, action.Action, now.UnixMilli())
 	rule := &configSpendRule{
 		acl:              self.acl,
 		request:          match.Rule,
@@ -303,7 +304,7 @@ func (self *configSpendRule) AdminClauseMet(memberIds []Id) bool {
 	return !self.adminOnly && self.acl.dstOwnerApproved(self.request, self.ask, self.touchedMemberIds, memberIds, self.now)
 }
 
-// Whether the clause applies: a grant touching another member's devices, a share or autogroup:public.
+// Whether the clause applies: a grant touching another member's devices, a share or a publish anyone may reach.
 func (self *configSpendRule) adminNeeded() bool {
 	return self.request != nil && (self.adminOnly || 0 < len(self.touchedMemberIds))
 }

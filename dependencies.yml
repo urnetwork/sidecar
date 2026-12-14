@@ -5,8 +5,9 @@
 # repository's own modules are not listed. sidecarctl, the operations binary (C-23), is server's
 # since QD-750, under server's dependency rules, and has no row here.
 #
-# Allowed: MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, MPL-2.0, and X11, which is MIT's text
-# plus only its no-advertising clause (QD-240). Ids joined by AND are a module whose files carry
+# Allowed: MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, MPL-2.0, X11, which is MIT's text
+# plus only its no-advertising clause (QD-240), and MIT-0, which is MIT's text without its condition
+# that the notice be kept (QD-1583). Ids joined by AND are a module whose files carry
 # several of them. Refused: the GPL family, SSPL, BUSL, custom, unlicensed. A license outside the
 # list stops make check.
 #
@@ -36,7 +37,7 @@ modules:
     leg: [engine, cli, test]
   - module: github.com/cloudflare/circl
     spdx: BSD-3-Clause
-    reason: through go-crypto, in go-git's commit signature checks, which mlsinterop's oracle links and never calls; and BLS12-381, for drand's beacon signatures (DESIGN-COMPUTE §5.6, ATTEST-M15-03; QD-1254), which the root requires at v1.6.5 and no shipped leg links yet, and mlsinterop now selects too (CARCH-M11-02)
+    reason: through go-crypto, in go-git's commit signature checks, which mlsinterop's oracle links and never calls; and BLS12-381, its sign/bls package, for drand's beacon signatures (DESIGN-COMPUTE §5.6; QD-1254), which the root requires at v1.6.5 (CARCH-M11-02) and links from attest_beacon.go on every compute leg and through computeservice's beacon window on the engines (ATTEST-M15-03), and mlsinterop selects too
     leg: [client, engine, cli, test]
   - module: github.com/consensys/gnark
     spdx: Apache-2.0 AND MIT
@@ -89,9 +90,8 @@ modules:
     leg: [client, engine, cli, test]
   - module: github.com/emersion/go-webdav
     spdx: MIT
-    reason: v0.8.0, the first release with a conditional PUT, calendars' CalDAV client (DESIGN-COMPUTE §23.7, Appendix D); read from its LICENSE (CARCH-M11-02)
+    reason: v0.8.0, the first release with a conditional PUT, calendars' CalDAV client (DESIGN-COMPUTE §23.7, Appendix D); read from its LICENSE (CARCH-M11-02); linked by calendar_caldav.go for its conditional PUT and DELETE (MAILCAL-M13-03)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/emirpasic/gods
     spdx: BSD-2-Clause AND ISC
     reason: go-git's commit walkers, linked by the object package for mlsinterop's oracle
@@ -136,12 +136,10 @@ modules:
     spdx: Apache-2.0
     reason: SEV-SNP report verification (DESIGN-COMPUTE §5.3, ATTEST-M14-02) through the trimmed copy in third_party/go-sev-guest, main at v0.15.1-0.20261120002523-d591100d9985 as the design's research read it, which every module that links the root replaces it with (CONTRACTS C-28); read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/google/go-tdx-guest
     spdx: Apache-2.0
     reason: TDX quote verification, quotes v4 and v5 (DESIGN-COMPUTE §5.3, ATTEST-M14-01) through the trimmed copy in third_party/go-tdx-guest, main at v0.3.2-0.20261123220626-a4ee4f4ee52a as the design's research read it, since the one tag, v0.3.1, reads no v5 quote; every module that links the root replaces it with the copy (CONTRACTS C-28); read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/google/go-tpm
     spdx: Apache-2.0
     reason: v0.9.8, the TPM 2.0 structures of SVSM's vTPM quote check and credential activation (DESIGN-COMPUTE §11.7, ENC-M14-07; QD-1254); read from its LICENSE (CARCH-M11-02)
@@ -155,7 +153,6 @@ modules:
     spdx: Apache-2.0
     reason: through go-tdx-guest's and go-sev-guest's verifiers (DESIGN-COMPUTE §5.3), at v1.1.2 since the 2026-12-01 upgrade, above the v1.1.1 both require; read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/google/pprof
     spdx: Apache-2.0
     reason: through gnark, for smtpproof's prover (§14)
@@ -346,8 +343,8 @@ modules:
     leg: [client, engine, cli, test]
     planned: true
   - module: github.com/segmentio/asm
-    spdx: MIT
-    reason: through segmentio/encoding, for go-sdk's JSON in mcp/ (§16), at v1.2.0, its newest release under MIT, since v1.2.1 moved to MIT No Attribution, which §4.7's list does not hold (the 2026-12-01 upgrade); read from its LICENSE
+    spdx: MIT-0
+    reason: through segmentio/encoding, for go-sdk's JSON in mcp/ (§16), at v1.2.1 as server holds it since its main merge (QD-1459), whose LICENSE is MIT No Attribution where v1.1.3's was MIT (QD-1583); read from its LICENSE
     leg: [cli]
   - module: github.com/segmentio/encoding
     spdx: MIT
@@ -359,7 +356,7 @@ modules:
     leg: [test]
   - module: github.com/teambition/rrule-go
     spdx: MIT
-    reason: through go-ical, whose RecurrenceSet imports it, at v1.8.2 as go-ical requires it; calendars expand recurrences with it behind calendar_recurrence.go's guards, its copy in third_party/rrule-go becoming the build's once every module replaces it (mailcal-m13-01-rrule-go-vendoring, QD-1469) (DESIGN-COMPUTE §23.7, Appendix D); read from its LICENSE (CARCH-M11-02)
+    reason: through go-ical, whose RecurrenceSet imports it, at v1.8.2 as go-ical requires it; calendars expand recurrences with it behind calendar_recurrence.go's guards, through its copy in third_party/rrule-go, v1.8.2 as published, which every module that links the root replaces it with (mailcal-m13-01-rrule-go-vendoring, QD-1469) (DESIGN-COMPUTE §23.7, Appendix D); read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
   - module: github.com/theodorsm/covert-dtls
     spdx: MIT
@@ -398,7 +395,6 @@ modules:
     spdx: MPL-2.0
     reason: through go-tdx-guest's abi, which reads DICE-signed TDX quotes, for DESIGN-COMPUTE §5.3, at v1.3.0 since the 2026-12-01 upgrade, above the v1.1.0 go-tdx-guest requires; read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/wlynxg/anet
     spdx: BSD-3-Clause
     reason: Android interface listing for connect and pion
@@ -415,7 +411,6 @@ modules:
     spdx: MIT
     reason: through go-tdx-guest's and go-sev-guest's verifiers (DESIGN-COMPUTE §5.3), at v1.11.0 as both require it and server holds it; read from its LICENSE.txt (CARCH-M11-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: golang.org/x/crypto
     spdx: BSD-3-Clause
     reason: §4.7's initial list; connect's and pion's primitives too; at v0.59.0, DESIGN-COMPUTE's v0.59.0 or later (D-SSH-1, CVE-2026-46595), raised in every repository with x/sys, x/term, x/text, x/tools, x/mod and x/sync and normalizer 1 re-pinned at x/text v0.44.0 (QD-1385)
@@ -444,6 +439,10 @@ modules:
     spdx: BSD-3-Clause
     reason: connect's and quic-go's system calls
     leg: [client, engine, cli, test]
+  - module: golang.org/x/term
+    spdx: BSD-3-Clause
+    reason: v0.48.0, native terminal mode snapshots, raw mode and viewport size for the Harness Console (§7.11)
+    leg: [cli]
   - module: golang.org/x/text
     spdx: BSD-3-Clause
     reason: normalizer 1 of §11.14, pinned to one version on every leg

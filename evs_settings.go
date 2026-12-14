@@ -16,6 +16,15 @@ import (
 	"time"
 )
 
+// The query and reply headers of the bounded migration ref inventory on GET .../refs.
+const (
+	EvsMigrationRefsAfterParameter = "refs_after"
+	EvsMigrationRefsNextHeader     = "Evs-Refs-Next"
+	EvsMigrationRefsEnd            = "end"
+	// The largest requested number of physical heads in one inventory page.
+	EvsMigrationRefsPageMaxCount = 128
+)
+
 // What an EvsClient reads.
 type EvsSettings struct {
 	// The longest one call to evs takes, its body streamed: 55 s, the lb's 60 s idle bound less a margin, since a
@@ -28,11 +37,17 @@ type EvsSettings struct {
 	ReadRetryMaxWait time.Duration
 	// The wait before a retry when evs names none: 1 s.
 	ReadRetryWait time.Duration
-	// The most one answer that is not a read stream may hold: 4 MiB, past every reply §11.20 gives (a log page is at
-	// most 1,000 statements of 1 KiB).
+	// The most one buffered reply may hold, 4 MiB. Read frames and log pages stream separately.
 	ReplyMaxByteCount int64
-	// The most statements and proofs a head reader fetches to catch up from its pin (§11.9's budget): 4 MiB, a
-	// phone's, which a desktop that replays keeps. Further behind, it re-pins at the head and marks the gap.
+	// Wire limit for a streamed GET .../log answer, 5 MiB. At 1,000 statements of 4,334 B with the widest
+	// version numbers a page takes 4,351,011 B. The catch-up allowance below applies as each statement arrives.
+	LogReplyMaxByteCount int64
+	// Ask for 128 statements at a time so even the widest answer fits in 544 KiB. A peer ignoring the
+	// optional limit can still send the full 1,000. Positive and capped at the protocol maximum.
+	LogRequestStatementCount int
+	// The most signed statement and proof bytes fetched to catch up from a pin (§11.9), 4 MiB. Further
+	// behind, the reader re-pins at the head and marks the gap. Framing, the retained slice across pages
+	// and the verifier's decoded objects make the operation's live memory a separate measure.
 	CatchUpByteCount int64
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
@@ -46,6 +61,16 @@ type EvsSettings struct {
 	PushPartReadCount int
 	// The most versions one History walks: 1,000, a page of the log's.
 	HistoryVersionCount int
+	// Versions requested per page of a merged history's proof (§11.13.1): 128, keeping a page of double-signed
+	// statements inside MovedFoldReplyByteCount.
+	MovedFoldPageCount int
+	// The reply bound for one page of a moved history's proof, up to 640 KiB to leave room to decode it under §11.15.
+	MovedFoldReplyByteCount int64
+	// The most chains a merged ref's boundary proof keeps in memory, C_0 and the boundary's own beside them: 1,024,
+	// under 64 KiB for any history, a longer one keeping them further apart.
+	MovedVouchChainCount int
+	// Physical heads per migration inventory page, up to the route maximum of 128.
+	MigrationRefPageCount int
 	// The trees a replay's tree builder keeps decoded, least recently used out: 64 MiB (DESIGN-DETAILS 8.2.2's
 	// settings), which with the sink's pending chunk and one commit's changes is all a replay holds in memory.
 	TreeCacheByteCount int64
@@ -272,8 +297,9 @@ type EvsSettings struct {
 	// (EvsFormatSettings.SubscriptionMaxPrefixCount), 16.
 	SubscribeMaxPrefixCount int
 	// The statements a pin raise of a followed ref carried that the subscriber holds for the ref's next delivery of
-	// its changes (evs_subscribe.go's marks row): 1,024 a ref, about 1 MiB at format 1's 1 KiB a statement, none once
-	// delivered, which is a round or so later. Past it a delivery reads the rest from GET .../log. Positive.
+	// its changes (evs_subscribe.go's marks row): 1,024 a ref, at most about 4.2 MiB of statements at their 4,334-B
+	// bound (owner decision 821), none once delivered, which is a round or so later. Past it a delivery reads the rest
+	// from GET .../log. Positive.
 	SubscribeHeldStatementCount int
 
 	// §16.2's evs_write on a git-mode ref (owner decision 141; EVS1-M3-01): how many tips WriteAtTip commits on
@@ -363,6 +389,36 @@ type EvsSettings struct {
 	// `ur status` names at most StatusPathCount versioned paths whose history holds most of a ref's storage, 5
 	// (evs_storage_status.go).
 	StatusPathCount int
+
+	// The cache of a store another device holds (evs_mirror_cache.go; §11.11's cache, evict and offline rows,
+	// D-EVS-76). CacheByteCount is the cap a client's cache starts at, D-CORE-24's: SidecarStorageSettings'
+	// CacheByteCount on the leg, 2 GiB on phones and browsers and 0, none, on desktops, until the composition sets the
+	// person's choice (EvsClient.SetCacheCap).
+	CacheByteCount int64 `settings:"zero"`
+	// The cache index's pages, 256, fixed when a store's cache is first made: each a sealed file of the entries whose
+	// key hashes to it, so a change rewrites one page and memory holds one at a time.
+	CachePageCount int
+	// How coarsely the cache keeps a file's last access, 1 h: eviction takes the oldest bucket first, and a read
+	// rewrites an entry's page at most once a bucket.
+	CacheAccessGranularity time.Duration
+	// How often a read of content the cache lacks asks the store's holder again while it waits, 30 s, the link's own
+	// redial interval (SidecarStorageSettings.HolderRetryInterval); the link's change of state wakes it at once
+	// (§11.11's offline row; evs_read_offline.go).
+	OfflineReadRetryInterval time.Duration
+
+	// The write queue of a store another device holds (evs_queue.go, evs_queue_deliver.go; §11.11's queue row,
+	// D-EVS-76). A queue that cannot deliver asks again every QueueRetryInterval, 30 s, the link's own redial interval,
+	// beside the holder link's change of state and an endpoint swap, which wake it at once. An ended change's outcome
+	// stays QueueOutcomeKeep, 7 days, for QueueLookup and a change based on it. A SENT attempt's resolve reads
+	// QueueResolveWalkCount versions of the history a page, 64. A queued content goes to the cache in chunks of
+	// QueueChunkByteCount, 4 MiB, each within a segment's 8 MiB. A change that fails with no final answer, neither the
+	// holder away nor an answer evs gave for good, is sent again at most QueueFailureCount times, 8, then ends refused
+	// with that failure.
+	QueueRetryInterval    time.Duration
+	QueueOutcomeKeep      time.Duration
+	QueueResolveWalkCount int
+	QueueChunkByteCount   int64
+	QueueFailureCount     int
 }
 
 // The leg's evs settings: the desktop daemon's, a phone's on the phone legs (ApplyMobileEvsSettings) and a browser
@@ -374,11 +430,17 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadRetryMaxWait:         30 * time.Second,
 		ReadRetryWait:            1 * time.Second,
 		ReplyMaxByteCount:        4 * 1024 * 1024,
+		LogReplyMaxByteCount:     5 * 1024 * 1024,
+		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
 		HeadReadRecordCount:      16384,
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
+		MovedFoldPageCount:       128,
+		MovedFoldReplyByteCount:  evsMovedFoldReplyDefaultByteCount,
+		MovedVouchChainCount:     1024,
+		MigrationRefPageCount:    EvsMigrationRefsPageMaxCount,
 		TreeCacheByteCount:       64 * 1024 * 1024,
 		ObjectSinkChunkByteCount: 64 * 1024 * 1024,
 		OverlayBaseSearchCount:   10000,
@@ -493,6 +555,15 @@ func DefaultEvsSettings() *EvsSettings {
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
 		StatusPathCount:                5,
+		CacheByteCount:                 DefaultSidecarStorageSettings().CacheByteCount,
+		CachePageCount:                 256,
+		CacheAccessGranularity:         time.Hour,
+		OfflineReadRetryInterval:       30 * time.Second,
+		QueueRetryInterval:             30 * time.Second,
+		QueueOutcomeKeep:               7 * 24 * time.Hour,
+		QueueResolveWalkCount:          64,
+		QueueChunkByteCount:            4 * 1024 * 1024,
+		QueueFailureCount:              8,
 
 		SubscribeHeldStatementCount: 1024,
 	}

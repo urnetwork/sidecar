@@ -4,7 +4,6 @@ package sidecar_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"strings"
@@ -51,7 +50,7 @@ func requireCommunityStoreFollowerTarget(t *testing.T, running *sidecar.Sidecar,
 	t.Helper()
 	target, err := running.CommunityEvsStoreTarget()
 	if err != nil || target.NetworkId != network.NetworkId() || target.SidecarId != holder.SidecarId || target.GenesisSha256 != genesis ||
-		!bytes.Equal(target.IdentityPublicKey[:], holder.Key.Public().(ed25519.PublicKey)) ||
+		!bytes.Equal(target.IdentityPublicKey[:], holder.PublicKey()) ||
 		target.DesignatedAt != designated.GetVersion() || !proto.Equal(target.VerifiedAt, client.Pin()) {
 		t.Fatalf("public Store target = %+v, %v", target, err)
 	}

@@ -343,6 +343,8 @@ type DropJobDeps struct {
 	Locks DropLockView
 	// The horizon each round reads first. nil reads it through a NightlyPass of the job's own.
 	Horizon DropHorizonSource
+	// Reports whether a segment cluster is too busy to take more deletes. Nil uses the hosted cluster's drive figures.
+	SegmentClusterBusy func(ctx context.Context, clusterId string) bool
 	// §19.11's drop mode. nil reads observe.
 	Format2 Format2Gate
 	// The holds a resumed held job reads. nil reads hold/ through a HoldCache of the job's own.
@@ -735,15 +737,23 @@ func (self *DropJob) gate(ctx context.Context, cluster sidecar.BlobCluster, segm
 		// deleted pauses and a restore resumes; shredding ends the job, its shred taking drops/ and dropscan/
 		return read.Object, DropWaitRepo, nil
 	}
-	if self.host.Redis == nil {
-		return read.Object, DropWaitHdd, nil
-	}
-	figures, err := readHddFigures(ctx, self.host.Redis, segmentCluster.ClusterId())
-	if err != nil || figures == nil || figures.CapacityOps <= 0 ||
-		self.settings.HddPauseShare*float64(figures.CapacityOps) < figures.DriveOpsPerSecond {
+	if self.segmentClusterBusy(ctx, segmentCluster.ClusterId()) {
 		return read.Object, DropWaitHdd, nil
 	}
 	return read.Object, "", nil
+}
+
+// Whether the segment cluster is too busy to take a delete.
+func (self *DropJob) segmentClusterBusy(ctx context.Context, clusterId string) bool {
+	if busy := self.deps.SegmentClusterBusy; busy != nil {
+		return busy(ctx, clusterId)
+	}
+	if self.host.Redis == nil {
+		return true
+	}
+	figures, err := readHddFigures(ctx, self.host.Redis, clusterId)
+	return err != nil || figures == nil || figures.CapacityOps <= 0 ||
+		self.settings.HddPauseShare*float64(figures.CapacityOps) < figures.DriveOpsPerSecond
 }
 
 // Takes or renews the segment cluster's lease for this instance. No Redis: the bound is soft state, so the job runs.
@@ -1788,11 +1798,7 @@ func (self *DropJob) readLogPage(ctx context.Context, cluster sidecar.BlobCluste
 	if !errors.Is(err, ErrEvsRecordEvacuated) {
 		return logPage, err
 	}
-	pageBytes, err := self.locator.ReadLogPage(ctx, cluster, repoId, refId, page)
-	if err != nil {
-		return nil, err
-	}
-	return ParseLogPage(repoId, refId, page, pageBytes)
+	return self.logPages.readPackedLogPage(ctx, self.locator, cluster, repoId, refId, page)
 }
 
 // The DROP body of the push whose record is at place: a one-part push's from its payload, a seal's from its parts.

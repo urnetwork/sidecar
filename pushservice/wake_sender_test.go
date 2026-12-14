@@ -30,7 +30,7 @@ import (
 )
 
 // How long a test waits on the sender before calling itself broken. Every wait is on an event or a timer.
-const testWakeSenderTimeout = 30 * time.Second
+var testWakeSenderTimeout = sidecartest.Scaled(30 * time.Second)
 
 // A token store that records each tombstone it is asked for, and tombstones only at its row's revision.
 type testWakeTokenStore struct {

@@ -114,8 +114,8 @@ type EvacuatorSettings struct {
 	// The most kept records' bytes of one repo a run takes before it stops taking minutes, since a repo's
 	// container is built in memory: 64 MiB.
 	RepoMoveByteCount int64
-	// The most pidx/ entries of one ref a run reads to find what a container already holds: 64. An entry it does
-	// not reach costs a record moved twice, never one lost.
+	// The most pidx/ entries of one ref scanned for records a container already holds: 64. The log-page reader
+	// checks packed replacements independently of this record scan.
 	ResumeEntryCount int
 	// Where the spool file is made. Empty: the system's temporary directory.
 	SpoolDirectory string

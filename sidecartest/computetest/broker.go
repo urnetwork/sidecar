@@ -142,6 +142,14 @@ type BrokerArgs struct {
 	CatalogVersions *FakeComputeCatalogVersions
 	// The host's region lookup. Nil takes FakeComputeRegions, every address placed nowhere.
 	Regions computeservice.ComputeRegionLookup
+	// The evidence tunnel's (§5.7, §11.7): ENC's orchestrator, which gives an enclave's setup address, and what the
+	// tunnel resolves and dials its far ends with, a test's pointed at its own listeners (FakeEnclaveProvider's). Nil
+	// refuses every setup address, and reaches a far end as production does.
+	TunnelAllowlist computeservice.ComputeTunnelAllowlist
+	TunnelDialer    computeservice.ComputeTunnelDialer
+	// What the collateral cache reaches the vendors with: FakeTeeEvidence's HttpClient, its AttestSettings in
+	// Settings.Engine.Collateral. Nil reaches them as production does.
+	CollateralHttpClient *http.Client
 	// Lifecycle and alarm lines. Nil discards.
 	Log sidecar.Logger
 	// Wraps the engine's handler before the server serves it, given the engine for its routes: ComputePrivacy's CC1
@@ -290,9 +298,12 @@ func NewBroker(args *BrokerArgs) (*Broker, error) {
 			// the error names the file alone: a test broker holds no vault
 			return nil, fmt.Errorf("computetest: a test broker holds no %s", name)
 		},
-		RegionLookup: self.regions,
-		ServiceLog:   self.serviceLog,
-		Log:          logger,
+		RegionLookup:         self.regions,
+		TunnelAllowlist:      args.TunnelAllowlist,
+		TunnelDialer:         args.TunnelDialer,
+		CollateralHttpClient: args.CollateralHttpClient,
+		ServiceLog:           self.serviceLog,
+		Log:                  logger,
 	}
 	storesPlanted, err := brokerPlant(deps, &brokerPlanted{
 		handlers:        args.Handlers,

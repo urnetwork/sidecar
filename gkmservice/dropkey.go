@@ -19,6 +19,20 @@ import (
 // §10.14's bound on one drop-key answer: a format value.
 const gkmDropKeyReplyMaxCount = 64
 
+// The since of a drop-key read: decimal, 0 when absent. false once it has answered 400.
+func (self *GkmEngine) readSince(request *GkmRequest) (uint64, bool) {
+	sinceText := request.Http.URL.Query().Get("since")
+	if sinceText == "" {
+		return 0, true
+	}
+	since, err := parseGkmNumber(sinceText)
+	if err != nil {
+		request.BadRequest()
+		return 0, false
+	}
+	return since, true
+}
+
 // GET /gkm/repos/<id>/drop-key?since=<g>: a GkmGenerationsReply of the repo's newest group's GenRotates after g, the
 // newest 64 of them.
 func (self *GkmEngine) serveDropKey(request *GkmRequest) {
@@ -26,16 +40,16 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 	if !ok {
 		return
 	}
-	forms, err := self.forms.forms(request.Ctx, request.Cluster, request.RepoId)
+	form, err := self.forms.latest(request.Ctx, request.Cluster, request.RepoId)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return
 	}
-	if len(forms) == 0 {
+	if form == nil {
 		request.NotFound()
 		return
 	}
-	groupId := forms[len(forms)-1].GroupId
+	groupId := form.GroupId
 	request.GroupId = &groupId
 	generations, err := self.generationNumbers(request.Ctx, request.Cluster, groupId, since)
 	if err != nil {

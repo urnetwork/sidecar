@@ -58,7 +58,7 @@ type testRevocation struct {
 
 func newTestRunAcme(t *testing.T, clock *sidecartest.FakeClock) *testRunAcme {
 	t.Helper()
-	issuerKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	issuerKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

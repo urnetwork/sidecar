@@ -47,13 +47,23 @@ func testWriterDeviceOf(label string, memberId sidecar.Id) testWriterDevice {
 	return testWriterDevice{sidecarId: testWriterId(label), memberId: memberId, key: ed25519.NewKeyFromSeed(seed[:])}
 }
 
+// Its identity key's seam key (sidecartest.SigningKeyOf): the same bytes as key.
+func (self testWriterDevice) signingKey() *bridge.SigningSeamKey {
+	return sidecartest.SigningKeyOf(self.key)
+}
+
+// Its identity public key.
+func (self testWriterDevice) publicKey() []byte {
+	return self.signingKey().PublicKey()
+}
+
 // Its identity key's signer.
 func (self testWriterDevice) sign() sidecar.ConfigSignFunction {
 	return func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  self.sidecarId.Bytes(),
-			Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: self.signingKey().Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -113,7 +123,7 @@ func (self *testWriterWorld) bootstrap(device testWriterDevice) (*sidecar.Config
 		NetworkId:         self.networkId,
 		OwnerMemberId:     device.memberId,
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: device.publicKey(),
 		Sign:              device.sign(),
 		ConfigRepoId:      self.repoId,
 		Heads:             self.heads.For(device.sidecarId, device.key),
@@ -227,7 +237,7 @@ func (self *testWriterWorld) caughtUp(client *sidecar.ConfigClient) *sidecar.Con
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(self.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	state, err := client.WaitFor(ctx, tip.GetVersion())
 	if err != nil {
@@ -370,7 +380,7 @@ func TestTheFoldLoopFoldsByAgeAndAnotherBaseCancelsItsDelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	late := world.clock.Now().Add(25 * time.Hour)
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 
 	// the first writer's delay is 9 min, the second's 1 min
@@ -440,7 +450,7 @@ func TestAnOfflineWriterFoldsAtStart(t *testing.T) {
 	world.caughtUp(client)
 	clock := sidecartest.NewFakeClock(world.clock.Now().Add(25 * time.Hour))
 	world.writer(world.owner, client, nil, 0.5, clock)
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := clock.AwaitTimers(ctx, 1); err != nil {
 		t.Fatal(err)
@@ -479,7 +489,7 @@ func TestAPendingHeadGetsItsBaseAfterTenMinutes(t *testing.T) {
 	}
 	clock := sidecartest.NewFakeClock(world.clock.Now())
 	writer := world.writer(world.owner, client, nil, 0, clock)
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := clock.AwaitTimers(ctx, 1); err != nil {
 		t.Fatal(err)
@@ -551,8 +561,8 @@ func newTestWriterPolicyWorld(t *testing.T) *testWriterPolicyWorld {
 			Header:            world.header(),
 			NetworkId:         world.networkId.Bytes(),
 			SidecarId:         device.sidecarId.Bytes(),
-			IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-			IdentityAlg:       "ed25519",
+			IdentityPublicKey: device.publicKey(),
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          device.memberId.Bytes(),
 		}))
 		if err != nil {

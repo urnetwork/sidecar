@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// The recURd skill's settings, DESIGN-COMPUTE §20's, which SKILL's tasks fill. Every limit, size, count, time,
+// The sidecar skill's settings, DESIGN-COMPUTE §20's, which SKILL's tasks fill. Every limit, size, count, time,
 // interval, threshold, retry or budget the component reads is a field here, its default set only in
 // DefaultSkillSettings, protocol and format limits included; only identifiers stay constants (QD-702). The struct is
 // created empty by the compute skeleton (CARCH-M11-01, CONTRACTS C-38), so no later task edits settings.go:
@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-// DESIGN-COMPUTE §20, the recURd skill: agent names, cards, status, summaries and inboxes.
+// DESIGN-COMPUTE §20, the sidecar skill: agent names, cards, status, summaries and inboxes.
 type SkillSettings struct {
 	// The longest agent name, §20.5's [a-z0-9][a-z0-9-]{0,47}: 48 bytes, within DESIGN §5.5's 64-byte label, so a name
 	// is a label as it stands. A format limit. Positive.
@@ -86,6 +86,10 @@ type SkillSettings struct {
 	// How many reminders an agent leaves unanswered before the Harness writes a mechanical summary for it (§20.6): 2.
 	// Positive.
 	SummaryReminderCount int
+	// Waits for five completed turns without a plan (Q-UI-101). Non-positive disables reminders.
+	WorkPlanReminderTurnCount int
+	// Allows up to two plan reminders in a run (Q-UI-101). Non-positive disables reminders.
+	WorkPlanReminderMaxCount int
 	// How many files and how many commands a mechanical summary lists: 16 of each, the newest. Positive.
 	SummaryFactCount int
 	// How many versions of a status or summary path a reader walks for the newest one its writer pushed: 256, past
@@ -190,6 +194,19 @@ type SkillSettings struct {
 	DaemonWatchWait time.Duration
 	// The most messages one agents.watch answer carries: 256, the rest at the next call. Positive.
 	DaemonWatchMessageCount int
+
+	// Cross-member messages (§20.7's cross member row; SKILL-M13-01).
+
+	// The most depositors of one agent repo one ingest pass reads: 1,024, the network's sidecars with room to spare;
+	// the rest at the next pass. Positive.
+	IngestDepositorMaxCount int
+	// The most deposits of one depositor one ingest pass judges: 256, so one sender's flood holds no pass long; the rest
+	// at the next pass. Positive.
+	IngestDepositMaxCount int
+	// The most kind-24 effect records a device keeps, each naming where one use's message went (agents_effect.go), the
+	// oldest dropped first: 4,096, well past the uses a reconciliation looks back at; a use past them reads uncertain,
+	// never sent again. Positive.
+	EffectRecordMaxCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -222,6 +239,9 @@ func DefaultSkillSettings() *SkillSettings {
 		SummaryFactCount:        16,
 		SummaryHistoryMaxCount:  256,
 		StubByteCount:           4 * 1024,
+
+		WorkPlanReminderTurnCount: 5,
+		WorkPlanReminderMaxCount:  2,
 
 		SubjectCharCount:         120,
 		BodyByteCount:            32 * 1024,
@@ -262,5 +282,9 @@ func DefaultSkillSettings() *SkillSettings {
 		SummaryVersionListCount: 32,
 		DaemonWatchWait:         25 * time.Second,
 		DaemonWatchMessageCount: 256,
+
+		IngestDepositorMaxCount: 1024,
+		IngestDepositMaxCount:   256,
+		EffectRecordMaxCount:    4096,
 	}
 }

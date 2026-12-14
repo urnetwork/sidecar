@@ -471,10 +471,19 @@ func (self *Forwarder) follow() error {
 			break
 		}
 	}
-	// 4.2.5's table: pending on its anchor, or narrowing entries waiting, each standing from before this follow or
-	// wanted by its page already
+	// Also compare the role's paired reach answers with those the last compile used. They can change at the same pin.
+	pairedChanged := false
+	if self.compiled != nil {
+		community, data, err := self.args.Community.pairedSnapshot()
+		digest := forwarderCommunityPairedDigest(community, data)
+		pairedChanged = err == nil && !bytes.Equal(self.compiled.CommunityPairedDigest, digest)
+	}
+	// The ledger can first discover a sealed address's generation after the compile's GKM lookup. When
+	// the role hands key material later, retry that wait through the usual verifier and compile schedule.
+	gkmWanted := self.args.Community.takeGkmHint() && len(self.wantedGenerations) != 0
 	decision := self.readDecision()
-	if 0 < through && !decision.Fork && (decision.State == BridgeSinkPending || 0 < decision.WaitingCount) {
+	compileWanted := decision.State == BridgeSinkPending || 0 < decision.WaitingCount || pairedChanged || gkmWanted
+	if 0 < through && !decision.Fork && compileWanted {
 		self.wantCompileAt(startedAt)
 	}
 	return nil

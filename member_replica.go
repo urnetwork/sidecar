@@ -17,6 +17,7 @@ import (
 type MemberReplica struct {
 	running        *Sidecar
 	ctx            context.Context
+	hostCtx        context.Context
 	cancel         context.CancelFunc
 	identity       SidecarIdentity
 	trustFirstUse  bool
@@ -26,6 +27,8 @@ type MemberReplica struct {
 	heads          *EvsConfigHeadReader
 	configRepoId   Id
 	evs            *EvsClient
+	removeEvs      func()
+	group          *GkmGroupClient
 	hints          *GkmHints
 	upkeep         *GkmUpkeep
 	removeRecovery func()
@@ -33,6 +36,17 @@ type MemberReplica struct {
 	closeOnce      sync.Once
 
 	removeSearchRequester func()
+
+	// The store this Sidecar's clients use (sidecar_store_handle.go), under storeLock, which orders every swap of the
+	// clients' store, the listener's and open's, so no older store lands after a newer one: the clients its listener
+	// points at a new one, each set once built; the newest store it heard that this device can reach; and the count of
+	// the listener's calls, so a move while the clients were built is not missed.
+	removeStore func()
+	storeLock   sync.Mutex
+	storeEvs    *EvsClient
+	storeGkm    *GkmApi
+	storeHeard  *StorageStoreHandle
+	storeMoves  uint64
 }
 
 // Opens the enrolled identity's replica. Calls for the same identity share the same replica and its lifetime.
@@ -43,10 +57,32 @@ func (self *Sidecar) OpenMemberReplica(ctx context.Context) (*MemberReplica, err
 // The native SDK marks a child in its durable network record. An HTTP member
 // identifies its top-level browser sign-in explicitly after the account handoff.
 func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) (*MemberReplica, error) {
+	return self.openMemberReplicaWith(ctx, browserSignIn, nil)
+}
+
+// The presence check and optional attachment to carry over when a join replaces the replica.
+type memberReplicaStoreJoin struct {
+	presence SidecarPresenceCheck
+	attach   func(*MemberReplica) error
+}
+
+// The join owns replica construction while it changes the selected store.
+var memberReplicaJoinPending func(*Sidecar) bool
+
+// Reports whether a verified join is replacing this Sidecar's store clients.
+func (self *Sidecar) StorageJoinRebinding() bool {
+	return memberReplicaJoinPending != nil && memberReplicaJoinPending(self)
+}
+
+// Reuses a matching live replica or opens its replacement with any settings carried over by a join.
+func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bool, join *memberReplicaStoreJoin) (*MemberReplica, error) {
 	self.memberReplicaLock.Lock()
 	defer self.memberReplicaLock.Unlock()
 	if self.ctx == nil || self.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrSidecarClosed
+	}
+	if join == nil && self.StorageJoinRebinding() {
+		return nil, ErrStorageStoreUnreachable
 	}
 	identity := self.Identity()
 	if identity == nil {
@@ -61,12 +97,23 @@ func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) 
 		current.Close()
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	replica := &MemberReplica{ctx: runCtx, cancel: cancel, running: self, identity: *identity, trustFirstUse: browserSignIn || self.Paired()}
+	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity, trustFirstUse: browserSignIn || self.Paired()}
+	if join != nil {
+		replica.presence = join.presence
+	}
 	if err := replica.open(); err != nil {
 		replica.Close()
 		return nil, err
 	}
+	if join != nil && join.attach != nil {
+		if err := join.attach(replica); err != nil {
+			replica.Close()
+			return nil, err
+		}
+	}
 	self.memberReplica = replica
+	self.notifyMemberReplicaWithLock()
+	context.AfterFunc(replica.ctx, self.memberReplicaChanged)
 	go func() {
 		select {
 		case <-self.ctx.Done():
@@ -75,6 +122,40 @@ func (self *Sidecar) openMemberReplica(ctx context.Context, browserSignIn bool) 
 		replica.Close()
 	}()
 	return replica, nil
+}
+
+// Closes when the replica retires so callers can stop work tied to its store.
+func (self *MemberReplica) Done() <-chan struct{} {
+	return self.ctx.Done()
+}
+
+// Returns the current replica and a signal for its next lifecycle or readiness change.
+func (self *Sidecar) WatchMemberReplica() (*MemberReplica, <-chan struct{}) {
+	self.memberReplicaLock.Lock()
+	defer self.memberReplicaLock.Unlock()
+	if self.memberReplicaWake == nil {
+		self.memberReplicaWake = make(chan struct{})
+	}
+	replica, _ := self.memberReplica.(*MemberReplica)
+	if replica != nil && replica.ctx.Err() != nil {
+		replica = nil
+	}
+	return replica, self.memberReplicaWake
+}
+
+// Wakes observers to check the current replica and its readiness.
+func (self *Sidecar) memberReplicaChanged() {
+	self.memberReplicaLock.Lock()
+	defer self.memberReplicaLock.Unlock()
+	self.notifyMemberReplicaWithLock()
+}
+
+// Signals the current watchers and clears their channel while holding the replica lock.
+func (self *Sidecar) notifyMemberReplicaWithLock() {
+	if self.memberReplicaWake != nil {
+		close(self.memberReplicaWake)
+		self.memberReplicaWake = nil
+	}
 }
 
 // The member replica this host opened, nil before enrollment or after close.
@@ -97,6 +178,9 @@ func (self *Sidecar) registeredMemberReplica() *MemberReplica {
 
 // The file client once the enrollment anchor and configuration have been verified.
 func (self *MemberReplica) Evs() *EvsClient {
+	if self.running.StorageJoinRebinding() {
+		return nil
+	}
 	config := self.Config()
 	if config == nil || !self.running.Admitted() {
 		return nil
@@ -137,11 +221,17 @@ func (self *MemberReplica) activeIdentity() *SidecarIdentity {
 func (self *MemberReplica) Close() {
 	self.closeOnce.Do(func() {
 		self.cancel()
+		if self.removeStore != nil {
+			self.removeStore()
+		}
 		if self.removeSearchRequester != nil {
 			self.removeSearchRequester()
 		}
 		if self.follower != nil {
 			self.follower.Close()
+		}
+		if self.removeEvs != nil {
+			self.removeEvs()
 		}
 		if self.evs != nil {
 			self.evs.Close()
@@ -158,9 +248,65 @@ func (self *MemberReplica) Close() {
 	})
 }
 
+// Points the replica's gkm and evs clients at the store this Sidecar's clients now use (D-CORE-21, D-EVS-80), as the
+// daemon's clients follow it: each swaps atomically at its next attempt, and a call already sent ends where it went. A
+// store this device cannot reach leaves them where they are. The Sidecar's store listener, called in order of change.
+func (self *MemberReplica) storeMoved(handle *StorageStoreHandle) {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	self.storeMoves += 1
+	if err := handle.Err(); err != nil {
+		self.running.log.Warningf("[member]the store moved where this device cannot reach it: %v", err)
+		return
+	}
+	self.storeHeard = handle
+	self.pointAtStoreWithLock(handle)
+}
+
+// Points the built clients at handle's endpoints. Under storeLock.
+func (self *MemberReplica) pointAtStoreWithLock(handle *StorageStoreHandle) {
+	if self.storeGkm != nil {
+		if err := self.storeGkm.SetStoreEndpoint(handle.Gkm()); err != nil {
+			self.running.log.Warningf("[member]gkm kept its store: %v", err)
+		}
+	}
+	if self.storeEvs != nil {
+		if err := self.storeEvs.SetStoreEndpoint(handle.Evs()); err != nil {
+			self.running.log.Warningf("[member]evs kept its store: %v", err)
+		}
+	}
+}
+
+// How many calls the store listener has heard, which open reads before the clients take their endpoints.
+func (self *MemberReplica) storeMovesHeard() uint64 {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	return self.storeMoves
+}
+
+// Keeps a client just built, api or evs, either nil, for the listener; where it heard a call since moves, which open
+// read before the clients took their endpoints, the store moved while they were built, so the built clients take the
+// newest store it heard that this device can reach.
+func (self *MemberReplica) keepStoreClients(moves uint64, api *GkmApi, evs *EvsClient) {
+	self.storeLock.Lock()
+	defer self.storeLock.Unlock()
+	if api != nil {
+		self.storeGkm = api
+	}
+	if evs != nil {
+		self.storeEvs = evs
+	}
+	if self.storeMoves != moves && self.storeHeard != nil {
+		self.pointAtStoreWithLock(self.storeHeard)
+	}
+}
+
 // Open EVS before the follower so even its first anchored base can read the config repo over that same client.
 func (self *MemberReplica) open() error {
 	running := self.running
+	// the store the clients reach follows the one this Sidecar's clients use, heard from before they take its endpoints
+	self.removeStore = running.AddStoreListener(self.storeMoved)
+	moves := self.storeMovesHeard()
 	apiArgs, err := running.GkmApiArgs()
 	if err != nil {
 		return err
@@ -169,6 +315,7 @@ func (self *MemberReplica) open() error {
 	if err != nil {
 		return err
 	}
+	self.keepStoreClients(moves, api, nil)
 	self.hints, err = NewGkmHints(self.ctx, &GkmHintsArgs{Clock: running.clock, Settings: running.settings.Gkm, Log: running.log})
 	if err != nil {
 		return err
@@ -195,6 +342,7 @@ func (self *MemberReplica) open() error {
 		return err
 	}
 	keys.GkmGroupClient = group
+	self.group = group
 	self.installRecovery(group)
 	group.AttachHints(self.ctx, self.hints)
 	args, err := running.EvsClientArgs(keys, self.verifiedConfig, nil)
@@ -208,6 +356,8 @@ func (self *MemberReplica) open() error {
 	if err != nil {
 		return err
 	}
+	// a move while the clients took their endpoints: each takes the newest store the listener heard
+	self.keepStoreClients(moves, nil, self.evs)
 	running.BindEvsFormat2(self.evs)
 	self.evs.EnablePrefixRules(running.EvsPrefixRulesArgs())
 	running.BindMemberSearch(self.ctx, func() (*EvsClient, error) {
@@ -227,7 +377,16 @@ func (self *MemberReplica) open() error {
 	settings.ConfigClient = DefaultConfigClientSettings()
 	settings.ConfigClient.LogSettings = DefaultConfigLogSettings()
 	settings.ConfigClient.LogSettings.AclSpendCheck = NewSpendCheck(nil)
-	self.follower, err = running.FollowConfig(&SidecarConfigFollowerArgs{Heads: self, Gkm: keys, Hints: self.hints, Settings: settings, RecordEvs: func() (*EvsClient, error) { return self.evs, nil }})
+	self.follower, err = running.FollowConfig(&SidecarConfigFollowerArgs{
+		Heads:     self,
+		Gkm:       keys,
+		Hints:     self.hints,
+		Settings:  settings,
+		RecordEvs: func() (*EvsClient, error) { return self.evs, nil },
+		HeadCheckClients: func() (*GkmGroupClient, *EvsClient) {
+			return self.group, self.evs
+		},
+	})
 	if err != nil {
 		return err
 	}

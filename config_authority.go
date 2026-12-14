@@ -17,6 +17,14 @@
 // Rows carry every open proposal as a ProposalRow, with its signers, its window and its kind fixed at its entry
 // (DESIGN-DETAILS 5.2.2), so a cosign, veto, void or activation after a fold finds it at every reader alike.
 //
+// An agents' enclave's admission, a SidecarAdmit carrying capability bit 3, is never a k of n (DESIGN-COMPUTE §11.4):
+// where self_admit is off its sponsor's signature and an Owner's or Admin's travel as a proposal of its own kind,
+// PROPOSAL_KIND_ENCLAVE (QD-1533), under the enclaves feature alone. A config_signer device of the member the
+// admission names proposes it; one cosign by an Owner's, Admin's or IT admin's device (configRoleAdmits, no
+// incarnation, never a device that signed it already) completes it, and the enclave rule (config_enclave.go) then
+// judges both signatures at the cosign's state. The kind reads no setting and comes from the proposed statement alone,
+// so a base's re-application gives it again, and no window, veto or activation reaches it.
+//
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret.
 
 package sidecar
@@ -207,8 +215,10 @@ func configProposedStatement(proposal *protocol.AuthorityProposal, signers []Con
 
 // The statement a ProposalRow proposes, as rows carry it to a reader that holds no entry of it: its signers rebuilt
 // from the row, a 16-byte one a sidecar and a 32-byte one a recovery key, whose member is the one whose bindings hold
-// it, or none, so that it counts for none, where that is not one member.
-func (self *ConfigState) proposalRowStatement(row *bridge.ProposalRow) (*configStatement, error) {
+// it, or none, so that it counts for none, where that is not one member. features are the rows' own settings' bits:
+// an enclave proposal's row stands only where they carry the enclaves feature, as its sponsor's device's open
+// proposal of an agents' enclave's admission with no window, so every reader refuses one before the feature alike.
+func (self *ConfigState) proposalRowStatement(row *bridge.ProposalRow, features AuthFeature) (*configStatement, error) {
 	signers := make([]ConfigSigner, 0, len(row.GetSigners()))
 	for _, signer := range row.GetSigners() {
 		switch len(signer.GetSigner()) {
@@ -221,26 +231,99 @@ func (self *ConfigState) proposalRowStatement(row *bridge.ProposalRow) (*configS
 			return nil, fmt.Errorf("a signer of %d bytes", len(signer.GetSigner()))
 		}
 	}
-	switch kind := bridge.ProposalKind(row.GetKind()); {
+	kind := bridge.ProposalKind(row.GetKind())
+	switch {
 	case len(signers) == 0:
 		return nil, fmt.Errorf("no signer")
+	case kind == bridge.ProposalKind_PROPOSAL_KIND_ENCLAVE:
+		if features&AuthFeatureEnclaves == 0 {
+			return nil, fmt.Errorf("kind %d where the enclaves feature is not on", kind)
+		}
+		// open, so its proposer's signature alone, and a device's, which no window holds
+		if len(signers) != 1 || signers[0].Kind != ConfigSignerSidecar || row.GetWindowEntry() != 0 || row.GetWindowTimeMs() != 0 {
+			return nil, fmt.Errorf("kind %d with signers or a window it never holds", kind)
+		}
 	case kind != bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY && kind != bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED:
 		// the reserved restored kinds, 3 and 4, among them (QD-1034)
 		return nil, fmt.Errorf("kind %d", kind)
 	}
 	last := row.GetSigners()[len(row.GetSigners())-1].GetAt()
-	return configProposedStatement(&protocol.AuthorityProposal{StatementType: row.GetStatementType(), Statement: row.GetStatement()}, signers, last, 0)
+	proposed, err := configProposedStatement(&protocol.AuthorityProposal{StatementType: row.GetStatementType(), Statement: row.GetStatement()}, signers, last, 0)
+	if err != nil {
+		return nil, err
+	}
+	// the kind of an enclave admission's proposal alone (configEnclaveProposal)
+	if kind == bridge.ProposalKind_PROPOSAL_KIND_ENCLAVE && !configEnclaveProposal(proposed) {
+		return nil, fmt.Errorf("kind %d proposing %s", kind, proposed.signedType)
+	}
+	return proposed, nil
+}
+
+// Whether a proposed statement is an agents' enclave's admission, a SidecarAdmit carrying capability bit 3, which
+// takes PROPOSAL_KIND_ENCLAVE whoever proposes it (QD-1533) and is never a k of n (DESIGN-COMPUTE §11.4). It reads the
+// statement alone, so the kind is fixed at the proposal's entry and a base's re-application gives the same
+// (configReapplyProposalKind).
+func configEnclaveProposal(proposed *configStatement) bool {
+	admit, ok := proposed.body.(*protocol.SidecarAdmit)
+	return ok && proposed.signedType == bridge.SignedType_SIGNED_SIDECAR_ADMIT && configAdmitEnclave(admit)
+}
+
+// An enclave proposal at state (QD-1533): under the enclaves feature at its entry, an agents' enclave's admission
+// naming a member who is one, proposed by a config_signer device of that member (§16.6) that is not the incarnation it
+// admits; never a recovery key's or a Delegation's, since devices alone admit an enclave. It reads no setting and never
+// completes at its own entry, self_admit on or off, so it is judged alike at every reader and across a base; the
+// enclave rule judges the admission whole, both signatures, at the cosign (configCheckCosign).
+func (self *ConfigState) checkEnclaveProposal(statement *configStatement, proposed *configStatement) error {
+	if err := self.RequireAuthFeature(AuthFeatureEnclaves, statement.n); err != nil {
+		return err
+	}
+	if len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar {
+		return fmt.Errorf("%w: an enclave's admission is proposed by a device alone, never a Delegation or a recovery key", ErrConfigAuthority)
+	}
+	admit := proposed.body.(*protocol.SidecarAdmit)
+	admission, err := configSidecarAdmission(admit)
+	if err != nil {
+		return err
+	}
+	enclave, ok, err := configEnclaveAdmission(admission, admit.GetCapabilities())
+	switch {
+	case err != nil:
+		return err
+	case !ok || !enclave.Agents:
+		return fmt.Errorf("%w: an enclave proposal admits an agents' enclave", ErrConfigRule)
+	case self.members[enclave.MemberId] == nil:
+		return fmt.Errorf("%w: an enclave admission naming one who is no member", ErrConfigRule)
+	}
+	acl, err := self.Acl()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrConfigRule, err)
+	}
+	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
+		return signerId != admission.sidecarId && memberId == enclave.MemberId && acl.ConfigSigner(signerId, enclave.MemberId)
+	}); !ok {
+		return fmt.Errorf("%w: an enclave's admission is proposed by a config_signer device of the member it names", ErrConfigAuthority)
+	}
+	return nil
 }
 
 // An AuthorityProposal at state: a device proposer counts for the proposed statement, and at k = 1 the proposal
 // completes at its own entry, where the proposed statement's rule must hold. A recovery key's proposal takes the kind
 // §7.9's Recovery table gives it and never completes at its own entry: Recovery's window holds it, or for a
-// recovery-scoped admission one admission signer's cosign completes it.
+// recovery-scoped admission one admission signer's cosign completes it. An agents' enclave's admission takes the
+// enclave kind whoever proposes it, never a k of n, and opens only by checkEnclaveProposal's rule.
 func configCheckProposal(state *ConfigState, statement *configStatement) error {
 	proposal := statement.body.(*protocol.AuthorityProposal)
 	proposed, err := configProposedStatement(proposal, statement.signers, statement.n, statement.timeMs)
 	if err != nil {
 		return err
+	}
+	if configEnclaveProposal(proposed) {
+		if err := state.checkEnclaveProposal(statement, proposed); err != nil {
+			return err
+		}
+		statement.proposalKind = bridge.ProposalKind_PROPOSAL_KIND_ENCLAVE
+		statement.proposed = proposed
+		return nil
 	}
 	targets, _ := configStatementTargets(state, proposed)
 	proposer := statement.signers[0]
@@ -304,7 +387,9 @@ func configApplyProposal(next *configStateBuilder, statement *configStatement) e
 
 // An AuthorityCosign at state: its proposal open and unexpired, and by kind: for k of n a further counted signer, the
 // k-th completing it unless Recovery's window holds it, where the proposed statement's rule must hold at this state; for
-// a recovery-scoped admission one admission signer's device, which completes it.
+// a recovery-scoped admission one admission signer's device, which completes it; for an enclave's admission, under the
+// enclaves feature, one admission signer's device that has not signed it, which completes it where the enclave rule
+// takes the sponsor's and the cosigner's signatures together.
 func configCheckCosign(state *ConfigState, statement *configStatement) error {
 	cosign := statement.body.(*protocol.AuthorityCosign)
 	if len(cosign.GetProposalId()) != sha256.Size {
@@ -330,6 +415,23 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 		if !admissionSigner() {
 			return fmt.Errorf("%w: a recovery-scoped admission takes an admission signer's cosign", ErrConfigAuthority)
 		}
+		if err := configCheckStatement(state, &proposed); err != nil {
+			return err
+		}
+		statement.completes = &proposed
+		return nil
+	case bridge.ProposalKind_PROPOSAL_KIND_ENCLAVE:
+		if err := state.RequireAuthFeature(AuthFeatureEnclaves, statement.n); err != nil {
+			return err
+		}
+		signed := slices.ContainsFunc(proposal.statement.signers, func(signer ConfigSigner) bool {
+			return signer.Kind == ConfigSignerSidecar && cosigner.Kind == ConfigSignerSidecar && signer.SidecarId == cosigner.SidecarId
+		})
+		if signed || !admissionSigner() {
+			return fmt.Errorf("%w: an enclave's admission takes an Owner's, Admin's or IT admin's device's cosign", ErrConfigAuthority)
+		}
+		// the enclave rule judges both signatures at this state: the sponsor's config_signer device, and with self_admit
+		// off an Owner's or Admin's device beside it (config_enclave.go)
 		if err := configCheckStatement(state, &proposed); err != nil {
 			return err
 		}
@@ -413,10 +515,11 @@ func (self *ConfigState) anyMemberDevice(signers []ConfigSigner, timeMs int64, a
 }
 
 // DESIGN-COMPUTE §16.6's config_signer, the half §7.9's rows show: a member device (untagged, not ephemeral), not
-// read_only, and no agents' enclave's incarnation (bit 3). Consent, which these rows do not carry, the AclState's checks
+// read_only, no agents' enclave's incarnation (bit 3), and no paired device (bit 5), which signs and counts toward k of
+// n for nothing (§7.9's pair row). Consent, which these rows do not carry, the AclState's checks
 // read where they read it (acl_compute_predicates.go).
 func configRowSigner(row *bridge.SidecarRow) bool {
-	return configRowMemberDevice(row) && !configRowReadOnly(row) && !configRowEnclave(row)
+	return configRowMemberDevice(row) && !configRowReadOnly(row) && !configRowEnclave(row) && !configRowPaired(row)
 }
 
 // Whether a role may admit and revoke devices with one signature: an Owner's, Admin's or IT admin's (§7.5).

@@ -27,7 +27,8 @@ Each is an `evs.proto` enum, so the numbers live in one place. Fields the design
 | Oid kind (`EvsOidKind`) | 1 SHA-1, 2 SHA-256; format 1 writes SHA-1 only | #3, #4 |
 | Batch record type (`EvsBatchRecordType`) | 1 push, 2 part, 3 seal, 4 reseed | #6 |
 | Repo kind, `repo/`'s kind | `acl.proto`'s `RepoKind`, general 1 to secret 9 | #6 |
-| Repo state (`EvsRepoState`) | 1 keying, 2 active, 3 deleted, 4 shredding, 5 shredded | #6 |
+| Repo state (`EvsRepoState`) | 1 keying, 2 active, 3 deleted, 4 shredding, 5 shredded; a migration's 6 arriving, 7 moving, 8 moved | #6; storage-plan-wire-numbers (owner decision 816) |
+| Store mode (`EvsStoreMode`), a moved repo's destination | 1 hosted, 2 network, 3 island | storage-plan-wire-numbers |
 | Payload section (`EvsPayloadSection`) | 1 to 14, below | #7 |
 | New-object kind (`EvsNewObjectKind`) | 1 segment, 2 staged segment (format 2), 3 slot | #7 |
 | Read path state (`EvsReadPathState`) | 1 collected, 2 drop_pending, 3 dropped, all format 2's | #8, protos-services-read-states |
@@ -82,7 +83,8 @@ Each is an `evs.proto` enum, so the numbers live in one place. Fields the design
 | 74 | GROUP_NOT_READY | 409 | the activate route (plan-EVS1-repo-activate-route) |
 | 75 | MAP_SOURCE | 409 | 5e, a PATH_EPOCH: its map's source unknown, under another chain or of an epoch no longer current, and a map part whose key holds other bytes (DESIGN-DETAILS 9.2.6) |
 | 76 | REPO_PLACED | 409 | `PUT /evs/v1/repos/<id>`: `place/` names another creator, or `repo/` holds another repo than this create's, which alarms; the client picks another id and files its RepoCreate again, where STATEMENT_MISSING keeps the id (owner decision 411) |
-| 128 | INVALID | 400 | a body, statement or signature that does not parse or verify, or a statement over 1 KiB |
+| 77 | MOVED | 409 | every route of a repo a migration moved out, `moved_to` naming the destination's mode, which the device's current store then routes to; the source's `repo/` is a tombstone for good (§11.12's Migration; owner decision 816) |
+| 128 | INVALID | 400 | a body, statement or signature that does not parse or verify, or a statement over its bound, 4,334 B |
 | 129 | NOT_FOUND | 404 | a repo, ref or object evs holds no record of, and a path or method no route takes |
 | 130 | PARTS_MISSING | 409 | a seal's part missing at its place |
 | 131 | BUSY | 429 | 8 lost head races |
@@ -92,6 +94,7 @@ Each is an `evs.proto` enum, so the numbers live in one place. Fields the design
 | 135 | WAIT | 429 | another push's lease, a fence wait, or a refusal meeting 8 live records or a refusal fence under 1 s old |
 | 136 | UNAVAILABLE | 503 | the store unreachable, evs's clock unsure, the HDD share, or the outcome unknown |
 | 137 | UNAUTHENTICATED | 401 | every route: a token that does not authenticate, or one whose client, sidecar or member a `rev/` object voids (§7.8); the daemon mints a new token and retries once, where 403 SCOPE means the state no longer grants the right (owner decision 411) |
+| 138 | MOVING | 409 | a push to a repo at its cut-over: the device's write queue keeps the same statement for the destination, or for the source again if the move aborts (§11.11, §11.12's Migration; owner decision 816) |
 
 A 429 and a 503 carry `retry_after_ms` and a Retry-After header of the same delay rounded up to whole seconds. A 503 whose attempt may still have committed sets `outcome` to unknown, and the client's retry with the same push id and statement resolves it (§11.8's outcomes). A refusal past a quota carries `quota`, §20.7's QuotaRefusal. A route that meets a refusal no row above names takes the next free code in the range its refusal belongs to, here and in `evs.proto` at once.
 
@@ -170,7 +173,7 @@ A deposit's slot key is HPKE in base mode with §10.6's wraps' suite, X-Wing (`M
 
 ## Statements and payloads
 
-A statement is a Signed `EvsPush`, at most 1 KiB as signed (§11.6). A **payload** is a sequence of sections, each type u8 | length u32 | bytes, in ascending type, each at most once and absent when empty (#7). Inside a section, repeated items are u32 length | bytes, but part hashes and DROP lists are bare 32 B values. Each `*_sha256` field of the statement hashes its section's bytes, the type and length excluded.
+A statement is a Signed `EvsPush`, at most 4,334 B as signed (§11.6's <= 5 KiB under owner decision 821: format 1's 1 KiB grown by what the identity key's 3,373-byte double signature adds; `EvsFormatSettings.StatementMaxByteCount`). A **payload** is a sequence of sections, each type u8 | length u32 | bytes, in ascending type, each at most once and absent when empty (#7). Inside a section, repeated items are u32 length | bytes, but part hashes and DROP lists are bare 32 B values. Each `*_sha256` field of the statement hashes its section's bytes, the type and length excluded.
 
 | Type | Section | Its bytes | Hashed by |
 |---|---|---|---|
@@ -237,7 +240,7 @@ A record's body is its items in the order §11.8's record row lists them, each u
 | Key | Body | Notes |
 |---|---|---|
 | `place/<repo_id>` | `EvsRepoPlacement` | written once, on the first metadata cluster |
-| `repo/<repo>` | `EvsRepoObject` | `network_id` from the creating token, checked against the projection's `AclRepo`, never changed, kept in the shredded tombstone; a reader finding none treats the repo as held (plan-EVSB-repo-network) |
+| `repo/<repo>` | `EvsRepoObject` | `network_id` from the creating token, checked against the projection's `AclRepo`, never changed, kept in the shredded tombstone; a reader finding none treats the repo as held (plan-EVSB-repo-network); during a migration `migration_id` with arriving, moving or moved, and `moved_to` with moved, a tombstone kept for the store's life whose move back up turns it arriving again by If-Match (QD-1559) |
 | `head/<repo>/<ref>` | `EvsHead` | server-internal: readers get `EvsHeadSummary` |
 | `log/<repo>/<ref>/<n>` | `EvsLogPage` | built alike by any writer, so a 412 on equal bytes is success; this message is this file's |
 | `idx/<repo>/<ref>/<p>/<t1>/.../<tn>.e` | `EvsIndexEntry` | per file up to four `EvsIndexVersion`s, newest first, the newest whole and every other with its inline records elided (Inline records, above); a directory's table with `names_through`; a removal's marker; a drop mark, which format-1 writers keep |
@@ -264,6 +267,13 @@ Bodies are `evs.proto` messages, `application/x-protobuf`, except a segment PUT'
 | `POST .../read` | `EvsReadRequest` | the framed reply, below |
 | `GET .../refs[?moved_after=<push sequence>]` | none | `EvsRefsReply` |
 | `GET .../log?ref=<ref_id hex>&since=<version>` | none | `EvsLogReply`, at most 1,000 statements |
+| `PUT /evs/v1/repos/<id>?migration=<migration_id hex>` | as a creation's | places the repo arriving under the migration (§11.12's place row) |
+| `POST .../migrate` | `EvsMigrateRequest`: `EvsReseedRequest`'s fields and calls, and a merge's Signed `EvsMoved` alone in `moved`, only while `repo/` is arriving | `EvsPushReply`, as `/reseed` answers |
+| `GET .../objects?after=<key>` | none | `EvsObjectsReply`: up to 1,000 `EvsListedObject`s by logical key, the mirror layout's names, ascending, each hashed as served (QD-1558), and the next page's `after` |
+| `POST .../move` | `EvsMoveRequest`: `migration_id`, `to` MOVING, MOVED or ACTIVE, and with MOVED the destination's mode | no body |
+| `GET /evs/v1/store/objects?after=<key>`, a local store's alone | none | `EvsStoreObjectsReply`: up to 1,000 of the store's objects by key as stored, ascending |
+| `GET /evs/v1/store/object/<key>`, a local store's alone | none | the object's bytes as stored |
+| `GET /evs/v1/store/status`, a local store's alone | none | `storage.proto`'s `EvsStoreStatus` |
 
 Query values are decimal, and ids in them lowercase hex. The other routes' bodies are their tasks', added here as they land.
 
@@ -318,6 +328,16 @@ DESIGN-DETAILS.md section 9 settles these rules, and governs where it and §11.6
 - **History.** `commit_version`, with `version`, is the ref version an older version's push committed at, from the newer version's `prev_commit_version`. evs serves the version from the entry's folded versions by their leaf places, else from the window, else from the push at `commit_version` by the request's token path in that push's epoch.
 - **The statement alone.** A version, removal or delta evs can locate by none of these, an inline list of an epoch the request names no token path in, is answered with its statement alone: the path's reply carries `statement` and nothing it would speak for, and the reader that finds its own token path there may name that epoch and ask again (question evs1-m2-45-inline-leaf-place). An elided version an inline list wrote is restored from the one write of its push whose bytes elide to it.
 
+## Local stores (owner decision 816)
+
+A Community store's holder runs evs's own code over a local backend (§11.13.1), so every object, route and body above is the same on a local store, and the migration routes and their states above are the hosted services' and a holder's alike. What only a local store and its devices exchange is `storage.proto`, the storage family's wire, which no server reads; it and the layouts here freeze with store format 1 at M2 (D-PHASE-7). The numbers and names are the storage plan's (storage-plan-wire-numbers, QD-1580), and what neither it nor the design writes, the readings this chapter and the choices table below give, the owner's answer to storage-wire-readings takes as written (QD-1714).
+
+- **StoreOpen**, §9.9's header, opens every `evs/store` stream in OPEN's early data: a fixed layout, `version u8 (1) | kind u8`, two bytes, the kind `StoreOpenKind`'s 1, HTTP/1.1 requests and replies kept alive one at a time, or 2, the holder's hints: `PushReset` parts until one is complete, then `PushHint`s, each behind a u32 big-endian length, the dialer writing nothing. Any other version or kind resets the stream, and nothing follows the header on a kind the reader does not take.
+- **The export** (§11.13.1's export, D-EVS-79) writes a store's objects as stored at their keys under its folder `ur-store-<network_id>-<export_id>`, then its object list, then its manifest, a §6 Signed `EvsStoreManifest` of type `SIGNED_EVS_STORE_MANIFEST` (0x1406) and purpose `store-export` by the exporting device. Every object key holds a `/` and starts with a family (QD-1574), so the folder's top-level `objects` and `manifest` collide with no object. The object list is one line an object, `<key> <size> <sha256>\n`: the key as stored, the size in decimal with no leading zero, the SHA-256 in lowercase hex, single spaces, sorted by the key's bytes ascending, each key once. The manifest names the list's SHA-256 over its bytes as written and its line count, so every object's hash stands under the device's signature while the importer streams the list and hashes it as it reads, holding neither whole (storage-plan-manifest-shape, QD-1553). Its repos are by `repo_id` ascending and each repo's refs by `ref_id`, its tip the store's authorization log at the snapshot.
+- **The migrate/ record**, `StorageMigrateRecord`, is a running migration's state in its source store: its id, its `StorageMigrationState` and each repo's `StorageMigrateRepoPhase` with the cursor of the last object key the phase finished, in the list route's order. With the driver's sealed state it resumes the migration after a kill (§11.13.1's resume row); every destination write is create-once, equal bytes counted done.
+- **The status route** answers `EvsStoreStatus`: the store's bytes, its cap (0 none), its disk's size and free bytes, the reserve, and each migration running with its id, state and bytes, total and moved.
+- **A merged repo's boundary** is a Signed `EvsMoved` per ref, type `SIGNED_EVS_MOVED` (0x1405) and purpose `evs-moved`, by a repo admin in the destination, which the migrate route takes alone and evs keeps at `reseed/<repo>/<ref>`, serving it with the head as it serves an `EvsReseed` (§11.13.1's boundary row, D-EVS-82).
+
 ## Format 1's reservations
 
 `testdata/evs/reserved_numbers.yml` is the decided list of what format 1 holds for format 2 (§11.6's kinds row, D-PHASE-9), and `protocol/evs_reserved_test.go` holds `evs.proto` to it. EVS2-M2-01 walked every place format 2 writes against it before format 1's bytes freeze, and what it found stands as follows.
@@ -352,7 +372,11 @@ For design-records, each is a reading that changes no D- item:
 
 | Item | Chosen |
 |---|---|
-| Refusal codes past 25 | Ranges by how a refusal lives; 64 to 76 the final ones §11.20 and the answers name, 128 to 137 the answers that refuse nothing; PATH_CONFLICT for every 409 naming paths, INVALID, NOT_FOUND and WAIT where §11 names no code |
+| Refusal codes past 25 | Ranges by how a refusal lives; 64 to 77 the final ones §11.20 and the answers name, 128 to 138 the answers that refuse nothing; PATH_CONFLICT for every 409 naming paths, INVALID, NOT_FOUND and WAIT where §11 names no code |
+| A migration's codes | MOVED 77 final, the source's tombstone settling it for good; MOVING 138 refusing nothing, since the write queue sends the same statement on to the destination, or back to the source after an abort, which a recorded refusal would block (storage-wire-readings, QD-1714) |
+| A migration's cut | `EvsMoveRequest` carries the destination's mode with MOVED, the one way a hosted source learns what `moved{migration_id, destination}` keeps (QD-1714) |
+| The store's wire | `storage.proto` beside `evs.proto`, off the forwarding leg; StoreOpen's kinds an enum there, its two bytes this file's layout, since §9.9 fixes them as bytes (QD-1714) |
+| The export's list | One text line an object, key, size and SHA-256, sorted, beside the manifest, which names its hash and count (QD-1714) |
 | `EvsRefusalReply.outcome` | The `EvsPushOutcome` enum, 0 settled and 1 unknown |
 | Segment public header | "URvs" \| format u8 \| flags u8 \| 2 zero bytes \| repo_id \| u64 generation; flags 0 |
 | Frame AAD widths | u64 generation, u32 frame index |
@@ -382,7 +406,7 @@ For design-records, each is a reading that changes no D- item:
 | Name padding | Exactly one step; a carried row's epoch older than its table's |
 | Part hashes | Never carried; the seal computes `parts_sha256` from the parts it reads |
 | Parts | Numbered 1 to `part_count`, each with a change; leaves are field 3's bytes as received |
-| Covering prefixes | 512 B of token bytes; the empty path allowed; the deepest that keep 1 KiB |
+| Covering prefixes | 512 B of token bytes; the empty path allowed; the deepest that keep the statement within its bound |
 | Window flags | Bits 6 to 15 refused on read |
 | Refusal records | Only codes below 64; until_s the ceiling of the milliseconds over 1,000 |
 

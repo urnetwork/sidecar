@@ -2,8 +2,11 @@ package tlsedgeservice
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // §13.5's sketch of tlsedge.yml, with blocks (reading 12) and root.
@@ -63,6 +66,51 @@ func TestLoadTlsEdgeSettingsRefusals(t *testing.T) {
 	} {
 		if _, err := LoadTlsEdgeSettings([]byte(data)); !errors.Is(err, ErrTlsEdgeSettingsRefused) {
 			t.Errorf("%q: %v", data, err)
+		}
+	}
+}
+
+// The charge binds' settings default to the plan's numbers (tls-signin plan section 3), and the format's limits are
+// the root's own default, one place for api and tlsedge.
+func TestTlsEdgeSettingsChargeDefaults(t *testing.T) {
+	settings := DefaultTlsEdgeSettings()
+	if settings.ChargeBindMaxByteCount != 9*1024 || settings.ChargeKeysReloadInterval != 10*time.Minute ||
+		settings.ChargeRevokedRecheckInterval != 60*time.Second || settings.ChargeRetryDelay != 1*time.Second {
+		t.Fatalf("charge settings %d, %v, %v, %v", settings.ChargeBindMaxByteCount, settings.ChargeKeysReloadInterval,
+			settings.ChargeRevokedRecheckInterval, settings.ChargeRetryDelay)
+	}
+	grant := sidecar.DefaultTlsChargeGrantSettings()
+	if settings.ChargeGrant == nil || *settings.ChargeGrant != *grant {
+		t.Fatalf("the grant's limits are %+v, not the format's %+v", settings.ChargeGrant, grant)
+	}
+	// each call builds its own, so one engine's change reaches no other's
+	if DefaultTlsEdgeSettings().ChargeGrant == settings.ChargeGrant {
+		t.Fatal("two defaults share one grant settings object")
+	}
+}
+
+// A zero or negative charge setting, no grant limits, and a bind bound that holds no grant are each refused, naming
+// the field.
+func TestTlsEdgeSettingsChargeRefusals(t *testing.T) {
+	cases := map[string]func(settings *TlsEdgeSettings){
+		"ChargeBindMaxByteCount":       func(settings *TlsEdgeSettings) { settings.ChargeBindMaxByteCount = 0 },
+		"ChargeKeysReloadInterval":     func(settings *TlsEdgeSettings) { settings.ChargeKeysReloadInterval = -time.Second },
+		"ChargeRevokedRecheckInterval": func(settings *TlsEdgeSettings) { settings.ChargeRevokedRecheckInterval = 0 },
+		"ChargeRetryDelay":             func(settings *TlsEdgeSettings) { settings.ChargeRetryDelay = 0 },
+		"ChargeGrant":                  func(settings *TlsEdgeSettings) { settings.ChargeGrant = nil },
+		"ChargeGrant ":                 func(settings *TlsEdgeSettings) { settings.ChargeGrant.MaxLifetime = 0 },
+		"ChargeBindMaxByteCount ": func(settings *TlsEdgeSettings) {
+			settings.ChargeBindMaxByteCount = settings.ChargeGrant.MaxByteCount
+		},
+	}
+	for name, change := range cases {
+		settings := DefaultTlsEdgeSettings()
+		settings.Root = "root.example"
+		settings.Blocks = 1
+		change(settings)
+		err := settings.Validate()
+		if !errors.Is(err, ErrTlsEdgeSettingsRefused) || !strings.Contains(err.Error(), strings.TrimSpace(name)) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

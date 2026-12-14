@@ -1,8 +1,10 @@
 // The daemon's config followers (QD-796): each hosted network's Sidecar runs one, the device's one judge of the
 // network's §7.9 log (sidecar.SidecarConfigFollower). The daemon starts it with the Sidecar (startUrConfigFollower), so
 // every network sidecar.json records at a start and the Sidecar a further enrollment takes have one, and builds the
-// network's bridge over it when ur tun or ur tun ip first asks (newUrBridgeBuild over bridge_wire.go's
-// newUrBridgeWire): the bridge follows no log of its own.
+// network's bridge over it (newUrBridgeBuild over bridge_wire.go's newUrBridgeWire) once it stands
+// (urBridgeDaemon.follow; QD-1478), or when ur tun or ur tun ip asks first: the bridge follows no log of its own, and
+// every followed network has one, so its host serves its routes and exits and its egress links to the compute block's
+// exits whether or not ur tun ever runs.
 //
 // A follower takes what the daemon's composition gives it (daemon_clients.go): the config repo's head reader over evs
 // (urDaemonConfigHeads), on the network's EvsClient over its key client (cmd_keys.go's urDaemonGkmClient); with either
@@ -69,12 +71,8 @@ func startUrScimSigner(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.Si
 	return scimSigner
 }
 
-// Starts running's config follower, as the daemon does with every Sidecar it starts, and logs why where it cannot: the
-// Sidecar then runs unjudged, and the daemon's other networks are untouched. Nil when none started. A follower that
-// starts has the network's scim_signer started beside it (startUrScimSigner), which reads the state it installs.
-func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.SidecarConfigFollower {
-	// the egress's exit dialer, which waits on nothing the follower reads (cmd_fetch_egress.go)
-	installUrFetchExitDialer(running, log)
+// The daemon builds each store's follower over that store's head reader, keys, and file client.
+func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.SidecarConfigFollowerArgs {
 	args := &sidecar.SidecarConfigFollowerArgs{Settings: urConfigFollowerSettings(), BootstrapFirstOwner: true}
 	if urDaemonGkmClient != nil {
 		args.RecordEvs = func() (*sidecar.EvsClient, error) {
@@ -93,11 +91,40 @@ func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sideca
 		switch {
 		case err == nil:
 			args.Gkm = gkm
+			if native, ok := gkm.(*urNetworkGkm); ok {
+				args.HeadCheckClients = native.clients.headCheckClients
+			}
 		case log.V(1).Enabled():
 			log.Infof("[ur]a network's follower runs with no key client: %s", err)
 		}
 	}
-	follower, err := running.FollowConfig(args)
+	args.PrepareStoreJoin = func() (func() error, error) {
+		retireUrNetworkClientsForJoin(running)
+		return func() error {
+			if urDaemonGkmClient != nil {
+				if _, err := urNetworkClientsOfStore(running, true); err != nil {
+					return err
+				}
+			}
+			joinedArgs := urConfigFollowerArgs(running, log)
+			joinedArgs.BootstrapFirstOwner = false
+			follower, err := running.FollowConfig(joinedArgs)
+			if err != nil {
+				retireUrNetworkClientsForJoin(running)
+				return err
+			}
+			startUrConfigMounts(running, follower, log)
+			return nil
+		}, nil
+	}
+	return args
+}
+
+// Starts the first config follower and the network components that follow its published authority.
+func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.SidecarConfigFollower {
+	// The exit components run beside every store's config follower.
+	installUrFetchExits(running, log)
+	follower, err := running.FollowConfig(urConfigFollowerArgs(running, log))
 	if err != nil {
 		log.Warningf("[ur]a network follows no config, and nothing is admitted on it: %s", err)
 		return nil
@@ -122,6 +149,11 @@ func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sideca
 		go installSockets()
 	}
 	startUrScimSigner(running, log)
+	startUrConfigMounts(running, follower, log)
+	return follower
+}
+
+func startUrConfigMounts(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, log sidecar.Logger) {
 	if evsClient := urDaemonEvsClient; evsClient != nil && urDaemonClients != nil && urDaemonClients.StateDirectory != "" && urDaemonClients.GitPath != "" {
 		// Recover persisted pushes without waiting for a git session. Closing the follower also ends the wait.
 		go func() {
@@ -132,7 +164,6 @@ func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sideca
 			}
 		}()
 	}
-	return follower
 }
 
 // What the daemon builds a network's bridge over beside the network's follower.
@@ -144,6 +175,8 @@ type urBridgeBuildArgs struct {
 	// The settings the daemon's Sidecars run on, whose connect settings a link's generator dials with.
 	Settings *sidecar.SidecarSettings
 	Log      sidecar.Logger
+	// The daemon's forwards for a network, which its listeners list (cmd_listeners_wire.go). Nil lists none.
+	Forwards func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus
 }
 
 // A builder of a network's bridge over the daemon's config follower for it (urBridgeDaemonArgs.Build): the follower's
@@ -173,25 +206,66 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 				engine.InstallRoutes(servedRoutes)
 			}
 		}
+		var routeRefusals func(uint64, []sidecar.Id, bool)
+		if engine := follower.AclEngine(); engine != nil {
+			routeRefusals = engine.NewBridgeRouteRefusals()
+		}
 		wire, err := newUrBridgeWire(ctx, &urBridgeWireArgs{
-			NetworkId:       networkId,
-			Sidecar:         running,
-			Config:          client,
-			Heads:           follower.Heads(),
-			Rows:            follower.Rows(),
-			RepoKeyAt:       follower.RepoKeyAt,
-			AclLocal:        follower.AclLocal,
-			ServedRoutes:    installRoutes,
-			StateDirectory:  args.StateDirectory,
-			DaemonListeners: args.daemonListeners,
-			SidecarSettings: args.Settings,
-			Log:             args.Log,
+			NetworkId:        networkId,
+			Sidecar:          running,
+			Config:           client,
+			Heads:            follower.Heads(),
+			Rows:             follower.Rows(),
+			RepoKeyAt:        follower.RepoKeyAt,
+			AclLocal:         follower.AclLocal,
+			ServedRoutes:     installRoutes,
+			AclReachRefusals: routeRefusals,
+			StateDirectory:   args.StateDirectory,
+			DaemonListeners:  args.daemonListeners,
+			SidecarSettings:  args.Settings,
+			Log:              args.Log,
 		})
 		if err != nil {
 			return nil, err
 		}
-		return newUrBridgeFilingNetwork(wire, running, follower, client)
+		network, err := newUrBridgeFilingNetwork(wire, running, follower, client)
+		if err != nil {
+			return nil, err
+		}
+		// the network's listeners beside its bridge, unbound with it (cmd_listeners_wire.go)
+		unbindListeners := startUrListeners(args.listenersArgs(wire, network, running))
+		closeNetwork := network.close
+		network.close = func() {
+			unbindListeners()
+			if closeNetwork != nil {
+				closeNetwork()
+			}
+		}
+		return network, nil
 	}
+}
+
+// What a network's listeners are bound over beside its bridge: its device role, its discovery and its filer's claim,
+// that claim only where ur tun ip auto may claim an address (§22.9's check).
+func (self *urBridgeBuildArgs) listenersArgs(wire *urBridgeWire, network *urBridgeNetwork, running *sidecar.Sidecar) *urListenersArgs {
+	args := &urListenersArgs{Running: running, Bridge: wire.bridge, Log: self.Log}
+	if self.Settings != nil {
+		args.Settings = self.Settings.Listeners
+	}
+	if discovery := network.discovery; discovery != nil {
+		args.Discovery = discovery.component
+		args.Viewing = discovery.viewing.Load
+	}
+	if self.Forwards != nil {
+		networkId := wire.args.NetworkId
+		args.Forwards = func() []*sidecar.DaemonBridgeForwardStatus { return self.Forwards(networkId) }
+	}
+	if network.componentSettings != nil && network.componentSettings.AutoAddressEnabled && network.config != nil {
+		if claimer, ok := network.config.Filer.(urListenersClaimer); ok {
+			args.Claimer = claimer
+		}
+	}
+	return args
 }
 
 // Rule 0's input: each bind of the daemon's local listeners, host:port.

@@ -98,6 +98,7 @@ var failsOnRows = []failsOnRow{
 			"TestDepsFailsOnAnAdvertisingClauseUnderAnMitRow", "TestDepsFailsOnARefusedLicenseAtOneVersionOfTwo",
 			"TestDepsFailsOnAnX11RowOverPlainMit", "TestDepsFailsOnAnX11ClauseWithoutMitsText",
 			"TestDepsFailsOnASecondAdvertisingClauseUnderAnX11Row", "TestDepsFailsOnAnotherClauseUnderAnX11Row",
+			"TestDepsFailsOnAnMit0RowOverPlainMit", "TestDepsFailsOnAnMitRowOverMit0",
 			"TestDepsFailsOnABsd4ClauseUnderABsd3Row", "TestDepsFailsOnAnAddedRestrictionUnderAnMitRow",
 			"TestDepsFailsOnAGplFileBesideALinkedPackage", "TestDepsFailsOnAGplFileAboveALinkedPackage",
 			"TestDepsFailsOnANoteThatNoLongerMatches",
@@ -230,6 +231,26 @@ var failsOnRows = []failsOnRow{
 		checkoutTest: "TestComputeStaysOffTheSidecarHttpLeg",
 		plantedTests: []string{
 			"TestComputeBrowserLegFailsOnAComputeFileWithoutTheTag", "TestComputeBrowserLegFailsOnAnSdkComputeShellOnTheJsLeg",
+		},
+	},
+	{
+		row: "legs", item: "from M13a, the sidecar_page js leg linking a server engine's host (host_*.go) or anything else that cannot run in a page, and its closure without the full connect client (§18.10; owner decision 794)",
+		rule: (*repository).pageLegHostFindings,
+		plantedTests: []string{
+			"TestLegsFailsOnAHostFileOnThePageLeg", "TestLegsFailsOnAnEngineOnThePageLeg", "TestLegsFailsOnAPageLegWithoutConnect",
+		},
+	},
+	{
+		row: "legs", item: "a root or protocol file naming sidecar_page that links on the sidecar_http leg or a forwarding leg, which the page tag never moves (§18.10; owner decision 794)",
+		rule:         (*repository).pageTagLegFindings,
+		plantedTests: []string{"TestLegsFailsOnAPageTagFileOnTheOtherLegs"},
+	},
+	{
+		row: "legs", item: "DESIGN-COMPUTE §7.5's page leg: a root compute family's file the apps' js leg compiles left off the sidecar_page leg, or one on the sidecar_http leg (owner decision 794)",
+		rule:         (*repository).pageLegComputeFindings,
+		checkoutTest: "TestComputeOnThePageLeg",
+		plantedTests: []string{
+			"TestComputeOnThePageLegFailsOnAComputeFileOffTheLeg", "TestComputeOnThePageLegFailsOnAComputeFileOnTheHttpLeg",
 		},
 	},
 	{
@@ -458,11 +479,12 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
-		row: "hygiene", item: "CODESTYLE's tests: a real-time wait in a test, time.Sleep or a timer whose firing is no failing guard (R-TEST-1)",
+		row: "hygiene", item: "CODESTYLE's tests: a real-time wait in a test, time.Sleep or a timer whose firing is no failing guard, scaled by sidecartest's time factor or not (R-TEST-1; S-GOV-3)",
 		rule: (*repository).realTimeWaitFindings,
 		plantedTests: []string{
 			"TestTestRulesFailOnASleepInATest", "TestTestRulesFailOnANegativeTimeout", "TestTestRulesFailOnASleepInANestedModule",
 			"TestTestRulesFailOnATimerHeldAndNeverFailing", "TestTestRulesAllowFailingGuardsAndTheFakeClock",
+			"TestTestRulesAllowScaledGuards", "TestTestRulesFailOnAScaledNegativeTimeout", "TestTestRulesFailOnAScaledSleep",
 		},
 	},
 	{
@@ -512,10 +534,11 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestHygieneFailsOnAVulnerableCallOnALeg", "TestHygieneFailsOnAnUnreachableVulnDatabase"},
 	},
 	{
-		row: "hygiene", item: "DESIGN-COMPUTE §28.7's support log registry malformed, or support_log_registry.go not what it generates",
+		row: "hygiene", item: "DESIGN-COMPUTE §28.7's support log registry malformed or a generated registry file out of date",
 		checkoutTest: "TestSupportLogRegistryIsCurrent",
 		plantedTests: []string{
 			"TestSupportLogRegistryFailsOnAPlantedRepeatedNumber", "TestSupportLogRegistryFailsOnAPlantedUndeclaredField",
+			"TestSupportLogRegistryFailsWhenComponentsClaimOneNumber", "TestSupportLogRegistryFailsOnAnIdentifierOutsideItsBlock",
 			"TestSupportLogRegistryFailsOnAPlantedFreeTextType", "TestSupportLogRegistryFailsOnAPlantedStaleGeneratedFile",
 			"TestSupportLogRegistryFailsOnAGeneratedFileWithoutItsRegistry",
 		},
@@ -581,6 +604,11 @@ var failsOnRows = []failsOnRow{
 		row: "size", item: "the sidecar_http js leg past §18.10's goal and miss rule",
 		checkoutTest: "TestSizeVerdictsHoldTheirLimits",
 		plantedTests: []string{"TestSizeFailsOnSidecarHttpOverItsGoal", "TestSizeFailsOnSidecarHttpOverItsMissGate"},
+	},
+	{
+		row: "size", item: "from M13a, the sidecar_page js leg past its gate, the size spike's measured stripped size plus 10% (§18.10; owner decision 794)",
+		checkoutTest: "TestPageLegGateIsTheSpikePlusItsMargin",
+		plantedTests: []string{"TestSizeFailsOnSidecarPageOverItsGate"},
 	},
 }
 

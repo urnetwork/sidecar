@@ -92,6 +92,134 @@ type AttestSettings struct {
 	// versions, so a device back from a long absence catches up in one pass and a hostile source cannot hold it in
 	// one forever. Non-positive fetches no policy.
 	FetchMaxPolicySteps int
+
+	// §5.7's evidence tunnel (ATTEST-M14-03, attest_tunnel.go). The largest WebSocket message either end of a tunnel
+	// sends, in bytes: 64 KiB, a reading, a TLS record of 16 KiB with room four times over. It is a limit of the
+	// tunnel's wire, which the broker reads at this same default (computeservice's ComputeTunnelSettings carries these
+	// settings), so the broker refuses a longer message and the device writes none. Non-positive refuses every tunnel.
+	TunnelMessageMaxByteCount int
+	// How long opening a tunnel may take, the broker's WebSocket upgrade and, for DialTls, the device's own TLS
+	// handshake inside it: 30 s, a reading. Non-positive leaves only the caller's context.
+	TunnelOpenTimeout time.Duration
+
+	// §5.7's collateral (ATTEST-M14-04, attest_collateral.go). The vendors' services, each a base url with no path
+	// but its own: Intel PCS, the host of Intel's SGX root CA CRL, AMD's KDS, NVIDIA's RIM service and its OCSP
+	// responder. Vendor hosts are settings, not code; the broker's cache and a device's own fetch read these same
+	// fields (computeservice's ComputeCollateralSettings carries these settings), so both ask the vendor one url.
+	CollateralIntelPcsUrl          string
+	CollateralIntelCertificatesUrl string
+	CollateralAmdKdsUrl            string
+	CollateralNvidiaRimUrl         string
+	CollateralNvidiaOcspUrl        string
+	// The largest item either end takes, in bytes: 4 MiB, a reading, past the largest RIM and CRL the vendors serve.
+	// A larger one is refused whole, never cut, by the cache and by the device. A format limit both ends read.
+	CollateralItemMaxByteCount int
+	// The longest vendor header an item keeps, an issuer chain, in bytes: 32 KiB, a reading: Intel's chains are two
+	// certificates, about 3 KiB escaped. A format limit both ends read.
+	CollateralHeaderMaxByteCount int
+	// The longest OCSP request an item names, its DER, in bytes: 1 KiB, a reading: one certificate's id with no
+	// extension is under 100. A format limit both ends read.
+	CollateralOcspRequestMaxByteCount int
+	// The longest RIM id an item names, in bytes: 128, a reading, past NVIDIA's driver and VBIOS ids. A format limit
+	// both ends read.
+	CollateralRimIdMaxByteCount int
+	// The age past which the cache's copy of an item its vendor re-signs, TCB info, a QE identity, a CRL or an OCSP
+	// answer, sends the device to fetch the item itself through its egress, the vendor seeing an exit's address, and
+	// keep the newer: a day, §5.7's. The age is the item's own signed issue time against this device's clock, never
+	// the cache's word. Non-positive fetches every such item itself.
+	CollateralOwnFetchAge time.Duration
+	// How far past this device's clock an item's signed issue time may be and still count as issued: 5 minutes, a
+	// reading, for a clock a little slow against a vendor's; it widens neither an item's next update nor its age.
+	CollateralClockSkew time.Duration
+	// How long one fetch of one item may take, from the cache or through the egress: 30 s, a reading. Non-positive
+	// leaves only the caller's context.
+	CollateralFetchTimeout time.Duration
+	// The most verified items the device keeps in memory, the newest copy of each: 64, a reading, a few MiB at most;
+	// past it the one verified longest ago goes. Non-positive keeps none, so every item is asked for again.
+	CollateralKeptMaxCount int
+
+	// §5.3's TDX quotes (ATTEST-M14-01, attest_tdx.go). The largest quote the verifier parses, in bytes: 64 KiB, a
+	// reading: a version 5 quote with its PCK chain in its certification data takes under 8 KiB. A larger one is
+	// refused before it is parsed. A format limit.
+	TdxQuoteMaxByteCount int
+	// §5.3's SEV-SNP reports (ATTEST-M14-02, attest_snp.go). The largest certificate table, the extended report's
+	// that carries a VLEK, the verifier parses, in bytes: 64 KiB, a reading: a table of a VLEK, an ASVK and an ARK
+	// takes under 8 KiB. A larger one is refused before it is parsed. A format limit.
+	SnpCertificateTableMaxByteCount int
+
+	// §5.6's nonces and pass cache (ATTEST-M14-05, attest_verifier.go, attest_pass_cache.go). The random bytes a device
+	// draws for each evidence request, and the size every nonce a scheme binds must have: 32, §5.6's default, as
+	// Chutes' 64 hex characters carry it. A format limit of the schemes' report data. Non-positive draws none and
+	// refuses every nonce.
+	NonceByteCount int
+	// How long an inference pass is kept per provider, instance and key: 10 minutes, §5.6's (Q-ATTEST-3), or until the
+	// instance's key changes, whichever is first. Non-positive keeps none.
+	PassLifetime time.Duration
+	// The longest an enclave's pass waits for its one use, the provisioning it was verified for: 30 minutes, a reading,
+	// the attesting, provisioned and joining states' 10 minutes each (§11.6). Non-positive keeps none.
+	EnclavePassLifetime time.Duration
+	// The most passes kept: 4096, a reading, every instance of a large catalog's models with room. Past it the pass
+	// verified longest ago goes. Non-positive keeps none.
+	PassMaxCount int
+
+	// §5.3's Chutes wrapper (ATTEST-M15-01, attest_chutes.go). The evidence host's base url, which the device reads
+	// /chutes/<chute_id>/evidence?nonce= from over its own TLS inside the tunnel: https://api.chutes.ai, the host §5.3
+	// and the tunnel's allowlist name (computeservice's ComputeTunnelSettings.EvidenceHosts). Hosts are settings.
+	ChutesEvidenceUrl string
+	// How long one read of a chute's evidence may take: 30 s, a reading. Non-positive leaves the caller's context.
+	ChutesEvidenceTimeout time.Duration
+	// The largest answer read, in bytes: 16 MiB, a reading, a quote and eight GPUs' SPDM evidence and certificates for
+	// each of a hundred instances. Larger is refused whole.
+	ChutesEvidenceMaxByteCount int
+	// The most instances one answer may list: 512, a reading, past the busiest chute's instances. More is refused.
+	ChutesEvidenceInstanceMaxCount int
+	// The longest instance id an entry may carry, in bytes: 256, a reading, room for a UUID many times over. Longer is
+	// refused.
+	ChutesInstanceIdMaxByteCount int
+	// The largest PEM certificate chain one entry carries, in bytes: 16 KiB, a reading, a leaf and its root with room.
+	ChutesCertificateMaxByteCount int
+	// The fewest bits the per-VM certificate's RSA key may have: 2048, a reading, the 256-byte signatures Chutes' VMs
+	// make (research_notes' chutes_sn64.md). Smaller is refused.
+	ChutesRsaMinBitCount int
+
+	// §5.3's GPU evidence (ATTEST-M15-01, attest_nras.go). The most GPUs one machine's evidence may hold: 16, a
+	// reading, twice the eight a machine holds. More is refused.
+	GpuMaxCount int
+	// The architecture NRAS is asked to check each profile GPU model as, by the model's word in the policy: Hopper's
+	// h100, h200 and h800 and Blackwell's b100, b200, b300 and rtx-pro-6000, NVIDIA's HOPPER and BLACKWELL. A profile
+	// whose model this does not name is refused, so the architecture is always the policy's, never the provider's.
+	GpuArchitectures map[string]string
+	// NRAS's base url, which the device posts evidence to and reads NRAS's keys from, over its own TLS inside the
+	// tunnel: https://nras.attestation.nvidia.com. Hosts are settings.
+	NrasUrl string
+	// The issuer every NRAS token must name: https://nras.attestation.nvidia.com.
+	NrasIssuer string
+	// How long one NRAS request may take: 30 s, a reading. Non-positive leaves the caller's context.
+	NrasTimeout time.Duration
+	// The largest NRAS answer read, in bytes: 1 MiB, a reading, a platform token and sixteen GPU tokens with room.
+	NrasAnswerMaxByteCount int
+	// The largest NRAS key set read, in bytes: 256 KiB, a reading, a few keys with their certificate chains.
+	NrasKeysMaxByteCount int
+	// How long a fetched NRAS key set is used before it is fetched again: an hour, a reading. A token under a key the
+	// set does not hold fetches it again at once. Every key's chain is checked against the policy at each use.
+	NrasKeysMaxAge time.Duration
+	// How far a token's issue, not-before and expiry times may be from this device's clock: 5 minutes, a reading.
+	NrasClockSkew time.Duration
+
+	// §5.6's beacon nonces (ATTEST-M15-03, attest_beacon.go): drand's quicknet, pinned from its published chain info.
+	// Its BLS12-381 public key on G2, compressed, in hex; its genesis, in unix seconds, round 1's time; its period; and
+	// the chain hash that info hashes to, which names the chain at drand's relays (the broker's BeaconDrandUrls). The
+	// values are quicknet's, whose chain hash 52db9ba7… was recomputed from the key, the genesis, the period, its group
+	// hash and its beacon id when they were set here. An empty key refuses every round.
+	BeaconPublicKey          string
+	BeaconGenesisUnixSeconds int64
+	BeaconPeriod             time.Duration
+	BeaconChainHash          string
+	// The oldest round a device takes: 5 minutes, §5.6's. Older is refused.
+	BeaconMaxAge time.Duration
+	// How far ahead of this device's clock a round's time may be: 10 s, a reading, for a clock a little slow; a round
+	// further ahead is from the future and refused (no relay holds one before it exists).
+	BeaconFutureSkew time.Duration
 }
 
 // The component's defaults, the only place one is set.
@@ -117,5 +245,63 @@ func DefaultAttestSettings() *AttestSettings {
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
 		FetchMaxPolicySteps:      16,
+
+		TunnelMessageMaxByteCount: 64 * 1024,
+		TunnelOpenTimeout:         30 * time.Second,
+
+		CollateralIntelPcsUrl:             "https://api.trustedservices.intel.com",
+		CollateralIntelCertificatesUrl:    "https://certificates.trustedservices.intel.com",
+		CollateralAmdKdsUrl:               "https://kdsintf.amd.com",
+		CollateralNvidiaRimUrl:            "https://rim.attestation.nvidia.com",
+		CollateralNvidiaOcspUrl:           "https://ocsp.ndis.nvidia.com",
+		CollateralItemMaxByteCount:        4 * 1024 * 1024,
+		CollateralHeaderMaxByteCount:      32 * 1024,
+		CollateralOcspRequestMaxByteCount: 1024,
+		CollateralRimIdMaxByteCount:       128,
+		CollateralOwnFetchAge:             24 * time.Hour,
+		CollateralClockSkew:               5 * time.Minute,
+		CollateralFetchTimeout:            30 * time.Second,
+		CollateralKeptMaxCount:            64,
+
+		TdxQuoteMaxByteCount:            64 * 1024,
+		SnpCertificateTableMaxByteCount: 64 * 1024,
+
+		NonceByteCount:      32,
+		PassLifetime:        10 * time.Minute,
+		EnclavePassLifetime: 30 * time.Minute,
+		PassMaxCount:        4096,
+
+		ChutesEvidenceUrl:              "https://api.chutes.ai",
+		ChutesEvidenceTimeout:          30 * time.Second,
+		ChutesEvidenceMaxByteCount:     16 * 1024 * 1024,
+		ChutesEvidenceInstanceMaxCount: 512,
+		ChutesInstanceIdMaxByteCount:   256,
+		ChutesCertificateMaxByteCount:  16 * 1024,
+		ChutesRsaMinBitCount:           2048,
+
+		GpuMaxCount: 16,
+		GpuArchitectures: map[string]string{
+			"h100":         "HOPPER",
+			"h200":         "HOPPER",
+			"h800":         "HOPPER",
+			"b100":         "BLACKWELL",
+			"b200":         "BLACKWELL",
+			"b300":         "BLACKWELL",
+			"rtx-pro-6000": "BLACKWELL",
+		},
+		NrasUrl:                "https://nras.attestation.nvidia.com",
+		NrasIssuer:             "https://nras.attestation.nvidia.com",
+		NrasTimeout:            30 * time.Second,
+		NrasAnswerMaxByteCount: 1024 * 1024,
+		NrasKeysMaxByteCount:   256 * 1024,
+		NrasKeysMaxAge:         time.Hour,
+		NrasClockSkew:          5 * time.Minute,
+
+		BeaconPublicKey:          "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a",
+		BeaconGenesisUnixSeconds: 1692803367,
+		BeaconPeriod:             3 * time.Second,
+		BeaconChainHash:          "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971",
+		BeaconMaxAge:             5 * time.Minute,
+		BeaconFutureSkew:         10 * time.Second,
 	}
 }

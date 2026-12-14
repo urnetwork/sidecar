@@ -106,6 +106,7 @@ This document refers to it rather than repeating it.
   | CTEST-M13-07 | The ur.io row: the page leg's suite under Node, and the browser suite in mmm *(2026-12-03: run from Go, section 10.9's decision 3)* |
   | CTEST-M14-03 | Enclaves end to end |
   | CTEST-M15-01 | The end-to-end half only; the build builds its fakes |
+  | CTEST-M13-08 | §18's Programs row end to end (added 2026-11-30 with DESIGN-COMPUTE.md §29); its entry is at the end of Appendix A |
 - **The gate runs nobody has taken.** M9's, M10's and the held gate's full runs through `sidecar-gate`; T4's device
   cells; T5's and T6's load and production-like runs.
 - **The v1 gates' test campaigns** (section 9).
@@ -470,6 +471,15 @@ Each item below is from a track's report, with its evidence there:
     check's rules, and pushes at the next green.
   - If the owner would rather you push to `sidecar` directly, tell the build first. Its next push will then wait for
     a green that includes your commits.
+  - Before you push to `sidecar`, run check's rules and `GOOS=linux go vet ./cli` on both legs, plain and with
+    `-tags sidecar_testhooks`. check's rules are
+    `cd check && go test -count=1 -tags sidecar_check -skip '^TestHygieneGovulncheck$' .`. The build's CODESTYLE
+    test rules (no real-time waits, no positive subtests) and the linux leg hold every test on `sidecar`, yours
+    included. check's rules also hold §4.4's layering there: a test in a client package such as `cli` imports no
+    `<svc>service`, and reaches the engines through `sidecartest/enginenet`.
+  - When the build changes one of your files to meet those rules, its commit message names each change. A checksum
+    you pinned over that file, as `sidecartest/mdns`'s `SHA256SUMS` and `watch.sha256` pin theirs, then needs
+    cutting again.
 - **Your files.** Your tests live where the build does not edit:
   - `server/sidecare2e`, which is yours now, with CTEST's `compute_*_test.go` files there;
   - any new e2e package you start.
@@ -6235,3 +6245,18 @@ REVIEW-HANDOFF.md's section 6 lists them. In short:
 - **connect's performance matrix.** `TestWindowPathServicePerformanceMatrix` fails on connect's own `main` too, in a
   few rate, rtt and compression cells.
 - **Load.** `TestPrivacySearchQueryCanaries` is load-sensitive. So are the real-time-bounded tests Appendix B names.
+
+Added on 2026-11-30, when the owner's programs (DESIGN-COMPUTE.md CO-50, CO-51, §29) joined the compute plan, word for
+word from `.stack/plan/CTEST.md`:
+
+### CTEST-M13-08: §18's Programs row end to end: the hostile archives, a verbatim export Pi opens, an import untrusted until Trust, scheduled runs pausing, and a share served from either of two desktops
+- Milestone: M13
+- Part: a
+- Repos: server, sidecar
+- Size: L
+- Spec: C§18, C§29.7, C§29.8, C§29.9, C§29.10, C§29.11
+- Needs: PROG-M13-07; PROG-M13-08; PROG-M13-10; PROG-M13-13; PROG-M13-16; PROG-M13-17; CTEST-M12-05; external: sign-in at the TLS edge (DESIGN.md owner decisions 811 to 813): tls-signin-front's route modes, `TlsFrontTarget.Routes` and the signed-in visitor on a component handler's request context, and tls-signin-issuer's outside accounts and `EdgeLoginSource.EdgeEndpoint` (.stack/plan/TLS-SIGNIN.md, section 8's seams for the share page), which compute-lanes.json's after lists name
+- Provides: `computetest.ProgramWorld` (proposed); server/sidecare2e's program suites (proposed)
+- Files: server/sidecare2e/program_share_test.go, server/sidecare2e/program_schedule_test.go, server/sidecare2e/program_import_test.go, sidecar/sidecartest/computetest/program_world.go
+- Build: §18's Programs row (CO-50, CO-51), on the local test stack: the `.agentx` reader against the corpus of absolute paths, `..`, links, devices, duplicate and non-NFC names, hash mismatches and a decompression bomb, each refused before a byte is written; a verbatim export of a recorded run that Pi opens; an import untrusted until Trust, its first send asking; a scheduled run's action outside its approval, and an in-scope send after a fetched page, each pausing with a notice and stopping at the pause limit; a changed manifest pausing the next run; a share's description to an anonymous browser, its graph and file only after sign-in with an outside account, 404 after revocation, served from either of two desktops. The integration developer's (owner 2026-11-27; sidecar/INTEGRATION.md), so compute-lanes.json marks its track handed off.
+- Tests: The row's cases as listed, each a top-level test on the private stack.

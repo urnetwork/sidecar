@@ -34,7 +34,7 @@ import (
 )
 
 // How long a test waits for the publisher or the intake before it fails. Real time, only ever a failure's bound.
-const testGkmBodylessTimeout = 30 * time.Second
+var testGkmBodylessTimeout = sidecar.ScaledForTest(30 * time.Second)
 
 // A resident's publisher for one client on T2's FakeRedis and a fake clock, started and past its first reset, its
 // send decoding each frame as the client's dispatcher reads it and taking its pool buffer, as a resident does once

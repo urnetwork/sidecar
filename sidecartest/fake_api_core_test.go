@@ -27,7 +27,7 @@ import (
 
 // How long a schedule waits, in real time, for what it expects. Every wait is on a monitor or an event; this only
 // stops a broken test from hanging.
-const coreScheduleTimeout = 30 * time.Second
+var coreScheduleTimeout = Scaled(30 * time.Second)
 
 // A context that a broken schedule's waits end with.
 func coreScheduleContext(t *testing.T) context.Context {

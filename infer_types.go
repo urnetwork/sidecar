@@ -171,6 +171,12 @@ type InferUsage struct {
 	CachedTokens    uint64 `json:"cached_tokens"`
 	ReasoningTokens uint64 `json:"reasoning_tokens"`
 	ChargeNanoUsd   uint64 `json:"charge_nano_usd,omitempty"`
+	// A remote call's whole charge, the provider's usage at the catalog's prices of the model it served, of which
+	// ChargeNanoUsd is the part charged, never past the call's budget reservation (§9.7): equal to it where URnetwork
+	// covered nothing, zero where the broker gave no charge.
+	ProviderChargeNanoUsd uint64 `json:"provider_charge_nano_usd,omitempty"`
+	// What URnetwork covered of the whole charge, the "URnetwork covered $x" a direct call's usage shows (§9.7).
+	CoveredNanoUsd uint64 `json:"covered_nano_usd,omitempty"`
 }
 
 // What an event is (§6.4).

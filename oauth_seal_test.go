@@ -1,8 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
-// The seal of a credential to each device that uses it (DESIGN-COMPUTE §25.6, Q-CONN-15, D-CONN-13; CONN-M13-01): its
-// round trip and vectors, and who opens none of it, a Team's audit reader, another platform's device, a tagged sidecar,
-// on a world of real HPKE-XWing seals to ReaderKeys signed by each device's identity key and checked as gkm serves them.
+// The seal of a credential to each device of its member (DESIGN-COMPUTE §25.6, Q-CONN-15, D-CONN-13, as QD-1659 amends them;
+// CONN-M13-01): its round trip and vectors, who opens none of it, a Team's audit reader and a tagged sidecar, and another
+// platform's device, which holds it but uses none, on a world of real HPKE-XWing seals to ReaderKeys signed by each device's
+// identity key and checked as gkm serves them.
 
 package sidecar
 
@@ -154,7 +155,8 @@ func (self *testDeviceSealWorld) device(args *testDeviceSealDeviceArgs) *testDev
 	if args == nil {
 		args = &testDeviceSealDeviceArgs{}
 	}
-	seed := make([]byte, ed25519.SeedSize)
+	// the device's identity seed, sized by the signing seam; gkmTestSigner holds the key it makes
+	seed := make([]byte, bridge.SigningSeedByteCount)
 	if _, err := rand.Read(seed); err != nil {
 		self.t.Fatal(err)
 	}
@@ -874,15 +876,17 @@ func TestDeviceSealAuditReaderOpensNone(t *testing.T) {
 	if world.writes() != writes {
 		t.Error("the audit reader's keeper wrote")
 	}
-	if _, err := (&deviceSealInferSealer{sealer: auditor.sealer}).Seal(ctx, repoId, "cache", auditor.id, value); !errors.Is(err, ErrDeviceSealRefused) {
+	secret := &DeviceSealedSecret{Purpose: "caldav", Platform: DeviceSealPlatformAny}
+	if err := secret.Seal(ctx, auditor.sealer, repoId, value); !errors.Is(err, ErrDeviceSealRefused) {
 		t.Errorf("the audit reader sealed in another member's repo: %v", err)
 	}
 }
 
-// A value of one platform opens on no device of another: a desktop token is sealed to no iPhone that asks, an entry
-// forced to one still does not open there, and a value that serves any reaches it. An ask no value serves is removed
-// with nothing sealed.
-func TestDeviceSealOtherPlatformOpensNone(t *testing.T) {
+// Every device of the member holds every value, whatever its platform (QD-1659): an iPhone asks for a desktop token too and
+// is sealed one, whose copy opens for it as Disconnect and Replace open it (oauth_revoke.go); but a device uses only what its
+// platform's devices use, so Open refuses it the desktop token and it seals none anew, while a value that serves any opens.
+// A record whose values serve no iPhone is asked for and answered all the same.
+func TestDeviceSealOtherPlatformHoldsButUsesNone(t *testing.T) {
 	world := newTestDeviceSealWorld(t)
 	ctx := context.Background()
 	member := NewId()
@@ -900,46 +904,40 @@ func TestDeviceSealOtherPlatformOpensNone(t *testing.T) {
 	world.putRecord(repoId, &testDeviceSealRecord{Label: "work", Secrets: []*DeviceSealedSecret{desktopToken, everyToken}})
 
 	if result := phone.sync(repoId); !result.Asked {
-		t.Fatalf("the phone did not ask for the token it uses: %+v", result)
+		t.Fatalf("the phone did not ask for its entries: %+v", result)
 	}
 	if result := desktop.sync(repoId); !slices.Equal(result.Sealed, []Id{phone.id}) || result.AsksRemoved != 1 {
 		t.Fatalf("the desktop's answer: %+v", result)
 	}
 	record := world.record(repoId)
-	if record.Secrets[0].Entry(phone.id) != nil || record.Secrets[1].Entry(phone.id) == nil {
-		t.Fatal("the phone took the desktop token, or not the one every device uses")
+	if record.Secrets[0].Entry(phone.id) == nil || record.Secrets[1].Entry(phone.id) == nil {
+		t.Fatal("the phone holds no copy of a value of its member's")
+	}
+	if value, err := phone.sealer.openEntry(repoId, record.Secrets[0].Purpose, record.Secrets[0].Entry(phone.id)); err != nil || string(value) != "the desktop's refresh token" {
+		t.Errorf("the phone's copy of the desktop token: %q %v", value, err)
 	}
 	if _, err := phone.open(repoId, 0); !errors.Is(err, ErrDeviceSealPlatform) {
-		t.Errorf("the phone opened the desktop token: %v", err)
+		t.Errorf("the phone used the desktop token: %v", err)
 	}
 	if value, err := phone.open(repoId, 1); err != nil || string(value) != "the one token of every device" {
 		t.Errorf("the phone opened %q: %v", value, err)
-	}
-
-	// an entry of the desktop token forced to the phone still opens for it none
-	phoneKey := phone.newestKey()
-	forced, err := desktop.sealer.sealEntry(repoId, record.Secrets[0].Purpose, phone.id, phoneKey.private.PublicKey(), phoneKey.sha256, phoneKey.notAfter.UnixMilli(), []byte("the desktop's refresh token"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	record.Secrets[0].putEntry(forced)
-	if _, _, err := record.Secrets[0].Open(ctx, phone.sealer, repoId); !errors.Is(err, ErrDeviceSealPlatform) {
-		t.Errorf("a forced entry: %v", err)
 	}
 	// nor does a phone seal a desktop token anew
 	if err := record.Secrets[0].Seal(ctx, phone.sealer, repoId, []byte("a token the phone made")); !errors.Is(err, ErrDeviceSealPlatform) {
 		t.Errorf("the phone sealed a desktop token: %v", err)
 	}
+	if result := phone.sync(repoId); result.Asked || 0 < result.Dropped {
+		t.Errorf("the phone's next sync: %+v", result)
+	}
 
-	// an ask for a record whose values serve no iPhone is removed, nothing sealed
+	// a record whose values serve no iPhone: asked for, and answered
 	desktopOnly := world.newRepo(member)
 	desktop.save(desktopOnly, "desktop-client.apps.example", DeviceSealPlatformDesktop, []byte("another desktop token"))
-	if result := phone.sync(desktopOnly); result.Asked {
-		t.Error("the phone asked for a value no iPhone uses")
+	if result := phone.sync(desktopOnly); !result.Asked {
+		t.Error("the phone did not ask for a value of its member's")
 	}
-	world.plantAsk(desktopOnly, phone)
-	if result := desktop.sync(desktopOnly); len(result.Sealed) != 0 || result.AsksRemoved != 1 {
-		t.Errorf("an ask no value serves: %+v", result)
+	if result := desktop.sync(desktopOnly); !slices.Equal(result.Sealed, []Id{phone.id}) || result.AsksRemoved != 1 {
+		t.Errorf("an ask for a desktop token: %+v", result)
 	}
 }
 
@@ -975,9 +973,6 @@ func TestDeviceSealTaggedSidecarOpensNone(t *testing.T) {
 	}
 	if world.record(repoId).Secrets[0].Entry(tagged.id) != nil {
 		t.Error("an entry sealed to the tagged sidecar")
-	}
-	if _, err := (&deviceSealInferSealer{sealer: desktop.sealer}).Seal(ctx, repoId, "cache", tagged.id, value); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Errorf("a copy sealed to the tagged sidecar: %v", err)
 	}
 }
 
@@ -1132,54 +1127,6 @@ func TestDeviceSealPlatformOfGoos(t *testing.T) {
 	secret := &DeviceSealedSecret{Purpose: "public-client.example", Platform: DeviceSealPlatformAny}
 	if err := secret.Seal(context.Background(), page.sealer, repoId, []byte("a token the page made")); !errors.Is(err, ErrDeviceSealRefused) {
 		t.Errorf("the page Worker's seal: %v", err)
-	}
-}
-
-// CONN's inner seal as INFER's cache secret takes it: a copy sealed to a consented device opens there alone, and none
-// goes to a device that is not consented.
-func TestDeviceSealInferCacheSealer(t *testing.T) {
-	world := newTestDeviceSealWorld(t)
-	ctx := context.Background()
-	member, otherMember := NewId(), NewId()
-	desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
-	laptop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
-	stranger := world.device(&testDeviceSealDeviceArgs{member: &otherMember, consented: true})
-	repoId := world.newRepo(member)
-	desktopSeal := &deviceSealInferSealer{sealer: desktop.sealer}
-	laptopSeal := &deviceSealInferSealer{sealer: laptop.sealer}
-	secret := testDeviceSealVectorBytes("cache secret", 32)
-	purpose := inferCachePurpose("0123456789abcdef0123456789abcdef")
-
-	keySha256, err := desktopSeal.ReaderKeySha256(ctx)
-	if err != nil || !bytes.Equal(keySha256, desktop.newestKey().sha256) {
-		t.Fatalf("the desktop's key %x: %v", keySha256, err)
-	}
-	copy, err := desktopSeal.Seal(ctx, repoId, purpose, laptop.id, secret)
-	if err != nil || copy.SidecarId != laptop.id || copy.ReaderKeySha256 != hex.EncodeToString(laptop.newestKey().sha256) {
-		t.Fatalf("a copy for the laptop: %+v %v", copy, err)
-	}
-	if opened, err := laptopSeal.Open(ctx, repoId, purpose, copy); err != nil || !bytes.Equal(opened, secret) {
-		t.Errorf("the laptop opened %x: %v", opened, err)
-	}
-	if _, err := desktopSeal.Open(ctx, repoId, purpose, copy); !errors.Is(err, ErrDeviceSealNoEntry) {
-		t.Errorf("the desktop opened the laptop's copy: %v", err)
-	}
-	if _, err := laptopSeal.Open(ctx, repoId, inferCachePurpose("fedcba9876543210fedcba9876543210"), copy); !errors.Is(err, ErrDeviceSealNoEntry) {
-		t.Errorf("a copy of another draw: %v", err)
-	}
-	own, err := desktopSeal.Seal(ctx, repoId, purpose, desktop.id, secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if opened, err := desktopSeal.Open(ctx, repoId, purpose, own); err != nil || !bytes.Equal(opened, secret) {
-		t.Errorf("the desktop's own copy: %v", err)
-	}
-	if _, err := desktopSeal.Seal(ctx, repoId, purpose, stranger.id, secret); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Errorf("a copy for another member's device: %v", err)
-	}
-	world.withdraw(member, laptop.id)
-	if _, err := desktopSeal.Seal(ctx, repoId, purpose, laptop.id, secret); !errors.Is(err, ErrDeviceSealRefused) {
-		t.Errorf("a copy for a device no longer consented: %v", err)
 	}
 }
 

@@ -4,7 +4,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -26,7 +25,7 @@ type EvsStoreTarget struct {
 	NetworkId         Id
 	SidecarId         Id
 	GenesisSha256     [sha256.Size]byte
-	IdentityPublicKey [ed25519.PublicKeySize]byte
+	IdentityPublicKey [bridge.SigningPublicKeySize]byte
 	DesignatedAt      uint64
 	VerifiedAt        *bridge.AuthPin
 }
@@ -146,7 +145,8 @@ func selectEvsStoreDesignation(state *ConfigState, anchor *SidecarAnchor, identi
 	row, standing := state.standingSidecar(identity.SidecarId, nowMs)
 	key := state.IdentityKey(identity.SidecarId)
 	if !standing || acl.Suspended(identity.SidecarId) || configRowStorePaired(row) ||
-		!configIdentityKeyValid(key, row.GetIdentityAlg()) || !bytes.Equal(key, identity.IdentityPublicKey) {
+		!configIdentityKeyValid(key) || !configIdentityRowAlgValid(row, bytes.Equal(identity.SidecarId.Bytes(), state.genesis.GetOwnerSidecarId())) ||
+		!bytes.Equal(key, identity.IdentityPublicKey) {
 		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified
 	}
 	proof := EvsStoreDesignationProof{
@@ -158,12 +158,13 @@ func selectEvsStoreDesignation(state *ConfigState, anchor *SidecarAnchor, identi
 	}
 	row = state.sidecars[indexer.SidecarId]
 	key = state.IdentityKey(indexer.SidecarId)
-	if configRowStorePaired(row) || !configIdentityKeyValid(key, row.GetIdentityAlg()) {
+	if configRowStorePaired(row) || !configIdentityKeyValid(key) ||
+		!configIdentityRowAlgValid(row, bytes.Equal(indexer.SidecarId.Bytes(), state.genesis.GetOwnerSidecarId())) {
 		return EvsStoreDesignationProof{}, ErrEvsStoreTargetUnverified
 	}
 	proof.Candidate = &EvsStoreTarget{
 		NetworkId: state.networkId, SidecarId: indexer.SidecarId, GenesisSha256: state.genesisChain,
-		IdentityPublicKey: [ed25519.PublicKeySize]byte(key), DesignatedAt: indexer.At, VerifiedAt: state.Pin(),
+		IdentityPublicKey: [bridge.SigningPublicKeySize]byte(key), DesignatedAt: indexer.At, VerifiedAt: state.Pin(),
 	}
 	return proof, nil
 }

@@ -15,7 +15,8 @@
 //	             only where its head turns that feature on (AclTeamStartDocumentFor), the marker lines never, so a Team
 //	             a release creates before a feature is on saves a document every reader compiles, as the compile
 //	             refuses the feature's forms until then: agent_repos' deposit of autogroup:member into every agent repo,
-//	             evs:kind:agent (QD-1433), which a Team narrows per agent
+//	             evs:kind:agent (QD-1433), which a Team narrows per agent; and listeners' rule, every client to
+//	             listener:* (DESIGN-COMPUTE §26.7), which a Team narrows by source, host or port
 //	approvers    a requests rule's approvers: 2 lights up on Team: ACL-M2-07's quorum counts k, and validation takes
 //	             it only under acl_approvers_two
 //	scope hosts  Q-TLS-3's <host>.<scope> and *.<scope> as dns: hosts, the matching tls/<port>/ names and

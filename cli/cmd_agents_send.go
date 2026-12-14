@@ -3,7 +3,7 @@
 // ur daemon's agents methods (the root's agents_daemon.go, registered here with urDaemonMethodExtensions).
 //
 //	ur agents send <name> <text> [--subject=<subject>]
-//	ur agents broadcast <text> [--subject=<subject>]
+//	ur agents broadcast <text> [--team] [--subject=<subject>]
 //	ur agents reply <thread> <text> [--to=<name>]
 //	ur agents inbox [--thread=<thread>] [--untrusted=<untrusted>]
 //
@@ -13,6 +13,13 @@
 // session agent's, untrusted, whatever the terminal answered. With no terminal to ask the call goes unconfirmed, and the
 // daemon refuses it unless a harness is an ancestor: the person's path is refused, never written down as someone
 // else's. A no sends nothing.
+//
+// Kind 24 (DESIGN-COMPUTE §16.3's 24 row; SKILL-M13-01): under a harness, a send, broadcast or reply that leaves the
+// member (to another member's agent, by a thread whose other side is one, or into a thread where another member's
+// agents read) is an outward action, filed through this daemon's gate as ur agents send, broadcast or reply, bound to the
+// run this ur's ancestry binds and carrying its taint reasons. The call then answers the gate's pending approval, which
+// a person decides on another device (ur approve); the same command run again once it is approved spends that approval
+// and sends, its action built byte for byte the same.
 //
 // inbox prints the person's threads, or one: each message with its verified sender and how its trust reads, an
 // untrusted writer's text withheld off a terminal unless --untrusted include, which taints first each run this ur's
@@ -59,7 +66,38 @@ func urAgentsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			}
 			return call.Sidecar.TaintAncestorRuns(ctx, pid)
 		},
+		AncestorRun: func(ctx context.Context, call *sidecar.DaemonCall) (*sidecar.AgentsAncestorRun, error) {
+			pid := urCallPid(call)
+			if pid <= 0 || call.Sidecar == nil {
+				// a caller whose ancestry cannot be read: its run cannot be told, the closed reading
+				return &sidecar.AgentsAncestorRun{Bound: true, Tainted: true}, nil
+			}
+			return call.Sidecar.AgentsAncestorRun(ctx, pid)
+		},
+		Authorize: urAgentsAuthorize,
 	})
+}
+
+// Files a kind-24 use for an agents.send call under a harness through its Sidecar's gate, bound to the tainted run its
+// ancestry binds where it names one: the effect's outcome, or the gate's pending approval as the call's error.
+func urAgentsAuthorize(ctx context.Context, call *sidecar.DaemonCall, run *sidecar.AgentsAncestorRun, request *sidecar.HarnessAuthorizeRequest) (*sidecar.SidecarOutcome, error) {
+	if call.Sidecar == nil || request == nil {
+		return nil, sidecar.ErrSidecarGateDenied
+	}
+	var runId *sidecar.Id
+	if run != nil && run.Tainted && run.RunId != (sidecar.Id{}) {
+		bound := run.RunId
+		runId = &bound
+	}
+	action, err := sidecar.NewSidecarAction(request.Action, request.PolicyRisk, request.AgentAskedRisk, runId, nil)
+	if err != nil {
+		return nil, err
+	}
+	action.Summary, action.Effect = request.Summary, request.Effect
+	if err := call.Sidecar.Authorize(ctx, action, nil); err != nil {
+		return nil, err
+	}
+	return action.Outcome, nil
 }
 
 // ur agents send <name> <text>.
@@ -70,11 +108,16 @@ func runUrAgentsSend(ctx context.Context, cli *urCli, options docopt.Opts) error
 	return urAgentsSendConfirmed(ctx, cli, options, params, "to "+name)
 }
 
-// ur agents broadcast <text>.
+// ur agents broadcast <text> [--team].
 func runUrAgentsBroadcast(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &sidecar.DaemonAgentsSendParams{Network: urOptionString(options, "--network"), Broadcast: true,
 		Subject: urOptionString(options, "--subject"), Body: urOptionString(options, "<text>")}
-	return urAgentsSendConfirmed(ctx, cli, options, params, "to every agent")
+	where := "to every agent"
+	if urOptionBool(options, "--team") {
+		params.Scope = sidecar.AgentFindScopeTeam
+		where = "to every agent on this Team"
+	}
+	return urAgentsSendConfirmed(ctx, cli, options, params, where)
 }
 
 // ur agents reply <thread> <text>.

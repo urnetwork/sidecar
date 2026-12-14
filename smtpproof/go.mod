@@ -21,7 +21,7 @@ replace gvisor.dev/gvisor => ../../gvisor
 
 require (
 	github.com/consensys/gnark v0.15.0
-	github.com/consensys/gnark-crypto v0.20.1
+	github.com/consensys/gnark-crypto v0.22.0
 	github.com/urnetwork/connect v0.0.0
 	github.com/urnetwork/sidecar v0.0.0
 	golang.org/x/crypto v0.59.0
@@ -32,7 +32,7 @@ require (
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/beevik/etree v1.8.1 // indirect
-	github.com/bits-and-blooms/bitset v1.24.4 // indirect
+	github.com/bits-and-blooms/bitset v1.30.0 // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
 	github.com/creack/pty v1.1.24 // indirect
@@ -60,8 +60,8 @@ require (
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/letsencrypt/challtestsrv v1.5.0 // indirect
 	github.com/letsencrypt/pebble/v2 v2.10.3 // indirect
-	github.com/mattn/go-colorable v0.1.14 // indirect
-	github.com/mattn/go-isatty v0.0.20 // indirect
+	github.com/mattn/go-colorable v0.1.16 // indirect
+	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mholt/acmez/v3 v3.1.7 // indirect
 	github.com/miekg/dns v1.1.73 // indirect
 	github.com/mjl-/adns v0.0.0-20260809141028-22f885debe71 // indirect
@@ -129,3 +129,7 @@ replace github.com/mjl-/mox => ../third_party/mox
 replace github.com/google/go-tdx-guest => ../third_party/go-tdx-guest
 
 replace github.com/google/go-sev-guest => ../third_party/go-sev-guest
+
+// The vendored copy of rrule-go v1.8.2, which sidecar's root expands calendars' recurrences with, repeated as the
+// forks above are (third_party/rrule-go/URNETWORK.md, QD-1469).
+replace github.com/teambition/rrule-go => ../third_party/rrule-go

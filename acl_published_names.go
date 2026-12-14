@@ -1,8 +1,9 @@
 //go:build !sidecar_http && !ios_extension
 
 // What a state's rules publish, for §21.6's hourly check (QD-770, question tls-m5-16-published-names-enumeration):
-// AclState.PublishedNames lists every host and port the rules allow to be published, one name each, with the audience
-// and expiry the gates enforce, by the one agreement rule PublishGrant reads (aclPublishRules, acl_gate_view.go).
+// AclState.PublishedNames lists every host and port the rules allow to be published, one name each, with the audience,
+// open routes, visitors-pay mode and expiry the gates enforce (§2.8's tls-4), by the one agreement rule PublishGrant
+// reads (aclPublishRules, acl_gate_view.go).
 //
 //	names      every host a rule in force allowing publish names by a dns: pattern, and every host a tls/ name of a
 //	           rule allowing publish or listen ends in, each on tlsedge's four ports and on every port a tls/ name
@@ -11,14 +12,16 @@
 //	per name   each publisher's reading by the agreement rule: its bound rules, or with none its host-only rules and a
 //	           listen of its own; a name is listed when some publisher's reading takes it with the listen it needs,
 //	           and a host-only reading with no listen gives nothing, as PublishGrant refuses it
-//	agreed     every publisher's grant matches on audience, mode and pin: the name lists that audience, mode and pin
-//	closed     one publisher's rules disagree, give raw where §13.9 refuses it, or two publishers' grants differ: the
-//	           gates serve no such registration, or serve the name under more than one audience, and the name lists
-//	           members-device, the closed audience, with no mode or pin
+//	agreed     every publisher's grant matches on audience, mode, pin, open routes and visitors-pay mode: the name
+//	           lists those
+//	closed     one publisher's rules disagree, give raw where §13.9 refuses it, visitors pay or open routes where
+//	           §13.7 gives them no meaning, or an audience this build does not name, or two publishers' grants differ:
+//	           the gates serve no such registration, or serve the name under more than one audience, and the name
+//	           lists members-device, the closed audience, with no mode, pin, open routes or visitors-pay mode
 //	expiry     when the last rule any publisher reads for it ends; 0 when one has none. A rule past its expiry at now
 //	           is in no class, so a name whose rules have all ended is not listed
-//	system     tls/443/mta-sts stands on a receiver's smtp/25/mx listen grant (§13.9), public and http, as PublishGrant
-//	           has it, whatever rules name that host there
+//	system     tls/443/mta-sts stands on a receiver's smtp/25/mx listen grant (§13.9), public, http and off, as
+//	           PublishGrant has it, whatever rules name that host there
 //
 // For a host with no glob the per-name reading is PublishGrant's to the byte, so a name lists what a gate answers each
 // sidecar. A glob host is read by subsumption: a rule takes it only where it takes every host the glob names, as
@@ -53,13 +56,20 @@ type AclPublishedName struct {
 	Host string
 	Port int
 	// Whether every grant the rules give the name agrees. False lists the closed audience: a publisher's rules
-	// disagree, give raw under an audience §13.9 refuses it or a raw link with no pin, or two publishers' grants differ.
+	// disagree, give raw under an audience §13.9 refuses it or a raw link with no pin, give visitors pay or open routes
+	// where §13.7 gives them no meaning or an audience this build does not name, or two publishers' grants differ.
 	Agreed bool
-	// members, members-device, link or public: the grants' audience, or members-device where they do not agree.
+	// members, members-device, link, public, accounts or invited: the grants' audience, or members-device where they do
+	// not agree.
 	Audience protocol.AclAudience
 	// http or raw, and a raw link's 32-byte pin, where the grants agree; unspecified and nil where they do not.
 	AppMode        protocol.AclAppMode
 	LinkSpkiSha256 []byte
+	// Whether some route of the endpoint's table is optional or public, so §21's checks read the name as reachable by
+	// anyone (§13.7; owner decision 811), where the grants agree; false where they do not.
+	OpenRoutes bool
+	// off, ask or required (§13.7; owner decisions 812, 813) where the grants agree; unspecified where they do not.
+	VisitorPays protocol.AclVisitorPays
 	// Every rule any publisher's reading took, in rule order.
 	GrantIds [][]byte
 	// When the last of those rules ends, ms since the epoch; 0 for none.
@@ -167,7 +177,7 @@ func (self *AclState) publishedName(publishers []aclResolved, socketName string,
 		} else if name.ExpiresMs < rules.expiresMs {
 			name.ExpiresMs = rules.expiresMs
 		}
-		_, _, _, valid := aclPublishGrantFields(rules.first)
+		_, valid := aclPublishGrantFields(rules.first)
 		switch {
 		case !rules.agree || !valid:
 			name.Agreed = false
@@ -184,8 +194,9 @@ func (self *AclState) publishedName(publishers []aclResolved, socketName string,
 		name.ExpiresMs = 0
 	}
 	if name.Agreed {
-		audience, appMode, pin, _ := aclPublishGrantFields(agreedFirst)
-		name.Audience, name.AppMode, name.LinkSpkiSha256 = audience, appMode, bytes.Clone(pin)
+		shape, _ := aclPublishGrantFields(agreedFirst)
+		name.Audience, name.AppMode, name.LinkSpkiSha256 = shape.audience, shape.appMode, bytes.Clone(shape.pin)
+		name.OpenRoutes, name.VisitorPays = shape.openRoutes, shape.visitorPays
 	} else {
 		name.Audience = protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE
 	}
@@ -197,7 +208,7 @@ func (self *AclState) publishedName(publishers []aclResolved, socketName string,
 	return name
 }
 
-// The system publish as the publishers hold it (§13.9): public and http while some publisher holds listen on
+// The system publish as the publishers hold it (§13.9): public, http and off while some publisher holds listen on
 // smtp/25/mx, ending with the last such rule; nil while none does.
 func (self *AclState) systemPublishedName(publishers []aclResolved, nowMs int64) *AclPublishedName {
 	// tls/<port>/<host>
@@ -205,11 +216,12 @@ func (self *AclState) systemPublishedName(publishers []aclResolved, nowMs int64)
 	portText, host, _ := strings.Cut(rest, "/")
 	port, _ := strconv.Atoi(portText)
 	name := &AclPublishedName{
-		Host:     host,
-		Port:     port,
-		Agreed:   true,
-		Audience: protocol.AclAudience_ACL_AUDIENCE_PUBLIC,
-		AppMode:  protocol.AclAppMode_ACL_APP_MODE_HTTP,
+		Host:        host,
+		Port:        port,
+		Agreed:      true,
+		Audience:    protocol.AclAudience_ACL_AUDIENCE_PUBLIC,
+		AppMode:     protocol.AclAppMode_ACL_APP_MODE_HTTP,
+		VisitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF,
 	}
 	var ruleBits aclBits
 	unbounded := false

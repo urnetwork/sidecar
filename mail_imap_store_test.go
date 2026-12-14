@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -253,14 +254,16 @@ func TestMailImapErasureExpungesFromASelectedFolder(t *testing.T) {
 	}
 }
 
-// Every label a message carries is a folder beside the four, and one that would read as one of them is not.
+// Every one of the person's own labels a message carries is a folder beside the five, Archive \Archive among them
+// (QD-1477); one that would read as one of the five is not, and nor is a label with a meaning of its own, which its
+// folder shows.
 func TestMailImapFoldersListTheLabels(t *testing.T) {
 	ctx := context.Background()
 	mailbox := newMailTestStore()
 	base := uint64(1793923200000)
 	testMailImapDeliver(t, mailbox, 1, base+1000)
 	month := MailYearMonthOf(base + 1000)
-	for _, label := range []string{"receipts", "inbox", "a/b"} {
+	for _, label := range []string{"receipts", "inbox", "a/b", "Archive", MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive} {
 		testMailFlag(t, mailbox, 9, &MailFlagChange{Month: month, MessageId: testMailId(1), Kind: protocol.MailFlagKind_MAIL_FLAG_LABEL, Set: true, Label: label})
 	}
 	store := testMailImapStore(t, mailbox, newTestMemoryStore(), &mailTestClock{now: time.UnixMilli(int64(base))})
@@ -269,17 +272,235 @@ func TestMailImapFoldersListTheLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{}
+	uses := map[string]string{}
 	for _, folder := range folders {
 		names = append(names, folder.Name)
+		uses[folder.Name] = folder.SpecialUse
 	}
-	if !slices.Equal(names, []string{"INBOX", "Sent", "Trash", "Spam", "receipts"}) {
+	if !slices.Equal(names, []string{"INBOX", "Sent", "Trash", "Spam", "Archive", "receipts"}) {
 		t.Errorf("folders %v", names)
+	}
+	if uses["Archive"] != `\Archive` || uses["Sent"] != `\Sent` || uses["Trash"] != `\Trash` || uses["Spam"] != `\Junk` || uses["INBOX"] != "" || uses["receipts"] != "" {
+		t.Errorf("special uses %v", uses)
 	}
 	snapshot, err := store.Select(ctx, "receipts")
 	if err != nil || len(snapshot.Messages) != 1 {
 		t.Errorf("the label folder %v %v", snapshot, err)
 	}
-	if _, err := store.Select(ctx, "a/b"); !errors.Is(err, ErrMailImapFolderAbsent) {
-		t.Errorf("a label with the delimiter: %v", err)
+	for _, name := range []string{"a/b", MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive} {
+		if _, err := store.Select(ctx, name); !errors.Is(err, ErrMailImapFolderAbsent) {
+			t.Errorf("a label folder %q: %v", name, err)
+		}
+	}
+}
+
+// The archive label and the flags a move reads off another device's view of the mailbox.
+func testMailImapArchived(t *testing.T, mailbox mailStore, n uint64, timeMillis uint64) (bool, bool) {
+	t.Helper()
+	flags, err := testMailView(mailbox, nil, nil).Flags(context.Background(), MailYearMonthOf(timeMillis), testMailId(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return flags.HasLabel(MailLabelArchive), flags.Trash
+}
+
+// MOVE into Archive sets the archive label, which another device reads, and takes the message out of INBOX; MOVE back
+// clears it; COPY into Archive archives as well; MOVE from Archive into Trash keeps the label, so a restore from Trash
+// returns the message to Archive, and MOVE from Trash into Archive clears trash. Each answers the destination's
+// snapshot, where the message holds its UID, and rises the store's revision.
+func TestMailImapTransferArchivesAndRestores(t *testing.T) {
+	ctx := context.Background()
+	mailbox := newMailTestStore()
+	base := uint64(1793923200000)
+	testMailImapDeliver(t, mailbox, 1, base+1000)
+	testMailImapDeliver(t, mailbox, 2, base+2000)
+	clock := &mailTestClock{now: time.UnixMilli(int64(base) + 5000)}
+	store := testMailImapStore(t, mailbox, newTestMemoryStore(), clock)
+	inbox, err := store.Select(ctx, MailImapFolderInbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, changed := store.Revision()
+	archive, err := store.Transfer(ctx, MailImapFolderInbox, MailImapFolderArchive, inbox.Messages[:1], true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	default:
+		t.Error("a move woke no session")
+	}
+	if next, _ := store.Revision(); next != revision+1 {
+		t.Errorf("revision %d after %d", next, revision)
+	}
+	if numbers, uids := testMailImapUids(archive); archive.Folder != MailImapFolderArchive || !slices.Equal(numbers, []uint64{1}) || uids[0] == 0 {
+		t.Fatalf("archive after the move %v %v", numbers, uids)
+	}
+	if archived, trash := testMailImapArchived(t, mailbox, 1, base+1000); !archived || trash {
+		t.Errorf("another device reads archived %t, trash %t", archived, trash)
+	}
+	if after, _ := store.Select(ctx, MailImapFolderInbox); !slices.Equal(testMailImapNumbers(after), []uint64{2}) {
+		t.Errorf("inbox after the move %v", testMailImapNumbers(after))
+	}
+
+	// back to INBOX: the label cleared
+	inboxAgain, err := store.Transfer(ctx, MailImapFolderArchive, "inbox", archive.Messages, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(testMailImapNumbers(inboxAgain), []uint64{2, 1}) {
+		t.Errorf("inbox after the move back %v", testMailImapNumbers(inboxAgain))
+	}
+	if archived, _ := testMailImapArchived(t, mailbox, 1, base+1000); archived {
+		t.Error("the move back left the label")
+	}
+
+	// COPY into Archive archives too
+	inbox, _ = store.Select(ctx, MailImapFolderInbox)
+	archive, err = store.Transfer(ctx, MailImapFolderInbox, MailImapFolderArchive, inbox.Messages, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(testMailImapNumbers(archive), []uint64{1, 2}) {
+		t.Errorf("archive after the copy %v", testMailImapNumbers(archive))
+	}
+	if after, _ := store.Select(ctx, MailImapFolderInbox); len(after.Messages) != 0 {
+		t.Errorf("a copy into Archive left %v in INBOX", testMailImapNumbers(after))
+	}
+
+	// into Trash the label stays, so out of Trash it is archived again; MOVE from Trash into Archive clears trash
+	trash, err := store.Transfer(ctx, MailImapFolderArchive, MailImapFolderTrash, archive.Messages[:1], true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(testMailImapNumbers(trash), []uint64{1}) {
+		t.Fatalf("trash after the move %v", testMailImapNumbers(trash))
+	}
+	if archived, inTrash := testMailImapArchived(t, mailbox, 1, base+1000); !archived || !inTrash {
+		t.Errorf("into Trash: archived %t, trash %t", archived, inTrash)
+	}
+	if err := store.SetFlags(ctx, MailImapFolderTrash, trash.Messages, []*MailImapFlagChange{{Flag: MailImapFlagDeleted, Set: false}}); err != nil {
+		t.Fatal(err)
+	}
+	if restored, _ := store.Select(ctx, MailImapFolderArchive); !slices.Equal(testMailImapNumbers(restored), []uint64{1, 2}) {
+		t.Errorf("a restore from Trash: archive %v", testMailImapNumbers(restored))
+	}
+	archive, _ = store.Select(ctx, MailImapFolderArchive)
+	trash, err = store.Transfer(ctx, MailImapFolderArchive, MailImapFolderTrash, archive.Messages[1:], true)
+	if err != nil || !slices.Equal(testMailImapNumbers(trash), []uint64{2}) {
+		t.Fatalf("message 2 into Trash %v %v", testMailImapNumbers(trash), err)
+	}
+	archive, err = store.Transfer(ctx, MailImapFolderTrash, MailImapFolderArchive, trash.Messages, true)
+	if err != nil || !slices.Equal(testMailImapNumbers(archive), []uint64{1, 2}) {
+		t.Fatalf("message 2 back into Archive %v %v", testMailImapNumbers(archive), err)
+	}
+	if archived, inTrash := testMailImapArchived(t, mailbox, 2, base+2000); !archived || inTrash {
+		t.Errorf("out of Trash into Archive: archived %t, trash %t", archived, inTrash)
+	}
+}
+
+// The numbers of a snapshot's messages, in UID order.
+func testMailImapNumbers(snapshot *MailImapSnapshot) []uint64 {
+	numbers, _ := testMailImapUids(snapshot)
+	return numbers
+}
+
+// The moves the store does not make refuse and write nothing: into Sent, Spam or a label's folder; a COPY anywhere but
+// Archive; a folder into itself; a spam message into Archive or INBOX, since spam keeps its precedence; a MOVE out of
+// Sent or a label's folder but into Trash; and a COPY out of Trash, which leaves the message in trash. A name no folder
+// has is ErrMailImapFolderAbsent, and a message no longer where the client saw it is passed over while the rest move.
+func TestMailImapTransferRefusals(t *testing.T) {
+	ctx := context.Background()
+	mailbox := newMailTestStore()
+	base := uint64(1793923200000)
+	for n := uint64(1); n <= 5; n += 1 {
+		testMailImapDeliver(t, mailbox, n, base+n*1000)
+	}
+	month := MailYearMonthOf(base + 1000)
+	label := func(n uint64, name string) *MailFlagChange {
+		return &MailFlagChange{Month: month, MessageId: testMailId(n), Kind: protocol.MailFlagKind_MAIL_FLAG_LABEL, Set: true, Label: name}
+	}
+	testMailFlag(t, mailbox, 9, label(2, MailLabelSpam), label(3, MailLabelSent), label(4, "receipts"))
+	clock := &mailTestClock{now: time.UnixMilli(int64(base) + 9000)}
+	store := testMailImapStore(t, mailbox, newTestMemoryStore(), clock)
+	snapshot := func(folder string) *MailImapSnapshot {
+		t.Helper()
+		selected, err := store.Select(ctx, folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return selected
+	}
+	inbox, spam, sent, receipts := snapshot(MailImapFolderInbox), snapshot(MailImapFolderSpam), snapshot(MailImapFolderSent), snapshot("receipts")
+	if !slices.Equal(testMailImapNumbers(inbox), []uint64{1, 4, 5}) || !slices.Equal(testMailImapNumbers(spam), []uint64{2}) ||
+		!slices.Equal(testMailImapNumbers(sent), []uint64{3}) || !slices.Equal(testMailImapNumbers(receipts), []uint64{4}) {
+		t.Fatalf("inbox %v, spam %v, sent %v, receipts %v", testMailImapNumbers(inbox), testMailImapNumbers(spam), testMailImapNumbers(sent), testMailImapNumbers(receipts))
+	}
+	before := mailbox.paths()
+	beforeOps, _, err := mailbox.Read(ctx, MailFlagPath(month, 0), mailFlagSegmentReadMaxByteCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		from     string
+		to       string
+		messages []*MailImapMessage
+		move     bool
+	}{
+		{from: MailImapFolderInbox, to: MailImapFolderSent, messages: inbox.Messages, move: true},
+		{from: MailImapFolderInbox, to: MailImapFolderSpam, messages: inbox.Messages, move: true},
+		{from: MailImapFolderInbox, to: "receipts", messages: inbox.Messages, move: true},
+		{from: MailImapFolderInbox, to: "receipts", messages: inbox.Messages, move: false},
+		{from: MailImapFolderInbox, to: MailImapFolderTrash, messages: inbox.Messages, move: false},
+		{from: MailImapFolderInbox, to: MailImapFolderInbox, messages: inbox.Messages, move: true},
+		{from: MailImapFolderInbox, to: "inbox", messages: inbox.Messages, move: true},
+		{from: MailImapFolderSpam, to: MailImapFolderArchive, messages: spam.Messages, move: true},
+		{from: MailImapFolderSpam, to: MailImapFolderArchive, messages: spam.Messages, move: false},
+		{from: MailImapFolderSpam, to: MailImapFolderInbox, messages: spam.Messages, move: true},
+		{from: MailImapFolderSent, to: MailImapFolderArchive, messages: sent.Messages, move: true},
+		{from: MailImapFolderSent, to: MailImapFolderInbox, messages: sent.Messages, move: true},
+		{from: "receipts", to: MailImapFolderArchive, messages: receipts.Messages, move: true},
+		{from: "receipts", to: MailImapFolderInbox, messages: receipts.Messages, move: true},
+	} {
+		if _, err := store.Transfer(ctx, c.from, c.to, c.messages, c.move); !errors.Is(err, ErrMailImapMoveRefused) {
+			t.Errorf("%s into %s, move %t: %v", c.from, c.to, c.move, err)
+		}
+	}
+	for _, c := range [][2]string{{"a/b", MailImapFolderArchive}, {MailImapFolderInbox, "a/b"}, {MailImapFolderInbox, MailLabelArchive}} {
+		if _, err := store.Transfer(ctx, c[0], c[1], inbox.Messages, true); !errors.Is(err, ErrMailImapFolderAbsent) {
+			t.Errorf("%s into %s: %v", c[0], c[1], err)
+		}
+	}
+	afterOps, _, err := mailbox.Read(ctx, MailFlagPath(month, 0), mailFlagSegmentReadMaxByteCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(mailbox.paths(), before) || !bytes.Equal(afterOps, beforeOps) {
+		t.Error("a refused move wrote")
+	}
+
+	// a labeled message and a sent copy still go to Trash, and a COPY out of Trash into Archive refuses
+	if _, err := store.Transfer(ctx, "receipts", MailImapFolderTrash, receipts.Messages, true); err != nil {
+		t.Errorf("a labeled message into Trash: %v", err)
+	}
+	if _, err := store.Transfer(ctx, MailImapFolderSent, MailImapFolderTrash, sent.Messages, true); err != nil {
+		t.Errorf("a sent copy into Trash: %v", err)
+	}
+	if _, err := store.Transfer(ctx, MailImapFolderTrash, MailImapFolderArchive, snapshot(MailImapFolderTrash).Messages, false); !errors.Is(err, ErrMailImapMoveRefused) {
+		t.Errorf("a copy out of Trash: %v", err)
+	}
+
+	// another device archived 1 and this one trashed 4 since the client's INBOX: both are passed over, and 5 moves
+	testMailFlag(t, mailbox, 9, label(1, MailLabelArchive))
+	trash, err := store.Transfer(ctx, MailImapFolderInbox, MailImapFolderTrash, inbox.Messages, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// in UID order, which is the order they reached Trash in
+	if !slices.Equal(testMailImapNumbers(trash), []uint64{4, 3, 5}) {
+		t.Errorf("trash after a stale move %v", testMailImapNumbers(trash))
+	}
+	if archived, inTrash := testMailImapArchived(t, mailbox, 1, base+1000); !archived || inTrash {
+		t.Errorf("the message archived elsewhere: archived %t, trash %t", archived, inTrash)
 	}
 }

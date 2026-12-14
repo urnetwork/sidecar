@@ -12,7 +12,9 @@
 //	           groups: a notice whose cookie the last dump listed fires Destroyed, so a closed socket leaves at once;
 //	           the poll finds new ones. Where the groups cannot be joined, no notice comes, and the poll alone runs
 //	ephemeral  /proc/sys/net/ipv4/ip_local_port_range's first port, read at each dump, LinuxEphemeralFirstPort where
-//	           it does not read
+//	           it does not read. The file shows the network namespace of whoever opens it, so an agents' container's
+//	           discoverer reads one its opener opened in the container's namespace, kept open and read again from its
+//	           start at each dump, and never the daemon's own (listeners_discover_netns_linux.go)
 //
 // Never a probe: the only sockets it opens are those two netlink sockets (listenersNetlinkSocket, which the tests
 // watch); it sends nothing but its dump requests to the kernel. Both sockets are non-blocking under the runtime's
@@ -24,6 +26,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -81,6 +84,10 @@ type listenersLinuxDiscoverer struct {
 	watchDone   chan struct{}
 
 	ephemeralFirstPort atomic.Uint32
+	// reads ip_local_port_range: procRoot's at each dump, or another namespace's file, kept (the file's ephemeral row)
+	portRange func() ([]byte, error)
+	// that kept file, closed with the discoverer; nil for procRoot's
+	portRangeFile *os.File
 
 	// one dump or owner call at a time, as the poller makes them
 	dumpLock sync.Mutex
@@ -100,13 +107,22 @@ func NewListenersDiscoverer(settings *ListenersSettings) (ListenersDiscoverer, e
 
 // A discoverer reading procRoot for owners and the port range.
 func newListenersLinuxDiscoverer(settings *ListenersSettings, procRoot string) (*listenersLinuxDiscoverer, error) {
+	return newListenersLinuxDiscovererOver(settings, procRoot, listenersOpenNetlink, nil)
+}
+
+// newListenersLinuxDiscoverer with each of its two netlink sockets made by open, and with openPortRange, where not nil,
+// opening the ip_local_port_range it reads in place of procRoot's: an enclave's agents' container's are made, and its
+// range opened, in the container's network namespace (listeners_discover_netns_linux.go). A range that does not open
+// reads LinuxEphemeralFirstPort, never procRoot's.
+func newListenersLinuxDiscovererOver(settings *ListenersSettings, procRoot string, open func() (*os.File, syscall.RawConn, error),
+	openPortRange func() (*os.File, error)) (*listenersLinuxDiscoverer, error) {
 	if settings == nil {
 		settings = DefaultListenersSettings()
 	}
 	if err := settings.validate(); err != nil {
 		return nil, err
 	}
-	dumpFile, dumpConn, err := listenersOpenNetlink()
+	dumpFile, dumpConn, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -118,9 +134,25 @@ func newListenersLinuxDiscoverer(settings *ListenersSettings, procRoot string) (
 		dumpConn:      dumpConn,
 		scanner:       newListenersProcScanner(procRoot, uint32(os.Geteuid()), settings.OwnerScanMaxCount),
 		listedCookies: map[uint64]bool{},
+		portRange: func() ([]byte, error) {
+			return os.ReadFile(filepath.Join(procRoot, listenersPortRangePath))
+		},
+	}
+	if openPortRange != nil {
+		file, err := openPortRange()
+		self.portRangeFile = file
+		self.portRange = func() ([]byte, error) {
+			if file == nil {
+				return nil, err
+			}
+			if _, err := file.Seek(0, io.SeekStart); err != nil {
+				return nil, err
+			}
+			return io.ReadAll(file)
+		}
 	}
 	self.readPortRange()
-	if destroyFile, destroyConn, err := listenersOpenNetlink(); err == nil {
+	if destroyFile, destroyConn, err := open(); err == nil {
 		joined := true
 		destroyConn.Control(func(fd uintptr) {
 			// a connection's notice names a remote port, a listener's none: the kernel drops the connections' before
@@ -282,10 +314,11 @@ func (self *listenersLinuxDiscoverer) EphemeralFirstPort() uint16 {
 	return uint16(self.ephemeralFirstPort.Load())
 }
 
-// Reads ip_local_port_range, LinuxEphemeralFirstPort where it does not read.
+// Reads ip_local_port_range where the opener said (the file's ephemeral row), LinuxEphemeralFirstPort where it does not
+// read. On the construction's goroutine or under dumpLock, so a kept file's reads never interleave.
 func (self *listenersLinuxDiscoverer) readPortRange() {
 	first := self.settings.LinuxEphemeralFirstPort
-	if data, err := os.ReadFile(filepath.Join(self.procRoot, listenersPortRangePath)); err == nil {
+	if data, err := self.portRange(); err == nil {
 		if read, ok := listenersParsePortRange(string(data)); ok {
 			first = read
 		}
@@ -353,6 +386,14 @@ func (self *listenersLinuxDiscoverer) Close() error {
 	if self.destroyFile != nil {
 		self.destroyFile.Close()
 		<-self.watchDone
+	}
+	if self.portRangeFile != nil {
+		func() {
+			// a dump in flight reads it under dumpLock
+			self.dumpLock.Lock()
+			defer self.dumpLock.Unlock()
+			self.portRangeFile.Close()
+		}()
 	}
 	return err
 }

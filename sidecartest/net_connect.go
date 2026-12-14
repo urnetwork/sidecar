@@ -283,8 +283,18 @@ type NetClient struct {
 	ctx context.Context
 
 	stateLock sync.Mutex
-	// a receive route per carrier, made when a link first asks for it
-	receiveRoutes map[connect.TransportType]connect.Route
+	// a receive route per carrier, made when a link first asks for it; a carrier the platform does not attribute
+	// has one per source, bound to it (netReceiveRouteKey)
+	receiveRoutes map[netReceiveRouteKey]connect.Route
+}
+
+// A receive route's carrier and, on a carrier the platform does not attribute, the one source its lane is bound to.
+// Since connect's main (QD-1462) such a carrier, P2P or unknown, takes a plaintext Pack only from the peer its lane is
+// bound to (TransferCarrierProperties.WithAuthenticatedSource), as a P2P association binds its lanes to the adjacent
+// peer, and drops every other source as forged: the control id among them.
+type netReceiveRouteKey struct {
+	transportType connect.TransportType
+	source        connect.Id
 }
 
 func (self *netExchange) client(clientId connect.Id) *NetClient {
@@ -389,7 +399,7 @@ func (self *netExchange) attachReadiedClient(ctx context.Context, name string, c
 		Client:        client,
 		exchange:      self,
 		ctx:           ctx,
-		receiveRoutes: map[connect.TransportType]connect.Route{},
+		receiveRoutes: map[netReceiveRouteKey]connect.Route{},
 	}
 	func() {
 		self.stateLock.Lock()
@@ -402,7 +412,7 @@ func (self *netExchange) attachReadiedClient(ctx context.Context, name string, c
 	client.RouteManager().UpdateTransport(newNetSendTransport(false), []connect.Route{sendRoute})
 	controlRoute := make(connect.Route)
 	client.RouteManager().UpdateTransport(newNetSendTransport(true), []connect.Route{controlRoute})
-	netClient.receiveRoute(connect.TransportTypeH1)
+	netClient.receiveRoute(connect.TransportTypeH1, connect.Id{})
 	if ready == nil {
 		// a test's own client; a platform's provides what its opener readied it with (addReadiedClient)
 		client.ContractManager().SetProvideModes(map[protocol.ProvideMode]bool{protocol.ProvideMode_Network: true})
@@ -455,17 +465,43 @@ func (self *Net) UsesPlatformFakes() bool {
 	return exchange.everAdded
 }
 
-// The receive route of a carrier, made on first use.
-func (self *NetClient) receiveRoute(transportType connect.TransportType) connect.Route {
+// The receive route of a carrier for frames of source, made on first use. A platform carrier's one route takes
+// every source, as the platform attributes them; any other carrier's lane is bound to source.
+func (self *NetClient) receiveRoute(transportType connect.TransportType, source connect.Id) connect.Route {
+	platform := netPlatformCarrier(transportType)
+	key := netReceiveRouteKey{transportType: transportType}
+	if !platform {
+		key.source = source
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if route, ok := self.receiveRoutes[transportType]; ok {
+	if route, ok := self.receiveRoutes[key]; ok {
 		return route
 	}
 	route := make(connect.Route)
-	self.receiveRoutes[transportType] = route
-	self.Client.RouteManager().UpdateTransport(connect.NewReceiveGatewayTransportWithType(transportType), []connect.Route{route})
+	self.receiveRoutes[key] = route
+	transport := connect.NewReceiveGatewayTransportWithType(transportType)
+	if platform {
+		self.Client.RouteManager().UpdateTransport(transport, []connect.Route{route})
+	} else {
+		self.Client.RouteManager().UpdateTransportWithProperties(
+			transport,
+			[]connect.Route{route},
+			connect.TransferCarrierProperties{}.WithAuthenticatedSource(source),
+		)
+	}
 	return route
+}
+
+// Whether connect takes a carrier's sources as the platform's word: its h1, h3 and DNS carriers
+// (connect.NewReceiveGatewayTransportWithType).
+func netPlatformCarrier(transportType connect.TransportType) bool {
+	switch transportType {
+	case connect.TransportTypeH1, connect.TransportTypeH3, connect.TransportTypeH3Dns, connect.TransportTypeH3DnsPump:
+		return true
+	default:
+		return false
+	}
 }
 
 // Reads one client's send route until ctx or the exchange ends, taking each frame's pool buffer: it
@@ -504,7 +540,7 @@ func (self *netExchange) forward(source *NetClient, frame []byte) {
 		connect.MessagePoolReturn(frame)
 		return
 	}
-	route := destination.receiveRoute(self.transportType(source.ClientId, destinationId))
+	route := destination.receiveRoute(self.transportType(source.ClientId, destinationId), source.ClientId)
 	select {
 	case route <- frame:
 	case <-destination.ctx.Done():
@@ -559,7 +595,7 @@ func (self *netExchange) sinkControl(ctx context.Context, source *NetClient, rou
 				continue
 			}
 			select {
-			case resident.netClient.receiveRoute(connect.TransportTypeH1) <- frame:
+			case resident.netClient.receiveRoute(connect.TransportTypeH1, connect.Id{}) <- frame:
 			case <-resident.netClient.ctx.Done():
 				// a resident that ended reads nothing more
 				connect.MessagePoolReturn(frame)

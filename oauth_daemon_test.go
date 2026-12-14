@@ -1,0 +1,1423 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A native core over an in-memory committed binding and connection fixture. The returned function commits a
+// successor, with its transport starting only when requested.
+func newTestConnectionStatusCore(t *testing.T, store *ConnectionStore, binding *SidecarIdentityBinding, keys *sidecarIdentityKeys, running bool) (*Sidecar, func(int64, bool)) {
+	t.Helper()
+	networkId, connectInstanceId := binding.NetworkId, NewId()
+	instance, secrets := newIdentityTestSecrets(t, networkId)
+	t.Cleanup(keys.erase)
+	core := testComputeSidecar()
+	core.ctx, core.instance, core.networkId = t.Context(), instance, &networkId
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(connectionComponentName, func(*Sidecar) (*ConnectionStore, error) {
+			return store, nil
+		}, nil),
+	}))
+	commit := func(generation int64) *SidecarIdentity {
+		t.Helper()
+		binding.Generation, binding.ClientId = generation, NewId()
+		signed, err := NewSidecarIdentityBinding(binding, keys.identitySeed, keys.clientKeySeed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, err := persistSidecarIdentity(secrets, keys, signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instance.RecordNetwork(SidecarNetworkRecord{
+			NetworkId: networkId, SidecarId: identity.SidecarId, ClientId: identity.ClientId,
+			ConnectInstanceId: connectInstanceId, Generation: generation,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return identity
+	}
+	start := func(identity *SidecarIdentity) {
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		core.setIdentity(secrets, identity)
+		previous := core.generation
+		core.generation = &sidecarGeneration{
+			identity: identity, networkId: networkId, generation: identity.Generation, ctx: ctx, cancel: cancel,
+		}
+		if previous != nil {
+			previous.cancel()
+		}
+	}
+	identity := commit(binding.Generation)
+	if running {
+		start(identity)
+	} else {
+		core.setIdentity(secrets, identity)
+	}
+	return core, func(generation int64, running bool) {
+		identity := commit(generation)
+		if running {
+			start(identity)
+		}
+	}
+}
+
+// An enrolled core for a device of the synthetic seal world.
+func newTestConnectionStatusDeviceCore(t *testing.T, device *testConnectionDevice) (*Sidecar, func(int64, bool)) {
+	t.Helper()
+	binding := testBindingFields()
+	binding.SidecarId = device.id
+	identitySeed, clientKeySeed := testBindingSeeds()
+	keys := &sidecarIdentityKeys{identitySeed: identitySeed, clientKeySeed: clientKeySeed}
+	return newTestConnectionStatusCore(t, device.store, binding, keys, true)
+}
+
+// Runs a fixture change between copying a real in-memory record and returning it to the reader.
+type testConnectionStatusRepos struct {
+	connectionRepos
+	afterRead func()
+	readErr   error
+}
+
+// See connectionRepos.
+func (self *testConnectionStatusRepos) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
+	file, err := self.connectionRepos.readFile(ctx, repoId, path, maxByteCount)
+	if err != nil || file == nil || path != connectionFileName {
+		return file, err
+	}
+	if self.afterRead != nil {
+		self.afterRead()
+	}
+	if self.readErr != nil {
+		return nil, self.readErr
+	}
+	return file, nil
+}
+
+// Runs a fixture change during policy lookup for the projection.
+type testConnectionStatusDefinitions struct {
+	ServiceDefinitionSource
+	afterRead func()
+	readErr   error
+}
+
+// See ServiceDefinitionSource.
+func (self *testConnectionStatusDefinitions) ServiceDefinitions() (*ServiceDefinitions, error) {
+	definitions, err := self.ServiceDefinitionSource.ServiceDefinitions()
+	if err != nil {
+		return nil, err
+	}
+	if self.afterRead != nil {
+		self.afterRead()
+	}
+	if self.readErr != nil {
+		return nil, self.readErr
+	}
+	return definitions, nil
+}
+
+// Changes the installed authority just before the independent follower supplies its member proof.
+type testConnectionStatusMemberHost struct {
+	deviceSealHost
+	beforeSelf func()
+}
+
+// See deviceSealHost.
+func (self *testConnectionStatusMemberHost) self() (*deviceSealSelf, error) {
+	self.beforeSelf()
+	return self.deviceSealHost.self()
+}
+
+// One authenticated local list over a private synthetic record.
+type testConnectionStatusRead struct {
+	core   *Sidecar
+	device *testConnectionDevice
+	bind   func(int64, bool)
+}
+
+// Builds the positive list before installing a fixture change.
+func newTestConnectionStatusRead(t *testing.T) *testConnectionStatusRead {
+	t.Helper()
+	_, _, _, desktop := newTestConnectionWorld(t)
+	if _, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "personal", []byte("synthetic-refresh"))); err != nil {
+		t.Fatal(err)
+	}
+	core, bind := newTestConnectionStatusDeviceCore(t, desktop)
+	requireTestConnectionStatus(t, core)
+	return &testConnectionStatusRead{core: core, device: desktop, bind: bind}
+}
+
+// Makes the change after the scan has picked up its private record.
+func (self *testConnectionStatusRead) afterRead(change func()) {
+	self.device.store.repos = &testConnectionStatusRepos{connectionRepos: self.device.repos, afterRead: change}
+}
+
+// Withdraws the device's consent while leaving its membership and enrollment intact.
+func (self *testConnectionStatusRead) withdraw() {
+	self.device.world.withdraw(*self.device.member, self.device.id)
+}
+
+// The list contains the known fixture record while its scope still holds.
+func requireTestConnectionStatus(t *testing.T, core *Sidecar) {
+	t.Helper()
+	statuses, err := core.ConnectionStatuses(t.Context())
+	if err != nil || len(statuses) != 1 || statuses[0].Label != "personal" {
+		t.Fatalf("the authorized scope returned %v, %v", statuses, err)
+	}
+}
+
+// A lost read contains no data.
+func requireTestConnectionStatusRefusal(t *testing.T, ctx context.Context, core *Sidecar, expected error) {
+	t.Helper()
+	statuses, err := core.ConnectionStatuses(ctx)
+	if statuses != nil || !errors.Is(err, expected) {
+		t.Fatalf("a lost scope returned %v, %v, want %v", statuses, err, expected)
+	}
+}
+
+// The native list carries display fields only, skips a removed record, and reads only the member's own repos.
+func TestConnectionStatusesMetadataOnly(t *testing.T) {
+	world, _, definitions, desktop := newTestConnectionWorld(t)
+	ctx := t.Context()
+	const refreshToken = "synthetic-status-refresh-canary"
+	save := testConnectionGoogleSave(t, "personal", []byte(refreshToken))
+	save.Account.Name = "person@calendar.example"
+	if _, err := desktop.store.Save(ctx, save); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "disconnected", []byte(refreshToken)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := desktop.store.Update(ctx, removed.RepoId, func(connection *Connection) (*Connection, error) {
+		connection.State = ConnectionStateRemoved
+		return connection, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	otherMemberId := NewId()
+	other := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &otherMemberId, consented: true}, definitions, nil)
+	if _, err := other.store.Save(ctx, testConnectionGoogleSave(t, "other-member", []byte(refreshToken))); err != nil {
+		t.Fatal(err)
+	}
+	desktop.repos.failWrites(errors.New("listing cannot write"))
+	core, _ := newTestConnectionStatusDeviceCore(t, desktop)
+	statuses, err := core.ConnectionStatuses(ctx)
+	if err != nil || len(statuses) != 1 {
+		t.Fatalf("got %d statuses, want the one current connection: %v", len(statuses), err)
+	}
+	status := statuses[0]
+	if status.Label != save.Label || status.Service != save.ServiceId || status.Account != save.Account.Name ||
+		status.State != ConnectionStateActive || !slices.Equal(status.Scopes, save.Scopes) {
+		t.Errorf("unexpected connection metadata: %+v", status)
+	}
+	data, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fieldNames := []string{"label", "service", "account", "state", "features", "scopes"}
+	if len(fields) != len(fieldNames) || bytes.Contains(data, []byte(refreshToken)) {
+		t.Fatalf("unexpected fields in connection metadata: %s", data)
+	}
+	for _, name := range fieldNames {
+		if _, ok := fields[name]; !ok {
+			t.Errorf("connection metadata is missing %s", name)
+		}
+	}
+	if got := string(fields["features"]); got != `[{"name":"calendar","on":true}]` {
+		t.Errorf("unexpected features: %s", got)
+	}
+}
+
+// Platform grants and current policy set feature status. Withdrawing consent refuses the same running core.
+func TestConnectionStatusesConsentAndGrants(t *testing.T) {
+	world, memberId, definitions, desktop := newTestConnectionWorld(t)
+	ctx := t.Context()
+	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("synthetic-desktop-refresh"))); err != nil {
+		t.Fatal(err)
+	}
+	phone := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{
+		member: &memberId, consented: true, readOnly: true, platform: DeviceSealPlatformIos,
+	}, definitions, nil)
+	withoutDefinitions := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{
+		member: &memberId, consented: true,
+	}, nil, nil)
+	for _, device := range []*testConnectionDevice{phone, withoutDefinitions} {
+		core, _ := newTestConnectionStatusDeviceCore(t, device)
+		statuses, err := core.ConnectionStatuses(ctx)
+		if err != nil || len(statuses) != 1 {
+			t.Fatalf("a consented device on %s got %d statuses: %v", device.platform, len(statuses), err)
+		}
+		if features := statuses[0].Features; len(features) != 1 || features[0].Name != "calendar" || features[0].On {
+			t.Errorf("a device on %s with no applicable grant got %+v", device.platform, features)
+		}
+		world.withdraw(memberId, device.id)
+		if statuses, err := core.ConnectionStatuses(ctx); statuses != nil || !errors.Is(err, ErrConnectionRefused) {
+			t.Errorf("a device on %s after consent withdrawal got %v, %v", device.platform, statuses, err)
+		}
+	}
+}
+
+// Consent is checked again after a private record was read.
+func TestConnectionStatusesRefusesConsentWithdrawnDuringRead(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	read.afterRead(read.withdraw)
+	requireTestConnectionStatusRefusal(t, t.Context(), read.core, ErrConnectionRefused)
+}
+
+// A consented device associated with a new member cannot receive the earlier member's list.
+func TestConnectionStatusesRefusesChangedMemberDuringProjection(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	device := read.device
+	otherMemberId := NewId()
+	device.world.stateLock.Lock()
+	device.world.consentIds[otherMemberId] = []Id{device.id}
+	device.world.stateLock.Unlock()
+	device.store.definitions = &testConnectionStatusDefinitions{
+		ServiceDefinitionSource: device.store.definitions,
+		afterRead:               func() { device.member = &otherMemberId },
+	}
+	requireTestConnectionStatusRefusal(t, t.Context(), read.core, ErrConnectionRefused)
+	if _, memberId, err := device.store.member(false); err != nil || memberId != otherMemberId {
+		t.Fatalf("the new member did not have current consent: %v, %v", memberId, err)
+	}
+}
+
+// A committed replacement and an already running successor both retire the original scope.
+func TestConnectionStatusesRefusesReboundGenerationDuringRead(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	read.afterRead(func() { read.bind(2, false) })
+	requireTestConnectionStatusRefusal(t, t.Context(), read.core, ErrConnectionRefused)
+
+	read.device.store.repos = read.device.repos
+	read.bind(3, true)
+	requireTestConnectionStatus(t, read.core)
+	read.afterRead(func() { read.bind(4, true) })
+	requireTestConnectionStatusRefusal(t, t.Context(), read.core, ErrConnectionRefused)
+	read.device.store.repos = read.device.repos
+	requireTestConnectionStatus(t, read.core)
+}
+
+// A closed core discards the data read under its earlier scope.
+func TestConnectionStatusesRefusesClosedCoreDuringRead(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	read.afterRead(read.core.Close)
+	requireTestConnectionStatusRefusal(t, t.Context(), read.core, ErrConnectionRefused)
+}
+
+// Reopening with the same binding does not restore the earlier instance lifetime.
+func TestConnectionStatusesRefusesReopenedInstanceDuringRead(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	read.afterRead(func() {
+		read.core.instance.Lock()
+		if err := read.core.instance.Unlock(testPass); err != nil {
+			t.Fatal(err)
+		}
+	})
+	requireTestConnectionStatusRefusal(t, t.Context(), read.core, ErrConnectionRefused)
+	read.device.store.repos = read.device.repos
+	requireTestConnectionStatus(t, read.core)
+}
+
+// Caller cancellation is observed even if the last repo read returned its full record.
+func TestConnectionStatusesHonorsCallerCancellationAfterRead(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	read.afterRead(cancel)
+	requireTestConnectionStatusRefusal(t, ctx, read.core, context.Canceled)
+}
+
+// Repo and definition failures remain meaningful only on the scope that did the read.
+func TestConnectionStatusesFencesErrorsWithReadAuthority(t *testing.T) {
+	for _, definitionRead := range []bool{false, true} {
+		read := newTestConnectionStatusRead(t)
+		store := read.device.store
+		definitions := store.definitions
+		if definitionRead {
+			for _, policyErr := range []error{nil, ErrComputeComponentUnavailable} {
+				store.definitions = NewServicePolicyDefinitionSource(func() (*ComputePolicy, error) {
+					return nil, policyErr
+				}, nil)
+				statuses, err := read.core.ConnectionStatuses(t.Context())
+				if err != nil || len(statuses) != 1 || len(statuses[0].Features) != 1 || statuses[0].Features[0].On {
+					t.Fatalf("an absent policy (%v) returned %v, %v", policyErr, statuses, err)
+				}
+			}
+		}
+		sentinel := errors.New("synthetic read failure")
+		fail := func(change func()) {
+			if definitionRead {
+				store.definitions = &testConnectionStatusDefinitions{
+					ServiceDefinitionSource: definitions, afterRead: change, readErr: sentinel,
+				}
+			} else {
+				store.repos = &testConnectionStatusRepos{
+					connectionRepos: read.device.repos, afterRead: change, readErr: sentinel,
+				}
+			}
+		}
+		fail(nil)
+		if statuses, err := read.core.ConnectionStatuses(t.Context()); statuses != nil ||
+			!errors.Is(err, sentinel) || (definitionRead && !errors.Is(err, ErrConnectionService)) {
+			t.Fatalf("a definition read=%t within scope returned %v, %v", definitionRead, statuses, err)
+		}
+		fail(read.withdraw)
+		if statuses, err := read.core.ConnectionStatuses(t.Context()); statuses != nil ||
+			!errors.Is(err, ErrConnectionRefused) || errors.Is(err, sentinel) {
+			t.Fatalf("a definition read=%t after withdrawal returned %v, %v", definitionRead, statuses, err)
+		}
+	}
+}
+
+// The fixture's owner can have a running transport, a private row, or a crossed signing key.
+type testConnectionStatusReplicaArgs struct {
+	running           bool
+	withConnection    bool
+	differentIdentity bool
+}
+
+// A real member replica uses the signed fixture config for admission and consent. Only its file store is synthetic.
+func newTestConnectionStatusReplica(t *testing.T, args testConnectionStatusReplicaArgs) (*Sidecar, *MemberReplica, *ConnectionStore) {
+	t.Helper()
+	net := newTestConfigNet(t)
+	memberId, device := net.consentedMember("connection status replica member")
+	return newTestConnectionReplica(t, args, net, memberId, device)
+}
+
+// Binds a paused or running native fixture to a device from the given signed network.
+func newTestConnectionReplica(t *testing.T, args testConnectionStatusReplicaArgs, net *testConfigNet, memberId Id, device testConfigDevice) (*Sidecar, *MemberReplica, *ConnectionStore) {
+	t.Helper()
+	world := newTestDeviceSealWorld(t)
+	owner := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{
+		member: &memberId, consented: true,
+	}, newTestConnectionDefinitions(t), nil)
+	if args.withConnection {
+		if _, err := owner.store.Save(t.Context(), testConnectionGoogleSave(t, "personal", []byte("synthetic-refresh"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binding := testBindingFields()
+	binding.NetworkId, binding.SidecarId = net.networkId, device.sidecarId
+	identitySeed, clientKeySeed := testBindingSeeds()
+	if !args.differentIdentity {
+		clear(identitySeed)
+		identitySeed = device.key.Seed()
+	}
+	keys := &sidecarIdentityKeys{identitySeed: identitySeed, clientKeySeed: clientKeySeed}
+	core, _ := newTestConnectionStatusCore(t, owner.store, binding, keys, args.running)
+	_, cancelConfig := context.WithCancel(t.Context())
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: cancelConfig}
+	client.configLog.Store(net.log)
+	follower := &SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, cancel: cancelConfig,
+	}
+	core.configFollower.Store(follower)
+	core.authorities.authority = client.Authority()
+	replicaCtx, cancelReplica := context.WithCancel(t.Context())
+	replica := &MemberReplica{
+		running: core, identity: *core.Identity(), ctx: replicaCtx, cancel: cancelReplica,
+		evs: &EvsClient{subscriber: &evsSubscriber{}}, follower: follower,
+	}
+	t.Cleanup(replica.Close)
+	core.memberReplica = replica
+	owner.store.sealer.host = &deviceSealSidecarHost{sidecar: core}
+	return core, replica, owner.store
+}
+
+// The verified member can have an empty list without a file client.
+func TestConnectionStatusesReturnsAuthorizedEmptyList(t *testing.T) {
+	core, replica, _ := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{})
+	replica.evs = nil
+	statuses, err := core.ConnectionStatuses(t.Context())
+	if err != nil || statuses == nil || len(statuses) != 0 {
+		t.Fatalf("the authorized empty scope returned %v, %v", statuses, err)
+	}
+	data, err := json.Marshal(statuses)
+	if err != nil || string(data) != "[]" {
+		t.Fatalf("the authorized empty scope encoded as %s, %v", data, err)
+	}
+}
+
+// A standing verified member replica can read while its transport is paused.
+func TestConnectionStatusesReadsVerifiedPausedReplica(t *testing.T) {
+	core, replica, _ := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{withConnection: true})
+	if core.runningGeneration() != nil || core.EvsClient() != replica.evs {
+		t.Fatal("the fixture lacks a verified replica without transport")
+	}
+	requireTestConnectionStatus(t, core)
+}
+
+// A closed registered replica refuses the result even while the legacy read authority and transport are live.
+func TestConnectionStatusesRefusesUnavailableRegisteredReplica(t *testing.T) {
+	core, replica, store := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{running: true, withConnection: true})
+	requireTestConnectionStatus(t, core)
+	repos := store.repos
+	// The first step of replica.Close retires the owner, before the follower and its verified config close.
+	store.repos = &testConnectionStatusRepos{connectionRepos: repos, afterRead: replica.cancel}
+	requireTestConnectionStatusRefusal(t, t.Context(), core, ErrConnectionRefused)
+	if generation := core.runningGeneration(); generation == nil || generation.ctx.Err() != nil {
+		t.Fatal("the standing transport was lost")
+	}
+	if _, _, err := store.member(false); err != nil {
+		t.Fatalf("the current store authority was lost: %v", err)
+	}
+	store.repos = repos
+	requireTestConnectionStatusRefusal(t, t.Context(), core, ErrConnectionRefused)
+	core.memberReplica = nil
+	requireTestConnectionStatus(t, core)
+}
+
+// Installed admission can end while the replica's verified follower still consents to the same device.
+func TestConnectionStatusesRefusesLostReplicaAdmission(t *testing.T) {
+	core, replica, store := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{withConnection: true})
+	requireTestConnectionStatus(t, core)
+	store.repos = &testConnectionStatusRepos{
+		connectionRepos: store.repos,
+		afterRead:       func() { core.InstallAuthority(nil) },
+	}
+	requireTestConnectionStatusRefusal(t, t.Context(), core, ErrConnectionRefused)
+	if replica.Config() == nil || replica.Evs() != nil || core.Admitted() {
+		t.Fatal("the fixture lost the verified follower or kept the installed admission")
+	}
+	if _, _, err := store.member(false); err != nil {
+		t.Fatalf("the follower lost the original device's consent: %v", err)
+	}
+
+	empty, _, _ := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{})
+	if statuses, err := empty.ConnectionStatuses(t.Context()); statuses == nil || len(statuses) != 0 || err != nil {
+		t.Fatalf("the approved empty scope returned %v, %v", statuses, err)
+	}
+	empty.InstallAuthority(nil)
+	requireTestConnectionStatusRefusal(t, t.Context(), empty, ErrConnectionRefused)
+}
+
+// The same installed authority can advance to a signed revocation while the replica's follower still consents.
+func TestConnectionStatusesRefusesAdvancedReplicaAdmission(t *testing.T) {
+	core, replica, store := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{withConnection: true})
+	net := newTestConfigNet(t)
+	_, device := net.consentedMember("connection status replica member")
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+	client.configLog.Store(net.log)
+	authority := client.Authority()
+	core.authorities.authority = authority
+	changes := core.authorities.changes
+	before := client.State()
+	if config := replica.Config(); config == nil || config == client || config.State() == before {
+		t.Fatal("the fixture needs two distinct verified config snapshots")
+	}
+	requireTestConnectionStatus(t, core)
+
+	host := store.sealer.host
+	store.repos = &testConnectionStatusRepos{
+		connectionRepos: store.repos,
+		afterRead: func() {
+			store.sealer.host = &testConnectionStatusMemberHost{
+				deviceSealHost: host,
+				beforeSelf: func() {
+					store.sealer.host = host
+					net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+						net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+				},
+			}
+		},
+	}
+	requireTestConnectionStatusRefusal(t, t.Context(), core, ErrConnectionRefused)
+	if core.authority() != authority || core.authorities.changes != changes ||
+		client.State() == before || core.Admitted() || replica.Evs() != nil {
+		t.Fatal("the signed revoke did not advance the same installed authority and veto the file client")
+	}
+	if _, _, err := store.member(false); err != nil {
+		t.Fatalf("the independent follower should still consent to the device: %v", err)
+	}
+}
+
+// Verified consent for the id is insufficient when its admitted key differs from the committed device's key.
+func TestConnectionStatusesRefusesMismatchedReplicaIdentityKey(t *testing.T) {
+	core, replica, store := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{differentIdentity: true})
+	if replica.Config() == nil || replica.Evs() != nil {
+		t.Fatal("the fixture did not expose standing config with a refused identity key")
+	}
+	if _, _, err := store.member(false); err != nil {
+		t.Fatalf("the signed state should still consent to the device id: %v", err)
+	}
+	requireTestConnectionStatusRefusal(t, t.Context(), core, ErrConnectionRefused)
+}
+
+// Test-only protected config head content. The signed BASE names the digest over the exact files, not just
+// the broker rows or a fixture's version number.
+type testConnectionServiceHead struct {
+	version uint64
+	head    *ConfigHead
+}
+
+// The configuration writer and the independently verified member and admission readers for Browse.
+type testConnectionServiceWorld struct {
+	t           *testing.T
+	net         *testConfigNet
+	device      testConfigDevice
+	core        *Sidecar
+	replica     *MemberReplica
+	member      *ConfigClient
+	admission   *ConfigClient
+	connections *ConnectionStore
+	heads       map[[sha256.Size]byte]testConnectionServiceHead
+	acl         *AclFollower
+	allowHeads  bool
+	attest      *testAttestStoreWorld
+	policies    *ComputePolicyStore
+}
+
+// A real signed, read-only, paused member with no connection repositories or provider transport.
+func newTestConnectionServiceWorld(t *testing.T) *testConnectionServiceWorld {
+	t.Helper()
+	net := newTestConfigNet(t)
+	memberId, consented := net.consentedMember("catalogue member")
+	device := net.device("catalogue read-only device", memberId)
+	net.admitDevice(consented, device, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	core, replica, connections := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{}, net, memberId, device)
+	replica.evs = nil
+	connections.repos = nil
+	connections.definitions = nil
+	connections.sealer.host = &testConnectionServiceMember{host: &deviceSealSidecarHost{sidecar: core}}
+	fixture := &testConnectionServiceWorld{
+		t:           t,
+		net:         net,
+		device:      device,
+		core:        core,
+		replica:     replica,
+		connections: connections,
+		heads:       map[[sha256.Size]byte]testConnectionServiceHead{},
+		attest:      newTestAttestStoreWorld(t),
+	}
+	fixture.member, fixture.admission = fixture.reader(), fixture.reader()
+	replica.follower.client = fixture.member
+	core.authorities.authority = fixture.admission.Authority()
+	engine := NewAclEngine(device.sidecarId, &sidecarConfigFollowerAclStates{client: fixture.member}, nil, nil)
+	replica.follower.aclEngine = engine
+	fixture.acl = &AclFollower{
+		args:           &AclFollowerArgs{Source: fixture.member, Heads: fixture, Engine: engine},
+		settings:       DefaultAclSettings(),
+		ctx:            t.Context(),
+		log:            NewNoopLogger(),
+		localInstalled: NewMonitorValue[*AclLocalPolicy](nil),
+		keyWaits:       NewMonitorValue(false),
+	}
+	fixture.policies = fixture.attest.open(t, 0)
+	fixture.installComponents(true)
+	entry := fixture.extend(`{"services":["zeta","alpha","other-os"],"generic":false}`)
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	fixture.compileACL()
+	me, _, err := connections.member(false)
+	if err != nil || !me.ReadOnly || replica.Evs() != nil || fixture.member.State() == fixture.admission.State() {
+		t.Fatal("the fixture needs a paused and consented read-only device with two independent verified clients")
+	}
+	return fixture
+}
+
+// Creates an independently replayed client without scheduling a follow, so an ordinary notice can be held pending.
+func (self *testConnectionServiceWorld) reader() *ConfigClient {
+	self.t.Helper()
+	log, err := NewConfigLog(testConfigLogSettings(), self.net.signedGenesis)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := log.ApplyRun(self.net.entries, self); err != nil {
+		self.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(self.t.Context())
+	self.t.Cleanup(cancel)
+	client := &ConfigClient{
+		args:     &ConfigClientArgs{NetworkId: self.net.networkId, Heads: self},
+		ctx:      ctx,
+		cancel:   cancel,
+		clock:    newTestAttestClock(testAttestNow),
+		log:      NewNoopLogger(),
+		wake:     make(chan struct{}, 1),
+		position: NewMonitorValue(log.State().n),
+		floor:    log.Pin(),
+	}
+	client.configLog.Store(log)
+	return client
+}
+
+// Publishes only the local fixture stores. No fetcher or connection service is constructed.
+func (self *testConnectionServiceWorld) installComponents(withPolicy bool) {
+	registrations := []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(connectionComponentName, func(*Sidecar) (*ConnectionStore, error) {
+			return self.connections, nil
+		}, nil),
+	}
+	if withPolicy {
+		registrations = append(registrations, newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
+			return &ComputeAttest{store: self.policies}, nil
+		}, nil))
+	}
+	self.core.compute.Store(newSidecarComputeComponents(self.core, registrations))
+}
+
+// The in-memory analogue of the protected head digest, with both the named version and every exact file framed.
+func (self *testConnectionServiceWorld) headDigest(version uint64, head *ConfigHead) ([sha256.Size]byte, error) {
+	files, err := head.ReadFiles()
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	encoded, err := json.Marshal(struct {
+		Network Id
+		Version uint64
+		Files   map[string][]byte
+	}{Network: self.net.networkId, Version: version, Files: files})
+	return sha256.Sum256(encoded), err
+}
+
+// Verifies the content returned for the BASE's version and chain, independent of the public rows' compile.
+func (self *testConnectionServiceWorld) checkedHead(version uint64, chain []byte) (*ConfigHead, error) {
+	if len(chain) != sha256.Size {
+		return nil, ErrConfigHeadMismatch
+	}
+	entry, ok := self.heads[[sha256.Size]byte(chain)]
+	if !ok || entry.version != version {
+		return nil, ErrConfigHeadMismatch
+	}
+	digest, err := self.headDigest(version, entry.head)
+	if err != nil || !bytes.Equal(digest[:], chain) {
+		return nil, ErrConfigHeadMismatch
+	}
+	return entry.head, nil
+}
+
+// See ConfigHeadReader. Only the explicit setup or catch-up compile may open the protected config head.
+func (self *testConnectionServiceWorld) ReadConfigHead(ctx context.Context, version uint64, chain []byte) (*ConfigHead, error) {
+	if !self.allowHeads {
+		self.t.Fatal("Browse attempted to read a config head")
+	}
+	return self.checkedHead(version, chain)
+}
+
+// See ConfigRowsSource.
+func (self *testConnectionServiceWorld) Rows(network Id, rowsSha256 []byte) ([]byte, error) {
+	return self.net.source.Rows(network, rowsSha256)
+}
+
+// The initial fixture BASE predates the private policy. Verify every later BASE against the protected head.
+func (self *testConnectionServiceWorld) CheckHead(check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
+	if check.Header.GetConfigVersion() == 1 {
+		return self.net.source.CheckHead(check)
+	}
+	head, err := self.checkedHead(check.Header.GetConfigVersion(), check.Header.GetConfigHeadSha256())
+	if err != nil {
+		return nil, err
+	}
+	return CheckConfigBase(head, check, check.CompileRows)
+}
+
+// Signs a successor with the exact private source. The sequencer will publish it separately, allowing a held reader
+// or an independently signed alternate successor to exercise the same-member policy boundary.
+func (self *testConnectionServiceWorld) signedConfig(connect string) []byte {
+	self.t.Helper()
+	net := self.net
+	state := net.log.State()
+	base := state.Base()
+	version := base.GetConfigVersion() + 1
+	settings := &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureComputePolicy)}
+	var head *ConfigHead
+	var err error
+	if version == 2 {
+		head, err = NewConfigHead(map[string][]byte{
+			ConfigHeadGenesisPath:         net.signedGenesis,
+			ConfigHeadServiceSettingsPath: net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings),
+		})
+	} else {
+		head, err = self.checkedHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
+	}
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	head, err = head.WithFile(ConfigHeadComputePath, []byte(`{"compute":{"connect":`+connect+`}}`))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	var records []ConfigFoldRecord
+	for n := head.FoldedThrough() + 1; n <= net.n; n++ {
+		records = append(records, testConfigRecordAt(net.entries, n))
+	}
+	head, err = head.WithFold(records, net.n)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	digest, err := self.headDigest(version, head)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	fold, err := net.log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: net.n})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	rows, err := CompileProjectionRows(head, fold)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.heads[digest] = testConnectionServiceHead{version: version, head: head}
+	net.source.settings[digest] = settings
+	header := net.baseHeader(net.baseOverRows(net.owner, rows, net.n, version, state.threshold))
+	header.ConfigHeadSha256 = digest[:]
+	return net.makeEntry(bridge.AuthEntryKindBase, net.sign(net.owner, bridge.SignedType_SIGNED_PROJECTION_HEADER, header))
+}
+
+// Advances the test sequencer independently of the two clients.
+func (self *testConnectionServiceWorld) extend(connect string) []byte {
+	self.t.Helper()
+	entry := self.signedConfig(connect)
+	if verdict := self.net.push(entry); !verdict.Accepted() {
+		self.t.Fatal(verdict.Refusal)
+	}
+	return entry
+}
+
+// Applies the signed entry to one client using the same writer exclusion and retained floor as ordinary follow.
+func (self *testConnectionServiceWorld) apply(client *ConfigClient, entry []byte) {
+	self.t.Helper()
+	client.followLock.Lock()
+	defer client.followLock.Unlock()
+	log := client.Log()
+	verdict, err := log.Apply(entry, self)
+	if err != nil || !verdict.Accepted() {
+		self.t.Fatalf("the signed fixture entry was refused: %v, %v", verdict.Refusal, err)
+	}
+	client.stateLock.Lock()
+	client.raiseFloorWithLock(log.Pin())
+	client.stateLock.Unlock()
+	client.position.Set(log.State().n)
+}
+
+// A synchronous use of the real follower's protected-head compile and atomic local installation.
+func (self *testConnectionServiceWorld) compileACL() {
+	self.t.Helper()
+	state := self.member.State()
+	digest := [sha256.Size]byte(state.Base().GetConfigHeadSha256())
+	self.allowHeads = true
+	local, head, err := self.acl.compileLocal(digest)
+	self.allowHeads = false
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.acl.local.Store(&aclFollowerLocal{headSha256: digest, local: local, head: head})
+	if !self.acl.installWithLock(state) {
+		self.t.Fatal("the verified local policy did not install")
+	}
+}
+
+// Completes a real update during the second member lookup while still delegating both reads to their real host.
+func (self *testConnectionServiceWorld) readAfterProjection(ctx context.Context, change func()) ([]*ServiceListedService, error) {
+	self.t.Helper()
+	host := self.connections.sealer.host
+	defer func() { self.connections.sealer.host = host }()
+	reads := 0
+	self.connections.sealer.host = &testConnectionStatusMemberHost{
+		deviceSealHost: host,
+		beforeSelf: func() {
+			reads++
+			if reads == 2 {
+				change()
+			}
+		},
+	}
+	services, err := self.core.ConnectionServices(ctx)
+	if reads != 2 {
+		self.t.Fatalf("the read made %d member lookups, want admission and publication", reads)
+	}
+	return services, err
+}
+
+// Allows just the real verified membership and consent reads. The embedded nil interface fails the test if Browse
+// touches any credential or repo method on the host.
+type testConnectionServiceMember struct {
+	deviceSealHost
+	host *deviceSealSidecarHost
+}
+
+// See deviceSealHost.
+func (self *testConnectionServiceMember) self() (*deviceSealSelf, error) { return self.host.self() }
+
+// See deviceSealHost.
+func (self *testConnectionServiceMember) consented(device Id, member Id) (bool, error) {
+	return self.host.consented(device, member)
+}
+
+// A definition for a synthetic service whose operational data must stay inside the catalogue reader.
+func testConnectionServiceDefinition(id, name string, incompatible bool) *ServiceDefinition {
+	host := id + ".catalogue.example"
+	platform := DeviceSealPlatformOfGoos(runtime.GOOS)
+	clients := []*ServiceDefinitionClient{
+		{Platform: ServicePlatformDesktop, ClientId: "catalogue-desktop", ClientSecret: "catalogue-fixture-secret",
+			Redirect: &ServiceRedirect{Kind: ServiceRedirectLoopback, Path: "/cb/" + id}},
+		{Platform: ServicePlatformIos, ClientId: "catalogue-ios",
+			Redirect: &ServiceRedirect{Kind: ServiceRedirectIosCallback, Scheme: "example.catalogue", Path: "/cb/" + id}},
+		{Platform: ServicePlatformAndroid, ClientId: "catalogue-android",
+			Redirect: &ServiceRedirect{Kind: ServiceRedirectAndroidAppLink, Host: host, Path: "/cb/" + id}},
+	}
+	if incompatible {
+		clients = slices.DeleteFunc(clients, func(client *ServiceDefinitionClient) bool {
+			return string(client.Platform) == string(platform)
+		})
+	}
+	return &ServiceDefinition{
+		Id:       id,
+		Name:     name,
+		Issuer:   &ServiceIssuer{Url: "https://" + host, Discovery: ServiceDiscoveryOidc},
+		Hosts:    []string{host},
+		Clients:  clients,
+		Binding:  ServiceBindingPerPlatform,
+		Offline:  &ServiceOffline{Kind: ServiceOfflineImplicit},
+		Identity: &ServiceIdentity{Scopes: []string{"openid"}, Claim: "sub"},
+		Features: []*ServiceFeature{
+			{Name: "read", Scopes: []string{"catalogue.read"}, Tools: []string{}, Words: []*ServiceFeatureWord{
+				{Locale: "en", Text: "Read items"}, {Locale: "fr", Text: "Lire les elements"},
+			}},
+			{Name: "add", Scopes: []string{"catalogue.add"}, Tools: []string{}, Words: []*ServiceFeatureWord{
+				{Locale: "en", Text: "Add items"},
+			}},
+		},
+		ApiHosts:   &ServiceApiHosts{Hosts: []string{host}, Default: host},
+		Rules:      []*ServiceRule{},
+		Mask:       []string{},
+		Rotation:   &ServiceRotation{Kind: ServiceRotationNone},
+		Revocation: &ServiceRevocation{Kind: ServiceRevocationRfc7009},
+		ModelRule:  ServiceModelAny,
+		Egress:     AclComputeEgressAuto,
+		Gate:       "G-CONN-" + id,
+		Disclosure: "connect:" + id,
+	}
+}
+
+// Exact allowed metadata from the baseline catalogue, in signed order.
+const testConnectionServiceJSON = `[{"id":"zeta","name":"Zeta","features":[{"name":"read","words":"Read items"},{"name":"add","words":"Add items"}]},{"id":"alpha","name":"Alpha","features":[{"name":"read","words":"Read items"},{"name":"add","words":"Add items"}]}]`
+
+// The exact reply after the network narrows its allowlist to Alpha.
+const testConnectionAlphaJSON = `[{"id":"alpha","name":"Alpha","features":[{"name":"read","words":"Read items"},{"name":"add","words":"Add items"}]}]`
+
+// The unfiltered synthetic catalogue. Network and platform policy each refuse a different entry.
+func testConnectionServiceDefinitions() []*ServiceDefinition {
+	return []*ServiceDefinition{
+		testConnectionServiceDefinition("zeta", "Zeta", false),
+		testConnectionServiceDefinition("other-os", "Other OS", true),
+		testConnectionServiceDefinition("elsewhere", "Elsewhere", false),
+		testConnectionServiceDefinition("alpha", "Alpha", false),
+	}
+}
+
+// Builds an attestation policy document with the exact supplied service line.
+func testConnectionServicePolicyDocument(t *testing.T, version int, definitions []*ServiceDefinition) []byte {
+	t.Helper()
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(testAttestPolicyVersion(t, version), &document); err != nil {
+		t.Fatal(err)
+	}
+	if definitions == nil {
+		delete(document, "services")
+	} else {
+		line, err := json.Marshal(definitions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		document["services"] = line
+	}
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// Admits the fixture's catalogue through the real release-certified signature verifier and sealed local store.
+func (self *testConnectionServiceWorld) offer(version int, definitions []*ServiceDefinition) {
+	self.t.Helper()
+	document := testConnectionServicePolicyDocument(self.t, version, definitions)
+	signature := testAttestSign(self.t, self.attest.keys.policy, ComputePolicyNamespace, document)
+	if _, err := self.policies.Offer(document, signature); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Checks the entire JSON reply, including field sets, order and empty arrays.
+func (self *testConnectionServiceWorld) requireJSON(want string) {
+	self.t.Helper()
+	services, err := self.core.ConnectionServices(self.t.Context())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	data, err := json.Marshal(services)
+	if err != nil || string(data) != want {
+		self.t.Fatalf("Browse: %s, %v, want %s", data, err, want)
+	}
+}
+
+// A refused read never publishes a row or turns an error into an authorized empty catalogue.
+func requireTestConnectionServiceRefusal(t *testing.T, services []*ServiceListedService, err, want error) {
+	t.Helper()
+	if services != nil || !errors.Is(err, want) {
+		t.Fatalf("Browse: %v, %v, want nil rows and %v", services, err, want)
+	}
+}
+
+// Confirms the refusal through the production core method.
+func (self *testConnectionServiceWorld) requireRefusal(want error) {
+	self.t.Helper()
+	services, err := self.core.ConnectionServices(self.t.Context())
+	requireTestConnectionServiceRefusal(self.t, services, err, want)
+}
+
+// Only the signed, compatible, network-allowed service names and English feature consent words reach the app.
+func TestConnectionServicesProjectsVerifiedMetadata(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	fixture.requireJSON(testConnectionServiceJSON)
+	// The normal native composition uses one client for both judgments.
+	fixture.core.authorities.authority = fixture.member.Authority()
+	fixture.requireJSON(testConnectionServiceJSON)
+}
+
+// Empty catalogues, a signed removal of every available service, and a disabled network are valid empty replies.
+func TestConnectionServicesReturnsAuthorizedEmptyCatalogue(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.requireJSON("[]")
+	fixture.offer(4, nil)
+	fixture.requireJSON("[]")
+	fixture.offer(5, testConnectionServiceDefinitions())
+	fixture.requireJSON(testConnectionServiceJSON)
+	fixture.offer(6, []*ServiceDefinition{testConnectionServiceDefinition("elsewhere", "Elsewhere", false)})
+	fixture.requireJSON("[]")
+	fixture.offer(7, testConnectionServiceDefinitions())
+	entry := fixture.extend(`{"enabled":false}`)
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	fixture.compileACL()
+	fixture.requireJSON("[]")
+	malformed := testConnectionServiceDefinitions()
+	malformed[0].Features = []*ServiceFeature{}
+	fixture.offer(8, malformed)
+	fixture.requireRefusal(ErrServiceDefinition)
+}
+
+// The build's release namespace and certificate both matter even for a metadata-only catalogue.
+func TestConnectionServicesRefusesForeignCatalogueSignatures(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	document := testConnectionServicePolicyDocument(t, 4, testConnectionServiceDefinitions())
+	otherKeys := fixture.attest.keys
+	foreign := testAttestCertify(t, otherKeys.policyKey, otherKeys.otherRelease, testAttestCertificate{
+		principals: []string{ComputePolicyNamespace},
+		validAfter: testAttestNow.Add(-time.Hour), validBefore: testAttestNow.Add(time.Hour),
+	})
+	for _, signature := range [][]byte{
+		testAttestSign(t, foreign, ComputePolicyNamespace, document),
+		testAttestSign(t, otherKeys.staging, ComputePolicyStagingNamespace, document),
+	} {
+		if _, err := fixture.policies.Offer(document, signature); !errors.Is(err, ErrComputePolicyRefused) {
+			t.Fatalf("a foreign catalogue was offered: %v", err)
+		}
+		fixture.requireJSON("[]")
+	}
+}
+
+// A changed byte in the protected head fails under its signed name even when the public rows are identical.
+func TestConnectionServicesBindsPrivateACLBytes(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	entry := fixture.signedConfig(`{"services":["alpha"]}`)
+	header := fixture.net.baseHeader(entry)
+	fold, err := fixture.net.log.foldRows(fixture.net.log.State(), header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := [sha256.Size]byte(header.GetConfigHeadSha256())
+	bound := fixture.heads[digest]
+	changed, err := bound.head.WithFile(ConfigHeadComputePath, []byte(`{"compute":{"connect":{"services":["zeta"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := CompileProjectionRows(changed, fold)
+	if got := sha256.Sum256(rows); err != nil || !bytes.Equal(got[:], header.GetRowsSha256()) {
+		t.Fatalf("the fixture did not preserve the signed public rows: %v", err)
+	}
+	fixture.heads[digest] = testConnectionServiceHead{version: bound.version, head: changed}
+	independent := fixture.reader()
+	if _, err := independent.Log().Apply(entry, fixture); !errors.Is(err, ErrConfigFork) {
+		t.Fatalf("the base accepted substituted protected bytes: %v", err)
+	}
+	fixture.heads[digest] = bound
+	fixture.apply(fixture.admission, entry)
+}
+
+// Two individually admitting clients at different confirmed positions cannot publish the older ACL's rows.
+func TestConnectionServicesRequiresMatchingConfirmedPosition(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	fixture.requireJSON(testConnectionServiceJSON)
+	old := fixture.member.State()
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	fixture.apply(fixture.admission, entry)
+	oldAcl, err := old.Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	newAcl, err := fixture.admission.State().Acl()
+	if err != nil || !proto.Equal(oldAcl.ComputeRows(), newAcl.ComputeRows()) || !fixture.core.Admitted() {
+		t.Fatalf("the split should change only private service policy: %v", err)
+	}
+	fixture.requireRefusal(ErrConnectionRefused)
+	fixture.apply(fixture.member, entry)
+	fixture.requireRefusal(ErrComputePolicyUnread)
+	fixture.compileACL()
+	fixture.requireJSON(testConnectionAlphaJSON)
+}
+
+// Equal version numbers on separate signed branches do not establish a common confirmed cut.
+func TestConnectionServicesRequiresMatchingConfirmedChain(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	first := fixture.signedConfig(`{"services":["alpha"]}`)
+	second := fixture.signedConfig(`{"services":["zeta"]}`)
+	fixture.apply(fixture.member, first)
+	fixture.apply(fixture.admission, second)
+	fixture.compileACL()
+	member, admission := fixture.member.State(), fixture.admission.State()
+	if member.n != admission.n || member.chain == admission.chain || !fixture.core.Admitted() {
+		t.Fatal("the fixture did not create two still-admitting positions with distinct signatures and chains")
+	}
+	fixture.requireRefusal(ErrConnectionRefused)
+}
+
+// A real team notice to either reader fences a retained result before a follow can report withholding.
+func TestConnectionServicesRefusesKnownHigherHint(t *testing.T) {
+	for _, onMember := range []bool{true, false} {
+		fixture := newTestConnectionServiceWorld(t)
+		fixture.offer(4, testConnectionServiceDefinitions())
+		fixture.requireJSON(testConnectionServiceJSON)
+		entry := fixture.extend(`{"services":["alpha"]}`)
+		client := fixture.admission
+		if onMember {
+			client = fixture.member
+		}
+		before := client.State()
+		services, err := fixture.readAfterProjection(t.Context(), func() {
+			client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: fixture.net.n})
+		})
+		requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+		if client.State() != before || !client.WithheldSince().IsZero() || client.Fork() != nil {
+			t.Fatal("the notice should be the only evidence of a moved position")
+		}
+		fixture.requireRefusal(ErrConnectionRefused)
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		fixture.compileACL()
+		fixture.requireJSON(testConnectionAlphaJSON)
+	}
+}
+
+// Both clients' retained floors matter, including a different held chain at the same position.
+func TestConnectionServicesRefusesCrossedFloors(t *testing.T) {
+	for _, onMember := range []bool{true, false} {
+		fixture := newTestConnectionServiceWorld(t)
+		fixture.offer(4, testConnectionServiceDefinitions())
+		first := fixture.signedConfig(`{"services":["alpha"]}`)
+		second := fixture.signedConfig(`{"services":["zeta"]}`)
+		other := fixture.reader()
+		fixture.apply(other, second)
+		client := fixture.admission
+		if onMember {
+			client = fixture.member
+		}
+		client.stateLock.Lock()
+		client.raiseFloorWithLock(other.State().Pin())
+		client.stateLock.Unlock()
+		fixture.requireRefusal(ErrConnectionRefused)
+		fixture.apply(fixture.member, first)
+		fixture.apply(fixture.admission, first)
+		fixture.compileACL()
+		// A separately held same-height pin still differs after the readers converge on the first branch.
+		client.stateLock.Lock()
+		client.raiseFloorWithLock(other.State().Pin())
+		client.stateLock.Unlock()
+		fixture.requireRefusal(ErrConnectionRefused)
+	}
+}
+
+// An outstanding withholding observation fences a numerically caught-up reader until its own follow clears it.
+func TestConnectionServicesRefusesOutstandingWithholding(t *testing.T) {
+	for _, onMember := range []bool{true, false} {
+		fixture := newTestConnectionServiceWorld(t)
+		fixture.offer(4, testConnectionServiceDefinitions())
+		client := fixture.admission
+		if onMember {
+			client = fixture.member
+		}
+		entry := fixture.extend(`{"services":["alpha"]}`)
+		client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: fixture.net.n})
+		client.followLock.Lock()
+		client.stateLock.Lock()
+		client.readHinted = client.hinted
+		client.stateLock.Unlock()
+		client.checkWithheld(&ConfigProjection{Tip: client.State().Pin()})
+		client.followLock.Unlock()
+		if client.WithheldSince().IsZero() {
+			t.Fatal("the withholding observation did not stand")
+		}
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		fixture.compileACL()
+		fixture.requireRefusal(ErrConnectionRefused)
+		client.followLock.Lock()
+		client.checkWithheld(&ConfigProjection{Tip: client.State().Pin()})
+		client.followLock.Unlock()
+		fixture.requireJSON(testConnectionAlphaJSON)
+	}
+}
+
+// A stopped full log, a start fork and a re-derivation all veto the otherwise unchanged confirmed snapshots.
+func TestConnectionServicesRefusesHeldOrForkedReaders(t *testing.T) {
+	for _, plant := range []struct {
+		name string
+		stop func(*testConnectionServiceWorld, *ConfigClient)
+	}{
+		{name: "fork", stop: func(fixture *testConnectionServiceWorld, client *ConfigClient) {
+			net := fixture.net
+			entry := fixture.signedConfig(`{"services":["zeta"]}`)
+			other := fixture.signedConfig(`{"services":["alpha"]}`)
+			fixture.apply(client, entry)
+			if _, err := client.Log().Apply(other, fixture); !errors.Is(err, ErrConfigFork) {
+				net.t.Fatalf("the signed conflicting base did not fork: %v", err)
+			}
+			if client == fixture.member {
+				fixture.apply(fixture.admission, entry)
+			} else {
+				fixture.apply(fixture.member, entry)
+			}
+			fixture.compileACL()
+		}},
+		{name: "held", stop: func(fixture *testConnectionServiceWorld, client *ConfigClient) {
+			client.Log().authFeatures &^= AuthFeatureComputePolicy
+			entry := fixture.signedConfig(`{"services":["alpha"]}`)
+			_, err := client.Log().Apply(entry, fixture)
+			var hold *ConfigForkError
+			if !errors.As(err, &hold) || !hold.Held() {
+				fixture.t.Fatalf("the feature refusal did not hold: %v", err)
+			}
+		}},
+		{name: "re-derivation", stop: func(fixture *testConnectionServiceWorld, client *ConfigClient) {
+			client.Log().startRederive(AuthFeatureComputePolicy)
+		}},
+		{name: "start fork", stop: func(fixture *testConnectionServiceWorld, client *ConfigClient) {
+			client.holdStartFork(&ConfigForkError{N: client.State().n, Reason: "synthetic anchor conflict"}, nil)
+		}},
+	} {
+		for _, onMember := range []bool{true, false} {
+			fixture := newTestConnectionServiceWorld(t)
+			fixture.offer(4, testConnectionServiceDefinitions())
+			client := fixture.admission
+			if onMember {
+				client = fixture.member
+			}
+			plant.stop(fixture, client)
+			if client.Fork() == nil || !proto.Equal(fixture.member.Pin(), fixture.admission.Pin()) {
+				t.Fatalf("the %s plant must hold one reader at the common confirmed pin", plant.name)
+			}
+			fixture.requireRefusal(ErrConnectionRefused)
+		}
+	}
+}
+
+// Each partial acquisition unwinds when the second reader's follow, state or confirmed-log guard is held.
+func TestConnectionServicesReleasesContendedProof(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	for _, check := range []struct {
+		name string
+		lock *sync.Mutex
+	}{
+		{name: "follow", lock: &fixture.admission.followLock},
+		{name: "frontier", lock: &fixture.admission.stateLock},
+		{name: "log", lock: &fixture.admission.Log().stateLock},
+	} {
+		services, err := func() ([]*ServiceListedService, error) {
+			check.lock.Lock()
+			defer check.lock.Unlock()
+			type reply struct {
+				services []*ServiceListedService
+				err      error
+			}
+			result := make(chan reply, 1)
+			go func() {
+				services, err := fixture.core.ConnectionServices(t.Context())
+				result <- reply{services: services, err: err}
+			}()
+			select {
+			case got := <-result:
+				return got.services, got.err
+			case <-time.After(testScaled(10 * time.Second)):
+				t.Fatalf("the read waited on a contended %s guard", check.name)
+				return nil, nil
+			}
+		}()
+		if services != nil || !errors.Is(err, ErrConnectionRefused) {
+			t.Fatalf("the held %s guard gave %v, %v", check.name, services, err)
+		}
+		fixture.requireJSON(testConnectionServiceJSON)
+	}
+}
+
+// A newer verified catalogue suppresses both a pending allowed result and a parse error from the prior catalogue.
+func TestConnectionServicesFencesCataloguePublication(t *testing.T) {
+	for _, malformed := range []bool{false, true} {
+		fixture := newTestConnectionServiceWorld(t)
+		definitions := testConnectionServiceDefinitions()
+		if malformed {
+			definitions[0].Features = []*ServiceFeature{}
+		}
+		fixture.offer(4, definitions)
+		if malformed {
+			services, err := fixture.core.ConnectionServices(t.Context())
+			requireTestConnectionServiceRefusal(t, services, err, ErrServiceDefinition)
+			if strings.Contains(err.Error(), "catalogue-fixture-secret") {
+				t.Fatal("the catalogue error exposed a client secret marker")
+			}
+		} else {
+			fixture.requireJSON(testConnectionServiceJSON)
+		}
+		services, err := fixture.readAfterProjection(t.Context(), func() { fixture.offer(5, nil) })
+		requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+		if errors.Is(err, ErrServiceDefinition) {
+			t.Fatal("a retired catalogue published its parse error")
+		}
+		fixture.requireJSON("[]")
+	}
+}
+
+// A real same-adapter revocation and a close of the already-registered replica both discard a pending catalogue.
+func TestConnectionServicesFencesLiveAdmissionAndReplica(t *testing.T) {
+	revoked := newTestConnectionServiceWorld(t)
+	revoked.offer(4, testConnectionServiceDefinitions())
+	priorAuthority := revoked.core.authority()
+	services, err := revoked.readAfterProjection(t.Context(), func() {
+		net := revoked.net
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+			net.revocation(revoked.device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		revoked.apply(revoked.admission, net.entries[len(net.entries)-1])
+	})
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if revoked.core.authority() != priorAuthority || revoked.core.Admitted() {
+		t.Fatal("the revocation did not veto the same installed adapter")
+	}
+	if _, _, err := revoked.connections.member(false); err != nil {
+		t.Fatalf("the separate follower no longer consented: %v", err)
+	}
+
+	retired := newTestConnectionServiceWorld(t)
+	retired.offer(4, testConnectionServiceDefinitions())
+	services, err = retired.readAfterProjection(t.Context(), retired.replica.cancel)
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	retired.requireRefusal(ErrConnectionRefused)
+}
+
+// The registered member scope, a readable ACL, an attestation component and the caller's context are distinct.
+func TestConnectionServicesPreservesReadRefusals(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.installComponents(false)
+	fixture.requireRefusal(ErrComputeComponentUnavailable)
+	fixture.installComponents(true)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	services, err := fixture.readAfterProjection(ctx, cancel)
+	requireTestConnectionServiceRefusal(t, services, err, context.Canceled)
+	services, err = fixture.core.ConnectionServices(ctx)
+	requireTestConnectionServiceRefusal(t, services, err, context.Canceled)
+	fixture.requireJSON(testConnectionServiceJSON)
+
+	fixture.core.stateLock.Lock()
+	fixture.core.identity = nil
+	fixture.core.stateLock.Unlock()
+	fixture.requireRefusal(ErrSidecarNoIdentity)
+}
+
+// A read-only device admitted only by a different member's invite still needs its own member's consent.
+func TestConnectionServicesRefusesInvitedOnlyReadOnlyMember(t *testing.T) {
+	net := newTestConfigNet(t)
+	member := testConfigId("catalogue member without consent")
+	net.admitMember(net.owner, member, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	device := net.device("invited read-only catalogue device", member)
+	net.admitDevice(net.owner, device, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED|bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	core, _, connections := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{}, net, member, device)
+	if !core.Admitted() {
+		t.Fatal("the device's admission should stand")
+	}
+	if _, _, err := connections.member(false); !errors.Is(err, ErrConnectionRefused) {
+		t.Fatalf("the signed invite alone gave member consent: %v", err)
+	}
+	services, err := core.ConnectionServices(t.Context())
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+}
+
+// A narrower signed policy suppresses a pending reply even while consent and the public compute rows still agree.
+func TestConnectionServicesFencesNarrowedACL(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	fixture.requireJSON(testConnectionServiceJSON)
+	before, err := fixture.member.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	services, err := fixture.readAfterProjection(t.Context(), func() {
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		fixture.compileACL()
+	})
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	after, err := fixture.member.State().Acl()
+	if err != nil || !proto.Equal(before.ComputeRows(), after.ComputeRows()) || !fixture.core.Admitted() {
+		t.Fatalf("the signed change moved public rows or admission: %v", err)
+	}
+	if _, _, err := fixture.connections.member(false); err != nil {
+		t.Fatalf("the signed change withdrew member consent: %v", err)
+	}
+	fixture.requireJSON(testConnectionAlphaJSON)
+}
+
+// A running legacy transport can still serve List. Browse requires the registered replica's verified snapshot.
+func TestConnectionServicesRequiresStandingReplica(t *testing.T) {
+	core, replica, _ := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{running: true})
+	core.memberReplica = nil
+	statuses, err := core.ConnectionStatuses(t.Context())
+	if err != nil || statuses == nil || len(statuses) != 0 {
+		t.Fatalf("the local legacy List gave %v, %v", statuses, err)
+	}
+	services, err := core.ConnectionServices(t.Context())
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+
+	core.memberReplica = replica
+	replica.cancel()
+	services, err = core.ConnectionServices(t.Context())
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+}

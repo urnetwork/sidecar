@@ -14,15 +14,23 @@
 //	          wait_ms (0-25,000, default 2,000), cursor; a value outside them is refused with constant text that
 //	          names no argument's value
 //	pages     a call computes its first page whatever its wait, then pages on until it holds limit hits, the search
-//	          is done or wait_ms passes on the engine's clock, and answers what landed, with complete false and
-//	          next_cursor; hits past limit go back to the cursor, first on its next page, so no page is revised; a
-//	          cursor of another session or a forged one is refused, and one an erasure, a CUT, a drop or a lost read
-//	          in scope ended answers cursor_expired
+//	          is done or wait_ms passes on the engine's clock, counted from before the search opens, and answers what
+//	          landed, with complete false and next_cursor; hits past limit go back to the cursor, first on its next
+//	          page, so no page is revised; a cursor of another session or a forged one is refused, and one an erasure,
+//	          a CUT, a drop or a lost read in scope ended answers cursor_expired
 //	group_by  a call collects up to HitMaxCount hits and groups those (search_group.go), limit counting groups; the
 //	          hits ride in the groups' tops, and a next_cursor groups the hits after them on its own
 //	trust     each hit judged for the reader (search_trust.go): untrusted text withheld as stubs unless include, whose
 //	          taint lands, fsynced, before any untrusted text is kept (D-MCP-16), and is then put between §16.6's
 //	          markers; a hit whose text holds the daemon's credentials is a stub whatever its trust (I-7)
+//	sign-in   a hit that shows a mail document whose text reads as sign-in mail, a one-time code or a sign-in,
+//	          reset, verification or magic link (harness_mail_signin.go's search row), is shown as mail_list lists such
+//	          a message: its snippet "a sign-in code from <domain> (withheld)", or a sign-in link, its fields and
+//	          correction with the code and links masked, unless the caller's switch, the person's sign_in_mail, reads
+//	          allow; then every model sees it (QD-1617, as S-REACH-1 narrows it, QD-1630). The switch is read once a
+//	          call, at the first such hit, and a caller that reads none withholds. Nothing is left out, so counts,
+//	          cursors and hit ids stay as they are; a stub shows no text and stays one; a hit an indexer served is
+//	          shaped here, on the asking device, as a local one is; and search_agents' hits are shaped alike
 //	open      each hit names the R tool that opens it and its hit_id, opaque and bound to the session, which lasts as
 //	          long as its cursor: OpenHit answers what an id names to that session alone, so a stub opens only by it
 //	progress  while a call collects pages, phase 2's and "search more"'s included, its report gets the search's
@@ -47,6 +55,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -73,20 +82,26 @@ type SearchToolSettings struct {
 	// Hits a cursor keeps for their ids to open, the oldest forgotten first: 4,096, past what a cursor's pages give
 	// in its ten minutes at 100 hits a call. Positive.
 	OpenHitCount int
+	// A sign-in hit's stand-in snippet, and each display field it masks, hold within §16.10's result row: a snippet at
+	// most 200 B and a field at most 256 B, the wire's (SearchWireSettings' SnippetMaxByteCount and
+	// HitFieldTextMaxByteCount). Positive.
+	SnippetMaxByteCount int
+	FieldMaxByteCount   int
 }
 
-// The defaults, the only source of their values. A fresh value each call.
+// The defaults, the only source of their values but the wire's. A fresh value each call.
 func DefaultSearchToolSettings() *SearchToolSettings {
+	wire := DefaultSearchWireSettings()
 	return &SearchToolSettings{
 		HitCount: 20, HitMaxCount: 100, GroupCount: 10, GroupMaxCount: 50, Wait: 2 * time.Second, WaitMax: 25 * time.Second,
-		OpenHitCount: 4096,
+		OpenHitCount: 4096, SnippetMaxByteCount: wire.SnippetMaxByteCount, FieldMaxByteCount: wire.HitFieldTextMaxByteCount,
 	}
 }
 
 // Refuses values no call can run on.
 func (self *SearchToolSettings) check() error {
 	if self.HitCount <= 0 || self.HitMaxCount < self.HitCount || self.GroupCount <= 0 || self.GroupMaxCount < self.GroupCount ||
-		self.Wait <= 0 || self.WaitMax < self.Wait || self.OpenHitCount <= 0 {
+		self.Wait <= 0 || self.WaitMax < self.Wait || self.OpenHitCount <= 0 || self.SnippetMaxByteCount <= 0 || self.FieldMaxByteCount <= 0 {
 		return fmt.Errorf("%w: the search tools' bounds", errInvalidSettings)
 	}
 	return nil
@@ -430,6 +445,9 @@ type SearchToolEnv struct {
 	// Whether a hit may be named at all, by its repo and whole path: MCP's guard on a search target (QD-673). A hit it
 	// refuses is left out before anything of it is shown; nil admits every hit.
 	Admit func(repoId Id, path string) bool
+	// The person's sign_in_mail switch (§16.4's models key), read at most once a call, at the first hit that shows
+	// sign-in mail (the file header's sign-in row): allow shows such a hit whole; nil, or any other answer, withholds.
+	SignInMail func(ctx context.Context) HarnessSignInMail
 }
 
 // A tool time as RFC 3339 in UTC, "" for zero.
@@ -560,6 +578,12 @@ func (self *SearchTools) wait(waitMs *int) (time.Duration, error) {
 		return 0, ErrSearchToolArguments
 	}
 	return wait, nil
+}
+
+// ctx with the call's wait for syncs: Search.RecordSyncWaitTimeout, and never more than the call's own wait
+// (search_sync_wait.go).
+func (self *SearchTools) syncWait(ctx context.Context, wait time.Duration) context.Context {
+	return withSearchSyncWait(ctx, self.engine.clock, min(self.engine.args.Settings.RecordSyncWaitTimeout, wait))
 }
 
 // Whether an untrusted argument asks for untrusted text.
@@ -724,6 +748,34 @@ func (self *SearchTools) toolGroupOf(session Id, group *SearchGroup, reader *Sea
 	return out
 }
 
+// Whether env's switch shows sign-in mail whole: asked once, at the first call (the file header's sign-in row).
+func searchToolSignInAllowed(ctx context.Context, env *SearchToolEnv) func() bool {
+	return sync.OnceValue(func() bool {
+		return env.SignInMail != nil && env.SignInMail(ctx) == HarnessSignInMailAllow
+	})
+}
+
+// Withholds sign-in mail in the hits a call shows, in place (the file header's sign-in row): each whole hit of a mail
+// document whose text reads as sign-in mail becomes its withheld form unless allowed answers true, which is asked only
+// once such a hit is found. A hit is mail by its kind or by its locator, an m/ message's path, so a served hit an
+// indexer sent without its kind is judged as mail too.
+func (self *SearchTools) withholdSignIn(hits []SearchHit, allowed func() bool) {
+	for index := range hits {
+		hit := &hits[index]
+		if hit.Withheld {
+			continue
+		}
+		if _, _, message := ParseMailMessagePath(hit.Path); hit.DocKind != int(IndexDocMail) && !message {
+			continue
+		}
+		signIn := mailSignInClassifyHit(hit)
+		if signIn.Class == MailSignInNone || allowed() {
+			continue
+		}
+		hits[index] = mailSignInWithholdHit(hit, signIn, self.settings.SnippetMaxByteCount, self.settings.FieldMaxByteCount)
+	}
+}
+
 // A progress as the tools give it.
 func searchToolProgressOf(progress *SearchProgress) *SearchToolProgress {
 	return &SearchToolProgress{
@@ -799,10 +851,13 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 		return nil, err
 	}
 	reader := self.reader()
-	stream, token, err := self.stream(ctx, env.Session, args, reader, count)
+	started := self.engine.clock.Now()
+	stream, token, err := self.stream(self.syncWait(ctx, wait), env.Session, args, reader, count)
 	if err != nil {
 		return nil, err
 	}
+	// the open's own wait for a sync comes out of the call's, so the call still returns by wait_ms
+	wait = max(0, wait-self.engine.clock.Now().Sub(started))
 	var report func(progress SearchProgress)
 	if env.Report != nil {
 		report = func(progress SearchProgress) {
@@ -835,6 +890,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 		abandon()
 		return nil, err
 	}
+	self.withholdSignIn(withheld.hits, searchToolSignInAllowed(ctx, env))
 	self.engine.cursors.noteHits(env.Session, token, hits, self.settings.OpenHitCount)
 	result := &SearchToolResult{Hits: []*SearchToolHit{}, Coverage: []*SearchToolCoverage{}, Counts: searchToolCountsOf(&progress)}
 	result.Counts.UntrustedWithheld = withheld.untrustedCount + withheld.secretCount
@@ -917,9 +973,13 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if request.Repos, err = searchToolRepoIds(args.Repos); err != nil {
 		return nil, err
 	}
-	agents, err := self.engine.Agents(ctx, env.Session, self.networkId, request)
+	agents, err := self.engine.Agents(self.syncWait(ctx, wait), env.Session, self.networkId, request)
 	if err != nil {
 		return nil, err
+	}
+	allowed := searchToolSignInAllowed(ctx, env)
+	for _, group := range agents.Groups {
+		self.withholdSignIn(group.Top, allowed)
 	}
 	self.engine.cursors.noteHits(env.Session, agents.cursor, agents.hits, self.settings.OpenHitCount)
 	result := &SearchAgentsToolResult{

@@ -1,28 +1,42 @@
 //go:build !sidecar_http && !ios_extension
 
-// §13.7's HTTP front (R-TLS-5, D-TLS-5, I-13, FS-34): one http.Server per endpoint over the front's handshaken
-// tls.Conns, h2 or HTTP/1.1 as ALPN chose, and net/http/httputil's ReverseProxy to the local service. Each request,
-// in order:
+// §13.7's HTTP front (R-TLS-5, D-TLS-5, D-TLS-14, I-13, FS-34): one http.Server per endpoint over the front's
+// handshaken tls.Conns, h2 or HTTP/1.1 as ALPN chose, and net/http/httputil's ReverseProxy to the local service. Each
+// request, in order:
 //
 //	1  421 unless its Host, :authority and target are the SNI (tls_http_origin.go)
-//	2  /.well-known/ur/ is the front's: the callback, members-device's device step, the link and the notice;
-//	   anything else under it is 404, and none of it reaches the service
-//	3  the audience check on the request's counted cookies (tls_audience.go): members without a session reach edge
-//	   login and nothing else, a link without its cookie is refused, public passes
+//	2  /.well-known/ur/ is the front's: the callback, members-device's device step, the link, the notice, the
+//	   visitor tokens' JWKS (tls_visitor_token.go) and the top-up page (tls_charge_bind.go), the last two serving on
+//	   every route and audience; anything else under it is 404, and none of it reaches the service
+//	3  the audience check on the request's counted cookies (tls_audience.go): under a sign-in audience a required
+//	   route without a session reaches edge login or 401 and nothing else, an optional route passes either way and a
+//	   public one passes reading no session; a link without its cookie is refused; public passes
 //	4  the one-time notice on a Community public endpoint, never on the system publish (tls_http_notice.go)
-//	5  the proxy, under the check's pass: the front's own __Host-ur- cookies are stripped, as are every client-sent
-//	   Forwarded and X-Forwarded- header (Rewrite's rule); the visitor's address goes only as the service asked, a
-//	   Forwarded header or a PROXY v2 header on each target connection; the answer loses its Alt-Svc h3 entries,
-//	   since the edge carries no QUIC (D-TLS-10), and any Set-Cookie for the front's cookies. On §13.9's system
-//	   publish the target's component handler answers in place of the proxy, under the same pass, the request
-//	   stripped alike and carrying no visitor address (TLS-M8-02)
+//	5  where the endpoint's visitors pay, the connection's charge bind at tlsedge for a request counted under a
+//	   session (tls_charge_bind.go; owner decisions 812, 813): a request waits for its connection's bind; one of a
+//	   session other than the one that bound the connection, or may have, answers 421; under required a bind that did
+//	   not bind answers the top-up page, a sign-in again, 401 or 503 and reaches nothing; a protocol error resets the
+//	   stream
+//	6  a signed-in visitor's TlsVisitorToken, minted or reused, for a session on a required or optional route, its
+//	   charge visitor on a connection its session bound; a token that cannot be minted answers 503 and reaches nothing
+//	7  the proxy, under the check's pass: on every route the front's own __Host-ur- cookies are stripped, as are
+//	   every client-sent Forwarded and X-Forwarded- header, and X-Forwarded-Proto: https and X-Forwarded-Host: <SNI>
+//	   are set; on a sign-in audience's required and optional routes the visitor's own Authorization and every Ur-
+//	   header, in any case, are stripped too, and a session's token goes as Authorization: Bearer, while a public
+//	   route's and a link or public endpoint's requests keep those as sent (owner decision 811); the visitor's address
+//	   goes only as the service asked, a Forwarded header or a PROXY v2 header on each target connection; the answer
+//	   loses its Alt-Svc h3 entries, since the edge carries no QUIC (D-TLS-10), and any Set-Cookie for the front's
+//	   cookies. On a system publish the target's component handler answers in place of the proxy, under the same
+//	   pass, the request stripped alike and carrying no visitor address and no token: the handler reads the visitor
+//	   from the request's context (TlsVisitorOf; TLS-M8-02)
 //
 // A WebSocket upgrade is a request like any other, so it passes only after the check, and the hijacked stream
 // carries bytes only after the target answered it. Each visitor connection has its own target transport, so target
 // connections, their PROXY headers and passes never cross visitors. The first request must arrive within
 // FirstRequestTimeout of the handshake; later ones within net/http's own RequestHeaderTimeout.
 //
-// net/http's logs go nowhere, and the front logs no URL, address or cookie (I-13). Safe for concurrent use.
+// net/http's logs go nowhere, and the front logs no URL, address, cookie or token (I-7, I-13). Safe for concurrent
+// use.
 
 package sidecar
 
@@ -53,8 +67,21 @@ const (
 	tlsProxyV2FamilyTcp6          = 0x21
 )
 
-// Everything under it is the front's (§13.7): the callback, the device step, the link, the notice.
+// Everything under it is the front's (§13.7): the callback, the device step, the link, the notice, the JWKS, the
+// top-up page.
 const tlsHttpFrontPathRoot = "/.well-known/ur"
+
+// The headers the front strips or sets on a request's way to the target (§13.7's identity and visitor address rows).
+const (
+	tlsHttpHeaderForwarded       = "Forwarded"
+	tlsHttpHeaderForwardedPrefix = "X-Forwarded-"
+	tlsHttpHeaderForwardedProto  = "X-Forwarded-Proto"
+	tlsHttpHeaderForwardedHost   = "X-Forwarded-Host"
+	tlsHttpHeaderAuthorization   = "Authorization"
+	tlsHttpHeaderUrPrefix        = "Ur-"
+	tlsHttpForwardedProtoHttps   = "https"
+	tlsHttpBearerPrefix          = "Bearer "
+)
 
 // The ALPN-negotiated HTTP front of one endpoint.
 type tlsHttpFront struct {
@@ -149,7 +176,7 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tlsHttpAnswer(w, http.StatusMisdirectedRequest)
 		return
 	}
-	view := newTlsHttpSessionView(r, conn.ServerName())
+	view := newTlsHttpSessionView(r, conn.ServerName(), self.front.settings)
 	if tlsHttpFrontPath(r.URL.Path) {
 		self.serveFrontPath(w, r, conn, view)
 		return
@@ -158,7 +185,7 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch verdict.outcome {
 	case tlsAudiencePassed:
 	case tlsAudienceLogin:
-		self.front.login.start(w, r, conn)
+		self.front.login.start(w, r, conn, verdict.grant, false)
 		return
 	case tlsAudienceUnauthorized:
 		tlsHttpAnswer(w, http.StatusUnauthorized)
@@ -171,29 +198,96 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		self.notice.serve(w, r)
 		return
 	}
+	charge := self.front.charges.decide(r.Context(), conn, verdict.pass, verdict.grant, view)
+	switch charge.outcome {
+	case tlsChargePass:
+	case tlsChargeVisitor:
+		verdict.pass.charged = true
+	case tlsChargeMisdirected:
+		// another session pays for this connection, or may, so the browser takes a new one: Connection: close ends
+		// HTTP/1.1's keep-alive, whose browsers do not retry a 421, and net/http's h2 server sends GOAWAY for it once
+		// the streams in flight are answered
+		w.Header().Set("Connection", "close")
+		tlsHttpAnswer(w, http.StatusMisdirectedRequest)
+		return
+	case tlsChargeSignIn:
+		self.front.login.start(w, r, conn, verdict.grant, false)
+		return
+	case tlsChargeSignInConsent:
+		self.front.login.start(w, r, conn, verdict.grant, true)
+		return
+	case tlsChargeUnauthorized:
+		tlsHttpAnswer(w, http.StatusUnauthorized)
+		return
+	case tlsChargeTopUp:
+		self.front.charges.serveTopUp(w, r, http.StatusPaymentRequired, tlsEdgeLoginReturnPath(r, self.front.settings.ReturnPathMaxByteCount))
+		return
+	case tlsChargeProtocolError:
+		// §6.11: an edge's result no sender sets resets the stream it concerns, and nothing is answered on it
+		conn.reset(protocol.StreamResetCode_RST_PROTOCOL)
+		return
+	default:
+		self.front.charges.answerUnavailable(w, charge.retryAfter)
+		return
+	}
+	handler := self.front.target.Handler
+	if handler == nil && verdict.pass.session != nil {
+		token, err := self.front.tokens.token(tlsEdgeLoginOrigin(conn), verdict.pass.session, verdict.pass.route, verdict.pass.charged, self.front.clock.Now())
+		if err != nil {
+			tlsHttpAnswer(w, http.StatusServiceUnavailable)
+			return
+		}
+		verdict.pass.token = token
+	}
 	passed := r.WithContext(context.WithValue(r.Context(), tlsAudiencePassKey{}, verdict.pass))
-	if handler := self.front.target.Handler; handler != nil {
+	if handler != nil {
 		self.serveHandler(w, passed, handler)
 		return
 	}
 	self.proxy.ServeHTTP(w, passed)
 }
 
+// What a request takes on its way to the target, the proxy's or a component handler's (the file header's step 7):
+// the front's cookies and every client-sent Forwarded and X-Forwarded- header go, the front's own X-Forwarded-Proto and
+// X-Forwarded-Host are set, and on a sign-in audience's required or optional route the visitor's Authorization and Ur-
+// headers go too, a session's token going in Authorization's place.
+func tlsHttpPrepareOutgoing(header http.Header, pass *tlsAudiencePass) {
+	tlsHttpStripFrontCookies(header)
+	stripCredentials := pass != nil && (pass.route == AclTlsRouteModeRequired || pass.route == AclTlsRouteModeOptional)
+	for name := range header {
+		switch {
+		case strings.EqualFold(name, tlsHttpHeaderForwarded), tlsHttpHeaderPrefixed(name, tlsHttpHeaderForwardedPrefix):
+			delete(header, name)
+		case stripCredentials && (strings.EqualFold(name, tlsHttpHeaderAuthorization) || tlsHttpHeaderPrefixed(name, tlsHttpHeaderUrPrefix)):
+			delete(header, name)
+		}
+	}
+	header.Set(tlsHttpHeaderForwardedProto, tlsHttpForwardedProtoHttps)
+	if pass != nil && pass.conn != nil {
+		header.Set(tlsHttpHeaderForwardedHost, pass.conn.ServerName())
+	}
+	if stripCredentials && pass.token != "" {
+		header.Set(tlsHttpHeaderAuthorization, tlsHttpBearerPrefix+pass.token)
+	}
+}
+
+// Whether a header's name starts with prefix, in any case, as net/http leaves a name it did not canonicalize.
+func tlsHttpHeaderPrefixed(name string, prefix string) bool {
+	return len(prefix) <= len(name) && strings.EqualFold(name[:len(prefix)], prefix)
+}
+
 // §13.9's system publish: the component answers the request the check passed, as the proxy would have forwarded it
-// (the front's cookies, Forwarded and X-Forwarded- gone), and its answer loses Alt-Svc h3 and the front's cookies.
+// (tlsHttpPrepareOutgoing, with no token, since the handler reads the visitor from the context), and its answer loses
+// Alt-Svc h3 and the front's cookies.
 func (self *tlsHttpFront) serveHandler(w http.ResponseWriter, r *http.Request, handler http.Handler) {
-	if tlsAudiencePassOf(r.Context()) == nil {
+	pass := tlsAudiencePassOf(r.Context())
+	if pass == nil {
 		// no request reaches a target without its pass (FI-11)
 		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}
 	inner := r.Clone(r.Context())
-	tlsHttpStripFrontCookies(inner.Header)
-	for name := range inner.Header {
-		if name == "Forwarded" || strings.HasPrefix(name, "X-Forwarded-") {
-			inner.Header.Del(name)
-		}
-	}
+	tlsHttpPrepareOutgoing(inner.Header, pass)
 	handler.ServeHTTP(&tlsHttpHandlerWriter{ResponseWriter: w}, inner)
 }
 
@@ -232,13 +326,40 @@ func (self *tlsHttpFront) serveFrontPath(w http.ResponseWriter, r *http.Request,
 		self.serveLink(w, r, conn)
 	case tlsNoticePath:
 		self.notice.accept(w, r, view)
+	case tlsVisitorTokenJwksPath:
+		self.serveJwks(w, r, conn)
+	case tlsTopUpPath:
+		self.front.charges.topUp(w, r)
 	default:
 		tlsHttpAnswer(w, http.StatusNotFound)
 	}
 }
 
-// What reaches the service: the request to the local address, its Host the visitor's, the front's cookies gone, and
-// the visitor's address only as Forwarded asks. Rewrite has already dropped every client-sent Forwarded and
+// GET /.well-known/ur/jwks.json, on every route and audience: the key this device signs the origin's visitor tokens
+// with (tls_visitor_token.go).
+func (self *tlsHttpFront) serveJwks(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		tlsHttpAnswer(w, http.StatusMethodNotAllowed)
+		return
+	}
+	jwks, err := self.front.tokens.jwks(tlsEdgeLoginOrigin(conn))
+	if err != nil {
+		tlsHttpAnswer(w, http.StatusServiceUnavailable)
+		return
+	}
+	header := w.Header()
+	header.Set("Content-Type", "application/json")
+	header.Set("Cache-Control", "no-store")
+	header.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		w.Write(jwks)
+	}
+}
+
+// What reaches the service: the request to the local address, its Host the visitor's, its headers as
+// tlsHttpPrepareOutgoing leaves them, and the visitor's address only as Forwarded asks. Rewrite has already dropped
+// the client-sent Forwarded, X-Forwarded-For, -Host and -Proto, and tlsHttpPrepareOutgoing drops every other
 // X-Forwarded- header.
 func (self *tlsHttpFront) rewrite(proxyRequest *httputil.ProxyRequest) {
 	outgoing := proxyRequest.Out
@@ -246,11 +367,10 @@ func (self *tlsHttpFront) rewrite(proxyRequest *httputil.ProxyRequest) {
 	outgoing.URL.Host = self.front.target.LocalAddress
 	outgoing.Host = proxyRequest.In.Host
 	outgoing.Header.Del("Host")
-	tlsHttpStripFrontCookies(outgoing.Header)
-	if self.front.target.Forwarded {
-		if pass := tlsAudiencePassOf(proxyRequest.In.Context()); pass != nil {
-			outgoing.Header.Set("Forwarded", tlsHttpForwarded(pass.conn.VisitorAddr(), pass.conn.ServerName()))
-		}
+	pass := tlsAudiencePassOf(proxyRequest.In.Context())
+	tlsHttpPrepareOutgoing(outgoing.Header, pass)
+	if self.front.target.Forwarded && pass != nil {
+		outgoing.Header.Set(tlsHttpHeaderForwarded, tlsHttpForwarded(pass.conn.VisitorAddr(), pass.conn.ServerName()))
 	}
 }
 

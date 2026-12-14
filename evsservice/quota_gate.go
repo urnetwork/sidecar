@@ -20,6 +20,19 @@
 //   - CheckRead, a read by a spent network (quota_read_gate.go): its own repos at evs_unpaid_read_rate, another
 //     network's not at all. A storage limit never touches a read.
 //
+// A downgrade's grace (§20.7's downgrade row, §11.13.1's, D-QUOTA-19, D-EVS-80): a network on the list's
+// GraceNetworks has its hosted store read-only whatever enforce_sidecar_limits says. The gate refuses in the order
+// storage, grace, spent: the grace's Refusal answers a payload-adding upload or push as the limit does, and so a
+// closure upload and a CLOSURE push's records are charged as at the limit, while reads, deletes, erasures,
+// maintenance, re-seed uploads, the migration's reads and frees (lifecycle and re-seed pushes), and config and mailcfg
+// pushes pass. A mail deposit (QuotaPush.MailDeposit, a DEPOSIT ref in a mail repo; D-MAIL-20, D-MAIL-21) is the one
+// payload a grace may take: a lapse's (kind lapse, or a kind not yet known) takes it while the grace's MailRefusal
+// is nil and refuses it with MailRefusal past the paid limit, the sender's retries then waiting; a chosen
+// downgrade's refuses it with Refusal. A grace's mail rule stands in for the storage and spent lists for a deposit,
+// so a lapsed card loses no mail. Ingest pushes, the outbox and sent copies are no deposits and are refused in either
+// grace. A segment upload into a mail repo is judged as a deposit (question storage-plan-grace-deposit-uploads): the
+// push that would name it, if no deposit, is refused at 5c and GC takes the orphan.
+//
 // A metadata cluster at §19.9's cohort limit holds every repo placed on it to what the limit accepts
 // (cluster_limit.go): QuotaRefusesAtLimit classifies a push alone, and ChargeClosureAtClusterLimit and
 // ChargeClosureRecordsOn hold its closure uploads and records to the closure bounds as at the limit.
@@ -55,6 +68,8 @@ type QuotaGateSettings struct {
 	OverLimitInterval time.Duration
 	// Bounds one read. Non-positive leaves it to the gate's context: 4 s, inside the interval.
 	OverLimitTimeout time.Duration
+	// Reads the in-process quota at each decision so a changed local cap takes effect immediately.
+	OverLimitEveryCheck bool
 	// A spent network's reads (quota_read_gate.go). nil takes the defaults.
 	Read *QuotaReadSettings
 }
@@ -82,6 +97,26 @@ type QuotaPush struct {
 	NewSegmentCount    int
 	StagedSegmentCount int
 	InlineRecordCount  int
+	// A push to a DEPOSIT ref in a MAILBOX repo, or in a general repo whose projected inbox is GROUP or ADMIN
+	// (QuotaMailRepo): what a lapse's grace takes up to the paid limit. A vault or record deposit is never mail.
+	MailDeposit bool
+}
+
+// Whether a repo of kind and projected inbox holds mail (§15.4): a MAILBOX, or a general repo whose inbox is GROUP or
+// ADMIN. A vault's or a record's deposits are never mail.
+func QuotaMailRepo(kind protocol.RepoKind, inbox protocol.RepoInbox) bool {
+	switch kind {
+	case protocol.RepoKind_REPO_KIND_MAILBOX:
+		return true
+	case protocol.RepoKind_REPO_KIND_GENERAL:
+		return inbox == protocol.RepoInbox_REPO_INBOX_GROUP || inbox == protocol.RepoInbox_REPO_INBOX_ADMIN
+	}
+	return false
+}
+
+// Whether a push to a ref of refKind in a repo of kind and inbox is a mail deposit (QuotaPush.MailDeposit).
+func QuotaMailDeposit(refKind uint32, kind protocol.RepoKind, inbox protocol.RepoInbox) bool {
+	return refKind == uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT) && QuotaMailRepo(kind, inbox)
 }
 
 // See the file header.
@@ -93,6 +128,8 @@ type QuotaGate struct {
 	quota    sidecar.Quota
 	// spent networks' reads, paced here (quota_read_gate.go)
 	reads *quotaReadGate
+	// Serializes reads and publication when the quota source runs in process.
+	liveReadLock sync.Mutex
 
 	stateLock sync.Mutex
 	overLimit *sidecar.QuotaOverLimit
@@ -106,7 +143,9 @@ func NewQuotaGate(ctx context.Context, host *sidecar.ServiceHost, settings *Quot
 	if err != nil {
 		return nil, err
 	}
-	go self.run()
+	if !self.settings.OverLimitEveryCheck {
+		go self.run()
+	}
 	return self, nil
 }
 
@@ -149,6 +188,10 @@ func (self *QuotaGate) run() {
 
 // One read, then the spent readers' rates. A failed read keeps the last list and every rate.
 func (self *QuotaGate) refresh(ctx context.Context) {
+	if self.settings.OverLimitEveryCheck {
+		self.liveReadLock.Lock()
+		defer self.liveReadLock.Unlock()
+	}
 	readCtx := ctx
 	if 0 < self.settings.OverLimitTimeout {
 		var cancel context.CancelFunc
@@ -166,45 +209,113 @@ func (self *QuotaGate) refresh(ctx context.Context) {
 		self.overLimit = overLimit
 		self.readTime = readTime
 	}()
-	// the limits of the spent networks reading here, under the same bound and off every read's path
+	// Update the limits of the spent networks reading here under the same bound.
 	self.reads.refresh(readCtx, overLimit)
 }
 
-// The refusal the list holds for the network, its storage limit's first, nil while it is under the limit and
-// not spent.
+// The refusal the list holds for the network, in the order storage, grace, spent; nil while it is under the
+// limit, in no grace and not spent.
 func (self *QuotaGate) refusal(networkId connect.Id) *sidecar.QuotaRefusal {
+	return quotaRefusalForNetwork(self.overLimitSnapshot(), networkId)
+}
+
+// Returns the latest successful quota snapshot, refreshing it inline for a local store.
+func (self *QuotaGate) overLimitSnapshot() *sidecar.QuotaOverLimit {
+	if self.settings.OverLimitEveryCheck {
+		self.refresh(self.ctx)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.overLimit == nil {
+	return self.overLimit
+}
+
+// The refusal a grace answers payload with when api's row carries none: at the limit, a payment lifting it, so a
+// grace never admits payload for want of its refusal (fails closed).
+func quotaGraceDefaultRefusal() *sidecar.QuotaRefusal {
+	return &sidecar.QuotaRefusal{LimitKey: "storage", Upgrade: true}
+}
+
+// The network's grace on the list, nil for none.
+func quotaGraceForNetwork(overLimit *sidecar.QuotaOverLimit, networkId connect.Id) *sidecar.QuotaGrace {
+	if overLimit == nil {
 		return nil
 	}
-	if refusal, ok := self.overLimit.StorageNetworkIdRefusals[networkId]; ok && refusal != nil {
+	return overLimit.GraceNetworks[networkId]
+}
+
+// Whether a grace is a lapse's, which takes mail: kind lapse, or a kind not yet known (question
+// storage-plan-grace-detection). Any other kind reads as chosen, which takes none (fails closed).
+func quotaGraceLapse(grace *sidecar.QuotaGrace) bool {
+	return grace.Kind == sidecar.QuotaGraceKindLapse || grace.Kind == ""
+}
+
+// The grace's refusal of payload, copied.
+func quotaGraceRefusal(grace *sidecar.QuotaGrace) *sidecar.QuotaRefusal {
+	if grace.Refusal == nil {
+		return quotaGraceDefaultRefusal()
+	}
+	copied := *grace.Refusal
+	return &copied
+}
+
+// The grace's answer to a mail deposit, copied: a lapse's MailRefusal (nil takes it), a chosen downgrade's Refusal.
+func quotaGraceMailRefusal(grace *sidecar.QuotaGrace) *sidecar.QuotaRefusal {
+	if !quotaGraceLapse(grace) {
+		return quotaGraceRefusal(grace)
+	}
+	if grace.MailRefusal == nil {
+		return nil
+	}
+	copied := *grace.MailRefusal
+	return &copied
+}
+
+// Copies the refusal so the caller cannot modify the quota snapshot. Storage, then grace, then spent.
+func quotaRefusalForNetwork(overLimit *sidecar.QuotaOverLimit, networkId connect.Id) *sidecar.QuotaRefusal {
+	if overLimit == nil {
+		return nil
+	}
+	if refusal := overLimit.StorageNetworkIdRefusals[networkId]; refusal != nil {
 		copied := *refusal
 		return &copied
 	}
-	if refusal, ok := self.overLimit.SpentNetworkIdRefusals[networkId]; ok && refusal != nil {
+	if grace := overLimit.GraceNetworks[networkId]; grace != nil {
+		return quotaGraceRefusal(grace)
+	}
+	if refusal := overLimit.SpentNetworkIdRefusals[networkId]; refusal != nil {
 		copied := *refusal
 		return &copied
 	}
 	return nil
 }
 
-// Whether the network is over its storage limit or spent.
+// Whether the network is over its storage limit, in a downgrade's grace, or spent.
 func (self *QuotaGate) Over(networkId connect.Id) bool {
 	return self.refusal(networkId) != nil
 }
 
-// A segment upload to a repo of the network: nil admits it. A re-seed upload passes at the limit. No I/O.
-func (self *QuotaGate) CheckUpload(networkId connect.Id, reseed bool) *sidecar.QuotaRefusal {
+// A segment upload to a repo of the network: nil admits it. A re-seed upload passes at the limit and in a grace.
+// One into a mail repo (QuotaMailRepo) in a grace is judged as a deposit: within a lapse's room it passes
+// (question storage-plan-grace-deposit-uploads), and the non-deposit push that would name it is refused at 5c.
+func (self *QuotaGate) CheckUpload(networkId connect.Id, reseed bool, mailRepo bool) *sidecar.QuotaRefusal {
 	if reseed {
 		return nil
 	}
-	return self.refusal(networkId)
+	overLimit := self.overLimitSnapshot()
+	if grace := quotaGraceForNetwork(overLimit, networkId); grace != nil && mailRepo {
+		return quotaGraceMailRefusal(grace)
+	}
+	return quotaRefusalForNetwork(overLimit, networkId)
 }
 
-// Step 5c's check: nil accepts the push. See the file header. No I/O.
+// Step 5c's check: nil accepts the push. See the file header.
 func (self *QuotaGate) CheckPush(push *QuotaPush) *sidecar.QuotaRefusal {
-	refusal := self.refusal(push.NetworkId)
+	overLimit := self.overLimitSnapshot()
+	if grace := quotaGraceForNetwork(overLimit, push.NetworkId); grace != nil && push.MailDeposit && QuotaRefusesAtLimit(push) {
+		// a grace's mail rule stands in for the storage and spent lists for a deposit (D-MAIL-20, D-MAIL-21)
+		return quotaGraceMailRefusal(grace)
+	}
+	refusal := quotaRefusalForNetwork(overLimit, push.NetworkId)
 	if refusal == nil || !QuotaRefusesAtLimit(push) {
 		return nil
 	}

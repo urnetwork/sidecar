@@ -197,7 +197,9 @@ func (self *SearchRemoteClient) newSearch(ctx context.Context, request *SearchRe
 	if err != nil {
 		return nil, err
 	}
-	searchCtx, cancel := context.WithCancel(context.Background())
+	// the hits indexers answer and the search of the cache draw on one wait for syncs (search_sync_wait.go)
+	ctx = withSearchSyncWait(ctx, self.clock, self.settings.RecordSyncWaitTimeout)
+	searchCtx, cancel := context.WithCancel(shareSearchSyncWait(context.Background(), ctx))
 	search := &searchRemoteSearch{
 		client: self, request: request, ctx: searchCtx, cancel: cancel, selfId: selfId, scope: scope, query: request.Text,
 		filters: filters, repos: map[Id]*searchRemoteRepo{}, events: make(chan *searchRemoteLegEvent, 2*len(scope)+8),

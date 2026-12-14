@@ -65,7 +65,7 @@ func aclGateLoaderOrderExpect(t *testing.T, events chan aclGateLoaderOrderEvent,
 	var event aclGateLoaderOrderEvent
 	select {
 	case event = <-events:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatalf("no event, want told %t at %d", told, pin.GetVersion())
 	}
 	if event.told != told || !proto.Equal(event.pin, pin) {

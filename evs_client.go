@@ -86,6 +86,11 @@ type EvsClientArgs struct {
 	// new one (evs_http.go). Nil for a ServiceToken that keeps no token, as an exchange each call does, whose retry
 	// mints a new one anyway; beside a ServiceToken that keeps one, nil retries with the token refused.
 	ForgetServiceToken EvsForgetServiceTokenFunction
+	// The store handle's endpoint is peer-authenticated (sidecar_store_handle.go): no token is minted or sent, a 401
+	// re-mints nothing, and ServiceToken and ForgetServiceToken may be nil. False on Pro and Team.
+	PeerAuthenticated bool
+	// The current store selection's typed refusal observer.
+	observeStoreMove func(error)
 	// Sidecar.Sign: the identity key, which signs every statement.
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
@@ -137,6 +142,15 @@ type EvsClientArgs struct {
 	// with the write's locks held and applies entries on the caller's goroutine, so no entry callback may wait on
 	// that write. Nil on a leg with no follower, which skips the follow.
 	ConfigFollow func(ctx context.Context) error
+	// The write queue's seams (evs_queue.go; §11.11's queue row, §7.10's queued revocation). QueueChanged is called
+	// after the queue's count or an outcome changed, never under a lock: the Sidecar's StorageChanged, which raises the
+	// quiet sync status. QueueFirst runs before each queued change: the device's pending statements posted again, and
+	// an error while a revocation it signed is still pending, so no queued write goes ahead of it. RegisterStatus adds
+	// the storage status's sources this client fills, "queue" and "cache" (EvsComponent), answering their removal:
+	// the Sidecar's RegisterStorageStatusSource. Each nil for none.
+	QueueChanged   func()
+	QueueFirst     func(ctx context.Context) error
+	RegisterStatus func(name string, source StorageStatusSource) func()
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.
@@ -226,7 +240,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 	switch {
 	case args == nil:
 		return nil, fmt.Errorf("%w: no evs client args", errInvalidSettings)
-	case args.Transport == nil || args.ServiceToken == nil || args.Sign == nil || args.Identity == nil:
+	case args.Transport == nil || (args.ServiceToken == nil && !args.PeerAuthenticated) || args.Sign == nil || args.Identity == nil:
 		return nil, fmt.Errorf("%w: an evs client needs a transport, tokens, a signer and an identity", errInvalidSettings)
 	case args.Gkm == nil || args.Store == nil || args.Settings == nil:
 		return nil, fmt.Errorf("%w: an evs client needs gkm, a store and settings", errInvalidSettings)
@@ -251,16 +265,35 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			settings:           args.Settings,
 			clock:              clock,
 		},
-		pins:           NewEvsPinStore(args.Store, args.Settings),
+		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
 		gateRefusals:   map[evsRefKey]*evsGateRefusal{},
 		refEpochs:      map[evsRefKey]*evsRefEpoch{},
 		epochs:         newEvsClientEpochs(),
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
 	}
+	if args.PeerAuthenticated || args.observeStoreMove != nil {
+		self.http.setEndpoint(StorageEndpoint{
+			Url: args.EvsUrl, Transport: args.Transport, Token: args.ServiceToken, ForgetToken: args.ForgetServiceToken,
+			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove,
+		})
+	}
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)
 	return self, nil
+}
+
+// Swaps the store the client reaches (the store handle's Evs()), atomically for every later attempt: a call already
+// sent ends where it went. A peer-authenticated endpoint sends no Authorization and re-mints nothing on 401.
+func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
+	if endpoint.Transport == nil || (!endpoint.PeerAuthenticated && endpoint.Token == nil) {
+		return fmt.Errorf("%w: an evs endpoint needs a transport and, unless peer-authenticated, a token", errInvalidSettings)
+	}
+	if err := checkServiceUrl("EvsUrl", endpoint.Url, "http", "https"); err != nil {
+		return err
+	}
+	self.http.setEndpoint(endpoint)
+	return nil
 }
 
 // The network the client serves.

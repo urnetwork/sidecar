@@ -36,8 +36,14 @@ func testConfigLogSettings() *ConfigLogSettings {
 	settings := DefaultConfigLogSettings()
 	settings.Log = NewNoopLogger()
 	settings.AclPrefix = testAclPrefixSettingsOn()
+	// every test log keeps the keys it applies in one store, as api answers any key of the network by its hash
+	// (GET /sidecar/signing-key), so a reader started at a base finds the keys its rows name by hash
+	settings.SigningKeys = testConfigSigningKeys
 	return settings
 }
+
+// The keys every test log's statements carried (testConfigLogSettings).
+var testConfigSigningKeys = newConfigSigningKeyStore(nil)
 
 // A synthetic id from a label, the same on every run.
 func testConfigId(label string) Id {
@@ -58,9 +64,32 @@ func testConfigDeviceKey(label string) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed[:])
 }
 
+// A signing key of decision 821 (identity, recovery, Delegation, forwarding) from its label, through the seam: the
+// same seed, and so the same bytes, as testConfigDeviceKey's. Keys outside decision 821 (ssh, the ClientKey) keep
+// testConfigDeviceKey.
+func testConfigSigningKey(label string) *bridge.SigningSeamKey {
+	seed := sha256.Sum256([]byte("config test key " + label))
+	return testConfigSigningKeyOfSeed(seed[:])
+}
+
+// The seam key of a signing key the fixtures still hold as an ed25519.PrivateKey; byte-identical to signing with key.
+func testConfigSigningKeyOf(key ed25519.PrivateKey) *bridge.SigningSeamKey {
+	return testConfigSigningKeyOfSeed(key.Seed())
+}
+
+// The deterministic seam key of a fixture's seed. A seed of another length is the fixture's mistake.
+func testConfigSigningKeyOfSeed(seed []byte) *bridge.SigningSeamKey {
+	return testSigningKeyFromSeed(seed)
+}
+
+// The identity key's seam key.
+func (self testConfigDevice) signingKey() *bridge.SigningSeamKey {
+	return testConfigSigningKeyOf(self.key)
+}
+
 // The identity key.
 func (self testConfigDevice) publicKey() []byte {
-	return self.key.Public().(ed25519.PublicKey)
+	return self.signingKey().PublicKey()
 }
 
 // A rows source over what the test published, whose head check records what it was given and answers each head's
@@ -170,8 +199,8 @@ func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLog
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityPublicKey: self.owner.publicKey(),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
 		}},
@@ -199,8 +228,11 @@ func (self *testConfigNet) sign(signer testConfigDevice, signedType bridge.Signe
 	signed := &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: ed25519.Sign(signer.key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: signer.signingKey().Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
+	}
+	if SignedCarriesSignerKey(signedType) {
+		signed.PublicKey = bytes.Clone(testIdentityPublicKey(signer.key))
 	}
 	return testConfigMarshal(self.t, signed)
 }
@@ -363,7 +395,7 @@ func (self *testConfigNet) admission(device testConfigDevice, tagIds []Id, ephem
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
 		IdentityPublicKey: device.publicKey(),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		Ephemeral:         ephemeral,
 		NotAfter:          notAfter,
 		Capabilities:      capabilities,
@@ -455,6 +487,99 @@ func TestConfigStateAtGenesisHasItsOwnerAsTheOneWriter(t *testing.T) {
 	}
 	if genesisState.Base() != nil || genesisState.RetentionPoint() != 0 {
 		t.Error("S(0) stands on no base")
+	}
+}
+
+// A first-use anchor comes only from a Genesis whose envelope names the identity signer the body names.
+func TestConfigGenesisRequiresItsOwnerAsIdentitySigner(t *testing.T) {
+	net := newTestConfigNet(t)
+	if log, err := NewConfigLog(testConfigLogSettings(), net.signedGenesis); err != nil || log == nil {
+		t.Fatalf("the owner's Genesis: %v", err)
+	}
+	for _, test := range []struct {
+		name     string
+		signerId []byte
+		keyId    []byte
+	}{
+		{name: "missing signer id"},
+		{name: "another signer id", signerId: testConfigId("another genesis signer").Bytes()},
+		{name: "a key id", signerId: net.owner.sidecarId.Bytes(), keyId: make([]byte, bridge.SigningKeyHashSize)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var signed bridge.Signed
+			if err := proto.Unmarshal(net.signedGenesis, &signed); err != nil {
+				t.Fatal(err)
+			}
+			signed.SignerId = test.signerId
+			signed.KeyId = test.keyId
+			encoded := testConfigMarshal(t, &signed)
+			if log, err := NewConfigLog(testConfigLogSettings(), encoded); !errors.Is(err, ErrConfigEntryMalformed) || log != nil {
+				t.Fatalf("first use with the changed Genesis envelope returned a log %t and error %v", log != nil, err)
+			}
+		})
+	}
+}
+
+// Fold loading and live verification both require the explicit algorithm on a hash-bearing admission.
+func TestConfigIdentityRowsRequireTheirAlgorithm(t *testing.T) {
+	net := newTestConfigNet(t)
+	device := net.device("identity algorithm device", net.ownerMemberId)
+	net.admitDevice(net.owner, device, 0)
+	kind := bridge.SignedType_SIGNED_REPO_CREATE
+	purpose := bridge.SignedPurposeAcl
+	var signed bridge.Signed
+	body := &protocol.RepoCreate{
+		Header: net.header(),
+		RepoId: testConfigId("identity algorithm repo").Bytes(),
+		Kind:   protocol.RepoKind_REPO_KIND_GENERAL,
+	}
+	if err := proto.Unmarshal(net.sign(device, kind, body), &signed); err != nil {
+		t.Fatal(err)
+	}
+	for _, alg := range []string{configIdentityAlgDouble, "", "ed25519"} {
+		want := alg == configIdentityAlgDouble
+		rows := net.log.State().Rows()
+		var deviceRow *bridge.SidecarRow
+		for _, row := range rows.GetSidecars() {
+			if bytes.Equal(row.GetSidecarId(), device.sidecarId.Bytes()) {
+				row.IdentityAlg = alg
+				deviceRow = row
+				break
+			}
+		}
+		if deviceRow == nil {
+			t.Fatal("the admitted device has no row")
+		}
+		folded := *net.log.State()
+		if err := configLoadRows(&folded, rows); (err == nil) != want {
+			t.Errorf("folded row with algorithm %q: %v", alg, err)
+		}
+		live := *net.log.State()
+		live.sidecars = map[Id]*bridge.SidecarRow{device.sidecarId: deviceRow}
+		signer, err := live.verifySigner(&signed, purpose, kind, net.timeMs)
+		if want {
+			if err != nil || signer.SidecarId != device.sidecarId {
+				t.Errorf("live signer with algorithm %q: %v, %v", alg, signer, err)
+			}
+		} else if !errors.Is(err, ErrConfigSigner) {
+			t.Errorf("live signer with algorithm %q: %v", alg, err)
+		}
+	}
+}
+
+// A hashless Genesis owner's row still resolves its key from the validated Genesis.
+func TestConfigIdentityHashlessGenesisOwnerUsesGenesisKey(t *testing.T) {
+	net := newTestConfigNet(t)
+	rows := net.log.State().Rows()
+	ownerRow := rows.GetSidecars()[0]
+	ownerRow.IdentityKeySha256 = nil
+	ownerRow.IdentityAlg = ""
+	folded := *net.log.State()
+	if err := configLoadRows(&folded, rows); err != nil {
+		t.Fatal(err)
+	}
+	if got := folded.IdentityKey(net.owner.sidecarId); !bytes.Equal(got, net.owner.publicKey()) {
+		t.Fatal("the hashless Genesis owner row lost its key")
 	}
 }
 
@@ -594,5 +719,46 @@ func (self *testConfigNet) withTagOwner(tagId Id, member Id) {
 	verdict := self.pushBase(self.owner, rows, self.n, configVersion, state.threshold)
 	if !verdict.Accepted() {
 		self.t.Fatal(verdict.Refusal)
+	}
+}
+
+// Base loading already owns the policy rows. A snapshot must end that
+// ownership for each kind, including a row the builder wrote just before it.
+func TestConfigProjectionRowOwnershipAcrossSnapshots(t *testing.T) {
+	net := newTestConfigNet(t)
+	rows := net.log.State().Rows()
+	delegationId := make([]byte, configDelegationIdByteCount)
+	keyId := []byte("key")
+	rows.Delegations = []*bridge.DelegationRow{{DelegationId: delegationId}}
+	rows.RegisteredKeys = []*bridge.KeyRow{{KeyId: keyId}}
+	next, err := net.log.stateFromProjection(net.statesAt[0], net.log.keptEntry(1), net.log.State().Base(), rows, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberId, sidecarId := net.ownerMemberId, net.owner.sidecarId
+	if next.memberForWrite(memberId) != rows.Members[0] || next.sidecarForWrite(sidecarId) != rows.Sidecars[0] ||
+		next.delegationForWrite(delegationId) != rows.Delegations[0] || next.keyForWrite(keyId) != rows.RegisteredKeys[0] {
+		t.Fatal("a fresh base copied its own rows")
+	}
+	if len(next.membersCopied.ids)+len(next.sidecarsCopied.ids)+len(next.delegationsCopied.ids)+len(next.keysCopied.ids) != 0 {
+		t.Fatal("a fresh base indexed the same rows twice")
+	}
+	for range 2 {
+		snapshot := next.snapshot()
+		if next.membersCopied.any() || next.sidecarsCopied.any() || next.delegationsCopied.any() || next.keysCopied.any() {
+			t.Fatal("a snapshot left rows writable")
+		}
+		member := next.memberForWrite(memberId)
+		sidecar := next.sidecarForWrite(sidecarId)
+		delegation := next.delegationForWrite(delegationId)
+		key := next.keyForWrite(keyId)
+		if member == snapshot.Member(memberId) || sidecar == snapshot.SidecarRow(sidecarId) ||
+			delegation == snapshot.Delegation(delegationId) || key == snapshot.RegisteredKey(keyId) {
+			t.Fatal("the first write shared a row with the snapshot")
+		}
+		if member != next.memberForWrite(memberId) || sidecar != next.sidecarForWrite(sidecarId) ||
+			delegation != next.delegationForWrite(delegationId) || key != next.keyForWrite(keyId) {
+			t.Fatal("a second write copied a row twice")
+		}
 	}
 }

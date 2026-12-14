@@ -79,6 +79,9 @@ type Bridge struct {
 	// when runReach returns
 	reach     *bridgeReach
 	reachDone chan struct{}
+	// ur tun's writer for the listeners rule's delivered flows, nil for none (bridge_listeners.go); swapped under
+	// operationLock
+	deliverer atomic.Pointer[bridgeDelivererBox]
 
 	// the next time a row's meaning changes, zero for none; run waits on it
 	deadline *connect.MonitorValue[time.Time]
@@ -92,6 +95,10 @@ type Bridge struct {
 	operationLock sync.Mutex
 	// Revoke's narrowing, each held until a state at or past its position; under operationLock
 	revocations []PostureOverlayEntry
+	// Temporary reach restrictions are visible to packets before a pending posture write finishes.
+	localReach atomic.Pointer[bridgeLocalReach]
+	// The reach restriction last incorporated in the compiled hook and DNS zone, under operationLock.
+	adoptedLocalReach *bridgeLocalReach
 	// when the hook's state was last published; under operationLock
 	publishedAt time.Time
 	// under operationLock: this device's local addresses, nil while unknown (SetLocalAddresses); each link entry's
@@ -129,7 +136,7 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 	if err != nil {
 		return nil, err
 	}
-	posture, decision := NewPosture(store, settings.PostureSettings)
+	posture, decision := newPosture(store, settings.PostureSettings, settings)
 	cancelCtx, cancel := context.WithCancel(ctx)
 	reject := NewBridgeRejectClient(nil, settings)
 	self := &Bridge{
@@ -159,6 +166,8 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 	self.policy.SetShareRatchet(posture)
 	self.zoneView = &bridgeZoneView{bridge: self}
 	self.resolver = NewBridgeResolverClient(cancelCtx, self.zone.Load, nil, settings)
+	self.resolver.zoneAnswer = self.localZoneAnswer
+	self.resolver.zoneReach = self.zoneReach
 	self.resolver.discovery = self.discovery.Load
 	self.translate = &bridgeTranslateClient{bridge: self}
 	self.hook = &bridgeEgressHook{BridgeEgressPolicy: self.policy, bridge: self}
@@ -340,6 +349,9 @@ func (self *Bridge) Status() BridgeStatus {
 	if self.decision.State == PosturePending {
 		status.Waits = append(status.Waits, BridgeWait{Kind: BridgeWaitState, Count: 1})
 	}
+	if listed := self.policy.listed.Load(); listed != nil {
+		status.ListedGeneration = listed.generation
+	}
 	rules := self.rules
 	if rules == nil {
 		return status
@@ -356,6 +368,7 @@ func (self *Bridge) Status() BridgeStatus {
 	}
 	status.EntryCount = len(rules.GetEntries())
 	status.MapCount = len(rules.GetMaps())
+	status.Maps = bridgeMapStatuses(rules.GetMaps())
 	status.ServedCount = len(rules.GetServed())
 	status.SubjectCount = len(rules.GetSubjects())
 	return status
@@ -430,7 +443,7 @@ func scanBridgeRulesTimes(rules *bridge.BridgeRules, now time.Time, settings *Br
 		drains(served.GetDrainingSince(), served.GetDrainUntil())
 	}
 	reachExpires := func(subject *bridge.BridgeRuleSubject) {
-		for _, rows := range [][]*bridge.BridgeRuleReach{subject.GetDial(), subject.GetRoute(), subject.GetExit()} {
+		for _, rows := range [][]*bridge.BridgeRuleReach{subject.GetDial(), subject.GetRoute(), subject.GetExit(), subject.GetListener()} {
 			for _, reach := range rows {
 				expires(reach.GetExpires())
 			}

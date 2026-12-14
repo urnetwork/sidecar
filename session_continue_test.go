@@ -14,7 +14,6 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -154,7 +153,7 @@ func (self *testRecordDevice) openOver(runs sidecar.RecordRunView) *sidecar.Side
 	self.t.Helper()
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
-		IdentityPublicKey: self.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(self.key),
 		Store:             self.store,
 		Sign:              self.sign,
 		Spool:             self.spool,
@@ -251,7 +250,7 @@ func (self *testSessionHost) Foreground() bool           { return true }
 // Prompts agent and waits for its run to settle.
 func (self *testSessionHarnessHost) prompt(agent sidecar.HarnessAgent, text string) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(self.t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(self.t.Context(), sidecar.ScaledForTest(60*time.Second))
 	defer cancel()
 	if err := agent.Prompt(ctx, text, nil); err != nil {
 		self.t.Fatal(err)

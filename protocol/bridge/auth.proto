@@ -81,6 +81,20 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
                                           //   folded_through, in position order (the replay row)
   repeated IndexerRow indexers = 10;      // each IndexerSet designation that holds, by (sidecar_id, scope)
                                           //   (question team-m2-07-indexer-rows)
+  repeated TagClaimRow tag_claims = 11;   // each tag:enclave-<id> an admission claimed (DESIGN-COMPUTE §11.4, D-ENC-11),
+                                          //   by tag id, which no network holds before the enclaves feature
+                                          //   (question enc-m14-01-enclave-tag-atoms)
+}
+
+// The claim of one enclave's tag, tag:enclave-<id>, by the first admission under it (DESIGN-COMPUTE §11.4, D-ENC-11;
+// ENC-M14-03), kept for the network's life, so a reader holding only rows refuses a later admission under it by anyone
+// else, whatever became of the admission that claimed it.
+message TagClaimRow {
+  bytes tag_id = 1;                      // the enclave tag's 16-byte atom
+  bytes member_id = 2;                   // an agents' enclave's sponsor; empty when admins is set
+  bool admins = 3;                       // the network's indexer enclave's: its Owners and Admins, any of whom admits
+  bytes sidecar_id = 4;                  // the admission that claimed it
+  uint64 at = 5;                         // that admission's entry
 }
 
 // A Team scope's public label and exactly one owner (§7.9, §13.8).
@@ -117,6 +131,11 @@ enum ProposalKind {
   reserved 3, 4;                         // the restored kinds, removed before the format froze (QD-1034): a cascade's
                                          //   void of a recovery binding leaves no binding, and a row of either is
                                          //   refused
+
+  // An agents' enclave's bit-3 SidecarAdmit proposed by a config_signer device of the member it names: completes on
+  // one cosign by an Owner's, Admin's or IT admin's device, the enclave rule then judging both signatures, never a k
+  // of n; under the enclaves feature alone (DESIGN-COMPUTE §11.4; QD-1533).
+  PROPOSAL_KIND_ENCLAVE = 5;
 }
 
 message ProjectionSettings {
@@ -158,6 +177,11 @@ message IndexerRow {
   bytes  nonce = 6;                      // the IndexerSet header's 16-byte nonce, copied at the fold
   bool   store = 7;                      // IndexerSet.store, so a rows-only reader knows the store indexer
                                          // (Indexers; owner decision 816)
+  // DESIGN-COMPUTE §11.10 (ENC-M14-03; its numbers QD-1551's): a designation naming an enclave, its sidecar_id empty,
+  // and the time_ms of the entry it took effect at, from which a Team's reception counts; both empty or 0 on every
+  // other row
+  bytes  enclave_id = 8;
+  int64  time_ms = 9;
 }
 
 // Kept for the membership's life.
@@ -176,7 +200,7 @@ message RecoveryBindingRow {
   RecoveryRebindReason reason = 4;      // unspecified: a RecoveryBind, which carries none
 }
 
-// The fields §7.9 lists, then the admission's identity key, member or keyed tag ids and ephemeral flag,
+// The fields §7.9 lists, then the hash of the admission's identity key, member or keyed tag ids and ephemeral flag,
 // which api-7 shows and protos-bridge-row-fields #1 numbers, so a reader holding only rows knows what
 // each admission names.
 message SidecarRow {
@@ -195,8 +219,10 @@ message SidecarRow {
   bytes  delegation_id = 13;
   uint64 live_since = 14;                // the config leaf rank (leaves)
   int64  not_after = 15;                 // ms since the epoch: a revoked row stays a tombstone until it
-  bytes  identity_public_key = 16;       // the SidecarAdmit's, or for the first device the Genesis's
-  string identity_alg = 17;              // ed25519 in v0
+  bytes  identity_key_sha256 = 16;       // bridge.SigningKeyHash of the key: its SidecarAdmit's, or for the first device
+                                         //   the Genesis's; the whole key is the admission's and keys/<hex hash>'s
+                                         //   (D-TEAM-44, owner decision 821)
+  string identity_alg = 17;              // "mldsa65-ed25519", the one value
   bytes  member_id = 18;                 // an untagged admission's member; or tag_ids
   repeated bytes tag_ids = 19;           // a tagged admission's keyed tag ids, 16 B each
   bool   ephemeral = 20;
@@ -210,7 +236,7 @@ message SidecarRow {
                                                  //   which no entry admitted (QD-646)
 }
 
-// The fields §7.9 lists, then the Delegation's signing and reader public keys and max_admits, which api-7
+// The fields §7.9 lists, then the Delegation's signing key's hash, reader public key and max_admits, which api-7
 // shows and protos-bridge-row-fields #2 numbers.
 message DelegationRow {
   bytes  delegation_id = 1;
@@ -221,7 +247,8 @@ message DelegationRow {
   uint64 key_dropped_at = 6;             // §10.5
   uint64 ended_at = 7;
   uint32 admissions = 8;                 // those it has made, counted in log order for its life
-  bytes  pubkey = 9;                     // the Ed25519 key that signs its SidecarAdmits
+  bytes  pubkey_sha256 = 9;              // bridge.SigningKeyHash of the key that signs its SidecarAdmits; the whole
+                                         //   key is the Delegation's, found by delegation_id (QD-1729)
   bytes  reader_xwing_public_key = 10;   // §10.5; empty on a forwarding Delegation's row, its digest in 16
   uint32 max_admits = 11;
   // A forwarding Delegation's row (D-TEAM-33, owner decision 197; DESIGN-DETAILS 4.2.2): tag_atoms empty,
@@ -298,13 +325,19 @@ enum KeyAlg {
   KEY_ALG_UNSPECIFIED = 0;
   KEY_ALG_WEBAUTHN_ES256 = 1;        // webauthn-es256
   KEY_ALG_ECDSA_P256_SHA256 = 2;     // ecdsa-p256-sha256
-  KEY_ALG_SSH_ED25519 = 3;           // ssh-ed25519
+  KEY_ALG_SSH_ED25519 = 3;           // ssh-ed25519, resting on a 256-bit curve (§2.6)
+  KEY_ALG_SSH_RSA = 4;               // ssh-rsa of 3,072 bits or more (owner decision 821): sshsig evidence alone
+  KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // OpenSSH's ML-DSA-44 with Ed25519 composite (owner decision 821): sshsig
+                                     // evidence alone
 }
 
 enum KeyPurpose {
   KEY_PURPOSE_UNSPECIFIED = 0;
   KEY_PURPOSE_PRESENCE = 1;
   KEY_PURPOSE_SSHSIG = 2;
+  KEY_PURPOSE_SSH = 3;               // DESIGN-COMPUTE §12.5, §11.7 step 8 (compute-plan-enc-readings (1), QD-1243): a
+                                     // sidecar's own ssh-ed25519 key, registered by that sidecar, under the enclaves
+                                     // feature
 }
 
 enum RecoveryRebindReason {
@@ -376,14 +409,14 @@ message SidecarIdentityBinding {
   bytes client_id = 3;
   int64 generation = 4;                // 1 for a sidecar_id's first binding, then the newest plus one
   bytes client_public_key = 5;         // the ClientKey, Ed25519, 32 B
-  bytes identity_public_key = 6;       // the identity key, Ed25519, 32 B
+  bytes identity_public_key = 6;       // the identity key, the double key, 1,984 B (§6.9)
   int64 issued_at_ms = 7;
 }
 
 // What Hello.binding and POST /sidecar/bind carry, and what §5.15's signatures column stores verbatim, since the
-// table's other columns cannot rebuild it. Each signature is Ed25519 over §6.9's signed bytes of body as received,
-// type SIGNED_SIDECAR_BINDING: purpose binding-client by the ClientKey, binding-identity by the identity key.
-// Verifiers check body as received, never a re-marshal.
+// table's other columns cannot rebuild it. Each signature is over §6.9's signed bytes of body as received, type
+// SIGNED_SIDECAR_BINDING: purpose binding-client by the ClientKey, Ed25519, and binding-identity by the identity key,
+// the double signature (owner decision 821). Verifiers check body as received, never a re-marshal.
 message SignedSidecarIdentityBinding {
   bytes body = 1;                      // SidecarIdentityBinding
   bytes client_signature = 2;

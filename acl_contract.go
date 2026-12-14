@@ -574,6 +574,13 @@ func (self *AclState) contractReach(source *AclSubject, destination *AclSubject,
 	if rule := self.findSubjectRule(&sourceResolved, &destinationResolved, nowMs, actions, accept, true); rule != nil {
 		return aclAllowRule(rule)
 	}
+	// a listener grant reaches a host whose hook enforces it (DESIGN-COMPUTE §26.7), never a legacy client, which
+	// holds no listed set
+	if !legacyDestination {
+		if rule := self.listenerRuleReaching(&sourceResolved, &destinationResolved, nowMs); rule != nil {
+			return aclAllowRule(rule)
+		}
+	}
 	return aclDeny(AclReasonNoGrant)
 }
 

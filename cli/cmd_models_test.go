@@ -16,6 +16,36 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// Model RPCs and the daemon lifecycle use the same instance's pull coordinator.
+func TestUrDaemonModelMethodsShareInstancePulls(t *testing.T) {
+	pulls := sidecar.NewInferPulls(t.Context(), func(ctx context.Context, _ string, _ func(*sidecar.InferPullProgress)) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil)
+	local := &urLocalInference{pulls: pulls}
+	t.Cleanup(local.closePulls)
+	network := &urDaemonNetwork{localInference: local}
+	methods := urModelsMethods(network)
+	i := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool {
+		return method.Name == sidecar.DaemonMethodModelsPull
+	})
+	if i < 0 {
+		t.Fatal("models.pull is missing")
+	}
+	reply, err := methods[i].Handler(t.Context(), &sidecar.DaemonCall{
+		Params:  json.RawMessage(`{"name":"synthetic-model"}`),
+		Sidecar: &sidecar.Sidecar{},
+	})
+	status, ok := reply.(*sidecar.DaemonModelsPullReply)
+	if err != nil || !ok || status == nil || status.State != sidecar.InferPullRunning || !local.pulling() {
+		t.Fatalf("models.pull answered %+v, %v, pulling=%v", reply, err, local.pulling())
+	}
+	local.closePulls()
+	if local.pulling() {
+		t.Fatal("pull survived closing the instance coordinator")
+	}
+}
+
 // Stand-ins of the daemon's model methods: what each was sent, and what each answers in turn.
 type testUrModelsStand struct {
 	stateLock sync.Mutex
@@ -310,6 +340,50 @@ func TestUrModelsSetNeedsTty(t *testing.T) {
 	// a set that names nothing is refused before anything is asked
 	if code := cli.main(context.Background(), []string{"ur", "models", "set"}); code == urExitOk {
 		t.Error("an empty set succeeded")
+	}
+}
+
+// --mcp-mail (QD-1658) is on or off, shown from what the key acts as to what it would be, and sent as a boolean; any
+// other word is refused before anything is asked; and the settings name it.
+func TestUrModelsSetMcpMail(t *testing.T) {
+	stand := &testUrModelsStand{replies: map[string][]any{
+		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{SignInMail: "withhold", McpMail: true}},
+		sidecar.DaemonMethodModelsSet:      {&sidecar.InferModelsSettings{SignInMail: "withhold"}},
+	}}
+	cli, output, tty := testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--mcp-mail=off"}); code != urExitOk {
+		t.Fatalf("a confirmed set: %d %s", code, output.stderr)
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, "mcp_mail: on -> off") {
+		t.Errorf("the change shown on /dev/tty: %q", shown)
+	}
+	calls, confirmed, params := stand.recorded()
+	last := len(calls) - 1
+	set := &sidecar.DaemonModelsSetParams{}
+	if calls[last] != sidecar.DaemonMethodModelsSet || !confirmed[last] || json.Unmarshal(params[last], set) != nil ||
+		set.McpMail == nil || *set.McpMail || !strings.Contains(string(params[last]), `"mcp_mail":false`) {
+		t.Errorf("sent %s %v %s", calls[last], confirmed[last], params[last])
+	}
+	count := len(calls)
+	cli, output, _ = testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--mcp-mail=maybe"}); code == urExitOk ||
+		!strings.Contains(output.stderr.String(), "--mcp-mail is on or off") {
+		t.Errorf("a word not on or off: %d %s", code, output.stderr)
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != count {
+		t.Error("a refused word reached the daemon")
+	}
+	for _, c := range []struct {
+		settings *sidecar.InferModelsSettings
+		want     string
+	}{
+		{settings: &sidecar.InferModelsSettings{McpMail: true}, want: "mcp_mail: on\n"},
+		{settings: &sidecar.InferModelsSettings{}, want: "mcp_mail: off\n"},
+	} {
+		lines := strings.Join(urModelsSettingsLines(c.settings), "\n") + "\n"
+		if !strings.Contains(lines, c.want) {
+			t.Errorf("no %q in %s", c.want, lines)
+		}
 	}
 }
 

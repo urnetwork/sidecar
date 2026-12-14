@@ -99,7 +99,9 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	}
 	// its pages end with the call; the cursor stays, so its hits' ids open until it idles out
 	defer self.cursors.finish(session, cursor)
-	hits, progress, done, err := searchCollect(ctx, stream, self.clock, settings.AgentsHitCount, request.Wait, nil)
+	// the open's own wait for a sync comes out of the call's
+	wait := max(0, request.Wait-self.clock.Now().Sub(now))
+	hits, progress, done, err := searchCollect(ctx, stream, self.clock, settings.AgentsHitCount, wait, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -2,8 +2,11 @@
 
 // A person's own definition (DESIGN-COMPUTE §25.4, Q-CONN-2 as CO-41 answers it; CONN-M13-03): read from the issuer's
 // OIDC discovery, else RFC 8414's metadata, through a service egress session to a test HTTPS server; refused for an
-// issuer that is not https or offers no S256 PKCE; its rules the defaults alone; strict without grace until a refresh
-// answers without a new refresh token, which makes it none.
+// issuer that is not https, offers no S256 PKCE, or is no OpenID provider, RFC 8414's metadata listing no openid
+// (QD-1584); its rules the defaults alone; strict without grace until a refresh answers without a new refresh token,
+// which makes it none. And its sign-in on computetest.FakeOauthIssuer (newTestConnect's world): by RFC 8414's metadata
+// alone, a connection of the (iss, sub) its ID token names; an issuer that is no OpenID provider refused before the
+// browser; and one that only claims to be, at its sign-in.
 
 package sidecar_test
 
@@ -17,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
 // A discovery document's JSON from its members.
@@ -57,7 +61,7 @@ func TestServiceDefinitionDiscoverOwn(t *testing.T) {
 		"authorization_endpoint":           "https://issuer.service.example/realms/home/authorize",
 		"token_endpoint":                   "https://tokens.service.example/realms/home/token",
 		"code_challenge_methods_supported": []string{"S256"},
-		"scopes_supported":                 []string{"files.read", "files.write"},
+		"scopes_supported":                 []string{"files.read", "openid", "files.write"},
 		"grant_types_supported":            []string{"authorization_code", "refresh_token"},
 	}))
 	definition, err := sidecar.ServiceDefinitionDiscover(context.Background(), &sidecar.ServiceDefinitionDiscoverArgs{
@@ -77,8 +81,12 @@ func TestServiceDefinitionDiscoverOwn(t *testing.T) {
 		definition.Revocation.Kind != sidecar.ServiceRevocationNone || definition.Offline.Kind != sidecar.ServiceOfflineImplicit {
 		t.Errorf("the person's own definition %+v", definition)
 	}
-	if !slices.Equal(definition.Hosts, []string{"issuer.service.example", "tokens.service.example"}) || slices.Contains(definition.Identity.Scopes, "openid") {
+	if !slices.Equal(definition.Hosts, []string{"issuer.service.example", "tokens.service.example"}) ||
+		!slices.Equal(definition.Identity.Scopes, []string{"openid"}) || definition.Identity.Claim != "sub" {
 		t.Errorf("hosts %v, identity %+v", definition.Hosts, definition.Identity)
+	}
+	if scopes, err := definition.Scopes([]string{"access"}); err != nil || !slices.Equal(scopes, []string{"openid", "files.read", "files.write"}) {
+		t.Errorf("a sign-in asks %v, %v", scopes, err)
 	}
 	if definition.ApiHosts.Default != "files.service.example" || len(definition.Features) != 1 || !slices.Equal(definition.Features[0].Scopes, []string{"files.read", "files.write"}) {
 		t.Errorf("API hosts %+v, features %+v", definition.ApiHosts, definition.Features)
@@ -180,6 +188,253 @@ func TestServiceDefinitionDiscoverOwn(t *testing.T) {
 		if c.issuer == "http://plain.service.example" && len(refusing.server.taken()) != 0 {
 			t.Errorf("%s: fetched", name)
 		}
+	}
+}
+
+// RFC 8414's metadata may be any OAuth server's, and a person's own issuer must be an OpenID provider (QD-1584): one whose
+// scopes_supported does not list openid, whatever else it lists and whatever scopes the person typed, is refused once its
+// two documents are read, saying so and naming no value; a scope is compared as RFC 6749 section 3.3 has it, case and all.
+func TestServiceDefinitionDiscoverOpenIdRequired(t *testing.T) {
+	const issuer = "https://forge.service.example"
+	refusals := map[string]any{
+		"no scopes_supported":     nil,
+		"an empty list":           []string{},
+		"other scopes":            []string{"files.read", "files.write", "offline_access"},
+		"openid in another case":  []string{"OpenID", "OPENID"},
+		"scopes that hold openid": []string{"openid.profile", "https://forge.service.example/openid", "openid email"},
+	}
+	for name, scopes := range refusals {
+		world := newTestServiceWorld(t)
+		members := map[string]any{
+			"issuer":                           issuer,
+			"authorization_endpoint":           issuer + "/authorize",
+			"token_endpoint":                   issuer + "/token",
+			"userinfo_endpoint":                issuer + "/userinfo",
+			"code_challenge_methods_supported": []string{"S256"},
+		}
+		if scopes != nil {
+			members["scopes_supported"] = scopes
+		}
+		world.server.answer("/.well-known/openid-configuration", http.StatusNotFound, "")
+		world.server.answer("/.well-known/oauth-authorization-server", http.StatusOK, testServiceDiscoveryDocument(t, members))
+		definition, err := sidecar.ServiceDefinitionDiscover(context.Background(), &sidecar.ServiceDefinitionDiscoverArgs{
+			Issuer:   issuer,
+			ClientId: "own-client",
+			ApiHosts: []string{"api.service.example"},
+			Scopes:   []string{"openid", "files.read"},
+			Fetch:    testServiceDiscoveryFetch(t, world, "forge.service.example"),
+		})
+		if definition != nil || !errors.Is(err, sidecar.ErrServiceDefinition) {
+			t.Errorf("%s: discovered %+v, %v", name, definition, err)
+			continue
+		}
+		if text := err.Error(); !strings.Contains(text, "must be an OpenID provider") || strings.Contains(text, "forge.service.example") || strings.Contains(text, "files.read") {
+			t.Errorf("%s: the refusal says %q", name, text)
+		}
+		taken := []string{}
+		for _, request := range world.server.taken() {
+			taken = append(taken, request.path)
+		}
+		if !slices.Equal(taken, []string{"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"}) {
+			t.Errorf("%s: the issuer was asked %v, want its two documents alone", name, taken)
+		}
+	}
+}
+
+// An OIDC issuer is unchanged by QD-1584: OIDC's discovery is an OpenID provider's whatever scopes it advertises (OpenID
+// Connect Discovery 1.0 section 3 only recommends the list), so its definition asks openid with openid listed, left out or
+// with no list at all. And RFC 8414's metadata, openid listed, gives the very definition OIDC's discovery would.
+func TestServiceDefinitionDiscoverOidcUnchanged(t *testing.T) {
+	const issuer = "https://sso.service.example"
+	const oidcPath = "/.well-known/openid-configuration"
+	const rfc8414Path = "/.well-known/oauth-authorization-server"
+	discover := func(path string, scopes []string) string {
+		t.Helper()
+		world := newTestServiceWorld(t)
+		members := map[string]any{
+			"issuer":                           issuer,
+			"authorization_endpoint":           issuer + "/authorize",
+			"token_endpoint":                   issuer + "/token",
+			"revocation_endpoint":              issuer + "/revoke",
+			"code_challenge_methods_supported": []string{"S256"},
+		}
+		if scopes != nil {
+			members["scopes_supported"] = scopes
+		}
+		world.server.answer(oidcPath, http.StatusNotFound, "")
+		world.server.answer(path, http.StatusOK, testServiceDiscoveryDocument(t, members))
+		definition, err := sidecar.ServiceDefinitionDiscover(context.Background(), &sidecar.ServiceDefinitionDiscoverArgs{
+			Issuer:   issuer,
+			ClientId: "own-client",
+			ApiHosts: []string{"api.service.example"},
+			Scopes:   []string{"notes"},
+			Fetch:    testServiceDiscoveryFetch(t, world, "sso.service.example"),
+		})
+		if err != nil {
+			t.Fatalf("%s with scopes %v: %v", path, scopes, err)
+		}
+		data, err := definition.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(definition.Identity.Scopes, []string{"openid"}) || definition.Identity.Claim != "sub" {
+			t.Errorf("%s with scopes %v: identity %+v", path, scopes, definition.Identity)
+		}
+		return string(data)
+	}
+	want := discover(oidcPath, []string{"openid", "notes"})
+	for _, scopes := range [][]string{nil, {}, {"notes"}} {
+		if got := discover(oidcPath, scopes); got != want {
+			t.Errorf("OIDC's discovery with scopes %v: %s\nwant %s", scopes, got, want)
+		}
+	}
+	if got := discover(rfc8414Path, []string{"openid", "notes"}); got != want {
+		t.Errorf("RFC 8414's metadata: %s\nwant %s", got, want)
+	}
+}
+
+// A person's own definition of issuer, as ur connect --issuer reads it (ServiceDefinitionDiscover), through the world's
+// egress; with metadataAlone the issuer answers the document it publishes at RFC 8414's path and none at OIDC's.
+func (self *testConnect) discoverOwn(issuer *computetest.FakeOauthIssuer, metadataAlone bool) (*sidecar.ServiceDefinition, error) {
+	self.t.Helper()
+	host, _, _ := strings.Cut(strings.TrimPrefix(issuer.Issuer(), "https://"), "/")
+	session, err := self.egress.Session(&sidecar.ServiceEgressSessionArgs{
+		Policy: testServiceAutoPolicy(),
+		Hosts:  []*sidecar.ServiceEgressHost{{Name: host, Port: 443}},
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	defer session.Close()
+	fetch := sidecar.ServiceDiscoveryFetch(session, "", nil)
+	return sidecar.ServiceDefinitionDiscover(testConnectContext(self.t), &sidecar.ServiceDefinitionDiscoverArgs{
+		Issuer:   issuer.Issuer(),
+		ClientId: testConnectOwnClient,
+		ApiHosts: []string{"api.own.example"},
+		Scopes:   []string{"files.read"},
+		Fetch: func(ctx context.Context, documentUrl string) ([]byte, error) {
+			if metadataAlone {
+				switch documentUrl {
+				case issuer.DiscoveryUrl():
+					return nil, sidecar.ErrServiceDiscoveryNotFound
+				case issuer.MetadataUrl():
+					return fetch(ctx, issuer.DiscoveryUrl())
+				}
+			}
+			return fetch(ctx, documentUrl)
+		},
+	})
+}
+
+// An OAuth 2.0 server that is no OpenID provider, beside the world's issuers: RFC 8414's metadata in place of discovery,
+// with members in place of its own where a test gives any, no userinfo and no ID token; the test's user and own client.
+func (self *testConnect) oauthOnlyIssuer(members map[string]any) *computetest.FakeOauthIssuer {
+	self.t.Helper()
+	issuer, err := computetest.NewFakeOauthIssuer(&computetest.FakeOauthIssuerArgs{Mode: computetest.FakeOauthIssuerStrict, Clock: self.world.Clock(),
+		Seed: "conn", Beside: self.google, Host: "forge.oauth.example", OauthOnly: true, Discovery: members})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if err := issuer.AddUser(&computetest.FakeOauthUserArgs{Name: testConnectUser}); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := issuer.AddClient(&computetest.FakeOauthClientArgs{Id: testConnectOwnClient, Platform: computetest.FakeOauthPlatformAny,
+		RedirectUris: []string{"http://127.0.0.1/cb/custom"}}); err != nil {
+		self.t.Fatal(err)
+	}
+	return issuer
+}
+
+// §25.4's fallback stands for an OpenID provider that publishes RFC 8414's metadata alone (QD-1584): the sign-in asks it
+// openid with the flow's nonce, and the record holds the issuer and the subject its ID token names.
+func TestConnectOwnIssuerByRfc8414Metadata(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	definition, err := connect.discoverOwn(connect.strict, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const subject = "the-subject-of-the-id-token"
+	result, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, OwnDefinition: definition, Features: []string{"access"}, Label: "own"},
+		connect.strict, &computetest.FakeOauthConsent{User: testConnectUser, IdTokenClaims: map[string]any{"sub": subject}})
+	if err != nil {
+		t.Fatalf("connecting an OpenID provider by RFC 8414's metadata: %v", err)
+	}
+	authorizations := connect.strict.Authorizations()
+	if len(authorizations) != 1 || !slices.Equal(authorizations[0].Scopes, []string{"openid", "offline_access", "files.read"}) || authorizations[0].Nonce == "" {
+		t.Fatalf("the sign-in asked %+v", authorizations)
+	}
+	stored := connect.world.Connection(result.Entry.RepoId)
+	if stored == nil || stored.Issuer.Iss != connect.strict.Issuer() || stored.Subject != subject || stored.Account.Name != subject {
+		t.Fatalf("the record names %+v", stored)
+	}
+	if len(stored.Tokens) != 1 || stored.Tokens[0].Generation != 1 || !stored.Feature("access").On {
+		t.Fatalf("the record's token and feature: %+v", stored)
+	}
+	// the account came from the ID token alone: no access token was presented, at userinfo or anywhere else
+	for _, presentation := range connect.strict.Presentations() {
+		if presentation.Kind != computetest.FakeOauthCode {
+			t.Fatalf("the sign-in presented %+v", presentation)
+		}
+	}
+}
+
+// An issuer that is no OpenID provider is refused at discovery (QD-1584): its two documents are asked for and nothing
+// more, so there is no browser, no code and nothing saved.
+func TestConnectOwnIssuerNoOpenIdProviderRefusedAtDiscovery(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	issuer := connect.oauthOnlyIssuer(nil)
+	definition, err := connect.discoverOwn(issuer, false)
+	if definition != nil || !errors.Is(err, sidecar.ErrServiceDefinition) || !strings.Contains(err.Error(), "must be an OpenID provider") {
+		t.Fatalf("an issuer that is no OpenID provider: %+v, %v", definition, err)
+	}
+	asked := []string{}
+	for _, request := range issuer.Requests() {
+		asked = append(asked, request.Method+" https://"+request.Host+request.Path)
+	}
+	if !slices.Equal(asked, []string{"GET " + issuer.DiscoveryUrl(), "GET " + issuer.MetadataUrl()}) {
+		t.Fatalf("the issuer was asked %v, want its two documents alone", asked)
+	}
+	if len(issuer.Authorizations()) != 0 || len(issuer.Presentations()) != 0 {
+		t.Fatalf("a refused issuer took %+v and %+v", issuer.Authorizations(), issuer.Presentations())
+	}
+	if entries, err := desktop.Store.List(testConnectContext(t)); err != nil || len(entries) != 0 {
+		t.Fatalf("a refused issuer saved %d connections: %v", len(entries), err)
+	}
+}
+
+// The second guard (QD-1584): an issuer whose RFC 8414 metadata lists openid and that answers no ID token passes
+// discovery and is refused at its sign-in, before anything is saved or any of its tokens presented.
+func TestConnectOwnIssuerNoIdTokenRefusedAtSignIn(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	issuer := connect.oauthOnlyIssuer(map[string]any{"scopes_supported": []string{"openid", "profile", "offline_access"}})
+	definition, err := connect.discoverOwn(issuer, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(definition.Identity.Scopes, []string{"openid"}) {
+		t.Fatalf("its identity %+v", definition.Identity)
+	}
+	_, err = connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, OwnDefinition: definition, Features: []string{"access"}, Label: "own"},
+		issuer, &computetest.FakeOauthConsent{User: testConnectUser})
+	if !errors.Is(err, sidecar.ErrConnectIdToken) {
+		t.Fatalf("a sign-in with no ID token: %v", err)
+	}
+	if authorizations := issuer.Authorizations(); len(authorizations) != 1 || !slices.Contains(authorizations[0].Scopes, "openid") {
+		t.Fatalf("the sign-in asked %+v", authorizations)
+	}
+	for _, presentation := range issuer.Presentations() {
+		if presentation.Kind != computetest.FakeOauthCode {
+			t.Fatalf("a refused sign-in presented %+v", presentation)
+		}
+	}
+	if entries, err := desktop.Store.List(testConnectContext(t)); err != nil || len(entries) != 0 {
+		t.Fatalf("a sign-in with no ID token saved %d connections: %v", len(entries), err)
+	}
+	if files := connect.world.Files(); len(files) != 0 {
+		t.Fatalf("a sign-in with no ID token wrote %d files", len(files))
 	}
 }
 

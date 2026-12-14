@@ -1,0 +1,23 @@
+// The exit's own addresses (DESIGN-COMPUTE §22.4's Address checks row; QD-1467): under a network's exits, a device's
+// ask of the exit its egress window's bridge link reached for the addresses that exit's host holds and the public
+// address it is reached by, and the exit's answer, which the device's egress refuses for the session's life. Peer to
+// peer over a Required session on the pair's Network contract of class data, never control (§6.11, D-PROTO-18), so no
+// server reads a field here, and only sizes and timing show (§2.8's connect-1 and connect-2). Off the forwarding leg,
+// since nothing of the egress runs in a VPN component (owner decision 197).
+
+syntax = "proto3";
+package urnetwork.sidecar;
+
+option go_package = "github.com/urnetwork/sidecar/protocol";
+
+// sidecar/protocol/exit_addresses.proto (DESIGN-COMPUTE 22.4): EXIT_ADDRESSES 0x1903's body. No field: the exit
+// answers for its own host, to a peer its compile lets exit through it.
+message ExitAddresses {
+}
+
+// EXIT_ADDRESSES_RESULT 0x1904's body. Every address is 4 bytes for IPv4 or 16 for IPv6, most significant octet first;
+// each list stays within ExitAddressesWireSettings, and public_addresses is never empty. No oneof (§6.11's rule).
+message ExitAddressesResult {
+  repeated bytes interface_addresses = 1; // the host's interface addresses, loopback and link-local left out
+  repeated bytes public_addresses = 2;    // the address it is reached by: where api saw its own request come from
+}

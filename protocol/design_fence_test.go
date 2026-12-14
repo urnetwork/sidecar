@@ -1,5 +1,5 @@
 // Every fenced proto block in DESIGN.md, RECORD.md and DESIGN-COMPUTE.md, and what the design writes any other way, read
-// against what this package registers, so a wire that leaves the design fails here. testWireDifferences says exactly what is held. Whatever the
+// against what this package registers, so a wire that leaves the design fails here. testWireReport says exactly what is held. Whatever the
 // package declares beyond the fences is written out in testUnfencedFence, with where the design writes it, which is
 // where a reviewer reads what this repository added to the design's wire, and a field an owner's answer adds to a
 // fenced message before design-records folds it in is in testFenceAdditions, with the question that holds the answer,
@@ -11,6 +11,14 @@
 // RECORD.md writes, adding fields or values to it. Their wire lands with each compute area's task, so what they write
 // and no file declares yet, a whole message or enum or an extension's field or value, is reported as unbuilt rather
 // than as a mismatch; a compute message a file declares is compared whole, as any.
+//
+// During the draft, what this finds of compute's wire is reported and never failed (S-GOV-8, the owner's answer of
+// 2026-12-02, QD-1677): a difference between a declaration and DESIGN-COMPUTE.md's fences or design_unfenced_test.go's
+// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences finds, each goes to t.Log beside a summary.
+// DESIGN.md's and RECORD.md's own fences fail as before, and wire_lock_test.go's freeze of released numbers is not
+// touched. compute-amendments-fold (QD-1483) is the one reconciliation of compute's code and fences; until it lands,
+// testComputeFencesReportOnly (design_fence_report_test.go) holds the mode, and testMarkComputeWire says whose wire a
+// declaration is.
 
 package protocol
 
@@ -126,6 +134,9 @@ type testFenceField struct {
 	repeated bool
 	// a DESIGN-COMPUTE.md fence adds it to a message another document writes, so it is unbuilt until declared
 	extension bool
+	// compute's wire in a declaration that is not (testMarkComputeWire): an extension's field, or one of
+	// design_unfenced_test.go's compute entries, so the draft reports a difference in it rather than failing
+	computeWire bool
 }
 
 // A message as a fence writes it, with the file that fence places it in.
@@ -134,8 +145,13 @@ type testFenceMessage struct {
 	fields          []testFenceField
 	reservedNumbers []int32
 	reservedNames   []string
+	// An implementation track that has yet to declare this exact DESIGN.md message.
+	pendingTrack string
 	// only DESIGN-COMPUTE.md's fences write it, so it is unbuilt until a file declares it
 	compute bool
+	// compute's wire whole (testMarkComputeWire): DESIGN-COMPUTE.md's fences alone write it, or design_unfenced_test.go
+	// holds it for compute, so the draft reports a difference in it rather than failing
+	computeWire bool
 }
 
 // An enum as a fence writes it, with the file that fence places it in.
@@ -148,12 +164,19 @@ type testFenceEnum struct {
 	compute bool
 	// the values a DESIGN-COMPUTE.md fence adds to an enum another document writes, each unbuilt until declared
 	extensionValues map[string]bool
+	// compute's wire whole, as testFenceMessage's
+	computeWire bool
+	// compute's values in an enum that is not: an extension's, or design_unfenced_test.go's compute entries
+	computeValues map[string]bool
 }
 
 // Every declaration the fences write, by name.
 type testFences struct {
 	messages map[string]*testFenceMessage
 	enums    map[string]*testFenceEnum
+	// what reading and joining DESIGN-COMPUTE.md's fences, and marking design_unfenced_test.go's compute entries,
+	// found: compute's, so reported during the draft beside testWireReport's compute differences
+	computeFindings []string
 }
 
 // Reads a `reserved` statement's numbers and names, leaving tokens at the one after its semicolon.
@@ -223,11 +246,15 @@ func testParseFence(t *testing.T, fences *testFences, fence string) {
 			return declarationPaths[name]
 		}
 		return firstPath
+	}, func(finding string) {
+		t.Error(finding)
 	})
 }
 
 // One DESIGN-COMPUTE.md fence's messages and enums, read into fences, each in the file testComputeFencePlacements gives
-// it. Its comments, block comments among them, are no part of its wire.
+// it. Its comments, block comments among them, are no part of its wire. A declaration the placements do not place, and
+// one written twice, is a compute finding (testFences.computeFindings), reported during the draft: the unplaced one is
+// read with no file, so where a file declares it the comparison says so, and the test goes on to DESIGN.md's fences.
 func testParseComputeFence(t *testing.T, fences *testFences, fence string) {
 	var source strings.Builder
 	for line := range strings.SplitSeq(testFenceBlockComment.ReplaceAllString(fence, " "), "\n") {
@@ -237,14 +264,21 @@ func testParseComputeFence(t *testing.T, fences *testFences, fence string) {
 	testParseFenceSource(t, fences, source.String(), func(name string) string {
 		placement, ok := testComputeFencePlacements[name]
 		if !ok {
-			t.Fatalf("a DESIGN-COMPUTE.md fence writes %s, and testComputeFencePlacements does not place it", name)
+			fences.computeFindings = append(fences.computeFindings, fmt.Sprintf(
+				"a DESIGN-COMPUTE.md fence writes %s, and testComputeFencePlacements does not place it", name,
+			))
 		}
 		return placement.path
+	}, func(finding string) {
+		fences.computeFindings = append(fences.computeFindings, "DESIGN-COMPUTE.md: "+finding)
 	})
 }
 
-// A fence's code, its comments gone, read into fences, each declaration in the file pathOf gives it.
-func testParseFenceSource(t *testing.T, fences *testFences, source string, pathOf func(name string) string) {
+// A fence's code, its comments gone, read into fences, each declaration in the file pathOf gives it. A declaration
+// fences already holds goes to twice, and the later one replaces it.
+func testParseFenceSource(
+	t *testing.T, fences *testFences, source string, pathOf func(name string) string, twice func(finding string),
+) {
 	tokens := testFenceToken.FindAllString(source, -1)
 	for len(tokens) > 0 {
 		switch tokens[0] {
@@ -254,7 +288,7 @@ func testParseFenceSource(t *testing.T, fences *testFences, source string, pathO
 		case "message":
 			name := tokens[1]
 			if fences.messages[name] != nil {
-				t.Errorf("message %s is written twice", name)
+				twice(fmt.Sprintf("message %s is written twice", name))
 			}
 			message := &testFenceMessage{path: pathOf(name)}
 			fences.messages[name] = message
@@ -291,7 +325,7 @@ func testParseFenceSource(t *testing.T, fences *testFences, source string, pathO
 		case "enum":
 			name := tokens[1]
 			if fences.enums[name] != nil {
-				t.Errorf("enum %s is written twice", name)
+				twice(fmt.Sprintf("enum %s is written twice", name))
 			}
 			enum := &testFenceEnum{path: pathOf(name), values: map[string]int32{}}
 			fences.enums[name] = enum
@@ -384,7 +418,9 @@ func testParseFencesWith(t *testing.T, fences *testFences, document []byte, pars
 // fences they extend and testFenceReservations' fields and testFenceValueReservations' values leaving theirs. A
 // declaration that later gains a fence is then written twice, which says to take it out of testUnfencedFence, and an
 // added field, number or value the design comes to write, or a reserved one it comes to reserve, fails until its line
-// leaves its list.
+// leaves its list. What reading and joining DESIGN-COMPUTE.md's fences finds, and what marking design_unfenced_test.go's
+// compute entries finds (testMarkComputeWire), is compute's, kept in computeFindings for TestDeclarationsMatchTheirFences
+// to report (S-GOV-8).
 func testReadFences(t *testing.T) *testFences {
 	fences := &testFences{messages: map[string]*testFenceMessage{}, enums: map[string]*testFenceEnum{}}
 	count := testParseFences(t, fences, testReadDesign(t))
@@ -402,10 +438,39 @@ func testReadFences(t *testing.T) *testFences {
 	if computeCount < 7 || len(computeFences.messages) < 15 {
 		t.Fatalf("found %d fences and %d messages in DESIGN-COMPUTE.md, too few to have read it", computeCount, len(computeFences.messages))
 	}
-	for _, finding := range testJoinComputeFences(fences, computeFences, testComputeFencePlacements) {
-		t.Error(finding)
-	}
+	fences.computeFindings = slices.Concat(
+		computeFences.computeFindings, testJoinComputeFences(fences, computeFences, testComputeFencePlacements),
+	)
+	// what design_unfenced_test.go writes itself, a declaration by its name and an addition as Message.member, which
+	// alone testComputeEntryNames may mark
+	ownNames := map[string]bool{}
+	designMessages, designEnums := maps.Clone(fences.messages), maps.Clone(fences.enums)
 	testParseFence(t, fences, testUnfencedFence)
+	for name, message := range fences.messages {
+		if designMessages[name] != message {
+			ownNames[name] = true
+		}
+	}
+	for name, enum := range fences.enums {
+		if designEnums[name] != enum {
+			ownNames[name] = true
+		}
+	}
+	for _, rename := range testFenceRenames {
+		message := fences.messages[rename.message]
+		if message == nil {
+			t.Errorf("%s renames %s by %s, and no fence writes that message", rename.message, rename.from, rename.question)
+			continue
+		}
+		index := slices.IndexFunc(message.fields, func(field testFenceField) bool {
+			return field.name == rename.from && field.number == rename.number
+		})
+		if index < 0 {
+			t.Errorf("the design no longer writes %s.%s at %d: drop its line from testFenceRenames (%s)", rename.message, rename.from, rename.number, rename.question)
+			continue
+		}
+		message.fields[index].name = rename.to
+	}
 	for _, addition := range testFenceAdditions {
 		message := fences.messages[addition.message]
 		if message == nil {
@@ -420,12 +485,19 @@ func testReadFences(t *testing.T) *testFences {
 			continue
 		}
 		message.fields = append(message.fields, addition.field)
+		ownNames[addition.message+"."+addition.field.name] = true
 	}
 	for _, finding := range testApplyReservedAdditions(fences, testFenceReservedAdditions) {
 		t.Error(finding)
 	}
-	for _, finding := range testApplyValueAdditions(fences, testFenceValueAdditions) {
-		t.Error(finding)
+	for _, addition := range testFenceValueAdditions {
+		findings := testApplyValueAdditions(fences, []testFenceValueAddition{addition})
+		for _, finding := range findings {
+			t.Error(finding)
+		}
+		if len(findings) == 0 {
+			ownNames[addition.enum+"."+addition.name] = true
+		}
 	}
 	for _, finding := range testApplyReservations(fences, testFenceReservations) {
 		t.Error(finding)
@@ -433,14 +505,18 @@ func testReadFences(t *testing.T) *testFences {
 	for _, finding := range testApplyValueReservations(fences, testFenceValueReservations) {
 		t.Error(finding)
 	}
+	fences.computeFindings = append(
+		fences.computeFindings, testMarkComputeWire(fences, ownNames, testComputeEntryNames, testComputeProtoFiles)...,
+	)
 	return fences
 }
 
 // Joins compute's declarations to fences. One only DESIGN-COMPUTE.md writes joins whole, marked compute; one its
 // placement marks as extending adds its fields, values and reservations to the fence that writes the rest, each field
-// and value marked an extension. Answers what cannot join: a declaration another document writes that is not marked as
-// extended, an extension of what no other fence writes, one placed in another file than its base, and a field or value
-// the base already writes or reserves, by name or number.
+// and value marked an extension. Either is compute's wire, so marked so (S-GOV-8), and an extended declaration's own
+// fields and values stay its document's. Answers what cannot join: a declaration another document writes that is not
+// marked as extended, an extension of what no other fence writes, one placed in another file than its base, and a
+// field or value the base already writes or reserves, by name or number.
 func testJoinComputeFences(fences *testFences, compute *testFences, placements map[string]testComputeFencePlacement) []string {
 	findings := []string{}
 	for _, name := range slices.Sorted(maps.Keys(compute.messages)) {
@@ -451,6 +527,7 @@ func testJoinComputeFences(fences *testFences, compute *testFences, placements m
 			findings = append(findings, fmt.Sprintf("DESIGN-COMPUTE.md extends message %s, which no other fence writes", name))
 		case base == nil:
 			message.compute = true
+			message.computeWire = true
 			fences.messages[name] = message
 		case !placements[name].extends:
 			findings = append(findings, fmt.Sprintf("message %s is written twice: by DESIGN-COMPUTE.md, and by DESIGN.md or RECORD.md", name))
@@ -466,6 +543,7 @@ func testJoinComputeFences(fences *testFences, compute *testFences, placements m
 					continue
 				}
 				field.extension = true
+				field.computeWire = true
 				base.fields = append(base.fields, field)
 			}
 			base.reservedNumbers = append(base.reservedNumbers, message.reservedNumbers...)
@@ -480,6 +558,7 @@ func testJoinComputeFences(fences *testFences, compute *testFences, placements m
 			findings = append(findings, fmt.Sprintf("DESIGN-COMPUTE.md extends enum %s, which no other fence writes", name))
 		case base == nil:
 			enum.compute = true
+			enum.computeWire = true
 			fences.enums[name] = enum
 		case !placements[name].extends:
 			findings = append(findings, fmt.Sprintf("enum %s is written twice: by DESIGN-COMPUTE.md, and by DESIGN.md or RECORD.md", name))
@@ -488,6 +567,9 @@ func testJoinComputeFences(fences *testFences, compute *testFences, placements m
 		default:
 			if base.extensionValues == nil {
 				base.extensionValues = map[string]bool{}
+			}
+			if base.computeValues == nil {
+				base.computeValues = map[string]bool{}
 			}
 			for _, valueName := range slices.Sorted(maps.Keys(enum.values)) {
 				number := enum.values[valueName]
@@ -501,6 +583,7 @@ func testJoinComputeFences(fences *testFences, compute *testFences, placements m
 				}
 				base.values[valueName] = number
 				base.extensionValues[valueName] = true
+				base.computeValues[valueName] = true
 			}
 			base.reservedNumbers = append(base.reservedNumbers, enum.reservedNumbers...)
 			base.reservedNames = append(base.reservedNames, enum.reservedNames...)
@@ -749,20 +832,39 @@ func testSorted(numbers []int32) []int32 {
 // number; a map field's entry message is the one nesting allowed. A file holds no service, no extension, and no
 // option but go_package, which a release rewrites. Comments, declaration order, imports and JSON names are not
 // compared: none reaches the wire. SignedType's fence is its zero value and a comment, because owners add values with
-// their formats (§6.11), so its values need only be contained, and signed_registry_test.go holds the rest.
+// their formats (§6.11), so its values need only be contained, and signed_registry_test.go holds the rest. These are
+// testWireReport's differences that fail whatever the draft's mode: what DESIGN.md's and RECORD.md's fences, and the
+// rest of design_unfenced_test.go, hold.
 func testWireDifferences(fences *testFences, files *protoregistry.Files) []string {
-	differences, _ := testWireReport(fences, files)
+	differences, _, _ := testWireReport(fences, files)
 	return differences
 }
 
-// testWireDifferences, with what DESIGN-COMPUTE.md writes and no file declares yet apart: a message or enum only its
-// fences write, and a field or value they add to another document's, each unbuilt until the task that adds it lands.
-// A compute message a file declares is compared whole, as any, and so is the rest of an extended one.
-func testWireReport(fences *testFences, files *protoregistry.Files) (differences []string, unbuilt []string) {
-	differences = []string{}
+// testWireDifferences, with compute's wire apart (S-GOV-8): what differs in a declaration, field or value marked
+// compute's (testMarkComputeWire, testJoinComputeFences), and in a file of testComputeProtoFiles what no fence writes
+// and what breaks a file's own rule, goes to computeDifferences, which the draft reports rather than fails. A fence's
+// document decides before its file: a declaration DESIGN.md or RECORD.md fences is theirs wherever it is placed, and
+// an extended one's own fields and values, a field it declares and no fence writes, and its reservations and options
+// stay its document's. What DESIGN-COMPUTE.md writes and no file declares yet is apart again: a message or enum only
+// its fences write, and a field or value they add to another document's, each unbuilt until the task that adds it
+// lands. A compute message a file declares is compared whole, as any, and so is the rest of an extended one.
+func testWireReport(
+	fences *testFences, files *protoregistry.Files,
+) (differences []string, computeDifferences []string, unbuilt []string) {
+	fences, differences = testOwner821WireFences(fences)
+	computeDifferences = []string{}
 	unbuilt = []string{}
-	report := func(format string, arguments ...any) {
-		differences = append(differences, fmt.Sprintf(format, arguments...))
+	// compute says the finding is about compute's wire
+	report := func(compute bool, format string, arguments ...any) {
+		if compute {
+			computeDifferences = append(computeDifferences, fmt.Sprintf(format, arguments...))
+		} else {
+			differences = append(differences, fmt.Sprintf(format, arguments...))
+		}
+	}
+	computeFiles := map[string]bool{}
+	for _, path := range testComputeProtoFiles {
+		computeFiles[path] = true
 	}
 	typeName := func(field protoreflect.FieldDescriptor) string {
 		switch field.Kind() {
@@ -773,16 +875,18 @@ func testWireReport(fences *testFences, files *protoregistry.Files) (differences
 		}
 		return field.Kind().String()
 	}
-	compareReserved := func(name string, numbers []int32, names protoreflect.Names, wantNumbers []int32, wantNames []string) {
+	compareReserved := func(
+		name string, compute bool, numbers []int32, names protoreflect.Names, wantNumbers []int32, wantNames []string,
+	) {
 		if !slices.Equal(testSorted(numbers), testSorted(wantNumbers)) {
-			report("%s reserves %v, and its fence %v", name, numbers, wantNumbers)
+			report(compute, "%s reserves %v, and its fence %v", name, numbers, wantNumbers)
 		}
 		if names.Len() != len(wantNames) {
-			report("%s reserves %d names, and its fence %d", name, names.Len(), len(wantNames))
+			report(compute, "%s reserves %d names, and its fence %d", name, names.Len(), len(wantNames))
 		}
 		for _, wantName := range wantNames {
 			if !names.Has(protoreflect.Name(wantName)) {
-				report("%s does not reserve %s", name, wantName)
+				report(compute, "%s does not reserve %s", name, wantName)
 			}
 		}
 	}
@@ -790,6 +894,7 @@ func testWireReport(fences *testFences, files *protoregistry.Files) (differences
 		fields := message.Fields()
 		written := map[protoreflect.Name]bool{}
 		for _, want := range fence.fields {
+			compute := fence.computeWire || want.computeWire
 			written[protoreflect.Name(want.name)] = true
 			field := fields.ByName(protoreflect.Name(want.name))
 			if field == nil && want.extension {
@@ -797,104 +902,108 @@ func testWireReport(fences *testFences, files *protoregistry.Files) (differences
 				continue
 			}
 			if field == nil {
-				report("%s.%s is written and not declared", name, want.name)
+				report(compute, "%s.%s is written and not declared", name, want.name)
 				continue
 			}
 			if int32(field.Number()) != want.number {
-				report("%s.%s is %d, and its fence writes %d", name, want.name, field.Number(), want.number)
+				report(compute, "%s.%s is %d, and its fence writes %d", name, want.name, field.Number(), want.number)
 			}
 			got := typeName(field)
 			if field.IsMap() {
 				got = "map<" + typeName(field.MapKey()) + "," + typeName(field.MapValue()) + ">"
 			}
 			if got != want.typeName {
-				report("%s.%s is %s, and its fence writes %s", name, want.name, got, want.typeName)
+				report(compute, "%s.%s is %s, and its fence writes %s", name, want.name, got, want.typeName)
 			}
 			if field.IsList() != want.repeated {
-				report("%s.%s repeated is %t, and its fence writes %t", name, want.name, field.IsList(), want.repeated)
+				report(compute, "%s.%s repeated is %t, and its fence writes %t", name, want.name, field.IsList(), want.repeated)
 			}
 			if field.HasOptionalKeyword() {
-				report("%s.%s is optional, which changes its encoding", name, want.name)
+				report(compute, "%s.%s is optional, which changes its encoding", name, want.name)
 			}
 			if proto.Size(field.Options()) != 0 {
-				report("%s.%s sets options: %v", name, want.name, field.Options())
+				report(compute, "%s.%s sets options: %v", name, want.name, field.Options())
 			}
 		}
 		for i := range fields.Len() {
 			if !written[fields.Get(i).Name()] {
-				report("%s.%s is declared and not written", name, fields.Get(i).Name())
+				report(fence.computeWire, "%s.%s is declared and not written", name, fields.Get(i).Name())
 			}
 		}
 		compareReserved(
-			name, testReservedNumbers(message.ReservedRanges()), message.ReservedNames(),
+			name, fence.computeWire, testReservedNumbers(message.ReservedRanges()), message.ReservedNames(),
 			fence.reservedNumbers, fence.reservedNames,
 		)
 		if proto.Size(message.Options()) != 0 {
-			report("%s sets options: %v", name, message.Options())
+			report(fence.computeWire, "%s sets options: %v", name, message.Options())
 		}
 		if message.Oneofs().Len() != 0 {
-			report("%s holds a oneof", name)
+			report(fence.computeWire, "%s holds a oneof", name)
 		}
 		nested := message.Messages()
 		for i := range nested.Len() {
 			if !nested.Get(i).IsMapEntry() {
-				report("%s nests message %s", name, nested.Get(i).Name())
+				report(fence.computeWire, "%s nests message %s", name, nested.Get(i).Name())
 			}
 		}
 		if message.Enums().Len() != 0 {
-			report("%s nests enum %s", name, message.Enums().Get(0).Name())
+			report(fence.computeWire, "%s nests enum %s", name, message.Enums().Get(0).Name())
 		}
 		if message.Extensions().Len() != 0 || message.ExtensionRanges().Len() != 0 {
-			report("%s holds an extension", name)
+			report(fence.computeWire, "%s holds an extension", name)
 		}
 	}
 	compareEnum := func(name string, fence *testFenceEnum, enum protoreflect.EnumDescriptor) {
 		values := enum.Values()
 		for valueName, number := range fence.values {
+			compute := fence.computeWire || fence.computeValues[valueName]
 			value := values.ByName(protoreflect.Name(valueName))
 			if value == nil && fence.extensionValues[valueName] {
 				unbuilt = append(unbuilt, name+"."+valueName)
 				continue
 			}
 			if value == nil {
-				report("%s.%s is written and not declared", name, valueName)
+				report(compute, "%s.%s is written and not declared", name, valueName)
 				continue
 			}
 			if int32(value.Number()) != number {
-				report("%s.%s is %d, and its fence writes %d", name, valueName, value.Number(), number)
+				report(compute, "%s.%s is %d, and its fence writes %d", name, valueName, value.Number(), number)
 			}
 		}
 		for i := range values.Len() {
 			value := values.Get(i)
-			if _, ok := fence.values[string(value.Name())]; !ok && name != "SignedType" {
-				report("%s.%s is declared and not written", name, value.Name())
+			_, ok := fence.values[string(value.Name())]
+			if !ok && name != "SignedType" {
+				report(fence.computeWire, "%s.%s is declared and not written", name, value.Name())
 			}
 			if proto.Size(value.Options()) != 0 {
-				report("%s.%s sets options: %v", name, value.Name(), value.Options())
+				compute := fence.computeWire || (ok && fence.computeValues[string(value.Name())])
+				report(compute, "%s.%s sets options: %v", name, value.Name(), value.Options())
 			}
 		}
 		compareReserved(
-			name, testEnumReservedNumbers(enum.ReservedRanges()), enum.ReservedNames(),
+			name, fence.computeWire, testEnumReservedNumbers(enum.ReservedRanges()), enum.ReservedNames(),
 			fence.reservedNumbers, fence.reservedNames,
 		)
 		if proto.Size(enum.Options()) != 0 {
-			report("%s sets options: %v", name, enum.Options())
+			report(fence.computeWire, "%s sets options: %v", name, enum.Options())
 		}
 	}
 
 	declared := map[string]bool{}
 	files.RangeFilesByPackage(testProtoPackage, func(file protoreflect.FileDescriptor) bool {
 		path := file.Path()
+		computeFile := computeFiles[path]
 		if file.Services().Len() != 0 {
-			report("%s declares service %s", path, file.Services().Get(0).Name())
+			report(computeFile, "%s declares service %s", path, file.Services().Get(0).Name())
 		}
 		if file.Extensions().Len() != 0 {
-			report("%s declares extension %s", path, file.Extensions().Get(0).Name())
+			report(computeFile, "%s declares extension %s", path, file.Extensions().Get(0).Name())
 		}
 		options := proto.Clone(file.Options()).(*descriptorpb.FileOptions)
 		options.GoPackage = nil
 		if proto.Size(options) != 0 {
-			report("%s sets options: %v", path, options)
+			report(computeFile, "%s sets options: %v", path, options)
 		}
 		messages := file.Messages()
 		for i := range messages.Len() {
@@ -903,11 +1012,11 @@ func testWireReport(fences *testFences, files *protoregistry.Files) (differences
 			declared[name] = true
 			fence := fences.messages[name]
 			if fence == nil {
-				report("%s declares message %s, which no fence writes: add it to testUnfencedFence", path, name)
+				report(computeFile, "%s declares message %s, which no fence writes: add it to testUnfencedFence", path, name)
 				continue
 			}
 			if fence.path != path {
-				report("%s is in %s, and its fence puts it in %s", name, path, fence.path)
+				report(fence.computeWire, "%s is in %s, and its fence puts it in %s", name, path, fence.path)
 			}
 			compareMessage(name, fence, message)
 		}
@@ -918,23 +1027,30 @@ func testWireReport(fences *testFences, files *protoregistry.Files) (differences
 			declared[name] = true
 			fence := fences.enums[name]
 			if fence == nil {
-				report("%s declares enum %s, which no fence writes: add it to testUnfencedFence", path, name)
+				report(computeFile, "%s declares enum %s, which no fence writes: add it to testUnfencedFence", path, name)
 				continue
 			}
 			if fence.path != path {
-				report("%s is in %s, and its fence puts it in %s", name, path, fence.path)
+				report(fence.computeWire, "%s is in %s, and its fence puts it in %s", name, path, fence.path)
 			}
 			compareEnum(name, fence, enum)
 		}
 		return true
 	})
 	for _, name := range slices.Sorted(maps.Keys(fences.messages)) {
+		fence := fences.messages[name]
 		switch {
+		case fence.pendingTrack != "":
+			// A pending core name must stay absent in every file, including compute's report-only files.
+			fullName := protoreflect.FullName(testProtoPackage).Append(protoreflect.Name(name))
+			if _, err := files.FindDescriptorByName(fullName); err == nil {
+				report(false, "%s is declared while its owner decision 821 entry is pending (%s)", fullName, fence.pendingTrack)
+			}
 		case declared[name]:
-		case fences.messages[name].compute:
+		case fence.compute:
 			unbuilt = append(unbuilt, "message "+name)
 		default:
-			report("message %s is written and no file declares it", name)
+			report(fence.computeWire, "message %s is written and no file declares it", name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(fences.enums)) {
@@ -943,23 +1059,25 @@ func testWireReport(fences *testFences, files *protoregistry.Files) (differences
 		case fences.enums[name].compute:
 			unbuilt = append(unbuilt, "enum "+name)
 		default:
-			report("enum %s is written and no file declares it", name)
+			report(fences.enums[name].computeWire, "enum %s is written and no file declares it", name)
 		}
 	}
 	slices.Sort(unbuilt)
-	return differences, unbuilt
+	return differences, computeDifferences, unbuilt
 }
 
 // §4.9, and the rule that numbers stay as written. What DESIGN-COMPUTE.md writes and no file declares yet is listed,
-// never a mismatch, until its task lands (CARCH-M11-04).
+// never a mismatch, until its task lands (CARCH-M11-04). During the draft, what differs of compute's wire, from
+// DESIGN-COMPUTE.md's fences or design_unfenced_test.go's compute entries, and what reading those fences found, is
+// reported with t.Log and a summary rather than failed (S-GOV-8, QD-1677): compute-amendments-fold (QD-1483) is the one
+// reconciliation, and it turns testComputeFencesReportOnly off. DESIGN.md's and RECORD.md's own fences fail throughout.
 func TestDeclarationsMatchTheirFences(t *testing.T) {
-	differences, unbuilt := testWireReport(testReadFences(t), protoregistry.GlobalFiles)
-	for _, difference := range differences {
-		t.Error(difference)
-	}
-	if 0 < len(unbuilt) {
-		t.Logf("DESIGN-COMPUTE.md writes %d declarations, fields and values no file declares yet: %s", len(unbuilt), strings.Join(unbuilt, ", "))
-	}
+	fences := testReadFences(t)
+	differences, computeDifferences, unbuilt := testWireReport(fences, protoregistry.GlobalFiles)
+	t.Log("owner decision 821: SessionProof, newer fields, field names and SSH algorithms await the implementation tracks named in design_unfenced_test.go")
+	testReportWireFindings(
+		t, differences, slices.Concat(fences.computeFindings, computeDifferences), unbuilt, testComputeFencesReportOnly,
+	)
 }
 
 // The package's files as descriptors, by path, for a test to plant faults in.
@@ -1138,6 +1256,43 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			want: "DirectoryCard.seq is optional",
 			mutate: func(fileProtos testFileProtos) {
 				optional(testPlantedMessage(t, fileProtos, "protocol/directory.proto", "DirectoryCard"), "seq")
+			},
+		},
+		{
+			name: "renumbering the current field despite a planned owner decision 821 rename",
+			want: "SidecarRow.identity_key_sha256 is 115, and its fence writes 16",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/bridge/auth.proto", "SidecarRow")
+				testPlantedField(t, message, "identity_key_sha256").Number = proto.Int32(115)
+			},
+		},
+		{
+			name: "declaring a planned owner decision 821 field with its exception still listed",
+			want: "Hello.session_proof is declared and not written",
+			mutate: func(fileProtos testFileProtos) {
+				message := testPlantedMessage(t, fileProtos, "protocol/envelope.proto", "Hello")
+				message.Field = append(message.Field, testNewField("session_proof", 8, bytesKind))
+			},
+		},
+		{
+			name: "declaring the pending owner decision 821 message in a compute file",
+			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/compute.proto"]
+				file.MessageType = append(file.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("SessionProof")})
+			},
+		},
+		{
+			name: "declaring an enum with the pending owner decision 821 name in a compute file",
+			want: "urnetwork.sidecar.SessionProof is declared while its owner decision 821 entry is pending",
+			mutate: func(fileProtos testFileProtos) {
+				file := fileProtos["protocol/compute.proto"]
+				file.EnumType = append(file.EnumType, &descriptorpb.EnumDescriptorProto{
+					Name: proto.String("SessionProof"),
+					Value: []*descriptorpb.EnumValueDescriptorProto{
+						{Name: proto.String("SESSION_PROOF_TEST_UNSPECIFIED"), Number: proto.Int32(0)},
+					},
+				})
 			},
 		},
 		{
@@ -1330,16 +1485,22 @@ func TestComputeFencesUnbuiltAreNoMismatch(t *testing.T) {
 		readerKey.fields = append(readerKey.fields, testFenceField{name: "planted_extension", number: 99, typeName: "bytes", extension: extension})
 		return fences
 	}
-	differences, unbuilt := testWireReport(plant(true), protoregistry.GlobalFiles)
+	differences, computeDifferences, unbuilt := testWireReport(plant(true), protoregistry.GlobalFiles)
 	if len(differences) != 0 {
 		t.Errorf("differences: %v", differences)
+	}
+	// the tree's own compute differences, which the draft allows, are no concern here: only the planted ones
+	for _, want := range []string{"PlantedCompute", "planted_extension"} {
+		if testHasDifference(computeDifferences, want) {
+			t.Errorf("%s is a compute difference: %v", want, computeDifferences)
+		}
 	}
 	for _, want := range []string{"message PlantedCompute", "ReaderKey.planted_extension"} {
 		if !slices.Contains(unbuilt, want) {
 			t.Errorf("%s is not unbuilt: %v", want, unbuilt)
 		}
 	}
-	differences, _ = testWireReport(plant(false), protoregistry.GlobalFiles)
+	differences, _, _ = testWireReport(plant(false), protoregistry.GlobalFiles)
 	if !testHasDifference(differences, "ReaderKey.planted_extension is written and not declared") {
 		t.Errorf("an unmarked field passed: %v", differences)
 	}
@@ -1361,8 +1522,10 @@ func testScalarFieldType(t testing.TB, typeName string) descriptorpb.FieldDescri
 }
 
 // Once a file declares a compute message as its fence writes it, it is compared whole: built as written it differs in
-// nothing and is no longer unbuilt, and a planted number change in the copy fails, for a compute-only message and for
-// an extension's field alike. The copy declares what the real files do not yet, and changes what they do.
+// nothing and is no longer unbuilt, and a planted number change in the copy is found, for a compute-only message and
+// for an extension's field alike, as a compute difference, which the draft reports and the fold's mode fails
+// (S-GOV-8), and never as one of the differences that fail whatever the mode. The copy declares what the real files do
+// not yet, and changes what they do.
 func TestComputeFenceCatchesAPlantedNumberChange(t *testing.T) {
 	fences := testReadFences(t)
 	header := fences.messages["ComputeInferHeader"]
@@ -1410,8 +1573,8 @@ func TestComputeFenceCatchesAPlantedNumberChange(t *testing.T) {
 		})
 	}
 
-	differences, unbuilt := testWireReport(fences, plant(2, routeField.number))
-	for _, difference := range differences {
+	differences, computeDifferences, unbuilt := testWireReport(fences, plant(2, routeField.number))
+	for _, difference := range slices.Concat(differences, computeDifferences) {
 		if strings.Contains(difference, "ComputeInferHeader") || strings.Contains(difference, "ModelCallBody.route") {
 			t.Errorf("declared as written, and still: %s", difference)
 		}
@@ -1420,10 +1583,10 @@ func TestComputeFenceCatchesAPlantedNumberChange(t *testing.T) {
 		t.Errorf("declared, and still unbuilt: %v", unbuilt)
 	}
 
-	differences, _ = testWireReport(fences, plant(19, 22))
+	differences, computeDifferences, _ = testWireReport(fences, plant(19, 22))
 	for _, want := range []string{"ComputeInferHeader.model is 19, and its fence writes 2", "ModelCallBody.route is 22, and its fence writes 12"} {
-		if !testHasDifference(differences, want) {
-			t.Errorf("wanted %q, found %v", want, differences)
+		if !testHasDifference(computeDifferences, want) || testHasDifference(differences, want) {
+			t.Errorf("wanted %q a compute difference alone, found %v and %v", want, computeDifferences, differences)
 		}
 	}
 }

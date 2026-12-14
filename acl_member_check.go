@@ -11,9 +11,9 @@
 // no read, so a depositor takes neither a leaf nor a ReaderWrap. A leaf further needs a member device, untagged and
 // not ephemeral, since tagged, ephemeral, CI and cloud sidecars read by wraps and never take a seat (D-KEYS-11); in
 // the config group and a team directory's, a device §7.9's leaves rule entitles (owner decisions 144, 182), the
-// rest reading there by wraps; and no group past 1,000 leaves (D-KEYS-2). Which waiting device a data repo seats is
-// the committer's choice (acl_seats.go), which members do not check: they check only that a seated device reads and
-// the bound.
+// rest reading there by wraps, as in the listeners repo's (DESIGN-COMPUTE §26.6); and no group past 1,000 leaves
+// (D-KEYS-2). Which waiting device a data repo seats is the committer's choice (acl_seats.go), which members do not
+// check: they check only that a seated device reads and the bound.
 //
 // The leaves rule is TEAM's, one function of the log (config_leaves.go), which the state's view answers through
 // AclLeafRankView. That stays apart from AclAuthView, which views outside this package implement too: a view without
@@ -79,7 +79,7 @@ type AclLeafRankView interface {
 var _ AclLeafRankView = (*ConfigState)(nil)
 
 // Whether a group's leaves follow §7.9's leaves rule rather than data seats: the config's and a team directory's
-// (owner decision 182).
+// (owner decision 182), and the listeners repo's, which every admitted sidecar reads as theirs (DESIGN-COMPUTE §26.6).
 func aclRepoKindLeafRanked(kind protocol.RepoKind) bool {
 	return kind == protocol.RepoKind_REPO_KIND_CONFIG || kind == protocol.RepoKind_REPO_KIND_DIRECTORY ||
 		kind == protocol.RepoKind_REPO_KIND_LISTENERS

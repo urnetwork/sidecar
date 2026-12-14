@@ -13,8 +13,9 @@
 // compute_charge. A Member's reads are filtered to the rows whose stored member is theirs (§9.10), which the broker
 // wrote at the hold, so a later SponsorSet moves no earlier charge. Days are UTC dates the caller computes and passes as
 // YYYY-MM-DD, and every day read back is to_char'd the same way, so no session's time zone or date style moves a day
-// (Q-BAL-8). Nothing here reads what URnetwork absorbed of a direct call into a spend figure (absorbed is a charge's own
-// column, which the charges route shows beside the charge), nor a lot's market reference.
+// (Q-BAL-8). A direct call's charge is the provider's whole charge, past its budget reservation where it ran over, so
+// every figure counts the overrun as the network's spend: URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678),
+// and a charge's absorbed column, kept for the record's shape, is zero. Nothing here reads a lot's market reference.
 
 package model
 
@@ -40,7 +41,7 @@ const (
 	ComputeSpendByEnclave ComputeSpendBy = "enclave"
 	// Whom a charge counts to, the network's own line among them.
 	ComputeSpendByMember ComputeSpendBy = "member"
-	// The last 7 days only: no total is kept by agent (Q-BAL-10).
+	// The recent window only: no lifetime total is kept by agent (Q-BAL-10).
 	ComputeSpendByAgent ComputeSpendBy = "agent"
 )
 
@@ -64,7 +65,7 @@ func ParseComputeSpendBy(word string) (ComputeSpendBy, error) {
 	return "", fmt.Errorf("compute spend: %q is no breakdown", word)
 }
 
-// Whether the breakdown keeps a total: every one but agent, which counts the last 7 days alone (Q-BAL-10).
+// Whether the breakdown keeps a lifetime total. The agent breakdown counts only the recent window (Q-BAL-10).
 func (self ComputeSpendBy) HasTotal() bool {
 	return self != ComputeSpendByAgent
 }
@@ -224,7 +225,7 @@ func ComputeSpendTotalsInTx(env operator.Env, ctx context.Context, tx operator.D
 }
 
 // networkId's day rows in tx from the UTC day first through the UTC day last, both included, from compute_charge_day,
-// by day, kind and by's key, a member's alone where memberId is set: what the spend view's last 7 days read.
+// by day, kind and by's key, a member's alone where memberId is set: the requested UTC days of the spend view.
 func ComputeSpendDaysInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, memberId *operator.Id, by ComputeSpendBy, first time.Time, last time.Time) ([]*ComputeSpendGroup, error) {
 	selected, ordered := by.clauses()
 	args := []any{networkId, ComputeUtcDay(first).Format(computeDayLayout), ComputeUtcDay(last).Format(computeDayLayout)}
@@ -295,8 +296,9 @@ type ComputeChargesPage struct {
 }
 
 // A page of networkId's per-request charges in tx, newest first by (start_time, charge_id) on the network's
-// (network_id, start_time) index: each row's ids, units, amount, absorbed and times. cost_nano_usd, URnetwork's own
-// cost, is read as zero and never answered.
+// (network_id, start_time) index: each row's ids, units, amount, absorbed (zero since QD-1678), what of a direct
+// call's amount ran past its budget reservation (QD-1713) and times. cost_nano_usd, URnetwork's own cost, is read as
+// zero and never answered.
 func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.DbTx, args *ComputeChargesPageArgs) (*ComputeChargesPage, error) {
 	if args.Limit <= 0 {
 		return nil, fmt.Errorf("compute charges: a page holds at least one row")
@@ -314,7 +316,7 @@ func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.D
 	sqlArgs = append(sqlArgs, args.Limit+1)
 	rows, err := tx.Query(ctx, `
 		SELECT charge_id, kind, subject_ref, sidecar_id, agent_id, member_id, enclave_id, catalog_id, provider, units,
-			amount_nano_usd, absorbed_nano_usd, start_time, end_time, settle_time
+			amount_nano_usd, absorbed_nano_usd, overrun_nano_usd, start_time, end_time, settle_time
 		FROM compute_charge
 		WHERE network_id = $1 AND start_time >= $2 AND (kind <> $3 OR start_time >= $4)`+filter+`
 		ORDER BY start_time DESC, charge_id DESC
@@ -330,7 +332,7 @@ func ComputeChargesPageInTx(env operator.Env, ctx context.Context, tx operator.D
 		var units []byte
 		err := rows.Scan(&charge.ChargeId, &kind, &charge.SubjectRef, &charge.SidecarId, &charge.AgentId, &charge.MemberId,
 			&charge.EnclaveId, &charge.CatalogId, &charge.Provider, &units, &charge.AmountNanoUsd, &charge.AbsorbedNanoUsd,
-			&charge.StartTime, &charge.EndTime, &charge.SettleTime)
+			&charge.OverrunNanoUsd, &charge.StartTime, &charge.EndTime, &charge.SettleTime)
 		if err != nil {
 			return nil, err
 		}

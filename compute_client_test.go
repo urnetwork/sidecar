@@ -103,7 +103,7 @@ func (self *testComputeHost) nextEvent(t *testing.T) SidecarEvent {
 	select {
 	case event := <-self.events:
 		return event
-	case <-time.After(10 * time.Second):
+	case <-time.After(testScaled(10 * time.Second)):
 		t.Fatal("no event")
 		return SidecarEvent{}
 	}
@@ -139,6 +139,14 @@ func testComputeBalanceBody(state ComputeAccountState, version uint64, extra str
 	return fmt.Sprintf(`{"available_nano_usd":7500000000,"held_nano_usd":250000000,"balance_nano_usd":7750000000,`+
 		`"promo_nano_usd":0,"state":%q,"version":%d,"may_buy":true,"sales_open":false,"update_time_ms":1795000000000%s}`,
 		state, version, extra)
+}
+
+// A page of one direct call's charge of amount, overrun of it past its budget reservation.
+func testComputeChargesBody(amount int64, overrun int64) string {
+	return fmt.Sprintf(`{"charges":[{"charge_id":%q,"kind":1,"subject_ref":%q,"sidecar_id":%q,"catalog_id":"engy-glm-5.2",`+
+		`"provider":2,"units":{"input_tokens":1200,"output_tokens":300},"amount_nano_usd":%d,"absorbed_nano_usd":0,`+
+		`"overrun_nano_usd":%d,"start_time_ms":1795000000000,"end_time_ms":1795000020000,"settle_time_ms":1795000020000}],`+
+		`"next_cursor":""}`, NewId(), NewId(), NewId(), amount, overrun)
 }
 
 // A spend figure's JSON.
@@ -438,6 +446,22 @@ func TestComputeClientRefusesAnswersOutOfShape(t *testing.T) {
 				_, err := client.Spend(ctx, ComputeSpendByAgent)
 				return err
 			}},
+		// an overrun is a part of its charge's amount (QD-1713): never past it, never negative, never on a refund
+		{name: "an overrun past its amount", route: "GET /compute/charges", answer: testComputeChargesBody(4500000, 4500001),
+			call: func(client *ComputeClient) error {
+				_, err := client.Charges(ctx, "")
+				return err
+			}},
+		{name: "a negative overrun", route: "GET /compute/charges", answer: testComputeChargesBody(4500000, -1),
+			call: func(client *ComputeClient) error {
+				_, err := client.Charges(ctx, "")
+				return err
+			}},
+		{name: "a refund's overrun", route: "GET /compute/charges", answer: testComputeChargesBody(-4500000, 1),
+			call: func(client *ComputeClient) error {
+				_, err := client.Charges(ctx, "")
+				return err
+			}},
 		{name: "a refusal keeps its code", route: "POST /compute/promo/redeem", status: http.StatusConflict, answer: `{"code":"code_redeemed","error":"This code was already used by your network."}`,
 			call: func(client *ComputeClient) error {
 				_, err := client.Redeem(ctx, "SPRINGPROMO2026")
@@ -643,7 +667,7 @@ func (self *testComputeClock) waitArmed(t *testing.T, want time.Duration) {
 		if armed != want {
 			t.Fatalf("armed %s, want %s", armed, want)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testScaled(10 * time.Second)):
 		t.Fatalf("nothing armed, want %s", want)
 	}
 }
@@ -675,7 +699,7 @@ func TestComputeLowRaisedOncePerChange(t *testing.T) {
 		t.Helper()
 		select {
 		case <-reads:
-		case <-time.After(10 * time.Second):
+		case <-time.After(testScaled(10 * time.Second)):
 			t.Fatal("no read")
 		}
 	}

@@ -1,0 +1,34 @@
+# support owns identifiers 4000–4999. Bump version when adding definitions.
+version: 1
+
+enums:
+  tier: {1: human, 2: released, 3: agent, 4: auto}
+  outcome: {1: sent, 2: queued, 3: approval_pending, 4: declined, 5: not_sent}
+  refusal: {1: disclosure_required, 2: secret_in_message, 3: hidden_text, 4: support_off, 5: rate_limited, 6: support_queue_full, 7: support_paused, 8: too_long, 9: not_text, 10: file_refused, 11: not_found, 12: no_host, 13: grant_required}
+  post_result: {1: accepted, 2: replayed, 3: client_error, 4: rate_limited, 5: server_error, 6: unreachable, 7: tls_failed, 8: timeout, 9: unauthorized}
+  decider: {1: none, 2: classifier, 3: person}
+  stream_state: {1: opened, 2: closed, 3: failed}
+
+fields:
+  - {name: tier, number: 14, type: enum, enum: tier}
+  - {name: outcome, number: 15, type: enum, enum: outcome}
+  - {name: refusal, number: 16, type: enum, enum: refusal}
+  - {name: attempts, number: 17, type: count}
+  - {name: waited, number: 18, type: duration}
+  - {name: body_bytes, number: 19, type: size}
+  - {name: with_bundle, number: 20, type: boolean}
+  - {name: files, number: 21, type: count}
+  - {name: tainted, number: 22, type: boolean}
+  - {name: decider, number: 23, type: enum, enum: decider}
+  - {name: post_result, number: 24, type: enum, enum: post_result}
+  - {name: stream_state, number: 25, type: enum, enum: stream_state}
+
+codes:
+  - {code: message_refused, number: 11, severity: degraded, fields: [refusal, tier, agent, run]}
+  - {code: message_queued, number: 12, severity: info, fields: [outcome, tier, body_bytes, with_bundle, files, tainted, decider, agent, run, request]}
+  - {code: message_posted, number: 13, severity: info, fields: [post_result, attempts, waited, entry]}
+  - {code: post_failed, number: 14, severity: degraded, fields: [post_result, attempts]}
+  - {code: message_given_up, number: 15, severity: failed, fields: [attempts, waited, entry]}
+  - {code: stream_changed, number: 16, severity: info, fields: [stream_state, post_result]}
+  - {code: event_received, number: 17, severity: info, fields: [entry]}
+  - {code: token_failed, number: 18, severity: degraded, fields: [post_result]}

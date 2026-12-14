@@ -26,7 +26,7 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 
 - **The work.** Build DESIGN-UI.md: the apps' five tabs (Connect, Burner, Bot, Support, Account, with Account's Team
   and Bridge), drawn as 53 screens in `design/mocks/ui-app.html`, and ur.io's pages and web app, drawn in
-  `design/mocks/ui-site.html` (the site's rows are the site's owner's unless the owner gives them to you). All 49 of its questions (Q-UI-1 to Q-UI-49) are decided.
+  `design/mocks/ui-site.html` (the site is yours too: the owner gave you its rows on 2026-11-30, QD-1481). All 49 of its questions (Q-UI-1 to Q-UI-49) are decided.
 - **The state.** DESIGN.md's milestones M0 to M10 are drafted and reviewed. The compute draft (DESIGN-COMPUTE.md) is
   about half landed on six lanes and should finish around December 3 to 5. Integration tests are with another developer
   (sidecar/INTEGRATION.md). Nothing of the UI is built: the app repos (apple, android, linux, extension) have no
@@ -47,7 +47,7 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 |---|---|---|
 | DESIGN-UI.md (growing it into the design), a UI plan, UI decisions | You | On the sidecar repo's `sidecar-ui` branch. The build does not edit DESIGN-UI.md. |
 | The apps: apple (iOS, iPadOS, macOS), android, linux, extension | You | Each repo's `sidecar` branch, created by you. The build has never touched these repos. |
-| ur.io's pages, header, footer and the web app (mmm/ur.io: react, SITEMAP.md, docs) and mmm/DESIGNSTYLE.md's UI rows | The site's owner, or you if the owner gives them to you | The designer's handoff (Appendix B) gives the mmm rows to "the site's owner". If they are yours, work on mmm's `sidecar-ui` branch. |
+| ur.io's pages, header, footer and the web app (mmm/ur.io: react, SITEMAP.md, docs) and mmm/DESIGNSTYLE.md's UI rows | You (the owner, 2026-11-30, QD-1481) | The designer's handoff (Appendix B) gives the mmm rows to "the site's owner"; on 2026-11-30 the owner gave them to you. Work on mmm's `sidecar-ui` branch. |
 | The sdk (Go, bound by gomobile for the apps) | The build | The compute lanes change it daily. You bind it and ask for changes (section 8). |
 | sidecar, server, connect, warp, sn, minio and the rest | The build | Unchanged by the UI work. |
 | DESIGN.md's rows of DESIGN-UI.md's "What this changes" table | The build | Through DESIGN.md's own track (the build's design-records lane, `dr27-design-ui-fold`; never edited by hand), then planned and built there. Until they land, use fakes. |
@@ -55,6 +55,29 @@ the design, DESIGN-UI.md wins. Where they disagree on who owns what, ask the own
 | windows | Neither | It belongs to other people. Do not touch it unless the owner says so. |
 | server/sidecare2e, the end-to-end suite | The integration developer | See INTEGRATION.md. |
 | DESIGN-NAMES.md | The build, after compute | A draft awaiting the owner's answers. It is identity work in server and sidecar, not UI. |
+
+**The v1 launch work (the owner's v1 handoff of 2026-11-27, item 5; assigned by repo on 2026-11-30, QD-1482 and QD-1498).**
+The campaigns after the mid-December merge depend on it. Each piece belongs to whoever owns its repo.
+
+- Yours, on ur.io and in mmm:
+  - ur.io/security: the trust statement (D-TRUST-4) and the canary, what our servers see (DESIGN.md Appendix G) and
+    "not yet audited", the threat model, sub-processors and retention, and a Create a team button.
+  - The "Tell me when Team launches" opt-in box on the Products and CLI pages. Ask the build through UI-REQUESTS.md
+    for the backend its sign-ups need.
+  - The site's own claims: "100% open source" in mmm/ur.io/SITEMAP.md (line 29) and mmm/ur.io/plans/PLAN16.md
+    (line 26), the two copy.txt files under mmm/ads/CAMPAIGN-X, and one plain statement of how Team relates to the exit
+    network. ur.io's en.json is already corrected on mmm's sidecar branch.
+  - ur.io's agents.md: say that the skill's MCP `fetch` runs on URnetwork's server, which reads each page and its
+    cookies, and that the tool goes at the Bot launch (mmm/outbound/PLAN.md Q-OB-23).
+  - The outbound answer page's buttons. The server route that saves an answer only on a button press, with the call
+    invite's own route, is the build's track outbound-answer-links.
+  - After the build's claims-open-source-key lands, regenerate the apps' strings from localizations (apple's
+    Localizable.xcstrings, linux/app/po/*.po). windows' Resources.resw is its own owners'.
+- The build's: server's outbound stream in the re-engagement engine, its answer routes and its results (after
+  server's main merge); the store key open_source_transparent's source in localizations, and the campaign strings in
+  all 28 locales there; the skill's corrections and its fetch disclosure (once a ROOT/skill checkout exists); and the
+  MCP `fetch` tool's retirement behind a setting the Bot launch turns off.
+- The owner's: turning on `upload` in mmm/outbound/program.json, since it starts real sends.
 
 ## 3. Repos, branches and merges
 
@@ -77,7 +100,7 @@ by relative path. Every repo is `github.com/urnetwork/<name>`.
 |---|---|---|---|
 | apple, android, linux, extension | `sidecar` | You | Nobody: it is yours, until the owner's merge to `main` |
 | sidecar (DESIGN-UI.md, the plan, UI-REQUESTS.md, UI-DECISIONS.md) | `sidecar-ui` | You | The build, at its checkpoints |
-| mmm (ur.io), if the site is yours | `sidecar-ui` | You | The build, at its checkpoints |
+| mmm (ur.io) | `sidecar-ui` | You | The build, at its checkpoints |
 | sdk, server, connect and the rest | none | The build alone | Not applicable |
 
 - **Keep up with the build** by merging `origin/sidecar` into your `sidecar-ui` branches as often as you like: merge,
@@ -112,7 +135,7 @@ give you the sdk side of that last column as it stands today.
 
 Item 1, applying the "What this changes in other documents" rows, is split three ways, as the designer's handoff
 (Appendix B) says: the DESIGN.md rows go through DESIGN.md's own track (the build), the DESIGN-COMPUTE.md rows are the
-design owner's, and the mmm rows are the site's owner's (section 2). Several of those rows are backend work that is not planned yet:
+design owner's, and the mmm rows are yours, since the owner gave you the site on 2026-11-30 (section 2). Several of those rows are backend work that is not planned yet:
 the Community, Pro and Team plans and Team billing, RBAC roles and each role's address range, per-site vault entries
 with passkeys, the mail tools, the exports, "Sign in with URnetwork" as the TLS edge's default, and the guided team
 setup. Design their screens against fakes and ask the build for the surfaces (section 8).
@@ -231,9 +254,17 @@ another track lands later than its window says. A pause or a usage limit moves e
 | Connected services | Settings › Connected services | conn-m13-10 | Dec 2 to 4 |
 | ur.io's local models on the page | ur.io/app | fetch-m13-05 | Dec 2 to 4 |
 | Remote harnesses (`RemoteHarnesses()`), Join (`Attach`), switching to an enclave | T2, T9, T10 | csurf-m14-01, harn-m14-03, harn-m14-08, harn-m14-10, ctxh-m14-01 | Dec 4 to 5 |
+| Programs: `Programs()`, `ur program`, export, import, schedules, sharing (added 2026-11-30, DESIGN-COMPUTE.md §29) | T13 to T18, ur.io's shared program page | prog-m13-01 to prog-m13-19, after tls-signin-grants | Dec 6 to 9, rough |
+| Connected apps (`ConnectedApps()`) and a public name's sign-in (`TlsSignIn()`) (added 2026-11-30, owner decisions 811 to 813) | A5, BR5 | tls-signin-sdk, after the sign-in tracks and server's main merge | Dec 3 to 6, rough |
 
 The three sdk tracks of section 5.4 go first in the next free lanes as fix work, beside two design-records folds. Expect
 them in the first days of December.
+
+The owner's design changes of 2026-11-30 (DESIGN-UI.md UI-23, DESIGN-COMPUTE.md §29, owner decisions 811 to 813) add the two
+rows above. The sidecar serves two pages of its own: the shared program page at programs-<h>.<net>.<root>, and
+sign-in's top-up page, which links to ur.io's top-up. Both start as plain pages, and their look is yours. Ask through
+UI-REQUESTS.md for the markup you want the sidecar to serve. ur.io's consent page (OauthConsent.jsx) reads the api's
+new consent fields, accept_charge and the charge grant's terms, which tls-signin-issuer adds.
 
 ## 7. How to start
 
@@ -319,7 +350,7 @@ Where a row says "no track found" for the mail stubs, reading mail, address, gro
 | B1 Burner home | Indexer status; search; inboxes with unread counts; groups with their people; categories (address, sites, what each holds, live code) | **partial**: `Mail.GetAliases` (addresses by Kind admin, id, group, agent, burner). `Mail.GetVaultEntries` and `GetUsedAt`, local backend only. `Search.GetIndexers`. Stubs: `Mail.GetReceiverCoverage` always answers `foreground-only`; `GetOneTimeCodes` answers MAIL_UNAVAILABLE. Missing: unread counts, group members (core has `MailConfig.GroupMembers`), enclave status | Enclave status: enc-m14-28 and enc-m14-24 (not started). Stub wiring, unread counts and members: no track found | Inbox fixture with unread counts; fake live codes |
 | B2 First run | admin@ alone; "Create your address"; the no-indexer indicator; empty categories | **partial**: `Mail.GetAliases`, `GetVaultEntries`, `GetReceiverCoverage` (stub, so the indicator always shows). Creating an id is missing (core has `MailClient.CreateAlias`; the daemon has `id.create`) | no track found | Fake "create address" call |
 | B3 All inboxes | Unified message list across inboxes and groups, tagged, with chips, receiver labels and a code chip | **missing**: the sdk has no message list (core has `MailClient.List` and `MailView.List` with `MailFolderAll`) | no track found. `SidecarMail.MarkSeen` only: mailcal-m13-10 (not started) | Message-list fixture shaped like `IndexEntry` |
-| B4 One inbox | Folders (Inbox, Sent, Spam, Archive) and a search bound to the inbox | **missing**: core has `MailClient.ListAddress` and folders All, Inbox, Sent, Spam, Trash and Label. An Archive folder is unverified. `Search` exists for the bound search | no track found | Per-folder fixture |
+| B4 One inbox | Folders (Inbox, Sent, Spam, Archive) and a search bound to the inbox | **exists**: `Mail.Inbox().List(json)` with `"folder"` `inbox`, `sent`, `spam` or `archive` and the inbox's address in `"addresses"` pages each folder (sdk-mail-read). Archive is the `archive` label, which the owner gave a meaning of its own in MAIL-FORMAT.md (QD-1477): the Inbox folder leaves an archived message out and the Archive folder lists it, trash and then spam keeping their precedence over it. `Mail.Inbox().Flag({"ids": [...], "archive": true})` archives (B12's Archive button) and `"archive": false` moves the message back to Inbox (its undo); each listed message's `"archived"` says it carries the label. IMAP shows the folder as `\Archive`, and a client's MOVE there and back sets and clears the label. `Search` exists for the bound search; its filter for one inbox's address is unverified (B5) | — (the Archive folder: mail-archive-label, QD-1477) | none |
 | B5 Search | All inboxes or one; fuzzy; last 60 days on the device; older mail on the indexer | **exists**: `Search.Search(query, listener) *SidecarSearchHandle`, `More`, `Cancel`. `SidecarSearchQuery` carries Fuzzy, Scope (latest or all) and Remote. A filter for one inbox's address is unverified | — | none |
 | B6 A category | Address with Rotate; category notes; site cards (password, code, passkey, notes); category inbox; pause and burn | **partial**: `Mail.GetVaultEntries` returns Address, Username, Password, Urls, Notes, HasTotp and State; `GetUsedAt`. `Mail.Burn` is a stub. Missing: per-site cards, passkeys, rotation, vault writes (core has `PutVaultEntry` and `DeleteVaultEntry`), pause (core has `PauseBurner`), the inbox list, codes | no track found. UI-6, UI-11 and UI-13's DESIGN.md fold is held for the UI phase | Category fixture with site cards |
 | B7 Rotate a site's password | Generated password you can redraw; old one to the notes and the history; copy | **missing**: no password generator in the sdk or the core. Vault writes aren't exposed; core has `PutVaultEntry`, and protocol/mail.proto has `password_history` | no track found | Rotate faked locally |
@@ -368,7 +399,7 @@ Where a row says "no track found" for the mail stubs, reading mail, address, gro
 |---|---|---|---|---|
 | A1 Account | Today's card and list, plus Leaderboard, Compute balance, Team and Bridge rows | **partial**: today's `NetworkUserViewController`, `SubscriptionBalanceViewController` and `AccountPreferencesViewController`; `PointsLeaderboardViewController.GetMe` (whether it gives the projected rank is unverified); `Compute.Balance`. The Team row is missing (see A4 and TM) | Team: no track found | Fake team state |
 | A2 Leaderboard | Today's screen | **exists**: `PointsLeaderboardViewController`; api.go `GetLeaderboard`, `GetNetworkLeaderboardRanking` | — | none |
-| A4 Create a team | What stays, first Owner, three seats through the store, Upgrade | **missing**: no team-create or checkout call and no Team store product. `/network/team-create` and `/network/team-checkout` appear only in the route table | no track found | Fake upgrade flow |
+| A4 Create a team | What stays, first Owner, three seats through the store, Upgrade | **drafted**: `Team().CreateTeam` (`{}`) upgrades the person's own network in place, as Q-UI-45 decided (QD-1487, owner decision 934; team-create-in-place): its devices, addresses, mail and storage stay, the person is its first Owner with its user id as `member_id`, and the Api keeps the sign-in re-minted as that membership (`credential_renewed`), so no switch is needed; `Checkout` then buys the tier, a Stripe Pro subscription's unused time credited at the Team's first payment. No Team store product, and a Pro bought in a store keeps checkout's `already_subscribed` until that store's credit is built. The person keeps its own account in the team, as every member does (QD-1716): its sign-ins, email, password reset and auth codes. If the person is removed from the team, or the team is deleted, the person is given a new, empty personal network and signs in there (QD-1722). Not built yet: deleting the team, and deleting one's own account from inside a team, both refused today | sdk-team-surface, team-create-in-place | Build A4 as DESIGN-UI.md draws it, on `CreateTeam` and `Checkout` |
 | A3 Account in a team network | Team name, role, network switcher | **missing**: `ByJwt` (local_state.go) carries no team or role. `/auth/network-switch` appears only in the route table | no track found | Fake team and role |
 
 Not numbered screens, under Account › Settings: the disclosures list (Disclosures exists), Rate URnetwork (`FeedbackViewController` exists), Connected services (conn-m13-10, not started) and Approvals (safe-m13-10, not started).

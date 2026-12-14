@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
 package sidecar
 
@@ -15,27 +15,6 @@ var (
 	_ func(AbuseGate, connect.Id) (bool, bool)          = AbuseGate.Verified
 	_ AbuseGate                                         = UnloadedAbuseGate{}
 )
-
-// A loaded network in one fixed state, for the host's own tests.
-type hostAbuseGate struct {
-	networkId connect.Id
-	standing  AbuseStanding
-	verified  bool
-}
-
-func (self hostAbuseGate) Standing(networkId connect.Id) (AbuseStanding, bool) {
-	if networkId != self.networkId {
-		return "", false
-	}
-	return self.standing, true
-}
-
-func (self hostAbuseGate) Verified(networkId connect.Id) (bool, bool) {
-	if networkId != self.networkId {
-		return false, false
-	}
-	return self.verified, true
-}
 
 // A host that sets no gate has loaded no network, so every gate that reads it refuses (I-12): no
 // standing, no verification, and never a pass.

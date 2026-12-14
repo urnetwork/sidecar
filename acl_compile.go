@@ -21,6 +21,8 @@
 //	                  aclImplicitFeatureRules), and nothing else of the record
 //	compute.hujson    a network with no document's compute block alone (DESIGN-COMPUTE §16.4; ConfigHeadComputePath),
 //	                  which compiles as a document's block does and sets no reach (acl_compute_block_compile.go)
+//	tls.hujson        a network with no document's tls block alone (§13.7; ConfigHeadTlsPath), which, as a document's
+//	                  block, enters the local policy alone and changes no row (acl_tls_block.go)
 //
 // What it writes: has_document; evidence_default, the document's effective evidenceDefault as channel values, all
 // three where it names none, the implicit document's included, which every verifier reads for an action no requests
@@ -38,7 +40,8 @@
 //
 // What rows drop on purpose stays on the device as AclLocalPolicy, which CompileAclLocal gives from the same input and
 // nothing serializes off the device: ports and prefixes (plan-BRIDGE-gate-row-prefixes #1), exact socket globs,
-// aliases (D-ACL-12), whether a requests rule names harness itself (owner decision 142), and names for previews.
+// aliases (D-ACL-12), whether a requests rule names harness itself (owner decision 142), names for previews, and the
+// blocks no gate reads, discovery's and tls's endpoints' route tables and invite lists (§13.7).
 //
 // On every leg, the sidecar_http page Worker's included: root Id, no connect type. Atom ids are random and
 // table-held, so nothing here derives a key; K_sock's derivations call testHookSecret in NewSocketKeys.
@@ -97,6 +100,9 @@ type AclCompileInput struct {
 	// The head's block-alone compute record (ConfigHeadComputePath), nil when the head holds none: a network with no
 	// document keeps its compute block there (DESIGN-COMPUTE §16.4).
 	ComputeRecord []byte
+	// The head's block-alone tls record (ConfigHeadTlsPath), nil when the head holds none: a network with no document
+	// keeps its tls block there (§13.7; tls-signin-plan-route-table-store).
+	TlsRecord []byte
 
 	// the head the input came from, nil for an input built by hand
 	head *ConfigHead
@@ -122,10 +128,15 @@ func NewAclCompileInput(head *ConfigHead, rows *ConfigCompileRows) (*AclCompileI
 	if err != nil {
 		return nil, err
 	}
+	tlsRecord, err := head.ReadFile(ConfigHeadTlsPath)
+	if err != nil {
+		return nil, err
+	}
 	input := &AclCompileInput{
 		NetworkId:     networkId,
 		Policy:        policy,
 		ComputeRecord: computeRecord,
+		TlsRecord:     tlsRecord,
 		HeadTimeMs:    aclHeadTimeMs(head),
 		Members:       rows.Members,
 		Sidecars:      rows.Sidecars,
@@ -383,6 +394,14 @@ type AclLocalPolicy struct {
 	// Whether the document's evidenceDefault admits channel auto (DESIGN-COMPUTE §27.10): true where the document wrote
 	// none, the implicit document's included, else only where it names auto. Rows' evidence_default never says it.
 	EvidenceDefaultAuto bool
+	// The document's listeners block as compiled under the listeners feature (DESIGN-COMPUTE §26.6;
+	// acl_compute_listeners.go), nil with none or no document, every subject publishing: what
+	// AclState.ListenersPublish reads. It enters no row.
+	Listeners *AclListenersPolicy
+	// §13.7's tls block, the document's or a network with no document's record (acl_tls_block.go), nil with none: each
+	// tls/ endpoint's route table and invite list, which TlsEndpointRules answers. It enters no row; the caller must not
+	// change it.
+	Tls *AclTlsBlock
 }
 
 // One rule's detail.
@@ -543,6 +562,9 @@ func newAclCompilerTables(input *AclCompileInput) (*aclCompiler, error) {
 		self.local.Discovery = self.policy.Discovery
 	}
 	if err := self.readComputeRecord(); err != nil {
+		return nil, err
+	}
+	if err := self.compileTlsBlock(); err != nil {
 		return nil, err
 	}
 	if err := self.indexTables(); err != nil {
@@ -864,6 +886,10 @@ func (self *aclCompiler) compile() error {
 	if err := self.compileComputeBlock(rows); err != nil {
 		return err
 	}
+	// DESIGN-COMPUTE §26.6's listeners block, under its feature, its subjects' atoms among the rows' atoms
+	if err := self.compileListenersBlock(); err != nil {
+		return err
+	}
 
 	for _, atom := range self.atoms {
 		aclSortAtom(atom)
@@ -889,6 +915,9 @@ func (self *aclCompiler) compileGrant(ruleId Id, grant *AclGrant) (*protocol.Acl
 		Audience:       grant.Audience,
 		AppMode:        grant.AppMode,
 		LinkSpkiSha256: bytes.Clone(grant.LinkSpkiSha256),
+		// a publish's sign-in fields, which §13.9's api-7 shows as it shows the audience (owner decisions 811, 812)
+		OpenRoutes:  grant.OpenRoutes,
+		VisitorPays: grant.VisitorPays,
 	}
 	if !grant.Expires.IsZero() {
 		rule.Expires = grant.Expires.UnixMilli()

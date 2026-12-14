@@ -33,6 +33,7 @@ Every value here but `MailIngress` and `MailHint` is sealed under §11, so none 
 | mailbox | `ra/<h>/<token>` | `MailReverseAlias` |
 | mailbox, group | `rcpt/<h>/<name>` | `MailRecipientApproval` |
 | mailbox | `s/model` | `MailSpamModel` |
+| mailbox | `s/inboxes` | `MailInboxPreferences` (QD-1727) |
 
 - **`<h>`** is the two lowercase hex digits of the first byte of SHA-256 over the path's last name, as spelled below: 256 directories a family.
 - **`<yyyymm>`** is the UTC year and month of the sealed receive time: `MailAuthEvidence.receive_time_millis`, else `MailIngress.receive_time_millis`, else, on a deposit with neither, the depositing push's signed `time_ms`. Every reader holds the same three values, so racing readers write one path. An `f/` op sits under the month of the message it names, so one month's `i/` and `f/` make a view of that month.
@@ -94,7 +95,16 @@ An entry at these caps takes under 16 KiB, so a segment holds at least 64.
 
 A `MailFlagSegment` is one `ops` record per op and nothing else, and grows and closes as `i/` does, at 4,096 ops. An op at its caps takes under 128 B, so the count binds before any byte bound.
 
-An op changes one key, (`message_id`, `op`, `label`), and `set` says which way. A member's flags on a group message sit in that member's own mailbox, under the group message's month and id, and the group repo's `f/` holds what its admins set, its trash among them (15.7). `label` is empty unless `op` is label, and at most 64 B. `sent` marks a sent copy, `spam` and `not-spam` are a person's verdict, which `s/model` trains on and which outrank `spam_score`, and any other name is the person's own.
+An op changes one key, (`message_id`, `op`, `label`), and `set` says which way. A member's flags on a group message sit in that member's own mailbox, under the group message's month and id, and the group repo's `f/` holds what its admins set, its trash among them (15.7). `label` is empty unless `op` is label, and at most 64 B. These labels have a meaning of their own, and any other name is the person's own:
+
+| Label | Meaning |
+|---|---|
+| `sent` | A sent copy (15.10), an ordinary entry the sending device writes. |
+| `spam` | A person's verdict that the message is spam, which `s/model` trains on and which outranks `spam_score`. |
+| `not-spam` | A person's verdict that it is not, as `spam` is. |
+| `archive` | A person's archive (QD-1477): the message leaves the Inbox folder for the Archive folder and is kept. Trash and then spam keep their precedence over it, so an archived message in trash is in Trash and not Archive, and one that is spam in Spam and not Archive. |
+
+A reader's folders follow from these, a message's trash op and its `spam_score`: Trash holds what is in trash, and every other folder leaves it out; Spam holds a person's `spam` verdict, else with no verdict a `spam_score` at or past the mailbox's threshold; Sent holds `sent`; Inbox leaves out spam, `sent` and `archive`; Archive holds `archive` that is not spam; a label's folder holds that label. The label is sealed in `f/` like every op, so `archive` adds no field and no value any server sees.
 
 The clock is one number, `hlc`, holding what plan-MAIL-format-bytes#5 wrote as `hlc_ms` and `hlc_count`, so it compares as one and cannot wrap. `hlc_count`'s number, 6, stays reserved.
 
@@ -132,6 +142,12 @@ A `MailSpamModel` is one mailbox's naive Bayes filter (§15.9), which its people
 - **Writes.** A device teaches the model a verdict it wrote, once, by a path CAS on `s/model`, reading again on another device's write. Changing a verdict unlearns the old one and learns the new one in one write.
 
 How a score follows from the model, the rules over the sealed results and the person's own verdict is MAIL-M7-12's (`mail_spam.go`), and none of it is format.
+
+## `s/inboxes`: personal inbox preferences
+
+QD-1727 keeps the member's preferences in their own sealed mailbox, including preferences for a group inbox. Entries are ordered by the lowercase canonical address from mailcfg. An absent entry uses the address as its name, includes the inbox in All inboxes and enables notifications. Categories always stay outside All inboxes (Q-UI-7). The format bounds come from the mail component's inbox settings.
+
+The owner's consented devices read the current head before applying a change with a path CAS. After a conflict they read the head again and apply only the requested field changes. The application control path requires confirmation and the MCP and Harness EVS paths refuse the file. Mailbox sharing and audit-reader keys retain their existing EVS scope.
 
 ## `mailcfg`
 

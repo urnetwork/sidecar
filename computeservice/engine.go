@@ -104,6 +104,9 @@ type ComputeEngineDeps struct {
 	// direct authorization capacity; and BAL's direct calls, nil taking the ledger over Env (broker_authorize.go).
 	HotkeySigner ComputeHotkeySigner
 	DirectLedger ComputeDirectLedger
+	// The dispute route's (INFER-M12-06): BAL's disputes, nil taking controller.ComputeDispute over Env
+	// (broker_dispute.go).
+	DisputeLedger ComputeDisputeLedger
 	// Web search's (SRCH-M13-07, SRCH-M13-08): the signer's mTLS client, nil reading it from the block's vault file
 	// through SecretFile, none where that does not read, so every search answers capacity; the ledger's search calls,
 	// nil taking BAL's over Env; and {cmpa}'s instance's persistence as the host reads it (CONFIG GET save and
@@ -111,6 +114,14 @@ type ComputeEngineDeps struct {
 	SearchSigner          SearchSignerClient
 	SearchLedger          ComputeSearchLedger
 	AdmissionsPersistence func(ctx context.Context) (*ComputeRedisPersistence, error)
+	// The evidence tunnel's (ATTEST-M14-03, tunnel.go): ENC's orchestrator, which gives an enclave's setup address while
+	// its incarnation is creating or attesting, nil refusing every setup address; and what the tunnel resolves and dials
+	// its far end with, nil the system's resolver and a plain dialer.
+	TunnelAllowlist ComputeTunnelAllowlist
+	TunnelDialer    ComputeTunnelDialer
+	// What the collateral cache reaches the vendors with (ATTEST-M14-04, collateral_fetch.go): a test's pointed at a fake
+	// vendor. nil: a client of the standard transport, with no proxy, that follows no redirect.
+	CollateralHttpClient *http.Client
 	// The service log. nil writes it through Log.
 	ServiceLog ComputeServiceLog
 	// Lifecycle, alarms and, when ServiceLog is nil, the service log. nil discards.
@@ -129,6 +140,8 @@ type ComputeEngineDeps struct {
 	testSearch *computeSearchTestDeps
 	// A test's direct authorization seams (broker_authorize.go).
 	testDirect *computeDirectTestDeps
+	// A test's direct settlement seams (broker_direct_settle.go).
+	testDirectSettle *computeDirectSettleTestDeps
 }
 
 // The engine. See the file header.
@@ -158,6 +171,9 @@ type ComputeEngine struct {
 	search *ComputeSearchAdmission
 	// the direct path's authorization (broker_authorize.go)
 	direct *computeDirectAuthorize
+	// the evidence tunnel (tunnel.go) and the collateral cache (collateral.go)
+	tunnel     *computeTunnel
+	collateral *computeCollateralCache
 
 	// requests in flight, hijacked tunnels and streams among them
 	inFlightCount *sidecar.MonitorValue[int]
@@ -230,6 +246,8 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	self.catalog = newComputeCatalogCache(self)
 	self.search = newComputeSearchAdmission(self)
 	self.direct = newComputeDirectAuthorize(self)
+	self.tunnel = newComputeTunnel(self)
+	self.collateral = newComputeCollateralCache(self)
 	mux := http.NewServeMux()
 	for _, route := range self.routes {
 		mux.HandleFunc(route.Method+" "+route.Pattern, self.guard(route))
@@ -499,7 +517,7 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	if !request.checkRevocation() {
 		return false
 	}
-	caller, answer := state.Caller(principal)
+	caller, features, answer := computeCallerAndFeatures(request.Ctx, state, principal)
 	switch answer {
 	case ComputeAuthAllowed:
 	case ComputeAuthDenied:
@@ -511,11 +529,6 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 	}
 	if caller == nil {
 		// an allow with no caller is the state's fault, which refuses
-		request.Unavailable()
-		return false
-	}
-	features, answer := state.Features(caller.NetworkId)
-	if answer != ComputeAuthAllowed {
 		request.Unavailable()
 		return false
 	}

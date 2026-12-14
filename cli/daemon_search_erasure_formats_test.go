@@ -27,6 +27,16 @@ func TestDaemonSearchRechecksSignedVaultAcrossErasureFormats(t *testing.T) {
 	runDaemonSignedVaultSearch(t, []uint32{sidecar.EvsRepoFormat1, sidecar.EvsRepoFormat2}, false)
 }
 
+// The erasure in EVS format 1, which the format-2 case is read against.
+func TestDaemonSearchRechecksSignedVaultAcrossErasureInFormat1(t *testing.T) {
+	runDaemonSignedVaultSearch(t, []uint32{sidecar.EvsRepoFormat1}, false)
+}
+
+// The erasure in EVS format 2, through its companion index cut.
+func TestDaemonSearchRechecksSignedVaultAcrossErasureInFormat2(t *testing.T) {
+	runDaemonSignedVaultSearch(t, []uint32{sidecar.EvsRepoFormat2}, false)
+}
+
 // Distinct terms against the same held vault must produce different local results
 // without calling either origin. The queries must still stay local after a signed
 // erasure ends the earlier cursor and removes only its target.

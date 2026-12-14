@@ -159,8 +159,8 @@ func NewFakeGkmSigner() *FakeGkmSigner {
 	return &FakeGkmSigner{SidecarId: sidecar.NewId(), PrivateKey: privateKey}
 }
 
-func (self *FakeGkmSigner) PublicKey() ed25519.PublicKey {
-	return self.PrivateKey.Public().(ed25519.PublicKey)
+func (self *FakeGkmSigner) PublicKey() []byte {
+	return IdentityPublicKeyOf(self.PrivateKey)
 }
 
 // A sidecar.GkmSignFunction.
@@ -168,7 +168,7 @@ func (self *FakeGkmSigner) Sign(purpose string, signedType bridge.SignedType, bo
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.SidecarId.Bytes(),
-		Signature: ed25519.Sign(self.PrivateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: SigningKeyOf(self.PrivateKey).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }

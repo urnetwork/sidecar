@@ -7,7 +7,6 @@ package evsservice
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"maps"
 	"net/http"
@@ -38,7 +37,7 @@ func TestPushSequenceVectors(t *testing.T) {
 	repoId := testId("sequence repo")
 	var last uint64
 	for i := 1; i <= 1024; i += 1 {
-		sequence, err := RaisePushSequence(ctx, host.Redis, repoId)
+		sequence, err := RaisePushSequence(ctx, host.Redis, repoId, DefaultEvsHintSettings().PushSequenceTtl)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +53,7 @@ func TestPushSequenceVectors(t *testing.T) {
 		t.Fatalf("read %d %v", read, err)
 	}
 	// another repo's sequence is its own
-	other, err := RaisePushSequence(ctx, host.Redis, testId("other repo"))
+	other, err := RaisePushSequence(ctx, host.Redis, testId("other repo"), DefaultEvsHintSettings().PushSequenceTtl)
 	if err != nil || other != 1793836800123456001 {
 		t.Fatalf("another repo's first raise %d %v", other, err)
 	}
@@ -73,7 +72,7 @@ func TestPushSequenceRefusesAnIntegerReply(t *testing.T) {
 		}
 		return sidecartest.RedisIntegerReply(value), nil
 	})
-	if _, err := RaisePushSequence(ctx, host.Redis, testId("sequence repo")); err == nil {
+	if _, err := RaisePushSequence(ctx, host.Redis, testId("sequence repo"), DefaultEvsHintSettings().PushSequenceTtl); err == nil {
 		t.Fatal("an integer reply was taken as the sequence")
 	}
 }
@@ -246,7 +245,7 @@ func TestSubscriptionsSkipAHolderTheProjectionDrops(t *testing.T) {
 	// the projection's newest state reads the repo with no readers
 	view := fixture.check.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows:         sidecartest.FakeGkmAuthRows(&protocol.AclRepo{RepoId: fixture.check.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL}),
-		IdentityKeys: map[sidecar.Id][]byte{fixture.check.signerId: fixture.check.signingKey.Public().(ed25519.PublicKey)},
+		IdentityKeys: map[sidecar.Id][]byte{fixture.check.signerId: checkTestPublicKey(fixture.check.signingKey)},
 	})
 	notifier := NewEvsHintNotifier(fixture.ctx, fixture.clock, fixture.host.Redis, fixture.host.Push, &fixedGateViews{networkId: fixture.check.networkId, view: view}, sidecar.NewNoopLogger())
 	leases, err := ReadLeases(fixture.ctx, fixture.host.Redis, fixture.check.repoId)
@@ -261,6 +260,28 @@ func TestSubscriptionsSkipAHolderTheProjectionDrops(t *testing.T) {
 	committed.Statement = built.Statement
 	if clients := notifier.match(committed, leases); len(clients) != 0 {
 		t.Fatalf("a dropped holder matched: %v", clients)
+	}
+}
+
+// The wake recheck reads the subscription service's leases for the exact originating binding.
+func TestEvsHintWakeRequiresTheOriginalLiveLease(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	fixture.allowSubscribers(1000)
+	check := fixture.check
+	if recorder := fixture.subscribe(http.MethodPost, check.signerId, fixture.leaseRequest()); recorder.Code != http.StatusOK {
+		t.Fatalf("lease answered %d", recorder.Code)
+	}
+	notifier := fixture.engine.notifier.(*EvsHintNotifier)
+	if !notifier.liveWakeLease(fixture.ctx, check.repoId, check.networkId, check.clientId, check.signerId) {
+		t.Fatal("the original live lease could not wake its subscriber")
+	}
+	if notifier.liveWakeLease(fixture.ctx, check.repoId, check.networkId, check.clientId, check.otherId) ||
+		notifier.liveWakeLease(fixture.ctx, check.repoId, check.networkId, check.otherId, check.signerId) {
+		t.Fatal("the lease was used for a different binding")
+	}
+	fixture.clock.Advance(fixture.settings.LeaseLife)
+	if notifier.liveWakeLease(fixture.ctx, check.repoId, check.networkId, check.clientId, check.signerId) {
+		t.Fatal("the expired lease could still wake its subscriber")
 	}
 }
 
@@ -350,8 +371,8 @@ func TestSubscriptionsHintAWholeRepoLeaseInEveryEpoch(t *testing.T) {
 	fixture.check.auth = fixture.check.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows: rows,
 		IdentityKeys: map[sidecar.Id][]byte{
-			fixture.check.signerId: fixture.check.signingKey.Public().(ed25519.PublicKey),
-			fixture.check.otherId:  fixture.check.otherKey.Public().(ed25519.PublicKey),
+			fixture.check.signerId: checkTestPublicKey(fixture.check.signingKey),
+			fixture.check.otherId:  checkTestPublicKey(fixture.check.otherKey),
 		},
 		RepoReaders: map[sidecar.Id][]sidecar.Id{repoId: {fixture.check.signerId}},
 		RepoWriters: map[sidecar.Id][]sidecar.Id{repoId: {fixture.check.signerId}},
@@ -550,6 +571,7 @@ func TestHintsCoalesceToTheHighestSequence(t *testing.T) {
 	settings := DefaultEvsHintSettings()
 	notifier := NewEvsHintNotifierWithSettings(ctx, clock, host.Redis, host.Push, nil, settings, sidecar.NewNoopLogger())
 	repoId := testId("reordered repo")
+	networkId := testId("reordered network")
 	firstClientId, secondClientId, thirdClientId := testId("first client"), testId("second client"), testId("third client")
 	hint := func(sequence uint64) *sidecar.ClientHint {
 		return &sidecar.ClientHint{
@@ -585,11 +607,11 @@ func TestHintsCoalesceToTheHighestSequence(t *testing.T) {
 
 	// the repo's first hint goes at once and opens the interval
 	notifier.outcomes = host.Metrics.Counter("urnetwork_evs_head_hints_total", "Hint outcomes", "result")
-	notifier.send(repoId, hint(1), []sidecar.Id{firstClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(1), map[sidecar.Id]sidecar.Id{firstClientId: firstClientId}, clock.Now())
 	requireHints(firstClientId, 1)
 	// sequence 3 arrives ahead of sequence 2
-	notifier.send(repoId, hint(3), []sidecar.Id{secondClientId}, clock.Now())
-	notifier.send(repoId, hint(2), []sidecar.Id{thirdClientId}, clock.Now().Add(-settings.HeadHintTarget))
+	notifier.send(repoId, networkId, hint(3), map[sidecar.Id]sidecar.Id{secondClientId: secondClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(2), map[sidecar.Id]sidecar.Id{thirdClientId: thirdClientId}, clock.Now().Add(-settings.HeadHintTarget))
 	requireHints(secondClientId)
 	requireHints(thirdClientId)
 	flush(2)
@@ -598,8 +620,8 @@ func TestHintsCoalesceToTheHighestSequence(t *testing.T) {
 	requireHints(thirdClientId, 3)
 
 	// in sequence order the later hint still takes the waiting one's place
-	notifier.send(repoId, hint(4), []sidecar.Id{secondClientId}, clock.Now())
-	notifier.send(repoId, hint(5), []sidecar.Id{thirdClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(4), map[sidecar.Id]sidecar.Id{secondClientId: secondClientId}, clock.Now())
+	notifier.send(repoId, networkId, hint(5), map[sidecar.Id]sidecar.Id{thirdClientId: thirdClientId}, clock.Now())
 	flush(3)
 	requireHints(firstClientId, 1)
 	requireHints(secondClientId, 3, 5)
@@ -653,5 +675,26 @@ func TestSweepAllLeases(t *testing.T) {
 	leases, err := ReadLeases(fixture.ctx, fixture.host.Redis, fixture.check.repoId)
 	if err != nil || len(leases) != 1 || leases[0].SidecarId != fixture.check.otherId {
 		t.Fatalf("leases after the sweep %v %v", leases, err)
+	}
+}
+
+// The team directory and the listeners repo, which every admitted sidecar reads, take the network's config_admissions
+// as their holders' cap in place of evs_subscribers_per_repo (§20.4; DESIGN-COMPUTE §26.6): a network allowing no
+// subscriber a repo but two admissions takes two holders there and refuses a third naming config_admissions.
+func TestSubscriptionsCapTheListenersRepoAtTheAdmissions(t *testing.T) {
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_DIRECTORY} {
+		fixture := newPushFixture(t, nil)
+		fixture.auth.setRepo(fixture.check.repoId, &EvsRepoFacts{Kind: kind, NetworkId: fixture.check.networkId})
+		fixture.host.Quota.SetLimits(connect.Id(fixture.check.networkId), &sidecar.QuotaLimits{
+			Tier: "pro", Limits: map[string]int64{evsSubscribersPerRepoLimitKey: 0, evsDirectoryAdmissionsLimitKey: 1, evsReposPerClientLimitKey: 500},
+		})
+		if recorder := fixture.subscribe(http.MethodPost, fixture.check.signerId, fixture.leaseRequest()); recorder.Code != http.StatusOK {
+			t.Fatalf("%s: the first holder answered %d", kind, recorder.Code)
+		}
+		refused := fixture.subscribe(http.MethodPost, fixture.check.otherId, fixture.leaseRequest())
+		requireRefusal(t, refused, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
+		if key := refusalOf(t, refused).GetQuota().GetLimitKey(); key != evsDirectoryAdmissionsLimitKey {
+			t.Errorf("%s: the cap's refusal names %s", kind, key)
+		}
 	}
 }

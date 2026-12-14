@@ -52,6 +52,11 @@ var testSocketApiFields = map[reflect.Type]map[string]testSocketApiField{
 		"claim":           {row: "sock-1", sees: "its Signed claim (the sidecar's identity key)"},
 		"certified_names": {row: "sock-1", sees: "per tls/ listener the custom hosts and aliases it is certified for"},
 		"acme_names":      {nowhere: "a list of SocketAcmeName, whose fields are placed below"},
+		// an evs/store registration's store Genesis hash, under its claim (owner decision 816's answer 23)
+		"store_genesis": {row: "sock-1", sees: "carrying the SHA-256 of its store's Signed Genesis under its signed claim"},
+		// a tls/ registration's stated expiry, Community's time box (D-TLS-16; QD-1576): sock-1's words ahead of
+		// design-records' fold, check's metadataListAdditions entry naming storage-plan-metadata-rows (QD-1556)
+		"grant_expire_millis": {row: "sock-1", sees: "the expiry its registration states"},
 	},
 	reflect.TypeFor[sidecar.SocketAcmeName](): {
 		"name":      {row: "sock-1", sees: "the names it holds an ACME claim for with the claim sequence"},
@@ -87,6 +92,8 @@ var testSocketApiFields = map[reflect.Type]map[string]testSocketApiField{
 		"min_version":    {row: "sock-2", sees: "a dial's protocol, minimum version and offered ALPN ids"},
 		"alpn":           {row: "sock-2", sees: "a dial's protocol, minimum version and offered ALPN ids"},
 		"server_name":    {row: "sock-2", sees: "the server name of a dial that came by a custom host or an alias"},
+		// an evs/store dial's holder (D-SOCK-17), which sock-1 shows beside the store's listeners
+		"holder": {row: "sock-1", sees: "each dial naming that holder"},
 	},
 	reflect.TypeFor[sidecar.SocketFailedTicket](): {
 		"ticket": {row: "sock-2", sees: "the failed tickets a retry reports"},
@@ -113,6 +120,31 @@ var testSocketApiFields = map[reflect.Type]map[string]testSocketApiField{
 	},
 	reflect.TypeFor[sidecar.SocketKeysResult](): {
 		"keys": {nowhere: "a list of SocketTicketKey, whose fields are placed above"},
+	},
+	// §9.6's listeners list (owner decision 816's answer 23): what a call asks is sock-2's, and what it answers sock-1's
+	// stored registrations (question storage-plan-metadata-rows)
+	reflect.TypeFor[sidecar.SocketListenersArgs](): {
+		"name":       {row: "sock-2", sees: "the name or token path it asks and its page"},
+		"name_token": {row: "sock-2", sees: "the name or token path it asks and its page"},
+		"cursor":     {row: "sock-2", sees: "the name or token path it asks and its page"},
+	},
+	reflect.TypeFor[sidecar.SocketListenersResult](): {
+		"listeners": {nowhere: "a list of SocketListenersEntry, whose fields are placed below"},
+		"cursor":    {nowhere: "a position in sock-1's lease order, made for this answer"},
+		"error":     {nowhere: "a refusal made for this answer"},
+	},
+	reflect.TypeFor[sidecar.SocketListenersEntry](): {
+		"listener_client_id": {row: "sock-1", sees: "client_id"},
+		"sidecar_id":         {row: "sock-1", sees: "per lease the listener's sidecar_id"},
+		"listen_id":          {row: "sock-1", sees: "listen_id"},
+		"protocol":           {row: "sock-1", sees: "protocol, version, ALPN"},
+		"version":            {row: "sock-1", sees: "protocol, version, ALPN"},
+		"alpn":               {row: "sock-1", sees: "protocol, version, ALPN"},
+		"app_mode":           {row: "sock-1", sees: "marked network or island"},
+		"store_genesis":      {row: "sock-1", sees: "carrying the SHA-256 of its store's Signed Genesis under its signed claim"},
+		"serving":            {row: "sock-1", sees: "flags (exclusive, affinity, serving, draining)"},
+		"draining":           {row: "sock-1", sees: "flags (exclusive, affinity, serving, draining)"},
+		"claim":              {row: "sock-1", sees: "its Signed claim (the sidecar's identity key)"},
 	},
 }
 

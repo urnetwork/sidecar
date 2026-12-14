@@ -15,11 +15,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A new binary keeps the full feature off. A signed test base can exercise the exact creation gate in isolation.
+// Recognizing the feature does not authorize creation before a signed base enables it.
 func TestListenersRepoSignedFeatureFence(t *testing.T) {
-	if AuthFeaturesImplemented()&AuthFeatureListeners != 0 {
-		t.Fatal("the repo foundation alone must not activate listeners publishing or reach")
-	}
 	net := newTestConfigNet(t)
 	net.log.authFeatures = AuthFeatureListeners
 	repoId := testConfigId("listeners repo")
@@ -44,7 +41,8 @@ func TestListenersRepoSignedFeatureFence(t *testing.T) {
 	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, create(testConfigId("second listeners repo")), ErrConfigRule)
 	state := net.log.State()
 	row := state.Repo(repoId)
-	if row == nil || !aclListenersRepoRowFits(row) || row.GetKind() != protocol.RepoKind_REPO_KIND_LISTENERS ||
+	if row == nil || !aclListenersRepoRowFits(row) || !listenersRepoCreatedBy(row, net.owner.sidecarId) ||
+		row.GetKind() != protocol.RepoKind_REPO_KIND_LISTENERS ||
 		!gkmGroupLeafRanked(row) || EvsRepoKindRecordClass(row.GetKind()) || GkmRepoKindTakesDeposits(row.GetKind()) {
 		t.Fatalf("listeners repo schema differs: %v", row)
 	}

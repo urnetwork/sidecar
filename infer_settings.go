@@ -196,32 +196,11 @@ type InferSettings struct {
 	// unavailable for its rate.
 	BrowserMinDecodeTokensPerSecond float64
 
-	// §6.6's member cache secret (INFER-M12-02; infer_cache_secret.go). How long a secret this device holds serves
-	// before cache.json is read again: 5 minutes. That read is the sync at which a device that holds the secret seals a
-	// copy to each newly listed device and answers asks, and at which the first device to see that one which held a
-	// copy left the readers draws a new secret, so a revocation's new secret reaches the member's devices within a sync
-	// of their next remote calls. Non-positive reads at every call.
-	CacheSecretSyncInterval time.Duration
-	// The most of the member's own secret repos one sync opens to find the one whose cache.json stands: 64, past the
-	// 16 connections, 8 calendar links and the ACME key's repo a member holds at most beside the cache's own. Repos
-	// past it, in id order, are not opened. Non-positive opens none, and the device salts with a secret of its own.
-	CacheSecretRepoScanMaxCount int
-	// The largest cache.json a read takes, in bytes: 1 MiB, about 600 devices' sealed copies. A larger one is read as
-	// no file of the format, which a device that may draw replaces. Non-positive takes none.
-	CacheFileMaxByteCount int
-	// The most copies, and the most asks, one cache.json holds: 512 each, past any member's devices and their agents'
-	// enclaves. A file past either is read as one larger than CacheFileMaxByteCount is.
-	CacheFileMaxEntryCount int
-	// How many times a sync whose write lost to another device's, the write being conditional on the version it read
-	// (EXACT_HEAD), reads cache.json again and decides again: 3. Past it the sync keeps what it read, and the next
-	// tries again. Negative counts as 0.
-	CacheSecretWriteRetryCount int
-	// How long an agents' enclave's remote call waits for a copy of the member's secret sealed to it, which a sponsor's
-	// device seals at its next sync after the enclave's ask: 2 minutes, past a sync's interval and a slow EVS round.
-	// Past it the call is refused, the secret pending. Non-positive does not wait.
-	CacheSecretEnclaveWaitTimeout time.Duration
-	// How often a waiting enclave reads cache.json again for its copy: 10 seconds. Non-positive reads again at once.
-	CacheSecretEnclaveWaitInterval time.Duration
+	// §6.6's cache salt (QD-1653; infer_cache_salt.go). The most runs whose salt this process keeps because their recorded
+	// system text holds none, the gateway's: 4096, past the sessions a daemon serves before it restarts. Past it the run
+	// used longest ago is forgotten, and its next call takes a new salt, one cache miss. Non-positive keeps none, and each
+	// call of such a run takes a fresh salt.
+	CacheSaltRunMaxCount int
 
 	// §14.2's compute service (INFER-M12-01; infer_compute_client.go). The broker's base url, https://compute.<root>
 	// with no path, which a host fills from §18.9's host table (SidecarHostList.ComputeUrl). Empty by default, as the
@@ -300,6 +279,38 @@ type InferSettings struct {
 	// The most runs whose use of a model a failed receipt ended that the path remembers: 1024, the oldest forgotten past
 	// it.
 	DirectRefusedModelMaxCount int
+
+	// §6.6's settlement on the device (INFER-M12-05; infer_direct_settle.go). How long a direct call's end waits for the
+	// broker's first settlement answer, where the provider served something, so its usage event carries the charge, the
+	// part charged and what URnetwork covered: 5 s, a round trip to the broker and its lookup at the provider. Past it
+	// the call ends without them and the settlement goes on. Non-positive waits for none.
+	DirectSettleAnswerWait time.Duration
+	// How often a kept settlement the broker answered pending, or did not answer, is sent again: 1 minute,
+	// compute_direct_settle's interval, the broker's own retry time where it names a later one. Positive.
+	DirectSettleRetryInterval time.Duration
+	// How long a call's settlement is kept from the call's start before it is dropped unanswered: 25 hours, past the
+	// broker's 24, by which it has released the call at no charge and the material settles nothing. Non-positive keeps
+	// a call for one send.
+	DirectSettleKeepMaxAge time.Duration
+	// The most calls kept at once: 1,024; past it the oldest is dropped, the broker's own lookups settling it.
+	DirectSettleKeepMaxCount int
+	// The largest settlement answer read, in bytes: 64 KiB, far past one answer's usage, model id and amounts.
+	DirectSettleAnswerMaxByteCount int
+
+	// §6.7's check of a charge (INFER-M12-06; infer_charge.go). A count the charge was made from differs from the
+	// device's when the two are more than this many tokens apart: 50, the design's floor for a small call. Below it, no
+	// difference is raised however large its share.
+	ChargeMismatchTokenCount uint64
+	// ...and more than this share of the device's count apart, in basis points: 200, the design's 2% (§9.7's step 5),
+	// the larger of the two bounds holding.
+	ChargeMismatchBasisPoints uint64
+	// The newest mismatches kept for `ur status` and the apps: 64; older ones drop. Below 1 keeps one.
+	ChargeMismatchKeepMaxCount int
+	// How long a mismatch is shown: 7 days, past a week's statement of the charges it names. Non-positive shows each
+	// for as long as it is kept.
+	ChargeMismatchKeepMaxAge time.Duration
+	// The largest dispute answer read, in bytes: 4 KiB, far past one recorded flag.
+	DisputeAnswerMaxByteCount int
 }
 
 // One of §6.5's defaults by memory: the local model a device of its classes gets with at least its memory.
@@ -372,13 +383,7 @@ func DefaultInferSettings() *InferSettings {
 		ModelHubRedirectHostSuffixes:          []string{"huggingface.co", "hf.co"},
 		BrowserLargeModelMemoryGiB:            16,
 		BrowserMinDecodeTokensPerSecond:       8,
-		CacheSecretSyncInterval:               5 * time.Minute,
-		CacheSecretRepoScanMaxCount:           64,
-		CacheFileMaxByteCount:                 1024 * 1024,
-		CacheFileMaxEntryCount:                512,
-		CacheSecretWriteRetryCount:            3,
-		CacheSecretEnclaveWaitTimeout:         2 * time.Minute,
-		CacheSecretEnclaveWaitInterval:        10 * time.Second,
+		CacheSaltRunMaxCount:                  4096,
 		ComputeServiceRequestTimeout:          30 * time.Second,
 		ComputeServiceRetryCount:              2,
 		ComputeServiceRetryInterval:           1 * time.Second,
@@ -400,8 +405,18 @@ func DefaultInferSettings() *InferSettings {
 		DirectAnswerHeaderMaxByteCount:        64 * 1024,
 		DirectUploadMeasureMinByteCount:       64 * 1024,
 		// half
-		DirectUploadRateWeight:     0.5,
-		DirectRefusedModelMaxCount: 1024,
+		DirectUploadRateWeight:         0.5,
+		DirectRefusedModelMaxCount:     1024,
+		DirectSettleAnswerWait:         5 * time.Second,
+		DirectSettleRetryInterval:      1 * time.Minute,
+		DirectSettleKeepMaxAge:         25 * time.Hour,
+		DirectSettleKeepMaxCount:       1024,
+		DirectSettleAnswerMaxByteCount: 64 * 1024,
+		ChargeMismatchTokenCount:       50,
+		ChargeMismatchBasisPoints:      200,
+		ChargeMismatchKeepMaxCount:     64,
+		ChargeMismatchKeepMaxAge:       7 * 24 * time.Hour,
+		DisputeAnswerMaxByteCount:      4 * 1024,
 		LocalDefaults: []*InferLocalDefault{
 			{
 				Name:               "local-gemma-4-26b-a4b-off",

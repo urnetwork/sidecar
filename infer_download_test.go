@@ -89,11 +89,17 @@ type testInferDownloadWorld struct {
 	requests []*testInferDownloadRequest
 	// each request's answer, by what it asked and its attempt from 1; nil serves every one
 	answer func(asked string, attempt int) testInferDownloadAnswer
+	// called in each chunk request's handler before it is counted, outside the world's lock
+	entryGate func(asked string)
 	// called in each chunk request's handler before its answer, outside the world's lock
 	gate func(asked string)
 	// what the api answers for the index, nil for the file's own
 	indexData     []byte
 	freeByteCount int64
+	// the connections the servers hold, each from its accept to its close, and a channel closed and replaced at each
+	// change
+	openConns    map[net.Conn]bool
+	connsChanged chan struct{}
 }
 
 // A world serving a file of byteCount bytes in chunks of chunkByteCount, whose byte i is i mod 251.
@@ -127,6 +133,8 @@ func newTestInferDownloadWorld(t *testing.T, byteCount int64, chunkByteCount int
 		addresses:     map[string]string{},
 		counts:        map[string]int{},
 		freeByteCount: 1024 * 1024 * 1024 * 1024,
+		openConns:     map[net.Conn]bool{},
+		connsChanged:  make(chan struct{}),
 	}
 	servers := map[string]http.HandlerFunc{
 		"api.example":     world.serveApi,
@@ -139,6 +147,7 @@ func newTestInferDownloadWorld(t *testing.T, byteCount int64, chunkByteCount int
 		server := httptest.NewUnstartedServer(handler)
 		// a connection the download drops mid-handshake is its business, not the log's
 		server.Config.ErrorLog = log.New(io.Discard, "", 0)
+		server.Config.ConnState = world.connState
 		server.StartTLS()
 		t.Cleanup(server.Close)
 		world.addresses[name] = server.Listener.Addr().String()
@@ -231,6 +240,51 @@ func (self *testInferDownloadWorld) setGate(gate func(asked string)) {
 	self.gate = gate
 }
 
+// Sets the gate each chunk request passes before it is counted.
+func (self *testInferDownloadWorld) setEntryGate(entryGate func(asked string)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.entryGate = entryGate
+}
+
+// Keeps each server connection from its accept to its close, as its server reports them.
+func (self *testInferDownloadWorld) connState(conn net.Conn, state http.ConnState) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch state {
+	case http.StateNew:
+		self.openConns[conn] = true
+	case http.StateClosed, http.StateHijacked:
+		delete(self.openConns, conn)
+	default:
+		return
+	}
+	close(self.connsChanged)
+	self.connsChanged = make(chan struct{})
+}
+
+// Waits until the servers hold no connection open, so the requests any fetch sent, a stopped fetch's among them, have
+// all been answered or never will be, and the counts are still. A request reaches a handler only over a connection its
+// server accepted before the client's TLS handshake finished, so before the fetch that sent it returned; the handler
+// runs on that connection's goroutine before the server closes it; and the test transport keeps no connection, so each
+// closes once its one request is answered or dropped, or once its dial ends where no request took it.
+func (self *testInferDownloadWorld) waitConnectionsClosed() {
+	for {
+		changed := func() chan struct{} {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if len(self.openConns) == 0 {
+				return nil
+			}
+			return self.connsChanged
+		}()
+		if changed == nil {
+			return
+		}
+		<-changed
+	}
+}
+
 // Sets what the api answers for the index, nil for the file's own.
 func (self *testInferDownloadWorld) setIndexData(data []byte) {
 	self.stateLock.Lock()
@@ -307,6 +361,7 @@ func (self *testInferDownloadWorld) serveApi(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	asked := "api chunk " + strconv.Itoa(n)
+	self.passEntryGate(asked)
 	attempt := self.count(asked)
 	self.passGate(asked)
 	self.writeChunk(w, self.answerOf(asked, attempt), chunk, false)
@@ -323,6 +378,7 @@ func (self *testInferDownloadWorld) serveHub(server string) http.HandlerFunc {
 			return
 		}
 		asked := server + " chunk " + strconv.Itoa(chunk.Number)
+		self.passEntryGate(asked)
 		attempt := self.count(asked)
 		self.passGate(asked)
 		answer := self.answerOf(asked, attempt)
@@ -357,6 +413,16 @@ func (self *testInferDownloadWorld) passGate(asked string) {
 	self.stateLock.Unlock()
 	if gate != nil {
 		gate(asked)
+	}
+}
+
+// Runs the entry gate a test set, if any.
+func (self *testInferDownloadWorld) passEntryGate(asked string) {
+	self.stateLock.Lock()
+	entryGate := self.entryGate
+	self.stateLock.Unlock()
+	if entryGate != nil {
+		entryGate(asked)
 	}
 }
 
@@ -668,7 +734,9 @@ func TestModelDownloadResumesAtFirstMissingChunk(t *testing.T) {
 
 // A chunk that fails its check is fetched again and accepted; one that fails every time stops the download with
 // download_corrupt naming it after two more fetches, its part kept, and the next fetch takes it and what was not done.
-// A longer answer, with or without its length, and a shorter one fail the check alike, and none is cut to fit.
+// A longer answer, with or without its length, and a shorter one fail the check alike, and none is cut to fit. The
+// stop leaves two requests in flight, which reach the api's count only after the fetch returned, as a stopped fetch's
+// requests can; the next fetch is counted from once the api has answered them.
 func TestModelDownloadFailingChunkFetchedAgain(t *testing.T) {
 	world := newTestInferDownloadWorld(t, 10*1024+300, 1024)
 	world.setAnswer(func(asked string, attempt int) testInferDownloadAnswer {
@@ -709,8 +777,49 @@ func TestModelDownloadFailingChunkFetchedAgain(t *testing.T) {
 		}
 		return testInferDownloadServe
 	})
+	// chunk 4's last fetch is answered once chunks 0 to 3 and 5 to 8 are done and 9 and 10 wait at the api's entry,
+	// uncounted, so the fetch stops with exactly those two in flight
+	stopLock := sync.Mutex{}
+	doneChunkCount := 0
+	lateAskeds := map[string]bool{}
+	stopping := make(chan struct{})
+	stop := sync.OnceFunc(func() { close(stopping) })
+	checkStopWithLock := func() {
+		if doneChunkCount == 8 && len(lateAskeds) == 2 {
+			stop()
+		}
+	}
+	admitting := make(chan struct{})
+	admitLate := sync.OnceFunc(func() { close(admitting) })
+	// before the servers close, which wait for every handler a gate holds
+	t.Cleanup(func() {
+		stop()
+		admitLate()
+	})
+	altered.setEntryGate(func(asked string) {
+		if asked != "api chunk 9" && asked != "api chunk 10" {
+			return
+		}
+		func() {
+			stopLock.Lock()
+			defer stopLock.Unlock()
+			lateAskeds[asked] = true
+			checkStopWithLock()
+		}()
+		<-admitting
+	})
+	altered.setGate(func(asked string) {
+		if asked == "api chunk 4" && altered.countOf(asked) == 3 {
+			<-stopping
+		}
+	})
 	download = altered.newDownload(t, altered.directory)
-	_, err = download.Fetch(context.Background(), altered.file, nil)
+	_, err = download.Fetch(context.Background(), altered.file, func(progress *InferModelDownloadProgress) {
+		stopLock.Lock()
+		defer stopLock.Unlock()
+		doneChunkCount = progress.DoneChunkCount
+		checkStopWithLock()
+	})
 	downloadError := &InferDownloadError{}
 	if !errors.Is(err, ErrInferDownloadCorrupt) || !errors.As(err, &downloadError) || downloadError.Chunk != 4 ||
 		downloadError.Sha256 != altered.file.Sha256 || !strings.Contains(err.Error(), "chunk 4") {
@@ -731,8 +840,18 @@ func TestModelDownloadFailingChunkFetchedAgain(t *testing.T) {
 		t.Fatalf("a download stopped corrupt opened: %v", err)
 	}
 	done := altered.doneChunks(t, altered.directory)
-	if slices.Contains(done, 4) {
-		t.Fatal("the altered chunk is marked done")
+	if !slices.Equal(done, []int{0, 1, 2, 3, 5, 6, 7, 8}) {
+		t.Fatalf("done at the stop: %v", done)
+	}
+	// the stopped fetch's requests for chunks 9 and 10 reach the api's count only now, after the fetch returned, and
+	// the next fetch is counted from once no server holds a connection, so they are not charged to it
+	if count := altered.countOf("api chunk 9") + altered.countOf("api chunk 10"); count != 0 {
+		t.Fatalf("the api counted %d of the requests held at its entry", count)
+	}
+	admitLate()
+	altered.waitConnectionsClosed()
+	if count := altered.countOf("api chunk 9") + altered.countOf("api chunk 10"); count != 2 {
+		t.Fatalf("the api counted %d of the stopped fetch's two late requests", count)
 	}
 	altered.setAnswer(nil)
 	altered.resetCounts()
@@ -741,13 +860,8 @@ func TestModelDownloadFailingChunkFetchedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	altered.assertWhole(t, file)
-	for n, count := range altered.chunkCounts("api") {
-		if slices.Contains(done, n) || count != 1 {
-			t.Errorf("the next fetch asked for chunk %d %d times, done before: %v", n, count, done)
-		}
-	}
-	if _, ok := altered.chunkCounts("api")[4]; !ok {
-		t.Error("the next fetch did not take the altered chunk")
+	if chunks, once := testInferAskedOnce(altered.chunkCounts("api")); !slices.Equal(chunks, []int{4, 9, 10}) || !once {
+		t.Errorf("the next fetch asked for %v, done before: %v", altered.chunkCounts("api"), done)
 	}
 }
 

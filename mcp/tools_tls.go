@@ -4,18 +4,25 @@
 // W, each acting through the call's network as `ur bridge public-tls` does (sidecar.Sidecar's PublishTls and
 // UnpublishTls), so a tool's publish passes the same checks, the same §5.4 gate and the same target probe.
 //
-//   - tls_publish(host, port?, local_port, audience?, expires?, app_mode?, alpn?) publishes 127.0.0.1:<local_port> on
-//     <host> of this network. The action is the daemon's own: its CanonicalAction of kind publish is built from the
-//     checked arguments, never from the agent's words, and the call's run is what a decision binds. With no active
-//     approved grant the result is approval_pending with the approval's id, and the same call after a person approves
-//     publishes. In a tainted run the gate takes harness evidence only where the rule names it (owner decision 142),
-//     which is the gate's to judge, not this tool's.
+//   - tls_publish(host, port?, local_port, audience?, expires?, app_mode?, alpn?, visitors_pay?) publishes
+//     127.0.0.1:<local_port> on <host> of this network. The action is the daemon's own: its CanonicalAction of kind
+//     publish is built from the checked arguments, never from the agent's words, and the call's run is what a decision
+//     binds. With no active approved grant the result is approval_pending with the approval's id, and the same call
+//     after a person approves publishes. In a tainted run the gate takes harness evidence only where the rule names it
+//     (owner decision 142), which is the gate's to judge, not this tool's.
 //   - tls_unpublish(host, port?) ends this device's publish of the name and revokes the grant its approval activated,
 //     the subject's own filing.
 //
 // A tool publishes only a port on 127.0.0.1: another local address is a person's to name in their own terminal. No
 // result holds a key, a token or a certificate's bytes (I-7): a raw link's client key is a file whose path the result
 // names.
+//
+// Sign-in at the TLS edge (owner decisions 811 to 813): tls_publish takes the audiences accounts and invited and
+// visitors_pay, off, ask or required, which the publish's action carries. It never writes an endpoint's route table or
+// invite list, which are the network's config and the person's to set (D-CORE-13; `ur bridge public-tls --route` and
+// `--invite`, the apps' BR5): it takes no routes or invites argument, the framework refusing any argument a tool does
+// not declare, and its publish asks no open_routes, so the front serves every route required. Its result says so
+// under an audience that signs visitors in.
 
 package mcp
 
@@ -38,7 +45,7 @@ type mcpTlsPublisher interface {
 // The tools' refusals, each constant.
 var (
 	errMcpTlsArguments = NewMcpError(McpCodeInvalidArguments,
-		"tls_publish takes a host label or @, a port of 443, 8443, 8883 or 5671, a local_port from 1 to 65535, an audience of members, members-device, link or public, an app_mode of http or raw, and raw only with public or link", false)
+		"tls_publish takes a host label or @, a port of 443, 8443, 8883 or 5671, a local_port from 1 to 65535, an audience of members, members-device, link, public, accounts or invited, an app_mode of http or raw, raw only with public or link, and visitors_pay off, ask or required, other than off only on http under members, members-device, accounts or invited", false)
 	errMcpTlsExpires     = NewMcpError(McpCodeInvalidArguments, "expires is an RFC 3339 time", false)
 	errMcpTlsHostTaken   = NewMcpError(McpCodeRefused, "that host is a client's name or the system's: choose another", false)
 	errMcpTlsUnavailable = NewMcpError(McpCodeUnavailable, "this daemon cannot publish for tools now: run ur status in your own terminal", false)
@@ -46,6 +53,9 @@ var (
 	errMcpTlsTarget      = NewMcpError(McpCodeRefused, "that local port is not one a publish may reach", false)
 	errMcpTlsPublished   = NewMcpError(McpCodeFailedPrecondition, "this daemon already publishes that name: tls_unpublish it first", false)
 )
+
+// What tls_publish's result says of the routes under an audience that signs visitors in: they are the person's.
+const mcpTlsRoutesPersons = "every route requires sign-in: an endpoint's routes and invites are the person's to set, with ur bridge public-tls --route and --invite in their own terminal or in the app"
 
 // tls_publish's arguments.
 type mcpTlsPublishIn struct {
@@ -55,7 +65,7 @@ type mcpTlsPublishIn struct {
 	Port int `json:"port,omitempty"`
 	// the port on 127.0.0.1 to publish
 	LocalPort int `json:"local_port"`
-	// members, members-device, link or public; members when absent
+	// members, members-device, link, public, accounts or invited; members when absent
 	Audience string `json:"audience,omitempty"`
 	// RFC 3339; the rule's default when absent
 	Expires string `json:"expires,omitempty"`
@@ -63,6 +73,8 @@ type mcpTlsPublishIn struct {
 	AppMode string `json:"app_mode,omitempty"`
 	// the ALPN ids served
 	Alpn []string `json:"alpn,omitempty"`
+	// off, ask or required: who pays for a signed-in visitor's bytes; off when absent
+	VisitorsPay string `json:"visitors_pay,omitempty"`
 }
 
 // tls_publish's data.
@@ -78,6 +90,10 @@ type mcpTlsPublishOut struct {
 	// RFC 3339; absent for a standing name.
 	Expires  string `json:"expires,omitempty"`
 	Audience string `json:"audience,omitempty"`
+	// off, ask or required, under an audience that signs visitors in.
+	VisitorPays string `json:"visitor_pays,omitempty"`
+	// Under an audience that signs visitors in: that every route requires sign-in, and the routes are the person's.
+	Routes string `json:"routes,omitempty"`
 	// "passthrough: key on this device".
 	Passthrough string `json:"passthrough,omitempty"`
 	// The local port answered the probe.
@@ -134,12 +150,19 @@ func addTlsTools(catalog *McpCatalog, now func() time.Time) {
 			return nil, errMcpTlsArguments
 		}
 		settings := &sidecar.TlsPublishSettings{
-			Host:      in.Host,
-			Port:      in.Port,
-			Target:    "127.0.0.1:" + strconv.Itoa(in.LocalPort),
-			Audience:  in.Audience,
-			Alpn:      in.Alpn,
-			AskedRisk: sidecar.SidecarRiskNormal,
+			Host:     in.Host,
+			Port:     in.Port,
+			Target:   "127.0.0.1:" + strconv.Itoa(in.LocalPort),
+			Audience: in.Audience,
+			// no open_routes: the routes are the person's (D-CORE-13), so the front serves every route required
+			VisitorPays: in.VisitorsPay,
+			Alpn:        in.Alpn,
+			AskedRisk:   sidecar.SidecarRiskNormal,
+		}
+		switch in.VisitorsPay {
+		case "", sidecar.TlsPublishVisitorPaysOff, sidecar.TlsPublishVisitorPaysAsk, sidecar.TlsPublishVisitorPaysRequired:
+		default:
+			return nil, errMcpTlsArguments
 		}
 		switch in.AppMode {
 		case "", sidecar.TlsPublishAppModeHttp:
@@ -185,6 +208,13 @@ func addTlsTools(catalog *McpCatalog, now func() time.Time) {
 		}
 		if !published.Expires.IsZero() {
 			out.Expires = published.Expires.UTC().Format(time.RFC3339)
+		}
+		switch published.Audience {
+		case sidecar.TlsPublishAudienceMembers, sidecar.TlsPublishAudienceMembersDevice, sidecar.TlsPublishAudienceAccounts, sidecar.TlsPublishAudienceInvited:
+			if published.AppMode == sidecar.TlsPublishAppModeHttp {
+				out.VisitorPays = published.VisitorPays
+				out.Routes = mcpTlsRoutesPersons
+			}
 		}
 		return out, nil
 	})

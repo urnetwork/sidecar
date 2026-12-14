@@ -134,3 +134,86 @@ message InferAuthorizeAnswer {
   // The broker's clock when it answered, Unix milliseconds.
   int64 broker_time_ms = 7;
 }
+
+// POST compute/v1/infer/settle's request (§6.6's step 4; INFER-M12-05; compute-plan-direct-settle-route, QD-1241): what
+// the device kept of one direct call, sent until the broker answers that the call settled, idempotent by nonce. The
+// broker reads the nonce, hash and tag only to find the call and vouch for it, keeps none of them past it and logs none
+// (compute-1).
+message InferSettleRequest {
+  // The canonical name, catalog version and request id the call was authorized under (§6.6's step 2).
+  string model = 1;
+  uint64 catalog_version = 2;
+  bytes request_id = 3;
+  // The authorization's operation key, its btauth/1 nonce in Unix nanoseconds and the body's SHA-256.
+  bytes op_key = 4;
+  int64 nonce = 5;
+  bytes body_sha256 = 6;
+  // The settlement tag and its key's epoch, as the authorization answered them.
+  bytes settlement_tag = 7;
+  uint64 settlement_epoch = 8;
+  // The provider's signed receipt as it sent it; empty where it sent none.
+  bytes receipt = 9;
+}
+
+// Where a direct call's settlement stands.
+enum InferSettleState {
+  INFER_SETTLE_STATE_UNSPECIFIED = 0;
+  // Charged: the call's operation row holds its outcome.
+  INFER_SETTLE_STATE_SETTLED = 1;
+  // Released at no charge: never served, or pending past its bound.
+  INFER_SETTLE_STATE_RELEASED = 2;
+  // Not settled yet: the provider's window is open, its lookup answers in progress or fails, or the ledger did not
+  // answer. The device asks again.
+  INFER_SETTLE_STATE_PENDING = 3;
+}
+
+// The provider's usage a charge was made from, as its receipt or its usage record gave it.
+message InferSettleUsage {
+  uint64 input_tokens = 1;
+  uint64 output_tokens = 2;
+  uint64 cached_tokens = 3;
+  uint64 reasoning_tokens = 4;
+}
+
+// POST compute/v1/infer/settle's answer.
+message InferSettleAnswer {
+  InferSettleState state = 1;
+  // settled: the provider's usage and its own id for the model that served; the call's whole charge, at the named
+  // catalog version's prices of that model or, outside the catalog, the provider's own charge times the markup; the
+  // part the network was charged, never past the call's budget reservation; and what URnetwork covered (§9.7).
+  InferSettleUsage usage = 2;
+  string served_model = 3;
+  int64 provider_charge_nano_usd = 4;
+  int64 charge_nano_usd = 5;
+  int64 covered_nano_usd = 6;
+  // pending: when to ask again, in milliseconds; zero for the device's own interval.
+  int64 retry_after_ms = 7;
+}
+
+// POST compute/v1/infer/dispute's request (§6.7; INFER-M12-06): a charge_mismatch, compute-8's fields alone. A claim the
+// broker holds the charge for review on, never a refund.
+message InferDispute {
+  // The call's request id, its charge's subject.
+  bytes request_id = 1;
+  // The provider's slug.
+  string provider = 2;
+  // The charge disputed, the call's operation key; empty where the device holds none.
+  bytes charge_id = 3;
+  // What the device counted, and the provider's usage as charged.
+  InferDisputeUsage device_usage = 4;
+  InferDisputeUsage provider_usage = 5;
+}
+
+// One side's usage numbers.
+message InferDisputeUsage {
+  uint64 input_tokens = 1;
+  uint64 output_tokens = 2;
+  uint64 cached_tokens = 3;
+  uint64 searches = 4;
+}
+
+// POST compute/v1/infer/dispute's answer.
+message InferDisputeAnswer {
+  // Whether this delivery recorded the dispute; false where the request's dispute stood already.
+  bool recorded = 1;
+}

@@ -8,8 +8,8 @@
 //	              entry defines unless SCIM keeps it (group:<name>@<domain>, §7.6)
 //	approvers     autogroup:sponsor or autogroup:dst-owner outside approver, which the parser refuses as well
 //	tags          a tag named anywhere that tagOwners does not list
-//	ports         an ip field on a rule with no subject or ip: destination, or allowing neither dial nor route, and
-//	              a via on a rule that does not allow route
+//	ports         an ip field on a rule with no subject, ip:, listener: or * destination, or allowing neither dial nor
+//	              route, and a via on a rule that does not allow route
 //	overruns      the tier's acl_rules, acl_groups, acl_requests and acl_network_shares (§20.4)
 //	paths         an evs: resource that is a path (X2), which the parser refuses as well
 //	owner-bound   a read, write or admin on a vault, mailbox or secret repo, which only its owner's EvsShare or the
@@ -21,6 +21,9 @@
 //	publishes     a standing publish outside a Pro or Team document (§8.5); a publish request past the tier's
 //	              publish expiry (§13.9: 7 days on Community)
 //	raw           app_mode raw outside audience public and link, and a raw link without link_spki_sha256 (§13.7)
+//	sign-in       visitor_pays other than off unless the app mode is http and the audience members, members-device,
+//	              accounts or invited, and open_routes under link, public or raw, where no route mode applies (§13.7;
+//	              owner decisions 811, 812)
 //	network:      one the injected resolver does not resolve, label or alias, to resolve's id, never a legacy name
 //	              (D-DNS-2); with no resolver, before §12's labels, every network: but the shares wildcard
 //	tier          group:, network: and two approvers where the tier's acl_* keys turn them off
@@ -28,6 +31,9 @@
 //	scope hosts   a dns: host or a tls/ or smtp/ socket's host <label>.<scope> whose scope the network's Team scopes do
 //	              not hold, or is a glob (Q-TLS-3, ACL-M6-01); with no scopes injected, before M6's, every scope host,
 //	              so a scope label never stands for a client name (§7.7)
+//	tls           a tls block endpoint's host held as a tls/ socket's is under scope hosts, so a route table or an
+//	              invite list never stands for a scope the network does not hold (§13.7; acl_tls_block.go); a
+//	              network with no document's block-alone record takes the same check (validateAclTlsBlock)
 //
 // Row sizes are AclRowsCheckLimits', on the compiled rows. Limits judge new heads only: after a downgrade a head that
 // fit stands and keeps evaluating, and the next must fit (§20.7).
@@ -170,6 +176,7 @@ func (self *aclValidator) validate() {
 	for j := range self.policy.Requests {
 		self.request(fmt.Sprintf("requests[%d]", j), &self.policy.Requests[j])
 	}
+	self.tlsBlock(self.policy.Tls)
 	if limits != nil && 0 < self.networkCount {
 		if limits.NetworkShares == 0 {
 			self.refuse("grants", "", "this tier's documents name no other network (acl_network_shares)")
@@ -203,7 +210,7 @@ func (self *aclValidator) grant(rule string, grant *AclGrant) {
 		portable := false
 		for _, resource := range grant.Dst {
 			switch resource.Kind {
-			case AclResourceSubject, AclResourceIp, AclResourceAll:
+			case AclResourceSubject, AclResourceIp, AclResourceAll, AclResourceListener:
 				portable = true
 			}
 		}
@@ -227,9 +234,39 @@ func (self *aclValidator) grant(rule string, grant *AclGrant) {
 			self.refuse(rule, "app_mode", "raw outside audience public and link (§13.7)")
 		}
 	}
+	if !aclPublishVisitorPaysFits(grant.Audience, grant.AppMode, grant.VisitorPays) {
+		self.refuse(rule, "visitor_pays", "visitors pay only on an http endpoint whose audience signs them in (§13.7)")
+	}
+	if !aclPublishOpenRoutesFits(grant.Audience, grant.AppMode, grant.OpenRoutes) {
+		self.refuse(rule, "open_routes", "open routes under link, public or raw, where no route mode applies (§13.7)")
+	}
 	if grant.Sock != nil {
 		self.resource(rule, "sock", *grant.Sock, []protocol.AclAction{protocol.AclAction_ACL_ACTION_LISTEN})
 	}
+}
+
+// The tls block's checks: each endpoint's host as a tls/ socket's (scopeHost), the endpoint named by its index alone.
+func (self *aclValidator) tlsBlock(block *AclTlsBlock) {
+	if block == nil {
+		return
+	}
+	for i, endpoint := range block.Endpoints {
+		if host, ok := aclSocketHost(endpoint.Name); ok {
+			self.scopeHost("tls", fmt.Sprintf("[%d]", i), host)
+		}
+	}
+}
+
+// §8.8's tls row for a network with no document's block-alone record (ConfigHeadTlsPath), which no document carries
+// through ValidateAclPolicy: nil, or every refusal at once, wrapping ErrAclPolicyInvalid. resolveScope is as
+// AclValidateInput's: nil refuses every scope host.
+func validateAclTlsBlock(block *AclTlsBlock, resolveScope func(label string) (AclScope, bool)) error {
+	validator := &aclValidator{input: &AclValidateInput{ResolveScope: resolveScope}}
+	validator.tlsBlock(block)
+	if len(validator.refusals) == 0 {
+		return nil
+	}
+	return &AclValidationError{Refusals: validator.refusals}
 }
 
 // One requests rule's checks.

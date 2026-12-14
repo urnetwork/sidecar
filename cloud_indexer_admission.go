@@ -50,7 +50,7 @@ func (self *Sidecar) OpenCloudIndexerAdmission(ctx context.Context, serialId Id,
 	if err != nil {
 		return Id{}, err
 	}
-	if record.Status != "active" || record.IdentityAlg != configIdentityAlgEd25519 {
+	if record.Status != "active" || record.IdentityAlg != configIdentityAlgDouble {
 		return Id{}, ErrCloudIndexerSerial
 	}
 	binding, err := VerifySidecarIdentityBinding(record.Binding)
@@ -62,7 +62,7 @@ func (self *Sidecar) OpenCloudIndexerAdmission(ctx context.Context, serialId Id,
 	if err != nil {
 		return Id{}, err
 	}
-	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityPublicKey)
+	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityKeySha256())
 	if err != nil || number != serialNumber {
 		return Id{}, ErrCloudIndexerSerial
 	}

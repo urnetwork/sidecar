@@ -96,8 +96,52 @@ func TestQuotaGateAcceptsEverythingUnderTheLimit(t *testing.T) {
 			t.Errorf("%s refused under the limit: %+v", kind.name, refusal)
 		}
 	}
-	if refusal := fixture.gate.CheckUpload(networkId, false); refusal != nil {
+	if refusal := fixture.gate.CheckUpload(networkId, false, false); refusal != nil {
 		t.Errorf("an upload refused under the limit: %+v", refusal)
+	}
+}
+
+func TestQuotaGateOverLimitEveryCheck(t *testing.T) {
+	fixture := newQuotaGateFixture(t)
+	settings := DefaultQuotaGateSettings()
+	settings.OverLimitEveryCheck = true
+	gate, err := newQuotaGate(fixture.ctx, fixture.host.ServiceHost(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	networkId := connect.Id(testId("network"))
+	gate.refresh(fixture.ctx)
+	push := &QuotaPush{NetworkId: networkId, NewSegmentCount: 1}
+	if refusal := gate.CheckPush(push); refusal != nil {
+		t.Fatalf("refused below the cap: %+v", refusal)
+	}
+	want := &sidecar.QuotaRefusal{LimitKey: "store_cap", Used: 100, Limit: 100}
+	fixture.host.Quota.SetStorageRefusal(networkId, want)
+	for _, refusal := range []*sidecar.QuotaRefusal{gate.CheckPush(push), gate.CheckUpload(networkId, false, false)} {
+		if refusal == nil || *refusal != *want {
+			t.Fatalf("a changed cap returned %+v, want %+v", refusal, want)
+		}
+	}
+	fixture.host.Quota.SetStorageRefusal(networkId, nil)
+	if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+		Op: sidecartest.FaultOpHost, KeyPrefix: "quota.OverLimit", Result: sidecartest.FailBeforeApply,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if refusal := gate.CheckUpload(networkId, false, false); refusal == nil || *refusal != *want {
+		t.Fatalf("a failed read discarded the last refusal: %+v", refusal)
+	}
+	if refusal := gate.CheckPush(push); refusal != nil {
+		t.Fatalf("refused after lifting the cap: %+v", refusal)
+	}
+	fixture.host.Quota.SetSpentRefusal(networkId, &sidecar.QuotaRefusal{LimitKey: "transfer"})
+	if _, refusal := gate.CheckRead(networkId, connect.Id(testId("another network"))); refusal == nil || refusal.LimitKey != "transfer" {
+		t.Fatalf("a spent network's cross-network read got %+v", refusal)
+	}
+	fixture.host.Quota.SetSpentRefusal(networkId, nil)
+	if gate.Spent(networkId) {
+		t.Fatal("the network stayed spent after its balance changed")
 	}
 }
 
@@ -124,10 +168,10 @@ func TestQuotaGateRefusesNewPayloadAtTheLimitAndSpent(t *testing.T) {
 				t.Errorf("%s: %s refused with %+v, want %+v", state, kind.name, refusal, want)
 			}
 		}
-		if refusal := fixture.gate.CheckUpload(networkId, false); refusal == nil || *refusal != *want {
+		if refusal := fixture.gate.CheckUpload(networkId, false, false); refusal == nil || *refusal != *want {
 			t.Errorf("%s: a plain segment upload got %+v", state, refusal)
 		}
-		if refusal := fixture.gate.CheckUpload(networkId, true); refusal != nil {
+		if refusal := fixture.gate.CheckUpload(networkId, true, false); refusal != nil {
 			t.Errorf("%s: a re-seed upload refused", state)
 		}
 	}
@@ -279,5 +323,289 @@ func TestQuotaGateHoldsAnErasersSixtyAMinute(t *testing.T) {
 	}
 	if refusedAt != 60 || time.Minute <= fixture.clock.Now().Sub(start) {
 		t.Fatalf("refused at upload %d", refusedAt)
+	}
+}
+
+// The network in a downgrade's grace of kind, its payload refusal and its mail refusal as api's list gives them,
+// read by the gate.
+func (self *quotaGateFixture) inGrace(networkId connect.Id, kind string, mailRefusal *sidecar.QuotaRefusal) *sidecar.QuotaRefusal {
+	refusal := &sidecar.QuotaRefusal{LimitKey: "storage", Limit: 0, Used: 4096, Upgrade: true}
+	self.host.Quota.SetGrace(networkId, &sidecar.QuotaGrace{
+		Kind:        kind,
+		EndTime:     self.clock.Now().Add(90 * 24 * time.Hour),
+		Refusal:     refusal,
+		MailRefusal: mailRefusal,
+	})
+	self.gate.refresh(self.ctx)
+	return refusal
+}
+
+// A mail deposit's push: a DEPOSIT ref in a mail repo adding a segment and a record.
+func quotaGateMailDeposit(networkId connect.Id) *QuotaPush {
+	return &QuotaPush{NetworkId: networkId, NewSegmentCount: 1, InlineRecordCount: 1, MailDeposit: true}
+}
+
+// FS-136's evs clause, §20.7's downgrade row: in either grace the hosted store is read-only whatever
+// enforce_sidecar_limits says. Payload-adding pushes and uploads are refused with the grace's refusal, as at the limit,
+// and every kind the limit passes still passes; ingest's pushes, the outbox and sent copies, no deposits, are refused.
+func TestQuotaGateGraceRefusesPayloadWhateverTheSwitch(t *testing.T) {
+	for _, kind := range []string{sidecar.QuotaGraceKindLapse, sidecar.QuotaGraceKindChosen, ""} {
+		for _, enforced := range []bool{false, true} {
+			fixture := newQuotaGateFixture(t)
+			fixture.host.Quota.SetEnforced(enforced)
+			networkId := connect.NewId()
+			refusal := fixture.inGrace(networkId, kind, nil)
+			for _, c := range quotaGateKinds(networkId) {
+				got := fixture.gate.CheckPush(c.push)
+				if c.passes && got != nil {
+					t.Errorf("%q enforced %t: %s refused: %+v", kind, enforced, c.name, got)
+				}
+				if !c.passes && (got == nil || *got != *refusal) {
+					t.Errorf("%q enforced %t: %s got %+v, want %+v", kind, enforced, c.name, got, refusal)
+				}
+			}
+			// an ingest push into the mailbox's file-mode ref, an outbox write, a sent copy: no deposit
+			ingest := &QuotaPush{NetworkId: networkId, NewSegmentCount: 1}
+			if got := fixture.gate.CheckPush(ingest); got == nil || *got != *refusal {
+				t.Errorf("%q enforced %t: a non-deposit push into a mail repo got %+v", kind, enforced, got)
+			}
+			if got := fixture.gate.CheckUpload(networkId, false, false); got == nil || *got != *refusal {
+				t.Errorf("%q enforced %t: an upload got %+v", kind, enforced, got)
+			}
+			if !fixture.gate.Over(networkId) {
+				t.Errorf("%q enforced %t: a grace is not over", kind, enforced)
+			}
+			// a read by a network in a grace is no spent read: its own and another's pass
+			if _, readRefusal := fixture.gate.CheckRead(networkId, connect.NewId()); readRefusal != nil {
+				t.Errorf("%q enforced %t: a read refused: %+v", kind, enforced, readRefusal)
+			}
+		}
+	}
+	// a grace whose row carries no refusal still refuses payload (fails closed)
+	fixture := newQuotaGateFixture(t)
+	networkId := connect.NewId()
+	fixture.host.Quota.SetGrace(networkId, &sidecar.QuotaGrace{Kind: sidecar.QuotaGraceKindChosen})
+	fixture.gate.refresh(fixture.ctx)
+	if got := fixture.gate.CheckPush(&QuotaPush{NetworkId: networkId, NewSegmentCount: 1}); got == nil || !got.Upgrade {
+		t.Errorf("a grace with no refusal: %+v", got)
+	}
+}
+
+// The order storage, grace, spent: a network over its own limit answers the storage refusal, one in a grace the
+// grace's before its spent one.
+func TestQuotaGateGraceRefusalOrder(t *testing.T) {
+	fixture := newQuotaGateFixture(t)
+	networkId := connect.NewId()
+	push := &QuotaPush{NetworkId: networkId, NewSegmentCount: 1}
+	spent := fixture.spent(networkId)
+	grace := fixture.inGrace(networkId, sidecar.QuotaGraceKindLapse, nil)
+	if got := fixture.gate.CheckPush(push); got == nil || *got != *grace || *got == *spent {
+		t.Fatalf("grace before spent: %+v", got)
+	}
+	limit := fixture.atLimit(networkId)
+	if got := fixture.gate.CheckPush(push); got == nil || *got != *limit {
+		t.Fatalf("storage before grace: %+v", got)
+	}
+}
+
+// D-MAIL-20, D-MAIL-21: a lapse's grace, its kind lapse or not yet known, takes a mail deposit's push and its segment
+// upload while MailRefusal is nil, whatever the storage and spent lists say; a vault's or record's deposit is no mail.
+func TestQuotaGateGraceLapseMailDepositWithinRoom(t *testing.T) {
+	for _, kind := range []string{sidecar.QuotaGraceKindLapse, ""} {
+		fixture := newQuotaGateFixture(t)
+		networkId := connect.NewId()
+		fixture.spent(networkId)
+		refusal := fixture.inGrace(networkId, kind, nil)
+		if got := fixture.gate.CheckPush(quotaGateMailDeposit(networkId)); got != nil {
+			t.Errorf("%q: a mail deposit within the room refused: %+v", kind, got)
+		}
+		if got := fixture.gate.CheckUpload(networkId, false, true); got != nil {
+			t.Errorf("%q: a mail repo's upload within the room refused: %+v", kind, got)
+		}
+		notMail := quotaGateMailDeposit(networkId)
+		notMail.MailDeposit = false
+		if got := fixture.gate.CheckPush(notMail); got == nil || *got != *refusal {
+			t.Errorf("%q: a vault deposit got %+v", kind, got)
+		}
+	}
+	for _, c := range []struct {
+		kind  protocol.RepoKind
+		inbox protocol.RepoInbox
+		mail  bool
+	}{
+		{protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoInbox_REPO_INBOX_NONE, true},
+		{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoInbox_REPO_INBOX_GROUP, true},
+		{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoInbox_REPO_INBOX_ADMIN, true},
+		{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoInbox_REPO_INBOX_NONE, false},
+		{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoInbox_REPO_INBOX_TEAM, false},
+		{protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoInbox_REPO_INBOX_GROUP, false},
+		{protocol.RepoKind_REPO_KIND_RECORD, protocol.RepoInbox_REPO_INBOX_ADMIN, false},
+	} {
+		if got := QuotaMailDeposit(uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT), c.kind, c.inbox); got != c.mail {
+			t.Errorf("a deposit into %s inbox %s: mail %t", c.kind, c.inbox, got)
+		}
+		if QuotaMailDeposit(uint32(protocol.EvsRefKind_EVS_REF_OWNED), c.kind, c.inbox) {
+			t.Errorf("an owned ref in %s is a deposit", c.kind)
+		}
+	}
+}
+
+// Past the paid limit a lapse refuses a mail deposit with MailRefusal, which no retry-after carries, so the sender's
+// retries wait; once the room returns the deposit passes.
+func TestQuotaGateGraceLapseMailPastRoomWaits(t *testing.T) {
+	fixture := newQuotaGateFixture(t)
+	networkId := connect.NewId()
+	paid := &sidecar.QuotaRefusal{LimitKey: "storage", Limit: 1 << 40, Used: 1 << 40, Upgrade: true}
+	fixture.inGrace(networkId, sidecar.QuotaGraceKindLapse, paid)
+	if got := fixture.gate.CheckPush(quotaGateMailDeposit(networkId)); got == nil || *got != *paid || got.RetryAfterMs != 0 {
+		t.Fatalf("past the paid limit: %+v", got)
+	}
+	if got := fixture.gate.CheckUpload(networkId, false, true); got == nil || *got != *paid {
+		t.Fatalf("an upload past the paid limit: %+v", got)
+	}
+	fixture.inGrace(networkId, sidecar.QuotaGraceKindLapse, nil)
+	if got := fixture.gate.CheckPush(quotaGateMailDeposit(networkId)); got != nil {
+		t.Fatalf("the room back: %+v", got)
+	}
+}
+
+// A chosen downgrade's grace refuses mail deposits with its Refusal, its MailRefusal what it may be.
+func TestQuotaGateGraceChosenRefusesMail(t *testing.T) {
+	fixture := newQuotaGateFixture(t)
+	networkId := connect.NewId()
+	refusal := fixture.inGrace(networkId, sidecar.QuotaGraceKindChosen, nil)
+	if got := fixture.gate.CheckPush(quotaGateMailDeposit(networkId)); got == nil || *got != *refusal {
+		t.Fatalf("a chosen downgrade's mail deposit got %+v", got)
+	}
+	if got := fixture.gate.CheckUpload(networkId, false, true); got == nil || *got != *refusal {
+		t.Fatalf("a chosen downgrade's mail upload got %+v", got)
+	}
+	// a deposit that adds no payload, a CONSUME of it, passes
+	consume := &QuotaPush{NetworkId: networkId, Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_CONSUME), MailDeposit: true}
+	if got := fixture.gate.CheckPush(consume); got != nil {
+		t.Fatalf("a CONSUME in a chosen grace: %+v", got)
+	}
+}
+
+// An erasure's CLOSURE in a grace is charged as at the limit: an oversized upload refused with the grace's refusal,
+// the rest counted on the eraser's allowance, and its records on the same allowance.
+func TestQuotaGateGraceClosureAsAtTheLimit(t *testing.T) {
+	fixture := newQuotaGateFixture(t)
+	networkId := connect.NewId()
+	eraser := connect.NewId()
+	fixture.host.Quota.SetLimits(networkId, &sidecar.QuotaLimits{Tier: "community", Limits: map[string]int64{
+		"evs_closure_uploads_per_s":   4,
+		"evs_closure_uploads_per_min": 60,
+		"evs_closure_bytes_per_day":   1,
+		"evs_closure_bytes_floor":     2 * 1024 * 1024,
+	}})
+	refusal := fixture.inGrace(networkId, sidecar.QuotaGraceKindChosen, nil)
+	charge := func(byteCount int64) *sidecar.QuotaRefusal {
+		t.Helper()
+		got, err := fixture.gate.ChargeClosure(fixture.ctx, networkId, eraser, byteCount, connect.NewId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := charge(sidecar.QuotaClosureUploadMaxByteCount + 1); got == nil || *got != *refusal {
+		t.Fatalf("an oversized closure upload got %+v", got)
+	}
+	if got := charge(1024 * 1024); got != nil {
+		t.Fatalf("a closure upload within the allowance: %+v", got)
+	}
+	fixture.clock.Advance(time.Second)
+	if got := charge(1024*1024 + 1); got == nil || got.LimitKey != "evs_closure_bytes_per_day" {
+		t.Fatalf("past the allowance: %+v", got)
+	}
+	records, err := fixture.gate.ChargeClosureRecords(fixture.ctx, networkId, eraser, 1024*1024+1, connect.NewId())
+	if err != nil || records == nil {
+		t.Fatalf("records past the allowance: %+v %v", records, err)
+	}
+	// the CLOSURE push itself passes
+	closure := &QuotaPush{NetworkId: networkId, Flags: uint32(protocol.EvsPushFlag_EVS_PUSH_CLOSURE), NewSegmentCount: 1, InlineRecordCount: 1}
+	if got := fixture.gate.CheckPush(closure); got != nil {
+		t.Fatalf("a CLOSURE push refused: %+v", got)
+	}
+}
+
+// A re-seed upload, and the migration's re-seed and lifecycle pushes, pass in either grace.
+func TestQuotaGateGraceReseedUploadPasses(t *testing.T) {
+	for _, kind := range []string{sidecar.QuotaGraceKindLapse, sidecar.QuotaGraceKindChosen} {
+		fixture := newQuotaGateFixture(t)
+		networkId := connect.NewId()
+		fixture.inGrace(networkId, kind, &sidecar.QuotaRefusal{LimitKey: "storage", Upgrade: true})
+		for _, mailRepo := range []bool{false, true} {
+			if got := fixture.gate.CheckUpload(networkId, true, mailRepo); got != nil {
+				t.Errorf("%s: a re-seed upload refused: %+v", kind, got)
+			}
+		}
+		if got := fixture.gate.CheckPush(&QuotaPush{NetworkId: networkId, Lifecycle: true, NewSegmentCount: 3}); got != nil {
+			t.Errorf("%s: a re-seed push refused: %+v", kind, got)
+		}
+	}
+}
+
+// A GkmAuthView that answers one repo row; its other methods are never called here.
+type quotaGateRepoView struct {
+	sidecar.GkmAuthView
+	repoId sidecar.Id
+	row    *protocol.AclRepo
+}
+
+func (self *quotaGateRepoView) Repo(repoId sidecar.Id) *protocol.AclRepo {
+	if repoId != self.repoId {
+		return nil
+	}
+	return self.row
+}
+
+// 5c's classification (D-MAIL-21): a push is a mail deposit only to a DEPOSIT ref in a repo the state projects as a
+// MAILBOX or a general repo with a GROUP or ADMIN inbox; so in a lapse's grace only such a push passes, and one into
+// any other repo, or with no state, is refused as payload.
+func TestCheckStorageLimitMailDepositOnlyIntoMailRepos(t *testing.T) {
+	quota := newQuotaGateFixture(t)
+	networkId := testId("grace network")
+	repoId := testId("grace repo")
+	refusal := quota.inGrace(connect.Id(networkId), sidecar.QuotaGraceKindLapse, nil)
+	viewOf := func(refKind protocol.EvsRefKind, row *protocol.AclRepo) *PushView {
+		view := &PushView{
+			RepoId:    repoId,
+			Statement: &sidecar.EvsStatement{Push: &protocol.EvsPush{RefKind: uint32(refKind)}},
+			Payload: &sidecar.EvsCheckedPayload{NewObjects: []*sidecar.EvsNewObject{
+				{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT},
+			}},
+			Repo:      &protocol.EvsRepoObject{Kind: row.GetKind()},
+			NetworkId: networkId,
+			Quota:     quota.gate,
+		}
+		if row != nil {
+			view.Auth = &quotaGateRepoView{repoId: repoId, row: row}
+		}
+		return view
+	}
+	for _, c := range []struct {
+		name    string
+		refKind protocol.EvsRefKind
+		row     *protocol.AclRepo
+		passes  bool
+	}{
+		{"a deposit into a mailbox", protocol.EvsRefKind_EVS_REF_DEPOSIT, &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_MAILBOX}, true},
+		{"a deposit into a group inbox", protocol.EvsRefKind_EVS_REF_DEPOSIT, &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP}, true},
+		{"a deposit into an admin inbox", protocol.EvsRefKind_EVS_REF_DEPOSIT, &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN}, true},
+		{"a deposit into a general repo with no inbox", protocol.EvsRefKind_EVS_REF_DEPOSIT, &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_GENERAL}, false},
+		{"a vault deposit", protocol.EvsRefKind_EVS_REF_DEPOSIT, &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_VAULT}, false},
+		{"a record deposit", protocol.EvsRefKind_EVS_REF_DEPOSIT, &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_RECORD}, false},
+		{"an ingest push into the mailbox's own ref", protocol.EvsRefKind_EVS_REF_OWNED, &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_MAILBOX}, false},
+		{"an outbox write", protocol.EvsRefKind_EVS_REF_SHARED, &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_MAILBOX}, false},
+		{"a deposit with no state", protocol.EvsRefKind_EVS_REF_DEPOSIT, nil, false},
+	} {
+		got := checkStorageLimit(viewOf(c.refKind, c.row))
+		if c.passes && got != nil {
+			t.Errorf("%s refused: %v", c.name, got)
+		}
+		if !c.passes && (got == nil || got.Reason != EvsCheckReasonQuota || got.Quota == nil || *got.Quota != *refusal) {
+			t.Errorf("%s got %v", c.name, got)
+		}
 	}
 }

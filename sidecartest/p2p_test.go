@@ -118,7 +118,8 @@ func TestP2pPairMovesAndBackUnderALiveRpcAndStream(t *testing.T) {
 }
 
 // D-PROTO-8 stays the control with P2P on: a ControlId push over a P2P link, what a P2P peer forging ControlId
-// delivers, is dropped before the sidecar's push sees it.
+// delivers, is dropped before the sidecar's push sees it: since connect's main (QD-1462), in connect's receive loop
+// as a forged source, each resend of it and every other frame ControlId sends over the link with it.
 func TestP2pForgedControlIdStaysDroppedWithP2pOn(t *testing.T) {
 	net := newTestNet(t)
 	sidecars, _, err := net.AddSubprotocolSidecarsWith(testP2pSettings, "laptop")
@@ -135,21 +136,10 @@ func TestP2pForgedControlIdStaysDroppedWithP2pOn(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	resident, err := net.AddResident(laptop.ClientId())
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), testPushTimeout)
 	defer cancel()
-	client := laptop.Client().Client
-	net.SetLink(connect.ControlId, laptop.ClientId(), &LinkConditions{TransportType: connect.TransportTypeP2p})
-	droppedBefore := client.SubprotocolStats().DroppedControlSource
-	if err := resident.SendPushAcked(ctx, protocol.MessageType_PUSH_HINT, &protocol.PushHint{Seq: 1, Topic: sidecar.PushTopicTeam, Version: 7}); err != nil {
-		t.Fatal(err)
-	}
-	if dropped := client.SubprotocolStats().DroppedControlSource; dropped != droppedBefore+1 {
-		t.Errorf("connect dropped %d ControlId frames over P2P, want 1", dropped-droppedBefore)
-	}
+	// the link goes P2P before the client's resident starts, which the helper does
+	sendPushDroppedAsForged(t, ctx, net, laptop, protocol.MessageType_PUSH_HINT, &protocol.PushHint{Seq: 1, Topic: sidecar.PushTopicTeam, Version: 7})
 	expectNoTopicNotice(t, notices, sidecar.PushTopicTeam)
 }
 

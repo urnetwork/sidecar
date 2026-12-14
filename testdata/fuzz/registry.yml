@@ -274,6 +274,23 @@ rows:
     targets:
       - {name: FuzzDirectoryDecode, package: ".", seeds: [testdata/fuzz/FuzzDirectoryDecode]}
 
+  # Owner decisions 816 and 817 (2026-12-01). QD-1752 assigns these targets to storage-export-import (M2)
+  # and cloud-boot (M8) with the features they test.
+  - id: storage-import
+    bullet: "`ur storage import`'s manifest and objects"
+    owner: TEST-M2-20
+    milestone: M2
+    targets:
+      - {name: FuzzStorageImportManifest, package: "."}
+      - {name: FuzzStorageImportObject, package: "."}
+
+  - id: cloud-boot
+    bullet: "A cloud VM's first-boot input"
+    owner: TEST-M8-02
+    milestone: M8
+    targets:
+      - {name: FuzzCloudBootInvite, package: cli}
+
   # Targets §22.6's bullets do not name, each asked for by its task's Tests line or its section's decoders.
   - id: api-replies
     spec: "CORE-M1-04's Tests line: SidecarApi's error and reply decoders"
@@ -474,3 +491,17 @@ rows:
       - {name: FuzzCalendarParseIcs, package: ".", seeds: [testdata/calendar/ics]}
       - {name: FuzzCalendarExpand, package: ".", seeds: [testdata/calendar/ics]}
       - {name: FuzzCalendarInvitation, package: ".", seeds: [testdata/calendar/ics]}
+
+  - id: tls-charge-grant
+    spec: "the tls-signin plan's tlsedge track, owner decisions 812 and 813 (§7.8, §13.7): FuzzTlsChargeGrant, the TlsChargeGrant parser and the visitor prefix check total on anything a front sends, refusing without a panic and passing nothing the format refuses"
+    owner: TLS-M6-06
+    milestone: M6
+    targets:
+      - {name: FuzzTlsChargeGrant, package: "."}
+
+  - id: tls-route-table
+    spec: "the tls-signin plan's routes track, owner decision 811 (§13.7): FuzzTlsRouteTable, the tls block's parse and TlsRouteMode total on any document and any request path, refusing without a panic, every table the parse passes well formed, and no path read more open than the plan's own reading, written apart with net/url"
+    owner: TLS-M6-06
+    milestone: M6
+    targets:
+      - {name: FuzzTlsRouteTable, package: ".", reference: testTlsRouteReference}

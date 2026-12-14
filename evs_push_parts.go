@@ -53,7 +53,12 @@ func (self *EvsRepo) sendParts(ctx context.Context, attempt *evsPushAttempt) (*p
 			return nil, err
 		}
 		seal := &protocol.EvsPushRequest{Statement: attempt.built.Statement.Bytes, PartPlaces: places, SlotBodies: attempt.built.SlotBodies}
-		reply, err := self.postPushAs(ctx, attempt.pushId, seal, attempt.scope)
+		if attempt.beforeSeal != nil {
+			if err := attempt.beforeSeal(seal); err != nil {
+				return nil, err
+			}
+		}
+		reply, err := self.postPushBody(ctx, attempt.pushId, seal, nil, attempt.scope, attempt.beforeSend)
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) && tries < self.client.settings.PartsMissingRetryCount {
 			continue
 		}
@@ -64,19 +69,26 @@ func (self *EvsRepo) sendParts(ctx context.Context, attempt *evsPushAttempt) (*p
 // Posts every part, at most PartConcurrency at once, and gives their places in part order. The first refusal ends the
 // rest and is answered.
 func (self *EvsRepo) postParts(ctx context.Context, attempt *evsPushAttempt) ([]*protocol.EvsPlace, error) {
-	parts := attempt.built.Parts
-	places := make([]*protocol.EvsPlace, len(parts))
+	return self.postPartRequests(ctx, len(attempt.built.Parts), func(ctx context.Context, index int) (*protocol.EvsPlace, error) {
+		return self.postPart(ctx, attempt, index)
+	})
+}
+
+func (self *EvsRepo) postPartRequests(
+	ctx context.Context, partCount int, post func(context.Context, int) (*protocol.EvsPlace, error),
+) ([]*protocol.EvsPlace, error) {
+	places := make([]*protocol.EvsPlace, partCount)
 	partCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	work := make(chan int)
-	errs := make(chan error, len(parts))
+	errs := make(chan error, partCount)
 	wait := sync.WaitGroup{}
-	for range max(1, min(self.client.settings.PartConcurrency, len(parts))) {
+	for range max(1, min(self.client.settings.PartConcurrency, partCount)) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
 			for index := range work {
-				place, err := self.postPart(partCtx, attempt, index)
+				place, err := post(partCtx, index)
 				if err != nil {
 					errs <- err
 					cancel()
@@ -88,7 +100,7 @@ func (self *EvsRepo) postParts(ctx context.Context, attempt *evsPushAttempt) ([]
 	}
 	func() {
 		defer close(work)
-		for index := range parts {
+		for index := range partCount {
 			select {
 			case work <- index:
 			case <-partCtx.Done():
@@ -143,16 +155,21 @@ func (self *EvsRepo) postPart(ctx context.Context, attempt *evsPushAttempt, inde
 	if err != nil {
 		return nil, err
 	}
+	return self.postPartBody(ctx, attempt.pushId, index, attempt.scope, body, attempt.beforeSend)
+}
+
+func (self *EvsRepo) postPartBody(ctx context.Context, pushId Id, index int, scope string, body *evsRawBody, beforeSend func() error) (*protocol.EvsPlace, error) {
 	call := &evsCall{
-		route:   "POST /evs/v1/repos/{repo_id}/push/{push_id}/{part}",
-		method:  http.MethodPost,
-		path:    "/evs/v1/repos/" + evsUrlId(self.repoId) + "/push/" + evsUrlId(attempt.pushId) + "/" + strconv.Itoa(index+1),
-		repoId:  self.repoId,
-		role:    attempt.scope,
-		rawBody: body,
+		route:      "POST /evs/v1/repos/{repo_id}/push/{push_id}/{part}",
+		method:     http.MethodPost,
+		path:       "/evs/v1/repos/" + evsUrlId(self.repoId) + "/push/" + evsUrlId(pushId) + "/" + strconv.Itoa(index+1),
+		repoId:     self.repoId,
+		role:       scope,
+		rawBody:    body,
+		beforeSend: beforeSend,
 	}
 	reply := &protocol.EvsPushReply{}
-	err = self.client.retryRefusingNothing(ctx, func() error {
+	err := self.client.retryRefusingNothing(ctx, func() error {
 		reply = &protocol.EvsPushReply{}
 		return self.client.http.callMessage(ctx, call, reply)
 	})

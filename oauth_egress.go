@@ -18,12 +18,14 @@
 //	          request, where a record exists; at a connection's code exchange none does yet, and the caller writes the
 //	          session's exit with the record it makes (§25.5). The changes of the last 30 days are counted
 //	          (ServiceExit.OffersDirect): past two the Connected services screen offers direct
-//	names     a public host through the egress's dialer (FETCH-M13-01's SidecarEgress): its name by DoH through the
-//	          egress, each answer held to §22.4's address checks, the connection pinned to the checked addresses; and
-//	          beneath those, this file's floor (serviceEgressAddressFloorRefuses), which refuses a whole answer holding
-//	          a loopback, private, shared, link-local, multicast or unspecified address whatever a dialer says. The
-//	          Sidecar's dialer (fetch_egress_sidecar.go) takes auto and exits and opens no session under direct, so
-//	          until a dialer of the device's own lands no public host is reached under direct
+//	names     a public host through the dialer: under auto and exits the egress's (FETCH-M13-01's SidecarEgress), its name
+//	          by DoH through the egress; under direct the device's own route (oauth_egress_direct.go, QD-1466), its name
+//	          by DoH from the device to the remote resolvers, never the OS resolver; either way each answer held to
+//	          §22.4's address checks and the connection pinned to the checked addresses; and beneath those, this file's
+//	          floor (serviceEgressAddressFloorRefuses), which refuses a whole answer holding a loopback, private,
+//	          shared, link-local, multicast or unspecified address whatever a dialer says. The Sidecar's dialer
+//	          (fetch_egress_sidecar.go) composes the two; on js, which has no own-stack dial, direct opens no session,
+//	          so no public host is reached under direct there
 //	private   the one exception: a host the caller lists as a private name the person typed (a calendar at home, a
 //	          person's own issuer), which the host's overlay seam resolves by the device's local zone and reaches over
 //	          the overlay under the ACL, its certificate pinned at save by the SHA-256 of its SubjectPublicKeyInfo, or
@@ -88,8 +90,8 @@ const (
 
 // What a dialer answers (the seam's errors).
 var (
-	// No egress reaches the internet from this device for this mode: FETCH-M13-01's dialer has not landed, or the
-	// policy's exits have no dialer here. A call answers unreachable.
+	// No egress reaches the internet from this device for this mode: no window of FETCH-M13-01's egress opens, the
+	// policy's exits have no dialer here, or direct has no route on this leg (js). A call answers unreachable.
 	ErrServiceEgressUnavailable = errors.New("service egress: no egress on this device")
 	// The exit asked for by its client id has left the network: the session replaces it.
 	ErrServiceEgressExitGone = errors.New("service egress: the exit has left the network")
@@ -316,9 +318,9 @@ type ServiceEgressDialArgs struct {
 	Exclude []Id
 }
 
-// The egress a route's public calls take (FETCH-M13-01's SidecarEgress, §22.4): names by DoH through the egress, each
-// answer held to the address checks, every dial pinned to checked addresses. Implementations are safe for concurrent
-// use.
+// The egress a route's public calls take (FETCH-M13-01's SidecarEgress under auto and exits, §22.4; the device's own
+// route under direct, oauth_egress_direct.go): names by DoH, each answer held to the address checks, every dial pinned
+// to checked addresses. Implementations are safe for concurrent use.
 type ServiceEgressDialer interface {
 	// A window of the egress for args; ErrServiceEgressExitGone where a pinned exit has left the network.
 	Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error)

@@ -25,7 +25,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -290,15 +289,15 @@ func TestDaemonAdmitsADeviceTheGateHolds(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
-	deviceKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x5d}, ed25519.SeedSize))
+	deviceKey := bridge.TestSigningKey("evs admitted device")
 	deviceId := sidecar.NewId()
 	pin, err := engines.PostStatement(world.ctx, running, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(header *bridge.StatementHeader) proto.Message {
 		return &protocol.SidecarAdmit{
 			Header:            header,
 			NetworkId:         networkId.Bytes(),
 			SidecarId:         deviceId.Bytes(),
-			IdentityPublicKey: deviceKey.Public().(ed25519.PublicKey),
-			IdentityAlg:       "ed25519",
+			IdentityPublicKey: deviceKey.PublicKey(),
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          network.Owner().MemberId.Bytes(),
 		}
 	})
@@ -875,7 +874,7 @@ func TestDaemonsSecondDeviceJoinsOverEvs(t *testing.T) {
 			NetworkId:         networkId.Bytes(),
 			SidecarId:         identity.SidecarId.Bytes(),
 			IdentityPublicKey: identity.IdentityPublicKey,
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          ownerMemberId.Bytes(),
 		}
 	})

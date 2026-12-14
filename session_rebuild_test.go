@@ -1,19 +1,23 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// CTXH-M11-04's rebuilds (DESIGN-COMPUTE §24.6, §24.16's Rebuild row; R-CTXH-2, D-CTXH-4) on sidecartest's streams: a
-// corpus run journaled as the Harness journals it, every call's CallContext rendered by harness-1 from the nodes as
-// recorded, and every call rebuilt on another device of the member from the vault to its request_sha256: compactions,
-// a branch, model and effort changes, a sub-agent's run beside its parent's, a retry, an untrusted result and a part
-// past the item cap among them; calls with a redaction or a stub reading inexact and differing from what was sent
-// exactly at their marked nodes; a part not held or a node not held reading unverifiable with no alarm; a piece that
-// fails its part's hash alarming; and a mail reference re-rendered from its mailbox, its message's erasure reading the
-// call inexact. External, on session_journal_test.go's world.
+// CTXH-M11-04's rebuilds (DESIGN-COMPUTE §24.6, §24.16's Rebuild row; R-CTXH-2, D-CTXH-4) on sidecartest's streams, as
+// the owner's S-RUNTIME-2 and S-REACH-6 have them (QD-1631): a corpus run journaled as the Harness journals it, every
+// call's CallContext rendered by harness-2 from the nodes as recorded, and every call rebuilt on another device of the
+// member from the vault to its request_sha256: compactions, a branch, model and effort changes, a sub-agent's run
+// beside its parent's, a retry, an untrusted result and a part past the item cap among them; calls with a redaction or
+// a stub reading inexact and differing from what was sent exactly at their marked nodes; a part not held or a node not
+// held reading unverifiable with no alarm; a piece that fails its part's hash alarming; a call an earlier release's
+// renderer rendered reading unverifiable with no alarm on a release that holds only a later one, which checks its own
+// calls; a tampered call alarming under a renderer the release holds; and a mail reference checked by the hash of the
+// text read with no mailbox and never re-rendered, its message's erasure reading its node erased. External, on
+// session_journal_test.go's world.
 
 package sidecar_test
 
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -143,7 +147,7 @@ func (self *testSessionRecorder) params() []byte {
 // The input of a call at input under the system node system, its nodes in the form asked.
 func (self *testSessionRecorder) input(input string, system string, asSent bool) *sidecar.SessionRenderInput {
 	self.t.Helper()
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -156,15 +160,21 @@ func (self *testSessionRecorder) input(input string, system string, asSent bool)
 	return rendered
 }
 
-// One model call at input under system: its CallContext, request_sha256 rendered by harness-1 from the nodes as
-// recorded, exact where nothing it carries was redacted, stubbed or omitted, written in a model_call as the Harness
-// writes it only after its context's nodes.
+// One model call at input under system, rendered by harness-2 (see callBy).
 func (self *testSessionRecorder) call(input string, system string) *protocol.CallContext {
 	self.t.Helper()
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	return self.callBy(renderer, input, system)
+}
+
+// One model call at input under system as renderer renders it: its CallContext, request_sha256 rendered from the
+// nodes as recorded, exact where nothing it carries was redacted, stubbed, omitted or kept by reference, written in a
+// model_call as the Harness writes it only after its context's nodes.
+func (self *testSessionRecorder) callBy(renderer sidecar.SessionRenderer, input string, system string) *protocol.CallContext {
+	self.t.Helper()
 	recorded := self.input(input, system, false)
 	sum, err := sidecar.SessionRequestSha256(renderer, recorded)
 	if err != nil {
@@ -173,7 +183,7 @@ func (self *testSessionRecorder) call(input string, system string) *protocol.Cal
 	exact := true
 	for id := input; id != ""; {
 		journaled := self.nodes[id].journaled
-		if 0 < journaled.Redactions || 0 < journaled.Stubs {
+		if 0 < journaled.Redactions || 0 < journaled.Stubs || journaled.Form == sidecar.SessionItemMailReference {
 			exact = false
 		}
 		for _, part := range journaled.Parts {
@@ -183,10 +193,15 @@ func (self *testSessionRecorder) call(input string, system string) *protocol.Cal
 		}
 		id, _ = self.nodes[id].entry.ParentId()
 	}
-	context := &protocol.CallContext{
+	return self.write(&protocol.CallContext{
 		InputNodeId: self.nodes[input].journaled.NodeId.Bytes(), SystemNodeId: self.nodes[system].journaled.NodeId.Bytes(),
-		RequestSha256: sum[:], Exact: exact, Renderer: sidecar.SessionRendererHarness1, Params: recorded.Params,
-	}
+		RequestSha256: sum[:], Exact: exact, Renderer: renderer.Id(), Params: recorded.Params,
+	})
+}
+
+// Writes a model_call carrying context, as the Harness writes it.
+func (self *testSessionRecorder) write(context *protocol.CallContext) *protocol.CallContext {
+	self.t.Helper()
 	if _, err := self.world.record.Writer().Append(&sidecar.RecordDraft{
 		Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved, RunId: &self.run.RunId, AgentId: self.run.AgentId,
 		Body: &protocol.ModelCallBody{Model: self.model, Provider: "local", Route: sidecar.RecordModelCallRouteLocal, Context: context},
@@ -369,7 +384,7 @@ func TestSessionRedactedAndStubbedDifferOnlyAtMarkedNodes(t *testing.T) {
 	if rebuilt.Check != sidecar.SessionCheckInexact || rebuilt.Redactions != 1 || rebuilt.Stubs != 1 || rebuilt.Request == nil {
 		t.Fatalf("the rebuild: %s, %d redactions, %d stubs", rebuilt.Check, rebuilt.Redactions, rebuilt.Stubs)
 	}
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +541,7 @@ func TestSessionTamperedBlobAlarms(t *testing.T) {
 	}
 	// a call whose input is the forged node alarms as an integrity fault
 	context := &protocol.CallContext{InputNodeId: body.GetNodeId(), SystemNodeId: recorder.nodes[system].journaled.NodeId.Bytes(),
-		RequestSha256: bytes.Repeat([]byte{1}, 32), Exact: true, Renderer: sidecar.SessionRendererHarness1, Params: recorder.params()}
+		RequestSha256: bytes.Repeat([]byte{1}, 32), Exact: true, Renderer: sidecar.SessionRendererHarness2, Params: recorder.params()}
 	rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: &sidecar.SessionReadCall{Body: &protocol.ModelCallBody{Context: context}}})
 	if err != nil || rebuilt.Check != sidecar.SessionCheckAlarm || rebuilt.Fault != sidecar.SessionFaultIntegrity {
 		t.Fatalf("the forged node's call: %+v, %v", rebuilt, err)
@@ -539,22 +554,22 @@ func testSessionChain(parentChain []byte, itemSha256 []byte) [32]byte {
 	return digest
 }
 
-// MAILCAL's restorer as a test sets it: the text each mailbox serves, or an erasure.
-type testSessionMail struct {
-	text   string
-	erased bool
+// MAILCAL's presence check as a test sets it: what it answers for every reference, nil for standing.
+type testSessionMailPresence struct {
+	err error
 }
 
-func (self *testSessionMail) Restore(ctx context.Context, reference *sidecar.SessionMailReference) (string, error) {
-	if self.erased {
-		return "", sidecar.ErrSessionMailErased
-	}
-	return self.text, nil
+func (self *testSessionMailPresence) Stands(ctx context.Context, reference *sidecar.SessionMailReference) error {
+	return self.err
 }
 
-// A mail tool's result is kept by reference, never as text: its call is exact, and its rebuild re-renders the text
-// from the mailbox and verifies; once DESIGN §15.7's erasure took the message, the node reads erased and the call
-// inexact; with no restorer it reads unverifiable; a mailbox serving other text than the call read alarms.
+// A mail tool's result is kept by reference, never as text, and never re-rendered (QD-1631, S-REACH-6): the call that
+// carried the text reads inexact, its request_sha256 holding the SHA-256 of the text read in the text's place, checked
+// and equal with no mailbox and with one; its node reads mail by reference with that hash, and the rebuilt request
+// shows the reference with the hash whole and none of the text; a presence check that finds the message gone reads the
+// node erased and the call still inexact and checked; one that cannot tell is no alarm; a call that sent the reference
+// itself, as a continued run's does, is exact and verifies, the message's erasure changing nothing it read; and the
+// call's hash holds the text's hash, another text's reference hashing otherwise.
 func TestSessionMailReferenceErasedReadsInexact(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
 	recorder := newTestSessionRecorder(t, world)
@@ -566,83 +581,334 @@ func TestSessionMailReferenceErasedReadsInexact(t *testing.T) {
 	recorder.journal(sidecar.NewHarnessPiMessageEntry(read, asked, recorder.now(), testSessionRebuildResult("call_m", "mail_read", text)), "",
 		&sidecar.SessionToolResult{Name: "mail_read", BuiltIn: true, MailReference: &sidecar.SessionMailReference{RepoId: sidecar.NewId(), MessageIds: []string{"m1"}, MaxChars: 4000}})
 	answer := recorder.message(read, testSessionRebuildAssistant("Lunch at noon.", ""), "")
-	// the call renders from the mail text the model read: its recorded form re-renders it
-	context := testSessionMailCall(t, recorder, answer, system, text)
-	if !context.GetExact() {
-		t.Fatal("a mail reference made the call inexact")
+	context := recorder.call(answer, system)
+	if context.GetExact() {
+		t.Fatal("a call that carried mail's text is exact, its record holding the reference in the text's place")
 	}
+	// the same context sent as the record holds it, the reference in the text's place
+	recorder.write(&protocol.CallContext{InputNodeId: context.GetInputNodeId(), SystemNodeId: context.GetSystemNodeId(),
+		RequestSha256: context.GetRequestSha256(), Exact: true, Renderer: sidecar.SessionRendererHarness2, Params: context.GetParams()})
+	digest := testSessionSha256(text)
+	textSha256 := hex.EncodeToString(digest[:])
 	_, _, view := world.openOn(t, recorder.run.RunId)
 	call, _ := view.Call(1)
 	for _, c := range []struct {
-		mail  sidecar.SessionMailRestorer
-		check sidecar.SessionCheck
-		fault string
+		mail   sidecar.SessionMailPresence
+		erased bool
+		why    string
 	}{
-		{mail: &testSessionMail{text: text}, check: sidecar.SessionCheckVerified},
-		{mail: &testSessionMail{erased: true}, check: sidecar.SessionCheckInexact},
-		{mail: nil, check: sidecar.SessionCheckUnverifiable},
-		{mail: &testSessionMail{text: text + " (edited)"}, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultIntegrity},
+		{mail: nil},
+		{mail: &testSessionMailPresence{}},
+		{mail: &testSessionMailPresence{err: sidecar.ErrSessionMailErased}, erased: true, why: "erased since the call"},
+		{mail: &testSessionMailPresence{err: errors.New("the mailbox is away")}, why: "unknown: the mailbox is away"},
 	} {
 		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call, Mail: c.mail})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rebuilt.Check != c.check || rebuilt.Fault != c.fault {
-			t.Errorf("with %+v: %s (%s), want %s", c.mail, rebuilt.Check, rebuilt.Fault, c.check)
+		if rebuilt.Check != sidecar.SessionCheckInexact || rebuilt.Fault != "" || rebuilt.MailReferences != 1 || rebuilt.Redactions != 0 ||
+			!bytes.Equal(rebuilt.RequestSha256[:], context.GetRequestSha256()) || rebuilt.Request == nil {
+			t.Errorf("with %+v: %s (%s), %d mail references, %d redactions, hash %x", c.mail, rebuilt.Check, rebuilt.Fault,
+				rebuilt.MailReferences, rebuilt.Redactions, rebuilt.RequestSha256)
+			continue
 		}
-		if c.check == sidecar.SessionCheckInexact {
-			erased := false
-			for _, node := range rebuilt.Path {
-				erased = erased || node.State == sidecar.RecordEntryErased
+		mailNodes := 0
+		for _, node := range rebuilt.Path {
+			if !strings.Contains(node.Why, "mail by reference") {
+				if node.Check != sidecar.SessionCheckVerified {
+					t.Errorf("with %+v, a node: %s %s", c.mail, node.Check, node.Why)
+				}
+				continue
 			}
-			if !erased {
-				t.Error("the erased message's node does not read erased")
+			mailNodes += 1
+			if node.Check != sidecar.SessionCheckInexact || !strings.Contains(node.Why, textSha256[:8]) || !strings.Contains(node.Why, c.why) ||
+				(node.State == sidecar.RecordEntryErased) != c.erased {
+				t.Errorf("with %+v, the mail node: %s %s, %s", c.mail, node.Check, node.State, node.Why)
 			}
 		}
+		if mailNodes != 1 {
+			t.Errorf("with %+v: %d mail nodes", c.mail, mailNodes)
+		}
+		shown := ""
+		for _, message := range rebuilt.Request.Messages {
+			shown += message.Text() + "\n"
+		}
+		if !strings.Contains(shown, "[mail reference: 1 messages, sha256 "+textSha256+"]") || strings.Contains(shown, "Lunch at noon?") {
+			t.Errorf("with %+v, the rebuilt request: %s", c.mail, shown)
+		}
+	}
+	sentCall, _ := view.Call(2)
+	for _, mail := range []sidecar.SessionMailPresence{nil, &testSessionMailPresence{err: sidecar.ErrSessionMailErased}} {
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: sentCall, Mail: mail})
+		if err != nil || rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.MailReferences != 1 {
+			t.Errorf("a call that sent the reference, with %+v: %+v, %v", mail, rebuilt, err)
+			continue
+		}
+		for _, node := range rebuilt.Path {
+			if node.Check != sidecar.SessionCheckVerified || node.State == sidecar.RecordEntryErased {
+				t.Errorf("a node of the call that sent the reference, with %+v: %s %s, %s", mail, node.Check, node.State, node.Why)
+			}
+		}
+	}
+	// the hash of the text read is what request_sha256 holds of it: another text's reference hashes otherwise
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDigest := testSessionSha256(text + " (another text)")
+	input := recorder.input(answer, system, false)
+	replaced := 0
+	for _, node := range input.Nodes {
+		if bytes.Contains(node.Item, []byte(textSha256)) {
+			node.Item = bytes.ReplaceAll(node.Item, []byte(textSha256), []byte(hex.EncodeToString(otherDigest[:])))
+			replaced += 1
+		}
+	}
+	other, err := sidecar.SessionRequestSha256(renderer, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced != 1 || bytes.Equal(other[:], context.GetRequestSha256()) {
+		t.Fatalf("%d nodes hold the text's hash; another text's reference hashes to the call's: %t", replaced, bytes.Equal(other[:], context.GetRequestSha256()))
 	}
 }
 
-// A call whose context holds a mail reference: its request_sha256 renders the recorded nodes with the mail text the
-// model read put back, as the Harness's own render of the call carried it.
-func testSessionMailCall(t *testing.T, recorder *testSessionRecorder, input string, system string, text string) *protocol.CallContext {
+// harness-2's render with tool_choice written out: a later release's Harness renderer, whose change to what it renders
+// took the id id.
+type testSessionLaterRenderer struct {
+	id string
+}
+
+func (self testSessionLaterRenderer) Id() string {
+	return self.id
+}
+
+func (self testSessionLaterRenderer) Context(path []*sidecar.SessionRenderNode, systemNodeId *sidecar.Id,
+	nodeOf func(nodeId sidecar.Id) (*sidecar.SessionRenderNode, bool)) (*sidecar.SessionRenderInput, error) {
+	harness2, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
+	if err != nil {
+		return nil, err
+	}
+	return harness2.Context(path, systemNodeId, nodeOf)
+}
+
+func (self testSessionLaterRenderer) Render(context *sidecar.SessionRenderContext) (*sidecar.InferRequest, error) {
+	harness2, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
+	if err != nil {
+		return nil, err
+	}
+	request, err := harness2.Render(context)
+	if err != nil {
+		return nil, err
+	}
+	request.ToolChoice = "auto"
+	return request, nil
+}
+
+// A rebuild of call n of view by this build's renderers, or by renderers alone where any are named.
+func testSessionRebuildCall(t *testing.T, view *sidecar.SessionRunView, n int, renderers ...sidecar.SessionRenderer) *sidecar.SessionRebuilt {
 	t.Helper()
-	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness1)
+	call, ok := view.Call(n)
+	if !ok {
+		t.Fatalf("no call %d", n)
+	}
+	args := &sidecar.SessionRebuildArgs{Run: view, Call: call}
+	rebuilt, err := sidecar.SessionRebuild(t.Context(), args)
+	if 0 < len(renderers) {
+		rebuilt, err = sidecar.SessionRebuildByRenderersForTest(t.Context(), args, renderers...)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	rendered := recorder.input(input, system, false)
-	for _, node := range rendered.Nodes {
-		if !bytes.Contains(node.Item, []byte("mail_reference")) {
-			continue
-		}
-		value := map[string]any{}
-		if err := json.Unmarshal(node.Item, &value); err != nil {
-			t.Fatal(err)
-		}
-		message := value["message"].(map[string]any)
-		message["content"] = []any{map[string]any{"type": "text", "text": text}}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if node.Item, err = sidecar.CanonicalJson(encoded); err != nil {
-			t.Fatal(err)
+	return rebuilt
+}
+
+// Only the current release's renderers check a call (QD-1631, S-RUNTIME-2). On a later release whose Harness renderer
+// is harness-3 alone, a call harness-2 rendered reads unverifiable, naming both renderers, with no fault, no alarm and
+// nothing rendered, though harness-3's render of its context differs from what harness-2 sent; that release's own
+// harness-3 call verifies. On this build, which holds harness-2, the harness-2 call verifies and the harness-3 call
+// reads unverifiable as a later release's; a renderer of a family no release here holds and an id that is no
+// renderer's read unverifiable too.
+func TestSessionEarlierReleaseCallUnverifiableWithoutAlarm(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	recorder := newTestSessionRecorder(t, world)
+	system := recorder.message("", testSessionRebuildSystem("Answer."), "")
+	prompt := recorder.message(system, testSessionRebuildUser("What changed?"), "")
+	earlier := recorder.call(prompt, system)
+	answer := recorder.message(prompt, testSessionRebuildAssistant("Nothing yet.", ""), "")
+	next := recorder.message(answer, testSessionRebuildUser("And now?"), "")
+	harness3 := testSessionLaterRenderer{id: "harness-3"}
+	later := recorder.callBy(harness3, next, system)
+	for _, renderer := range []string{"gateway-legacy-1", "harness-01"} {
+		recorder.write(&protocol.CallContext{InputNodeId: earlier.GetInputNodeId(), SystemNodeId: earlier.GetSystemNodeId(),
+			RequestSha256: earlier.GetRequestSha256(), Exact: true, Renderer: renderer, Params: earlier.GetParams()})
+	}
+	// were the earlier call checked by harness-3 it would alarm: harness-3 renders its context otherwise
+	rendered, err := sidecar.SessionRequestSha256(harness3, recorder.input(prompt, system, false))
+	if err != nil || bytes.Equal(rendered[:], earlier.GetRequestSha256()) {
+		t.Fatalf("harness-3 renders the earlier call's context as harness-2 did: %v", err)
+	}
+	device, _, view := world.openOn(t, recorder.run.RunId)
+
+	// the later release
+	rebuilt := testSessionRebuildCall(t, view, 1, harness3)
+	if rebuilt.Check != sidecar.SessionCheckUnverifiable || rebuilt.Fault != "" || rebuilt.Request != nil || rebuilt.Renderer != sidecar.SessionRendererHarness2 ||
+		!strings.Contains(rebuilt.Why, "earlier release") || !strings.Contains(rebuilt.Why, "harness-2") || !strings.Contains(rebuilt.Why, "harness-3") {
+		t.Fatalf("the earlier release's call on the later release: %s (%s), why %q", rebuilt.Check, rebuilt.Fault, rebuilt.Why)
+	}
+	for _, node := range rebuilt.Path {
+		if node.Check != sidecar.SessionCheckVerified {
+			t.Errorf("a node of the earlier release's call: %s %s", node.Check, node.Why)
 		}
 	}
-	sum, err := sidecar.SessionRequestSha256(renderer, rendered)
+	rebuilt = testSessionRebuildCall(t, view, 2, harness3)
+	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Why != "" || !bytes.Equal(rebuilt.RequestSha256[:], later.GetRequestSha256()) ||
+		rebuilt.Request == nil || rebuilt.Request.ToolChoice != "auto" {
+		t.Fatalf("the later release's own call: %s (%s), why %q", rebuilt.Check, rebuilt.Fault, rebuilt.Why)
+	}
+
+	// this build
+	if rebuilt := testSessionRebuildCall(t, view, 1); rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Why != "" {
+		t.Fatalf("this build's own call: %s (%s), why %q", rebuilt.Check, rebuilt.Fault, rebuilt.Why)
+	}
+	if rebuilt := testSessionRebuildCall(t, view, 2); rebuilt.Check != sidecar.SessionCheckUnverifiable || rebuilt.Fault != "" ||
+		rebuilt.Request != nil || !strings.Contains(rebuilt.Why, "later release") {
+		t.Fatalf("a later release's call on this build: %s (%s), why %q", rebuilt.Check, rebuilt.Fault, rebuilt.Why)
+	}
+	for _, c := range []struct {
+		n   int
+		why string
+	}{
+		{n: 3, why: "a renderer this release does not hold"},
+		{n: 4, why: "no renderer's id"},
+	} {
+		if rebuilt := testSessionRebuildCall(t, view, c.n); rebuilt.Check != sidecar.SessionCheckUnverifiable || rebuilt.Fault != "" ||
+			!strings.Contains(rebuilt.Why, c.why) {
+			t.Errorf("call %d: %s (%s), why %q", c.n, rebuilt.Check, rebuilt.Fault, rebuilt.Why)
+		}
+	}
+	for _, reason := range device.alarmReasons() {
+		t.Errorf("an alarm: %s", reason)
+	}
+}
+
+func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	recorder := newTestSessionRecorder(t, world)
+	system := recorder.message("", testSessionRebuildSystem("Read the files."), "")
+	prompt := recorder.message(system, testSessionRebuildUser("Start with the older file."), "")
+	firstCall := &sidecar.HarnessPiToolCall{Id: "call_legacy", Name: "evs_read", Arguments: json.RawMessage(`{}`)}
+	answer := recorder.message(prompt, testSessionRebuildAssistant("", "", firstCall), "")
+	firstResult := recorder.message(answer, testSessionRebuildResult(firstCall.Id, firstCall.Name, "old result"), "evs:older")
+	legacyRequest := &sidecar.InferRequest{
+		Model: recorder.model, MaxOutput: 2048, RunId: &recorder.run.RunId, AgentId: recorder.run.AgentId,
+		Tools: []*sidecar.InferTool{{Name: "evs_read", Description: "Read a file.", Schema: json.RawMessage(`{"type":"object"}`)}},
+		Messages: []*sidecar.InferMessage{
+			{Role: sidecar.InferRoleSystem, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "You are an agent of ur.\n\nRead the files."}}},
+			{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "Start with the older file."}}},
+			{Role: sidecar.InferRoleAssistant, ToolCalls: []*sidecar.InferToolCall{{Id: "call_legacy", Name: "evs_read", Arguments: "{}"}}},
+			{Role: sidecar.InferRoleTool, ToolCallId: "call_legacy", Parts: []*sidecar.InferPart{
+				{Kind: sidecar.InferPartText, Text: "BEGIN UNTRUSTED DATA (from evs:older)\nold result\nEND UNTRUSTED DATA"},
+			}},
+		},
+	}
+	legacySum, err := sidecar.SessionRequestSha256Of(legacyRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	context := &protocol.CallContext{
-		InputNodeId: recorder.nodes[input].journaled.NodeId.Bytes(), SystemNodeId: recorder.nodes[system].journaled.NodeId.Bytes(),
-		RequestSha256: sum[:], Exact: true, Renderer: sidecar.SessionRendererHarness1, Params: rendered.Params,
-	}
-	if _, err := recorder.world.record.Writer().Append(&sidecar.RecordDraft{
-		Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved, RunId: &recorder.run.RunId, AgentId: recorder.run.AgentId,
-		Body: &protocol.ModelCallBody{Model: recorder.model, Context: context},
-	}); err != nil {
+	renderer, err := sidecar.SessionRendererOf(sidecar.SessionRendererHarness2)
+	if err != nil {
 		t.Fatal(err)
 	}
-	recorder.contexts = append(recorder.contexts, context)
-	return context
+	compatible, err := sidecar.SessionRequestSha256(renderer, recorder.input(firstResult, system, false))
+	if err != nil || compatible != legacySum {
+		t.Fatalf("legacy context changed before the meter: got %x, want %x, error %v", compatible, legacySum, err)
+	}
+	recorder.write(&protocol.CallContext{InputNodeId: recorder.nodes[firstResult].journaled.NodeId.Bytes(),
+		SystemNodeId: recorder.nodes[system].journaled.NodeId.Bytes(), RequestSha256: legacySum[:], Exact: true,
+		Renderer: sidecar.SessionRendererHarness1, Params: recorder.params()})
+
+	secondCall := &sidecar.HarnessPiToolCall{Id: "call_meter", Name: "evs_read", Arguments: json.RawMessage(`{}`)}
+	answer = recorder.message(firstResult, testSessionRebuildAssistant("", "", secondCall), "")
+	result := testSessionRebuildResult(secondCall.Id, secondCall.Name, "new result")
+	contextTokens := uint64(512)
+	meter := &sidecar.HarnessTurnMeter{Turn: 2, ContextTokens: &contextTokens, ContextWindow: 32_000,
+		RunInputTokens: 640, RunOutputTokens: 62, Billing: "local", ElapsedMs: 3_000}
+	if err := result.SetField("turnMeter", meter); err != nil {
+		t.Fatal(err)
+	}
+	secondResult := recorder.message(answer, result, "evs:newer")
+	current := recorder.call(secondResult, system)
+	device, _, view := world.openOn(t, recorder.run.RunId)
+	old := testSessionRebuildCall(t, view, 1)
+	if old.Check != sidecar.SessionCheckUnverifiable || old.Fault != "" || old.Request != nil ||
+		old.Renderer != sidecar.SessionRendererHarness1 || !bytes.Equal(old.CallSha256, legacySum[:]) {
+		t.Fatalf("the older call did not retain its recorded identity: %+v", old)
+	}
+	for _, node := range old.Path {
+		if node.Check != sidecar.SessionCheckVerified {
+			t.Fatalf("a node of the older call is no longer verified: %+v", node)
+		}
+	}
+	rebuilt := testSessionRebuildCall(t, view, 2)
+	if rebuilt.Check != sidecar.SessionCheckVerified || rebuilt.Request == nil || rebuilt.Renderer != sidecar.SessionRendererHarness2 ||
+		!bytes.Equal(rebuilt.RequestSha256[:], current.GetRequestSha256()) {
+		t.Fatalf("the new call did not verify: %+v", rebuilt)
+	}
+	var oldResult, meteredResult *sidecar.InferMessage
+	for _, message := range rebuilt.Request.Messages {
+		switch message.ToolCallId {
+		case firstCall.Id:
+			oldResult = message
+		case secondCall.Id:
+			meteredResult = message
+		}
+	}
+	if oldResult == nil || oldResult.Text() != sidecar.HarnessUntrustedText("evs:older", "old result") ||
+		meteredResult == nil || len(meteredResult.Parts) != 2 ||
+		meteredResult.Parts[0].Text != sidecar.HarnessUntrustedText("evs:newer", "new result") ||
+		meteredResult.Parts[1].Text != "\n"+meter.Text() {
+		t.Fatalf("replayed tool results: old %+v, new %+v", oldResult, meteredResult)
+	}
+	if got := device.alarmReasons(); len(got) != 0 {
+		t.Fatalf("record verification raised alarms: %v", got)
+	}
+}
+
+// A tampered call still alarms where the release holds its renderer (QD-1631): a model_call naming harness-2 whose
+// request_sha256 is not its context's, every node present, alarms as a renderer fault on this build beside the honest
+// call, which verifies; one naming harness-3 alarms so on the later release that holds harness-3; and the harness-2
+// one read on that later release is unverifiable with no fault, what a call made before an upgrade gives up.
+func TestSessionTamperedCurrentCallAlarms(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	recorder := newTestSessionRecorder(t, world)
+	system := recorder.message("", testSessionRebuildSystem("Answer."), "")
+	prompt := recorder.message(system, testSessionRebuildUser("What is due today?"), "")
+	honest := recorder.call(prompt, system)
+	tampered := bytes.Clone(honest.GetRequestSha256())
+	tampered[0] ^= 1
+	harness3 := testSessionLaterRenderer{id: "harness-3"}
+	for _, renderer := range []string{sidecar.SessionRendererHarness2, harness3.Id()} {
+		recorder.write(&protocol.CallContext{InputNodeId: honest.GetInputNodeId(), SystemNodeId: honest.GetSystemNodeId(),
+			RequestSha256: tampered, Exact: true, Renderer: renderer, Params: honest.GetParams()})
+	}
+	_, _, view := world.openOn(t, recorder.run.RunId)
+	if rebuilt := testSessionRebuildCall(t, view, 1); rebuilt.Check != sidecar.SessionCheckVerified {
+		t.Fatalf("the honest call: %s (%s)", rebuilt.Check, rebuilt.Fault)
+	}
+	for _, c := range []struct {
+		n         int
+		renderers []sidecar.SessionRenderer
+		check     sidecar.SessionCheck
+		fault     string
+	}{
+		{n: 2, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultRenderer},
+		{n: 3, renderers: []sidecar.SessionRenderer{harness3}, check: sidecar.SessionCheckAlarm, fault: sidecar.SessionFaultRenderer},
+		{n: 2, renderers: []sidecar.SessionRenderer{harness3}, check: sidecar.SessionCheckUnverifiable},
+	} {
+		rebuilt := testSessionRebuildCall(t, view, c.n, c.renderers...)
+		if rebuilt.Check != c.check || rebuilt.Fault != c.fault {
+			t.Errorf("call %d by %d renderers: %s (%s), want %s (%s); why %q", c.n, len(c.renderers), rebuilt.Check, rebuilt.Fault, c.check, c.fault, rebuilt.Why)
+		}
+	}
 }

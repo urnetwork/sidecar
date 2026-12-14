@@ -77,7 +77,7 @@ func TestDaemonSearchProgressStreamsBeforeTheAnswer(t *testing.T) {
 }
 
 // How long a test waits for a closed session's end before calling itself broken.
-const testDaemonSearchEndTimeout = 30 * time.Second
+var testDaemonSearchEndTimeout = testScaled(30 * time.Second)
 
 // D-MCP-25 (MCP-M10-02): a control session's search cursors end with the session, as an MCP session's do: once `ur
 // search`'s connection closes, the engine holds no cursor, hit id or limits of it.

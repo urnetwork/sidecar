@@ -15,8 +15,9 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"context"
 	"crypto/sha256"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -40,8 +41,9 @@ const (
 	configNonceByteCount = 16
 	// A delegation_id, a SHA-256 (§10.5's d).
 	configDelegationIdByteCount = sha256.Size
-	// SidecarAdmit.identity_alg in v0 (§7.9).
-	configIdentityAlgEd25519 = "ed25519"
+	// SidecarAdmit.identity_alg, the one value (§7.9): the double key, ML-DSA-65 and Ed25519 (§6.9; owner decision
+	// 821).
+	configIdentityAlgDouble = "mldsa65-ed25519"
 )
 
 // Tunables of a ConfigLog. §7.9's 4,096, 1,024, 4 MiB and 7 days are protocol constants, not these.
@@ -72,11 +74,20 @@ type ConfigLogSettings struct {
 	// §7.9's Recovery values, the window an activation waits out (config_recovery.go). Nil is
 	// DefaultConfigRecoverySettings.
 	Recovery *ConfigRecoverySettings
+	// Maximum lifetime of a new ordinary Delegation from its entry time (§7.8). All readers of a log use the same
+	// value. A non-positive value uses the default of 90 days.
+	DelegationMaxLifetime time.Duration
 	// The client-checked prefix write rules' settings, whose Enabled says whether the log takes a RepoPrefixRules
 	// (acl_statement.go): off at launch, where the log refuses each at its position as a type whose rule this release
 	// does not carry (QD-1032). Every verifier of one network's log, api's included, must hold the same switch. Nil is
 	// DefaultAclPrefixSettings.
 	AclPrefix *AclPrefixSettings
+	// The network's signing keys by hash (signing_keys.go; §6.9's keys row; D-TEAM-44), which rows name by
+	// bridge.SigningKeyHash alone: IdentityKey and DelegationKey read a row's hash, then this store, and the log
+	// keeps here each key its Genesis, SidecarAdmits and Delegations carry. Nil gives the log a memory-only store of
+	// its own that keeps every key it is handed (configLogSigningKeys), so a log with no store still finds each key
+	// its entries named; a reader starting from a base's rows alone needs one that reads disk, the config head or api.
+	SigningKeys *SigningKeyStore
 }
 
 // §7.9's values.
@@ -86,6 +97,7 @@ func DefaultConfigLogSettings() *ConfigLogSettings {
 		StateAtCheckpointInterval: 64,
 		StateAtCacheCount:         8,
 		Recovery:                  DefaultConfigRecoverySettings(),
+		DelegationMaxLifetime:     90 * 24 * time.Hour,
 		AclPrefix:                 DefaultAclPrefixSettings(),
 	}
 }
@@ -97,7 +109,7 @@ type ConfigSignerKind int
 const (
 	// a sidecar's identity key: signer_id is its sidecar_id
 	ConfigSignerSidecar ConfigSignerKind = iota + 1
-	// a member's recovery key: signer_id is the member_id, key_id the raw Ed25519 key
+	// a member's recovery key: signer_id is the member_id and key_id is the double key's hash
 	ConfigSignerRecovery
 	// a Delegation's key: signer_id is the delegation_id, key_id the SHA-256 of Delegation.pubkey
 	ConfigSignerDelegation
@@ -222,6 +234,8 @@ type ConfigState struct {
 	proposals               map[[sha256.Size]byte]*configProposal
 	// the IndexerSet designations that hold, by subject and scope
 	indexers map[configIndexerKey]*bridge.IndexerRow
+	// each enclave tag's claim by its first admission, by tag id (DESIGN-COMPUTE §11.4; config_enclave.go)
+	tagClaims map[Id]*bridge.TagClaimRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
 	// (bridge_statement.go). Rows carry none of them, so a base empties it and its tail re-applies.
 	bridge *BridgeLog
@@ -250,6 +264,10 @@ type ConfigState struct {
 	// each sidecar's live forwarding Delegation, built on first use (config_forwarding.go)
 	forwardingOnce  sync.Once
 	forwardingCache map[Id]*bridge.DelegationRow
+
+	// the keys rows name by hash (ConfigLogSettings.SigningKeys), shared by every state of the log; nil for none,
+	// where every look-up fails closed
+	signingKeys *SigningKeyStore
 }
 
 // The network the log is of.
@@ -359,6 +377,15 @@ func (self *ConfigState) SidecarRow(sidecarId Id) *bridge.SidecarRow {
 // AclAuthView's admission of a sidecar: its row and what the row says it names. Nil when the state never admitted
 // it, or holds a row whose member or tag ids are malformed, which a base refuses to carry.
 func (self *ConfigState) Sidecar(sidecarId Id) *AclSidecar {
+	sidecar := self.sidecarAdmission(sidecarId)
+	if sidecar != nil {
+		sidecar.IdentityKey = self.IdentityKey(sidecarId)
+	}
+	return sidecar
+}
+
+// Reads the admission and its subject fields from the verified row.
+func (self *ConfigState) sidecarAdmission(sidecarId Id) *AclSidecar {
 	row := self.sidecars[sidecarId]
 	if row == nil {
 		return nil
@@ -416,15 +443,117 @@ func (self *ConfigState) RegisteredKey(keyId []byte) *bridge.KeyRow {
 }
 
 // The identity key the log admits for a sidecar, by its SidecarAdmit or, for a network's first device, the
-// Genesis; nil for none. A revoked sidecar keeps it, for what it signed before (§10.9's history row).
+// Genesis; nil for none. A revoked sidecar keeps it, for what it signed before (§10.9's history row). The row holds
+// the key's hash alone (identity_key_sha256; D-TEAM-44): the key is the Genesis's where it hashes to the row's, and
+// else the signing-key store's (signingKey), so a key the store cannot find, or bytes that hash to another, are no
+// key and every check under it fails closed. Before base 1 the Genesis owner's device has no row, and the Genesis
+// names its key.
 func (self *ConfigState) IdentityKey(sidecarId Id) []byte {
-	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityPublicKey()) != 0 {
-		return row.GetIdentityPublicKey()
+	// a Genesis owner's row may hold no hash (configLoadRows), and the Genesis then names its key
+	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityKeySha256()) != 0 {
+		return self.signingKey(row.GetIdentityKeySha256())
 	}
 	if self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
 		return self.genesis.GetOwnerIdentityPublicKey()
 	}
 	return nil
+}
+
+// Whether publicKey is the identity key the log admits sidecarId under, judged by its row's hash alone
+// (identity_key_sha256; D-TEAM-44), so a caller that presents its key needs no look-up and no store: the key is the
+// row's when it hashes to it. A Genesis owner's row that holds no hash, and the owner's device before base 1, take
+// the Genesis's key, as IdentityKey does. False for an empty key or a sidecar the state does not know.
+func (self *ConfigState) IdentityKeyMatches(sidecarId Id, publicKey []byte) bool {
+	if len(publicKey) == 0 {
+		return false
+	}
+	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityKeySha256()) != 0 {
+		keyHash := bridge.SigningKeyHash(publicKey)
+		return bytes.Equal(row.GetIdentityKeySha256(), keyHash[:])
+	}
+	if self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
+		return bytes.Equal(self.genesis.GetOwnerIdentityPublicKey(), publicKey)
+	}
+	return false
+}
+
+// The signing key of a Delegation's row, by its pubkey_sha256 (QD-1729), as IdentityKey finds an admission's; nil
+// for no row or no key found.
+func (self *ConfigState) DelegationKey(delegationId []byte) []byte {
+	row := self.delegations[string(delegationId)]
+	if row == nil {
+		return nil
+	}
+	return self.signingKey(row.GetPubkeySha256())
+}
+
+// The key whose bridge.SigningKeyHash is keyHash: the Genesis owner's where it is that key, else the store's, held
+// to the hash again here; nil for a malformed hash, no store, or none found.
+func (self *ConfigState) signingKey(keyHash []byte) []byte {
+	if len(keyHash) != bridge.SigningKeyHashSize {
+		return nil
+	}
+	hash := [bridge.SigningKeyHashSize]byte(keyHash)
+	if self.genesis != nil {
+		if genesisKey := self.genesis.GetOwnerIdentityPublicKey(); len(genesisKey) != 0 && bridge.SigningKeyHash(genesisKey) == hash {
+			return genesisKey
+		}
+	}
+	if self.signingKeys == nil {
+		return nil
+	}
+	publicKey, err := self.signingKeys.Lookup(context.Background(), hash)
+	if err != nil || !signingKeyHashes(publicKey, hash) {
+		return nil
+	}
+	return publicKey
+}
+
+// The hash a row holds of publicKey (bridge.SigningKeyHash), after keeping publicKey in the log's store so the row's
+// readers find it. The store keeps it in memory before its disk, so a disk that fails costs only that copy, never
+// the entry, which every reader applies alike.
+func (self *ConfigState) keepSigningKey(publicKey []byte) []byte {
+	keyHash := bridge.SigningKeyHash(publicKey)
+	if self.signingKeys != nil {
+		_, _ = self.signingKeys.Keep(publicKey)
+	}
+	return keyHash[:]
+}
+
+// The store a log keeps its keys in: settings', or else one of the log's own, in memory and unbounded, since its keys
+// have nowhere else to come from.
+func configLogSigningKeys(settings *ConfigLogSettings) *SigningKeyStore {
+	if settings.SigningKeys != nil {
+		return settings.SigningKeys
+	}
+	return newConfigSigningKeyStore(nil)
+}
+
+// A store in memory alone that keeps every key it is handed, reading keys/<hex hash> from config's head, if any, at
+// each miss: a log's own, whose keys have nowhere else to stay.
+func newConfigSigningKeyStore(config func() SigningKeyConfigReader) *SigningKeyStore {
+	return newConfigSigningKeyStoreOn(nil, config, nil)
+}
+
+// A log's store: sealed on disk under SidecarSigningKeySettings' memory bound where disk is given, else in memory
+// alone and unbounded, since its keys then have nowhere else to stay; at each miss it reads keys/<hex hash> from
+// config's head, then api, each where given.
+func newConfigSigningKeyStoreOn(disk SidecarStore, config func() SigningKeyConfigReader, api SigningKeyFetcher) *SigningKeyStore {
+	keySettings := DefaultSidecarSigningKeySettings()
+	if disk == nil {
+		keySettings.MemoryKeyCount = math.MaxInt
+	}
+	store, err := NewSigningKeyStore(&SigningKeyStoreArgs{Settings: keySettings, Disk: disk, Config: config, Api: api})
+	if err == nil {
+		return store
+	}
+	// a disk the store cannot narrow keeps the keys in memory instead
+	keySettings.MemoryKeyCount = math.MaxInt
+	store, err = NewSigningKeyStore(&SigningKeyStoreArgs{Settings: keySettings, Config: config, Api: api})
+	if err != nil {
+		panic(err)
+	}
+	return store
 }
 
 // The member an untagged row names, false for a tagged row or a malformed id.
@@ -620,7 +749,22 @@ func (self *ConfigState) Rows() *bridge.ProjectionRows {
 	for _, key := range self.indexerKeys() {
 		rows.Indexers = append(rows.Indexers, proto.Clone(self.indexers[key]).(*bridge.IndexerRow))
 	}
+	rows.TagClaims = self.tagClaimRows()
 	return rows
+}
+
+// The enclave tags' claims, in tag id order.
+func (self *ConfigState) tagClaimRows() []*bridge.TagClaimRow {
+	tagIds := make([]Id, 0, len(self.tagClaims))
+	for tagId := range self.tagClaims {
+		tagIds = append(tagIds, tagId)
+	}
+	slices.SortFunc(tagIds, Id.Cmp)
+	claims := make([]*bridge.TagClaimRow, 0, len(tagIds))
+	for _, tagId := range tagIds {
+		claims = append(claims, proto.Clone(self.tagClaims[tagId]).(*bridge.TagClaimRow))
+	}
+	return claims
 }
 
 // The replay ring as rows carry it at this state's position: each statement that took effect among the 4,096 entries
@@ -694,9 +838,49 @@ func (self *ConfigState) openProposalRows() []*bridge.ProposalRow {
 	return rows
 }
 
-// Checks an Ed25519 identity key's form, as a SidecarAdmit or a Genesis carries it.
-func configIdentityKeyValid(identityKey []byte, identityAlg string) bool {
-	return len(identityKey) == ed25519.PublicKeySize && (identityAlg == "" || identityAlg == configIdentityAlgEd25519)
+// Checks the full key's form. Genesis and authenticated callers carry the key without an algorithm field.
+func configIdentityKeyValid(identityKey []byte) bool {
+	return len(identityKey) == bridge.SigningPublicKeySize
+}
+
+// A hashless Genesis owner's row may omit the algorithm because its key comes from Genesis itself.
+func configIdentityRowAlgValid(row *bridge.SidecarRow, genesisDevice bool) bool {
+	return row.GetIdentityAlg() == configIdentityAlgDouble ||
+		(genesisDevice && len(row.GetIdentityKeySha256()) == 0 && row.GetIdentityAlg() == "")
+}
+
+// A new base supplies every row in each nonempty index. Other builders
+// start with shared rows, so only the IDs actually copied need tracking.
+type configCopiedRows[K comparable] struct {
+	all bool
+	ids map[K]bool
+}
+
+// Whether the builder may change this row in place.
+func (self *configCopiedRows[K]) has(id K) bool {
+	return self.all || self.ids[id]
+}
+
+// Whether any row was supplied by the base or written since the last snapshot.
+func (self *configCopiedRows[K]) any() bool {
+	return self.all || len(self.ids) != 0
+}
+
+// Marks a row as the builder's until the next snapshot.
+func (self *configCopiedRows[K]) add(id K) {
+	if self.all {
+		return
+	}
+	if self.ids == nil {
+		self.ids = map[K]bool{}
+	}
+	self.ids[id] = true
+}
+
+// A snapshot shares even the rows the builder just wrote.
+func (self *configCopiedRows[K]) reset() {
+	self.all = false
+	clear(self.ids)
 }
 
 // A state being built from the one before it: each map is copied on its first write and each row on its own, so the
@@ -710,11 +894,12 @@ type configStateBuilder struct {
 	keysOwned        bool
 	proposalsOwned   bool
 	indexersOwned    bool
+	tagClaimsOwned   bool
 	// rows this builder already copied, so a second write changes the copy
-	membersCopied     map[Id]bool
-	sidecarsCopied    map[Id]bool
-	delegationsCopied map[string]bool
-	keysCopied        map[string]bool
+	membersCopied     configCopiedRows[Id]
+	sidecarsCopied    configCopiedRows[Id]
+	delegationsCopied configCopiedRows[string]
+	keysCopied        configCopiedRows[string]
 }
 
 // A new state sharing every field of state but its acl part, which builds again on first use.
@@ -744,12 +929,14 @@ func configCopyState(state *ConfigState) *ConfigState {
 		headVersioningRules: state.headVersioningRules,
 		proposals:           state.proposals,
 		indexers:            state.indexers,
+		tagClaims:           state.tagClaims,
 		bridge:              state.bridge,
 		ring:                state.ring,
 		chains:              state.chains,
 		chainsFrom:          state.chainsFrom,
 		basePins:            state.basePins,
 		history:             state.history,
+		signingKeys:         state.signingKeys,
 
 		headSettingsRecordSha256:        state.headSettingsRecordSha256,
 		headVersioningRulesRecordSha256: state.headVersioningRulesRecordSha256,
@@ -762,13 +949,7 @@ func newConfigStateBuilder(previous *ConfigState, n uint64, chain [sha256.Size]b
 	state := configCopyState(previous)
 	state.n, state.chain, state.timeMs = n, chain, timeMs
 	state.chains = append(previous.chains, chain)
-	return &configStateBuilder{
-		state:             state,
-		membersCopied:     map[Id]bool{},
-		sidecarsCopied:    map[Id]bool{},
-		delegationsCopied: map[string]bool{},
-		keysCopied:        map[string]bool{},
-	}
+	return &configStateBuilder{state: state}
 }
 
 // An immutable state holding the builder's rows so far, to judge the next entry by. The builder then copies each map
@@ -777,10 +958,11 @@ func (self *configStateBuilder) snapshot() *ConfigState {
 	snapshot := configCopyState(self.state)
 	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned, self.proposalsOwned = false, false, false, false, false
 	self.indexersOwned = false
-	clear(self.membersCopied)
-	clear(self.sidecarsCopied)
-	clear(self.delegationsCopied)
-	clear(self.keysCopied)
+	self.tagClaimsOwned = false
+	self.membersCopied.reset()
+	self.sidecarsCopied.reset()
+	self.delegationsCopied.reset()
+	self.keysCopied.reset()
 	return snapshot
 }
 
@@ -795,7 +977,7 @@ func (self *configStateBuilder) memberForWrite(memberId Id) *bridge.MemberRow {
 	if row == nil {
 		return nil
 	}
-	if !self.membersCopied[memberId] {
+	if !self.membersCopied.has(memberId) {
 		row = proto.Clone(row).(*bridge.MemberRow)
 		self.putMember(memberId, row)
 	}
@@ -809,7 +991,7 @@ func (self *configStateBuilder) putMember(memberId Id, row *bridge.MemberRow) {
 		self.membersOwned = true
 	}
 	self.state.members[memberId] = row
-	self.membersCopied[memberId] = true
+	self.membersCopied.add(memberId)
 }
 
 // Removes a member's row.
@@ -832,7 +1014,7 @@ func (self *configStateBuilder) sidecarForWrite(sidecarId Id) *bridge.SidecarRow
 	if row == nil {
 		return nil
 	}
-	if !self.sidecarsCopied[sidecarId] {
+	if !self.sidecarsCopied.has(sidecarId) {
 		row = proto.Clone(row).(*bridge.SidecarRow)
 		self.putSidecar(sidecarId, row)
 	}
@@ -846,7 +1028,7 @@ func (self *configStateBuilder) putSidecar(sidecarId Id, row *bridge.SidecarRow)
 		self.sidecarsOwned = true
 	}
 	self.state.sidecars[sidecarId] = row
-	self.sidecarsCopied[sidecarId] = true
+	self.sidecarsCopied.add(sidecarId)
 }
 
 // Sets a new Delegation's row, which the builder then owns.
@@ -857,7 +1039,7 @@ func (self *configStateBuilder) putDelegation(row *bridge.DelegationRow) {
 	}
 	key := string(row.GetDelegationId())
 	self.state.delegations[key] = row
-	self.delegationsCopied[key] = true
+	self.delegationsCopied.add(key)
 }
 
 // A Delegation's row to change, nil when there is none.
@@ -867,14 +1049,14 @@ func (self *configStateBuilder) delegationForWrite(delegationId []byte) *bridge.
 	if row == nil {
 		return nil
 	}
-	if !self.delegationsCopied[key] {
+	if !self.delegationsCopied.has(key) {
 		if !self.delegationsOwned {
 			self.state.delegations = configCloneMap(self.state.delegations)
 			self.delegationsOwned = true
 		}
 		row = proto.Clone(row).(*bridge.DelegationRow)
 		self.state.delegations[key] = row
-		self.delegationsCopied[key] = true
+		self.delegationsCopied.add(key)
 	}
 	return row
 }
@@ -887,7 +1069,7 @@ func (self *configStateBuilder) putKey(row *bridge.KeyRow) {
 	}
 	key := string(row.GetKeyId())
 	self.state.keys[key] = row
-	self.keysCopied[key] = true
+	self.keysCopied.add(key)
 }
 
 // A key's row to change, nil when there is none.
@@ -897,7 +1079,7 @@ func (self *configStateBuilder) keyForWrite(keyId []byte) *bridge.KeyRow {
 	if row == nil {
 		return nil
 	}
-	if !self.keysCopied[key] {
+	if !self.keysCopied.has(key) {
 		row = proto.Clone(row).(*bridge.KeyRow)
 		self.putKey(row)
 	}
@@ -915,6 +1097,15 @@ func (self *configStateBuilder) putIndexer(key configIndexerKey, row *bridge.Ind
 		return
 	}
 	self.state.indexers[key] = row
+}
+
+// Sets an enclave tag's claim, which the builder then owns.
+func (self *configStateBuilder) putTagClaim(row *bridge.TagClaimRow) {
+	if !self.tagClaimsOwned {
+		self.state.tagClaims = configCloneMap(self.state.tagClaims)
+		self.tagClaimsOwned = true
+	}
+	self.state.tagClaims[Id(row.GetTagId())] = row
 }
 
 // A proposal, open or closed, or nil.

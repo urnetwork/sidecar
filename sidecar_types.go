@@ -22,9 +22,11 @@ import (
 // keeps no root key of its own. NewSidecar (sidecar_new_connect.go on connect legs) sets what is set
 // once, and the run loop (sidecar_core.go) alone starts and ends the client generations.
 type Sidecar struct {
-	host     SidecarHost
-	settings *SidecarSettings
-	log      Logger
+	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
+	restrictedSessions atomic.Bool
+	host               SidecarHost
+	settings           *SidecarSettings
+	log                Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
@@ -78,6 +80,9 @@ type Sidecar struct {
 	headCheckStatuses sidecarHeadCheckStatuses
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
+	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
+	// (storage_status.go, storage_limits.go, storage_state.go).
+	storage sidecarStorageDevice
 	// §16's ledger and spend check behind Authorize (sidecar_gate.go).
 	gates sidecarGates
 	// A core hint's revocation claim being checked (identity_revoke_self.go).
@@ -88,6 +93,8 @@ type Sidecar struct {
 	revokePlans sidecarRevokePlans
 	// The k > 1 revocations this device proposed, watched for their completing cosign (identity_revoke_device.go).
 	revokeWatches sidecarRevokeWatches
+	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
+	apiRemovalRetry sidecarApiRemovalRetry
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
@@ -102,6 +109,7 @@ type Sidecar struct {
 	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
 	memberReplicaLock sync.Mutex
 	memberReplica     interface{ Close() }
+	memberReplicaWake chan struct{}
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.
 	mail atomic.Value
 	// What an executed drop reaches beside the mirror and the index cache (state_drop_apply.go). Held as any, as search
@@ -120,6 +128,8 @@ type Sidecar struct {
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
+	// Optional admission for an app's item-boundary pause. A forwarding host installs none.
+	workBoundary sidecarWorkBoundary
 	// raised and not yet delivered, oldest first
 	eventQueue []sidecarQueuedEvent
 	// a goroutine is delivering eventQueue, which every later event joins
@@ -386,6 +396,10 @@ const (
 	// The bridge found what it alarms on, named by BridgeAlarm (plan-BRIDGE-small-readings #17, DESIGN-DETAILS
 	// 12.2.2): the sidecar it concerns in SidecarId where one is named, never a prefix, an address or a name (I-13).
 	SidecarEventBridgeAlarm SidecarEventKind = "bridge_alarm"
+	// Where the network's content lives, as this device sees it, changed (§5.4's Storage; owner decision 816): Storage
+	// carries the new SidecarStorageState. Coalesced, and a change of Queued alone at most once a
+	// Storage.Device.StatusEventInterval (storage_status.go).
+	SidecarEventStorage SidecarEventKind = "storage"
 )
 
 // The zone watch's alarm (D-TRUST-9; DNS-M5-22): a record the device did not request, or resolvers that disagree.
@@ -646,15 +660,17 @@ type SidecarEvent struct {
 	// Membership kinds: the leaf or wrapped reader; admission_alarm: the admitted sidecar;
 	// recovery_rebind: its signer; recovery_unseen: the recovered device; head_alarm: the peer, none for
 	// rollback; index alarms and history_drop: the signer; search_alarm: the indexer; evs_alarm: the signer
-	// of what failed, where one is known; record_alarm: the writer or signer, where one is known.
+	// of what failed, where one is known; record_alarm: the writer or signer, where one is known; listeners_alarm: the
+	// device the ignored file's path names.
 	SidecarId *Id
 	// Index alarms, search_alarm, history_drop, directory_erasure, erasure, evs_conflict, evs_alarm, evs_gap,
-	// record_alarm (the log).
+	// record_alarm (the log), listeners_alarm (the network's listeners repo).
 	RepoId *Id
 	// Index alarms, history_drop, evs_conflict, evs_alarm, evs_gap.
 	RefId *Id
 	// Index alarms: the alarmed path; history_drop: its first listed path, §18.5's Drops listing
-	// all; evs_conflict: the local conflict ref; evs_alarm: the path, where one is named.
+	// all; evs_conflict: the local conflict ref; evs_alarm: the path, where one is named; listeners_alarm: the
+	// ignored file, s/<sidecar_id>.
 	Path string
 	// history_drop.
 	DropId *Id
@@ -666,7 +682,9 @@ type SidecarEvent struct {
 	SearchAlarm SidecarSearchAlarm
 	// access_request, access_decided: the directory request; directory_erasure: its erasure request.
 	RequestId *Id
-	// access_decided: approved, denied, cancelled or expired; directory_erasure: pending or done.
+	// access_decided: approved, denied, cancelled or expired; directory_erasure: pending or done; listeners_alarm
+	// (DESIGN-COMPUTE §26.6's writers and admins rows): why the viewer ignored a device's file or its removal,
+	// listeners_view.go's ListenersAlarmReason.
 	Outcome string
 	// mail_send: the send, whose outcomes §18.5's GetSendResult reads.
 	SendId *Id
@@ -710,6 +728,8 @@ type SidecarEvent struct {
 	// disclosure_changed (DESIGN-COMPUTE §2.8's new version row; disclosure_network.go): the disclosure whose network
 	// acknowledgment names an older version than the newest verified policy's, its current version in Version.
 	DisclosureId string
+	// storage: the network's storage as this device now sees it, which StorageStatus also answers (owner decision 816).
+	Storage *SidecarStorageState
 }
 
 // Called for each event, on whatever goroutine raised it. It must not block or call CloseAndWait

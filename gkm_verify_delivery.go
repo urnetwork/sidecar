@@ -9,6 +9,7 @@
 //	late      auth on this chain, at or past gen/<g>'s (R2); gen/<g>'s time_ms <= time_ms <= this clock + 60 s, a
 //	          later one waiting (ErrGkmTimeAhead); the recipient in KeyHolders(R, auth, time_ms); the signer in it or
 //	          covered by a Delegation in it, standing and not read_only
+//	signer    both kinds refuse an agents' enclave's signature at the delivery's auth pin
 //	judged    at the delivery's auth, a STAGED one's being gen/<g>'s: above the tip waits, off the chain is invalid
 //	          and a fork, before what is retained is not judged and counts against no one
 //	history   a delivery valid at its own state stays valid after its recipient's or signer's revocation, a key
@@ -48,6 +49,8 @@ type GkmDeliveryCheckArgs struct {
 	// in (QD-074 rule 7). Zero reads gen/<g>'s. A caller sets it only for the group it pinned, along a form chain it
 	// verified.
 	GroupId Id
+	// A verified moved form carrying this generation, if it was signed in another authorization log.
+	moved *gkmVerifiedForm
 	// This device's clock.
 	Now time.Time
 }
@@ -97,6 +100,9 @@ func CheckDelivery(view GkmAuthView, args *GkmDeliveryCheckArgs) (GkmVerdict, er
 	at := time.UnixMilli(rotate.GetTimeMs())
 	switch GkmDeliveryKind(body.GetDeliveryKind()) {
 	case GkmDeliveryStaged:
+		if args.moved != nil {
+			return gkmRefuse(GkmRefusalDelivery, "a STAGED delivery of a moved generation"), nil
+		}
 		if body.GetAuth() != nil || body.GetTimeMs() != 0 {
 			return gkmRefuse(GkmRefusalMalformed, "a STAGED delivery with an auth pin or a time"), nil
 		}
@@ -105,8 +111,12 @@ func CheckDelivery(view GkmAuthView, args *GkmDeliveryCheckArgs) (GkmVerdict, er
 		}
 	case GkmDeliveryLate:
 		pin = body.GetAuth()
-		if pin.GetVersion() < rotate.GetAuth().GetVersion() {
-			return gkmRefuse(GkmRefusalPinFloor, "a LATE delivery's pin %d below gen/<g>'s %d", pin.GetVersion(), rotate.GetAuth().GetVersion()), nil
+		floor := rotate.GetAuth()
+		if args.moved != nil {
+			floor = args.moved.auth
+		}
+		if pin.GetVersion() < floor.GetVersion() {
+			return gkmRefuse(GkmRefusalPinFloor, "a LATE delivery's pin %d below the floor %d", pin.GetVersion(), floor.GetVersion()), nil
 		}
 		if body.GetTimeMs() < rotate.GetTimeMs() {
 			return gkmRefuse(GkmRefusalTime, "a LATE delivery before gen/<g>'s time"), nil
@@ -156,9 +166,12 @@ func CheckDelivery(view GkmAuthView, args *GkmDeliveryCheckArgs) (GkmVerdict, er
 		return gkmRefuse(GkmRefusalMalformed, "wrap type %d", delivery.Type), nil
 	}
 
-	// a LATE delivery's signer: any holder, or one a Delegation among them covers, but a read_only one
+	signerRow := stateAt.SidecarRow(delivery.SignerId)
+	if configRowEnclave(signerRow) {
+		return gkmRefuse(GkmRefusalDelivery, "a delivery signed by an agents' enclave"), nil
+	}
+	// A LATE delivery also requires a standing signer that holds the key or is covered by a Delegation.
 	if late {
-		signerRow := stateAt.SidecarRow(delivery.SignerId)
 		if !gkmRowStanding(signerRow) || gkmRowReadOnly(signerRow) {
 			return gkmRefuse(GkmRefusalDelivery, "a LATE delivery by a signer that is revoked, parked, read_only or unadmitted"), nil
 		}

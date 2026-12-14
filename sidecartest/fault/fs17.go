@@ -15,7 +15,7 @@
 //     R's withheld tip as proven, never counts as W's witness, and W stops at its next HeadCheck with X;
 //     Fs17RelayedProofDropped the same with X's proof dropped too, so W stops at witness_bound_hours;
 //     Fs17ChainOfRelays the same as R-X-Y-W, Y verifying X's relayed proof and W stopping at its next
-//     HeadCheck with Y; Fs17PhoneHolder the same with R a phone serving from its newest 64 KiB;
+//     HeadCheck with Y; Fs17PhoneHolder the same with R a phone serving from its newest 1 MiB;
 //   - Fs17PhoneNotFound: a phone R whose kept entries do not reach back to X's n answers NOT_FOUND, X
 //     holds the tip UNVERIFIED with R as claimant and counts for no one, W relaying it counts no one, and
 //     the relayed copy clears once a sidecar on its path is revoked;
@@ -442,10 +442,10 @@ func Fs17RelayedProof(net *Net) *Schedule {
 	return fs17Relayed("FS-17 relayed proof", 0)
 }
 
-// The same with r a phone that serves its proof from its newest 64 KiB of entries (§7.9's retain row,
+// The same with r a phone that serves its proof from its newest 1 MiB of entries (§7.9's retain row,
 // owner decision 147), which reach back to x's n: x sends proven and w stops at once.
 func Fs17PhoneHolder(net *Net) *Schedule {
-	return fs17Relayed("FS-17 phone holder", sidecar.HeadCheckMaxProofByteCount)
+	return fs17Relayed("FS-17 phone holder", sidecar.DefaultSidecarProtocolSettings().HeadCheckMaxProofByteCount)
 }
 
 // The relayed proof's schedule, r keeping retainByteCount for its proofs, 0 for the default.

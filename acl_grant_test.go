@@ -185,7 +185,7 @@ func (self *aclTestGrant) approve(t *testing.T, approver Id, channel protocol.Ap
 		decision.EvidenceSha256 = bytes.Repeat([]byte{0xee}, 32)
 	}
 	self.decisions = append(self.decisions, &bridge.Signed{
-		Body: testConfigMarshal(t, decision), Signature: make([]byte, 64), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
+		Body: testConfigMarshal(t, decision), Signature: make([]byte, bridge.SigningSignatureByteCount), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	})
 	return self
 }
@@ -685,5 +685,146 @@ func TestAclGrantEndsWithItsRequestsRuleAtABase(t *testing.T) {
 	}
 	if kept := other.log.keptEntry(activatedAt); kept == nil || !kept.verdict.Accepted() {
 		t.Error("the activation's own verdict changed at the base")
+	}
+}
+
+// A requested publish of host's tls/443 name at version 6 (QD-1510), under the requests rule ruleId, for subject.
+func aclTestSignInPublishAction(ruleId []byte, subject Id, host string, audience protocol.AclAudience, openRoutes bool,
+	visitorPays protocol.AclVisitorPays) *protocol.CanonicalAction {
+	return &protocol.CanonicalAction{
+		Kind: uint32(SidecarActionPublish), Version: canonicalActionVersionTlsSignIn, Host: host, Port: 443,
+		Audience: uint32(audience), AppMode: uint32(protocol.AclAppMode_ACL_APP_MODE_HTTP), RuleId: ruleId,
+		Subject: subject.Bytes(), GrantDst: []string{"dns:" + host, "sock:tls/443/" + host}, GrantAllow: []string{"publish", "listen"},
+		OpenRoutes: openRoutes, VisitorPays: uint32(visitorPays),
+	}
+}
+
+// A requested version-6 publish of club's tls/443 name, invited, open routes as given and visitors paying, activated
+// on the requester's owner's approval and folded into the cast's rows: the rows and the grant's id.
+func aclTestSignInPublishFold(t *testing.T, cast *aclStatementCast, openRoutes bool) (*protocol.AclRows, []byte) {
+	t.Helper()
+	fixture := cast.fixture
+	member := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)
+	publishRule := fixture.requestRule([]Id{member}, []*protocol.AclTarget{{PublicName: "club"}, {PublicName: "tls/443/club"}},
+		[]protocol.AclAction{protocol.AclAction_ACL_ACTION_PUBLISH, protocol.AclAction_ACL_ACTION_LISTEN},
+		[]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)}, 0)
+	state := fixture.state(t)
+	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
+	action := aclTestSignInPublishAction(publishRule, cast.laptop, "club", protocol.AclAudience_ACL_AUDIENCE_INVITED, openRoutes,
+		protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED)
+	grant := newAclTestGrantOf(testConfigMarshal(t, action), cast.laptop).approve(t, cast.member, device, aclTestDecisionNotAfter)
+	if openRoutes {
+		// open routes are an admin's to approve (QD-1506)
+		grant.approve(t, cast.admin, device, aclTestDecisionNotAfter)
+	}
+	activate := grant.activate()
+	statement := fixture.statement(bridge.SignedType_SIGNED_GRANT_ACTIVATE, activate, cast.laptop)
+	verdict, err := state.CheckStatement(statement, &aclTestSpendCheck{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := state.ApplyStatement(statement, verdict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows, activate.GetGrantId()
+}
+
+// The fold of a version-6 publish's GrantActivate copies its open routes and visitors-pay mode into its rule, fields 13
+// and 14, beside the audience and mode (acl_grant.go's fold; QD-1510).
+func TestAclGrantActivateFoldsTheSignInFields(t *testing.T) {
+	for _, openRoutes := range []bool{false, true} {
+		cast := newAclStatementCast()
+		rows, grantId := aclTestSignInPublishFold(t, cast, openRoutes)
+		index := slices.IndexFunc(rows.GetRules(), func(rule *protocol.AclRule) bool { return bytes.Equal(rule.GetRuleId(), grantId) })
+		if index < 0 {
+			t.Fatal("the activated grant folded no rule")
+		}
+		rule := rows.GetRules()[index]
+		if rule.GetAudience() != protocol.AclAudience_ACL_AUDIENCE_INVITED || rule.GetAppMode() != protocol.AclAppMode_ACL_APP_MODE_HTTP ||
+			rule.GetOpenRoutes() != openRoutes || rule.GetVisitorPays() != protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED {
+			t.Errorf("the folded rule, open routes %t: %v", openRoutes, rule)
+		}
+	}
+
+	// a publish that sets neither folds 13 and 14 empty, as one stored before them does
+	cast := newAclStatementCast()
+	member := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)
+	publishRule := cast.fixture.requestRule([]Id{member}, []*protocol.AclTarget{{PublicName: "club"}, {PublicName: "tls/443/club"}},
+		[]protocol.AclAction{protocol.AclAction_ACL_ACTION_PUBLISH, protocol.AclAction_ACL_ACTION_LISTEN},
+		[]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)}, 0)
+	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
+	plain := aclTestSignInPublishAction(publishRule, cast.laptop, "club", protocol.AclAudience_ACL_AUDIENCE_MEMBERS, false,
+		protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED)
+	plain.Version = 1
+	body, err := aclParseGrantActivate(newAclTestGrantOf(testConfigMarshal(t, plain), cast.laptop).approve(t, cast.member, device, aclTestDecisionNotAfter).activate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fold, err := aclGrantFoldOf(body, aclTestDecisionNotAfter)
+	if err != nil || fold.rule.GetOpenRoutes() || fold.rule.GetVisitorPays() != protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED {
+		t.Errorf("a version-1 publish folds as %v (%v)", fold.rule, err)
+	}
+}
+
+// §8.6's admin clause for a publish (the owner's answer to tls-signin-plan-open-publish-approval, QD-1506): accounts,
+// and any publish with open routes, are admin-only as public is, and invited stays as members, approved by the
+// requester's owner alone. Judged both where the log activates the grant and by grantTouches directly.
+func TestAclGrantActivateSignInPublishesNeedAnAdminWhereAnyoneMayReach(t *testing.T) {
+	cast := newAclStatementCast()
+	fixture := cast.fixture
+	member := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)
+	publishRule := fixture.requestRule([]Id{member}, []*protocol.AclTarget{{PublicName: "shop"}, {PublicName: "tls/443/shop"}},
+		[]protocol.AclAction{protocol.AclAction_ACL_ACTION_PUBLISH, protocol.AclAction_ACL_ACTION_LISTEN},
+		[]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)}, 0)
+	state := fixture.state(t)
+	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
+	members, invited := protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_INVITED
+	accounts, public := protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_PUBLIC
+	ask := protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK
+	off := protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED
+	cases := []struct {
+		name        string
+		audience    protocol.AclAudience
+		openRoutes  bool
+		visitorPays protocol.AclVisitorPays
+		adminOnly   bool
+	}{
+		{name: "invited, visitors paying", audience: invited, visitorPays: ask},
+		{name: "members, visitors paying", audience: members, visitorPays: ask},
+		{name: "accounts", audience: accounts, visitorPays: ask, adminOnly: true},
+		{name: "members with open routes", audience: members, openRoutes: true, adminOnly: true},
+		{name: "invited with open routes", audience: invited, openRoutes: true, visitorPays: ask, adminOnly: true},
+		{name: "public", audience: public, visitorPays: off, adminOnly: true},
+	}
+	for _, c := range cases {
+		action := aclTestSignInPublishAction(publishRule, cast.laptop, "shop", c.audience, c.openRoutes, c.visitorPays)
+		if !c.openRoutes && c.visitorPays == off {
+			// a publish setting neither keeps its version
+			action.Version = 1
+		}
+		actionBytes := testConfigMarshal(t, action)
+		ownerAlone := newAclTestGrantOf(actionBytes, cast.laptop).approve(t, cast.member, device, aclTestDecisionNotAfter)
+		_, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_GRANT_ACTIVATE, ownerAlone.activate(), cast.laptop), &aclTestSpendCheck{})
+		if c.adminOnly != errors.Is(err, ErrConfigAuthority) || (!c.adminOnly && err != nil) {
+			t.Errorf("%s, approved by the requester's owner alone: %v", c.name, err)
+		}
+		withAdmin := newAclTestGrantOf(actionBytes, cast.laptop).approve(t, cast.member, device, aclTestDecisionNotAfter).
+			approve(t, cast.admin, device, aclTestDecisionNotAfter)
+		if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_GRANT_ACTIVATE, withAdmin.activate(), cast.laptop), &aclTestSpendCheck{}); err != nil {
+			t.Errorf("%s, with an admin's approval: %v", c.name, err)
+		}
+		parsed, err := ParseAclGrantAction(action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if adminOnly, touched := state.grantTouches(parsed, action, aclTestNow.UnixMilli()); adminOnly != c.adminOnly || len(touched) != 0 {
+			t.Errorf("%s: grantTouches answers admin-only %t, touching %v", c.name, adminOnly, touched)
+		}
+	}
+	// an audience this build does not name reaches anyone, the closed direction
+	if !aclPublishReachesAnyone(protocol.AclAudience(9), false) || aclPublishReachesAnyone(protocol.AclAudience_ACL_AUDIENCE_LINK, false) ||
+		aclPublishReachesAnyone(protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE, false) {
+		t.Error("aclPublishReachesAnyone reads an audience wrong")
 	}
 }

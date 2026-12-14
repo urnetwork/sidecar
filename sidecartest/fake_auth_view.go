@@ -217,6 +217,13 @@ func (self *FakeGkmAuthView) IdentityKey(sidecarId sidecar.Id) []byte {
 	return bytes.Clone(self.fixture.IdentityKeys[sidecarId])
 }
 
+// The explicit repo-admin roles these synthetic views have been given for a moved history boundary.
+func (self *FakeGkmAuthView) EvsAdminAtPin(repoId sidecar.Id, sidecarId sidecar.Id) (bool, error) {
+	row := self.SidecarRow(sidecarId)
+	return row != nil && row.GetRevokedAt() == 0 && row.GetParkedAt() == 0 &&
+		sidecar.EvsRepoAdminIn(self, repoId, sidecarId), nil
+}
+
 // The rows' AclRepo, or the config repo's as ACL's state adds it where the rows hold none.
 func (self *FakeGkmAuthView) Repo(repoId sidecar.Id) *protocol.AclRepo {
 	for _, repo := range self.acl.GetRepos() {

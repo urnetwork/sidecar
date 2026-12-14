@@ -366,7 +366,7 @@ var computeInvariantMatrix = []*computeInvariant{
 	},
 	{
 		id:      "IC-6",
-		summary: "every compute debit is one charge row booked once under its operation key, its row committed before a provider is bound; no subject is charged past a budget that caps it",
+		summary: "every compute debit is one charge row booked once under its operation key, its row committed before a provider is bound; no call or search is admitted past a budget that caps it, and a direct call's charge past its budget reservation is its network's, URnetwork absorbing nothing (Q-BAL-16 by the owner, QD-1678)",
 		areas:   []string{"BAL", "CACL"},
 		rows: []*computeInvariantRow{
 			{
@@ -398,10 +398,10 @@ var computeInvariantMatrix = []*computeInvariant{
 			},
 			{
 				area:      "BAL",
-				point:     "a direct call charged never past a cap, the rest absorbed by URnetwork",
+				point:     "a direct call's charge past its budget reservation charged whole to its network, nothing absorbed on any path",
 				repo:      computeInvariantRepoServer,
 				pkg:       "computet3",
-				tests:     []string{"TestDirectCostlierReceiptChargesNoOnePastACap", "TestDirectBoundEnforcedAbsorbsNothing"},
+				tests:     []string{"TestDirectCostlierReceiptChargedWholeToTheNetwork", "TestDirectAbsorbsNothingOnEveryPath", "TestDirectBoundEnforcedAbsorbsNothing"},
 				milestone: computeMilestoneM12b,
 				task:      "BAL-M12-21",
 			},
@@ -892,9 +892,9 @@ var computeInvariantMatrix = []*computeInvariant{
 		rows: []*computeInvariantRow{
 			{
 				area:      "MAILCAL",
-				point:     "a link's secret in its own secret repo, opened by no audit reader, never logged",
+				point:     "a link's secret in its own secret repo, opened by no audit reader, never logged, and held in the store's custody source while open",
 				pkg:       ".",
-				tests:     []string{"TestCalendarLinkAuditReaderOpensNothing", "TestCalendarLinkSecretNeverLogged", "TestCalendarLinkStoreSaveListOpen"},
+				tests:     []string{"TestCalendarLinkAuditReaderOpensNothing", "TestCalendarLinkSecretNeverLogged", "TestCalendarLinkStoreSaveListOpen", "TestCalendarLinkOpenedSecretsInCustody"},
 				milestone: computeMilestoneM13a,
 				task:      "MAILCAL-M13-01",
 			},
@@ -947,7 +947,7 @@ var computeInvariantMatrix = []*computeInvariant{
 			},
 			{
 				area:      "CTXH",
-				point:     "mail as a reference re-rendered and checked; search results and keep false details kept as stubs",
+				point:     "mail as a reference checked by the hash of the text read (QD-1631); search results and keep false details kept as stubs",
 				pkg:       ".",
 				tests:     []string{"TestSessionMailReferenceHashOfTextRead", "TestSessionSyntheticSearchResultsInNoNodeOrBlob", "TestSessionKeepFalseFromNonBuiltInIgnored"},
 				milestone: computeMilestoneM11,
@@ -978,17 +978,17 @@ var computeInvariantMatrix = []*computeInvariant{
 		rows: []*computeInvariantRow{
 			{
 				area:      "CONN",
-				point:     "tokens written to the connection's secret repo before first use; access tokens never persisted",
+				point:     "tokens written to the connection's secret repo before first use, access tokens never persisted, and the store's custody count goes from two to zero when the reopened strict connection is cleared",
 				pkg:       ".",
-				tests:     []string{"TestConnectionTokenWrittenBeforeUse", "TestConnectionAccessTokenNeverPersisted", "TestConnectionAuditReaderReadsRecordNotTokens"},
+				tests:     []string{"TestConnectionTokenWrittenBeforeUse", "TestConnectionAccessTokenNeverPersisted", "TestConnectionAuditReaderReadsRecordNotTokens", "TestConnectionStrictWriteBackUnderItsAttempt"},
 				milestone: computeMilestoneM13b,
 				task:      "CONN-M13-04",
 			},
 			{
 				area:      "CONN",
-				point:     "each token sealed to the consented devices' ReaderKeys, a Google token to its platform's alone",
+				point:     "each token sealed to every consented device's ReaderKey, each device using only its platform's (QD-1659)",
 				pkg:       ".",
-				tests:     []string{"TestDeviceSealAuditReaderOpensNone", "TestDeviceSealOtherPlatformOpensNone", "TestDeviceSealTaggedSidecarOpensNone"},
+				tests:     []string{"TestDeviceSealAuditReaderOpensNone", "TestDeviceSealOtherPlatformHoldsButUsesNone", "TestDeviceSealTaggedSidecarOpensNone"},
 				milestone: computeMilestoneM13a,
 				task:      "CONN-M13-01",
 			},
@@ -1209,7 +1209,7 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "CACL",
 				point:     "evs_member and mailbox_seat; the gkm form's signers refuse bit 3",
 				pkg:       ".",
-				tests:     []string{"TestEvsMemberMatrix", "TestMailboxSeatOneMemberOnly", "TestGkmFormSignerRefusesBit3"},
+				tests:     []string{"TestEvsMemberMatrix", "TestMailboxSeatOneMemberOnly", "TestGkmFormSignerRefusesEnclaveAdmission"},
 				milestone: computeMilestoneM14,
 				task:      "CACL-M14-01",
 			},

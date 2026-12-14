@@ -66,12 +66,28 @@ func newTestPrivacyWorld(t *testing.T, args *BrokerArgs) *testPrivacyWorld {
 	return &testPrivacyWorld{privacy: privacy, broker: broker, network: network, aliceId: aliceId, laptop: laptop}
 }
 
-// A call's plaintext with a canary in every field no server may see, sealed under a fresh key: a stand-in for the E2E
-// envelope (INFER's, unlanded at M12), ciphertext either way. Answers the envelope and the plaintext.
+// A run's system text as its calls send it, a fresh salt as its first line, which the harness is told of.
+func testPrivacySystemText(t testing.TB, privacy *ComputePrivacy) string {
+	t.Helper()
+	salt, err := sidecar.NewInferCacheSalt(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := salt + "\n" + privacy.CanaryText(ComputeCanarySystemText)
+	runId := sidecar.NewId()
+	if err := privacy.CacheSalt(runId, runId, system); err != nil {
+		t.Fatal(err)
+	}
+	return system
+}
+
+// A call's plaintext with a canary in every field no server may see, its run's salt first, sealed under a fresh key: a
+// stand-in for the E2E envelope (INFER's, unlanded at M12), ciphertext either way. Answers the envelope and the
+// plaintext.
 func testPrivacyEnvelope(t *testing.T, privacy *ComputePrivacy) ([]byte, []byte) {
 	t.Helper()
 	plaintext, err := json.Marshal(map[string]any{
-		"system":   privacy.CanaryText(ComputeCanarySystemText),
+		"system":   testPrivacySystemText(t, privacy),
 		"messages": []string{privacy.CanaryText(ComputeCanaryPrompt), privacy.CanaryText(ComputeCanaryToolCall), privacy.CanaryText(ComputeCanaryToolResult)},
 		"file":     privacy.Canary(ComputeCanaryFile),
 	})
@@ -141,16 +157,15 @@ func testPrivacySearchRequest(t *testing.T, privacy *ComputePrivacy) ([]byte, []
 
 // The broker through what T2 serves of a call's admission and settlement and a search's admission, each request
 // carrying compute's content only as ciphertext: the catalog, a direct call's authorization over a body's hash, a TEE
-// call's envelope, a dispute, a search's sealed payee and a budget raise. The scan finds no canary, secret or payee
+// call's envelope, a dispute, a search's sealed payee and a budget raise. The scan finds no canary, cache salt or payee
 // in CC1 to CC4, no ciphertext, hash or admission address in what the servers keep and log, every key of the
-// broker's stores is a compute row's (D-CSRV-2), compute-11's counts name no network, and the search route, alone
-// among those served, left no service log line.
+// broker's stores is a compute row's (D-CSRV-2), compute-11's counts name no network, the search route, alone
+// among those served, left no service log line, and the two calls' runs sent different salts.
 func TestComputeServersSeeOnlyTheirRows(t *testing.T) {
 	world := newTestPrivacyWorld(t, nil)
 	privacy := world.privacy
 	ctx := context.Background()
 
-	privacy.Secret(ComputeSecretCacheSecret, fakeBytes("privacy", "member cache secret "+sidecar.NewId().String(), 32))
 	privacy.CanaryText(ComputeCanarySearchQuery)
 	privacy.CanaryText(ComputeCanarySearchObjective)
 	privacy.ForbidKept(ComputeValueAdmissionAddress, []byte("127.0.0.1"))
@@ -159,7 +174,7 @@ func TestComputeServersSeeOnlyTheirRows(t *testing.T) {
 	privacy.ForbidKept("compute envelope", envelope)
 
 	// a direct call's body never reaches the broker, only its hash, which compute-1 lets {cmpd_} keep until it settles
-	directBody, err := json.Marshal(map[string]any{"model": "glm-5.2", "messages": []string{privacy.CanaryText(ComputeCanaryPrompt)}, "user": hex.EncodeToString(fakeBytes("privacy", "user", 16))})
+	directBody, err := json.Marshal(map[string]any{"model": "glm-5.2", "messages": []string{testPrivacySystemText(t, privacy), privacy.CanaryText(ComputeCanaryPrompt)}, "user": hex.EncodeToString(fakeBytes("privacy", "user", 16))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,6 +237,76 @@ func TestComputeServersSeeOnlyTheirRows(t *testing.T) {
 		t.Fatal("the admissions left nothing in Redis for CC3 to read")
 	}
 	privacy.Require(t, "a call and a search on T2")
+}
+
+// Independent runs need distinct salts. A continuation may retain its source's salt. A salt that reaches a server
+// is found as its line, hex or raw bytes. A system text that starts with no salt is refused.
+func TestComputeCacheSaltIsolatedAcrossIndependentRuns(t *testing.T) {
+	world := newTestPrivacyWorld(t, nil)
+	privacy := world.privacy
+	newSalt := func() string {
+		salt, err := sidecar.NewInferCacheSalt(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return salt
+	}
+	runA, runB, fork := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	saltA, saltB := newSalt(), newSalt()
+	for _, call := range []struct {
+		runId      sidecar.Id
+		firstRunId sidecar.Id
+		system     string
+	}{
+		{runId: runA, firstRunId: runA, system: saltA + "\nYou help."},
+		{runId: runA, firstRunId: runA, system: saltA + "\nYou help.\nBriefly."},
+		{runId: runB, firstRunId: runB, system: saltB + "\nYou help."},
+		{runId: fork, firstRunId: runA, system: saltA + "\nYou help."},
+	} {
+		if err := privacy.CacheSalt(call.runId, call.firstRunId, call.system); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if findings := privacy.CheckCacheSalts(); len(findings) != 0 {
+		t.Fatalf("an independent salt or an inherited salt was refused: %v", findings)
+	}
+	for _, system := range []string{"", "You help.", "You help.\n" + saltA} {
+		if err := privacy.CacheSalt(runA, runA, system); err == nil {
+			t.Errorf("%q starts with a salt", system)
+		}
+	}
+	if err := privacy.CacheSalt(runB, runB, saltA+"\nYou help."); err != nil {
+		t.Fatal(err)
+	}
+	findings := privacy.CheckCacheSalts()
+	if len(findings) != 1 || !strings.Contains(findings[0], runA.String()) || !strings.Contains(findings[0], runB.String()) || strings.Contains(findings[0], saltA) {
+		t.Errorf("a salt two runs send: %v", findings)
+	}
+
+	// planted where a broker bug would put it
+	saltBytes, err := hex.DecodeString(strings.TrimSuffix(strings.TrimPrefix(saltB, "[ur:"), "]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, value := range map[string][]byte{"line": []byte(saltB), "hex": []byte(hex.EncodeToString(saltBytes)), "raw": saltBytes} {
+		leaky := newTestPrivacyWorld(t, nil)
+		if err := leaky.privacy.CacheSalt(runB, runB, saltB+"\nYou help."); err != nil {
+			t.Fatal(err)
+		}
+		if findings := leaky.privacy.Scan(); len(findings) != 0 {
+			t.Errorf("%s: before it leaks: %v", label, findings)
+		}
+		if err := leaky.broker.Redis().Set(t.Context(), computeservice.ComputeNetworkRedisKey(leaky.network.NetworkId), value, 0); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, finding := range leaky.privacy.Scan() {
+			found = found || (finding.Needle == ComputeSecretCacheSalt && finding.Class == sidecartest.PrivacyClassRedis)
+		}
+		if !found {
+			t.Errorf("%s: a salt in a server's store was not found", label)
+		}
+	}
 }
 
 // I-18's guard and D-CSRV-2 over the broker's live stores: every key compute's key builders make, each on its instance,

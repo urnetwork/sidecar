@@ -57,6 +57,13 @@ type SidecarSettings struct {
 	// and empty here reports none.
 	AppVersion string
 
+	// The key exchange a sidecar's TLS to URnetwork's own services offers and accepts (§6.9; D-PROTO-29):
+	// X25519MLKEM768 alone, and validate refuses any other group, so the rule has no off switch. connect's platform
+	// transports take it only in its PlatformTransports' post-quantum mode, and keep Chrome's hello by default
+	// (question sig-plan-chrome-hello). Read on the connect legs; the sidecar_http leg's fetch takes the browser's
+	// (§18.8).
+	ServiceKeyExchange *ServiceKeyExchangeSettings
+
 	// Client generations, empty on the sidecar_http leg.
 	Connect *SidecarConnectSettings
 	// §6.6's bounds.
@@ -89,10 +96,14 @@ type SidecarSettings struct {
 	// §5.5's agent subkeys: how long each certificate runs, the bound every reader holds it to, and when a new one
 	// replaces it.
 	AgentSubkeys *SidecarAgentSubkeySettings
+	// §6.9's keys row: the signing keys a reader holds by their hash (signing_keys.go; owner decision 821).
+	SigningKeys *SidecarSigningKeySettings
 	// §5.6's alarms and §7.10's cleanup on the device: the windows they measure and the cap's reads.
 	Alarms *SidecarAlarmSettings
 	// §8.8's save on a config writer: the tier bounds it holds a document to beside GET /sidecar/limits' acl_* keys.
 	AclWriter *SidecarAclWriterSettings
+	// Community's storage service and cache (§5.4; owner decision 816; D-CORE-24): settings_storage.go.
+	Storage *SidecarStorageSettings
 
 	// The compute components' settings (DESIGN-COMPUTE §3.3; CARCH-M11-01, CONTRACTS C-38), one field a component, each
 	// its area's to fill in its own file, so this file is not edited for them again. Their names are the API apps and
@@ -103,6 +114,8 @@ type SidecarSettings struct {
 	Harness *HarnessSettings
 	// §24's context history (session_settings.go).
 	Session *SessionSettings
+	// §29's programs (program_settings.go).
+	Program *ProgramSettings
 	// §6's inference: the catalog, the router, the local engine and the remote path (infer_settings.go).
 	Infer *InferSettings
 	// §5's attestation and the signed compute policy (attest_settings.go).
@@ -177,6 +190,9 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
+	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
+	PendingRemoveRetryInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -378,6 +394,9 @@ type SidecarSearchSettings struct {
 	DaemonSearchCount int
 	// CPU a page, local or remote: 2 s (§16.10).
 	PageCpu time.Duration
+	// The most one search waits in all for syncs that are reading the signed logs it opens: 2 s, wait_ms's default, a
+	// reading (QD-1721). Past it a log still being read is reported as a gap (search_sync_wait.go).
+	RecordSyncWaitTimeout time.Duration
 	// Candidates verified a page: 1,000 (§16.10).
 	PageCandidateCount int
 	// Candidates in a partition past which it answers too_broad: 20,000 (§16.10).
@@ -674,6 +693,24 @@ type SidecarAgentSubkeySettings struct {
 	SignRecordEntries bool
 }
 
+// §6.9's keys row (signing_keys.go; owner decision 821; D-TEAM-44): a reader's copy of the signing keys it has used,
+// by their 32-byte hash.
+type SidecarSigningKeySettings struct {
+	// How many keys a SigningKeyStore keeps in memory, the oldest kept going first; every one stays sealed on disk:
+	// 1,024, a reading, about 2 MiB of double keys, well inside an iOS extension's budget (D-TEAM-44).
+	MemoryKeyCount int
+	// How long one GET /sidecar/signing-key/<hex hash> may take: 10 s, a reading, an identity lookup's span.
+	FetchTimeout time.Duration
+}
+
+// A fresh value each call.
+func DefaultSidecarSigningKeySettings() *SidecarSigningKeySettings {
+	return &SidecarSigningKeySettings{
+		MemoryKeyCount: 1024,
+		FetchTimeout:   10 * time.Second,
+	}
+}
+
 // A fresh value each call.
 func DefaultSidecarAgentSubkeySettings() *SidecarAgentSubkeySettings {
 	return &SidecarAgentSubkeySettings{
@@ -742,8 +779,13 @@ type GkmSettings struct {
 	// no enrolled client, ends the call at once. Non-positive asks once.
 	ExchangeRetryCount int
 	// The most one answer may hold: 16 MiB, past an epochs page carrying a 1,000-leaf group's sealed GroupInfo of
-	// about 2.8 MB (§10.6's sizes).
+	// about 2.8 MB (§10.6's sizes), and past the dark MLS code's, about 8 MB with QD-1733's credential carrying the
+	// whole double key, and past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner decision 821).
 	ReplyMaxByteCount int64
+	// The reply bound for one page of signed generations while a migration carries or verifies a ladder.
+	MovedLadderReplyMaxByteCount int64
+	// One historical signed GroupForm up to the service object limit and its protobuf envelope.
+	GroupReplyMaxByteCount int64
 	// How often every hint handler refetches whatever its hints would have told it, so a lost hint costs at most
 	// this: 1 h (§6.8's hourly resync).
 	ResyncInterval time.Duration
@@ -770,8 +812,9 @@ type GkmSettings struct {
 	// How often a sidecar reads its own ReaderKey back from gkm to compare it with those it signed: 24 h
 	// (g0-recheck-0-readerkey-forgery #2).
 	ReaderKeySelfCheckInterval time.Duration
-	// The most bytes the Signed ReaderKey in one of upkeep's keychain records may take: 4 KiB, past its key's 1,216 B,
-	// its fields and a signature. A record holding more is malformed.
+	// The most bytes the Signed ReaderKey in one of upkeep's keychain records may take: 8 KiB, past its 4.7 KB, its
+	// key's 1,216 B, its fields and the identity key's 3,373-byte double signature (§10.6; owner decision 821). A
+	// record holding more is malformed.
 	ReaderKeySignedMaxByteCount int
 	// A ReaderKey upload that failed is tried again this long after, between passes, so a device whose upload went
 	// before its state gave it a scope to present, or while the token exchange or gkm was still loading its network's
@@ -926,7 +969,7 @@ func DefaultGkmSettings() *GkmSettings {
 		ReaderKeyLifetime:            7 * 24 * time.Hour,
 		ReaderKeyKeepAfterNotAfter:   30 * 24 * time.Hour,
 		ReaderKeySelfCheckInterval:   24 * time.Hour,
-		ReaderKeySignedMaxByteCount:  4 * 1024,
+		ReaderKeySignedMaxByteCount:  8 * 1024,
 		ReaderKeyRetryWait:           1 * time.Second,
 		ReaderKeyRetryFactor:         2,
 		ReaderKeyRetryMaxWait:        1 * time.Minute,
@@ -968,6 +1011,8 @@ func DefaultGkmSettings() *GkmSettings {
 		CommitSendCount:              3,
 		CreateGroupDrawCount:         4,
 		LadderBatchCount:             64,
+		MovedLadderReplyMaxByteCount: 1200 * 1024,
+		GroupReplyMaxByteCount:       4*1024*1024 + 5,
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
 	}
@@ -1063,6 +1108,8 @@ type SidecarSocketSettings struct {
 	Forward *SidecarSocketForwardSettings
 	// ur share (§9.9, D-SOCK-16; socket_share.go).
 	Share *SidecarShareSettings
+	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
+	Listeners *SidecarSocketListenersSettings
 }
 
 // The daemon's socket forwards (§9.9; daemon_socket.go): a listen forward's local target, which sets serving, and the
@@ -1079,6 +1126,29 @@ type SidecarSocketForwardSettings struct {
 	ListPageMaxCount int
 	// The bytes one splice copies at a time in each direction: 32 KiB, io.Copy's own buffer.
 	SpliceBufferByteCount int
+}
+
+// The client's listeners list (§9.6, D-SOCK-22): its bounds and how long a sidecar's identity is kept. Every value is a
+// reading: §9 names the behavior and no number.
+type SidecarSocketListenersSettings struct {
+	// The most pages one listing reads: 64, so 65,536 listeners of one name at the service's 1,024 a page, each page
+	// one token of the caller's bucket, after which the listing says it stopped short.
+	PageMaxCount int
+	// The most sidecars one listing fetches an identity for: 1,024; an entry past it is dropped, since it cannot be
+	// checked.
+	IdentityMaxCount int
+	// How long a fetched identity serves later listings: 10 min, a service token's cache time, so a holder's
+	// rebinding or revocation is seen within it.
+	IdentityKeepTimeout time.Duration
+}
+
+// The defaults, a fresh value each call.
+func DefaultSidecarSocketListenersSettings() *SidecarSocketListenersSettings {
+	return &SidecarSocketListenersSettings{
+		PageMaxCount:        64,
+		IdentityMaxCount:    1024,
+		IdentityKeepTimeout: 10 * time.Minute,
+	}
 }
 
 // ur share (§9.9, D-SOCK-16; socket_share.go): what a share may be asked for, and the sharer's waits on a getter.
@@ -1136,6 +1206,7 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 			ChunkByteCount: 64 * 1024,
 			ResumeInterval: 30 * time.Second,
 		},
+		Listeners: DefaultSidecarSocketListenersSettings(),
 	}
 }
 
@@ -1201,8 +1272,9 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Instance:         "default",
 		AppVersion:       Version,
 
-		Connect:          defaultSidecarConnectSettings(),
-		ProtocolSettings: DefaultSidecarProtocolSettings(),
+		Connect:            defaultSidecarConnectSettings(),
+		ServiceKeyExchange: DefaultServiceKeyExchangeSettings(),
+		ProtocolSettings:   DefaultSidecarProtocolSettings(),
 		TokenRefreshSettings: &SidecarTokenRefreshSettings{
 			RefreshWindowStart:         0.4,
 			RefreshWindowEnd:           0.5,
@@ -1256,6 +1328,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			SessionCursorCount:     16,
 			DaemonSearchCount:      4,
 			PageCpu:                2 * time.Second,
+			RecordSyncWaitTimeout:  2 * time.Second,
 			PageCandidateCount:     1000,
 			TooBroadCandidateCount: 20000,
 			PageByteCount:          64 * 1024,
@@ -1327,6 +1400,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Sockets: DefaultSidecarSocketSettings(),
 
 		AgentSubkeys: DefaultSidecarAgentSubkeySettings(),
+		SigningKeys:  DefaultSidecarSigningKeySettings(),
 		Alarms: &SidecarAlarmSettings{
 			Recovery:                DefaultConfigRecoverySettings(),
 			RecoveryUnseenTolerance: 10 * time.Minute,
@@ -1335,9 +1409,11 @@ func DefaultSidecarSettings() *SidecarSettings {
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
 		},
+		Storage: DefaultSidecarStorageSettings(),
 
 		Harness:       DefaultHarnessSettings(),
 		Session:       DefaultSessionSettings(),
+		Program:       DefaultProgramSettings(),
 		Infer:         DefaultInferSettings(),
 		Attest:        DefaultAttestSettings(),
 		Disclosure:    DefaultComputeDisclosureSettings(),
@@ -1366,6 +1442,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		PendingRemoveRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

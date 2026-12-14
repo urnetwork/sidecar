@@ -24,100 +24,107 @@ const (
 	harnessSearchFixtureResult = "A fixture result about the shoreline survey"
 )
 
-// Both installed harnesses use the ordinary hook command and MCP relay. The daemon's own binder and run store
+// Codex's installed harness: the bound run keeps both search taints.
+func TestMcpWebSearchTaintsTheBoundRunOfCodex(t *testing.T) {
+	testMcpWebSearchTaintsTheBoundRun(t, sidecartest.FakeHarnessCodex)
+}
+
+// Claude Code's installed harness: the bound run keeps both search taints.
+func TestMcpWebSearchTaintsTheBoundRunOfClaudeCode(t *testing.T) {
+	testMcpWebSearchTaintsTheBoundRun(t, sidecartest.FakeHarnessClaudeCode)
+}
+
+// Each installed harness kind uses the ordinary hook command and MCP relay. The daemon's own binder and run store
 // see the synthetic process ancestry. Search answers from an in-memory provider fixture.
-func TestMcpWebSearchTaintsTheBoundRun(t *testing.T) {
-	for _, kind := range []string{sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessClaudeCode} {
-		t.Run(kind, func(t *testing.T) {
-			world := newTestUrFollowWorld(t, 1)
-			network := world.networks[0]
-			running := world.host(network, nil)
-			world.standing(running, network)
-			ctx := world.ctx
-			project := t.TempDir()
-			state := shortTestDirectory(t)
-			install, tty := newTestInstallHarnessCli(t, t.TempDir(), state, "y")
-			install.cwd = func() (string, error) { return project, nil }
-			if code := install.main(ctx, []string{"ur", "install-harness", kind, "--project"}); code != urExitOk {
-				t.Fatalf("the project install exited %d: %s", code, tty.written.String())
-			}
+func testMcpWebSearchTaintsTheBoundRun(t *testing.T, kind string) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.standing(running, network)
+	ctx := world.ctx
+	project := t.TempDir()
+	state := shortTestDirectory(t)
+	// yes to the diff
+	install, tty := newTestInstallHarnessCli(t, t.TempDir(), state, "y")
+	install.cwd = func() (string, error) { return project, nil }
+	if code := install.main(ctx, []string{"ur", "install-harness", kind, "--project"}); code != urExitOk {
+		t.Fatalf("the project install exited %d: %s", code, tty.written.String())
+	}
 
-			clock := world.net.Clock()
-			processes := sidecartest.NewFakeProcessTable(clock)
-			harness := sidecartest.NewFakeHarness(processes, 1, kind, project, nil)
-			processes.SpawnPid(os.Getpid(), harness.Process().Identity.Pid, "ur")
-			fixture := &harnessSearchFixture{}
-			tool, err := sidecar.NewWebSearchTool(&sidecar.WebSearchToolArgs{
-				Searcher: fixture, Policy: harnessSearchCatalog{}, Network: harnessSearchPolicy{}, Disclosures: fixture, Clock: clock,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			daemon := startTestUrDaemon(t, state, func(daemon *sidecar.Daemon) {
-				if err := daemon.AddSidecar(network.NetworkId(), running); err != nil {
-					t.Fatal(err)
-				}
-				settings := sidecar.DefaultSidecarSettings()
-				settings.Clock = clock
-				mcpSettings := mcp.NewMcpServerSettings(settings, sidecar.Version)
-				mcpSettings.Processes = processes
-				base := mcp.DaemonOf(daemon)
-				hosted, ok := base.Network(network.NetworkId())
-				toolNetwork, hasPolicy := hosted.(harnessSearchToolNetwork)
-				if !ok || !hasPolicy || !toolNetwork.PolicyInstalled() {
-					t.Fatal("the daemon's hosted network has no verified tool policy")
-				}
-				server := mcp.NewMcpServer(&harnessSearchDaemon{
-					McpDaemon: base, McpClaimsDaemon: base.(mcp.McpClaimsDaemon),
-					networkId: network.NetworkId(),
-					network:   &harnessSearchNetwork{harnessSearchToolNetwork: toolNetwork, tool: tool},
-				}, mcpSettings)
-				hashes := mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
-					StateDirectory: state, Executable: urHarnessExecutable, Ingest: settings.Ingest,
-				})
-				server.Binder().SetConfigCheck(hashes.Check)
-				mcp.NewDaemonMcpCatalog(server, nil).Install(server)
-				if err := daemon.RegisterMode(sidecar.DaemonModeMcp, server.Serve); err != nil {
-					t.Fatal(err)
-				}
-				for _, method := range server.DaemonMethods() {
-					if err := daemon.RegisterMethod(method); err != nil {
-						t.Fatal(err)
-					}
-				}
-			})
-
-			const session = "harness-web-search-fixture"
-			event, fields := "UserPromptSubmit", map[string]any{"prompt": "Find a shoreline survey"}
-			if kind == sidecartest.FakeHarnessClaudeCode {
-				event, fields = "SessionStart", map[string]any{"source": "startup", "model": "fixture-model"}
-			}
-			hook, _, stderr := newTestHookCli(t, daemon.socketPath)
-			hook.cwd = func() (string, error) { return project, nil }
-			hook.stdin = bytes.NewReader(harness.Payload(session, event, fields))
-			if code := hook.main(ctx, []string{"ur", "hook", kind}); code != urExitOk || stderr.Len() != 0 {
-				t.Fatalf("%s hook exited %d: %s", event, code, stderr.String())
-			}
-			runs, err := running.Runs()
-			if err != nil {
-				t.Fatal(err)
-			}
-			before, err := runs.List(ctx)
-			if err != nil || len(before) != 1 || before[0].Harness != kind ||
-				!slices.Equal(before[0].SessionIds, []string{session}) || before[0].Tainted {
-				t.Fatalf("expected one untainted run bound to the installed harness: %+v, %v", before, err)
-			}
-
-			checkHarnessMcpWebSearch(t, ctx, daemon.socketPath, project, kind)
-			if fixture.calls.Load() != 1 {
-				t.Fatalf("the fixture provider received %d calls, want one", fixture.calls.Load())
-			}
-			after, err := runs.Get(before[0].RunId)
-			want := []sidecar.RunTaintReason{sidecar.RunTaintWebTool, sidecar.RunTaintUntrustedData}
-			if err != nil || !after.Tainted || !slices.Equal(after.TaintReasons, want) {
-				t.Fatalf("the originally bound run did not persist both search taints: %+v, %v", after, err)
-			}
+	clock := world.net.Clock()
+	processes := sidecartest.NewFakeProcessTable(clock)
+	harness := sidecartest.NewFakeHarness(processes, 1, kind, project, nil)
+	processes.SpawnPid(os.Getpid(), harness.Process().Identity.Pid, "ur")
+	fixture := &harnessSearchFixture{}
+	tool, err := sidecar.NewWebSearchTool(&sidecar.WebSearchToolArgs{
+		Searcher: fixture, Policy: harnessSearchCatalog{}, Network: harnessSearchPolicy{}, Disclosures: fixture, Clock: clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := startTestUrDaemon(t, state, func(daemon *sidecar.Daemon) {
+		if err := daemon.AddSidecar(network.NetworkId(), running); err != nil {
+			t.Fatal(err)
+		}
+		settings := sidecar.DefaultSidecarSettings()
+		settings.Clock = clock
+		mcpSettings := mcp.NewMcpServerSettings(settings, sidecar.Version)
+		mcpSettings.Processes = processes
+		base := mcp.DaemonOf(daemon)
+		hosted, ok := base.Network(network.NetworkId())
+		toolNetwork, hasPolicy := hosted.(harnessSearchToolNetwork)
+		if !ok || !hasPolicy || !toolNetwork.PolicyInstalled() {
+			t.Fatal("the daemon's hosted network has no verified tool policy")
+		}
+		server := mcp.NewMcpServer(&harnessSearchDaemon{
+			McpDaemon: base, McpClaimsDaemon: base.(mcp.McpClaimsDaemon),
+			networkId: network.NetworkId(),
+			network:   &harnessSearchNetwork{harnessSearchToolNetwork: toolNetwork, tool: tool},
+		}, mcpSettings)
+		hashes := mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
+			StateDirectory: state, Executable: urHarnessExecutable, Ingest: settings.Ingest,
 		})
+		server.Binder().SetConfigCheck(hashes.Check)
+		mcp.NewDaemonMcpCatalog(server, nil).Install(server)
+		if err := daemon.RegisterMode(sidecar.DaemonModeMcp, server.Serve); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range server.DaemonMethods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
+	const session = "harness-web-search-fixture"
+	event, fields := "UserPromptSubmit", map[string]any{"prompt": "Find a shoreline survey"}
+	if kind == sidecartest.FakeHarnessClaudeCode {
+		event, fields = "SessionStart", map[string]any{"source": "startup", "model": "fixture-model"}
+	}
+	hook, _, stderr := newTestHookCli(t, daemon.socketPath)
+	hook.cwd = func() (string, error) { return project, nil }
+	hook.stdin = bytes.NewReader(harness.Payload(session, event, fields))
+	if code := hook.main(ctx, []string{"ur", "hook", kind}); code != urExitOk || stderr.Len() != 0 {
+		t.Fatalf("%s hook exited %d: %s", event, code, stderr.String())
+	}
+	runs, err := running.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := runs.List(ctx)
+	if err != nil || len(before) != 1 || before[0].Harness != kind ||
+		!slices.Equal(before[0].SessionIds, []string{session}) || before[0].Tainted {
+		t.Fatalf("expected one untainted run bound to the installed harness: %+v, %v", before, err)
+	}
+
+	checkHarnessMcpWebSearch(t, ctx, daemon.socketPath, project, kind)
+	if fixture.calls.Load() != 1 {
+		t.Fatalf("the fixture provider received %d calls, want one", fixture.calls.Load())
+	}
+	after, err := runs.Get(before[0].RunId)
+	want := []sidecar.RunTaintReason{sidecar.RunTaintWebTool, sidecar.RunTaintUntrustedData}
+	if err != nil || !after.Tainted || !slices.Equal(after.TaintReasons, want) {
+		t.Fatalf("the originally bound run did not persist both search taints: %+v, %v", after, err)
 	}
 }
 

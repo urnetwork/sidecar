@@ -132,17 +132,27 @@ func (self *configStateHistory) push(state *ConfigState, kept *configKeptEntry) 
 	if self.checkpoint(state, kept) {
 		checkpointState = state
 	}
-	next := &configHistoryView{
-		from:    view.from,
-		states:  append(view.states, checkpointState),
-		entries: append(view.entries, kept),
-		tip:     state,
-	}
+	next := &configHistoryView{from: view.from, tip: state}
 	if kept.entry.GetKind() == bridge.AuthEntryKindBase && state.previousBase != nil && next.from < state.previousBase.n {
-		dropCount := state.previousBase.n - next.from
+		// Reslicing would keep the dropped pointers alive. Readers of the old view still need them.
 		next.from = state.previousBase.n
-		next.states = next.states[dropCount:]
-		next.entries = next.entries[dropCount:]
+		dropCount := next.from - view.from
+		count := len(view.states) - int(dropCount) + 1
+		next.states = make([]*ConfigState, count)
+		next.entries = make([]*configKeptEntry, count)
+		copy(next.states, view.states[dropCount:])
+		copy(next.entries, view.entries[dropCount:])
+		next.states[count-1], next.entries[count-1] = checkpointState, kept
+
+		// Retire cached states and publish the new floor together with respect to keepRebuilt.
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.rebuiltStates = slices.DeleteFunc(self.rebuiltStates, func(cached *ConfigState) bool {
+			return cached.n < next.from
+		})
+	} else {
+		next.states = append(view.states, checkpointState)
+		next.entries = append(view.entries, kept)
 	}
 	self.view.Store(next)
 }
@@ -197,6 +207,10 @@ func (self *configStateHistory) keepRebuilt(state *ConfigState) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	// A reader can finish a rebuild from an older view after a base advanced the window.
+	if view := self.view.Load(); view == nil || state.n < view.from || view.tip.n < state.n {
+		return
+	}
 	self.rebuiltStates = append(self.rebuiltStates, state)
 	if count < len(self.rebuiltStates) {
 		self.rebuiltStates = append([]*ConfigState(nil), self.rebuiltStates[len(self.rebuiltStates)-count:]...)

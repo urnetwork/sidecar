@@ -1,0 +1,427 @@
+//go:build !sidecar_http && !ios_extension
+
+// The member search's views of a signed log: the record scan, the record index rows, the directory's age and the
+// requester's record rows. Each opens only on a log read whole. It then reads on while a sync that changes nothing
+// runs, which marks the log incomplete, and it ends at the first change to the log (record_reader.go's search row;
+// D-MCP-25; QD-1718). A search that starts during a sync waits for it to end: the scan for as long as its context
+// lasts, the others within the one limit the search carries (search_sync_wait.go; QD-1721).
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A state that names one log, the team directory, and answers nothing else.
+type testMemberViewAuth struct {
+	RecordAuthUnavailable
+	directoryId Id
+}
+
+// The directory alone.
+func (self testMemberViewAuth) Logs() *RecordLogIds {
+	return &RecordLogIds{Team: true, DirectoryId: &self.directoryId}
+}
+
+// One log, read whole, that holds one note, and a member search source over it.
+type testMemberView struct {
+	source *memberSearchSource
+	reader *RecordReader
+	log    *recordReadLog
+	key    *EvsRefKey
+	repo   Id
+	ref    Id
+	writer Id
+	path   string
+	clock  *testConfigClock
+	now    time.Time
+}
+
+// The log, its note in the writer's stream, and the source.
+func newTestMemberView(t *testing.T) *testMemberView {
+	t.Helper()
+	self := &testMemberView{repo: evsTestId("repo"), writer: evsTestId("writer"), clock: newTestConfigClock()}
+	self.now = self.clock.Now()
+	key, err := NewEvsRefKey(evsTestRepoKey(self.repo, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.key = key
+	if self.ref, err = EvsRefId(key, RecordStreamRefName(self.writer)); err != nil {
+		t.Fatal(err)
+	}
+	if self.path, err = RecordStreamPath(1); err != nil {
+		t.Fatal(err)
+	}
+	body, err := proto.Marshal(&protocol.CoordinationBody{Text: "an orchard note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryId, leaf := evsTestId("entry"), [32]byte{1}
+	entry := &RecordReadEntry{
+		LogId: self.repo, EntryId: entryId, Leaf: leaf, State: RecordEntryLive, Body: body,
+		Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+			EntryId: entryId.Bytes(), WriterSidecarId: self.writer.Bytes(), Kind: uint32(RecordKindNote),
+		}},
+		Copies: []*RecordEntryCopy{{StreamSidecarId: self.writer, Version: 1, Path: self.path, TimeMillis: self.now.UnixMilli()}},
+	}
+	self.log = &recordReadLog{
+		logId: self.repo, complete: true, searchRevision: 7,
+		streamRefIds: map[Id]Id{self.writer: self.ref},
+		streamPushes: map[Id][]*RecordReadPush{self.writer: {{Version: 1, Leaves: []RecordReadPushLeaf{{Leaf: leaf, Kind: RecordKindNote}}}}},
+		leafEntries:  map[[32]byte]*RecordReadEntry{leaf: entry},
+		ordered:      []*RecordReadEntry{entry},
+	}
+	self.reader = &RecordReader{logs: map[Id]*recordReadLog{self.repo: self.log}}
+	self.source = &memberSearchSource{
+		host: &memberSearchHost{running: &Sidecar{clock: self.clock}},
+		record: &SidecarRecord{
+			writer: &recordWriter{sidecarId: evsTestId("reader"), authFunc: func() RecordAuthView { return testMemberViewAuth{directoryId: self.repo} }},
+			reader: self.reader,
+		},
+	}
+	return self
+}
+
+// Marks the log incomplete, as a sync does when it begins.
+func (self *testMemberView) beginSync() {
+	self.reader.stateLock.Lock()
+	defer self.reader.stateLock.Unlock()
+	self.log.complete = false
+}
+
+// Changes the log, as a sync that reads something new does.
+func (self *testMemberView) change() {
+	self.reader.stateLock.Lock()
+	defer self.reader.stateLock.Unlock()
+	self.log.searchChangedWithLock()
+}
+
+// The names a scan visits.
+func (self *testMemberView) scanned(ctx context.Context, view *SearchScanView) ([]string, error) {
+	names := []string{}
+	err := view.Source.SearchScan(ctx, 0, func(position uint64, document *SearchScanDocument) (bool, error) {
+		if document != nil {
+			names = append(names, string(document.Name))
+		}
+		return true, nil
+	})
+	return names, err
+}
+
+// The record scan visits its note while a sync that changes nothing runs. The first change expires it. No scan opens on
+// a log that is incomplete with no sync to wait for.
+func TestMemberSearchRecordScanOutlastsASyncThatReadsNothing(t *testing.T) {
+	world := newTestMemberView(t)
+	view, err := world.source.recordScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key)
+	if err != nil || view == nil {
+		t.Fatalf("no scan of a log read whole: %v", err)
+	}
+	world.beginSync()
+	names, err := world.scanned(t.Context(), view)
+	if err != nil || !slices.Equal(names, []string{world.path}) || !view.valid() {
+		t.Fatalf("beside a sync that reads nothing: scanned %q, %v, valid %t", names, err, view.valid())
+	}
+	if opened, err := world.source.recordScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key); err != nil || opened != nil {
+		t.Fatalf("a scan opened on an incomplete log: %+v, %v", opened, err)
+	}
+	world.change()
+	if _, err := world.scanned(t.Context(), view); !errors.Is(err, ErrSearchCursorExpired) || view.valid() {
+		t.Fatalf("after a change: %v, valid %t", err, view.valid())
+	}
+}
+
+// A scan whose context ends while a sync holds the log gives up with that context's error. It never answers that there
+// is nothing to scan.
+func TestMemberSearchRecordScanGivesUpWithItsContext(t *testing.T) {
+	world := newTestMemberView(t)
+	world.beginSync()
+	world.log.syncLock.Lock()
+	defer world.log.syncLock.Unlock()
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if view, err := world.source.recordScan(ended, world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key); view != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a scan whose context ended beside a sync: %+v, %v", view, err)
+	}
+}
+
+// The record index rows accept the note's row while a sync that changes nothing runs, even where they first look at the
+// log then. The first change ends them, and rows not yet looked at accept nothing after it. No rows open on an
+// incomplete log.
+func TestMemberSearchIndexRowsOutlastASyncThatReadsNothing(t *testing.T) {
+	world := newTestMemberView(t)
+	repo := &SearchScopeRepo{RepoId: world.repo, Kind: protocol.RepoKind_REPO_KIND_VAULT}
+	row := &indexRow{refId: world.ref.Bytes(), locator: world.path}
+	row.fields[indexFieldFirstRegistered] = RecordKindNote.String()
+	rows, valid := world.source.recordIndexRows(t.Context(), repo)
+	unread, unreadValid := world.source.recordIndexRows(t.Context(), repo)
+	if rows == nil || valid == nil || unread == nil || unreadValid == nil {
+		t.Fatal("no index rows of a log read whole")
+	}
+	world.beginSync()
+	if !valid() || !rows(row) {
+		t.Fatalf("beside a sync that reads nothing: valid %t, the note's row accepted %t", valid(), rows(row))
+	}
+	if opened, openedValid := world.source.recordIndexRows(t.Context(), repo); opened != nil || openedValid != nil {
+		t.Fatal("index rows opened on an incomplete log")
+	}
+	world.change()
+	if valid() || unreadValid() || unread(row) {
+		t.Fatalf("after a change: valid %t and %t, the unread rows accepted the note's %t", valid(), unreadValid(), unread(row))
+	}
+}
+
+// The directory's age stands while a sync that changes nothing runs, and ends at the first change. It never opens on an
+// incomplete log.
+func TestMemberSearchDirectoryAgeOutlastsASyncThatReadsNothing(t *testing.T) {
+	world := newTestMemberView(t)
+	age, valid := world.source.directoryAge(t.Context(), world.repo)
+	want := memberSearchAge(DefaultRecordRetentionSettings().DirectorySearchableDays, DefaultRecordRetentionSettings().Day)
+	if valid == nil || age != want {
+		t.Fatalf("the directory's age: %v, want %v, policy open %t", age, want, valid != nil)
+	}
+	world.beginSync()
+	if !valid() {
+		t.Fatal("a sync that reads nothing ended the directory's age")
+	}
+	if _, opened := world.source.directoryAge(t.Context(), world.repo); opened != nil {
+		t.Fatal("the directory's age opened on an incomplete log")
+	}
+	world.change()
+	if valid() {
+		t.Fatal("a change left the directory's age standing")
+	}
+}
+
+// The requester's record rows accept the note's hit while a sync that changes nothing runs. The first change ends them.
+// None open on an incomplete log.
+func TestMemberSearchRequesterRowsOutlastASyncThatReadsNothing(t *testing.T) {
+	world := newTestMemberView(t)
+	hit := SearchHit{Repo: world.repo, Ref: world.ref, Signer: world.writer, Version: 1, Time: world.now, Path: world.path, DocKind: int(IndexDocRecord)}
+	rows, valid := world.source.remoteRecordRows(t.Context(), world.repo, protocol.RepoKind_REPO_KIND_VAULT)
+	if rows == nil || valid == nil || !rows(hit, world.now) {
+		t.Fatal("the requester's rows refused the note of a log read whole")
+	}
+	world.beginSync()
+	if !valid() || !rows(hit, world.now) {
+		t.Fatalf("beside a sync that reads nothing: valid %t, the note accepted %t", valid(), rows(hit, world.now))
+	}
+	if opened, openedValid := world.source.remoteRecordRows(t.Context(), world.repo, protocol.RepoKind_REPO_KIND_VAULT); opened != nil || openedValid != nil {
+		t.Fatal("the requester's rows opened on an incomplete log")
+	}
+	world.change()
+	if valid() || rows(hit, world.now) {
+		t.Fatalf("after a change: valid %t, the note accepted %t", valid(), rows(hit, world.now))
+	}
+}
+
+// A sync that holds the log: it takes the log's sync lock and marks the log incomplete, and end leaves the log read whole
+// with one change, as a sync that read a push does.
+func (self *testMemberView) holdSync() (end func()) {
+	self.log.syncLock.Lock()
+	self.beginSync()
+	return func() {
+		self.reader.stateLock.Lock()
+		self.log.searchChangedWithLock()
+		self.log.complete = true
+		self.reader.stateLock.Unlock()
+		self.log.syncLock.Unlock()
+	}
+}
+
+// The names of the views that open within a search's wait.
+var testMemberViewNames = []string{"index rows", "directory age", "requester rows"}
+
+// Each of those views by its name: whether it opened, and whether it stands.
+func (self *testMemberView) opens() map[string]func(ctx context.Context) (bool, func() bool) {
+	return map[string]func(ctx context.Context) (bool, func() bool){
+		"index rows": func(ctx context.Context) (bool, func() bool) {
+			rows, valid := self.source.recordIndexRows(ctx, &SearchScopeRepo{RepoId: self.repo, Kind: protocol.RepoKind_REPO_KIND_VAULT})
+			return rows != nil && valid != nil, valid
+		},
+		"directory age": func(ctx context.Context) (bool, func() bool) {
+			_, valid := self.source.directoryAge(ctx, self.repo)
+			return valid != nil, valid
+		},
+		"requester rows": func(ctx context.Context) (bool, func() bool) {
+			rows, valid := self.source.remoteRecordRows(ctx, self.repo, protocol.RepoKind_REPO_KIND_VAULT)
+			return rows != nil && valid != nil, valid
+		},
+	}
+}
+
+// Opens a view on a goroutine, and answers whether it opened on opened once it did.
+func testMemberViewOpen(open func(ctx context.Context) (bool, func() bool), ctx context.Context) chan bool {
+	opened := make(chan bool, 1)
+	go func() {
+		ok, valid := open(ctx)
+		opened <- ok && valid()
+	}()
+	return opened
+}
+
+// A search that starts during a sync waits for it to end and opens each view on the log the sync left, which then stands.
+func TestMemberSearchViewsWaitOutASync(t *testing.T) {
+	for _, name := range testMemberViewNames {
+		world := newTestMemberView(t)
+		end := world.holdSync()
+		opened := testMemberViewOpen(world.opens()[name], withSearchSyncWait(t.Context(), world.clock, 2*time.Second))
+		if armed := testSyncWaitArms(t, world.clock, opened); armed != 2*time.Second {
+			t.Fatalf("%s: the wait is bounded by %s", name, armed)
+		}
+		end()
+		if !testSyncWaitAnswer(t, opened) {
+			t.Fatalf("%s: did not open once the sync ended", name)
+		}
+	}
+}
+
+// A search whose wait passes while the sync still reads opens no view, and the wait is the whole search's: the views after
+// it wait no more. The sync's end then opens them.
+func TestMemberSearchViewsReportTheGapPastTheWait(t *testing.T) {
+	world := newTestMemberView(t)
+	end := world.holdSync()
+	ctx := withSearchSyncWait(t.Context(), world.clock, 2*time.Second)
+	opens := world.opens()
+	opened := testMemberViewOpen(opens["index rows"], ctx)
+	testSyncWaitArms(t, world.clock, opened)
+	world.clock.Advance(2 * time.Second)
+	if testSyncWaitAnswer(t, opened) {
+		t.Fatal("index rows opened on a log being read")
+	}
+	for _, name := range []string{"directory age", "requester rows"} {
+		select {
+		case ok := <-testMemberViewOpen(opens[name], ctx):
+			if ok {
+				t.Fatalf("%s: opened on a log being read", name)
+			}
+		case <-world.clock.armed:
+			t.Fatalf("%s: waited past the search's limit", name)
+		}
+	}
+	end()
+	for name, open := range opens {
+		if ok, valid := open(ctx); !ok || !valid() {
+			t.Fatalf("%s: did not open on a log read whole, with no wait left", name)
+		}
+	}
+}
+
+// Nothing waits without a wait to spend: a search context that carries none opens no view beside a sync, and a log that is
+// incomplete with no sync reading it opens none and waits for none.
+func TestMemberSearchViewsWaitOnlyForARunningSyncWithAWaitToSpend(t *testing.T) {
+	world := newTestMemberView(t)
+	end := world.holdSync()
+	for name, open := range world.opens() {
+		if ok, _ := open(t.Context()); ok {
+			t.Fatalf("%s: opened on a log being read", name)
+		}
+	}
+	end()
+	world.beginSync()
+	for name, open := range world.opens() {
+		if ok, _ := open(withSearchSyncWait(t.Context(), world.clock, 2*time.Second)); ok {
+			t.Fatalf("%s: opened on an incomplete log", name)
+		}
+	}
+	if len(world.clock.armed) != 0 {
+		t.Fatal("a wait was armed with no sync to wait for, or none to spend")
+	}
+}
+
+// A search whose own context ends while it waits opens no view, and the wait it carried is not charged past that end.
+func TestMemberSearchViewsStopWaitingWithTheirContext(t *testing.T) {
+	world := newTestMemberView(t)
+	end := world.holdSync()
+	defer end()
+	ctx, stop := context.WithCancel(t.Context())
+	ctx = withSearchSyncWait(ctx, world.clock, 2*time.Second)
+	opened := testMemberViewOpen(world.opens()["directory age"], ctx)
+	testSyncWaitArms(t, world.clock, opened)
+	world.clock.Advance(700 * time.Millisecond)
+	stop()
+	if testSyncWaitAnswer(t, opened) {
+		t.Fatal("the directory's age opened on a log being read")
+	}
+	if left := searchSyncWaitOf(ctx).remaining(); left != 1300*time.Millisecond {
+		t.Fatalf("a wait of 700 ms left %s of 2 s", left)
+	}
+}
+
+// A body fetch that holds the log past the wait leaves it read whole, so the views open on it as it stands.
+func TestMemberSearchViewsOpenBesideALongBodyFetch(t *testing.T) {
+	world := newTestMemberView(t)
+	world.log.syncLock.Lock()
+	defer world.log.syncLock.Unlock()
+	ctx := withSearchSyncWait(t.Context(), world.clock, 2*time.Second)
+	opened := testMemberViewOpen(world.opens()["requester rows"], ctx)
+	testSyncWaitArms(t, world.clock, opened)
+	world.clock.Advance(2 * time.Second)
+	if !testSyncWaitAnswer(t, opened) {
+		t.Fatal("a body fetch kept the requester's rows shut past the wait")
+	}
+}
+
+// An indexer's hit of a shared vault that arrives while a sync of the vault reads is judged once the sync ends, and
+// accepted. With the search's wait spent it is refused, as it was before.
+func TestMemberRequesterJudgesARemoteHitOnceASyncEnds(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	net := team.net
+	for _, spent := range []bool{false, true} {
+		clock := newTestConfigClock()
+		now := time.UnixMilli(net.timeMs)
+		clock.Advance(now.Sub(clock.Now()))
+		repo, writer, ref, leaf := team.danaVault, team.danaLaptop.sidecarId, NewId(), [32]byte{1}
+		path, err := RecordStreamPath(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := &RecordReadEntry{
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{WriterSidecarId: writer.Bytes(), Kind: uint32(RecordKindNote)}},
+			State:  RecordEntryLive, Copies: []*RecordEntryCopy{{StreamSidecarId: writer, Version: 1, Path: path, TimeMillis: now.UnixMilli()}},
+		}
+		log := &recordReadLog{streamRefIds: map[Id]Id{writer: ref},
+			streamPushes: map[Id][]*RecordReadPush{writer: {{Version: 1, Leaves: []RecordReadPushLeaf{{Leaf: leaf}}}}},
+			leafEntries:  map[[32]byte]*RecordReadEntry{leaf: entry}}
+		reader := &RecordReader{logs: map[Id]*recordReadLog{repo: log}}
+		source := &memberSearchSource{
+			host: &memberSearchHost{running: &Sidecar{clock: clock}},
+			record: &SidecarRecord{
+				writer: &recordWriter{sidecarId: team.benPhone.sidecarId, authFunc: func() RecordAuthView { return NewRecordAuthView(net.log.State()) }},
+				reader: reader,
+			},
+		}
+		// the sync holds the log, read halfway
+		log.syncLock.Lock()
+		ctx := withSearchSyncWait(t.Context(), clock, 2*time.Second)
+		judged := make(chan func(SearchHit) bool, 1)
+		go func() {
+			judged <- source.remoteRowsFor(ctx, net.log.State(), repo, &SearchRequest{}, map[Id]func() bool{})
+		}()
+		testSyncWaitArms(t, clock, judged)
+		if spent {
+			clock.Advance(2 * time.Second)
+			if accept := testSyncWaitAnswer(t, judged); accept != nil {
+				t.Fatal("a hit was judged on a log being read")
+			}
+			log.syncLock.Unlock()
+			continue
+		}
+		reader.stateLock.Lock()
+		log.complete = true
+		reader.stateLock.Unlock()
+		log.syncLock.Unlock()
+		hit := SearchHit{Repo: repo, Ref: ref, Signer: writer, Version: 1, Time: now, Path: path, DocKind: int(IndexDocRecord)}
+		if accept := testSyncWaitAnswer(t, judged); accept == nil || !accept(hit) {
+			t.Fatal("the hit was refused once the sync ended")
+		}
+	}
+}

@@ -11,6 +11,10 @@
 //	sessions  each control session is a search session of its own, its cursors, limits and hit ids its own; once
 //	          the session ends each engine it searched in ends what it held there, as an MCP session's close does
 //	          (D-MCP-25)
+//	sign-in   a hit that shows sign-in mail is withheld unless the call's network reads the person's sign_in_mail as
+//	          allow (Sidecar.SignInMail; search_tools.go's sign-in row; QD-1617), on one network and on every
+//	          network the daemon hosts (daemon_search_all.go), each network's hits by its own switch, since an agent's
+//	          shell reads ur search as the person's terminal does
 //
 // No control path sets a remote mode or writes index settings (D-MCP-17). Queries, hits and cursors are never logged
 // (I-13).
@@ -95,8 +99,8 @@ func (self *daemonSearchSessions) of(call *DaemonCall, tools *SearchTools) Id {
 	return sessionId
 }
 
-// What the control methods act through, for the call's Sidecar. A nil Tools, TaintAncestors or Secret takes the
-// Sidecar's own.
+// What the control methods act through, for the call's Sidecar. A nil Tools, TaintAncestors, Secret or SignInMail takes
+// the Sidecar's own.
 type DaemonSearchBackends struct {
 	// The network's search tools: Sidecar.SearchTools.
 	Tools func(sidecar *Sidecar) (*SearchTools, error)
@@ -104,6 +108,8 @@ type DaemonSearchBackends struct {
 	TaintAncestors func(ctx context.Context, sidecar *Sidecar, pid int) error
 	// The daemon's credentials as a matcher (I-7): Sidecar.SecretMatcher's, an error while it cannot be read.
 	Secret func(sidecar *Sidecar) (func(text []byte) bool, error)
+	// The person's sign_in_mail switch, which a hit showing sign-in mail is withheld by (QD-1617): Sidecar.SignInMail.
+	SignInMail func(ctx context.Context, sidecar *Sidecar) HarnessSignInMail
 	// Called once an ended control session's engines ended what it held: a test's seam, nil otherwise.
 	sessionEnded func(session Id)
 }
@@ -157,6 +163,12 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 			return matcher.Matches, nil
 		}
 	}
+	signInMailOf := backends.SignInMail
+	if signInMailOf == nil {
+		signInMailOf = func(ctx context.Context, sidecar *Sidecar) HarnessSignInMail {
+			return sidecar.SignInMail(ctx)
+		}
+	}
 	sessions := &daemonSearchSessions{endedHook: backends.sessionEnded}
 	decode := func(call *DaemonCall, params any) error {
 		if len(call.Params) == 0 {
@@ -190,6 +202,9 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 					return errors.New("the caller's process cannot be read, so no untrusted text is returned")
 				}
 				return taintAncestors(ctx, call.Sidecar, pid)
+			},
+			SignInMail: func(ctx context.Context) HarnessSignInMail {
+				return signInMailOf(ctx, call.Sidecar)
 			},
 		}
 		return tools, env, nil

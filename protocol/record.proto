@@ -71,6 +71,18 @@
 // AutoVerdictBody.reason and .rules and CanonicalAction field 70's rules carry as uint32s, in the order the design
 // lists them, 0 unspecified (compute-plan-safe-enum-numbers, QD-1371), which design_unfenced_test.go writes. The entry
 // travels only sealed, holding hashes and scores, never a text an input held, so it adds no server-visible field.
+//
+// Sign-in at the TLS edge (owner decisions 811 to 813; tls-signin-grants): CanonicalAction's open_routes = 120 and
+// visitor_pays = 121, a publish's alone, the next free after DESIGN-COMPUTE.md's 90 to 119 for kinds 28 and 29, and
+// version 6, which a publish setting either takes, so an approver that cannot render either refuses it whole
+// (D-MCP-17), as the owner's answer to tls-signin-plan-wire-numbers gives them (QD-1510). A publish setting neither
+// keeps its version. design_unfenced_test.go writes both fields until a design-records fold fences them in §16.8; a
+// GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7).
+//
+// The verifiable log's second key (RECORD.md sections 10.1 and 10.2; owner decision 821; sig-record-note):
+// LogSettingsBody's note_mldsa_public_key = 7, the log key's ML-DSA-44 half, whose cosignature each note carries beside
+// the Ed25519 half's signature, both of which a verifier needs. RECORD.md section 10.1's fence writes it, and it travels
+// only sealed inside a log_settings entry, so it adds no server-visible field.
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -78,6 +90,7 @@ package urnetwork.sidecar;
 import "protocol/attest.proto";
 import "protocol/bridge/auth.proto";
 import "protocol/bridge/signed.proto";
+import "protocol/program.proto";
 
 option go_package = "github.com/urnetwork/sidecar/protocol";
 
@@ -130,8 +143,9 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   uint32 version = 12;                      // 1; 2 with field 37; 3 for kind access_request (16.11), in fields 8,
                                             // 10, 11, 14, 26, 29 and 38; 4 for a dial or route grant, in fields 8,
                                             // 10, 11, 28, 29 and 38, a share's also 40; 5 for DESIGN-COMPUTE.md's
-                                            // kinds 19 to 26, in fields 3, 5, 29, 38, 39 and 42 to 70, and for kind
-                                            // 5 with field 49 (§16.3); approvers that do not know a version refuse it
+                                            // kinds 19 to 29, and for kind
+                                            // 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
+                                            // (QD-1510); approvers that do not know a version refuse it
   bool scope = 13;                          // a multi-use template (16.6)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
                                                         // evs_delete; mail_alias_delete's mailcfg record (16.6)
@@ -200,6 +214,12 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   reserved 71 to 79;
   SupportFields support = 80;               // 27 (DESIGN-COMPUTE §28.8): the whole message, rendered as untrusted text
   reserved 81 to 89;                        // kind 27's
+  DeviceActionFields device_action = 90;    // 28 and 29 (QD-1675): rendered whole as untrusted text
+  reserved 91 to 119;
+  // A publish's sign-in fields (§13.7; owner decisions 811 to 813), each set only at version 6, which a publish
+  // setting either takes: unset reads as false and as off.
+  bool open_routes = 120;                   // tls_publish: some route of the endpoint's table is optional or public
+  uint32 visitor_pays = 121;                // tls_publish: AclVisitorPays' off, ask or required
 }
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 message EnclaveFields {
@@ -356,20 +376,26 @@ message ApprovalDecision {                  // inside §6 Signed, purpose approv
                                                                      // once (D-MCP-11); uses > 1 only with a
                                                                      // scope = true template (16.6)
   bytes approver_member_id = 7;
-  uint32 channel = 8;                       // evidence: device, presence or harness (owner decision 75)
+  uint32 channel = 8;                       // device, presence, harness, auto or standing
   bytes sshsig = 9;
   bytes evidence_sha256 = 10;               // harness: the matched hook event, which stays in the record;
                                             // device and presence: empty, a presence decision's assertion riding
                                             // in Signed.webauthn (record-md-presence-evidence-sha256)
   bytes requester_sidecar_id = 11;          // the only sidecar that may spend it (16.6)
   AuthPin auth_pin = 12;                    // §7.9's pin the approver evaluated the request under
-  uint32 version = 13;                      // 1; 2 adds selected; 3, channel 4's alone, adds auto and auto_verdict
-                                            // and may carry selected; a reader that does not know a version refuses
-                                            // it whole (DESIGN-COMPUTE.md §23.9, §27.9)
+  uint32 version = 13;                      // 1; 2 adds selected; 3, channel 4 alone, adds auto and auto_verdict;
+                                            // 4, channel 5 alone, adds basis; a reader that does not know a version
+                                            // refuses it whole (DESIGN-COMPUTE.md §23.9, §27.9, §29.10)
   repeated uint32 selected = 14;            // version 2's: the indexes of the events a kind-25 decision approves,
                                             // ascending, an empty list approving none (§23.9)
   bool auto = 15;                           // version 3's: the requesting sidecar's classifier decided, not a person
   AutoVerdict auto_verdict = 16;            // version 3's (§27.9)
+  StandingBasis basis = 17;                // version 4's (§29.10, QD-1520)
+}
+// The standing schedule approval covering the action, by id and the SHA-256 of its stored CanonicalAction.
+message StandingBasis {
+  bytes approval_id = 1;
+  bytes payload_sha256 = 2;
 }
 // ApprovalDecision.auto_verdict (DESIGN-COMPUTE.md §27.9): the verdict a channel-4 decision rests on, whose entry,
 // RECORD.md's kind 56, holds the rest.
@@ -433,6 +459,8 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_FETCH_UNLISTED_URL = 23; SIDECAR_ACTION_KIND_TAINTED_SEND = 24;
   SIDECAR_ACTION_KIND_CALENDAR_WRITE = 25; SIDECAR_ACTION_KIND_SERVICE_WRITE = 26;
   SIDECAR_ACTION_KIND_SUPPORT_SEND = 27;    // DESIGN-COMPUTE.md §28.8's
+  SIDECAR_ACTION_KIND_PROGRAM_SHARE = 28;
+  SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE = 29;
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
@@ -459,6 +487,7 @@ enum ApprovalChannel {
   APPROVAL_CHANNEL_UNSPECIFIED = 0; APPROVAL_CHANNEL_DEVICE = 1; APPROVAL_CHANNEL_PRESENCE = 2;
   APPROVAL_CHANNEL_HARNESS = 3;
   APPROVAL_CHANNEL_AUTO = 4;                // DESIGN-COMPUTE.md §27.9: decision version 3 alone
+  APPROVAL_CHANNEL_STANDING = 5;            // DESIGN-COMPUTE.md §29.10: decision version 4 alone
 }
 
 // RECORD.md section 5.4: a deposit file's one message, sealed under its object key (§11.12).
@@ -655,7 +684,8 @@ message LedgerScopeBody {                   // ledger_scope (M6)
 message LogSettingsBody {                   // log_settings
   string origin = 1;                        // ur.io/app/log/<log_id hex>: a name, never dialed
   bytes checkpointer_sidecar_id = 2;        // a device with rw on the log: an admin's device or indexer
-  bytes note_public_key = 3;                // its Ed25519 log key, 32 B
+  bytes note_public_key = 3;                // its log key's Ed25519 half, 32 B
+  bytes note_mldsa_public_key = 7;          // its ML-DSA-44 half, 1,312 B (owner decision 821)
   uint32 interval_seconds = 4;              // 3,600 by default; 300 to 86,400; 0 turns the log off
   repeated LogWitness witnesses = 5;        // <= 8, each called by section 10.2's witness step
   uint64 from_batch = 6;                    // the first batch this entry governs
@@ -764,6 +794,8 @@ message SessionEntryBody {                  // session_entry: one message of a r
   uint32 redactions = 10; uint32 stubs = 11;  // markers in the item (24.9)
   uint32 marks = 12;                        // from this node on the run carries: bit 0 limited_use, §25.10's
                                             // mark; bit 1 private, §7.8's (CO-43)
+  bytes program_id = 13;                    // 16 bytes, only on the root of a program's run (§29.13)
+  bytes schedule_id = 14;                   // 16 bytes, alongside program_id on a scheduled run
 }
 message SessionPart {
   string pointer = 1;                       // RFC 6901 pointer to the part within the item

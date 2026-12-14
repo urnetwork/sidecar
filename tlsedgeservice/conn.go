@@ -17,8 +17,12 @@
 // Nothing here reads Postgres (I-12): the map, the kills, the caps and the cache are memory the engine's
 // loops fill, and a record leaves through records.go's queue. tlsedge holds no key and no TLS library
 // touches the visitor's bytes: what follows the hello passes untouched (D-TLS-1). The visitor's address
-// goes into TlsEdgeOpen and the caps' keyed hashes and nowhere else, and no metric label holds a network,
-// host or address (I-13).
+// goes into TlsEdgeOpen, the caps' keyed hashes and a charge bind's prefix check (charge_rpc.go) and
+// nowhere else, and no metric label holds a network, host or address (I-13).
+//
+// A spliced connection is indexed three ways: by its listening network, for a kill; by the network paying
+// for it, the listening one until a charge bind moves it to a visitor's (charge_payer.go), for a spent
+// lease; and by its connection id, for a bind.
 
 package tlsedgeservice
 
@@ -54,7 +58,20 @@ type tlsEdgeConnection struct {
 	target       *TlsEdgeTarget
 	connectionId sidecar.Id
 	stream       TlsEdgeStream
-	lease        *tlsEdgeLease
+	// the listening network's lease, held to the end, for a binding's fallback too
+	lease *tlsEdgeLease
+	// the normalized SNI, which a charge grant's host must equal (§13.7)
+	serverName string
+	// the listener's client, the only caller whose bind reaches this connection, when the stream says it
+	// (TlsEdgeStream's note)
+	listenerClientId sidecar.Id
+	listenerKnown    bool
+
+	// what the splice spends from (charge_payer.go)
+	payer tlsChargePayer
+	// the connection's one charge binding in any state, under TlsEdgeService.stateLock: nil until a bind passes
+	// its checks, and again after a pending one is refused
+	chargeBinding *tlsChargeBinding
 
 	// bytes passed, both ways
 	byteCount atomic.Int64
@@ -182,6 +199,7 @@ func (self *tlsEdgeConnection) serve() string {
 	}
 	// Resolve normalized it the same way, so this cannot fail
 	serverName, _ := NormalizeSni(hello.ServerName)
+	self.serverName = serverName
 
 	// step 3
 	if service.kills.Kills(target.NetworkId, target.Host) {
@@ -266,8 +284,10 @@ func (self *tlsEdgeConnection) serve() string {
 		return tlsConnectionResultSetupFailed
 	}
 	self.stream = stream
+	self.listenerClientId, self.listenerKnown = tlsEdgeStreamListener(stream)
 
-	// §13.6: the listening network pays for every byte, the hello's included
+	// §13.6: the listening network pays for every byte, the hello's included, until a charge bind moves the rest
+	// to a visitor's network (charge_payer.go)
 	lease, err := service.leases.Acquire(target.NetworkId)
 	if err != nil {
 		if errors.Is(err, errTlsLeaseSpent) {
@@ -281,13 +301,13 @@ func (self *tlsEdgeConnection) serve() string {
 	}
 	self.lease = lease
 	defer service.leases.Release(lease)
-	if !service.leases.Spend(lease, len(hello.RawBytes)) {
+	helloByteCount := len(hello.RawBytes)
+	if !service.leases.Reserve(lease, helloByteCount) {
 		stream.Reset(protocol.StreamResetCode_RST_QUOTA)
 		self.alert(TlsAlertInternalError)
 		return tlsConnectionResultQuota
 	}
-	self.byteCount.Add(int64(len(hello.RawBytes)))
-	service.metrics.bytes.Add(float64(len(hello.RawBytes)), tlsByteDirectionToListener)
+	self.completeChunk(lease, false, helloByteCount, helloByteCount, tlsByteDirectionToListener)
 
 	// step 6
 	now := service.clock.Now()
@@ -319,45 +339,94 @@ func (self *tlsEdgeConnection) serve() string {
 
 	endTime := service.clock.Now()
 	service.metrics.streamEnds.Add(1, self.endReason)
+	// both copies have returned, so the bound bytes are whole
+	grantId, payerNetworkId, boundByteCount := self.payer.recordFields()
 	service.records.Add(&TlsConnectionRecord{
-		ConnectionId: self.connectionId,
-		NetworkId:    target.NetworkId,
-		Host:         target.Host,
-		StartTime:    tlsRecordTime(self.startTime),
-		EndTime:      tlsRecordTime(endTime),
-		ByteCount:    self.byteCount.Load(),
-		VisitorHash:  service.visitorKeys.RecordHash(visitor.Addr()),
+		ConnectionId:   self.connectionId,
+		NetworkId:      target.NetworkId,
+		Host:           target.Host,
+		StartTime:      tlsRecordTime(self.startTime),
+		EndTime:        tlsRecordTime(endTime),
+		ByteCount:      self.byteCount.Load(),
+		VisitorHash:    service.visitorKeys.RecordHash(visitor.Addr()),
+		GrantId:        grantId,
+		PayerNetworkId: payerNetworkId,
+		BoundByteCount: boundByteCount,
 	})
 	return tlsConnectionResultSpliced
 }
 
-// Records a spliced connection so a kill, a spent lease, a drain and a close can find it. False once a
-// drain's reset or a close has passed, when the connection must end itself.
+// Records a spliced connection so a kill, a spent lease, a drain, a close and a charge bind can find it: by
+// listening network, by the network paying for it, the listening one until a bind, and by connection id.
+// False once a drain's reset or a close has passed, when the connection must end itself.
 func (self *TlsEdgeService) addSplice(connection *tlsEdgeConnection) bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.closed || self.drainReset {
-		return false
+	added := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.drainReset {
+			return false
+		}
+		tlsEdgeIndexAddWithLock(self.networkIdSplices, connection.target.NetworkId, connection)
+		tlsEdgeIndexAddWithLock(self.payerNetworkIdSplices, connection.target.NetworkId, connection)
+		self.connectionIdSplices[connection.connectionId] = connection
+		return true
+	}()
+	if added {
+		self.spliceAddCount.Update(func(count uint64) uint64 { return count + 1 })
 	}
-	connections, ok := self.networkIdSplices[connection.target.NetworkId]
-	if !ok {
-		connections = map[*tlsEdgeConnection]bool{}
-		self.networkIdSplices[connection.target.NetworkId] = connections
-	}
-	connections[connection] = true
-	return true
+	return added
 }
 
+// Takes a connection that has ended out of every index, ending its binding, if one is live, and giving its
+// visitor's lease back. A pending binding's bind finds the connection gone and gives back its own.
 func (self *TlsEdgeService) removeSplice(connection *tlsEdgeConnection) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	connections, ok := self.networkIdSplices[connection.target.NetworkId]
+	stopExpiry, visitorLease := func() (func() bool, *tlsEdgeLease) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		var stopExpiry func() bool
+		var visitorLease *tlsEdgeLease
+		if binding := connection.chargeBinding; binding != nil {
+			switch binding.state {
+			case tlsChargeBindingPending:
+				self.dropPendingWithLock(binding)
+			case tlsChargeBindingLive:
+				stopExpiry, visitorLease = self.unbindWithLock(binding, false)
+			}
+		}
+		tlsEdgeIndexRemoveWithLock(self.networkIdSplices, connection.target.NetworkId, connection)
+		tlsEdgeIndexRemoveWithLock(self.payerNetworkIdSplices, connection.payerNetworkIdWithLock(), connection)
+		if self.connectionIdSplices[connection.connectionId] == connection {
+			delete(self.connectionIdSplices, connection.connectionId)
+		}
+		return stopExpiry, visitorLease
+	}()
+	if stopExpiry != nil {
+		stopExpiry()
+	}
+	if visitorLease != nil {
+		self.leases.Release(visitorLease)
+	}
+}
+
+// Adds connection under networkId in index, a set per network.
+func tlsEdgeIndexAddWithLock(index map[sidecar.Id]map[*tlsEdgeConnection]bool, networkId sidecar.Id, connection *tlsEdgeConnection) {
+	connections, ok := index[networkId]
+	if !ok {
+		connections = map[*tlsEdgeConnection]bool{}
+		index[networkId] = connections
+	}
+	connections[connection] = true
+}
+
+// Takes connection out from under networkId in index, dropping a set it empties.
+func tlsEdgeIndexRemoveWithLock(index map[sidecar.Id]map[*tlsEdgeConnection]bool, networkId sidecar.Id, connection *tlsEdgeConnection) {
+	connections, ok := index[networkId]
 	if !ok {
 		return
 	}
 	delete(connections, connection)
 	if len(connections) == 0 {
-		delete(self.networkIdSplices, connection.target.NetworkId)
+		delete(index, networkId)
 	}
 }
 
@@ -389,12 +458,5 @@ func (self *TlsEdgeService) resetKilled(networkIds []sidecar.Id) {
 				connection.end(tlsStreamEndKilled, protocol.StreamResetCode_RST_REVOKED)
 			}
 		}
-	}
-}
-
-// Resets every open connection of a network whose lease ran out (§13.6).
-func (self *TlsEdgeService) resetSpent(networkId sidecar.Id) {
-	for _, connection := range self.splices(&networkId) {
-		connection.end(tlsStreamEndQuota, protocol.StreamResetCode_RST_QUOTA)
 	}
 }

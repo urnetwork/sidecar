@@ -18,12 +18,12 @@
 //
 // The attach origin (§12.5's step 5, D-HARN-6; HARN-M14-01) is that statement: protocol/harness.proto's
 // HarnessAttachOrigin, the body of a §6.9 Signed of purpose attach-origin and type SIGNED_ATTACH_ORIGIN by the calling
-// sidecar's identity key, over the network, the calling sidecar, the enclave and its incarnation, the session's SSH
-// exchange hash and the mode: carried, with its one origin, for a session whose bytes the caller's sidecar only
+// sidecar's identity key, over the network, the calling sidecar, the target, the session's SSH exchange hash and the
+// mode: carried, with its one origin, for a session whose bytes the caller's sidecar only
 // carries (ur ssh), or stamped, its own Harness stamping each line (harness_rpc.go). SSH signs it
 // (Sidecar.SignHarnessAttachOrigin) and verifies it outside the agents' container (VerifyHarnessAttachOrigin),
 // handing the Harness the verified header; a session without one is an unknown run's (HarnessAttachUnknownHeader).
-// HARN-M14-11 gives the statement its device target beside the enclave's.
+// Its target is an enclave and its incarnation or another sidecar's device (HARN-M14-11).
 //
 // Everything here is a value, so safe for concurrent use.
 
@@ -31,7 +31,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 
@@ -132,11 +131,10 @@ const (
 )
 
 var (
-	// The statement cannot be made: a carried mode with no origin, a stamped one with one, a run naming no run or agent,
-	// no exchange hash.
+	// The statement cannot be made from an invalid target, origin, mode or exchange hash.
 	ErrHarnessAttachOriginInvalid = errors.New("the attach origin is malformed")
 	// The statement does not verify as this session's origin: its signature, its type or purpose, or a field naming
-	// another network, sidecar, enclave, incarnation or session.
+	// another network, sidecar, target or session.
 	ErrHarnessAttachOriginRefused = errors.New("the attach origin is not this session's")
 )
 
@@ -144,14 +142,56 @@ var (
 type HarnessAttachOriginArgs struct {
 	NetworkId Id
 	// The calling sidecar, whose identity key signs.
-	SidecarId   Id
-	EnclaveId   Id
-	Incarnation uint64
+	SidecarId Id
+	// Set the enclave ID and incarnation for an enclave, or DeviceSidecarId for a device.
+	EnclaveId       Id
+	Incarnation     uint64
+	DeviceSidecarId Id
 	// This SSH session's exchange hash, its session id.
 	ExchangeHash []byte
 	Mode         HarnessAttachMode
 	// Carried's one origin; nil when stamped.
 	Origin *HarnessOrigin
+}
+
+// One target to write or compare, checked independently of the statement's origin.
+type harnessAttachTarget struct {
+	enclaveId       Id
+	incarnation     uint64
+	deviceSidecarId Id
+}
+
+// Requires one enclave incarnation or a device distinct from its caller.
+func (self harnessAttachTarget) validFor(caller Id) bool {
+	if self.deviceSidecarId != (Id{}) {
+		return self.enclaveId == (Id{}) && self.incarnation == 0 && caller != (Id{}) && self.deviceSidecarId != caller
+	}
+	return self.enclaveId != (Id{}) && self.incarnation != 0
+}
+
+// Empty bytes leave a field unset. A field with bytes must name a nonzero ID.
+func harnessAttachTargetFromProto(statement *protocol.HarnessAttachOrigin) (harnessAttachTarget, bool) {
+	target := harnessAttachTarget{incarnation: statement.GetIncarnation()}
+	if enclaveBytes := statement.GetEnclaveId(); len(enclaveBytes) != 0 {
+		enclaveId, err := IdFromBytes(enclaveBytes)
+		if err != nil || enclaveId == (Id{}) {
+			return harnessAttachTarget{}, false
+		}
+		target.enclaveId = enclaveId
+	}
+	var caller Id
+	if deviceBytes := statement.GetDeviceSidecarId(); len(deviceBytes) != 0 {
+		var err error
+		target.deviceSidecarId, err = IdFromBytes(deviceBytes)
+		if err != nil || target.deviceSidecarId == (Id{}) {
+			return harnessAttachTarget{}, false
+		}
+		caller, err = IdFromBytes(statement.GetSidecarId())
+		if err != nil {
+			return harnessAttachTarget{}, false
+		}
+	}
+	return target, target.validFor(caller)
 }
 
 // The proto kind of an origin's kind, unspecified for a word this build does not know.
@@ -236,18 +276,28 @@ func harnessOriginFromProto(message *protocol.HarnessOrigin) (*HarnessOrigin, er
 	return origin, nil
 }
 
-// The statement's body over args, refusing one that cannot be stated: no exchange hash, a carried mode without one
-// well-formed origin, a stamped mode with one, a mode this build does not know.
+// The statement's body over args, with a valid target and exchange hash. Carried requires one well-formed origin,
+// and stamped leaves it unset.
 func NewHarnessAttachOrigin(args *HarnessAttachOriginArgs) (*protocol.HarnessAttachOrigin, error) {
 	if args == nil || len(args.ExchangeHash) == 0 {
 		return nil, fmt.Errorf("%w: no exchange hash", ErrHarnessAttachOriginInvalid)
 	}
+	target := harnessAttachTarget{
+		enclaveId: args.EnclaveId, incarnation: args.Incarnation, deviceSidecarId: args.DeviceSidecarId,
+	}
+	if !target.validFor(args.SidecarId) {
+		return nil, fmt.Errorf("%w: invalid target", ErrHarnessAttachOriginInvalid)
+	}
 	statement := &protocol.HarnessAttachOrigin{
 		NetworkId:    args.NetworkId.Bytes(),
 		SidecarId:    args.SidecarId.Bytes(),
-		EnclaveId:    args.EnclaveId.Bytes(),
-		Incarnation:  args.Incarnation,
 		ExchangeHash: bytes.Clone(args.ExchangeHash),
+	}
+	if target.deviceSidecarId != (Id{}) {
+		statement.DeviceSidecarId = target.deviceSidecarId.Bytes()
+	} else {
+		statement.EnclaveId = target.enclaveId.Bytes()
+		statement.Incarnation = target.incarnation
 	}
 	switch args.Mode {
 	case HarnessAttachModeCarried:
@@ -270,21 +320,42 @@ func NewHarnessAttachOrigin(args *HarnessAttachOriginArgs) (*protocol.HarnessAtt
 // statement signed by this sidecar's identity key, purpose attach-origin, type SIGNED_ATTACH_ORIGIN (Sidecar.Sign), in
 // deterministic protobuf. A read_only device signs none, since verifiers refuse every such statement from one.
 func (self *Sidecar) SignHarnessAttachOrigin(statement *protocol.HarnessAttachOrigin) (*bridge.Signed, error) {
+	target, valid := harnessAttachTargetFromProto(statement)
+	if !valid {
+		return nil, fmt.Errorf("%w: invalid target", ErrHarnessAttachOriginInvalid)
+	}
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(statement)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessAttachOriginInvalid, err)
+	}
+	// Retained protobuf bytes cannot change the caller or target that the verifier decodes.
+	encoded := &protocol.HarnessAttachOrigin{}
+	if err := proto.Unmarshal(body, encoded); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessAttachOriginInvalid, err)
+	}
+	encodedTarget, valid := harnessAttachTargetFromProto(encoded)
+	if !valid || encodedTarget != target || !bytes.Equal(encoded.GetSidecarId(), statement.GetSidecarId()) {
+		return nil, fmt.Errorf("%w: encoded caller or target differs", ErrHarnessAttachOriginInvalid)
+	}
+	signed, err := self.Sign(HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN, body, nil)
 	if err != nil {
 		return nil, err
 	}
-	return self.Sign(HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN, body, nil)
+	if target.deviceSidecarId != (Id{}) && !bytes.Equal(signed.GetSignerId(), encoded.GetSidecarId()) {
+		return nil, fmt.Errorf("%w: the device caller differs from the signer", ErrHarnessAttachOriginInvalid)
+	}
+	return signed, nil
 }
 
-// What the receiving end holds a session's origin to: its network, the sidecar SSH verified over the session's flow
-// (§12.5's checks 1 and 2), the enclave and incarnation it serves, and this session's exchange hash.
+// What the receiving end holds a session's origin to: its network, the caller SSH verified over the session's flow
+// (§12.5's checks 1 and 2), its local enclave incarnation or device, and this session's exchange hash.
 type HarnessAttachExpect struct {
-	NetworkId    Id
-	SidecarId    Id
-	EnclaveId    Id
-	Incarnation  uint64
-	ExchangeHash []byte
+	NetworkId       Id
+	SidecarId       Id
+	EnclaveId       Id
+	Incarnation     uint64
+	DeviceSidecarId Id
+	ExchangeHash    []byte
 }
 
 // The verified header SSH's server hands the Harness (§12.5's step 5): the calling sidecar, the mode, and carried's one
@@ -302,16 +373,21 @@ func HarnessAttachUnknownHeader(sidecarId Id) *HarnessAttachHeader {
 }
 
 // Verifies signed as the session's origin: its signature under publicKey, the calling sidecar's identity key from the
-// config, as purpose attach-origin and type SIGNED_ATTACH_ORIGIN; its body naming exactly the network, sidecar, enclave,
-// incarnation and exchange hash expect does, its signer_id the sidecar; its mode carried with one well-formed origin or
-// stamped with none. Anything else is ErrHarnessAttachOriginRefused, so an origin made for another session, network,
-// sidecar or enclave never passes.
-func VerifyHarnessAttachOrigin(signed *bridge.Signed, publicKey ed25519.PublicKey, expect *HarnessAttachExpect) (*HarnessAttachHeader, error) {
+// config, as purpose attach-origin and type SIGNED_ATTACH_ORIGIN. Its body must name exactly the expected network,
+// caller, target and exchange hash, and its signer_id when present must name the caller. Its mode is carried with one
+// well-formed origin or stamped with none. Anything else is ErrHarnessAttachOriginRefused.
+func VerifyHarnessAttachOrigin(signed *bridge.Signed, publicKey []byte, expect *HarnessAttachExpect) (*HarnessAttachHeader, error) {
 	if expect == nil || len(expect.ExchangeHash) == 0 {
 		return nil, fmt.Errorf("%w: no session to hold it to", ErrHarnessAttachOriginRefused)
 	}
+	expectedTarget := harnessAttachTarget{
+		enclaveId: expect.EnclaveId, incarnation: expect.Incarnation, deviceSidecarId: expect.DeviceSidecarId,
+	}
+	if !expectedTarget.validFor(expect.SidecarId) {
+		return nil, fmt.Errorf("%w: invalid expected target", ErrHarnessAttachOriginRefused)
+	}
 	if err := bridge.VerifySigned(signed, HarnessAttachOriginPurpose, bridge.SignedType_SIGNED_ATTACH_ORIGIN,
-		bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+		bridge.SignedKeyAlgSigning, publicKey); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessAttachOriginRefused, err)
 	}
 	statement := &protocol.HarnessAttachOrigin{}
@@ -324,9 +400,12 @@ func VerifyHarnessAttachOrigin(signed *bridge.Signed, publicKey ed25519.PublicKe
 	case !bytes.Equal(statement.GetSidecarId(), expect.SidecarId.Bytes()) ||
 		(0 < len(signed.GetSignerId()) && !bytes.Equal(signed.GetSignerId(), expect.SidecarId.Bytes())):
 		return nil, fmt.Errorf("%w: another sidecar's", ErrHarnessAttachOriginRefused)
-	case !bytes.Equal(statement.GetEnclaveId(), expect.EnclaveId.Bytes()) || statement.GetIncarnation() != expect.Incarnation:
-		return nil, fmt.Errorf("%w: another enclave's or incarnation's", ErrHarnessAttachOriginRefused)
-	case !bytes.Equal(statement.GetExchangeHash(), expect.ExchangeHash):
+	}
+	target, valid := harnessAttachTargetFromProto(statement)
+	if !valid || target != expectedTarget {
+		return nil, fmt.Errorf("%w: another or malformed target", ErrHarnessAttachOriginRefused)
+	}
+	if !bytes.Equal(statement.GetExchangeHash(), expect.ExchangeHash) {
 		return nil, fmt.Errorf("%w: another session's", ErrHarnessAttachOriginRefused)
 	}
 	header := &HarnessAttachHeader{SidecarId: expect.SidecarId}

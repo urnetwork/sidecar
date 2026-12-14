@@ -6,9 +6,9 @@
 // does not opt in behaves as it always has. Connect is read through siblingPath, so the rules hold on a
 // release tree, where connect's tree sits in v2026/, as on a branch. Nothing here edits connect.
 //
-// Two levels. Every make check fails on a shape §4.6 rejects, defers or leaves for later appearing in
-// connect, on a connect proto that is not additive against connect's main, on a change landing before the
-// row it follows, and on connect requiring sidecar. A landed marker no default-off test pins is only
+// Two levels. Every make check fails on a shape §4.6 rejects or defers appearing in connect, a browser
+// carrier beside C4's own among them, on a connect proto that is not additive against connect's main, on a
+// change landing before the row it follows, and on connect requiring sidecar. A landed marker no default-off test pins is only
 // reported, as rowOff reports: a connect track lands without touching sidecar, so make check must not turn
 // red for everyone on it. TestX9ReadyForMain is the gate build's sidecar-branches.zsh merge-out runs, with
 // the gate's milestone: it turns that report into a failure, and refuses a row due by the gate whose
@@ -44,8 +44,6 @@ type x9Disposition string
 const (
 	x9Rejected x9Disposition = "rejected"
 	x9Deferred x9Disposition = "deferred"
-	// C4: after §18's HTTPS-only worker (owner decision 26)
-	x9Later x9Disposition = "later"
 	// C17: for the extension's streaming Worker only, after §18's spike
 	x9DecidedAfterSpike x9Disposition = "decided after §18's spike"
 	x9Lands             x9Disposition = "lands"
@@ -96,10 +94,16 @@ var x9Rows = []x9Row{
 		marker: "WithSubprotocolControlSource", markerKind: x9MarkerName,
 		defaultOffTests: []string{
 			"TestSourceRuleOptInsAreOffByDefault", "TestSubprotocolControlSourceDroppedWithoutOptIn",
-			"TestDefaultClientP2pRouteAcceptsAnySource",
+			"TestDefaultClientP2pRouteTakesOnlyItsBoundPeer",
 		},
 	},
-	{id: "C4", disposition: x9Later, task: "none: after §18's HTTPS-only worker (owner decision 26)"},
+	{
+		// M13a, for ur.io's page Worker alone (owner decision 794, amending owner decisions 22 and 26); the extension's
+		// Worker, with its ids and scheme, stays Later (DESIGN-DEFER's sdk-extension-worker)
+		id: "C4", disposition: x9Lands, milestone: 13, task: "HARN-M13-02 (M13a); consumed by HARN-M13-03's page Worker",
+		marker: "NewBrowserWebSocketCarrier", markerKind: x9MarkerName,
+		defaultOffTests: []string{"TestWebSocketCarrierIsOffByDefault"},
+	},
 	{
 		// with its extension, the egress mark that keeps ur tun's daemon off its own default route under exits
 		id: "C5", disposition: x9Lands, milestone: 4, task: "BRIDGE-M4-01, BRIDGE-M4-02; the egress mark, linux-egress-fwmark (QD-800)",
@@ -109,7 +113,11 @@ var x9Rows = []x9Row{
 	{
 		id: "C6a", disposition: x9Lands, milestone: 4, task: "BRIDGE-M4-03",
 		marker: "DropSharedAddressSpace", markerKind: x9MarkerName,
-		defaultOffTests: []string{"TestSharedAddressShadowCountsAndKeepsTheVerdict", "TestProviderShadowCountsSharedAddress"},
+		// with QD-1523's field beside the drop, CfaaSecurityPolicySettings.PublicUnicastPrefixes, empty by default
+		defaultOffTests: []string{
+			"TestSharedAddressShadowCountsBesideTheNotPublicIncident", "TestProviderShadowCountsSharedAddress",
+			"TestPublicUnicastPrefixesChangeNothingUnnamed", "TestPublicUnicastPrefixesIdentity",
+		},
 	},
 	{id: "C6b", disposition: x9Rejected, task: "held out by REPO-M0-04: §17.10's providers end flows without a tun"},
 	{id: "C7", disposition: x9Deferred, task: "held out by REPO-M0-04: TransferKey lanes suffice"},
@@ -200,6 +208,17 @@ var x9Rows = []x9Row{
 			"TestRestartedClientsFirstOpenReachesItsListenerWithoutItsResend and " +
 			"TestRestartedClientGetsItsListenersAnswerWithoutTheListenersBackoff pin the new one",
 	},
+	{
+		// Owner decision 821. The markers and regressions are due with sig-connect.
+		id: "C24", disposition: x9Lands, milestone: 1, task: "sig-connect; consumed by sig-kem-clients and sig-kem-edges",
+		marker: "KeyExchangeGroups", markerKind: x9MarkerName,
+		defaultOffTests: []string{"TestEncryptionKeyExchangeGroupsUnsetKeepsDefault"},
+	},
+	{
+		id: "C25", disposition: x9Lands, milestone: 1, task: "sig-connect; consumed by sig-session-proof",
+		marker: "SessionExporter", markerKind: x9MarkerName,
+		defaultOffNotNeeded: "the exporter and epoch expose established session state; only callers that read them use them",
+	},
 }
 
 // The row with that id, or nil.
@@ -219,6 +238,12 @@ var x9ReservedRegistrationNames = []string{"registerReservedSubprotocol", "addRe
 const x9ListenerOptionType = "SubprotocolListenerOption"
 
 var x9ListenerOptionConstructors = []string{"WithSubprotocolControlSource"}
+
+// The one js file C4 carries a browser WebSocket in. Another would be a second carrier, which §4.6 has no row for.
+const x9BrowserCarrierFile = "transport_carrier_ws_js.go"
+
+// The last milestone a row may land at: C4 lands with the compute milestones (§23.4's M11-M16), every other row by M10.
+const x9LastMilestone = 16
 
 // C6b's shape: a forwarder on connect's Tun.
 var x9TunForwarderPattern = regexp.MustCompile(`(?i)^(new)?tun\w*forward|^forward\w*tun`)
@@ -589,8 +614,8 @@ func (self *repository) x9ShapeFindings(t testing.TB) []string {
 		}
 	}
 	for _, file := range scan.files {
-		if file.onlyOnJs && file.mentionsWebSocket {
-			findings = append(findings, findingf("C4: connect's %s is a js carrier over a browser WebSocket, which §4.6 leaves until §18's HTTPS-only worker", file.name))
+		if file.onlyOnJs && file.mentionsWebSocket && file.name != x9BrowserCarrierFile {
+			findings = append(findings, findingf("C4: connect's %s is a js carrier over a browser WebSocket beside C4's own, %s, and §4.6 lands one", file.name, x9BrowserCarrierFile))
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(scan.declared)) {
@@ -876,19 +901,19 @@ func TestX9ReadyForMain(t *testing.T) {
 
 // Every row of §4.6 is in the table once, with the fields its disposition needs.
 func TestX9RowsAreSection46(t *testing.T) {
-	want := []string{"C1", "C2", "C3", "C4", "C5", "C6a", "C6b", "C7", "C8", "C9", "C10", "C11", "C12", "C13", "C14", "C15", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C23"}
+	want := []string{"C1", "C2", "C3", "C4", "C5", "C6a", "C6b", "C7", "C8", "C9", "C10", "C11", "C12", "C13", "C14", "C15", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C23", "C24", "C25"}
 	got := []string{}
 	for _, row := range x9Rows {
 		got = append(got, row.id)
 		switch row.disposition {
 		case x9Lands:
-			if row.milestone < 1 || row.milestone > 10 || row.marker == "" || row.markerKind == 0 || row.task == "" {
+			if row.milestone < 1 || x9LastMilestone < row.milestone || row.marker == "" || row.markerKind == 0 || row.task == "" {
 				t.Errorf("%s lands with no milestone, marker or task: %+v", row.id, row)
 			}
 			if len(row.defaultOffTests) == 0 && row.defaultOffNotNeeded == "" {
 				t.Errorf("%s lands, and names neither a default-off test nor why it needs none", row.id)
 			}
-		case x9Rejected, x9Deferred, x9Later, x9DecidedAfterSpike:
+		case x9Rejected, x9Deferred, x9DecidedAfterSpike:
 			if row.marker != "" || row.milestone != 0 {
 				t.Errorf("%s does not land on a plan, yet has a marker or milestone: %+v", row.id, row)
 			}

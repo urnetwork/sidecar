@@ -1,10 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// CTXH-M11-04's renderers (DESIGN-COMPUTE §24.6, D-CTXH-4): harness-1's goldens, frozen once shipped
-// (testdata/session/renderers/harness-1/), each a context built from Pi entries as the Harness journals them and the
-// request it renders, with request_sha256 over the request with each part's reference in place of its bytes; a pruned
-// part leaving the hash as it was; InferRequest's JSON names pinned to harness-1's; and the registry refusing a second
-// renderer of an id, an id that is no renderer's, and answering an unknown one unknown. Internal, for the part cutter.
+// The Harness renderer (DESIGN-COMPUTE §24.6, D-CTXH-4). The harness-1 goldens
+// still pin the requests and request hashes for legacy contexts. Only the
+// current renderer registers for call verification (QD-1631).
 
 package sidecar
 
@@ -14,7 +12,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,8 +20,6 @@ import (
 	"testing"
 	"time"
 )
-
-var updateSessionRenderers = flag.Bool("update-session-renderers", false, "rewrite testdata/session/renderers/harness-1/")
 
 const testSessionRenderersDirectory = "testdata/session/renderers/harness-1"
 
@@ -199,7 +194,7 @@ func testSessionRenderCases(t *testing.T) []*testSessionRenderCase {
 // The input of a case's call: harness-1's context of the path, the goldens' params.
 func testSessionRenderInput(t *testing.T, c *testSessionRenderCase) *SessionRenderInput {
 	t.Helper()
-	renderer, err := SessionRendererOf(SessionRendererHarness1)
+	renderer, err := SessionRendererOf(SessionRendererHarness2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,10 +207,10 @@ func testSessionRenderInput(t *testing.T, c *testSessionRenderCase) *SessionRend
 	return input
 }
 
-// harness-1's goldens: each case's request as sent, RFC 8785, and its request_sha256, equal to what the golden froze.
-// -update-session-renderers writes them, which a shipped renderer never takes again.
+// Meter-free contexts still render as harness-1 rendered them. Use the
+// existing goldens to check both the request bytes and the request hash.
 func TestSessionRendererGoldens(t *testing.T) {
-	renderer, err := SessionRendererOf(SessionRendererHarness1)
+	renderer, err := SessionRendererOf(SessionRendererHarness2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,19 +234,6 @@ func TestSessionRendererGoldens(t *testing.T) {
 		}
 		got := &testSessionRendererGolden{Request: canonical, RequestSha256: hex.EncodeToString(sum[:])}
 		path := filepath.Join(testSessionRenderersDirectory, c.name+".json")
-		if *updateSessionRenderers {
-			written, err := json.MarshalIndent(got, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(testSessionRenderersDirectory, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, append(written, '\n'), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
 		content, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -273,10 +255,10 @@ func TestSessionRendererGoldens(t *testing.T) {
 	}
 }
 
-// What harness-1 renders of the turn: the sections in its order, the tool, the reasoning sent back, the arguments in
+// The renderer's legacy behavior: the ordered sections, the tool, the reasoning sent back, the arguments in
 // RFC 8785 form, the untrusted result fenced with the marker inside it broken, and the model change rendering nothing.
-func TestSessionHarness1RendersTheTurn(t *testing.T) {
-	renderer, err := SessionRendererOf(SessionRendererHarness1)
+func TestSessionHarnessRendersLegacyTurn(t *testing.T) {
+	renderer, err := SessionRendererOf(SessionRendererHarness2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +294,7 @@ func TestSessionHarness1RendersTheTurn(t *testing.T) {
 // A pruned part leaves the call checkable: request_sha256 needs no part's bytes, so the hash with the part dropped is
 // the hash with it held, while the request as sent cannot render, and the display form shows the pruned marker.
 func TestSessionRequestSha256SurvivesAPrunedPart(t *testing.T) {
-	renderer, err := SessionRendererOf(SessionRendererHarness1)
+	renderer, err := SessionRendererOf(SessionRendererHarness2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,9 +328,8 @@ func TestSessionRequestSha256SurvivesAPrunedPart(t *testing.T) {
 	}
 }
 
-// harness-1's id stands for InferRequest's JSON names when it shipped: a name INFER adds or takes away is a new
-// renderer, never a change to harness-1.
-func TestSessionHarness1PinsInferRequestFields(t *testing.T) {
+// A change to InferRequest's JSON names requires a new renderer id.
+func TestSessionHarnessPinsInferRequestFields(t *testing.T) {
 	names := []string{}
 	requestType := reflect.TypeOf(InferRequest{})
 	for i := range requestType.NumField() {
@@ -356,8 +337,8 @@ func TestSessionHarness1PinsInferRequestFields(t *testing.T) {
 		name, _, _ := strings.Cut(tag, ",")
 		names = append(names, name)
 	}
-	if !slices.Equal(names, sessionHarness1RequestFields) {
-		t.Fatalf("InferRequest's JSON names are %v, harness-1's %v: a new field is a new renderer", names, sessionHarness1RequestFields)
+	if !slices.Equal(names, sessionHarnessRequestFields) {
+		t.Fatalf("InferRequest's JSON names are %v, renderer wants %v", names, sessionHarnessRequestFields)
 	}
 }
 
@@ -378,10 +359,10 @@ func (self testSessionRenderer) Render(context *SessionRenderContext) (*InferReq
 	return &InferRequest{}, nil
 }
 
-// The registry: harness-1 held; a gateway renderer registers once, a second of its id and an id that is no renderer's
+// The registry: the current Harness renderer is held; a gateway renderer registers once, a second of its id and an id that is no renderer's
 // panic; an id it does not hold answers unknown.
 func TestSessionRendererRegistry(t *testing.T) {
-	if !slices.Contains(SessionRendererIds(), SessionRendererHarness1) {
+	if !slices.Contains(SessionRendererIds(), SessionRendererHarness2) {
 		t.Fatalf("renderers %v", SessionRendererIds())
 	}
 	const gatewayId = "gateway-test_api-1"
@@ -392,7 +373,7 @@ func TestSessionRendererRegistry(t *testing.T) {
 	if _, err := SessionRendererOf(gatewayId); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{gatewayId, SessionRendererHarness1, "harness-0", "gateway-Responses-1", "renderer-1", ""} {
+	for _, id := range []string{gatewayId, SessionRendererHarness2, "harness-0", "gateway-Responses-1", "renderer-1", ""} {
 		panicked := func() (panicked bool) {
 			defer func() { panicked = recover() != nil }()
 			RegisterSessionRenderer(testSessionRenderer{id: id})
@@ -402,7 +383,9 @@ func TestSessionRendererRegistry(t *testing.T) {
 			t.Errorf("a renderer of id %q registered", id)
 		}
 	}
-	if _, err := SessionRendererOf("harness-99"); !errors.Is(err, ErrSessionRendererUnknown) {
-		t.Errorf("an unknown renderer: %v", err)
+	for _, id := range []string{SessionRendererHarness1, "harness-99"} {
+		if _, err := SessionRendererOf(id); !errors.Is(err, ErrSessionRendererUnknown) {
+			t.Errorf("an unregistered renderer %s: %v", id, err)
+		}
 	}
 }

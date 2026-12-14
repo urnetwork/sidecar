@@ -21,6 +21,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyRedis, Name: "{cmp_}"}, {Kind: MetadataFamilyRedis, Name: "{cmpd_}"}, {Kind: MetadataFamilyRedis, Name: "{cmpp_}"},
 		{Kind: MetadataFamilyTable, Name: "compute_op"}, {Kind: MetadataFamilyTable, Name: "compute_charge"},
 		{Kind: MetadataFamilyTable, Name: "compute_charge_day"},
+		// the direct-call mismatch record (BAL-M12-21, QD-1476)
+		{Kind: MetadataFamilyTable, Name: "compute_direct_mismatch"},
 	},
 	"compute-2": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpk_}"}, {Kind: MetadataFamilyTable, Name: "compute_lot"},
@@ -42,10 +44,12 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyRedis, Name: "{cmp_}"}, {Kind: MetadataFamilyTable, Name: "compute_auto_renew"},
 		{Kind: MetadataFamilyTable, Name: "compute_budget_raise"},
 	},
+	// the treasury's tables as the owner's simplification of 2026-12-02 leaves them (GAMMA-M12-01, CONTRACTS C-49), the
+	// recorded payment compute_payout among them (QD-1637)
 	"compute-7": {
-		{Kind: MetadataFamilyRedis, Name: "{cmpv_}"}, {Kind: MetadataFamilyTable, Name: "compute_provider"},
-		{Kind: MetadataFamilyTable, Name: "compute_provider_price"}, {Kind: MetadataFamilyTable, Name: "compute_provider_ledger"},
-		{Kind: MetadataFamilyTable, Name: "compute_gamma_deposit"}, {Kind: MetadataFamilyTable, Name: "compute_gamma_op"},
+		{Kind: MetadataFamilyTable, Name: "compute_provider"}, {Kind: MetadataFamilyTable, Name: "compute_provider_price"},
+		{Kind: MetadataFamilyTable, Name: "compute_catalog_version"}, {Kind: MetadataFamilyTable, Name: "compute_provider_ledger"},
+		{Kind: MetadataFamilyTable, Name: "compute_gamma_op"}, {Kind: MetadataFamilyTable, Name: "compute_payout"},
 	},
 	"compute-8": {{Kind: MetadataFamilyTable, Name: "compute_dispute"}},
 	"compute-9": {{Kind: MetadataFamilyRedis, Name: "{cmpc_}"}},
@@ -59,7 +63,15 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 	"api-7":      {{Kind: MetadataFamilyRedis, Name: "{scf_}"}},
 }
 
-// Every compute store is a family of the row that names it, and each compute row is live with every field.
+// Stores §14.4 named that the owner's answers took out before any was built, which no row names any more: the deposit
+// table, since deposits stay empty between gamma's top-ups (QD-1636), and the providers' capacity key, since there is no
+// capacity check (QD-1638).
+var testComputeWithdrawnFamilies = []MetadataFamily{
+	{Kind: MetadataFamilyTable, Name: "compute_gamma_deposit"}, {Kind: MetadataFamilyRedis, Name: "{cmpv_}"},
+}
+
+// Every compute store is a family of the row that names it, each compute row is live with every field, and no row
+// names a store the owner's answers withdrew.
 func TestComputeRowsNameTheirStores(t *testing.T) {
 	list, err := LoadMetadataList()
 	if err != nil {
@@ -79,6 +91,13 @@ func TestComputeRowsNameTheirStores(t *testing.T) {
 	}
 	if row := list.Row("compute-5"); row == nil || !row.Live() {
 		t.Error("compute-5, what the broker relays in transit, is no live row")
+	}
+	for rowId := range testComputeRowFamilies {
+		for _, family := range testComputeWithdrawnFamilies {
+			if row := list.Row(rowId); row != nil && slices.Contains(row.Families(), family) {
+				t.Errorf("%s still names %s %s, which the owner's answers withdrew", rowId, family.Kind, family.Name)
+			}
+		}
 	}
 }
 

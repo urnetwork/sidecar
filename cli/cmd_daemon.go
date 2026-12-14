@@ -166,6 +166,8 @@ type urDaemonNetwork struct {
 	noSidecar    string
 	tlsSettings  *sidecar.TlsCustomSettings
 	searchBudget *sidecar.SidecarRemoteBudget
+	// local model work, shared across the instance's networks
+	localInference *urLocalInference
 	// each network's zone watch (daemon_dns.go)
 	dnsWatchSettings *sidecar.DnsWatchComponentSettings
 	// a running Sidecar on the instance's store of networkId, nil for one not enrolled yet
@@ -625,6 +627,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Instance = cli.instance
 	settings.Log = log
+	// a Community network's held store runs evs and gkm in this process (storage_engines.go)
+	settings.Connect.StorageEngines = urStorageEngines
+	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
+	urFetchSetHostLanguage(settings, cli.getenv)
 	urlsErr := cli.serviceUrls(settings)
 	if urlsErr == nil {
 		// a proxy ur cannot use runs no Sidecar, rather than a direct one
@@ -680,6 +686,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	listen, _ := options["--listen"].([]string)
 
+	var localInference *urLocalInference
+	gatewayBusy := urDaemonGatewayBusy(gateway)
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
 		Instance:       cli.instance,
 		StateDirectory: stateDirectory,
@@ -690,9 +698,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// §12's labels: with no resolver given, each hosted network's own label table, under the user root the
 		// settings name, which each network's label refresh files its label under too (daemon_labels.go)
 		LabelRoot: settings.UserRoot,
-		// a daemon holding a gateway grant never idles out (DESIGN-COMPUTE §8.4)
-		Busy: urDaemonGatewayBusy(gateway),
-		Log:  log,
+		Busy: func() bool {
+			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
+		},
+		BeforeUnlock: func() { localInference.closePulls() },
+		Log:          log,
 	})
 	if err != nil {
 		if errors.Is(err, sidecar.ErrDaemonRunning) {
@@ -769,17 +779,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
 	}
-	network := &urDaemonNetwork{instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
-		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings()}
 	// §6.5's local engine, ur-engine's process client, and the pull its models come through: one for the instance, which
 	// every network it hosts shares (cmd_models.go); none on a daemon whose state is in memory
 	if !ephemeral && urlsErr == nil {
-		urDaemonLocalInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
-		defer func() {
-			urDaemonLocalInference.close()
-			urDaemonLocalInference = nil
-		}()
+		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
+		defer localInference.close()
 	}
+	network := &urDaemonNetwork{instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
 		if err != nil {
@@ -795,6 +802,13 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		Listeners:      daemon.LocalListeners,
 		Settings:       settings,
 		Log:            log,
+		// each network's listeners list the daemon's forwards for it (cmd_listeners_wire.go)
+		Forwards: func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus {
+			if bridges := network.sharedDaemonBridges(); bridges != nil {
+				return bridges.Forwards(networkId)
+			}
+			return nil
+		},
 	})
 	// sidecar.json's order of enrollment, which decides who routes a block two networks hold (§17.4)
 	bridgeArgs.JoinOrder = func() []sidecar.Id {
@@ -838,7 +852,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// state among them, so it stays attached
 			daemon.Events().Attach(running)
 			// its router's local calls run on the instance's engine (§6.5)
-			urDaemonLocalInference.attach(running, log)
+			localInference.attach(running, log)
 			// the network's label table, which every zone its DnsClient fetches writes, and the zone's hints, from its
 			// first client generation on, and D-TRUST-9's zone watch (daemon_dns.go); added before the follower, so a
 			// generation attaches them first
@@ -850,6 +864,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			if follower := startUrConfigFollower(running, log); follower != nil {
 				startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
+				network.bridges.follow(running, follower)
 			}
 			return running, nil
 		}

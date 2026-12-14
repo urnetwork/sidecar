@@ -198,6 +198,8 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	if err != nil {
 		return nil, "", err
 	}
+	// one wait for the syncs this search starts beside (search_sync_wait.go)
+	ctx = withSearchSyncWait(ctx, self.clock, self.args.Settings.RecordSyncWaitTimeout)
 	repos, err := self.args.Scope.Repos(ctx)
 	if err != nil {
 		return nil, "", err

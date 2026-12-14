@@ -3,8 +3,8 @@
 //
 //	judged    at the statement's auth pin (R1): above the tip waits, off the chain is a fork, before what is retained
 //	          is not judged
-//	signer    a key holder at (auth, time), or covered by a Delegation among them; standing and not read_only; and a
-//	          writer at auth or, in the config and directory groups, any such holder (below)
+//	signer    a key holder at (auth, time), or covered by a Delegation among them; standing, without read_only or
+//	          enclave capabilities; and a writer at auth or, in the config and directory groups, any such holder (below)
 //	chain     generation g names its repo, and parent_commitment is gen/<g-1>'s C; generation 1 has no parent
 //	floors    auth and time at or past the parent's (R2), so holders only shrink along the chain
 //	holders   holders_sha256 equals this device's recomputation of KeyHolders at (auth, time); every STAGED delivery
@@ -43,6 +43,8 @@ type GkmRotationCheckArgs struct {
 	Parent *GkmGeneration
 	// Whether this device holds the parent as poisoned.
 	ParentPoisoned bool
+	// The verified moved GroupForm that carried the parent into this rotation's authorization log.
+	movedParent *gkmVerifiedForm
 	// The STAGED deliveries of g this device read, each parsed (ParseGkmDelivery): its own, and others' when it
 	// answers wrap-pending.
 	StagedDeliveries []*GkmDelivery
@@ -111,8 +113,12 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 			!bytes.Equal(parent.GetCommitment(), rotate.GetParentCommitment()) {
 			return poison(GkmRefusalChain, "gen/%d does not chain on gen/%d", generation, parent.GetGeneration())
 		}
-		if rotate.GetAuth().GetVersion() < parent.GetAuth().GetVersion() {
-			return poison(GkmRefusalPinFloor, "pin %d below the parent's %d", rotate.GetAuth().GetVersion(), parent.GetAuth().GetVersion())
+		floor := parent.GetAuth()
+		if args.movedParent != nil {
+			floor = args.movedParent.auth
+		}
+		if rotate.GetAuth().GetVersion() < floor.GetVersion() {
+			return poison(GkmRefusalPinFloor, "pin %d below the parent's floor %d", rotate.GetAuth().GetVersion(), floor.GetVersion())
 		}
 		if rotate.GetTimeMs() < parent.GetTimeMs() {
 			return poison(GkmRefusalTime, "a time before the parent's")
@@ -134,6 +140,9 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 	if !gkmRowStanding(signerRow) || gkmRowReadOnly(signerRow) {
 		return poison(GkmRefusalSigner, "a signer that is revoked, parked, read_only or unadmitted")
 	}
+	if configRowEnclave(signerRow) {
+		return poison(GkmRefusalSigner, "a rotation signed by an agents' enclave")
+	}
 	if !gkmHolderOrCovered(at, holders, args.RepoId, signerId, rotateTime) {
 		return poison(GkmRefusalSigner, "a signer that holds no key at its pin")
 	}
@@ -143,7 +152,18 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 
 	// cause
 	if 1 < generation {
-		required, err := GkmRotationRemoveRequired(at, args.RepoId, args.Parent.Rotate, rotate, args.ParentPoisoned)
+		parent := args.Parent.Rotate
+		var required bool
+		var err error
+		if args.movedParent != nil {
+			required, err = GkmRemoveDue(at, args.RepoId, args.movedParent.auth, time.UnixMilli(parent.GetTimeMs()), rotateTime)
+			required = required || args.ParentPoisoned || args.movedParent.moved.Cause == GkmCauseRemove
+			if GkmCause(rotate.GetCause()) == GkmCauseSchedule {
+				return poison(GkmRefusalCause, "a moved group's first rotation is a scheduled rotation")
+			}
+		} else {
+			required, err = GkmRotationRemoveRequired(at, args.RepoId, parent, rotate, args.ParentPoisoned)
+		}
 		if err != nil {
 			return GkmVerdict{}, err
 		}

@@ -223,3 +223,53 @@ func TestHarnessCompactionOnTooLargeRefusal(t *testing.T) {
 		t.Fatalf("an overflow: reason %q, %v", reason, harnessEventTypesOf(events))
 	}
 }
+
+// Manual compaction replaces an idle run's entire context, including one ending with a tool result.
+func TestHarnessManualCompactionKeepsNoMessages(t *testing.T) {
+	for _, withTool := range []bool{false, true} {
+		ctx := context.Background()
+		router := newHarnessScriptedRouter(t)
+		var tools map[string]*HarnessToolSpec
+		first := harnessTextCall("answer")
+		if withTool {
+			tools = map[string]*HarnessToolSpec{"lookup": harnessLoopTool("lookup", "", HarnessToolTierRead,
+				func(context.Context, []byte) (*HarnessToolResult, error) {
+					return &HarnessToolResult{Text: "tool answer", Trust: HarnessToolTrusted}, nil
+				})}
+			first = harnessToolsCall([3]string{"lookup_1", "lookup", `{}`})
+		}
+		world := newHarnessTestWorld(t, router, tools, nil)
+		router.script(first, harnessTextCall("summary"))
+		agent := world.agent(t, &HarnessAgentSpec{MaxTurnCount: 1})
+		log := harnessCollect(t, agent)
+		harnessPromptIdle(t, agent, "question")
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.Compact(ctx, ""); err != nil {
+			t.Fatalf("manual compaction (tool=%t): %v", withTool, err)
+		}
+		events := log.until(t, HarnessEventCompactionEnd)
+		var result HarnessCompactionResult
+		events[len(events)-1].Decode("result", &result)
+		node := world.journal.node(agent.Run().Id(), result.FirstKeptEntryId)
+		if node == nil {
+			t.Fatalf("manual compaction (tool=%t): missing first kept journal entry", withTool)
+		}
+		summary, firstKept, _, ok := node.Entry.Compaction()
+		if !ok || summary != "summary" || firstKept != node.Entry.Id() {
+			t.Fatalf("manual compaction (tool=%t): first kept entry is not the new summary", withTool)
+		}
+		requests := router.made()
+		if len(requests) != 2 {
+			t.Fatalf("manual compaction (tool=%t): got %d model calls", withTool, len(requests))
+		}
+		if withTool {
+			messages := requests[1].Messages
+			if len(messages) < 2 || messages[len(messages)-2].Role != InferRoleTool {
+				t.Fatal("compaction did not summarize a context ending with a tool result")
+			}
+		}
+	}
+}

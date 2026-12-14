@@ -24,7 +24,12 @@
 //	sock     each socket name the host listens on (`ur socket listen`), `sock:<net>:<name>`, with its local target
 //	tls      each name the host publishes through the TLS edge (`ur bridge public-tls`), its port at the edge, its
 //	         target, audience and until
-//	ssh      an enclave's SSH server, port 22, "ssh (ur ssh-server)"
+//	ssh      an enclave's SSH server, port 22, "ssh (ur ssh-server)", the indexer enclave's "ssh (ur ssh-server, admits no
+//	         one)" (§11.10)
+//	container an enclave's agents' container's socket (ListenersSocket.ContainerAddress, LSTN-M14-01) on every
+//	         interface or at the container's own address: its sponsor's own view alone, `<container address>:<port>`,
+//	         with "map it", never in the file, the listed set or a host socket's shared mark; one on the container's
+//	         loopback, which no map reaches, and a UDP client's are not listed
 //
 // Descriptions, the first found (§26.4): the person's label for the port; a socket's program's name, "another user's
 // program" or "a system program"; a map's, tls's or sock's target's program where the target is on the host, else the
@@ -104,6 +109,8 @@ type ListenersInputs struct {
 	DaemonListeners []string
 	// whether this host runs an enclave's SSH server (§12.4)
 	SshServer bool
+	// the indexer enclave's SSH server, which admits no one (§11.10): its entry says so
+	SshAdmitsNone bool
 	// the person's labels and hides; nil holds none
 	Labels ListenersLabelSet
 }
@@ -362,7 +369,11 @@ func BuildListenersList(inputs *ListenersInputs, settings *ListenersSettings) *L
 			Port:  listenersSshPort,
 		}
 		if !labeled(entry) {
-			describe(entry, ListenersDescriptionSsh, protocol.ListenersDescriptionSource_LISTENERS_DESCRIPTION_SOURCE_FIXED)
+			description := ListenersDescriptionSsh
+			if inputs.SshAdmitsNone {
+				description = ListenersDescriptionSshAdmitsNone
+			}
+			describe(entry, description, protocol.ListenersDescriptionSource_LISTENERS_DESCRIPTION_SOURCE_FIXED)
 		}
 		addNetwork(entry)
 	}
@@ -404,8 +415,42 @@ func BuildListenersList(inputs *ListenersInputs, settings *ListenersSettings) *L
 		}
 		own = append(own, entry)
 	}
+	// an enclave's agents' container's socket, in the container's own namespace: its sponsor's own view alone, where a map
+	// of the enclave's could reach it, on every interface or at the container's own address, once a port
+	containerListed := map[ListenersListedPort]bool{}
+	containerSocket := func(socket *ListenersSocket) {
+		bind := socket.Bind.Unmap()
+		reached := (bind.IsUnspecified() && !(bind.Is6() && socket.V6Only)) || bind == socket.ContainerAddress.Unmap()
+		port := ListenersListedPort{Protocol: socket.Protocol, Port: socket.Port}
+		if !reached || containerListed[port] {
+			return
+		}
+		// the container's own ephemeral range, read in its namespace, where the dump gave it
+		threshold := firstEphemeral
+		if socket.EphemeralFirstPort != 0 {
+			threshold = socket.EphemeralFirstPort
+		}
+		if socket.Protocol == protocol.ListenersProtocol_LISTENERS_PROTOCOL_UDP && (threshold <= socket.Port || responders[socket.Port]) {
+			return
+		}
+		containerListed[port] = true
+		entry := &protocol.ListenersEntry{
+			Kind:    protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_SOCKET,
+			Proto:   socket.Protocol,
+			Port:    uint32(socket.Port),
+			Bind:    socket.ContainerAddress.Unmap().String(),
+			OwnView: protocol.ListenersOwnView_LISTENERS_OWN_VIEW_CONTAINER,
+		}
+		// a program in the container names itself: its description is the enclave's word
+		listenersSocketDescription(entry, socket, describe)
+		own = append(own, entry)
+	}
 	for _, socket := range sockets {
 		if socket == nil || socket.Port == 0 {
+			continue
+		}
+		if socket.ContainerAddress.IsValid() {
+			containerSocket(socket)
 			continue
 		}
 		port := ListenersListedPort{Protocol: socket.Protocol, Port: socket.Port}

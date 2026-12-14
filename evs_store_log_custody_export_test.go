@@ -3,7 +3,6 @@
 package sidecar
 
 import (
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -39,7 +38,7 @@ func TestCommunityStoreLogCustodyReplaysARefusedPositionWithoutGrantingIt(t *tes
 	}
 	trust := communityStoreLogTrust{target: EvsStoreTarget{
 		NetworkId: net.networkId, SidecarId: holder.sidecarId, GenesisSha256: bridge.GenesisChain(net.signedGenesis),
-		IdentityPublicKey: [ed25519.PublicKeySize]byte(holder.publicKey()), DesignatedAt: designated.Pin.GetVersion(),
+		IdentityPublicKey: [bridge.SigningPublicKeySize]byte(holder.publicKey()), DesignatedAt: designated.Pin.GetVersion(),
 		VerifiedAt: net.log.Pin(),
 	}, nowMs: net.timeMs}
 	if err := replayCommunityStoreLog(t.Context(), trust, entry, rows); err != nil {

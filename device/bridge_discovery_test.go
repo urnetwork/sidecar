@@ -306,6 +306,44 @@ func TestBridgeDiscoveryAnswersEachForm(t *testing.T) {
 	}
 }
 
+// The installed name table can change before the discovery cache. Keep the old target local and stop advertising
+// the instance, even when the resolver's address filter would still allow it.
+func TestBridgeDiscoveryKeepsWithdrawnTargetsLocal(t *testing.T) {
+	test := newDiscoveryTest(t, discoveryTestInstances(), nil)
+	test.zone.Store(device.NewBridgeZone(
+		map[string]uint32{"build-box": zoneTestAddress("100.80.1.9")}, []string{"acme.ur.example"}, nil))
+	under := func(labels ...string) []string {
+		return append(labels, "acme", "ur", "example")
+	}
+	for _, query := range []struct {
+		name []string
+		kind uint16
+	}{
+		{under("Printer", "LAPTOP"), 1},
+		{under("printer", "laptop"), 28},
+		{under("_ipp", "_tcp"), 12},
+		{under("Synthetic Printer", "_ipp", "_tcp"), 33},
+		{under("Synthetic Printer", "_ipp", "_tcp"), 16},
+	} {
+		response := test.askDiscovery(query.name, query.kind, 0)
+		if response.flags&0x0400 == 0 || response.rcode != 3 || len(response.answers)+len(response.additionals) != 0 ||
+			len(response.authorities) != 1 || response.authorities[0].rrtype != 6 || response.authorities[0].ttl != 10 {
+			t.Fatalf("%v wanted authoritative NXDOMAIN with the zone's SOA, got %+v", query.name, response)
+		}
+	}
+	services := test.askDiscovery(under("_services", "_dns-sd", "_udp"), 12, 0)
+	if names := discoveryTestNames(services.answers); !slices.Equal(names, []string{"_remotepairing._tcp.acme.ur.example"}) {
+		t.Fatalf("the remaining service types are %v", names)
+	}
+	if queries := test.upstreamQueries(); len(queries) != 0 {
+		t.Fatalf("%d discovery queries reached the upstream", len(queries))
+	}
+	test.askDiscovery(under("other", "laptop"), 1, 0)
+	if queries := test.upstreamQueries(); len(queries) != 1 {
+		t.Fatalf("the unrelated name reached the upstream %d times", len(queries))
+	}
+}
+
 // The block's reverse zone (§12.9.1): b and db under the name RFC 6763 §11 derives name the zones, an assigned address's
 // PTR its private name, every other name NXDOMAIN or, where it exists, NODATA; and none of it reaches the upstream,
 // while another reverse name passes.

@@ -28,6 +28,8 @@ type testListenersDiscoverer struct {
 	asked     [][]uint64
 	dumpCount int
 	closed    bool
+	// the first ephemeral port it answers, 32768 for 0
+	ephemeral uint16
 }
 
 func newTestListenersDiscoverer() *testListenersDiscoverer {
@@ -78,6 +80,11 @@ func (self *testListenersDiscoverer) Destroyed() <-chan struct{} {
 }
 
 func (self *testListenersDiscoverer) EphemeralFirstPort() uint16 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.ephemeral != 0 {
+		return self.ephemeral
+	}
 	return 32768
 }
 
@@ -129,7 +136,7 @@ func testNextDump(t *testing.T, dumps chan *sidecar.ListenersDump) *sidecar.List
 	select {
 	case dump := <-dumps:
 		return dump
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(30 * time.Second)):
 		t.Fatal("no dump came")
 		return nil
 	}
@@ -148,7 +155,7 @@ func testNoDump(t *testing.T, dumps chan *sidecar.ListenersDump) {
 // Waits until the poller's goroutine has set count timers on the clock.
 func testAwaitTimers(t *testing.T, clock *sidecartest.FakeClock, count int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	if err := clock.AwaitTimers(ctx, count); err != nil {
 		t.Fatalf("the poller set no timer: %v", err)

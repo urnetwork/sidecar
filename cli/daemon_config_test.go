@@ -12,11 +12,11 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +38,17 @@ type testUrFollowWorld struct {
 	networks []*sidecartest.AdmissionNet
 	system   *testTunSystem
 	bridges  *urBridgeDaemon
+	// set where the world composes as ur daemon does in full: the bridges each hosted Sidecar's follower's standing
+	// builds its network's bridge in (urBridgeDaemon.follow), nil where only ur tun and the commands build one
+	following atomic.Pointer[urBridgeDaemon]
+	// each build a follower's standing started, as the daemon's barrier hands it
+	followBuilt chan testUrFollowBuilt
+}
+
+// One build a follower's standing started.
+type testUrFollowBuilt struct {
+	networkId sidecar.Id
+	err       error
 }
 
 // A world of networkCount networks, nothing hosted yet: the daemon's head reader hook reads each Sidecar's own
@@ -49,16 +60,31 @@ func newTestUrFollowWorld(t *testing.T, networkCount int) *testUrFollowWorld {
 // Like a stock instance, with a new settings object for each device or restart.
 func newTestUrFollowWorldWithSettings(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings) *testUrFollowWorld {
 	t.Helper()
-	return newTestUrFollowWorldWithTimeout(t, networkCount, settings, 5*urTestTimeout)
+	return newTestUrFollowWorldComposed(t, networkCount, settings, false, 5*urTestTimeout)
 }
 
+// A world composed as ur daemon composes itself in full: each hosted Sidecar's follower, once it stands, has its
+// network's bridge built (cmd_daemon.go's network.start; QD-1478).
+func newTestUrFollowWorldFollowing(t *testing.T, networkCount int) *testUrFollowWorld {
+	t.Helper()
+	return newTestUrFollowWorldComposed(t, networkCount, nil, true, 5*urTestTimeout)
+}
+
+// Like newTestUrFollowWorldWithSettings, with the world's context ending at timeout rather than 5*urTestTimeout.
 func newTestUrFollowWorldWithTimeout(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings, timeout time.Duration) *testUrFollowWorld {
+	t.Helper()
+	return newTestUrFollowWorldComposed(t, networkCount, settings, false, timeout)
+}
+
+// A world of networkCount networks, each hosted Sidecar's follower building its network's bridge as it stands where
+// following says, under a context that ends at timeout.
+func newTestUrFollowWorldComposed(t *testing.T, networkCount int, settings func() *sidecar.SidecarSettings, following bool, timeout time.Duration) *testUrFollowWorld {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
-	world := &testUrFollowWorld{t: t, ctx: ctx, net: net, system: newTestTunSystem()}
+	world := &testUrFollowWorld{t: t, ctx: ctx, net: net, system: newTestTunSystem(), followBuilt: make(chan testUrFollowBuilt, 16)}
 	tier, err := net.AdmissionTier()
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +116,12 @@ func newTestUrFollowWorldWithTimeout(t *testing.T, networkCount int, settings fu
 	world.instance, err = net.StartInstance("daemon", &sidecartest.TestInstanceArgs{
 		Settings: settings,
 		Start: func(running *sidecar.Sidecar) error {
-			if startUrConfigFollower(running, sidecar.NewNoopLogger()) == nil {
+			follower := startUrConfigFollower(running, sidecar.NewNoopLogger())
+			if follower == nil {
 				return errors.New("no follower started")
+			}
+			if bridges := world.following.Load(); bridges != nil {
+				bridges.follow(running, follower)
 			}
 			return nil
 		},
@@ -109,9 +139,44 @@ func newTestUrFollowWorldWithTimeout(t *testing.T, networkCount int, settings fu
 			Settings:       sidecar.DefaultSidecarSettings(),
 			Log:            sidecar.NewNoopLogger(),
 		}),
+		OnFollowBuilt: func(networkId sidecar.Id, err error) {
+			// never blocking, so no wait of the daemon's close's outlives a test that read none
+			select {
+			case world.followBuilt <- testUrFollowBuilt{networkId: networkId, err: err}:
+			default:
+			}
+		},
 	})
 	t.Cleanup(world.bridges.close)
+	if following {
+		world.following.Store(world.bridges)
+	}
 	return world
+}
+
+// Waits for the build a follower's standing starts for network, failing the test on its error.
+func (self *testUrFollowWorld) awaitFollowBuilt(network *sidecartest.AdmissionNet) *urBridgeNetwork {
+	self.t.Helper()
+	guard := time.After(urTestTimeout)
+	for {
+		select {
+		case built := <-self.followBuilt:
+			if built.networkId != network.NetworkId() {
+				continue
+			}
+			if built.err != nil {
+				self.t.Fatalf("network %s's bridge as its follower stood: %v", built.networkId, built.err)
+			}
+			held := self.heldBridges()[built.networkId]
+			if held == nil {
+				self.t.Fatalf("network %s's bridge was built and is not held", built.networkId)
+			}
+			return held
+		case <-guard:
+			self.t.Fatalf("no bridge was built as network %s's follower stood", network.NetworkId())
+			return nil
+		}
+	}
 }
 
 // A Sidecar enrolled in network on the instance, anchored as anchor says, and admitted there by its owner's device.
@@ -225,7 +290,7 @@ func TestUrDaemonFollowsVerifiedForwardApproval(t *testing.T) {
 	}
 	kind := bridge.SignedType_SIGNED_APPROVAL_DECISION
 	origin.Decision = &bridge.Signed{Body: body, SignerId: target.SidecarId.Bytes(), Type: uint32(kind),
-		Signature: ed25519.Sign(target.Key, bridge.SignedBytes(sidecar.ApprovalPurpose, kind, body))}
+		Signature: sidecartest.SigningKeyOf(target.Key).Sign(sidecar.ApprovalPurpose, kind, body)}
 	backends := &urBridgeBackends{bridges: world.bridges, networkIdBackends: map[sidecar.Id]*urBridgeBackend{}}
 	defer backends.close()
 	backend, err := backends.backend(world.ctx, network.NetworkId(), running)
@@ -427,6 +492,40 @@ func TestTunBringsUpABridgeOverEachNetworksFollower(t *testing.T) {
 		if running.ConfigFollower().Client() == nil || !running.Admitted() {
 			t.Fatalf("network %d stopped following under its bridge", i)
 		}
+	}
+}
+
+// QD-1478: a daemon composed in full builds each followed network's bridge once its follower stands, with no ur tun
+// asked: the bridge is held, its component on the network's Sidecar, and its device role enforces the network's
+// verified state, while no tun opened; a network whose follower refused its log gets none, and ur tun ip then takes
+// the bridge built rather than building another.
+func TestDaemonBuildsAFollowedNetworksBridgeWithoutTun(t *testing.T) {
+	world := newTestUrFollowWorldFollowing(t, 2)
+	good, refused := world.networks[0], world.networks[1]
+	running := world.host(good, nil)
+	other := sha256.Sum256([]byte("a genesis no network here signed"))
+	world.host(refused, &sidecar.SidecarEnrollAnchor{GenesisSha256: other[:]})
+	built := world.awaitFollowBuilt(good)
+	world.awaitEnforcing(built)
+	if !built.bridge.Status().Block.IsValid() {
+		t.Error("the followed network's bridge holds no block")
+	}
+	if remove, err := running.AddComponent(&testUrNamedComponent{name: "bridge"}); err == nil {
+		remove()
+		t.Error("the network's Sidecar holds no bridge component")
+	}
+	world.system.stateLock.Lock()
+	opened := len(world.system.opened)
+	world.system.stateLock.Unlock()
+	if opened != 0 || world.bridges.tunStatus() != nil {
+		t.Errorf("a tun opened for a bridge nobody asked ur tun for: %d", opened)
+	}
+	if held := world.heldBridges(); len(held) != 1 || held[refused.NetworkId()] != nil {
+		t.Errorf("the daemon holds %d bridges, the refused network's among them: %t", len(held), held[refused.NetworkId()] != nil)
+	}
+	again, err := world.bridges.bridgeNetwork(good.NetworkId(), running)
+	if err != nil || again != built {
+		t.Fatalf("ur tun ip's bridge: %v, the one built %t", err, again == built)
 	}
 }
 

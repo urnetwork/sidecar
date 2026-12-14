@@ -92,9 +92,9 @@ func TestEgressAddressCheckCorpus(t *testing.T) {
 	}
 	// a passing answer comes back whole, in order, each once
 	checked, err := auto.CheckAll([]netip.Addr{
-		netip.MustParseAddr("203.0.113.30"), netip.MustParseAddr("3fff:10::1"), netip.MustParseAddr("203.0.113.30"),
+		netip.MustParseAddr("203.0.113.30"), netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("203.0.113.30"),
 	})
-	if err != nil || len(checked) != 2 || checked[0] != netip.MustParseAddr("203.0.113.30") || checked[1] != netip.MustParseAddr("3fff:10::1") {
+	if err != nil || len(checked) != 2 || checked[0] != netip.MustParseAddr("203.0.113.30") || checked[1] != netip.MustParseAddr("192.0.2.10") {
 		t.Errorf("a passing answer: %v, %v", checked, err)
 	}
 	if _, err := auto.CheckAll(nil); sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeAddressRefused {

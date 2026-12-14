@@ -11,7 +11,7 @@
 //
 //  1. the body, from the policy's models map alone (§5.4): the provider's half (infer_provider.go) writes it with the
 //     provider's model id, zero-retention flag and upstreams the policy pins, never the unsigned catalog's (R1-14), the
-//     effort mapped by its table, 16 random bytes in the API's caller field so the hash confirms no guess, and the direct
+//     effort mapped by its table, 16 random bytes in the API's caller field so the hash confirms no guess, and the run's
 //     cache salt as the system text's first line (infer_cache_salt.go); its target must be one the policy's direct line
 //     lists, its size within DirectBodyMaxByteCount, and it is hashed as btauth/1 hashes it, SHA-256 (infer_direct_send.go
 //     sends it);
@@ -26,8 +26,10 @@
 //  6. the receipt, checked on the device: its model one the policy's map gives the entry, its alias or its id, and zero
 //     retention shown where the map requires it, else model_refused naming the receipt, the run's use of the model ended,
 //     and a report filed with the request id (§6.6, §6.7);
-//  7. the call's usage on the stream, and its settlement material, InferDirectCall, to the settlement keeper
-//     (INFER-M12-05's), which sends it to the broker until it answers that the call settled.
+//  7. the call's settlement material, InferDirectCall, to the settlement keeper (INFER-M12-05's), which sends it to the
+//     broker until it answers that the call settled, the call's end waiting at most InferSettings.DirectSettleAnswerWait
+//     for the first answer; then the usage event, with the charge, the part charged and what URnetwork covered where
+//     that answer gave them (§9.7).
 //
 // Errors map onto §6.6's: model_refused naming a floor's or list's rule, capacity and held with their retry times,
 // insufficient_quota with its reason, context_length for a body the window cannot carry; nothing moves to another
@@ -35,9 +37,10 @@
 // conversation, URnetwork's hotkey, an exit's address, a random caller value and the run's salt, and no field naming the
 // person, the device or the network (§2.8).
 //
-// The halves, the egress (FETCH-M13-01's), the settlement keeper (INFER-M12-05) and the reporter (INFER-M12-06) are
-// seams their owners fill: with none, a provider has no half and its calls are refused model_refused, no public host is
-// reached, nothing is kept for settlement past the broker's own lookups, and a refused receipt is logged and not filed.
+// The halves, the egress (FETCH-M13-01's), the settlement keeper (INFER-M12-05, infer_direct_settle.go) and the reporter
+// (INFER-M12-06, infer_charge.go) are seams their owners fill: with none, a provider has no half and its calls are
+// refused model_refused, no public host is reached, nothing is kept for settlement past the broker's own lookups, and a
+// refused receipt is logged and not filed.
 //
 // Safe for concurrent use: a call's state is its own; the path keeps under stateLock only the last exit used, the
 // measured upload rate's owner holds its own, and the runs' refused models.
@@ -81,10 +84,11 @@ type InferDirectGate interface {
 	RemoteWork(ctx context.Context, operation ComputeRemoteOperation) error
 }
 
-// The direct path's cache salt (§6.6): the line of the member's secret, or this device's own, for a call recorded in
-// run scopeId, a fresh salt where nil (InferCacheSecret, infer_cache_salt.go).
+// The salts of the direct path's calls (§6.6): a Sidecar's InferRunSalts (infer_cache_salt.go). Safe for concurrent use.
 type InferDirectSalts interface {
-	DirectSaltLine(ctx context.Context, scopeId *Id) (string, error)
+	// The salt's line of request's call, and the request whose system text no longer holds that line, for the half to
+	// write the line first. request is never changed.
+	SaltRequest(request *InferRequest) (string, *InferRequest, error)
 }
 
 // The upload rate the direct path measures on its connections (§6.6), which bounds the body a call may send inside
@@ -136,9 +140,12 @@ func (self *InferDirectCall) ModelCall(call *InferCall) (*protocol.ModelCallBody
 }
 
 // Keeps each direct call's settlement material until the broker answers that it settled (INFER-M12-05's
-// inferDirectSettlement). Safe for concurrent use.
+// InferDirectSettlementKeeper). Safe for concurrent use.
 type InferDirectSettlement interface {
-	Keep(ctx context.Context, call *InferDirectCall)
+	// Keeps call, sending it at once where the provider served something and again until the broker answers: the
+	// charge of the broker's first answer within ctx, nil where none came, it settled no charge to show, or nothing was
+	// served.
+	Keep(ctx context.Context, call *InferDirectCall) *InferDirectCharge
 }
 
 // A receipt the device refused (§6.6): what it reports with the request id, for the broker's review (§6.7).
@@ -166,7 +173,7 @@ type InferDirectPathArgs struct {
 	Broker InferDirectBroker
 	// Required: the policy's remote-work gate.
 	Gate InferDirectGate
-	// Required: the cache salt.
+	// Required: the cache salts.
 	Salts InferDirectSalts
 	// Required: auto egress (FETCH-M13-01's), or a stand-in that refuses.
 	Egress ServiceEgressDialer
@@ -331,10 +338,13 @@ func (self *InferDirectPath) plan(ctx context.Context, call *InferCall) (*inferD
 	if err != nil {
 		return nil, err
 	}
-	saltLine, err := self.salts.DirectSaltLine(ctx, call.Request.RunId)
+	saltLine, saltedRequest, err := self.salts.SaltRequest(call.Request)
 	if err != nil {
 		return nil, newInferError(InferErrorCapacity, "no cache salt for the call: %s", err)
 	}
+	// the call as the half writes it: the salt, which it writes first, apart from the system text
+	saltedCall := *call
+	saltedCall.Request = saltedRequest
 	callerValue := make([]byte, inferDirectRandomByteCount)
 	requestIdBytes := make([]byte, inferDirectRandomByteCount)
 	if _, err := io.ReadFull(self.random, callerValue); err != nil {
@@ -347,7 +357,7 @@ func (self *InferDirectPath) plan(ctx context.Context, call *InferCall) (*inferD
 		return nil, newInferError(InferErrorEngineFailed, "no request id: %s", err)
 	}
 	request, err := half.BuildRequest(&InferProviderRequestArgs{
-		Call:            call,
+		Call:            &saltedCall,
 		ProviderModelId: policyModel.ProviderModelId,
 		EffortParameter: effortParameter,
 		ZeroRetention:   policyModel.ZeroRetention,
@@ -457,10 +467,16 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 			checkedUsage = true
 		}
 	}
+	charge := self.keep(ctx, call, plan, result, usage, startedAt)
 	if usage != nil {
-		emit(&InferEvent{Kind: InferEventUsage, Usage: usage})
+		shown := *usage
+		if charge != nil && charge.Usage != nil {
+			shown.ChargeNanoUsd = charge.Usage.ChargeNanoUsd
+			shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd
+			shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
+		}
+		emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
 	}
-	self.keep(ctx, call, plan, result, usage, startedAt)
 	switch {
 	case result.bounded:
 		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s from its nonce", self.settings.DirectCallMaxDuration)
@@ -524,10 +540,11 @@ func (self *InferDirectPath) report(ctx context.Context, call *InferCall, plan *
 	self.reporter.ReportReceipt(ctx, report)
 }
 
-// Hands the call's settlement material to the keeper, where one is registered.
-func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *inferDirectPlan, result *inferDirectResult, usage *InferUsage, startedAt time.Time) {
+// Hands the call's settlement material to the keeper, where one is registered: the charge of the broker's first answer
+// within DirectSettleAnswerWait, nil for none.
+func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *inferDirectPlan, result *inferDirectResult, usage *InferUsage, startedAt time.Time) *InferDirectCharge {
 	if self.settlement == nil {
-		return
+		return nil
 	}
 	directCall := &InferDirectCall{
 		Name:            call.Name,
@@ -550,7 +567,7 @@ func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *in
 		copied := *usage
 		directCall.Usage = &copied
 	}
-	self.settlement.Keep(ctx, directCall)
+	return self.settlement.Keep(ctx, directCall)
 }
 
 // A model_refused rule beside the router's: the run's earlier receipt for the model failed the device's check.
@@ -584,7 +601,7 @@ func init() {
 	registerInferRemotePath(InferCatalogKindDirect, newSidecarInferDirectPath)
 }
 
-// The direct path over sidecar's compute service client, remote catalog, policy gate and cache secret, each looked up at
+// The direct path over sidecar's compute service client, remote catalog, policy gate and run salts, each looked up at
 // use; its egress FETCH-M13-01's, the Sidecar's SidecarEgress on auto.
 func newSidecarInferDirectPath(sidecar *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 	args := &InferDirectPathArgs{
@@ -651,22 +668,18 @@ func (self *inferSidecarDirectGate) RemoteWork(ctx context.Context, operation Co
 	return gate.RemoteWork(ctx, operation)
 }
 
-// The salts over a Sidecar's InferCacheSecret.
+// The salts over a Sidecar's InferRunSalts.
 type inferSidecarDirectSalts struct {
 	sidecar *Sidecar
 }
 
 // See InferDirectSalts.
-func (self *inferSidecarDirectSalts) DirectSaltLine(ctx context.Context, scopeId *Id) (string, error) {
-	secret, err := self.sidecar.InferCacheSecret()
+func (self *inferSidecarDirectSalts) SaltRequest(request *InferRequest) (string, *InferRequest, error) {
+	salts, err := self.sidecar.InferRunSalts()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	key, err := secret.Secret(ctx)
-	if err != nil {
-		return "", err
-	}
-	return key.DirectSaltLine(scopeId)
+	return salts.SaltRequest(request)
 }
 
 // The broker's refusal as the call's error (§6.6's errors): its code and reason, and its retry time where it gave one.

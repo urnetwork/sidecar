@@ -122,6 +122,7 @@ func harnessEventFold(last *HarnessEvent, next *HarnessEvent) *HarnessEvent {
 		Type:         nextNested.Type,
 		ContentIndex: nextNested.ContentIndex,
 		Delta:        lastNested.Delta + nextNested.Delta,
+		workPayload:  lastNested.workPayload || nextNested.workPayload,
 	})
 	folded.Agent = next.Agent
 	folded.Seq = next.Seq

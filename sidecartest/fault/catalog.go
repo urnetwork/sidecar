@@ -29,10 +29,10 @@ import (
 //go:embed catalog.yml
 var catalogYaml []byte
 
-// §22.8's counts: FS-1 to FS-149 and FI-1 to FI-35, numbered without gaps. Each is a fact of the design's table,
+// §22.8's counts: FS-1 to FS-150 and FI-1 to FI-35, numbered without gaps. Each is a fact of the design's table,
 // as a format's version is, which only a change to §22.8 moves, so neither is a setting.
 const (
-	catalogRowCount       = 149
+	catalogRowCount       = 150
 	catalogInvariantCount = 35
 )
 
@@ -108,7 +108,10 @@ type Case struct {
 	Open string `yaml:"open"`
 	// A T3 clause whose time a wrapper translates (plan-TEST-clock-seam #2).
 	StoreClock bool `yaml:"store_clock"`
-	Row        *Row `yaml:"-"`
+	// The question whose answer sets the gates, where the design does not name the row at them yet. Empty for every
+	// other case, whose gates are the design's.
+	Question string `yaml:"question"`
+	Row      *Row   `yaml:"-"`
 }
 
 // The row and case, as a gate report names it: FS-19 or FS-19's config-read.
@@ -342,6 +345,10 @@ func (self *Case) fieldErrors() []error {
 	}
 	if self.Open != "" && !slices.Contains(catalogOpens, self.Open) {
 		findings = append(findings, fmt.Errorf("%s waits on %q", owner, self.Open))
+	}
+	// a question's file name is spelled as a case name is
+	if !catalogCaseNamePattern.MatchString(self.Question) {
+		findings = append(findings, fmt.Errorf("%s: %q is no question's name", owner, self.Question))
 	}
 	return findings
 }

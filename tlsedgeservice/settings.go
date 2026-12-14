@@ -137,6 +137,25 @@ type TlsEdgeSettings struct {
 	RecordWriteTimeout time.Duration
 	// urnetwork_tlsedge_setup_seconds's bucket bounds, in seconds, rising.
 	SetupSecondsBuckets []float64
+
+	// The charge binds' (§13.7; owner decisions 812 and 813).
+
+	// The most bytes a TlsChargeBind may take, refused before it is decoded: 9 KiB, a grant at its format's
+	// 8 KiB (a pair-signed grant, about 5.7 KB) and the connection id with room to spare. More than
+	// ChargeGrant.MaxByteCount, or no grant fits.
+	ChargeBindMaxByteCount int
+	// How often api's chg- keys are read again through TlsEdgeDeps.ChargeKeys, oauth-jwks-chg.json in the
+	// block's secret_files (tls-signin-plan-chg-keys-at-tlsedge): 10 min.
+	ChargeKeysReloadInterval time.Duration
+	// How often the {tcr_} mark of every grant bound here is read again, which catches a revocation whose key
+	// event was lost: 60 s, as the kills' reload (§13.9).
+	ChargeRevokedRecheckInterval time.Duration
+	// The wait before a failed {tcr_} read is tried again, so a revocation whose first read failed still lands
+	// within §13.6's 5 s, and the first wait after a failed key load, which backs off from it to
+	// ChargeKeysReloadInterval: 1 s.
+	ChargeRetryDelay time.Duration
+	// The grant's format limits, the root's, which api's minting reads too (one default, QD-702).
+	ChargeGrant *sidecar.TlsChargeGrantSettings
 }
 
 // The design's numbers. Root and Blocks stay unset, so these alone do not pass Validate.
@@ -180,6 +199,12 @@ func DefaultTlsEdgeSettings() *TlsEdgeSettings {
 		RecordQueueCount:          64 * 1024,
 		RecordWriteTimeout:        10 * time.Second,
 		SetupSecondsBuckets:       []float64{0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 1.5, 2.5, 5, 10, 15},
+
+		ChargeBindMaxByteCount:       9 * 1024,
+		ChargeKeysReloadInterval:     10 * time.Minute,
+		ChargeRevokedRecheckInterval: 60 * time.Second,
+		ChargeRetryDelay:             1 * time.Second,
+		ChargeGrant:                  sidecar.DefaultTlsChargeGrantSettings(),
 	}
 }
 
@@ -325,10 +350,21 @@ func (self *TlsEdgeSettings) Validate() error {
 		"RecordBatchCount":          int64(self.RecordBatchCount),
 		"RecordQueueCount":          int64(self.RecordQueueCount),
 		"RecordWriteTimeout":        int64(self.RecordWriteTimeout),
+
+		"ChargeBindMaxByteCount":       int64(self.ChargeBindMaxByteCount),
+		"ChargeKeysReloadInterval":     int64(self.ChargeKeysReloadInterval),
+		"ChargeRevokedRecheckInterval": int64(self.ChargeRevokedRecheckInterval),
+		"ChargeRetryDelay":             int64(self.ChargeRetryDelay),
 	} {
 		if value <= 0 {
 			return fmt.Errorf("%w: %s is not positive", ErrTlsEdgeSettingsRefused, name)
 		}
+	}
+	if self.ChargeGrant == nil || self.ChargeGrant.Validate() != nil {
+		return fmt.Errorf("%w: ChargeGrant is missing or out of bounds", ErrTlsEdgeSettingsRefused)
+	}
+	if self.ChargeBindMaxByteCount <= self.ChargeGrant.MaxByteCount {
+		return fmt.Errorf("%w: ChargeBindMaxByteCount holds no grant at its format's size", ErrTlsEdgeSettingsRefused)
 	}
 	if DefaultTlsEdgeSettings().VisitorKeyTtl < self.VisitorKeyTtl {
 		return fmt.Errorf("%w: VisitorKeyTtl is past the 25 h no {vhk} key outlives", ErrTlsEdgeSettingsRefused)

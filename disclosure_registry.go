@@ -6,19 +6,21 @@
 //
 //	ids      one per service and provider (Q-INFER-7: per provider), family:slug in §2.8's families, search,
 //	         inference, enclave and connect taking any slug of lowercase ASCII letters, digits and inner hyphens
-//	         within IdSlugMaxByteCount, and listeners, approvals and support their one id each (listeners:publish,
-//	         approvals:auto, support:urnetwork); anything else is refused. §5.4's id list omits approvals:auto and
-//	         inference:local, which §2.8 names, so the registry takes every family §2.8 names
+//	         within IdSlugMaxByteCount. Listeners, approvals and support each have one id (listeners:publish,
+//	         approvals:auto, support:urnetwork), and harness has the six attached harnesses' binary names (§7.12).
+//	         §5.4's id list omits approvals:auto and inference:local, which §2.8 names, so the registry takes every
+//	         family §2.8 names
 //	text     the newest verified policy's disclosures line alone (§5.4, D-ATTEST-7), read through ComputeDisclosureSource,
 //	         which ATTEST's ComputePolicyStore satisfies: no event, tool result, model, remote Harness or server answer
 //	         can put text here. With no verified policy every read answers ErrComputeDisclosurePolicyUnavailable and
 //	         nothing renders
 //	taken    an entry whose id is §2.8's, whose English text comes first with a one-line summary and no empty item, and
 //	         which holds none of the design's form placeholders (<provider>, <inside>, <cloud>, <account>, <label>,
-//	         <service>, <revocation>, <retention>), so an unfilled form never shows; a translation that fails the same
-//	         rules is dropped and its locale falls back to English. ATTEST's parse refuses most of this already; the
-//	         registry holds it again
-//	asks     search, enclave, connect, listeners:publish, approvals:auto and support:urnetwork ask before use;
+//	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>), so an unfilled form never
+//	         shows; a translation that fails the same rules is dropped and its locale falls back to English. ATTEST's
+//	         parse refuses most of this already; the registry holds it again
+//	asks     search, enclave, connect, listeners:publish, approvals:auto, support:urnetwork and harness ask before use.
+//	         Harness asks for the person's acknowledgment for that binary on that network and has label none.
 //	         inference:<p> asks only where the policy labels p none (its direct line), so inference:local and TEE
 //	         providers never ask, and SayGM's -tee names ask under its none label (Q-PROV-8). A provider the policy names
 //	         nowhere asks, the closed side, though no model of it is usable
@@ -59,13 +61,16 @@ const (
 	ComputeDisclosureFamilyApprovals ComputeDisclosureFamily = "approvals"
 	// The support conversation, support:urnetwork (§28.13).
 	ComputeDisclosureFamilySupport ComputeDisclosureFamily = "support"
+	// Runs sent to an attached session, harness:<binary> (§7.12).
+	ComputeDisclosureFamilyHarness ComputeDisclosureFamily = "harness"
 )
 
-// The one slug of each family §2.8 names a single id of; the other families take any slug.
-var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily]string{
-	ComputeDisclosureFamilyListeners: "publish",
-	ComputeDisclosureFamilyApprovals: "auto",
-	ComputeDisclosureFamilySupport:   "urnetwork",
+// The slugs §2.8 names for each family with a fixed set of ids.
+var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
+	ComputeDisclosureFamilyListeners: {"publish"},
+	ComputeDisclosureFamilyApprovals: {"auto"},
+	ComputeDisclosureFamilySupport:   {"urnetwork"},
+	ComputeDisclosureFamilyHarness:   {"claude", "codex", "grok", "agy", "gemini", "copilot"},
 }
 
 // The families that take any slug.
@@ -79,10 +84,11 @@ var computeDisclosureOpenFamilies = []ComputeDisclosureFamily{
 // The local engine's id, which never asks (§2.8's table, CO-9).
 const ComputeDisclosureIdLocal = "inference:local"
 
-// The design's form placeholders (§2.8's enclave and cloud forms, §25.12's connect form, §28.13's retention): a text
+// The design's form placeholders (§2.8's enclave, cloud and harness forms, §25.12's connect form, §28.13's retention): a text
 // still holding one is an unfilled form, which no surface shows.
 var computeDisclosureFormPlaceholders = []string{
 	"<provider>", "<inside>", "<cloud>", "<account>", "<label>", "<service>", "<revocation>", "<retention>",
+	"<binary>", "<harness>", "<vendor>", "<readers>",
 }
 
 // The refusals' codes, as surfaces and the sdk name them.
@@ -129,7 +135,7 @@ func ParseComputeDisclosureId(text string, settings *ComputeDisclosureSettings) 
 		return ComputeDisclosureId{}, fmt.Errorf("%w: no colon", ErrComputeDisclosureIdInvalid)
 	}
 	id := ComputeDisclosureId{Family: ComputeDisclosureFamily(family), Slug: slug}
-	fixed, fixedFamily := computeDisclosureFixedSlugs[id.Family]
+	fixedSlugs, fixedFamily := computeDisclosureFixedSlugs[id.Family]
 	if !fixedFamily && !slices.Contains(computeDisclosureOpenFamilies, id.Family) {
 		return ComputeDisclosureId{}, fmt.Errorf("%w: a family §2.8 does not name", ErrComputeDisclosureIdInvalid)
 	}
@@ -146,8 +152,8 @@ func ParseComputeDisclosureId(text string, settings *ComputeDisclosureSettings) 
 			return ComputeDisclosureId{}, fmt.Errorf("%w: a slug of other than lowercase letters, digits and inner hyphens", ErrComputeDisclosureIdInvalid)
 		}
 	}
-	if fixedFamily && slug != fixed {
-		return ComputeDisclosureId{}, fmt.Errorf("%w: §2.8 names one id of the %s family", ErrComputeDisclosureIdInvalid, family)
+	if fixedFamily && !slices.Contains(fixedSlugs, slug) {
+		return ComputeDisclosureId{}, fmt.Errorf("%w: a slug outside §2.8's ids of the %s family", ErrComputeDisclosureIdInvalid, family)
 	}
 	return id, nil
 }
@@ -163,7 +169,7 @@ var _ ComputeDisclosureSource = (*ComputePolicyStore)(nil)
 // The registry's view of one id in the newest verified policy: the entry as the policy carries it (its version, raised
 // only when a fact changes; its revision, raised at any other change of its words; its grace in days and the instant
 // the version took effect; per locale the summary and the lists), the policy's version, whether it asks, and the
-// provider's label for an inference: or enclave: id. Not changed once built.
+// label for an inference:, enclave: or harness: id. Not changed once built.
 type ComputeDisclosure struct {
 	Id ComputeDisclosureId
 	// Shared with the policy, which no reader changes.
@@ -173,7 +179,7 @@ type ComputeDisclosure struct {
 	// Whether it waits for an acknowledgment before use (the file header's asks row).
 	Asks bool
 	// An inference: id's provider's label (local for inference:local, none for a direct provider, a TEE provider's
-	// own), an enclave: id's provider's; empty for any other id, or a provider the policy does not name.
+	// own), an enclave: id's provider's, or none for a harness: id. Empty for other ids or an unnamed provider.
 	Label ComputeLabel
 
 	// the locales the registry takes, English first
@@ -258,7 +264,7 @@ func computeDisclosureLocaleTag(locale string, settings *ComputeDisclosureSettin
 	return tag
 }
 
-// Whether id asks before use in policy, and the label of its provider (the file header's asks row).
+// Whether id asks before use in policy, and its label (the file header's asks row).
 func computeDisclosureAsks(id ComputeDisclosureId, policy *ComputePolicy) (bool, ComputeLabel) {
 	switch id.Family {
 	case ComputeDisclosureFamilyInference:
@@ -279,6 +285,8 @@ func computeDisclosureAsks(id ComputeDisclosureId, policy *ComputePolicy) (bool,
 			return true, provider.Label
 		}
 		return true, ""
+	case ComputeDisclosureFamilyHarness:
+		return true, ComputeLabelNone
 	}
 	return true, ""
 }

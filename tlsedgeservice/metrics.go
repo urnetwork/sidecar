@@ -83,6 +83,39 @@ const (
 	tlsRecordFlushResultFailed  = "failed"
 )
 
+// How a charge bind was answered, urnetwork_tlsedge_charge_binds_total's status: TlsChargeBindStatus's six, an
+// Error for a store that did not answer, and a body refused unread for its size, which answers bad_grant.
+const (
+	tlsChargeBindStatusBound         = "bound"
+	tlsChargeBindStatusBadGrant      = "bad_grant"
+	tlsChargeBindStatusOtherEndpoint = "other_endpoint"
+	tlsChargeBindStatusOutsidePrefix = "outside_prefix"
+	tlsChargeBindStatusRevoked       = "revoked"
+	tlsChargeBindStatusBalanceEmpty  = "balance_empty"
+	tlsChargeBindStatusUnavailable   = "unavailable"
+	tlsChargeBindStatusOversized     = "oversized"
+)
+
+// Why a binding ended before its connection did, urnetwork_tlsedge_charge_ends_total's cause, and what that did
+// to the connection, its action: under ask a fallback to the listening network's lease, under required a reset
+// with RST_QUOTA (§13.6).
+const (
+	tlsChargeEndCauseBalance   = "balance"
+	tlsChargeEndCauseRevoked   = "revoked"
+	tlsChargeEndCauseExpired   = "expired"
+	tlsChargeEndActionFallback = "fallback"
+	tlsChargeEndActionReset    = "reset"
+)
+
+// How a read of api's chg- keys, and of a grant's {tcr_} mark, went.
+const (
+	tlsChargeKeyLoadResultLoaded  = "loaded"
+	tlsChargeKeyLoadResultFailed  = "failed"
+	tlsChargeMarkReadResultSet    = "set"
+	tlsChargeMarkReadResultAbsent = "absent"
+	tlsChargeMarkReadResultFailed = "failed"
+)
+
 // The engine's counters.
 type tlsEdgeMetrics struct {
 	// Connections, by how each ended.
@@ -110,6 +143,14 @@ type tlsEdgeMetrics struct {
 	negativeEvictions sidecar.MetricsCounter
 	// Accepts that failed and were retried.
 	acceptFailures sidecar.MetricsCounter
+	// Charge binds, by how each was answered.
+	chargeBinds sidecar.MetricsCounter
+	// Bindings that ended before their connection, by cause and by what that did to the connection.
+	chargeEnds sidecar.MetricsCounter
+	// Reads of api's chg- keys, by result.
+	chargeKeyLoads sidecar.MetricsCounter
+	// Reads of a bound grant's {tcr_} mark, by result.
+	chargeMarkReads sidecar.MetricsCounter
 }
 
 // Declares the families. Two engines in one process share them, as Metrics allows.
@@ -128,5 +169,9 @@ func newTlsEdgeMetrics(metrics sidecar.Metrics, settings *TlsEdgeSettings) *tlsE
 		killLoads:           metrics.Counter("urnetwork_tlsedge_kill_loads_total", "Reads of the kill switch's rows and keys, by result.", "result"),
 		negativeEvictions:   metrics.Counter("urnetwork_tlsedge_negative_cache_evictions_total", "Negative cache entries evicted before their time by the bound."),
 		acceptFailures:      metrics.Counter("urnetwork_tlsedge_accept_failures_total", "Accepts that failed and were retried."),
+		chargeBinds:         metrics.Counter("urnetwork_tlsedge_charge_binds_total", "Charge binds, by how each was answered.", "status"),
+		chargeEnds:          metrics.Counter("urnetwork_tlsedge_charge_ends_total", "Charge bindings that ended before their connection, by cause and by what that did to the connection.", "cause", "action"),
+		chargeKeyLoads:      metrics.Counter("urnetwork_tlsedge_charge_key_loads_total", "Reads of api's chg- keys, by result.", "result"),
+		chargeMarkReads:     metrics.Counter("urnetwork_tlsedge_charge_mark_reads_total", "Reads of a bound grant's revocation mark, by result.", "result"),
 	}
 }

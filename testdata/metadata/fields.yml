@@ -69,8 +69,8 @@ roots:
   SignedSocketTicket: "sockets signs it, and it rides StreamOpen.ticket (§9.6)"
   # protocol/tls.proto
   TlsEdgeOpen: "tlsedge builds it from what it holds (§13.5)"
-  TlsChargeBind: "tlsedge checks a front's bind of a visitor's charge grant to a connection (§13.7; owner decision 812)"
-  TlsChargeBindResult: "tlsedge answers a bind with it (§13.7; owner decision 812)"
+  TlsChargeBind: "tlsedge decodes the front's charge bind and checks its grant (§13.7)"
+  TlsChargeBindResult: "tlsedge answers a charge bind with it (§13.7)"
   # protocol/smtp.proto
   SmtpPreamble: "smtpedge reads or answers it (§14.5)"
   SmtpPreambleResult: "smtpedge reads or answers it (§14.5)"
@@ -244,6 +244,7 @@ sealed_messages:
   WindowDelegation: "C13 seals it into StoredContract, in every mode (§2.8's connect-1, §8.10, §17.9)"
   ShareCert: "rides sealed in a WindowDelegation (§17.9)"
   EvsImport: "a Signed EvsImport rides as bytes in EvsSealedMetadata.signed_import, inside a push's sealed metadata (§11.6, §11.11)"
+  EvsStoreObjectsReply: "a local store's own GET /evs/v1/store/objects, which only a holder's keyless storage service answers, on the person's own device and end to end over evs/store, and no hosted store serves (§11.12's store row, §11.13.1; owner decision 816)"
   AuthKeyBundle: "client-only: a pre-approved auth key's #<bundle>, never sent, logged or passed to MCP, and no request has a field for it (§7.8, D-TEAM-22)"
   TlsLinkToken: "a link audience's token, between a guest and the publishing device's front alone, in a URL and a cookie inside TLS, which tlsedge carries as records it cannot read (QD-134, X1)"
   TlsEdgeLogin: "a members-device login's statement, from a member's app or extension through the visitor's browser to the publishing device's front alone, posted inside TLS, which tlsedge carries as records it cannot read (§13.7, X1)"
@@ -252,17 +253,29 @@ sealed_messages:
   ComputePolicyTicketFile: "URnetwork's own signed freshness ticket, the same bytes for every device and naming none, which ur.io serves as a static file at compute/policy/v1/tickets/<day>.bin and only devices decode; the ticket host's release step reads only its own batch's times (DESIGN-COMPUTE §5.4; compute-plan-ticket-distribution, QD-1379; ATTEST-M12-01, ATTEST-M12-02)"
   ComputePolicyTicket: "inside ComputePolicyTicketFile, URnetwork's own signed file naming no user, network or device (DESIGN-COMPUTE §5.4)"
   ComputePolicyTicketBatch: "inside ComputePolicyTicket (DESIGN-COMPUTE §5.4)"
+  # protocol/enclave.proto (ENC-M14-01): what only devices and an enclave's incarnation decode; the broker's create and
+  # view are testdata/enclave/metadata_rows.yml's roots
+  EnclaveBootstrap: "B, carried as bytes in EnclaveCreateRequest.bootstrap and to the VM, compute-5's bootstrap in transit, which the broker hashes and relays and decodes none of; only the device that made it and the incarnation read it (DESIGN-COMPUTE §11.7)"
+  EnclaveEvidenceAnswer: "step 5's answer, relayed as bytes through the broker's evidence route, compute-5's evidence bytes in transit, and inside EVIDENCE peer to peer over a Required overlay session; only devices decode it (DESIGN-COMPUTE §11.7, §11.10)"
+  EnclavePublicKeys: "inside EnclaveEvidenceAnswer (DESIGN-COMPUTE §11.7)"
+  EnclaveSetupStatement: "the body of a Signed inside EnclaveEvidenceAnswer, which only devices verify (DESIGN-COMPUTE §11.7, D-ENC-9)"
+  EnclaveProvisionBundle: "the plaintext of the bundle sealed to the incarnation's provisioning key, which the broker relays as compute-5's sealed provisioning bundle and no server opens (DESIGN-COMPUTE §11.7, IC-3)"
+  EnclaveEvidenceRequest: "EVIDENCE, peer to peer over a Required overlay session between a member's device and an enclave's incarnation, so only sizes and timing show (Appendix D's §6.6 row)"
+  EnclaveEvidenceResult: "EVIDENCE_RESULT, as EnclaveEvidenceRequest"
 
 sealed_files:
   protocol/compute_disclosure.proto: "a statement inside the ACL document's compute block, or a network's block-alone record, in the config head, which evs seals as any file of the config repo; it stays out of the projection and its rows (DESIGN-COMPUTE §2.8, §16.4, Q-CTRUST-2; CTRUST-M12-02)"
   protocol/directory.proto: "plaintext inside the directory's sealed files and entries (§16.11)"
   protocol/dns.proto: "peer to peer over a Required session on a data-class contract, so only sizes and timing show (§12.9.1, §17.7.1; connect-1, connect-2)"
   protocol/evsindex.proto: "plaintext inside index files, which evs seals as any file (§11.14)"
+  protocol/exit_addresses.proto: "peer to peer over a Required session on a data-class contract, a device asking the exit its egress window reached, so only sizes and timing show (DESIGN-COMPUTE §22.4, QD-1467; connect-1, connect-2)"
   protocol/harness.proto: "peer to peer in a session of the bundled SSH, over a Required overlay connection between a member's sidecar and its enclave, so only sizes and timing show (DESIGN-COMPUTE §7.10, §12.5, IC-2; HARN-M14-01)"
   protocol/listeners.proto: "a device's list as JSON inside its versionless s/<sidecar_id> in the network's listeners repo, which evs seals as any file, and the live ask peer to peer over a Required session on the control class, so only sizes and timing show (DESIGN-COMPUTE §26.6, §26.8, §26.11; LSTN-M13-01)"
   protocol/mail.proto: "only MailIngress and MailHint pass through a server, and the rest is sealed under §11 (§15.5, §15.7, §15.8)"
+  protocol/program.proto: "program records are sealed in the member's vault and generic device actions never take a server path (DESIGN-COMPUTE §29.13, QD-1516, QD-1675)"
   protocol/record.proto: "each RecordEntry is a sealed file in its writer's stream (§16.8); the roots above are what a gate reads"
   protocol/search.proto: "peer to peer over a Required session, so only sizes show (§11.14, connect-5)"
+  protocol/storage.proto: "what only devices and a holder's keyless storage service read, on the person's own device or cloud account: a local store's status, an export's manifest among the person's own files, a held store's migrate/ record, and §9.9's stream header, end to end over evs/store; no hosted store serves or keeps one (§11.13.1; owner decisions 816, 817)"
 
 fields:
   # protocol/envelope.proto
@@ -302,6 +315,7 @@ fields:
   SocketTicket.grant_expire_time_millis: sock-2
   SocketTicket.name_token: sock-2
   SocketTicket.dialer_sidecar_id: sock-2
+  SocketTicket.direct_only: sock-2
   SignedSocketTicket.key_id: sock-2
   SignedSocketTicket.ticket: sock-2
   SignedSocketTicket.signature: sock-2
@@ -467,6 +481,7 @@ fields:
   EvsMoved.chain: evs-29
   EvsMoved.migration_id: evs-29
   EvsMoved.source_genesis_sha256: evs-29
+  EvsMoved.auth: evs-29
   EvsDropHistory.drop_id: evs-12
   EvsDropHistory.action: evs-12
   EvsDropHistory.cancels_drop_id: evs-12
@@ -543,6 +558,7 @@ fields:
   Signed.signature: api-7
   Signed.webauthn: api-7
   Signed.type: api-7
+  Signed.public_key: api-7
   WebAuthnEvidence.authenticator_data: api-7
   WebAuthnEvidence.client_data_json: api-7
   WebAuthnEvidence.key_id: api-7
@@ -775,12 +791,14 @@ unset:
   CanonicalAction.service_call: "DESIGN-COMPUTE §25.10: kind 26's, which no URnetwork server sees"
   CanonicalAction.auto: "DESIGN-COMPUTE §27.9: kinds 23 to 26's, which reach no server path"
   CanonicalAction.support: "DESIGN-COMPUTE §28.8: kind 27's, which reaches no server path"
+  CanonicalAction.device_action: "DESIGN-COMPUTE §29.10 and §29.11 (QD-1675): kinds 28 and 29, which reach no server path"
   EnclaveFields.name: "DESIGN-COMPUTE §16.3: empty on kind 19, the one kind whose enclave a server sees, its name riding sealed in field 38"
   # A version-2 decision is kind 25's and a version-3 decision channel 4's, and neither reaches a server gate, since
   # kinds 23 to 26 have none (DESIGN-COMPUTE §23.9, §27.9).
   ApprovalDecision.selected: "DESIGN-COMPUTE §23.9: version 2's, kind 25's alone, which no server gate takes"
   ApprovalDecision.auto: "DESIGN-COMPUTE §27.9: version 3's, channel 4's alone, which no server gate takes"
   ApprovalDecision.auto_verdict: "DESIGN-COMPUTE §27.9: version 3's, channel 4's alone, which no server gate takes"
+  ApprovalDecision.basis: "DESIGN-COMPUTE §29.10 (QD-1520): version 4's, channel 5's alone, which no server gate takes"
 
 open:
   EvsUploadReceipt.key_id: {row: evs-4, question: protos-services-metadata-rows.md, until: M2}
@@ -886,6 +904,7 @@ values:
   "URnetwork's ACME accounts": cert-2
 
 not_keys:
+  "urnetwork/evs-merge-activation-witnesses/v1<>": "the hash domain for a merge activation's signed ref witness inventory (§11.13.1)"
   "http/1.1": "an ALPN id, the second a route probe's hello offers, which the lb's http branch selects (§13.4)"
   "tls/<>/<>": "a tls/<port>/<host> socket name (§9.4), what tlsedge's name map resolves a visitor's SNI to for Find (§13.5): no stored key"
   "tls/": "the first segment of a tls/<port>/<host> socket name (§9.4), which a sockets store matches in a client's set to say whether it still holds an edge name (DESIGN-DETAILS 13.2.3's step 9): no stored key"

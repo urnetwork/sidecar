@@ -217,3 +217,74 @@ func TestSidecarModelsKeyBeforeAFollower(t *testing.T) {
 		t.Fatalf("a write through MCP: %v", err)
 	}
 }
+
+// mcp_mail (QD-1658): absent reads on, the default; true and false read as written and round trip through the written
+// form; a value of another type is refused, and a write changes it alone; a change from ur models set or an app's
+// SetSettings takes it, and the settings show it as the daemon acts on it, off where the key does not read.
+func TestModelsKeyMcpMail(t *testing.T) {
+	settings, infer := DefaultModelsKeySettings(), DefaultInferSettings()
+	absent, _, err := ParseHarnessModelsKey(json.RawMessage(`{"tee_only": false}`), true, settings, infer)
+	if err != nil || absent.McpMail != nil || !absent.McpMailOn() || !(&HarnessModelsKey{}).McpMailOn() {
+		t.Fatalf("absent: %+v, %v", absent, err)
+	}
+	for _, c := range []struct {
+		raw string
+		on  bool
+	}{{raw: `{"mcp_mail": true}`, on: true}, {raw: `{"mcp_mail": false}`, on: false}} {
+		key, _, err := ParseHarnessModelsKey(json.RawMessage(c.raw), true, settings, infer)
+		if err != nil || key.McpMail == nil || key.McpMailOn() != c.on {
+			t.Fatalf("%s: %+v, %v", c.raw, key, err)
+		}
+		again, _, err := ParseHarnessModelsKey(harnessModelsKeyJson(key), true, settings, infer)
+		if err != nil || again.McpMail == nil || *again.McpMail != c.on {
+			t.Fatalf("%s: the written form reads %+v, %v", c.raw, again, err)
+		}
+		clone := key.Clone()
+		*clone.McpMail = !c.on
+		if *key.McpMail != c.on {
+			t.Fatal("a clone shares the switch")
+		}
+	}
+	for _, raw := range []string{`{"mcp_mail": "off"}`, `{"mcp_mail": null}`, `{"mcp_mail": 0}`} {
+		if _, _, err := ParseHarnessModelsKey(json.RawMessage(raw), false, settings, infer); !errors.Is(err, ErrModelsKeyInvalid) {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+
+	off, on := false, true
+	was := &HarnessModelsKey{TeeOnly: true}
+	now := was.Clone()
+	now.McpMail = &off
+	got := []string{}
+	for _, edit := range harnessModelsKeyEdits(was, now) {
+		got = append(got, strings.Join(edit.Path, ".")+"="+string(edit.Value))
+	}
+	if strings.Join(got, ",") != "models.mcp_mail=false" {
+		t.Fatalf("turning it off edits %v", got)
+	}
+	back := now.Clone()
+	back.McpMail = nil
+	if edits := harnessModelsKeyEdits(now, back); len(edits) != 1 || edits[0].Value != nil {
+		t.Fatalf("taking it out edits %+v", edits)
+	}
+	if len(harnessModelsKeyEdits(now, now.Clone())) != 0 {
+		t.Fatal("an unchanged switch makes edits")
+	}
+
+	key := &HarnessModelsKey{}
+	if err := (&InferModelsChange{McpMail: &off}).Apply(key); err != nil || key.McpMailOn() {
+		t.Fatalf("a change to off: %+v, %v", key, err)
+	}
+	if (&InferModelsChange{McpMail: &on}).Empty() {
+		t.Fatal("a change naming mcp_mail reads empty")
+	}
+	if shown := InferModelsSettingsOf(key, nil); shown.McpMail {
+		t.Fatalf("off shows %+v", shown)
+	}
+	if shown := InferModelsSettingsOf(&HarnessModelsKey{}, &HarnessModelsKeyRead{Unreadable: true}); shown.McpMail {
+		t.Fatal("an unreadable key shows mail on")
+	}
+	if shown := InferModelsSettingsOf(&HarnessModelsKey{}, &HarnessModelsKeyRead{}); !shown.McpMail {
+		t.Fatal("the defaults show mail off")
+	}
+}

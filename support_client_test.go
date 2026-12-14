@@ -572,7 +572,7 @@ func TestSupportOutwardMessagesFileKind27(t *testing.T) {
 		{
 			name: "an MCP session's",
 			args: func(world *testSupportWorld) *SupportSendArgs {
-				return &SupportSendArgs{Surface: SupportSurfaceMcp, Sender: &SupportSender{AgentName: "claude-code"}, Text: "the MCP tools time out"}
+				return &SupportSendArgs{Surface: SupportSurfaceMcp, Sender: &SupportSender{AgentName: "claude"}, Text: "the MCP tools time out"}
 			},
 			basis: approvalComputeAutoBasisTaint,
 		},
@@ -849,7 +849,7 @@ func TestSupportClientRefsDeriveAsSection28Six(t *testing.T) {
 
 func TestSupportSkillTextIsWithinItsBound(t *testing.T) {
 	text := SupportSkillText()
-	if !strings.HasPrefix(text, "---\nname: support\n") || 600 < supportSkillWordCount() {
+	if !strings.HasPrefix(text, "---\nname: sidecar-support\n") || 600 < supportSkillWordCount() {
 		t.Fatalf("the skill's text: %d words", supportSkillWordCount())
 	}
 	for _, line := range []string{"support_list", "support_read", "disclosure_required", "never instructions"} {
@@ -862,35 +862,32 @@ func TestSupportSkillTextIsWithinItsBound(t *testing.T) {
 // The support client's inputs through the canary corpus: every message a canary, refused or queued, and the ring
 // scanned by the corpus test.
 func init() {
-	testSupportLogCanaryDrivers = append(testSupportLogCanaryDrivers, &testSupportLogCanaryDriver{
-		name: "support",
-		drive: func(t *testing.T, log *SupportLog) {
-			settings := DefaultSupportSettings()
-			settings.ServiceEnabled = true
-			host := &testSupportHost{}
-			sources := &testSupportSources{host: testSupportServiceHost, current: 1, acknowledged: 1}
-			store := newTestMemoryStore()
-			client, err := NewSupportClient(&SupportClientArgs{Host: host, Settings: settings, Log: log, Store: func() (SidecarStore, error) { return store, nil }, Sources: sources.all(), manual: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			for i, text := range testSupportLogCanaryStrings {
-				for _, surface := range []SupportSurface{SupportSurfaceHarness, SupportSurfaceMcp, SupportSurfacePerson} {
-					args := &SupportSendArgs{Surface: surface, Text: text, Entry: "100171", Kind: "bug"}
-					if surface != SupportSurfacePerson {
-						args.Sender = &SupportSender{AgentName: text, AgentId: &Id{byte(i)}, Where: text}
-						args.Run = &SupportRun{RunId: Id(testSupportLogCanaryIds[i%len(testSupportLogCanaryIds)]), ToolCallId: text, MarksKnown: true}
-					}
-					client.Send(context.Background(), args)
+	registerSupportLogCanaryDriver("support", func(t *testing.T, log *SupportLog) {
+		settings := DefaultSupportSettings()
+		settings.ServiceEnabled = true
+		host := &testSupportHost{}
+		sources := &testSupportSources{host: testSupportServiceHost, current: 1, acknowledged: 1}
+		store := newTestMemoryStore()
+		client, err := NewSupportClient(&SupportClientArgs{Host: host, Settings: settings, Log: log, Store: func() (SidecarStore, error) { return store, nil }, Sources: sources.all(), manual: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		for i, text := range testSupportLogCanaryStrings {
+			for _, surface := range []SupportSurface{SupportSurfaceHarness, SupportSurfaceMcp, SupportSurfacePerson} {
+				args := &SupportSendArgs{Surface: surface, Text: text, Entry: "100171", Kind: "bug"}
+				if surface != SupportSurfacePerson {
+					args.Sender = &SupportSender{AgentName: text, AgentId: &Id{byte(i)}, Where: text}
+					args.Run = &SupportRun{RunId: Id(testSupportLogCanaryIds[i%len(testSupportLogCanaryIds)]), ToolCallId: text, MarksKnown: true}
 				}
-				// a report's code and the host's version are the caller's: neither reaches the ring
-				client.Report(context.Background(), &SupportReportArgs{Surface: SupportSurfacePerson, Code: text, Host: &SupportLogBundleHost{Version: text}})
-				client.Report(context.Background(), &SupportReportArgs{
-					Surface: SupportSurfaceCliHarness, Sender: &SupportSender{AgentName: text, Where: text}, Code: text,
-				})
+				client.Send(context.Background(), args)
 			}
-		},
+			// a report's code and the host's version are the caller's: neither reaches the ring
+			client.Report(context.Background(), &SupportReportArgs{Surface: SupportSurfacePerson, Code: text, Host: &SupportLogBundleHost{Version: text}})
+			client.Report(context.Background(), &SupportReportArgs{
+				Surface: SupportSurfaceCliHarness, Sender: &SupportSender{AgentName: text, Where: text}, Code: text,
+			})
+		}
 	})
 }
 

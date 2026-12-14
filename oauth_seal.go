@@ -2,14 +2,14 @@
 
 // Secrets sealed to the devices that use them (DESIGN-COMPUTE §25.6's row, Q-CONN-15, D-CONN-13, R-CONN-12, IC-20, I-7;
 // CONN-M13-01): one mechanism for every owner-bound secret repo that holds a credential, a connection's tokens and a
-// person's own client's secret (§25.6), a calendar link's app password or ICS address (§23.6), and the member's compute
-// cache secret (§6.6, through INFER's InferCacheSealer). EVS keeps the repo only as ciphertext, read by the owner's
-// consented devices and, where a Team's audit block names kind:secret, by its audit reader; inside the repo each value
-// is sealed again, once per device that uses it, so a reader that holds the repo opens no copy it was not sealed:
+// person's own client's secret (§25.6), and a calendar link's app password or ICS address (§23.6). EVS keeps the repo
+// only as ciphertext, read by the owner's consented devices and, where a Team's audit block names kind:secret, by its
+// audit reader; inside the repo each value is sealed again, once per device that uses it, so a reader that holds the repo
+// opens no copy it was not sealed:
 //
 //	DeviceSealedSecret  {purpose, platform, entries}: what the value is, which each entry's info names (a connection's
-//	                    client id, a link's form, a draw of the cache secret); the platform it serves, desktop, ios
-//	                    or any; one entry per device that holds it
+//	                    client id, a link's form); the platform it serves, desktop, ios or any; one entry per device
+//	                    that holds it
 //	DeviceSealEntry     {sidecar_id, reader_key_sha256, reader_key_not_after_ms, sealed}: the value sealed to that
 //	                    device's newest ReaderKey, with the key's SHA-256 and not_after in the clear
 //	sealed              HPKE-XWing as DESIGN §10.5 defines it (base mode, X-Wing, HKDF-SHA256, AES-128-GCM), enc || ct
@@ -18,13 +18,15 @@
 //	aad                 the ReaderKey's SHA-256, of its xwing_public_key, so an entry relabeled to another key opens
 //	                    under none
 //
-// Who holds an entry: only a device consented for the repo's owner (AclState.ConsentedFor, §8.5's one predicate), of a
-// platform the value serves, to a ReaderKey gkm serves for it, signed by its admitted identity key and valid now
-// (§10.5's readerkey row). From M14 the member's agents' enclaves' incarnations join them, once the enclaves feature
-// makes them consented through the same predicate. So a Team's audit reader that holds the repo, a tagged sidecar and
-// a device of another platform open none. The platform is the device's own word (DeviceSealPlatformOfGoos), since
-// SidecarRow names none: the rule binds an honest device, and only a device the member already consented to can lie
-// its way to another platform's copy (a residual the area's report states).
+// Who holds an entry: every device consented for the repo's owner (AclState.ConsentedFor, §8.5's one predicate), whatever
+// its platform (QD-1659, the owner's simplification of §25.6's per-platform rule), to a ReaderKey gkm serves for it,
+// signed by its admitted identity key and valid now (§10.5's readerkey row). From M14 the member's agents' enclaves'
+// incarnations join them, once the enclaves feature makes them consented through the same predicate. So a Team's audit
+// reader that holds the repo and a tagged sidecar open none, and each device of the member holds every value, so that the
+// person's Disconnect or Replace on any of them ends every token. A device uses a value, opening it to call with it or
+// sealing it anew, only where the value serves its platform (Open, Seal): a Google desktop token on desktops and
+// enclaves, an iOS one on iPhones and iPads. The platform is the device's own word (DeviceSealPlatformOfGoos), since
+// SidecarRow names none.
 //
 // Seal writes a new value: sealed for this device and again for every device that holds an entry, each to its newest
 // ReaderKey, while the entries of devices no longer consented, or with no ReaderKey a seal may go to, are dropped, so
@@ -90,12 +92,11 @@ var (
 // only in DefaultDeviceSealSettings (QD-702).
 type DeviceSealSettings struct {
 	// How often a device's keeper syncs the member's secret repos: answers the asks it can, re-seals its own entries to
-	// its newest ReaderKey, drops what opens for no one, and asks where it holds no entry: 5 minutes, the cache
-	// secret's sync (InferSettings.CacheSecretSyncInterval), so an asker waits about one interval for a device that
-	// holds the value. Non-positive syncs only when poked.
+	// its newest ReaderKey, drops what opens for no one, and asks where it holds no entry: 5 minutes, so an asker waits
+	// about one interval for a device that holds the value. Non-positive syncs only when poked.
 	SyncInterval time.Duration
-	// The most of the member's secret repos one sync reads, in id order: 64, past the 16 connections, 8 calendar links,
-	// the cache's and the ACME key's repos a member holds at most. Non-positive reads none.
+	// The most of the member's secret repos one sync reads, in id order: 64, past the 16 connections, 8 calendar links
+	// and the ACME key's repo a member holds at most. Non-positive reads none.
 	RepoScanMaxCount int
 	// The largest record a keeper reads or writes, in bytes: 4 MiB, a record's three sealed values for 256 devices
 	// with room to spare. A larger one is left alone. Non-positive reads none.
@@ -144,8 +145,8 @@ const (
 	DeviceSealPlatformIos DeviceSealPlatform = "ios"
 	// An Android phone's app, which keeps no Google token (§25.6) but takes every value that serves any.
 	DeviceSealPlatformAndroid DeviceSealPlatform = "android"
-	// A value every device of the member uses: Microsoft's one token, a person's own client's, a calendar link's secret,
-	// the cache secret. Never a device's own word.
+	// A value every device of the member uses: Microsoft's one token, a person's own client's, a calendar link's secret.
+	// Never a device's own word.
 	DeviceSealPlatformAny DeviceSealPlatform = "any"
 )
 
@@ -598,9 +599,9 @@ func (self *DeviceSealer) openEntry(repoId Id, purpose string, entry *DeviceSeal
 // Seals value anew for repoId, as a writer of a new token or secret does (§25.6: "the device that writes a token seals
 // it for itself and for every device that has an entry"): one entry for this device, to its newest ReaderKey, and one
 // for every device that holds an entry now and is still consented for the repo's owner, each to the ReaderKey gkm
-// serves for it, checked. A holder with no such key, or no longer consented, loses its entry and asks again; one of
-// another platform never had one. The secret's Purpose and Platform must be set, and this device's platform served:
-// ErrDeviceSealPlatform otherwise. On an error the secret is unchanged.
+// serves for it, checked. A holder with no such key, or no longer consented, loses its entry and asks again. The
+// secret's Purpose and Platform must be set, and this device's platform served, since only a device that uses a value
+// writes it anew: ErrDeviceSealPlatform otherwise. On an error the secret is unchanged.
 func (self *DeviceSealedSecret) Seal(ctx context.Context, sealer *DeviceSealer, repoId Id, value []byte) error {
 	if len(value) == 0 || sealer.settings.ValueMaxByteCount < len(value) {
 		return fmt.Errorf("%w: a value of %d bytes", errDeviceSealFormat, len(value))
@@ -688,99 +689,6 @@ func (self *DeviceSealedSecret) Open(ctx context.Context, sealer *DeviceSealer, 
 	}
 	self.putEntry(resealed)
 	return value, true, nil
-}
-
-// CONN's inner seal as INFER's cache secret takes it (InferCacheSealer, §6.6): the same HPKE-XWing seal, its purpose
-// the draw's, over one device's DeviceSealer. INFER keeps its copies and asks in cache.json itself.
-type deviceSealInferSealer struct {
-	sealer *DeviceSealer
-}
-
-var _ InferCacheSealer = (*deviceSealInferSealer)(nil)
-
-// See InferCacheSealer: this device's newest ReaderKey that is uploaded and valid now.
-func (self *deviceSealInferSealer) ReaderKeySha256(ctx context.Context) ([]byte, error) {
-	_, ownKey, err := self.sealer.ownKeys(self.sealer.clock.Now())
-	if err != nil {
-		return nil, err
-	}
-	if ownKey == nil {
-		return nil, ErrDeviceSealNoReaderKey
-	}
-	return bytes.Clone(ownKey.KeySha256), nil
-}
-
-// See InferCacheSealer: value sealed to recipient's newest ReaderKey, this device's own or one gkm serves, checked;
-// refused for a recipient no longer consented for the repo's owner.
-func (self *deviceSealInferSealer) Seal(ctx context.Context, repoId Id, purpose string, recipient Id, value []byte) (*InferCacheCopy, error) {
-	if len(value) == 0 || self.sealer.settings.ValueMaxByteCount < len(value) {
-		return nil, fmt.Errorf("%w: a value of %d bytes", errDeviceSealFormat, len(value))
-	}
-	me, ownerId, err := self.sealer.member(repoId)
-	if err != nil {
-		return nil, err
-	}
-	now := self.sealer.clock.Now()
-	var entry *DeviceSealEntry
-	if recipient == me.SidecarId {
-		_, ownKey, err := self.sealer.ownKeys(now)
-		if err != nil {
-			return nil, err
-		}
-		if ownKey == nil {
-			return nil, ErrDeviceSealNoReaderKey
-		}
-		entry, err = self.sealer.sealOwn(repoId, purpose, me, ownKey, value)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		keys, err := self.sealer.recipientKeys(ctx, repoId, ownerId, []Id{recipient}, now)
-		if err != nil {
-			return nil, err
-		}
-		readerKey := keys[recipient]
-		if readerKey == nil {
-			return nil, fmt.Errorf("%w: the recipient is not consented, or holds no ReaderKey a seal may go to", ErrDeviceSealRefused)
-		}
-		entry, err = self.sealer.sealEntry(repoId, purpose, recipient, readerKey.PublicKey, readerKey.KeySha256, readerKey.Body.GetNotAfter(), value)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return &InferCacheCopy{SidecarId: entry.SidecarId, ReaderKeySha256: entry.ReaderKeySha256, Sealed: entry.Sealed}, nil
-}
-
-// See InferCacheSealer: a copy sealed to this device, opened; an error for one naming another device, a key this
-// device no longer keeps or one that does not open.
-func (self *deviceSealInferSealer) Open(ctx context.Context, repoId Id, purpose string, copy *InferCacheCopy) ([]byte, error) {
-	me, _, err := self.sealer.member(repoId)
-	if err != nil {
-		return nil, err
-	}
-	if copy == nil || copy.SidecarId != me.SidecarId {
-		return nil, fmt.Errorf("%w: a copy of another device", ErrDeviceSealNoEntry)
-	}
-	return self.sealer.openEntry(repoId, purpose, &DeviceSealEntry{
-		SidecarId:       copy.SidecarId,
-		ReaderKeySha256: copy.ReaderKeySha256,
-		Sealed:          copy.Sealed,
-	})
-}
-
-// Registers this seal as INFER's inner seal for the cache secret's copies (§6.6), which every Sidecar on a compute leg
-// then constructs at its use.
-func init() {
-	registerInferCacheSealer(newSidecarDeviceSealInferSealer)
-}
-
-// INFER's inner seal over sidecar's own DeviceSealer, looked up at use.
-func newSidecarDeviceSealInferSealer(sidecar *Sidecar) (InferCacheSealer, error) {
-	sealer, err := newSidecarDeviceSealer(sidecar)
-	if err != nil {
-		return nil, err
-	}
-	return &deviceSealInferSealer{sealer: sealer}, nil
 }
 
 // The seal over sidecar's verified state, gkm and keychain, each looked up at use, so it reads nothing as it constructs.

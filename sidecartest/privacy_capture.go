@@ -1,9 +1,10 @@
 // §22.7's privacy harness, its core: what must never reach a server and where to look for it. A test
 // plants canaries in every user field, testHookSecret hands over every key a sidecar creates, derives
 // or unwraps, and a test may forbid a value it chose; the capture points (privacy_handler.go,
-// privacy_frame.go, privacy_sources.go) and the stores hold what servers saw; and Scan looks for every
-// needle in every capture, raw and encoded, and in every view decompression and decoding open
-// (privacy_scan.go, privacy_encode.go, privacy_decompress.go). Zero findings is the pass.
+// privacy_frame.go, privacy_sources.go, privacy_store.go) and the stores hold what servers saw, and from
+// M2 what a Community holder's keyless storage service and the copies of its store hold (CC5); and Scan
+// looks for every needle in every capture, raw and encoded, and in every view decompression and decoding
+// open (privacy_scan.go, privacy_encode.go, privacy_decompress.go). Zero findings is the pass.
 //
 // A value a server may see is declared against its row of §2.8's list, and passes only while that row
 // exists (I-18). mx-4's listener input, §2.8's one exception, is excluded by its class and nothing
@@ -24,26 +25,40 @@ import (
 	"sync"
 )
 
-// §22.7: canaries are 32 random bytes.
-const canaryByteCount = 32
-
-// A secret shorter than this would turn up by chance in any hash or ciphertext once encoded, so the
-// scan refuses it, as a finding, rather than search for it or drop it.
-const privacySecretMinByteCount = 16
-
-// The shortest value the scan can look for at all: its prefilter reads 8 bytes at a time.
+// The shortest value the scan can look for at all: its prefilter reads one 8-byte word at a time
+// (privacy_scan.go), a width the algorithm fixes rather than a tunable.
 const privacyValueMinByteCount = 8
+
+// What a capture's canaries are made of, and the shortest secret it looks for in every form.
+type PrivacyCaptureSettings struct {
+	// A canary's length in bytes: §22.7's 32 random bytes, whose text is 52 base32 characters. At least
+	// privacyValueMinByteCount, or the scan could not look for it.
+	CanaryByteCount int
+	// The shortest secret or forbidden value looked for in every form, in bytes: one shorter would turn
+	// up by chance in any hash or ciphertext once encoded, so the scan refuses such a secret, as a
+	// finding, rather than search for it or drop it, and looks for such a forbidden value raw alone. 16.
+	SecretMinByteCount int
+}
+
+// A new instance on every call.
+func DefaultPrivacyCaptureSettings() *PrivacyCaptureSettings {
+	return &PrivacyCaptureSettings{
+		CanaryByteCount:    32,
+		SecretMinByteCount: 16,
+	}
+}
 
 // A canary's text: lower-case RFC 4648 base32 with no padding, 52 characters for 32 bytes, which a DNS
 // label, a path, a local part and a query all hold, and which a product's lower-casing leaves alone.
 var canaryTextEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
-// Where a value was captured: one of §22.7's capture points, CC1 to CC4, and the path within it. A
+// Where a value was captured: one of §22.7's capture points, CC1 to CC5, and the path within it. A
 // class names a path a real bug would take, so sidecar_leaktest can put a canary through it
-// (leak_enabled.go). A bare point, "CC4", is still a class, for an item a test adds by hand.
+// (leak_enabled.go, privacy_store_leak.go). A bare point, "CC4", is still a class, for an item a test
+// adds by hand.
 type PrivacyClass string
 
-// The capture point: CC1, CC2, CC3 or CC4.
+// The capture point: CC1, CC2, CC3, CC4 or CC5.
 func (self PrivacyClass) Point() string {
 	point, _, _ := strings.Cut(string(self), "/")
 	return point
@@ -52,7 +67,7 @@ func (self PrivacyClass) Point() string {
 // Whether the class names a capture point.
 func (self PrivacyClass) Valid() bool {
 	switch self.Point() {
-	case "CC1", "CC2", "CC3", "CC4":
+	case "CC1", "CC2", "CC3", "CC4", "CC5":
 		return true
 	}
 	return false
@@ -89,6 +104,16 @@ const (
 	PrivacyClassHook PrivacyClass = "CC4/hook"
 	// An MCP tool's result (CC4).
 	PrivacyClassMcp PrivacyClass = "CC4/mcp"
+	// From M2, a Community holder's <state>/store/<network_id>/, which its keyless storage service fills
+	// with sealed objects alone (CC5; owner decision 816), read through AddDirectory.
+	PrivacyClassStore PrivacyClass = "CC5/store"
+	// From M2, a ur storage export directory: the store's sealed objects as they are and a manifest (CC5).
+	PrivacyClassExport PrivacyClass = "CC5/export"
+	// From M8, an indexer enclave's whole persistent volume, which its provider's host reads (CC5; owner
+	// decision 816's answer 12).
+	PrivacyClassVolume PrivacyClass = "CC5/volume"
+	// From M8, a phone's OS backup of its island (CC5; owner decision 816's answer 16).
+	PrivacyClassBackup PrivacyClass = "CC5/backup"
 )
 
 // One thing the scan reads.
@@ -158,6 +183,8 @@ type privacyDeclaration struct {
 }
 
 type PrivacyCapture struct {
+	settings *PrivacyCaptureSettings
+
 	stateLock sync.Mutex
 	needles   []*privacyNeedle
 	// what a rule found rather than a needle: a secret refused, a frame not sealed
@@ -178,30 +205,36 @@ type PrivacyCapture struct {
 	mailForwardCode bool
 }
 
+// A capture on the default settings.
 func NewPrivacyCapture() *PrivacyCapture {
-	return &PrivacyCapture{}
+	return NewPrivacyCaptureWithSettings(DefaultPrivacyCaptureSettings())
 }
 
-func newCanaryBytes() []byte {
-	body := make([]byte, canaryByteCount)
+func NewPrivacyCaptureWithSettings(settings *PrivacyCaptureSettings) *PrivacyCapture {
+	return &PrivacyCapture{settings: settings}
+}
+
+func (self *PrivacyCapture) newCanaryBytes() []byte {
+	body := make([]byte, self.settings.CanaryByteCount)
 	if _, err := rand.Read(body); err != nil {
 		panic(err)
 	}
 	return body
 }
 
-// A fresh canary of kind: 32 random bytes, for a field that holds bytes, such as a file's contents or a
-// mail body. Every form of them is looked for.
+// A fresh canary of kind: the settings' random bytes, 32 by default, for a field that holds bytes, such
+// as a file's contents or a mail body. Every form of them is looked for.
 func (self *PrivacyCapture) Canary(kind string) []byte {
-	body := newCanaryBytes()
+	body := self.newCanaryBytes()
 	self.addNeedle(&privacyNeedle{label: kind, kind: privacyNeedleCanary, body: bytes.Clone(body)})
 	return body
 }
 
-// A fresh canary of kind for a text field, a path, a name, a message or a query: 32 random bytes as 52
-// lower-case base32 characters. The bytes and the text are both looked for, each in every form.
+// A fresh canary of kind for a text field, a path, a name, a message or a query: the settings' random
+// bytes as lower-case base32 characters, 52 of them for the default 32 bytes. The bytes and the text are
+// both looked for, each in every form.
 func (self *PrivacyCapture) CanaryText(kind string) string {
-	body := newCanaryBytes()
+	body := self.newCanaryBytes()
 	text := canaryTextEncoding.EncodeToString(body)
 	// the text first: it is also the bytes' base32, and a finding at one offset names the text
 	self.addNeedle(&privacyNeedle{label: kind, kind: privacyNeedleCanaryText, body: []byte(text)})
@@ -210,10 +243,10 @@ func (self *PrivacyCapture) CanaryText(kind string) string {
 }
 
 // testHookSecret's sink: every key created, derived or unwrapped is looked for from now on. One under
-// 16 bytes is refused, and the refusal is a finding, so a test cannot pass with a key it never
-// searched for.
+// the settings' SecretMinByteCount, 16 bytes, is refused, and the refusal is a finding, so a test cannot
+// pass with a key it never searched for.
 func (self *PrivacyCapture) AddSecret(kind string, secret []byte) {
-	if len(secret) < privacySecretMinByteCount {
+	if len(secret) < self.settings.SecretMinByteCount {
 		if self.addMailForwardCode(kind, secret) {
 			return
 		}
@@ -222,7 +255,7 @@ func (self *PrivacyCapture) AddSecret(kind string, secret []byte) {
 		self.ruleFindings = append(self.ruleFindings, &PrivacyFinding{
 			Needle:     kind,
 			NeedleKind: privacyNeedleRefused,
-			Form:       fmt.Sprintf("a %d-byte secret is under %d bytes, so its encodings turn up by chance: give the hook the key itself", len(secret), privacySecretMinByteCount),
+			Form:       fmt.Sprintf("a %d-byte secret is under %d bytes, so its encodings turn up by chance: give the hook the key itself", len(secret), self.settings.SecretMinByteCount),
 		})
 		return
 	}
@@ -230,8 +263,9 @@ func (self *PrivacyCapture) AddSecret(kind string, secret []byte) {
 }
 
 // A value the test chose that no capture may hold: an address, a name (I-13). Looked for in every form
-// at 16 bytes and over; a shorter one raw alone, upper or lower case, since its encodings turn up by
-// chance. Under 8 bytes it cannot be looked for at all, and the refusal is a finding.
+// at the settings' SecretMinByteCount, 16 bytes, and over; a shorter one raw alone, upper or lower case,
+// since its encodings turn up by chance. Under 8 bytes it cannot be looked for at all, and the refusal is
+// a finding.
 func (self *PrivacyCapture) Forbid(label string, value []byte) {
 	if len(value) < privacyValueMinByteCount {
 		self.stateLock.Lock()
@@ -333,7 +367,7 @@ func (self *PrivacyCapture) Scan() []*PrivacyFinding {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.matcher == nil || self.matcherNeedleCount != len(self.needles) {
-			self.matcher = newPrivacyMatcher(self.needles, self.withoutForms)
+			self.matcher = newPrivacyMatcher(self.needles, self.withoutForms, self.settings.SecretMinByteCount)
 			self.matcherNeedleCount = len(self.needles)
 		}
 		matcher = self.matcher

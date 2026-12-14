@@ -4,8 +4,8 @@
 // seals every record under the component's forwarding root key.
 //
 // A posture is a few records. The manifest, "posture", names the rest and is written last, so its rename is the one
-// point at which a new posture takes effect: rows-<g>, entries-<g> and state-<g> are written first under a generation
-// no committed manifest names, and a record a committed manifest no longer names is garbage, removed after the commit.
+// point at which a new posture takes effect: rows-<g>, entries-<g>, state-<g> and share certificate records are written
+// first. A record a committed manifest no longer names is garbage, removed after the commit.
 // A kill at any step leaves the manifest before or after, each naming records that are whole.
 //
 // The manifest is this package's own format, protobuf's wire format written field by field in number order with
@@ -15,7 +15,7 @@
 //	6 sidecar_id  7 identity_public_key  8 pin's n  9 pin's chain  10 the base's AuthEntry, verbatim
 //	11 rows record  12 rows_sha256  13 entries record  14 entries record's SHA-256  15 entries' count
 //	16 state record  17 state record's SHA-256  18 document_seen_at
-//	19 share certificate, repeated: 1 share_id  2 generation  3 Signed ShareCert, verbatim
+//	19 share certificate, repeated: 1 share_id  2 generation  3 legacy inline Signed ShareCert  4 record SHA-256
 //	20 overlay entry, repeated, oldest first: 1 kind  2 n  3 id  4 suspend_id  5 withdraw mode  6 covered (1)
 //	   7 a ForwardSupersede's delegation_id
 //	21 waiting entry, repeated, in position order: 1 n  2 through n, where not n  3 first seen, ms since the epoch
@@ -28,12 +28,17 @@
 //
 // entries-<g> holds the entries since the base, each a varint length then its AuthEntry, verbatim. state-<g> holds
 // the BridgeState in force, deterministically encoded. rows-<g> holds the base's ProjectionRows, verbatim.
+// Each cert- record holds one Signed ShareCert verbatim. Its name includes the hash of the share id, generation and
+// certificate's hash, so the manifest can keep the full ratchet without embedding the certificate bytes.
 
 package device
 
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -96,7 +101,7 @@ const (
 	postureFieldNetworkId
 	postureFieldAnchor
 	postureFieldSidecarId
-	postureFieldIdentityPublicKey
+	postureFieldIdentityKeySha256
 	postureFieldPinN
 	postureFieldPinChain
 	postureFieldBaseEntry
@@ -113,7 +118,7 @@ const (
 	postureFieldWaiting
 	postureFieldFork
 	postureFieldOverlayFullThroughN
-	postureFieldBaseSignerPublicKey
+	postureFieldBaseSignerKeySha256
 )
 
 // A share certificate's field numbers inside its manifest field.
@@ -121,6 +126,7 @@ const (
 	postureShareFieldShareId protowire.Number = iota + 1
 	postureShareFieldGeneration
 	postureShareFieldCert
+	postureShareFieldRecordSha256
 )
 
 // An overlay entry's field numbers inside its manifest field.
@@ -143,9 +149,27 @@ const (
 
 // The newest verified ShareCert of a share this host serves (§17.9), kept so a restart refuses one below it.
 type postureShareCert struct {
-	shareId    []byte
-	generation uint64
-	cert       []byte
+	shareId      []byte
+	generation   uint64
+	cert         []byte
+	recordSha256 []byte
+}
+
+// The name of the referenced certificate. Empty for an inline certificate.
+func (self postureShareCert) recordName() string {
+	if len(self.recordSha256) == 0 {
+		return ""
+	}
+	return "cert-" + strings.ToLower(base32.HexEncoding.WithPadding(base32.NoPadding).EncodeToString(self.recordSha256))
+}
+
+// Binds a certificate's bytes to the share and generation the manifest names.
+func postureShareCertRecordSha256(shareId []byte, generation uint64, certSha256 [sha256.Size]byte) [sha256.Size]byte {
+	var record [postureIdByteCount + 8 + sha256.Size]byte
+	copy(record[:postureIdByteCount], shareId)
+	binary.BigEndian.PutUint64(record[postureIdByteCount:], generation)
+	copy(record[postureIdByteCount+8:], certSha256[:])
+	return sha256.Sum256(record[:])
 }
 
 // What a committed manifest says.
@@ -155,7 +179,7 @@ type postureManifest struct {
 	networkId         []byte
 	anchor            []byte
 	sidecarId         []byte
-	identityPublicKey []byte
+	identityKeySha256 []byte
 	pinN              uint64
 	pinChain          []byte
 	baseEntry         []byte
@@ -173,9 +197,9 @@ type postureManifest struct {
 	fork              bool
 	// 0 for none
 	overlayFullThroughN uint64
-	// the identity key the base verified under where its own rows do not name its signer a config writer under it
-	// (QD-1193), nil where they do
-	baseSignerPublicKey []byte
+	// the bridge.SigningKeyHash of the identity key the base verified under where its own rows do not name its signer a
+	// config writer under it (QD-1193), nil where they do: the posture keeps keys by hash, and the base carries the key
+	baseSignerKeySha256 []byte
 }
 
 // The manifest's bytes, every field in number order and none that is zero.
@@ -199,7 +223,7 @@ func (self *postureManifest) encode() []byte {
 	appendBytes(postureFieldNetworkId, self.networkId)
 	appendBytes(postureFieldAnchor, self.anchor)
 	appendBytes(postureFieldSidecarId, self.sidecarId)
-	appendBytes(postureFieldIdentityPublicKey, self.identityPublicKey)
+	appendBytes(postureFieldIdentityKeySha256, self.identityKeySha256)
 	appendUint(postureFieldPinN, self.pinN)
 	appendBytes(postureFieldPinChain, self.pinChain)
 	appendBytes(postureFieldBaseEntry, self.baseEntry)
@@ -219,8 +243,13 @@ func (self *postureManifest) encode() []byte {
 			share = protowire.AppendTag(share, postureShareFieldGeneration, protowire.VarintType)
 			share = protowire.AppendVarint(share, shareCert.generation)
 		}
-		share = protowire.AppendTag(share, postureShareFieldCert, protowire.BytesType)
-		share = protowire.AppendBytes(share, shareCert.cert)
+		if len(shareCert.recordSha256) != 0 {
+			share = protowire.AppendTag(share, postureShareFieldRecordSha256, protowire.BytesType)
+			share = protowire.AppendBytes(share, shareCert.recordSha256)
+		} else {
+			share = protowire.AppendTag(share, postureShareFieldCert, protowire.BytesType)
+			share = protowire.AppendBytes(share, shareCert.cert)
+		}
 		encoded = protowire.AppendTag(encoded, postureFieldShareCert, protowire.BytesType)
 		encoded = protowire.AppendBytes(encoded, share)
 	}
@@ -245,7 +274,7 @@ func (self *postureManifest) encode() []byte {
 		appendUint(postureFieldFork, 1)
 	}
 	appendUint(postureFieldOverlayFullThroughN, self.overlayFullThroughN)
-	appendBytes(postureFieldBaseSignerPublicKey, self.baseSignerPublicKey)
+	appendBytes(postureFieldBaseSignerKeySha256, self.baseSignerKeySha256)
 	return encoded
 }
 
@@ -447,10 +476,10 @@ func decodePostureManifest(encoded []byte) (*postureManifest, error) {
 				}
 				manifest.overlayFullThroughN = value
 			}
-		case postureFieldNetworkId, postureFieldAnchor, postureFieldSidecarId, postureFieldIdentityPublicKey,
+		case postureFieldNetworkId, postureFieldAnchor, postureFieldSidecarId, postureFieldIdentityKeySha256,
 			postureFieldPinChain, postureFieldBaseEntry, postureFieldRowsRecord, postureFieldRowsSha256,
 			postureFieldEntriesRecord, postureFieldEntriesSha256, postureFieldStateRecord, postureFieldStateSha256,
-			postureFieldShareCert, postureFieldOverlay, postureFieldWaiting, postureFieldBaseSignerPublicKey:
+			postureFieldShareCert, postureFieldOverlay, postureFieldWaiting, postureFieldBaseSignerKeySha256:
 			if wireType != protowire.BytesType {
 				return nil, failed("field %d of wire type %d", number, wireType)
 			}
@@ -467,8 +496,8 @@ func decodePostureManifest(encoded []byte) (*postureManifest, error) {
 				manifest.anchor = value
 			case postureFieldSidecarId:
 				manifest.sidecarId = value
-			case postureFieldIdentityPublicKey:
-				manifest.identityPublicKey = value
+			case postureFieldIdentityKeySha256:
+				manifest.identityKeySha256 = value
 			case postureFieldPinChain:
 				manifest.pinChain = value
 			case postureFieldBaseEntry:
@@ -485,8 +514,8 @@ func decodePostureManifest(encoded []byte) (*postureManifest, error) {
 				manifest.stateRecord = string(value)
 			case postureFieldStateSha256:
 				manifest.stateSha256 = value
-			case postureFieldBaseSignerPublicKey:
-				manifest.baseSignerPublicKey = value
+			case postureFieldBaseSignerKeySha256:
+				manifest.baseSignerKeySha256 = value
 			case postureFieldShareCert:
 				shareCert, err := decodePostureShareCert(value)
 				if err != nil {
@@ -541,22 +570,30 @@ func decodePostureShareCert(encoded []byte) (*postureShareCert, error) {
 			}
 			shareCert.generation = value
 			encoded = encoded[length:]
-		case (number == postureShareFieldShareId || number == postureShareFieldCert) && wireType == protowire.BytesType:
+		case (number == postureShareFieldShareId || number == postureShareFieldCert || number == postureShareFieldRecordSha256) &&
+			wireType == protowire.BytesType:
 			value, length := protowire.ConsumeBytes(encoded)
-			if length < 0 {
+			if length < 0 || len(value) == 0 {
 				return nil, failed
 			}
-			if number == postureShareFieldShareId {
+			switch number {
+			case postureShareFieldShareId:
 				shareCert.shareId = bytes.Clone(value)
-			} else {
+			case postureShareFieldCert:
 				shareCert.cert = bytes.Clone(value)
+			case postureShareFieldRecordSha256:
+				shareCert.recordSha256 = bytes.Clone(value)
 			}
 			encoded = encoded[length:]
 		default:
 			return nil, failed
 		}
 	}
-	if len(shareCert.shareId) == 0 || len(shareCert.cert) == 0 {
+	if len(shareCert.shareId) == 0 || (len(shareCert.cert) == 0) == (len(shareCert.recordSha256) == 0) {
+		return nil, failed
+	}
+	if len(shareCert.recordSha256) != 0 && (len(shareCert.recordSha256) != sha256.Size ||
+		len(shareCert.shareId) != postureIdByteCount || shareCert.generation == 0) {
 		return nil, failed
 	}
 	return shareCert, nil

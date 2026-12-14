@@ -39,6 +39,27 @@ func TestSearchEngineListsWithTimeBoundsAlone(t *testing.T) {
 		t.Fatalf("empty request without filters: %v", err)
 	}
 
+	// Each row's verdict is its own, as each subtest's was: a failed row is reported, naming it, and the rest still run,
+	// so list answers what world.all does with the error it would fail the test on.
+	list := func(request *SearchRequest) ([]SearchHit, SearchProgress, error) {
+		stream, err := world.engine.Search(t.Context(), request)
+		if err != nil {
+			return nil, SearchProgress{}, err
+		}
+		defer stream.Close()
+		hits := []SearchHit{}
+		for range 1000 {
+			page, progress, done, err := stream.Next()
+			if err != nil {
+				return nil, SearchProgress{}, err
+			}
+			hits = append(hits, page...)
+			if done {
+				return hits, progress, nil
+			}
+		}
+		return nil, SearchProgress{}, errors.New("a search never finished")
+	}
 	for _, row := range []struct {
 		name         string
 		since, until time.Time
@@ -59,17 +80,21 @@ func TestSearchEngineListsWithTimeBoundsAlone(t *testing.T) {
 		if row.prefix != "" {
 			request.Filters = []SearchFieldFilter{{Name: "path_prefix", Value: row.prefix}}
 		}
-		hits, progress := world.all(t, request)
+		hits, progress, err := list(request)
+		if err != nil {
+			t.Errorf("%s: %v", row.name, err)
+			continue
+		}
 		got := testHitPaths(hits)
 		want := slices.Clone(row.want)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
-			t.Errorf("%s listed paths %v, want %v", row.name, got, want)
+			t.Errorf("%s: listed paths %v, want %v", row.name, got, want)
 		}
 		if len(progress.Coverage) != 1 || progress.Coverage[0].RepoId != world.sync.repoId ||
 			progress.Coverage[0].RefId != world.sync.refId || progress.Coverage[0].State != "searched" ||
 			len(progress.Excluded) != 0 {
-			t.Errorf("%s coverage: %+v, exclusions %+v", row.name, progress.Coverage, progress.Excluded)
+			t.Errorf("%s: time-filtered coverage: %+v, exclusions %+v", row.name, progress.Coverage, progress.Excluded)
 		}
 	}
 }

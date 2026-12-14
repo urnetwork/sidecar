@@ -27,7 +27,8 @@ type SearchTestEvsReplayCommit struct {
 	Removed    []string
 }
 
-// One index file a verified commit wrote: its plaintext and its signed content hash.
+// One index file a verified commit wrote: its path and version, its plaintext as the verifying client read it, and
+// its signed content hash.
 type SearchTestEvsReplayFile struct {
 	Path          string
 	Version       uint64
@@ -158,8 +159,8 @@ func ReadSearchTestEvsReplayCommit(ctx context.Context, repo *EvsRepo, expectedV
 	return commit, nil
 }
 
-// Each path of the tree under root that repo's index listing at version shows, directories too, root's own among them;
-// none where root is absent.
+// Every path of the index tree under root at version, each with its kind, read breadth first through the
+// verifying client; a root that is not there yet is an empty tree.
 func searchTestIndexPathsAt(ctx context.Context, repo *EvsRepo, refId Id, root string, version uint64) (map[string]protocol.EvsEntryKind, error) {
 	paths := map[string]protocol.EvsEntryKind{}
 	directories := []string{root}
@@ -191,7 +192,7 @@ func searchTestIndexPathsAt(ctx context.Context, repo *EvsRepo, refId Id, root s
 	return paths, nil
 }
 
-// Each path by its token path's bytes.
+// The plain paths by their token paths under key, so a tokened index path names the path it stands for.
 func searchTestIndexPathsByToken(key *EvsPathKey, paths map[string]protocol.EvsEntryKind) (map[string]string, error) {
 	tokens := make(map[string]string, len(paths))
 	for path := range paths {

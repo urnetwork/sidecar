@@ -15,10 +15,11 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // How long a test waits on a daemon before calling itself broken. Every wait is on a channel; this bounds a hang.
-const urTestTimeout = 30 * time.Second
+var urTestTimeout = sidecartest.Scaled(30 * time.Second)
 
 // A short directory for a socket, since a test's temp directory can pass sun_path's 104 bytes on macOS.
 func shortTestDirectory(t *testing.T) string {
@@ -142,10 +143,11 @@ func echoMcpMode(daemon *sidecar.Daemon) {
 	})
 }
 
-// Bare ur on a terminal prints help and reaches no daemon (owner decision 57).
+// Bare ur on fully terminal streams prints help while the console entry is unavailable.
 func TestBareUrHelpsOnPty(t *testing.T) {
 	cli, stdout, _ := newTestUrCli(filepath.Join(shortTestDirectory(t), "none"))
 	cli.stdinIsTerminal = func() bool { return true }
+	cli.stdoutIsTerminal = func() bool { return true }
 	dialed := false
 	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
 		dialed = true

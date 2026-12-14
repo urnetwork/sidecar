@@ -14,8 +14,8 @@
 //	chain    chain_sha256 = SHA-256(the parent's chain_sha256 || item_sha256), a root's parent counting as 32 zero
 //	         bytes, so a node's chain hash names its whole path: the gateway's prefix match (§24.8) and a rebuild's walk
 //	         both rest on it
-//	part     each part's bytes are the string its pointer held, UTF-8, in up to eight session_blob pieces in index order,
-//	         whose concatenation is size bytes hashing to sha256; an omitted part, past 64 MiB, has no pieces
+//	part     a UTF-8 string, or a native work tool's canonical JSON arguments, in up to eight session_blob pieces in
+//	         index order; their concatenation is size bytes hashing to sha256. An omitted part has no pieces
 //
 // Node ids are 16 random bytes, never derived from content, so two runs that hold the same item share nothing a
 // server could match (D-CTXH-2).
@@ -46,6 +46,10 @@ var (
 	// A part's pieces that are not its own, in its order, or whose bytes do not hash to it.
 	ErrSessionPartInvalid = errors.New("session part invalid")
 )
+
+// Structured arguments of a native work tool. Other media types retain the
+// existing text restoration, as this media type does in older readers.
+const sessionWorkPartMediaType = "application/vnd.urnetwork.work-arguments+json"
 
 // What stands at a part's pointer in a recorded item, and in a request as request_sha256 covers it (§24.5).
 type SessionPartRef struct {
@@ -159,8 +163,40 @@ func sessionPartRefsCheck(item []byte, parts []*protocol.SessionPart) error {
 		if !ok || *ref != *SessionPartRefOf(part) {
 			return fmt.Errorf("%w: a part whose reference in its item is not its own", ErrSessionNodeInvalid)
 		}
+		if part.GetMediaType() == sessionWorkPartMediaType && !sessionWorkPartValid(value, part) {
+			return fmt.Errorf("%w: a JSON part outside bounded native work arguments", ErrSessionNodeInvalid)
+		}
 	}
 	return nil
+}
+
+// Pi's persisted assistant message form is also read on legs without Harness.
+// Only the two work calls' argument objects can use structured parts.
+func sessionWorkArgumentPointers(value any) []string {
+	entry, _ := value.(map[string]any)
+	if entry["type"] != "message" {
+		return nil
+	}
+	message, _ := entry["message"].(map[string]any)
+	if message["role"] != "assistant" {
+		return nil
+	}
+	blocks, _ := message["content"].([]any)
+	var pointers []string
+	for index, value := range blocks {
+		block, _ := value.(map[string]any)
+		name, _ := block["name"].(string)
+		if _, ok := block["arguments"].(map[string]any); ok && block["type"] == "toolCall" && (name == "work_plan" || name == "work_items") {
+			pointers = append(pointers, fmt.Sprintf("/message/content/%d/arguments", index))
+		}
+	}
+	return pointers
+}
+
+// A single format-sized piece is enough for every supported work report.
+func sessionWorkPartValid(value any, part *protocol.SessionPart) bool {
+	return part.GetSize() <= uint64(DefaultRecordBodySettings().BlobByteCount) &&
+		slices.Contains(sessionWorkArgumentPointers(value), part.GetPointer())
 }
 
 // The item decoded for a pointer's walk, numbers kept as written.
@@ -326,17 +362,7 @@ func SessionPartAssemble(part *protocol.SessionPart, pieces []*protocol.SessionB
 	return assembled, nil
 }
 
-// A part's reference as its RFC 8785 text: what request_sha256 holds in place of its bytes.
-func sessionPartRefText(part *protocol.SessionPart) ([]byte, error) {
-	encoded, err := json.Marshal(SessionPartRefOf(part))
-	if err != nil {
-		return nil, err
-	}
-	return CanonicalJson(encoded)
-}
-
-// The marker a person reads where a part this device does not hold stood (§24.10's after row): pruned for a part kept
-// whole and gone since, omitted for one kept by hash and size from the start.
+// The display text for an omitted or pruned part.
 func SessionPartMarker(part *protocol.SessionPart) string {
 	digest := hex.EncodeToString(part.GetSha256())
 	if len(digest) > 8 {
@@ -348,10 +374,37 @@ func SessionPartMarker(part *protocol.SessionPart) string {
 	return fmt.Sprintf("[pruned: %d, sha256 %s]", part.GetSize(), digest)
 }
 
-// The parts of a recorded item put back: each part's reference at its pointer replaced by its bytes as a JSON string,
-// from partBytes by pointer, and the item canonicalized again (RFC 8785). A pointer partBytes lacks keeps its
-// reference, which a rebuild reads as a pruned or omitted part (§24.6).
+// A part's reference as RFC 8785 text, which the request hash uses in place of its bytes.
+func sessionPartRefText(part *protocol.SessionPart) ([]byte, error) {
+	encoded, err := json.Marshal(SessionPartRefOf(part))
+	if err != nil {
+		return nil, err
+	}
+	return CanonicalJson(encoded)
+}
+
+// Puts back a recorded item's parts and canonicalizes it. Text parts are JSON
+// strings. A held work argument restores the original object. Missing parts
+// keep their references (§24.6).
 func SessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes map[string][]byte) ([]byte, error) {
+	return sessionItemRestore(item, parts, partBytes, sessionPartRestoreHeld)
+}
+
+// What a reader places at a part's reference during restoration.
+type sessionPartRestoreForm int
+
+const (
+	sessionPartRestoreHeld sessionPartRestoreForm = iota
+	sessionPartRestoreDisplay
+	sessionPartRestoreHash
+)
+
+// A caller selects the missing display and hash representations by form.
+// A supplied structured part always has to match the archived bytes.
+func sessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes map[string][]byte, form sessionPartRestoreForm) ([]byte, error) {
+	if form == sessionPartRestoreHash {
+		partBytes = nil
+	}
 	if len(parts) == 0 {
 		if sessionHasPackedWorkArguments(item) {
 			return nil, fmt.Errorf("%w: a packed work item has no parts", ErrSessionNodeInvalid)
@@ -363,11 +416,35 @@ func SessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes ma
 		return nil, err
 	}
 	for _, part := range slices.Clone(parts) {
-		content, ok := partBytes[part.GetPointer()]
-		if !ok {
+		content, held := partBytes[part.GetPointer()]
+		var restored any
+		switch {
+		case form == sessionPartRestoreHash:
+			reference, err := sessionPartRefText(part)
+			if err != nil {
+				return nil, err
+			}
+			restored = string(reference)
+		case !held && form == sessionPartRestoreDisplay:
+			restored = SessionPartMarker(part)
+		case !held:
 			continue
+		case part.GetMediaType() != sessionWorkPartMediaType:
+			restored = string(content)
+		default:
+			if !sessionWorkPartValid(value, part) || uint64(len(content)) != part.GetSize() {
+				return nil, ErrSessionPartInvalid
+			}
+			digest := sha256.Sum256(content)
+			if !bytes.Equal(digest[:], part.GetSha256()) {
+				return nil, ErrSessionPartInvalid
+			}
+			restored, err = sessionItemDecode(content)
+			if _, ok := restored.(map[string]any); err != nil || !ok {
+				return nil, ErrSessionPartInvalid
+			}
 		}
-		if err := SessionPointerSet(value, part.GetPointer(), string(content)); err != nil {
+		if err := SessionPointerSet(value, part.GetPointer(), restored); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSessionNodeInvalid, err)
 		}
 	}

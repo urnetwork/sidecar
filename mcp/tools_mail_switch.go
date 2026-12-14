@@ -1,0 +1,96 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
+// The person's mcp_mail switch over MCP (QD-1658, S-REACH-4; DESIGN-COMPUTE §16.4's models key and §23.5 as CA-156
+// amends them, superseding QD-1527's per-harness answer): one person-level switch in the models key, on by default,
+// that only the person's own act writes (ur models set --mcp-mail, an app's Models().SetSettings; never a tool or MCP,
+// DESIGN §16.6), and that the daemon holds every MCP session to, whatever its harness, since the daemon is the one place
+// that sees every path an MCP session reads mail and calendars by:
+//
+//	refused  while it is off: mail_list, mail_read and calendar_list, and both ur://mail families, an address's
+//	         (ur://mail/{alias}) and a message's (ur://mail/{repo}/{month}/{message}), each read and each subscription,
+//	         are refused before anything is read, so nothing of a mailbox or a calendar is opened and no run is tainted
+//	         by it; an address's lease sends no update while it is off (resources_mail.go)
+//	search   while it is off, the search tools leave out every hit in a mailbox's or a group inbox's mail families, as
+//	         their guard leaves out a hit it refuses (tools_search.go): the owner's answer to
+//	         mail-withheld-daemon-refusal-search-hits (QD-1696), the switch keeping mail from every MCP harness
+//	closed   the switch reads off where the person's models key does not read, the closed reading the models gate
+//	         takes, and the call is refused where the key cannot be read now (no verified state, no evs client, a vault
+//	         read that failed) or the network reads no models key
+//	served   mail_send, mail_aliases and the alias tools, which read no message, and the Harness's own mail tools, which
+//	         are no MCP session's, are not the switch's
+//
+// Each check reads the key as the vault holds it now (Sidecar.ModelsKey), so a change the person makes holds from the
+// next call in every session. Errors are constant text.
+
+package mcp
+
+import (
+	"context"
+	"errors"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The switch's refusals, each constant.
+var (
+	errMcpMailOff = NewMcpError(McpCodeRefused,
+		"the person keeps mail and calendars from every MCP session (mcp_mail is off in their models key), so nothing was read; only they turn it on, with ur models set in their own terminal", false)
+	errMcpMailSwitchUnreadable = NewMcpError(McpCodeRefused,
+		"the person's models key does not read, so mail and calendars are kept from every MCP session until they set it again in their own terminal", false)
+	errMcpMailSwitchUnavailable = NewMcpError(McpCodeUnavailable,
+		"whether the person lets MCP sessions read mail and calendars cannot be read now, so nothing was read: run ur status in your own terminal", true)
+)
+
+// A network that reads the person's mcp_mail switch (§16.4's models key): the hosted Sidecar.
+type mcpMailSwitchNetwork interface {
+	// nil while the person's switch is on now; else the refusal: off, a key that does not read, or one that cannot be
+	// read now.
+	McpMailSwitch(ctx context.Context) error
+}
+
+// The hosted Sidecar's switch: its models key as the vault holds it now.
+func (self *mcpSidecarNetwork) McpMailSwitch(ctx context.Context) error {
+	return mcpMailSwitchOfKey(self.Sidecar.ModelsKey(ctx))
+}
+
+// The switch a read of the models key gives, as the file header's closed row reads it: an unreadable key holds the
+// defaults, which would read on, so it is refused before its value is looked at.
+func mcpMailSwitchOfKey(read *sidecar.HarnessModelsKeyRead, err error) error {
+	switch {
+	case err != nil || read == nil || read.Key == nil:
+		return errMcpMailSwitchUnavailable
+	case read.Unreadable:
+		return errMcpMailSwitchUnreadable
+	case !read.Key.McpMailOn():
+		return errMcpMailOff
+	}
+	return nil
+}
+
+// nil where network's person lets MCP sessions read mail and calendars now, else the refusal; a network that reads no
+// models key is refused.
+func mcpMailSwitchOf(ctx context.Context, network any) error {
+	reader, ok := network.(mcpMailSwitchNetwork)
+	if !ok {
+		return errMcpMailSwitchUnavailable
+	}
+	err := reader.McpMailSwitch(ctx)
+	if err == nil {
+		return nil
+	}
+	// the switch's own refusals pass as they are; any other error reads unavailable, so no cause reaches the session
+	var mcpError *McpError
+	if errors.As(err, &mcpError) {
+		return mcpError
+	}
+	return errMcpMailSwitchUnavailable
+}
+
+// nil where call's network's person lets MCP sessions read mail and calendars now, else the refusal: what mail_list,
+// mail_read, calendar_list and ur://mail's reads ask first, before anything is read.
+func mcpMailSwitchCheck(ctx context.Context, call *McpCall) error {
+	if call == nil {
+		return errMcpNoCall
+	}
+	return mcpMailSwitchOf(ctx, call.Network)
+}

@@ -470,3 +470,108 @@ func mustConfigNames(t testing.TB, head *ConfigHead) *protocol.ConfigNameTable {
 	}
 	return table
 }
+
+// The tls block's record is a head file of its own (§13.7; tls-signin-plan-route-table-store), and every reader's
+// compile, the real one, reads it into no row: a head's projection is the same bytes with the record and without it,
+// and with a document's block and without it; and a head holding the record beside a document compiles in no reader.
+func TestConfigHeadTlsRecordEntersNoRow(t *testing.T) {
+	t.Cleanup(RegisterConfigAclCompiler(func(head *ConfigHead, rows *ConfigCompileRows) (*protocol.AclRows, error) {
+		input, err := NewAclCompileInput(head, rows)
+		if err != nil {
+			return nil, err
+		}
+		return CompileAcl(input)
+	}))
+	net := newTestConfigNet(t)
+	head := testConfigHead(t, net)
+	rows := ConfigCompileRowsOf(net.log.State())
+	compile := func(name string, head *ConfigHead) []byte {
+		t.Helper()
+		compiled, err := CompileProjectionRows(head, rows)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return compiled
+	}
+	with := func(head *ConfigHead, path string, data string) *ConfigHead {
+		t.Helper()
+		next, err := head.WithFile(path, []byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	block := `{"tls/443/wiki": {"routes": {"/": "public", "/admin": "required"}, "invites": ["dana@acme.example"]}}`
+	plain := compile("no record", head)
+	recorded := with(head, ConfigHeadTlsPath, `{"tls": `+block+`}`)
+	if !bytes.Equal(compile("a record", recorded), plain) {
+		t.Error("the record moved the projection")
+	}
+	documented := with(head, ConfigHeadPolicyPath, `{"grants": []}`)
+	if !bytes.Equal(compile("a document with a block", with(head, ConfigHeadPolicyPath, `{"grants": [], "tls": `+block+`}`)),
+		compile("a document", documented)) {
+		t.Error("a document's block moved the projection")
+	}
+	beside := with(documented, ConfigHeadTlsPath, `{"tls": {}}`)
+	if _, err := CompileProjectionRows(beside, rows); !errors.Is(err, ErrAclCompile) {
+		t.Errorf("a record beside a document: %v", err)
+	}
+	if _, err := NewConfigHead(beside.Files()); err != nil {
+		t.Errorf("the head itself: %v", err)
+	}
+}
+
+// The live follower's comparisons read the retained range directly. A
+// custom source still receives copies it can keep beyond the check.
+func TestConfigHeadPrivateAndPublicFoldRecords(t *testing.T) {
+	net := newTestConfigNet(t)
+	registerTestConfigAclCompiler(t)
+	net.tick(&bridge.ApiTick{})
+	net.tick(&bridge.ApiTick{})
+	kept, ok := net.log.keptForFold(1, net.n)
+	if !ok || len(kept) != 3 {
+		t.Fatal("fixture did not retain its three records")
+	}
+	records, _ := net.log.foldedRecords(1, net.n)
+	head := testConfigHead(t, net, records[:1], records[1:])
+	compileRows := &ConfigCompileRows{
+		Members: []*bridge.MemberRow{{MemberId: net.ownerMemberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_OWNER}},
+	}
+	rows, err := CompileProjectionRows(head, compileRows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := &ConfigHeadCheck{
+		Previous:    net.statesAt[0],
+		Header:      &bridge.ProjectionHeader{FoldedThrough: net.n, ConfigHeadSha256: testConfigHeadSha256(2), ConfigVersion: 2},
+		FoldedKnown: true,
+		CompileRows: compileRows,
+		Rows:        rows,
+	}
+	client := &ConfigClient{
+		args:          &ConfigClientArgs{Heads: &testConfigHeadReader{forged: head}},
+		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
+	}
+	private := configPrefetchedRowsSource{next: &configClientRowsSource{client: client, ctx: t.Context()}}
+	if _, err := checkConfigLogHead(private, kept, nil, check); err != nil || check.Folded != nil {
+		t.Fatalf("private comparison materialized records or refused the head: %v", err)
+	}
+	public := configRetainedRowsSource{next: net.source}
+	if _, err := checkConfigLogHead(public, kept, nil, check); err != nil || len(check.Folded) != len(records) {
+		t.Fatalf("external reader did not receive the expected records: %v", err)
+	}
+	check.Folded[0].Body[0] ^= 1
+	check.Folded[0].Id[0] ^= 1
+	if !bytes.Equal(kept[0].entry.GetBody(), records[0].Body) || !bytes.Equal(kept[0].verdict.StatementId[:], records[0].Id) {
+		t.Fatal("an external reader changed a retained record")
+	}
+
+	// A wrong first fold cannot mask failure to read a later one.
+	if _, err := CheckConfigBase(head, check, compileRows); !errors.Is(err, ErrConfigHeadMismatch) {
+		t.Fatalf("changed record accepted: %v", err)
+	}
+	head.files[ConfigFoldPath(2)] = newConfigHeadFile([]byte{0xff})
+	if _, err := CheckConfigBase(head, check, compileRows); !errors.Is(err, ErrConfigHeadMalformed) {
+		t.Fatalf("earlier difference masked an unreadable fold: %v", err)
+	}
+}
