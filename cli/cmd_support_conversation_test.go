@@ -97,6 +97,9 @@ func (self *testUrSupportNetwork) SupportNetwork() (*sidecar.SupportNetworkSetti
 func TestUrSupportSettingsAndPassiveWakeUseTheHostedClient(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	running := world.host(world.networks[0], nil)
+	// SetPersonKey takes the support writer's store scope, which a follow under way holds, and tries it again on the
+	// world's clock, which only a test moves: the follower stands first
+	world.standing(running, world.networks[0])
 	client, err := running.Support()
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +143,9 @@ func TestUrSupportSettingsAndPassiveWakeUseTheHostedClient(t *testing.T) {
 func TestUrSupportStateWatchLongPollsTheHostedClient(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	running := world.host(world.networks[0], nil)
+	// SetPersonKey takes the support writer's store scope, which a follow under way holds, and tries it again on the
+	// world's clock, which only a test moves: the follower stands first
+	world.standing(running, world.networks[0])
 	client, err := running.Support()
 	if err != nil {
 		t.Fatal(err)
