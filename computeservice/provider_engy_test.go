@@ -10,12 +10,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/computeservice"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
@@ -491,4 +494,93 @@ func TestEngyServesOnlyWhereEnabledAndGated(t *testing.T) {
 	if adapter, err := registry.Enabled(ctx, computeservice.ComputeProviderIdEngy); err == nil || adapter != nil {
 		t.Errorf("enabled and listed: %v", adapter)
 	}
+}
+
+// Serve each balance answer in memory. A transport with no fallback keeps even a bad route inside the test.
+type testBalanceTransport struct {
+	body    string
+	request *http.Request
+}
+
+func (self *testBalanceTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.request = request
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(self.body)),
+		Request:    request,
+	}, nil
+}
+
+func testDirectBalanceAnswers(t *testing.T, id computeservice.ComputeProviderId, netuid uint32, path string, signed bool,
+	build func(*computeservice.ComputeProviderArgs) (computeservice.ComputeProvider, error)) {
+	t.Helper()
+	sender := computetest.NewFakeBtauthSigner("prov-m12-02", "balance sender")
+	receiver := computetest.NewFakeBtauthSigner("prov-m12-02", "balance receiver")
+	direct := &sidecar.ComputePolicyDirect{
+		Slug: string(id), ApiHost: "balance.invalid", ReceiverHotkey: receiver.Hotkey(), Netuid: netuid,
+	}
+	policy := &sidecar.ComputePolicy{Version: 1, Direct: sidecar.ComputePolicyDirectLine{Providers: []*sidecar.ComputePolicyDirect{direct}}}
+	settings := computeservice.DefaultComputeProviderSettings()
+	settings.Payments = map[computeservice.ComputeProviderId]*computeservice.ComputeProviderPayment{
+		id: {Method: computeservice.ComputeProviderPaymentGamma, Netuid: netuid, ServiceHotkey: receiver.Hotkey(), ApiKeyHotkey: sender.Hotkey()},
+	}
+	for _, c := range []struct {
+		name string
+		body string
+		ok   bool
+		want int64
+	}{
+		{"absent", `{"hotkey":"$account"}`, false, 0},
+		{"USD only", `{"hotkey":"$account","balance_usd":"0.000000"}`, false, 0},
+		{"null", `{"hotkey":"$account","balance_micro":null}`, false, 0},
+		{"string", `{"hotkey":"$account","balance_micro":"0"}`, false, 0},
+		{"fraction", `{"hotkey":"$account","balance_micro":0.5}`, false, 0},
+		{"truncated", `{"hotkey":"$account","balance_micro":0`, false, 0},
+		{"extra value", `{"hotkey":"$account","balance_micro":0} {}`, false, 0},
+		{"trailing junk", `{"hotkey":"$account","balance_micro":0} ?`, false, 0},
+		{"no account", `{"balance_micro":0}`, false, 0},
+		{"another account", `{"hotkey":"other","balance_micro":0}`, false, 0},
+		{"zero", `{"hotkey":"$account","balance_micro":0}`, true, 0},
+		{"overdraft", `{"hotkey":"$account","balance_micro":-1}`, true, -1000},
+		{"both amounts", `{"hotkey":"$account","balance_micro":12,"balance_usd":"0.000012"} `, true, 12000},
+		{"minimum", `{"hotkey":"$account","balance_micro":-9223372036854775}`, true, -9223372036854775000},
+		{"maximum", `{"hotkey":"$account","balance_micro":9223372036854775}`, true, 9223372036854775000},
+		{"underflow", `{"hotkey":"$account","balance_micro":-9223372036854776}`, false, 0},
+		{"overflow", `{"hotkey":"$account","balance_micro":9223372036854776}`, false, 0},
+		{"outside int64", `{"hotkey":"$account","balance_micro":9223372036854775808}`, false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			transport := &testBalanceTransport{body: strings.ReplaceAll(c.body, "$account", sender.Hotkey())}
+			args := &computeservice.ComputeProviderArgs{
+				Id:           id,
+				Settings:     settings,
+				Policy:       func() *sidecar.ComputePolicy { return policy },
+				HttpClient:   &http.Client{Transport: transport},
+				HotkeySigner: &testDirectHotkeys{fake: sender},
+				Clock:        sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
+			}
+			provider, err := build(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			balance, err := provider.Balance(context.Background())
+			request := transport.request
+			if request == nil || request.Method != http.MethodGet || request.URL.Host != direct.ApiHost ||
+				request.URL.RequestURI() != path+"?hotkey="+sender.Hotkey() ||
+				(request.Header.Get(computeservice.ComputeBtauthHeaderSignature) != "") != signed {
+				t.Fatal("the balance read did not use the expected account, route and signing mode")
+			}
+			if (err == nil) != c.ok || int64(balance) != c.want {
+				t.Errorf("balance %d, error %v, want %d with success %t", balance, err, c.want, c.ok)
+			}
+		})
+	}
+}
+
+// An explicitly reported zero is a reading. A missing amount leaves the account unreadable.
+func TestEngyBalanceAmount(t *testing.T) {
+	testDirectBalanceAnswers(t, computeservice.ComputeProviderIdEngy, 53, "/gamma/balance", false,
+		func(args *computeservice.ComputeProviderArgs) (computeservice.ComputeProvider, error) {
+			return computeservice.NewEngyProviderForTest(args, computeservice.DefaultComputeEngySettings())
+		})
 }
