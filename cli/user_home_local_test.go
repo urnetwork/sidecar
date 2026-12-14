@@ -5,15 +5,12 @@ package main
 import (
 	"context"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/evsservice"
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
@@ -126,7 +123,10 @@ func TestE2eUserHome1LocalGit(t *testing.T) {
 	}
 	commit := strings.TrimSpace(git.must(worktree, "rev-parse", "HEAD"))
 
-	disconnectHome1Services(t, ctx, engines.Api())
+	// The namespace prevents external egress. Cut the fixture's in-process services separately.
+	if err := engines.DisconnectStorageServices(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	// A new worktree reads the mount's bare store without visiting the original checkout or resolving ur://.
 	reader := filepath.Join(t.TempDir(), "reader")
@@ -161,27 +161,4 @@ func requireHome1Loopback(t *testing.T) {
 		t.Skip("run HOME-1 in a private network namespace with only loopback up")
 	}
 	t.Logf("kernel reports only the %s loopback interface", interfaces[0].Name)
-}
-
-// The namespace prevents external egress. Cut the fixture's in-process services separately.
-func disconnectHome1Services(t *testing.T, ctx context.Context, api *sidecartest.FakeApi) {
-	t.Helper()
-	unreachable := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	})
-	for _, audience := range []string{evsservice.EvsAudience, gkmservice.GkmAudience} {
-		api.ServeService(audience, unreachable)
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, api.ServiceOrigin(audience), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response, err := api.Transport().RoundTrip(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response.Body.Close()
-		if response.StatusCode != http.StatusServiceUnavailable {
-			t.Fatalf("fixture %s remains reachable with HTTP %d", audience, response.StatusCode)
-		}
-	}
 }
