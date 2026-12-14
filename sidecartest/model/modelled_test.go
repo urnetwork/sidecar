@@ -900,13 +900,27 @@ type modelPart struct {
 	lives   []string
 }
 
+// Bash 3.2 can create here-document files in its working directory. Give each listing or
+// stand-in run its own writable directory and keep the script beside the read-only models.
+func runTlcFixtureCommand(t *testing.T, args ...string) *exec.Cmd {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skipf("not run: this leg cannot run run-tlc.sh: %v", err)
+	}
+	script, err := filepath.Abs("run-tlc.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(bash, append([]string{script}, args...)...)
+	command.Dir = t.TempDir()
+	return command
+}
+
 // run-tlc.sh's parts of spec, as its list-parts mode prints them.
 func partsTable(t *testing.T, spec string) []*modelPart {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skipf("not run: this leg cannot run run-tlc.sh: %v", err)
-	}
-	output, err := exec.Command("bash", "run-tlc.sh", "list-parts", spec).Output()
+	output, err := runTlcFixtureCommand(t, "list-parts", spec).Output()
 	if err != nil {
 		t.Fatalf("run-tlc.sh list-parts %s: %v", spec, err)
 	}
@@ -971,16 +985,12 @@ func runTlcLabels(t *testing.T, args ...string) ([]string, int) {
 // code.
 func runTlcStarts(t *testing.T, args ...string) ([][2]string, int) {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skipf("not run: this leg cannot run run-tlc.sh: %v", err)
-	}
-	directory := t.TempDir()
-	standIn := filepath.Join(directory, "tlc")
+	command := runTlcFixtureCommand(t, args...)
+	standIn := filepath.Join(command.Dir, "tlc")
 	if err := os.WriteFile(standIn, []byte("#!/bin/sh\necho 'TLC2 stand-in (rev: 0000000)'\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command("bash", append([]string{"run-tlc.sh"}, args...)...)
-	command.Env = append(os.Environ(), "TLC="+standIn, "TLC_FLAGS=", "TMPDIR="+directory)
+	command.Env = append(command.Environ(), "TLC="+standIn, "TLC_FLAGS=", "TMPDIR="+command.Dir)
 	output, err := command.CombinedOutput()
 	if command.ProcessState == nil {
 		t.Fatalf("run-tlc.sh %v did not start: %v", args, err)
@@ -1437,10 +1447,7 @@ func cfgInvariants(t *testing.T, spec string) []string {
 // run-tlc.sh's twin table for spec, as its list mode prints it: twin to the invariant it must break.
 func twinTable(t *testing.T, spec string) map[string]string {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skipf("not run: this leg cannot run run-tlc.sh: %v", err)
-	}
-	output, err := exec.Command("bash", "run-tlc.sh", "list", spec).Output()
+	output, err := runTlcFixtureCommand(t, "list", spec).Output()
 	if err != nil {
 		t.Fatalf("run-tlc.sh list %s: %v", spec, err)
 	}
@@ -1521,10 +1528,7 @@ type modelGround struct {
 // run-tlc.sh's design grounds for spec, as its list-grounds mode prints them.
 func groundTable(t *testing.T, spec string) []*modelGround {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skipf("not run: this leg cannot run run-tlc.sh: %v", err)
-	}
-	output, err := exec.Command("bash", "run-tlc.sh", "list-grounds", spec).Output()
+	output, err := runTlcFixtureCommand(t, "list-grounds", spec).Output()
 	if err != nil {
 		t.Fatalf("run-tlc.sh list-grounds %s: %v", spec, err)
 	}
