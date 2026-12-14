@@ -280,7 +280,8 @@ func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
 	}
 	identity := self.args.Identity()
 	if identity == nil {
-		return false, fmt.Errorf("%w: %w", ErrEvsReceiptGate, ErrSidecarNoIdentity)
+		// the gate refuses, and like any read without a config to judge by, a caller waits for one
+		return false, fmt.Errorf("%w: %w: %w", ErrEvsReceiptGate, ErrEvsNoConfig, ErrSidecarNoIdentity)
 	}
 	return !slices.Contains(state.RepoWriters(repoId), identity.SidecarId), nil
 }
