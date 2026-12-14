@@ -5,7 +5,7 @@
 // records, and FS-31 needs all three. This module cannot import smtpproof, so it shares no code with
 // the provers' tlsClient by construction, which makes it a second implementation of what that client
 // talks to. It serves E1's versions and suites only: 1.3 with AES-128-GCM or ChaCha20-Poly1305 over
-// X25519 or P-256, and 1.2 with ECDHE and AES-128-GCM, ECDSA or RSA, extended master secret when
+// X25519, P-256 or P-384, and 1.2 with ECDHE and AES-128-GCM, ECDSA or RSA, extended master secret when
 // offered. It takes padded 1.3 records from a client and counts them.
 //
 // The SMTP dialog on either side of STARTTLS is smtp_mx.go's machine, by an MxScript. Record-level
@@ -70,6 +70,7 @@ const (
 	rmxExtensionRenegotiationInfo    = 0xff01
 
 	rmxGroupSecp256r1 = 23
+	rmxGroupSecp384r1 = 24
 	rmxGroupX25519    = 29
 
 	rmxSchemeRsaPkcs1Sha256    = 0x0401
@@ -581,6 +582,8 @@ func rmxKeyExchange(group uint16, peer []byte) (public []byte, shared []byte, er
 	curve := ecdh.X25519()
 	if group == rmxGroupSecp256r1 {
 		curve = ecdh.P256()
+	} else if group == rmxGroupSecp384r1 {
+		curve = ecdh.P384()
 	}
 	peerKey, err := curve.NewPublicKey(peer)
 	if err != nil {
@@ -599,8 +602,13 @@ func (self *rmxConn) handshake13(hello *rmxClientHello, suite uint16) error {
 	peer, ok := hello.keyShares[group]
 	if !ok {
 		group = rmxGroupSecp256r1
+		peer, ok = hello.keyShares[group]
+	}
+	if !ok {
+		// Go 1.27.5's default ClientHello pairs X25519MLKEM768 with a P-384 share.
+		group = rmxGroupSecp384r1
 		if peer, ok = hello.keyShares[group]; !ok {
-			return fmt.Errorf("%w: no X25519 or P-256 key share", errRecordMx)
+			return fmt.Errorf("%w: no X25519, P-256 or P-384 key share", errRecordMx)
 		}
 	}
 	public, shared, err := rmxKeyExchange(group, peer)
