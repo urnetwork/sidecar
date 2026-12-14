@@ -46,12 +46,17 @@ func (self *urCli) tryHarnessConsole(ctx context.Context, args urHarnessConsoleA
 	}
 	terminal := console.acquire(self.stdin, self.stdout)
 	if terminal == nil {
-		return false, nil
+		err := ctx.Err()
+		return err != nil, err
 	}
 	args.instance = self.instance
 	handled, err := terminal.withSession(ctx, func(ctx context.Context, size urHarnessConsoleSize) error {
 		return console.run(ctx, terminal, size, args)
 	})
+	if !handled && err == nil {
+		// Cleanup can cancel the caller after setup declines the console.
+		err = ctx.Err()
+	}
 	return handled || err != nil, err
 }
 
@@ -135,18 +140,24 @@ func (self *urHarnessConsoleTerminal) withSession(
 			err = errors.Join(err, self.release())
 		}
 	}()
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
 	if !self.ownsDisplayBaseline || self.output == nil || self.size == nil ||
 		self.saveAttributes == nil || self.makeRaw == nil || self.restoreAttributes == nil {
 		return false, nil
 	}
+	size, err := self.size()
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
-	size, err := self.size()
 	if err != nil || size.columns <= 0 || size.rows <= 0 {
 		return false, nil
 	}
 	saved, err = self.saveAttributes()
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
 	if err != nil || saved == nil {
 		return false, nil
 	}
@@ -159,6 +170,9 @@ func (self *urHarnessConsoleTerminal) withSession(
 	}
 	attemptedScreen = true
 	if err := self.write(urConsoleEnterScreen); err != nil {
+		return true, err
+	}
+	if err := ctx.Err(); err != nil {
 		return true, err
 	}
 	attemptedPaste = true

@@ -166,6 +166,78 @@ func TestUrHarnessConsoleRequiresBothOwners(t *testing.T) {
 	}
 }
 
+// Cancellation in acquisition or cleanup ends the command and releases an acquired surface.
+func TestUrHarnessConsoleCanceledAcquisitionDoesNotFallBack(t *testing.T) {
+	for _, fixture := range []struct {
+		name       string
+		args       []string
+		surface    bool
+		cancelAt   string
+		stopErr    error
+		releaseErr error
+	}{
+		{name: "declined_bare", args: []string{"ur"}, cancelAt: "acquire"},
+		{name: "unowned_harness", args: []string{"ur", "harness"}, surface: true, cancelAt: "acquire"},
+		{name: "bare_cleanup_stop", args: []string{"ur"}, surface: true, cancelAt: "stop"},
+		{name: "harness_cleanup_release", args: []string{"ur", "harness"}, surface: true, cancelAt: "release"},
+		{name: "harness_cleanup_error", args: []string{"ur", "harness"}, surface: true, cancelAt: "release",
+			stopErr: errors.New("fixture stop failure"), releaseErr: errors.New("fixture release failure")},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cli, stdout, stderr := newTestUrCli("console-fixture")
+			cli.stdinIsTerminal = func() bool { return true }
+			cli.stdoutIsTerminal = func() bool { return true }
+			var cleanup []string
+			cleanupStep := func(name string, err error) error {
+				cleanup = append(cleanup, name)
+				if fixture.cancelAt == name {
+					cancel()
+				}
+				return err
+			}
+			cli.harnessConsole = &urHarnessConsole{
+				acquire: func(io.Reader, io.Writer) *urHarnessConsoleTerminal {
+					if fixture.cancelAt == "acquire" {
+						cancel()
+					}
+					if !fixture.surface {
+						return nil
+					}
+					return &urHarnessConsoleTerminal{
+						stop:    func() error { return cleanupStep("stop", fixture.stopErr) },
+						release: func() error { return cleanupStep("release", fixture.releaseErr) },
+					}
+				},
+				run: func(context.Context, *urHarnessConsoleTerminal, urHarnessConsoleSize, urHarnessConsoleArgs) error {
+					t.Fatal("ran a canceled console session")
+					return nil
+				},
+			}
+			cli.dialDaemon = func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+				t.Fatal("a canceled console invocation reached the ordinary daemon route")
+				return nil, nil
+			}
+			var wantCleanup []string
+			if fixture.surface {
+				wantCleanup = []string{"stop", "release"}
+			}
+			wantErr := errors.Join(fixture.stopErr, fixture.releaseErr)
+			if wantErr == nil {
+				wantErr = context.Canceled
+			}
+			code := cli.main(ctx, fixture.args)
+			if code != urExitFailed || stdout.Len() != 0 || stderr.String() != "ur harness: "+wantErr.Error()+"\n" {
+				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+			}
+			if !slices.Equal(cleanup, wantCleanup) {
+				t.Fatalf("cleanup %v, expected %v", cleanup, wantCleanup)
+			}
+		})
+	}
+}
+
 // The ordinary two-terminal invocation passes parsed options only to the admitted fixture.
 func TestUrHarnessConsoleRunsOwnedFixture(t *testing.T) {
 	cli, stdout, stderr := newTestUrCli("console-fixture")
@@ -222,27 +294,35 @@ func TestUrHarnessConsoleRunsOwnedFixture(t *testing.T) {
 	}
 }
 
-// Exercise every mutating attempt and its inverse, including a short setup write and failed cleanup output.
+// Exercises each setup and rollback step with failures and cancellation.
 func TestUrHarnessConsoleRestoresEveryAttempt(t *testing.T) {
 	fault := errors.New("fixture terminal failure")
 	setup := []string{"size", "save", "raw", urConsoleEnterScreen, urConsoleEnablePaste, "run"}
 	cleanup := []string{"stop", urConsoleDisablePaste, urConsoleResetStyle, urConsoleShowCursor, urConsoleLeaveScreen, "restore", "release"}
 	for _, c := range []struct {
-		fail    string
-		want    []string
-		err     error
-		handled bool
+		fail     string
+		cancelAt string
+		want     []string
+		err      error
+		handled  bool
 	}{
 		{fail: "size", want: []string{"size", "stop", "release"}},
 		{fail: "empty size", want: []string{"size", "stop", "release"}},
+		{cancelAt: "size", want: []string{"size", "stop", "release"}, err: context.Canceled, handled: true},
+		{fail: "size", cancelAt: "size", want: []string{"size", "stop", "release"}, err: context.Canceled, handled: true},
 		{fail: "save", want: []string{"size", "save", "stop", "release"}},
 		{fail: "empty snapshot", want: []string{"size", "save", "stop", "release"}},
+		{cancelAt: "save", want: []string{"size", "save", "stop", "release"}, err: context.Canceled, handled: true},
+		{fail: "save", cancelAt: "save", want: []string{"size", "save", "stop", "release"}, err: context.Canceled, handled: true},
 		{fail: "raw", want: []string{"size", "save", "raw", "stop", "restore", "release"}, err: fault, handled: true},
-		{fail: "cancel after raw", want: []string{"size", "save", "raw", "stop", "restore", "release"},
+		{cancelAt: "raw", want: []string{"size", "save", "raw", "stop", "restore", "release"},
 			err: context.Canceled, handled: true},
 		{fail: urConsoleEnterScreen, want: []string{"size", "save", "raw", urConsoleEnterScreen, "stop", urConsoleResetStyle,
 			urConsoleShowCursor, urConsoleLeaveScreen, "restore", "release"}, err: io.ErrShortWrite, handled: true},
+		{cancelAt: urConsoleEnterScreen, want: []string{"size", "save", "raw", urConsoleEnterScreen, "stop", urConsoleResetStyle,
+			urConsoleShowCursor, urConsoleLeaveScreen, "restore", "release"}, err: context.Canceled, handled: true},
 		{fail: urConsoleEnablePaste, want: slices.Concat(setup[:5], cleanup), err: fault, handled: true},
+		{cancelAt: urConsoleEnablePaste, want: slices.Concat(setup[:5], cleanup), err: context.Canceled, handled: true},
 		{fail: "run", want: slices.Concat(setup, cleanup), err: fault, handled: true},
 		{fail: urConsoleDisablePaste, want: slices.Concat(setup, cleanup), err: fault, handled: true},
 		{fail: urConsoleResetStyle, want: slices.Concat(setup, cleanup), err: fault, handled: true},
@@ -254,6 +334,9 @@ func TestUrHarnessConsoleRestoresEveryAttempt(t *testing.T) {
 		var calls []string
 		step := func(name string) error {
 			calls = append(calls, name)
+			if c.cancelAt == name {
+				cancel()
+			}
 			if c.fail == name {
 				return fault
 			}
@@ -284,12 +367,7 @@ func TestUrHarnessConsoleRestoresEveryAttempt(t *testing.T) {
 				}
 				return saved, step("save")
 			},
-			makeRaw: func() error {
-				if c.fail == "cancel after raw" {
-					cancel()
-				}
-				return step("raw")
-			},
+			makeRaw: func() error { return step("raw") },
 			restoreAttributes: func(state *term.State) error {
 				if state != saved {
 					t.Errorf("%q: restore received a different snapshot", c.fail)
@@ -310,7 +388,8 @@ func TestUrHarnessConsoleRestoresEveryAttempt(t *testing.T) {
 		})
 		cancel()
 		if handled != c.handled || !errors.Is(err, c.err) || !slices.Equal(calls, c.want) {
-			t.Errorf("%q: handled %v, err %v, calls %q, expected %v/%v/%q", c.fail, handled, err, calls, c.handled, c.err, c.want)
+			t.Errorf("failure %q, cancel at %q: handled %v, err %v, calls %q, expected %v/%v/%q",
+				c.fail, c.cancelAt, handled, err, calls, c.handled, c.err, c.want)
 		}
 	}
 }
