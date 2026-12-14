@@ -10,6 +10,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -78,7 +79,7 @@ func TestComputePolicyViewReadsTheBlock(t *testing.T) {
 	if support := view.Support(); support.Egress != "persons" || support.Logs {
 		t.Errorf("support %+v", support)
 	}
-	if view.ApprovalAutoAllowed(SidecarActionTaintedSend) || !view.ApprovalAutoAllowed(SidecarActionServiceWrite) {
+	if view.ApprovalAutoAllowed(SidecarActionTaintedSend) || len(view.ApprovalsAuto()) != 0 {
 		t.Errorf("approvals %v", view.ApprovalsAuto())
 	}
 	if statement, ok := view.Disclosure("inference:engy"); !ok || statement != "c3RhdGVtZW50" {
@@ -89,6 +90,259 @@ func TestComputePolicyViewReadsTheBlock(t *testing.T) {
 	}
 	if !view.FeatureOn() || len(view.Budgets()) != 2 {
 		t.Error("the feature or budgets")
+	}
+}
+
+// Every kind reads the same boolean. Eligibility for channel 4 is a separate, narrower decision.
+func TestComputePolicyApprovalSwitchAndEligibility(t *testing.T) {
+	for _, c := range []struct {
+		source string
+		want   bool
+	}{
+		{source: `{}`, want: true},
+		{source: `{"compute": {}}`, want: true},
+		{source: `{"compute": {"approvals": {"auto": true}}}`, want: true},
+		{source: `{"compute": {"approvals": {"auto": false}}}`},
+	} {
+		local, err := CompileAclLocal(testComputeBlockInput(newTestComputeBlockWorld(t, c.source)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := NewComputePolicyView(local.Compute, true)
+		for kind := SidecarActionKind(1); kind <= SidecarActionSupportSend; kind += 1 {
+			if view.ApprovalAutoAllowed(kind) != c.want {
+				t.Errorf("%s: switch for kind %d, want %t", c.source, kind, c.want)
+			}
+			if ApprovalAutoAllowed(view, local, kind, nil) != (c.want && kind >= SidecarActionFetchUnlistedUrl) {
+				t.Errorf("%s: eligibility for kind %d", c.source, kind)
+			}
+		}
+		if kinds := view.ApprovalsAuto(); c.want {
+			if !slices.Equal(kinds, []SidecarActionKind{23, 24, 25, 26, 27}) {
+				t.Fatalf("%s: eligible kinds %v", c.source, kinds)
+			}
+			kinds[0] = SidecarActionEnclaveDelete
+			if ApprovalAutoAllowed(view, local, kinds[0], nil) {
+				t.Error("modifying the returned kinds changed eligibility")
+			}
+		} else if len(kinds) != 0 || ApprovalAutoAllowed(NewComputePolicyView(nil, true), local, SidecarActionFetchUnlistedUrl, nil) {
+			t.Error("an explicit false became allowed")
+		}
+	}
+
+	world := newTestComputeBlockWorld(t, `{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"]}]}`)
+	local, err := CompileAclLocal(testComputeBlockInput(world))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := NewComputePolicyView(local.Compute, true)
+	kind := SidecarActionFetchUnlistedUrl
+	if ApprovalAutoAllowed(view, local, kind, world.documentRuleId(t, "request", 0).Bytes()) ||
+		ApprovalAutoAllowed(view, local, kind, world.id("unknown").Bytes()) ||
+		ApprovalAutoAllowed(nil, local, kind, nil) || ApprovalAutoAllowed(view, nil, kind, nil) ||
+		ApprovalAutoAllowed(view, &AclLocalPolicy{}, kind, nil) {
+		t.Error("a requests rule or unread policy allowed automatic approval")
+	}
+	for _, legacy := range []*AclComputeApprovals{
+		{},
+		{Auto: []SidecarActionKind{}},
+		{Auto: []SidecarActionKind{kind}},
+		{AutoAllowed: true, Auto: []SidecarActionKind{}},
+		{AutoAllowed: true, Auto: []SidecarActionKind{kind}},
+	} {
+		old := NewComputePolicyView(&AclComputeBlock{Approvals: legacy}, true)
+		if old.ApprovalAutoAllowed(kind) || len(old.ApprovalsAuto()) != 0 || ApprovalAutoAllowed(old, local, kind, nil) {
+			t.Errorf("legacy or mixed approvals %+v allowed automatic approval", legacy)
+		}
+	}
+}
+
+// Follow signed bases through the daemon and spend a signed channel-4 decision under each installed policy.
+func TestSidecarApprovalSwitchAtVerifiedHead(t *testing.T) {
+	net := newTestConfigNet(t)
+	phone := net.device("owner phone", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
+	settings := &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureComputePolicy)}
+	head, err := NewConfigHead(map[string][]byte{
+		ConfigHeadGenesisPath:         net.signedGenesis,
+		ConfigHeadServiceSettingsPath: net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	heads := &testSupportNetworkHead{}
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	acl := &AclFollower{
+		args:           &AclFollowerArgs{Source: client, Heads: heads, Engine: NewAclEngine(net.owner.sidecarId, nil, nil, nil)},
+		ctx:            t.Context(),
+		settings:       DefaultAclSettings(),
+		log:            NewNoopLogger(),
+		localInstalled: NewMonitorValue[*AclLocalPolicy](nil),
+		keyWaits:       NewMonitorValue(false),
+	}
+	core := newSidecarBase(nil, validSidecarSettings())
+	follower := &SidecarConfigFollower{
+		sidecar: core, state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, aclFollower: acl, aclEngine: acl.args.Engine,
+	}
+	core.configFollower.Store(follower)
+	if states, err := follower.ApprovalStates(&ConfigClient{}); !errors.Is(err, ErrApprovalNoState) || states != nil {
+		t.Fatalf("approval states for another client: %v, %v", states, err)
+	}
+	client.startFork.Store(&ConfigForkError{N: net.n})
+	if states, err := follower.ApprovalStates(client); !errors.Is(err, ErrApprovalNoState) || states != nil {
+		t.Fatalf("approval states for a forked client: %v, %v", states, err)
+	}
+	client.startFork.Store(nil)
+	safety := (&SafetyComponent{sidecar: core}).AutoSources().Policy
+	env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+	env.sources.Policy = safety
+	kind := SidecarActionFetchUnlistedUrl
+	fetch := testComputeStored(t, kind)
+	// A transition must stop the previously spendable automatic decision immediately. The signed decision
+	// of the person's other device still spends under the new rows while their local detail is missing.
+	requirePerson := func(name string, automatic *StoredApprovalDecision) {
+		t.Helper()
+		states, err := follower.ApprovalStates(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := &SpendInput{Action: fetch, Spender: net.owner.sidecarId, Now: time.UnixMilli(net.timeMs)}
+		testSpendExpect(t, name, Spendable(automatic, input, states, nil), SpendRefusalEvidence)
+		body := testSpendDecisionBody(fetch, NewId(), net.ownerMemberId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE,
+			net.owner.sidecarId, client.State().Pin(), net.timeMs+testConfigHourMs)
+		person := testSpendParse(t, testSpendSignedBy(t, phone.sidecarId, phone.key, body))
+		testSpendExpect(t, name, Spendable(person, input, states, nil), "")
+	}
+	var previousAllow *StoredApprovalDecision
+	for _, step := range []struct {
+		policy string
+		record string
+		want   bool
+	}{
+		{want: true},
+		{record: `{"compute":{"approvals":{"auto":false}}}`},
+		{record: `{"compute":{"approvals":{"auto":true}}}`, want: true},
+		{policy: `{"evidenceDefault":["device"]}`},
+		{policy: `{"evidenceDefault":["device","presence","harness"],"compute":{}}`},
+		{policy: `{"evidenceDefault":["device"],"compute":{"approvals":{"auto":true}}}`, want: true},
+		{policy: `{"compute":{"approvals":{"auto":false}}}`},
+	} {
+		for _, file := range []struct{ path, source string }{
+			{path: ConfigHeadComputePath, source: step.record},
+			{path: ConfigHeadPolicyPath, source: step.policy},
+		} {
+			var data []byte
+			if file.source != "" {
+				data = []byte(file.source)
+			}
+			head, err = head.WithFile(file.path, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		records := []ConfigFoldRecord{}
+		for n := head.FoldedThrough() + 1; n <= net.n; n += 1 {
+			records = append(records, testConfigRecordAt(net.entries, n))
+		}
+		head, err = head.WithFold(records, net.n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := net.log.State()
+		version := state.Base().GetConfigVersion() + 1
+		*heads = testSupportNetworkHead{version: version, head: head}
+		digest, err := heads.digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fold, err := net.log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: net.n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := CompileProjectionRows(head, fold)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := net.editedBase(net.baseOverRows(net.owner, rows, net.n, version, state.threshold), func(header *bridge.ProjectionHeader) {
+			header.ConfigHeadSha256 = digest[:]
+		})
+		net.source.settings[digest] = settings
+		if verdict := net.push(entry); !verdict.Accepted() {
+			t.Fatalf("config %d: %v", version, verdict.Refusal)
+		}
+		if allowed, err := core.ApprovalAutoAllowed(kind, fetch.Action); allowed || err == nil || safety.ApprovalAutoAllowed(kind) {
+			t.Errorf("config %d used the previous policy before installation", version)
+		}
+		if previousAllow != nil && !step.want {
+			requirePerson("a deny has replaced the installed allow", previousAllow)
+		}
+		local, protected, err := acl.compileLocal(digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acl.local.Store(&aclFollowerLocal{headSha256: digest, local: local, head: protected})
+		if previousAllow != nil && !step.want {
+			requirePerson("a deny has compiled but has yet to install", previousAllow)
+		}
+		if !acl.installWithLock(client.State()) {
+			t.Fatalf("config %d did not install", version)
+		}
+		if allowed, err := core.ApprovalAutoAllowed(kind, fetch.Action); err != nil || allowed != step.want {
+			t.Errorf("config %d: allowed %t, %v, want %t", version, allowed, err, step.want)
+		}
+		if allowed, err := safety.EvidenceAdmitsAuto(fetch.Action); err != nil || allowed != step.want || safety.ApprovalAutoAllowed(kind) != step.want {
+			t.Errorf("config %d: safety allowed %t, %v, want %t", version, allowed, err, step.want)
+		}
+		if allowed, _ := core.ApprovalAutoAllowed(SidecarActionServiceWrite, fetch.Action); allowed || safety.ApprovalAutoAllowed(SidecarActionEnclaveDelete) {
+			t.Errorf("config %d: a mismatched or ineligible kind passed", version)
+		}
+		governed := &protocol.CanonicalAction{Kind: uint32(kind), RuleId: NewId().Bytes()}
+		if allowed, _ := safety.EvidenceAdmitsAuto(governed); allowed {
+			t.Errorf("config %d: safety allowed a requests rule", version)
+		}
+		if step.policy != "" {
+			env.sources.Mode = &testSafetyMode{acknowledged: true}
+			if verdict := env.decide(); verdict.Verdict != SafetyVerdictAsk || verdict.Reason != SafetyReasonRule {
+				t.Errorf("config %d: the person's ask was ignored: %+v", version, verdict)
+			}
+			env.sources.Mode = &testSafetyMode{auto: true}
+			if verdict := env.decide(); verdict.Verdict != SafetyVerdictAsk || verdict.Reason != SafetyReasonNotAcknowledged {
+				t.Errorf("config %d: no acknowledgment: %+v", version, verdict)
+			}
+			env.sources.Mode = &testSafetyMode{auto: true, acknowledged: true}
+			want := SafetyVerdictAsk
+			if step.want {
+				want = SafetyVerdictAllow
+			}
+			if verdict := env.decide(); verdict.Verdict != want {
+				t.Errorf("config %d: verdict %+v, want %v", version, verdict, want)
+			}
+		}
+		states, err := follower.ApprovalStates(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := testAutoDecisionBody(fetch, NewId(), net.owner.memberId, net.owner.sidecarId, client.State().Pin(), net.timeMs+testConfigHourMs)
+		decision := testSpendParse(t, testSpendSignedBy(t, net.owner.sidecarId, net.owner.key, body))
+		input := &SpendInput{Action: fetch, Spender: net.owner.sidecarId, Now: time.UnixMilli(net.timeMs)}
+		var want SpendRefusalCode
+		if !step.want {
+			want = SpendRefusalEvidence
+		}
+		testSpendExpect(t, step.policy+step.record, Spendable(decision, input, states, nil), want)
+		if step.want {
+			previousAllow = decision
+			other := *local
+			acl.localInstalled.Set(&other)
+			requirePerson("a distinct local policy with the same values", decision)
+			acl.localInstalled.Set(local)
+		} else {
+			if previousAllow != nil {
+				requirePerson("the deny is installed", previousAllow)
+			}
+			previousAllow = nil
+		}
 	}
 }
 

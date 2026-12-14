@@ -1082,6 +1082,54 @@ func TestCompileAclCarriesEvidenceDefault(t *testing.T) {
 	}
 }
 
+// Both compilers refuse auto in either evidence list, even where the network permits automatic approvals.
+func TestCompileAclRejectsAutoEvidence(t *testing.T) {
+	for _, source := range []string{
+		`{"evidenceDefault": ["auto"]}`,
+		`{"evidenceDefault": ["device", "auto"], "compute": {"approvals": {"auto": true}}}`,
+		`{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["auto"]}]}`,
+		`{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["presence", "auto"]}]}`,
+	} {
+		for _, features := range []AuthFeature{0, AuthFeatureComputePolicy} {
+			input := newAclCompileWorld("auto evidence").input()
+			input.Policy = []byte(source)
+			input.AuthFeatures = features
+			_, rowsErr := CompileAcl(input)
+			_, localErr := CompileAclLocal(input)
+			for _, err := range []error{rowsErr, localErr} {
+				if !errors.Is(err, ErrAclCompile) || !errors.Is(err, ErrAclPolicyInvalid) || !strings.Contains(err.Error(), "an unknown evidence channel") {
+					t.Errorf("features %d, %s: %v", features, source, err)
+				}
+			}
+		}
+	}
+}
+
+// The switch stays on devices. Neither channel numbers nor a requests rule's id change when it is set.
+func TestCompileAclApprovalSwitchLeavesRowsUnchanged(t *testing.T) {
+	const document = `{"evidenceDefault": ["presence"],
+		"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["harness"]}],
+		"compute": {`
+	var baseline []byte
+	for _, field := range []string{"", `"approvals": {"auto": true}`, `"approvals": {"auto": false}`} {
+		input := testComputeBlockInput(newTestComputeBlockWorld(t, document+field+`}}`))
+		rows, err := CompileAcl(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(rows.GetEvidenceDefault(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE)}) ||
+			len(rows.GetRequests()) != 1 || !slices.Equal(rows.GetRequests()[0].GetEvidence(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS)}) {
+			t.Errorf("%s: default %v, requests %v", field, rows.GetEvidenceDefault(), rows.GetRequests())
+		}
+		encoded := aclEncodeRows(t, rows)
+		if field == "" {
+			baseline = encoded
+		} else if !bytes.Equal(encoded, baseline) {
+			t.Errorf("%s changed the compiled rows", field)
+		}
+	}
+}
+
 // A head compiles through §7.9's compile with CompileAcl registered (C-05), to the same rows CompileAcl gives.
 func TestCompileProjectionRowsRunsCompileAcl(t *testing.T) {
 	net := newTestConfigNet(t)

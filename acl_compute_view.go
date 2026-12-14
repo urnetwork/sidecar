@@ -12,7 +12,7 @@
 //	calendar      on, through auto egress (§23)
 //	connect       on, every service, service_call offered, members' own definitions, through auto egress (§25)
 //	support       egress on, agents writing and attaching the log (§28.6)
-//	approvals     the classifier deciding all five kinds, 23 to 27 (§27.10, CO-40)
+//	approvals     one switch for the classifier, on by default (§27.10, QD-1676)
 //	disclosures   the network's acknowledgments, none by default (§2.8, CO-41), CTRUST-M12-02's to verify
 //	history       a member's share of the network's storage, auto (Q-CTXH-16)
 //	budgets       the policy's own; the defaults are BudgetSettings', which apply whatever the block says (§16.4)
@@ -43,6 +43,8 @@ type ComputePolicyView struct {
 	block *AclComputeBlock
 	// whether the network's compute_policy feature is on at the state the view read
 	featureOn bool
+	// The verified head may still be installing or require migration to an explicit choice.
+	approvalPolicyHeld bool
 }
 
 // The view of block, nil for none, under a state where the compute_policy feature is on or off.
@@ -53,16 +55,29 @@ func NewComputePolicyView(block *AclComputeBlock, featureOn bool) *ComputePolicy
 // The view of this device's network, from the block its verified config head compiled: ErrComputePolicyUnread while
 // no follower stands, no state is verified or no head compiled.
 func (self *Sidecar) ComputePolicy() (*ComputePolicyView, error) {
+	view, _, err := self.computePolicy()
+	return view, err
+}
+
+// Read the view and the policy for automatic approvals together. A new base takes effect before its local policy
+// is installed, so withhold the previous head's switch until the installed policy matches the verified head.
+func (self *Sidecar) computePolicy() (*ComputePolicyView, *AclLocalPolicy, error) {
 	follower := self.ConfigFollower()
 	if follower == nil {
-		return nil, ErrComputePolicyUnread
+		return nil, nil, ErrComputePolicyUnread
 	}
 	state := follower.VerifiedState()
 	local := follower.AclLocal()
 	if state == nil || local == nil {
-		return nil, ErrComputePolicyUnread
+		return nil, nil, ErrComputePolicyUnread
 	}
-	return NewComputePolicyView(local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)), nil
+	view := NewComputePolicyView(local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
+	if !follower.approvalPolicyCurrent(state, local) {
+		view.approvalPolicyHeld = true
+		return view, nil, nil
+	}
+	view.approvalPolicyHeld = !local.approvalPolicyKnown
+	return view, local, nil
 }
 
 // The block, nil for none. The caller must not change it.
@@ -258,18 +273,22 @@ func (self *ComputePolicyView) Support() *ComputeSupportPolicy {
 	return support
 }
 
-// The kinds the safety classifier may decide in the network's tainted runs (§27.10): all five unless the block names
-// fewer, an empty list sending every such approval to a person.
+// The protocol's eligible kinds when the network allows automatic approvals, or none when it asks.
 func (self *ComputePolicyView) ApprovalsAuto() []SidecarActionKind {
-	if self.block == nil || self.block.Approvals == nil {
-		return slices.Clone(aclComputeApprovalKindsAll)
+	if !self.approvalAutoAllowed() {
+		return nil
 	}
-	return slices.Clone(self.block.Approvals.Auto)
+	return slices.Clone(aclComputeApprovalKindsAll)
 }
 
-// Whether the classifier may decide kind's approvals in this network.
-func (self *ComputePolicyView) ApprovalAutoAllowed(kind SidecarActionKind) bool {
-	return slices.Contains(self.ApprovalsAuto(), kind)
+// The same network decision for every kind. The approval path checks channel eligibility separately.
+func (self *ComputePolicyView) ApprovalAutoAllowed(_ SidecarActionKind) bool {
+	return self.approvalAutoAllowed()
+}
+
+// The switch shared by the public boolean and the compatibility list of eligible kinds.
+func (self *ComputePolicyView) approvalAutoAllowed() bool {
+	return self != nil && !self.approvalPolicyHeld && self.block.approvalAutoAllowed()
 }
 
 // The network's acknowledgments, by id as the block writes them; none by default.
