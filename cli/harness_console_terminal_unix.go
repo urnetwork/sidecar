@@ -16,7 +16,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const urHarnessConsoleUnixWriteTimeout = time.Second
+type urHarnessConsoleUnixSettings struct {
+	// Bounds one frame write when the terminal's output queue stops draining. Non-positive refuses active writes.
+	writeTimeout time.Duration
+	// Bounds one native input read and its owned delivery. Must be positive.
+	readByteCount int
+}
+
+func defaultUrHarnessConsoleUnixSettings() urHarnessConsoleUnixSettings {
+	return urHarnessConsoleUnixSettings{writeTimeout: time.Second, readByteCount: 4096}
+}
 
 // Runs the guard on a terminal device already selected by the caller. The caller also owns the
 // display baseline. The input stream delivers raw bytes until the guard's session ends.
@@ -24,6 +33,17 @@ func withUrHarnessConsoleUnixTerminal(
 	ctx context.Context,
 	path string,
 	ownsDisplayBaseline bool,
+	run func(context.Context, *urHarnessConsoleTerminal, urHarnessConsoleSize, <-chan []byte) error,
+) (bool, error) {
+	return withUrHarnessConsoleUnixDevice(ctx, path, ownsDisplayBaseline, nil, run)
+}
+
+// Opens the physical device and admits its actual handles before changing any terminal modes.
+func withUrHarnessConsoleUnixDevice(
+	ctx context.Context,
+	path string,
+	ownsDisplayBaseline bool,
+	admit func(input, output *os.File) bool,
 	run func(context.Context, *urHarnessConsoleTerminal, urHarnessConsoleSize, <-chan []byte) error,
 ) (handled bool, err error) {
 	if err := ctx.Err(); err != nil || !ownsDisplayBaseline {
@@ -66,6 +86,9 @@ func withUrHarnessConsoleUnixTerminal(
 	if err != nil || foreground != unix.Getpgrp() || !os.SameFile(displayInfo, inputInfo) {
 		return false, nil
 	}
+	if admit != nil && !admit(input, display) {
+		return false, nil
+	}
 	if err := unix.SetNonblock(displayFD, true); err != nil {
 		return true, err
 	}
@@ -86,7 +109,8 @@ func withUrHarnessConsoleUnixTerminal(
 	}()
 
 	wakeFD := int(wakeRead.Fd())
-	output := &urHarnessConsoleUnixDisplay{ctx: ctx, fd: displayFD, wake: wakeFD}
+	settings := defaultUrHarnessConsoleUnixSettings()
+	output := &urHarnessConsoleUnixDisplay{settings: settings, ctx: ctx, fd: displayFD, wake: wakeFD}
 	terminal.output = output
 
 	// Subscribe before the guard measures its initial size, so a resize during setup is kept.
@@ -105,7 +129,7 @@ func withUrHarnessConsoleUnixTerminal(
 	return terminal.withSession(ctx, func(ctx context.Context, size urHarnessConsoleSize) error {
 		workers.Go(func() {
 			defer close(chunks)
-			inputErr = readUrHarnessConsoleUnixInput(ctx, int(input.Fd()), wakeFD, chunks)
+			inputErr = readUrHarnessConsoleUnixInput(ctx, int(input.Fd()), wakeFD, settings.readByteCount, chunks)
 		})
 		workers.Go(func() {
 			defer close(resizes)
@@ -127,6 +151,7 @@ func withUrHarnessConsoleUnixTerminal(
 
 // The guard has a single display writer and switches it to best-effort writes before its inverses.
 type urHarnessConsoleUnixDisplay struct {
+	settings  urHarnessConsoleUnixSettings
 	ctx       context.Context
 	fd        int
 	wake      int
@@ -145,7 +170,7 @@ func (self *urHarnessConsoleUnixDisplay) write(data []byte, poll func([]unix.Pol
 		return max(0, n), err
 	}
 
-	deadline := time.Now().Add(urHarnessConsoleUnixWriteTimeout)
+	deadline := time.Now().Add(self.settings.writeTimeout)
 	descriptors := []unix.PollFd{
 		{Fd: int32(self.fd), Events: unix.POLLOUT},
 		{Fd: int32(self.wake), Events: unix.POLLIN},
@@ -195,12 +220,12 @@ func (self *urHarnessConsoleUnixDisplay) write(data []byte, poll func([]unix.Pol
 
 // Poll wakes on cancellation even if the terminal is idle. The caller keeps the input open until
 // this worker returns, and each delivered chunk owns its bytes.
-func readUrHarnessConsoleUnixInput(ctx context.Context, input, wake int, chunks chan<- []byte) error {
+func readUrHarnessConsoleUnixInput(ctx context.Context, input, wake, readByteCount int, chunks chan<- []byte) error {
 	descriptors := []unix.PollFd{
 		{Fd: int32(input), Events: unix.POLLIN},
 		{Fd: int32(wake), Events: unix.POLLIN},
 	}
-	var buf [4096]byte
+	buf := make([]byte, readByteCount)
 	for ctx.Err() == nil {
 		if _, err := unix.Poll(descriptors, -1); err != nil {
 			if errors.Is(err, unix.EINTR) {
@@ -215,7 +240,7 @@ func readUrHarnessConsoleUnixInput(ctx context.Context, input, wake int, chunks 
 		if events == 0 {
 			continue
 		}
-		n, err := unix.Read(input, buf[:])
+		n, err := unix.Read(input, buf)
 		if errors.Is(err, unix.EINTR) || (errors.Is(err, unix.EAGAIN) && events&(unix.POLLERR|unix.POLLHUP) == 0) {
 			continue
 		}
