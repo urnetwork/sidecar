@@ -855,7 +855,7 @@ func programSchedulePending(record *SidecarRecord, vaultId Id) ([]*programSchedu
 			return nil, fmt.Errorf("%w: journal entry %d names another writer", ErrRecordChainCorrupt, sealed.Seq)
 		}
 		if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-			bridge.SignedKeyAlgEd25519, writer.identityPublicKey); err != nil {
+			bridge.SignedKeyAlgSigning, writer.identityPublicKey); err != nil {
 			return nil, fmt.Errorf("%w: journal entry %d's signature", ErrRecordChainCorrupt, sealed.Seq)
 		}
 		opened, err := RecordOpen(header, sealed.SealedBody, sealed.Key, sealed.Salt)
