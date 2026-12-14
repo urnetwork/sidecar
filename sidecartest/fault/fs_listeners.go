@@ -99,24 +99,36 @@ func Fs133ListenersMerge(net *Net) *Schedule {
 		}
 		return nil
 	}
+	// A listeners repo takes no generic view (sidecar.ErrListenersRepoViewNotBuilt), so each world's reader reads the
+	// named slots: the source keeps writerA's and writerB's, and the destination holds writerA's and writerC's alone.
 	check := func(ctx context.Context, net *Net) error {
-		if err := source.VerifyListing("reader", "s", mine.String(), other.String())(ctx, net); err != nil {
+		holds := func(world *EvsWorld, ids ...sidecar.Id) error {
+			for _, id := range ids {
+				var content bytes.Buffer
+				info, err := world.Device("reader").Repo.ReadHead(ctx, &sidecar.EvsReadArgs{
+					Path: sidecar.ListenersFilePath(id), Fresh: true,
+				}, &content)
+				if err != nil {
+					return err
+				}
+				if info.SignerSidecarId != id || !bytes.Equal(content.Bytes(), files[id]) {
+					return errors.New("a listeners file changed signer or content")
+				}
+			}
+			return nil
+		}
+		if err := holds(source, mine, other); err != nil {
 			return err
 		}
-		if err := destination.VerifyListing("reader", "s", mine.String(), held.String())(ctx, net); err != nil {
+		if err := holds(destination, mine, held); err != nil {
 			return err
 		}
-		for _, id := range []sidecar.Id{mine, held} {
-			var content bytes.Buffer
-			info, err := destination.Device("reader").Repo.ReadHead(ctx, &sidecar.EvsReadArgs{
-				Path: sidecar.ListenersFilePath(id), Fresh: true,
-			}, &content)
-			if err != nil {
-				return err
-			}
-			if info.SignerSidecarId != id || !bytes.Equal(content.Bytes(), files[id]) {
-				return errors.New("a listeners file changed signer or content")
-			}
+		var content bytes.Buffer
+		_, err := destination.Device("reader").Repo.ReadHead(ctx, &sidecar.EvsReadArgs{
+			Path: sidecar.ListenersFilePath(other), Fresh: true,
+		}, &content)
+		if !errors.Is(err, sidecar.ErrEvsPathAbsent) {
+			return fmt.Errorf("writerB's file in the destination: %v", err)
 		}
 		return nil
 	}

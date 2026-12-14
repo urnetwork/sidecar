@@ -272,9 +272,16 @@ func storageMergeConflicted(err error) bool {
 // Visits every file of refName's head, a directory listed at a time, depth first in name order. A ref with no root
 // visits nothing.
 func storageMergeWalk(ctx context.Context, repo *EvsRepo, refName []byte, visit func(filePath string) error) error {
+	return storageMergeWalkBy(ctx, repo.List, refName, visit)
+}
+
+// storageMergeWalk's walk, each directory listed by list: the repo's List, or a kind's own listing where List refuses
+// the kind (listeners_merge.go).
+func storageMergeWalkBy(ctx context.Context, list func(context.Context, *EvsReadArgs) (*EvsListing, error), refName []byte,
+	visit func(filePath string) error) error {
 	var walk func(directory string) error
 	walk = func(directory string) error {
-		listing, err := repo.List(ctx, &EvsReadArgs{RefName: refName, Path: directory})
+		listing, err := list(ctx, &EvsReadArgs{RefName: refName, Path: directory})
 		if errors.Is(err, ErrEvsPathAbsent) {
 			return nil
 		}

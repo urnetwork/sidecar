@@ -63,6 +63,12 @@ func (self *EvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistor
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
+	return self.history(ctx, args)
+}
+
+// History's reading, past the listeners kind's refusal of a generic view, for a caller that has checked the path is a
+// named slot (listeners_merge.go).
+func (self *EvsRepo) history(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err
