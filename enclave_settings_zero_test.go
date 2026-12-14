@@ -3,10 +3,12 @@
 package sidecar
 
 // The compute settings that allow zero, in the order NewSidecar checks them. DESIGN-COMPUTE §29.10 allows a zero
-// catch-up window, and §11.13 allows zero GPU enclaves per tier.
+// catch-up window, and §11.13 allows zero GPU enclaves per tier. Settings from before the skill limits leave both at zero.
 var testComputeZeroSettingNames = []string{
 	"settings.Program.CatchUpMin",
 	"settings.Enclave.Tiers.Community.GpuEnclaveMaxCount",
 	"settings.Enclave.Tiers.Pro.GpuEnclaveMaxCount",
 	"settings.Enclave.Tiers.Team.GpuEnclaveMaxCount",
+	"settings.Skill.DescriptionCharCount",
+	"settings.Skill.TextBodyByteCount",
 }
