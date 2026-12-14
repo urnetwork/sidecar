@@ -1,0 +1,334 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+// harness-run-budget-accounting: a run's budget at provider admission (harness_run_budget.go). A priced call's worst
+// case is held against the run's cap and each capped ancestor's in the device's real budget ledger, over the test
+// world's sealed memory store, before the router sees the request; the call's end settles the charge it reported. A
+// call past the room is refused with insufficient_quota, reason budget, period run, and nothing is sent; the tally
+// survives a restart and a reopen; a compaction is held like a turn; a child's spending counts against its parent's
+// run; and without a ledger a run with a run cap sends no priced call. Synthetic values only.
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// The default test entry's worst case (§9.7): a 128 KiB window at $45 a million input tokens and 32 KiB of output at
+// $300 a million, in nano-USD.
+const harnessRunBudgetTestWorstCase = uint64(15_728_640)
+
+// What one scripted call charges.
+const harnessRunBudgetTestCharge = uint64(10_000_000)
+
+// The run budgets a test Harness holds against: a real ledger over the world's sealed store, and §9.7's worst case,
+// both as a Sidecar's budgets give them.
+type harnessTestRunBudgets struct {
+	store  SidecarStore
+	clock  Clock
+	ledger *BudgetLedger
+}
+
+var _ HarnessRunBudgets = (*harnessTestRunBudgets)(nil)
+
+// The ledger over instance's network store.
+func newHarnessTestRunBudgets(t *testing.T, instance *SidecarInstance, clock Clock) *harnessTestRunBudgets {
+	t.Helper()
+	store, err := instance.Store(&testNetworkId).Directory(budgetComponentName, budgetComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budgets := &harnessTestRunBudgets{store: store, clock: clock}
+	budgets.ledger = budgets.reopen(t).ledger
+	return budgets
+}
+
+// Another ledger over the same store: what a restarted daemon reads, with nothing in memory.
+func (self *harnessTestRunBudgets) reopen(t *testing.T) *harnessTestRunBudgets {
+	t.Helper()
+	ledger, err := NewBudgetLedger(&BudgetLedgerArgs{Store: self.store, Clock: self.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &harnessTestRunBudgets{store: self.store, clock: self.clock, ledger: ledger}
+}
+
+// See HarnessRunBudgets.
+func (self *harnessTestRunBudgets) Ledger() (HarnessRunBudgetLedger, error) {
+	return self.ledger, nil
+}
+
+// See HarnessRunBudgets.
+func (self *harnessTestRunBudgets) WorstCase(entry *InferCatalogEntry) (uint64, bool) {
+	return computeBudgetWorstCase(entry)
+}
+
+// What is left of run's budget at capNanoUsd in the ledger.
+func (self *harnessTestRunBudgets) room(run Id, capNanoUsd uint64) uint64 {
+	return self.ledger.Room(&ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: run, Period: ComputeBudgetPeriodRun,
+		CapNanoUsd: capNanoUsd, DeviceCounts: true})
+}
+
+// The holds the ledger keeps open.
+func (self *harnessTestRunBudgets) holds() int {
+	self.ledger.stateLock.Lock()
+	defer self.ledger.stateLock.Unlock()
+	return len(self.ledger.state.Holds)
+}
+
+// A text answer charging chargeNanoUsd.
+func harnessRunBudgetTextCall(text string, chargeNanoUsd uint64) *harnessScriptedCall {
+	call := harnessTextCall(text)
+	call.events[len(call.events)-2].Usage.ChargeNanoUsd = chargeNanoUsd
+	return call
+}
+
+// Prompts agent with text and answers the stop reason and error message the run settled with.
+func harnessRunBudgetPrompt(t *testing.T, agent HarnessAgent, log *harnessEventLog, text string) (string, string) {
+	t.Helper()
+	harnessPromptIdle(t, agent, text)
+	events := log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	errorMessage := ""
+	events[len(events)-1].Decode("errorMessage", &errorMessage)
+	return harnessStopReason(events[len(events)-1]), errorMessage
+}
+
+// Whether message is the run budget's refusal.
+func harnessRunBudgetRefusal(message string) bool {
+	return strings.Contains(message, string(InferErrorInsufficientQuota)) && strings.Contains(message, "run")
+}
+
+// The default world's entry costs at most harnessRunBudgetTestWorstCase a call.
+func TestHarnessRunBudgetTestWorstCase(t *testing.T) {
+	worst, ok := computeBudgetWorstCase(testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh))
+	if !ok || worst != harnessRunBudgetTestWorstCase {
+		t.Fatalf("worst case %d, %v", worst, ok)
+	}
+}
+
+// Two calls fit a run's budget and settle their charges; the third would pass the room left and is refused at
+// admission, before the router sees it, with no hold left open; with no person attached the run stops naming
+// insufficient_quota.
+func TestHarnessRunBudgetRefusesTurnAtAdmission(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	budgets := world.runBudgets
+	capNanoUsd := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge + harnessRunBudgetTestCharge/2
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}})
+	runId := agent.(*harnessAgent).run.Id()
+	log := harnessCollect(t, agent)
+	world.router.script(harnessRunBudgetTextCall("one", harnessRunBudgetTestCharge), harnessRunBudgetTextCall("two", harnessRunBudgetTestCharge))
+	for _, text := range []string{"first", "second"} {
+		if stop, message := harnessRunBudgetPrompt(t, agent, log, text); stop != HarnessStopEnded {
+			t.Fatalf("a call within the budget stopped %q: %s", stop, message)
+		}
+	}
+	if room := budgets.room(runId, capNanoUsd); room != capNanoUsd-2*harnessRunBudgetTestCharge || budgets.holds() != 0 {
+		t.Fatalf("after two calls the run has %d left and %d holds", room, budgets.holds())
+	}
+	world.router.script(harnessRunBudgetTextCall("three", harnessRunBudgetTestCharge))
+	stop, message := harnessRunBudgetPrompt(t, agent, log, "third")
+	if stop != HarnessStopError || !harnessRunBudgetRefusal(message) {
+		t.Fatalf("the third call stopped %q: %s", stop, message)
+	}
+	if made := len(world.router.made()); made != 2 {
+		t.Fatalf("the router saw %d requests, the refused one among them", made)
+	}
+	if room := budgets.room(runId, capNanoUsd); room != capNanoUsd-2*harnessRunBudgetTestCharge || budgets.holds() != 0 {
+		t.Fatalf("a refused call took room: %d left, %d holds", room, budgets.holds())
+	}
+}
+
+// What a run spent stays in the ledger, not in the record: after a restart the reopened run, its record branches
+// past a compaction, is refused at admission with the same room left, and a ledger that lost the run's tally cannot
+// give room back below what the run's own record shows spent.
+func TestHarnessRunBudgetSurvivesReopen(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	registry := newHarnessTestOpenRuns()
+	world.harness.openRuns = registry
+	budgets := world.runBudgets
+	capNanoUsd := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge + harnessRunBudgetTestCharge/2
+	original := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}}).(*harnessAgent)
+	runId := original.run.Id()
+	log := harnessCollect(t, original)
+	world.router.script(harnessRunBudgetTextCall("one", harnessRunBudgetTestCharge))
+	if stop, message := harnessRunBudgetPrompt(t, original, log, "first"); stop != HarnessStopEnded {
+		t.Fatalf("the first call stopped %q: %s", stop, message)
+	}
+	// the compaction's summary hangs in a branch of its own, and its call is held and charged like a turn
+	world.router.script(harnessRunBudgetTextCall("summary", harnessRunBudgetTestCharge))
+	if err := original.Compact(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	spent := 2 * harnessRunBudgetTestCharge
+	if room := budgets.room(runId, capNanoUsd); room != capNanoUsd-spent || budgets.holds() != 0 {
+		t.Fatalf("after a turn and a compaction the run has %d left and %d holds", room, budgets.holds())
+	}
+	restart := func(budgets *harnessTestRunBudgets) *harnessAgent {
+		t.Helper()
+		journal := newHarnessSessionJournal(func() (harnessSessionStore, error) { return world.sessions, nil })
+		harness, err := NewHarness(&HarnessArgs{Router: world.router, Journal: journal, Skill: world.skill, Runs: world.runs,
+			Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+			WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: harnessMeterRecordedNodes(t, world),
+			RunBudgets: budgets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(harness.Close)
+		agents, err := harness.Reopen(t.Context())
+		if err != nil || len(agents) != 1 || agents[0].Id() != original.Id() {
+			t.Fatalf("reopened %d agents: %v", len(agents), err)
+		}
+		reopened := agents[0].(*harnessAgent)
+		if reopened.run.Id() != runId || reopened.spec.Budget == nil || reopened.spec.Budget.RunNanoUsd != capNanoUsd {
+			t.Fatal("the reopened run lost its id or its budget")
+		}
+		return reopened
+	}
+	restarted := budgets.reopen(t)
+	agent := restart(restarted)
+	if room := restarted.room(runId, capNanoUsd); room != capNanoUsd-spent {
+		t.Fatalf("the restarted ledger has %d left of the run's budget", room)
+	}
+	log = harnessCollect(t, agent)
+	world.router.script(harnessRunBudgetTextCall("two", harnessRunBudgetTestCharge))
+	before := len(world.router.made())
+	stop, message := harnessRunBudgetPrompt(t, agent, log, "second")
+	if stop != HarnessStopError || !harnessRunBudgetRefusal(message) || len(world.router.made()) != before {
+		t.Fatalf("the reopened run was not refused at admission: %q %s, %d requests", stop, message, len(world.router.made())-before)
+	}
+	if room := restarted.room(runId, capNanoUsd); room != capNanoUsd-spent || restarted.holds() != 0 {
+		t.Fatalf("the refusal changed the run's tally: %d left, %d holds", room, restarted.holds())
+	}
+
+	// a ledger with no tally for the run: the run's record still shows what it spent
+	empty := newHarnessTestRunBudgets(t, newHarnessRunBudgetEmptyInstance(t), world.clock)
+	agent = restart(empty)
+	if charge := agent.runCharge(); charge != spent {
+		t.Fatalf("the reopened run's record shows %d spent", charge)
+	}
+	log = harnessCollect(t, agent)
+	stop, message = harnessRunBudgetPrompt(t, agent, log, "third")
+	if stop != HarnessStopError || !harnessRunBudgetRefusal(message) || len(world.router.made()) != before {
+		t.Fatalf("a lost tally gave the run room back: %q %s", stop, message)
+	}
+	if empty.holds() != 0 || empty.room(runId, capNanoUsd) != capNanoUsd {
+		t.Fatal("the record's floor refused only after holding")
+	}
+}
+
+// Another enrolled instance's store, which holds no tally.
+func newHarnessRunBudgetEmptyInstance(t *testing.T) *SidecarInstance {
+	t.Helper()
+	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	return instance
+}
+
+// A compaction's call is admitted like a turn: one past the room is refused before the router sees it, and the
+// compaction fails naming insufficient_quota.
+func TestHarnessRunBudgetRefusesCompaction(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	capNanoUsd := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}}).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessRunBudgetTextCall("one", harnessRunBudgetTestCharge))
+	if stop, message := harnessRunBudgetPrompt(t, agent, log, "first"); stop != HarnessStopEnded {
+		t.Fatalf("the first call stopped %q: %s", stop, message)
+	}
+	before := len(world.router.made())
+	world.router.script(harnessRunBudgetTextCall("summary", harnessRunBudgetTestCharge))
+	err := agent.Compact(t.Context(), "")
+	refused := &InferError{}
+	if !errors.As(err, &refused) || refused.Code != InferErrorInsufficientQuota || refused.Reason != InferQuotaReasonBudget ||
+		refused.Budget != ComputeBudgetNameRun || refused.Period != ComputeBudgetPeriodRun.String() {
+		t.Fatalf("the compaction past the room: %v", err)
+	}
+	if len(world.router.made()) != before || world.runBudgets.holds() != 0 {
+		t.Fatal("the refused compaction reached the router or kept a hold")
+	}
+}
+
+// A child launched under a capped parent holds its calls against the parent's run too: once the child spent the
+// parent's room, the parent's own call is refused at admission though the parent itself spent nothing.
+func TestHarnessRunBudgetChargesCappedAncestors(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, nil)
+	capNanoUsd := harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}}).(*harnessAgent)
+	router.script(harnessRunBudgetTextCall("done", harnessRunBudgetTestCharge))
+	launched, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "helper",
+		Model: harnessTestModel, Instructions: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := launched.(*harnessAgent)
+	if err := child.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(router.made()) != 1 || child.spec.Budget == nil || child.spec.Budget.RunNanoUsd != capNanoUsd {
+		t.Fatalf("the child made %d calls under %+v", len(router.made()), child.spec.Budget)
+	}
+	budgets := world.runBudgets
+	if budgets.room(child.run.Id(), capNanoUsd) != capNanoUsd-harnessRunBudgetTestCharge ||
+		budgets.room(parent.run.Id(), capNanoUsd) != capNanoUsd-harnessRunBudgetTestCharge || parent.runCharge() != 0 {
+		t.Fatal("the child's charge did not count in both runs")
+	}
+	log := harnessCollect(t, parent)
+	router.script(harnessRunBudgetTextCall("mine", harnessRunBudgetTestCharge))
+	stop, message := harnessRunBudgetPrompt(t, parent, log, "now you")
+	if stop != HarnessStopError || !harnessRunBudgetRefusal(message) || len(router.made()) != 1 {
+		t.Fatalf("the parent's call past the room its child spent: %q %s", stop, message)
+	}
+}
+
+// A call refused before anything was sent gives its hold back; one whose charge never arrived is settled at its worst
+// case; a run budget binds no local model's call; and a Harness with no ledger sends no priced call of a run with a
+// run cap, while one with no cap goes on.
+func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	budgets := world.runBudgets
+	capNanoUsd := 3 * harnessRunBudgetTestWorstCase
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}}).(*harnessAgent)
+	runId := agent.run.Id()
+	log := harnessCollect(t, agent)
+	refusal := &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: "below the floor"}
+	world.router.script(&harnessScriptedCall{refuse: refusal})
+	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "refused by the router"); stop != HarnessStopError ||
+		budgets.room(runId, capNanoUsd) != capNanoUsd || budgets.holds() != 0 {
+		t.Fatalf("a router refusal took room: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
+	}
+	world.router.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventError, Error: &InferError{
+		Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBalance, Model: harnessTestModel, Message: "the balance ran out"}}}})
+	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "refused by the path"); stop != HarnessStopError ||
+		budgets.room(runId, capNanoUsd) != capNanoUsd || budgets.holds() != 0 {
+		t.Fatalf("a refusal before the stream took room: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
+	}
+	world.router.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "par"},
+		{Kind: InferEventError, Error: &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: "cut off"}}}})
+	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "failed midway"); stop != HarnessStopError ||
+		budgets.room(runId, capNanoUsd) != capNanoUsd-harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
+		t.Fatalf("a call whose charge never arrived: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
+	}
+
+	local := &InferCatalogResolution{Name: "local-gemma-4-e4b-off", Entry: &InferCatalogEntry{Provider: "local", Kind: InferCatalogKindLocal}}
+	if hold, refused := agent.admitRunBudget(local); hold != nil || refused != nil {
+		t.Fatal("a local model's call was held against the run's budget")
+	}
+
+	world.harness.runBudgets = nil
+	before := len(world.router.made())
+	world.router.script(harnessRunBudgetTextCall("unchecked", harnessRunBudgetTestCharge))
+	stop, message := harnessRunBudgetPrompt(t, agent, log, "no ledger")
+	if stop != HarnessStopError || !harnessRunBudgetRefusal(message) || len(world.router.made()) != before {
+		t.Fatalf("a run with a run cap called with no ledger: %q %s", stop, message)
+	}
+	uncapped := world.agent(t, nil)
+	uncappedLog := harnessCollect(t, uncapped)
+	if stop, message := harnessRunBudgetPrompt(t, uncapped, uncappedLog, "no cap"); stop != HarnessStopEnded {
+		t.Fatalf("a run with no run cap stopped %q: %s", stop, message)
+	}
+}

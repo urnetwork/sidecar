@@ -345,7 +345,7 @@ func TestHarnessTurnMeterReopensLegacyContextAndDoesNotRepeatMeter(t *testing.T)
 		}
 		harness, err := NewHarness(&HarnessArgs{Router: world.router, Journal: journal, Skill: world.skill, Runs: world.runs,
 			Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
-			OpenRuns: registry, RunReader: nodes})
+			OpenRuns: registry, RunReader: nodes, RunBudgets: world.runBudgets.reopen(t)})
 		if err != nil {
 			t.Fatal(err)
 		}

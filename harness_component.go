@@ -3,9 +3,9 @@
 // The Harness on a Sidecar (DESIGN-COMPUTE §3.3, §20.7, Appendix D's §5.8 row): one Harness per sidecar host, built as
 // a compute component (compute_sidecar.go) over the Sidecar's router, run store, gate and approvals, and the seams its
 // owners fill through RegisterHarnessSources: the recURd skill (SKILL), the context journal (CTXH, wired by
-// HARN-M11-08), the acknowledgment store (CTRUST), the purchase rights and kind 21's builder (BAL), SAFE's verdicts,
-// and the host's foreground state (HARN-M11-10). A seam no owner fills leaves the Harness failing closed where it is
-// needed (harness.go).
+// HARN-M11-08), the acknowledgment store (CTRUST), the purchase rights, kind 21's builder and the run budgets' ledger
+// (BAL), SAFE's verdicts, and the host's foreground state (HARN-M11-10). A seam no owner fills leaves the Harness
+// failing closed where it is needed (harness.go).
 //
 // HarnessComponent is the Harness as one of the Sidecar's components, named harness, Active while it holds an open
 // run, so the daemon does not idle out while an agent waits for its inbox (§20.7), with no edit to daemon_idle.go.
@@ -31,6 +31,8 @@ type HarnessSources struct {
 	Acks         HarnessDisclosureAcks
 	Purchases    HarnessPurchases
 	BudgetRaiser HarnessBudgetRaiser
+	// BAL's ledger of run budgets (harness_run_budget.go).
+	RunBudgets   HarnessRunBudgets
 	AutoVerdicts HarnessAutoVerdicts
 	Foreground   HarnessForeground
 	// SKILL's delivery of a reopened agent's untaken messages (harness_reopen.go).
@@ -82,6 +84,7 @@ func installHarnessSources(sidecar *Sidecar, registrations []*harnessSourcesRegi
 			{name: "Acks", was: sources.Acks, isNow: attempt.Acks},
 			{name: "Purchases", was: sources.Purchases, isNow: attempt.Purchases},
 			{name: "BudgetRaiser", was: sources.BudgetRaiser, isNow: attempt.BudgetRaiser},
+			{name: "RunBudgets", was: sources.RunBudgets, isNow: attempt.RunBudgets},
 			{name: "AutoVerdicts", was: sources.AutoVerdicts, isNow: attempt.AutoVerdicts},
 			{name: "Foreground", was: sources.Foreground, isNow: attempt.Foreground},
 			{name: "Untaken", was: sources.Untaken, isNow: attempt.Untaken},
@@ -324,6 +327,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Acks:         sources.Acks,
 		Purchases:    sources.Purchases,
 		BudgetRaiser: sources.BudgetRaiser,
+		RunBudgets:   sources.RunBudgets,
 		Foreground:   sources.Foreground,
 		Support:      support,
 		Network:      &harnessSidecarNetwork{sidecar: sidecar},

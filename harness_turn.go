@@ -562,6 +562,11 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		return nil, refused, fatal
 	}
 	request, resolution, receipt := prepared.request, prepared.selection, prepared.receipt
+	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
+	hold, refused := self.admitRunBudget(resolution)
+	if refused != nil {
+		return nil, refused, nil
+	}
 	var observed *inferDispatchedCall
 	if receipt != nil {
 		observed = &receipt.dispatched
@@ -593,8 +598,10 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		}
 	}, observed)
 	if err != nil {
+		hold.release()
 		return nil, inferErrorOf(err), nil
 	}
+	hold.end(stream.actualUsage, failure, stream.started)
 	if receipt != nil && stream.actualUsage != nil {
 		usage := *stream.actualUsage
 		receipt.usage = &usage

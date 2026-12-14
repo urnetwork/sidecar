@@ -209,6 +209,8 @@ type HarnessArgs struct {
 	Purchases HarnessPurchases
 	// Kind 21's builder; nil offers no "raise the budget".
 	BudgetRaiser HarnessBudgetRaiser
+	// The device's ledger of run budgets (harness_run_budget.go); nil admits no priced call of a run with a run cap.
+	RunBudgets HarnessRunBudgets
 	// The app's foreground state on a phone; nil for a desktop, always in the foreground.
 	Foreground HarnessForeground
 	// The tools' registrations; nil takes every registered tool.
@@ -415,6 +417,7 @@ type Harness struct {
 	autoVerdicts    HarnessAutoVerdicts
 	purchases       HarnessPurchases
 	budgetRaiser    HarnessBudgetRaiser
+	runBudgets      HarnessRunBudgets
 	foreground      HarnessForeground
 	tools           *HarnessToolRegistry
 	turnHooks       []HarnessTurnHook
@@ -489,6 +492,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		autoVerdicts:    args.AutoVerdicts,
 		purchases:       args.Purchases,
 		budgetRaiser:    args.BudgetRaiser,
+		runBudgets:      args.RunBudgets,
 		foreground:      args.Foreground,
 		workspaceParent: workspaceParent,
 		workspaceCap:    workspaceCap,

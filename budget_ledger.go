@@ -14,8 +14,9 @@
 //
 // A member's budget across devices and the network's are the broker's alone: the ledger counts none (ComputeBudget's
 // DeviceCounts). The check is advisory and never skips the broker, which enforces every budget (IC-6). Until BAL's call
-// results feed it (BAL C§9.7) nothing holds or settles in production, so the check sees what this device recorded and
-// no more.
+// results feed it (BAL C§9.7) nothing holds or settles a day's or a month's tally in production, so the check sees what
+// this device recorded and no more. A run's budget is the device's alone, and the Harness holds and settles each of its
+// priced calls against the run's tally and its capped ancestors' (harness_run_budget.go).
 //
 // The ledger is one file in the sidecar's network store, rewritten whole at each change (SidecarStore's commit swaps
 // it in at once), its tallies pruned past BudgetSettings.LedgerRetention. Safe for concurrent use. Device legs only, and
@@ -645,7 +646,30 @@ func sidecarComputeBudgetLeft(ctx context.Context, sidecar *Sidecar, agentId Id)
 	return left, nil
 }
 
-// Wires the budgets: the component, the router's device-side check (§6.4's step 3) and compute_balance's view.
+// The Harness's run budgets on a Sidecar (harness_run_budget.go): this sidecar's ledger in its current network, read
+// at each call, and §9.7's worst case.
+type sidecarRunBudgets struct {
+	sidecar *Sidecar
+}
+
+var _ HarnessRunBudgets = (*sidecarRunBudgets)(nil)
+
+// See HarnessRunBudgets.
+func (self *sidecarRunBudgets) Ledger() (HarnessRunBudgetLedger, error) {
+	ledger, err := self.sidecar.BudgetLedger()
+	if err != nil {
+		return nil, err
+	}
+	return ledger, nil
+}
+
+// See HarnessRunBudgets.
+func (self *sidecarRunBudgets) WorstCase(entry *InferCatalogEntry) (uint64, bool) {
+	return computeBudgetWorstCase(entry)
+}
+
+// Wires the budgets: the component, the router's device-side check (§6.4's step 3), compute_balance's view and the
+// Harness's run budgets.
 func init() {
 	registerComputeComponent(budgetComponentName, func(sidecar *Sidecar) (*sidecarBudgets, error) {
 		return &sidecarBudgets{sidecar: sidecar, ledgers: map[Id]*BudgetLedger{}}, nil
@@ -655,4 +679,8 @@ func init() {
 		return nil
 	})
 	RegisterComputeBudgetLeftSource(sidecarComputeBudgetLeft)
+	RegisterHarnessSources(budgetComponentName, func(sidecar *Sidecar, sources *HarnessSources) error {
+		sources.RunBudgets = &sidecarRunBudgets{sidecar: sidecar}
+		return nil
+	})
 }

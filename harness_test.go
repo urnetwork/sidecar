@@ -362,13 +362,15 @@ type harnessTestWorld struct {
 	skill   *harnessTestSkill
 	clock   *harnessTestClock
 	harness *Harness
+	// the run budgets' ledger the world installed, nil where args gave one (harness_run_budget_test.go)
+	runBudgets *harnessTestRunBudgets
 }
 
-// A Harness over a scripted router, a test journal, a skill, a real run store and the test clock, with tools (none
-// where nil) and args' other fields.
+// A Harness over a scripted router, a test journal, a skill, a real run store, a real run budget ledger and the test
+// clock, with tools (none where nil) and args' other fields.
 func newHarnessTestWorld(t *testing.T, router *harnessScriptedRouter, tools map[string]*HarnessToolSpec, args *HarnessArgs) *harnessTestWorld {
 	t.Helper()
-	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	instance, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	if router == nil {
 		router = newHarnessScriptedRouter(t)
 	}
@@ -396,6 +398,11 @@ func newHarnessTestWorld(t *testing.T, router *harnessScriptedRouter, tools map[
 	}
 	if args.WorkspaceParent == "" {
 		args.WorkspaceParent = t.TempDir()
+	}
+	if args.RunBudgets == nil {
+		// a Sidecar's Harness holds its runs' budgets in the device's ledger (budget_ledger.go's sources)
+		world.runBudgets = newHarnessTestRunBudgets(t, instance, world.clock)
+		args.RunBudgets = world.runBudgets
 	}
 	harness, err := NewHarness(args)
 	if err != nil {
