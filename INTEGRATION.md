@@ -1168,6 +1168,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-40 | Works with OpenAI, Grok, Claude and Antigravity on the CLI page | [SITE-7](#site-7) |
 | UI-41 | Works with, in three groups: models, enclaves, private decentralized infrastructure | [SITE-7](#site-7) |
 | UI-42 | A sixth point on the CLI page: a full audit trail | [SITE-7](#site-7) |
+| UI-43 | Minimal messages and pages: ur.io's landing hero keeps only "The Privacy Network" and "Get connected", and the audit note moves to the install page | [SITE-1](#site-1) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -5600,7 +5601,7 @@ tools: `support_send`, `support_list`, `support_read`; services: api, push, evs;
 
 ##### SITE-1. Sign in at ur.io and get started
 
-*P0 · M4; the app's sections at M13a · stack (Node) · from D820, UI-7*
+*P0 · M4; the app's sections at M13a · stack (Node) · from D820, UI-7, UI-43*
 
 A person who types any of the old addresses lands on one page, signs in, and gets the apps and the command line.
 
@@ -5615,6 +5616,8 @@ A person who types any of the old addresses lands on one page, signs in, and get
   hash.
 - The install's signature verifies against the fingerprint on the page, `ur release verify` finds both of the
   release's signatures true, and `ur login` from it works.
+- The landing hero holds nothing between "The Privacy Network" and "Get connected": no encryption line, audit badge
+  or platform icons. The audit note is on the install page instead (UI-43).
 - Every page that frames the key origin names no third-party script, and its headers forbid one.
 
 **Also:** Two tabs. The session ends in one.
