@@ -284,6 +284,7 @@ type sessionItemString struct {
 	value   string
 	// For an opted-in work argument object, value is its canonical JSON text.
 	workBlock map[string]any
+	savings   int
 }
 
 // Every string of value with its pointer, objects' members in key order, so a cut is the same every time.
@@ -308,6 +309,117 @@ func sessionLegacyItemStrings(value any, pointer string, strings *[]*sessionItem
 			sessionLegacyItemStrings(element, fmt.Sprintf("%s/%d", pointer, index), strings, wholeArgumentPointers)
 		}
 	}
+}
+
+// The block marker adds one member. The envelope replaces "type":"message"
+// once, regardless of the number of packed calls.
+const (
+	sessionPackedBlockCost    = len(`,"` + sessionWorkArgumentEncodingMember + `":"` + sessionWorkArgumentPartsVersion + `"`)
+	sessionPackedEnvelopeCost = len(`"`+sessionWorkArgumentEnvelopeMember+`":"`+sessionWorkArgumentPartsVersion+`"`) - len(`"type":"message"`)
+)
+
+func (s *sessionItemString) legacyEligible() bool {
+	return len(s.value) > len(s.pointer)+sha256.Size*2+32 && utf8.ValidString(s.value)
+}
+
+// A work object is already canonical JSON. Text still needs its quotes and escapes.
+func (s *sessionItemString) packedSavings() (int, error) {
+	size := len(s.value)
+	encoded := size
+	if s.workBlock == nil {
+		encoded = sessionCanonicalStringByteCount(s.value)
+	}
+	// A legacy candidate can have negative savings after adding the marker.
+	// Measure those candidates exactly, even if they make the item larger.
+	if encoded <= len(s.pointer)+sha256.Size*2 {
+		return 0, nil
+	}
+	saved, err := sessionPartSavings(s.pointer, size, encoded)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+	}
+	if s.workBlock != nil {
+		saved -= sessionPackedBlockCost
+	}
+	return saved, nil
+}
+
+// A successful order determines the recorded item's hash. Plan a replacement only
+// when the established order exceeds the cap. Neither plan mutates the entry or
+// charges the run. Each object is disjoint from all the text candidates.
+func sessionPackedFallback(candidates []*sessionItemString, size int, settings *RecordBodySettings) ([]*sessionItemString, error) {
+	remaining, count := size, 0
+	packed := false
+	for _, candidate := range candidates {
+		if count >= settings.SessionPartCount {
+			break
+		}
+		if !candidate.legacyEligible() {
+			continue
+		}
+		saved, err := candidate.packedSavings()
+		if err != nil {
+			return nil, err
+		}
+		if candidate.workBlock != nil && !packed {
+			remaining += sessionPackedEnvelopeCost
+			packed = true
+		}
+		remaining -= saved
+		count++
+		if remaining <= settings.SessionItemByteCount {
+			return nil, nil
+		}
+	}
+
+	// At each part count the best fit is either the highest savings overall
+	// less the one-time envelope cost, or the best text-only selection.
+	var ranked []*sessionItemString
+	for _, candidate := range candidates {
+		if !utf8.ValidString(candidate.value) {
+			continue
+		}
+		saved, err := candidate.packedSavings()
+		if err != nil {
+			return nil, err
+		}
+		if saved > 0 {
+			candidate.savings = saved
+			ranked = append(ranked, candidate)
+		}
+	}
+	slices.SortStableFunc(ranked, func(a, b *sessionItemString) int { return b.savings - a.savings })
+	var text []*sessionItemString
+	for _, candidate := range ranked {
+		if len(text) >= settings.SessionPartCount {
+			break
+		}
+		if candidate.workBlock == nil {
+			text = append(text, candidate)
+		}
+	}
+	mixedSize, textSize := size, size
+	packed = false
+	for i, candidate := range ranked {
+		if i >= settings.SessionPartCount {
+			break
+		}
+		if candidate.workBlock != nil && !packed {
+			mixedSize += sessionPackedEnvelopeCost
+			packed = true
+		}
+		mixedSize -= candidate.savings
+		if i < len(text) {
+			textSize -= text[i].savings
+			if textSize <= settings.SessionItemByteCount && textSize < mixedSize {
+				return text[:i+1], nil
+			}
+		}
+		if mixedSize <= settings.SessionItemByteCount {
+			return ranked[:i+1], nil
+		}
+	}
+	return nil, &sessionItemCapError{byteCount: remaining, partCount: count}
 }
 
 func sessionCutPartsWithWorkArguments(value any, settings *RecordBodySettings, keepWhole func(size uint64) bool, allowWorkArguments bool) ([]byte, []*sessionPartCut, error) {
@@ -347,8 +459,19 @@ func sessionCutPartsWithWorkArguments(value any, settings *RecordBodySettings, k
 		}
 	}
 	sessionLegacyItemStrings(value, "", &candidates, wholeArgumentPointers)
-	// the largest first; a string no larger than its reference saves nothing
+	// Preserve the recorded order whenever it fits.
 	slices.SortStableFunc(candidates, func(a *sessionItemString, b *sessionItemString) int { return len(b.value) - len(a.value) })
+	planned := false
+	if len(wholeArgumentPointers) > 0 {
+		fallback, err := sessionPackedFallback(candidates, len(item), settings)
+		if err != nil {
+			return nil, nil, err
+		}
+		if fallback != nil {
+			candidates = fallback
+			planned = true
+		}
+	}
 	cuts := []*sessionPartCut{}
 	for _, candidate := range candidates {
 		if len(item) <= settings.SessionItemByteCount {
@@ -357,12 +480,12 @@ func sessionCutPartsWithWorkArguments(value any, settings *RecordBodySettings, k
 		if settings.SessionPartCount <= len(cuts) {
 			break
 		}
+		if !planned && !candidate.legacyEligible() {
+			continue
+		}
 		digest := sessionStringSha256(candidate.value)
 		part := &protocol.SessionPart{Pointer: candidate.pointer, Sha256: digest[:], Size: uint64(len(candidate.value)), MediaType: sessionPartMediaType}
 		ref := SessionPartRefOf(part)
-		if len(candidate.value) <= len(ref.Pointer)+len(ref.Sha256)+32 || !utf8.ValidString(candidate.value) {
-			continue
-		}
 		if err := SessionPointerSet(value, candidate.pointer, ref); err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 		}
