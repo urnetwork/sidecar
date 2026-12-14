@@ -934,7 +934,7 @@ func TestStorageJoinSameGenesisWaitsForActiveFollowerPin(t *testing.T) {
 
 func TestStorageJoinTierChangeDuringRebind(t *testing.T) {
 	for _, selected := range []bool{false, true} {
-		t.Run(fmt.Sprintf("selected=%t", selected), func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			world := newStorageJoinTestWorld(t)
 			joiner := world.net.owner
@@ -990,7 +990,7 @@ func TestStorageJoinTierChangeDuringRebind(t *testing.T) {
 				!inUse.Equal(StorageStoreRef(*record.StoreInUse)) {
 				t.Fatalf("reconciliation changed the durable migration state: %+v, %v", record, err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1397,7 +1397,7 @@ func TestStorageFollowerOrdinaryProofTracksPublishedState(t *testing.T) {
 
 func TestStorageFollowerUnprovenSuccessorPagesDoNotBind(t *testing.T) {
 	for _, joined := range []bool{false, true} {
-		t.Run(fmt.Sprintf("joined %t", joined), func(t *testing.T) {
+		func(t *testing.T) {
 			world := newStorageJoinTestWorld(t)
 			net := world.net
 			device := newStorageJoinTestDevice(t, net.networkId, net.owner)
@@ -1459,20 +1459,20 @@ func TestStorageFollowerUnprovenSuccessorPagesDoNotBind(t *testing.T) {
 			if selection, verified := follower.verifiedStoreSelection(); selection != active.selection || verified != state {
 				t.Fatal("a verified terminal entry did not bind the active selection")
 			}
-		})
+		}(t)
 	}
 }
 
 func TestStorageFollowerRemoteRestartWaitsForSelectedHolderProof(t *testing.T) {
-	t.Run("another remote holder", func(t *testing.T) {
+	func(t *testing.T) {
 		storageFollowerRemoteRestartWaitsForSelectedHolderProof(t, StorageModeNetwork, false)
-	})
-	t.Run("network store moves to this device", func(t *testing.T) {
+	}(t)
+	func(t *testing.T) {
 		storageFollowerRemoteRestartWaitsForSelectedHolderProof(t, StorageModeNetwork, true)
-	})
-	t.Run("resumed island directory", func(t *testing.T) {
+	}(t)
+	func(t *testing.T) {
 		storageFollowerRemoteRestartWaitsForSelectedHolderProof(t, StorageModeIsland, true)
-	})
+	}(t)
 }
 
 func storageFollowerRemoteRestartWaitsForSelectedHolderProof(t *testing.T, mode StorageMode, localSuccessor bool) {
@@ -1694,8 +1694,8 @@ func TestStorageJoinListsOnForeground(t *testing.T) {
 }
 
 func TestStorageJoinAdvertisesOnlyTheReadyVerifiedHolder(t *testing.T) {
-	t.Run("member", func(t *testing.T) { testStorageJoinAdvertisesHolder(t, 0) })
-	t.Run("paired", func(t *testing.T) { testStorageJoinAdvertisesHolder(t, configCapabilityPaired) })
+	func(t *testing.T) { testStorageJoinAdvertisesHolder(t, 0) }(t)
+	func(t *testing.T) { testStorageJoinAdvertisesHolder(t, configCapabilityPaired) }(t)
 }
 
 func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
@@ -2069,7 +2069,7 @@ func TestStorageJoinMovedNamesTheNewHolder(t *testing.T) {
 // verified of its own; a copy short of it is refused. One whose Genesis owner this device's island admits paired, under
 // that key, needs none either.
 func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
-	t.Run("own", func(t *testing.T) {
+	func(t *testing.T) {
 		world := newStorageJoinTestWorld(t)
 		// an entry after the designation, which this device verified in its own island
 		world.net.admitDevice(world.net.owner, world.net.device("a later device", world.net.ownerMemberId), 0)
@@ -2091,8 +2091,8 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 		if status.Joined == nil || status.Joined.ConfirmedBy != StorageJoinConfirmedOwn || status.Joined.HolderId != world.holder.sidecarId {
 			t.Fatalf("its own island's store: %+v", status)
 		}
-	})
-	t.Run("paired", func(t *testing.T) {
+	}(t)
+	func(t *testing.T) {
 		world := newStorageJoinTestWorld(t)
 		// E's own island, whose owner device E is, admits the designating device paired under its key
 		island := newStorageJoinTestNet(t, "joined network", "paired joiner")
@@ -2114,8 +2114,8 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 		if status.Joined == nil || status.Joined.ConfirmedBy != StorageJoinConfirmedPaired {
 			t.Fatalf("a paired device's join: %+v", status)
 		}
-	})
-	t.Run("paired under another key", func(t *testing.T) {
+	}(t)
+	func(t *testing.T) {
 		world := newStorageJoinTestWorld(t)
 		island := newStorageJoinTestNet(t, "joined network", "unpaired joiner")
 		impostor := island.device("designating device", island.ownerMemberId)
@@ -2134,7 +2134,7 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 		if status := device.pass(); status.Joined != nil || status.Stage != StorageJoinCompare {
 			t.Fatalf("a pairing under another key confirmed: %+v", status)
 		}
-	})
+	}(t)
 }
 
 // The holder source: an island whose own log designates another device stays an island; one whose own log designates

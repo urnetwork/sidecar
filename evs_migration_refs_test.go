@@ -34,7 +34,7 @@ func TestStorageMigrationRefInventoryRejectsIncompletePages(t *testing.T) {
 		{name: "inconsistent end", next: EvsMigrationRefsEnd, refs: []*protocol.EvsHeadSummary{first}},
 	}
 	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			client := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				if test.next != "" {
 					writer.Header().Set(EvsMigrationRefsNextHeader, test.next)
@@ -58,7 +58,7 @@ func TestStorageMigrationRefInventoryRejectsIncompletePages(t *testing.T) {
 			if !errors.Is(err, ErrEvsReplyInvalid) {
 				t.Fatalf("invalid inventory yielded %v", err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -110,7 +110,7 @@ func TestStorageMigrationRefInventoryBoundsRefusals(t *testing.T) {
 		{name: "oversized code", body: overflow},
 		{name: "repeated code", body: append(bytes.Clone(moved), moved...)},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
 			if test.maxBytes != 0 {
 				client.settings.ReplyMaxByteCount = test.maxBytes
@@ -154,9 +154,9 @@ func TestStorageMigrationRefInventoryBoundsRefusals(t *testing.T) {
 			if (test.interrupt || test.declared != 0) != transport || transport != errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatalf("lost the transport cause: %v", err)
 			}
-		})
+		}(t)
 	}
-	t.Run("ordinary listing keeps the general decoder", func(t *testing.T) {
+	func(t *testing.T) {
 		client := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			writer.WriteHeader(http.StatusConflict)
 			writer.Write(withPaths)
@@ -166,7 +166,7 @@ func TestStorageMigrationRefInventoryBoundsRefusals(t *testing.T) {
 		if !ok || evs.Code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED || len(evs.Paths) != evsMigrationRefsReplyMaxByteCount {
 			t.Fatalf("ordinary refusal changed: %v", err)
 		}
-	})
+	}(t)
 }
 
 func TestStorageMigrationRefInventoryPreservesRefusalSemantics(t *testing.T) {

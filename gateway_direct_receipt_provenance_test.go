@@ -71,7 +71,7 @@ func TestDirectCompletionCapturesPrivateReceiptReference(t *testing.T) {
 		{name: "bounded stream", bounded: true},
 		{name: "incomplete stream", incomplete: true},
 	} {
-		t.Run(sample.name, func(t *testing.T) {
+		func(t *testing.T) {
 			plan, result := gate3DirectProvenanceFixture(t, byte(serial))
 			if sample.streamOnly {
 				plan.policyModel.ZeroRetention = false
@@ -117,7 +117,7 @@ func TestDirectCompletionCapturesPrivateReceiptReference(t *testing.T) {
 			if err != nil || !bytes.Equal(actual, want) {
 				t.Fatal("private direct receipt information reached the usage JSON")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -137,7 +137,7 @@ func TestDirectReceiptKeepsPendingStreamBudget(t *testing.T) {
 		{name: "ordinary at limit"},
 		{name: "ordinary one byte over", extra: 1},
 	} {
-		t.Run(sample.name, func(t *testing.T) {
+		func(t *testing.T) {
 			settings := DefaultInferSettings()
 			settings.EventPendingMaxByteCount = budget
 			settings.EventBufferCount = 1
@@ -188,7 +188,7 @@ func TestDirectReceiptKeepsPendingStreamBudget(t *testing.T) {
 				events[0].Error.Code != InferErrorCanceled || !strings.Contains(events[0].Error.Message, "behind the model") {
 				t.Fatal("one byte over the limit must preserve the existing slow-reader terminal error")
 			}
-		})
+		}(t)
 	}
 }
 

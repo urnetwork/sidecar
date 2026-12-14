@@ -176,7 +176,7 @@ func TestSdkHarnessWorkWindowFlushAndClose(t *testing.T) {
 		if due {
 			name = "already-due"
 		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			clock := newHarnessTestClock()
 			var logLock sync.Mutex
 			var log []*HarnessEvent
@@ -250,7 +250,7 @@ func TestSdkHarnessWorkWindowFlushAndClose(t *testing.T) {
 			view.Flush()
 			view.Close()
 			check(want...)
-		})
+		}(t)
 	}
 }
 
@@ -265,7 +265,7 @@ func TestSdkHarnessWorkWindowBoundsOrdinarySuffix(t *testing.T) {
 		{name: "count", count: 8, byteCount: 1024 * 1024},
 		{name: "bytes", count: 100, byteCount: 3072},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			clock := newHarnessTestClock()
 			settings := DefaultHarnessSettings()
 			settings.EventSubscriberBufferCount = tc.count
@@ -325,7 +325,7 @@ func TestSdkHarnessWorkWindowBoundsOrdinarySuffix(t *testing.T) {
 					t.Fatal("the bounded suffix reordered retained ordinary frames")
 				}
 			}
-		})
+		}(t)
 	}
 }
 

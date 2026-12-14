@@ -148,12 +148,12 @@ func TestIslandRecoveryAuthorityUnattestedTickSuffix(t *testing.T) {
 		{name: "disk-only", checkpoint: nil},
 		{name: "trusted-prefix-only", checkpoint: checkpoint},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			got, err := confirmIslandRecoveryAuthority(replay, tc.checkpoint)
 			if got != nil || !errors.Is(err, ErrIslandRecoveryUnattested) {
 				t.Fatal("an unsigned extension gained authority without an exact independent checkpoint")
 			}
-		})
+		}(t)
 	}
 	if !proto.Equal(before, destination.Pin()) {
 		t.Fatal("media replay advanced the destination")
@@ -200,12 +200,12 @@ func TestIslandRecoveryAuthorityCheckpointSources(t *testing.T) {
 		{name: "not-yet-published-at-exact-pin", client: starting},
 		{name: "destination-held", client: stopped},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			got, err := tc.client.captureIslandRecoveryCheckpoint()
 			if got != nil || !errors.Is(err, ErrIslandRecoveryUnattested) {
 				t.Fatal("the checkpoint did not require the independently published full state")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -236,14 +236,14 @@ func TestIslandRecoveryAuthorityExactCheckpointScope(t *testing.T) {
 			r.chain[0] ^= 1
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			candidate := *replay
 			tc.edit(&candidate)
 			got, err := confirmIslandRecoveryAuthority(&candidate, checkpoint)
 			if got != nil || !errors.Is(err, tc.want) {
 				t.Fatal("the candidate did not match the exact scope and pin")
 			}
-		})
+		}(t)
 	}
 	if !f.net.tick(&bridge.ApiTick{}).Accepted() {
 		t.Fatal("the already trusted destination did not advance independently")
@@ -315,7 +315,7 @@ func TestIslandRecoveryAuthorityExactRefusals(t *testing.T) {
 			f.args.history.Entries[0] = testConfigMarshal(t, &entry)
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			f := newIslandAuthorityTestFixture(t, false)
 			before := f.net.log.Pin()
 			tc.edit(t, f)
@@ -323,7 +323,7 @@ func TestIslandRecoveryAuthorityExactRefusals(t *testing.T) {
 			if got != nil || !errors.Is(err, tc.want) || !proto.Equal(before, f.net.log.Pin()) {
 				t.Fatal("the invalid export did not fail closed without changing the source")
 			}
-		})
+		}(t)
 	}
 }
 

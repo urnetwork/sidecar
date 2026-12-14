@@ -466,7 +466,7 @@ func TestStorageJoinListBindingDecoderBoundary(t *testing.T) {
 		}
 	}
 	for _, encoding := range []string{"base64", "octets"} {
-		t.Run(encoding, func(t *testing.T) {
+		func(t *testing.T) {
 			encode := func(data []byte) any {
 				if encoding == "base64" {
 					return data
@@ -517,6 +517,6 @@ func TestStorageJoinListBindingDecoderBoundary(t *testing.T) {
 			if err != nil || !bytes.Equal(ids.Bytes(), listener.clientId[:]) {
 				t.Fatalf("wrote %d id bytes, error %v", ids.Len(), err)
 			}
-		})
+		}(t)
 	}
 }

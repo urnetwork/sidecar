@@ -51,7 +51,7 @@ func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T
 		if atCutover {
 			name = "before-cutover"
 		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			source := newGkmFenceWorld(t)
 			mover, reformer := source.flows[source.b], source.flows[source.a]
 			sourceGenesis := sha256.Sum256([]byte("source carry genesis"))
@@ -134,7 +134,7 @@ func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T
 			if !atCutover && len(destStore.repoForms[source.repoId]) != 0 {
 				t.Fatal("the refused source wrote a destination form")
 			}
-		})
+		}(t)
 	}
 }
 

@@ -1671,7 +1671,7 @@ func evsReadOfflineAdapterClient(t *testing.T, source *EvsClient) *EvsClient {
 // sibling handle's ERASE from that callback must take effect before any plaintext is released.
 func TestEvsReadOfflineRevalidatesAfterIdentity(t *testing.T) {
 	for _, change := range []string{"endpoint", "erasure"} {
-		t.Run(change, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			world := newEvsTestWorld(t)
 			world.push(&evsTestChange{path: "a.txt", content: []byte("private")})
@@ -1724,7 +1724,7 @@ func TestEvsReadOfflineRevalidatesAfterIdentity(t *testing.T) {
 				t.Fatalf("the offline reader released %d bytes", len(content))
 			}
 			runtime.KeepAlive(device)
-		})
+		}(t)
 	}
 }
 
@@ -1798,7 +1798,7 @@ func TestEvsReadOfflineRewarmsExactGuardAfterReseed(t *testing.T) {
 // Only a complete signed prefix can distinguish losing the DROP from retaining it.
 func TestEvsReadOfflineChecksReseedPrefixForLegacyExactGuard(t *testing.T) {
 	for _, scenario := range []string{"retained", "discarded"} {
-		t.Run(scenario, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			var prefix *evsTestWorldSnapshot
 			world := newEvsTestDropReadWorldWithEarlierWrite(t, true, func(writer *evsTestWriter) {
@@ -1894,7 +1894,7 @@ func TestEvsReadOfflineChecksReseedPrefixForLegacyExactGuard(t *testing.T) {
 				t.Fatalf("the proven loss: %d bytes, %+v, %v", len(content), info, err)
 			}
 			runtime.KeepAlive(device)
-		})
+		}(t)
 	}
 }
 
@@ -2039,7 +2039,7 @@ func TestEvsReadOfflineVerifiesCancelTargetsThroughTheFullMirror(t *testing.T) {
 		"wrong version", "wrong digest", "empty marker", "old proof", "lost statement",
 		"exact guard", "unplaced exact guard", "reentrant upgrade",
 	} {
-		t.Run(scenario, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			world := newEvsTestDropReadWorld(t, false)
 			writer := world.writer
@@ -2174,6 +2174,6 @@ func TestEvsReadOfflineVerifiesCancelTargetsThroughTheFullMirror(t *testing.T) {
 				}
 			}
 			runtime.KeepAlive(device)
-		})
+		}(t)
 	}
 }

@@ -287,7 +287,7 @@ func TestBridgePairedAddressRequiresReach(t *testing.T) {
 		{name: "invalid answer", local: net.pairedLocal(badAnswer)},
 		{name: "unknown storage mode", local: unknown},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			compiled, rules := testBridgeCompile(t, net.view(), test.local)
 			if testBridgePairedLinked(rules, paired.sidecarId) || testBridgeCompileEntry(rules, testBridgePairedHost(claimed)) != nil {
 				t.Fatal("the local claim routed the peer without a checked answer")
@@ -295,7 +295,7 @@ func TestBridgePairedAddressRequiresReach(t *testing.T) {
 			if address, found := compiled.State.GetNames()["paired"]; found {
 				t.Fatalf("the local claim published the peer's name at %v", bridgeAddressOf(address))
 			}
-		})
+		}(t)
 	}
 	checked := testBridgePairedIpv4(t, net.networkId, paired.sidecarId, 1)
 	answer := testBridgePairedAnswer(t, net.networkId, paired.sidecarId, 1)

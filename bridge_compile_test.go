@@ -573,7 +573,7 @@ func TestCompileResharedPrefixKeepsLiveLink(t *testing.T) {
 		{name: "withdrawn rule sorts first", withdrawnId: first, resharedId: second},
 		{name: "re-shared rule sorts first", withdrawnId: second, resharedId: first},
 	} {
-		t.Run(order.name, func(t *testing.T) {
+		func(t *testing.T) {
 			net := newTestBridgeCompileNet(t)
 			prefix := testBridgePrefix(192, 0, 2, 22, 32)
 			exposed := testBridgePrefix(100, 80, 128, 1, 32)
@@ -609,7 +609,7 @@ func TestCompileResharedPrefixKeepsLiveLink(t *testing.T) {
 			if live := compiledLink(); !proto.Equal(live, expected) {
 				t.Fatalf("the re-share must use the original transport and the live rule: got %v, want %v", live, expected)
 			}
-		})
+		}(t)
 	}
 }
 

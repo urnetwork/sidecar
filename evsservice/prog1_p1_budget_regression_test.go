@@ -29,7 +29,7 @@ func TestWriteBudgetShedsOneOrdinaryWritePastWeightedShare(t *testing.T) {
 	price := cost.ByteCount()
 	cleo, dana := connect.Id{1}, connect.Id{2}
 
-	t.Run("one_waiter_two_networks", func(t *testing.T) {
+	func(t *testing.T) {
 		fixture := newBudgetFixture(t)
 		fixture.setWeights(map[connect.Id]int64{cleo: 1, dana: 2})
 		fixture.setPools(&WriteBudgetShare{P1ByteCount: 3 * price})
@@ -91,9 +91,9 @@ func TestWriteBudgetShedsOneOrdinaryWritePastWeightedShare(t *testing.T) {
 		accounting(3, 0, 0)
 		t.Logf("price=%d, remaining P1 at shed=%d, no bytes or credit charged, one shed at %s with retry-after %s",
 			price, price, fixture.settings.ShedDelay, refusal.RetryAfter)
-	})
+	}(t)
 
-	t.Run("same_allowance_one_network", func(t *testing.T) {
+	func(t *testing.T) {
 		fixture := newBudgetFixture(t)
 		fixture.setPools(&WriteBudgetShare{P1ByteCount: 3 * price})
 		for range 3 {
@@ -111,5 +111,5 @@ func TestWriteBudgetShedsOneOrdinaryWritePastWeightedShare(t *testing.T) {
 		if got := fixture.host.Metrics.Value(writeBudgetShedMetricName, "meta-1"); got != 0 {
 			t.Fatalf("one network had %v shed writes", got)
 		}
-	})
+	}(t)
 }

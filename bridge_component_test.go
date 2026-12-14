@@ -741,7 +741,7 @@ func TestBridgePairedInstalledFenceSurvivesCompileFailure(t *testing.T) {
 		{name: "network store transition with rejected state", changeMode: true},
 		{name: "local refusal with blocked peer and rejected state", localRefusal: true},
 	} {
-		t.Run(scenario.name, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newTestBridgeComponentWorld(t)
 			peer := world.net.admitPaired("bridge link in the old posture")
 			answer := testBridgePairedAnswer(t, world.net.networkId, peer.sidecarId, 2, "192.0.2.0/24")
@@ -808,7 +808,7 @@ func TestBridgePairedInstalledFenceSurvivesCompileFailure(t *testing.T) {
 			if len(refused) != 0 || testBridgePairedLinked(rules, peer.sidecarId) || world.sink.pairedLinkInForce(t, peer.sidecarId) {
 				t.Fatal("the successful compile must replace the stale pair before releasing its local refusal")
 			}
-		})
+		}(t)
 	}
 }
 

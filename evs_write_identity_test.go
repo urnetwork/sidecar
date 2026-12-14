@@ -45,7 +45,7 @@ func TestEvsWritePlannersRequireSameIdentityAfterRead(t *testing.T) {
 		}},
 	}
 	for _, planner := range planners {
-		t.Run(planner.name, func(t *testing.T) {
+		func(t *testing.T) {
 			for _, state := range []struct {
 				name string
 				want error
@@ -54,7 +54,7 @@ func TestEvsWritePlannersRequireSameIdentityAfterRead(t *testing.T) {
 				{name: "withdrawn", want: ErrSidecarNoIdentity},
 				{name: "rebound", want: ErrEvsWriteInvalid},
 			} {
-				t.Run(state.name, func(t *testing.T) {
+				func(t *testing.T) {
 					writer := newEvsTestWriter(t)
 					client := writer.test.client
 					original := client.args.Identity()
@@ -87,9 +87,9 @@ func TestEvsWritePlannersRequireSameIdentityAfterRead(t *testing.T) {
 					if len(writer.server.uploads) != 0 || len(writer.server.postedStatements) != 0 {
 						t.Fatal("planning sent a write")
 					}
-				})
+				}(t)
 			}
-		})
+		}(t)
 	}
 }
 

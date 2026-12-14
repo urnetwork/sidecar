@@ -39,7 +39,7 @@ func TestStorageLogClientBoundsMovedRefusal(t *testing.T) {
 		{name: "exact limit", moved: true},
 		{name: "complete prefix in oversized reply", padding: strings.Repeat(" ", 128)},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			body := strings.NewReader(reply + test.padding)
 			transport := storageLogRefusalTransport(func(*http.Request) (*http.Response, error) {
 				return &http.Response{
@@ -74,7 +74,7 @@ func TestStorageLogClientBoundsMovedRefusal(t *testing.T) {
 				errors.Is(err, sidecar.ErrSidecarApiReply) == test.moved {
 				t.Fatalf("projection misclassified the conflict: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 

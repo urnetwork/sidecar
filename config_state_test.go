@@ -505,7 +505,7 @@ func TestConfigGenesisRequiresItsOwnerAsIdentitySigner(t *testing.T) {
 		{name: "another signer id", signerId: testConfigId("another genesis signer").Bytes()},
 		{name: "a key id", signerId: net.owner.sidecarId.Bytes(), keyId: make([]byte, bridge.SigningKeyHashSize)},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			var signed bridge.Signed
 			if err := proto.Unmarshal(net.signedGenesis, &signed); err != nil {
 				t.Fatal(err)
@@ -516,7 +516,7 @@ func TestConfigGenesisRequiresItsOwnerAsIdentitySigner(t *testing.T) {
 			if log, err := NewConfigLog(testConfigLogSettings(), encoded); !errors.Is(err, ErrConfigEntryMalformed) || log != nil {
 				t.Fatalf("first use with the changed Genesis envelope returned a log %t and error %v", log != nil, err)
 			}
-		})
+		}(t)
 	}
 }
 

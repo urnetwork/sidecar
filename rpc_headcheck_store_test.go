@@ -700,7 +700,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 		if corrupt {
 			name = "failed reopen"
 		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			instance, enrollment := newTestEnrolledInstance(t)
 			log := &testHeadCheckOpenLog{Logger: NewNoopLogger(), errors: make(chan error, 1)}
 			settings := DefaultSidecarSettings()
@@ -796,7 +796,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 			if err := running.headSealAllowed(NewId()); !errors.Is(err, errPageWitnessNoReplica) {
 				t.Fatalf("sealing continued when the generation ended: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 

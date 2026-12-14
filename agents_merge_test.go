@@ -445,7 +445,7 @@ func TestAgentsMergeRequiresTheStandingSingletonInBothStores(t *testing.T) {
 		if testCase.missing {
 			name = testCase.store + " missing"
 		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newAgentsMergeTest(t)
 			world := test.world
 			config := world
@@ -465,7 +465,7 @@ func TestAgentsMergeRequiresTheStandingSingletonInBothStores(t *testing.T) {
 			if test.pathCount() != 0 || len(test.labels.asked) != 0 {
 				t.Fatal("a refused merge changed files or labels")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -862,7 +862,7 @@ func TestAgentsMergeRetryKeepsTheSuffixOfAnAlreadyCarriedCard(t *testing.T) {
 
 func TestAgentsMergeRefusesInconsistentAgentRepoTargets(t *testing.T) {
 	for _, testCase := range []string{"missing target", "two labels for one target"} {
-		t.Run(testCase, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newAgentsMergeTest(t)
 			world := test.world
 			ana, bob := testConfigId("ana"), testConfigId("bob")
@@ -880,7 +880,7 @@ func TestAgentsMergeRefusesInconsistentAgentRepoTargets(t *testing.T) {
 			if len(test.labels.asked) != 0 || test.pathCount() != paths {
 				t.Fatal("the merge bound labels or wrote cards with inconsistent repo targets")
 			}
-		})
+		}(t)
 	}
 }
 

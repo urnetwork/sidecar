@@ -741,7 +741,7 @@ func TestStorageDialChecksTheHolderBeforeOpen(t *testing.T) {
 		{name: "another store", mark: SocketStoreAppModeIsland, storeGenesis: bytes.Repeat([]byte{0x01}, 32)},
 		{name: "a claim of another key", mark: SocketStoreAppModeIsland, storeGenesis: storeGenesis, wrongClaim: true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		func(t *testing.T) {
 			listener := newTestDialListener("holder")
 			listener.wrongClaim = c.wrongClaim
 			other := newTestDialListener("other")
@@ -791,7 +791,7 @@ func TestStorageDialChecksTheHolderBeforeOpen(t *testing.T) {
 			if asked, _ := fixture.policy.asked(); len(asked) != 0 {
 				t.Errorf("a listen grant was asked: %v", asked)
 			}
-		})
+		}(t)
 	}
 
 	// a store dialer with no StoreOpen header opens nothing

@@ -86,7 +86,7 @@ func TestSessionPackedWorkArgumentsRestoreOnlyVerifiedObjects(t *testing.T) {
 		{name: "pruned marker", input: map[string][]byte{pointer: []byte(SessionPartMarker(part))}, expectedArg: SessionPartMarker(part)},
 		{name: "unfetched part", input: nil, expectedArg: SessionPartRefOf(part)},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			value, err := sessionItemDecode(original)
 			if err != nil {
 				t.Fatal(err)
@@ -99,7 +99,7 @@ func TestSessionPackedWorkArgumentsRestoreOnlyVerifiedObjects(t *testing.T) {
 			if err != nil || !bytes.Equal(got, expected) {
 				t.Fatalf("packed %s changed the existing placeholder form: %v", tc.name, err)
 			}
-		})
+		}(t)
 	}
 }
 

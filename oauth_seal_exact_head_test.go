@@ -91,7 +91,7 @@ func TestDeviceSealExactWriteUsesFreshCapabilityOnColdClient(t *testing.T) {
 
 func TestDeviceSealExactWriteRefusesStaleOrUnsupportedHead(t *testing.T) {
 	for _, name := range []string{"moved before planning", "moved during planning", "server refusal", "unsupported", "indexable repo"} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			writer, before := sealExactWriter(t)
 			client := sealColdWriter(t, writer)
 			want := errDeviceSealConflict
@@ -134,6 +134,6 @@ func TestDeviceSealExactWriteRefusesStaleOrUnsupportedHead(t *testing.T) {
 			if err != nil || after == nil || !bytes.Equal(after.Content, before.Content) {
 				t.Fatalf("the refused attempt changed the stored record: %v", err)
 			}
-		})
+		}(t)
 	}
 }

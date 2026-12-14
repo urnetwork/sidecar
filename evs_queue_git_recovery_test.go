@@ -47,7 +47,7 @@ func evsGitQueuePinAt(t *testing.T, mount *EvsLocalRepo, id Id, tip *EvsGitOid) 
 // An isolated reservation without a journal is the only interrupted case that never became an edit.
 func TestEvsQueueGitRecoversAdmissionCuts(t *testing.T) {
 	for _, point := range []string{"git.reserved", "git.linked", "git.moved", "git.local"} {
-		t.Run(point, func(t *testing.T) {
+		func(t *testing.T) {
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
 			writer := evsGitQueueWriter(t, publisher)
@@ -89,14 +89,14 @@ func TestEvsQueueGitRecoversAdmissionCuts(t *testing.T) {
 				t.Fatalf("after %s: version %d, count %d", point, receiver.headVersion(owned), client.QueueCount())
 			}
 			evsGitQueuePinAt(t, mount, id, nil)
-		})
+		}(t)
 	}
 }
 
 // A live failure after moving the ref or writing LOCAL must allow another edit on that ref before restart.
 func TestEvsQueueGitLiveAdmissionRecovery(t *testing.T) {
 	for _, point := range []string{"git.moved", "git.local"} {
-		t.Run(point, func(t *testing.T) {
+		func(t *testing.T) {
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
 			writer := evsGitQueueWriter(t, publisher)
@@ -133,7 +133,7 @@ func TestEvsQueueGitLiveAdmissionRecovery(t *testing.T) {
 			if receiver.headVersion("main") != 2 || !evsOidEqual(receiver.local("refs/heads/main"), &c) || writer.test.client.QueueCount() != 0 {
 				t.Fatal("the live second receive lost a queued edit")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -170,7 +170,7 @@ func TestEvsQueueGitForegroundCoveredRestart(t *testing.T) {
 // branch and must have its own hidden root. The visible branch must retain the later edit while A is published.
 func TestEvsQueueGitProtectsLaterReset(t *testing.T) {
 	for _, kind := range []string{"rewind", "delete"} {
-		t.Run(kind, func(t *testing.T) {
+		func(t *testing.T) {
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
 			writer := evsGitQueueWriter(t, publisher)
@@ -229,7 +229,7 @@ func TestEvsQueueGitProtectsLaterReset(t *testing.T) {
 			for _, change := range waiting {
 				writer.requireCommitted(t, change.QueueId)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -346,7 +346,7 @@ func evsGitQueueLegacy(t *testing.T) (*evsTestPublisher, *evsTestReceiver, *evsQ
 // A fresh remote advance E between A and C may cover A, but replay must never publish A as a rewind of E.
 func TestEvsQueueGitLegacyAndAdvance(t *testing.T) {
 	for _, name := range []string{"legacy", "remote-advance"} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			advance := name == "remote-advance"
 			publisher, receiver, writer, _, a, id := evsGitQueueLegacy(t)
@@ -401,14 +401,14 @@ func TestEvsQueueGitLegacyAndAdvance(t *testing.T) {
 			writer.requireCommitted(t, file.Queued.QueueId)
 			writer.requireCommitted(t, waiting[2].QueueId)
 			evsGitQueuePinAt(t, mount, id, nil)
-		})
+		}(t)
 	}
 }
 
 // A conflict transfers the original position. Recovery can start with either the source or its new branch.
 func TestEvsQueueGitRecoversConflictTransfer(t *testing.T) {
 	for _, point := range []string{"git.conflict.target", "git.conflict.remap"} {
-		t.Run(point, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			publisher, receiver, writer, start, a, id := evsGitQueueLegacy(t)
 			remote := publisher.commit(map[string]string{"edit.txt": "other"}, start)
@@ -458,7 +458,7 @@ func TestEvsQueueGitRecoversConflictTransfer(t *testing.T) {
 				t.Fatal(err)
 			}
 			evsGitQueuePinAt(t, mount, id, &a)
-		})
+		}(t)
 	}
 }
 
@@ -466,7 +466,7 @@ func TestEvsQueueGitRecoversConflictTransfer(t *testing.T) {
 // A cut after recording TIP must not turn it into a successful push or permanently block the later FILE.
 func TestEvsQueueGitStaleResetConflicts(t *testing.T) {
 	for _, kind := range []string{"delete", "rewind", "delete-then-diverge", "rewind-then-diverge"} {
-		t.Run(kind, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			publisher := newEvsTestPublisher(t)
 			start := publisher.commit(map[string]string{"edit.txt": "base"})
@@ -578,7 +578,7 @@ func TestEvsQueueGitStaleResetConflicts(t *testing.T) {
 				t.Fatal("the stale update rewound the remote, remained pending or blocked the FILE")
 			}
 			evsGitQueuePinAt(t, mount, waiting[0].QueueId, nil)
-		})
+		}(t)
 	}
 }
 
@@ -666,7 +666,7 @@ func TestEvsQueueGitConflictOrderAfterRestart(t *testing.T) {
 // replay or local operation can install the same object. Only the hidden witness proves our transaction ran.
 func TestEvsQueueGitSharedAdmissionWitness(t *testing.T) {
 	for _, point := range []string{"git.linked", "git.moved"} {
-		t.Run(point, func(t *testing.T) {
+		func(t *testing.T) {
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
 			writer := evsGitQueueWriter(t, publisher)
@@ -713,7 +713,7 @@ func TestEvsQueueGitSharedAdmissionWitness(t *testing.T) {
 				t.Fatalf("wrong recovery of %s", point)
 			}
 			evsGitQueuePinAt(t, mount, id, nil)
-		})
+		}(t)
 	}
 }
 
@@ -802,7 +802,7 @@ func TestEvsQueueGitDivergenceBeforeDeletion(t *testing.T) {
 // Retiring its unaccepted reservation must settle that tip immediately, live and on the first cold startup.
 func TestEvsQueueGitFollowAfterProvisionalReceive(t *testing.T) {
 	for _, schedule := range []string{"live", "restart"} {
-		t.Run(schedule, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			publisher := newEvsTestPublisher(t)
 			old := publisher.commit(map[string]string{"edit.txt": "old"})
@@ -856,6 +856,6 @@ func TestEvsQueueGitFollowAfterProvisionalReceive(t *testing.T) {
 			if !evsOidEqual(receiver.local(cmd.gitRef), &remote) || writer.holder.pushCount() != before || writer.test.client.QueueCount() != 0 {
 				t.Fatal("unaccepted receive altered the verified outcome")
 			}
-		})
+		}(t)
 	}
 }

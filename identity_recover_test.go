@@ -1153,12 +1153,12 @@ func TestRecoveryMembershipHintUsesExplicitMemberClaim(t *testing.T) {
 		{name: "malformed member", claims: fmt.Sprintf(`{"user_id":%q,"member_id":42}`, userId)},
 		{name: "zero member", claims: fmt.Sprintf(`{"user_id":%q,"member_id":%q}`, userId, Id{})},
 	} {
-		t.Run(testCase.name, func(t *testing.T) {
+		func(t *testing.T) {
 			memberId, ok := sidecarJwtRecoveryMemberId(testClientJwt(testCase.claims))
 			if memberId != testCase.want || ok != (testCase.want != Id{}) {
 				t.Fatalf("recovery membership hint is %s (accepted %t), want %s", memberId, ok, testCase.want)
 			}
-		})
+		}(t)
 	}
 }
 

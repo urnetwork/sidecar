@@ -102,7 +102,7 @@ func TestSupportQueuedApprovalWaitsForItsDisclosure(t *testing.T) {
 // A verified policy renewal preserves queued work; a host or reader change with the same consent does not.
 func TestSupportQueuedScopeUsesVerifiedRecipients(t *testing.T) {
 	for _, change := range []string{"renewal", "host", "reader", "retention", "legacy"} {
-		t.Run(change, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newTestSupportWorld(t)
 			attest := newTestAttestStoreWorld(t)
 			store := attest.open(t, 0)
@@ -165,7 +165,7 @@ func TestSupportQueuedScopeUsesVerifiedRecipients(t *testing.T) {
 			if err != nil || len(state.Waiting) != 0 {
 				t.Fatalf("the terminal hold still occupied delivery capacity: %+v, %v", state, err)
 			}
-		})
+		}(t)
 	}
 }
 

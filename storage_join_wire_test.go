@@ -101,7 +101,7 @@ func (self *storageJoinMeasuredWireSource) ReadAt(p []byte, offset int64) (int, 
 func TestStorageJoinWireSkipsLargeMetadata(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	padding := make([]byte, 6*1024*1024)
-	t.Run("evidence key only needs presence", func(t *testing.T) {
+	func(t *testing.T) {
 		keyId := protowire.AppendBytes(protowire.AppendTag(nil, 3, protowire.BytesType), padding)
 		raw := protowire.AppendBytes(protowire.AppendTag(bytes.Clone(world.net.signedGenesis), 5, protowire.BytesType), keyId)
 		source := &storageJoinMeasuredWireSource{BlobSource: BlobOf(raw)}
@@ -115,8 +115,8 @@ func TestStorageJoinWireSkipsLargeMetadata(t *testing.T) {
 		if _, err := configVerifyGenesis(signed); err != nil {
 			t.Fatal(err)
 		}
-	})
-	t.Run("entry metadata leaves body sealed", func(t *testing.T) {
+	}(t)
+	func(t *testing.T) {
 		raw := protowire.AppendBytes(protowire.AppendTag(bytes.Clone(world.net.entries[0]), 6, protowire.BytesType), padding)
 		raw = protowire.AppendVarint(protowire.AppendTag(raw, 2, protowire.VarintType), 7)
 		source := &storageJoinMeasuredWireSource{BlobSource: BlobOf(raw)}
@@ -127,7 +127,7 @@ func TestStorageJoinWireSkipsLargeMetadata(t *testing.T) {
 		if entry.GetN() != 7 || len(entry.GetBody()) != 0 || source.readBytes > 3*blobChunkByteCount {
 			t.Fatalf("read position %d, kept %d body bytes and read %d wire bytes", entry.GetN(), len(entry.GetBody()), source.readBytes)
 		}
-	})
+	}(t)
 }
 
 // An Identity Genesis names its owner's sidecar and no signing key ID.
@@ -155,7 +155,7 @@ func TestStorageJoinGenesisSignerMatchesIdentityReplay(t *testing.T) {
 		{name: "last signing key ID", tail: append(field(3, []byte{1}), field(3, nil)...), accept: true},
 		{name: "wrong type", tail: protowire.AppendVarint(protowire.AppendTag(nil, 2, protowire.VarintType), 7), accept: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			raw := append(bytes.Clone(genesis), test.tail...)
 			want, standardErr := configParseGenesis(raw)
 			signed, err := readStorageJoinSignedGenesis(BlobOf(raw))
@@ -166,7 +166,7 @@ func TestStorageJoinGenesisSignerMatchesIdentityReplay(t *testing.T) {
 			if (standardErr == nil) != test.accept || (err == nil) != test.accept || !proto.Equal(want, got) {
 				t.Fatalf("ordinary Genesis check %v, private check %v, want accepted %t", standardErr, err, test.accept)
 			}
-		})
+		}(t)
 	}
 }
 

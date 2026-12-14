@@ -179,7 +179,7 @@ func (self *migrateFixture) wholeOpenPath(path string, floor uint64) string {
 
 func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 	for _, wrong := range []uint64{0, 2} {
-		t.Run(strconv.FormatUint(wrong, 10), func(t *testing.T) {
+		func(t *testing.T) {
 			world := newMergeArrivalFixture(t)
 			world.migrationId = testId("same-lineage move")
 			world.wholeArriving()
@@ -191,7 +191,7 @@ func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 			if world.repoObject().GetState() != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
 				t.Fatal("an unchecked source floor left the hidden arrival")
 			}
-		})
+		}(t)
 	}
 }
 

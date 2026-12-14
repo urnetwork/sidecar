@@ -116,7 +116,7 @@ func TestIslandRecoveryActiveCheckpointRequiresRecompiledLineage(t *testing.T) {
 		{name: "retained-base-at-the-same-pin", client: cold.client},
 		{name: "settings-only-at-the-same-pin", client: settingsOnly},
 	} {
-		t.Run(unqualified.name, func(t *testing.T) {
+		func(t *testing.T) {
 			state := unqualified.client.State()
 			if state == nil || state.authReplayVerified || state.genesisChain != checkpoint.state.genesisChain ||
 				state.NetworkId() != checkpoint.state.NetworkId() || !proto.Equal(state.Pin(), checkpoint.state.Pin()) ||
@@ -132,7 +132,7 @@ func TestIslandRecoveryActiveCheckpointRequiresRecompiledLineage(t *testing.T) {
 				!errors.Is(err, ErrIslandRecoveryUnattested) {
 				t.Fatal("a shape-only matching checkpoint became authority")
 			}
-		})
+		}(t)
 	}
 	if !f.net.fold(f.net.owner, f.net.n, 3).Accepted() {
 		t.Fatal("the fixture did not land its later honest BASE")

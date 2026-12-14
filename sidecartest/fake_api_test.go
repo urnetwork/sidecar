@@ -319,7 +319,7 @@ func TestSequenceAnywaySettlesAndRetriesWrites(t *testing.T) {
 		{"another entry won before a timeout", []configLogInjection{configLogRaceTimeout}, 3},
 	}
 	for _, scenario := range cases {
-		t.Run(scenario.name, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newFakeApiTestWorld(t)
 			env := world.env
 			world.api.cluster = env.cluster
@@ -344,7 +344,7 @@ func TestSequenceAnywaySettlesAndRetriesWrites(t *testing.T) {
 			if err := env.checkEntry(pin, bridge.AuthEntryKindStatement, refused); err != nil {
 				t.Fatal(err)
 			}
-		})
+		}(t)
 	}
 }
 

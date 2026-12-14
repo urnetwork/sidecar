@@ -211,7 +211,7 @@ func TestStorageMigrateMergeConfigAddsAMissingContainer(t *testing.T) {
 		"an empty doc":  "{ }",
 		"no grants yet": "{\n\t// tags only\n\t\"tagOwners\": {},\n}",
 	} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			planned, err := storageConfigPlan(&StorageConfigState{Policy: []byte(storageConfigTestSource)}, &StorageConfigState{Policy: []byte(destination)}, "Pixel", settings)
 			if err != nil {
 				t.Fatal(err)
@@ -236,7 +236,7 @@ func TestStorageMigrateMergeConfigAddsAMissingContainer(t *testing.T) {
 			if len(policy.Grants) != 2 || len(policy.TagOwners) != 2 || len(policy.Requests) != 1 {
 				t.Fatalf("%d grants, %d tags, %d requests:\n%s", len(policy.Grants), len(policy.TagOwners), len(policy.Requests), merged)
 			}
-		})
+		}(t)
 	}
 }
 

@@ -21,7 +21,7 @@ func (self *testInferRecordingCatalog) Entries(context.Context) ([]*InferCatalog
 func TestLocalInferenceRecordSkipsBrokerCatalog(t *testing.T) {
 	const name = "local-gemma-4-e4b"
 	const canonical = name + "-off"
-	t.Run("terminal", func(t *testing.T) {
+	func(t *testing.T) {
 		world := newTestInferRouterWorld(t, nil)
 		remote := &testInferRecordingCatalog{}
 		world.router.remoteCatalog = remote
@@ -33,8 +33,8 @@ func TestLocalInferenceRecordSkipsBrokerCatalog(t *testing.T) {
 		if remote.reads != 0 {
 			t.Fatalf("recording the local terminal call read the remote catalog %d times", remote.reads)
 		}
-	})
-	t.Run("gateway", func(t *testing.T) {
+	}(t)
+	func(t *testing.T) {
 		world := newTestInferRouterWorld(t, nil)
 		remote := &testInferRecordingCatalog{}
 		world.router.remoteCatalog = remote
@@ -51,5 +51,5 @@ func TestLocalInferenceRecordSkipsBrokerCatalog(t *testing.T) {
 		if remote.reads != 0 {
 			t.Fatalf("admitting and recording the local gateway call read the remote catalog %d times", remote.reads)
 		}
-	})
+	}(t)
 }

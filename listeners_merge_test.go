@@ -252,7 +252,7 @@ func TestListenersMergeSameIdExtensionPreservesWriters(t *testing.T) {
 // revoked device moves nothing.
 func TestListenersMergeSameIdExtensionAtCommonHead(t *testing.T) {
 	for _, change := range []string{"unchanged", "write"} {
-		t.Run(change, func(t *testing.T) {
+		func(t *testing.T) {
 			me := newEvsTestSigner("world writer").sidecarId
 			path := ListenersFilePath(me)
 			previous := listenersMergeTestFile(t, me, 80)
@@ -294,6 +294,6 @@ func TestListenersMergeSameIdExtensionAtCommonHead(t *testing.T) {
 			if err != nil || result.Written != 0 || result.Kept != 1 {
 				t.Fatalf("extension retry: %+v, %v", result, err)
 			}
-		})
+		}(t)
 	}
 }

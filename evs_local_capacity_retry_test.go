@@ -37,7 +37,7 @@ func TestEvsUploadLocalCapacityDoesNotStartTimedRetries(t *testing.T) {
 		{name: "wait_without_quota", status: http.StatusTooManyRequests, code: protocol.EvsRefusalCode_EVS_REFUSAL_WAIT, limitKey: "", retryMs: 0, retryHeader: nil, unknown: false, stop: false},
 		{name: "unknown_upload", status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, limitKey: "", retryMs: 0, retryHeader: nil, unknown: true, stop: false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			writer, lb := newEvsTestWriterBehind(t)
 			refusal := &protocol.EvsRefusalReply{Code: tc.code, RetryAfterMs: tc.retryMs}
 			if tc.limitKey != "" {
@@ -86,6 +86,6 @@ func TestEvsUploadLocalCapacityDoesNotStartTimedRetries(t *testing.T) {
 			if len(waits) != 1 || waits[0] != wantWait {
 				t.Fatalf("control waits %v, want [%v]", waits, wantWait)
 			}
-		})
+		}(t)
 	}
 }

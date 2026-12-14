@@ -853,7 +853,7 @@ func TestEvsLocalReceiveKeepsQueuedGitAtItsOriginalStore(t *testing.T) {
 // Only after the bound and margin pass with the holder's head unchanged may another attempt replace it.
 func TestEvsLocalReceiveRecoversAcknowledgedSharedQueue(t *testing.T) {
 	for _, retryPending := range []bool{false, true} {
-		t.Run(fmt.Sprintf("retryPending=%v", retryPending), func(t *testing.T) {
+		func(t *testing.T) {
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
 			client := publisher.writer.test.client
@@ -929,7 +929,7 @@ func TestEvsLocalReceiveRecoversAcknowledgedSharedQueue(t *testing.T) {
 			if statuses, err := restarted.JournalStatus(); err != nil || len(statuses) != 0 {
 				t.Fatalf("the journal after delivery: %+v, %v", statuses, err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1177,7 +1177,7 @@ func checkSharedGitQueueResolution(t *testing.T, schedule string) {
 // exact durable record after a stock Git push. A legacy SENT alone remains ambiguous even when the local tip agrees.
 func TestEvsLocalReceiveSharedQueueUpgrade(t *testing.T) {
 	for _, schedule := range []string{"local", "local-with-newer", "sent"} {
-		t.Run(schedule, func(t *testing.T) {
+		func(t *testing.T) {
 			publisher := newEvsTestPublisher(t)
 			receiver := newEvsTestReceiver(t, publisher)
 			client := publisher.writer.test.client
@@ -1293,6 +1293,6 @@ func TestEvsLocalReceiveSharedQueueUpgrade(t *testing.T) {
 			if err != nil || !evsOidEqual(ref.Tip, &tip) || receiver.headVersion("main") != 1 || publisher.posted() != 1 {
 				t.Fatalf("the upgraded ref: %+v, %v, %d posts", ref, err, publisher.posted())
 			}
-		})
+		}(t)
 	}
 }

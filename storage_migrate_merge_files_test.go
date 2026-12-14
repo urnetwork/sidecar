@@ -221,7 +221,7 @@ func TestStorageMigrateMergeMailcfgRefusesWhatWouldNotCount(t *testing.T) {
 			test.write(test.source, "notes.txt", []byte("not a record"))
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_MAILCFG)
 			// a record that would count, judged first, is not written either
 			test.write(test.source, "addr/00/first@example.com", storageMergeTestRecord(t, &protocol.MailAddress{
@@ -235,6 +235,6 @@ func TestStorageMigrateMergeMailcfgRefusesWhatWouldNotCount(t *testing.T) {
 			if test.posted() != posted {
 				t.Fatal("a refused merge wrote")
 			}
-		})
+		}(t)
 	}
 }

@@ -126,7 +126,7 @@ func TestIslandRecoveryDetachedCheckpointRejectsMismatchedEvidence(t *testing.T)
 			f.keys = newIslandAuthorityTestKeys(t, 0x74)
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		func(t *testing.T) {
 			f := newIslandAuthorityTestFixture(t, false)
 			witness, _ := islandTestDetachedBase(t, f, f.net.owner)
 			before := f.net.log.Pin()
@@ -135,7 +135,7 @@ func TestIslandRecoveryDetachedCheckpointRejectsMismatchedEvidence(t *testing.T)
 			if got != nil || !errors.Is(err, tc.want) || !proto.Equal(before, f.net.log.Pin()) {
 				t.Fatal("mismatched evidence did not fail closed without moving the source")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -183,7 +183,7 @@ func TestIslandRecoveryDetachedCheckpointDoesNotAuthorizeItsOwnEntry(t *testing.
 }
 
 func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *testing.T) {
-	t.Run("signer-first-admitted-in-suffix", func(t *testing.T) {
+	func(t *testing.T) {
 		f := newIslandAuthorityTestFixture(t, false)
 		replacement := f.net.device("independent fixture replacement", f.net.ownerMemberId)
 		f.net.admitDevice(f.net.owner, replacement, 0)
@@ -195,9 +195,9 @@ func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *t
 		if got != nil || !errors.Is(err, ErrIslandRecoveryDetachedWriter) {
 			t.Fatal("a writer introduced in the candidate authorized its own detached proof")
 		}
-	})
+	}(t)
 
-	t.Run("original-writer-revoked-in-suffix", func(t *testing.T) {
+	func(t *testing.T) {
 		f := newIslandAuthorityTestFixture(t, false)
 		replacement := f.net.device("independent fixture replacement", f.net.ownerMemberId)
 		f.net.admitDevice(f.net.owner, replacement, 0)
@@ -226,9 +226,9 @@ func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *t
 		if got != nil || !errors.Is(err, ErrIslandRecoveryDetachedWriter) {
 			t.Fatal("the revoked original writer still authenticated the later snapshot")
 		}
-	})
+	}(t)
 
-	t.Run("personal-scope-restored-only-at-tip", func(t *testing.T) {
+	func(t *testing.T) {
 		f := newIslandAuthorityTestFixture(t, false)
 		memberId := testConfigId("temporary fixture second member")
 		f.net.admitMember(f.net.owner, memberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
@@ -247,7 +247,7 @@ func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *t
 		if got != nil || !errors.Is(err, ErrIslandRecoveryDetachedWriter) {
 			t.Fatal("eligible tip state hid an unsupported interruption in the original owner's scope")
 		}
-	})
+	}(t)
 }
 
 func TestIslandRecoveryDetachedCheckpointRespectsIndependentlyHeldPin(t *testing.T) {

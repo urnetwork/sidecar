@@ -267,7 +267,7 @@ func TestMigrateActivationRechecksTheProofWhileTheDestinationIsActive(t *testing
 		{name: "ladder", key: sidecar.GkmGenerationPath(world.groupId, 1)},
 	}
 	for _, item := range missing {
-		t.Run(item.name, func(t *testing.T) {
+		func(t *testing.T) {
 			object, err := world.cluster.Get(world.ctx, item.key)
 			if err != nil {
 				t.Fatal(err)
@@ -292,7 +292,7 @@ func TestMigrateActivationRechecksTheProofWhileTheDestinationIsActive(t *testing
 			if reply := world.call(world.token, http.MethodGet, path, nil); reply.Code != http.StatusOK {
 				t.Fatalf("checking the restored proof: %d %s", reply.Code, refusalOf(t, reply).GetCode())
 			}
-		})
+		}(t)
 	}
 }
 

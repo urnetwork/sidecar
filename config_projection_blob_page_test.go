@@ -198,7 +198,7 @@ func TestConfigProjectionBlobPageRepeatedPrefixesDoNotRewriteInheritedData(t *te
 		{name: "projection"},
 		{name: "successor proof", genesisOnly: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			store := newEvsTestStore(t)
 			counting := &configProjectionCountingStore{SidecarStore: scratchStoreOf(store)}
 			page, err := decodeLocalConfigProjectionBlobs(strings.NewReader(body), counting, int64(len(body)), test.genesisOnly)
@@ -222,7 +222,7 @@ func TestConfigProjectionBlobPageRepeatedPrefixesDoNotRewriteInheritedData(t *te
 			if err := page.Close(); err != nil || blobTestChunkFiles(t, store) != 0 {
 				t.Fatalf("closing the projection left scratch data: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 

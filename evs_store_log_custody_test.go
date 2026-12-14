@@ -222,7 +222,7 @@ func TestCommunityStoreLogCustodyRefusesUnprovedOffersBeforeWriting(t *testing.T
 		{"different chain at exact pinned height", fixture.holder, withOtherTip},
 		{"same chain with a noncanonical entry envelope", fixture.holder, withNoncanonicalEnvelope},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			dir := t.TempDir()
 			root := storeLogOpenRoot(t, dir)
 			assertUnverifiedStoreLog(t, sidecar.StageCommunityStoreLogForTest(test.device, t.Context(), root, test.run))
@@ -230,7 +230,7 @@ func TestCommunityStoreLogCustodyRefusesUnprovedOffersBeforeWriting(t *testing.T
 			if err != nil || len(items) != 0 {
 				t.Fatalf("unproved offer wrote staging data: %v, %v", items, err)
 			}
-		})
+		}(t)
 	}
 	root := storeLogOpenRoot(t, t.TempDir())
 	if err := sidecar.StageCommunityStoreLogForTest(fixture.holder, ctx, root, want); !errors.Is(err, context.Canceled) {
@@ -242,7 +242,7 @@ func TestCommunityStoreLogCustodyRefusesIncompleteConflictingOrExtraDiskBytes(t 
 	fixture := newCommunityStoreLogFixture(t)
 	network := fixture.net.NetworkId()
 	for _, name := range []string{"missing signed entry", "wrong base rows", "inconsistent existing object", "extra unverified position"} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			dir := t.TempDir()
 			root := storeLogOpenRoot(t, dir)
 			if err := sidecar.StageCommunityStoreLogForTest(fixture.holder, t.Context(), root, fixture.run); err != nil {
@@ -293,7 +293,7 @@ func TestCommunityStoreLogCustodyRefusesIncompleteConflictingOrExtraDiskBytes(t 
 				}
 			}
 			assertUnverifiedStoreLog(t, sidecar.VerifyCommunityStoreLogForTest(fixture.holder, t.Context(), root))
-		})
+		}(t)
 	}
 }
 

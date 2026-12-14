@@ -88,7 +88,7 @@ func TestMigrateWholeWitnessPlacementSettlesARacingOrdinaryPut(t *testing.T) {
 		{name: "whole", win: "whole-", wantState: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING},
 		{name: "ordinary", pause: "whole-", wantState: protocol.EvsRepoState_EVS_REPO_ARRIVING},
 	} {
-		t.Run(trial.name, func(t *testing.T) {
+		func(t *testing.T) {
 			fixture := newEvsFixture(t)
 			repoId := testId("racing arrival")
 			admin := testId("racing arrival admin")
@@ -108,6 +108,6 @@ func TestMigrateWholeWitnessPlacementSettlesARacingOrdinaryPut(t *testing.T) {
 				sidecar.EvsRepoOpenArrival(repo) != (trial.win == "") {
 				t.Fatalf("the paused writer changed the winning repo: %v", repo)
 			}
-		})
+		}(t)
 	}
 }

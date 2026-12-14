@@ -14,9 +14,9 @@ import (
 // base on the extended Genesis. An AuthEntry extension leaves A_n unchanged.
 func TestStorageJoinEnvelopeWorkingSet(t *testing.T) {
 	for _, name := range []string{"Signed Genesis", "AuthEntry", "Genesis evidence"} {
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			join := sidecar.NewStorageJoinEnvelopeProbeForTest(t, name, heapprobe.Sample)
 			heapprobe.Run(t, "store join wire envelope", join, 4*1024*1024)
-		})
+		}(t)
 	}
 }

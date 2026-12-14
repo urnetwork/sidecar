@@ -813,7 +813,7 @@ func TestEvsSubscriberRefDiscoveryWaitsForNewScopeWithinGateWindow(t *testing.T)
 		if grant {
 			name = "grant_arrives_without_another_hint"
 		}
-		t.Run(name, func(t *testing.T) {
+		func(t *testing.T) {
 			ctx := t.Context()
 			world := newEvsTestWorld(t)
 			world.push(&evsTestChange{path: "main.txt", content: []byte("signed seed")})
@@ -901,7 +901,7 @@ func TestEvsSubscriberRefDiscoveryWaitsForNewScopeWithinGateWindow(t *testing.T)
 				t.Fatalf("the scope wait did not end at its configured bound or stalled a named head: refusals=%v queries=%q changes=%v",
 					deniedAt, queries, changes)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1146,7 +1146,7 @@ func TestEvsPathEpochIgnoresObsoleteLeaseReplies(t *testing.T) {
 		{name: "old_success_after_new", newLeaseFirst: true},
 		{name: "old_refusal_after_new", newLeaseFirst: true, refuseOld: true},
 	} {
-		t.Run(scenario.name, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newEvsTestWorld(t)
 			leases := newEvsTestLeases(world)
 			oldStarted, finishOld := make(chan struct{}), make(chan struct{})
@@ -1239,7 +1239,7 @@ func TestEvsPathEpochIgnoresObsoleteLeaseReplies(t *testing.T) {
 			if got := leases.fields(); !slices.Equal(got, []string{newField}) {
 				t.Fatalf("the obsolete result left leases %q, want only epoch 2's %q", got, newField)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1416,7 +1416,7 @@ func TestEvsSubscribeCancellationRetiresOnlyUnsharedInitialLease(t *testing.T) {
 		{name: "last_holder"},
 		{name: "shared_holder", shared: true},
 	} {
-		t.Run(scenario.name, func(t *testing.T) {
+		func(t *testing.T) {
 			world := newEvsTestWorld(t)
 			leases := newEvsTestLeases(world)
 			store := newEvsTestStore(t)
@@ -1517,7 +1517,7 @@ func TestEvsSubscribeCancellationRetiresOnlyUnsharedInitialLease(t *testing.T) {
 			if entries, err := store.List(evsSubscriptionDirectory); err != nil || len(entries) != 0 {
 				t.Fatalf("ending the final holder left durable subscriptions %v: %v", entries, err)
 			}
-		})
+		}(t)
 	}
 }
 

@@ -886,7 +886,7 @@ func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
 // A mode change on one holder is a refresh. Even a previously saved prefix cannot run a cut on the shared service.
 func TestStorageMigrateClashRejectsSameHolderAcrossModes(t *testing.T) {
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeNetwork} {
-		t.Run(string(mode), func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageClashTest(t)
 			repo := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "", 10)
 			engine := test.engine()
@@ -934,7 +934,7 @@ func TestStorageMigrateClashRejectsSameHolderAcrossModes(t *testing.T) {
 			if len(test.source.callsOf(repo.RepoId)) != 0 || len(test.destination.callsOf(repo.RepoId)) != 0 {
 				t.Fatal("a same-holder migration touched the service")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1517,7 +1517,7 @@ func TestStorageMigrateClashSameIdExtendsListeners(t *testing.T) {
 func TestStorageMigrateClashUntypedMergedPrefixRequiresClassification(t *testing.T) {
 	const general = protocol.RepoKind_REPO_KIND_GENERAL
 	for _, evidence := range []string{"missing rows", "stale ordinary rows", "no provider", "unknown kind", "other repo", "listeners", "general"} {
-		t.Run(evidence, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageClashTest(t)
 			source := test.sourceRepo("legacy", general, "legacy", 10)
 			target := test.heldRepo("legacy", general, "legacy")
@@ -1574,7 +1574,7 @@ func TestStorageMigrateClashUntypedMergedPrefixRequiresClassification(t *testing
 				migration.Repos[0].Step != SidecarMigrationStepMerged || len(moves) != 0 || len(test.destination.callsOf(source.RepoId)) != 0 {
 				t.Fatalf("unproven legacy prefix: %+v, %v, %v", migration, err, moves)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1620,7 +1620,7 @@ func TestStorageMigrateClashListenersMissingFromDestination(t *testing.T) {
 // Even a prefix that looks identical in both listings needs authenticated preservation evidence.
 func TestStorageMigrateClashListenersRequireDataBeforeCut(t *testing.T) {
 	for _, relation := range []StorageMigrateSameId{StorageMigrateSameIdExtends, StorageMigrateSameIdPrefix} {
-		t.Run(string(relation), func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageSameIdTest(t, map[string]string{"s/" + evsTestId("other").String(): "common"})
 			test.useListenerRows()
 			if relation == StorageMigrateSameIdExtends {
@@ -1642,7 +1642,7 @@ func TestStorageMigrateClashListenersRequireDataBeforeCut(t *testing.T) {
 			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
 				t.Fatal("the source or destination changed without data evidence")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1650,7 +1650,7 @@ func TestStorageMigrateClashListenersRequireDataBeforeCut(t *testing.T) {
 // must all leave a stopped source intact. None may rerun the handler to manufacture a receipt.
 func TestStorageMigrateClashListenersMergedRequiresPreservation(t *testing.T) {
 	for _, missing := range []string{"legacy marker", "provider", "destination file"} {
-		t.Run(missing, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageListenerExtensionTest(t)
 			if missing == "destination file" {
 				test.write(test.source, ListenersFilePath(test.source.world.signer.sidecarId), []byte("this device's file"))
@@ -1687,14 +1687,14 @@ func TestStorageMigrateClashListenersMergedRequiresPreservation(t *testing.T) {
 			if moves := test.storageClashTest.source.callsOf(test.repos[0].RepoId); !slices.Equal(moves, []string{"move EVS_REPO_MOVING"}) {
 				t.Fatalf("source without evidence: %v", moves)
 			}
-		})
+		}(t)
 	}
 }
 
 // Effective listener authority can change between detecting an extension and cutting its source.
 func TestStorageMigrateClashListenersRequireAuthorityBeforeCut(t *testing.T) {
 	for _, change := range []string{"source consent lost", "source missing admission signer", "destination read only", "destination suspended"} {
-		t.Run(change, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageListenerExtensionTest(t)
 			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
 				t.Fatal("the handler ran after authority changed")
@@ -1732,14 +1732,14 @@ func TestStorageMigrateClashListenersRequireAuthorityBeforeCut(t *testing.T) {
 			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
 				t.Fatal("the source or destination changed without authority")
 			}
-		})
+		}(t)
 	}
 }
 
 // An endpoint swap, a source-only follower and missing trusted store anchors are insufficient for a listener run.
 func TestStorageMigrateClashListenersRequireIndependentCatalogs(t *testing.T) {
 	for _, missing := range []string{"provider", "independent follower", "trusted Genesis"} {
-		t.Run(missing, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageListenerExtensionTest(t)
 			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
 				t.Fatal("an unverified listener handler ran")
@@ -1762,7 +1762,7 @@ func TestStorageMigrateClashListenersRequireIndependentCatalogs(t *testing.T) {
 			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
 				t.Fatal("the source or destination changed before the selected policies verified")
 			}
-		})
+		}(t)
 	}
 }
 
@@ -1785,7 +1785,7 @@ func TestStorageMigrateClashListenersExtensionWithoutHandler(t *testing.T) {
 // A saved listener extension cannot cut the source if either store's verified row no longer matches.
 func TestStorageMigrateClashListenersExtensionRechecksBothStores(t *testing.T) {
 	for _, side := range []string{"source", "destination"} {
-		t.Run(side, func(t *testing.T) {
+		func(t *testing.T) {
 			test := newStorageListenerExtensionTest(t)
 			test.merges.Register(protocol.RepoKind_REPO_KIND_LISTENERS, func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
 				t.Fatal("a handler ran with mismatched stores")
@@ -1810,7 +1810,7 @@ func TestStorageMigrateClashListenersExtensionRechecksBothStores(t *testing.T) {
 			if posted, _ := test.destination.server.sentCounts(); posted != 0 || len(test.storageClashTest.source.moves()) != 0 {
 				t.Fatal("the source or destination changed after its listener row changed")
 			}
-		})
+		}(t)
 	}
 }
 

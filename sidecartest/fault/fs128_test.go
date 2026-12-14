@@ -84,13 +84,13 @@ func TestFs128IslandSequencerAdmissionRows(t *testing.T) {
 	settings := sidecartest.DefaultAdmissionSuiteSettings()
 	settings.ForgedAppends = false
 	for _, row := range sidecartest.AdmissionRows() {
-		t.Run(row.Name, func(t *testing.T) {
+		func(t *testing.T) {
 			sidecartest.RunAdmissionRow(t, row.Name, &sidecartest.AdmissionTier{
 				Context: t.Context(), Cluster: island.cluster, Clock: island.clock, Settings: settings,
 				NewApi: func(clock sidecar.Clock, cluster sidecar.BlobCluster) sidecartest.AdmissionApi {
 					return sidecartest.ConfigSequencerAdmission{Core: island.sequencer(clock, cluster)}
 				},
 			})
-		})
+		}(t)
 	}
 }

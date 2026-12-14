@@ -116,7 +116,7 @@ func newGkmRecordsTestMovedForm(t *testing.T, repoId Id, sourceGroup Id, signer 
 
 func TestGkmMovedClientProofSurvivesInterruptedPublication(t *testing.T) {
 	for _, after := range []bool{false, true} {
-		t.Run(strconv.FormatBool(after), func(t *testing.T) {
+		func(t *testing.T) {
 			directory := t.TempDir()
 			keyStore := newFakeKeyStore()
 			instance, _ := scratchTestOsInstance(t, directory, keyStore)
@@ -205,7 +205,7 @@ func TestGkmMovedClientProofSurvivesInterruptedPublication(t *testing.T) {
 			if _, err := client.parseMovedGeneration(t.Context(), repoId, &other, 1, raws[0], statements[0]); !errors.Is(err, ErrGkmAuthentication) {
 				t.Fatalf("a different floor reused the legacy proof: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 
@@ -677,7 +677,7 @@ func TestGkmMovedClientLateAndOrdinaryRecoveryRetryDirectorySync(t *testing.T) {
 		BindingKeySha256: gkmTestBytes("ordinary recovery binding", sha256.Size),
 	}
 	for _, kind := range []string{"late", "ordinary-recovery"} {
-		t.Run(kind, func(t *testing.T) {
+		func(t *testing.T) {
 			world := enrolledCrashWorld(t)
 			instance := restartOpen(t, world, nil)
 			attempt := func() ([]byte, error) {
@@ -704,13 +704,13 @@ func TestGkmMovedClientLateAndOrdinaryRecoveryRetryDirectorySync(t *testing.T) {
 			if replay, err := attempt(); err != nil || !bytes.Equal(sent, replay) {
 				t.Fatalf("restart changed the pending bytes: %v", err)
 			}
-		})
+		}(t)
 	}
 }
 
 func TestGkmMovedClientOrdinaryRefreshFollowsStandingOnlyPage(t *testing.T) {
 	for _, limit := range []int{1, 64} {
-		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+		func(t *testing.T) {
 			instance, _ := scratchTestOsInstance(t, t.TempDir(), newFakeKeyStore())
 			signer := newGkmTestSigner("ordinary bounded refresh")
 			keys, generations := gkmTestLadder(t, signer)
@@ -742,7 +742,7 @@ func TestGkmMovedClientOrdinaryRefreshFollowsStandingOnlyPage(t *testing.T) {
 			if !errors.Is(err, errGkmClientRecordTestInterrupted) || calls != 2 {
 				t.Fatalf("refresh stopped at the pinned generation after %d calls: %v", calls, err)
 			}
-		})
+		}(t)
 	}
 }
 

@@ -470,7 +470,7 @@ func TestGkmApiDistinguishesAnInterruptedReplyFromAnInvalidReply(t *testing.T) {
 			name: "reply past the configured bound", status: http.StatusOK, body: []byte{0x0a, 0}, invalid: true,
 		},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func(t *testing.T) {
 			transport := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if test.status == 0 {
 					return nil, io.ErrUnexpectedEOF
@@ -501,7 +501,7 @@ func TestGkmApiDistinguishesAnInterruptedReplyFromAnInvalidReply(t *testing.T) {
 			if test.wantMessage != "" && err.Error() != test.wantMessage {
 				t.Fatalf("error %q, want %q", err, test.wantMessage)
 			}
-		})
+		}(t)
 	}
 }
 
