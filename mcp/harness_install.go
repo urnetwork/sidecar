@@ -91,25 +91,10 @@ func McpOutwardToolNames() []string {
 	return names
 }
 
-// Whether path, raw names joined by /, is one of a shared repo's agent-config files (§16.5's evs_write row): an entry
-// of Ingest.AgentConfigPaths with no / matching its last name, one with a / matching it whole or its tail after a /.
+// Whether a shared write or delete needs approval (§16.5). The server requires settings at startup.
+// If they are missing, no shared write can take the ordinary path.
 func McpAgentConfigPath(ingest *sidecar.SidecarIngestSettings, path string) bool {
-	name := path
-	if index := strings.LastIndexByte(path, '/'); 0 <= index {
-		name = path[index+1:]
-	}
-	for _, entry := range ingest.AgentConfigPaths {
-		if !strings.Contains(entry, "/") {
-			if name == entry {
-				return true
-			}
-			continue
-		}
-		if path == entry || strings.HasSuffix(path, "/"+entry) {
-			return true
-		}
-	}
-	return false
+	return ingest == nil || sidecar.SidecarAgentConfigPath(ingest, path)
 }
 
 // What one install is: the template's inputs and where its files go.

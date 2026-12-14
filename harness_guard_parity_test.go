@@ -187,9 +187,83 @@ func TestHarnessAgentConfigPathMatchesMcp(t *testing.T) {
 	for _, entry := range ingest.AgentConfigPaths {
 		paths = append(paths, entry, "deep/"+entry, entry+"x", fmt.Sprintf("x%s", entry))
 	}
+	for _, root := range ingest.AgentConfigDirectories {
+		for _, content := range ingest.AgentConfigContentDirectories {
+			dir := root + "/" + content
+			paths = append(paths, dir+"/note", "p/"+root+"/nested/"+content+"/x/note", dir, dir+"/",
+				"x"+dir+"/note", dir+"-old/note", content+"/"+root+"/note")
+		}
+	}
+	for _, hooks := range ingest.AgentConfigHookDirectories {
+		paths = append(paths, hooks+"/start", "p/"+hooks+"/local/start", hooks, "x"+hooks+"/start", hooks+"-old/start")
+	}
 	for _, path := range paths {
 		if got, want := sidecar.HarnessAgentConfigPathForTest(ingest, path), mcp.McpAgentConfigPath(ingest, path); got != want {
 			t.Fatalf("%q: the Harness reads %t and MCP %t", path, got, want)
+		}
+	}
+}
+
+// Both tools honor the settings' raw names, including a custom entry in a nested project.
+func TestAgentConfigDirectorySettingsMatchOnBothSurfaces(t *testing.T) {
+	ingest := &sidecar.SidecarIngestSettings{
+		AgentConfigPaths:              []string{"NOTES.md", ".project/instructions.json", "r\u00e9sum\u00e9.md"},
+		AgentConfigDirectories:        []string{".project"},
+		AgentConfigContentDirectories: []string{"guides"},
+		AgentConfigHookDirectories:    []string{".project/events"},
+	}
+	for _, path := range []string{
+		"x/NOTES.md", "x/.project/instructions.json", "x/r\u00e9sum\u00e9.md", ".project/a/guides/x/note",
+		"p/.project/events/x/start",
+	} {
+		if !sidecar.HarnessAgentConfigPathForTest(ingest, path) || !mcp.McpAgentConfigPath(ingest, path) {
+			t.Errorf("%q did not match the configured names on both surfaces", path)
+		}
+	}
+	for _, path := range []string{
+		"x/notes.md", "x/re\u0301sume\u0301.md", ".project/skills/note", ".agents/guides/note", ".github/hooks/start",
+		".project/./events/start",
+	} {
+		if sidecar.HarnessAgentConfigPathForTest(ingest, path) || mcp.McpAgentConfigPath(ingest, path) {
+			t.Errorf("%q matched outside the configured names", path)
+		}
+	}
+	if sidecar.HarnessAgentConfigPathForTest(nil, "AGENTS.md") {
+		t.Error("a nil Harness settings list matched a path")
+	}
+	if !mcp.McpAgentConfigPath(nil, "AGENTS.md") {
+		t.Error("MCP allowed a shared write without settings to skip approval")
+	}
+}
+
+func TestExactAgentConfigDefaultsMatchOnBothSurfaces(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	protected := []string{
+		"GEMINI.md",
+		".github/copilot-instructions.md",
+		".copilot/mcp-config.json",
+		".gemini/settings.json",
+		".gemini/config/mcp_config.json",
+		".gemini/config/hooks.json",
+	}
+	for _, path := range protected {
+		for _, candidate := range []string{path, "apps/example/" + path} {
+			if !sidecar.HarnessAgentConfigPathForTest(ingest, candidate) || !mcp.McpAgentConfigPath(ingest, candidate) {
+				t.Errorf("%q did not match both shared agent-config classifiers", candidate)
+			}
+		}
+	}
+	ordinary := []string{
+		"gemini.md",
+		"GEMINI.md/README.md",
+		"apps/example/github/copilot-instructions.md",
+		".copilot/mcp-config.json.backup",
+		".gemini/SETTINGS.json",
+		"apps/example/custom.gemini/config/hooks.json",
+	}
+	for _, path := range ordinary {
+		if sidecar.HarnessAgentConfigPathForTest(ingest, path) || mcp.McpAgentConfigPath(ingest, path) {
+			t.Errorf("%q matched an exact agent-config entry", path)
 		}
 	}
 }

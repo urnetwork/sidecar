@@ -407,27 +407,7 @@ func harnessGuardRefusal(target *harnessGuardTarget) *HarnessGuardError {
 	return nil
 }
 
-// Whether path is one of ingest's agent-config paths (§16.5's evs_write row): a bare name matching the path's last
-// name, or a path matching it whole or as its suffix after a /. MCP's McpAgentConfigPath reads the same list the same
-// way, which the parity test holds.
+// Whether a shared write or delete reaches an agent-config file (§16.5).
 func harnessAgentConfigPath(ingest *SidecarIngestSettings, path string) bool {
-	if ingest == nil {
-		return false
-	}
-	name := path
-	if index := strings.LastIndexByte(path, '/'); 0 <= index {
-		name = path[index+1:]
-	}
-	for _, entry := range ingest.AgentConfigPaths {
-		if !strings.Contains(entry, "/") {
-			if name == entry {
-				return true
-			}
-			continue
-		}
-		if path == entry || strings.HasSuffix(path, "/"+entry) {
-			return true
-		}
-	}
-	return false
+	return SidecarAgentConfigPath(ingest, path)
 }

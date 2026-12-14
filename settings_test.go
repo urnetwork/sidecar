@@ -147,12 +147,19 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ContextTruncationNameByteCount:      100,
 				// §16.5's agent-config files, and MCP-M3-16's and MCP-M3-10's readings of §16.6 and §16.7
 				AgentConfigPaths: []string{
-					"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".cursorrules",
+					"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md",
+					".github/copilot-instructions.md", ".mcp.json", ".cursorrules",
 					".claude/settings.json", ".claude/settings.local.json",
 					".codex/config.toml", ".codex/hooks.json",
+					".copilot/mcp-config.json",
 					".cursor/mcp.json", ".cursor/hooks.json",
+					".gemini/settings.json", ".gemini/config/mcp_config.json", ".gemini/config/hooks.json",
 					".ur",
 				},
+				AgentConfigDirectories:        []string{".claude", ".agents", ".gemini", ".grok", ".cursor", ".github"},
+				AgentConfigContentDirectories: []string{"skills", "rules", "instructions"},
+				AgentConfigHookDirectories:    []string{".copilot/hooks", ".github/hooks"},
+
 				HarnessConfigByteCount:      16 * 1024 * 1024,
 				HarnessConfigDepthCount:     64,
 				HarnessConfigEditCount:      1024,
