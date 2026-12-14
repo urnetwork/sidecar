@@ -47,7 +47,8 @@ func newIslandAuthorityTestFixture(t *testing.T, wrongGenesis bool) *islandAutho
 	if wrongGenesis {
 		bindingGenesis = sha256.Sum256([]byte("a different genesis for the same Island"))
 	}
-	sig, err := keys.SignGenesis(net.networkId, bindingGenesis[:])
+	// deterministic, as the seal below is, so two fixtures of one genesis hold the same history
+	sig, err := keys.signGenesis(net.networkId, bindingGenesis[:], true)
 	if err != nil {
 		t.Fatal("the fixture could not sign its genesis proof")
 	}
