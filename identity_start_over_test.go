@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A native fixture faults only at the selected start-over durability boundaries.
@@ -360,6 +361,60 @@ func TestStartOverCanceledBeforeReplacementCommitKeepsTheRetainedNetwork(t *test
 		t.Fatalf("replacement anchor = %+v, %v", anchor, err)
 	}
 	world.requireRemoved(t)
+}
+
+// Pause first use after selecting the namespace. While that call is in flight, lose the keychain,
+// confirm a new device and open its candidate keychain without recording the replacement.
+func TestStartOverCannotRedirectAnAnchorToTheCandidate(t *testing.T) {
+	instance, backend, _ := enrolledInstance(t)
+	sidecar := &Sidecar{instance: instance, networkId: &testNetworkId}
+	original, err := sidecar.anchorSecrets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	genesis := sha256.Sum256([]byte("original genesis"))
+	selected := make(chan struct{})
+	resume := make(chan struct{})
+	var paused atomic.Bool
+	now := instance.now
+	instance.now = func() time.Time {
+		if paused.CompareAndSwap(false, true) {
+			close(selected)
+			<-resume
+		}
+		return now()
+	}
+	result := make(chan error, 1)
+	go func() { result <- sidecar.TrustFirstUse(genesis[:]) }()
+	select {
+	case err := <-result:
+		t.Fatalf("first use returned before reading the keychain: %v", err)
+	case <-selected:
+	}
+	var firstUseErr error
+	func() {
+		defer func() {
+			close(resume)
+			firstUseErr = <-result
+		}()
+		instance.Lock()
+		if err := backend.Remove(keychainWrapPath(testNetworkId)); err != nil {
+			t.Fatal(err)
+		}
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := instance.ConfirmNewNetworkDevice(testNetworkId); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := instance.createKeychain(testNetworkId); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	requireError(t, firstUseErr, ErrSidecarStoreLocked)
+	requireError(t, original.Put(sidecarAnchorRecordName, genesis[:]), ErrSidecarStoreLocked)
+	_, err = instance.secrets(testNetworkId, sidecarCoreSecretsNamespace).Get(sidecarAnchorRecordName)
+	requireError(t, err, ErrSidecarStoreAbsent)
 }
 
 func TestStartOverUncertainReplacementCommitPreservesClientAndFiles(t *testing.T) {
