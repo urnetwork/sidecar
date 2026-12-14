@@ -18,12 +18,16 @@
 // search, services or support line; a provider or its custody; a revocation, or one withdrawn; and what leaves. The
 // builder refuses a version not above the last, a not_after past PolicyMaxLifetime from the signing (the staging
 // policy's StagingPolicyLifetime, §5.4's 7 days), a profile without a review record, and a disclosure whose fact
-// changed without its version raised, or whose version rose with no fact changed.
+// changed without its version raised, or whose version rose with no fact changed: among the facts, a TEE provider's
+// label moving between A1 and AP, which its disclosures state, and the external audit's pending line coming or going
+// (attest_policy_production_release.go). A production release's own rules, the operator's staging-only identifiers,
+// the approved display identities and the audit's line, are checked when a policy is signed (CheckSignable) and
+// published (CheckProductionRelease).
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
-// by two spaces and ended by one newline; the raw lines (search, services, plans, support) re-indented with the rest, their
-// members and order as given. One content has one form, so a rebuild repeats its bytes.
+// by two spaces and ended by one newline; the raw lines (search, services, plans, support) re-indented with the rest,
+// their members and order as given. One content has one form, so a rebuild repeats its bytes.
 //
 // Nothing here signs or holds a private key: the holders sign with ssh-keygen -Y sign on their tokens (§14.10), and
 // tests and fakes with software keys through ComputeSshsigSign. What comes back is verified by a ComputePolicyVerifier
@@ -93,6 +97,8 @@ type ComputePolicyBuildSettings struct {
 	// The devices' settings: the parse limits, the ticket window and batch bounds, the staging policy's lifetime and
 	// the certificate bound everything built here is held to. Nil takes DefaultAttestSettings.
 	Attest *AttestSettings
+	// The plan reader's limits a built or signable plans line is held to (§30.4). Nil takes DefaultPlanSettings.
+	Plan *PlanSettings
 	// The latest not_after a production policy may carry from its signing: 90 days, §5.4's. A later one is refused;
 	// non-positive refuses every policy. The staging policy's is Attest.StagingPolicyLifetime, §5.4's 7 days.
 	PolicyMaxLifetime time.Duration
@@ -108,23 +114,30 @@ type ComputePolicyBuildSettings struct {
 func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 	return &ComputePolicyBuildSettings{
 		Attest:               DefaultAttestSettings(),
+		Plan:                 DefaultPlanSettings(),
 		PolicyMaxLifetime:    90 * 24 * time.Hour,
 		PolicyExpiryWarning:  14 * 24 * time.Hour,
 		TicketHorizonWarning: 7 * 24 * time.Hour,
 	}
 }
 
-// settings, or the defaults where nil, with the devices' settings filled in where it carries none.
+// settings, or the defaults where nil, with the devices' and the plan reader's settings filled in where it carries
+// none.
 func computePolicyBuildSettingsOrDefault(settings *ComputePolicyBuildSettings) *ComputePolicyBuildSettings {
 	if settings == nil {
 		return DefaultComputePolicyBuildSettings()
 	}
-	if settings.Attest == nil {
-		withAttest := *settings
-		withAttest.Attest = DefaultAttestSettings()
-		return &withAttest
+	if settings.Attest != nil && settings.Plan != nil {
+		return settings
 	}
-	return settings
+	filled := *settings
+	if filled.Attest == nil {
+		filled.Attest = DefaultAttestSettings()
+	}
+	if filled.Plan == nil {
+		filled.Plan = DefaultPlanSettings()
+	}
+	return &filled
 }
 
 // What a sitting changes (§14.10), applied to the policy before it in this order: the lines replaced whole, then what
@@ -243,6 +256,11 @@ type ComputePolicyBuilderArgs struct {
 	Settings *ComputePolicyBuildSettings
 	// The staging policy's pipeline: the staging namespace, compute-policy-staging.json and its 7 days (D-ATTEST-8).
 	Staging bool
+	// What a production release's policy is held to beyond the pipeline's rules: the operator's staging-only
+	// identifiers, the approved display identities and the external audit's state (attest_policy_production_release.go).
+	// Nil keeps the pipeline's rules alone, as tests and fakes build; sidecarctl's production commands always give it.
+	// Staging ignores it.
+	ProductionRelease *ComputePolicyProductionRelease
 	// The release keys what comes back from signing is verified under. Nil takes this build's pins, ComputeReleaseKeys,
 	// as a device of this tree verifies: none until the key ceremony, so every check refuses. A test stands in its own.
 	ReleaseKeys []ssh.PublicKey
@@ -256,6 +274,8 @@ type ComputePolicyBuilder struct {
 	staging  bool
 	verifier *ComputePolicyVerifier
 	clock    Clock
+	// nil for staging's pipeline or a builder given no release
+	production *computePolicyProductionCheck
 }
 
 // A builder over args.
@@ -273,10 +293,11 @@ func NewComputePolicyBuilder(args *ComputePolicyBuilderArgs) *ComputePolicyBuild
 		namespace = ComputePolicyStagingNamespace
 	}
 	return &ComputePolicyBuilder{
-		settings: settings,
-		staging:  args.Staging,
-		verifier: newComputePolicyVerifier(settings.Attest, releaseKeys, namespace, args.Staging),
-		clock:    clockOrReal(args.Clock),
+		settings:   settings,
+		staging:    args.Staging,
+		verifier:   newComputePolicyVerifier(settings.Attest, releaseKeys, namespace, args.Staging),
+		clock:      clockOrReal(args.Clock),
+		production: newComputePolicyProductionCheck(args.ProductionRelease),
 	}
 }
 
@@ -388,8 +409,11 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err != nil {
 		return nil, computePolicyBuildError(errComputePolicyBuildFormat, "it does not encode: %s", err)
 	}
-	parsed, err := self.parseForBuild(document)
+	parsed, err := parseComputePolicy(document, self.settings.Attest)
 	if err != nil {
+		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+	}
+	if err := self.checkPlans(parsed); err != nil {
 		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
@@ -666,7 +690,40 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			note("GPU %s revoked", serial)
 		}
 	}
+	if err := computePolicyCheckLabelMoves(policy, previous, changes); err != nil {
+		return nil, err
+	}
 	return notes, nil
+}
+
+// A TEE provider's label is a fact its disclosures state, in their header and summary (§2.8; DESIGN-SECOND-PASS entry
+// 10's <label> and <trusted>): a label that moved between A1 and AP from the policy before takes a new version of each
+// inference or enclave disclosure of the provider the policy carries, a fact change in the same change set.
+func computePolicyCheckLabelMoves(policy *ComputePolicy, previous *ComputePolicy, changes *ComputePolicyChangeSet) error {
+	if previous == nil {
+		return nil
+	}
+	for _, provider := range policy.Providers {
+		before := previous.Provider(provider.Id)
+		if before == nil || before.Label == provider.Label {
+			continue
+		}
+		for _, family := range []ComputeDisclosureFamily{ComputeDisclosureFamilyInference, ComputeDisclosureFamilyEnclave} {
+			id := string(family) + ":" + provider.Id
+			if policy.Disclosure(id) == nil {
+				continue
+			}
+			restated := slices.ContainsFunc(changes.Disclosures, func(change *ComputePolicyDisclosureChange) bool {
+				return change != nil && change.Change == ComputePolicyDisclosureFact && change.Disclosure != nil && change.Disclosure.Id == id
+			})
+			if !restated {
+				return computePolicyBuildError(errComputePolicyBuildDisclosure,
+					"provider %s's label moved from %s to %s, which %s states: a fact, so a new version of it in the same change set",
+					provider.Id, before.Label, provider.Label, id)
+			}
+		}
+	}
+	return nil
 }
 
 // Puts one disclosure's text, its version and revision held to what changed (§2.8): a fact change raises the version
@@ -718,6 +775,8 @@ func (self *ComputePolicyBuilder) applyDisclosure(policy *ComputePolicy, previou
 			return "", refuse("a change of its words takes revision %d, not %d", before.Revision+1, disclosure.Revision)
 		case computePolicyWordsEqual(disclosure.Locales, before.Locales):
 			return "", refuse("revision %d changes no word", disclosure.Revision)
+		case computePolicyCarriesAuditLine(disclosure) != computePolicyCarriesAuditLine(before):
+			return "", refuse("its words alone changed and the external audit's line came or went: the audit's state is a fact, so a new version")
 		}
 		disclosure.SinceMs = before.SinceMs
 		applied = fmt.Sprintf("disclosure %s: revision %d of version %d, its words alone changed", disclosure.Id, disclosure.Revision, disclosure.Version)
@@ -915,23 +974,26 @@ func computePolicyFillLists(value reflect.Value) {
 	}
 }
 
-// The device's format checks and the plan owner's typed checks on a policy the pipeline would sign.
-func (self *ComputePolicyBuilder) parseForBuild(document []byte) (*ComputePolicy, error) {
-	policy, err := parseComputePolicy(document, self.settings.Attest)
-	if err == nil {
-		_, err = ParsePlanDefinitions(policy.Plans, policy.Version, nil)
+// The plan owner's typed checks (§30.4) on a policy the pipeline builds or would sign: a plans line this release cannot
+// read is refused here. A device keeps such a line raw instead, so a newer signed policy's other lines still take
+// effect there while its plan reader lists no plan (plan_definition.go).
+func (self *ComputePolicyBuilder) checkPlans(policy *ComputePolicy) error {
+	if _, err := ParsePlanDefinitions(policy.Plans, policy.Version, self.settings.Plan); err != nil {
+		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
-	}
-	return policy, nil
+	return nil
 }
 
-// document checked for signing now, including the policy format, the plan owner's rules, and the builder's lifetime
-// from now. The pipeline signs only until §5.4 allows.
+// document parsed as every device parses it, once it is one the pipeline signs now: a production release's
+// (CheckProductionRelease) where the builder was given one, with a plans line this release reads (§30.4), and not past
+// its not_after, nor past the builder's lifetime from now, so no signature carries a policy further than §5.4 lets one
+// go.
 func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy, error) {
-	policy, err := self.parseForBuild(document)
+	policy, err := self.CheckProductionRelease(document)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.checkPlans(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()

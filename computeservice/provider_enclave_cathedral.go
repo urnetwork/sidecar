@@ -1,5 +1,5 @@
 // Cathedral's enclave adapter, as offered (DESIGN-COMPUTE §11.3, §4.6; R-ENC-10; ENC-M14-23; the owner's decision of 27
-// November 2026, design/reports/Cathedral enclave integration.md's "What the owner decided", CO-54 to be; QD-1632):
+// November 2026, design/reports/Cathedral enclave integration.md's "What the owner decided", confirmed in QD-1632):
 // Cathedral (SN94; Polaris Cloud LLC) runs URnetwork's enclaves as containers, "rooms", in the one SEV-SNP guest VM of
 // URnetwork's dedicated host, created through Cathedral's API with URnetwork's account key. The owner chose it as
 // offered, an exception to the design's end-to-end rule, which every surface discloses:
