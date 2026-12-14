@@ -1,0 +1,480 @@
+package main
+
+// ur connect's service forms, ur connections and ur disconnect (cmd_connect.go, cmd_connections.go,
+// cmd_connections_connect.go; CONN-M13-10): each form to its method with its params, the acts confirmed on /dev/tty
+// first; the enrollment's form unchanged beside them; a harness's process refused by the daemon before a handler runs;
+// a person's own definition's check shown before anything is asked; a list naming no token; a disconnect showing the
+// links it removes first. On a stand-in daemon's connections methods, no goldens on disk.
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The canary a token or a client secret would carry; none may reach ur's output or its terminal.
+const (
+	testUrConnectionsTokenCanary  = "refresh-canary-7d1e"
+	testUrConnectionsSecretCanary = "client-secret-canary-3b9f"
+	testUrConnectionsSignInUrl    = "https://accounts.google.example/o/oauth2/v2/auth?client_id=synthetic&state=synthetic"
+)
+
+// A stand-in daemon's connections methods: what each was sent, confirmed or not, and what each answers in turn.
+type testUrConnectionsStand struct {
+	stateLock sync.Mutex
+	calls     []string
+	confirmed []bool
+	params    []json.RawMessage
+	// each method's answers, the last repeated
+	replies map[string][]any
+	// whether the daemon reads the caller as under a harness
+	underHarness bool
+}
+
+func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
+	methods := []*sidecar.DaemonMethod{}
+	for _, name := range []string{sidecar.DaemonMethodConnectionsLs, sidecar.DaemonMethodConnectionsServices, sidecar.DaemonMethodConnectionsShow,
+		sidecar.DaemonMethodConnectionsDisconnectPlan, sidecar.DaemonMethodConnectionsDisconnect, sidecar.DaemonMethodConnectionsConnectCheck,
+		sidecar.DaemonMethodConnectionsConnect, sidecar.DaemonMethodConnectionsEgress} {
+		methods = append(methods, &sidecar.DaemonMethod{
+			Name: name,
+			Confirm: name == sidecar.DaemonMethodConnectionsDisconnect || name == sidecar.DaemonMethodConnectionsConnect ||
+				name == sidecar.DaemonMethodConnectionsEgress,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				reply := func() any {
+					self.stateLock.Lock()
+					defer self.stateLock.Unlock()
+					self.calls = append(self.calls, name)
+					self.confirmed = append(self.confirmed, call.Confirmed)
+					self.params = append(self.params, append(json.RawMessage{}, call.Params...))
+					replies := self.replies[name]
+					if len(replies) == 0 {
+						return nil
+					}
+					reply := replies[0]
+					if 1 < len(replies) {
+						self.replies[name] = replies[1:]
+					}
+					return reply
+				}()
+				if name == sidecar.DaemonMethodConnectionsConnect && call.Notify != nil {
+					if _, refused := reply.(*sidecar.DaemonConnectionRefusalReply); !refused {
+						if err := call.Notify(sidecar.DaemonNotifyConnectionsConnectBrowser, &sidecar.DaemonConnectionBrowser{
+							Url: testUrConnectionsSignInUrl, RedirectUri: "http://127.0.0.1:49152/cb/google"}); err != nil {
+							return nil, err
+						}
+					}
+				}
+				return reply, nil
+			},
+		})
+	}
+	return urConnectionsGuardMethods(methods)
+}
+
+func (self *testUrConnectionsStand) recorded() ([]string, []bool, []json.RawMessage) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.calls), slices.Clone(self.confirmed), slices.Clone(self.params)
+}
+
+// The params the index'th call sent, decoded into params.
+func (self *testUrConnectionsStand) sent(t *testing.T, index int, params any) {
+	t.Helper()
+	_, _, sent := self.recorded()
+	if len(sent) <= index {
+		t.Fatalf("no call %d", index)
+	}
+	if err := json.Unmarshal(sent[index], params); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A view of a Google connection labeled personal.
+func testUrConnectionsView() *sidecar.ConnectionView {
+	return &sidecar.ConnectionView{
+		RepoId: sidecar.NewId(),
+		ConnectionStatus: sidecar.ConnectionStatus{Label: "personal", Service: "google", Account: "bo@mail.example", State: sidecar.ConnectionStateActive,
+			Features: []sidecar.ConnectionFeature{{Name: "calendar", On: true}, {Name: "mail", On: false}},
+			Scopes:   []string{"openid", "https://www.googleapis.example/auth/calendar"}},
+		Egress:        sidecar.AclComputeEgressAuto,
+		ConnectedAtMs: 1767323045000,
+		RefreshedAtMs: 1767326645000,
+	}
+}
+
+// A stand whose network lists Google with two features, and whose methods answer as a connected Google would.
+func newTestUrConnectionsStand() *testUrConnectionsStand {
+	view := testUrConnectionsView()
+	link := &sidecar.CalendarLinkView{RepoId: sidecar.NewId(), Label: "work", Form: sidecar.CalendarLinkFormGoogle, Calendar: "Work"}
+	return &testUrConnectionsStand{replies: map[string][]any{
+		sidecar.DaemonMethodConnectionsServices: {[]*sidecar.ServiceListedService{{Id: "google", Name: "Google", Features: []*sidecar.ServiceListedWords{
+			{Name: "calendar", Words: "reads and adds events"}, {Name: "mail", Words: "reads and sends mail"}}}}},
+		sidecar.DaemonMethodConnectionsLs:   {[]*sidecar.ConnectionView{view}},
+		sidecar.DaemonMethodConnectionsShow: {view},
+		sidecar.DaemonMethodConnectionsConnect: {&sidecar.DaemonConnectionConnected{Connection: view,
+			FeaturesOff: []string{"mail"}}},
+		sidecar.DaemonMethodConnectionsConnectCheck: {&sidecar.DaemonConnectionConnectCheck{Issuer: "https://sso.service.example", Name: "sso.service.example",
+			Hosts: []string{"sso.service.example"}, ApiHosts: []string{"api.service.example"}, Scopes: []string{"openid", "read"}, Revocation: true}},
+		sidecar.DaemonMethodConnectionsDisconnectPlan: {&sidecar.ConnectionDisconnectPlan{RepoId: view.RepoId, Label: "personal", Service: "google",
+			Account: "bo@mail.example", Links: []*sidecar.CalendarLinkView{link},
+			Tokens: []*sidecar.ConnectionPlannedToken{{Platform: sidecar.DeviceSealPlatformDesktop, How: sidecar.ConnectionEndHere}}}},
+		sidecar.DaemonMethodConnectionsDisconnect: {&sidecar.ConnectionDisconnected{RepoId: view.RepoId, Label: "personal", Service: "google",
+			Tokens: []*sidecar.ConnectionTokenRevocation{{Platform: sidecar.DeviceSealPlatformDesktop, Outcome: sidecar.ConnectionRevokeEnded}},
+			Links:  []*sidecar.CalendarLinkView{link}, Deleted: true}},
+		sidecar.DaemonMethodConnectionsEgress: {&sidecar.DaemonConnectionRefusalReply{Refusal: &sidecar.DaemonConnectionRefusal{
+			Code: sidecar.DaemonConnectionCodeUnbuilt, Message: "changing a connection's route is not built yet"}}},
+	}}
+}
+
+// A ur over a stand-in daemon serving stand's methods, its terminal answering lines; nil lines leave it with none. The
+// pages ur would open in the browser are recorded in the output's opened.
+func testUrConnectionsCli(t *testing.T, stand *testUrConnectionsStand, lines []string) (*urCli, *testUrComputeOutput, *testTty) {
+	t.Helper()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range stand.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: lines}
+	if lines == nil {
+		cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+	} else {
+		cli.openTty = func() (urTty, error) { return tty, nil }
+	}
+	output := &testUrComputeOutput{stdout: stdout, stderr: stderr}
+	var openedLock sync.Mutex
+	openBrowser, underHarness := urConnectOpenBrowser, urConnectionsUnderHarness
+	urConnectOpenBrowser = func(page string) error {
+		openedLock.Lock()
+		defer openedLock.Unlock()
+		output.opened = append(output.opened, page)
+		return nil
+	}
+	urConnectionsUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool { return stand.underHarness }
+	t.Cleanup(func() { urConnectOpenBrowser, urConnectionsUnderHarness = openBrowser, underHarness })
+	return cli, output, tty
+}
+
+// Each of §15.1's connect forms reaches its method with its params: a service's features in words shown and the
+// person's yes before the sign-in, whose page ur opens; --add and --here by label; --egress answered unbuilt, which
+// ur says; the forms docopt cannot tell apart are usage errors.
+func TestUrConnectFormsParse(t *testing.T) {
+	stand := newTestUrConnectionsStand()
+	cli, output, tty := testUrConnectionsCli(t, stand, []string{"yes", "yes", "yes", "yes"})
+	if code := cli.main(context.Background(), []string{"ur", "connect", "google", "--feature=calendar", "--label=personal"}); code != urExitOk {
+		t.Fatalf("connect google: exit %d: %s", code, output.stderr.String())
+	}
+	calls, confirmed, _ := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsServices, sidecar.DaemonMethodConnectionsConnect}) || confirmed[0] || !confirmed[1] {
+		t.Fatalf("connect google called %v confirmed %v", calls, confirmed)
+	}
+	params := &sidecar.DaemonConnectionConnectParams{}
+	stand.sent(t, 1, params)
+	if params.Purpose != sidecar.ConnectPurposeNew || params.Service != "google" || !slices.Equal(params.Features, []string{"calendar"}) ||
+		params.Label != "personal" || params.Issuer != "" || params.ClientSecret != "" {
+		t.Fatalf("connect google sent %+v", params)
+	}
+	out := output.stdout.String()
+	if !strings.Contains(out, "reads and adds events") || strings.Contains(out, "reads and sends mail") ||
+		!strings.Contains(out, testUrConnectionsSignInUrl) || !strings.Contains(out, "connected   personal: google as bo@mail.example") ||
+		!strings.Contains(out, "did not grant mail") {
+		t.Fatalf("connect google printed %q", out)
+	}
+	if !slices.Equal(output.opened, []string{testUrConnectionsSignInUrl}) {
+		t.Fatalf("the browser opened %v", output.opened)
+	}
+	if !strings.Contains(tty.written.String(), "Connect Google as personal?") {
+		t.Fatalf("the terminal was asked %q", tty.written.String())
+	}
+
+	for _, c := range []struct {
+		args    []string
+		purpose sidecar.ConnectPurpose
+		feature string
+	}{
+		{args: []string{"ur", "connect", "personal", "--add=mail"}, purpose: sidecar.ConnectPurposeAddFeature, feature: "mail"},
+		{args: []string{"ur", "connect", "personal", "--here"}, purpose: sidecar.ConnectPurposeUseHere},
+	} {
+		before, _, _ := stand.recorded()
+		if code := cli.main(context.Background(), c.args); code != urExitOk {
+			t.Fatalf("%v: exit %d: %s", c.args, code, output.stderr.String())
+		}
+		after, confirmed, _ := stand.recorded()
+		if len(after) != len(before)+1 || after[len(before)] != sidecar.DaemonMethodConnectionsConnect || !confirmed[len(before)] {
+			t.Fatalf("%v called %v", c.args, after[len(before):])
+		}
+		params := &sidecar.DaemonConnectionConnectParams{}
+		stand.sent(t, len(before), params)
+		if params.Purpose != c.purpose || params.Label != "personal" || params.Service != "" ||
+			(c.feature != "" && !slices.Equal(params.Features, []string{c.feature})) {
+			t.Fatalf("%v sent %+v", c.args, params)
+		}
+	}
+
+	if code := cli.main(context.Background(), []string{"ur", "connect", "personal", "--egress=direct"}); code != urExitFailed ||
+		!strings.Contains(output.stderr.String(), "refused: unbuilt") {
+		t.Fatalf("--egress: exit %d: %s", code, output.stderr.String())
+	}
+	egress := &sidecar.DaemonConnectionEgressParams{}
+	calls, confirmed, _ = stand.recorded()
+	stand.sent(t, len(calls)-1, egress)
+	if calls[len(calls)-1] != sidecar.DaemonMethodConnectionsEgress || !confirmed[len(calls)-1] || egress.Label != "personal" ||
+		egress.Egress != sidecar.AclComputeEgressDirect {
+		t.Fatalf("--egress sent %v %+v", calls, egress)
+	}
+
+	for _, args := range [][]string{
+		{"ur", "connect"},
+		{"ur", "connect", "google", "--token=ur-authkey-synthetic"},
+		{"ur", "connect", "personal", "--add=mail", "--here"},
+		{"ur", "connect", "google", "--issuer=https://sso.service.example"},
+	} {
+		before, _, _ := stand.recorded()
+		if code := cli.main(context.Background(), args); code != urExitUsage {
+			t.Errorf("%v: exit %d", args, code)
+		}
+		if after, _, _ := stand.recorded(); len(after) != len(before) {
+			t.Errorf("%v called %v", args, after[len(before):])
+		}
+	}
+	if code := cli.main(context.Background(), []string{"ur", "connect", "personal", "--egress=sideways"}); code != urExitFailed {
+		t.Errorf("an unknown route: exit %d", code)
+	}
+	if code := cli.main(context.Background(), []string{"ur", "connect", "google", "--feature=photos"}); code != urExitFailed ||
+		!strings.Contains(output.stderr.String(), "has no feature photos") {
+		t.Errorf("an unknown feature: exit %d: %s", code, output.stderr.String())
+	}
+	if code := cli.main(context.Background(), []string{"ur", "connect", "dropbox"}); code != urExitFailed ||
+		!strings.Contains(output.stderr.String(), "lists no service dropbox") {
+		t.Errorf("an unlisted service: exit %d: %s", code, output.stderr.String())
+	}
+}
+
+// The enrollment's form is unchanged beside the services': a key goes to enroll and never to a connections method,
+// and a service's form on a device that is not enrolled is refused naming ur connect --token, nothing connected.
+func TestUrConnectEnrollUnchanged(t *testing.T) {
+	target := &testUrDaemonTarget{}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "connect", "--token=ur-authkey-synthetic"}); code != urExitOk {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if len(target.authKeys) != 1 || target.authKeys[0] != "ur-authkey-synthetic" || !strings.Contains(stdout.String(), "generation 1") {
+		t.Fatalf("the daemon got %v; stdout %q", target.authKeys, stdout.String())
+	}
+
+	stand := newTestUrConnectionsStand()
+	stand.replies[sidecar.DaemonMethodConnectionsServices] = []any{&sidecar.DaemonConnectionRefusalReply{Refusal: &sidecar.DaemonConnectionRefusal{
+		Code: sidecar.DaemonConnectionCodeNotEnrolled}}}
+	services, output, _ := testUrConnectionsCli(t, stand, []string{"yes"})
+	if code := services.main(context.Background(), []string{"ur", "connect", "google"}); code != urExitFailed ||
+		!strings.Contains(output.stderr.String(), "ur connect --token") {
+		t.Fatalf("an unenrolled device: exit %d: %s", code, output.stderr.String())
+	}
+	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodConnectionsConnect) {
+		t.Fatalf("an unenrolled device connected: %v", calls)
+	}
+
+	// a daemon that hosts no network answers its network error, which ur reads as nothing enrolled
+	empty := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodConnectionsServices, Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return nil, nil
+			}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	none, _, noneErr := newTestUrCli(empty.socketPath)
+	none.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if code := none.main(context.Background(), []string{"ur", "connect", "google"}); code != urExitFailed ||
+		!strings.Contains(noneErr.String(), "not enrolled: enroll it first with ur connect --token") {
+		t.Fatalf("no network: exit %d: %s", code, noneErr.String())
+	}
+}
+
+// The daemon refuses connect, its check, disconnect and the route to a caller under a harness before their handlers
+// run; ls and show still answer, which tell no token. Without a terminal nothing is sent at all.
+func TestUrConnectRefusedToHarnessAncestor(t *testing.T) {
+	stand := newTestUrConnectionsStand()
+	stand.underHarness = true
+	cli, output, _ := testUrConnectionsCli(t, stand, []string{"yes", "yes", "yes", "yes"})
+	for _, args := range [][]string{
+		{"ur", "connect", "google"},
+		{"ur", "connect", "personal", "--here"},
+		{"ur", "connect", "--issuer=https://sso.service.example", "--client-id=synthetic", "--api-host=api.service.example", "--scope=read"},
+		{"ur", "disconnect", "personal"},
+	} {
+		if code := cli.main(context.Background(), args); code != urExitFailed {
+			t.Errorf("%v under a harness: exit %d", args, code)
+		}
+	}
+	calls, _, _ := stand.recorded()
+	for _, guarded := range urConnectionsGuardedMethods {
+		if slices.Contains(calls, guarded) {
+			t.Errorf("%s ran under a harness: %v", guarded, calls)
+		}
+	}
+	if !strings.Contains(output.stderr.String(), "never under a harness process") {
+		t.Errorf("the refusal did not say why: %s", output.stderr.String())
+	}
+	if code := cli.main(context.Background(), []string{"ur", "connections", "ls"}); code != urExitOk {
+		t.Errorf("ls under a harness: exit %d", code)
+	}
+
+	quiet := newTestUrConnectionsStand()
+	noTty, _, _ := testUrConnectionsCli(t, quiet, nil)
+	for _, args := range [][]string{{"ur", "connect", "google"}, {"ur", "connect", "personal", "--add=mail"}, {"ur", "disconnect", "personal"}} {
+		if code := noTty.main(context.Background(), args); code != urExitFailed {
+			t.Errorf("%v without a terminal: exit %d", args, code)
+		}
+	}
+	if calls, _, _ := quiet.recorded(); slices.Contains(calls, sidecar.DaemonMethodConnectionsConnect) || slices.Contains(calls, sidecar.DaemonMethodConnectionsDisconnect) {
+		t.Errorf("without a terminal: %v", calls)
+	}
+}
+
+// A person's own definition: the issuer's hosts and scopes are shown before the terminal asks anything, a no sends no
+// connect, and a yes sends the secret typed at the terminal, which no output shows.
+func TestUrConnectIssuerShownFirst(t *testing.T) {
+	args := []string{"ur", "connect", "--issuer=https://sso.service.example", "--client-id=synthetic", "--api-host=api.service.example",
+		"--scope=openid", "--scope=read", "--label=work"}
+	stand := newTestUrConnectionsStand()
+	cli, output, tty := testUrConnectionsCli(t, stand, []string{"", "no"})
+	if code := cli.main(context.Background(), args); code != urExitFailed {
+		t.Fatalf("a no: exit %d", code)
+	}
+	calls, confirmed, _ := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsConnectCheck}) || confirmed[0] {
+		t.Fatalf("a no called %v", calls)
+	}
+	check := &sidecar.DaemonConnectionConnectParams{}
+	stand.sent(t, 0, check)
+	if check.Issuer != "https://sso.service.example" || check.ClientId != "synthetic" || !slices.Equal(check.ApiHosts, []string{"api.service.example"}) ||
+		!slices.Equal(check.Scopes, []string{"openid", "read"}) || check.Label != "work" || check.ClientSecret != "" {
+		t.Fatalf("the check sent %+v", check)
+	}
+	if !strings.Contains(output.stdout.String(), "api hosts   api.service.example") || !strings.Contains(output.stdout.String(), "scopes      openid, read") {
+		t.Fatalf("the check showed %q", output.stdout.String())
+	}
+	if !strings.Contains(tty.written.String(), "Connect https://sso.service.example as work?") {
+		t.Fatalf("the terminal was asked %q", tty.written.String())
+	}
+
+	stand = newTestUrConnectionsStand()
+	cli, output, tty = testUrConnectionsCli(t, stand, []string{testUrConnectionsSecretCanary, "yes"})
+	if code := cli.main(context.Background(), args); code != urExitOk {
+		t.Fatalf("a yes: exit %d: %s", code, output.stderr.String())
+	}
+	calls, confirmed, _ = stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsConnectCheck, sidecar.DaemonMethodConnectionsConnect}) || !confirmed[1] {
+		t.Fatalf("a yes called %v", calls)
+	}
+	connect := &sidecar.DaemonConnectionConnectParams{}
+	stand.sent(t, 1, connect)
+	if connect.ClientSecret != testUrConnectionsSecretCanary || connect.Issuer != check.Issuer || connect.Service != "" {
+		t.Fatalf("the connect sent %+v", connect)
+	}
+	if strings.Contains(output.stdout.String()+output.stderr.String()+tty.written.String(), testUrConnectionsSecretCanary) {
+		t.Fatalf("the client secret was shown")
+	}
+}
+
+// ur connections ls and show name each connection's label, service, account, state, features and route, and no token
+// or identifier the store keeps; --json is the views as the daemon answered them.
+func TestUrConnectionsLsNoToken(t *testing.T) {
+	stand := newTestUrConnectionsStand()
+	cli, output, _ := testUrConnectionsCli(t, stand, nil)
+	if code := cli.main(context.Background(), []string{"ur", "connections", "ls"}); code != urExitOk {
+		t.Fatalf("ls: exit %d: %s", code, output.stderr.String())
+	}
+	out := output.stdout.String()
+	if !strings.Contains(out, "personal") || !strings.Contains(out, "bo@mail.example") || !strings.Contains(out, "active") ||
+		!strings.Contains(out, "calendar") || !strings.Contains(out, "egress auto") || strings.Contains(out, testUrConnectionsTokenCanary) {
+		t.Fatalf("ls printed %q", out)
+	}
+	if code := cli.main(context.Background(), []string{"ur", "connections", "show", "personal"}); code != urExitOk {
+		t.Fatalf("show: exit %d: %s", code, output.stderr.String())
+	}
+	if !strings.Contains(output.stdout.String(), "feature     mail         off") || !strings.Contains(output.stdout.String(), "refreshed   2026-01-02T04:04:05Z") {
+		t.Fatalf("show printed %q", output.stdout.String())
+	}
+	_, _, params := stand.recorded()
+	shown := &sidecar.DaemonConnectionLabelParams{}
+	if err := json.Unmarshal(params[1], shown); err != nil || shown.Label != "personal" {
+		t.Fatalf("show sent %s", params[1])
+	}
+
+	jsonCli, jsonOutput, _ := testUrConnectionsCli(t, newTestUrConnectionsStand(), nil)
+	if code := jsonCli.main(context.Background(), []string{"ur", "connections", "ls", "--json"}); code != urExitOk {
+		t.Fatalf("ls --json: exit %d", code)
+	}
+	views := []map[string]any{}
+	if err := json.Unmarshal([]byte(jsonOutput.stdout.String()), &views); err != nil || len(views) != 1 {
+		t.Fatalf("ls --json printed %q: %v", jsonOutput.stdout.String(), err)
+	}
+	for name := range views[0] {
+		switch name {
+		case "repo_id", "label", "service", "account", "state", "features", "scopes", "reason", "egress", "generic", "connected_at_ms", "refreshed_at_ms":
+		default:
+			t.Errorf("ls --json carries %q", name)
+		}
+	}
+}
+
+// ur disconnect shows the calendar links it removes before it asks; a yes sends the repo and those links' ids
+// confirmed; a token the provider would not end is shown and asked about again, and only a second yes goes on anyway.
+func TestUrDisconnectListsLinks(t *testing.T) {
+	stand := newTestUrConnectionsStand()
+	cli, output, tty := testUrConnectionsCli(t, stand, []string{"no"})
+	if code := cli.main(context.Background(), []string{"ur", "disconnect", "personal"}); code != urExitFailed {
+		t.Fatalf("a no: exit %d", code)
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsDisconnectPlan}) {
+		t.Fatalf("a no called %v", calls)
+	}
+	shown := output.stdout.String()
+	if !strings.Contains(shown, "removes the calendar link work (Work)") || !strings.Contains(shown, "ended at the provider from this device") {
+		t.Fatalf("the plan showed %q", shown)
+	}
+	if !strings.Contains(tty.written.String(), "Disconnect personal") {
+		t.Fatalf("the terminal was asked %q", tty.written.String())
+	}
+
+	stand = newTestUrConnectionsStand()
+	plan := stand.replies[sidecar.DaemonMethodConnectionsDisconnectPlan][0].(*sidecar.ConnectionDisconnectPlan)
+	failed := &sidecar.ConnectionDisconnected{RepoId: plan.RepoId, Label: "personal", Tokens: []*sidecar.ConnectionTokenRevocation{
+		{Platform: sidecar.DeviceSealPlatformDesktop, Outcome: sidecar.ConnectionRevokeFailed, Code: "temporarily_unavailable"}}}
+	stand.replies[sidecar.DaemonMethodConnectionsDisconnect] = []any{
+		&sidecar.DaemonConnectionRefusalReply{Refusal: &sidecar.DaemonConnectionRefusal{Code: sidecar.DaemonConnectionCodeNotRevoked}, Disconnected: failed},
+		stand.replies[sidecar.DaemonMethodConnectionsDisconnect][0],
+	}
+	cli, output, _ = testUrConnectionsCli(t, stand, []string{"yes", "yes"})
+	if code := cli.main(context.Background(), []string{"ur", "disconnect", "personal"}); code != urExitOk {
+		t.Fatalf("a yes: exit %d: %s", code, output.stderr.String())
+	}
+	calls, confirmed, _ := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsDisconnectPlan, sidecar.DaemonMethodConnectionsDisconnect,
+		sidecar.DaemonMethodConnectionsDisconnect}) || !confirmed[1] || !confirmed[2] {
+		t.Fatalf("a yes called %v confirmed %v", calls, confirmed)
+	}
+	first, second := &sidecar.DaemonConnectionDisconnectParams{}, &sidecar.DaemonConnectionDisconnectParams{}
+	stand.sent(t, 1, first)
+	stand.sent(t, 2, second)
+	if first.RepoId != plan.RepoId || !slices.Equal(first.LinkRepoIds, []sidecar.Id{plan.Links[0].RepoId}) || first.Anyway || !second.Anyway {
+		t.Fatalf("the disconnects sent %+v then %+v", first, second)
+	}
+	out := output.stdout.String()
+	if !strings.Contains(out, "failed (temporarily_unavailable)") || !strings.Contains(out, "removed the calendar link work") ||
+		!strings.Contains(out, "disconnected personal") {
+		t.Fatalf("the disconnect printed %q", out)
+	}
+}
