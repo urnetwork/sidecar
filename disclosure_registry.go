@@ -7,7 +7,8 @@
 //	ids      one per service and provider (Q-INFER-7: per provider), family:slug in §2.8's families, search,
 //	         inference, enclave and connect taking any slug of lowercase ASCII letters, digits and inner hyphens
 //	         within IdSlugMaxByteCount. Listeners, approvals and support each have one id (listeners:publish,
-//	         approvals:auto, support:urnetwork), and harness has the six attached harnesses' binary names (§7.12).
+//	         approvals:auto, support:urnetwork), harness has the six attached harnesses' binary names (§7.12), and plan
+//	         has the two plans' ids, plan:chatgpt and plan:grok (§30.13).
 //	         §5.4's id list omits approvals:auto and inference:local, which §2.8 names, so the registry takes every
 //	         family §2.8 names
 //	text     the newest verified policy's disclosures line alone (§5.4, D-ATTEST-7), read through ComputeDisclosureSource,
@@ -19,8 +20,10 @@
 //	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>), so an unfilled form never
 //	         shows; a translation that fails the same rules is dropped and its locale falls back to English. ATTEST's
 //	         parse refuses most of this already; the registry holds it again
-//	asks     search, enclave, connect, listeners:publish, approvals:auto, support:urnetwork and harness ask before use.
-//	         Harness asks for the person's acknowledgment for that binary on that network and has label none.
+//	asks     search, enclave, connect, listeners:publish, approvals:auto, support:urnetwork, harness and plan ask before
+//	         use. Harness asks for the person's acknowledgment for that binary on that network and has label none. A plan
+//	         asks the person before connecting it and has label none: its calls leave for the company outside any TEE
+//	         (§30.13), and only the person's own acknowledgment covers it, never a network's (plan_disclosure.go).
 //	         inference:<p> asks only where the policy labels p none (its direct line), so inference:local and TEE
 //	         providers never ask, and SayGM's -tee names ask under its none label (Q-PROV-8). A provider the policy names
 //	         nowhere asks, the closed side, though no model of it is usable
@@ -63,6 +66,8 @@ const (
 	ComputeDisclosureFamilySupport ComputeDisclosureFamily = "support"
 	// Runs sent to an attached session, harness:<binary> (§7.12).
 	ComputeDisclosureFamilyHarness ComputeDisclosureFamily = "harness"
+	// A person's own ChatGPT or Grok plan, plan:<id> (§30.13).
+	ComputeDisclosureFamilyPlan ComputeDisclosureFamily = "plan"
 )
 
 // The slugs §2.8 names for each family with a fixed set of ids.
@@ -71,6 +76,7 @@ var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
 	ComputeDisclosureFamilyApprovals: {"auto"},
 	ComputeDisclosureFamilySupport:   {"urnetwork"},
 	ComputeDisclosureFamilyHarness:   {"claude", "codex", "grok", "agy", "gemini", "copilot"},
+	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok},
 }
 
 // The families that take any slug.
@@ -169,7 +175,7 @@ var _ ComputeDisclosureSource = (*ComputePolicyStore)(nil)
 // The registry's view of one id in the newest verified policy: the entry as the policy carries it (its version, raised
 // only when a fact changes; its revision, raised at any other change of its words; its grace in days and the instant
 // the version took effect; per locale the summary and the lists), the policy's version, whether it asks, and the
-// label for an inference:, enclave: or harness: id. Not changed once built.
+// label for an inference:, enclave:, harness: or plan: id. Not changed once built.
 type ComputeDisclosure struct {
 	Id ComputeDisclosureId
 	// Shared with the policy, which no reader changes.
@@ -179,7 +185,7 @@ type ComputeDisclosure struct {
 	// Whether it waits for an acknowledgment before use (the file header's asks row).
 	Asks bool
 	// An inference: id's provider's label (local for inference:local, none for a direct provider, a TEE provider's
-	// own), an enclave: id's provider's, or none for a harness: id. Empty for other ids or an unnamed provider.
+	// own), an enclave: id's provider's, or none for a harness: or plan: id. Empty for other ids or an unnamed provider.
 	Label ComputeLabel
 
 	// the locales the registry takes, English first
@@ -285,7 +291,7 @@ func computeDisclosureAsks(id ComputeDisclosureId, policy *ComputePolicy) (bool,
 			return true, provider.Label
 		}
 		return true, ""
-	case ComputeDisclosureFamilyHarness:
+	case ComputeDisclosureFamilyHarness, ComputeDisclosureFamilyPlan:
 		return true, ComputeLabelNone
 	}
 	return true, ""

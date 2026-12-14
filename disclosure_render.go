@@ -39,6 +39,7 @@ var computeDisclosureAsksWords = map[ComputeDisclosureFamily]string{
 	ComputeDisclosureFamilyApprovals: "asks before the first automatic approval",
 	ComputeDisclosureFamilySupport:   "asks before the first message you or your agents send to support",
 	ComputeDisclosureFamilyHarness:   "asks before the first run there",
+	ComputeDisclosureFamilyPlan:      "asks before connecting",
 }
 
 // A header line's words for a disclosure that asks nothing.
@@ -65,7 +66,7 @@ type ComputeDisclosureView struct {
 	SinceMs int64 `json:"since_ms"`
 	// The locale of the text shown: the person's where the policy has it, else English.
 	Locale string `json:"locale"`
-	// The label for an inference:, enclave: or harness: id, when known.
+	// The label for an inference:, enclave:, harness: or plan: id, when known.
 	Label ComputeLabel `json:"label,omitempty"`
 	// The label in words, as the header line says it; empty where the header names no label.
 	LabelText string `json:"label_text,omitempty"`

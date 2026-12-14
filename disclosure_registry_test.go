@@ -236,8 +236,8 @@ var testDisclosureCloudIds = map[string]string{"Google Cloud": "gcp", "AWS": "aw
 // Version 1 of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
 // filled for each provider, the cloud form for each customer cloud and the harness form for each binary; §21.6's search,
 // §25.12's connect form for Google and Microsoft, and for connect:custom with <service> worded generically (QD-1440, question
-// ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals and §28.13's support with the
-// fixture's retention.
+// ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals, §28.13's support with the
+// fixture's retention, and §30.13's two plans.
 func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesignText {
 	t.Helper()
 	data, err := os.ReadFile("DESIGN-COMPUTE.md")
@@ -352,6 +352,19 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 		if !found {
 			t.Fatalf("%s holds no %s", heading, id)
 		}
+	}
+
+	// §30.13's two plan texts, one fence holding both
+	fences = testDisclosureDesignFences(t, design, "### 30.13 ")
+	if len(fences) != 1 {
+		t.Fatalf("§30.13 holds %d text fences, want 1", len(fences))
+	}
+	texts, _ = testDisclosureDesignParse(t, fences[0])
+	for _, id := range []string{"plan:chatgpt", "plan:grok"} {
+		if texts[id] == nil {
+			t.Fatalf("§30.13 holds no %s", id)
+		}
+		version1[id] = texts[id]
 	}
 	return version1
 }
@@ -475,13 +488,13 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 	if _, err := os.Stat(testDisclosureFixturePath); err == nil {
 		fixture = testDisclosureFixture(t)
 	}
-	// §2.8's order, then search, connect, listeners, approvals and support
+	// §2.8's order, then search, connect, listeners, approvals, support and the plans
 	order := []string{
 		"inference:local", "inference:chutes", "inference:engy", "inference:saygm",
 		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
 		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
-		"listeners:publish", "approvals:auto", "support:urnetwork",
+		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok",
 	}
 	regenerated := []*ComputePolicyDisclosure{}
 	for _, id := range order {
@@ -516,7 +529,7 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 	settings := DefaultComputeDisclosureSettings()
 	for _, text := range []string{
 		"search:parallel", "inference:local", "inference:chutes", "inference:engy-2", "enclave:hippius", "connect:google",
-		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork",
+		"connect:custom", "listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount),
 	} {
 		id, err := ParseComputeDisclosureId(text, settings)
@@ -528,7 +541,8 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 		"", "search", "weather:today", "Search:parallel", "inference:Chutes", "inference:", "inference:chutes ",
 		"inference:chu tes", "search:parallel:", "inference:-engy", "inference:engy-", "inference:en--gy",
 		"inference:" + strings.Repeat("a", settings.IdSlugMaxByteCount+1), "listeners:all", "approvals:manual",
-		"support:sidecar", ":parallel", "inference:é",
+		"support:sidecar", ":parallel", "inference:é", "plan:claude", "plan:other", "plan:ChatGPT", "plan:grok:extra",
+		"plan:",
 	} {
 		if _, err := ParseComputeDisclosureId(text, settings); !errors.Is(err, ErrComputeDisclosureIdInvalid) {
 			t.Errorf("%q: %v, want refused", text, err)
@@ -541,6 +555,33 @@ func TestComputeDisclosureIdParse(t *testing.T) {
 	// a non-positive bound refuses every id
 	if _, err := ParseComputeDisclosureId("search:parallel", &ComputeDisclosureSettings{}); err == nil {
 		t.Error("a zero slug bound took an id")
+	}
+}
+
+// Each plan's whole text is §30.13's, byte for byte: its header line, its summary and both lists, in the fixture the
+// signed policy carries and as the registry renders it, with the label none and "asks before connecting".
+func TestPlanDisclosureTextsAreSection3013(t *testing.T) {
+	version1 := testDisclosureDesignVersion1(t)
+	registry := newTestDisclosureRegistry(t, &testDisclosureSource{policy: testDisclosurePolicy(t)})
+	for _, planId := range []string{PlanIdChatGpt, PlanIdGrok} {
+		id := PlanDisclosureId(planId)
+		want := version1[id]
+		if want == nil || len(want.exposed) != 5 || len(want.private) != 2 {
+			t.Fatalf("§30.13's text of %s: %+v", id, want)
+		}
+		view, err := registry.View(id, "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.HeaderLine() != want.header || view.Summary != want.summary || !slices.Equal(view.Exposed, want.exposed) ||
+			!slices.Equal(view.Private, want.private) || !view.Asks || view.Label != ComputeLabelNone ||
+			view.Version != 1 || view.Locale != "en" {
+			t.Errorf("%s renders\n%s\nwant §30.13's\n%s", id, view.TerminalText(), want.header)
+		}
+		// a locale the policy does not carry shows the English text whole
+		if other, err := registry.View(id, "de-DE"); err != nil || other.Summary != want.summary || other.Locale != "en" {
+			t.Errorf("%s in another locale: %+v, %v", id, other, err)
+		}
 	}
 }
 
@@ -562,7 +603,7 @@ func TestComputeDisclosureHarnessIds(t *testing.T) {
 }
 
 // engy and SayGM ask, their -tee names included, since the id is the provider's; Chutes and local do not; enclave,
-// search, connect, listeners, approvals:auto and support do.
+// search, connect, listeners, approvals:auto and support do, and the two plans ask under the label none.
 func TestComputeDisclosureAsks(t *testing.T) {
 	registry := newTestDisclosureRegistry(t, &testDisclosureSource{policy: testDisclosurePolicy(t)})
 	for id, want := range map[string]struct {
@@ -582,6 +623,8 @@ func TestComputeDisclosureAsks(t *testing.T) {
 		"listeners:publish": {asks: true},
 		"approvals:auto":    {asks: true},
 		"support:urnetwork": {asks: true},
+		"plan:chatgpt":      {asks: true, label: ComputeLabelNone},
+		"plan:grok":         {asks: true, label: ComputeLabelNone},
 	} {
 		disclosure, err := registry.Disclosure(id)
 		if err != nil {
