@@ -216,6 +216,23 @@ func TestStorageMigrationColdReplayWorkingSet(t *testing.T) {
 		t.Fatalf("the transcript holds %d bytes, want more than %d", byteCount, evsTestWorkingSetByteCount)
 	}
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read") {
+			// the verify's fresh read above the head (evsMigrationLog.verify): the listed head and nothing else
+			for _, frame := range []*protocol.EvsReadFrame{
+				{Head: &protocol.EvsHeadSummary{RefId: world.refId.Bytes(), Version: versionCount, Chain: chain[:]}},
+				{End: true},
+			} {
+				encoded, err := EncodeEvsReadFrame(frame)
+				if err == nil {
+					_, err = writer.Write(encoded)
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+			}
+			return
+		}
 		query := request.URL.Query()
 		since, sinceErr := strconv.ParseUint(query.Get("since"), 10, 64)
 		limit, limitErr := strconv.ParseUint(query.Get("limit"), 10, 64)

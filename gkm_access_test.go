@@ -111,12 +111,13 @@ func TestHeldRepoKeysReadWhileSyncWaitsForGkm(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	// Hold a normal sync at its first remote call while the service is unavailable.
+	// Hold a normal sync at its first remote call while the service is unavailable: the newest form, which the
+	// client reads through LatestMigrationForm where the API has it (serviceForm), as the fake does.
 	world.store.setDown(true)
 	called := make(chan struct{})
 	resume := make(chan struct{})
 	synced := make(chan struct{})
-	world.store.plantHook(reader.label, "Forms", func() {
+	world.store.plantHook(reader.label, "LatestMigrationForm", func() {
 		close(called)
 		<-resume
 	})
