@@ -105,8 +105,12 @@ func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, pers
 	if personOnly && reading.member == (Id{}) {
 		return nil, ErrSupportUnavailable
 	}
-	if err := self.useSupportReadingIfCurrent(ctx, reading, nil); err != nil {
-		// A scope was captured. A caller may start again, using its original binding where it has one.
+	if err := self.useSupportReadingIfCurrentOrBusy(ctx, reading, nil); err != nil {
+		// A scope was captured. A caller may start again, using its original binding where it has one: a lock another
+		// step held stays errSupportScopeBusy, which a caller tries again before it uses the scope.
+		if errors.Is(err, errSupportScopeBusy) {
+			return nil, errSupportScopeBusy
+		}
 		return nil, ErrSupportUnavailable
 	}
 	return reading, nil
@@ -120,18 +124,32 @@ func supportReadingConfigCurrentWithLock(client *ConfigClient, log *ConfigLog) b
 
 // Orders publication or a prepared store rename against local enrollment and signed authority changes. The callback
 // may only publish a finished result or rename a staged file. It must not open a keychain or acquire any scope lock.
+// A lock another step holds refuses ErrSupportUnavailable, since the scope is already in use.
 func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
+	err := self.useSupportReadingIfCurrentOrBusy(ctx, reading, publishWithLocks)
+	if errors.Is(err, errSupportScopeBusy) {
+		return ErrSupportUnavailable
+	}
+	return err
+}
+
+// useSupportReadingIfCurrent's check, a lock another step holds answering errSupportScopeBusy, for a capture that has
+// not used its scope yet and so may try again.
+func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
 	if reading.notAfterMillis != 0 && reading.notAfterMillis <= self.settings.Clock.Now().UnixMilli() {
 		return ErrSupportUnavailable
 	}
 	_, _, err := self.supportStoreScopeWith(reading.store.identity.NetworkId, &reading.store, func(supportStoreScope) error {
 		authority, _ := self.authorities.authority.(*ConfigAuthority)
-		if authority == nil || authority.client != reading.client || !reading.client.followLock.TryLock() {
+		if authority == nil || authority.client != reading.client {
 			return ErrSupportUnavailable
+		}
+		if !reading.client.followLock.TryLock() {
+			return errSupportScopeBusy
 		}
 		defer reading.client.followLock.Unlock()
 		if !reading.log.stateLock.TryLock() {
-			return ErrSupportUnavailable
+			return errSupportScopeBusy
 		}
 		defer reading.log.stateLock.Unlock()
 		if !supportReadingConfigCurrentWithLock(reading.client, reading.log) || reading.log.State() != reading.state {
@@ -145,9 +163,6 @@ func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *su
 		}
 		return nil
 	})
-	if errors.Is(err, errSupportScopeBusy) {
-		return ErrSupportUnavailable
-	}
 	return err
 }
 
