@@ -68,10 +68,19 @@ type SigningKeyStoreArgs struct {
 	Api SigningKeyFetcher
 }
 
+// The records a SigningKeyStore keeps its keys in, one a key, named by its hash in hex: a network's store narrowed to
+// signingKeysStoreDirectory, or a component's own records under a prefix of their own, as the Forwarder's are, whose
+// store is no SidecarStore.
+type signingKeyRecords interface {
+	Open(name string) (io.ReadCloser, error)
+	Create(name string) (SidecarStoreWriter, error)
+	Remove(name string) error
+}
+
 // One network's signing keys by hash. Safe for concurrent use.
 type SigningKeyStore struct {
 	settings *SidecarSigningKeySettings
-	disk     SidecarStore
+	disk     signingKeyRecords
 	config   func() SigningKeyConfigReader
 	api      SigningKeyFetcher
 
@@ -83,27 +92,34 @@ type SigningKeyStore struct {
 
 // A store over args. Refuses a disk it cannot narrow to its directory.
 func NewSigningKeyStore(args *SigningKeyStoreArgs) (*SigningKeyStore, error) {
-	settings := args.Settings
+	var records signingKeyRecords
+	if args.Disk != nil {
+		disk, err := args.Disk.Directory(signingKeysStoreDirectory, signingKeysStoreClass)
+		if err != nil {
+			return nil, err
+		}
+		records = disk
+	}
+	return newSigningKeyStore(args.Settings, records, args.Config, args.Api)
+}
+
+// A store keeping its keys in records, nil for memory alone, with settings nil for DefaultSidecarSigningKeySettings.
+func newSigningKeyStore(
+	settings *SidecarSigningKeySettings, records signingKeyRecords, config func() SigningKeyConfigReader, api SigningKeyFetcher,
+) (*SigningKeyStore, error) {
 	if settings == nil {
 		settings = DefaultSidecarSigningKeySettings()
 	}
 	if settings.MemoryKeyCount <= 0 || settings.FetchTimeout <= 0 {
 		return nil, fmt.Errorf("%w: SigningKeys", errInvalidSettings)
 	}
-	self := &SigningKeyStore{
+	return &SigningKeyStore{
 		settings: settings,
-		config:   args.Config,
-		api:      args.Api,
+		disk:     records,
+		config:   config,
+		api:      api,
 		memory:   map[[bridge.SigningKeyHashSize]byte][]byte{},
-	}
-	if args.Disk != nil {
-		disk, err := args.Disk.Directory(signingKeysStoreDirectory, signingKeysStoreClass)
-		if err != nil {
-			return nil, err
-		}
-		self.disk = disk
-	}
-	return self, nil
+	}, nil
 }
 
 // Whether publicKey has a signing key's length: the double key's 1,984 bytes, every kind of decision 821's keys being
@@ -128,12 +144,21 @@ func ConfigSigningKeyFile(publicKey []byte) (string, []byte, error) {
 
 // Whether path is keys/<hex hash>, 32 bytes in lowercase hex, which a config head may hold.
 func configHeadSigningKeyPathKnown(path string) bool {
+	_, ok := configHeadSigningKeyHash(path)
+	return ok
+}
+
+// The hash a keys/<hex hash> path names, false for a path that is none (configHeadSigningKeyPathKnown).
+func configHeadSigningKeyHash(path string) ([bridge.SigningKeyHashSize]byte, bool) {
 	hashHex, ok := strings.CutPrefix(path, ConfigHeadSigningKeyPrefix)
 	if !ok || len(hashHex) != 2*bridge.SigningKeyHashSize {
-		return false
+		return [bridge.SigningKeyHashSize]byte{}, false
 	}
 	decoded, err := hex.DecodeString(hashHex)
-	return err == nil && hex.EncodeToString(decoded) == hashHex
+	if err != nil || hex.EncodeToString(decoded) != hashHex {
+		return [bridge.SigningKeyHashSize]byte{}, false
+	}
+	return [bridge.SigningKeyHashSize]byte(decoded), true
 }
 
 // Keeps publicKey, in memory and on disk, and answers its hash. Refuses bytes of no signing key's length.
@@ -215,6 +240,19 @@ func (self *SigningKeyStore) Lookup(ctx context.Context, keyHash [bridge.Signing
 		return self.keepFound(keyHash, data)
 	}
 	return nil, ErrSigningKeyUnknown
+}
+
+// Whether the store holds the key with keyHash, in memory or on disk, asking neither the config head nor api: a key
+// it holds on disk stays there, read and checked but not put in memory.
+func (self *SigningKeyStore) holds(keyHash [bridge.SigningKeyHashSize]byte) (bool, error) {
+	self.stateLock.Lock()
+	_, ok := self.memory[keyHash]
+	self.stateLock.Unlock()
+	if ok || self.disk == nil {
+		return ok, nil
+	}
+	publicKey, err := self.readDisk(keyHash)
+	return publicKey != nil, err
 }
 
 // Whether data is a signing key whose hash is keyHash.

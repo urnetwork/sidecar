@@ -318,7 +318,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		self.signingHead.Store(head)
 		if size.HeadByteCount == 0 {
 			// a head read for the first time is counted now that its size is known, from what it keeps of each file
-			size.HeadByteCount = head.ByteCount()
+			size.HeadByteCount = forwarderHeadByteCount(head)
 			if chosen, outcome := self.admit(through, size); chosen < 0 {
 				return outcome, false
 			}
@@ -679,8 +679,9 @@ func (self *Forwarder) compileHead(state *ConfigState, base *bridge.ProjectionHe
 	}
 	self.endHeadConditions(forwarderConditionHead, nil)
 	if !stored {
-		// the Forwarder's record of the head holds its files whole, as its compile does (4.2.4's estimate)
-		files, err := head.ReadFiles()
+		// the Forwarder's record of the head holds its files whole, as its compile does (4.2.4's estimate), but for its
+		// signing keys, which its key store keeps (keepHeadKeys)
+		files, err := self.keepHeadKeys(head)
 		if err != nil {
 			return nil, rejectReplay(err)
 		}
@@ -692,6 +693,57 @@ func (self *Forwarder) compileHead(state *ConfigState, base *bridge.ProjectionHe
 		}
 	}
 	return head, nil
+}
+
+// The head's files the Forwarder records, read whole, after moving its keys/<hex hash> files one at a time to its key
+// store, which keeps them on disk and at most SidecarSigningKeySettings.MemoryKeyCount in memory (D-TEAM-44): a
+// 1,984-byte key a device makes the keys most of a team's head, 9.9 MB at 3,000 devices, which no compile holds in
+// memory. A key the store holds already is not written again, and a file that is no key of its name is kept nowhere,
+// as a look-up refuses it. An error is a read's, ErrConfigHeadUnavailable for a file kept on disk, or the store's.
+func (self *Forwarder) keepHeadKeys(head *ConfigHead) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	for _, path := range head.Paths() {
+		keyHash, isKey := configHeadSigningKeyHash(path)
+		if !isKey {
+			data, err := head.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			files[path] = data
+			continue
+		}
+		held, err := self.signingKeys.holds(keyHash)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			continue
+		}
+		data, err := head.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if !signingKeyHashes(data, keyHash) {
+			continue
+		}
+		if _, err := self.signingKeys.Keep(data); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+// The bytes of the head a compile holds, its record's files (keepHeadKeys), reading nothing.
+func forwarderHeadByteCount(head *ConfigHead) int64 {
+	byteCount := int64(0)
+	for _, path := range head.Paths() {
+		if _, isKey := configHeadSigningKeyHash(path); isKey {
+			continue
+		}
+		size, _ := head.fileSize(path)
+		byteCount += size
+	}
+	return byteCount
 }
 
 // Whether head is the one the judged state's base rows came from, as far as a rows-only reader checks (4.2.5's step

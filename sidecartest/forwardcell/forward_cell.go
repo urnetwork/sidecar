@@ -244,10 +244,14 @@ func (self *Network) RowsByteCount() int64 {
 	return int64(len(self.rows))
 }
 
-// The head's files, in bytes.
+// The head's files a compile holds, in bytes: all but its keys/<hex hash> files, which the Forwarder's key store keeps
+// as it records the head, on disk and at most SidecarSigningKeySettings.MemoryKeyCount in memory (D-TEAM-44).
 func (self *Network) HeadByteCount() int64 {
 	byteCount := int64(0)
-	for _, file := range self.headFiles {
+	for path, file := range self.headFiles {
+		if strings.HasPrefix(path, sidecar.ConfigHeadSigningKeyPrefix) {
+			continue
+		}
 		byteCount += int64(len(file))
 	}
 	return byteCount

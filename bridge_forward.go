@@ -550,8 +550,10 @@ type Forwarder struct {
 	// the head the newest compile read, whose keys/<hex hash> files its rows-only log takes the keys its rows name by
 	// hash from (§6.9's keys row; D-TEAM-44); run stores it, and a state's look-up reads it from any goroutine
 	signingHead atomic.Pointer[ConfigHead]
-	// the keys every compile's log keeps and finds by hash (§6.9's keys row; D-TEAM-44), for the forwarder's life, as
-	// readers keep the keys they have used: at a miss, signingHead's keys/<hex hash>, then api's GET
+	// the keys every compile's log keeps and finds by hash (§6.9's keys row; D-TEAM-44), as readers keep the keys they
+	// have used: SidecarSigningKeySettings.MemoryKeyCount of them in memory and every one sealed in the store under
+	// forwarderSigningKeyPrefix, where a head's keys/ files go as the head is recorded (compileHead), so no compile
+	// holds a network's keys in memory with its head; at a miss, signingHead's keys/<hex hash>, then api's GET
 	// /sidecar/signing-key where the projection reader answers it (ForwardingClient does, on F's allowlist), so a
 	// compile judging from a base past an admission, after a restart or a fold, finds the key its rows name
 	signingKeys *SigningKeyStore
@@ -644,12 +646,18 @@ func NewForwarder(ctx context.Context, args *ForwarderArgs) (*Forwarder, error) 
 		self.keyFetcher = &forwarderKeyFetcher{api: fetcher, missed: map[[bridge.SigningKeyHashSize]byte]error{}}
 		api = self.keyFetcher
 	}
-	self.signingKeys = newConfigSigningKeyStoreOn(nil, func() SigningKeyConfigReader {
-		if head := self.signingHead.Load(); head != nil {
-			return head
-		}
-		return nil
-	}, api)
+	signingKeys, err := newSigningKeyStore(nil, &forwarderCommunityPrefixStore{store: args.Store, prefix: forwarderSigningKeyPrefix},
+		func() SigningKeyConfigReader {
+			if head := self.signingHead.Load(); head != nil {
+				return head
+			}
+			return nil
+		}, api)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	self.signingKeys = signingKeys
 	go self.run()
 	return self, nil
 }

@@ -5,9 +5,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,6 +169,76 @@ func TestACompileTakesOnlyTheHeadOfItsOwnNetwork(t *testing.T) {
 	world.advance(forwarder, world.settings.CompileRetryInterval)
 	if status := forwarder.Status(); world.stateCount() != 1 || status.CompileCount != 1 || len(world.stored(forwarderHeadPrefix)) != 1 {
 		t.Fatalf("the base's own head: %+v", status)
+	}
+}
+
+// Step 3's record: a head's keys/<hex hash> files go to the Forwarder's key store, one record a key, and not to the
+// head's record, so no compile holds a team's keys with its head (D-TEAM-44; DESIGN-DETAILS 4.2.4): the head is
+// counted without them, a restart finds the key on disk with the head read no more, and a file whose bytes are no key
+// of its name is kept nowhere.
+func TestAHeadsSigningKeysGoToTheKeyStoreAndNotItsRecord(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	kept := bridge.TestSigningKey("forwarder-head-key").PublicKey()
+	keptPath, keptData, err := ConfigSigningKeyFile(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	misnamedPath, _, err := ConfigSigningKeyFile(bridge.TestSigningKey("forwarder-head-key-named").PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	misnamed := bridge.TestSigningKey("forwarder-head-key-carried").PublicKey()
+	world.forwardHeads.files = map[string][]byte{keptPath: keptData, misnamedPath: misnamed}
+	forwarder := world.forwarder()
+	if status := forwarder.Status(); world.stateCount() != 1 || status.CompileCount != 1 || status.Admission != ForwarderCompileAdmitted {
+		t.Fatalf("the first compile: %+v, %v", status, world.events.list())
+	}
+	heads := world.stored(forwarderHeadPrefix)
+	if len(heads) != 1 {
+		t.Fatalf("the store holds %v", world.stored(""))
+	}
+	data, err := forwarder.records.read(heads[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := forwarderDecodeHead(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files[ConfigHeadGenesisPath]; !ok {
+		t.Fatalf("the head's record holds no genesis: %d files", len(files))
+	}
+	recorded, err := NewConfigHead(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path := range files {
+		if strings.HasPrefix(path, ConfigHeadSigningKeyPrefix) {
+			t.Errorf("the head's record holds %s", path)
+		}
+	}
+	read, err := world.forwardHeads.ReadConfigHead(context.Background(), world.net.log.State().Base().GetConfigVersion(),
+		world.net.log.State().Base().GetConfigHeadSha256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forwarderHeadByteCount(read) != recorded.ByteCount() || read.ByteCount() != recorded.ByteCount()+int64(len(keptData)+len(misnamed)) {
+		t.Errorf("a head of %d bytes counted as %d, its record's files %d", read.ByteCount(), forwarderHeadByteCount(read), recorded.ByteCount())
+	}
+
+	keyHash := bridge.SigningKeyHash(kept)
+	if keys := world.stored(forwarderSigningKeyPrefix); !slices.Equal(keys, []string{forwarderSigningKeyPrefix + hex.EncodeToString(keyHash[:])}) {
+		t.Fatalf("the key store's records: %v", keys)
+	}
+	forwarder.Close()
+	reads := world.forwardHeads.reads.Load()
+	restarted := world.forwarder()
+	if held, err := restarted.signingKeys.holds(keyHash); err != nil || !held {
+		t.Fatalf("the restarted key store holds the head's key: %t, %v", held, err)
+	}
+	found, err := restarted.signingKeys.Lookup(context.Background(), keyHash)
+	if err != nil || !bytes.Equal(found, kept) || world.forwardHeads.reads.Load() != reads {
+		t.Fatalf("the restarted key store's look-up: %d bytes, %v, the head read %d times", len(found), err, world.forwardHeads.reads.Load())
 	}
 }
 

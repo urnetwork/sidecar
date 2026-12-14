@@ -228,6 +228,9 @@ type testForwarderHeads struct {
 	forged atomic.Pointer[ConfigHead]
 	// run at each read before it answers; an error fails the read
 	onRead func(ctx context.Context) error
+	// files every head it answers carries besides the net's, as admissions' keys/<hex hash> files are; set before the
+	// first read
+	files map[string][]byte
 }
 
 func (self *testForwarderHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
@@ -244,7 +247,14 @@ func (self *testForwarderHeads) ReadConfigHead(ctx context.Context, configVersio
 	if head == nil || !bytes.Equal(configHeadSha256, testConfigHeadSha256(configVersion)) {
 		return nil, ErrConfigHeadUnavailable
 	}
-	return head.WithFile(ConfigHeadBridgeBlockPath, self.world.blockFile)
+	head, err := head.WithFile(ConfigHeadBridgeBlockPath, self.world.blockFile)
+	for path, data := range self.files {
+		if err != nil {
+			break
+		}
+		head, err = head.WithFile(path, data)
+	}
+	return head, err
 }
 
 // The world's store, which refuses to create one record when a test says, as a kill before it would.
