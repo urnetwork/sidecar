@@ -467,6 +467,7 @@ const (
 	sessionWorkArgumentPartsVersion   = "json-parts-1"
 )
 
+// One tool-call argument object of a session item, with its JSON pointer.
 type sessionWorkArgumentBlock struct {
 	pointer string
 	block   map[string]any
@@ -500,6 +501,7 @@ func sessionWorkArgumentBlocks(entry map[string]any) []sessionWorkArgumentBlock 
 	return blocks
 }
 
+// Whether item carries its work arguments packed into parts at the current version.
 func sessionHasPackedWorkArguments(item []byte) bool {
 	if !bytes.Contains(item, []byte(`"sidecarWorkArguments"`)) {
 		return false
@@ -512,6 +514,7 @@ func sessionHasPackedWorkArguments(item []byte) bool {
 		envelope.Version == sessionWorkArgumentPartsVersion && len(envelope.PiType) == 0
 }
 
+// Whether encoded is part's held bytes: not omitted, of its size and hash.
 func sessionHeldWorkArgument(part *protocol.SessionPart, encoded []byte) bool {
 	if part == nil || part.GetOmitted() || uint64(len(encoded)) != part.GetSize() {
 		return false
