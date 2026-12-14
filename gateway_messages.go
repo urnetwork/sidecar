@@ -18,11 +18,11 @@
 //	translate  the system text, then each message in order: a user's text and images as one user message, each
 //	           tool_result a tool message naming its call; an assistant's text, its thinking as its reasoning and its
 //	           tool_use blocks as its tool calls, each input in RFC 8785 form so a render of the record gives the
-//	           request that was sent; a system message mid-conversation as a system message where it stands. Custom
-//	           tools alone reach a model; tool_choice auto, any (required), tool (its name) and none; max_tokens,
-//	           temperature, top_p and stop_sequences. Fields Claude Code sends for model ids it does not know are
-//	           accepted and ignored: thinking (adaptive among its types), output_config, context_management,
-//	           cache_control, defer_loading, strict and metadata. No member is refused for being unknown, since a
+//	           request that was sent. Custom tools alone reach a model; tool_choice auto, any (required), tool (its
+//	           name) and none; max_tokens, temperature, top_p and stop_sequences. Fields Claude Code sends for model ids
+//	           it does not know are accepted and ignored: thinking (adaptive among its types), output_config,
+//	           context_management, cache_control, defer_loading, strict, metadata and a system message
+//	           mid-conversation (§8.3's Claude Code row). No member is refused for being unknown, since a
 //	           refusal makes Claude Code retry without each field one by one. A canonical name carries its effort, so
 //	           thinking and output_config's effort change nothing (§8.8)
 //	window     the prompt's tokens (gateway_count_tokens.go's count) past the model's context window are refused 400
@@ -500,9 +500,8 @@ func gatewayTranslateMessages(body []byte) (*InferRequest, *gatewayRequestOption
 				}
 			}
 		case gatewayRoleSystem:
-			if parts := gatewayMessagesParts(blocks); 0 < len(parts) {
-				builder.add(&InferMessage{Role: InferRoleSystem, Parts: parts})
-			}
+			// a system message mid-conversation is among what Claude Code sends for a model id it does not know,
+			// accepted and ignored (DESIGN-COMPUTE §8.3): it reaches no model
 		default:
 			// a user's text and images as one message, each tool result a tool message, in their order
 			pending := []*gatewayMessagesRequestBlock{}
