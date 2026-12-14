@@ -27,10 +27,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The refusal of a write or delete of path in repo, nil where the inbox guard lets it through: anything outside an
-// agents' inbox, and nothing inside one, since only an agents client's message write carries the grant.
+// The refusal for an ordinary write or delete. A dedicated Team repo takes messages alone.
 func AgentsInboxGuard(repo *protocol.AclRepo, path string) error {
-	if EvsRepoInboxMessagesOnly(repo) && evsInboxPath(path) {
+	if AclRepoIsTeamInbox(repo) || (EvsRepoInboxMessagesOnly(repo) && evsInboxPath(path)) {
 		return ErrEvsInboxMessagesOnly
 	}
 	return nil

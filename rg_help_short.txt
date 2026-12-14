@@ -1,0 +1,59 @@
+Andrew Gallant <jamslam@gmail.com>
+
+ripgrep (rg) recursively searches the current directory for lines matching
+a regex pattern. By default, ripgrep will respect gitignore rules and
+automatically skip hidden files/directories and binary files.
+
+Use -h for short descriptions and --help for more details.
+
+Pass each argument as a separate word. Paths name workspace files or
+ur://<net>/<repo>[/<path>]. With no path, search the workspace root.
+
+Project home page: https://github.com/BurntSushi/ripgrep
+
+USAGE:
+  rg [OPTIONS] PATTERN [PATH ...]
+
+POSITIONAL ARGUMENTS:
+  <PATTERN>   A regular expression used for searching.
+  <PATH>...   A file or directory to search.
+
+INPUT OPTIONS:
+  -e, --regexp=PATTERN            A pattern to search for.
+
+SEARCH OPTIONS:
+  -F, --fixed-strings             Treat all patterns as literals.
+  -i, --ignore-case               Case insensitive search.
+  -v, --invert-match              Invert matching.
+  -m, --max-count=NUM             Limit the number of matching lines.
+  -U, --multiline                 Enable searching across multiple lines.
+  -S, --smart-case                Smart case search.
+  -w, --word-regexp               Show matches surrounded by word boundaries.
+
+FILTER OPTIONS:
+  -g, --glob=GLOB                 Include or exclude file paths.
+  -., --hidden                    Search hidden files and directories.
+  --no-ignore                     Don't use ignore files.
+  -t, --type=TYPE                 Only search files matching TYPE.
+  -T, --type-not=TYPE             Do not search files matching TYPE.
+
+OUTPUT OPTIONS:
+  -A, --after-context=NUM         Show NUM lines after each match.
+  -B, --before-context=NUM        Show NUM lines before each match.
+  -C, --context=NUM               Show NUM lines before and after each match.
+  -h, --help                      Show help output.
+  -n, --line-number               Show line numbers.
+  -o, --only-matching             Print only matched parts of a line.
+
+OUTPUT MODES:
+  -c, --count                     Show count of matching lines for each file.
+  -l, --files-with-matches        Print the paths with at least one match.
+  --files-without-match           Print the paths that contain zero matches.
+
+OTHER BEHAVIORS:
+  --files                         Print each file that would be searched.
+  -V, --version                   Print ripgrep's version.
+
+UR OPTIONS:
+  --ur-max-read=SIZE              Request a larger device read budget.
+  --ur-untrusted=include          Include matches from untrusted writers after tainting the run.

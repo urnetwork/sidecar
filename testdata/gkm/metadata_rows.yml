@@ -149,10 +149,10 @@ GkmAckRequest.epoch: {number: 1, type: uint64, row: gkm-10, sees: "newest applie
 GkmRecoveryWrap.group_id: {number: 1, type: bytes, row: gkm-8, sees: "member_id, group_id"}
 GkmRecoveryWrap.generation: {number: 2, type: uint64, row: gkm-8, sees: "group_id, generation"}
 GkmRecoveryWrap.commitment_prefix: {number: 3, type: bytes, row: gkm-8, pending: "c8 in 10.6's path, 8 bytes of a commitment gkm-7 shows; gkm-8 lists the binding's prefix and not this one"}
-GkmRecoveryWrap.binding_prefix: {number: 4, type: bytes, row: gkm-8, sees: "an 8-byte prefix of the binding's Ed25519 key hash"}
+GkmRecoveryWrap.binding_prefix: {number: 4, type: bytes, row: gkm-8, sees: "an 8-byte prefix of the binding's signing key hash"}
 GkmRecoveryWrap.ciphertext: {number: 5, type: bytes, row: gkm-8, sees: "HPKE ciphertext"}
 GkmRecoveryWrapsReply.wraps: {number: 1, type: repeated GkmRecoveryWrap, row: gkm-8, sees: "recovery wraps"}
 GkmRecoveryWrapItem.member_id: {number: 1, type: bytes, row: gkm-8, sees: "recovery wraps (member_id"}
-GkmRecoveryWrapItem.binding_prefix: {number: 2, type: bytes, row: gkm-8, sees: "an 8-byte prefix of the binding's Ed25519 key hash"}
+GkmRecoveryWrapItem.binding_prefix: {number: 2, type: bytes, row: gkm-8, sees: "an 8-byte prefix of the binding's signing key hash"}
 GkmRecoveryWrapItem.ciphertext: {number: 3, type: bytes, row: gkm-8, sees: "HPKE ciphertext"}
 GkmRecoveryWrapBatch.items: {number: 1, type: repeated GkmRecoveryWrapItem, row: gkm-8, sees: "recovery wraps"}

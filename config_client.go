@@ -201,6 +201,8 @@ type ConfigClientArgs struct {
 	ReportFork func(fork HeadFork)
 	Clock      Clock
 	Settings   *ConfigClientSettings
+	// A foreground-only member parks its recurring follows between items.
+	beforeWork sidecarWorkWait
 }
 
 // One network's follower of the log.
@@ -561,9 +563,14 @@ func (self *ConfigClient) AddEntryCallback(callback SidecarAuthorityEntryFunctio
 func (self *ConfigClient) run() {
 	retry := time.Duration(0)
 	for {
+		release, err := self.args.beforeWork.begin(self.ctx)
+		if err != nil {
+			return
+		}
 		followCtx, cancel := context.WithTimeout(self.ctx, self.settings.FollowTimeout)
-		err := self.follow(followCtx)
+		err = self.follow(followCtx)
 		cancel()
+		release()
 		if self.ctx.Err() != nil {
 			return
 		}

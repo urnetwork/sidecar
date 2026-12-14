@@ -294,8 +294,8 @@ out['od_link_date_fragments'] = [doc[max(0, m.start() - 60):m.end() + 20] for m 
 
 # ---------------------------------------------------------------- 15. owner record: Q- ids each decision names are not open
 decs = (design / 'owner' / 'DECISIONS.md').read_text()
-# Owner decision 819 landed after 820 (2026-12-01), in numeric order, so the record and the rows run 1-820 whole.
-RESERVED = set()
+# The build's folds start at 901, leaving the preceding numbers available to the owner.
+RESERVED = set(range(822, 901))
 entries = {}
 for m in re.finditer(r'^(\d{1,3})\. \*\*(.*?)\*\*', decs, re.M):
     entries[int(m.group(1))] = m.group(2)
@@ -309,7 +309,7 @@ for n, head in sorted(entries.items()):
             named_open.append({'decision': n, 'q': q, 'issue': 'no such item'})
 open_items = [q for q, st in qstatus.items() if st == 'open']
 qf = json.loads((V7 / 'qfields.json').read_text())
-out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': sorted(entries) == [n for n in range(1, 855) if n not in RESERVED],
+out['owner_record'] = {'entries': len(entries), 'entry_numbers_ok': sorted(entries) == [n for n in range(1, 935) if n not in RESERVED],
                        'q_named_by_decisions': sum(len(re.findall(r'Q-[A-Z]+-\d+', h)) for h in entries.values()),
                        'named_but_open': named_open,
                        'open_items': open_items,
@@ -436,8 +436,8 @@ out['registers'] = {
 # owner decision 251, 2026-11-11 and 2026-11-12 with 253 and 254, 2026-11-13 and 2026-11-14 with 286 and 287, and
 # 2026-11-16 with 424, 2026-11-20 with 650, 2026-11-21 with 671, 2026-11-22 and 2026-11-23 with 691, 2026-11-24
 # with 730, 2026-11-25 with 790, 2026-11-26 with 802, 2026-11-27 with 808, 2026-11-28 with 809, 2026-11-30 with 811,
-# 2026-11-29 with 822 and 2026-12-01 with 816 and 817; the nineteenth fold's 827 to 854 carry 2026-11-25 to
-# 2026-11-30, all in the pattern.
+# 2026-11-29 with 902, 2026-12-01 with 816 and 817, and 2026-12-03 with 821; the nineteenth fold's 907 to 934 carry
+# 2026-11-25 to 2026-11-30, all in the pattern.
 LATE_DATES = {198: '2026-11-10', 199: '2026-11-10', 200: '2026-11-10', 201: '2026-11-10', 202: '2026-11-10',
               203: '2026-11-10', 204: '2026-11-10', 205: '2026-11-10', 206: '2026-11-10', 207: '2026-11-06',
               208: '2026-11-06', 209: '2026-11-06', 210: '2026-11-06', 211: '2026-11-06',
@@ -549,13 +549,13 @@ LATE_DATES = {198: '2026-11-10', 199: '2026-11-10', 200: '2026-11-10', 201: '202
               806: '2026-11-26', 807: '2026-11-26', 808: '2026-11-27', 809: '2026-11-28', 810: '2026-11-28',
               811: '2026-11-30', 812: '2026-11-30', 813: '2026-11-30', 814: '2026-11-30', 815: '2026-11-30',
               816: '2026-12-01', 817: '2026-12-01', 818: '2026-12-01', 819: '2026-12-01',
-              820: '2026-12-01', 821: '2026-11-27', 822: '2026-11-29',
-              823: '2026-11-29', 824: '2026-11-29', 825: '2026-11-30', 826: '2026-11-30',
-              **{_n: '2026-11-25' for _n in range(827, 836)}, **{_n: '2026-11-26' for _n in range(836, 844)},
-              **{_n: '2026-11-27' for _n in range(844, 849)}, 849: '2026-11-26', 850: '2026-11-26',
-              851: '2026-11-27', 852: '2026-11-27', 853: '2026-11-27', 854: '2026-11-30'}
-idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\d+ \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-01) \|', doc, re.M)
-out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 855) if n not in RESERVED],
+              820: '2026-12-01', 821: '2026-12-03', 901: '2026-11-27', 902: '2026-11-29',
+              903: '2026-11-29', 904: '2026-11-29', 905: '2026-11-30', 906: '2026-11-30',
+              **{_n: '2026-11-25' for _n in range(907, 916)}, **{_n: '2026-11-26' for _n in range(916, 924)},
+              **{_n: '2026-11-27' for _n in range(924, 929)}, 929: '2026-11-26', 930: '2026-11-26',
+              931: '2026-11-27', 932: '2026-11-27', 933: '2026-11-27', 934: '2026-11-30'}
+idx_rows = re.findall(r'^\| <a id="od-(\d+)"></a>\d+ \| (2026-11-(?:0[34569]|1[0123456789]|2[0123456789]|30)|2026-12-0[13]) \|', doc, re.M)
+out['decision_rows'] = {'rows': len(idx_rows), 'numbers_ok': [int(n) for n, d in idx_rows] == [n for n in range(1, 935) if n not in RESERVED],
                         'dates_ok': all(d == ('2026-11-03' if int(n) <= 111 else '2026-11-04' if int(n) <= 145 else '2026-11-05' if int(n) <= 187 else '2026-11-06' if int(n) <= 196 else '2026-11-09' if int(n) == 197 else LATE_DATES.get(int(n))) for n, d in idx_rows),
                         'known_gaps_heading': '### Known gaps' in doc,
                         'closed_by_peer_review_text': len(re.findall(r'closed by peer review', doc))}

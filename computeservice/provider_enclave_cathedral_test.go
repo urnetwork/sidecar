@@ -159,7 +159,7 @@ func testCathedralSpec(t *testing.T, enclaveId sidecar.Id, incarnation uint64, s
 
 // A room is made on the dedicated host and its chip with internet egress and tun, until deleted, from the room image by
 // its digest, its template and disk the shape's, its spend capped at 30 days of its price, B and the token its launch
-// input, under an idempotency key of the enclave and incarnation, so a retried create makes no second room (CO-54,
+// input, under an idempotency key of the enclave and incarnation, so a retried create makes no second room (QD-1632,
 // Q-CATH-7, EPC-4).
 func TestCathedralCreateInternetEgress(t *testing.T) {
 	provider, api := newTestCathedral(t, nil)
@@ -382,7 +382,7 @@ func TestCathedralStatusAndDelete(t *testing.T) {
 
 // As offered, Cathedral serves wherever a deployment enables it and its row reads gated, production included, unlike
 // the reference provider, and nowhere by default; its shapes are cpu-2 and cpu-4 with no cpu-8, labeled none, since a
-// room has no attestation of its own (CO-54, Q-CATH-7, Q-CATH-8).
+// room has no attestation of its own (QD-1632, Q-CATH-7, Q-CATH-8).
 func TestCathedralServesAsOffered(t *testing.T) {
 	statuses := &fakeComputeProviderStatuses{}
 	statuses.set(map[ComputeProviderId]ComputeProviderStatus{ComputeProviderIdCathedral: ComputeProviderStatusGated}, nil)
@@ -432,7 +432,7 @@ func TestCathedralServesAsOffered(t *testing.T) {
 }
 
 // The hourly catalog read stores Cathedral's shapes labeled none, the owner's exception as offered, and refuses a shape
-// labeled none from any other enclave provider, whose enclaves always run in a TEE (R-PROV-1, CO-54, Q-CATH-8).
+// labeled none from any other enclave provider, whose enclaves always run in a TEE (R-PROV-1, QD-1632, Q-CATH-8).
 func TestCathedralCatalogStoresAsOffered(t *testing.T) {
 	provider, _ := newTestCathedral(t, nil)
 	catalog, err := provider.Catalog(context.Background())

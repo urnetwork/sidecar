@@ -1,2 +1,7 @@
 # agents owns identifiers 30000–30999. Bump version when adding definitions.
-version: 1
+version: 2
+codes:
+  - {number: 30000, code: team_inbox_ready, severity: info}
+  - {number: 30001, code: team_inbox_provision_failed, severity: failed}
+  - {number: 30002, code: team_inbox_path_ignored, severity: degraded}
+  - {number: 30003, code: team_search_failed, severity: failed}

@@ -40,6 +40,8 @@ type HarnessWorkUpdate struct {
 	ProgramId *Id                `json:"program,omitempty"`
 	Revision  uint64             `json:"revision"`
 	Work      *AgentWorkSnapshot `json:"work"`
+	// Orders changes to progress for the same report within one subscription.
+	ProgressRevision uint64 `json:"progress_revision,omitempty"`
 }
 
 // Makes a work event for the run's private views.
@@ -47,6 +49,9 @@ func NewHarnessWorkUpdateEvent(update *HarnessWorkUpdate) *HarnessEvent {
 	event := newHarnessEventOf(HarnessEventWorkUpdate, "run", update.RunId, "revision", update.Revision, "work", update.Work)
 	if update.ProgramId != nil {
 		event.SetField("program", update.ProgramId)
+	}
+	if update.Work != nil && update.ProgressRevision != 0 {
+		event.SetField("progress_revision", update.ProgressRevision)
 	}
 	return event
 }
@@ -63,6 +68,10 @@ func (self *HarnessEvent) WorkUpdate() *HarnessWorkUpdate {
 	if self.Field("program") != nil && !self.Decode("program", &update.ProgramId) {
 		return nil
 	}
+	if self.Field("progress_revision") != nil && (update.Work == nil ||
+		!self.Decode("progress_revision", &update.ProgressRevision) || update.ProgressRevision == 0) {
+		return nil
+	}
 	return update
 }
 
@@ -73,6 +82,7 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 	case HarnessEventWorkUpdate:
 		event := self.Clone()
 		event.fields.remove("work")
+		event.fields.remove("progress_revision")
 		event.fields.set("withheld", true)
 		return event
 	case HarnessEventToolExecutionStart, HarnessEventToolExecutionUpdate, HarnessEventToolExecutionEnd:
@@ -236,13 +246,27 @@ type HarnessUsage struct {
 	ReasoningTokens uint64
 	ChargeNanoUsd   uint64
 	RunNanoUsd      uint64
+	// Present after a tool-using turn journals its last result.
+	TurnMeter *HarnessTurnMeter
 }
 
 // usage.
 func NewHarnessUsageEvent(usage *HarnessUsage) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventUsage, "model", usage.Model, "inputTokens", usage.InputTokens,
+	event := newHarnessEventOf(HarnessEventUsage, "model", usage.Model, "inputTokens", usage.InputTokens,
 		"outputTokens", usage.OutputTokens, "cachedTokens", usage.CachedTokens, "reasoningTokens", usage.ReasoningTokens,
 		"chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
+	if usage.TurnMeter != nil {
+		event.SetField(harnessTurnMeterMember, usage.TurnMeter)
+	}
+	return event
+}
+
+// The settled snapshot on a usage event, or nil for calls without one.
+func (self *HarnessEvent) TurnMeter() *HarnessTurnMeter {
+	if self.Type != HarnessEventUsage {
+		return nil
+	}
+	return harnessReadTurnMeter(self.Field(harnessTurnMeterMember))
 }
 
 // A child agent as agent_spawned and agent_exited name it (§7.9).

@@ -222,8 +222,8 @@ func (self *RecordIngester) ingestEntry(auth RecordAuthView, pinView RecordAuthV
 		return true
 	}
 	// 5 class
-	if pinView.ReceiptOnly(logId, writerId) &&
-		(header.Kind() != RecordKindRead || RecordSource(header.Header.GetSource()) != RecordSourceObserved) {
+	if recordProgramKind(header.Kind()) || (pinView.ReceiptOnly(logId, writerId) &&
+		(header.Kind() != RecordKindRead || RecordSource(header.Header.GetSource()) != RecordSourceObserved)) {
 		self.raise(SidecarRecordAlarmDepositorKind, logId, depositorId)
 		return true
 	}

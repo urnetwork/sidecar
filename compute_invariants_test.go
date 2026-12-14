@@ -892,9 +892,9 @@ var computeInvariantMatrix = []*computeInvariant{
 		rows: []*computeInvariantRow{
 			{
 				area:      "MAILCAL",
-				point:     "a link's secret in its own secret repo, opened by no audit reader, never logged",
+				point:     "a link's secret in its own secret repo, opened by no audit reader, never logged, and held in the store's custody source while open",
 				pkg:       ".",
-				tests:     []string{"TestCalendarLinkAuditReaderOpensNothing", "TestCalendarLinkSecretNeverLogged", "TestCalendarLinkStoreSaveListOpen"},
+				tests:     []string{"TestCalendarLinkAuditReaderOpensNothing", "TestCalendarLinkSecretNeverLogged", "TestCalendarLinkStoreSaveListOpen", "TestCalendarLinkOpenedSecretsInCustody"},
 				milestone: computeMilestoneM13a,
 				task:      "MAILCAL-M13-01",
 			},
@@ -978,9 +978,9 @@ var computeInvariantMatrix = []*computeInvariant{
 		rows: []*computeInvariantRow{
 			{
 				area:      "CONN",
-				point:     "tokens written to the connection's secret repo before first use; access tokens never persisted",
+				point:     "tokens written to the connection's secret repo before first use, access tokens never persisted, and the store's custody count goes from two to zero when the reopened strict connection is cleared",
 				pkg:       ".",
-				tests:     []string{"TestConnectionTokenWrittenBeforeUse", "TestConnectionAccessTokenNeverPersisted", "TestConnectionAuditReaderReadsRecordNotTokens"},
+				tests:     []string{"TestConnectionTokenWrittenBeforeUse", "TestConnectionAccessTokenNeverPersisted", "TestConnectionAuditReaderReadsRecordNotTokens", "TestConnectionStrictWriteBackUnderItsAttempt"},
 				milestone: computeMilestoneM13b,
 				task:      "CONN-M13-04",
 			},
@@ -1209,7 +1209,7 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "CACL",
 				point:     "evs_member and mailbox_seat; the gkm form's signers refuse bit 3",
 				pkg:       ".",
-				tests:     []string{"TestEvsMemberMatrix", "TestMailboxSeatOneMemberOnly", "TestGkmFormSignerRefusesBit3"},
+				tests:     []string{"TestEvsMemberMatrix", "TestMailboxSeatOneMemberOnly", "TestGkmFormSignerRefusesEnclaveAdmission"},
 				milestone: computeMilestoneM14,
 				task:      "CACL-M14-01",
 			},

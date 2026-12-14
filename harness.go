@@ -86,6 +86,14 @@ type HarnessJournalNode struct {
 	Tool *HarnessJournalTool
 	// The verified record identity when this node is read back for a reopen.
 	recorded *sessionRecordedNode
+	// The original verified archive form, including references of restored parts.
+	archived *SessionJournaled
+	// The reader could not establish native Harness authorship for the node.
+	// Tool-payload trust and a run's taint are independent of this decision.
+	untrustedAccounting bool
+	// The verified run writer's sequence. Vault delivery can arrive in a
+	// different order. Meter restore uses this order independently of context.
+	recordSequence uint64
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
@@ -350,8 +358,8 @@ func (self *harnessSubscribers) hasListeners() bool {
 }
 
 // Hands event to each subscriber without waiting: a full queue drops a message_update, and a subscriber whose queue is
-// full for anything else is dropped.
-func (self *harnessSubscribers) deliver(event *HarnessEvent) {
+// full for anything else is dropped. A native Calendar notice gives each view its own value.
+func (self *harnessSubscribers) deliver(event *HarnessEvent, calendarNotice bool) {
 	subscribers := func() map[int]*harnessSubscriber {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -362,7 +370,11 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent) {
 		return copied
 	}()
 	for id, subscriber := range subscribers {
-		if subscriber.offer(event) || event.Type == HarnessEventMessageUpdate {
+		shown := event
+		if calendarNotice {
+			shown = event.Clone()
+		}
+		if subscriber.offer(shown) || event.Type == HarnessEventMessageUpdate {
 			continue
 		}
 		func() {
@@ -530,14 +542,35 @@ func (self *Harness) Tools() *HarnessToolRegistry {
 // Emits event as agentId's (HarnessEventSink): stamped with its agent and next seq, refused where its type is not
 // registered, and handed to the agent's subscribers and the Harness's.
 func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
-	// one emission at a time, so each agent's events reach every queue in their seq's order; nothing below blocks
+	_, err := self.publishEvent(agentId, event, nil)
+	return err
+}
+
+// Returns the stamp assigned before any callback, or zero if the native Calendar source no longer stands.
+func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection) (uint64, error) {
+	// Give each queue the agent's events in stamp order, without waiting for its listeners.
 	self.emitLock.Lock()
 	defer self.emitLock.Unlock()
-	if err := self.stamper.stamp(agentId, event); err != nil {
-		return err
+	calendarNotice := calendar != nil
+	if !calendarNotice && event != nil && event.Type == harnessEventCalendarProposal {
+		return 0, fmt.Errorf("%w: Calendar notices follow a journaled proposal", ErrHarnessEventInvalid)
 	}
+	if calendarNotice {
+		core, err := calendar.host.CalendarTools()
+		if err != nil || core != calendar.core {
+			return 0, nil
+		}
+	}
+	if err := self.stamper.stamp(agentId, event); err != nil {
+		return 0, err
+	}
+	seq := event.Seq
 	if self.observer != nil {
-		self.observer(agentId, event)
+		observed := event
+		if calendarNotice {
+			observed = event.Clone()
+		}
+		self.observer(agentId, observed)
 	}
 	if view := self.view.Load(); view != nil {
 		view.add(agentId, event)
@@ -548,14 +581,14 @@ func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
 		return self.agents[agentId]
 	}()
 	if agent != nil {
-		agent.subscribers.deliver(event)
+		agent.subscribers.deliver(event, calendarNotice)
 		// a launched child's events reach its ancestors' subscribers too, nested under its agent_spawned (§7.9)
 		for ancestor := agent.parent; ancestor != nil; ancestor = ancestor.parent {
-			ancestor.subscribers.deliver(event)
+			ancestor.subscribers.deliver(event, calendarNotice)
 		}
 	}
-	self.subscribers.deliver(event)
-	return nil
+	self.subscribers.deliver(event, calendarNotice)
+	return seq, nil
 }
 
 var _ HarnessEventSink = (*Harness)(nil)

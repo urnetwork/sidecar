@@ -4,6 +4,8 @@ Detailed designs for the hard algorithmic problems that remained in DESIGN.md on
 
 Where a complete section and DESIGN.md differ, the section governs the tasks it names, until a design-records track folds it into `design/source/`. Each section ends with its proposed DESIGN.md text and its owner questions.
 
+**Owner decision 821 (2026-12-03)** governs every section here that gives a key or a signature. Where one says that an identity, forwarding, Delegation, share or recovery key is Ed25519, 32 bytes, with a 64-byte signature, read DESIGN.md §6.9's double signing key: a 32-byte seed, a 32-byte hash in rows and pins, a 1,984-byte public key and a 3,373-byte signature, both halves of which must verify; where one says that a device's certificate key is P-256, read P-384 (§13.8). The sizes and times they give for Ed25519 are measured again at M2 (§22.8).
+
 Status values: `pending`, `in progress`, `complete (date)`, or `complete pending owner question <file>` (built on the stated recommendation).
 
 | # | Problem | Tasks held | Status |

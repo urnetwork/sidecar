@@ -6,6 +6,8 @@
 
 package sidecar
 
+import "embed"
+
 // The namespace every policy and ticket this build verifies was signed under.
 const computePolicyBuildNamespace = ComputePolicyStagingNamespace
 
@@ -18,3 +20,8 @@ const (
 	computePolicyReleaseDocumentName  = computePolicyStagingCopyName
 	computePolicyReleaseSignatureName = computePolicyStagingCopyName + computePolicySignatureSuffix
 )
+
+// The optional staging copy. Each pattern has an empty _json fallback so source builds can omit the copy.
+//
+//go:embed attest_policy_release/compute-policy-staging[._]json attest_policy_release/compute-policy-staging[._]json.sig
+var computePolicyReleaseFiles embed.FS

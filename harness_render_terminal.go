@@ -295,6 +295,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		if model := harnessTerminalString(event, "model"); model != "" {
 			self.status.model = model
 		}
+		if meter := event.TurnMeter(); meter != nil {
+			self.noteWithLock(prefix, meter.Text())
+		}
 	case HarnessEventAgentSpawned:
 		self.noteWithLock(prefix, fmt.Sprintf("↳ %s started (%s, %s)", harnessTerminalString(event, "name"),
 			harnessTerminalString(event, "model"), harnessTerminalString(event, "where")))
@@ -444,12 +447,20 @@ func (self *HarnessTerminalRenderer) messageEndWithLock(ctx context.Context, pre
 		}
 		self.blocks = map[int]*harnessTerminalBlock{}
 		self.fence = ""
-		if stopReason := message.StopReason(); stopReason == HarnessPiStopError || stopReason == HarnessPiStopAborted {
+		stopReason := message.StopReason()
+		if stopReason == HarnessPiStopError || stopReason == HarnessPiStopAborted {
 			errorMessage := ""
 			json.Unmarshal(message.Field("errorMessage"), &errorMessage)
 			self.noteWithLock(prefix, strings.TrimSuffix("the answer ended: "+stopReason+": "+errorMessage, ": "))
 		}
-		if model := message.Model(); model != "" && self.status.model == "" {
+		if response := harnessResponseUsageOf(message); response != nil {
+			self.status.runNanoUsd = response.RunNanoUsd
+			self.status.chargeNanoUsd = 0
+			if response.Call != nil {
+				self.status.chargeNanoUsd = response.Call.ChargeNanoUsd
+			}
+		}
+		if model := message.Model(); model != "" {
 			self.status.model = model
 		}
 		self.writeLine(prefix + self.statusLineWithLock(ctx))

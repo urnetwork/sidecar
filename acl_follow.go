@@ -82,6 +82,8 @@ type AclFollowerArgs struct {
 	// Raises refused and head_alarm. Nil drops them.
 	Emit     SidecarEventFunction
 	Settings *AclSettings
+	// A foreground-only host parks pending acks and head reads between items.
+	beforeWork sidecarWorkWait
 }
 
 // What a follower has done since it started.
@@ -315,7 +317,12 @@ func (self *AclFollower) watchKeys() {
 		if waits {
 			if configRepoId, ok := aclFollowerConfigRepoId(self.args.Source.State()); ok {
 				_, keyTaken = self.args.RepoKeyHeld(configRepoId)
+				release, err := self.args.beforeWork.begin(self.ctx)
+				if err != nil {
+					return
+				}
 				self.readWaitingGrants()
+				release()
 			}
 		}
 		select {
@@ -354,8 +361,15 @@ func (self *AclFollower) run() {
 	for {
 		position, changed := self.installed.Get()
 		if sent < position.version {
+			release, err := self.args.beforeWork.begin(self.ctx)
+			if err != nil {
+				return
+			}
+			// An install while the app was paused may have advanced the pending ack.
+			position, _ = self.installed.Get()
 			sent = position.version
 			self.ack(position)
+			release()
 			if 0 < self.settings.AckInterval {
 				select {
 				case <-self.ctx.Done():
@@ -401,6 +415,15 @@ func (self *AclFollower) readHeads() {
 	for {
 		wanted, changed := self.wantedHead.Get()
 		if wanted != read && wanted != ([sha256.Size]byte{}) {
+			release, err := self.args.beforeWork.begin(self.ctx)
+			if err != nil {
+				return
+			}
+			wanted, _ = self.wantedHead.Get()
+			if wanted == read || wanted == ([sha256.Size]byte{}) {
+				release()
+				continue
+			}
 			read = wanted
 			if local, head, err := self.compileLocal(wanted); err != nil {
 				self.log.Warningf("[acl]a config head's local policy did not compile, ports stay closed for its new rules: %v", err)
@@ -408,6 +431,7 @@ func (self *AclFollower) readHeads() {
 				self.local.Store(&aclFollowerLocal{headSha256: wanted, head: head, local: local})
 				self.apply()
 			}
+			release()
 			continue
 		}
 		select {
