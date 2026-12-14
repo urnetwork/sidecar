@@ -37,6 +37,16 @@ type ModelsKeySettings struct {
 	// What an agent's label under `agents` may be: the agent label format's own, which every `.ur` and hello share
 	// (SidecarAgentLabelSettings).
 	AgentLabel *SidecarAgentLabelSettings
+	// The most entries `egress` holds, `default` and one per provider (DESIGN-COMPUTE §30.8): 64, the compute block's
+	// own count of providers. A key with more is refused. Must be positive.
+	EgressMaxCount int
+	// The longest provider slug an `egress` entry names: the compute block's provider slug bound, a format limit the
+	// key shares with the network's `providers` list, so its default is DefaultAclComputeBlockSettings's. Must be
+	// positive.
+	EgressProviderMaxByteCount int
+	// The longest name `exit:<name>` or `enclave:<name>` carries after its colon: 63, one DNS label's (RFC 1035
+	// 2.3.4), as an exit's name is a device's private label. A longer one is refused. Must be positive.
+	EgressTargetMaxByteCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -49,5 +59,9 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		AllowGlobWildcardMaxCount: 4,
 		AgentMaxCount:             256,
 		AgentLabel:                DefaultSidecarAgentLabelSettings(),
+		EgressMaxCount:            64,
+		// the compute block's, where the provider slug's format is defined
+		EgressProviderMaxByteCount: DefaultAclComputeBlockSettings().ProviderMaxByteCount,
+		EgressTargetMaxByteCount:   63,
 	}
 }
