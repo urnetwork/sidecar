@@ -127,8 +127,8 @@ func newTestUrConnectionsStand() *testUrConnectionsStand {
 		sidecar.DaemonMethodConnectionsDisconnect: {&sidecar.ConnectionDisconnected{RepoId: view.RepoId, Label: "personal", Service: "google",
 			Tokens: []*sidecar.ConnectionTokenRevocation{{Platform: sidecar.DeviceSealPlatformDesktop, Outcome: sidecar.ConnectionRevokeEnded}},
 			Links:  []*sidecar.CalendarLinkView{link}, Deleted: true}},
-		sidecar.DaemonMethodConnectionsEgress: {&sidecar.DaemonConnectionRefusalReply{Refusal: &sidecar.DaemonConnectionRefusal{
-			Code: sidecar.DaemonConnectionCodeUnbuilt, Message: "changing a connection's route is not built yet"}}},
+		sidecar.DaemonMethodConnectionsEgress: {&sidecar.ConnectionView{RepoId: view.RepoId, ConnectionStatus: view.ConnectionStatus,
+			Egress: sidecar.AclComputeEgressDirect}},
 	}}
 }
 
@@ -165,8 +165,8 @@ func testUrConnectionsCli(t *testing.T, stand *testUrConnectionsStand, lines []s
 }
 
 // Each of §15.1's connect forms reaches its method with its params: a service's features in words shown and the
-// person's yes before the sign-in, whose page ur opens; --add and --here by label; --egress answered unbuilt, which
-// ur says; the forms docopt cannot tell apart are usage errors.
+// person's yes before the sign-in, whose page ur opens; --add and --here by label; --egress confirmed, then the route
+// the daemon set shown; the forms docopt cannot tell apart are usage errors.
 func TestUrConnectFormsParse(t *testing.T) {
 	stand := newTestUrConnectionsStand()
 	cli, output, tty := testUrConnectionsCli(t, stand, []string{"yes", "yes", "yes", "yes"})
@@ -220,8 +220,8 @@ func TestUrConnectFormsParse(t *testing.T) {
 		}
 	}
 
-	if code := cli.main(context.Background(), []string{"ur", "connect", "personal", "--egress=direct"}); code != urExitFailed ||
-		!strings.Contains(output.stderr.String(), "refused: unbuilt") {
+	if code := cli.main(context.Background(), []string{"ur", "connect", "personal", "--egress=direct"}); code != urExitOk ||
+		!strings.Contains(output.stdout.String(), "egress      personal direct") || !strings.Contains(tty.written.String(), "Route the connection personal straight") {
 		t.Fatalf("--egress: exit %d: %s", code, output.stderr.String())
 	}
 	egress := &sidecar.DaemonConnectionEgressParams{}

@@ -95,9 +95,9 @@ func TestDaemonConnectionsListRefusesWithdrawnConsent(t *testing.T) {
 	}
 }
 
-// The acts are a person's: an unconfirmed control call of connect or disconnect is refused before its handler runs;
-// confirmed on a Sidecar with no connected services' components, each refuses unavailable; the route answers unbuilt;
-// and a Sidecar that is not enrolled answers not_enrolled to a list.
+// The acts are a person's: an unconfirmed control call of connect, disconnect or the route is refused before its
+// handler runs; confirmed on a Sidecar with no connected services' components, each refuses unavailable and changes
+// nothing; and a Sidecar that is not enrolled answers not_enrolled to a list.
 func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	read := newTestConnectionStatusRead(t)
 	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
@@ -120,9 +120,9 @@ func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
 	raw = callTestConnections(t, client, DaemonMethodConnectionsEgress, &DaemonConnectionEgressParams{Label: "personal",
 		Egress: AclComputeEgressDirect}, true)
-	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnbuilt)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
 	if after, err := read.core.ConnectionViewByLabel(t.Context(), "personal"); err != nil || after.Egress != view.Egress {
-		t.Fatalf("an unbuilt route change changed the connection: %v, %v", after, err)
+		t.Fatalf("a refused route change changed the connection: %v, %v", after, err)
 	}
 
 	unenrolled := testComputeSidecar()

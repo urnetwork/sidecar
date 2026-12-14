@@ -25,8 +25,9 @@
 //	                             the egress (Q-CONN-10), then the loopback's one redirect awaited as the person's time,
 //	                             outside the request's bound (daemonPersonWait), and the connection it made answered.
 //	                             The sign-in ends with the caller's session
-//	connections.egress           a Confirm method that sets a connection's route (Q-CONN-16): not built yet, so it answers
-//	                             unbuilt and changes nothing
+//	connections.egress           a Confirm method that sets a connection's route, auto or direct (Q-CONN-16), the
+//	                             person's confirmed act (Sidecar.SetConnectionEgress); refused where the network's policy
+//	                             sets every connection's route
 //
 // ur daemon registers them (cli/cmd_connections_methods.go), with connections.connect.check, connections.connect,
 // connections.disconnect and connections.egress refused to a caller with a harness process among its ancestors, so an
@@ -177,11 +178,11 @@ func DaemonConnectionMethods() []*DaemonMethod {
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &DaemonConnectionEgressParams{}
-				if _, err := sidecarOf(call, params); err != nil {
+				sidecar, err := sidecarOf(call, params)
+				if err != nil {
 					return nil, err
 				}
-				return &DaemonConnectionRefusalReply{Refusal: &DaemonConnectionRefusal{Code: DaemonConnectionCodeUnbuilt,
-					Message: "a connection's route is set when it is made (ur connect <service> --egress); changing it is not built yet"}}, nil
+				return answer(sidecar.SetConnectionEgress(ctx, daemonConnectionOrigin(call), params.Label, params.Egress))
 			},
 		},
 	}

@@ -12,7 +12,8 @@
 //	ur connect <label> --here
 //	    a connection made usable on this device, by this device's own sign-in
 //	ur connect <label> --egress=<mode>
-//	    the connection's route: not built yet, so the daemon answers unbuilt and nothing changes
+//	    the connection's route, direct or auto (Q-CONN-16), the person's yes first; refused where the network's policy
+//	    sets every connection's route
 //	ur connect --issuer=<url> --client-id=<id> --api-host=<h>... --scope=<s>... [--label=<l>]
 //	    a person's own definition, on desktops: what the issuer's metadata names (its issuer, hosts and scopes) shown
 //	    first by connections.connect.check, the client's secret, where the provider issued one, read on /dev/tty with echo
@@ -277,7 +278,7 @@ func runUrConnectHere(ctx context.Context, cli *urCli, network string, options d
 	return urConnectSignIn(ctx, cli, &sidecar.DaemonConnectionConnectParams{Network: network, Purpose: sidecar.ConnectPurposeUseHere, Label: label})
 }
 
-// ur connect <label> --egress: the person's yes, then the Confirm method, which answers unbuilt for now.
+// ur connect <label> --egress: the person's yes, then the Confirm method, which sets the route.
 func runUrConnectEgress(ctx context.Context, cli *urCli, network string, options docopt.Opts) error {
 	label := urOptionString(options, "<label>")
 	mode := sidecar.AclComputeEgress(urOptionString(options, "--egress"))

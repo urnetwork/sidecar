@@ -640,6 +640,79 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 	}
 }
 
+// Sets the route of the consenting member's connection labeled label (DESIGN-COMPUTE §15.1's ur connect <label>
+// --egress, §25.8; Q-CONN-16 as QD-1270 answers it): auto or direct, the person's confirmed act on their
+// approval-capable device. Refused where the network's policy sets every connection's route, since the choice would not
+// take (ServiceEgressModeOf). The connection's kept exit stays, so a route back to auto leaves by it again; the token
+// and the client secret are untouched (ConnectionStore.Update). The view as it stands after.
+func (self *Sidecar) SetConnectionEgress(ctx context.Context, origin SidecarActOrigin, label string, egress AclComputeEgress) (*ConnectionView, error) {
+	connector, err := self.Connector()
+	if err != nil {
+		return nil, err
+	}
+	return connectionSetEgress(ctx, connector, origin, label, egress)
+}
+
+// SetConnectionEgress over connector's store and policy.
+func connectionSetEgress(ctx context.Context, connector *Connector, origin SidecarActOrigin, label string, egress AclComputeEgress) (*ConnectionView, error) {
+	if origin != SidecarActConfirmed {
+		// before anything is read (§25.5's Who)
+		return nil, ErrConnectRefused
+	}
+	if egress != AclComputeEgressAuto && egress != AclComputeEgressDirect {
+		return nil, fmt.Errorf("%w: an egress other than auto or direct", ErrConnectionInvalid)
+	}
+	capable, err := connector.approvalCapable()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConnectRefused, err)
+	}
+	if !capable {
+		return nil, ErrConnectRefused
+	}
+	connect, err := connector.connectPolicy()
+	if err != nil {
+		return nil, err
+	}
+	if connect.Egress != AclComputeEgressAuto && connect.Egress != "" {
+		return nil, serviceRefusal(ServiceCodeRefused, nil, "the network's policy sets every connection's route")
+	}
+	store, err := connector.store()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	found := serviceConnectionByLabel(entries, label)
+	if found == nil {
+		return nil, ErrConnectionNotFound
+	}
+	entry, err := store.Update(ctx, found.RepoId, func(connection *Connection) (*Connection, error) {
+		current := connection.Egress
+		if current == "" {
+			current = AclComputeEgressAuto
+		}
+		if current == egress {
+			return nil, nil
+		}
+		connection.Egress = egress
+		return connection, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	me, _, err := store.member(false)
+	if err != nil {
+		return nil, err
+	}
+	definition, err := store.Definition(entry.Connection)
+	if err != nil && !errors.Is(err, ErrConnectionService) {
+		return nil, err
+	}
+	return connectionViewOf(entry, definition, me.Platform), nil
+}
+
 // The daemon's connection methods (oauth_daemon_methods.go) as ur connect, ur connections, ur disconnect and a
 // remote-mode app call them: their names, params, notifications and refusal replies, on every compute leg, so the sdk
 // names them where the daemon is not built.
@@ -674,7 +747,6 @@ const (
 	DaemonConnectionCodeDeclined     = "declined"
 	DaemonConnectionCodeExpired      = "expired"
 	DaemonConnectionCodeRedirect     = "redirect_refused"
-	DaemonConnectionCodeUnbuilt      = "unbuilt"
 )
 
 // connections.ls's params.
