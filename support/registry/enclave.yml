@@ -1,2 +1,17 @@
 # enclave owns identifiers 32000–32999. Bump version when adding definitions.
-version: 1
+version: 2
+
+enums:
+  # which of §11.7's step 6 checks refused an incarnation's evidence (enclave_verify.go; ENC-M14-07)
+  enclave_verify_check: {32001: approval, 32002: bootstrap, 32003: nonce, 32004: answer, 32005: form, 32006: provider, 32007: image, 32008: attest}
+
+fields:
+  - {name: enclave_verify_check, number: 32100, type: enum, enum: enclave_verify_check}
+
+codes:
+  # step 6 passed: the evidence is ur-enclave's for B, its nonce and the keys it binds, on the provider approved
+  - {code: evidence_verified, number: 32200, severity: info, fields: []}
+  # step 6 refused, the VM to be destroyed and the state failed (§11.6)
+  - {code: evidence_refused, number: 32201, severity: failed, fields: [enclave_verify_check]}
+  # the provider gives no per-enclave evidence (Cathedral as offered, QD-1632)
+  - {code: evidence_unattested, number: 32202, severity: info, fields: []}

@@ -68,11 +68,15 @@ func TestSidecarSupportNetworkReadsVerifiedComputePolicy(t *testing.T) {
 		localInstalled: NewMonitorValue[*AclLocalPolicy](nil),
 		keyWaits:       NewMonitorValue(false),
 	}
+	// A device reads its compute policy only as its standing follower's engine installed it for the verified state,
+	// under the device's own identity (Sidecar.computePolicySnapshot).
+	core.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId}
 	core.configFollower.Store(&SidecarConfigFollower{
 		sidecar:     core,
 		state:       NewMonitorValue(SidecarConfigFollowerStanding),
 		client:      config,
 		aclFollower: acl,
+		aclEngine:   acl.args.Engine,
 	})
 	requireUnread()
 
