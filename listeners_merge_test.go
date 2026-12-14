@@ -222,7 +222,7 @@ func TestListenersMergeIsTheEnginesSingletonMerge(t *testing.T) {
 // A same-id extension must use the listeners merge. Generic replay would put the source writer's
 // signature on a different device's file. The destination only gets the signed file at this writer's path.
 func TestListenersMergeSameIdExtensionPreservesWriters(t *testing.T) {
-	test := newStorageSameIdTest(t, nil)
+	test := newStorageSameIdListenersTest(t, nil)
 	test.merges = StorageMerges()
 	kind := protocol.RepoKind_REPO_KIND_LISTENERS
 	test.useListenerRows()
@@ -230,6 +230,7 @@ func TestListenersMergeSameIdExtensionPreservesWriters(t *testing.T) {
 	me := test.source.world.signer.sidecarId
 	writer := test.source.otherWriter(t, "other listeners writer")
 	other := listenersMergeTestWriterId(writer)
+	storageSameIdAdmitRow(test.source.world, other)
 	mine := listenersMergeTestFile(t, me, 5432)
 	test.write(test.source, ListenersFilePath(me), mine)
 	test.write(writer, ListenersFilePath(other), listenersMergeTestFile(t, other, 80))
@@ -245,15 +246,17 @@ func TestListenersMergeSameIdExtensionPreservesWriters(t *testing.T) {
 	}
 }
 
-// Only a proven extension may replace this device's previously published file. A destination write
-// or removal since the fork reopens the clash. An identical retry never creates another version.
+// Only a proven extension may replace this device's previously published file. A destination write since the fork
+// reopens the clash. An identical retry never creates another version. A removal of this device's file since the fork
+// is no case: only a config writer's cleanup of a revoked device's file removes one (checkListenersRepoWrite), and a
+// revoked device moves nothing.
 func TestListenersMergeSameIdExtensionAtCommonHead(t *testing.T) {
-	for _, change := range []string{"unchanged", "write", "remove"} {
+	for _, change := range []string{"unchanged", "write"} {
 		t.Run(change, func(t *testing.T) {
 			me := newEvsTestSigner("world writer").sidecarId
 			path := ListenersFilePath(me)
 			previous := listenersMergeTestFile(t, me, 80)
-			test := newStorageSameIdTest(t, map[string]string{path: string(previous)})
+			test := newStorageSameIdListenersTest(t, map[string]string{path: string(previous)})
 			kind := protocol.RepoKind_REPO_KIND_LISTENERS
 			test.useListenerRows()
 			test.repos[0].Kind, test.held[0].Kind = kind, kind
@@ -261,10 +264,8 @@ func TestListenersMergeSameIdExtensionAtCommonHead(t *testing.T) {
 			mine := listenersMergeTestFile(t, me, 443)
 			test.write(test.source, path, mine)
 			var moved []byte
-			if change != "unchanged" {
-				if change == "write" {
-					moved = listenersMergeTestFile(t, me, 5432)
-				}
+			if change == "write" {
+				moved = listenersMergeTestFile(t, me, 5432)
 				test.detected = func() {
 					test.detected = nil
 					test.write(test.destination, path, moved)
@@ -276,17 +277,11 @@ func TestListenersMergeSameIdExtensionAtCommonHead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if change != "unchanged" {
+			if change == "write" {
 				if migration.State != SidecarMigrationClashed || migration.Repos[0].SameId != StorageMigrateSameIdDiverged {
 					t.Fatalf("destination change did not reopen the clash: %+v", migration)
 				}
-				if moved == nil {
-					if _, _, err := test.destination.read(t, path); !errors.Is(err, ErrEvsPathAbsent) {
-						t.Fatalf("destination removal lost: %v", err)
-					}
-				} else {
-					storageSameIdRequire(t, test.destination, path, string(moved))
-				}
+				storageSameIdRequire(t, test.destination, path, string(moved))
 				return
 			}
 			if migration.State != SidecarMigrationDone || migration.Repos[0].SameId != StorageMigrateSameIdExtends {

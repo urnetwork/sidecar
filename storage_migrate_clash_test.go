@@ -1242,7 +1242,29 @@ type storageSameIdTest struct {
 // Writes paths on the source, then copies its repo as the destination's.
 func newStorageSameIdTest(t *testing.T, common map[string]string) *storageSameIdTest {
 	t.Helper()
-	source, sourceStore := storageClashTestWriter(t, newEvsTestWorld(t))
+	return newStorageSameIdTestOf(t, common, false)
+}
+
+// A same-id test of a listeners repo: versionless from its creation (§26.6), so the kind, format 2 and a standing row
+// for the world's writer, which a listeners repo's writes and reads need (checkListenersRepoWrite,
+// checkListenersRepoReadVersion), hold before the common paths are written. useListenerRows gives the views.
+func newStorageSameIdListenersTest(t *testing.T, common map[string]string) *storageSameIdTest {
+	t.Helper()
+	return newStorageSameIdTestOf(t, common, true)
+}
+
+// newStorageSameIdTest's construction, of a listeners repo where listeners holds.
+func newStorageSameIdTestOf(t *testing.T, common map[string]string, listeners bool) *storageSameIdTest {
+	t.Helper()
+	world := newEvsTestWorld(t)
+	if listeners {
+		world.config.repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
+		storageSameIdAdmitRow(world, world.signer.sidecarId)
+	}
+	source, sourceStore := storageClashTestWriter(t, world)
+	if listeners {
+		storageSameIdAdmitFormat2(source)
+	}
 	for _, path := range slices.Sorted(maps.Keys(common)) {
 		if _, err := source.write(t, path, []byte(common[path])); err != nil {
 			t.Fatal(err)
@@ -1250,7 +1272,10 @@ func newStorageSameIdTest(t *testing.T, common map[string]string) *storageSameId
 	}
 	destination, destinationStore := storageClashTestWriter(t, storageClashTestCopyWorld(source.world))
 	destination.server.know(slices.Collect(maps.Keys(common))...)
-	test := &storageSameIdTest{storageClashTest: newStorageClashTest(t), source: source, destination: destination}
+	test := &storageSameIdTest{storageClashTest: newStorageClashTest(t), source: source, destination: destination, listeners: listeners}
+	if listeners {
+		storageSameIdAdmitFormat2(destination)
+	}
 	test.storageClashTest.source, test.storageClashTest.destination = sourceStore, destinationStore
 	test.sourceClient, test.destinationClient = source.test.client, destination.test.client
 	repoId := source.world.repoId
@@ -1323,11 +1348,25 @@ func TestStorageMigrateClashSameIdExtendsMovesOnlyLaterVersions(t *testing.T) {
 	}
 }
 
-// Admits writer and its stand-in to format 2, as the listeners repo's versionless files need (§26.6).
+// Admits writer, its stand-in and its world's readers to format 2, as the listeners repo's versionless files need
+// (§26.6).
 func storageSameIdAdmitFormat2(writer *evsTestWriter) {
 	writer.server.format2 = true
 	writer.test.client.SetFormat2Source(func() bool { return true })
 	writer.test.client.EnableFormat2Reader()
+	writer.world.format2Reader = true
+}
+
+// Gives sidecarId a standing admission row in world's config, as a listeners repo's writer needs one
+// (listenersRepoWriter).
+func storageSameIdAdmitRow(world *evsTestWorld, sidecarId Id) {
+	config := world.config
+	config.stateLock.Lock()
+	defer config.stateLock.Unlock()
+	if config.rows == nil {
+		config.rows = map[Id]*bridge.SidecarRow{}
+	}
+	config.rows[sidecarId] = &bridge.SidecarRow{SidecarId: sidecarId.Bytes(), AdmittedAt: 1}
 }
 
 // Branches the initially common config into two independently readable listener views, both admitted to format 2.
@@ -1339,7 +1378,7 @@ func (self *storageSameIdTest) useListenerRows() {
 	config.repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
 	self.destination.world.config = &evsTestConfig{
 		identityKeys: maps.Clone(config.identityKeys), writers: slices.Clone(config.writers), readers: slices.Clone(config.readers),
-		repo: proto.Clone(config.repo).(*protocol.AclRepo),
+		repo: proto.Clone(config.repo).(*protocol.AclRepo), rows: maps.Clone(config.rows),
 	}
 	storageClashTestListenerAcl(self.sourceClient, self.source.world.repoId, true)
 	storageClashTestListenerAcl(self.destinationClient, self.destination.world.repoId, false)

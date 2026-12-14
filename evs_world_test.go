@@ -170,6 +170,8 @@ type evsTestWorld struct {
 	config     *evsTestConfig
 	gkm        *evsTestReadGkm
 	generation uint64
+	// whether reader's clients read format 2, as a listeners repo's versionless files need (§26.6)
+	format2Reader bool
 
 	stateLock sync.Mutex
 	commits   []*evsTestCommit
@@ -1196,6 +1198,9 @@ func (self *evsTestWorld) reader(t *testing.T, readerId Id) *evsTestClient {
 	test.client.args.Config = func() GkmAuthView { return self.config }
 	identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: readerId, ClientId: evsTestId("reader client")}
 	test.client.args.Identity = func() *SidecarIdentity { return identity }
+	if self.format2Reader {
+		test.client.EnableFormat2Reader()
+	}
 	return test
 }
 
