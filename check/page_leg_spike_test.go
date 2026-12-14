@@ -9,9 +9,9 @@
 // measures, logs how far each figure moved from the record, and writes nothing.
 //
 // C17, a js connect build without gVisor or the IP stack, does not exist (DESIGN-DEFER's C17 is the extension's
-// streaming Worker's, Later). Its shape here is connect with tun.go, the one file of connect that imports gVisor, the
-// userspace TCP/IP stack, replaced through an overlay by a stand-in that keeps the file's settings and address pools
-// and refuses every Tun, so nothing else changes: the build's closure holds no gVisor package, which the spike checks.
+// streaming Worker's, Later). Its overlay keeps tun.go's settings and address pools and refuses every Tun.
+// The HTTP upgrade's type switch also drops the case for that stack's sockets. The spike checks that the
+// resulting build's closure holds no gVisor package.
 // That shape is what the page leg would weigh without the stack its tools' egress needs (FETCH-M13-01's Tun), which is
 // why compute-plan-page-worker-leg takes the full client.
 //
@@ -160,7 +160,7 @@ func TestPageLegSpike(t *testing.T) {
 		overlay string
 	}{
 		{name: "full", client: "the full connect client, its userspace TCP/IP stack (gVisor) among it, as the page leg links it"},
-		{name: "c17", client: "C17-shaped: connect with tun.go, its one gVisor importer and the userspace TCP/IP stack, replaced by a stand-in that refuses every Tun, the rest of connect as the full build", overlay: c17Overlay},
+		{name: "c17", client: "C17-shaped: connect with a stand-in that refuses every Tun and omits its socket case from HTTP upgrade backoff", overlay: c17Overlay},
 	} {
 		unstripped, _ := repository.buildSidecarPageMain(t, "", c.overlay)
 		stripped, strippedPath := repository.buildSidecarPageMain(t, settings.sidecarPageLinkerFlags, c.overlay)
@@ -254,29 +254,34 @@ func (self *repository) pageLegGvisorPackageCount(t testing.TB, overlay string) 
 	return count
 }
 
-// The overlay that gives the page main the C17 shape: connect's tun.go, wherever the go command reads it, replaced by
-// pageLegC17TunSource's stand-in.
+// The spike alone replaces the IP stack and its one socket-specific HTTP upgrade case.
 func (self *repository) pageLegC17Overlay(t testing.TB) string {
 	t.Helper()
 	connectDirectory := self.siblingPath("connect")
-	tunPath := filepath.Join(connectDirectory, "tun.go")
-	source, err := os.ReadFile(tunPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	standIn, err := pageLegC17TunSource(string(source))
-	if err != nil {
-		t.Fatalf("connect's tun.go no longer takes the C17 stand-in: %v", err)
-	}
 	directory := t.TempDir()
-	standInPath := filepath.Join(directory, "tun_c17.go")
-	if err := os.WriteFile(standInPath, []byte(standIn), 0o600); err != nil {
-		t.Fatal(err)
+	replace := map[string]string{}
+	overlay := func(name string, transform func(string) (string, error)) {
+		t.Helper()
+		path := filepath.Join(connectDirectory, name)
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		standIn, err := transform(string(source))
+		if err != nil {
+			t.Fatalf("connect's %s no longer takes the C17 stand-in: %v", name, err)
+		}
+		standInPath := filepath.Join(directory, name)
+		if err := os.WriteFile(standInPath, []byte(standIn), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		replace[path] = standInPath
+		if physical, err := filepath.EvalSymlinks(path); err == nil {
+			replace[physical] = standInPath
+		}
 	}
-	replace := map[string]string{tunPath: standInPath}
-	if physical, err := filepath.EvalSymlinks(tunPath); err == nil {
-		replace[physical] = standInPath
-	}
+	overlay("tun.go", pageLegC17TunSource)
+	overlay("http_upgrade.go", pageLegC17UpgradeSource)
 	data, err := json.Marshal(map[string]map[string]string{"Replace": replace})
 	if err != nil {
 		t.Fatal(err)
@@ -286,6 +291,120 @@ func (self *repository) pageLegC17Overlay(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return overlayPath
+}
+
+// The C17 stand-in never creates a TunTcpConn. Omit just its case and the now-unused tcpip import,
+// retaining the wrappers and fallback for every socket the spike can actually see.
+func pageLegC17UpgradeSource(source string) (string, error) {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "http_upgrade.go", source, 0)
+	if err != nil {
+		return "", err
+	}
+	// Unlike the Tun stand-in, this file keeps every unrelated import, including side effects and dot imports.
+	var tcpip ast.Node
+	var matches []*ast.CaseClause
+	for _, decl := range file.Decls {
+		if group, ok := decl.(*ast.GenDecl); ok && group.Tok == token.IMPORT {
+			for _, spec := range group.Specs {
+				imp := spec.(*ast.ImportSpec)
+				path, err := strconv.Unquote(imp.Path.Value)
+				if err != nil {
+					return "", err
+				}
+				if path != "gvisor.dev/gvisor/pkg/tcpip" {
+					continue
+				}
+				if tcpip != nil || imp.Name != nil {
+					return "", errors.New("expected a single unaliased tcpip import")
+				}
+				tcpip = imp
+				if len(group.Specs) == 1 {
+					tcpip = group
+				}
+			}
+			continue
+		}
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "limitH1UpgradeBackoff" {
+			continue
+		}
+		ast.Inspect(fn, func(node ast.Node) bool {
+			switchStmt, ok := node.(*ast.TypeSwitchStmt)
+			if !ok {
+				return true
+			}
+			for _, branch := range switchStmt.Body.List {
+				clause := branch.(*ast.CaseClause)
+				if len(clause.List) != 1 {
+					continue
+				}
+				expr := clause.List[0]
+				if source[files.Position(expr.Pos()).Offset:files.Position(expr.End()).Offset] == "*TunTcpConn" {
+					matches = append(matches, clause)
+				}
+			}
+			return true
+		})
+	}
+	if len(matches) != 1 {
+		return "", fmt.Errorf("expected one TunTcpConn case in limitH1UpgradeBackoff, found %d", len(matches))
+	}
+	if tcpip == nil {
+		return "", errors.New("missing gVisor tcpip import")
+	}
+	offset := func(pos token.Pos) int { return files.Position(pos).Offset }
+	trimmed := source[:offset(tcpip.Pos())] + source[offset(tcpip.End()):offset(matches[0].Pos())] + source[offset(matches[0].End()):]
+	formatted, err := format.Source([]byte(trimmed))
+	return string(formatted), err
+}
+
+func TestPageLegC17UpgradeSource(t *testing.T) {
+	const fixture = `package connect
+import "gvisor.dev/gvisor/pkg/tcpip"
+func limitH1UpgradeBackoff(conn any) {
+	switch conn.(type) {
+	case *TunTcpConn:
+		var _ tcpip.TCPMaxRTOOption
+	case *Wrapper:
+		keep()
+	default:
+		fallback()
+	}
+}
+func unrelated() { keepOther() }
+`
+	got, err := pageLegC17UpgradeSource(fixture)
+	if err != nil || strings.Contains(got, "gvisor.dev") || strings.Contains(got, "TunTcpConn") ||
+		!strings.Contains(got, "case *Wrapper:") || !strings.Contains(got, "keep()") ||
+		!strings.Contains(got, "fallback()") || !strings.Contains(got, "keepOther()") {
+		t.Fatalf("the overlay changed more than the Tun socket case: %v\n%s", err, got)
+	}
+	const tcpip = `import "gvisor.dev/gvisor/pkg/tcpip"`
+	const group = `import (
+	_ "fixture/init"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	. "fixture/dot"
+	renamed "fixture/pkg"
+)`
+	got, err = pageLegC17UpgradeSource(strings.Replace(fixture, tcpip, group, 1))
+	if err != nil || strings.Contains(got, "gvisor.dev") || !strings.Contains(got, `_ "fixture/init"`) ||
+		!strings.Contains(got, `. "fixture/dot"`) || !strings.Contains(got, `renamed "fixture/pkg"`) {
+		t.Fatalf("the overlay changed an unrelated import: %v\n%s", err, got)
+	}
+	for _, changed := range []string{
+		strings.Replace(fixture, tcpip, "", 1),
+		strings.Replace(fixture, tcpip, tcpip+"\n"+tcpip, 1),
+		strings.Replace(fixture, tcpip, `import alias "gvisor.dev/gvisor/pkg/tcpip"`, 1),
+		strings.Replace(fixture, "limitH1UpgradeBackoff", "other", 1),
+		strings.Replace(fixture, "conn.(type)", "conn", 1),
+		strings.Replace(fixture, "*TunTcpConn", "*TunTcpConn, *Other", 1),
+		strings.Replace(fixture, "*Wrapper", "*TunTcpConn", 1),
+	} {
+		if _, err := pageLegC17UpgradeSource(changed); err == nil {
+			t.Fatal("accepted an unsupported import or Tun socket case")
+		}
+	}
 }
 
 // The C17 stand-in for connect's tun.go: the file's settings, up to the first line that needs gVisor's header package,
@@ -337,6 +456,8 @@ func CreateTunWithResolver(ctx context.Context, settings *TunSettings, dnsResolv
 func (self *Tun) Ipv6Enabled() bool { return false }
 
 func (self *Tun) DohCache() *DohCache { return nil }
+
+func (self *Tun) buildDohCache(*DnsResolverSettings, time.Duration) *DohCache { return nil }
 
 func (self *Tun) SetDnsResolverSettings(dnsResolverSettings *DnsResolverSettings, requestTimeout time.Duration) {}
 
