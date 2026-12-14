@@ -150,7 +150,7 @@ func defaultCheckSettings() *checkSettings {
 			sidecarPageSizeGate:       true,
 			iosExtensionLinksNoIndex:  true,
 		},
-		goVersion:                 "1.27.4",
+		goVersion:                 "1.27.5",
 		protocGenGoTool:           "google.golang.org/protobuf/cmd/protoc-gen-go",
 		normalizerOneXTextVersion: "v0.44.0",
 		allowedLicenses: []string{
