@@ -218,7 +218,7 @@ func TestIslandRecoveryDetachedCheckpointRejectsCircularAndHandedOffWriters(t *t
 		var signed bridge.Signed
 		const typ = bridge.SignedType_SIGNED_PROJECTION_HEADER
 		if proto.Unmarshal(witness.signedHeader, &signed) != nil ||
-			bridge.VerifySigned(&signed, bridge.SignedPurposeAuthority, typ, bridge.SignedKeyAlgEd25519, f.net.owner.publicKey()) != nil ||
+			bridge.VerifySigned(&signed, bridge.SignedPurposeAuthority, typ, bridge.SignedKeyAlgSigning, f.net.owner.publicKey()) != nil ||
 			!errors.Is(f.net.log.CheckBase(witness.signedHeader, witness.rows, timeMs), ErrConfigAuthority) {
 			t.Fatal("the fixture did not distinguish the original key's signature from its lost standing")
 		}
