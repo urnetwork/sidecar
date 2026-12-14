@@ -6,12 +6,14 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -625,6 +627,65 @@ func requestEnclaveHostKeySignature(stream io.ReadWriter, transcript []byte, max
 	signature := make([]byte, ed25519.SignatureSize)
 	if _, err := io.ReadFull(stream, signature); err != nil {
 		return nil, err
+	}
+	return signature, nil
+}
+
+// enclaveHostKeyClient implements crypto.Signer in the SSH server over the daemon's signing channel. It holds the
+// public key and a way to reach the channel, never the private key.
+type enclaveHostKeyClient struct {
+	dial         func(context.Context) (net.Conn, error)
+	public       ed25519.PublicKey
+	timeout      time.Duration
+	maxByteCount int
+}
+
+// newEnclaveHostKeyClient takes the channel's dial: the Linux daemon's private socket (NewEnclaveHostKeyClient).
+func newEnclaveHostKeyClient(dial func(context.Context) (net.Conn, error), public ed25519.PublicKey, settings *EnclaveDaemonSettings) (*enclaveHostKeyClient, error) {
+	if settings == nil {
+		settings = DefaultEnclaveDaemonSettings()
+	}
+	if dial == nil || len(public) != ed25519.PublicKeySize ||
+		settings.HostKeySocketTimeout <= 0 || settings.HostKeySignMaxByteCount <= 0 {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	return &enclaveHostKeyClient{
+		dial: dial, public: bytes.Clone(public), timeout: settings.HostKeySocketTimeout,
+		maxByteCount: settings.HostKeySignMaxByteCount,
+	}, nil
+}
+
+// Public returns the SSH public key, typed as ed25519.PublicKey: crypto.Signer's users switch on the key's type, and an
+// untyped []byte is no key to them (ssh.NewSignerFromSigner refuses it).
+func (self *enclaveHostKeyClient) Public() crypto.PublicKey {
+	return ed25519.PublicKey(bytes.Clone(self.public))
+}
+
+// Sign requests ordinary SSH Ed25519 signing of the supplied transcript.
+func (self *enclaveHostKeyClient) Sign(_ io.Reader, transcript []byte, opts crypto.SignerOpts) ([]byte, error) {
+	if opts == nil || opts.HashFunc() != crypto.Hash(0) {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	if edOpts, ok := opts.(*ed25519.Options); ok && edOpts.Context != "" {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), self.timeout)
+	defer cancel()
+	conn, err := self.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+	signature, err := requestEnclaveHostKeySignature(conn, transcript, self.maxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(self.public, transcript, signature) {
+		return nil, errors.New("enclave SSH signature does not match its public key")
 	}
 	return signature, nil
 }

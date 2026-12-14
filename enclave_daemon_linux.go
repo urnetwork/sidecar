@@ -4,12 +4,9 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"crypto"
 	"crypto/ed25519"
-	"errors"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -98,60 +95,13 @@ func handleEnclaveHostKey(ctx context.Context, conn *net.UnixConn, signer *Encla
 	_ = serveEnclaveHostKey(conn, signer, maxByteCount)
 }
 
-// enclaveHostKeyClient implements crypto.Signer in the SSH server using the daemon's channel.
-type enclaveHostKeyClient struct {
-	path         string
-	public       ed25519.PublicKey
-	timeout      time.Duration
-	maxByteCount int
-}
-
 // NewEnclaveHostKeyClient holds only the SSH public key and the path of the daemon's signing socket.
 func NewEnclaveHostKeyClient(path string, public ed25519.PublicKey, settings *EnclaveDaemonSettings) (crypto.Signer, error) {
-	if settings == nil {
-		settings = DefaultEnclaveDaemonSettings()
-	}
-	if !filepath.IsAbs(path) || len(public) != ed25519.PublicKeySize ||
-		settings.HostKeySocketTimeout <= 0 || settings.HostKeySignMaxByteCount <= 0 {
+	if !filepath.IsAbs(path) {
 		return nil, ErrEnclaveDaemonUnavailable
 	}
-	return &enclaveHostKeyClient{
-		path: path, public: bytes.Clone(public), timeout: settings.HostKeySocketTimeout,
-		maxByteCount: settings.HostKeySignMaxByteCount,
-	}, nil
-}
-
-// Public returns the SSH public key.
-func (self *enclaveHostKeyClient) Public() crypto.PublicKey {
-	return bytes.Clone(self.public)
-}
-
-// Sign requests ordinary SSH Ed25519 signing of the supplied transcript.
-func (self *enclaveHostKeyClient) Sign(_ io.Reader, transcript []byte, opts crypto.SignerOpts) ([]byte, error) {
-	if opts == nil || opts.HashFunc() != crypto.Hash(0) {
-		return nil, ErrEnclaveDaemonUnavailable
-	}
-	if edOpts, ok := opts.(*ed25519.Options); ok && edOpts.Context != "" {
-		return nil, ErrEnclaveDaemonUnavailable
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), self.timeout)
-	defer cancel()
-	dialer := net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "unix", self.path)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	deadline, _ := ctx.Deadline()
-	if err := conn.SetDeadline(deadline); err != nil {
-		return nil, err
-	}
-	signature, err := requestEnclaveHostKeySignature(conn, transcript, self.maxByteCount)
-	if err != nil {
-		return nil, err
-	}
-	if !ed25519.Verify(self.public, transcript, signature) {
-		return nil, errors.New("enclave SSH signature does not match its public key")
-	}
-	return signature, nil
+	return newEnclaveHostKeyClient(func(ctx context.Context) (net.Conn, error) {
+		dialer := net.Dialer{}
+		return dialer.DialContext(ctx, "unix", path)
+	}, public, settings)
 }
