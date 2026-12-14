@@ -26,7 +26,8 @@
 //	          the approval's id and that action id, so Lookup, from the spend's approval id and the stored action,
 //	          finds the version by its header's action_id, in the vault, erased since or not, and in the writer's
 //	          journal, and a retry after a crash writes no second one. The effect checks the history first and writes
-//	          nothing, not_done, where the approval no longer covers the program
+//	          nothing, not_done, where the approval no longer covers the program. New versions must also fit
+//	          the member's active schedule limit in a complete local catalog (program_schedule.go)
 //	changes   a changed manifest pauses the next run at its start (ProgramStandingChanged), and Rereview builds the
 //	          new kind 29 naming the new hash; widening a schedule is a new kind 29 whose lines say what widens
 //	          (ProgramStandingWidens), and narrowing it needs none
@@ -743,14 +744,18 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		if !ok {
 			return nil, self.logReadFailure(approvalId, ErrProgramVaultUnavailable)
 		}
-		versions, _, err := programScheduleVersions(ctx, record, vaultId)
+		catalog, err := programScheduleVersions(ctx, record, vaultId)
 		if err != nil {
 			return nil, self.logReadFailure(approvalId, err)
 		}
-		if found := programScheduleFind(versions, actionId); found != nil {
+		if found := programScheduleFind(catalog.versions, actionId); found != nil {
 			self.supportLog.Event(SupportLogCodeProgramsStandingScheduleFound, SupportLogFieldRequest(approvalId.Bytes()),
 				SupportLogFieldEntry(found.entryId.Bytes()))
 			return []*RecordEntryRef{{LogId: vaultId, EntryId: found.entryId}}, nil
+		}
+		if !catalog.complete {
+			// We cannot rule out an earlier use. Keep the outcome uncertain for recovery.
+			return nil, self.logReadFailure(approvalId, ErrProgramStandingHistoryUnproved)
 		}
 		start, err := self.check(ctx, store, approvalId, approval)
 		if err != nil {
@@ -761,6 +766,11 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			return nil, fmt.Errorf("%w: %s", ErrSidecarEffectNotDone, start.Reason)
 		}
 		schedule := &approval.Schedule
+		previous, err := catalog.admit(ctx, store, vaultId, schedule)
+		if err != nil {
+			self.supportLog.Event(SupportLogCodeProgramsStandingEffectHeld, SupportLogFieldRequest(approvalId.Bytes()))
+			return nil, err
+		}
 		body := &protocol.ProgramScheduleBody{
 			ScheduleId:        schedule.ScheduleId.Bytes(),
 			ProgramId:         schedule.ProgramId.Bytes(),
@@ -773,7 +783,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			ManifestSha256:    bytes.Clone(schedule.ManifestSha256[:]),
 			State:             programScheduleStateActive,
 		}
-		if previous := programScheduleNewest(versions, schedule.ScheduleId); previous != nil {
+		if previous != nil {
 			// the version it replaces, whose last run a restart must not fire again
 			body.Replaces = previous.entryId.Bytes()
 			body.LastRunId = bytes.Clone(previous.body.GetLastRunId())
@@ -783,7 +793,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		refs, err := record.writer.appendDraft(&RecordDraft{
 			Kind: RecordKindProgramSchedule, Source: RecordSourceApprover, NoSession: true, Body: body, LogId: &vaultId,
 			ActionId: bytes.Clone(actionId[:]),
-		}, nil, &vaultId)
+		}, &catalog.head, &vaultId)
 		if err != nil {
 			return nil, err
 		}
@@ -814,57 +824,14 @@ const programScheduleStateActive uint32 = 1
 type programScheduleVersion struct {
 	entryId Id
 	// nil where the version is erased or expired, or its body does not read: its header alone stands
-	body           *protocol.ProgramScheduleBody
-	writerId       Id
-	seq            uint64
-	pushTimeMillis int64
-	// still in the writer's journal, not yet pushed
-	pending  bool
+	body     *protocol.ProgramScheduleBody
+	leaf     [sha256.Size]byte
 	actionId []byte
 }
 
-// Every kind-59 version this device reads in the vault, its own unpushed ones included, and whether the vault's view
-// was complete: the journal captured before the sync, as the program store captures it, so a version pushed meanwhile
-// is in one or the other.
-func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId Id) ([]*programScheduleVersion, bool, error) {
-	pending, err := programSchedulePending(record, vaultId)
-	if err != nil {
-		return nil, false, err
-	}
-	reader := record.Reader()
-	if err := reader.Sync(ctx, vaultId); err != nil {
-		return nil, false, err
-	}
-	_, complete := reader.Streams(vaultId)
-	entries, _ := reader.EntriesOfKinds(vaultId, 0, RecordKindProgramSchedule)
-	versions := []*programScheduleVersion{}
-	for _, entry := range entries {
-		if entry.State == RecordEntryForked || entry.State == RecordEntryLost {
-			continue
-		}
-		header := entry.Header.Header
-		version := &programScheduleVersion{
-			entryId: entry.EntryId, writerId: recordIdOf(header.GetWriterSidecarId()), seq: header.GetSeq(),
-			pushTimeMillis: entry.PushTimeMillis, actionId: bytes.Clone(header.GetActionId()),
-		}
-		if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
-			body := &protocol.ProgramScheduleBody{}
-			if proto.Unmarshal(entry.Body, body) == nil {
-				version.body = body
-			}
-		}
-		versions = append(versions, version)
-	}
-	for _, version := range pending {
-		if !slices.ContainsFunc(versions, func(held *programScheduleVersion) bool { return held.entryId == version.entryId }) {
-			versions = append(versions, version)
-		}
-	}
-	return versions, complete, nil
-}
-
-// The writer's unpushed kind-59 versions in the vault, each verified as its own signed entry.
-func programSchedulePending(record *SidecarRecord, vaultId Id) ([]*programScheduleVersion, error) {
+// The writer's unpushed kind-59 versions in the vault and the verified journal links to
+// their captured head. A link of another kind can precede or follow a schedule entry.
+func programSchedulePending(record *SidecarRecord, vaultId Id, journal *programJournal) ([]*programScheduleVersion, error) {
 	writer := record.writer
 	if err := writer.load(); err != nil {
 		return nil, err
@@ -872,6 +839,11 @@ func programSchedulePending(record *SidecarRecord, vaultId Id) ([]*programSchedu
 	pending, err := func() ([]*RecordSealedEntry, error) {
 		writer.sealLock.RLock()
 		defer writer.sealLock.RUnlock()
+		head, err := writer.chain.Head(vaultId)
+		if err != nil {
+			return nil, err
+		}
+		journal.head = head
 		return writer.chain.Pending(vaultId)
 	}()
 	if err != nil {
@@ -888,15 +860,19 @@ func programSchedulePending(record *SidecarRecord, vaultId Id) ([]*programSchedu
 		if err != nil {
 			return nil, err
 		}
-		if header.Kind() != RecordKindProgramSchedule {
-			continue
-		}
 		if !bytes.Equal(header.Header.GetWriterSidecarId(), writer.sidecarId[:]) || !bytes.Equal(signed.GetSignerId(), writer.sidecarId[:]) {
 			return nil, fmt.Errorf("%w: journal entry %d names another writer", ErrRecordChainCorrupt, sealed.Seq)
 		}
 		if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
 			bridge.SignedKeyAlgSigning, writer.identityPublicKey); err != nil {
 			return nil, fmt.Errorf("%w: journal entry %d's signature", ErrRecordChainCorrupt, sealed.Seq)
+		}
+		journal.entries = append(journal.entries, programJournalEntry{
+			head:     RecordChainHead{Seq: sealed.Seq, Leaf: sealed.Leaf},
+			previous: [sha256.Size]byte(header.Header.GetPrevSha256()),
+		})
+		if header.Kind() != RecordKindProgramSchedule {
+			continue
 		}
 		opened, err := RecordOpen(header, sealed.SealedBody, sealed.Key, sealed.Salt)
 		if err != nil {
@@ -909,7 +885,7 @@ func programSchedulePending(record *SidecarRecord, vaultId Id) ([]*programSchedu
 			return nil, fmt.Errorf("%w: a schedule journal entry's body", ErrRecordChainCorrupt)
 		}
 		versions = append(versions, &programScheduleVersion{
-			entryId: sealed.EntryId, body: body, writerId: writer.sidecarId, seq: sealed.Seq, pending: true,
+			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf,
 			actionId: bytes.Clone(header.Header.GetActionId()),
 		})
 	}
@@ -924,36 +900,6 @@ func programScheduleFind(versions []*programScheduleVersion, actionId [sha256.Si
 		}
 	}
 	return nil
-}
-
-// The newest readable version of scheduleId, the one a new version replaces: an unpushed one of this writer's, then
-// the latest signed push, then the higher writer id and sequence. Nil for none.
-func programScheduleNewest(versions []*programScheduleVersion, scheduleId Id) *programScheduleVersion {
-	var newest *programScheduleVersion
-	for _, version := range versions {
-		if version.body == nil || !bytes.Equal(version.body.GetScheduleId(), scheduleId[:]) {
-			continue
-		}
-		switch {
-		case newest == nil:
-			newest = version
-		case version.pending != newest.pending:
-			if version.pending {
-				newest = version
-			}
-		case version.pushTimeMillis != newest.pushTimeMillis:
-			if newest.pushTimeMillis < version.pushTimeMillis {
-				newest = version
-			}
-		case version.writerId != newest.writerId:
-			if newest.writerId.Cmp(version.writerId) < 0 {
-				newest = version
-			}
-		case newest.seq < version.seq:
-			newest = version
-		}
-	}
-	return newest
 }
 
 // Kind 29's Lookup (§16.6's spend step 5), from the stored action, its effect key and the spend on ctx alone: done with
@@ -992,14 +938,14 @@ func (self *ProgramStanding) lookup(ctx context.Context, canonical []byte, effec
 	if !ok {
 		return nil, ErrProgramVaultUnavailable
 	}
-	versions, complete, err := programScheduleVersions(ctx, record, vaultId)
+	catalog, err := programScheduleVersions(ctx, record, vaultId)
 	if err != nil {
 		return nil, err
 	}
-	if found := programScheduleFind(versions, actionId); found != nil {
+	if found := programScheduleFind(catalog.versions, actionId); found != nil {
 		return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: found.entryId.Bytes()}, nil
 	}
-	if !complete {
+	if !catalog.complete {
 		return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
 	}
 	return &SidecarOutcome{State: ApprovalOutcomeNotDone}, nil
