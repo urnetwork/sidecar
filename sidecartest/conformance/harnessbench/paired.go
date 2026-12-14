@@ -8,12 +8,6 @@ import (
 	"math/bits"
 )
 
-const (
-	pairedInitialRounds      = 3
-	pairedMaximumRounds      = 6
-	pairedMinimumScorePoints = -3
-)
-
 // The lean-minus-guided difference and the 90% percentile endpoints share the denominator of tasks times
 // paired rounds. The interval describes one completed look.
 type PairedInterval struct {
@@ -110,6 +104,11 @@ type pairedRound struct {
 // comparison and an error. A later round requires a threshold-spanning interval at the previous look.
 // The caller authenticates the independently pinned provenance and trial evidence before scoring.
 func ComparePaired(expected Provenance, rounds []Round) (PairedComparison, error) {
+	return defaultScoreSettings().comparePaired(expected, rounds)
+}
+
+// Uses one scoring contract for coverage, task limits, each stopping decision and the final report.
+func (self scoreSettings) comparePaired(expected Provenance, rounds []Round) (PairedComparison, error) {
 	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) {
 		return PairedComparison{}, fmt.Errorf("harness paired bench: expected Harness, model and fixture pins are required")
 	}
@@ -120,16 +119,15 @@ func ComparePaired(expected Provenance, rounds []Round) (PairedComparison, error
 	if len(tasks) == 0 {
 		return PairedComparison{}, fmt.Errorf("harness paired bench: unknown milestone %q", expected.Milestone)
 	}
-	pairs, err := orderPairedRounds(expected, rounds)
+	pairs, err := self.orderPairedRounds(expected, rounds)
 	if err != nil {
 		return PairedComparison{}, err
 	}
 
-	settings := defaultScoreSettings()
 	expectedTasks := make(map[string]expectedTask, len(tasks))
 	taskIndexes := make(map[string]int, len(tasks))
 	for index, task := range tasks {
-		limit := settings.runLimit(task.size, expected.Billing)
+		limit := self.runLimit(task.size, expected.Billing)
 		if limit == (RunLimit{}) {
 			return PairedComparison{}, fmt.Errorf("harness paired bench: task %s has no limit for billing %q", task.id, expected.Billing)
 		}
@@ -163,33 +161,33 @@ func ComparePaired(expected Provenance, rounds []Round) (PairedComparison, error
 					taskIndex := taskIndexes[task.TaskId]
 					differences[taskIndex] += difference
 					passes[taskIndex].total++
-					if round.Number <= pairedInitialRounds {
+					if round.Number <= self.RoundCount {
 						passes[taskIndex].firstThree++
 					}
 				}
 			}
 		}
 		roundCount := index + 1
-		if roundCount < pairedInitialRounds {
+		if roundCount < self.RoundCount {
 			continue
 		}
-		comparison = comparePairedLook(expected.Billing, roundCount, differences, guided, lean)
+		comparison = self.comparePairedLook(expected.Billing, roundCount, differences, guided, lean)
 		if comparison.nextRound == 0 && roundCount < len(pairs) {
 			return PairedComparison{}, fmt.Errorf("harness paired bench: comparison already stopped after round %d", roundCount)
 		}
 	}
 	comparison.provenance = expected
-	comparison.guidedReport = summarizePairedArm(tasks, guidedPasses, comparison.roundCount)
-	comparison.leanReport = summarizePairedArm(tasks, leanPasses, comparison.roundCount)
+	comparison.guidedReport = self.summarizePairedArm(tasks, guidedPasses, comparison.roundCount)
+	comparison.leanReport = self.summarizePairedArm(tasks, leanPasses, comparison.roundCount)
 	return comparison, nil
 }
 
 // Summarizes a validated look in the pinned task order and size tiers.
-func summarizePairedArm(tasks []taskDefinition, passes []pairedTaskPasses, roundCount int) PairedArmReport {
+func (self scoreSettings) summarizePairedArm(tasks []taskDefinition, passes []pairedTaskPasses, roundCount int) PairedArmReport {
 	pass3 := PairedPassCount{Total: len(tasks)}
 	bySize := make(map[taskSize]PairedPassCount, 3)
 	for index, task := range tasks {
-		if passes[index].firstThree == pairedInitialRounds {
+		if passes[index].firstThree == self.RoundCount {
 			pass3.Passed++
 		}
 		count := bySize[task.size]
@@ -206,9 +204,9 @@ func summarizePairedArm(tasks []taskDefinition, passes []pairedTaskPasses, round
 }
 
 // Groups complete pairs by round number before the chronological walk.
-func orderPairedRounds(expected Provenance, rounds []Round) ([]pairedRound, error) {
-	if len(rounds)%2 != 0 || len(rounds) < 2*pairedInitialRounds || 2*pairedMaximumRounds < len(rounds) {
-		return nil, fmt.Errorf("harness paired bench: got %d mode rounds, need three to six complete pairs", len(rounds))
+func (self scoreSettings) orderPairedRounds(expected Provenance, rounds []Round) ([]pairedRound, error) {
+	if len(rounds)%2 != 0 || len(rounds) < 2*self.RoundCount || 2*self.MaxPairedRoundCount < len(rounds) {
+		return nil, fmt.Errorf("harness paired bench: got %d mode rounds, need %d to %d complete pairs", len(rounds), self.RoundCount, self.MaxPairedRoundCount)
 	}
 	pairs := make([]pairedRound, len(rounds)/2)
 	for index := range rounds {
@@ -239,8 +237,8 @@ func orderPairedRounds(expected Provenance, rounds []Round) ([]pairedRound, erro
 }
 
 // Applies the stop rule to one prefix. A lower endpoint exactly at the margin is still undecided.
-func comparePairedLook(billing Billing, roundCount int, differences []int, guided Score, lean Score) PairedComparison {
-	interval := pairedBootstrapInterval(differences, roundCount)
+func (self scoreSettings) comparePairedLook(billing Billing, roundCount int, differences []int, guided Score, lean Score) PairedComparison {
+	interval := self.pairedBootstrapInterval(differences, roundCount)
 	if !guided.ChargeMeasured {
 		guided.TotalChargeNanoUsd = 0
 	}
@@ -255,11 +253,11 @@ func comparePairedLook(billing Billing, roundCount int, differences []int, guide
 		comparableCost: billing == BillingMetered && guided.ChargeMeasured && lean.ChargeMeasured &&
 			guided.PassedRunCount > 0 && lean.PassedRunCount > 0,
 	}
-	threshold := pairedMinimumScorePoints * interval.Denominator
+	threshold := self.MinPairedScorePercentagePoints * interval.Denominator
 	switch {
 	case 100*interval.Lower > threshold:
 		comparison.leanEligible = comparison.comparableCost && pairedCostPerSolvedLess(lean, guided)
-	case 100*interval.Upper >= threshold && roundCount < pairedMaximumRounds:
+	case 100*interval.Upper >= threshold && roundCount < self.MaxPairedRoundCount:
 		comparison.nextRound = roundCount + 1
 	}
 	return comparison
@@ -272,8 +270,8 @@ func pairedCostPerSolvedLess(lean Score, guided Score) bool {
 	return leanHigh < guidedHigh || (leanHigh == guidedHigh && leanLow < guidedLow)
 }
 
-// Computes the central 90 percent inverse-CDF interval from the exact bootstrap masses.
-func pairedBootstrapInterval(differences []int, roundCount int) PairedInterval {
+// Computes the central inverse-CDF interval from the exact bootstrap masses.
+func (self scoreSettings) pairedBootstrapInterval(differences []int, roundCount int) PairedInterval {
 	denominator := len(differences) * roundCount
 	interval := PairedInterval{Denominator: denominator}
 	for _, difference := range differences {
@@ -282,17 +280,19 @@ func pairedBootstrapInterval(differences []int, roundCount int) PairedInterval {
 
 	masses := pairedBootstrapMasses(differences, roundCount)
 	taskCount := big.NewInt(int64(len(differences)))
-	var total, upperCutoff big.Int
+	var total, lowerCutoff, upperCutoff big.Int
 	total.Exp(taskCount, taskCount, nil)
-	upperCutoff.Mul(&total, big.NewInt(19))
-	twenty := big.NewInt(20)
+	// Splitting the two tails equally gives endpoints (100 ± confidence) / 200.
+	lowerCutoff.Mul(&total, big.NewInt(int64(100-self.PairedConfidencePercent)))
+	upperCutoff.Mul(&total, big.NewInt(int64(100+self.PairedConfidencePercent)))
+	scale := big.NewInt(200)
 	var cumulative, scaledCumulative big.Int
 	lowerFound := false
 	for index := range masses {
 		cumulative.Add(&cumulative, &masses[index])
-		scaledCumulative.Mul(&cumulative, twenty)
+		scaledCumulative.Mul(&cumulative, scale)
 		sum := index - denominator
-		if !lowerFound && scaledCumulative.Cmp(&total) >= 0 {
+		if !lowerFound && scaledCumulative.Cmp(&lowerCutoff) >= 0 {
 			interval.Lower = sum
 			lowerFound = true
 		}

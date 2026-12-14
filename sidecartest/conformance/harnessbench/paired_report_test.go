@@ -197,7 +197,7 @@ func TestComparePairedReportRefusesInvalidEvidence(t *testing.T) {
 		rounds []Round
 		detail string
 	}{
-		{name: "missing arm", rounds: missing, detail: "three to six complete pairs"},
+		{name: "missing arm", rounds: missing, detail: "3 to 6 complete pairs"},
 		{name: "stale fixture", rounds: stale, detail: "provenance differs"},
 		{name: "past terminal look", rounds: overextended, detail: "already stopped after round 4"},
 		{name: "missing record verdict", rounds: malformed, detail: "unknown record verdict"},

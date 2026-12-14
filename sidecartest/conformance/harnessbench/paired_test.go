@@ -21,7 +21,7 @@ func TestPairedBootstrapCounts(t *testing.T) {
 			t.Errorf("mass at %d = %s, want %d", sum, &masses[index], want[sum])
 		}
 	}
-	if interval := pairedBootstrapInterval(differences, 3); interval != (PairedInterval{Lower: -2, Upper: 2, Denominator: 6}) {
+	if interval := defaultScoreSettings().pairedBootstrapInterval(differences, 3); interval != (PairedInterval{Lower: -2, Upper: 2, Denominator: 6}) {
 		t.Errorf("two-task interval = %+v", interval)
 	}
 
@@ -40,6 +40,36 @@ func TestPairedBootstrapCounts(t *testing.T) {
 	wantTotal.Exp(big.NewInt(50), big.NewInt(50), nil)
 	if total.Cmp(&wantTotal) != 0 {
 		t.Errorf("full task set mass = %s, want %s", &total, &wantTotal)
+	}
+}
+
+// Each comparison uses its own limits. A test's narrower interval and earlier stop cannot change the public rule.
+func TestPairedScoreSettings(t *testing.T) {
+	expected := testProvenance(MilestoneM11, BillingMetered)
+	rounds := testRounds(expected, 300, 100)
+	for _, index := range []int{1, 3, 5} {
+		rounds[index].Tasks[0].Checker = CheckerFail
+	}
+	settings := defaultScoreSettings()
+	settings.MaxPairedRoundCount = settings.RoundCount
+	stopped, err := settings.comparePaired(expected, rounds)
+	if err != nil || stopped.NextRound() != 0 || stopped.Mode() != ModeGuided {
+		t.Fatalf("stop after the initial pairs: %+v, %v", stopped, err)
+	}
+	if _, err := settings.comparePaired(expected, testExtendedPairedRounds(expected, 300, 100, 4)); err == nil || !strings.Contains(err.Error(), "3 to 3 complete pairs") {
+		t.Fatalf("unexpected extension: %v", err)
+	}
+	settings.MinPairedScorePercentagePoints = -10
+	eligible, err := settings.comparePaired(expected, rounds)
+	if err != nil || eligible.Mode() != ModeLean {
+		t.Fatalf("lower margin: %+v, %v", eligible, err)
+	}
+	settings.PairedConfidencePercent = 40
+	if interval := settings.pairedBootstrapInterval([]int{-1, 1}, 3); interval != (PairedInterval{Denominator: 6}) {
+		t.Errorf("central interval should contain only the two canceling draws: %+v", interval)
+	}
+	if comparison := mustComparePaired(t, expected, rounds); comparison.NextRound() != 4 || comparison.Mode() != ModeGuided {
+		t.Fatalf("public rule changed: %+v", comparison)
 	}
 }
 
