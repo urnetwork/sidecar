@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -21,8 +22,30 @@ import (
 var ErrProgramRunUnavailable = errors.New("program association unavailable for this run")
 
 // Reads the optional program id on a checked local native root in the member's own vault.
+// A local continuation or fork can inherit from one directly rooted run through a checked signed node.
 // The id identifies the association alone. A legacy or gateway hook root can have no association.
 func (self *ProgramStore) ProgramOfRun(ctx context.Context, runId Id) (*Id, error) {
+	binding, err := self.programRunBinding(ctx, runId)
+	if err != nil || binding == nil {
+		return nil, err
+	}
+	id := binding.programId
+	return &id, nil
+}
+
+// Only the checked association, including which agent and which kind of root
+// supplied it. A child's link is not the system root of a fresh prompt.
+// Neither shape proves who started the run or whether a turn was dispatched.
+type programRunBinding struct {
+	programId Id
+	agentId   Id
+	rootType  SessionNodeType
+	rootEntry Id
+	rootLeaf  [sha256.Size]byte
+}
+
+// Takes the binding from one verified view, without retaining a body or reader-owned storage.
+func (self *ProgramStore) programRunBinding(ctx context.Context, runId Id) (*programRunBinding, error) {
 	if runId == (Id{}) {
 		return nil, ErrSessionRunUnknown
 	}
@@ -50,7 +73,7 @@ func (self *ProgramStore) ProgramOfRun(ctx context.Context, runId Id) (*Id, erro
 	var leaf [sha256.Size]byte
 	var state RecordEntryState
 	var source RecordSource
-	if err := self.viewProgramRun(ctx, vaultId, runId, func(root *RecordReadEntry, _ []*RecordReadEntry) error {
+	if err := self.viewProgramRun(ctx, vaultId, runId, func(_ *recordReadLog, root *RecordReadEntry, _ []*RecordReadEntry) error {
 		leaf, state = root.Leaf, root.State
 		source = RecordSource(root.Header.Header.GetSource())
 		if root.Flagged {
@@ -77,11 +100,11 @@ func (self *ProgramStore) ProgramOfRun(ctx context.Context, runId Id) (*Id, erro
 		}
 	}
 
-	var programId *Id
+	var binding *programRunBinding
 	deferred := map[[sha256.Size]byte]bool{}
-	if err := self.viewProgramRun(ctx, vaultId, runId, func(root *RecordReadEntry, entries []*RecordReadEntry) error {
+	if err := self.viewProgramRun(ctx, vaultId, runId, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
 		var err error
-		programId, err = programRunRootId(runId, leaf, root, entries, deferred)
+		binding, err = checkedProgramRun(ctx, log, runId, leaf, root, entries, deferred)
 		return err
 	}); err != nil {
 		return nil, err
@@ -90,17 +113,17 @@ func (self *ProgramStore) ProgramOfRun(ctx context.Context, runId Id) (*Id, erro
 		return nil, err
 	}
 	if len(deferred) == 0 {
-		return programId, nil
+		return binding, nil
 	}
-	// Another entry of this same run might be a competing root. Its parent is in its body.
+	// Read the remaining nodes of this run and, for a local continuation, its signed source run.
 	if _, err := reader.FetchBodies(ctx, vaultId, func(entry *RecordReadEntry) bool {
 		return deferred[entry.Leaf]
 	}); err != nil {
 		return nil, err
 	}
-	if err := self.viewProgramRun(ctx, vaultId, runId, func(root *RecordReadEntry, entries []*RecordReadEntry) error {
+	if err := self.viewProgramRun(ctx, vaultId, runId, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
 		var err error
-		programId, err = programRunRootId(runId, leaf, root, entries, nil)
+		binding, err = checkedProgramRun(ctx, log, runId, leaf, root, entries, nil)
 		return err
 	}); err != nil {
 		return nil, err
@@ -108,12 +131,12 @@ func (self *ProgramStore) ProgramOfRun(ctx context.Context, runId Id) (*Id, erro
 	if err := checkVault(); err != nil {
 		return nil, err
 	}
-	return programId, nil
+	return binding, nil
 }
 
 // Views the first entry and the other session entries of this locally written run under the reader's locks.
 func (self *ProgramStore) viewProgramRun(ctx context.Context, vaultId Id, runId Id,
-	view func(root *RecordReadEntry, entries []*RecordReadEntry) error) error {
+	view func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error) error {
 	result := ErrProgramRunUnavailable
 	writer := self.record.writer.sidecarId
 	if err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
@@ -128,29 +151,8 @@ func (self *ProgramStore) viewProgramRun(ctx context.Context, vaultId Id, runId 
 		if head.Seq == 0 || head.Seq != chain.highest() || log.pins.writerHeads[writer] != head {
 			return
 		}
-		var root *RecordReadEntry
-		var entries []*RecordReadEntry
-		for _, entry := range log.ordered {
-			kind := entry.Kind()
-			if (kind != RecordKindSessionEntry && kind != RecordKindModelCall) || !sessionEntryOfRun(entry, runId) {
-				continue
-			}
-			header := entry.Header.Header
-			if !bytes.Equal(header.GetWriterSidecarId(), writer[:]) ||
-				chain.seqLeafs[header.GetSeq()] != entry.Leaf || entry.State == RecordEntryForked {
-				return
-			}
-			if kind == RecordKindSessionEntry {
-				if root == nil || header.GetSeq() < root.Header.Header.GetSeq() {
-					root = entry
-				}
-				entries = append(entries, entry)
-			}
-		}
-		if root != nil && slices.ContainsFunc(root.Copies, func(entryCopy *RecordEntryCopy) bool {
-			return entryCopy.StreamSidecarId == writer
-		}) {
-			result = view(root, entries)
+		if root, entries := localProgramRun(log, writer, runId); root != nil {
+			result = view(log, root, entries)
 		}
 	}); err != nil {
 		return err
@@ -161,32 +163,178 @@ func (self *ProgramStore) viewProgramRun(ctx context.Context, vaultId Id, runId 
 	return result
 }
 
-// Checks the held candidate and rules out other roots in the same run. deferred can collect bodies still needed.
-func programRunRootId(runId Id, leaf [sha256.Size]byte, root *RecordReadEntry, entries []*RecordReadEntry,
-	deferred map[[sha256.Size]byte]bool) (*Id, error) {
-	if root.Leaf != leaf || root.Flagged || root.BodyInvalid ||
-		(root.State != RecordEntryLive && root.State != RecordEntryArchived) ||
+// Selects one run under the same reader lock and verified writer head as the requested root.
+func localProgramRun(log *recordReadLog, writer, runId Id) (*RecordReadEntry, []*RecordReadEntry) {
+	chain := log.writerChains[writer]
+	if chain == nil {
+		return nil, nil
+	}
+	var root *RecordReadEntry
+	var entries []*RecordReadEntry
+	for _, entry := range log.ordered {
+		kind := entry.Kind()
+		if (kind != RecordKindSessionEntry && kind != RecordKindModelCall) || !sessionEntryOfRun(entry, runId) {
+			continue
+		}
+		header := entry.Header.Header
+		if !bytes.Equal(header.GetWriterSidecarId(), writer[:]) ||
+			chain.seqLeafs[header.GetSeq()] != entry.Leaf || entry.State == RecordEntryForked {
+			return nil, nil
+		}
+		if kind == RecordKindSessionEntry {
+			if root == nil || header.GetSeq() < root.Header.Header.GetSeq() {
+				root = entry
+			}
+			entries = append(entries, entry)
+		}
+	}
+	if root == nil || !slices.ContainsFunc(root.Copies, func(entryCopy *RecordEntryCopy) bool {
+		return entryCopy.StreamSidecarId == writer
+	}) {
+		return nil, nil
+	}
+	return root, entries
+}
+
+// Reads a native root under the pinned writer head. A continued root still needs the selected parent's chain.
+func programRootBody(runId Id, root *RecordReadEntry) (*protocol.SessionEntryBody, error) {
+	if root.Flagged || root.BodyInvalid || (root.State != RecordEntryLive && root.State != RecordEntryArchived) ||
 		RecordSource(root.Header.Header.GetSource()) != RecordSourceObserved {
 		return nil, ErrProgramRunUnavailable
 	}
 	body := &protocol.SessionEntryBody{}
-	if proto.Unmarshal(root.Body, body) != nil ||
-		len(body.GetParentNodeId()) != 0 || len(body.GetParentRunId()) != 0 || len(body.GetSameAs()) != 0 ||
-		SessionNodeCheck(body, nil) != nil || recordIdOf(body.GetNodeId()) == (Id{}) || !nativeProgramRunRoot(runId, body) {
+	if proto.Unmarshal(root.Body, body) != nil || len(body.GetSameAs()) != 0 ||
+		recordIdOf(body.GetNodeId()) == (Id{}) || !nativeProgramRunRoot(runId, body) {
 		return nil, ErrProgramRunUnavailable
 	}
-	var programId *Id
+	return body, nil
+}
+
+// Checks the held candidate and rules out other roots. Both runs are read from this one locked, verified view.
+func checkedProgramRun(ctx context.Context, log *recordReadLog, runId Id, leaf [sha256.Size]byte, root *RecordReadEntry,
+	entries []*RecordReadEntry, deferred map[[sha256.Size]byte]bool) (*programRunBinding, error) {
+	if root.Leaf != leaf {
+		return nil, ErrProgramRunUnavailable
+	}
+	body, err := programRootBody(runId, root)
+	if err != nil {
+		return nil, err
+	}
+	var parent *SessionNodeCheckArgs
+	if len(body.GetParentRunId()) != 0 {
+		parent, err = programContinuationParent(ctx, log, runId, root, body, entries, deferred)
+		if err != nil {
+			return nil, err
+		}
+		if parent == nil {
+			// The reader will repeat both proofs after fetching the pending bodies.
+			return nil, nil
+		}
+	}
+	if SessionNodeCheck(body, parent) != nil {
+		return nil, ErrProgramRunUnavailable
+	}
+	return checkedProgramEntries(ctx, root, body, entries, deferred, nil)
+}
+
+// One local continuation from a directly rooted source. A missing source, another writer, or a further
+// cross-run link needs a separate proof. A caller's raw parent ids alone never supply the chain.
+func programContinuationParent(ctx context.Context, log *recordReadLog, runId Id, root *RecordReadEntry,
+	body *protocol.SessionEntryBody, continued []*RecordReadEntry, deferred map[[sha256.Size]byte]bool) (*SessionNodeCheckArgs, error) {
+	sourceId, nodeId := recordIdOf(body.GetParentRunId()), recordIdOf(body.GetParentNodeId())
+	if sourceId == (Id{}) || sourceId == runId || nodeId == (Id{}) || recordIdOf(body.GetProgramId()) == (Id{}) ||
+		SessionNodeCheck(body, &SessionNodeCheckArgs{ParentUnread: true}) != nil {
+		return nil, ErrProgramRunUnavailable
+	}
+	writer := recordIdOf(root.Header.Header.GetWriterSidecarId())
+	source, entries := localProgramRun(log, writer, sourceId)
+	if source == nil || source.Header.Header.GetSeq() >= root.Header.Header.GetSeq() {
+		return nil, ErrProgramRunUnavailable
+	}
+	// Check ownership before selecting any deferred bodies. Collect the two runs together so no
+	// partial result or reader-owned byte slice is kept across an unlock.
+	if source.Flagged {
+		return nil, ErrProgramRunUnavailable
+	}
+	for _, run := range [][]*RecordReadEntry{continued, entries} {
+		agent := run[0].Header.Header.GetAgentId()
+		if recordIdOf(agent) == (Id{}) {
+			return nil, ErrProgramRunUnavailable
+		}
+		for _, entry := range run {
+			header := entry.Header.Header
+			if RecordSource(header.GetSource()) != RecordSourceObserved ||
+				!bytes.Equal(header.GetAgentId(), agent) {
+				return nil, ErrProgramRunUnavailable
+			}
+			if entry.State == RecordEntryDeferred && deferred != nil {
+				deferred[entry.Leaf] = true
+			}
+		}
+	}
+	if len(deferred) != 0 {
+		return nil, nil
+	}
+	sourceBody, err := programRootBody(sourceId, source)
+	if err != nil || len(sourceBody.GetParentRunId()) != 0 || !bytes.Equal(sourceBody.GetProgramId(), body.GetProgramId()) ||
+		SessionNodeCheck(sourceBody, nil) != nil {
+		return nil, ErrProgramRunUnavailable
+	}
+	selected := &programSelectedNode{id: nodeId}
+	if _, err := checkedProgramEntries(ctx, source, sourceBody, entries, nil, selected); err != nil {
+		return nil, err
+	}
+	if selected.seq == 0 || selected.seq >= root.Header.Header.GetSeq() {
+		return nil, ErrProgramRunUnavailable
+	}
+	return &SessionNodeCheckArgs{ParentChainSha256: selected.chain}, nil
+}
+
+// Only a node that passed its full run's ancestry checks may supply a continuation's parent chain.
+type programSelectedNode struct {
+	id    Id
+	seq   uint64
+	chain []byte
+}
+
+func checkedProgramEntries(ctx context.Context, root *RecordReadEntry, body *protocol.SessionEntryBody, entries []*RecordReadEntry,
+	deferred map[[sha256.Size]byte]bool, selected *programSelectedNode) (*programRunBinding, error) {
+	var binding *programRunBinding
 	if program := body.GetProgramId(); len(program) != 0 {
 		id, err := IdFromBytes(program)
 		agentId, agentErr := IdFromBytes(root.Header.Header.GetAgentId())
 		if err != nil || id == (Id{}) || agentErr != nil || agentId == (Id{}) {
 			return nil, ErrProgramRunUnavailable
 		}
-		programId = &id
+		binding = &programRunBinding{
+			programId: id, agentId: agentId, rootType: SessionNodeType(body.GetType()),
+			rootEntry: root.EntryId, rootLeaf: root.Leaf,
+		}
+	}
+	var nodes map[Id]*protocol.SessionEntryBody
+	if binding != nil {
+		// A stream can deliver records out of order. The signed writer sequence
+		// puts a parent and any original item before nodes referring to them.
+		slices.SortFunc(entries, func(a, b *RecordReadEntry) int {
+			return cmp.Compare(a.Header.Header.GetSeq(), b.Header.Header.GetSeq())
+		})
+		nodes = map[Id]*protocol.SessionEntryBody{recordIdOf(body.GetNodeId()): programNodeHashes(body)}
+		if selected != nil && selected.id == recordIdOf(body.GetNodeId()) {
+			selected.seq, selected.chain = root.Header.Header.GetSeq(), body.GetChainSha256()
+		}
 	}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if entry == root {
 			continue
+		}
+		// A native agent owns its run. A launched child journals a different run,
+		// and a prompt from another agent still names the receiving agent here.
+		if binding != nil && (RecordSource(entry.Header.Header.GetSource()) != RecordSourceObserved ||
+			!bytes.Equal(entry.Header.Header.GetAgentId(), binding.agentId[:])) {
+			return nil, ErrProgramRunUnavailable
 		}
 		if deferred != nil && entry.State == RecordEntryDeferred {
 			deferred[entry.Leaf] = true
@@ -198,15 +346,58 @@ func programRunRootId(runId Id, leaf [sha256.Size]byte, root *RecordReadEntry, e
 			bytes.Equal(child.GetNodeId(), body.GetNodeId()) {
 			return nil, ErrProgramRunUnavailable
 		}
+		if binding == nil || len(deferred) != 0 {
+			// Legacy absence needs no ancestry proof. With missing bodies the
+			// caller repeats the whole check on the completed view.
+			continue
+		}
+		id := recordIdOf(child.GetNodeId())
+		parent := nodes[recordIdOf(child.GetParentNodeId())]
+		if (entry.State != RecordEntryLive && entry.State != RecordEntryArchived) ||
+			id == (Id{}) || nodes[id] != nil || parent == nil {
+			return nil, ErrProgramRunUnavailable
+		}
+		args := &SessionNodeCheckArgs{ParentChainSha256: parent.GetChainSha256()}
+		if same := child.GetSameAs(); len(same) != 0 {
+			args.SameAs = nodes[recordIdOf(same)]
+		}
+		if SessionNodeCheck(child, args) != nil {
+			return nil, ErrProgramRunUnavailable
+		}
+		nodes[id] = programNodeHashes(child)
+		if selected != nil && selected.id == id {
+			if entry.Flagged {
+				return nil, ErrProgramRunUnavailable
+			}
+			selected.seq, selected.chain = entry.Header.Header.GetSeq(), child.GetChainSha256()
+		}
 	}
-	return programId, nil
+	if len(deferred) != 0 {
+		return nil, nil
+	}
+	return binding, nil
+}
+
+// Keep just the commitments required by a later parent or same_as reference.
+func programNodeHashes(node *protocol.SessionEntryBody) *protocol.SessionEntryBody {
+	return &protocol.SessionEntryBody{
+		NodeId: node.GetNodeId(), ItemSha256: node.GetItemSha256(),
+		ChainSha256: node.GetChainSha256(), SameAs: node.GetSameAs(),
+	}
 }
 
 // Holds the signed root item to the system and local parent-link shapes written by the native Harness.
 func nativeProgramRunRoot(runId Id, body *protocol.SessionEntryBody) bool {
 	item := &HarnessPiEntry{}
-	if json.Unmarshal(body.GetItem(), item) != nil || !programPiEntryKey(item.Id()) ||
-		!bytes.Equal(bytes.TrimSpace(item.Field("parentId")), []byte("null")) || item.Timestamp().IsZero() {
+	if json.Unmarshal(body.GetItem(), item) != nil || !programPiEntryKey(item.Id()) || item.Timestamp().IsZero() {
+		return false
+	}
+	if len(body.GetParentRunId()) != 0 {
+		// harnessSessionRootEntry removes the Pi parent. The native body alone links the selected node.
+		if SessionNodeType(body.GetType()) != SessionNodeMessage || item.Field("parentId") != nil {
+			return false
+		}
+	} else if len(body.GetParentNodeId()) != 0 || !bytes.Equal(bytes.TrimSpace(item.Field("parentId")), []byte("null")) {
 		return false
 	}
 	if untrusted, _ := sessionHarnessEntryTrust(item); untrusted {
