@@ -5,7 +5,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"math"
@@ -69,7 +68,7 @@ func verifyIslandRecoveryDetachedCheckpoint(ctx context.Context, args *islandRec
 type islandRecoveryOriginalWriter struct {
 	sidecarId Id
 	memberId  Id
-	key       [ed25519.PublicKeySize]byte
+	key       [bridge.SigningPublicKeySize]byte
 }
 
 func islandRecoveryOriginalWriterAtGenesis(state *ConfigState, memberId Id, known *islandRecoveryTrustedCheckpoint,
@@ -80,7 +79,7 @@ func islandRecoveryOriginalWriterAtGenesis(state *ConfigState, memberId Id, know
 	genesis := state.genesis
 	sidecarId, err := IdFromBytes(genesis.GetOwnerSidecarId())
 	key := genesis.GetOwnerIdentityPublicKey()
-	if err != nil || sidecarId == (Id{}) || len(key) != ed25519.PublicKeySize ||
+	if err != nil || sidecarId == (Id{}) || len(key) != bridge.SigningPublicKeySize ||
 		!bytes.Equal(genesis.GetOwnerMemberId(), memberId.Bytes()) || !state.IsConfigWriter(sidecarId) {
 		return nil, ErrIslandRecoveryDetachedWriter
 	}
@@ -90,7 +89,7 @@ func islandRecoveryOriginalWriterAtGenesis(state *ConfigState, memberId Id, know
 			return nil, ErrIslandRecoveryDetachedConflict
 		}
 	}
-	return &islandRecoveryOriginalWriter{sidecarId: sidecarId, memberId: memberId, key: [ed25519.PublicKeySize]byte(key)}, nil
+	return &islandRecoveryOriginalWriter{sidecarId: sidecarId, memberId: memberId, key: [bridge.SigningPublicKeySize]byte(key)}, nil
 }
 
 func (self *islandRecoveryOriginalWriter) eligible(state *ConfigState) bool {
@@ -131,7 +130,7 @@ func (self *islandRecoveryOriginalWriter) verifyAtTip(state *ConfigState, detach
 		return ErrIslandRecoveryDetachedWriter
 	}
 	const typ = bridge.SignedType_SIGNED_PROJECTION_HEADER
-	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, typ, bridge.SignedKeyAlgEd25519, self.key[:]); err != nil {
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, typ, bridge.SignedKeyAlgSigning, self.key[:]); err != nil {
 		return ErrIslandRecoveryDetachedWitness
 	}
 	if !bytes.Equal(header.GetNetworkId(), entry.GetNetworkId()) || header.GetVersion() != entry.GetN() ||
