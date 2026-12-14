@@ -6,7 +6,7 @@
 //	before    after ur login the device holds an unadmitted client of its member M, the user its token names. It
 //	          reads the log (its ConfigClient follows, as every device's does), fetches M's recovery wraps under
 //	          recovery:<member_id> (KEYS-M2-24's FetchRecoveryWraps, which keeps them and opens none yet), and signs
-//	          one statement by the code's Ed25519 key: a plain SidecarAdmit of itself, or an AuthorityProposal of it,
+//	          one statement by the code's signing key: a plain SidecarAdmit of itself, or an AuthorityProposal of it,
 //	          whichever the verified state takes now, by the log's own judge (SidecarStatementJudge), never a table
 //	          kept here (C-01): plain outside the AdminSet with self_admit on; a proposal with it off, inside the
 //	          AdminSet and in a personal network. A member whose binding a cascade voided has none (QD-1034), so
@@ -27,7 +27,7 @@
 //	          The config head the newest verified base names, read under that key and the
 //	          ladder below it, must hold the genesis the verified log starts from and records chaining from it to the
 //	          entries the log holds (CheckConfigBase's anchor, DESIGN-DETAILS 5.2.4's StartAtBase), and M's binding of
-//	          this code on that chain must carry a genesis_sig that verifies, under the Ed25519 key the code derives,
+//	          this code on that chain must carry a genesis_sig that verifies, under the signing key the code derives,
 //	          over this network and SHA-256 of that genesis. A C_g match alone proves nothing, since gkm sees every C_g
 //	          and a forged log can admit any real rotator; genesis_sig is the one input only the code makes. A failed
 //	          check raises head_alarm (fork, with that base's AuthPin), keeps the record stopped, and the device acts
@@ -212,7 +212,7 @@ type SidecarRecoveryLogView interface {
 type sidecarRecoveryRecord struct {
 	Version  int `json:"version"`
 	MemberId Id  `json:"member_id"`
-	// SHA-256 of the code's Ed25519 public key: MemberRow.recovery_key_sha256's form.
+	// The code's signing key's hash (§6.9): MemberRow.recovery_key_sha256's form.
 	KeySha256   []byte               `json:"key_sha256"`
 	StatementId []byte               `json:"statement_id"`
 	Proposal    bool                 `json:"proposal,omitempty"`
@@ -450,7 +450,7 @@ func (self *Sidecar) recoveryStatement(identity *SidecarIdentity, memberId Id, k
 		NetworkId:         identity.NetworkId.Bytes(),
 		SidecarId:         identity.SidecarId.Bytes(),
 		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
-		IdentityAlg:       configIdentityAlgEd25519,
+		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          memberId.Bytes(),
 	})
 	if err != nil {
@@ -608,7 +608,7 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 			keyAt:            keyAt,
 			networkId:        identity.NetworkId,
 			memberId:         record.MemberId,
-			ed25519PublicKey: keys.Ed25519PublicKey(),
+			signingPublicKey: keys.SigningPublicKey(),
 			xwingPublicKey:   keys.XwingPublicKey(),
 		})
 	}
@@ -775,8 +775,8 @@ type recoveryCodeAnchorArgs struct {
 	keyAt     func(generation uint64) *EvsRepoKey
 	networkId Id
 	memberId  Id
-	// the Ed25519 public key the code derives
-	ed25519PublicKey []byte
+	// the 1,984-byte signing public key the code derives
+	signingPublicKey []byte
 	xwingPublicKey   []byte
 }
 
@@ -826,13 +826,13 @@ func recoveryBindingOfRecord(kind uint32, body []byte, memberId Id, keySha256 []
 		if proto.Unmarshal(statementBytes, bind) != nil {
 			return 0, nil, false
 		}
-		boundMemberId, boundKeySha256 = bind.GetMemberId(), bind.GetEd25519PublicKeySha256()
+		boundMemberId, boundKeySha256 = bind.GetMemberId(), bind.GetSigningKeySha256()
 	case bridge.SignedType_SIGNED_RECOVERY_REBIND:
 		rebind := &protocol.RecoveryRebind{}
 		if proto.Unmarshal(statementBytes, rebind) != nil {
 			return 0, nil, false
 		}
-		boundMemberId, boundKeySha256 = rebind.GetMemberId(), rebind.GetEd25519PublicKeySha256()
+		boundMemberId, boundKeySha256 = rebind.GetMemberId(), rebind.GetSigningKeySha256()
 	default:
 		return 0, nil, false
 	}
@@ -843,7 +843,7 @@ func recoveryBindingOfRecord(kind uint32, body []byte, memberId Id, keySha256 []
 }
 
 // §7.9's recovery anchor, §5.6's genesis row steps 2 and 3, on the head the config group's key opened. nil when the
-// head is the verified log's and the code's binding on its chain carries a genesis_sig, under the code's Ed25519 key,
+// head is the verified log's and the code's binding on its chain carries a genesis_sig, under the code's signing key,
 // over this network and SHA-256 of the head's genesis; an error wrapping ErrGkmRecoveryAnchor when either fails, which
 // stops recovery for good; any other error when the check could not run.
 func checkRecoveryCodeAnchor(args *recoveryCodeAnchorArgs) error {
@@ -859,6 +859,10 @@ func checkRecoveryCodeAnchor(args *recoveryCodeAnchorArgs) error {
 	}
 	if args.head == nil {
 		return errors.New("recovery anchor: no config head was read")
+	}
+	if len(args.signingPublicKey) != bridge.SigningPublicKeySize {
+		// erased or malformed keys decide nothing about the network
+		return fmt.Errorf("recovery anchor: a signing key of %d bytes", len(args.signingPublicKey))
 	}
 	foldedThrough := log.Base.GetFoldedThrough()
 	if foldedThrough+1 < log.HeldFrom {
@@ -900,7 +904,7 @@ func checkRecoveryCodeAnchor(args *recoveryCodeAnchorArgs) error {
 	// 3 the code's binding on that chain, the newest record of it, and its genesis_sig over that genesis: the head's
 	// records through foldedThrough, which the check held its folds to, walked a fold at a time, each fold let go
 	// before the next (owner decision 815), then the log's tail
-	keySha256 := RecoveryKeySha256(args.ed25519PublicKey)
+	keySha256 := RecoveryKeySha256(args.signingPublicKey)
 	binding := log.Bindings[args.memberId]
 	member := &bridge.MemberRow{MemberId: args.memberId.Bytes(), RecoveryKeySha256: keySha256, Bindings: []*bridge.RecoveryBindingRow{binding}}
 	recovery := newConfigRecoveryWalk([]*bridge.MemberRow{member})
@@ -933,10 +937,10 @@ func checkRecoveryCodeAnchor(args *recoveryCodeAnchorArgs) error {
 	if len(args.xwingPublicKey) != 0 && !bytes.Equal(body.GetXwingPublicKey(), args.xwingPublicKey) {
 		return failed("the binding names another X-Wing public key", nil)
 	}
-	if !bytes.Equal(body.GetEd25519PublicKey(), args.ed25519PublicKey) {
-		return failed("the binding's body names another Ed25519 key", nil)
+	if !bytes.Equal(body.GetSigningPublicKey(), args.signingPublicKey) {
+		return failed("the binding's body names another signing key", nil)
 	}
-	if err := VerifyRecoveryGenesisSig(args.ed25519PublicKey, args.networkId, genesisSha256[:], body.GetGenesisSig()); err != nil {
+	if err := VerifyRecoveryGenesisSig(args.signingPublicKey, args.networkId, genesisSha256[:], body.GetGenesisSig()); err != nil {
 		return failed("the binding's genesis_sig does not sign this genesis", err)
 	}
 	return nil

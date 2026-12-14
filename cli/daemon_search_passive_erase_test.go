@@ -7,13 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/evsservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
@@ -208,11 +208,13 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	t.Cleanup(removeRecord)
 
 	awaitPassiveVault(t, ctx, "the Record component's live whole-vault lease", func(ctx context.Context) (bool, error) {
-		leases, err := evsservice.ReadLeases(ctx, net.Host().Redis, vault)
-		return slices.ContainsFunc(leases, func(lease *evsservice.EvsLease) bool {
-			return lease.SidecarId == readerIdentity.SidecarId && lease.ClientId == readerIdentity.ClientId &&
+		leases, err := engines.EvsLeases(ctx, vault)
+		held := false
+		for _, lease := range leases {
+			held = held || lease.SidecarId == readerIdentity.SidecarId && lease.ClientId == readerIdentity.ClientId &&
 				lease.EveryRef && len(lease.Prefix) == 0 && clock.Now().Before(lease.ExpiresAt)
-		}), err
+		}
+		return held, err
 	})
 	read := replica.Reader()
 	awaitLive := func(ref *sidecar.RecordEntryRef) {
@@ -271,7 +273,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		return versions[topic]
 	}
 	initialHint := topicVersion()
-	hintInterval := evsservice.DefaultEvsHintSettings().HintPerRepoInterval
+	hintInterval := engines.EvsHintPerRepoInterval()
 	clock.Advance(hintInterval)
 	control := file(controlText)
 	awaitLive(control)
@@ -358,7 +360,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 
 	eraseRef := sidecar.EvsErasureRefId(vault)
 	barriers := net.Barriers()
-	beforeHint := sidecartest.BarrierSite(evsservice.BarrierPushStep8Before, sidecar.EvsKeyId(vault)+":"+sidecar.EvsKeyId(eraseRef))
+	beforeHint := sidecartest.BarrierSite(enginenet.EvsPushStep8BeforeBarrier, sidecar.EvsKeyId(vault)+":"+sidecar.EvsKeyId(eraseRef))
 	beforeRecord := sidecartest.BarrierSite("record.erase.after", sidecar.EvsKeyId(vault))
 	for _, site := range []string{beforeHint, beforeRecord} {
 		if err := barriers.Arm(site, "", 0); err != nil {
@@ -476,12 +478,13 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	t.Log("verified the passive signed ERASE, old cursor expiry, and the surviving signed note")
 }
 
+// Checks until what holds, and fails the test at urTestTimeout if it never does. No timer paces the loop: each pass
+// reads the in-process state again and yields before the next, as awaitLinuxMdnsPacketsFor's passes do, so the state
+// ends the wait as soon as it holds, and the context's deadline fails a run that never gets there.
 func awaitPassiveVault(t *testing.T, parent context.Context, what string, check func(context.Context) (bool, error)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, urTestTimeout)
 	defer cancel()
-	tick := time.NewTicker(5 * time.Millisecond)
-	defer tick.Stop()
 	for {
 		ok, err := check(ctx)
 		if err != nil {
@@ -490,10 +493,9 @@ func awaitPassiveVault(t *testing.T, parent context.Context, what string, check 
 		if ok {
 			return
 		}
-		select {
-		case <-tick.C:
-		case <-ctx.Done():
-			t.Fatalf("waiting for %s: %v", what, ctx.Err())
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("waiting for %s: %v", what, err)
 		}
+		runtime.Gosched()
 	}
 }

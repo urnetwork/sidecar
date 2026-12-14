@@ -40,6 +40,22 @@ import (
 const configKnownCapabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) |
 	uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
 
+// Capability bit 4, persistent_disk: an enclave incarnation whose data disk outlives it (Enclave admissions, Indexers;
+// owner decisions 816, 817). Only an enclave admission carries it, bit 3's or one under tag:enclave-<id>, so it rides
+// the enclaves feature's hold (config_enclave.go); anywhere else it is refused.
+const configCapabilityPersistentDisk = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
+
+// Capability bit 5, paired: a Community island's admission of a member device it is paired with, for reach alone (§7.9's
+// pair row; D-TEAM-42, D-ACL-29). It needs no feature, so M2's readers hold its rules: the row is no member device
+// for leaves, keys, consent, signatures or k of n (configRowSigner, config_leaves.go, gkm_holders.go, acl_consent.go),
+// and acl_state.go classes it for reach rules alone.
+const configCapabilityPaired = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
+
+// Whether a row carries capability bit 5, paired.
+func configRowPaired(row *bridge.SidecarRow) bool {
+	return row.GetCapabilities()&configCapabilityPaired != 0
+}
+
 // Registers the admission and removal rules.
 func init() {
 	registerConfigStatementRule(configStatementRule{
@@ -321,6 +337,8 @@ func configApplyMemberRevoke(next *configStateBuilder, statement *configStatemen
 			revokedIds = append(revokedIds, sidecarId)
 		}
 	}
+	// and the member's agents' enclaves' incarnations, their devices too (DESIGN-COMPUTE §11.4)
+	revokedIds = append(revokedIds, configEnclaveIncarnationsOf(next.state, memberId)...)
 	slices.SortFunc(revokedIds, Id.Cmp)
 	for _, sidecarId := range revokedIds {
 		next.sidecarForWrite(sidecarId).RevokedAt = statement.n
@@ -348,22 +366,25 @@ func (self *configAdmission) targets() ConfigTargets {
 	return targets
 }
 
-// A SidecarAdmit's admission, refusing malformed ids, an admission naming both a member and tags or neither, and a
-// tag named twice.
+// A SidecarAdmit's admission, refusing malformed ids, an admission naming both a member and tags without capability
+// bit 3 or neither, and a tag named twice. With bit 3, an agents' enclave's incarnation names its sponsor beside its
+// tags (§11.4), a tagged admission whose memberId is that sponsor; the enclave rules judge its shape
+// (config_enclave.go).
 func configSidecarAdmission(admit *protocol.SidecarAdmit) (*configAdmission, error) {
 	sidecarId, err := IdFromBytes(admit.GetSidecarId())
 	if err != nil {
 		return nil, fmt.Errorf("%w: a sidecar_id of %d bytes", ErrConfigRule, len(admit.GetSidecarId()))
 	}
 	admission := &configAdmission{sidecarId: sidecarId, ephemeral: admit.GetEphemeral()}
-	switch {
-	case len(admit.GetMemberId()) != 0 && len(admit.GetTagIds()) != 0:
+	if len(admit.GetMemberId()) != 0 && len(admit.GetTagIds()) != 0 && !configAdmitEnclave(admit) {
 		return nil, fmt.Errorf("%w: an admission naming a member and tags", ErrConfigRule)
-	case len(admit.GetMemberId()) != 0:
+	}
+	if len(admit.GetMemberId()) != 0 {
 		if admission.memberId, err = IdFromBytes(admit.GetMemberId()); err != nil {
 			return nil, fmt.Errorf("%w: a member_id of %d bytes", ErrConfigRule, len(admit.GetMemberId()))
 		}
-	case len(admit.GetTagIds()) != 0:
+	}
+	if len(admit.GetTagIds()) != 0 {
 		admission.tagged = true
 		for _, tagBytes := range admit.GetTagIds() {
 			tagId, err := IdFromBytes(tagBytes)
@@ -372,7 +393,8 @@ func configSidecarAdmission(admit *protocol.SidecarAdmit) (*configAdmission, err
 			}
 			admission.tagIds = append(admission.tagIds, tagId)
 		}
-	default:
+	}
+	if len(admit.GetMemberId()) == 0 && !admission.tagged {
 		return nil, fmt.Errorf("%w: an admission naming neither a member nor tags", ErrConfigRule)
 	}
 	return admission, nil
@@ -467,7 +489,7 @@ func configSidecarAdmitTargets(state *ConfigState, statement *configStatement) C
 	return admission.targets()
 }
 
-// A SidecarAdmit: this network; a sidecar_id never admitted, the Genesis's included; an Ed25519 identity key; a
+// A SidecarAdmit: this network; a sidecar_id never admitted, the Genesis's included; a double identity key (§6.9); a
 // member of this state or tags; a not_after above the entry's time for a tagged or ephemeral admission and none for a
 // member device; only known capability bits; and its signers' row.
 func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) error {
@@ -479,14 +501,33 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	if err != nil {
 		return err
 	}
+	if prior := state.sidecars[admission.sidecarId]; prior != nil && (configRowPaired(prior) || admit.GetCapabilities()&configCapabilityPaired != 0) {
+		// a same-sidecar_id replacement, bit 5 to full at a join or full to bit 5 at a removal, and an unpaired
+		// revocation's lift by a later bit-5 admission: answered (QD-1570, QD-1561) but neither the rule nor
+		// SidecarRow's revoke reason is in the design yet, so every verifier refuses them alike, the closed direction;
+		// nothing files them before M5
+		return fmt.Errorf("%w: a sidecar_id admitted before: a paired admission's replacement or lift is held", ErrConfigRule)
+	}
 	if state.sidecars[admission.sidecarId] != nil || bytes.Equal(state.genesis.GetOwnerSidecarId(), admission.sidecarId.Bytes()) {
 		return fmt.Errorf("%w: a sidecar_id admitted before", ErrConfigRule)
 	}
-	if !configIdentityKeyValid(admit.GetIdentityPublicKey(), admit.GetIdentityAlg()) || admit.GetIdentityAlg() != configIdentityAlgEd25519 {
+	if !configIdentityKeyValid(admit.GetIdentityPublicKey()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
 		return fmt.Errorf("%w: the identity key", ErrConfigRule)
+	}
+	// capability bit 3, tag:enclave or a claimed enclave tag: the enclave rules alone judge it, under the enclaves
+	// feature (config_enclave.go)
+	if configAdmitEnclave(admit) || (admission.tagged && state.configNamesEnclaveTag(admission)) {
+		statement.rowSigner, err = state.checkEnclaveAdmission(statement, admit, admission)
+		return err
+	}
+	if admit.GetCapabilities()&configCapabilityPaired != 0 {
+		statement.rowSigner, err = state.checkPairedAdmission(statement, admit, admission)
+		return err
 	}
 	memberDevice := !admission.tagged && !admission.ephemeral
 	switch {
+	case admit.GetCapabilities()&configCapabilityPersistentDisk != 0:
+		return fmt.Errorf("%w: bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id>", ErrConfigRule)
 	case memberDevice && admit.GetNotAfter() != 0:
 		return fmt.Errorf("%w: a member device's admission carrying not_after", ErrConfigRule)
 	case !memberDevice && admit.GetNotAfter() <= statement.timeMs:
@@ -507,6 +548,37 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 	}
 	statement.rowSigner, err = state.admitSigners(statement.signers, admission, statement.timeMs)
 	return err
+}
+
+// A SidecarAdmit carrying bit 5 (§7.9's pair row; D-TEAM-41, D-TEAM-42): an untagged, non-ephemeral device of a member
+// of this state, with no not_after and bit 5 alone, signed by one standing config_signer device of an Owner, k = 1, on
+// the person's comparison of the pairing number and no server's word, never by a Delegation or a recovery key; refused
+// while a store indexer's designation stands, since no device pairs while its network has a network store (retire).
+// Readers know no tier: a Pro or Team network has no island, and its log takes the admission by the same rule, which
+// grants nothing there but reach.
+func (self *ConfigState) checkPairedAdmission(statement *configStatement, admit *protocol.SidecarAdmit, admission *configAdmission) (ConfigSigner, error) {
+	switch {
+	case admission.tagged || admission.ephemeral:
+		return ConfigSigner{}, fmt.Errorf("%w: bit 5 admits an untagged member device alone", ErrConfigRule)
+	case admit.GetCapabilities() != configCapabilityPaired:
+		return ConfigSigner{}, fmt.Errorf("%w: bit 5 is carried alone", ErrConfigRule)
+	case admit.GetNotAfter() != 0:
+		return ConfigSigner{}, fmt.Errorf("%w: a member device's admission carrying not_after", ErrConfigRule)
+	case self.members[admission.memberId] == nil:
+		return ConfigSigner{}, fmt.Errorf("%w: an admission naming one who is no member", ErrConfigRule)
+	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
+		return ConfigSigner{}, fmt.Errorf("%w: a paired admission takes one device's signature", ErrConfigSigner)
+	}
+	if _, standing := self.StoreIndexer(); standing {
+		return ConfigSigner{}, fmt.Errorf("%w: no device pairs while a store indexer's designation stands", ErrConfigRule)
+	}
+	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
+		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER
+	})
+	if !ok {
+		return ConfigSigner{}, fmt.Errorf("%w: a paired admission is an Owner's device's own", ErrConfigAuthority)
+	}
+	return signer, nil
 }
 
 // Whether a Delegation's key signed among signers.
@@ -540,7 +612,7 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 		AdmittedTimeMs:    statement.timeMs,
 		Capabilities:      admit.GetCapabilities(),
 		NotAfter:          admit.GetNotAfter(),
-		IdentityPublicKey: bytes.Clone(admit.GetIdentityPublicKey()),
+		IdentityKeySha256: next.state.keepSigningKey(admit.GetIdentityPublicKey()),
 		IdentityAlg:       admit.GetIdentityAlg(),
 		Ephemeral:         admission.ephemeral,
 	}
@@ -575,6 +647,10 @@ func configApplySidecarAdmit(next *configStateBuilder, statement *configStatemen
 				}
 			}
 			break
+		}
+		// an enclave's admission: its sponsor beside its tags, and its tag's claim (config_enclave.go)
+		if err := configApplyEnclaveAdmission(next, statement, admission, row); err != nil {
+			return err
 		}
 	} else {
 		row.MemberId = admission.memberId.Bytes()
@@ -615,6 +691,12 @@ func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) er
 	}
 	switch revoke.GetReason() {
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:
+		// §7.9's unpair row: a bit-5 admission's alone, read as removed; it rotates nothing, the device having held no
+		// key (config_leaves.go's MayCommit, gkm_holders.go)
+		if !configRowPaired(row) {
+			return fmt.Errorf("%w: unpaired names no paired admission", ErrConfigRule)
+		}
 	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:
 		if !row.GetEphemeral() {
 			return fmt.Errorf("%w: reaped names no ephemeral admission", ErrConfigRule)
@@ -628,6 +710,10 @@ func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) er
 		return fmt.Errorf("%w: since_n outside a compromise revocation", ErrConfigRule)
 	}
 	if len(statement.signers) == 1 && statement.signers[0].Kind == ConfigSignerSidecar && statement.signers[0].SidecarId == sidecarId {
+		return nil
+	}
+	// a bit-3 incarnation lost without its own revocation: its sponsor's config_signer device (DESIGN-COMPUTE §11.4)
+	if state.configEnclaveSponsorRevokes(statement.signers, row, statement.timeMs) {
 		return nil
 	}
 	return state.revokeSigners(statement.signers, configRowAdmission(sidecarId, row), statement.timeMs)

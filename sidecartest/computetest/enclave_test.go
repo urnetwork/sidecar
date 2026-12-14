@@ -23,7 +23,7 @@ func TestFakeEnclaveProviderScriptThroughReferenceAdapter(t *testing.T) {
 	shape := &computeservice.ComputeProviderShape{ShapeId: "cpu-2", VcpuCount: 2, Label: sidecar.ComputeLabelA1}
 	nonce := []byte("fixture-nonce")
 	evidence := &computeservice.ComputeEvidence{Scheme: "fixture-evidence-v1", Document: []byte("fixture-document")}
-	fake := NewFakeEnclaveProvider(FakeEnclaveProviderArgs{
+	fake := NewFakeScriptedEnclaveProvider(FakeScriptedEnclaveProviderArgs{
 		Clock:   clock,
 		Catalog: &computeservice.ComputeProviderCatalog{Shapes: []*computeservice.ComputeProviderShape{shape}},
 		Scripts: []FakeEnclaveVmScript{{
@@ -105,7 +105,7 @@ func TestFakeEnclaveProviderScriptThroughReferenceAdapter(t *testing.T) {
 func TestFakeEnclaveProviderRejectsInvalidReportScripts(t *testing.T) {
 	for _, operation := range []FakeEnclaveOperation{FakeEnclaveStatus, FakeEnclaveEvidence} {
 		const vmId = "fixture-vm"
-		fake := NewFakeEnclaveProvider(FakeEnclaveProviderArgs{Scripts: []FakeEnclaveVmScript{{
+		fake := NewFakeScriptedEnclaveProvider(FakeScriptedEnclaveProviderArgs{Scripts: []FakeEnclaveVmScript{{
 			Match: FakeEnclaveVmMatch{Incarnation: 1}, Vm: &computeservice.ComputeVm{VmId: vmId},
 			Steps: []FakeEnclaveVmStep{{Operation: operation}},
 		}}})
@@ -143,7 +143,7 @@ func TestFakeEnclaveProviderIndependentScripts(t *testing.T) {
 			},
 		})
 	}
-	fake := NewFakeEnclaveProvider(FakeEnclaveProviderArgs{Scripts: scripts})
+	fake := NewFakeScriptedEnclaveProvider(FakeScriptedEnclaveProviderArgs{Scripts: scripts})
 	provider := computeservice.NewReferenceProvider(fake)
 	start := make(chan struct{})
 	var creates sync.WaitGroup

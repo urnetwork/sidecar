@@ -108,7 +108,7 @@ func TestScanFindsEveryFormOfACanaryAtEveryOffset(t *testing.T) {
 	capture := NewPrivacyCapture()
 	text := capture.CanaryText("field")
 	body, err := canaryTextEncoding.DecodeString(text)
-	if err != nil || len(body) != canaryByteCount || len(text) != 52 {
+	if err != nil || len(body) != DefaultPrivacyCaptureSettings().CanaryByteCount || len(text) != 52 {
 		t.Fatalf("canary text %q: %v", text, err)
 	}
 	for index, encoding := range encodings {
@@ -177,7 +177,7 @@ func TestScanFindsANeedleAcrossAChunkBoundary(t *testing.T) {
 		}
 	}
 	// a stream past the view bound still scans whole, raw
-	matcher := newPrivacyMatcher(capture.needles, nil)
+	matcher := newPrivacyMatcher(capture.needles, nil, DefaultPrivacyCaptureSettings().SecretMinByteCount)
 	matcher.decode.MaxViewByteCount = 64
 	hits := 0
 	head, err := matcher.scanStream(iotest.OneByteReader(bytes.NewReader(haystack)), 64, func(pattern *privacyPattern, offset int64) { hits += 1 })
@@ -471,7 +471,7 @@ func benchmarkPrivacyScan(b *testing.B, byteCount int) {
 		capture.CanaryText(fmt.Sprintf("field %d", index))
 	}
 	capture.AddSecret("K_test", []byte("synthetic-key-bytes-of-a-bench"))
-	matcher := newPrivacyMatcher(capture.needles, nil)
+	matcher := newPrivacyMatcher(capture.needles, nil, DefaultPrivacyCaptureSettings().SecretMinByteCount)
 	random := rand.New(rand.NewChaCha8([32]byte{0xbe}))
 	body := make([]byte, byteCount)
 	for index := range body {

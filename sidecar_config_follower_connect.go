@@ -7,8 +7,51 @@ import "context"
 
 // Registers the network follower for every local client generation.
 func (self *Sidecar) attachConfigFollower(follower *SidecarConfigFollower) (func(), error) {
-	return self.AddComponent(follower)
+	var witness *pageWitness
+	page := false
+	if self.settings.Connect != nil {
+		_, page = self.settings.Connect.Platform.(*pageConnectPlatform)
+	}
+	if follower.args.HeadCheckClients != nil && !page && self.PageConnect() == nil {
+		witness = newPageWitness(follower.ctx, self, newPageWitnessSources(self), DefaultPageWitnessSettings())
+		witness.localOnly = true
+		witness.installSealingGuard()
+	}
+	removeFollower, err := self.AddComponent(follower)
+	if err != nil {
+		if witness != nil {
+			witness.close()
+		}
+		return nil, err
+	}
+	if witness == nil {
+		return removeFollower, nil
+	}
+	removeWitness, err := self.AddComponent(&nativeStoreHeadCheck{witness: witness})
+	if err != nil {
+		witness.close()
+		removeFollower()
+		return nil, err
+	}
+	return func() {
+		removeWitness()
+		removeFollower()
+	}, nil
 }
+
+// The native Community host uses the same store-bound witness as the page Worker's connect leg.
+type nativeStoreHeadCheck struct {
+	witness *pageWitness
+}
+
+// Names the component.
+func (self *nativeStoreHeadCheck) Name() string { return "headcheck" }
+
+// Starts monitoring the selected store on this dispatcher.
+func (self *nativeStoreHeadCheck) Attach(env *SidecarEnv) error { return self.witness.attach(env) }
+
+// Joins the attached witness before the follower leaves.
+func (self *nativeStoreHeadCheck) Close() { self.witness.close() }
 
 // Begins following this generation's identity and passes team notices until the generation ends.
 func (self *SidecarConfigFollower) Attach(env *SidecarEnv) error {

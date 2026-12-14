@@ -15,8 +15,13 @@
 // other version than 4: the shape before the answer, a version-1 forward with its port in the clear, is refused by
 // every parser, as NewCanonicalAction builds none. Version 5 is DESIGN-COMPUTE.md's (§16.3; CACL-M12-01): kinds 19 to
 // 26 alone, and kind 5 with field 49, in fields 3, 5, 29, 38 (a CanonicalActionDetail5 on kinds 19 and 21), 39 and 42
-// to 70, no field past 41 set at any other version; its rules are approval_compute_kinds.go's, which every parser here
-// holds. At every version a clear grant_dst names its destination alone,
+// to 70, no field from 42 to 119 set at any other version; its rules are approval_compute_kinds.go's, which every
+// parser here holds. Version 6 is sign-in at the TLS edge's (owner decisions 811 to 813; QD-1510): kind publish alone,
+// in its row's fields, setting open_routes, 120, or visitor_pays, 121, or both, which no other version sets, a value
+// AclVisitorPays names, and each only where §13.7 gives it a meaning: visitors pay on http under an audience that
+// signs visitors in, open routes under such an audience and never raw. A publish setting neither keeps its version, so
+// an approver built before version 6 still approves it, and refuses whole one that sets either, never rendering a
+// card without them. At every version a clear grant_dst names its destination alone,
 // since a GrantActivate carries a prefix or a port only sealed (owner decision 220), so no parser admits what the
 // builder refuses.
 //
@@ -71,6 +76,9 @@ const (
 	canonicalActionFieldShareNetworkId = 40
 	// An egress_change's requirement of default egress, under exits alone (QD-1060).
 	canonicalActionFieldRequireDefaultEgress = 41
+	// A publish's sign-in fields, version 6's alone (owner decisions 811, 812; QD-1510).
+	canonicalActionFieldOpenRoutes  = 120
+	canonicalActionFieldVisitorPays = 121
 
 	// field 37's version, versioning at format 2 (§11.7; RECORD-M10-03): the one version that may carry it.
 	canonicalActionVersionVersioning = 2
@@ -78,8 +86,10 @@ const (
 	canonicalActionVersionAccessRequest = 3
 	// A dial or route grant's version, its prefixes and ports in sealed_detail (QD-740).
 	canonicalActionVersionSealedGrant = 4
-	// DESIGN-COMPUTE.md's version (§16.3): kinds 19 to 26 alone, and kind 5 with field 49.
+	// DESIGN-COMPUTE.md's version (§16.3): kinds 19 to 29, and kind 5 with field 49.
 	canonicalActionVersionCompute = 5
+	// A publish setting field 120 or 121 (owner decisions 811, 812; QD-1510).
+	canonicalActionVersionTlsSignIn = 6
 )
 
 // §16.8's limits on a CanonicalAction, which every builder, approver, spender and gate holds alike (QD-702): the
@@ -102,17 +112,20 @@ type CanonicalActionSettings struct {
 	SupportTextMaxByteCount int
 	// A kind-27 message's files, field 80's: 3 (§28.7).
 	SupportFileMaxCount int
+	// Bytes in a device action's exact body, which its card shows whole: 32 KiB (QD-1675). Zero allows an empty body.
+	DeviceActionBodyMaxByteCount int
 }
 
 // §16.8's values, and DESIGN-COMPUTE.md's for version 5. A fresh value each call.
 func DefaultCanonicalActionSettings() *CanonicalActionSettings {
 	return &CanonicalActionSettings{
-		PreviewMaxByteCount:     2 * 1024,
-		SendStdinMaxByteCount:   32 * 1024,
-		ServiceBodyMaxByteCount: 32 * 1024,
-		CalendarEventMaxCount:   20,
-		SupportTextMaxByteCount: 16 * 1024,
-		SupportFileMaxCount:     3,
+		PreviewMaxByteCount:          2 * 1024,
+		SendStdinMaxByteCount:        32 * 1024,
+		ServiceBodyMaxByteCount:      32 * 1024,
+		CalendarEventMaxCount:        20,
+		SupportTextMaxByteCount:      16 * 1024,
+		SupportFileMaxCount:          3,
+		DeviceActionBodyMaxByteCount: 32 * 1024,
 	}
 }
 
@@ -138,14 +151,51 @@ var canonicalActionSealedGrantAllows = []string{"dial", "route"}
 // 4, a dial or route grant's sealed form (QD-740), and 2, field 37's versioning, at M10 (RECORD-M10-03), which the
 // agent-config writes alone take; the evs write honors field 37 only under §19.11's format2 gate (EvsVersioningFor);
 // and 5, DESIGN-COMPUTE.md's kinds 19 to 26 and kind 5's field 49, at M12a (CACL-M12-01), whose rules are
-// approval_compute_kinds.go's.
+// approval_compute_kinds.go's; and 6, a publish's sign-in fields, with §13.17's v1 (owner decisions 811 to 813).
 func CanonicalActionVersionKnown(version uint32) bool {
 	switch version {
 	case 1, canonicalActionVersionVersioning, canonicalActionVersionAccessRequest, canonicalActionVersionSealedGrant,
-		canonicalActionVersionCompute:
+		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn:
 		return true
 	}
 	return false
+}
+
+// Holds a version-6 action to its shape (owner decisions 811, 812; QD-1510), given the fields it sets: kind publish, in
+// its row's fields at version 6, setting open_routes or a visitor_pays, a value AclVisitorPays names, each only where
+// §13.7 gives it a meaning under the action's audience and mode (aclPublishVisitorPaysFits, aclPublishOpenRoutesFits),
+// as the policy check holds a grant. So no approver renders, and no gate or reader folds, a publish that could not
+// mean what it says.
+func checkTlsSignInAction(action *protocol.CanonicalAction, setFields []protoreflect.FieldNumber) error {
+	if SidecarActionKind(action.GetKind()) != SidecarActionPublish {
+		return fmt.Errorf("%w: kind %d at version 6", ErrCanonicalActionInvalid, action.GetKind())
+	}
+	row, ok := CanonicalActionFields(SidecarActionPublish)
+	if !ok {
+		return fmt.Errorf("%w: no publish row", ErrCanonicalActionInvalid)
+	}
+	for _, number := range setFields {
+		if !row.allows(number, canonicalActionVersionTlsSignIn) {
+			return fmt.Errorf("%w: field %d at version 6", ErrCanonicalActionInvalid, number)
+		}
+	}
+	visitorPays := protocol.AclVisitorPays(action.GetVisitorPays())
+	if !action.GetOpenRoutes() && visitorPays == protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED {
+		// a publish that sets neither keeps its version, so version 6 says one is set
+		return fmt.Errorf("%w: a version-6 publish setting neither open_routes nor visitor_pays", ErrCanonicalActionInvalid)
+	}
+	if _, named := protocol.AclVisitorPays_name[int32(visitorPays)]; !named {
+		return fmt.Errorf("%w: visitor_pays %d", ErrCanonicalActionInvalid, action.GetVisitorPays())
+	}
+	audience := protocol.AclAudience(action.GetAudience())
+	appMode := protocol.AclAppMode(action.GetAppMode())
+	if !aclPublishVisitorPaysFits(audience, appMode, visitorPays) {
+		return fmt.Errorf("%w: visitor_pays %d under audience %d and app_mode %d", ErrCanonicalActionInvalid, visitorPays, audience, appMode)
+	}
+	if !aclPublishOpenRoutesFits(audience, appMode, action.GetOpenRoutes()) {
+		return fmt.Errorf("%w: open_routes under audience %d and app_mode %d", ErrCanonicalActionInvalid, audience, appMode)
+	}
+	return nil
 }
 
 // Whether a clear grant_dst entry names its destination alone, as a server may see it (owner decision 220): never an
@@ -216,8 +266,12 @@ func canonicalActionCheck(action *protocol.CanonicalAction, known func(version u
 		if number == canonicalActionFieldVersioning && version != canonicalActionVersionVersioning {
 			return fmt.Errorf("%w: field %d at version %d", ErrCanonicalActionInvalid, number, version)
 		}
-		if canonicalActionFieldEnclave <= number && version != canonicalActionVersionCompute {
-			// DESIGN-COMPUTE.md's fields, 42 on, are version 5's alone
+		if canonicalActionFieldEnclave <= number && number < canonicalActionFieldOpenRoutes && version != canonicalActionVersionCompute {
+			// DESIGN-COMPUTE.md's fields, 42 to 119, are version 5's alone
+			return fmt.Errorf("%w: field %d at version %d", ErrCanonicalActionInvalid, number, version)
+		}
+		if canonicalActionFieldOpenRoutes <= number && version != canonicalActionVersionTlsSignIn {
+			// a publish's sign-in fields, 120 and 121, are version 6's alone
 			return fmt.Errorf("%w: field %d at version %d", ErrCanonicalActionInvalid, number, version)
 		}
 		if number == canonicalActionFieldSealedDetail && !sealedVersion {
@@ -279,6 +333,11 @@ func canonicalActionCheck(action *protocol.CanonicalAction, known func(version u
 	}
 	if version == canonicalActionVersionCompute {
 		if err := approvalComputeActionCheck(action, setFields, DefaultCanonicalActionSettings()); err != nil {
+			return err
+		}
+	}
+	if version == canonicalActionVersionTlsSignIn {
+		if err := checkTlsSignInAction(action, setFields); err != nil {
 			return err
 		}
 	}

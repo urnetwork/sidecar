@@ -74,6 +74,22 @@ type SessionSettings struct {
 	// The fewest hex characters of a node's id that name it, where a person gives a prefix of one (`ur harness continue
 	// --at`, CTXH-M11-05): 8, the short form `ur harness show` prints.
 	NodePrefixMinCount int
+	// Time allowed for local search. Half a second keeps it suitable for interactive input.
+	// A non-positive value in any search limit makes the search unavailable.
+	SearchTimeout time.Duration
+	// Run bodies examined by one query. One hundred covers recent history within a tap.
+	SearchRunCount int
+	// Total held entries available to establish the candidate runs and retention policy. The default
+	// covers a recent vault while bounding the number of headers the device must inspect under lock.
+	SearchEntryCount int
+	// Bytes to copy and assemble from held bodies, 16 MiB to bound search memory on phones.
+	SearchBodyByteCount int
+	// Retention entries to verify, allowing 256 policy changes within the same query.
+	SearchRetentionEntryCount int
+	// The input before the shared parser applies its normalized grammar bounds. A 4 KiB byte
+	// cap bounds decoding and 512 runes allows a full query regardless of UTF-8 width.
+	SearchQueryByteCount int
+	SearchQueryRuneCount int
 	// The record's caps a node, a part and a blob are held to, which every reader checks too (RECORD.md section 5.5's
 	// step 5): RecordBodySettings' own, carried rather than copied.
 	Body *RecordBodySettings
@@ -105,6 +121,14 @@ func DefaultSessionSettings() *SessionSettings {
 		LimitReadInterval:      1 * time.Hour,
 		NodePrefixMinCount:     8,
 		Body:                   DefaultRecordBodySettings(),
+
+		SearchTimeout:             500 * time.Millisecond,
+		SearchRunCount:            100,
+		SearchEntryCount:          32768,
+		SearchBodyByteCount:       16 * 1024 * 1024,
+		SearchRetentionEntryCount: 256,
+		SearchQueryByteCount:      4096,
+		SearchQueryRuneCount:      512,
 	}
 }
 

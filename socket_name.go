@@ -45,6 +45,28 @@ const (
 	// segments. A name here parses, so a caller can tell why it stops, but it has no token path and
 	// nothing may listen on it or dial it. A new owner needs a §9 amendment.
 	SocketNamespaceReserved
+	// evs/store, 9.9's store socket on which a Community store's holder serves its storage service, in
+	// the clear: a first segment evs is this namespace's, and SocketStoreName is its one name, never
+	// blinded and named by no policy (owner decision 816; D-SOCK-17).
+	SocketNamespaceStore
+)
+
+// The store socket's one name (§9.4's evs namespace): an identifier.
+const SocketStoreName = "evs/store"
+
+// §9.9's store socket's marks, an evs/store registration's app_mode, which its claim covers: the network store's
+// holder, or an island's (owner decision 816). Identifiers, here on every leg, since a page Worker dials the store
+// socket and checks the mark (D-SOCK-18).
+const (
+	SocketStoreAppModeNetwork = "network"
+	SocketStoreAppModeIsland  = "island"
+)
+
+// The protocol and version every evs/store registration carries (§9.9; the storage plan's, storage-plan-wire-numbers,
+// with the readings of storage-wire-readings, QD-1714): identifiers.
+const (
+	SocketStoreProtocol        = "evs-store"
+	SocketStoreProtocolVersion = 1
 )
 
 // §9.4's formats, which every reader applies alike.
@@ -157,6 +179,8 @@ func socketFirstSegmentNamespace(segment string) SocketNamespace {
 		return SocketNamespacePlatform
 	case "share":
 		return SocketNamespaceShare
+	case "evs":
+		return SocketNamespaceStore
 	case "sys":
 		return SocketNamespaceReserved
 	}
@@ -192,6 +216,8 @@ func ParseSocketName(text string) (string, SocketNamespace, error) {
 	case SocketNamespaceShare:
 		formed = len(segments) == 2 && len(segments[1]) == socketShareTokenByteCount &&
 			strings.Trim(segments[1], socketShareTokenBytes) == ""
+	case SocketNamespaceStore:
+		formed = strings.Join(segments, "/") == SocketStoreName
 	}
 	if !formed {
 		return "", 0, errInvalidSocketName

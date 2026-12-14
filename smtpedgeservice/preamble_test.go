@@ -54,7 +54,7 @@ type edgeWorld struct {
 // change runs before the engine starts.
 func newEdgeWorld(t *testing.T, change func(world *edgeWorld)) *edgeWorld {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(60*time.Second))
 	t.Cleanup(cancel)
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	faults := sidecartest.NewFaultQueue()

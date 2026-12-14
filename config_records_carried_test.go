@@ -22,7 +22,6 @@ package sidecar_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -76,8 +75,8 @@ func testCarriedAdmit(world *testWriterWorld, signer testWriterDevice, device te
 		Header:            world.header(),
 		NetworkId:         world.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-		IdentityAlg:       "ed25519",
+		IdentityPublicKey: device.publicKey(),
+		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
 	}))
 	if err != nil {
@@ -89,7 +88,7 @@ func testCarriedAdmit(world *testWriterWorld, signer testWriterDevice, device te
 // A publish bounded so a base no follower takes fails the test rather than hanging it.
 func testCarriedPublish(world *testWriterWorld, label string, publish func(ctx context.Context) (*bridge.AuthPin, error)) *bridge.AuthPin {
 	world.t.Helper()
-	ctx, cancel := context.WithTimeout(world.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
 	defer cancel()
 	pin, err := publish(ctx)
 	if err != nil || pin == nil {

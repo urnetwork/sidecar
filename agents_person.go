@@ -77,9 +77,10 @@ type AgentPersonWatch struct {
 	wake   chan struct{}
 	done   chan struct{}
 
-	stateLock     sync.Mutex
-	subscriptions map[Id]*EvsSubscription
-	changed       bool
+	stopTeamChanges func()
+	stateLock       sync.Mutex
+	subscriptions   map[Id]*EvsSubscription
+	changed         bool
 }
 
 // Starts the person's watch (see the file header), its first pass at once.
@@ -93,6 +94,9 @@ func (self *AgentsClient) WatchPerson(ctx context.Context, args *AgentPersonWatc
 	watchCtx, cancel := context.WithCancel(context.Background())
 	watch := &AgentPersonWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
 		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}}
+	if self.args.teamChanges != nil {
+		watch.stopTeamChanges = self.args.teamChanges(watch.signal)
+	}
 	watch.signal()
 	go watch.run()
 	return watch, nil
@@ -128,6 +132,9 @@ func (self *AgentPersonWatch) signal() {
 // person's view or recorded seen past the end, and an ended watch asks the clock for nothing.
 func (self *AgentPersonWatch) run() {
 	defer close(self.done)
+	if self.stopTeamChanges != nil {
+		defer self.stopTeamChanges()
+	}
 	settings := self.client.settings
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
 	// end
@@ -259,7 +266,7 @@ func (self *AgentPersonWatch) pass() error {
 			continue
 		}
 		self.lease(repoId, repo, repoId == place.agentsRepoId)
-		threads, err := client.threadIds(ctx, repo)
+		threads, err := client.threadIds(ctx, place, repoId, repo)
 		if err != nil {
 			firstErr = errors.Join(firstErr, err)
 			continue
@@ -319,7 +326,7 @@ func (self *AgentPersonWatch) pass() error {
 // every agent; nil for the person's own words and support's notices.
 func agentsNotificationOf(read *AgentMessageRead, person AgentName) *AgentNotification {
 	trust := read.Trust
-	if trust.Class == AgentMessageTrustPerson || trust.Class == AgentMessageTrustSupport || read.Message.Kind == AgentMessageKindSupport {
+	if read.isOwnPerson() || trust.Class == AgentMessageTrustSupport || read.Message.Kind == AgentMessageKindSupport {
 		return nil
 	}
 	message := read.Message
@@ -349,6 +356,8 @@ type AgentPersonSendArgs struct {
 	Thread string
 	// Opens a thread to every agent.
 	Broadcast bool
+	// Scope of a new broadcast, empty or mine for this member, team for the Team inbox.
+	Scope string
 	// Writes kind close in Thread.
 	Close bool
 	Refs  []*AgentToolRef
@@ -363,6 +372,22 @@ func (self *AgentsClient) SendAsPerson(ctx context.Context, args *AgentPersonSen
 	if args == nil || (!args.Close && args.Body == "") {
 		return nil, fmt.Errorf("%w: a message's body", ErrAgentToolArguments)
 	}
+	if err := agentsCheckBroadcastScope(args.Scope, args.Broadcast && args.Thread == "" && args.To == "" && !args.Close); err != nil {
+		return nil, err
+	}
+	var teamInboxId Id
+	if args.Scope == AgentFindScopeTeam {
+		place, err := self.place()
+		if err != nil {
+			return nil, err
+		}
+		if !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
+			return nil, ErrAgentsNotWriter
+		}
+		if teamInboxId, err = self.EnsureTeamInbox(ctx); err != nil {
+			return nil, err
+		}
+	}
 	refs, err := agentToolRefs(args.Refs)
 	if err != nil {
 		return nil, err
@@ -374,7 +399,7 @@ func (self *AgentsClient) SendAsPerson(ctx context.Context, args *AgentPersonSen
 	if err != nil {
 		return nil, err
 	}
-	send := &AgentSendArgs{Person: true, Subject: args.Subject, Body: args.Body, Refs: refs}
+	send := &AgentSendArgs{Person: true, Subject: args.Subject, Body: args.Body, Refs: refs, teamInboxId: teamInboxId}
 	toAll := args.To == agentMessageToAll
 	var sent *AgentSendResult
 	switch {
@@ -408,27 +433,38 @@ func (self *AgentsClient) personContinue(ctx context.Context, place *agentsPlace
 	if err != nil {
 		return nil, err
 	}
-	inAgentsRepo := repoId == place.agentsRepoId
+	// a thread to every agent: the agents repo's, or the Team inbox's
+	inAgentsRepo := repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 	if toAll && !inAgentsRepo {
 		return nil, fmt.Errorf("%w: to \"*\" continues a thread to every agent", ErrAgentToolArguments)
 	}
-	var to AgentName
+	send.Thread, send.ThreadRepoId = thread, repoId
 	switch {
 	case toAll:
 	case args.To != "":
-		if to, err = ParseAgentName(args.To, self.settings); err != nil {
+		if send.To, err = ParseAgentName(args.To, self.settings); err != nil {
 			return nil, fmt.Errorf("%w: to is an agent's name", ErrAgentToolArguments)
 		}
+		if repoId == place.teamInboxId {
+			// in the Team inbox a named recipient is this member's agent, by its address
+			address := agentsMemberAddress(ctx, self, send.To)
+			if address == nil {
+				return nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, send.To)
+			}
+			send.To, send.ToAddress = "", address
+		}
 	case !args.Close || !inAgentsRepo:
-		// a close in a thread to all goes to all; any other answer goes to the thread's other side
-		if to, err = agentsReplyRecipient(ctx, self, "", true, read, inAgentsRepo); err != nil {
+		// a close in a thread to all goes to all; any other answer goes to the thread's other side, by its address
+		// where it is another member's
+		target, err := agentsReplyRecipient(ctx, self, "", true, read, inAgentsRepo)
+		if err != nil {
 			return nil, err
 		}
+		agentsSetRecipient(place, send, target)
 	}
 	if args.Close {
-		return self.Close(ctx, &AgentCloseArgs{Person: true, Thread: thread, RepoId: repoId, To: to})
+		return self.Close(ctx, &AgentCloseArgs{Person: true, Thread: thread, RepoId: repoId, To: send.To, ToAddress: send.ToAddress})
 	}
-	send.Thread, send.ThreadRepoId, send.To = thread, repoId, to
 	if toAll {
 		return self.Broadcast(ctx, send)
 	}
@@ -507,7 +543,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 			if repo == nil {
 				continue
 			}
-			threadIds, err := self.threadIds(ctx, repo)
+			threadIds, err := self.threadIds(ctx, place, repoId, repo)
 			if err != nil {
 				return nil, err
 			}
@@ -518,7 +554,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 				}
 				if slices.ContainsFunc(read.Messages, func(message *AgentMessageRead) bool {
 					to := message.Message.To
-					return message.Trust.Class == AgentMessageTrustPerson || (to == nil && repoId == place.agentsRepoId) ||
+					return message.isOwnPerson() || (to == nil && (repoId == place.agentsRepoId || repoId == place.teamInboxId)) ||
 						(to != nil && to.MemberId == place.memberId && to.Name == person)
 				}) {
 					threads = append(threads, read)
@@ -534,7 +570,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 	pairs := []*pair{}
 	for _, read := range threads {
 		thread := &AgentPersonThread{Thread: read.Thread.String(), Repo: agentCardIdText(read.RepoId), Closed: read.Closed,
-			ToAll: read.RepoId == place.agentsRepoId, Messages: []*AgentInboxMessage{}}
+			ToAll: read.RepoId == place.agentsRepoId || read.RepoId == place.teamInboxId, Messages: []*AgentInboxMessage{}}
 		for _, message := range read.Messages {
 			if message.Time.After(thread.latest) {
 				thread.latest = message.Time

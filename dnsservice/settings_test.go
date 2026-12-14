@@ -247,7 +247,7 @@ func TestDnsEdgeSettingsRefusals(t *testing.T) {
 		settings.Edge.RetryMilliseconds <= 0 || settings.Edge.DrainSeconds < 0 {
 		t.Errorf("defaults %+v %+v %+v", settings.Rrl, settings.Tcp, settings.Edge)
 	}
-	if settings.Edge.WorkerCount <= 0 || settings.Edge.QueueCount <= 0 {
+	if settings.Edge.WorkerCount <= 0 || settings.Edge.QueueCount <= 0 || settings.Edge.QueueByteCount <= 0 {
 		t.Errorf("admission defaults %+v", settings.Edge)
 	}
 	for _, block := range []string{
@@ -257,6 +257,7 @@ func TestDnsEdgeSettingsRefusals(t *testing.T) {
 		"edge: {workers: 0}",
 		"edge: {queue: 0}",
 		"edge: {queue: -1}",
+		"edge: {queue_bytes: 0}",
 	} {
 		if _, err := LoadDnsSettings([]byte(dnsSettingsSketch + block + "\n")); !errors.Is(err, ErrDnsSettingsRefused) {
 			t.Errorf("%s: %v", block, err)

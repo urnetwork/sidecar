@@ -38,7 +38,6 @@ package mailworld
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net/netip"
 	"slices"
@@ -178,7 +177,7 @@ func (self *M9World) sign(purpose string, signedType bridge.SignedType, body []b
 	return &bridge.Signed{
 		Body:      body,
 		SignerId:  owner.SidecarId.Bytes(),
-		Signature: ed25519.Sign(owner.Key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecartest.SigningKeyOf(owner.Key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -263,9 +262,9 @@ func (self *M9World) buildProver(settings *M9WorldSettings) {
 	if err := self.ProverHost.Idle(self.ctx); err != nil {
 		self.t.Fatal(err)
 	}
-	memberDeviceKey := func(sidecarId sidecar.Id) ed25519.PublicKey {
+	memberDeviceKey := func(sidecarId sidecar.Id) []byte {
 		if sidecarId == owner.SidecarId {
-			return owner.Key.Public().(ed25519.PublicKey)
+			return sidecartest.IdentityPublicKeyOf(owner.Key)
 		}
 		return nil
 	}

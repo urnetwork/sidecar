@@ -17,13 +17,17 @@
 //	context   the path from that node to its root, into another run where a parent link crosses, cut above the first
 //	          node whose body this device does not hold (erased, withheld, dropped), which a rebuild reads unverifiable;
 //	          a node that failed the reader's checks refuses the whole continuation. A part not held reads as its marker
-//	          (§24.10's after row) and makes the new run's calls inexact. The context is harness-1's of that path: the
+//	          (§24.10's after row) and makes the new run's calls inexact. The context is harness-2's of that path: the
 //	          system messages on it, then the messages from its newest compaction on
 //	taint     the new run starts tainted (reason inherited) if any node of that context is flagged, untrusted (a tagged
 //	          sidecar other than the member's own enclave wrote it, D-CTXH-9) or holds the Harness's untrusted member;
 //	          a move never clears taint (I-9). It takes the private and limited_use marks of every node of the context
-//	bytes     the new run copies no byte of the old: its first node names the old run's node by a parent link alone,
-//	          and the Harness's journal holds the path's nodes, as read, in memory to render from (§24.5, Q-CTXH-5)
+//	bytes     the new run copies no byte of the old but its cache salt's line (below): its first node names the old run's
+//	          node by a parent link alone, and the Harness's journal holds the path's nodes, as read, in memory to render
+//	          from (§24.5, Q-CTXH-5)
+//	salt      the new run's own system text starts with the salt of the one it takes over (§6.6), so its remote calls keep
+//	          the old run's cache hits; where that text holds none, is cut away or is an untrusted writer's, the new run
+//	          draws a salt of its own (harness_agent.go)
 //	record    the new run's stage-2 context entry names continues_run_id and continues_entry_id, the old run and the
 //	          session_entry of the node it continues (RECORD.md section 4.3 as Appendix D amends it), so an erasure
 //	          finds the continuation
@@ -40,6 +44,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -47,6 +52,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -181,6 +187,81 @@ func NewSessionContinue(args *SessionContinueArgs) (*SessionContinue, error) {
 	return &SessionContinue{reader: args.Reader, harness: args.Harness, live: args.Live, settings: settings}, nil
 }
 
+// The current plan and one page of earlier goals from the member's vault.
+type SessionWorkHistory struct {
+	Current *HarnessWorkUpdate   `json:"current,omitempty"`
+	Earlier []*AgentWorkSnapshot `json:"earlier"`
+}
+
+// Reads work from the person's existing record, with its normal read admission.
+// Before is the previous page's last goal revision, or zero for the first page.
+func (self *SessionContinue) WorkHistory(ctx context.Context, runId Id, before uint64) (*SessionWorkHistory, error) {
+	run, now, settings, err := self.readWork(ctx, runId, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &SessionWorkHistory{Current: run.workUpdate(now, settings), Earlier: run.work.history(before, settings)}, nil
+}
+
+// Reads one item page from a native run in the member's vault. A goal revision
+// selects that goal just before it closed, or zero selects the current goal.
+func (self *SessionContinue) WorkItems(ctx context.Context, runId Id, goalRevision uint64, query HarnessWorkItemQuery) (*HarnessWorkItemPage, error) {
+	run, now, settings, err := self.readWork(ctx, runId, goalRevision)
+	if err != nil {
+		return nil, err
+	}
+	return run.workItemPage(query, now, settings)
+}
+
+// Replays only the device's admitted vault and only native, verified session
+// entries of this run. Callers cannot choose another log.
+func (self *SessionContinue) readWork(ctx context.Context, runId Id, goalRevision uint64) (*HarnessRun, time.Time, *AgentWorkSettings, error) {
+	if runId == (Id{}) {
+		return nil, time.Time{}, nil, ErrSessionRunUnknown
+	}
+	vaultId, err := self.reader.VaultId()
+	if err != nil {
+		return nil, time.Time{}, nil, err
+	}
+	view, err := self.reader.Open(ctx, vaultId, runId)
+	if err != nil {
+		return nil, time.Time{}, nil, err
+	}
+	nodes := make([]*HarnessJournalNode, 0, len(view.Nodes))
+	for _, read := range view.Nodes {
+		if read.Source != RecordSourceObserved {
+			continue
+		}
+		held, ok := view.itemOf(read)
+		if !ok || read.Invalid != nil {
+			return nil, time.Time{}, nil, ErrHarnessWorkHistory
+		}
+		item, err := SessionItemRestore(held.Body.GetItem(), held.Body.GetParts(), held.PartBytes)
+		if err != nil {
+			return nil, time.Time{}, nil, ErrHarnessWorkHistory
+		}
+		entry := sessionContinueEntryOf(item)
+		if entry == nil {
+			return nil, time.Time{}, nil, ErrHarnessWorkHistory
+		}
+		nodes = append(nodes, &HarnessJournalNode{RunId: runId, Entry: entry})
+	}
+	clock := Clock(RealClock{})
+	settings := DefaultAgentWorkSettings()
+	if self.harness != nil {
+		clock, settings = self.harness.clock, self.harness.workSettings()
+	}
+	run := &HarnessRun{runId: runId}
+	closedAt, err := run.replayWork(ctx, nodes, goalRevision, settings)
+	if err != nil {
+		return nil, time.Time{}, nil, err
+	}
+	if closedAt.IsZero() {
+		closedAt = clock.Now()
+	}
+	return run, closedAt, settings, nil
+}
+
 // One node of a continuation's path, as it is adopted into the Harness's journal.
 type sessionContinueNode struct {
 	runId Id
@@ -261,8 +342,8 @@ func sessionContinueEntryOf(item []byte) *HarnessPiEntry {
 	return entry
 }
 
-// The run's tip: the newest held node by its writer's seq that is no failed or aborted answer, as Reopen takes a run's
-// leaf. ErrSessionContinueUnheld where the run's newest node is not held here.
+// The newest held node by its writer's seq, skipping failed answers and detached compaction branches like Reopen.
+// ErrSessionContinueUnheld where the run's newest node is not held here.
 func sessionContinueTip(view *SessionRunView) (*SessionReadNode, error) {
 	nodes := slices.Clone(view.Nodes)
 	slices.SortStableFunc(nodes, func(a *SessionReadNode, b *SessionReadNode) int {
@@ -290,6 +371,19 @@ func sessionContinueTip(view *SessionRunView) (*SessionReadNode, error) {
 		entry := sessionContinueEntryOf(itemNode.Body.GetItem())
 		if entry == nil {
 			return nil, fmt.Errorf("%w: a node that is no Harness entry", ErrSessionContinueRefused)
+		}
+		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
+			if len(node.Body.GetParentRunId()) != 0 {
+				return nil
+			}
+			if parent, ok := view.Node(recordIdOf(node.Body.GetParentNodeId())); ok {
+				if held, ok := view.itemOf(parent); ok {
+					return sessionContinueEntryOf(held.Body.GetItem())
+				}
+			}
+			return nil
+		}) {
+			continue
 		}
 		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
 			(message.StopReason() == HarnessPiStopError || message.StopReason() == HarnessPiStopAborted) {
@@ -367,18 +461,12 @@ func (self *SessionContinue) walk(ctx context.Context, view *SessionRunView, sta
 func sessionContinueEntries(path []*sessionContinueNode) error {
 	for i, node := range path {
 		body := node.itemNode.Body
-		partBytes := map[string][]byte{}
 		for _, part := range body.GetParts() {
-			if held, ok := node.itemNode.PartBytes[part.GetPointer()]; ok {
-				partBytes[part.GetPointer()] = held
-				continue
-			}
-			partBytes[part.GetPointer()] = []byte(SessionPartMarker(part))
-			if !part.GetOmitted() {
+			if _, held := node.itemNode.PartBytes[part.GetPointer()]; !held && !part.GetOmitted() {
 				node.pruned = append(node.pruned, part)
 			}
 		}
-		item, err := SessionItemRestore(body.GetItem(), body.GetParts(), partBytes)
+		item, err := sessionItemRestore(body.GetItem(), body.GetParts(), node.itemNode.PartBytes, sessionPartRestoreDisplay)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrSessionContinueRefused, err)
 		}
@@ -399,17 +487,10 @@ func sessionContinueEntries(path []*sessionContinueNode) error {
 	return nil
 }
 
-// The context the new run takes: harness-1's of the path, its system messages and the messages from its newest
+// The context the new run takes: harness-2's of the path, its system messages and the messages from its newest
 // compaction on, by the nodes they are.
 func sessionContinueContext(path []*sessionContinueNode) ([]*sessionContinueNode, []*sessionContinueNode, error) {
-	rendererId := SessionRendererHarness1
-	for _, node := range path {
-		if sessionHasPackedWorkArguments(node.itemNode.Body.GetItem()) {
-			rendererId = sessionRendererHarnessWorkParts
-			break
-		}
-	}
-	renderer, err := SessionRendererOf(rendererId)
+	renderer, err := SessionRendererOf(SessionRendererHarness2)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -662,6 +743,15 @@ func (self *SessionContinue) Continue(ctx context.Context, spec *SessionContinue
 	}
 	for _, node := range work.context {
 		if message := node.entry.Message(); message != nil && message.Role() == HarnessPiRoleSystem {
+			// the salt of the system text taken over, which the newest message that sets its start gives (§6.6); never
+			// one an untrusted writer recorded, who knows it and could test guesses of this run's prompts with it
+			if text, ok := harnessSystemSkillText(message); ok {
+				line, _ := InferCacheSaltCut(text)
+				if node.read.Untrusted || node.untrusted {
+					line = ""
+				}
+				continuation.CacheSaltLine = line
+			}
 			continue
 		}
 		continuation.Nodes = append(continuation.Nodes, node.entry.Clone())
@@ -710,7 +800,16 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 			sessionRun = &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
 			self.runs[node.runId] = sessionRun
 		}
-		if _, held := sessionRun.keyNodes[node.key]; held {
+		untrustedAccounting := node.read.untrustedAccounting || node.itemNode.untrustedAccounting
+		if held, exists := sessionRun.keyNodes[node.key]; exists {
+			if held.journaled.NodeId != nodeId || !bytes.Equal(held.journaled.ChainSha256[:], node.read.Body.GetChainSha256()) {
+				return fmt.Errorf("%w: a held node disagrees with the verified record", ErrSessionContinueRefused)
+			}
+			if held.node.untrustedAccounting != untrustedAccounting {
+				updated := *held.node
+				updated.untrustedAccounting = untrustedAccounting
+				sessionRun.keyNodes[node.key] = &harnessSessionNode{node: &updated, journaled: held.journaled}
+			}
 			continue
 		}
 		body := node.read.Body
@@ -730,7 +829,8 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 		copy(journaled.ChainSha256[:], body.GetChainSha256())
 		sessionRun.keyNodes[node.key] = &harnessSessionNode{
 			node: &HarnessJournalNode{RunId: node.runId, Entry: node.entry, Tainted: node.read.Flagged, Marks: HarnessMark(body.GetMarks()),
-				Untrusted: node.untrusted, Sender: node.sender},
+				Untrusted: node.untrusted, Sender: node.sender,
+				untrustedAccounting: untrustedAccounting},
 			journaled: journaled,
 		}
 	}
@@ -770,7 +870,7 @@ func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id
 }
 
 // What a host that builds its own Harness over a session journal wires (an app's test host, a test): the Harness's
-// context journal over the session journal and harness-1, as a Sidecar's Harness has it (harness_record.go), its
+// context journal over the session journal and harness-2, as a Sidecar's Harness has it (harness_record.go), its
 // recorder writing the run's own entries, the observer the Harness hands its events to, and Bind, called with the
 // Harness once it is built.
 type SessionHarnessSources struct {

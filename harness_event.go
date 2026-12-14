@@ -124,6 +124,7 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventAttachStatus:     {origin: harnessEventOriginSidecar},
 	HarnessEventUiRequest:        {origin: harnessEventOriginSidecar},
 	HarnessEventUiResponse:       {origin: harnessEventOriginSidecar},
+	HarnessEventWorkUpdate:       {origin: harnessEventOriginSidecar},
 }
 
 // Registers a card another area owns (thread_message, mail_summary, calendar_event, connection, enclave_status,
@@ -178,6 +179,10 @@ type HarnessEvent struct {
 	fields harnessPiObject
 	// Execution evidence on the copy given to the Harness's synchronous observer.
 	localModelCall bool
+	// An original native assistant event carries this only as far as its synchronous recorder.
+	turnReceipt *harnessTurnReceipt
+	// An original or copied end must never fall back to the legacy recorder after it loses the receipt.
+	turnReceiptHandled bool
 }
 
 // An event of type with no members yet.
@@ -228,6 +233,10 @@ func (self *HarnessEvent) Clone() *HarnessEvent {
 	clone := *self
 	clone.fields = self.fields.clone()
 	clone.localModelCall = false
+	if clone.Type == HarnessEventMessageEnd && clone.turnReceipt != nil {
+		clone.turnReceiptHandled = true
+	}
+	clone.turnReceipt = nil
 	return &clone
 }
 
@@ -387,6 +396,8 @@ type HarnessAssistantMessageEvent struct {
 	Id       string
 	ToolName string
 	ToolCall *HarnessPiToolCall
+	// Retained across the view log and batching to scope private argument deltas.
+	workPayload bool
 }
 
 // The nested event in Pi's member order (rpc_events.go's rpcAssistantEventFields and rpcMessageUpdate).
@@ -397,6 +408,9 @@ func (self *HarnessAssistantMessageEvent) object() harnessPiObject {
 	switch self.Type {
 	case HarnessAssistantEventTextDelta, HarnessAssistantEventThinkingDelta, HarnessAssistantEventToolCallDelta:
 		object.set("delta", self.Delta)
+		if self.workPayload {
+			object.set("workPayload", true)
+		}
 	case HarnessAssistantEventTextEnd, HarnessAssistantEventThinkingEnd:
 		object.set("content", self.Content)
 	case HarnessAssistantEventToolCallStart:
@@ -439,6 +453,7 @@ func (self *HarnessEvent) AssistantMessageEvent() *HarnessAssistantMessageEvent 
 		ToolName: object.str("toolName"),
 	}
 	object.decode("contentIndex", &nested.ContentIndex)
+	object.decode("workPayload", &nested.workPayload)
 	block := &HarnessPiBlock{}
 	if object.decode("toolCall", block) {
 		nested.ToolCall = block.ToolCall()

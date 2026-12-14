@@ -9,10 +9,12 @@
 //
 // On control:
 //
-//   - requests: Hello, Ping, HeadCheck and HeadCheckProofRequest; and SEARCH, only at a sidecar that
-//     advertises Hello feature bit 0, serving remote search (rpc_features.go);
-//   - responses: their replies, HelloResult, Pong, HeadCheckResult and HeadCheckProof, SEARCH_RESULT, and
-//     the Error any of them may be answered with, which carries a code and no data;
+//   - requests: Hello, Ping, HeadCheck and HeadCheckProofRequest; SEARCH, only at a sidecar that
+//     advertises Hello feature bit 0, serving remote search (rpc_features.go); and LISTENERS, the listeners'
+//     live ask (DESIGN-COMPUTE §26.8, Appendix D's D-PROTO-18 row; listeners_ask.go), so a viewer refreshes
+//     the list of a host it may not reach;
+//   - responses: their replies, HelloResult, Pong, HeadCheckResult and HeadCheckProof, SEARCH_RESULT,
+//     LISTENERS_RESULT, and the Error any of them may be answered with, which carries a code and no data;
 //   - a StreamReject, an open's answer, which carries a code and no data as an Error does, so an opener
 //     whose StreamOpen rode control learns its DENIED over the reverse contract, control too where
 //     neither end reaches the other, rather than waiting out its call (FS-21);
@@ -67,14 +69,15 @@ func contractClassAdmits(class connectprotocol.ContractClass, messageType uint32
 		switch protocol.MessageType(messageType) {
 		case protocol.MessageType_HELLO_RESULT, protocol.MessageType_PONG,
 			protocol.MessageType_HEAD_CHECK_RESULT, protocol.MessageType_HEAD_CHECK_PROOF,
-			protocol.MessageType_SEARCH_RESULT, protocol.MessageType_ERROR:
+			protocol.MessageType_SEARCH_RESULT, protocol.MessageType_LISTENERS_RESULT, protocol.MessageType_ERROR:
 			return contractClassPass
 		}
 		return contractClassDrop
 	}
 	switch protocol.MessageType(messageType) {
 	case protocol.MessageType_HELLO, protocol.MessageType_PING,
-		protocol.MessageType_HEAD_CHECK, protocol.MessageType_HEAD_CHECK_PROOF_REQUEST:
+		protocol.MessageType_HEAD_CHECK, protocol.MessageType_HEAD_CHECK_PROOF_REQUEST,
+		protocol.MessageType_LISTENERS:
 		return contractClassPass
 	case protocol.MessageType_SEARCH:
 		if servesSearch {

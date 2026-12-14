@@ -39,6 +39,8 @@ type MailSettings struct {
 	Burner *MailBurnerSettings
 	// Mail's search join (mail_search.go); nil takes DefaultMailSearchSettings.
 	Search *MailSearchSettings
+	// The apps' inbox calls (mail_inbox.go): their scans and flag changes; nil takes DefaultMailInboxSettings.
+	Inbox *MailInboxSettings
 	// The host this runs on, which says when it receives and whether it may be a mail indexer (mail_host.go): a daemon
 	// unless ApplyMobileMailSettings names an app, as the phone legs' DefaultMailSettings does.
 	Profile MailHostProfile
@@ -85,6 +87,7 @@ func DefaultMailSettings() *MailSettings {
 		Codes:                       DefaultMailCodeSettings(),
 		Burner:                      DefaultMailBurnerSettings(),
 		Search:                      DefaultMailSearchSettings(),
+		Inbox:                       DefaultMailInboxSettings(),
 		Profile:                     MailHostProfileDaemon,
 		ReadMaxByteCount:            int(ingest.DepositMaxByteCount),
 		ReadHeaderValueMaxByteCount: 4 * 1024,
@@ -108,6 +111,7 @@ func DefaultMailSettings() *MailSettings {
 func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Codes.valid() && self.Burner.valid() &&
+		(self.Inbox == nil || self.Inbox.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
 		0 < self.IndexerKeyTimeout

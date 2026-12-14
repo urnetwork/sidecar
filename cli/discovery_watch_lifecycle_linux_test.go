@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -339,39 +340,35 @@ func testS8DiscoveryLifecycle(t *testing.T, mode s8DiscoveryMode) {
 		t.Log("healing restored the same native resolver endpoints and the authorized TCP exchange")
 		return
 	}
+	// Each exchange is a case of its own: a failed one is reported, naming its family, and the rest still run.
 	families := []string{"IPv4", "IPv6"}
 	contractsBefore := window.DelegatedDataContracts()
 	for i, endpoint := range endpoints {
-		t.Run("TCP_"+families[i], func(t *testing.T) {
-			if err := service.roundTrip(t, world.ctx, endpoint, false); err != nil {
-				t.Fatalf("authorized routed TCP connection to %s: %v", endpoint, err)
-			}
-			t.Logf("resolved endpoint %s carried the chosen TCP tunnel", endpoint)
-		})
+		if err := service.roundTrip(t, world.ctx, endpoint, false); err != nil {
+			t.Errorf("TCP over %s: authorized routed TCP connection to %s: %v", families[i], endpoint, err)
+			continue
+		}
+		t.Logf("resolved endpoint %s carried the chosen TCP tunnel", endpoint)
 	}
 	if window.DelegatedDataContracts() <= contractsBefore {
 		t.Error("the two tunnel exchanges issued no authenticated delegated data contract")
 	}
-	t.Run("private_LAN_QUIC_control", func(t *testing.T) {
-		if err := service.roundTrip(t, world.ctx, netip.AddrPortFrom(lan, s8DiscoveryPort), true); err != nil {
-			t.Fatal(err)
-		}
+	if err := service.roundTrip(t, world.ctx, netip.AddrPortFrom(lan, s8DiscoveryPort), true); err != nil {
+		t.Errorf("the private LAN's QUIC control: %v", err)
+	} else {
 		t.Log("the private LAN completed the certificate-verified QUIC exchange")
-	})
+	}
 	for i, endpoint := range endpoints {
 		for _, size := range []int{16, 1200} {
-			t.Run(fmt.Sprintf("UDP_%d_%s", size, families[i]), func(t *testing.T) {
-				if err := service.udpRoundTrip(world.ctx, endpoint.Addr(), size); err != nil {
-					t.Fatal(err)
-				}
-			})
-		}
-		t.Run("QUIC_"+families[i], func(t *testing.T) {
-			if err := service.roundTrip(t, world.ctx, endpoint, true); err != nil {
-				t.Fatalf("authorized routed QUIC connection to %s: %v", endpoint, err)
+			if err := service.udpRoundTrip(world.ctx, endpoint.Addr(), size); err != nil {
+				t.Errorf("UDP of %d bytes over %s: %v", size, families[i], err)
 			}
-			t.Logf("resolved endpoint %s carried the chosen authenticated QUIC tunnel", endpoint)
-		})
+		}
+		if err := service.roundTrip(t, world.ctx, endpoint, true); err != nil {
+			t.Errorf("QUIC over %s: authorized routed QUIC connection to %s: %v", families[i], endpoint, err)
+			continue
+		}
+		t.Logf("resolved endpoint %s carried the chosen authenticated QUIC tunnel", endpoint)
 	}
 
 	// The control service stays visible through each update, proving the same OS browse continues to work.
@@ -532,12 +529,14 @@ func waitS8Discovery(t *testing.T, parent context.Context, stage string, inspect
 	waitS8DiscoveryFor(t, parent, urTestTimeout, stage, inspect)
 }
 
+// Inspects until the stage holds, and fails the test at timeout if it never does. No timer paces the loop: each pass
+// is a request, to the daemon or the private resolver, as tls_acme_pebble_test.go's polls are, and yields before the
+// next, so the stage ends the wait as soon as it holds, and the context's deadline fails a run that never gets there.
+// A quiet wait costs a core while it lasts, within its limit.
 func waitS8DiscoveryFor(t *testing.T, parent context.Context, timeout time.Duration, stage string, inspect func(context.Context) (bool, string)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
 	var observation string
 	for ctx.Err() == nil {
 		attempt, done := context.WithTimeout(parent, 8*time.Second)
@@ -547,10 +546,7 @@ func waitS8DiscoveryFor(t *testing.T, parent context.Context, timeout time.Durat
 		if ok {
 			return
 		}
-		select {
-		case <-ctx.Done():
-		case <-ticker.C:
-		}
+		runtime.Gosched()
 	}
 	t.Fatalf("waiting on %s: %s (%v)", stage, observation, ctx.Err())
 }

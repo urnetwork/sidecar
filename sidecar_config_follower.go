@@ -67,6 +67,15 @@ const (
 	sidecarAuthlogClass         = "authlog"
 )
 
+// The authlog/ directory of a store: hosted keeps today's authlog/, and a store a device holds keeps its own per
+// genesis, so a log of another store (a new island, a store rebuilt on another genesis) never lands on the kept one.
+func sidecarAuthlogDirectoryFor(mode StorageMode, genesisChain [sha256.Size]byte) string {
+	if mode == StorageModeHosted || mode == "" {
+		return sidecarAuthlogDirectoryName
+	}
+	return fmt.Sprintf("%s-%s-%x", sidecarAuthlogDirectoryName, mode, genesisChain[:8])
+}
+
 var (
 	// A config follower runs on this Sidecar already: a network has one judge of its log.
 	ErrSidecarConfigFollowing = errors.New("a config follower runs for this network already")
@@ -153,6 +162,11 @@ type SidecarConfigFollowerArgs struct {
 	Settings *SidecarConfigFollowerSettings
 	// The host’s file client, used to bind record reads, receipts, writes and erasures before publishing the verified config.
 	RecordEvs func() (*EvsClient, error)
+	// Prepares the host to rebuild its EVS and GKM clients for a different store Genesis.
+	// Preparation retires the old clients and returns a start function for the selected store.
+	PrepareStoreJoin func() (start func() error, err error)
+	// The host's already-built key and file clients for HeadCheck. It reads from memory and does no I/O.
+	HeadCheckClients func() (*GkmGroupClient, *EvsClient)
 }
 
 // One network's config follower on its Sidecar (the file's comment).
@@ -180,7 +194,12 @@ type SidecarConfigFollower struct {
 	// the network, from the first generation's identity
 	networkId *Id
 	// from its start; Client answers it only once the follower stands, the hints reach it before
-	client          *ConfigClient
+	client         *ConfigClient
+	storeSelection uint64
+	// The exact published state verified for storeSelection.
+	storeState      *ConfigState
+	runDone         chan struct{}
+	projection      *sidecarConfigFollowerProjection
 	aclEngine       *AclEngine
 	aclFollower     *AclFollower
 	removeAuthority func()
@@ -207,6 +226,7 @@ func (self *Sidecar) FollowConfig(args *SidecarConfigFollowerArgs) (*SidecarConf
 	if self.ctx == nil {
 		return nil, ErrSidecarClosed
 	}
+	self.foregroundOf()
 	ctx, cancel := context.WithCancel(self.ctx)
 	follower := &SidecarConfigFollower{
 		sidecar:  self,
@@ -276,7 +296,18 @@ func (self *SidecarConfigFollower) followIdentity(identity *SidecarIdentity) err
 	}
 	sidecarId := identity.SidecarId
 	self.startOnce.Do(func() {
-		go self.run(networkId, sidecarId)
+		self.stateLock.Lock()
+		if self.state.Value() == SidecarConfigFollowerClosed {
+			self.stateLock.Unlock()
+			return
+		}
+		done := make(chan struct{})
+		self.runDone = done
+		self.stateLock.Unlock()
+		go func() {
+			defer close(done)
+			self.run(networkId, sidecarId)
+		}()
 	})
 	return nil
 }
@@ -316,6 +347,23 @@ func (self *SidecarConfigFollower) Close() {
 	if remove != nil {
 		// the leg calls Close again, which is done
 		remove()
+	}
+}
+
+// Retires the authority and waits for a concurrent standing transition to finish taking down what it installed.
+func (self *SidecarConfigFollower) retireForStoreJoin(ctx context.Context) error {
+	self.Close()
+	self.stateLock.Lock()
+	done := self.runDone
+	self.stateLock.Unlock()
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -366,6 +414,58 @@ func (self *SidecarConfigFollower) Client() *ConfigClient {
 		return nil
 	}
 	return self.client
+}
+
+// The exact store selection the follower opened.
+func (self *SidecarConfigFollower) storeJoinSelection() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.storeSelection
+}
+
+// The atomic pair approvals can use after checking the active store. A
+// replacement under verification cannot lend its epoch to a published log.
+func (self *SidecarConfigFollower) verifiedStoreSelection() (uint64, *ConfigState) {
+	self.stateLock.Lock()
+	client, selection, state := self.client, self.storeSelection, self.storeState
+	standing := self.state != nil && self.state.Value() == SidecarConfigFollowerStanding
+	self.stateLock.Unlock()
+	if !standing || client == nil || selection == 0 || state == nil || client.State() != state || client.Fork() != nil {
+		return 0, nil
+	}
+	return selection, state
+}
+
+// Called with the selected store locked after verifying state for selection.
+func (self *SidecarConfigFollower) setVerifiedStoreSelection(client *ConfigClient, state *ConfigState, selection uint64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.state == nil {
+		return false
+	}
+	switch self.state.Value() {
+	case SidecarConfigFollowerClosed, SidecarConfigFollowerRefused:
+		return false
+	}
+	if client == nil || client != self.client || state == nil || selection == 0 || client.State() != state {
+		return false
+	}
+	rebound := self.storeSelection != selection
+	self.storeSelection, self.storeState = selection, state
+	return rebound
+}
+
+// Records a verified state only while its store selection is active and its Genesis still matches.
+func (self *SidecarConfigFollower) noteOrdinaryStoreState(client *ConfigClient, state *ConfigState, selection uint64) {
+	if state == nil || selection == 0 || client.Fork() != nil {
+		return
+	}
+	tracker := self.sidecar.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+	if ref, active := tracker.activeSelection(selection, false); active && bytes.Equal(ref.GenesisSha256, state.genesisChain[:]) {
+		self.setVerifiedStoreSelection(client, state, selection)
+	}
 }
 
 // Waits until the follower stands and answers its client, or why it will not: its refusal, wrapping ErrSidecarConfigRefused,
@@ -583,7 +683,12 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 		}
 		return
 	}
-	client, err := self.startClient(networkId, [sha256.Size]byte(anchor.GenesisSha256))
+	release, err := self.sidecar.awaitWorkItem(self.ctx)
+	if err != nil {
+		return
+	}
+	client, err := self.startClient(networkId, anchor)
+	release()
 	if err != nil {
 		if self.ctx.Err() == nil {
 			self.refuse(fmt.Errorf("%w: the client did not start: %w", ErrSidecarConfigRefused, err))
@@ -596,6 +701,12 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 		}
 		return
 	}
+	if anchor.Source == SidecarAnchorStoreJoin && checkJoinedStoreFollower != nil {
+		if _, err := checkJoinedStoreFollower(self.sidecar, anchor, client.State(), self.storeJoinSelection()); err != nil {
+			self.refuse(err)
+			return
+		}
+	}
 	var removeRecord func()
 	if self.args.RecordEvs != nil {
 		var bound bool
@@ -603,7 +714,15 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 			return
 		}
 	}
-	self.stand(networkId, sidecarId, client, removeRecord)
+	release, err = self.sidecar.awaitWorkItem(self.ctx)
+	if err != nil {
+		if removeRecord != nil {
+			removeRecord()
+		}
+		return
+	}
+	defer release()
+	self.stand(networkId, sidecarId, client, anchor, removeRecord)
 }
 
 // The member record's binding, asked again each AnchorRetryInterval until it binds: its remove, and false once the
@@ -612,7 +731,12 @@ func (self *SidecarConfigFollower) run(networkId Id, sidecarId Id) {
 func (self *SidecarConfigFollower) bindRecordWithRetry(client *ConfigClient) (func(), bool) {
 	// select takes either of its ready cases at random: the retry's wait taken as the follower ended reads as the end
 	for self.ctx.Err() == nil {
+		release, err := self.sidecar.awaitWorkItem(self.ctx)
+		if err != nil {
+			return nil, false
+		}
 		removeRecord, err := self.bindRecord(client)
+		release()
 		if err == nil {
 			return removeRecord, true
 		}
@@ -631,8 +755,13 @@ func (self *SidecarConfigFollower) bindRecordWithRetry(client *ConfigClient) (fu
 func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor, error) {
 	wait := self.settings.AnchorRetryInterval
 	for {
+		release, err := self.sidecar.awaitWorkItem(self.ctx)
+		if err != nil {
+			return nil, err
+		}
 		self.moveTo(SidecarConfigFollowerAnchoring, "")
 		anchor, err := self.anchor(networkId)
+		release()
 		if err == nil || errors.Is(err, ErrSidecarConfigRefused) {
 			return anchor, err
 		}
@@ -652,13 +781,25 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 	}
 }
 
-// The anchor enrollment recorded, or, where none is and first use is allowed, the first genesis api serves, recorded
-// as this sidecar's. ErrSidecarConfigRefused for what can never anchor; any other error is asked again.
+// The selected store's verified join anchor or the enrollment anchor. First use can record an enrollment anchor
+// where the host allows it. ErrSidecarConfigRefused ends the follower's start, while other errors are retried.
 func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) {
+	joinedRemote := false
+	if readJoinedStoreAnchor != nil {
+		ref, err := self.sidecar.refreshCurrentStore()
+		if err != nil {
+			return nil, err
+		}
+		identity := self.sidecar.currentIdentity()
+		joinedRemote = identity != nil && ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId != identity.SidecarId
+		if anchor, err := readJoinedStoreAnchor(self, ref); anchor != nil || err != nil {
+			return anchor, err
+		}
+	}
 	anchor, err := self.sidecar.Anchor()
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrSidecarStoreAbsent) && self.settings.TrustFirstUse:
+	case errors.Is(err, ErrSidecarStoreAbsent) && self.settings.TrustFirstUse && !joinedRemote:
 		if err := self.trustFirstUse(networkId); err != nil {
 			return nil, err
 		}
@@ -681,7 +822,15 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.AnchorReadTimeout)
 	defer cancel()
-	projection, err := self.sidecar.sidecarApi.ReadConfigProjection(ctx, 0)
+	source, err := self.sidecar.firstUseStore(networkId)
+	if err != nil {
+		return err
+	}
+	logClient, err := source.handle.LogClient()
+	if err != nil {
+		return err
+	}
+	projection, err := logClient.ReadConfigProjection(ctx, 0)
 	bootstrap := self.args.BootstrapFirstOwner && !self.sidecar.Paired()
 	if err != nil && !bootstrap {
 		return err
@@ -690,15 +839,18 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		projection = &ConfigProjection{}
 	}
 	if bootstrap {
-		projection.SignedGenesis, err = self.firstOwnerGenesis(ctx, networkId, projection.SignedGenesis, err)
-		if err != nil {
-			return err
-		}
+		return self.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, err)
 	}
-	if len(projection.SignedGenesis) == 0 {
+	return self.trustFirstUseGenesis(source, projection.SignedGenesis, nil)
+}
+
+// Verifies the signed first-use Genesis and binds the enrollment anchor to the store that served it.
+func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse, signedGenesis []byte, clearDraft func() error) error {
+	networkId := source.identity.NetworkId
+	if len(signedGenesis) == 0 {
 		return errors.New("api serves no genesis yet")
 	}
-	served, err := NewConfigLog(self.logSettings(), projection.SignedGenesis)
+	served, err := NewConfigLog(self.logSettings(), signedGenesis)
 	if err != nil {
 		self.log.Warningf("[config]%s api serves a genesis that does not verify: %v", networkId, err)
 		return err
@@ -707,8 +859,8 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		self.log.Warningf("[config]%s api serves another network's genesis", networkId)
 		return errors.New("api serves another network's genesis")
 	}
-	genesisChain := bridge.GenesisChain(projection.SignedGenesis)
-	if err := self.sidecar.TrustFirstUse(genesisChain[:]); err != nil {
+	genesisChain := bridge.GenesisChain(signedGenesis)
+	if err := self.sidecar.trustFirstUseAtStore(source, genesisChain[:], clearDraft); err != nil {
 		if errors.Is(err, ErrSidecarAnchorMismatch) {
 			return fmt.Errorf("%w: %w", ErrSidecarConfigRefused, err)
 		}
@@ -719,10 +871,40 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 }
 
 // The client on the anchored genesis, its store authlog/, its reads checked for the anchored genesis.
-func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha256.Size]byte) (*ConfigClient, error) {
-	store, err := self.sidecar.LocalStore().Directory(sidecarAuthlogDirectoryName, sidecarAuthlogClass)
+func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnchor) (*ConfigClient, error) {
+	genesisChain := [sha256.Size]byte(anchor.GenesisSha256)
+	// the log of the store this device's clients use, and that store's own authlog/ (sidecar_store_handle.go)
+	handle := self.sidecar.CurrentStore()
+	ref := handle.Ref()
+	if len(ref.GenesisSha256) != 0 && !bytes.Equal(ref.GenesisSha256, genesisChain[:]) {
+		return nil, fmt.Errorf("%w: the selected store needs its verified anchor", ErrSidecarAnchorMismatch)
+	}
+	if ref.Mode == StorageModeNetwork && len(ref.GenesisSha256) == 0 {
+		return nil, fmt.Errorf("%w: the selected network store has no verified Genesis", ErrSidecarAnchorMismatch)
+	}
+	directory := sidecarAuthlogDirectoryFor(ref.Mode, genesisChain)
+	if anchor.Source == SidecarAnchorStoreJoin {
+		if ref.Mode != StorageModeNetwork || ref.HolderId == nil || handle.selection == 0 {
+			return nil, ErrStorageStoreUnreachable
+		}
+		directory = fmt.Sprintf("%s-joined-%x", sidecarAuthlogDirectoryName, genesisChain)
+	}
+	store, err := self.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
 	if err != nil {
 		return nil, err
+	}
+	if !storageRefHosted(ref) && len(ref.GenesisSha256) == 0 {
+		ref, err = self.sidecar.setCurrentStoreGenesis(genesisChain[:], handle, false)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(ref.GenesisSha256, genesisChain[:]) {
+			return nil, ErrStorageStoreUnreachable
+		}
+		handle = self.sidecar.CurrentStore()
+		if !handle.Ref().Equal(ref) {
+			return nil, ErrStorageStoreUnreachable
+		}
 	}
 	settings := DefaultConfigClientSettings()
 	if self.settings.ConfigClient != nil {
@@ -735,21 +917,40 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 	// the client's first read waits until the follower holds it, so VerifiedState answers for every base it checks
 	kept := make(chan struct{})
 	defer close(kept)
+	if _, err := handle.LogClient(); err != nil {
+		return nil, err
+	}
+	projection := &sidecarConfigFollowerProjection{
+		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store,
+	}
 	clientArgs := &ConfigClientArgs{
 		NetworkId:    networkId,
 		GenesisChain: genesisChain,
-		Projection: &sidecarConfigFollowerProjection{
-			follower:     self,
-			reader:       self.sidecar.sidecarApi,
-			genesisChain: genesisChain,
-			kept:         kept,
-		},
-		Heads:      self.args.Heads,
-		Store:      store,
-		Emit:       self.sidecar.emitEvent,
-		ReportFork: self.args.ReportFork,
-		Clock:      self.clock,
-		Settings:   settings,
+		Projection:   projection,
+		Heads:        self.args.Heads,
+		Store:        store,
+		Emit:         self.sidecar.emitEvent,
+		ReportFork:   self.args.ReportFork,
+		Clock:        self.clock,
+		Settings:     settings,
+		beforeWork:   self.sidecar.awaitWorkItem,
+	}
+	if anchor.Source == SidecarAnchorStoreJoin && keepJoinedStoreFloor != nil {
+		clientArgs.keepJoinFloor = keepJoinedStoreFloor(self, anchor)
+		if noteJoinedStoreState != nil {
+			clientArgs.noteStoreState = func(client *ConfigClient, state *ConfigState, selection uint64) {
+				noteJoinedStoreState(self, client, state, selection)
+			}
+		}
+	} else {
+		clientArgs.noteStoreState = self.noteOrdinaryStoreState
+	}
+	if clientArgs.ReportFork == nil && self.args.HeadCheckClients != nil {
+		clientArgs.ReportFork = func(fork HeadFork) {
+			if headCheckStoreMatches(projection.sourceRef(), self.sidecar.headCheckStoreRef()) {
+				self.sidecar.reportHeadFork(fork)
+			}
+		}
 	}
 	if self.gkm != nil {
 		clientArgs.Gkm = self.gkm
@@ -763,13 +964,13 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 	if err != nil {
 		return nil, err
 	}
-	ref, generalWriter := self.args.Heads.(ConfigHeadRef)
+	headRef, generalWriter := self.args.Heads.(ConfigHeadRef)
 	if !generalWriter {
 		if source, ok := self.args.Heads.(ConfirmedAclConfigRefProvider); ok {
-			ref = source.ConfirmedAclConfigRef()
+			headRef = source.ConfirmedAclConfigRef()
 		}
 	}
-	if ref != nil {
+	if headRef != nil {
 		identity := self.sidecar.Identity()
 		if identity == nil || identity.NetworkId != networkId {
 			client.Close()
@@ -778,14 +979,14 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		settings := DefaultConfigWriterSettings()
 		settings.Clock, settings.Log = self.clock, self.log
 		args := &ConfigWriterArgs{
-			SidecarId: identity.SidecarId, Client: client, Heads: ref, Publisher: self.sidecar.sidecarApi,
+			SidecarId: identity.SidecarId, Client: client, Heads: headRef, Publisher: projection,
 			Settings: settings,
 			Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 				return self.sidecar.Sign(purpose, signedType, body, nil)
 			},
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
-			BridgeBlock: WithBridgeBlock,
+			BridgeBlock: self.sidecar.withBridgeBlock,
 		}
 		if judge := client.logSettings.BridgeBodyJudge; judge != nil {
 			args.BridgeFold = judge.Fold
@@ -812,6 +1013,8 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 			return false
 		}
 		self.client = client
+		self.storeSelection = handle.selection
+		self.projection = projection
 		self.reason = ""
 		self.state.Set(SidecarConfigFollowerCatchingUp)
 		return true
@@ -821,6 +1024,20 @@ func (self *SidecarConfigFollower) startClient(networkId Id, genesisChain [sha25
 		return nil, ErrSidecarClosed
 	}
 	return client, nil
+}
+
+// Reads the selected store without refreshing it or calling listeners from a HeadCheck source.
+func (self *Sidecar) headCheckStoreRef() StorageStoreRef {
+	tracker := self.storeTracker()
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	return tracker.inUse.clone()
+}
+
+// Compares the holder and verified genesis. A holder's name and the promotion of its own island leave its log intact.
+func headCheckStoreMatches(bound StorageStoreRef, current StorageStoreRef) bool {
+	return storageSameStore(bound, current) && bytes.Equal(bound.GenesisSha256, current.GenesisSha256) &&
+		(storageRefHosted(bound) || len(bound.GenesisSha256) == sha256.Size)
 }
 
 // Waits until the log holds an entry, since no state before one admits anyone, and is at or past the anchor's head,
@@ -880,7 +1097,7 @@ func (self *SidecarConfigFollower) refuseGenesis(anchored [sha256.Size]byte, ser
 
 // Standing: the authority installed, the acl follower started on an engine of its own, the key client let through, and
 // only then the state that makes Client answer. A follower that refused or closed meanwhile takes all of it back.
-func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *ConfigClient, removeRecord func()) {
+func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *ConfigClient, anchor *SidecarAnchor, removeRecord func()) {
 	aclSettings := DefaultAclSettings()
 	if self.settings.Acl != nil {
 		copied := *self.settings.Acl
@@ -894,7 +1111,20 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	}
 	engine := NewAclEngine(sidecarId, &sidecarConfigFollowerAclStates{client: client}, self.aclAlarm, self.settings.AclEngine)
 	testHookBarrier("sidecar_config_follower.stand.before", networkId.String())
-	removeSigningAuthority := self.sidecar.InstallAuthority(client.Authority())
+	var removeSigningAuthority func()
+	if anchor.Source == SidecarAnchorStoreJoin {
+		var err error
+		removeSigningAuthority, err = self.installJoinedAuthority(anchor, client)
+		if err != nil {
+			if removeRecord != nil {
+				removeRecord()
+			}
+			self.refuse(err)
+			return
+		}
+	} else {
+		removeSigningAuthority = self.sidecar.InstallAuthority(client.Authority())
+	}
 	removeAuthority := func() {
 		removeSigningAuthority()
 		if removeRecord != nil {
@@ -910,6 +1140,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		HeldRepoKey: self.sidecar.GkmHeldKey,
 		Emit:        self.sidecar.emitEvent,
 		Settings:    aclSettings,
+		beforeWork:  self.sidecar.awaitWorkItem,
 	}
 	if joiner, ok := self.args.Gkm.(GkmConfigJoiner); ok {
 		// the keychain's signal of a config key generation taken, which reads again the grants that waited on one
@@ -948,10 +1179,16 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 			self.gkm.GkmClient.AuthAdvanced(state)
 		}
 	}
-	if self.moveTo(SidecarConfigFollowerStanding, "") && removeRecord != nil {
-		// Its component can run before the authority is published.
-		if record, err := self.sidecar.Record(); err == nil {
-			record.writer.signal()
+	if self.moveTo(SidecarConfigFollowerStanding, "") {
+		self.sidecar.memberReplicaChanged()
+		if storageJoinFollowerStanding != nil {
+			storageJoinFollowerStanding(self.sidecar)
+		}
+		if removeRecord != nil {
+			// Its component can run before the authority is published.
+			if record, err := self.sidecar.Record(); err == nil {
+				record.writer.signal()
+			}
 		}
 	}
 	testHookBarrier("sidecar_config_follower.stand.after", networkId.String())
@@ -959,6 +1196,51 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		self.log.Infof("[config]%s follows its log at %d", networkId, client.Pin().GetVersion())
 	}
 }
+
+// Serializes the signing authority publication with T43's selection changes. The alarm and
+// storage callbacks run outside the selection lock, so they can read the newly published store.
+func (self *SidecarConfigFollower) installJoinedAuthority(anchor *SidecarAnchor, client *ConfigClient) (func(), error) {
+	if checkJoinedStoreFollower == nil {
+		return nil, ErrSidecarAnchorMismatch
+	}
+	tracker := self.sidecar.storeTracker()
+	tracker.notifyLock.Lock()
+	authority := client.Authority()
+	state, selection := client.State(), self.storeJoinSelection()
+	ref, err := checkJoinedStoreFollower(self.sidecar, anchor, state, selection)
+	if err != nil {
+		tracker.notifyLock.Unlock()
+		return nil, err
+	}
+	testHookBarrier("storage_join.authority.before_publish", state.NetworkId().String())
+	if self.isClosed() {
+		tracker.notifyLock.Unlock()
+		return nil, ErrSidecarClosed
+	}
+	remove := self.sidecar.setAuthority(authority)
+	self.seedJoinedStoreSelection(client, state, anchor, ref, selection)
+	tracker.notifyLock.Unlock()
+	self.sidecar.authorityInstalled(authority)
+	return remove, nil
+}
+
+// Records the selection when the restored pin and holder match the saved join anchor.
+func (self *SidecarConfigFollower) seedJoinedStoreSelection(client *ConfigClient, state *ConfigState, anchor *SidecarAnchor, ref StorageStoreRef, selection uint64) {
+	pin := state.Pin()
+	if ref.HolderId != nil && anchor.joinedHolderId == *ref.HolderId &&
+		pin.GetVersion() == anchor.Head.GetVersion() && bytes.Equal(pin.GetChain(), anchor.Head.GetChain()) {
+		self.setVerifiedStoreSelection(client, state, selection)
+	}
+}
+
+// The storage join supplies these on legs that can follow a store held by another device.
+var (
+	readJoinedStoreAnchor       func(*SidecarConfigFollower, StorageStoreRef) (*SidecarAnchor, error)
+	checkJoinedStoreFollower    func(*Sidecar, *SidecarAnchor, *ConfigState, uint64) (StorageStoreRef, error)
+	keepJoinedStoreFloor        func(*SidecarConfigFollower, *SidecarAnchor) func(*ConfigState, *ConfigState, uint64) error
+	noteJoinedStoreState        func(*SidecarConfigFollower, *ConfigClient, *ConfigState, uint64)
+	storageJoinFollowerStanding func(*Sidecar)
+)
 
 // The engine's alarms the acl follower does not raise itself: a push or delivery whose pin is off this log's chain, a
 // fork about whoever presented it (ACL-M2-09). A lower pin or a second A_n at Install the acl follower raises.
@@ -984,10 +1266,86 @@ func (self *SidecarConfigFollower) logSettings() *ConfigLogSettings {
 // first, so api serving another refuses the follower with head_alarm fork, not only fails each follow.
 type sidecarConfigFollowerProjection struct {
 	follower     *SidecarConfigFollower
-	reader       ConfigProjectionReader
 	genesisChain [sha256.Size]byte
+	scratch      SidecarStore
 	// closes once the follower holds the client, or never will: no read comes before it
 	kept <-chan struct{}
+
+	stateLock sync.Mutex
+	source    StorageStoreRef
+}
+
+// The selected holder whose Genesis the projection reader has accepted.
+func (self *sidecarConfigFollowerProjection) sourceRef() StorageStoreRef {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.source.clone()
+}
+
+// Opens the selected store where the original anchor still applies. The ConfigClient verifies continuity with its
+// pinned log before applying any state from the replacement transport.
+func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context) (ConfigLogClient, *StorageStoreHandle, error) {
+	handle := self.follower.sidecar.CurrentStore()
+	ref := handle.Ref()
+	self.stateLock.Lock()
+	sameStore := storageSameStore(self.source, ref)
+	self.stateLock.Unlock()
+	probeHosted := false
+	if len(ref.GenesisSha256) == 0 {
+		if !sameStore {
+			probeHosted = storageRefHosted(ref) && self.follower.sidecar.allowsHostedAnchorProbe(handle)
+			if !probeHosted {
+				return nil, nil, fmt.Errorf("%w: the selected store has no verified continuation", ErrSidecarAnchorMismatch)
+			}
+		}
+	} else if !bytes.Equal(ref.GenesisSha256, self.genesisChain[:]) {
+		return nil, nil, fmt.Errorf("%w: the selected store needs its verified anchor", ErrSidecarAnchorMismatch)
+	}
+	client, err := handle.LogClient()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !sameStore {
+		// The destination must serve the anchored Signed Genesis before the follower can use it.
+		digest, served, err := readStorageConfigGenesisDigest(ctx, client, self.scratch)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !served || digest != self.genesisChain {
+			return nil, nil, fmt.Errorf("%w: the destination did not serve the anchored Genesis", ErrSidecarAnchorMismatch)
+		}
+		if probeHosted {
+			ref, err = self.follower.sidecar.setCurrentStoreGenesis(self.genesisChain[:], handle, true)
+			if err != nil {
+				return nil, nil, err
+			}
+			handle = self.follower.sidecar.CurrentStore()
+			if !handle.Ref().Equal(ref) {
+				return nil, nil, ErrStorageStoreUnreachable
+			}
+		}
+	}
+	if _, active := self.follower.sidecar.storeTracker().activeSelection(handle.selection, false); !active {
+		return nil, nil, ErrStorageStoreUnreachable
+	}
+	self.stateLock.Lock()
+	self.source = ref
+	self.stateLock.Unlock()
+	return client, handle, nil
+}
+
+// Reads the Genesis digest directly when supported, falling back to the first projection page.
+func readStorageConfigGenesisDigest(ctx context.Context, client ConfigProjectionReader, store SidecarStore) ([sha256.Size]byte, bool, error) {
+	if streaming, ok := client.(interface {
+		readConfigGenesisDigest(context.Context, SidecarStore) ([sha256.Size]byte, bool, error)
+	}); ok {
+		return streaming.readConfigGenesisDigest(ctx, store)
+	}
+	proof, err := client.ReadConfigProjection(ctx, 0)
+	if err != nil || proof == nil || len(proof.SignedGenesis) == 0 {
+		return [sha256.Size]byte{}, false, err
+	}
+	return bridge.GenesisChain(proof.SignedGenesis), true, nil
 }
 
 // Gives the config authority the sidecar's clock for judging statement deadlines.
@@ -997,18 +1355,76 @@ func (self *sidecarConfigFollowerProjection) statementTime() time.Time {
 
 // The Sidecar api's read, once the follower holds the client, its genesis checked first.
 func (self *sidecarConfigFollowerProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return self.readPage(ctx, after, false)
+}
+
+// Only ConfigClient owns the lifetime of a private sealed page.
+func (self *sidecarConfigFollowerProjection) readFollowerProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return self.readPage(ctx, after, true)
+}
+
+// Both read forms check the selected holder and any Genesis it served.
+// Hosted and custom readers, and legs without a scratch decoder, return slices.
+func (self *sidecarConfigFollowerProjection) readPage(ctx context.Context, after uint64, indexed bool) (*ConfigProjection, error) {
 	select {
 	case <-self.kept:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	projection, err := self.reader.ReadConfigProjection(ctx, after)
-	if err == nil && len(projection.SignedGenesis) != 0 {
-		if served := bridge.GenesisChain(projection.SignedGenesis); served != self.genesisChain {
-			self.follower.refuseGenesis(self.genesisChain, served)
+	reader, handle, err := self.storeLogClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var projection *ConfigProjection
+	var served *[sha256.Size]byte
+	_, local := reader.(*StorageLogClient)
+	stream, available := reader.(interface {
+		readIndexedFollowerPage(context.Context, uint64, SidecarStore) (*ConfigProjection, *[sha256.Size]byte, error)
+	})
+	if indexed && local && available && self.scratch != nil {
+		projection, served, err = stream.readIndexedFollowerPage(ctx, after, self.scratch)
+	} else {
+		projection, err = reader.ReadConfigProjection(ctx, after)
+		if err == nil && projection != nil && len(projection.SignedGenesis) != 0 {
+			digest := bridge.GenesisChain(projection.SignedGenesis)
+			served = &digest
 		}
 	}
+	if err != nil || projection == nil {
+		return projection, err
+	}
+	if _, active := self.follower.sidecar.storeTracker().activeSelection(handle.selection, false); !active {
+		return nil, projection.finish(ErrStorageStoreUnreachable)
+	}
+	projection.sourceSelection = handle.selection
+	if served != nil && *served != self.genesisChain {
+		self.follower.refuseGenesis(self.genesisChain, *served)
+	}
 	return projection, err
+}
+
+// Publishes a signed base through the same bound store as the projection reader.
+func (self *sidecarConfigFollowerProjection) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
+	client, _, err := self.storeLogClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return client.PublishConfigBase(ctx, base)
+}
+
+// api's GET /sidecar/signing-key/<hex hash> where the store's log client answers it, as a hosted store's SidecarApi does
+// (SigningKeyFetcher): the client asks it for a key its rows name by hash that neither the keys it kept nor the config
+// head's keys/ files hold, as a restart from a base its admissions came before does (§7.9's keys row; D-TEAM-44). A
+// local store's log client answers none. The store that asks refuses bytes whose hash differs.
+func (self *sidecarConfigFollowerProjection) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	client, _, err := self.storeLogClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if fetcher, ok := client.(SigningKeyFetcher); ok {
+		return fetcher.GetSigningKey(ctx, keyHash)
+	}
+	return nil, ErrSigningKeyUnknown
 }
 
 // The key client as the follower hands it to its client: AuthAdvanced reaches it only once the follower stands, so no

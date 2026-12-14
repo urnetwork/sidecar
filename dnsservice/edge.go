@@ -560,10 +560,20 @@ func (self *dnsIdleCut) disarm() {
 }
 
 // Answers one TCP connection, query by query, in order, until the peer closes, idles past
-// tcp.idle_timeout_s, sends what does not parse, or the edge drains or closes.
+// tcp.idle_timeout_s, sends what does not parse, or the edge drains or closes. A panic while answering ends
+// that connection alone, with the query it was answering: it is counted and the connection released, so a
+// fault in the role never reaches the process it runs in, connect's on the lb_alt front's TCP 53 (owner
+// decision 810), as the admission's workers keep UDP's.
 func (self *DnsEdge) serveTcp(conn net.Conn, source netip.Addr) {
 	defer self.tcpGroup.Done()
 	defer self.release(conn, source)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			// the value may hold the query's name, so it is not logged
+			self.metrics.dropped.Add(1, dnsDroppedPanic)
+			self.log.Errorf("[dnsedge] answering a tcp query panicked; its connection is closed")
+		}
+	}()
 	idleCut := &dnsIdleCut{conn: conn, clock: self.clock}
 	defer idleCut.disarm()
 	idle := dnsSeconds(self.settings.Tcp.IdleTimeoutSeconds)

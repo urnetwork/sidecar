@@ -1,5 +1,5 @@
 // The dedicated network listeners repository (DESIGN-COMPUTE §26.6). Storage recognizes it, but its signed
-// feature stays unregistered until the publishing and reach rules are ready. Nothing here publishes a list.
+// path policy keeps each inventory slot bound to its owner.
 
 package sidecar
 
@@ -13,18 +13,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// Binds creation to a signed post-base feature position, before the access-log statement is checked.
-func configAclListenersRepoFeature(state *ConfigState, statement *configStatement) error {
-	create, ok := statement.body.(*protocol.RepoCreate)
-	if !ok || statement.signedType != bridge.SignedType_SIGNED_REPO_CREATE ||
-		create.GetKind() != protocol.RepoKind_REPO_KIND_LISTENERS {
-		return nil
-	}
-	return state.RequireAuthFeature(AuthFeatureListeners, statement.n)
-}
 
 // The singleton is never deleted, and a second id cannot become the listeners repository.
 func aclListenersRepoStands(repos []*protocol.AclRepo) bool {
@@ -37,11 +26,25 @@ func aclListenersRepoStands(repos []*protocol.AclRepo) bool {
 // the id and singleton.
 func aclListenersRepoRowFits(repo *protocol.AclRepo) bool {
 	return len(repo.GetOwnerMemberId()) == 0 && len(repo.GetConsentedSidecarIds()) == 0 &&
-		len(repo.GetAdmins()) == 0 && len(repo.GetGrants()) == 0 && len(repo.GetShares()) == 0 &&
+		listenersRepoCreatorRowFits(repo.GetAdmins()) && len(repo.GetGrants()) == 0 && len(repo.GetShares()) == 0 &&
 		len(repo.GetRevokes()) == 0 && repo.GetDeletion() == nil &&
 		repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_UNSPECIFIED &&
 		len(repo.GetPrefixRules()) == 0 && len(repo.GetLabelMac()) == 0 &&
 		repo.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE
+}
+
+// A creation row may identify its filer for resumption. It grants no administration rights.
+func listenersRepoCreatorRowFits(admins []*protocol.AclRepoAdminRow) bool {
+	if len(admins) == 0 {
+		return true
+	}
+	if len(admins) != 1 {
+		return false
+	}
+	admin := admins[0]
+	creator, err := IdFromBytes(admin.GetSidecarId())
+	return err == nil && creator != (Id{}) && bytes.Equal(admin.GetSigner(), creator.Bytes()) &&
+		admin.GetAt() != 0 && AclRepoAdminStands(admin)
 }
 
 // The directory of per-sidecar inventory slots.

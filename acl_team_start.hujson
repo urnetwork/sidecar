@@ -23,6 +23,11 @@
     { "src": ["autogroup:member"], "dst": ["model:*"], "allow": ["infer"] },
     { "src": ["autogroup:member"], "dst": ["compute:search"], "allow": ["query"] },
     // -compute_policy
+    // +listeners
+    // DESIGN-COMPUTE §26.7's listeners rule: every client of the network reaches each listed socket and map entry of
+    // every device, unless its person hides it or a Team narrows the rule's sources, hosts or ports
+    { "src": ["autogroup:member", "autogroup:untagged", "autogroup:tagged"], "dst": ["listener:*"], "allow": ["dial"] },
+    // -listeners
   ],
   "requests": [
     // the team directory's reach requests (§16.11), the implicit document's last rule

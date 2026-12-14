@@ -154,11 +154,15 @@ func indexEffectiveWindowDays(settings *protocol.IndexSettings, repoKind protoco
 	return indexWindowDays(settings)
 }
 
-// Refuses settings a repo of this kind does not take: the format's 0 or 7-365 anywhere, and in the team directory a
-// window past 90 days or the index off, which it refuses (§11.14's directory row; owner decision 171).
+// Refuses settings a repo of this kind does not take: the format's 0 or 7-365 anywhere, in the team directory a window
+// past 90 days or the index off, which it refuses (§11.14's directory row; owner decision 171), and in the listeners
+// repo any settings at all, since it takes no index (DESIGN-COMPUTE §26.6).
 func indexCheckSettingsForKind(settings *protocol.IndexSettings, repoKind protocol.RepoKind) error {
 	if err := indexCheckSettings(settings); err != nil {
 		return err
+	}
+	if repoKind == protocol.RepoKind_REPO_KIND_LISTENERS {
+		return indexMalformed("the listeners repo takes no index")
 	}
 	if repoKind == protocol.RepoKind_REPO_KIND_DIRECTORY {
 		if settings.Off {

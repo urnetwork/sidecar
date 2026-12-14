@@ -510,8 +510,11 @@ func bridgeCheckSigner(state *ConfigState, statement *configStatement, logStatem
 
 // Whether a signer is a standing member device of the member that owns the subject, an untagged sidecar, or of the
 // member that sponsors it, a tagged one. A subject that is no admitted sidecar, a keyed atom, has neither: only an
-// admin sets its mode.
+// admin sets its mode, but for an agents' enclave's claimed tag, whose sponsor sets it (configEnclaveEgressSponsor).
 func bridgeEgressOwnerOrSponsor(state *ConfigState, statement *configStatement, subjectId Id) bool {
+	if configEnclaveEgressSponsor(state, statement, subjectId) {
+		return true
+	}
 	row := state.sidecars[subjectId]
 	if row == nil || row.GetRevokedAt() != 0 {
 		return false

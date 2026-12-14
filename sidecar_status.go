@@ -3,12 +3,16 @@
 // network's §6.4 state, HeadStopState, which the transport builds (PROTO-M2-03) and installs here; with none
 // installed, Status shows no witness and no pin.
 //
+// The same installed state also says when to stop sealing: the member replica's key client asks it before it seals, and
+// its config follower hands it a fork (member_replica.go). A host that installs none is stopped by neither.
+//
 // On every leg: root Id, no connect type.
 
 package sidecar
 
 import (
 	"bytes"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -25,12 +29,20 @@ type SidecarHeadCheckStatus interface {
 type sidecarHeadCheckStatuses struct {
 	stateLock sync.Mutex
 	status    SidecarHeadCheckStatus
+	// The join retires each key client's ability to seal before it removes the store's witness.
+	sealGeneration uint64
+	sealPaused     bool
+	// A witness removed during the join must be replaced before sealing resumes.
+	sealNeedsStatus bool
 }
 
 // Installs status as the network's §6.4 state that Status reads; the answer removes it, if it is still installed.
 func (self *Sidecar) InstallHeadCheckStatus(status SidecarHeadCheckStatus) func() {
 	self.headCheckStatuses.stateLock.Lock()
 	self.headCheckStatuses.status = status
+	if _, ok := status.(sidecarHeadCheckStops); ok {
+		self.headCheckStatuses.sealNeedsStatus = false
+	}
 	self.headCheckStatuses.stateLock.Unlock()
 	var once sync.Once
 	return func() {
@@ -38,6 +50,9 @@ func (self *Sidecar) InstallHeadCheckStatus(status SidecarHeadCheckStatus) func(
 			self.headCheckStatuses.stateLock.Lock()
 			defer self.headCheckStatuses.stateLock.Unlock()
 			if self.headCheckStatuses.status == status {
+				if _, ok := status.(sidecarHeadCheckStops); ok && self.headCheckStatuses.sealPaused {
+					self.headCheckStatuses.sealNeedsStatus = true
+				}
 				self.headCheckStatuses.status = nil
 			}
 		})
@@ -55,5 +70,82 @@ func (self *Sidecar) fillHeadCheckStatus(status *SidecarStatus) {
 	status.WitnessedAt = headCheck.WitnessedAt()
 	for _, pin := range headCheck.Unverified() {
 		status.Unverified = append(status.Unverified, bytes.Clone(pin))
+	}
+}
+
+// What the member replica asks of the installed §6.4 state, beside what Status reads. HeadStopState implements it. Safe
+// for concurrent use.
+type sidecarHeadCheckStops interface {
+	SealAllowed(groupId Id) error
+	ReportFork(fork HeadFork)
+}
+
+// The installed §6.4 state's stops, nil where none is installed.
+func (self *Sidecar) headCheckStops() sidecarHeadCheckStops {
+	self.headCheckStatuses.stateLock.Lock()
+	defer self.headCheckStatuses.stateLock.Unlock()
+	stops, _ := self.headCheckStatuses.status.(sidecarHeadCheckStops)
+	return stops
+}
+
+// Sealing waits for the selected store's new clients. Returning to an earlier store also requires a fresh client.
+func (self *Sidecar) pauseStoreJoinSealing() {
+	statuses := &self.headCheckStatuses
+	statuses.stateLock.Lock()
+	defer statuses.stateLock.Unlock()
+	statuses.sealGeneration++
+	statuses.sealPaused = true
+}
+
+// The replacement follower has verified the active store, or enrollment changed and withdrew the replacement.
+func (self *Sidecar) finishStoreJoinSealing(cancelled bool) {
+	statuses := &self.headCheckStatuses
+	statuses.stateLock.Lock()
+	defer statuses.stateLock.Unlock()
+	if cancelled {
+		statuses.sealGeneration++
+	}
+	statuses.sealPaused = false
+}
+
+// Binds a group client to the generation permitted to seal, while reading that generation's live HeadCheck stops.
+func (self *Sidecar) groupSealAllowed() func(Id) error {
+	statuses := &self.headCheckStatuses
+	statuses.stateLock.Lock()
+	generation := statuses.sealGeneration
+	statuses.stateLock.Unlock()
+	return func(groupId Id) error {
+		return self.headSealAllowedAt(groupId, &generation)
+	}
+}
+
+var errHeadCheckStoreSeal = fmt.Errorf("%w: this key client needs the verified store's sealing state", ErrHeadStop)
+
+// Whether new content may be sealed in the selected store, as the installed §6.4 state says.
+func (self *Sidecar) headSealAllowed(groupId Id) error {
+	return self.headSealAllowedAt(groupId, nil)
+}
+
+// Checks the store's sealing status, the optional generation and any stop for this group.
+func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
+	statuses := &self.headCheckStatuses
+	statuses.stateLock.Lock()
+	blocked := statuses.sealPaused || statuses.sealNeedsStatus || (generation != nil && *generation != statuses.sealGeneration)
+	stops, _ := statuses.status.(sidecarHeadCheckStops)
+	statuses.stateLock.Unlock()
+	if blocked {
+		return errHeadCheckStoreSeal
+	}
+	if stops != nil {
+		return stops.SealAllowed(groupId)
+	}
+	return nil
+}
+
+// Hands a fork found outside HeadCheck to the installed §6.4 state, which stops sealing in what it is in. Nothing takes
+// it where none is installed, as on a host that runs no HeadCheck: the fork's own alarm was raised either way.
+func (self *Sidecar) reportHeadFork(fork HeadFork) {
+	if stops := self.headCheckStops(); stops != nil {
+		stops.ReportFork(fork)
 	}
 }

@@ -190,3 +190,44 @@ type SupportSources struct {
 	Network     SupportNetworkSource
 	Secrets     SupportSecretSource
 }
+
+// The host named by the verified policy, empty while the policy names none.
+func (self *SupportSources) policyHost() string {
+	if self.Policy == nil {
+		return ""
+	}
+	line, err := self.Policy.SupportLine()
+	if err != nil || line == nil {
+		return ""
+	}
+	return line.Host
+}
+
+// The network's settings, with the existing defaults where no source is installed.
+func (self *SupportSources) networkSettings() (*SupportNetworkSettings, error) {
+	if self.Network == nil {
+		return defaultSupportNetworkSettings(), nil
+	}
+	network, err := self.Network.SupportNetwork()
+	if err != nil {
+		return nil, fmt.Errorf("support: the network's settings: %w", err)
+	}
+	if network == nil {
+		return nil, ErrSupportUnavailable
+	}
+	return network, nil
+}
+
+// Whether the network lets this sender write this message.
+func (self *SupportNetworkSettings) sendRefusal(person bool, logs bool) SupportRefusal {
+	if self.Paused {
+		return SupportRefusalPaused
+	}
+	if self.Egress != SupportEgressOn && (self.Egress != SupportEgressPersons || !person) {
+		return SupportRefusalSupportOff
+	}
+	if !person && (!self.Agents || (logs && !self.Logs)) {
+		return SupportRefusalSupportOff
+	}
+	return ""
+}

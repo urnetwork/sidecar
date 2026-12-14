@@ -245,13 +245,16 @@ func TestDesignGatesSetComputeMilestonesAside(t *testing.T) {
 }
 
 // The catalog holds §22.8's rows as the design writes them: ids in order, sections, checks and tiers,
-// and the gates of every case are those the row's gate column names.
+// and the gates of every case are those the row's gate column names. A gate a question sets ahead of the
+// design is the one kind it does not name, and it fails here once the design names it.
 func TestCatalogMatchesSection22(t *testing.T) {
 	catalog := DefaultCatalog()
 	designRows := section22Rows(t)
 	if len(designRows) != catalogRowCount {
 		t.Fatalf("§22.8 reads as %d rows", len(designRows))
 	}
+	// each row's gates by §22.8's gate column
+	rowGates := map[string]map[string]bool{}
 	for index, designRow := range designRows {
 		row := catalog.Rows[index]
 		if row.Id != designRow.id {
@@ -267,15 +270,21 @@ func TestCatalogMatchesSection22(t *testing.T) {
 		if !slices.Equal(row.Tiers, designRow.tiers) {
 			t.Errorf("%s: tiers %v, §22.8 %v", row.Id, row.Tiers, designRow.tiers)
 		}
+		rowGates[row.Id] = designGates(designRow.gateText)
 		caseGates := map[string]bool{}
 		for _, testCase := range row.Cases {
 			for _, gate := range testCase.Gates {
-				caseGates[gate] = true
+				if testCase.Question == "" {
+					caseGates[gate] = true
+				}
 			}
 		}
-		if want := designGates(designRow.gateText); !mapsEqual(caseGates, want) {
+		if want := rowGates[row.Id]; !mapsEqual(caseGates, want) {
 			t.Errorf("%s: cases at %v, and §22.8's %q names %v", row.Id, sortedKeys(caseGates), designRow.gateText, sortedKeys(want))
 		}
+	}
+	for _, stale := range staleQuestionsForTest(catalog, func(rowId string, gate string) bool { return rowGates[rowId][gate] }) {
+		t.Errorf("§22.8 names the gate now, so its question leaves catalog.yml: %s", stale)
 	}
 	// the traps the plan names, read where the design wraps them; FS-125, held with its sweep (owner decision 609), is
 	// no longer one of them
@@ -406,17 +415,20 @@ func section236Gates(t *testing.T) (outRows map[string]map[string]bool, inRows m
 	return outRows, inRows
 }
 
+// The rows at gate by the design: those a question sets there ahead of the design are left out.
 func catalogGateRowIds(catalog *Catalog, gate string) map[string]bool {
 	rowIds := map[string]bool{}
 	for _, testCase := range catalog.GateCases(gate) {
-		rowIds[testCase.Row.Id] = true
+		if testCase.Question == "" {
+			rowIds[testCase.Row.Id] = true
+		}
 	}
 	return rowIds
 }
 
 // Each gate's rows are §23.6's, the M2 list is §22.10's too, and a gate holds a row's case list, never
 // a row as one milestone: FS-19's runs, FS-47's §21 and mail cases and the later-of cases each sit at
-// the gates §23.6 names.
+// the gates §23.6 names. A row a question sets at a gate ahead of §23.6 fails here once §23.6 names it there.
 func TestCatalogMatchesGateMap(t *testing.T) {
 	catalog := DefaultCatalog()
 	outRows, inRows := section236Gates(t)
@@ -436,6 +448,9 @@ func TestCatalogMatchesGateMap(t *testing.T) {
 		if 0 < len(want) && !slices.Contains(catalog.Gates(), gate) {
 			t.Errorf("§23.6 names %v at %s, and the catalog has no such gate", sortedRowIds(want), gate)
 		}
+	}
+	for _, stale := range staleQuestionsForTest(catalog, func(rowId string, gate string) bool { return outRows[gate][rowId] || inRows[gate][rowId] }) {
+		t.Errorf("§23.6 names the gate now, so its question leaves catalog.yml: %s", stale)
 	}
 
 	// §22.10's M2 freeze: the same rows, less the cases it keeps at M7
@@ -505,6 +520,9 @@ func TestCatalogMatchesGateMap(t *testing.T) {
 		{rowId: "FS-25", caseName: "", gates: []string{"M3-out"}},
 		{rowId: "FS-25", caseName: "dns-route", gates: []string{"M5-out"}},
 		{rowId: "FS-126", caseName: "", gates: []string{"M6-out"}},
+		{rowId: "FS-150", caseName: "", gates: []string{"M2-out"}},
+		{rowId: "FS-150", caseName: "hello", gates: []string{"M1-out"}},
+		{rowId: "FS-150", caseName: "tokens", gates: []string{"M1-out"}},
 	} {
 		testCase := catalog.Case(want.rowId, want.caseName)
 		if testCase == nil || !slices.Equal(testCase.Gates, want.gates) {
@@ -518,17 +536,218 @@ func TestCatalogMatchesGateMap(t *testing.T) {
 	}
 }
 
-func TestCatalogHolds149RowsAnd35Invariants(t *testing.T) {
+// The cases whose gates a question sets ahead of the design, in row order.
+func questionCasesForTest(catalog *Catalog) []*Case {
+	cases := []*Case{}
+	for _, row := range catalog.Rows {
+		for _, testCase := range row.Cases {
+			if testCase.Question != "" {
+				cases = append(cases, testCase)
+			}
+		}
+	}
+	return cases
+}
+
+// The cases whose question leaves catalog.yml, since the design names their row at their gate now: named says what it
+// names.
+func staleQuestionsForTest(catalog *Catalog, named func(rowId string, gate string) bool) []string {
+	stale := []string{}
+	for _, testCase := range questionCasesForTest(catalog) {
+		for _, gate := range testCase.Gates {
+			if named(testCase.Row.Id, gate) {
+				stale = append(stale, fmt.Sprintf("%s at %s, by %s", testCase, gate, testCase.Question))
+			}
+		}
+	}
+	return stale
+}
+
+// FS-129's phone clause is the one gate set ahead of the design (question storage-plan-phasing, QD-1562). §22.8 and §23.6
+// put the whole row at M5's exit, but the route that wakes a sleeping phone, POST /sidecar/hint, lands at M8 (§6.18,
+// §9.17). So the wakes case is M8's on both tiers and reads missing there until its tests exist, M5 shows it only as not
+// yet due, and the row's other cases stay where the design puts them. The M8 row lists the sleeping-phone clause on
+// the platforms that build it.
+func TestCatalogGatesFs129sWakesAtM8(t *testing.T) {
 	catalog := DefaultCatalog()
-	if len(catalog.Rows) != 149 || len(catalog.Invariants) != 35 {
+	names := []string{}
+	for _, testCase := range questionCasesForTest(catalog) {
+		names = append(names, fmt.Sprintf("%s at %v by %s", testCase, testCase.Gates, testCase.Question))
+	}
+	if want := []string{"FS-129's wakes at [M8-out] by storage-plan-phasing"}; !slices.Equal(names, want) {
+		t.Fatalf("gates set ahead of the design: %q, want %q", names, want)
+	}
+	wakes := catalog.Case("FS-129", "wakes")
+	if !slices.Equal(wakes.Tiers(), []Tier{TierT2, TierT3}) || wakes.Forged() || wakes.LaterOf || wakes.Open != "" {
+		t.Errorf("FS-129's wakes: %+v", wakes)
+	}
+	for caseName, gate := range map[string]string{"": "M5-out", "forged": "M5-out", "search": "M10-out"} {
+		if testCase := catalog.Case("FS-129", caseName); testCase == nil || !slices.Equal(testCase.Gates, []string{gate}) || testCase.Question != "" {
+			t.Errorf("FS-129 %q: %+v", caseName, testCase)
+		}
+	}
+
+	// the design naming the row at M8 is found, and its other gates are not taken for it
+	named := func(namedGate string) func(rowId string, gate string) bool {
+		return func(rowId string, gate string) bool { return rowId == "FS-129" && gate == namedGate }
+	}
+	if stale := staleQuestionsForTest(catalog, named("M8-out")); !slices.Equal(stale, []string{"FS-129's wakes at M8-out, by storage-plan-phasing"}) {
+		t.Errorf("a fold that names FS-129 at M8: %q", stale)
+	}
+	if stale := staleQuestionsForTest(catalog, named("M5-out")); 0 < len(stale) {
+		t.Errorf("FS-129 at M5 alone: %q", stale)
+	}
+
+	if later := gateLaterCases(catalog, gateM5OutGate); !slices.Contains(later, "FS-129's wakes at M8-out") {
+		t.Errorf("M5's cases not yet due: %v", later)
+	}
+	for _, testCase := range catalog.GateCases("M5-out") {
+		if testCase == wakes {
+			t.Error("FS-129's wakes is a case of M5's exit")
+		}
+	}
+	data, err := GateFile(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := gateFileRow(parseGateFileForTest(t, data), "M8", "FS-129", "wakes")
+	if row == nil {
+		t.Fatal("M8's gate has no row for FS-129's wakes")
+	}
+	wantTests := []string{"TestFs129Wakes", "TestFs129WakesOnT3"}
+	if LookupClause("FS-129", "sleeping phone") != nil {
+		wantTests = append(wantTests, "TestFs129WakesSleepingPhone")
+	}
+	if tests := gateRowNamesForTest(row); !slices.Equal(tests, wantTests) || row.External != "" {
+		t.Errorf("FS-129's wakes at M8: tests %q, want %q, external %q", tests, wantTests, row.External)
+	}
+	for _, tier := range []Tier{TierT2, TierT3} {
+		if missing := newRegistry(catalog).missing("M8-out", tier); !slices.Contains(missing, wakes) {
+			t.Errorf("FS-129's wakes is not missing on %s with nothing registered", tier)
+		}
+	}
+}
+
+// Each of owner decisions 816's and 817's invariants names the task that binds its check (question storage-plan-task-ids,
+// QD-1575), so a check nobody has bound yet says whose it is.
+func TestCatalogNamesTheTasksThatBindFi31ToFi35(t *testing.T) {
+	catalog := DefaultCatalog()
+	for n, want := range map[int]string{31: "EVS1-M2-51", 32: "EVS1-M5-01", 33: "EVS1-M2-52", 34: "TEAM-M2-22", 35: "ENC-M8-01"} {
+		if invariant := catalog.Invariant(n); invariant == nil || invariant.Oracle != want {
+			t.Errorf("FI-%d: %+v, want the oracle %s", n, invariant, want)
+		}
+	}
+}
+
+// What §22.8's tier rule says runs again on a Community network's store: each row's id, and the gate its rerun passes at.
+func designTierRuleGates(t *testing.T, lines []string) map[string]string {
+	t.Helper()
+	start := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "tier        a row's network is") })
+	if start < 0 {
+		t.Fatal("§22.8's tier rule is not where it was")
+	}
+	text := ""
+	for index, line := range lines[start:] {
+		// the rule ends where the next one starts, at the block's left edge
+		if 0 < index && !strings.HasPrefix(line, " ") {
+			break
+		}
+		text += " " + strings.TrimSpace(line)
+	}
+	reruns := designTierRulePattern.FindStringSubmatch(text)
+	if reruns == nil {
+		t.Fatalf("§22.8's tier rule reads as %q", text)
+	}
+	rowGates := map[string]string{}
+	for rowId := range designRowIds(reruns[2]) {
+		rowGates[rowId] = reruns[1] + "-out"
+	}
+	for _, match := range designTierRuleLaterPattern.FindAllStringSubmatch(reruns[3], -1) {
+		if rowGates[match[1]] == "" {
+			t.Fatalf("§22.8's tier rule gates %s at %s and does not run it again", match[1], match[2])
+		}
+		rowGates[match[1]] = match[2]
+	}
+	return rowGates
+}
+
+// "from M2 the clauses of FS-14, FS-16 to FS-19, ... that name api as ... run again on a Community network store, ...".
+var designTierRulePattern = regexp.MustCompile(`from (M[0-9]+) the clauses of (.*?) that name api as .*? run again on a Community network store(.*)`)
+
+// "FS-98's at M3-out".
+var designTierRuleLaterPattern = regexp.MustCompile(`(FS-[0-9]+)'s at (M[0-9]+-out)`)
+
+// §22.8's tier rule re-gates eight older rows (owner decision 816): what each says of api as the log's verifier or
+// sequencer runs again on a Community network's store. Each rerun is a case of its own, so no gate reads a row passed on
+// its hosted run alone: community on the row's T2 and T3, and, where the row forges in a case of its own,
+// community-forged on T2, since there the holder lies. No other row has either case.
+func TestCatalogHoldsTheTierRulesReruns(t *testing.T) {
+	catalog := DefaultCatalog()
+	rowGates := designTierRuleGates(t, designSection(t, "22-TEST.md"))
+	wantRowIds := []string{"FS-14", "FS-16", "FS-17", "FS-18", "FS-19", "FS-98", "FS-102", "FS-124"}
+	rowIds := map[string]bool{}
+	for rowId := range rowGates {
+		rowIds[rowId] = true
+	}
+	if !slices.Equal(sortedRowIds(rowIds), wantRowIds) || rowGates["FS-14"] != "M2-out" || rowGates["FS-98"] != "M3-out" {
+		t.Fatalf("§22.8's tier rule read wrong: %v", rowGates)
+	}
+	for _, row := range catalog.Rows {
+		community := catalog.Case(row.Id, "community")
+		forged := catalog.Case(row.Id, "community-forged")
+		gate, ok := rowGates[row.Id]
+		if !ok {
+			if community != nil || forged != nil {
+				t.Errorf("%s holds a Community rerun the tier rule does not name", row.Id)
+			}
+			continue
+		}
+		if community == nil || !slices.Equal(community.Gates, []string{gate}) || community.CaseForged || community.Question != "" {
+			t.Errorf("%s's community at %s: %+v", row.Id, gate, community)
+			continue
+		}
+		tiers := slices.DeleteFunc(slices.Clone(row.Tiers), func(tier Tier) bool { return tier == TierT4 })
+		if !slices.Equal(community.Tiers(), tiers) {
+			t.Errorf("%s's community runs on %v, want %v", row.Id, community.Tiers(), tiers)
+		}
+		if (forged != nil) != (catalog.Case(row.Id, "forged") != nil) {
+			t.Errorf("%s has one of a forged case and a community-forged case, which go together", row.Id)
+		}
+		if forged != nil && (!forged.Forged() || !slices.Equal(forged.Tiers(), []Tier{TierT2}) || !slices.Equal(forged.Gates, []string{gate})) {
+			t.Errorf("%s's community-forged: %+v", row.Id, forged)
+		}
+		// missing until a builder covers it, whatever covers the row's hosted run
+		registry := newRegistry(catalog)
+		for _, testCase := range row.Cases {
+			if testCase == community || testCase == forged {
+				continue
+			}
+			if _, err := registry.register(row.Id, testCase.Name, testCase.Tiers(), func(net *Net) *Schedule { return &Schedule{Id: row.Id} }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, tier := range tiers {
+			if !slices.Contains(registry.missing(gate, tier), community) {
+				t.Errorf("%s is not missing at %s on %s", community, gate, tier)
+			}
+		}
+		if forged != nil && !slices.Contains(registry.missing(gate, TierT2), forged) {
+			t.Errorf("%s is not missing at %s", forged, gate)
+		}
+	}
+}
+
+func TestCatalogHolds150RowsAnd35Invariants(t *testing.T) {
+	catalog := DefaultCatalog()
+	if len(catalog.Rows) != 150 || len(catalog.Invariants) != 35 {
 		t.Fatalf("%d rows, %d invariants", len(catalog.Rows), len(catalog.Invariants))
 	}
-	for n := 1; n <= 149; n += 1 {
+	for n := 1; n <= 150; n += 1 {
 		if row := catalog.Row(fmt.Sprintf("FS-%d", n)); row == nil || row.Number != n {
 			t.Errorf("FS-%d: %v", n, row)
 		}
 	}
-	for _, rowId := range []string{"FS-0", "FS-150", "FS-01", "FS-x", "fs-1"} {
+	for _, rowId := range []string{"FS-0", "FS-151", "FS-01", "FS-x", "fs-1"} {
 		if catalog.Row(rowId) != nil {
 			t.Errorf("%s resolved", rowId)
 		}
@@ -609,6 +828,7 @@ func TestCatalogRefusesWhatItCannotHold(t *testing.T) {
 		{data: plant("tiers: [T3], cases: [{gates: [M2-out]}]", "tiers: [T3], cases: [{gates: [M2-out, M3-out]}]"), want: "later_of goes with two gates"},
 		{data: plant("oracle: TEST-M2-03}", "oracle: somebody}"), want: "names no task"},
 		{data: plant("{name: production, gates: [M3-out], open: production}", "{name: production, gates: [M3-out], open: hope}"), want: "waits on \"hope\""},
+		{data: plant("question: storage-plan-phasing", "question: QD 1562"), want: "\"QD 1562\" is no question's name"},
 		{data: plant("rows:\n", "rows:\n\t"), want: "holds a tab"},
 		{data: append(bytes.Clone(catalogYaml), []byte("---\nrows: []\n")...), want: "second document"},
 	} {
@@ -630,7 +850,7 @@ func TestRegistrationRefusesWhatTheCatalogDoesNotHold(t *testing.T) {
 		builder  Builder
 		want     string
 	}{
-		{rowId: "FS-150", tiers: both, builder: build, want: "no such row"},
+		{rowId: "FS-151", tiers: both, builder: build, want: "no such row"},
 		{rowId: "FS-25", caseName: "dns-route", tiers: []Tier{TierT2}, builder: build, want: "the case runs on [T3]"},
 		{rowId: "FS-19", caseName: "", tiers: both, builder: build, want: "no case \"\""},
 		{rowId: "FS-19", caseName: "grnat", tiers: both, builder: build, want: "no case \"grnat\""},
@@ -661,6 +881,16 @@ func TestRegistrationRefusesWhatTheCatalogDoesNotHold(t *testing.T) {
 	}
 	if _, err := registry.register("FS-25", "dns-route", []Tier{TierT3}, build); err != nil {
 		t.Errorf("FS-25's dns-route on T3: %v", err)
+	}
+	// the wakes case and the tier rule's reruns take a builder on their tiers, a lying holder's twin on T3 too
+	if _, err := registry.register("FS-129", "wakes", both, build); err != nil {
+		t.Errorf("FS-129's wakes: %v", err)
+	}
+	if _, err := registry.register("FS-18", "community", both, build); err == nil || !strings.Contains(err.Error(), "the case runs on [T2]") {
+		t.Errorf("FS-18's community on T3: %v", err)
+	}
+	if _, err := registry.register("FS-102", "community-forged", both, build); err != nil {
+		t.Errorf("a lying holder's twin on T3: %v", err)
 	}
 	// Register panics where register errs, since it runs from a package-level var
 	func() {

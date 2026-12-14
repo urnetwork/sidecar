@@ -13,7 +13,7 @@ func (self *agentsTurnHook) toolActivity(agent HarnessAgent, call *HarnessCall, 
 	}
 	for _, writer := range agentsTurnWriters(agent) {
 		note := agentsTurnStatusNote(agent, writer, call.run, AgentStateWorking, label)
-		writer.note(note, call, activity)
+		writer.noteWithToolActivity(note, call, activity, false)
 	}
 }
 

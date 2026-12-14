@@ -20,11 +20,20 @@
 //	          run (SendAsPerson, the device's input path's alone)
 //	read      Thread reads every message of a directory: each file's first version is the message, a later one
 //	          passed over and alarmed (EVS does not stop one writer rewriting another's path); a file whose history
-//	          does not reach its first version is withheld; each judged by its provenance (agents_trust.go); ordered by
-//	          (seq, id), so every reader shows one order
+//	          does not reach its first version is withheld; each judged by its provenance (agents_trust.go), one an
+//	          ingest wrote by its ingester's word for its depositor (agents_deposit.go); ordered by (seq, id), so every
+//	          reader shows one order
+//	across    a recipient in another member (AgentSendArgs.ToAddress) is named by its member, name and agent repo,
+//	          which must be that member's agent repo labeled with its name (QD-1434): the message goes by deposit, with
+//	          the sender's copy in its own agent repo, where the thread then lives on its side (agents_deposit.go); the
+//	          person's message across members names the person's me as its reply_to, the repo the answer comes back to
+//	team      the Team inbox is a thread repo every admitted sidecar reads and writes (§20.4): a reply in one of its
+//	          threads is written there, create-only, to one agent by its address or to "*", and every message in it
+//	          reads untrusted to every reader
 //
 // Traps: no path is built from a seq or a name, which two devices writing as me, or two members' agents of one name,
-// would collide on (R2-05); from is never taken on its word.
+// would collide on (R2-05); from is never taken on its word; two members' agents of one name stay two recipients, a
+// recipient in another member addressed by its repo, never resolved by its name in this member's cards.
 //
 // On the compute legs. Safe for concurrent use.
 
@@ -38,6 +47,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
@@ -57,14 +68,19 @@ type AgentSendArgs struct {
 	// /dev/tty with no harness among its ancestors or the sdk's Agents().Send (SKILL-M11-08); its push is bound to no
 	// run. Never an agent's tool call.
 	Person bool
-	// The recipient by its name in this member; empty for Broadcast.
-	To      AgentName
-	Subject string
-	Body    string
-	Refs    []*AgentMessageRef
+	// The recipient by its name in this member; empty for Broadcast and with ToAddress.
+	To AgentName
+	// The recipient by its stable identity, its member, name and agent repo (§20.7's to row): one in another member,
+	// which the message reaches by deposit, or one in a Team inbox thread. Nil names it by To.
+	ToAddress *AgentAddress
+	Subject   string
+	Body      string
+	Refs      []*AgentMessageRef
 	// The thread to continue and the repo it lives in; zero opens one.
 	Thread       AgentThreadId
 	ThreadRepoId Id
+	// A new Team broadcast's destination, resolved from this network's standing Team inbox.
+	teamInboxId Id
 	// Where a report goes, nil for none: the person's me for work the person asked for.
 	ReplyTo *AgentAddress
 	// The id's key: a kind-24 send's effect key; else a Harness run's run and tool call; else random.
@@ -78,9 +94,12 @@ type AgentSendArgs struct {
 // What a send did.
 type AgentSendResult struct {
 	Message *AgentMessage
-	// The repo the message landed in and its path.
+	// The repo the message landed in and its path; across members the sender's own repo, which holds its copy and
+	// where the thread lives on its side.
 	RepoId Id
 	Path   string
+	// Across members, the recipient's agent repo the message was deposited into; zero for none.
+	DepositRepoId Id
 	// A retry found the message already landed.
 	Duplicate bool
 	// The recipient's state from its status (§20.7: agent_send answers it), offline among them, so a sender can say when
@@ -113,7 +132,8 @@ func (self *AgentsClient) sendFrom(ctx context.Context, place *agentsPlace, args
 		return AgentMessageFrom{}, nil, false, err
 	}
 	card := read.Card
-	if card.AgentRepo == (Id{}) && place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
+	if card.AgentRepo == (Id{}) && (place.authority.UntaggedConsented(place.sidecarId, place.memberId) ||
+		agentsOwnEnclave(place.authority, place.memberId, place.sidecarId)) {
 		registration := &AgentRegistration{Name: card.Name, AgentId: card.AgentId, Card: card, CardVersion: read.Newest}
 		if err := self.ensureAgentRepo(ctx, place, registration); err != nil {
 			return AgentMessageFrom{}, nil, false, err
@@ -145,9 +165,10 @@ func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, nam
 	return repoId, address, nil
 }
 
-// Whether repoId is one this member's threads live in: its agents repo or one of its agent repos.
+// Whether repoId is one this member's threads live in: its agents repo, one of its agent repos, or the network's Team
+// inbox.
 func (self *AgentsClient) threadRepo(place *agentsPlace, repoId Id) (AgentsRepoAccess, bool) {
-	if repoId != place.agentsRepoId && !place.authority.MemberAgentRepo(place.memberId, repoId) {
+	if repoId == (Id{}) || (repoId != place.agentsRepoId && repoId != place.teamInboxId && !place.authority.MemberAgentRepo(place.memberId, repoId)) {
 		return nil, false
 	}
 	repo := self.args.Repo(repoId)
@@ -156,30 +177,36 @@ func (self *AgentsClient) threadRepo(place *agentsPlace, repoId Id) (AgentsRepoA
 
 // Opens or continues a thread to one agent (see the file header).
 func (self *AgentsClient) Send(ctx context.Context, args *AgentSendArgs) (*AgentSendResult, error) {
-	if args == nil || args.To == "" {
-		return nil, fmt.Errorf("%w: a send names its recipient", errInvalidSettings)
+	if args == nil || (args.To == "") == (args.ToAddress == nil) {
+		return nil, fmt.Errorf("%w: a send names its recipient once", errInvalidSettings)
 	}
 	return self.send(ctx, args, false)
 }
 
-// Opens a thread to every agent of the member in its agents repo (§20.7's all row), or continues one.
+// Opens a thread to every agent of the member in its agents repo (§20.7's all row), or continues one, a Team inbox
+// thread to all among them.
 func (self *AgentsClient) Broadcast(ctx context.Context, args *AgentSendArgs) (*AgentSendResult, error) {
-	if args == nil || args.To != "" {
+	if args == nil || args.To != "" || args.ToAddress != nil {
 		return nil, fmt.Errorf("%w: a broadcast names no recipient", errInvalidSettings)
+	}
+	if args.teamInboxId != (Id{}) && args.Tainted {
+		return nil, ErrAgentSendOutward
 	}
 	return self.send(ctx, args, true)
 }
 
-// What closing a thread asks: its thread, its repo, its sender, and to whom the close goes.
+// What closing a thread asks: its thread, its repo, its sender, and to whom the close goes, by name in the member or by
+// address, none in a thread to all.
 type AgentCloseArgs struct {
-	From     AgentName
-	Person   bool
-	Thread   AgentThreadId
-	RepoId   Id
-	To       AgentName
-	RunId    Id
-	ToolCall string
-	Tainted  bool
+	From      AgentName
+	Person    bool
+	Thread    AgentThreadId
+	RepoId    Id
+	To        AgentName
+	ToAddress *AgentAddress
+	RunId     Id
+	ToolCall  string
+	Tainted   bool
 }
 
 // Writes kind close in a thread (§20.7's close row): the Harness stops queuing it.
@@ -187,9 +214,9 @@ func (self *AgentsClient) Close(ctx context.Context, args *AgentCloseArgs) (*Age
 	if args == nil || args.Thread == (AgentThreadId{}) {
 		return nil, fmt.Errorf("%w: a close names its thread", errInvalidSettings)
 	}
-	send := &AgentSendArgs{From: args.From, Person: args.Person, To: args.To, Thread: args.Thread, ThreadRepoId: args.RepoId,
-		RunId: args.RunId, ToolCallId: args.ToolCall, Tainted: args.Tainted}
-	return self.sendKind(ctx, send, args.To == "", AgentMessageKindClose)
+	send := &AgentSendArgs{From: args.From, Person: args.Person, To: args.To, ToAddress: args.ToAddress, Thread: args.Thread,
+		ThreadRepoId: args.RepoId, RunId: args.RunId, ToolCallId: args.ToolCall, Tainted: args.Tainted}
+	return self.sendKind(ctx, send, args.To == "" && args.ToAddress == nil, AgentMessageKindClose)
 }
 
 // Send and Broadcast.
@@ -203,9 +230,68 @@ func (self *AgentsClient) send(ctx context.Context, args *AgentSendArgs, all boo
 
 // Composes the message whole, keeps it in the outbox and lands it (see the file header).
 func (self *AgentsClient) sendKind(ctx context.Context, args *AgentSendArgs, all bool, kind AgentMessageKind) (*AgentSendResult, error) {
+	prepared, err := self.prepareSend(ctx, args, all, kind)
+	if err != nil {
+		return nil, err
+	}
+	id, err := agentSendMessageId(args)
+	if err != nil {
+		return nil, err
+	}
+	return self.landPrepared(ctx, prepared, id)
+}
+
+// A send composed but for its id, which a kind-24 send takes from its use's effect key once the gate reserves it:
+// the message, its push's agent and taint, and where it lands.
+type agentPreparedSend struct {
+	place       *agentsPlace
+	message     *AgentMessage
+	agentId     *Id
+	tainted     bool
+	teamOpening bool
+	// Written create-only into repoId; across members also deposited, first, into depositRepoId, repoId then being
+	// the sender's own agent repo, which holds its copy.
+	repoId        Id
+	depositRepoId Id
+	// The recipient in this member whose state the answer carries, "" for none.
+	stateOf AgentName
+}
+
+// Sets the message id and, for a new Team broadcast, the thread directory it opens.
+func (self *agentPreparedSend) bindId(id AgentMessageId) {
+	self.message.Id = id
+	if self.teamOpening {
+		self.message.Thread = agentsTeamOpeningThread(self.repoId, id)
+	}
+}
+
+// Whether the prepared message goes to another member's agent by deposit.
+func (self *agentPreparedSend) crossMember() bool {
+	return self.depositRepoId != (Id{})
+}
+
+// The repo the person's me holds threads in, zero where the member's me card names none.
+func (self *AgentsClient) personRepo(ctx context.Context, place *agentsPlace) (AgentName, Id) {
+	views, err := self.Cards(ctx, false)
+	if err != nil {
+		return "", Id{}
+	}
+	for _, view := range views {
+		if view.Card.Person() && place.authority.MemberAgentRepo(place.memberId, view.Card.AgentRepo) {
+			return view.Card.Name, view.Card.AgentRepo
+		}
+	}
+	return "", Id{}
+}
+
+// The send composed (see the file header): its sender, its recipient and the repo it lands in, its thread and seq.
+func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, all bool, kind AgentMessageKind) (*agentPreparedSend, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
 		return nil, err
+	}
+	if args.teamInboxId != (Id{}) && (!all || args.Thread != (AgentThreadId{}) || args.ThreadRepoId != (Id{}) || args.teamInboxId != place.teamInboxId) {
+		return nil, ErrAgentsTeamInboxAbsent
 	}
 	from, agentId, tainted, err := self.sendFrom(ctx, place, args)
 	if err != nil {
@@ -213,13 +299,58 @@ func (self *AgentsClient) sendKind(ctx context.Context, args *AgentSendArgs, all
 	}
 	message := &AgentMessage{From: from, Kind: kind, Subject: args.Subject, Body: args.Body, Refs: args.Refs,
 		ReplyTo: args.ReplyTo, Effect: args.EffectKey, Created: self.clock.Now(), Seq: 1}
-	repoId := place.agentsRepoId
-	if !all {
-		landing, address, err := self.recipient(ctx, place, args.To)
+	prepared := &agentPreparedSend{place: place, message: message, agentId: agentId, tainted: tainted, repoId: place.agentsRepoId}
+	if args.teamInboxId != (Id{}) {
+		prepared.repoId, prepared.teamOpening = args.teamInboxId, true
+		if args.Person {
+			// An outside agent can answer a person by the person's verified me address in the same thread.
+			if name, repoId := self.personRepo(ctx, place); repoId != (Id{}) {
+				message.ReplyTo = &AgentAddress{MemberId: place.memberId, Name: name, RepoId: repoId}
+			}
+		}
+	}
+	inTeamInbox := args.Thread != (AgentThreadId{}) && args.ThreadRepoId != (Id{}) && args.ThreadRepoId == place.teamInboxId
+	switch {
+	case all:
+	case args.ToAddress != nil && (args.ToAddress.MemberId != place.memberId || inTeamInbox):
+		// across members, or anyone in a Team inbox thread: by the address, held to its member's label
+		if err := self.checkAddress(ctx, place, args.ToAddress); err != nil {
+			return nil, err
+		}
+		address := *args.ToAddress
+		message.To = &address
+		if address.MemberId == place.memberId {
+			prepared.stateOf = address.Name
+		}
+		if !inTeamInbox {
+			ownRepo := from.RepoId
+			if from.Person {
+				meName, meRepo := self.personRepo(ctx, place)
+				ownRepo = meRepo
+				if message.ReplyTo == nil && meRepo != (Id{}) {
+					// the answer comes back to the person's me, whose repo the label binds to its name
+					message.ReplyTo = &AgentAddress{MemberId: place.memberId, Name: meName, RepoId: meRepo}
+				}
+			}
+			if ownRepo == (Id{}) || !place.authority.MemberAgentRepo(place.memberId, ownRepo) {
+				return nil, ErrAgentNoOwnRepo
+			}
+			prepared.repoId, prepared.depositRepoId = ownRepo, address.RepoId
+		}
+	default:
+		name := args.To
+		if args.ToAddress != nil {
+			name = args.ToAddress.Name
+		}
+		landing, address, err := self.recipient(ctx, place, name)
 		if err != nil {
 			return nil, err
 		}
-		repoId, message.To = landing, address
+		if args.ToAddress != nil && args.ToAddress.RepoId != (Id{}) && args.ToAddress.RepoId != address.RepoId {
+			// the address names another repo than the card's: never another agent of the name
+			return nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, name)
+		}
+		prepared.repoId, message.To, prepared.stateOf = landing, address, name
 	}
 	if args.Thread != (AgentThreadId{}) {
 		// again: in the repo the thread lives in, one past the highest seq the writer has seen
@@ -237,31 +368,55 @@ func (self *AgentsClient) sendKind(ctx context.Context, args *AgentSendArgs, all
 		if self.settings.ThreadMessageMax <= len(thread.Messages)+thread.Withheld {
 			return nil, ErrAgentThreadFull
 		}
-		message.Thread, message.Seq, repoId = args.Thread, thread.HighestSeq+1, args.ThreadRepoId
-	} else if message.Thread, err = NewAgentThreadId(); err != nil {
-		return nil, err
+		if prepared.crossMember() && prepared.repoId != args.ThreadRepoId {
+			// across members the thread lives, on this side, in the sender's own repo
+			return nil, fmt.Errorf("%w: %s is not in the sender's own repo", ErrAgentThreadAbsent, args.Thread)
+		}
+		message.Thread, message.Seq, prepared.repoId = args.Thread, thread.HighestSeq+1, args.ThreadRepoId
+	} else if args.teamInboxId == (Id{}) {
+		message.Thread, err = NewAgentThreadId()
+		if err != nil {
+			return nil, err
+		}
 	}
-	if message.Id, err = agentSendMessageId(args); err != nil {
-		return nil, err
-	}
+	return prepared, nil
+}
+
+// Lands a prepared send under id (see the file header): kept in the outbox, then deposited where it crosses members,
+// then written, create-only.
+func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPreparedSend, id AgentMessageId) (*AgentSendResult, error) {
+	prepared.bindId(id)
+	message := prepared.message
 	data, err := EncodeAgentMessage(message, self.settings)
 	if err != nil {
 		return nil, err
 	}
-	repo := self.args.Repo(repoId)
+	repo := self.args.Repo(prepared.repoId)
 	if repo == nil {
 		return nil, ErrAgentsUnavailable
 	}
-	if err := self.outboxPut(repoId, message, data, agentId, tainted); err != nil {
+	if err := self.outboxPutDeposit(prepared.repoId, prepared.depositRepoId, message, data, prepared.agentId, prepared.tainted); err != nil {
 		return nil, err
 	}
-	duplicate, err := self.landMessage(ctx, repoId, repo, message, data, agentId, tainted)
+	if prepared.crossMember() {
+		testHookBarrier("agents_thread.deposit.before", "")
+		if err := self.depositMessage(ctx, prepared.depositRepoId, data); err != nil {
+			return nil, err
+		}
+		testHookBarrier("agents_thread.deposit.after", "")
+		if err := self.outboxDeposited(prepared.repoId, message, data, prepared.agentId, prepared.tainted); err != nil {
+			return nil, err
+		}
+	}
+	duplicate, err := self.landMessage(ctx, prepared.repoId, repo, message, data, prepared.agentId, prepared.tainted)
 	if err != nil {
 		return nil, err
 	}
-	result := &AgentSendResult{Message: message, RepoId: repoId, Path: message.Path(), Duplicate: duplicate}
-	if !all {
-		result.RecipientState = self.recipientState(ctx, place, args.To)
+	// across members the thread lives, on this side, in the sender's own repo, which holds the copy
+	result := &AgentSendResult{Message: message, RepoId: prepared.repoId, Path: message.Path(), Duplicate: duplicate,
+		DepositRepoId: prepared.depositRepoId}
+	if prepared.stateOf != "" {
+		result.RecipientState = self.recipientState(ctx, prepared.place, prepared.stateOf)
 	}
 	return result, nil
 }
@@ -331,7 +486,7 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			authority, err := self.args.Authority()
 			own = err == nil && authority.UntaggedConsented(first.version.SignerSidecarId, message.From.MemberId)
 		}
-		if (own && bytes.Equal(first.data, data)) || self.sameSupportNotice(first, message) {
+		if (own && (bytes.Equal(first.data, data) || self.sameTeamOpening(repoId, first, message, agentId, tainted))) || self.sameSupportNotice(first, message) {
 			return true, nil
 		}
 		self.alarmReason(repoId, first.version, SidecarRecordAlarmIdReuse)
@@ -387,7 +542,7 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 }
 
 // Raises record_alarm reason for a version, once a push.
-func (self *AgentsClient) alarmReason(repoId Id, version *EvsHistoryVersion, reason SidecarRecordAlarm) {
+func (self *AgentsClient) alarmReason(repoId Id, version *EvsHistoryVersion, reason SidecarRecordAlarm) bool {
 	first := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -397,11 +552,11 @@ func (self *AgentsClient) alarmReason(repoId Id, version *EvsHistoryVersion, rea
 		self.alarmedPushIds[version.PushId] = true
 		return true
 	}()
-	if !first || self.args.Alarm == nil {
-		return
+	if first && self.args.Alarm != nil {
+		signerId := version.SignerSidecarId
+		self.args.Alarm(&RecordAlarm{Reason: reason, LogId: repoId, SidecarId: &signerId})
 	}
-	signerId := version.SignerSidecarId
-	self.args.Alarm(&RecordAlarm{Reason: reason, LogId: repoId, SidecarId: &signerId})
+	return first
 }
 
 // One message as a reader took it.
@@ -416,6 +571,14 @@ type AgentMessageRead struct {
 	Time            time.Time
 	// Later versions of the file, each another write over the message, alarmed.
 	Rewritten []uint64
+	// The verified origin before Team inbox delivery removes text trust, for reply routing and notifications.
+	teamOwnPerson bool
+}
+
+// Whether this member's person authored the message, including Team delivery where the verified
+// origin is kept for attribution and the message text is untrusted.
+func (self *AgentMessageRead) isOwnPerson() bool {
+	return self.teamOwnPerson || self.Trust.Class == AgentMessageTrustPerson
 }
 
 // One thread as a reader took it.
@@ -477,7 +640,21 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 		read.Rewritten = append(read.Rewritten, later.Version)
 		self.alarmReason(repoId, later, SidecarRecordAlarmPathRule)
 	}
-	read.Trust = judge.judge(message, first.version.SignerSidecarId, first.provenance)
+	if agentMessageIngested(place.authority, place.memberId, repoId, message, first.version.SignerSidecarId, first.provenance) {
+		// an ingest wrote it: its ingester's word for its depositor (agents_deposit.go)
+		read.Trust = judge.judgeDeposited(message)
+	} else {
+		read.Trust = self.judgeWithEnclaves(place, judge, message, first.version.SignerSidecarId, first.provenance)
+	}
+	if repoId == place.teamInboxId && read.Trust.Class != AgentMessageTrustRefused {
+		// every message in the Team inbox is untrusted to every reader (§20.4): a support notice is no Team inbox's
+		if read.Trust.Class == AgentMessageTrustSupport {
+			read.Trust.Class = AgentMessageTrustRefused
+		} else {
+			read.teamOwnPerson = read.Trust.Class == AgentMessageTrustPerson
+			read.Trust.Class = AgentMessageTrustUntrusted
+		}
+	}
 	if read.Trust.Class == AgentMessageTrustRefused {
 		self.alarmReason(repoId, first.version, SidecarRecordAlarmBadEntry)
 		return nil, nil
@@ -499,12 +676,18 @@ func (self *AgentsClient) readThread(ctx context.Context, place *agentsPlace, re
 	if err != nil {
 		return nil, err
 	}
-	judge := &agentMessageJudge{authority: place.authority, memberId: place.memberId, card: self.cardLookup(ctx, place)}
+	judge := &agentMessageJudge{authority: place.authority, memberId: place.memberId, card: self.cardLookup(ctx, place),
+		labeled: self.labeler(ctx, place)}
 	for i, entry := range listing.Entries {
 		if self.settings.ThreadListMaxCount <= i {
 			break
 		}
 		path := AgentThreadPath(thread) + "/" + string(entry.Name)
+		if repoId == place.teamInboxId && (entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE || !evsInboxMessagePath(path)) {
+			self.alarmTeamInboxEntry(ctx, repoId, repo, path)
+			read.Withheld += 1
+			continue
+		}
 		message, err := self.readMessage(ctx, place, repoId, repo, judge, path)
 		if err != nil {
 			return nil, err
@@ -555,11 +738,18 @@ func (self *AgentsClient) Threads(ctx context.Context, repoId Id) ([]AgentThread
 	if !ok {
 		return nil, ErrAgentThreadAbsent
 	}
-	return self.threadIds(ctx, repo)
+	return self.threadIds(ctx, place, repoId, repo)
 }
 
-// The thread directories of repo's inbox/.
-func (self *AgentsClient) threadIds(ctx context.Context, repo AgentsRepoAccess) ([]AgentThreadId, error) {
+// The thread directories of repo's inbox/, checking a Team inbox against its complete path layout.
+func (self *AgentsClient) threadIds(ctx context.Context, place *agentsPlace, repoId Id, repo AgentsRepoAccess) ([]AgentThreadId, error) {
+	isTeamInbox := repoId == place.teamInboxId
+	if isTeamInbox {
+		inbox, err := self.auditTeamInboxRoot(ctx, repoId, repo)
+		if err != nil || !inbox {
+			return nil, err
+		}
+	}
 	listing, err := repo.List(ctx, &EvsReadArgs{Path: agentInboxDirectory})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, nil
@@ -568,9 +758,15 @@ func (self *AgentsClient) threadIds(ctx context.Context, repo AgentsRepoAccess) 
 		return nil, err
 	}
 	threads := []AgentThreadId{}
+	alarms := 0
 	for _, entry := range listing.Entries {
-		thread, err := ParseAgentThreadId(strings.TrimSpace(string(entry.Name)))
-		if err != nil || string(entry.Name) != thread.String() {
+		name := string(entry.Name)
+		thread, err := ParseAgentThreadId(strings.TrimSpace(name))
+		if err != nil || name != thread.String() || (isTeamInbox && entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY) {
+			if isTeamInbox && alarms < self.settings.ThreadListMaxCount {
+				self.alarmTeamInboxEntry(ctx, repoId, repo, agentInboxDirectory+"/"+name)
+				alarms++
+			}
 			continue
 		}
 		threads = append(threads, thread)

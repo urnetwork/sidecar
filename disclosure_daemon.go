@@ -14,6 +14,9 @@
 //	                         answers disclosure_changed as the reply's refusal, with nothing written
 //	compute.disclosure.open  that the person opened an id's whole text at its current version, which ends its lines'
 //	                         changed mark: a Confirm method under the same rules
+//	compute.disclosure.ack_shown, compute.disclosure.open_shown
+//	                         Confirm methods for the exact version, revision and locale the person was shown, each
+//	                         parameter named once with its declared spelling
 //	compute.disclosure.ack_network
 //	                         an Owner's or Admin's acknowledgment for the network's tagged and cloud sidecars
 //	                         (CTRUST-M12-02): a Confirm method under the same rules, with the version, locale and
@@ -31,6 +34,7 @@ package sidecar
 
 import (
 	"context"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 )
@@ -40,6 +44,8 @@ const (
 	DaemonMethodComputeDisclosureList          = "compute.disclosure.list"
 	DaemonMethodComputeDisclosureAck           = "compute.disclosure.ack"
 	DaemonMethodComputeDisclosureOpen          = "compute.disclosure.open"
+	DaemonMethodComputeDisclosureAckShown      = "compute.disclosure.ack_shown"
+	DaemonMethodComputeDisclosureOpenShown     = "compute.disclosure.open_shown"
 	DaemonMethodComputeDisclosureAckNetwork    = "compute.disclosure.ack_network"
 	DaemonMethodComputeDisclosureRemoveNetwork = "compute.disclosure.remove_network"
 )
@@ -57,6 +63,15 @@ type DaemonComputeDisclosureActParams struct {
 	Network string `json:"network,omitempty"`
 	Id      string `json:"id"`
 	Version uint32 `json:"version"`
+}
+
+// The exact text identifier. The request includes the revision even when it is zero.
+type DaemonComputeDisclosureShownParams struct {
+	Network  string  `json:"network,omitempty"`
+	Id       string  `json:"id"`
+	Version  uint32  `json:"version"`
+	Locale   string  `json:"locale"`
+	Revision *uint32 `json:"revision"`
 }
 
 // compute.disclosure.ack_network's params: the id, and the version, locale and revision of the text the person was
@@ -165,14 +180,7 @@ func DaemonComputeDisclosureMethods(backends *DaemonComputeDisclosureBackends) [
 			return call.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid))
 		}
 	}
-	// a Confirm method's guard, decoding its params into params: the person's confirmed act, from no harness process
-	confirmed := func(ctx context.Context, call *DaemonCall, params any) error {
-		if !call.Confirmed {
-			return errDaemonComputeDisclosureUnconfirmed
-		}
-		if err := decodeDaemonSocketParams(call, params); err != nil {
-			return fmt.Errorf("%w: %w", errDaemonComputeDisclosureParams, err)
-		}
+	checkCaller := func(ctx context.Context, call *DaemonCall) error {
 		if call.Sidecar == nil {
 			return fmt.Errorf("%w: no network's sidecar", errDaemonComputeDisclosureParams)
 		}
@@ -181,6 +189,16 @@ func DaemonComputeDisclosureMethods(backends *DaemonComputeDisclosureBackends) [
 		}
 		return nil
 	}
+	// a Confirm method's guard, decoding its params into params: the person's confirmed act, from no harness process
+	confirmed := func(ctx context.Context, call *DaemonCall, params any) error {
+		if !call.Confirmed {
+			return errDaemonComputeDisclosureUnconfirmed
+		}
+		if err := decodeDaemonSocketParams(call, params); err != nil {
+			return fmt.Errorf("%w: %w", errDaemonComputeDisclosureParams, err)
+		}
+		return checkCaller(ctx, call)
+	}
 	act := func(ctx context.Context, call *DaemonCall) (*DaemonComputeDisclosureActParams, error) {
 		params := &DaemonComputeDisclosureActParams{}
 		if err := confirmed(ctx, call, params); err != nil {
@@ -188,7 +206,41 @@ func DaemonComputeDisclosureMethods(backends *DaemonComputeDisclosureBackends) [
 		}
 		return params, nil
 	}
+	shownMethod := func(name string, act func(*Sidecar, context.Context, ComputeDisclosureShown, SidecarActOrigin) error) *DaemonMethod {
+		return &DaemonMethod{
+			Name:    name,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !call.Confirmed {
+					return nil, errDaemonComputeDisclosureUnconfirmed
+				}
+				if err := checkCaller(ctx, call); err != nil {
+					return nil, err
+				}
+				refuse := func() (any, error) {
+					return map[string]string{"refusal": ComputeDisclosureCodeChanged}, nil
+				}
+				var params DaemonComputeDisclosureShownParams
+				if err := jsonv2.Unmarshal(call.Params, &params, jsonv2.RejectUnknownMembers(true)); err != nil ||
+					params.Id == "" || params.Version == 0 || params.Locale == "" || params.Revision == nil {
+					return refuse()
+				}
+				shown := ComputeDisclosureShown{Id: params.Id, Version: params.Version, Revision: *params.Revision, Locale: params.Locale}
+				err := act(call.Sidecar, ctx, shown, SidecarActConfirmed)
+				if errors.Is(err, ErrDisclosureChanged) {
+					return refuse()
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonComputeDisclosureActReply{Id: params.Id, Version: params.Version}, nil
+			},
+		}
+	}
 	return []*DaemonMethod{
+		shownMethod(DaemonMethodComputeDisclosureAckShown, (*Sidecar).AckComputeDisclosureShown),
+		shownMethod(DaemonMethodComputeDisclosureOpenShown, (*Sidecar).OpenedComputeDisclosureShown),
 		{
 			Name:    DaemonMethodComputeDisclosureAck,
 			Network: true,

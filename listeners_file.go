@@ -105,6 +105,9 @@ var (
 		protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE: "members-device",
 		protocol.AclAudience_ACL_AUDIENCE_LINK:           "link",
 		protocol.AclAudience_ACL_AUDIENCE_PUBLIC:         "public",
+		// owner decision 811's two, which `ur bridge public-tls --audience` takes as written
+		protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS: "accounts",
+		protocol.AclAudience_ACL_AUDIENCE_INVITED:  "invited",
 	}
 )
 

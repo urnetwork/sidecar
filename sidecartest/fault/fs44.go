@@ -62,7 +62,7 @@ type Fs44WorldSettings struct {
 func DefaultFs44WorldSettings() *Fs44WorldSettings {
 	return &Fs44WorldSettings{
 		BalanceByteCount: 1024 * 1024 * 1024,
-		TimerTimeout:     10 * time.Second,
+		TimerTimeout:     sidecartest.Scaled(10 * time.Second),
 		CallAttemptCount: 3,
 		Quota:            sidecartest.DefaultFakeQuotaSettings(),
 		Batcher:          sidecar.DefaultQuotaUsageBatcherSettings(),

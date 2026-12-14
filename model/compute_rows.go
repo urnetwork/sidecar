@@ -85,11 +85,15 @@ type ComputeCharge struct {
 	AmountNanoUsd int64
 	// What URnetwork pays the provider.
 	CostNanoUsd int64
-	// What URnetwork forgave of a direct call past its budget reservation (§9.7).
+	// Always zero, kept for the record's shape (§9.4): a direct call's charge past its budget reservation is its
+	// network's, URnetwork absorbing nothing (Q-BAL-16 by the owner, QD-1678).
 	AbsorbedNanoUsd int64
-	StartTime       time.Time
-	EndTime         time.Time
-	SettleTime      time.Time
+	// What of a direct call's amount ran past its budget reservation, charged to the network with the rest: the
+	// "charged past the budget's room" its line shows (QD-1713). Zero for every other charge, a refund's included.
+	OverrunNanoUsd int64
+	StartTime      time.Time
+	EndTime        time.Time
+	SettleTime     time.Time
 }
 
 // compute_charge_lot: one lot a charge drew (§9.4), in draw order; a refund's draws are negative.
@@ -176,13 +180,18 @@ type ComputeOp struct {
 	HoldNanoUsd int64
 	// The budget reservation: the hold, or a direct call's (§9.7).
 	ReserveNanoUsd int64
+	// A direct call's alone: its provider's costliest worst case as the broker read it at the call's admission, which
+	// the exposure rule counts the open call at and a lost projection's rebuild takes back (§9.7; BAL-M12-21); nil for
+	// every other row, which is how a row reads as a direct call's.
+	CostliestNanoUsd *int64
 	// Its charge's start time, fixed here: a direct call's and a search's to the minute.
 	StartTime time.Time
 	// Once settled; nil before.
 	Outcome *ComputeOpOutcome
 }
 
-// compute_op.outcome: what a settled operation came to (§9.7), JSON.
+// compute_op.outcome: what a settled operation came to (§9.7), JSON. Its absorbed amount is always zero, the charge
+// row's shape kept: URnetwork absorbs nothing (QD-1678), and a settlement or settled write naming it is refused.
 type ComputeOpOutcome struct {
 	Units           ComputeUnits `json:"units"`
 	AmountNanoUsd   int64        `json:"amount_nano_usd"`

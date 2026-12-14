@@ -1,28 +1,47 @@
 //go:build !sidecar_http && !ios_extension
 
-// §13.7's audience check (R-TLS-5, D-TLS-5, D-TLS-13, FI-11, I-4, owner decision 42): only the front enforces a
-// publish grant's audience, and a modified sidecar skips it (§21.4), so the front makes no claim to any server and
-// takes its grant from this device's own evaluation of its config (TlsFrontPolicy), never from the ticket or a
-// server's answer. The check gives a pass bound to one connection, and only a pass opens the target
+// §13.7's audience check (R-TLS-5, D-TLS-5, D-TLS-13, D-TLS-14, FI-11, I-4, owner decisions 42 and 811): only the
+// front enforces a publish grant's audience, and a modified sidecar skips it (§21.4), so the front makes no claim to
+// any server and takes its grant from this device's own evaluation of its config (TlsFrontPolicy), never from the
+// ticket or a server's answer. The check gives a pass bound to one connection, and only a pass opens the target
 // (TlsFrontConn.openTarget), so no application byte reaches the local service before it, whatever the ALPN:
 //
 //	public          passes, explicitly
-//	members         §7.8's edge login: a sealed __Host-ur-session naming a member this device's config holds now,
-//	                checked on every request, so a removal ends the session at the next one; without one, a
-//	                navigation goes to edge login and anything else is refused (S5)
 //	link            http: a __Host-ur-link cookie holding a TlsLinkToken that verifies (tls_link.go); raw: the
 //	                handshake's client certificate hashing to the grant's pin over TLS 1.3
+//	members         §7.8's edge login: a sealed __Host-ur-session naming a member this device's config holds now,
+//	                checked on every request, so a removal ends the session at the next one
 //	members-device  members' edge login and then a consented device's edge-login statement (tls_members_device.go):
 //	                a session that names that device, which counts while the device stays consented for its member
-//	                and the member a member, checked on every request; without one, a navigation goes to edge login
+//	                and the member a member, checked on every request
+//	accounts        the edge login of any URnetwork account (owner decision 811): a session of the account kind
+//	invited         the same, signed in under invited against the invite list the endpoint holds now: a session
+//	                signed in against another list, or under accounts, does not count (tlsInviteListDigest)
 //
-// The issuer's ID token is checked against this config's members too (§2.8 EX8), never trusted alone.
+// A members session never counts under accounts or invited, nor an account session under members or members-device,
+// and a members session never under members-device; a members-device session counts under members.
+//
+// Under the four sign-in audiences each request takes its route's mode (§13.7's routes row), from the endpoint's
+// table (TlsFrontRulesPolicy, or a system publish's built-in TlsFrontTarget.Routes) by TlsRouteMode on the request's
+// path, and required for every route where the grant lacks open_routes:
+//
+//	required  a counted session passes with the visitor; without one a navigation goes to edge login under the
+//	          endpoint's audience and anything else gets 401
+//	optional  passes either way, with the visitor where a session counts and anonymous otherwise
+//	public    passes with no visitor and reads no session, even a signed-in visitor's
+//
+// The pass carries the visitor on the request's context (TlsVisitorOf), which a component handler reads without a
+// token, and the proxy hands the service as a TlsVisitorToken (tls_http.go, tls_visitor_token.go). The issuer's ID
+// token is checked against this config's members too (§2.8 EX8), never trusted alone.
 //
 // NewTlsFrontConfigPolicy is the production policy, over the verified ConfigState: a grant is the set of this
 // sidecar's publish rules that take the host and the endpoint's tls/ name for listen, or where none does, those that
 // take the host and bind no socket at all, never one binding another port's name; rules that disagree on audience,
-// mode or pin give none, the closed direction. ACL-M5-01's AclState.PublishGrant is meant to answer the same; until
-// it lands this reads the rules itself.
+// mode, pin, open routes or visitors-pay mode give none, the closed direction, and so does a grant whose audience or
+// visitors-pay mode this build does not name, or whose visitors pay or open routes §13.7 gives no meaning under its
+// audience and mode (owner decisions 811, 812). ACL-M5-01's AclState.PublishGrant is meant to answer the same; until
+// it lands this reads the rules itself. NewTlsFrontConfigPolicyWithLocal adds the endpoints' route tables and invite
+// lists from the local policy the config head compiled to (AclLocalPolicy.TlsEndpointRules), which no row carries.
 //
 // Each check sits between barriers, tls.front_audience.before and .after, keyed by the connection's id. Safe for
 // concurrent use.
@@ -33,6 +52,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,17 +66,22 @@ const (
 	tlsSystemPublishListen = "smtp/25/mx"
 )
 
-// One endpoint's publish grant as this device's evaluation holds it (§8.4): the audience, mode and pin the front
-// enforces. A copy, which the caller may keep.
+// One endpoint's publish grant as this device's evaluation holds it (§8.4): the audience, mode, pin, open routes and
+// visitors-pay mode the front enforces. A copy, which the caller may keep.
 type TlsPublishGrant struct {
 	// The rule_ids of the rules that grant it, one but where several agree. A link token names one.
 	GrantIds [][]byte
-	// members, members-device, link or public; unspecified reads as members and is never answered.
+	// members, members-device, link, public, accounts or invited; unspecified reads as members and is never answered.
 	Audience protocol.AclAudience
 	// http or raw; unspecified reads as http and is never answered.
 	AppMode protocol.AclAppMode
 	// A raw link's pin, 32 bytes, else nil.
 	LinkSpkiSha256 []byte
+	// Whether some route of the endpoint's table is optional or public (§13.7; owner decision 811). Without it every
+	// route is required, whatever the table says.
+	OpenRoutes bool
+	// off, ask or required (§13.7; owner decisions 812, 813); unspecified reads as off and is never answered.
+	VisitorPays protocol.AclVisitorPays
 	// When the last of the rules ends; zero for none.
 	Expires time.Time
 	// The config version the grant was read at, ConfigState.Pin's; 0 where the policy does not say.
@@ -90,16 +115,44 @@ type TlsFrontPolicy interface {
 	DeviceConsented(sidecarId Id, memberId Id, now time.Time) bool
 }
 
+// What a TlsFrontPolicy may also answer (owner decision 811): an endpoint's route table and invite list, which the
+// config repo holds beside the network's policy and no server reads. A policy that answers none, as one written before
+// it, gives every endpoint the default, every route required and no invite, the closed direction.
+type TlsFrontRulesPolicy interface {
+	// The rules of the endpoint named name, a tls/<port>/<host> name, as AclLocalPolicy.TlsEndpointRules answers them:
+	// a copy, with "/" required where its table sets none, and the default for an endpoint the policy does not name.
+	EndpointRules(name string) *AclTlsEndpoint
+}
+
 // The policy over this device's verified config: state answers the newest ConfigState its config client holds, nil
-// before the first, when every question refuses.
+// before the first, when every question refuses. It answers no endpoint's rules, so each endpoint takes the default.
 func NewTlsFrontConfigPolicy(sidecarId Id, state func() *ConfigState) TlsFrontPolicy {
 	return &tlsFrontConfigPolicy{sidecarId: sidecarId, state: state}
+}
+
+// NewTlsFrontConfigPolicy, its endpoints' rules from local: the local policy the newest config head compiled to
+// (SidecarConfigFollower.AclLocal), nil before one did, when every endpoint takes the default.
+func NewTlsFrontConfigPolicyWithLocal(sidecarId Id, state func() *ConfigState, local func() *AclLocalPolicy) TlsFrontPolicy {
+	return &tlsFrontConfigPolicy{sidecarId: sidecarId, state: state, local: local}
 }
 
 // See NewTlsFrontConfigPolicy.
 type tlsFrontConfigPolicy struct {
 	sidecarId Id
 	state     func() *ConfigState
+	// nil for none
+	local func() *AclLocalPolicy
+}
+
+var _ TlsFrontRulesPolicy = (*tlsFrontConfigPolicy)(nil)
+
+// See TlsFrontRulesPolicy.
+func (self *tlsFrontConfigPolicy) EndpointRules(name string) *AclTlsEndpoint {
+	var local *AclLocalPolicy
+	if self.local != nil {
+		local = self.local()
+	}
+	return local.TlsEndpointRules(name)
 }
 
 // The newest state's ACL evaluation, nil when there is none.
@@ -178,7 +231,7 @@ func (self *tlsFrontConfigPolicy) IdentityKey(sidecarId Id) []byte {
 }
 
 // The grant subject holds to publish host under name at now, by rule grantId alone when it is not nil: see the file
-// header. The system publish stands on the receiver's smtp/25/mx listen grant, public and http (§13.9).
+// header. The system publish stands on the receiver's smtp/25/mx listen grant, public, http and off (§13.9).
 func tlsPublishGrantOf(state *AclState, subject AclSubject, name string, host string, grantId []byte, now time.Time) *TlsPublishGrant {
 	if state == nil || host == "" {
 		return nil
@@ -189,9 +242,10 @@ func tlsPublishGrantOf(state *AclState, subject AclSubject, name string, host st
 			return nil
 		}
 		grant := &TlsPublishGrant{
-			GrantIds: [][]byte{bytes.Clone(decision.Rule.GetRuleId())},
-			Audience: protocol.AclAudience_ACL_AUDIENCE_PUBLIC,
-			AppMode:  protocol.AclAppMode_ACL_APP_MODE_HTTP,
+			GrantIds:    [][]byte{bytes.Clone(decision.Rule.GetRuleId())},
+			Audience:    protocol.AclAudience_ACL_AUDIENCE_PUBLIC,
+			AppMode:     protocol.AclAppMode_ACL_APP_MODE_HTTP,
+			VisitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF,
 		}
 		if expires := decision.Rule.GetExpires(); expires != 0 {
 			grant.Expires = time.UnixMilli(expires)
@@ -242,12 +296,21 @@ func tlsPublishGrantOf(state *AclState, subject AclSubject, name string, host st
 		Audience:       tlsGrantAudience(rules[0].row.GetAudience()),
 		AppMode:        tlsGrantAppMode(rules[0].row.GetAppMode()),
 		LinkSpkiSha256: bytes.Clone(rules[0].row.GetLinkSpkiSha256()),
+		OpenRoutes:     rules[0].row.GetOpenRoutes(),
+		VisitorPays:    aclPublishVisitorPays(rules[0].row.GetVisitorPays()),
+	}
+	if _, known := protocol.AclAudience_name[int32(grant.Audience)]; !known ||
+		!aclPublishVisitorPaysFits(grant.Audience, grant.AppMode, grant.VisitorPays) ||
+		!aclPublishOpenRoutesFits(grant.Audience, grant.AppMode, grant.OpenRoutes) {
+		// an audience or visitors-pay mode a newer build adds, or sign-in fields where they mean nothing: no grant
+		return nil
 	}
 	unbounded := false
 	for _, rule := range rules {
 		if tlsGrantAudience(rule.row.GetAudience()) != grant.Audience || tlsGrantAppMode(rule.row.GetAppMode()) != grant.AppMode ||
-			!bytes.Equal(rule.row.GetLinkSpkiSha256(), grant.LinkSpkiSha256) {
-			// rules that disagree leave the front no audience to enforce, so none passes
+			!bytes.Equal(rule.row.GetLinkSpkiSha256(), grant.LinkSpkiSha256) || rule.row.GetOpenRoutes() != grant.OpenRoutes ||
+			aclPublishVisitorPays(rule.row.GetVisitorPays()) != grant.VisitorPays {
+			// rules that disagree leave the front no audience, routes or payer to enforce, so none passes
 			return nil
 		}
 		grant.GrantIds = append(grant.GrantIds, bytes.Clone(rule.row.GetRuleId()))
@@ -287,6 +350,33 @@ type tlsAudiencePass struct {
 	grant *TlsPublishGrant
 	// members and members-device: who the session names
 	memberId Id
+	// the sign-in audiences: the route's mode the request passed under; zero under link and public, which take none
+	route AclTlsRouteMode
+	// the counted session the request passed with, nil for none: never on a public route
+	session *tlsSession
+	// the session bound the connection at tlsedge, so its network pays for the connection's bytes: the token's charge
+	// visitor (tls_charge_bind.go; owner decision 812)
+	charged bool
+	// the TlsVisitorToken the proxy hands the service for the session, "" for none (tls_http.go)
+	token string
+}
+
+// The signed-in visitor of a pass, nil for none.
+func (self *tlsAudiencePass) visitor() *TlsVisitor {
+	if self == nil || self.session == nil {
+		return nil
+	}
+	session := self.session
+	return &TlsVisitor{
+		UserId:      session.userId,
+		MemberId:    session.memberId,
+		NetworkId:   session.networkId,
+		NetworkName: session.networkName,
+		ClientId:    session.clientId,
+		Audience:    self.audience,
+		Route:       self.route,
+		Charged:     self.charged,
+	}
 }
 
 // Carries a pass on a request's context, to the target's transport.
@@ -298,15 +388,45 @@ func tlsAudiencePassOf(ctx context.Context) *tlsAudiencePass {
 	return pass
 }
 
+// The signed-in visitor a request passed the front with (§13.7's identity row; owner decision 811), as a component
+// handler reads it from the request's context with no token (§13.9's system publishes): what the request's
+// TlsVisitorToken says. A copy.
+type TlsVisitor struct {
+	// The visitor's user, the token's sub; zero for a members session that holds none, a v1 cookie's or one an
+	// issuer before tls-signin-issuer signed in, whose member then names the visitor.
+	UserId Id
+	// members and members-device: the member the session names; zero under accounts and invited.
+	MemberId Id
+	// The visitor's network: this network under members and members-device.
+	NetworkId Id
+	// That network's name as the issuer named it, "" where the session holds none.
+	NetworkName string
+	// The client that signed in, zero for none (tls-signin-plan-client-claim).
+	ClientId Id
+	// The endpoint's audience the request passed under.
+	Audience protocol.AclAudience
+	// The route's mode the request passed under, required or optional.
+	Route AclTlsRouteMode
+	// The visitor's network pays for the connection's bytes, which the visitor's session bound at tlsedge: the
+	// token's charge visitor (owner decision 812). False for the token's none.
+	Charged bool
+}
+
+// The signed-in visitor ctx's request passed the front with, nil for none: a public route's, an optional route's
+// without a counted session, a link or public endpoint's, and a request that passed no check.
+func TlsVisitorOf(ctx context.Context) *TlsVisitor {
+	return tlsAudiencePassOf(ctx).visitor()
+}
+
 // How one HTTP request's check came out.
 type tlsAudienceOutcome int
 
 const (
 	// The request reaches the service with the pass.
 	tlsAudiencePassed tlsAudienceOutcome = iota + 1
-	// members, no counted session, on a navigation: edge login.
+	// A sign-in audience's required route, no counted session, on a navigation: edge login.
 	tlsAudienceLogin
-	// members, no counted session, not a navigation: 401.
+	// A sign-in audience's required route, no counted session, not a navigation: 401.
 	tlsAudienceUnauthorized
 	// Anything else: 403.
 	tlsAudienceForbidden
@@ -334,6 +454,22 @@ func (self *tlsAudienceCheck) grant(appMode protocol.AclAppMode, now time.Time) 
 		return nil
 	}
 	return grant
+}
+
+// The endpoint's route table and invite list (§13.7): the policy's (TlsFrontRulesPolicy), the default where it answers
+// none, its routes the target's built-in table where the target has one. A copy.
+func (self *TlsFront) endpointRules() *AclTlsEndpoint {
+	var rules *AclTlsEndpoint
+	if rulesPolicy, ok := self.policy.(TlsFrontRulesPolicy); ok {
+		rules = rulesPolicy.EndpointRules(self.target.Name)
+	}
+	if rules == nil {
+		rules = (*AclLocalPolicy)(nil).TlsEndpointRules(self.target.Name)
+	}
+	if self.target.Routes != nil {
+		rules.Routes = slices.Clone(self.target.Routes)
+	}
+	return rules
 }
 
 // raw: public passes; link needs the handshake's client certificate to hash to the grant's pin, over TLS 1.3.
@@ -368,25 +504,9 @@ func (self *tlsAudienceCheck) checkHttp(r *http.Request, conn *TlsFrontConn, vie
 	switch grant.Audience {
 	case protocol.AclAudience_ACL_AUDIENCE_PUBLIC:
 		return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: &tlsAudiencePass{conn: conn, audience: grant.Audience, grant: grant}}
-	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE:
-		session := self.front.sessions.openSession(view.session, tlsEdgeLoginOrigin(conn), now)
-		counts := session != nil && self.front.policy.MemberActive(session.memberId, now)
-		if counts && grant.Audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE {
-			// a members session names no device, and a device that lost its standing vouches for nothing now
-			counts = session.deviceSidecarId != (Id{}) && self.front.policy.DeviceConsented(session.deviceSidecarId, session.memberId, now)
-		}
-		if counts {
-			return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: &tlsAudiencePass{
-				conn:     conn,
-				audience: grant.Audience,
-				grant:    grant,
-				memberId: session.memberId,
-			}}
-		}
-		if view.navigation {
-			return &tlsAudienceVerdict{outcome: tlsAudienceLogin, grant: grant}
-		}
-		return &tlsAudienceVerdict{outcome: tlsAudienceUnauthorized, grant: grant}
+	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE,
+		protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return self.checkSignIn(r, conn, view, grant, now)
 	case protocol.AclAudience_ACL_AUDIENCE_LINK:
 		if _, err := self.verifyLink(view.link, conn, grant, now); err == nil {
 			return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: &tlsAudiencePass{conn: conn, audience: grant.Audience, grant: grant}}
@@ -395,4 +515,56 @@ func (self *tlsAudienceCheck) checkHttp(r *http.Request, conn *TlsFrontConn, vie
 	}
 	// nothing else is an audience
 	return &tlsAudienceVerdict{outcome: tlsAudienceForbidden, grant: grant}
+}
+
+// A sign-in audience's request: its route's mode, then the session where the mode reads one (the file header).
+func (self *tlsAudienceCheck) checkSignIn(r *http.Request, conn *TlsFrontConn, view *tlsHttpSessionView, grant *TlsPublishGrant, now time.Time) *tlsAudienceVerdict {
+	rules := self.front.endpointRules()
+	route := AclTlsRouteModeRequired
+	if grant.OpenRoutes {
+		route = TlsRouteMode(rules.Routes, r.URL.EscapedPath())
+	}
+	pass := &tlsAudiencePass{conn: conn, audience: grant.Audience, grant: grant, route: route}
+	if route == AclTlsRouteModePublic {
+		// no session is read: the visitor's own headers pass as sent, and no token goes with them
+		return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: pass}
+	}
+	origin := tlsEdgeLoginOrigin(conn)
+	session := self.front.sessions.openSession(view.session, origin, now)
+	if session != nil && self.counts(session, grant, rules, origin, now) {
+		pass.session = session
+		pass.memberId = session.memberId
+		return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: pass}
+	}
+	switch {
+	case route == AclTlsRouteModeOptional:
+		return &tlsAudienceVerdict{outcome: tlsAudiencePassed, grant: grant, pass: pass}
+	case view.navigation:
+		return &tlsAudienceVerdict{outcome: tlsAudienceLogin, grant: grant}
+	}
+	return &tlsAudienceVerdict{outcome: tlsAudienceUnauthorized, grant: grant}
+}
+
+// Whether session counts under grant's audience at now (the file header): a member's standing, and a members-device
+// session's device's, are this config's now; an invited session's list is the one rules hold now.
+func (self *tlsAudienceCheck) counts(session *tlsSession, grant *TlsPublishGrant, rules *AclTlsEndpoint, origin string, now time.Time) bool {
+	policy := self.front.policy
+	kind := session.effectiveKind()
+	member := func() bool {
+		return session.networkId == self.front.networkId && session.memberId != (Id{}) && policy.MemberActive(session.memberId, now)
+	}
+	switch grant.Audience {
+	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS:
+		return (kind == tlsSessionKindMembers || kind == tlsSessionKindMembersDevice) && member()
+	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE:
+		// a members session names no device, and a device that lost its standing vouches for nothing now
+		return kind == tlsSessionKindMembersDevice && session.deviceSidecarId != (Id{}) && member() &&
+			policy.DeviceConsented(session.deviceSidecarId, session.memberId, now)
+	case protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS:
+		return kind == tlsSessionKindAccount
+	case protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return kind == tlsSessionKindAccount && session.audience == protocol.AclAudience_ACL_AUDIENCE_INVITED &&
+			session.inviteDigest == tlsInviteListDigest(origin, rules.Invites)
+	}
+	return false
 }

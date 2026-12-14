@@ -117,13 +117,13 @@ type DaemonInferRunReply struct {
 
 // What the methods act through.
 type DaemonInferArgs struct {
-	// The daemon's one pull over the instance's model and engine directories, which every network's models.pull,
-	// models.remove and models.list take; nil refuses a pull and a removal and lists no file state.
+	// Model and engine files for listing, removal and a pull when Pulls is nil.
 	Pull *InferPull
-	// The daemon's context: a pull runs until it ends or the daemon does, whoever asked.
+	// The daemon-owned pull coordinator, shared by the methods and the daemon's lifecycle.
+	Pulls *InferPulls
+	// The context for a coordinator created by DaemonInferMethods.
 	Ctx context.Context
-	// Nil for the defaults: how often a follower's progress is sent, by chunk and by ModelChunkByteCount of an
-	// engine file's bytes.
+	// Progress settings for a coordinator created by DaemonInferMethods. Nil uses the defaults.
 	Settings *InferSettings
 }
 
@@ -357,17 +357,13 @@ func DaemonInferMethods(args *DaemonInferArgs) []*DaemonMethod {
 	if args == nil {
 		args = &DaemonInferArgs{}
 	}
-	settings := args.Settings
-	if settings == nil {
-		settings = DefaultInferSettings()
-	}
-	ctx := args.Ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var pulls *InferPulls
-	if args.Pull != nil {
-		pulls = NewInferPulls(ctx, args.Pull.Pull, settings)
+	pulls := args.Pulls
+	if pulls == nil && args.Pull != nil {
+		ctx := args.Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		pulls = NewInferPulls(ctx, args.Pull.Pull, args.Settings)
 	}
 	// the params, strictly, and the call's Sidecar
 	open := func(call *DaemonCall, params any) error {

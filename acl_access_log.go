@@ -144,9 +144,8 @@ func FoldAclRepos(repos []*protocol.AclRepo, entries []AclAccessLogEntry) ([]*pr
 				if aclListenersRepoStands(next) {
 					return nil, ErrAclAccessLogFold
 				}
-			} else {
-				repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: signer, Signer: signer, At: at}}
 			}
+			repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: signer, Signer: signer, At: at}}
 			ownerBound := aclRepoKindOwnerBound(body.GetKind())
 			if body.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG && (!verdict.ConfigWriter || aclNetworkMailcfgStands(next)) {
 				// a Team scope's own, its creator's member's: a member device's that writes no config heads (QD-1093),

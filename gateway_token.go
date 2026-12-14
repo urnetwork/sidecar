@@ -168,11 +168,12 @@ func (self *GatewayServer) authenticate(request *http.Request) (*GatewayCaller, 
 	return nil, http.StatusUnauthorized, ErrGatewayTokenUnknown
 }
 
-// A refused token in the words of the API the request is to: Anthropic's for the Messages front, OpenAI's otherwise,
-// which Codex and Claude Code show their person.
+// A refused token in the words of the API the request is to: Anthropic's for the Messages front and for a models list
+// asked in Anthropic's shape (anthropic-version set), OpenAI's otherwise, which Codex and Claude Code show their person.
 func writeGatewayAuthRefusal(writer http.ResponseWriter, request *http.Request, status int, message string) {
 	var body any
-	if strings.HasPrefix(request.URL.Path, gatewayMessagesPathPrefix) {
+	anthropicModels := request.URL.Path == gatewayModelsPath && request.Header.Get(gatewayHeaderAnthropicVersion) != ""
+	if strings.HasPrefix(request.URL.Path, gatewayMessagesPathPrefix) || anthropicModels {
 		kind := gatewayAuthAnthropicType
 		if status != http.StatusUnauthorized {
 			kind = gatewayAuthAnthropicUnavailable

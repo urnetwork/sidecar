@@ -52,7 +52,6 @@ require (
 	github.com/google/btree v1.1.3 // indirect
 	github.com/google/logger v1.1.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/gopacket/gopacket v1.8.1 // indirect
 	github.com/jonboulle/clockwork v0.5.0 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/letsencrypt/challtestsrv v1.5.0 // indirect
@@ -77,7 +76,7 @@ require (
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/refraction-networking/utls v1.8.2 // indirect
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
-	github.com/segmentio/asm v1.2.0 // indirect
+	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/theodorsm/covert-dtls v1.5.1 // indirect
 	github.com/urnetwork/glog v0.0.0 // indirect
@@ -124,3 +123,8 @@ replace github.com/mjl-/mox => ./third_party/mox
 replace github.com/google/go-tdx-guest => ./third_party/go-tdx-guest
 
 replace github.com/google/go-sev-guest => ./third_party/go-sev-guest
+
+// rrule-go v1.8.2, vendored unchanged so its generator can be bounded at the source: go-ical's RecurrenceSet
+// imports it and calendar_recurrence.go expands recurrences with it (DESIGN-COMPUTE §23.7, QD-1469). Every module
+// that links the root repeats it, as it repeats the forks above (third_party/rrule-go/URNETWORK.md).
+replace github.com/teambition/rrule-go => ./third_party/rrule-go

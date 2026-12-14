@@ -130,7 +130,9 @@ func checkAgentStatusPublishedVersionsStayAMinuteApart(t *testing.T, lost bool) 
 	// Try the old eligibility time first. If the actual first
 	// completion delayed it, advance by only the remaining wait.
 	env.world.timers.Advance(firstStart.Add(interval).Sub(env.world.now()))
-	jobs, wait := writer.takeDue(env.world.now())
+	now := env.world.now()
+	jobs, deadline := writer.takeDue(now)
+	wait := deadline.Sub(now)
 	if len(jobs) == 0 {
 		if wait != testAgentStatusPublicationTrip {
 			t.Fatalf("the next write did not wait from the first commit: remaining %s", wait)
@@ -212,7 +214,9 @@ func checkAgentStatusPreflightFailureKeepsAttemptFloorWithoutARevision(t *testin
 	writer.client, env.laptop.args.Repo = saveClient, saveRepo
 	due := attemptAt.Add(env.world.settings.StatusMinInterval)
 	env.world.timers.Advance(due.Add(-time.Nanosecond).Sub(env.world.now()))
-	jobs, wait := writer.takeDue(env.world.now())
+	now := env.world.now()
+	jobs, deadline := writer.takeDue(now)
+	wait := deadline.Sub(now)
 	if len(jobs) != 0 || wait != time.Nanosecond {
 		t.Fatalf("the delayed before-write failure moved or bypassed the original reservation: wait %s, jobs %d", wait, len(jobs))
 	}

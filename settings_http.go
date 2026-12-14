@@ -14,10 +14,10 @@ func defaultSidecarConnectSettings() *SidecarConnectSettings {
 	return &SidecarConnectSettings{}
 }
 
-// Argon2id's cost on this leg: OWASP's 19 MiB, t=2, p=1, §5.9's wasm cost, since js/wasm runs one thread and the
-// page Worker keeps within §18.4's working set.
+// Argon2id's cost on this leg: §5.9's wasm cost (settings_pass_wasm.go), since js/wasm runs one thread and the page
+// Worker keeps within §18.4's working set.
 func defaultSidecarPassCost() (memoryByteCount int64, iterationCount int, threadCount int) {
-	return 19 * 1024 * 1024, 2, 1
+	return wasmSidecarPassCost()
 }
 
 // What validate adds on this leg: nothing, since PlatformUrl and the connect settings go unread here.

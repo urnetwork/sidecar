@@ -48,8 +48,9 @@ type ComputeProviderSettings struct {
 	// staging kinds; by default it is enabled in local alone. Enabled is not serving: an adapter serves only while its
 	// compute_provider row reads gated too.
 	ProviderEnvironments map[ComputeProviderId][]string
-	// Each provider's payment setup, by slug, as read at its gate (D-PROV-4) from the triples compute_gamma.yml lists
-	// (§10.5). None by default, so an adapter reports no payment until a deployment sets one.
+	// Each provider's payment setup, by slug, as read at its gate (D-PROV-4) from compute_gamma.yml (§10.5): gamma's
+	// triples, and the prepaid accounts an operator tops up by hand (QD-1637), which GammaTreasuryConfig.Payments
+	// gives. None by default, so an adapter reports no payment until a deployment sets one.
 	Payments map[ComputeProviderId]*ComputeProviderPayment
 	// How long the registry serves the statuses it read from compute_provider before it reads them again: 30 s, so a
 	// suspension or a failed gate reaches every broker and job within half a minute. A read that fails past it refuses
@@ -133,8 +134,9 @@ func (self *ComputeProviderSettings) Payment(id ComputeProviderId) ComputeProvid
 }
 
 // An error for settings no registry may run under: an unknown kind or slug, an adapter enabled for web search, which
-// has none, the reference provider enabled in an env that is not development, CI or staging, a payment of no known
-// method, or a bound that is not positive.
+// has none, the reference provider enabled in an env that is not development, CI or staging, a payment its method
+// does not take (ComputeProviderPayment.Validate: gamma's whole triple, a prepaid account with no hotkey), or a bound
+// that is not positive.
 func (self *ComputeProviderSettings) Validate() error {
 	for env, kind := range self.EnvironmentKinds {
 		if env == "" || !slices.Contains(computeDeploymentKinds, kind) {
@@ -162,8 +164,11 @@ func (self *ComputeProviderSettings) Validate() error {
 		if _, known := ComputeProviderCodeOf(id); !known {
 			return fmt.Errorf("compute providers: a payment for %q, which is no provider this build knows", id)
 		}
-		if payment == nil || !slices.Contains([]ComputeProviderPaymentMethod{ComputeProviderPaymentNone, ComputeProviderPaymentGamma, ComputeProviderPaymentApiKey}, payment.Method) {
+		if payment == nil {
 			return fmt.Errorf("compute providers: %s's payment has no known method", id)
+		}
+		if err := payment.Validate(); err != nil {
+			return fmt.Errorf("compute providers: %s's payment: %w", id, err)
 		}
 	}
 	if self.CatalogReadTimeout <= 0 || self.GateRecheckInterval <= 0 {

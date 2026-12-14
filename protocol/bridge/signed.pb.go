@@ -90,11 +90,16 @@ const (
 	SignedType_SIGNED_GROUP_FORM        SignedType = 4869
 	SignedType_SIGNED_UR_MLS_CREDENTIAL SignedType = 4870
 	// 0x14xx §11: §6.11's two in its order, purposes evs-push and evs-reseed, then the two more §11.6 signs,
-	// purposes evs-path-epoch and evs-import.
-	SignedType_SIGNED_EVS_PUSH     SignedType = 5121
-	SignedType_SIGNED_EVS_RESEED   SignedType = 5122
-	SignedType_SIGNED_EVS_PATH_MAP SignedType = 5123
-	SignedType_SIGNED_EVS_IMPORT   SignedType = 5124
+	// purposes evs-path-epoch and evs-import, then owner decision 816's two, which §6.11 numbers: a merged repo's
+	// boundary per ref, purpose evs-moved, by a repo admin in the destination (11.13.1's boundary row), and a store
+	// export's manifest, purpose store-export, by the exporting device (11.13.1's export), its body
+	// protocol/storage.proto's EvsStoreManifest.
+	SignedType_SIGNED_EVS_PUSH           SignedType = 5121
+	SignedType_SIGNED_EVS_RESEED         SignedType = 5122
+	SignedType_SIGNED_EVS_PATH_MAP       SignedType = 5123
+	SignedType_SIGNED_EVS_IMPORT         SignedType = 5124
+	SignedType_SIGNED_EVS_MOVED          SignedType = 5125
+	SignedType_SIGNED_EVS_STORE_MANIFEST SignedType = 5126
 	// 0x15xx §13: a device key's attestation, purpose tls-key (§13.8), M6's members-device statement, purpose
 	// edge-login (§13.7, plan-TLS-small-readings#2), and a link audience's token, purpose tls-link (QD-134).
 	SignedType_SIGNED_TLS_KEY_ATTESTATION SignedType = 5377
@@ -192,6 +197,8 @@ var (
 		5122: "SIGNED_EVS_RESEED",
 		5123: "SIGNED_EVS_PATH_MAP",
 		5124: "SIGNED_EVS_IMPORT",
+		5125: "SIGNED_EVS_MOVED",
+		5126: "SIGNED_EVS_STORE_MANIFEST",
 		5377: "SIGNED_TLS_KEY_ATTESTATION",
 		5378: "SIGNED_TLS_EDGE_LOGIN",
 		5379: "SIGNED_TLS_LINK",
@@ -268,6 +275,8 @@ var (
 		"SIGNED_EVS_RESEED":          5122,
 		"SIGNED_EVS_PATH_MAP":        5123,
 		"SIGNED_EVS_IMPORT":          5124,
+		"SIGNED_EVS_MOVED":           5125,
+		"SIGNED_EVS_STORE_MANIFEST":  5126,
 		"SIGNED_TLS_KEY_ATTESTATION": 5377,
 		"SIGNED_TLS_EDGE_LOGIN":      5378,
 		"SIGNED_TLS_LINK":            5379,
@@ -327,13 +336,14 @@ type Signed struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Body     []byte                 `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
 	SignerId []byte                 `protobuf:"bytes,2,opt,name=signer_id,json=signerId,proto3" json:"signer_id,omitempty"` // a recovery key's statement (§7.9): the member_id it stands for
-	KeyId    []byte                 `protobuf:"bytes,3,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`          // a recovery key's statement: the Ed25519 public key itself, which rows
-	// hold only as a hash, so the statement carries it (VerifyRecoverySigned)
+	KeyId    []byte                 `protobuf:"bytes,3,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`          // a recovery key's statement: the key's hash, which rows hold, the key
+	// itself riding in public_key (VerifyRecoverySigned)
 	Signature []byte            `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
 	Webauthn  *WebAuthnEvidence `protobuf:"bytes,5,opt,name=webauthn,proto3" json:"webauthn,omitempty"` // a presence key's evidence: for Signed's own signature by a
 	// webauthn-es256 key, or, key_id set, §7.9's presence
 	// countersignature beside an identity key's
-	Type          uint32 `protobuf:"varint,6,opt,name=type,proto3" json:"type,omitempty"` // SignedType (§6.11)
+	Type          uint32 `protobuf:"varint,6,opt,name=type,proto3" json:"type,omitempty"`                           // SignedType (§6.11)
+	PublicKey     []byte `protobuf:"bytes,7,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"` // a double signing key (D-PROTO-27), where a verifier may hold only its hash;
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -408,6 +418,13 @@ func (x *Signed) GetType() uint32 {
 		return x.Type
 	}
 	return 0
+}
+
+func (x *Signed) GetPublicKey() []byte {
+	if x != nil {
+		return x.PublicKey
+	}
+	return nil
 }
 
 // countersigned bytes: "urnetwork-sidecar-v1/presence-act" || 0x00 || signer_id || u32be(act_size) ||
@@ -509,14 +526,16 @@ var File_protocol_bridge_signed_proto protoreflect.FileDescriptor
 
 const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\n" +
-	"\x1cprotocol/bridge/signed.proto\x12\x11urnetwork.sidecar\"\xc3\x01\n" +
+	"\x1cprotocol/bridge/signed.proto\x12\x11urnetwork.sidecar\"\xe2\x01\n" +
 	"\x06Signed\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12\x1b\n" +
 	"\tsigner_id\x18\x02 \x01(\fR\bsignerId\x12\x15\n" +
 	"\x06key_id\x18\x03 \x01(\fR\x05keyId\x12\x1c\n" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12?\n" +
 	"\bwebauthn\x18\x05 \x01(\v2#.urnetwork.sidecar.WebAuthnEvidenceR\bwebauthn\x12\x12\n" +
-	"\x04type\x18\x06 \x01(\rR\x04type\"\xf3\x01\n" +
+	"\x04type\x18\x06 \x01(\rR\x04type\x12\x1d\n" +
+	"\n" +
+	"public_key\x18\a \x01(\fR\tpublicKey\"\xf3\x01\n" +
 	"\x10WebAuthnEvidence\x12-\n" +
 	"\x12authenticator_data\x18\x01 \x01(\fR\x11authenticatorData\x12(\n" +
 	"\x10client_data_json\x18\x02 \x01(\fR\x0eclientDataJson\x12\x15\n" +
@@ -524,7 +543,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12\x19\n" +
 	"\bact_size\x18\x05 \x01(\rR\aactSize\x12\x1b\n" +
 	"\tact_index\x18\x06 \x01(\rR\bactIndex\x12\x19\n" +
-	"\bact_path\x18\a \x03(\fR\aactPath*\xc4\x0f\n" +
+	"\bact_path\x18\a \x03(\fR\aactPath*\xfb\x0f\n" +
 	"\n" +
 	"SignedType\x12\x14\n" +
 	"\x10SIGNED_TYPE_NONE\x10\x00\x12\x1f\n" +
@@ -576,7 +595,9 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x0fSIGNED_EVS_PUSH\x10\x81(\x12\x16\n" +
 	"\x11SIGNED_EVS_RESEED\x10\x82(\x12\x18\n" +
 	"\x13SIGNED_EVS_PATH_MAP\x10\x83(\x12\x16\n" +
-	"\x11SIGNED_EVS_IMPORT\x10\x84(\x12\x1f\n" +
+	"\x11SIGNED_EVS_IMPORT\x10\x84(\x12\x15\n" +
+	"\x10SIGNED_EVS_MOVED\x10\x85(\x12\x1e\n" +
+	"\x19SIGNED_EVS_STORE_MANIFEST\x10\x86(\x12\x1f\n" +
 	"\x1aSIGNED_TLS_KEY_ATTESTATION\x10\x81*\x12\x1a\n" +
 	"\x15SIGNED_TLS_EDGE_LOGIN\x10\x82*\x12\x14\n" +
 	"\x0fSIGNED_TLS_LINK\x10\x83*\x12\x17\n" +

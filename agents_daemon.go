@@ -13,8 +13,10 @@
 //	              confirmed on /dev/tty or in an app's UI (D-CORE-13) from a caller with no harness process among its
 //	              ancestors is written as the person's, bound to no run (AgentsClient.SendAsPerson). From under a harness
 //	              it is that run's message, untrusted: written as the session's agent, its push's taint bit set, through
-//	              agent_send's rules, kind 24's refusals among them (from M13b a tainted ancestor's send to another
-//	              member files kind 24, SKILL-M13-01). A call neither confirmed nor under a harness is refused, never
+//	              agent_send's rules; a tainted ancestor's send kind 24 makes outward (to another member, or where
+//	              another member's agents read) is filed as ur agents send, broadcast or reply through the Sidecar's gate,
+//	              bound to that run (DaemonAgentsBackends.Authorize, SKILL-M13-01), the call answering the gate's pending
+//	              approval until a person decides. A call neither confirmed nor under a harness is refused, never
 //	              written down as an unknown run's: the person's input path is refused when no terminal answers
 //	agents.inbox  the person's threads, or one, with untrusted as agents.list's
 //	agents.graph  the agent graph (agents_graph.go), with untrusted as agents.list's
@@ -33,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -77,6 +80,8 @@ type DaemonAgentsSendParams struct {
 	Thread string `json:"thread,omitempty"`
 	// Opens a thread to every agent.
 	Broadcast bool `json:"broadcast,omitempty"`
+	// Scope of a new broadcast, mine or team.
+	Scope string `json:"scope,omitempty"`
 	// Writes kind close in Thread.
 	Close bool `json:"close,omitempty"`
 }
@@ -137,6 +142,12 @@ type DaemonAgentsBackends struct {
 	TaintAncestors func(ctx context.Context, call *DaemonCall) error
 	// The network's agents client; nil reads the call's Sidecar's.
 	Client func(sidecar *Sidecar) (*AgentsClient, error)
+	// The run the caller's ancestry binds: whether it is tainted and why, which a send under a harness files kind 24
+	// by (SKILL-M13-01). Nil reads every caller under a harness tainted, for no reason the daemon can name.
+	AncestorRun func(ctx context.Context, call *DaemonCall) (*AgentsAncestorRun, error)
+	// Files a kind-24 use for the caller's send through the Sidecar's gate, bound to its ancestor's run: its outcome,
+	// or the gate's *ApprovalPendingError while a person decides. Nil refuses such a send (ErrAgentSendOutward).
+	Authorize func(ctx context.Context, call *DaemonCall, run *AgentsAncestorRun, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)
 }
 
 // The params of call, strictly.
@@ -222,15 +233,30 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if err := agentsCheckBroadcastScope(params.Scope, params.Broadcast && params.Thread == "" && params.To == "" && !params.Close); err != nil {
+					return nil, ErrDaemonAgentsParams
+				}
 				person := &AgentPersonSendArgs{To: params.To, Subject: params.Subject, Body: params.Body, Thread: params.Thread,
-					Broadcast: params.Broadcast, Close: params.Close}
+					Broadcast: params.Broadcast, Scope: params.Scope, Close: params.Close}
 				switch {
 				case underHarness(ctx, call):
 					// that run's message, untrusted, never the person's
 					if call.Agent == nil || call.Agent.Label == "" {
 						return nil, ErrDaemonAgentsNoAgent
 					}
-					result, err := daemonAgentsRunSend(ctx, client, call.Agent.Label, person)
+					run := &AgentsAncestorRun{Bound: true, Tainted: true}
+					if backends.AncestorRun != nil {
+						if run, err = backends.AncestorRun(ctx, call); err != nil {
+							return nil, err
+						}
+					}
+					var authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)
+					if backends.Authorize != nil {
+						authorize = func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error) {
+							return backends.Authorize(ctx, call, run, request)
+						}
+					}
+					result, err := daemonAgentsRunSend(ctx, client, call.Agent.Label, person, run, authorize)
 					if err != nil {
 						return nil, err
 					}
@@ -309,19 +335,35 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 	}
 }
 
-// A message from under a harness: the session agent's, through agent_send's rules, its push tainted.
-func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, agent string, args *AgentPersonSendArgs) (*AgentSendToolResult, error) {
+// A message from under a harness: the session agent's, through agent_send's rules, its push tainted, so every reader
+// takes it as an unknown run's, untrusted (SKILL-M11-08); a send kind 24 makes outward (to another member, or where
+// another member's agents read) filed through authorize as ur agents send, broadcast or reply, with the ancestor run's
+// taint reasons (SKILL-M13-01), refused where authorize is nil. Since the push reads tainted whatever the run, so does
+// kind 24's rule: an untainted run's such send asks too, the closed reading.
+func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, agent string, args *AgentPersonSendArgs, run *AgentsAncestorRun,
+	authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)) (*AgentSendToolResult, error) {
 	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return client, nil }})
 	if err != nil {
 		return nil, err
 	}
-	caller := &AgentsToolCaller{Agent: agent, NameFixed: true, Tainted: func() bool { return true }}
+	tool := AgentTaintedSendToolUrSend
+	switch {
+	case args.Broadcast:
+		tool = AgentTaintedSendToolUrBroadcast
+	case args.Thread != "":
+		tool = AgentTaintedSendToolUrReply
+	}
+	caller := &AgentsToolCaller{Agent: agent, NameFixed: true, Tainted: func() bool { return true }, Authorize: authorize, Tool: tool}
+	if run != nil {
+		reasons := slices.Clone(run.TaintReasons)
+		caller.TaintReasons = func() []RunTaintReason { return reasons }
+	}
 	var answer *AgentsToolAnswer
 	switch {
 	case args.Close:
 		answer, err = tools.Close(ctx, caller, &AgentCloseToolArgs{Thread: args.Thread})
 	case args.Broadcast:
-		answer, err = tools.Broadcast(ctx, caller, &AgentBroadcastToolArgs{Subject: args.Subject, Body: args.Body})
+		answer, err = tools.Broadcast(ctx, caller, &AgentBroadcastToolArgs{Subject: args.Subject, Body: args.Body, Scope: args.Scope})
 	default:
 		answer, err = tools.Send(ctx, caller, &AgentSendToolArgs{To: args.To, Subject: args.Subject, Body: args.Body, Thread: args.Thread})
 	}

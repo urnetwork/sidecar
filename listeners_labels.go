@@ -7,9 +7,13 @@
 //
 //	labels  by protocol and port at the host's overlay address: the text, at most DescriptionMaxCharCount characters and
 //	        cleaned as a description (R-LSTN-8), and the Bonjour type, a DNS-SD service type, "none", or empty for the
-//	        port's own (§26.8); at most LabelMaxCount
+//	        port's own (§26.8); no write adds one past LabelMaxCount
 //	hides   by protocol and port, and the device whole; on a host where DESIGN §17.7.1's discovery runs its hide set is
-//	        the one both views honor (D-LSTN-12), which the daemon's wiring reads in place of these (LSTN-M13-13)
+//	        the one both views honor (D-LSTN-12), which the daemon's wiring reads in place of these (LSTN-M13-13); no
+//	        write adds one past LabelMaxCount
+//
+// The limit bounds growth alone (QD-1695): a file read past it, as one written under a limit since lowered is, is kept
+// as it reads, and every write that adds nothing is taken on it, the device's hide and every unhide among them.
 //
 // Only the person's own act writes here: LSTN-M13-10's methods take a label and an unhide only as a confirmed act, a
 // hide at once; this file keeps what they write. The file is JSON, versioned; a file that does not read, or a version
@@ -40,7 +44,8 @@ const (
 // A label's Bonjour type that keeps its entry out of Bonjour browsers (§26.8's --type none).
 const ListenersLabelTypeNone = "none"
 
-// A write the labels refuse: past LabelMaxCount, a type that is no service type, or nothing to write to.
+// A write the labels refuse: one that adds a label or a hide past LabelMaxCount, a type that is no service type, or
+// nothing to write to.
 var ErrListenersLabelRefused = errors.New("listeners: that label or hide is refused")
 
 // The person's word for one port.
@@ -169,6 +174,10 @@ func (self *ListenersLabels) writeWithLock(state *listenersLabelsState) error {
 
 // Applies edit to a copy of the state and writes it; the state moves only once the write commits. A state that did
 // not read starts again from empty, the device hidden whole until the person's own unhide of it (the file's comment).
+// LabelMaxCount bounds what a write adds, the labels and the hides apart (QD-1695): a write that grows either past it
+// is refused and writes nothing, while one that grows neither, the device's hide or unhide, a port's unhide, a label's
+// clearing, or a label or hide the store holds written again, is taken whatever the store holds, so a store written
+// under a limit since lowered never locks the person out of hiding the device or unhiding back under the limit.
 func (self *ListenersLabels) commit(edit func(state *listenersLabelsState) error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -178,10 +187,14 @@ func (self *ListenersLabels) commit(edit func(state *listenersLabelsState) error
 		next.Labels = slices.Clone(self.state.Labels)
 		next.Hides = slices.Clone(self.state.Hides)
 	}
+	heldLabelCount, heldHideCount := len(next.Labels), len(next.Hides)
 	if err := edit(next); err != nil {
 		return err
 	}
-	if self.settings.LabelMaxCount < len(next.Labels) || self.settings.LabelMaxCount < len(next.Hides) {
+	growsPast := func(heldCount int, nextCount int) bool {
+		return heldCount < nextCount && self.settings.LabelMaxCount < nextCount
+	}
+	if growsPast(heldLabelCount, len(next.Labels)) || growsPast(heldHideCount, len(next.Hides)) {
 		return fmt.Errorf("%w: past %d", ErrListenersLabelRefused, self.settings.LabelMaxCount)
 	}
 	if err := self.writeWithLock(next); err != nil {

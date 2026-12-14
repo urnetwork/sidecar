@@ -1,8 +1,10 @@
-// The sidecar's own keys (§5.5, D-CORE-5, D-CORE-6): its Ed25519 identity key (owner decision 44), durable for
-// the sidecar_id's life, and the ClientKey seed of its current client generation, the 32 bytes
-// connect.ClientSettings.ClientKeySeed takes. The identity key signs every statement; the ClientKey signs only the
-// identity binding and §7.4's DPoP proofs. A compromised identity key means a SidecarRevoke and a new sidecar_id,
-// so nothing here rotates one.
+// The sidecar's own keys (§5.5, D-CORE-5, D-CORE-6): its identity key, durable for the sidecar_id's life, and the
+// ClientKey seed of its current client generation, the 32 bytes connect.ClientSettings.ClientKeySeed takes. The
+// identity key is a double signing key (§6.9, D-PROTO-27; owner decision 821): one 32-byte seed, from which
+// bridge.SigningKeyFromSeed derives both halves, Ed25519 and ML-DSA-65, a 1,984-byte public key and signatures of
+// which both halves must verify. The ClientKey stays Ed25519 (connect's session key). The identity key signs every
+// statement; the ClientKey signs only the identity binding and §7.4's DPoP proofs. A compromised identity key means a
+// SidecarRevoke and a new sidecar_id, so nothing here rotates one.
 //
 // Both live only in the network's keychain.ur (§5.9), in one record of the core's namespace, with the ids and the
 // newest binding, so one write of keychain.ur moves all of it at once: a kill leaves the old generation or the new
@@ -20,6 +22,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The keychain namespace of the core's own records (§5.9's keychain.ur).
@@ -31,9 +35,12 @@ const sidecarIdentityRecordName = "identity"
 // The identity record's format values: magic, version, then network, sidecar and client ids, the generation, the
 // identity seed, the ClientKey seed, and the binding with its length, integers big endian.
 const (
-	sidecarIdentityRecordMagic   = "URID"
-	sidecarIdentityRecordVersion = 1
-	// Far past any binding, which is about 250 bytes, so the bound only stops a decoder reading garbage whole.
+	sidecarIdentityRecordMagic = "URID"
+	// 2 since the identity seed makes the double key (owner decision 821). A record of 1 held an Ed25519 identity
+	// seed, a key no network admits any more, and does not decode: nothing has shipped, so nothing migrates, and a
+	// test network is made again.
+	sidecarIdentityRecordVersion = 2
+	// Far past any binding, which is about 5.5 KB, so the bound only stops a decoder reading garbage whole.
 	sidecarIdentityMaxBindingByteCount = 64 * 1024
 )
 
@@ -54,7 +61,7 @@ type SidecarIdentity struct {
 	ClientId Id
 	// The bound client generation (§5.5), 1 for a sidecar_id's first.
 	Generation int64
-	// The identity key's Ed25519 public half.
+	// The identity key's public key: the double key's 1,984 bytes, its Ed25519 half then its ML-DSA-65 half.
 	IdentityPublicKey []byte
 	// The current ClientKey's Ed25519 public half.
 	ClientPublicKey []byte
@@ -68,8 +75,8 @@ func (self *SidecarIdentity) clone() *SidecarIdentity {
 	return &clone
 }
 
-// The identity key and the ClientKey of one client generation, as seeds, in memory. Erase zeroes both. Not safe
-// for concurrent use.
+// The identity key and the ClientKey of one client generation, as seeds, in memory: the identity key's one seed holds
+// both its halves. Erase zeroes both. Not safe for concurrent use.
 type sidecarIdentityKeys struct {
 	identitySeed  []byte
 	clientKeySeed []byte
@@ -77,11 +84,11 @@ type sidecarIdentityKeys struct {
 
 // Fresh keys for a new sidecar: a new identity key and its first ClientKey, drawn from random.
 func newSidecarIdentityKeys(random io.Reader) (*sidecarIdentityKeys, error) {
-	identitySeed, err := newSidecarKeySeed(random, "identity_key")
+	identitySeed, err := newSidecarKeySeed(random, "identity_key", bridge.SigningSeedByteCount)
 	if err != nil {
 		return nil, err
 	}
-	clientKeySeed, err := newSidecarKeySeed(random, "ClientKey")
+	clientKeySeed, err := newSidecarKeySeed(random, "ClientKey", ed25519.SeedSize)
 	if err != nil {
 		clear(identitySeed)
 		return nil, err
@@ -91,16 +98,17 @@ func newSidecarIdentityKeys(random io.Reader) (*sidecarIdentityKeys, error) {
 
 // The same identity key with a new ClientKey, for generation n+1: re-enrollment, pairing, fallback (§5.5, §5.8).
 func (self *sidecarIdentityKeys) withNewClientKey(random io.Reader) (*sidecarIdentityKeys, error) {
-	clientKeySeed, err := newSidecarKeySeed(random, "ClientKey")
+	clientKeySeed, err := newSidecarKeySeed(random, "ClientKey", ed25519.SeedSize)
 	if err != nil {
 		return nil, err
 	}
 	return &sidecarIdentityKeys{identitySeed: bytes.Clone(self.identitySeed), clientKeySeed: clientKeySeed}, nil
 }
 
-// A new Ed25519 seed from random, reported to the privacy harness as the key kind names it.
-func newSidecarKeySeed(random io.Reader, kind string) ([]byte, error) {
-	seed := make([]byte, ed25519.SeedSize)
+// A new key seed of seedByteCount bytes from random, reported to the privacy harness as the key kind names it.
+// The identity key's seed is the double key's; the ClientKey and agent subkeys stay Ed25519 seeds.
+func newSidecarKeySeed(random io.Reader, kind string, seedByteCount int) ([]byte, error) {
+	seed := make([]byte, seedByteCount)
 	if _, err := io.ReadFull(random, seed); err != nil {
 		return nil, fmt.Errorf("no randomness for a key: %w", err)
 	}
@@ -109,9 +117,13 @@ func newSidecarKeySeed(random io.Reader, kind string) ([]byte, error) {
 	return seed, nil
 }
 
-// The identity key's public half.
-func (self *sidecarIdentityKeys) identityPublicKey() ed25519.PublicKey {
-	return ed25519.NewKeyFromSeed(self.identitySeed).Public().(ed25519.PublicKey)
+// The identity key's public key, 1,984 bytes.
+func (self *sidecarIdentityKeys) identityPublicKey() []byte {
+	identityKey, err := bridge.SigningKeyFromSeed(self.identitySeed)
+	if err != nil {
+		return nil
+	}
+	return identityKey.PublicKey()
 }
 
 // The ClientKey's public half, which POST /network/enroll sends as client_public_key.
@@ -141,7 +153,7 @@ type sidecarIdentityRecord struct {
 
 // The record's bytes. The public keys are not stored: they follow from the seeds.
 func (self *sidecarIdentityRecord) encode() []byte {
-	encoded := make([]byte, 0, len(sidecarIdentityRecordMagic)+1+3*16+8+2*ed25519.SeedSize+4+len(self.binding))
+	encoded := make([]byte, 0, len(sidecarIdentityRecordMagic)+1+3*16+8+bridge.SigningSeedByteCount+ed25519.SeedSize+4+len(self.binding))
 	encoded = append(encoded, sidecarIdentityRecordMagic...)
 	encoded = append(encoded, sidecarIdentityRecordVersion)
 	encoded = append(encoded, self.identity.NetworkId[:]...)
@@ -164,7 +176,7 @@ func decodeSidecarIdentityRecord(encoded []byte) (*sidecarIdentityRecord, error)
 	sidecarIdBytes := cursor.take(16)
 	clientIdBytes := cursor.take(16)
 	generation := cursor.takeUint64()
-	identitySeed := cursor.take(ed25519.SeedSize)
+	identitySeed := cursor.take(bridge.SigningSeedByteCount)
 	clientKeySeed := cursor.take(ed25519.SeedSize)
 	bindingByteCount := cursor.takeUint32()
 	if cursor.failed || string(magic) != sidecarIdentityRecordMagic || version != sidecarIdentityRecordVersion ||

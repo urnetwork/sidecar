@@ -52,7 +52,7 @@ func HeadCacheKey(repoId sidecar.Id) string {
 // repo's key; ARGV the ref's field, the version in canonical decimal, the entry, the ttl in ms. Replies 1 when it
 // wrote, 0 when the cached version was as new or newer.
 var HeadCachePutScript = &sidecar.RedisScript{
-	Name: "evs_head_cache_put",
+	Name: sidecar.EvsHeadCachePutScriptName,
 	Source: `
 local current = redis.call('HGET', KEYS[1], 'v:' .. ARGV[1])
 if current then

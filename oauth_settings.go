@@ -56,16 +56,36 @@ type OauthSettings struct {
 	FlowLifetime          time.Duration
 	// The ID token's iat within 10 minutes of the device's clock (§25.5).
 	IdTokenIssuedSkew time.Duration
+	// A token endpoint's or userinfo's answer (§25.5's exchange, §25.7's refresh; CONN-M13-05, -06): within 20 s, as a
+	// call's (§25.8), and at most 64 KiB, a reading past the largest ID token a provider sends; past either the answer
+	// is lost, which a strict definition's refresh counts as an answer that may have been applied.
+	TokenRequestTimeout       time.Duration
+	TokenResponseMaxByteCount int
+	// The loopback's one request (§25.5's Desktops): its headers read within 10 s and at most 16 KiB, each a reading;
+	// a request past either is refused, and the flow goes on waiting for its redirect.
+	LoopbackReadTimeout        time.Duration
+	LoopbackHeaderMaxByteCount int
 
 	// A connection's label (§25.6), [a-z0-9][a-z0-9-]{0,31}: at most 32 bytes.
 	LabelMaxByteCount int
 	// The connections a member keeps (§25.6): at most 16, each its own secret repo.
 	ConnectionMaxCount int
+	// The token entries one connection.json keeps (§25.6's tokens): at most 8, a reading past the most a definition's
+	// clients give (desktop and ios for a per_platform one, any for a per_client one), so a record a newer build
+	// widened still reads. A record with more is refused.
+	ConnectionTokenMaxCount int
+	// How many times a write of connection.json that lost to another device's, each held to the version it read
+	// (EXACT_HEAD), reads the record again and decides again: 3, as the seal's keeper and a calendar link do. Past it the
+	// write fails, and the call it serves with it. Negative counts as 0.
+	ConnectionWriteRetryCount int
 	// A strict definition's refresh attempt (§25.6, §25.7): its id of 16 random bytes; and how long another device
 	// waits for the attempt's written answer, 30 s, past which (and any grace since the attempt's time) a device that
 	// finds the attempt marks the connection rejected for a lost refresh.
 	RefreshAttemptIdByteCount int
 	StrictAttemptWait         time.Duration
+	// While it waits on another device's strict attempt, a device reads the record again at least every 2 s, a
+	// reading, besides each change its repo's watch reports (CONN-M13-06).
+	StrictAttemptPollInterval time.Duration
 	// A rotating definition's new refresh token (Microsoft's) is written back only once the stored one is 7 days old,
 	// so an hour of refreshes shows storage no write (§25.6).
 	RotatingWriteBackAge time.Duration
@@ -76,6 +96,11 @@ type OauthSettings struct {
 	// Use on this device (§25.7): a connection's tools in a run the person is attached to wait up to 10 minutes for
 	// the person to make the connection usable here, as connection_request waits.
 	ConnectOnDeviceWait time.Duration
+	// When an idle connection lapses, for the screen (§25.7's Idle): a rotating definition's stored token 90 days after
+	// it was issued (Microsoft's), and any other's 180 days, six months, after this device's last refresh (Google's),
+	// as their providers document them (§25.3).
+	RotatingTokenLapse time.Duration
+	UnusedTokenLapse   time.Duration
 
 	// service_call's caps (§25.8): 1 MiB a request body, 32 KiB in a tainted run, whose approval card shows it whole;
 	// 4 MiB a response; 20 s a call.
@@ -93,8 +118,26 @@ type OauthSettings struct {
 	TaintedRunReadMaxCount int
 	// service_call's path argument (§25.9's schema): at most 2,048 bytes as the agent writes it.
 	CallPathMaxByteCount int
+	// A call's query as the daemon encodes it: at most 8 KiB, a reading of §25.9, which bounds none, so a request line
+	// stays within what an API takes and a card shows.
+	CallQueryMaxByteCount int
+	// The runs whose counts the rates keep on this device: the last 4,096 that called, a reading; past them the run
+	// that called least goes.
+	CallRunKeptMaxCount int
 	// What the model reads of a result's body (§25.9): at most 32,000 characters, with the total.
 	ModelBodyMaxCharacterCount int
+	// A result's JSON nested at most 256 deep, a reading; past it the body is unsupported_content.
+	ResponseMaxDepth int
+	// A header of a result the model reads (§25.9's etag, last-modified, retry-after and link): at most 8 KiB, a
+	// reading; a longer one is left out. And a write's ETag, id and etag (§25.9): at most 1 KiB each, a reading, past
+	// which one is left out, so a write's result holds tokens and never text.
+	ResponseHeaderValueMaxByteCount int
+	WriteValueMaxByteCount          int
+	// Kind 26's uses this device keeps (oauth_action.go): each 30 days, a reading well past an approval's longest life
+	// and its completion window, and at most 4,096 at once, past which a call is refused before it leaves rather than
+	// one kept use forgotten.
+	EffectEntryKeepTimeout time.Duration
+	EffectEntryMaxCount    int
 
 	// connection_request (§25.9): its reason at most 300 characters (the schema's); while a person is attached it
 	// waits up to 10 minutes for the answer, else answers pending; one pending request a run, and three a run a day.
@@ -103,6 +146,15 @@ type OauthSettings struct {
 	RunRequestPendingMaxCount      int
 	RunRequestDayMaxCount          int
 	RunRequestDayWindow            time.Duration
+
+	// The offers to replace a lost device (§25.7's A lost device; CONN-M13-09), each a reading, since §25.7 bounds none.
+	// How far a connecting device's clock may stand from the log's: a connection made within a day of a device's
+	// revocation stood while the device was admitted, so it is offered for Replace.
+	ReplaceClockMargin time.Duration
+	// The offers a device keeps: at most 256, the 16 connections a member keeps times 16 devices, each 90 days, past which
+	// what the lost device held of a rotating token has lapsed (RotatingTokenLapse).
+	ReplaceOfferMaxCount    int
+	ReplaceOfferKeepTimeout time.Duration
 
 	// The one exit a connection's calls leave by, and a calendar link's (§25.8, §23.7).
 	Egress *ServiceEgressSettings
@@ -138,6 +190,21 @@ type ServiceEgressSettings struct {
 	// A private name's key read at save (ServiceEgress.PrivateKeyPin): the dial and handshake within 20 s, a reading,
 	// as an exit's answer is bounded. Must be positive: NewServiceEgress refuses settings without a bound.
 	PrivateKeyPinTimeout time.Duration
+
+	// The direct route (oauth_egress_direct.go; §25.8's and §23.7's Path rows, Q-CONN-16, QD-1466), whose names, ports
+	// and answer bound are §22.4's, FetchSettings' own. Each must be positive: NewServiceEgressDirect refuses settings
+	// without one.
+
+	// The direct sessions held at once, each with its own resolver: 16, as many as the egress holds windows, a reading;
+	// a session past them is refused unavailable, never queued.
+	DirectSessionMaxCount int
+	// One lookup by DoH from the device, both families together: within 10 s, as a lookup through the egress, a reading.
+	DirectResolveTimeout time.Duration
+	// One pinned dial from the device, its checked addresses raced: within 10 s, as a dial through the egress, a reading.
+	DirectDialTimeout time.Duration
+	// How long a pinned dial waits on one address before it starts the next: 250 ms, RFC 8305's Connection Attempt
+	// Delay (section 5), as connect's own dial race takes it.
+	DirectDialFallbackDelay time.Duration
 }
 
 // The component's defaults, the only place one is set.
@@ -163,14 +230,24 @@ func DefaultOauthSettings() *OauthSettings {
 		FlowLifetime:          10 * time.Minute,
 		IdTokenIssuedSkew:     10 * time.Minute,
 
+		TokenRequestTimeout:        20 * time.Second,
+		TokenResponseMaxByteCount:  64 * 1024,
+		LoopbackReadTimeout:        10 * time.Second,
+		LoopbackHeaderMaxByteCount: 16 * 1024,
+
 		LabelMaxByteCount:         32,
 		ConnectionMaxCount:        16,
+		ConnectionTokenMaxCount:   8,
+		ConnectionWriteRetryCount: 3,
 		RefreshAttemptIdByteCount: 16,
 		StrictAttemptWait:         30 * time.Second,
+		StrictAttemptPollInterval: 2 * time.Second,
 		RotatingWriteBackAge:      7 * 24 * time.Hour,
 		RefreshBeforeExpiry:       2 * time.Minute,
 		AccessTokenMaxAge:         time.Hour,
 		ConnectOnDeviceWait:       10 * time.Minute,
+		RotatingTokenLapse:        90 * 24 * time.Hour,
+		UnusedTokenLapse:          180 * 24 * time.Hour,
 
 		RequestBodyMaxByteCount:        1024 * 1024,
 		TaintedRequestBodyMaxByteCount: 32 * 1024,
@@ -183,13 +260,25 @@ func DefaultOauthSettings() *OauthSettings {
 		RunCallMaxCount:                300,
 		TaintedRunReadMaxCount:         50,
 		CallPathMaxByteCount:           2048,
+		CallQueryMaxByteCount:          8 * 1024,
+		CallRunKeptMaxCount:            4096,
 		ModelBodyMaxCharacterCount:     32000,
+
+		ResponseMaxDepth:                256,
+		ResponseHeaderValueMaxByteCount: 8 * 1024,
+		WriteValueMaxByteCount:          1024,
+		EffectEntryKeepTimeout:          30 * 24 * time.Hour,
+		EffectEntryMaxCount:             4096,
 
 		RequestReasonMaxCharacterCount: 300,
 		RequestWait:                    10 * time.Minute,
 		RunRequestPendingMaxCount:      1,
 		RunRequestDayMaxCount:          3,
 		RunRequestDayWindow:            24 * time.Hour,
+
+		ReplaceClockMargin:      24 * time.Hour,
+		ReplaceOfferMaxCount:    256,
+		ReplaceOfferKeepTimeout: 90 * 24 * time.Hour,
 
 		Egress: DefaultServiceEgressSettings(),
 
@@ -208,5 +297,10 @@ func DefaultServiceEgressSettings() *ServiceEgressSettings {
 		ResponseHeaderMaxByteCount: 64 * 1024,
 		IdleConnectionTimeout:      90 * time.Second,
 		PrivateKeyPinTimeout:       20 * time.Second,
+
+		DirectSessionMaxCount:   16,
+		DirectResolveTimeout:    10 * time.Second,
+		DirectDialTimeout:       10 * time.Second,
+		DirectDialFallbackDelay: 250 * time.Millisecond,
 	}
 }

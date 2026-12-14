@@ -1,20 +1,5 @@
-# The support log's registry (DESIGN-COMPUTE §28.7; FB section 10.3's versioned file): every code a component of
-# sidecar, ur, the Harness or the apps writes to the support log, and every field a code may carry, each typed. The
-# support log takes no free text of any kind, so what a bundle can say is exactly what this file declares, and a code
-# or a field is added by a reviewable diff here.
-#
-# Rules, which check/support_log_test.go holds:
-#   - numbers are permanent: a component, enum value, field or code keeps its number once released and none is
-#     reused, so a ring written by one release reads under the next; entries are appended, never renumbered;
-#   - a field's type is one of enum (its values listed under enums), count (FB's occurrences buckets), duration,
-#     size, version (format-checked), boolean or token (an object's id, held only as a salted HMAC: a sidecar, repo,
-#     run, agent, enclave, entry or request);
-#   - a code names its component, its severity (info, degraded or failed) and the fields it may carry, nothing else;
-#   - raise version whenever a code, a field, an enum value or a bucket is added.
-#
-# support_log_registry.go is generated from this file. Regenerate it with
-#   SIDECAR_REGENERATE_SUPPORT_LOG=1 go test -tags sidecar_check -run '^TestSupportLogRegistryIsCurrent$' ./check
-# and a reviewer reads both diffs.
+# Frozen version 2 registry used by the compatibility checks (QD-1693).
+# The active registry is support/registry/.
 
 version: 2
 

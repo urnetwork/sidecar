@@ -20,6 +20,11 @@
 //	tainted  the run's bit rides beside them, on format 1 too from M3 (plan-MCP-format1-tainted-files, QD-042; QD-851):
 //	         a write made in a run names its bit (EvsWritePathsArgs.Tainted, EvsWriteAtTipArgs.Tainted,
 //	         EvsWriteEffect.Tainted), read as it stands; a push bound to no run carries none
+//	limited  DESIGN-COMPUTE §25.10's limited_use mark rides beside the tainted bit (EvsProvenance.limited_use, field 6;
+//	         Appendix D's §11.6 row; CONN-M13-07): a file-mode write made in a marked run names it
+//	         (EvsWritePathsArgs.LimitedUse, EvsWriteEffect.LimitedUse), and a reader that takes such a version into
+//	         its run takes the mark as it takes taint (MarksLimitedUse). A git-mode commit does not carry it yet, so
+//	         a marked run's write there is refused before anything is sent (EvsWriteEffect, and the tools' own)
 //	import   a push carrying a signed EvsImport reads imported, its versions from outside the network
 //
 // EvsPushProvenance is evs_repo.go's, on every leg, since a read's EvsFileInfo carries it (evs_read_provenance.go).
@@ -111,6 +116,14 @@ type EvsPushProvenanceCheck struct {
 	Settings *SidecarAgentSubkeySettings
 }
 
+// Whether a reader that takes this push's version into its run takes DESIGN-COMPUTE §25.10's limited_use mark with it,
+// as it takes taint from the tainted bit: where the push carries the bit. A version whose provenance is unknown, nil,
+// reads untrusted by §16's tools and takes no mark: a push from before the field carries no connected service's data,
+// and one whose record evs no longer serves is the residual the mark shares with the tainted bit's reading.
+func (self *EvsPushProvenance) MarksLimitedUse() bool {
+	return self != nil && self.LimitedUse
+}
+
 // A reader's check of a push's agent provenance: see the file header. An error wrapping ErrAgentProvenanceInvalid
 // is a signature that does not hold, which the caller alarms on; its answer still says the tainted bit and the import,
 // with no agent.
@@ -120,7 +133,8 @@ func EvsCheckPushProvenance(check *EvsPushProvenanceCheck) (*EvsPushProvenance, 
 	}
 	provenance := check.Metadata.GetProvenance()
 	read := &EvsPushProvenance{
-		State: EvsProvenanceUnattributed, Tainted: provenance.GetTainted(), Imported: 0 < len(check.Metadata.GetSignedImport()),
+		State: EvsProvenanceUnattributed, Tainted: provenance.GetTainted(), LimitedUse: provenance.GetLimitedUse(),
+		Imported: 0 < len(check.Metadata.GetSignedImport()),
 	}
 	if len(provenance.GetAgentId()) == 0 {
 		if len(provenance.GetAgentCert()) != 0 || len(provenance.GetAgentSignature()) != 0 {

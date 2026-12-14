@@ -26,7 +26,7 @@ import (
 	"github.com/urnetwork/sidecar/tlsedgeservice"
 )
 
-const testGuardTimeout = 30 * time.Second
+var testGuardTimeout = sidecartest.Scaled(30 * time.Second)
 
 // One direction of a stream: bytes written wait until they are read, and an end is either a clean
 // close, which reads as EOF once the bytes are drained, or a failure, which every later call returns.
@@ -246,6 +246,8 @@ type testPathDialer struct {
 	// the grant expiry of each ticket tried, the last one opening: a dead primary, then its backup
 	ticketExpireTimeMillis []uint64
 	requests               []*tlsedgeservice.TlsEdgeDialRequest
+	// when set, each stream says this is its listener, through a ticket as sidecar.SocketEdgeStream's does
+	listenerClientId sidecar.Id
 }
 
 func newTestPathDialer() *testPathDialer {
@@ -280,16 +282,16 @@ func (self *testPathDialer) lastRequest() *tlsedgeservice.TlsEdgeDialRequest {
 
 func (self *testPathDialer) Dial(ctx context.Context, request *tlsedgeservice.TlsEdgeDialRequest) (tlsedgeservice.TlsEdgeStream, error) {
 	self.dialCount.Add(1)
-	err, tickets := func() (error, []uint64) {
+	err, tickets, listenerClientId := func() (error, []uint64, sidecar.Id) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.requests = append(self.requests, request)
 		if 0 < len(self.errs) {
 			err := self.errs[0]
 			self.errs = self.errs[1:]
-			return err, nil
+			return err, nil, sidecar.Id{}
 		}
-		return nil, slices.Clone(self.ticketExpireTimeMillis)
+		return nil, slices.Clone(self.ticketExpireTimeMillis), self.listenerClientId
 	}()
 	if err != nil {
 		return nil, err
@@ -304,7 +306,27 @@ func (self *testPathDialer) Dial(ctx context.Context, request *tlsedgeservice.Tl
 	}
 	stream.toListener.Write(request.HelloBytes)
 	self.opened <- stream
+	if listenerClientId != (sidecar.Id{}) {
+		return &testTicketedStream{testPathStream: stream, listenerClientId: listenerClientId}, nil
+	}
 	return stream, nil
+}
+
+// Each stream from here on says listenerClientId is its listener.
+func (self *testPathDialer) setListener(listenerClientId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.listenerClientId = listenerClientId
+}
+
+// A test stream that says who its listener is through its ticket, as sidecar.SocketEdgeStream does.
+type testTicketedStream struct {
+	*testPathStream
+	listenerClientId sidecar.Id
+}
+
+func (self *testTicketedStream) Ticket() *protocol.SocketTicket {
+	return &protocol.SocketTicket{ListenerClientId: self.listenerClientId.Bytes()}
 }
 
 var _ tlsedgeservice.TlsEdgeDialer = (*testPathDialer)(nil)

@@ -133,7 +133,10 @@ func TestComputeUnbuiltRouteAnswersNotBuilt(t *testing.T) {
 
 // The unbuilt settlement route returns not_built once sidecar authorization and the compute write gate pass.
 func TestComputeInferSettleRefusesBehindTheGuard(t *testing.T) {
-	fixture := newComputeFixture(t, &computeFixtureOptions{handlers: registeredComputeRouteHandlers()})
+	// Exercise the standard guard with the settlement handler intentionally absent.
+	handlers := registeredComputeRouteHandlers()
+	delete(handlers, ComputeRouteInferSettle)
+	fixture := newComputeFixture(t, &computeFixtureOptions{handlers: handlers})
 	const path = "/v1/infer/settle"
 	requireComputeRefusal(t, fixture.serve(http.MethodPost, path, "", "", nil),
 		http.StatusUnauthorized, ComputeRefusalUnauthenticated)

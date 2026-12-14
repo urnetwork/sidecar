@@ -11,7 +11,10 @@
 //	           (CO-26, Q-CTXH-3); keep: false from any other tool is ignored, the result kept whole
 //	mail       mail_list's and mail_read's results as §23.11's reference, the mailbox, the messages, the call's start
 //	           and max_chars, the sign-in flag and the SHA-256 of the text the model read, a form the journal takes from
-//	           the mail tools alone; one with no reference is refused, never kept as text (D-MAILCAL-8)
+//	           the mail tools alone; one with no reference is refused, never kept as text (D-MAILCAL-8). The content
+//	           left in the text's place names that SHA-256 whole, so a call's request_sha256, which renders the content
+//	           as recorded, holds the hash of the text the model read in place of the text, as it holds a part's
+//	           {pointer, sha256, size} in place of its bytes, and no rebuild re-renders the text (QD-1631, S-REACH-6)
 //	whole      every other result, a calendar's and a fetched page's among them, whole up to the part caps (Q-CTXH-2)
 //
 // A tool result sits in a Pi message entry's message, role toolResult, its content and details; nothing is kept for
@@ -37,7 +40,8 @@ const (
 
 // MAILCAL's reference to what a mail tool read (§23.11), which the journal keeps in place of the text: the mailbox or
 // group repo, each message's id, the call's start and max_chars, and whether sign-in mail was withheld. The journal
-// adds the SHA-256 of the text the model read, so a rebuild that re-renders it from the mailbox checks it.
+// adds the SHA-256 of the text the model read, which stands for the text in the call's request hash; the text itself
+// is never re-rendered to check it, and the mailbox is asked only whether the messages stand (QD-1631).
 type SessionMailReference struct {
 	RepoId         Id
 	MessageIds     []string
@@ -120,12 +124,15 @@ func sessionApplyExceptions(value any, tool *SessionToolResult, redactor *Redact
 			textSha256 := sha256.Sum256([]byte(sessionResultText(result)))
 			reference := tool.MailReference
 			messageIds := append([]string{}, reference.MessageIds...)
-			result["content"] = []any{map[string]any{"type": "text", "text": fmt.Sprintf("[mail reference: %d messages]", len(messageIds))}}
+			// the text's hash whole in the content a render reads, so request_sha256 holds it (see the file header)
+			result["content"] = []any{map[string]any{"type": "text", "text": fmt.Sprintf("[mail reference: %d messages, sha256 %s]",
+				len(messageIds), hex.EncodeToString(textSha256[:]))}}
 			result["details"] = map[string]any{"mail_reference": &sessionMailReferenceRecord{
 				RepoId: hex.EncodeToString(reference.RepoId[:]), MessageIds: messageIds, Start: reference.Start, MaxChars: reference.MaxChars,
 				SignInWithheld: reference.SignInWithheld, TextSha256: hex.EncodeToString(textSha256[:]),
 			}}
-			// a reference keeps the call exact while the message stands, so it is no stub (§24.6's check row)
+			// no stub: the form alone makes a call that sent the text inexact (harness_record.go), and a rebuild reads
+			// the node as mail by reference (§24.6's check row; QD-1631)
 			counts.form = SessionItemMailReference
 		case tool.BuiltIn && tool.KeepFalse:
 			if result == nil {

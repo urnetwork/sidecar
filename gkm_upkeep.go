@@ -43,6 +43,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -144,6 +145,8 @@ type GkmUpkeepArgs struct {
 	// nil is real time.
 	Clock Clock
 	Log   Logger
+	// A foreground-only member parks between passes and ReaderKey retries.
+	beforeWork sidecarWorkWait
 }
 
 // One ReaderKey this sidecar signed, as its keychain record holds it.
@@ -340,8 +343,7 @@ func (self *GkmUpkeep) run() {
 	// select takes any of its ready cases at random: a case taken as the upkeep ended reads as the end
 	for self.ctx.Err() == nil {
 		_, asked := self.passAsked.Get()
-		self.pass(self.ctx)
-		if self.ctx.Err() != nil {
+		if !self.runItem(self.pass) || self.ctx.Err() != nil {
 			// an upkeep that ended as the pass ran asks the clock for nothing
 			return
 		}
@@ -360,11 +362,22 @@ func (self *GkmUpkeep) run() {
 			case <-scopesChanged:
 				retry = true
 			}
-			if retry && self.ctx.Err() == nil {
-				self.retryReaderKey(self.ctx)
+			if retry && !self.runItem(self.retryReaderKey) {
+				return
 			}
 		}
 	}
+}
+
+// Runs one upkeep pass or ReaderKey retry under the app's current permission.
+func (self *GkmUpkeep) runItem(run func(context.Context)) bool {
+	release, err := self.args.beforeWork.begin(self.ctx)
+	if err != nil {
+		return false
+	}
+	defer release()
+	run(self.ctx)
+	return true
 }
 
 // What the loop waits on for the ReaderKey's next try between passes: retryDue fires once it is due, at the backoff's
@@ -519,8 +532,12 @@ func clearGkmReaderKeySeeds(records []*gkmReaderKeyRecord) {
 	}
 }
 
-// Writes a record.
+// Writes a record that upkeep can decode again under the same settings.
 func (self *GkmUpkeep) putReaderKeyRecord(record *gkmReaderKeyRecord) error {
+	maxByteCount := min(uint64(max(0, self.settings.ReaderKeySignedMaxByteCount)), math.MaxUint32)
+	if maxByteCount < uint64(len(record.signed)) {
+		return fmt.Errorf("%w: a ReaderKey record's Signed is %d bytes, limit %d", ErrGkmMalformed, len(record.signed), maxByteCount)
+	}
 	encoded := record.encode()
 	defer clear(encoded)
 	return self.args.Secrets.Put(gkmReaderKeyRecordName(record.keySha256), encoded)
@@ -857,25 +874,6 @@ func (self *GkmUpkeep) ack(ctx context.Context, now time.Time) {
 // The namespace of keychain.ur gkm's upkeep keeps its ReaderKeys and KeyPackage times under (§5.9).
 const gkmUpkeepSecretsNamespace = "gkm"
 
-// The args a GkmApi takes from this Sidecar for the network it is enrolled in: the gkm url, SidecarApi's transport,
-// ServiceToken, GrantedServiceToken and ForgetServiceToken, which drops a token gkm answered 401 so the call's one
-// retry presents a new one, the clock and settings.Gkm. The caller sets the repo scopes its verified state gives
-// (SetRepoScopes).
-func (self *Sidecar) GkmApiArgs() (*GkmApiArgs, error) {
-	if self.enrolledNetworkId() == nil || self.sidecarApi == nil {
-		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
-	}
-	return &GkmApiArgs{
-		GkmUrl:              self.settings.GkmUrl,
-		Transport:           self.sidecarApi.Transport(),
-		ServiceToken:        self.ServiceToken,
-		GrantedServiceToken: self.GrantedServiceToken,
-		ForgetServiceToken:  self.ForgetServiceToken,
-		Settings:            self.settings.Gkm,
-		Clock:               self.clock,
-	}, nil
-}
-
 // The args GkmUpkeep takes from this Sidecar: its sidecar_id, Sign, its network's keychain under gkm's namespace,
 // the registered holds, events, the clock, the log and settings.Gkm, with api and hints. What only MLS and the
 // verified state know, a KeyPackage's making, the device's role and the groups to ack, the caller sets: KEYS-M2-22 and
@@ -887,45 +885,16 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
 	}
 	return &GkmUpkeepArgs{
-		SidecarId: identity.SidecarId,
-		Api:       api,
-		Sign:      self.Sign,
-		Secrets:   self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
-		Hints:     hints,
-		Held:      self.gkmReaderKeyHeld,
-		Emit:      self.emitEvent,
-		Settings:  self.settings.Gkm,
-		Clock:     self.clock,
-		Log:       self.log,
+		SidecarId:  identity.SidecarId,
+		Api:        api,
+		Sign:       self.Sign,
+		Secrets:    self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
+		Hints:      hints,
+		Held:       self.gkmReaderKeyHeld,
+		Emit:       self.emitEvent,
+		Settings:   self.settings.Gkm,
+		Clock:      self.clock,
+		Log:        self.log,
+		beforeWork: self.awaitWorkItem,
 	}, nil
-}
-
-// The holds on a sidecar's ReaderKeys that the files whose values are sealed to them register from their init
-// functions (registerGkmReaderKeyHold): CONN's device seal (oauth_seal_ask.go). Written only during the package's
-// init, so read without a lock after it.
-var gkmReaderKeyHolds = []func(sidecar *Sidecar, keySha256 []byte) (bool, error){}
-
-// Registers a hold. A nil one is a build error, which panics.
-func registerGkmReaderKeyHold(hold func(sidecar *Sidecar, keySha256 []byte) (bool, error)) {
-	if hold == nil {
-		panic("a ReaderKey hold registered without a function")
-	}
-	gkmReaderKeyHolds = append(gkmReaderKeyHolds, hold)
-}
-
-// GkmUpkeepArgs.Held over every registered hold: true where one holds the key, an error where none does and one
-// could not say.
-func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
-	errs := []error{}
-	for _, hold := range gkmReaderKeyHolds {
-		held, err := hold(self, keySha256)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if held {
-			return true, nil
-		}
-	}
-	return false, errors.Join(errs...)
 }

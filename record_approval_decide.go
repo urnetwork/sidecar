@@ -10,9 +10,11 @@
 //	decide   after the person's confirmation alone (SidecarActConfirmed: a Confirm method answered on /dev/tty, never
 //	         mcp or hook), an ApprovalDecision under purpose approval, a denial too, so the requester stops waiting:
 //	         channel device by the identity key, for another sidecar's request whose approvers name this device's
-//	         member; for this sidecar's own request channel presence by the presence check the caller passes (the
-//	         daemon's prompt, MCP-M3-09), never device, since §16.6's host table gives a daemon its own agents'
-//	         requests by presence or harness alone; then FileDecision in the request's log
+//	         member; for this sidecar's own request channel presence, never device, since §16.6's host table gives a
+//	         daemon its own agents' requests by presence or harness alone: the identity key's double signature with
+//	         the countersignature beside it of a presence key, over the decision's act of one, from the presence
+//	         check the caller passes (the daemon's prompt, MCP-M3-09; an app's signer), the presence key never
+//	         signing alone (D-MCP-43; owner decision 821's answer 2); then FileDecision in the request's log
 //	fields   requester_sidecar_id the request's, auth_pin the pin the device's state stands at, request_sha256 and
 //	         payload_sha256 over the stored bytes, not_after the request's, uses as below, evidence_sha256 empty (QD-261)
 //	uses     the count the request names (QD-1010; ApprovalRequest.uses, which the render shows): 1 for any action but
@@ -40,9 +42,16 @@
 //	         device holds it (ApprovalSocketKeys: Sidecar.SocketKeyRing, where the device runs sockets); a name it holds
 //	         no K_sock to read, or one naming another socket than grant_dst does, renders so, lists deny alone and
 //	         takes no approval
+//	calendar a calendar write (kind 25, DESIGN-COMPUTE §23.9; MAILCAL-M13-06) renders as one card per event, each with
+//	         its switch, every switch on (CalendarActionCards, approval_compute_calendar.go), the link field 54 names read from
+//	         this device's own copy (ApprovalCalendarTargets: CalendarLinkStore where the leg keeps links) and its
+//	         target recomputed: a link gone or pointed elsewhere renders so, lists deny alone and takes no approval
+//	         (ErrApprovalCalendarLinkChanged); an approval signs at decision version 2 the indexes the person left on,
+//	         every event where they turned none off, never none (ErrApprovalSelected), and a selection on any other
+//	         kind is refused
 //
-// The pass approves nothing (§5.9): only a confirmed call reaches here. A presence check that fails, is refused or does
-// not verify against a live presence key this device registered for its member signs nothing.
+// The pass approves nothing (§5.9): only a confirmed call reaches here. A presence check that fails, is refused or whose
+// countersignature does not verify against a live presence key this device registered for its member signs nothing.
 //
 // Nothing here creates, derives or unwraps a key: Sidecar.Sign holds the identity key, a presence key never leaves
 // its authenticator, the opener derives a detail's key (Sidecar.OpenActionDetail, through EvsRepoKey.DeriveKey's
@@ -118,6 +127,9 @@ type SidecarRequestItem struct {
 	Channel protocol.ApprovalChannel
 	// approve and deny where this device may answer, empty where it may not.
 	Decisions []string
+	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
+	// every other kind and a request shown refused.
+	Calendar *CalendarActionCards
 }
 
 // What a person decided on a request.
@@ -127,6 +139,10 @@ type SidecarRequestDecision struct {
 	// How many distinct actions an approval covers (D-MCP-11): 0 approves the request as shown, the count it names
 	// (QD-1010); a count narrows a template's to 2 or more, never above the request's, and above 1 only for a template.
 	Uses uint32
+	// A calendar write's events the person left on, by their indexes in the call as made (DESIGN-COMPUTE §23.9): nil
+	// approves every event as shown, every switch on; a list approves those alone, and an empty one, which approves
+	// none, is refused. Any other kind, and a denial, take none (ErrApprovalSelected).
+	Selected []uint32
 }
 
 // The uses an approval of request signs, asked being the count the person gave, 0 for none (the file's uses row):
@@ -163,18 +179,26 @@ type ApprovalApprover struct {
 	details5    CanonicalActionDetail5Opener
 	disclosures ApprovalComputeDisclosureLines
 	sockets     ApprovalSocketKeys
-	host        ApprovalHost
+	// this device's own copy of the member's calendar links, which kind 25's cards check (approval_compute_calendar.go)
+	calendars ApprovalCalendarTargets
+	// and of their mail, which the cards read a cited message from
+	sources ApprovalCalendarSources
+	host    ApprovalHost
 }
 
 // The approver side of sidecar over log, opening each action's sealed_detail on sidecar (Sidecar.OpenActionDetail,
 // and Sidecar.OpenActionDetail5 at version 5), rendering kind 19's disclosure line from the registry CTRUST registers,
-// and reading a listen's application name with its K_sock ring where its leg runs sockets (Sidecar.SocketKeyRing).
+// reading a listen's application name with its K_sock ring where its leg runs sockets (Sidecar.SocketKeyRing), and a
+// calendar write's link from its own copy of the member's links, and the messages it cites from their mail, where its
+// leg keeps them (Sidecar.CalendarLinkStore, Sidecar.Mail).
 func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 	approver := &ApprovalApprover{sidecar: sidecar, log: log}
 	if sidecar != nil {
 		approver.details = sidecar
 		approver.details5 = sidecar
 		approver.disclosures = sidecar.approvalComputeDisclosureLines()
+		approver.calendars = sidecar.approvalCalendarTargets()
+		approver.sources = sidecar.approvalCalendarSources()
 		if sockets, ok := any(sidecar).(ApprovalSocketKeys); ok {
 			approver.sockets = sockets
 		}
@@ -217,6 +241,23 @@ func (self *ApprovalApprover) WithDisclosureLines(lines ApprovalComputeDisclosur
 func (self *ApprovalApprover) WithSocketKeys(sockets ApprovalSocketKeys) *ApprovalApprover {
 	clone := self.clone()
 	clone.sockets = sockets
+	return clone
+}
+
+// The same approver side, reading the link a calendar write names from calendars, this device's own copy of the
+// member's links, before it shows or approves it; nil reads none, so a calendar write lists deny alone. The receiver
+// is not changed.
+func (self *ApprovalApprover) WithCalendarTargets(calendars ApprovalCalendarTargets) *ApprovalApprover {
+	clone := self.clone()
+	clone.calendars = calendars
+	return clone
+}
+
+// The same approver side, reading the messages a calendar write's events cite from sources, this device's own copy of
+// the member's mail; nil reads none, so each card says its message was not read. The receiver is not changed.
+func (self *ApprovalApprover) WithCalendarSources(sources ApprovalCalendarSources) *ApprovalApprover {
+	clone := self.clone()
+	clone.sources = sources
 	return clone
 }
 
@@ -269,15 +310,18 @@ func (self *ApprovalApprover) openDetail5(request *StoredApprovalRequest) (*prot
 	return detail, nil
 }
 
-// The render of request on this device, and why its sealed detail did not open, nil where it opened or there is none:
-// a version-5 action's through RenderApprovalRequestCompute, every other through RenderApprovalRequestDetail.
-func (self *ApprovalApprover) render(request *StoredApprovalRequest) (*ApprovalRender, error) {
+// The render of request on this device, a calendar write's cards with the link checked, nil for any other kind, and
+// why its sealed detail did not open, nil where it opened or there is none: a version-5 action's through
+// RenderApprovalRequestCompute, a calendar write's then through its cards (approvalCalendarRender), every other
+// through RenderApprovalRequestDetail.
+func (self *ApprovalApprover) render(ctx context.Context, request *StoredApprovalRequest) (*ApprovalRender, *CalendarActionCards, error) {
 	if request.Action.Action.GetVersion() == canonicalActionVersionCompute {
 		detail, err := self.openDetail5(request)
-		return RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: self.disclosures}), err
+		render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: self.disclosures})
+		return render, approvalCalendarRender(ctx, self.calendars, self.sources, request, render), err
 	}
 	detail, err := self.openDetail(request)
-	return RenderApprovalRequestDetail(request, detail), err
+	return RenderApprovalRequestDetail(request, detail), nil, err
 }
 
 // What request's action's sealed_detail opens to on this device: nil with no error for an action that carries none,
@@ -378,9 +422,10 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			continue
 		}
 		item.ApprovalId = waiting.Request.ApprovalId()
-		render, detailErr := self.render(waiting.Request)
+		render, calendar, detailErr := self.render(ctx, waiting.Request)
 		nameErr := self.readListenName(waiting.Request)
 		item.Render = render
+		item.Calendar = calendar
 		item.Render.Flagged = waiting.Flagged
 		item.Render.NameUnread = nameErr != nil
 		item.Channel, item.Decisions = approverChannel(self.host, waiting.Request, identity, own)
@@ -408,8 +453,8 @@ func (self *ApprovalApprover) find(ctx context.Context, approvalId Id) (*RecordP
 }
 
 // Signs and files a person's decision on the request approvalId, as the file header says. origin must be the
-// person's confirmation; check is the presence check this sidecar's own request takes, nil where the host holds no
-// presence key, which refuses an own request.
+// person's confirmation; check is the presence check this sidecar's own request takes, asked over the countersigned
+// bytes of the decision's act of one, nil where the host holds no presence key, which refuses an own request.
 func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decision *SidecarRequestDecision, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
@@ -441,15 +486,23 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		return ErrApprovalOwnRequest
 	}
 
+	// a calendar write's events the person left on (§23.9), none for any other kind or a denial
+	selected, err := approvalDecisionSelected(request, decision)
+	if err != nil {
+		return err
+	}
 	verdict := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 	uses := uint32(0)
 	if decision.Decision == SidecarDecisionDeny {
 		verdict = protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
 	} else if uses, err = approvalDecisionUses(request, decision.Uses); err != nil {
 		return err
-	} else if render, err := self.render(request); err != nil {
+	} else if render, calendar, err := self.render(ctx, request); err != nil {
 		// an approval signs only what this device opened and showed
 		return err
+	} else if calendar != nil && calendar.Changed != "" {
+		// and only a calendar write whose link this device read as the action names it
+		return fmt.Errorf("%w: %s", ErrApprovalCalendarLinkChanged, calendar.Changed)
 	} else if !render.Whole() || (render.Compute == nil && !approvalRenderShowsWhole(request.Action.Action)) {
 		// an approval signs only what this device showed whole
 		return ErrApprovalUnshown
@@ -460,6 +513,11 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	pin := authority.Pin()
 	if pin == nil {
 		return ErrSidecarActNoAuthority
+	}
+	version := approvalDecisionVersion1
+	if selected != nil {
+		// a calendar write's approval names its events (§23.9)
+		version = approvalDecisionVersionSelected
 	}
 	requestSha256 := request.Sha256()
 	payloadSha256 := request.Action.PayloadSha256()
@@ -474,14 +532,21 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		Channel:            uint32(channel),
 		RequesterSidecarId: bytes.Clone(request.Request.GetRequesterSidecarId()),
 		AuthPin:            &bridge.AuthPin{Version: pin.GetVersion(), Chain: bytes.Clone(pin.GetChain())},
-		Version:            1,
+		Version:            version,
+		Selected:           selected,
 	})
 	if err != nil {
 		return err
 	}
 	var signed *bridge.Signed
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
-		signed, err = approverPresenceSigned(authority, identity, own, body, check)
+		signed, err = self.sidecar.signPresenceCountersigned(
+			ApprovalPurpose,
+			bridge.SignedType_SIGNED_APPROVAL_DECISION,
+			body,
+			check,
+			approverPresenceKey(authority, identity, own),
+		)
 	} else {
 		signed, err = self.sidecar.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil)
 	}
@@ -496,42 +561,18 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	return err
 }
 
-// A presence decision over body: the check's evidence over §6.9's signed bytes, its key one this device registered
-// for its member and live at the state, verified by §16.6's per-use profile before anything is filed. Signs nothing
-// where the check fails, is refused or does not verify.
-func approverPresenceSigned(authority SidecarAuthority, identity *SidecarIdentity, own *AclSidecar, body []byte, check SidecarPresenceCheck) (*bridge.Signed, error) {
-	evidence, err := check(bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
-	}
-	if evidence == nil || len(evidence.GetKeyId()) == 0 || len(evidence.GetSignature()) == 0 {
-		return nil, fmt.Errorf("%w: no evidence", ErrSidecarActPresence)
-	}
-	var key *bridge.KeyRow
-	for _, liveKey := range authority.LiveKeys(identity.SidecarId) {
-		if bytes.Equal(liveKey.GetKeyId(), evidence.GetKeyId()) && bytes.Equal(liveKey.GetMemberId(), own.MemberId.Bytes()) {
-			key = liveKey
+// The presence keys a presence decision's countersignature may name: one this device registered for its member, live at
+// the state, as §16.6's presence channel takes a key registered to the approver, which this device's member is. nil for
+// a key_id no such key has.
+func approverPresenceKey(authority SidecarAuthority, identity *SidecarIdentity, own *AclSidecar) func(keyId []byte) *bridge.KeyRow {
+	return func(keyId []byte) *bridge.KeyRow {
+		for _, liveKey := range authority.LiveKeys(identity.SidecarId) {
+			if bytes.Equal(liveKey.GetKeyId(), keyId) && bytes.Equal(liveKey.GetMemberId(), own.MemberId.Bytes()) {
+				return liveKey
+			}
 		}
+		return nil
 	}
-	if key == nil {
-		return nil, fmt.Errorf("%w: no live presence key of this device's member has that key_id", ErrSidecarActPresence)
-	}
-	signed := &bridge.Signed{
-		Body:      bytes.Clone(body),
-		KeyId:     bytes.Clone(evidence.GetKeyId()),
-		Signature: bytes.Clone(evidence.GetSignature()),
-		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
-	}
-	if len(evidence.GetAuthenticatorData()) != 0 || len(evidence.GetClientDataJson()) != 0 {
-		signed.Webauthn = &bridge.WebAuthnEvidence{
-			AuthenticatorData: bytes.Clone(evidence.GetAuthenticatorData()),
-			ClientDataJson:    bytes.Clone(evidence.GetClientDataJson()),
-		}
-	}
-	if err := VerifyPresenceUse(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key, nil); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
-	}
-	return signed, nil
 }
 
 // Signs ApprovalCancel{approvalId} by the identity key and files it beside its request, in whichever of this device's

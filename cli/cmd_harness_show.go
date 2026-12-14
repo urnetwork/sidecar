@@ -70,17 +70,20 @@ type urHarnessShowMessage struct {
 
 // A rebuilt call as shown.
 type urHarnessShowCall struct {
-	N        int                     `json:"n"`
-	Check    string                  `json:"check"`
-	Renderer string                  `json:"renderer"`
-	Exact    bool                    `json:"exact"`
-	Fault    string                  `json:"fault,omitempty"`
+	N        int    `json:"n"`
+	Check    string `json:"check"`
+	Renderer string `json:"renderer"`
+	Exact    bool   `json:"exact"`
+	Fault    string `json:"fault,omitempty"`
+	// Why the call reads as it does where no node says: a renderer this release does not hold (QD-1631).
+	Why      string                  `json:"why,omitempty"`
 	Path     []*urHarnessShowPathRow `json:"path"`
 	Messages []*urHarnessShowMessage `json:"messages,omitempty"`
-	// The markers, stubs and omissions the context holds.
-	Redactions int `json:"redactions"`
-	Stubs      int `json:"stubs"`
-	Omitted    int `json:"omitted"`
+	// The markers, stubs, omissions and mail references the context holds.
+	Redactions     int `json:"redactions"`
+	Stubs          int `json:"stubs"`
+	Omitted        int `json:"omitted"`
+	MailReferences int `json:"mail_references"`
 }
 
 // One node of a rebuilt call's path as shown.
@@ -204,8 +207,8 @@ func urHarnessShowReplyOf(view *sidecar.SessionRunView, params *urHarnessShowPar
 		return reply
 	}
 	call := &urHarnessShowCall{
-		N: params.Call, Check: string(rebuilt.Check), Renderer: rebuilt.Renderer, Exact: rebuilt.Exact, Fault: rebuilt.Fault,
-		Redactions: rebuilt.Redactions, Stubs: rebuilt.Stubs, Omitted: rebuilt.Omitted,
+		N: params.Call, Check: string(rebuilt.Check), Renderer: rebuilt.Renderer, Exact: rebuilt.Exact, Fault: rebuilt.Fault, Why: rebuilt.Why,
+		Redactions: rebuilt.Redactions, Stubs: rebuilt.Stubs, Omitted: rebuilt.Omitted, MailReferences: rebuilt.MailReferences,
 	}
 	for _, node := range rebuilt.Path {
 		row := &urHarnessShowPathRow{Check: string(node.Check), Why: node.Why}
@@ -324,8 +327,12 @@ func printUrHarnessShow(cli *urCli, reply *urHarnessShowReply) {
 	if call.Fault != "" {
 		cli.printf(", %s fault", call.Fault)
 	}
+	if call.Why != "" {
+		cli.printf(" (%s)", call.Why)
+	}
 	if !call.Exact {
-		cli.printf(", sent with %d redactions, %d stubs and %d omitted parts", call.Redactions, call.Stubs, call.Omitted)
+		cli.printf(", sent with %d redactions, %d stubs, %d omitted parts and %d mail references", call.Redactions, call.Stubs,
+			call.Omitted, call.MailReferences)
 	}
 	cli.printf("\n")
 	for _, row := range call.Path {

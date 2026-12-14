@@ -1,12 +1,12 @@
-// GET /compute/spend?by= (DESIGN-COMPUTE §9.10, §9.13, §14.3, D-BAL-6, D-BAL-7, CO-22; BAL-M12-15): §9.13's spend view,
+// GET /compute/spend?by=&days= (DESIGN-COMPUTE §9.10, §9.13, §14.3, D-BAL-6, D-BAL-7, CO-22; BAL-M12-15): §9.13's spend view,
 // registered with the api/compute frame (compute_api.go), which has checked by then that the call comes from the
 // person's consented device, untagged and neither an enclave, ephemeral nor Delegation-admitted (DESIGN §8.5, owner
 // decision 126; Q-BAL-11), and that the caller sees the network's charges or a Member's own:
 //
 //	lines   one a charge kind with any figure, in kind order: remote inference (1), an enclave's running time (2)
 //	        and its host egress (4), each its own line, adjustments (5, net) and web search (6); each with its
-//	        total since the network's first charge, from compute_charge_total, and each of the last SpendDayCount
-//	        UTC days, today so far and the 6 before, from compute_charge_day, in nano-USD net of refunds with the
+//	        total since the network's first charge, from compute_charge_total, and each of the requested recent
+//	        UTC days, ending today, from compute_charge_day, in nano-USD net of refunds with the
 //	        refunds apart, the charges counted and their typed units
 //	rows    by the breakdown: provider, model (a shape for an enclave), enclave or member, each with its total and its
 //	        days; by agent the days alone, since no total is kept by agent (Q-BAL-10); none with no breakdown
@@ -17,12 +17,14 @@
 //
 // A Member's view holds only what counts to its member (§9.13's who): the rows whose stored member is theirs, which the
 // broker wrote at the hold, so a SponsorSet moves no earlier charge. The view reads the rollups alone, never a
-// per-request row; what URnetwork absorbed of a direct call is in no figure. The days are UTC days the route computes
+// per-request row; a direct call's charge past its budget reservation is in every figure, as the network's spend, since
+// URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678). The days are UTC days the route computes
 // from its own clock, never a session's zone (Q-BAL-8), and the device shows their local bounds beside "UTC".
+// A request that omits days uses the established window, SpendDayCount. SpendRequestMaxDayCount bounds explicit requests.
 //
 // The answer is the device's computeSpend body (sidecar/compute_client_api.go): ids and typed numbers only (I-13); the
-// device names the ids (BAL-M12-17's labeler). An answer past the ledger's AnswerMaxRowCount is refused as too_large,
-// never cut.
+// device names the ids (BAL-M12-17's labeler). The ledger's row limit and the compact JSON limit for the explicit
+// default window grouped by member refuse the entire answer as too_large.
 
 package handler
 
@@ -30,14 +32,19 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 )
+
+const ComputeApiRefusalInvalidDayCount = "invalid_day_count"
 
 func init() {
 	RegisterComputeApiHandler(http.MethodGet, "/compute/spend", NewComputeSpendHandler(nil))
@@ -325,13 +332,62 @@ func ComputeSpendAnswerOf(read *ComputeSpendRead, maxRowCount int) (*ComputeSpen
 	return answer, nil
 }
 
-// The view's read for caller's role by by at now, in one REPEATABLE READ, read-only transaction.
+// Counts the frame's compact JSON before it encodes the whole response. The empty slices already contain the
+// brackets, so each item adds its own encoding and a comma only after the first item of that array.
+func checkComputeSpendAnswerBytes(ctx context.Context, answer *ComputeSpendAnswer, remaining int64) error {
+	count := func(component any, comma bool) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(component)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if comma {
+			remaining--
+		}
+		size := int64(len(encoded))
+		if size > remaining {
+			return computeApiRefusal(http.StatusRequestEntityTooLarge, ComputeApiRefusalTooLarge)
+		}
+		remaining -= size
+		return nil
+	}
+	envelope := *answer
+	envelope.Lines = []*ComputeSpendLineBody{}
+	if err := count(&envelope, false); err != nil {
+		return err
+	}
+	for i, line := range answer.Lines {
+		header := *line
+		header.Rows = []*ComputeSpendRowBody{}
+		if err := count(&header, i > 0); err != nil {
+			return err
+		}
+		for j, row := range line.Rows {
+			if err := count(row, j > 0); err != nil {
+				return err
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+// The view's read for caller's role by by at now, in the configured default window.
 func ComputeSpendReadOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, memberId *operator.Id, by model.ComputeSpendBy, now time.Time) (*ComputeSpendRead, error) {
+	return computeSpendReadOf(env, ctx, settings, networkId, memberId, by, now, settings.SpendDayCount)
+}
+
+// Reads the selected window in one REPEATABLE READ, read-only transaction.
+func computeSpendReadOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, memberId *operator.Id, by model.ComputeSpendBy, now time.Time, dayCount int) (*ComputeSpendRead, error) {
 	db, err := env.Db()
 	if err != nil {
 		return nil, err
 	}
-	read := &ComputeSpendRead{By: by, Days: ComputeSpendWindow(now, settings.SpendDayCount)}
+	read := &ComputeSpendRead{By: by, Days: ComputeSpendWindow(now, dayCount)}
 	if len(read.Days) == 0 {
 		return read, nil
 	}
@@ -365,6 +421,13 @@ func ComputeSpendReadOf(env operator.Env, ctx context.Context, settings *model.C
 
 // The route's handler over the ledger's settings, nil taking the defaults.
 func NewComputeSpendHandler(settings *model.ComputeLedgerSettings) ComputeApiHandler {
+	return newComputeSpendHandler(settings, computeSpendReadOf)
+}
+
+type computeSpendReader func(operator.Env, context.Context, *model.ComputeLedgerSettings, operator.Id, *operator.Id,
+	model.ComputeSpendBy, time.Time, int) (*ComputeSpendRead, error)
+
+func newComputeSpendHandler(settings *model.ComputeLedgerSettings, readSpend computeSpendReader) ComputeApiHandler {
 	if settings == nil {
 		settings = model.DefaultComputeLedgerSettings()
 	}
@@ -373,17 +436,41 @@ func NewComputeSpendHandler(settings *model.ComputeLedgerSettings) ComputeApiHan
 		if err != nil {
 			return nil, computeApiBadRequest()
 		}
-		if settings.SpendDayCount <= 0 {
+		dayCount := settings.SpendDayCount
+		explicit := request.Query.Has("days")
+		if explicit {
+			text := request.Query.Get("days")
+			dayCount, err = strconv.Atoi(text)
+			if err != nil || dayCount <= 0 || settings.SpendRequestMaxDayCount() < dayCount || strconv.Itoa(dayCount) != text {
+				return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalInvalidDayCount)
+			}
+		}
+		if dayCount <= 0 {
 			return nil, computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal)
 		}
 		clock, err := env.Clock()
 		if err != nil {
 			return nil, err
 		}
-		read, err := ComputeSpendReadOf(env, ctx, settings, caller.NetworkId, computeApiViewMember(caller), by, clock.Now())
+		bounded := explicit && by == model.ComputeSpendByMember && dayCount == protocol.DefaultComputeSpendSettings().DayCount
+		read, err := readSpend(env, ctx, settings, caller.NetworkId, computeApiViewMember(caller), by, clock.Now(), dayCount)
 		if err != nil {
 			return nil, err
 		}
-		return ComputeSpendAnswerOf(read, settings.AnswerMaxRowCount)
+		if bounded {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		answer, err := ComputeSpendAnswerOf(read, settings.AnswerMaxRowCount)
+		if err != nil {
+			return nil, err
+		}
+		if bounded {
+			if err := checkComputeSpendAnswerBytes(ctx, answer, settings.SpendMemberAnswerByteLimit()); err != nil {
+				return nil, err
+			}
+		}
+		return answer, nil
 	}
 }

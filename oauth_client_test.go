@@ -1,0 +1,365 @@
+//go:build !ios_extension && !sidecar_http
+
+// Tokens in use (DESIGN-COMPUTE §25.7's Refresh, Per platform, Idle and Suspended rows; CONN-M13-06) on
+// computetest.FakeOauthIssuer's Google-like and Microsoft-like issuers: a refresh's answers mark a connection
+// rejected or suspended, access tokens live only in memory, an idle connection is never refreshed, a per-platform
+// token serves only its platform, and a device with no token asks the person or answers connect_on_device.
+
+package sidecar_test
+
+import (
+	"bytes"
+	"context"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest/computetest"
+)
+
+// How many refresh tokens issuer took at its token endpoint.
+func testConnectRefreshCount(issuer *computetest.FakeOauthIssuer) int {
+	count := 0
+	for _, presentation := range issuer.Presentations() {
+		if presentation.Endpoint == computetest.FakeOauthEndpointToken && presentation.Kind == computetest.FakeOauthRefreshToken {
+			count += 1
+		}
+	}
+	return count
+}
+
+// A connection whose grant the provider ended answers invalid_grant at its next refresh: the connection is marked
+// rejected for it, its event emitted, and later calls answer connection_rejected with nothing presented.
+func TestRefreshInvalidGrantRejects(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	repoId := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	events := make(chan *sidecar.ConnectionEvent, 4)
+	remove := desktop.Connector.AddConnectionListener(func(event *sidecar.ConnectionEvent) { events <- event })
+	defer remove()
+	if err := connect.google.EndGrant(testConnectCurrentToken(t, connect.google, 0)); err != nil {
+		t.Fatal(err)
+	}
+	ctx := testConnectContext(t)
+	if _, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+		t.Fatalf("an ended grant's refresh: %v", err)
+	}
+	connection := connect.world.Connection(repoId)
+	if connection.State != sidecar.ConnectionStateRejected || connection.Reason != sidecar.ConnectionReasonInvalidGrant {
+		t.Fatalf("the record: %s %s", connection.State, connection.Reason)
+	}
+	select {
+	case event := <-events:
+		if event.Kind != sidecar.ConnectionEventRejected || event.Reason != sidecar.ConnectionReasonInvalidGrant {
+			t.Fatalf("the event: %+v", event)
+		}
+	default:
+		t.Fatal("no event for the rejection")
+	}
+	refreshes := testConnectRefreshCount(connect.google)
+	if _, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+		t.Fatalf("a rejected connection's call: %v", err)
+	}
+	if testConnectRefreshCount(connect.google) != refreshes {
+		t.Fatal("a rejected connection was refreshed")
+	}
+}
+
+// A 401 for a token minted fresh for the call rejects the connection; a 401 for a held one drops it and refreshes once,
+// the call's next token a fresh one.
+func TestRefresh401WithFreshTokenRejects(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	google := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	fresh, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: google})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fresh.Fresh {
+		t.Fatal("a first token is not fresh")
+	}
+	if _, err := desktop.Client.Unauthorized(ctx, fresh); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+		t.Fatalf("a fresh token's 401: %v", err)
+	}
+	if connection := connect.world.Connection(google); connection.State != sidecar.ConnectionStateRejected || connection.Reason != sidecar.ConnectionReasonUnauthorized {
+		t.Fatalf("the record: %s %s", connection.State, connection.Reason)
+	}
+
+	microsoft, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft", Features: []string{"calendar"}},
+		connect.microsoft, &computetest.FakeOauthConsent{User: testConnectUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoId := microsoft.Entry.RepoId
+	first, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Fresh || !bytes.Equal(held.AccessToken(), first.AccessToken()) {
+		t.Fatal("a second call did not take the held token")
+	}
+	again, err := desktop.Client.Unauthorized(ctx, held)
+	if err != nil {
+		t.Fatalf("a held token's 401: %v", err)
+	}
+	if !again.Fresh || bytes.Equal(again.AccessToken(), held.AccessToken()) {
+		t.Fatal("a held token's 401 did not refresh")
+	}
+	if connection := connect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive {
+		t.Fatalf("the record after a held token's 401: %s", connection.State)
+	}
+}
+
+// A refusal that names the client, not the grant, marks the member's connections to that service suspended, not
+// rejected: records kept, the tools answering service_suspended, another service's connection untouched.
+func TestRefreshClientRefusalSuspends(t *testing.T) {
+	for _, refusal := range []string{computetest.FakeOauthDeletedClient, computetest.FakeOauthInvalidClient, computetest.FakeOauthUnauthorizedClient} {
+		connect := newTestConnect(t, nil)
+		desktop := connect.world.Device(nil)
+		ctx := testConnectContext(t)
+		personal := connect.connectGoogle(desktop, "personal").Entry.RepoId
+		work := connect.connectGoogle(desktop, "work").Entry.RepoId
+		microsoft, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft", Features: []string{"calendar"}},
+			connect.microsoft, &computetest.FakeOauthConsent{User: testConnectUser})
+		if err != nil {
+			t.Fatal(err)
+		}
+		desktopClient, _ := connect.google.Client(computetest.FakeOauthPlatformDesktop)
+		if err := connect.google.RefuseClient(desktopClient.Id, refusal); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: personal}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeServiceSuspended {
+			t.Fatalf("%s: %v", refusal, err)
+		}
+		for _, repoId := range []sidecar.Id{personal, work} {
+			connection := connect.world.Connection(repoId)
+			if connection == nil || connection.State != sidecar.ConnectionStateSuspended || connection.Reason != sidecar.ConnectionReasonClientRefused {
+				t.Fatalf("%s: a Google connection is %+v", refusal, connection)
+			}
+		}
+		refreshes := testConnectRefreshCount(connect.google)
+		if _, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: work}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeServiceSuspended {
+			t.Fatalf("%s: the other Google connection: %v", refusal, err)
+		}
+		if testConnectRefreshCount(connect.google) != refreshes {
+			t.Fatalf("%s: a suspended connection was refreshed", refusal)
+		}
+		if connection := connect.world.Connection(microsoft.Entry.RepoId); connection.State != sidecar.ConnectionStateActive {
+			t.Fatalf("%s: Microsoft's connection is %s", refusal, connection.State)
+		}
+	}
+}
+
+// An access token lives only in the memory of the process that refreshed it: in no record file, no note, nothing a
+// write-back wrote; while held it is in the matcher's custody; a restarted process holds none and refreshes again.
+func TestAccessTokenOnlyInMemory(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	google := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	microsoft, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft", Features: []string{"calendar"}},
+		connect.microsoft, &computetest.FakeOauthConsent{User: testConnectUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// past the rotating token's write-back age, so the refresh writes the record
+	connect.world.Advance(8 * 24 * time.Hour)
+	desktop.NewReaderKey()
+	tokens := [][]byte{}
+	for _, repoId := range []sidecar.Id{google, microsoft.Entry.RepoId} {
+		access, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens = append(tokens, bytes.Clone(access.AccessToken()))
+		access.Clear()
+	}
+	if generation := connect.world.Connection(microsoft.Entry.RepoId).Tokens[0].Generation; generation != 2 {
+		t.Fatalf("the rotating token's write-back: generation %d", generation)
+	}
+	custody, err := desktop.Client.CustodyCredentials(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	places := append(connect.world.Files(), desktop.Notes.Everything()...)
+	for _, token := range tokens {
+		for _, place := range places {
+			if bytes.Contains(place, token) {
+				t.Fatal("an access token was written")
+			}
+		}
+		held := false
+		for _, credential := range custody {
+			held = held || bytes.Equal(credential, token)
+		}
+		if !held {
+			t.Fatal("a held access token is not in the matcher's custody")
+		}
+	}
+	refreshes := testConnectRefreshCount(connect.google)
+	desktop.Restart()
+	access, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: google})
+	if err != nil {
+		t.Fatal(err)
+	}
+	access.Clear()
+	if testConnectRefreshCount(connect.google) != refreshes+1 {
+		t.Fatal("a restarted process did not refresh")
+	}
+}
+
+// No device refreshes a connection no tool uses: days pass and nothing is presented; the screen's lapse dates are
+// Microsoft's stored token's issue plus 90 days and Google's last refresh here plus 180.
+func TestIdleConnectionNotRefreshed(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	google := connect.connectGoogle(desktop, "personal").Entry
+	microsoft, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft", Features: []string{"calendar"}},
+		connect.microsoft, &computetest.FakeOauthConsent{User: testConnectUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		connect.world.Advance(24 * time.Hour)
+	}
+	if count := testConnectRefreshCount(connect.google) + testConnectRefreshCount(connect.microsoft); count != 0 {
+		t.Fatalf("%d refreshes of connections no tool used", count)
+	}
+	settings := sidecar.DefaultOauthSettings()
+	definitions, err := connect.definitions.ServiceDefinitions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	microsoftIssued := time.UnixMilli(microsoft.Entry.Connection.Tokens[0].IssuedMs)
+	if lapse := desktop.Client.Lapse(microsoft.Entry, definitions.Get("microsoft")); !lapse.Equal(microsoftIssued.Add(settings.RotatingTokenLapse)) {
+		t.Fatalf("Microsoft's lapse: %s", lapse)
+	}
+	googleIssued := time.UnixMilli(google.Connection.Tokens[0].IssuedMs)
+	if lapse := desktop.Client.Lapse(google, definitions.Get("google")); !lapse.Equal(googleIssued.Add(settings.UnusedTokenLapse)) {
+		t.Fatalf("Google's lapse before any use: %s", lapse)
+	}
+	access, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: google.RepoId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	access.Clear()
+	if lapse := desktop.Client.Lapse(google, definitions.Get("google")); !lapse.Equal(connect.world.Clock().Now().Add(settings.UnusedTokenLapse)) {
+		t.Fatalf("Google's lapse after a use: %s", lapse)
+	}
+}
+
+// A per_platform token serves only its platform: an iPhone of the member opens none of a desktop's Google token and
+// presents nothing, answering connect_on_device; Microsoft's per_client token serves it once sealed to it.
+func TestPerPlatformTokenUnusedElsewhere(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	phone := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformIos})
+	ctx := testConnectContext(t)
+	google := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	microsoft, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "microsoft", Features: []string{"calendar"}},
+		connect.microsoft, &computetest.FakeOauthConsent{User: testConnectUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect.share(google, desktop, phone)
+	connect.share(microsoft.Entry.RepoId, desktop, phone)
+	if _, err := phone.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: google}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectOnDevice {
+		t.Fatalf("an iPhone and a desktop's Google token: %v", err)
+	}
+	if count := testConnectRefreshCount(connect.google); count != 0 {
+		t.Fatalf("an iPhone presented a desktop's token: %d refreshes", count)
+	}
+	opened, err := phone.Store.Open(ctx, google)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened.Entry != nil || opened.RefreshToken() != nil {
+		t.Fatal("an iPhone opened a desktop's Google token")
+	}
+	opened.Clear()
+	access, err := phone.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: microsoft.Entry.RepoId})
+	if err != nil {
+		t.Fatalf("an iPhone and Microsoft's one token: %v", err)
+	}
+	access.Clear()
+}
+
+// A device with no token for its platform, in a run the person is attached to, raises a ui_request of kind connect
+// naming the connection and waits: answered once the person made it usable here, the call goes on; unanswered within
+// ConnectOnDeviceWait, or in a run no person can answer, connect_on_device.
+func TestConnectOnDeviceWhenUnattended(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	phone := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformIos})
+	ctx := testConnectContext(t)
+	repoId := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	if _, err := phone.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectOnDevice {
+		t.Fatalf("no person to ask: %v", err)
+	}
+
+	// the person is attached but does not answer within 10 minutes
+	asked := make(chan *sidecar.HarnessUiRequest, 2)
+	unanswered := func(askCtx context.Context, request *sidecar.HarnessUiRequest) (*sidecar.HarnessUiResponse, error) {
+		asked <- request
+		<-askCtx.Done()
+		return nil, askCtx.Err()
+	}
+	call := make(chan error, 1)
+	go func() {
+		_, err := phone.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId, Ask: unanswered})
+		call <- err
+	}()
+	var request *sidecar.HarnessUiRequest
+	select {
+	case request = <-asked:
+	case <-time.After(time.Minute):
+		t.Fatal("no request was raised")
+	}
+	if request.Method != sidecar.HarnessUiConnect || !bytes.Contains(request.Connect, []byte(`"connection":"personal"`)) {
+		t.Fatalf("the request: %+v %s", request, request.Connect)
+	}
+	if bytes.Contains(request.Connect, []byte("refresh")) {
+		t.Fatalf("the request names a credential: %s", request.Connect)
+	}
+	connect.world.Advance(sidecar.DefaultOauthSettings().ConnectOnDeviceWait)
+	select {
+	case err := <-call:
+		if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectOnDevice {
+			t.Fatalf("unanswered within 10 minutes: %v", err)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("the call did not end at 10 minutes")
+	}
+
+	// the person answers by making the connection usable here
+	answered := func(askCtx context.Context, request *sidecar.HarnessUiRequest) (*sidecar.HarnessUiResponse, error) {
+		used, err := phone.Client.UseHere(askCtx, &sidecar.ConnectionUseHereArgs{Origin: sidecar.SidecarActConfirmed, RepoId: repoId})
+		if err != nil {
+			return nil, err
+		}
+		defer used.Flow.Close()
+		redirect, err := connect.google.SignIn(askCtx, used.Flow.AuthorizationUrl(), &computetest.FakeOauthConsent{User: testConnectUser})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := used.Flow.Complete(askCtx, redirect.Url); err != nil {
+			return nil, err
+		}
+		confirmed := true
+		return &sidecar.HarnessUiResponse{Id: request.Id, Confirmed: &confirmed}, nil
+	}
+	access, err := phone.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId, Ask: answered})
+	if err != nil {
+		t.Fatalf("once made usable here: %v", err)
+	}
+	access.Clear()
+	if entry := connect.world.Connection(repoId).TokenFor(sidecar.DeviceSealPlatformIos); entry == nil {
+		t.Fatal("no iOS entry after Use on this device")
+	}
+}

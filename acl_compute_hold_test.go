@@ -42,7 +42,7 @@ func (self *testConfigClientWorld) upgradeEvents() ([]SidecarEvent, int) {
 // Waits until the client stops, a fork or a hold, and answers what stopped it.
 func testFeatureStopped(t *testing.T, client *ConfigClient) *ConfigForkError {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	for {
 		stopped, changed := client.stopped.Get()
@@ -93,7 +93,7 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 	if fork := client.Fork(); fork != hold || !errors.Is(fork, ErrConfigUpgradeRequired) || errors.Is(fork, ErrConfigFork) {
 		t.Fatalf("the client's stop %v", fork)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 	defer cancel()
 	if _, err := client.WaitFor(ctx, net.n); !errors.Is(err, ErrConfigUpgradeRequired) {
 		t.Fatalf("a wait past the base: %v", err)
@@ -151,6 +151,8 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 }
 
 func TestAuthFeatureHoldFromLaterBase(t *testing.T) {
+	// a release that implements no feature, listeners among those it lacks (this build implements it, LSTN-M13-06)
+	WithAuthFeaturesImplementedForTest(t, 0, nil)
 	net := newTestConfigNet(t)
 	net.log.authFeatures = AuthFeatureListeners
 	_, first := net.consentedMember("m")

@@ -67,7 +67,7 @@ type InferProviderRequestArgs struct {
 	// The upstreams the policy allows the model, for a provider that routes (SayGM's X-GM-Providers); empty for one
 	// that routes none.
 	Upstreams []string
-	// The line the system text starts with: the cache salt, [ur:<32 hex>] (§6.6). Never appended.
+	// The system text's first line is the run's cache salt, [ur:<hex>] (§6.6, QD-1653).
 	CacheSaltLine string
 	// On the direct path, 16 random bytes for the API's caller field, user in OpenAI's or metadata.user_id in
 	// Anthropic's, so the body's hash confirms no guess (§6.6); nil on the TEE path.

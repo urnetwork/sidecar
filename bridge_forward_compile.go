@@ -74,6 +74,8 @@ type forwarderCompiled struct {
 	BlockRecord []byte `json:"block_record,omitempty"`
 	// The sidecar's forwarding Delegation live at the state, empty for none.
 	ForwardDelegationId []byte `json:"forward_delegation_id,omitempty"`
+	// The Community paired reach answers used by this compile.
+	CommunityPairedDigest []byte `json:"community_paired_digest,omitempty"`
 }
 
 // The stored compile record, nil for none.
@@ -248,6 +250,12 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if logSettings.Log == nil {
 		logSettings.Log = self.log
 	}
+	// the keys the rows name by hash (§6.9's keys row): the forwarder's, kept across its compiles (signingKeys), api
+	// asked again this compile for any it did not answer before
+	if logSettings.SigningKeys == nil {
+		logSettings.SigningKeys = self.signingKeys
+		self.keyFetcher.forget()
+	}
 	// the head's rows are taken, never checked against a fold (4.2.1): no ReadHead
 	logSettings.BridgeBodyJudge = &BridgeBodyJudge{RepoKeyAt: repoKeyAt, Settings: self.settings.Ledger}
 	rowsSource := ConfigRowsOnlySource(func(networkId Id, rowsSha256 []byte) ([]byte, error) {
@@ -307,6 +315,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		if head, err = self.compileHead(state, base, anchor); err != nil {
 			return self.compileFailed(through, err), 0 < opened
 		}
+		self.signingHead.Store(head)
 		if size.HeadByteCount == 0 {
 			// a head read for the first time is counted now that its size is known, from what it keeps of each file
 			size.HeadByteCount = head.ByteCount()
@@ -352,6 +361,10 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if self.args.PublishedNames != nil {
 		local.PublishedNames = self.args.PublishedNames()
 	}
+	pairedDigest, err := self.args.Community.compileLocal(local)
+	if err != nil {
+		return self.compileFailed(through, err), 0 < opened
+	}
 	var previous *forwarderCompiled
 	func() {
 		self.stateLock.Lock()
@@ -393,12 +406,13 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	// 6 release: the record, then what the store no longer needs. A kill before the record leaves a state in force the
 	// Forwarder signs for only after its next compile.
 	record := &forwarderCompiled{
-		Format:         forwarderCompiledFormat,
-		PinVersion:     pin.GetVersion(),
-		PinChain:       bytes.Clone(pin.GetChain()),
-		Digest:         compiled.Digest[:],
-		LinkTargets:    slices.Clone(compiled.LinkTargets),
-		StateByteCount: int64(len(stateBytes)),
+		Format:                forwarderCompiledFormat,
+		PinVersion:            pin.GetVersion(),
+		PinChain:              bytes.Clone(pin.GetChain()),
+		Digest:                compiled.Digest[:],
+		LinkTargets:           slices.Clone(compiled.LinkTargets),
+		StateByteCount:        int64(len(stateBytes)),
+		CommunityPairedDigest: pairedDigest,
 	}
 	if compiled.Block != nil {
 		record.Block, _ = forwarderMarshal(compiled.Block)
@@ -610,6 +624,18 @@ func (self *Forwarder) compileHead(state *ConfigState, base *bridge.ProjectionHe
 	} else if !errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, err
 	}
+	revision := self.args.Community.replayRevision()
+	rejectReplay := func(err error) error {
+		if stored || self.args.Community == nil {
+			return err
+		}
+		source := ForwarderCommunityBase{Version: base.GetConfigVersion()}
+		if len(base.GetConfigHeadSha256()) != len(source.Chain) {
+			return err
+		}
+		copy(source.Chain[:], base.GetConfigHeadSha256())
+		return errors.Join(err, self.args.Community.rejectRecording(source, revision))
+	}
 	if head == nil {
 		if self.args.Heads == nil {
 			return nil, fmt.Errorf("%w: no head reader", ErrConfigHeadUnavailable)
@@ -643,20 +669,20 @@ func (self *Forwarder) compileHead(state *ConfigState, base *bridge.ProjectionHe
 	if err := self.checkHead(state, head); err != nil {
 		if errors.Is(err, ErrConfigHeadUnavailable) {
 			// a file the reader keeps on disk did not read (owner decision 815): no head of another base, so retried
-			return nil, err
+			return nil, rejectReplay(err)
 		}
 		if stored {
 			_ = self.args.Store.Remove(name)
 		}
 		mismatched()
-		return nil, err
+		return nil, rejectReplay(err)
 	}
 	self.endHeadConditions(forwarderConditionHead, nil)
 	if !stored {
 		// the Forwarder's record of the head holds its files whole, as its compile does (4.2.4's estimate)
 		files, err := head.ReadFiles()
 		if err != nil {
-			return nil, err
+			return nil, rejectReplay(err)
 		}
 		if err := self.records.write(name, forwarderEncodeHead(files)); err != nil {
 			return nil, err

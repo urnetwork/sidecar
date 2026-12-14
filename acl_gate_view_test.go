@@ -410,3 +410,104 @@ func BenchmarkAclGateView(b *testing.B) {
 		world.view.MayPublish(world.networkId, listener, "tls/443/app-preview", protocol.AclAppMode_ACL_APP_MODE_HTTP, aclTestNow)
 	}
 }
+
+// The gate's publish grant carries the endpoint's open routes and visitors-pay mode (owner decisions 811, 812) beside
+// owner decision 811's audiences, unspecified read as off; rules that disagree on either give no grant, the closed
+// direction, while off written as unspecified or as off agrees; and a grant whose sign-in fields §13.7 gives no meaning,
+// or whose audience or visitors-pay mode this build does not name, is no grant and passes no edge Find (QD-1510).
+func TestAclGateViewPublishGrantCarriesTheSignInFields(t *testing.T) {
+	world := newAclGateViewWorld(t)
+	members, link, public := protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAudience_ACL_AUDIENCE_LINK, protocol.AclAudience_ACL_AUDIENCE_PUBLIC
+	accounts, invited := protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAudience_ACL_AUDIENCE_INVITED
+	http, raw := protocol.AclAppMode_ACL_APP_MODE_HTTP, protocol.AclAppMode_ACL_APP_MODE_RAW
+	unspecified, off := protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF
+	ask, required := protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED
+	publish := func(host string, audience protocol.AclAudience, appMode protocol.AclAppMode, openRoutes bool, visitorPays protocol.AclVisitorPays) {
+		rule := world.publish(host, audience, appMode, nil)
+		rule.OpenRoutes, rule.VisitorPays = openRoutes, visitorPays
+		if appMode == raw && audience == link {
+			rule.LinkSpkiSha256 = world.pin
+		}
+	}
+	publish("shop", accounts, http, true, ask)
+	publish("club", invited, http, false, required)
+	publish("plain", members, http, false, unspecified)
+	publish("routes-split", members, http, true, ask)
+	publish("routes-split", members, http, false, ask)
+	publish("pay-split", invited, http, false, ask)
+	publish("pay-split", invited, http, false, required)
+	publish("off-twice", members, http, false, unspecified)
+	publish("off-twice", members, http, false, off)
+	publish("pay-link", link, http, false, ask)
+	publish("pay-public", public, http, false, required)
+	publish("pay-raw", public, raw, false, ask)
+	publish("routes-link", link, http, true, unspecified)
+	publish("routes-public", public, http, true, unspecified)
+	publish("routes-raw", link, raw, true, unspecified)
+	publish("audience-unnamed", protocol.AclAudience(9), http, false, unspecified)
+	publish("pay-unnamed", members, http, false, protocol.AclVisitorPays(9))
+	world.install(t)
+	listener := AclSidecarSubject(world.listener)
+	cases := []struct {
+		host        string
+		appMode     protocol.AclAppMode
+		allowed     bool
+		audience    protocol.AclAudience
+		openRoutes  bool
+		visitorPays protocol.AclVisitorPays
+	}{
+		{host: "shop", appMode: http, allowed: true, audience: accounts, openRoutes: true, visitorPays: ask},
+		{host: "club", appMode: http, allowed: true, audience: invited, visitorPays: required},
+		{host: "plain", appMode: http, allowed: true, audience: members, visitorPays: off},
+		{host: "off-twice", appMode: http, allowed: true, audience: members, visitorPays: off},
+		{host: "routes-split", appMode: http},
+		{host: "pay-split", appMode: http},
+		{host: "pay-link", appMode: http},
+		{host: "pay-public", appMode: http},
+		{host: "pay-raw", appMode: raw},
+		{host: "routes-link", appMode: http},
+		{host: "routes-public", appMode: http},
+		{host: "routes-raw", appMode: raw},
+		{host: "audience-unnamed", appMode: http},
+		{host: "pay-unnamed", appMode: http},
+	}
+	for _, c := range cases {
+		socket := "tls/443/" + c.host
+		grant, decision := world.view.PublishGrant(world.networkId, listener, socket, c.appMode, aclTestNow)
+		if decision.Allowed != c.allowed || (grant != nil) != c.allowed {
+			t.Errorf("%s: allowed %t (%s), grant %+v", c.host, decision.Allowed, decision.Reason, grant)
+			continue
+		}
+		if find := world.view.MayEdgeFind(world.networkId, socket, aclTestNow); find.Allowed != c.allowed {
+			t.Errorf("%s: an edge Find allowed %t (%s)", c.host, find.Allowed, find.Reason)
+		}
+		if !c.allowed {
+			continue
+		}
+		if grant.Audience != c.audience || grant.OpenRoutes != c.openRoutes || grant.VisitorPays != c.visitorPays {
+			t.Errorf("%s: audience %s, open routes %t, visitors pay %s", c.host, grant.Audience, grant.OpenRoutes, grant.VisitorPays)
+		}
+	}
+}
+
+// A version-6 publish's activated grant (acl_grant_test.go's fold) reads at the gate and at the front with the open
+// routes and visitors-pay mode its action carried (QD-1510).
+func TestAclGateViewReadsAnActivatedSignInGrant(t *testing.T) {
+	for _, openRoutes := range []bool{false, true} {
+		cast := newAclStatementCast()
+		rows, grantId := aclTestSignInPublishFold(t, cast, openRoutes)
+		cast.fixture.rows = rows
+		state := cast.fixture.state(t)
+		laptop := AclSidecarSubject(cast.laptop)
+		grant, decision := state.PublishGrant(laptop, "tls/443/club", protocol.AclAppMode_ACL_APP_MODE_HTTP, aclTestNow)
+		if !decision.Allowed || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_INVITED || grant.OpenRoutes != openRoutes ||
+			grant.VisitorPays != protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED || len(grant.GrantIds) != 1 || !bytes.Equal(grant.GrantIds[0], grantId) {
+			t.Errorf("open routes %t: the gate reads %+v (%s)", openRoutes, grant, decision.Reason)
+		}
+		front := tlsPublishGrantOf(state, laptop, "tls/443/club", "club", nil, aclTestNow)
+		if front == nil || front.Audience != protocol.AclAudience_ACL_AUDIENCE_INVITED || front.OpenRoutes != openRoutes ||
+			front.VisitorPays != protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED || !front.holds(grantId) {
+			t.Errorf("open routes %t: the front reads %+v", openRoutes, front)
+		}
+	}
+}

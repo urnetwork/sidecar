@@ -79,6 +79,8 @@ type ListenersSettings struct {
 	// The common web ports, by which an entry is openable in the system browser (§26.10): 80, 443, 3000, 5173, 8000,
 	// 8080, 8443 and 8888, judged by port and label and never by connecting.
 	WebPorts []uint16
+	// Those of WebPorts an entry opens by https, the rest by http (§26.8's types: 443 and 8443 _https._tcp).
+	WebHttpsPorts []uint16
 
 	// Publishing (§26.6's When).
 
@@ -89,6 +91,23 @@ type ListenersSettings struct {
 	PublishMinInterval time.Duration
 	// How often an unchanged list is written again: 6 h. Positive.
 	PublishRefreshInterval time.Duration
+	// The longest one write of a device's file may take before it counts as failed, which the schedule retries: 2 min,
+	// proposed: the design names none. Positive.
+	PublishWriteTimeout time.Duration
+	// How often the publisher reads listeners:publish's acknowledgments again for a change nothing announced, the
+	// person's from their vault and the network's from the verified state: 15 s, as the disclosure check's await reads
+	// again (ComputeDisclosureSettings.AwaitRecheckInterval). A grace's end is read at its instant whatever this says.
+	// Positive.
+	AcknowledgmentRecheckInterval time.Duration
+	// The longest one read of them may take before it reads as none standing: 30 s, as the disclosure check's sources
+	// (ComputeDisclosureSettings.SourceReadTimeout). Positive.
+	AcknowledgmentReadTimeout time.Duration
+	// The least time between two claims of a desktop's overlay address (§26.6's each desktop's own list) once one has
+	// failed: 1 min, proposed. Positive.
+	AddressClaimRetryInterval time.Duration
+	// How long after a call into the hook's sink failed the publisher calls it again, so a removal the device role did not
+	// take is not left standing: 1 s, proposed, as discovery's least dump interval. Positive.
+	HookRetryInterval time.Duration
 
 	// The viewer and the live ask (§26.7, §26.8).
 
@@ -97,6 +116,26 @@ type ListenersSettings struct {
 	// The least time between two answers a host gives one asker; a repeat inside it is answered from the last answer,
 	// not a new dump: 10 s (D-LSTN-7). Positive.
 	AskMinInterval time.Duration
+	// How long a view's Open waits for its lease of the s/ prefix before it answers with the lease still owed, which the
+	// subscriber's rounds keep trying: 30 s, as the directory's (DirectoryEvsCardsSettings.LeaseWait). Positive.
+	ViewLeaseWait time.Duration
+	// The longest one read of the network's files may take: 1 min, proposed. Positive.
+	ViewReadTimeout time.Duration
+	// The longest one live ask may take at the viewer, the host's client resolved, its Hello run and the call answered:
+	// 15 s, proposed, §6.6's default call timeout, within which a host's dump at once and its build answer. Positive, and
+	// within §6.6's call cap, MaxCallTimeout (55 s), past which a call is refused.
+	AskTimeout time.Duration
+	// The longest "map it"'s run on an enclave may take over the sponsor's root session (§26.4's Enclaves; LSTN-M14-01),
+	// its expose's wait for the sponsor's approval within it: 11 min, proposed, past `ur bridge expose`'s own 10 min
+	// wait for a decision, so the expose's own answer comes first. Positive.
+	MapTimeout time.Duration
+	// How long ur daemon's listeners.watch holds a call while List's answer stays as its caller last read it, before it
+	// answers anew (LSTN-M13-14): 25 s, proposed, as agents.watch's (SkillSettings.DaemonWatchWait), under the sdk's
+	// bound of one call. A change a view is told, a file written, a live answer or this device's own list, answers at
+	// once; the answer is read again at the wait's end too, so a change by time alone, a list aging past OfflineAge,
+	// reaches a desktop app's listener within it. The watch's view closes once no caller has polled for twice it.
+	// Positive.
+	DaemonWatchWait time.Duration
 
 	// The agents' tool (§26.9).
 
@@ -127,13 +166,24 @@ func DefaultListenersSettings() *ListenersSettings {
 		FileMaxByteCount:        256 * 1024,
 		LabelMaxCount:           1024,
 		WebPorts:                []uint16{80, 443, 3000, 5173, 8000, 8080, 8443, 8888},
+		WebHttpsPorts:           []uint16{443, 8443},
 
-		PublishDelay:           10 * time.Second,
-		PublishMinInterval:     1 * time.Minute,
-		PublishRefreshInterval: 6 * time.Hour,
+		PublishDelay:                  10 * time.Second,
+		PublishMinInterval:            1 * time.Minute,
+		PublishRefreshInterval:        6 * time.Hour,
+		PublishWriteTimeout:           2 * time.Minute,
+		AcknowledgmentRecheckInterval: 15 * time.Second,
+		AcknowledgmentReadTimeout:     30 * time.Second,
+		AddressClaimRetryInterval:     1 * time.Minute,
+		HookRetryInterval:             1 * time.Second,
 
-		OfflineAge:     30 * time.Minute,
-		AskMinInterval: 10 * time.Second,
+		OfflineAge:      30 * time.Minute,
+		AskMinInterval:  10 * time.Second,
+		ViewLeaseWait:   30 * time.Second,
+		ViewReadTimeout: 1 * time.Minute,
+		AskTimeout:      15 * time.Second,
+		MapTimeout:      11 * time.Minute,
+		DaemonWatchWait: 25 * time.Second,
 
 		ModelTokenMaxCharCount:       32,
 		ModelDescriptionMaxByteCount: 2 * 1024,
@@ -155,8 +205,18 @@ func (self *ListenersSettings) validate() error {
 		{name: "PublishDelay", value: self.PublishDelay},
 		{name: "PublishMinInterval", value: self.PublishMinInterval},
 		{name: "PublishRefreshInterval", value: self.PublishRefreshInterval},
+		{name: "PublishWriteTimeout", value: self.PublishWriteTimeout},
+		{name: "AcknowledgmentRecheckInterval", value: self.AcknowledgmentRecheckInterval},
+		{name: "AcknowledgmentReadTimeout", value: self.AcknowledgmentReadTimeout},
+		{name: "AddressClaimRetryInterval", value: self.AddressClaimRetryInterval},
+		{name: "HookRetryInterval", value: self.HookRetryInterval},
 		{name: "OfflineAge", value: self.OfflineAge},
 		{name: "AskMinInterval", value: self.AskMinInterval},
+		{name: "ViewLeaseWait", value: self.ViewLeaseWait},
+		{name: "ViewReadTimeout", value: self.ViewReadTimeout},
+		{name: "AskTimeout", value: self.AskTimeout},
+		{name: "MapTimeout", value: self.MapTimeout},
+		{name: "DaemonWatchWait", value: self.DaemonWatchWait},
 	}
 	for _, duration := range durations {
 		if duration.value <= 0 {

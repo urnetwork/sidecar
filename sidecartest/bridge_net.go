@@ -120,12 +120,15 @@ type BridgeNetSettings struct {
 	// How many offers a host's daemon listener takes at most before StartHost fails: one on a port of the upstream's
 	// is held open while the next is asked for, so the kernel hands out another number: 8. Under one counts as one.
 	DaemonListenAttemptCount int
+	// The compile every reader of the network runs at a base (AdmissionTier.AclCompile): nil is ACL's own,
+	// AclAdmissionCompile; the listeners' world lays a stand-in's tag owners over it (ListenersNetAclCompile).
+	AclCompile sidecar.ConfigAclCompiler
 }
 
 func DefaultBridgeNetSettings() *BridgeNetSettings {
 	return &BridgeNetSettings{
 		Block:                    netip.MustParsePrefix("100.80.0.0/16"),
-		WaitTimeout:              30 * time.Second,
+		WaitTimeout:              Scaled(30 * time.Second),
 		DelegationLifetime:       time.Hour,
 		ContractByteCount:        8 * 1024 * 1024,
 		SendTimeout:              5 * time.Second,
@@ -741,6 +744,9 @@ func NewBridgeNet(t AdmissionT, net *Net, settings *BridgeNetSettings) *BridgeNe
 		t.Fatal(err)
 	}
 	tier.AclCompile = AclAdmissionCompile
+	if settings.AclCompile != nil {
+		tier.AclCompile = settings.AclCompile
+	}
 	tier.AclSpendCheck = settings.AclSpendCheck
 	admission := NewAdmissionNet(t, tier)
 	admission.StartReadersAtBases(false)
@@ -841,6 +847,22 @@ func (self *BridgeNet) WaitContracts(sourceId connect.Id, destinationId connect.
 			return false
 		}
 	}
+}
+
+// Waits until the net's capture holds a frame from sourceId to destinationId, at most WaitTimeout of real time;
+// false when none crossed. The capture raises nothing when a frame crosses, so the wait polls at PollInterval.
+func (self *BridgeNet) WaitFrames(sourceId connect.Id, destinationId connect.Id) bool {
+	deadline := time.After(self.settings.WaitTimeout)
+	for len(self.net.Capture().FrameSizes(sourceId, destinationId)) == 0 {
+		select {
+		case <-time.After(self.settings.PollInterval):
+		case <-deadline:
+			return false
+		case <-self.net.Context().Done():
+			return false
+		}
+	}
+	return true
 }
 
 func (self *BridgeNet) Net() *Net {
@@ -991,6 +1013,13 @@ func (self *BridgeNet) SaveAclPolicy(source string) *sidecar.AclSavePlan {
 	return plan
 }
 
+// The local policy of the newest document saved, which every host's compile takes, nil before one (SaveAclPolicy).
+func (self *BridgeNet) AclLocal() *sidecar.AclLocalPolicy {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.aclLocal
+}
+
 // The id of the document's one rule that allows route, failing the test unless there is exactly one.
 func BridgeNetRouteRuleId(t AdmissionT, plan *sidecar.AclSavePlan) []byte {
 	t.Helper()
@@ -1047,7 +1076,8 @@ func (self *BridgeNet) RevokeDevice(device *BridgeNetDevice) uint64 {
 type BridgeNetForwarding struct {
 	Subject      *BridgeNetDevice
 	DelegationId []byte
-	Key          ed25519.PrivateKey
+	// A double signing key (§6.9; owner decision 821), whose 1,984-byte public key the Delegation names.
+	Key *bridge.SigningKey
 	// The X-Wing reader key the Delegation names, which each DelegationWrap of the config's generations is sealed to.
 	ReaderKey hpke.PrivateKey
 	At        uint64
@@ -1060,11 +1090,13 @@ type BridgeNetForwarding struct {
 // A host compiles it into the device's BridgeIdentity at its next adoption (Follow).
 func (self *BridgeNet) FileForwarding(device *BridgeNetDevice, label string) *BridgeNetForwarding {
 	self.t.Helper()
-	statement, key := self.admission.DelegationStatement("bridge forwarding "+label, nil, 0, 0)
+	statement, _ := self.admission.DelegationStatement("bridge forwarding "+label, nil, 0, 0)
+	key := TestForwardingKey(self.NetworkId().String() + " bridge forwarding " + label)
 	readerKey, err := bridgeNetReaderKey(self.NetworkId(), label)
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	statement.Pubkey = key.PublicKey()
 	statement.ReaderXwingPublicKey = readerKey.PublicKey().Bytes()
 	statement.Forward = &bridge.ForwardScope{ForwardSidecarId: device.SidecarId().Bytes()}
 	signed := self.admission.Sign(device.Device, bridge.SignedType_SIGNED_DELEGATION, statement)
@@ -1091,8 +1123,9 @@ func (self *BridgeNet) RevokeForwarding(signer *BridgeNetDevice, forwarding *Bri
 
 // A window's WindowDelegation as an app's forwarding signer writes it (§18.6's Signing; §17.9's sign row): the
 // subject's own over this window client and its key, to the window's host, lapsing DelegationLifetime past the Net's
-// clock, signed by forwarding's key with signer_id the Delegation's 32-byte id and key_id the SHA-256 of the key.
-// edit, nil for none, changes the body before it is signed and keyId, nil for the key's digest, the key id it names.
+// clock, signed by forwarding's key with signer_id the Delegation's 32-byte id, key_id the key's bridge.SigningKeyHash
+// and the key in public_key. edit, nil for none, changes the body before it is signed and keyId, nil for the key's
+// hash, the key id it names.
 func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forwarding *BridgeNetForwarding, edit func(delegation *bridge.WindowDelegation), keyId []byte) []byte {
 	self.t.Helper()
 	delegation := &bridge.WindowDelegation{
@@ -1107,8 +1140,7 @@ func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forward
 		edit(delegation)
 	}
 	if keyId == nil {
-		keySha256 := sha256.Sum256(forwarding.Key.Public().(ed25519.PublicKey))
-		keyId = keySha256[:]
+		keyId = SigningKeyHashOf(forwarding.Key.PublicKey())
 	}
 	// written whole here, not through bridge.WindowDelegationSigned, whose own checks refuse to sign the malformed
 	// key ids a refusal must reach the host with
@@ -1117,12 +1149,17 @@ func (self *BridgeNet) SignForwardingDelegation(window *BridgeNetWindow, forward
 		self.t.Fatal(err)
 	}
 	signedType := bridge.SignedType_SIGNED_WINDOW_DELEGATION
+	signature, err := forwarding.Key.Sign(bridge.SignedPurposeWindowDelegation, signedType, body)
+	if err != nil {
+		self.t.Fatal(err)
+	}
 	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  bytes.Clone(forwarding.DelegationId),
 		KeyId:     bytes.Clone(keyId),
-		Signature: ed25519.Sign(forwarding.Key, bridge.SignedBytes(bridge.SignedPurposeWindowDelegation, signedType, body)),
+		Signature: signature,
 		Type:      uint32(signedType),
+		PublicKey: forwarding.Key.PublicKey(),
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -1568,6 +1605,10 @@ type BridgeNetHostSettings struct {
 	// The upstream the host's flows reach, made and closed by the caller, so it can name the upstream's ports before
 	// the host starts and hand a restarted host the same one; nil is an upstream of the host's own.
 	Upstream *BridgeNetUpstream
+	// The network's acknowledgment of listeners:publish as the host's compile reads it
+	// (BridgeComponentArgs.ListenersNetworkAck): the listeners' world's (ListenersNet.HostSettings). Nil reads none
+	// standing.
+	ListenersNetworkAck func(ctx context.Context) *sidecar.BridgeListenersNetworkAck
 }
 
 // A host sidecar: its device role, the component that feeds it, its connect client and its upstream. See the file's
@@ -1727,10 +1768,11 @@ func (self *BridgeNet) StartHost(hostDevice *BridgeNetDevice, settings *BridgeNe
 			defer self.stateLock.Unlock()
 			return self.aclLocal
 		},
-		ShareRows: settings.ShareRows,
-		Clock:     self.net.Clock(),
-		Log:       sidecar.NewNoopLogger(),
-		Settings:  componentSettings,
+		ShareRows:           settings.ShareRows,
+		ListenersNetworkAck: settings.ListenersNetworkAck,
+		Clock:               self.net.Clock(),
+		Log:                 sidecar.NewNoopLogger(),
+		Settings:            componentSettings,
 	})
 	if err != nil {
 		fail("the component: %v", err)
@@ -2211,8 +2253,16 @@ type BridgeNetWindowArgs struct {
 	Unsealed bool
 	// A public client of this exit's in place of a window to a host: Public, with no delegation. Its own client's policy
 	// judges what it sends first, as every public client's does: it refuses a destination that is not public before
-	// the exit sees it, and sends 100.64/10, which it counts public until a release drops it.
+	// the exit sees it, but for the blocks it names public as every window does (PublicUnicastPrefixes), so a flow to
+	// the overlay reaches the exit, whose own policy then decides it, as a client from before connect's IANA tables
+	// sends one.
 	Exit *BridgeNetExit
+	// The overlay blocks the window's own client policy judges public unicast whatever connect's tables say (QD-1523):
+	// a flow to an address in one leaves the window for its host, or its exit, to decide, and the rest of 100.64/10
+	// stays the not-public incident. A sender's link passes its overlay flows without them, a same-network link as
+	// ProvideMode_Network and a share link's aliases under C18, which a single-destination client has no setting for.
+	// Nil names the world's block (BridgeNetSettings.Block); a window of another network's names that network's.
+	PublicUnicastPrefixes []netip.Prefix
 	// The network the platform registers the window client in, and its parent there, for a window whose subject is no
 	// device of this network, another network's sidecar on a share (BridgeShareNet): zero and nil are this network
 	// and the subject's own client. Unused for a minted window.
@@ -2394,7 +2444,18 @@ func (self *BridgeNet) OpenWindow(name string, subject *BridgeNetDevice, host *B
 	if err != nil {
 		fail("the destination's hop: %v", err)
 	}
-	window.natClient = connect.NewRemoteUserNatClient(window.Client.Client, window.receive, []connect.MultiHopId{destinationHop}, provideMode)
+	publicUnicastPrefixes := args.PublicUnicastPrefixes
+	if publicUnicastPrefixes == nil {
+		publicUnicastPrefixes = []netip.Prefix{self.settings.Block}
+	}
+	natClientSettings := connect.DefaultRemoteUserNatClientSettings()
+	natClientSettings.SecurityPolicyGenerator = func(ctx context.Context, stats *connect.SecurityPolicyStatsCollector) connect.SecurityPolicy {
+		cfaa := connect.DefaultCfaaSecurityPolicySettings()
+		cfaa.PublicUnicastPrefixes = slices.Clone(publicUnicastPrefixes)
+		return connect.NewSecurityPolicy(ctx, cfaa, connect.DefaultDmcaSecurityPolicySettings(), connect.DefaultWebStandardSettings(), stats)
+	}
+	window.natClient = connect.NewRemoteUserNatClientWithSettings(window.Client.Client, window.receive,
+		[]connect.MultiHopId{destinationHop}, provideMode, nil, natClientSettings)
 	window.workers.Add(1)
 	go window.pump()
 	self.stateLock.Lock()
@@ -2441,8 +2502,9 @@ func (self *BridgeNet) SignDelegation(delegation *bridge.WindowDelegation, key e
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  bytes.Clone(delegation.GetSubjectSidecarId()),
-			Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: SigningKeyOf(key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
+			PublicKey: SigningKeyOf(key).PublicKey(),
 		}, nil
 	}, nil)
 	if err != nil {
@@ -2963,8 +3025,10 @@ func (self *BridgeNet) StartSender(senderDevice *BridgeNetDevice, settings *Brid
 			return &bridge.Signed{
 				Body:      body,
 				SignerId:  senderDevice.SidecarId().Bytes(),
-				Signature: ed25519.Sign(senderDevice.Device.Key, bridge.SignedBytes(purpose, signedType, body)),
+				Signature: SigningKeyOf(senderDevice.Device.Key).Sign(purpose, signedType, body),
 				Type:      uint32(signedType),
+				// as Sidecar.Sign writes it: the host holds the subject's key hash alone (D-TEAM-44)
+				PublicKey: SigningKeyOf(senderDevice.Device.Key).PublicKey(),
 			}, nil
 		}, bridgeSettings.WindowDelegation)
 	}

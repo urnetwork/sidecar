@@ -10,13 +10,15 @@ option go_package = "github.com/urnetwork/sidecar/protocol/bridge";
 message Signed {
   bytes body = 1;
   bytes signer_id = 2;            // a recovery key's statement (§7.9): the member_id it stands for
-  bytes key_id = 3;               // a recovery key's statement: the Ed25519 public key itself, which rows
-                                  // hold only as a hash, so the statement carries it (VerifyRecoverySigned)
+  bytes key_id = 3;               // a recovery key's statement: the key's hash, which rows hold, the key
+                                  // itself riding in public_key (VerifyRecoverySigned)
   bytes signature = 4;
   WebAuthnEvidence webauthn = 5;  // a presence key's evidence: for Signed's own signature by a
                                   // webauthn-es256 key, or, key_id set, §7.9's presence
                                   // countersignature beside an identity key's
   uint32 type = 6;                // SignedType (§6.11)
+  bytes public_key = 7;           // a double signing key (D-PROTO-27), where a verifier may hold only its hash;
+                                  // VerifySigned reads it only under SignedKeyAlgDouble
 }
 
 // countersigned bytes: "urnetwork-sidecar-v1/presence-act" || 0x00 || signer_id || u32be(act_size) ||
@@ -101,11 +103,16 @@ enum SignedType {
   SIGNED_UR_MLS_CREDENTIAL = 0x1306;
 
   // 0x14xx §11: §6.11's two in its order, purposes evs-push and evs-reseed, then the two more §11.6 signs,
-  // purposes evs-path-epoch and evs-import.
+  // purposes evs-path-epoch and evs-import, then owner decision 816's two, which §6.11 numbers: a merged repo's
+  // boundary per ref, purpose evs-moved, by a repo admin in the destination (11.13.1's boundary row), and a store
+  // export's manifest, purpose store-export, by the exporting device (11.13.1's export), its body
+  // protocol/storage.proto's EvsStoreManifest.
   SIGNED_EVS_PUSH = 0x1401;
   SIGNED_EVS_RESEED = 0x1402;
   SIGNED_EVS_PATH_MAP = 0x1403;
   SIGNED_EVS_IMPORT = 0x1404;
+  SIGNED_EVS_MOVED = 0x1405;
+  SIGNED_EVS_STORE_MANIFEST = 0x1406;
 
   // 0x15xx §13: a device key's attestation, purpose tls-key (§13.8), M6's members-device statement, purpose
   // edge-login (§13.7, plan-TLS-small-readings#2), and a link audience's token, purpose tls-link (QD-134).

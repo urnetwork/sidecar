@@ -69,6 +69,9 @@ const (
 const (
 	dnsSnapshotWriteOk     = "ok"
 	dnsSnapshotWriteFailed = "failed"
+	// Another process holds the root's directory (snapshot_file.go), so this one serves what it read and
+	// writes once it takes the directory over.
+	dnsSnapshotWriteHeld = "held"
 )
 
 // The RRsets that differ between replaced, the view a reload replaced, and current, its new one: in one
@@ -148,6 +151,8 @@ type FeedLoop struct {
 	deps     *FeedLoopDeps
 	roots    []*dnsFeedRoot
 	group    sync.WaitGroup
+	// Closes once every root's directory lock has gone at the loops' end.
+	released chan struct{}
 }
 
 // Starts a loop for each of settings' roots, which first serves its local snapshot, unless
@@ -179,22 +184,29 @@ func NewFeedLoop(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSe
 		log:      log,
 		metrics:  newDnsMetrics(host.Metrics),
 		deps:     deps,
+		released: make(chan struct{}),
+	}
+	// a start that fails lets go of each directory it took
+	refuse := func(err error) (*FeedLoop, error) {
+		cancel()
+		for _, root := range self.roots {
+			root.file.Close()
+		}
+		return nil, err
 	}
 	for _, root := range settings.Roots {
 		anchors := deps.Anchors[root]
 		if len(anchors) == 0 {
-			cancel()
-			return nil, fmt.Errorf("no trust anchor for %s", root)
+			return refuse(fmt.Errorf("no trust anchor for %s", root))
 		}
 		file, err := NewSnapshotFile(filepath.Join(deps.SnapshotDirectory, strings.TrimSuffix(root, ".")), root)
 		if err != nil {
-			cancel()
-			return nil, err
+			return refuse(err)
 		}
 		empty, err := NewZoneView(settings, NewDnsSnapshotRows(DnsSnapshot{Format: DnsFormat, Root: root}, nil))
 		if err != nil {
-			cancel()
-			return nil, err
+			file.Close()
+			return refuse(err)
 		}
 		self.roots = append(self.roots, &dnsFeedRoot{
 			loop:          self,
@@ -218,17 +230,29 @@ func NewFeedLoop(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSe
 			root.writer.run(cancelCtx)
 		}()
 	}
+	// once the loops have ended, with ctx or Close, each directory's lock goes, as a dead process's does, so a
+	// successor sharing the directory takes it over (snapshot_file.go); Close's last write takes it back while
+	// no successor has
+	context.AfterFunc(cancelCtx, func() {
+		defer close(self.released)
+		self.group.Wait()
+		for _, root := range self.roots {
+			root.file.release()
+		}
+	})
 	return self, nil
 }
 
 // Stops every loop, then writes what each serves to its local snapshot, so a restart serves from the
-// newest view. Safe more than once.
+// newest view, and lets each root's directory go. Safe more than once.
 func (self *FeedLoop) Close() {
 	self.cancel()
 	self.group.Wait()
 	for _, root := range self.roots {
 		root.writer.flush()
+		root.file.Close()
 	}
+	<-self.released
 }
 
 // One root's loop. Everything here but the writer belongs to run's goroutine.
@@ -757,7 +781,11 @@ func (self *dnsSnapshotWriter) save(state *dnsSavedState, generation uint64) {
 		return
 	}
 	if err := self.file.Save(state.view, state.restoreSerial, state.window, state.interfaces); err != nil {
-		self.metrics.snapshotWrites.Add(1, dnsSnapshotWriteFailed)
+		result := dnsSnapshotWriteFailed
+		if errors.Is(err, ErrDnsSnapshotHeld) {
+			result = dnsSnapshotWriteHeld
+		}
+		self.metrics.snapshotWrites.Add(1, result)
 		return
 	}
 	self.metrics.snapshotWrites.Add(1, dnsSnapshotWriteOk)
@@ -776,7 +804,8 @@ func (self *dnsSnapshotWriter) flush() {
 }
 
 // Writes each change once feed.snapshot_write_s has passed since it came, until ctx ends. A failed
-// write is tried again an interval later.
+// write is tried again an interval later, one while another process holds the directory included, which
+// takes the directory over once that process lets it go.
 func (self *dnsSnapshotWriter) run(ctx context.Context) {
 	for {
 		generation, woken := self.wake.Get()

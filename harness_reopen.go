@@ -12,6 +12,7 @@
 //	          system message in force there, and the run's taint and marks from its run file, which never lose a bit;
 //	          the time the daemon was down is the run's downtime gap, never silence (D-HARN-3). A run whose nodes do
 //	          not read back stays registered and is refused, so a later reopen can take it, and nothing of it is sent
+//	          an older run with unsalted system text records a salt in a new system message patch before it can call
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
 //	          HarnessSources.Untaken and is called once each agent is open again
@@ -37,9 +38,9 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
-	AgentId Id `json:"agent_id"`
-	// Older records have no signed billing subject and retain their live agent id for accounting.
+	AgentId        Id             `json:"agent_id"`
 	BillingAgentId *Id            `json:"billing_agent_id,omitempty"`
+	StatusCardId   Id             `json:"status_card_id,omitzero"`
 	RunId          Id             `json:"run_id"`
 	Name           string         `json:"name"`
 	Model          string         `json:"model"`
@@ -49,6 +50,9 @@ type harnessOpenRun struct {
 	MaxTurnCount   int            `json:"max_turn_count,omitempty"`
 	Parent         *Id            `json:"parent,omitempty"`
 	Depth          int            `json:"depth,omitempty"`
+
+	// Slots spent before their reminder messages reach the vault.
+	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
 }
 
 // The registry of open runs: a sealed store's files on a Sidecar, or a test's.
@@ -56,6 +60,12 @@ type HarnessOpenRuns interface {
 	Put(run *harnessOpenRun) error
 	Remove(runId Id) error
 	List() ([]*harnessOpenRun, error)
+}
+
+// The production registry can spend a reminder before the encrypted session entry has reached the vault.
+type harnessWorkPlanReminderStore interface {
+	// On failure, returns the count known or presumed durable. Zero when the read could not establish a count.
+	spendWorkPlanReminder(runId Id, count int) (int, error)
 }
 
 // A run's journaled nodes read back: CTXH's SessionReader on a Sidecar, or a test's. Each node's entry, trust and
@@ -91,29 +101,89 @@ func harnessOpenRunName(runId Id) string {
 
 // Writes run's record, replacing any before.
 func (self *harnessStoreOpenRuns) Put(run *harnessOpenRun) error {
-	encoded, err := json.Marshal(run)
-	if err != nil {
-		return err
-	}
 	store, err := self.store()
 	if err != nil {
 		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
+// Reports whether a failed write may have reached the sealed store.
+func (self *harnessStoreOpenRuns) putWithLock(store SidecarStore, run *harnessOpenRun) (bool, error) {
+	encoded, err := json.Marshal(run)
+	if err != nil {
+		return false, err
+	}
 	writer, err := store.Create(harnessOpenRunName(run.RunId))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := writer.Write(encoded); err != nil {
 		writer.Close()
-		return err
+		return false, err
 	}
 	if err := writer.Commit(); err != nil {
 		writer.Close()
-		return err
+		return true, err
 	}
-	return writer.Close()
+	return true, writer.Close()
+}
+
+// Reserves a reminder in the sealed registry and returns the count to honor on commit errors.
+func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (int, error) {
+	store, err := self.store()
+	if err != nil {
+		return 0, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	name := harnessOpenRunName(runId)
+	run, err := readHarnessOpenRun(store, name)
+	if err != nil {
+		return 0, err
+	}
+	if run.RunId != runId {
+		return 0, fmt.Errorf("%w: the work plan reminder's run changed", ErrHarnessRunInvalid)
+	}
+	previous := run.WorkPlanReminderCount
+	if count <= previous {
+		return previous, fmt.Errorf("%w: the work plan reminder was already reserved", ErrHarnessRunInvalid)
+	}
+
+	run.WorkPlanReminderCount = count
+	commitAttempted, err := self.putWithLock(store, run)
+	if err == nil {
+		return count, nil
+	}
+	if !commitAttempted {
+		return previous, err
+	}
+	if saved, readErr := readHarnessOpenRun(store, name); readErr == nil && saved.RunId == runId {
+		return max(previous, saved.WorkPlanReminderCount), err
+	}
+	// A commit was attempted and cannot be checked. Treat the slot as spent without sending the reminder.
+	return count, err
+}
+
+// Reads and authenticates the complete sealed record before decoding it.
+func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {
+	reader, err := store.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	encoded, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	run := &harnessOpenRun{}
+	if err := json.Unmarshal(encoded, run); err != nil {
+		return nil, err
+	}
+	return run, nil
 }
 
 // Removes a closed run's record; a record that is not there removes nothing.
@@ -141,17 +211,7 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 	}
 	runs := []*harnessOpenRun{}
 	for _, listed := range entries {
-		reader, err := store.Open(listed.Name)
-		if err != nil {
-			continue
-		}
-		encoded, err := io.ReadAll(reader)
-		reader.Close()
-		if err != nil {
-			continue
-		}
-		run := &harnessOpenRun{}
-		if json.Unmarshal(encoded, run) == nil && run.RunId != (Id{}) {
+		if run, err := readHarnessOpenRun(store, listed.Name); err == nil && run.RunId != (Id{}) {
 			runs = append(runs, run)
 		}
 	}
@@ -164,7 +224,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	if self.openRuns == nil {
 		return
 	}
-	run := &harnessOpenRun{AgentId: agent.id, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
+	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId}
 	if agent.parent != nil {
@@ -199,10 +259,14 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 	reopened := []HarnessAgent{}
 	var firstErr error
 	for _, run := range runs {
-		if _, open := self.agentOf(run.AgentId); open {
-			continue
-		}
-		agent, err := self.reopen(ctx, run)
+		agent, err := func() (*harnessAgent, error) {
+			self.reopenLock.Lock()
+			defer self.reopenLock.Unlock()
+			if _, open := self.agentOf(run.AgentId); open {
+				return nil, nil
+			}
+			return self.reopen(ctx, run)
+		}()
 		if err != nil {
 			self.log.Warningf("[harness]a run was not reopened: %v", err)
 			if firstErr == nil {
@@ -210,7 +274,9 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 			}
 			continue
 		}
-		reopened = append(reopened, agent)
+		if agent != nil {
+			reopened = append(reopened, agent)
+		}
 	}
 	for _, agent := range reopened {
 		if self.untaken != nil {
@@ -224,6 +290,8 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.
 func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harnessAgent, error) {
+	// Own the saved ceiling before the reader or startup callbacks run.
+	toolCeiling := slices.Clone(open.Tools)
 	if self.skill == nil {
 		return nil, ErrHarnessSkillUnavailable
 	}
@@ -245,14 +313,32 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	// the leaf: the last node the run journaled that is no failed call's output beside the path
 	leafKey := ""
+	leafSequence := uint64(0)
 	for i := len(order) - 1; 0 <= i; i-- {
-		entry := keyNodes[order[i]].Entry
+		node := keyNodes[order[i]]
+		if leafKey != "" && node.recordSequence <= leafSequence {
+			continue
+		}
+		entry := node.Entry
+		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
+			parentKey, _ := entry.ParentId()
+			if parent := keyNodes[parentKey]; parent != nil {
+				return parent.Entry
+			}
+			return nil
+		}) {
+			continue
+		}
 		if message := entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant &&
 			(message.StopReason() == HarnessPiStopError || message.StopReason() == HarnessPiStopAborted) {
 			continue
 		}
 		leafKey = order[i]
-		break
+		leafSequence = node.recordSequence
+		if leafSequence == 0 {
+			// Readers without a signed sequence supply journal order.
+			break
+		}
 	}
 	path := []*HarnessJournalNode{}
 	for key := leafKey; key != ""; {
@@ -266,9 +352,20 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	slices.Reverse(path)
 	systemKey := ""
+	firstSaltKey := ""
+	var recordedSkill string
+	var trustedSalt bool
 	for _, node := range path {
 		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleSystem {
 			systemKey = node.Entry.Id()
+			if text, ok := harnessSystemSkillText(message); ok {
+				recordedSkill = text
+				line, _ := InferCacheSaltCut(text)
+				trustedSalt = line != "" && !node.Untrusted
+				if trustedSalt && firstSaltKey == "" {
+					firstSaltKey = systemKey
+				}
+			}
 		}
 	}
 	if leafKey == "" || systemKey == "" {
@@ -286,7 +383,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, open.Tools, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
 	}
@@ -294,6 +391,15 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId})
 	if err != nil {
 		return nil, err
+	}
+	if _, err := run.replayWork(ctx, nodes, 0, self.workSettings()); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// A pruned or redacted report cannot establish a plan. The ordinary run
+		// can still reopen from the context the record holds.
+		self.log.Warningf("[harness]a reopened run's work history is incomplete")
+		run.work = agentWorkRun{}
 	}
 	if adder, ok := self.runs.(interface {
 		AddGap(ctx context.Context, runId Id, code string) error
@@ -307,7 +413,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, err
 	}
-	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: open.Tools, Parent: open.Parent,
+	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
 		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {
@@ -317,6 +423,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	agent := &harnessAgent{
 		harness:      self,
 		id:           open.AgentId,
+		statusCardId: open.StatusCardId,
 		name:         open.Name,
 		spec:         spec,
 		profile:      profile,
@@ -332,19 +439,28 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
+		meter:        harnessRestoreMeter(nodes),
 	}
 	close(agent.idle)
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
+	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
 	systemSeen := false
+	saltSeen := false
 	for _, node := range path {
-		if node.Entry.Id() == systemKey {
+		if sessionHarnessIsSystem(node.Entry) {
 			systemSeen = true
+			saltSeen = saltSeen || (trustedSalt && node.Entry.Id() == firstSaltKey)
 			continue
 		}
 		if systemSeen {
-			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{entry: node.Entry, tokens: agent.entryTokens(node.Entry)})
+			if !saltSeen {
+				agent.reopenedSaltedSkill = recordedSkill
+			}
+			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{
+				entry: node.Entry, tokens: agent.entryTokens(node.Entry), needsCacheSaltPatch: !saltSeen,
+			})
 		}
 	}
 	if reopener, ok := self.journal.(harnessJournalReopener); ok {
@@ -355,11 +471,48 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			return nil, err
 		}
 	}
+	if !trustedSalt {
+		if err := agent.journalReopenedSalt(ctx, recordedSkill); err != nil {
+			workspace.Remove()
+			lifeCancel()
+			return nil, err
+		}
+	}
+	restoredWork := run.work.revision != 0
+	if restoredWork {
+		agent.restoreWorkProgress()
+	}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.agents[agent.id] = agent
 	}()
+	if restoredWork {
+		agent.workChanged()
+	}
 	self.listenSupport()
 	return agent, nil
+}
+
+// Adds the run's salt without altering its earlier system messages or their call contexts.
+func (self *harnessAgent) journalReopenedSalt(ctx context.Context, recordedSkill string) error {
+	line, err := NewInferCacheSalt(nil)
+	if err != nil {
+		return err
+	}
+	self.reopenedSaltedSkill = inferCacheSaltText(line, recordedSkill)
+	entry := self.newCacheSaltPatch(self.leafNodeId)
+	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
+		return err
+	}
+	self.systemNodeId = entry.Id()
+	return nil
+}
+
+// The patch that brings a reopened run's salt onto a journal branch.
+func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
+	now := self.harness.clock.Now()
+	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: self.reopenedSaltedSkill}}
+	message := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli())
+	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
 }

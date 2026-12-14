@@ -32,6 +32,9 @@ type rowSwitches struct {
 	iosExtensionSizeGate bool
 	// §18.10 and §4.18, from M2: make size holds the sidecar_http js leg to its goal and miss rule.
 	sidecarHttpSizeGate bool
+	// §18.10 and §4.7, from M13a: make size holds the sidecar_page js leg, ur.io's page Worker's main, to its gate, the
+	// size spike's measured stripped size plus its margin (owner decision 794). Held since HARN-M13-01 measured it.
+	sidecarPageSizeGate bool
 	// §18.10 and §22.5's §18 row, from M10: the ios_extension legs compile no index or search file and neither
 	// evsindex.pb.go nor search.pb.go (SEARCH-M10-41). Held since QD-988's split (sdk-m10-01-ios-leg-links-index-code)
 	// tagged them off the leg and put rpc_search.go's paths behind rpc_search_leg.go.
@@ -50,7 +53,8 @@ type checkSettings struct {
 	normalizerOneXTextVersion string
 
 	// §4.7's allowed licenses, as SPDX ids, each with its text in licenseTextsDirectory. X11 is MIT's
-	// text plus only its no-advertising clause (QD-240).
+	// text plus only its no-advertising clause (QD-240); MIT-0 is MIT's text without its condition
+	// that the notice be kept (QD-1583).
 	allowedLicenses []string
 	// the most words a license's <<...>> part takes for one copy. A holder's name is a few words, and
 	// this bounds what such a part could hide, so it is no longer than a name needs.
@@ -93,6 +97,22 @@ type checkSettings struct {
 	sidecarHttpMissByteCount int64
 	// set when a Gn-in has recorded the sidecar_http leg's slip past its goal (§18.10)
 	sidecarHttpGoalSlipRecorded bool
+	// §18.10 (owner decision 794): the sidecar_page js leg's gate, its main's stripped size in bytes, which is the size
+	// spike's measured stripped size (sidecarPageSpikePath) plus sidecarPageGateMarginPercent, rounded up; the spike's
+	// own record holds it (TestPageLegGateIsTheSpikePlusItsMargin). sidecarHttpMissByteCount stays the extension's
+	// Worker's.
+	sidecarPageMaxByteCount int64
+	// §18.10: how far past the spike's measured stripped size the gate sits, in percent of it
+	sidecarPageGateMarginPercent int64
+	// the linker flags the page leg's gate and its spike build its main with, stripped as §18.10 measures it
+	sidecarPageLinkerFlags string
+	// the size spike's record (HARN-M13-01), from the root module, which make page-leg-spike writes
+	sidecarPageSpikePath string
+	// how many times the spike starts each build in Node, its start time the median of them. Non-positive is once.
+	sidecarPageSpikeStartRunCount int
+	// root compute files the page leg leaves out by name, each with why (TestComputeOnThePageLeg): none, since the
+	// compute families link there as on the apps' leg and no compute file's constraint names sidecar_page
+	sidecarPageExcludedComputeFiles map[string]string
 	// -iosversion in sdk/build/Makefile, which gomobile turns into -miphoneos-version-min
 	iosMinimumVersion string
 
@@ -127,13 +147,14 @@ func defaultCheckSettings() *checkSettings {
 			xTextIsNormalizerOnes:     true,
 			iosExtensionSizeGate:      true,
 			sidecarHttpSizeGate:       true,
+			sidecarPageSizeGate:       true,
 			iosExtensionLinksNoIndex:  true,
 		},
 		goVersion:                 "1.27.4",
 		protocGenGoTool:           "google.golang.org/protobuf/cmd/protoc-gen-go",
 		normalizerOneXTextVersion: "v0.44.0",
 		allowedLicenses: []string{
-			"MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "MPL-2.0", "X11",
+			"MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "MPL-2.0", "X11", "MIT-0",
 		},
 		licenseVariableMaxWordCount: 8,
 		licenseDepartureWordCount:   12,
@@ -228,6 +249,15 @@ func defaultCheckSettings() *checkSettings {
 		sidecarHttpMissByteCount:      74965628,
 		sidecarHttpGoalSlipRecorded:   false,
 		iosMinimumVersion:             "16.0",
+
+		// ur.io's page Worker's leg (§18.10; owner decision 794), from HARN-M13-01's size spike
+		sidecarPageMaxByteCount:         100347536,
+		sidecarPageGateMarginPercent:    10,
+		sidecarPageLinkerFlags:          "-s -w",
+		sidecarPageSpikePath:            "check/testdata/page_leg_spike.json",
+		sidecarPageSpikeStartRunCount:   5,
+		sidecarPageExcludedComputeFiles: map[string]string{},
+
 		generatedFileTests: map[string]string{
 			// mail_operators.yml's list as Go (plan-MAIL-small-readings#18)
 			"mail_operators_gen.go": "TestMailOperatorsGenIsCurrent",
@@ -282,8 +312,22 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-08",
 				why:   "the instance lock waits in real time, until CORE-M1-08's NewSidecar passes SidecarSettings.Clock",
 			},
+			"storage_clock_windows.go time.Now": {
+				since: "2026-12-03",
+				why: "a holder's deletion view checks the OS's wall clock against its monotonic one for steps (QD-1550, " +
+					"storage-plan-holder-clock), and one time.Now is the one reading Windows gives of both together; no " +
+					"injected Clock can be the OS's own",
+			},
+			"storage_clock_other.go time.Now": {
+				since: "2026-12-03",
+				why:   "storage_clock_windows.go's reading on every OS but linux, darwin and windows (QD-1550)",
+			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"evs_heap_probe_test.go time.After": {
+				since: "2026-12-02",
+				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
+			},
 			"sidecartest/localstack/stack_test.go time.Sleep": {
 				since: "2026-11-09",
 				why:   "redissuite on §22.4's local stack waits out a real Redis's own TTLs, whose clock no test can move",

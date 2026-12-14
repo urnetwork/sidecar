@@ -43,7 +43,7 @@ type DirectoryCard struct {
 	Seq           uint64                 `protobuf:"varint,3,opt,name=seq,proto3" json:"seq,omitempty"`                             // +1 a version; readers refuse one not above the last they accepted
 	At            *bridge.AuthPin        `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`                                // §7.9's pin, within 4,096 positions of the reader's state
 	WrittenMillis int64                  `protobuf:"varint,5,opt,name=written_millis,json=writtenMillis,proto3" json:"written_millis,omitempty"`
-	Items         []*Announcement        `protobuf:"bytes,6,rep,name=items,proto3" json:"items,omitempty"`      // <= 16: at most one worker item, then runs; <= 16,188 B in all
+	Items         []*Announcement        `protobuf:"bytes,6,rep,name=items,proto3" json:"items,omitempty"`      // <= 16: at most one worker item, then runs; <= 12,800 B in all
 	Version       uint32                 `protobuf:"varint,7,opt,name=version,proto3" json:"version,omitempty"` // 1
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -362,11 +362,12 @@ type AnnounceWho struct {
 	SidecarId   []byte                 `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`
 	MemberLabel string                 `protobuf:"bytes,3,opt,name=member_label,json=memberLabel,proto3" json:"member_label,omitempty"` // the writer's view of the member's name, <= 64 B, for the index;
 	// readers display their own config's
-	AgentId       []byte   `protobuf:"bytes,4,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`          // runs
-	AgentLabel    string   `protobuf:"bytes,5,opt,name=agent_label,json=agentLabel,proto3" json:"agent_label,omitempty"` // runs: [a-z0-9-]{1,64}, the daemon's normalization of §5.5's label
-	Harness       string   `protobuf:"bytes,6,opt,name=harness,proto3" json:"harness,omitempty"`                         // runs: claude-code, codex, cursor, or none (a person's task)
-	Model         string   `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`                             // runs: an identifier <= 64 B, or empty
-	TagIds        [][]byte `protobuf:"bytes,8,rep,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"`             // workers: keyed tag ids (§7.9)
+	AgentId    []byte `protobuf:"bytes,4,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`          // runs
+	AgentLabel string `protobuf:"bytes,5,opt,name=agent_label,json=agentLabel,proto3" json:"agent_label,omitempty"` // runs: [a-z0-9-]{1,64}, the daemon's normalization of §5.5's label
+	Harness    string `protobuf:"bytes,6,opt,name=harness,proto3" json:"harness,omitempty"`                         // runs: claude, codex, grok, or none (a person's task)
+	// harness gains agy, gemini and copilot as each ships (owner decision 819)
+	Model         string   `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`                 // runs: an identifier <= 64 B, or empty
+	TagIds        [][]byte `protobuf:"bytes,8,rep,name=tag_ids,json=tagIds,proto3" json:"tag_ids,omitempty"` // workers: keyed tag ids (§7.9)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

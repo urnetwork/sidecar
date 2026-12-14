@@ -26,86 +26,86 @@ func TestMcpDeliversOrdinarySearchMetadata(t *testing.T) {
 		{name: "ordinary_opaque_id", docKey: "91b4c7a6d850fe320b2e41c05893fa76"},
 		{name: "synthetic_credential", docKey: "01020304010203040102030401020304", credential: true},
 	} {
-		t.Run(row.name, func(t *testing.T) {
-			hit := &sidecar.SearchToolHit{
-				HitId: hitId, RepoId: (sidecar.Id{1}).String(), Network: (sidecar.Id{2}).String(),
-				Ref: (sidecar.Id{3}).String(), Doc: sidecar.SearchToolDoc{Type: "entry", Key: row.docKey},
-				Version: 4, Time: "2026-11-05T07:12:09Z", Kind: "claim", Match: "confirmed", By: "field",
-				Partition: "current", Trust: "own", Source: "content",
-				Fields:  map[string]string{"title": "Sanderling survey", "writer": (sidecar.Id{4}).String()},
-				Snippet: "Survey the east bank at low tide.",
-				Open:    &sidecar.SearchToolOpen{Tool: "record_query", Arguments: map[string]any{"hit": hitId}},
+		hit := &sidecar.SearchToolHit{
+			HitId: hitId, RepoId: (sidecar.Id{1}).String(), Network: (sidecar.Id{2}).String(),
+			Ref: (sidecar.Id{3}).String(), Doc: sidecar.SearchToolDoc{Type: "entry", Key: row.docKey},
+			Version: 4, Time: "2026-11-05T07:12:09Z", Kind: "claim", Match: "confirmed", By: "field",
+			Partition: "current", Trust: "own", Source: "content",
+			Fields:  map[string]string{"title": "Sanderling survey", "writer": (sidecar.Id{4}).String()},
+			Snippet: "Survey the east bank at low tide.",
+			Open:    &sidecar.SearchToolOpen{Tool: "record_query", Arguments: map[string]any{"hit": hitId}},
+		}
+		if row.credential {
+			hit.Snippet = string(testToolCredential)
+		}
+		search := &testMcpSearchDelivery{
+			hit: hit, agent: sidecar.EvsKeyId(sidecar.Id{5}), member: (sidecar.Id{6}).String(),
+		}
+		search.answer = func(_ context.Context, _ *sidecar.SearchToolEnv, _ *sidecar.SearchToolArgs) (*sidecar.SearchToolResult, error) {
+			return &sidecar.SearchToolResult{
+				Hits: []*sidecar.SearchToolHit{hit}, Coverage: []*sidecar.SearchToolCoverage{{
+					RepoId: hit.RepoId, RefId: hit.Ref, State: "searched",
+				}},
+				Counts: sidecar.SearchToolCounts{Confirmed: 1, Repos: 1},
+				Status: sidecar.SearchToolStatus{Complete: true, Trust: "own"},
+			}, nil
+		}
+		env := newTestSearchToolEnv(t, search)
+		conn := env.conn(version)
+		// Each row's verdict on each tool is its own, as each subtest's was: a failed one is reported, naming its row and
+		// tool, and the rest still run.
+		check := func(tool string, arguments map[string]any, readHit func(json.RawMessage) *sidecar.SearchToolHit) {
+			t.Helper()
+			before := len(search.recorded())
+			response := env.callTool(conn, version, tool, arguments)
+			if len(search.recorded()) != before+1 {
+				t.Errorf("%s, %s: the MCP request did not reach the search handler", row.name, tool)
+				return
 			}
 			if row.credential {
-				hit.Snippet = string(testToolCredential)
-			}
-			search := &testMcpSearchDelivery{
-				hit: hit, agent: sidecar.EvsKeyId(sidecar.Id{5}), member: (sidecar.Id{6}).String(),
-			}
-			search.answer = func(_ context.Context, _ *sidecar.SearchToolEnv, _ *sidecar.SearchToolArgs) (*sidecar.SearchToolResult, error) {
-				return &sidecar.SearchToolResult{
-					Hits: []*sidecar.SearchToolHit{hit}, Coverage: []*sidecar.SearchToolCoverage{{
-						RepoId: hit.RepoId, RefId: hit.Ref, State: "searched",
-					}},
-					Counts: sidecar.SearchToolCounts{Confirmed: 1, Repos: 1},
-					Status: sidecar.SearchToolStatus{Complete: true, Trust: "own"},
-				}, nil
-			}
-			env := newTestSearchToolEnv(t, search)
-			conn := env.conn(version)
-			check := func(tool string, arguments map[string]any, readHit func(json.RawMessage) *sidecar.SearchToolHit) {
-				t.Helper()
-				t.Run(tool, func(t *testing.T) {
-					before := len(search.recorded())
-					response := env.callTool(conn, version, tool, arguments)
-					if len(search.recorded()) != before+1 {
-						t.Fatal("the MCP request did not reach the search handler")
-					}
-					if row.credential {
-						if response.Error == nil || response.Error.Code != McpCodeResultRefused ||
-							(len(response.Result) != 0 && string(response.Result) != "null") || strings.Contains(response.Error.Message, string(testToolCredential)) ||
-							strings.Contains(string(response.Error.Data), string(testToolCredential)) {
-							t.Fatal("a search result with the synthetic credential was not withheld safely")
-						}
-						return
-					}
-					if response.Error != nil {
-						t.Fatalf("ordinary search metadata was refused at the MCP boundary, code %d", response.Error.Code)
-					}
-					testValidateWire(t, version, response.Result)
-					envelope := testEnvelopeOf(t, response)
-					if envelope.Trust != McpTrustOwn || envelope.Source != tool || envelope.Truncated ||
-						!reflect.DeepEqual(readHit(envelope.Data), hit) {
-						t.Fatal("the result did not retain its typed metadata, display fields and open action")
-					}
-				})
-			}
-			check("search", map[string]any{"query": "sanderling"}, func(data json.RawMessage) *sidecar.SearchToolHit {
-				var result sidecar.SearchToolResult
-				if err := json.Unmarshal(data, &result); err != nil || !result.Status.Complete ||
-					len(result.Hits) != 1 || result.Counts.Confirmed != 1 || len(result.Coverage) != 1 ||
-					result.Coverage[0] == nil || result.Coverage[0].RepoId != hit.RepoId ||
-					result.Coverage[0].RefId != hit.Ref || result.Coverage[0].State != "searched" {
-					return nil
+				if response.Error == nil || response.Error.Code != McpCodeResultRefused ||
+					(len(response.Result) != 0 && string(response.Result) != "null") || strings.Contains(response.Error.Message, string(testToolCredential)) ||
+					strings.Contains(string(response.Error.Data), string(testToolCredential)) {
+					t.Errorf("%s, %s: a search result with the synthetic credential was not withheld safely", row.name, tool)
 				}
-				return result.Hits[0]
-			})
-			check("search_agents", map[string]any{"task": "sanderling"}, func(data json.RawMessage) *sidecar.SearchToolHit {
-				var result sidecar.SearchAgentsToolResult
-				if err := json.Unmarshal(data, &result); err != nil || !result.Complete ||
-					result.Counts.Confirmed != 1 || len(result.Groups) != 1 || result.Groups[0] == nil ||
-					!result.Groups[0].Active || result.Groups[0].AgentId != search.agent ||
-					result.Groups[0].Device != hit.Fields["writer"] || result.Groups[0].Member != search.member ||
-					result.Groups[0].Key != search.groupKey() ||
-					result.Groups[0].HitCount != 1 || len(result.Groups[0].Top) != 1 {
-					return nil
-				}
-				return result.Groups[0].Top[0]
-			})
-			if env.network.runs.Tainted(env.runId) || len(env.sink.sunk()) != 0 {
-				t.Fatal("a read-only search changed the run or recorded a write")
+				return
 			}
+			if response.Error != nil {
+				t.Errorf("%s, %s: ordinary search metadata was refused at the MCP boundary, code %d", row.name, tool, response.Error.Code)
+				return
+			}
+			testValidateWire(t, version, response.Result)
+			envelope := testEnvelopeOf(t, response)
+			if envelope.Trust != McpTrustOwn || envelope.Source != tool || envelope.Truncated ||
+				!reflect.DeepEqual(readHit(envelope.Data), hit) {
+				t.Errorf("%s, %s: the result did not retain its typed metadata, display fields and open action", row.name, tool)
+			}
+		}
+		check("search", map[string]any{"query": "sanderling"}, func(data json.RawMessage) *sidecar.SearchToolHit {
+			var result sidecar.SearchToolResult
+			if err := json.Unmarshal(data, &result); err != nil || !result.Status.Complete ||
+				len(result.Hits) != 1 || result.Counts.Confirmed != 1 || len(result.Coverage) != 1 ||
+				result.Coverage[0] == nil || result.Coverage[0].RepoId != hit.RepoId ||
+				result.Coverage[0].RefId != hit.Ref || result.Coverage[0].State != "searched" {
+				return nil
+			}
+			return result.Hits[0]
 		})
+		check("search_agents", map[string]any{"task": "sanderling"}, func(data json.RawMessage) *sidecar.SearchToolHit {
+			var result sidecar.SearchAgentsToolResult
+			if err := json.Unmarshal(data, &result); err != nil || !result.Complete ||
+				result.Counts.Confirmed != 1 || len(result.Groups) != 1 || result.Groups[0] == nil ||
+				!result.Groups[0].Active || result.Groups[0].AgentId != search.agent ||
+				result.Groups[0].Device != hit.Fields["writer"] || result.Groups[0].Member != search.member ||
+				result.Groups[0].Key != search.groupKey() ||
+				result.Groups[0].HitCount != 1 || len(result.Groups[0].Top) != 1 {
+				return nil
+			}
+			return result.Groups[0].Top[0]
+		})
+		if env.network.runs.Tainted(env.runId) || len(env.sink.sunk()) != 0 {
+			t.Errorf("%s: a read-only search changed the run or recorded a write", row.name)
+		}
 	}
 }
 

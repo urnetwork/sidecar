@@ -17,19 +17,13 @@ func pushWakeGroupCreateTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, er
 	if len(call.Keys) != 1 || len(call.Args) != 1 {
 		return nil, errPushTwinArguments
 	}
-	key := call.Keys[0]
-	if err := call.check(key); err != nil {
-		return nil, err
-	}
-	group := call.Args[0]
-	entry, err := call.redis.streamEntryWithLock(key, true)
+	created, err := call.StreamGroupCreateFromStart(call.Keys[0], call.Args[0])
 	if err != nil {
 		return nil, err
 	}
-	if _, exists := entry.stream.groups[group]; exists {
+	if !created {
 		return RedisIntegerReply(0), nil
 	}
-	entry.stream.groups[group] = &fakeRedisGroup{}
 	return RedisIntegerReply(1), nil
 }
 

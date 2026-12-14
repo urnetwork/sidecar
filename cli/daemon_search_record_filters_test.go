@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -25,15 +27,24 @@ type signedVaultSearchFixture struct {
 	world                 *testUrFollowWorld
 	running               *sidecar.Sidecar
 	evs                   *sidecar.EvsClient
+	record                *sidecar.SidecarRecord
 	vault, stream, writer sidecar.Id
 	socket                string
 	documents             []signedVaultSearchDocument
+	// the vault's completed syncs since the fixture began counting them, as the record's WatchSyncs reports them
+	vaultSyncs *sidecar.MonitorValue[int]
 }
 
 // The same authorized writes can drive a named scan and a separate format-2 companion probe.
 func newSignedVaultSearchFixture(t *testing.T, format2 bool) *signedVaultSearchFixture {
 	t.Helper()
 	world, running, evs, record, vault, _ := hostedRecordNote(t, format2)
+	vaultSyncs := sidecar.NewMonitorValue(0)
+	t.Cleanup(record.WatchSyncs(func(logId sidecar.Id) {
+		if logId == vault {
+			vaultSyncs.Update(func(count int) int { return count + 1 })
+		}
+	}))
 	if format2 {
 		for {
 			_, changed := world.net.Clock().WatchTimers()
@@ -139,22 +150,74 @@ func newSignedVaultSearchFixture(t *testing.T, format2 bool) *signedVaultSearchF
 		}
 	})
 	return &signedVaultSearchFixture{
-		world: world, running: running, evs: evs, vault: vault, stream: stream, writer: writer,
-		socket: daemon.socketPath, documents: documents,
+		world: world, running: running, evs: evs, record: record, vault: vault, stream: stream, writer: writer,
+		socket: daemon.socketPath, documents: documents, vaultSyncs: vaultSyncs,
 	}
 }
 
+// One ur search of the query under flags that no change to the vault's reader cut short. A search opens on the reader
+// as its last sync left it, waiting out a sync that is reading, and outlasts a sync that changes nothing it reads
+// (record_reader.go's search row; QD-1718). A sync that does change it, reading a push that lands meanwhile, ends the
+// search, which ur search answers as an expired cursor, and one that leaves the log incomplete leaves the stream
+// unscanned. A try either ends waits for the vault's next completed sync and searches again. Real time bounds only the
+// failure, which reports the last try.
 func (self *signedVaultSearchFixture) search(t *testing.T, flags ...string) (*sidecar.SearchToolResult, int, string) {
 	t.Helper()
+	waitCtx, cancel := context.WithTimeout(self.world.ctx, urTestTimeout)
+	defer cancel()
+	for {
+		// armed before the try, so a sync that ends during the try needs no wait
+		_, synced := self.vaultSyncs.Get()
+		stdout, stderr, exit := self.run(flags...)
+		result := self.decode(t, stdout, stderr, exit)
+		if !self.interruptedBySync(result, exit, stderr) {
+			if result == nil {
+				t.Fatalf("the search failed: exit=%d, stderr=%q", exit, stderr)
+			}
+			return result, exit, stderr
+		}
+		select {
+		case <-synced:
+		case <-waitCtx.Done():
+			_, whole := self.record.Reader().Streams(self.vault)
+			t.Fatalf("the signed reader did not hold one revision through the search: %v after %d syncs, the vault read whole %v; the last try: exit=%d, stderr=%q, result=%+v",
+				waitCtx.Err(), self.vaultSyncs.Value(), whole, exit, stderr, result)
+		}
+	}
+}
+
+// One ur search of the query under flags: what it printed and its exit code. It reads no t, so it runs on any
+// goroutine.
+func (self *signedVaultSearchFixture) run(flags ...string) ([]byte, string, int) {
 	cli, stdout, stderr := newTestUrCli(self.socket)
 	network := self.running.Identity().NetworkId
 	args := append([]string{"search", recordFilterQuery, "--network=" + network.String(), "--format=json"}, flags...)
 	exit := testUrRun(cli, args...)
-	reply := &sidecar.SearchToolResult{}
-	if err := json.Unmarshal(stdout.Bytes(), reply); err != nil {
-		t.Fatalf("decode the search result: %v (exit %d, stderr %q)", err, exit, stderr.String())
+	return stdout.Bytes(), stderr.String(), exit
+}
+
+// What a search printed, nil where it answered an error alone.
+func (self *signedVaultSearchFixture) decode(t *testing.T, stdout []byte, stderr string, exit int) *sidecar.SearchToolResult {
+	t.Helper()
+	if exit == urSearchExitError && len(stdout) == 0 {
+		return nil
 	}
-	return reply, exit, stderr.String()
+	reply := &sidecar.SearchToolResult{}
+	if err := json.Unmarshal(stdout, reply); err != nil {
+		t.Fatalf("decode the search result: %v (exit %d, stderr %q)", err, exit, stderr)
+	}
+	return reply
+}
+
+// Whether a change to the vault's reader cut a try short: the daemon answered an expired search, or the search found
+// the log not read whole and searched no repo, the stream left out as unbuilt rather than scanned.
+func (self *signedVaultSearchFixture) interruptedBySync(result *sidecar.SearchToolResult, exit int, stderr string) bool {
+	if result == nil {
+		return exit == urSearchExitError && strings.Contains(stderr, sidecar.ErrSearchCursorExpired.Error())
+	}
+	return result.Counts.Repos == 0 && slices.ContainsFunc(result.Coverage, func(row *sidecar.SearchToolCoverage) bool {
+		return row.RepoId == self.vault.String() && row.RefId == self.stream.String() && row.State == sidecar.SearchExcludedUnbuilt
+	})
 }
 
 // The named vault's signed-reader scan filters entries by kind and writer, and derived run cards by agent.
@@ -180,44 +243,45 @@ func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
 		{name: "other device", flags: []string{"--sidecar=" + other.String()}},
 		{name: "intersection", flags: []string{"--kind=run", "--agent=reviewer", writerFlag}, want: []int{3}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			result, exit, stderr := fixture.search(t, append(slices.Clone(scopeFlags), test.flags...)...)
-			if exit != urSearchExitPartial || !result.Status.Complete || result.Status.Tainted || len(result.Hits) != len(test.want) ||
-				!slices.ContainsFunc(result.Coverage, func(row *sidecar.SearchToolCoverage) bool {
-					return row.RepoId == fixture.vault.String() && row.RefId == fixture.stream.String() && row.State == sidecar.SearchExcludedUnbuilt
-				}) {
-				t.Fatalf("expected a completed scan of the unbuilt stream with %d hits: exit=%d, stderr=%q, result=%+v",
-					len(test.want), exit, stderr, result)
+		result, exit, stderr := fixture.search(t, append(slices.Clone(scopeFlags), test.flags...)...)
+		// the stream scanned, its one repo searched and none left out, so a filter that keeps no hit is told apart from a
+		// scan that never ran
+		if exit != urSearchExitPartial || !result.Status.Complete || result.Status.Tainted || len(result.Hits) != len(test.want) ||
+			result.Counts.Repos != 1 || result.Counts.Excluded != 0 ||
+			!slices.ContainsFunc(result.Coverage, func(row *sidecar.SearchToolCoverage) bool {
+				return row.RepoId == fixture.vault.String() && row.RefId == fixture.stream.String() && row.State == sidecar.SearchExcludedUnbuilt
+			}) {
+			t.Fatalf("%s: expected a completed scan of the unbuilt stream with %d hits: exit=%d, stderr=%q, result=%+v",
+				test.name, len(test.want), exit, stderr, result)
+		}
+		hits := make(map[string]*sidecar.SearchToolHit, len(result.Hits))
+		for _, hit := range result.Hits {
+			hits[hit.Fields["title"]] = hit
+		}
+		for _, i := range test.want {
+			doc := fixture.documents[i]
+			hit := hits[doc.title]
+			if hit == nil || hit.Network != fixture.running.Identity().NetworkId.String() || hit.RepoId != fixture.vault.String() ||
+				hit.Ref != fixture.stream.String() || hit.Doc.Type != doc.docType || hit.Doc.Key == "" ||
+				hit.Kind != doc.kind || hit.Fields["writer"] != fixture.writer.String() || hit.Stub ||
+				hit.Trust != string(sidecar.SearchTrustOwn) || hit.Source != "content" || hit.Match != "confirmed" {
+				t.Fatalf("%s: unexpected signed %s hit for %q: %+v", test.name, doc.kind, doc.title, hit)
 			}
-			hits := make(map[string]*sidecar.SearchToolHit, len(result.Hits))
-			for _, hit := range result.Hits {
-				hits[hit.Fields["title"]] = hit
+			version := hit.Version
+			if doc.docType == "run" {
+				// The lower 32 bits of a run card's version name the newest signed source in its stream.
+				version = uint64(uint32(version))
+				if hit.Fields["agent"] != doc.agent || hit.Fields["run_id"] != doc.runId {
+					t.Fatalf("%s: run card did not carry its signed context: %+v", test.name, hit)
+				}
 			}
-			for _, i := range test.want {
-				doc := fixture.documents[i]
-				hit := hits[doc.title]
-				if hit == nil || hit.Network != fixture.running.Identity().NetworkId.String() || hit.RepoId != fixture.vault.String() ||
-					hit.Ref != fixture.stream.String() || hit.Doc.Type != doc.docType || hit.Doc.Key == "" ||
-					hit.Kind != doc.kind || hit.Fields["writer"] != fixture.writer.String() || hit.Stub ||
-					hit.Trust != string(sidecar.SearchTrustOwn) || hit.Source != "content" || hit.Match != "confirmed" {
-					t.Fatalf("unexpected signed %s hit for %q: %+v", doc.kind, doc.title, hit)
-				}
-				version := hit.Version
-				if doc.docType == "run" {
-					// The lower 32 bits of a run card's version name the newest signed source in its stream.
-					version = uint64(uint32(version))
-					if hit.Fields["agent"] != doc.agent || hit.Fields["run_id"] != doc.runId {
-						t.Fatalf("run card did not carry its signed context: %+v", hit)
-					}
-				}
-				if version != doc.streamVersion {
-					t.Fatalf("hit version %d, want signed stream version %d for %q", version, doc.streamVersion, doc.title)
-				}
-				if key := keys[doc.title]; key != "" && key != hit.Doc.Key {
-					t.Fatalf("the hit for %q changed document identity", doc.title)
-				}
-				keys[doc.title] = hit.Doc.Key
+			if version != doc.streamVersion {
+				t.Fatalf("%s: hit version %d, want signed stream version %d for %q", test.name, version, doc.streamVersion, doc.title)
 			}
-		})
+			if key := keys[doc.title]; key != "" && key != hit.Doc.Key {
+				t.Fatalf("%s: the hit for %q changed document identity", test.name, doc.title)
+			}
+			keys[doc.title] = hit.Doc.Key
+		}
 	}
 }

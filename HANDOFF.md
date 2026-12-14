@@ -23,7 +23,7 @@ This is where building the sidecar infrastructure starts. The design is finished
 
 - **What we are building.** The sidecar infrastructure is the end-to-end encrypted substrate under two products: sidecar, the private record of agent work, which takes the infrastructure's name (owner decision 818), and burner email, a consumer product in the URnetwork apps. It has these parts:
   - the `github.com/urnetwork/sidecar` module: the `sidecar.Sidecar` core, its subprotocol over connect, the stdio MCP server, the `ur` CLI and the service engines;
-  - the scaled services that the server repo hosts: evs, gkm, sockets, dns with its dns edges, certs, tlsedge, smtpedge and mxedge;
+  - the scaled services that the server repo hosts: evs, gkm, sockets, dns with its edge role, `dnsedge`, in connect's blocks and each edge host's signer, certs, tlsedge, smtpedge and mxedge;
   - team management and access control in server;
   - `sdk/sidecar.go`;
   - default-off changes on connect;
@@ -135,7 +135,7 @@ Where encryption ends depends on the service. For connect, tlsedge and certs it 
   - Metadata lives on NVMe metadata clusters. `place/<repo_id>` fixes each repo's cluster when the repo is created.
   - Segments live on an HDD cluster.
 - tlsedge gets port 443's names under `<root>` and active custom hosts through the lb's SNI split, which leaves platform names on the http servers, and gets ports 8443, 8883 and 5671 unsplit. It routes by SNI without terminating TLS. mxedge takes inbound port 25. smtpedge sends on port 25 from the lb addresses.
-- dns runs on the dns edge hosts. taskworker runs certs, the push sender and gkm's reconciler. connect's residents push hints.
+- dns's API runs on the lb hosts, and its edge role, `dnsedge`, in every connect block on every edge, behind WhoDis's decoder on UDP 53, signing through each edge host's signer, `dnssigner`, the one process there holding the ZSK; the two NS are two edge addresses, and no dns edge hosts remain (owner decisions 808 to 810). taskworker runs certs, the push sender and gkm's reconciler. connect's residents push hints.
 - Postgres holds no file-storage state. Redis holds only soft state that can be rebuilt (owner decisions 2, 136).
 
 **Six planes** (D-ARCH-2): control, push, peer data, IP data, bulk storage and public edges. Peer data is the sidecar subprotocol, id 21842, over connect. A new carrier needs an owner decision.
@@ -321,7 +321,7 @@ Each milestone is a vertical slice with an entry review, an exit review and a da
 | **M2** Storage | <ul><li>The config repo and key authority, with presence countersignatures, the leaf rule and `IndexerSet`</li><li>§8's projection and gates</li><li>HeadCheck</li><li>§10 v0, with agents on wraps</li><li>§11 v0a and v0b: git-mode tip CAS, placement and the write budget</li><li>Format 1, with format 2's numbers reserved</li><li>A staging cluster on the production hosts' PM9A3 set</li></ul> | <ul><li>The 0x0010 interop artifact</li><li>M2's fault schedules</li><li>Twenty agents</li><li>The storage benchmark's `nvme` gate: at twice year one's load, at most 43 KiB written per push per drive and at most 50% of rated IOPS</li><li>Servers get only §2.8's evs and gkm fields</li><li>The admission suite</li></ul> |
 | **M3** Capture pilot | <ul><li>§16 v0, with `run_restore` and tainted-run evidence</li><li>`record.proto` frozen</li><li>The production file cluster</li><li>Device revocation, with `ur devices`</li><li>The out-of-hours rota</li></ul> | <ul><li>Hook conformance for Claude Code, Codex and Grok Build (formerly Cursor)</li><li>Restore writes only attributed paths</li><li>Re-seed drilled</li><li>The write budget live on production, with its monitoring</li><li>Dumps on schedule, and one restore drilled</li><li>Stage 2 live</li><li>The pilot running on personal networks</li></ul> |
 | **M4** Reach; RS1 | <ul><li>Requested grants, suspension and the contract gate</li><li>§17 v0, with `ur tun`'s private names</li><li>C5, C6a, C8, C13, C14 and C16</li><li>§18's dark seam</li><li>ur.io/app's sign-in, downloads and page Worker</li><li>The escrow comparator, dark</li></ul> | <ul><li>Forwards, private IPs and model servers behind approved, expiring grants</li><li>Suspension within one epoch</li><li>A Claude Code cloud agent reaches a granted port</li><li>ur.io/app opens a vault record</li></ul> |
-| **M5** Names, edge | <ul><li>Streams and Service edges (C9)</li><li>§9, §12, §13 and §21 v0, with `tls/`, the dns edge and edge login</li><li>§14's report host</li></ul> | <ul><li>The dns edge serves the user root</li><li>Platform names and company MX moved off ur.network</li><li>Passthrough publish</li><li>CT and zone watches alarm</li><li>A kill switch that acts in ≤ 5 s</li></ul> |
+| **M5** Names, edge | <ul><li>Streams and Service edges (C9)</li><li>§9, §12, §13 and §21 v0, with `tls/`, `dnsedge` in connect's blocks with each edge host's signer, and edge login</li><li>§14's report host</li></ul> | <ul><li>Every edge serves the user root, two edge addresses its NS</li><li>Platform names and company MX moved off ur.network</li><li>Passthrough publish</li><li>CT and zone watches alarm</li><li>A kill switch that acts in ≤ 5 s</li></ul> |
 | **M6** Team; RS2 with M5 | v1 of §4-§13 and §16-§21, less format 2:<ul><li>SCIM and custom domains</li><li>Cross-network shares (C18)</li><li>Config wraps past a network's first 1,000 member devices</li><li>The team directory and the team console</li><li>`ur tun` on macOS and Windows</li><li>24/7 on-call</li></ul> | <ul><li>OIDC SSO</li><li>A removal blocks writes until its Remove commits</li><li>The team record</li><li>S13's schedules</li><li>A custom host turns ready only once every lb interface is current (FS-122)</li><li>Team billed</li></ul> |
 | **M7** Inbound mail | <ul><li>§9's `smtp/`</li><li>§12's mail records, TLSA and the DS</li><li>§15's receive path</li><li>mxedge on port 25</li></ul> | <ul><li>SNI inbound reaches desktop, NAS and VPS mail indexers</li><li>DANE TLSA live</li><li>Plaintext senders refused</li><li>Validated labels</li><li>D-MAIL-9's census run</li></ul> |
 | **M8** Burner; BS1, receive-only | <ul><li>§15's burners and app seams</li><li>App hosts, with sdk hosts and wake pushes</li><li>§13's app listeners</li><li>§17's forwarding in every app's VPN component, with its own key and compile (owner decision 197), app-device hosts after C16, and private names on app paths</li><li>The directory's notice wakes on phones</li></ul> | <ul><li>Burner create and burn</li><li>Vault entries and one-time codes</li><li>The DeviceRemote mirror and receiver hosting API pass T4</li><li>Wake tokens in revision order (FS-120)</li><li>Release readiness, never a per-user gate</li></ul> |
@@ -347,7 +347,7 @@ Each milestone is a vertical slice with an entry review, an exit review and a da
 - **Track B (mail and burner)** builds M5 and M7-M9, with four engineers by M2's exit.
   - One works from M0 on `smtpproof`'s BDAT and DATA proofs and on mail's lead times.
   - Then one each for edges and DNS, mail ingress and receivers, and app seams.
-  - M5 is on track B because M7 needs its dns edge, DNSSEC soak, C9 and abuse intake.
+  - M5 is on track B because M7 needs its signed zone on the edges, DNSSEC soak, C9 and abuse intake.
 - **M10 is track A's.** About three more engineers, hired from M3's entry, build format 2, the index and the search tools beside M6 from M4's exit. That is about 9-12 engineer-months, by inference.
 - **Fallbacks.** If track B is not staffed by M2's exit, track A builds M5 before M6, and M7-M9 follow M6. If M10's engineers are not there by M4's exit, M10 follows M6. Either way, the owner is told then.
 
@@ -360,7 +360,7 @@ Each milestone is a vertical slice with an entry review, an exit review and a da
 | Domains | their dates | M0 | ur.network expires 2027-07-02 and is renewed to 2036 |
 | File-cluster hosts with their PM9A3 set | before M2's exit; the rest by M3 | M0 | 4 hosts, each with 2 × PM9A3 1.92 TB and 16 × 16 TB HDDs. The next metadata cluster is ordered when §19.9's triggers fire. |
 | Let's Encrypt domain override | M5 | M0 | "a few weeks", untimed |
-| dns edge: two new hosts | M5 | M0 | |
+| The zone on the edges: no new hosts | M5 | M0 | `dnsedge` runs in connect's blocks on every edge, a signer beside it on each host, and the registrar takes two edge addresses as glue (owner decisions 808, 809); TCP 53 needs lb_alt's W9 |
 | Platform names and company MX off ur.network | M5 | M2 | before the NS switch |
 | On-call and abuse readiness | M3, M5, then M6 | M2 | a two-person out-of-hours rota (owner decision 143); 24/7 review from M6 |
 | Counsel | M5 | M3 | confirms owner decision 133's condition and each hold kind |
@@ -476,7 +476,7 @@ M0's exit needs G0 passed, `make check` green, the lock entry on server@sidecar,
 - Begin `smtpproof`'s BDAT and DATA provers (owner decision 125).
 - Ask HE about TCP 25 egress; its lead time is unknown.
 - Renew the domains and run §12's census.
-- Order the file-cluster hosts with their PM9A3 set, due before M2's exit, and the two dns edge hosts.
+- Order the file-cluster hosts with their PM9A3 set, due before M2's exit. The zone needs no hosts of its own: it runs on the edges (owner decision 808).
 - Order to [§23.7](DESIGN.md#237-external-lead-times)'s spec: each host takes 2 × PM9A3 1.92 TB M.2 22110 (MZ1L21T9HCLS), dedicated to MinIO, plus separate boot media, 2 × 25 GbE and free NVMe bays, which the second metadata cluster takes. Add 2-4 PM9A3 cold spares, no PM963, and the cold spare chassis with its drives (owner decisions 136-139).
 
 **8. Set up the test ground** ([§22.4](DESIGN.md#224-tiers-and-harness)):
@@ -818,12 +818,12 @@ Committers' pushes update a repo's encrypted, versionless trigram index; devices
 
 Self-hosted, online-signed DNS for `<root>` (ur.network) and `<net>.<root>` zones; the lb's `ssl_preread` split sends `*.<root>` to `tlsedge`, and TLS ends in the listening sidecar, whose CSRs `certs` proxies.
 
-- **Code:** sidecar `dns_`, `tls_` (front), `dnsservice/` (miekg/dns), `tlsedgeservice/`, `certsservice/`; `server/cli/dns` (API blocks, `dnsedge`), `server/cli/tlsedge`, certs in taskworker and api; warp W1 (split, `lbmap`); connect C14.
+- **Code:** sidecar `dns_`, `tls_` (front), `dnsservice/` (miekg/dns), `tlsedgeservice/`, `certsservice/`; `server/cli/dns` (API blocks), `dnsedge` in connect's blocks (`server/connect/dnsedge.go`) and each edge host's signer (`server/cli/dnssigner`, warp's W12 run mount), `server/cli/tlsedge`, certs in taskworker and api; warp W1 (split, `lbmap`); connect C14.
 - **Lands:** M0 renewal, census; M5 signed zone (no DS), split, tlsedge, certs, front; M6 custom domains; M7 TLSA, DS; M9 PTRs ([§12.16](DESIGN.md#1216-phasing), [§13.17](DESIGN.md#1317-phasing)).
 - **Read first:** [§12.6](DESIGN.md#126-hosting-the-self-hosted-dns-edge) (write path, signing, restore), [§12.7](DESIGN.md#127-zone-content) (records), [§13.4](DESIGN.md#134-ingress-the-sni-split-ports-proxy-port-80) (split), [§13.5](DESIGN.md#135-tlsedge-the-connection-path) (tlsedge), [§13.8](DESIGN.md#138-certificates) (certificates).
 - **Build first:**
-  1. M0: renew ur.network to 2036; network_name census; order the dns edge hosts; request the LE override.
-  2. M5: platform names and company MX off ur.network (from M2); signed dns edges; NS switch.
+  1. M0: renew ur.network to 2036; network_name census; request the LE override.
+  2. M5: platform names and company MX off ur.network (from M2); the signed zone in connect's blocks with each edge host's signer, and TCP 53 through lb_alt (W9); NS switch to two edge addresses.
   3. M5: bench the split; flip interfaces singly, drained, then held 24 h.
 - **Easy to get wrong:**
   - One transaction per write, then a never-lowering script raises `{dns}serial:<root>` (PgBouncer bars LISTEN/NOTIFY); edges never query Postgres (D-DNS-3, I-12).
@@ -961,7 +961,7 @@ This area binds the sidecar into the sdk: the `sdk.Sidecar` API apps call, which
 This area puts every sidecar service on warp and runs what lies under them: the two on-site MinIO file clusters (X13) with their deadline, settle and write-budget rules, host clocks, migration groups, Redis, the daily sidecar dump, gates, paging, SLOs and runbooks.
 
 - **Code:** server: each service is `server/cli/<svc>` plus a block in `vault/<env>/services.yml` (gkm is `server/cli/gkm`, D-OPS-2); taskworker runs the push sender and the write-budget and HDD loops; pending migration groups live in `server/db_migrations_sidecar_pending.go` (build tag `sidecar_pending`). Gates: `config/<env>/sidecar.yml`. W1-W11: warp. xops: `file-clusters`, the sidecar dump, planetoid's `pg-sidecar` stream. minio: D-OPS-20's MinIO build, on the fork's `sidecar` branch (owner decision 195; [services table](DESIGN.md#services-and-config)).
-- **Lands:** M0 dump, W5, W6, hardware order; M2 staging cluster; M3 production cluster, write budget, protection states, pager; M5 dns edges (W9), tlsedge (W1, W7), platform listener (W11); M7 mxedge router; M8 push sender; M9 smtpedge; M10 `format2` gate; each MGn at Mn's Gn-out ([§19.11](DESIGN.md#1911-environments-gates-rollout)).
+- **Lands:** M0 dump, W5, W6, hardware order; M2 staging cluster; M3 production cluster, write budget, protection states, pager; M5 `dnsedge` in connect's blocks with TCP 53 (W9) and the signers (W12), tlsedge (W1, W7), platform listener (W11); M7 mxedge router; M8 push sender; M9 smtpedge; M10 `format2` gate; each MGn at Mn's Gn-out ([§19.11](DESIGN.md#1911-environments-gates-rollout)).
 - **Read first:** [§19.4](DESIGN.md#194-service-blocks) for blocks, mounts and the push sender; [§19.6](DESIGN.md#196-the-file-cluster-x13) for clusters, settle, clocks, budget, durability and the dump; [§19.7](DESIGN.md#197-postgresql-and-redis) for MG0-MG9 and Redis; [§19.11](DESIGN.md#1911-environments-gates-rollout) for gates, rollout classes and order; [§19.10](DESIGN.md#1910-failure-modes-and-runbooks) for runbooks and restore order.
 - **Build first:**
   1. M0: MG0 (D-PHASE-3's early merge); from its Gn-out the nightly sidecar dump (02:30-02:50 UTC, 14 generations) and the main dump's exclude list (D-OPS-18); W5, W6; the hardware order; HE's port-25 and reverse-delegation request.
@@ -1165,7 +1165,7 @@ Most come from [Appendix C](DESIGN.md#appendix-c-glossary), which defines 330 te
 | contract gate | The check, when a contract is created, that the projection allows one client to reach another (§8.10) |
 | tlsedge | The public TLS edge: a layer-4 SNI router that never terminates user TLS (§13.5) |
 | certs | The certificate service: CSR proxy, renewal, revocation, and sole DNS-01 writer in URnetwork zones (§13.8) |
-| dns edge | A dedicated host type that serves `<root>` authoritatively (§12.6) |
+| dnsedge, dnssigner | The zone's edge role, in every connect block on every edge, which serves `<root>` authoritatively behind WhoDis's decoder; and each edge host's signer, the one process there holding the ZSK, which signs over a local socket (§12.6; owner decisions 808, 809) |
 | smtpedge, mxedge | The outbound mail edge that splices end-to-end TLS to destination MXs; the inbound edge that splices TLS to receivers by SNI (§14.4, §15.4) |
 | mail indexer | A receiver its network designates for mail, the only path by which the network receives reliably (§15.6) |
 | burner | A generated address `<name>@<blabel>.<net>.<root>` under the network's wildcard MX (§15.9) |

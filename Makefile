@@ -15,7 +15,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest size ios-extension-leg index-vectors proto metadata stack-test
+.PHONY: check leaktest size page-leg-spike ios-extension-leg index-vectors proto metadata stack-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -44,9 +44,19 @@ leaktest:
 
 # §4.9's size gates, which build and link, so they are not part of make check. check/size_test.go
 # says what is measured: the ios_extension leg stripped, as sdk ships it, and the sidecar_http leg
-# unstripped. The ios_extension leg needs Xcode.
+# unstripped; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
+# sdk, stripped, against the size spike's figure plus its margin (§18.10). The ios_extension leg needs
+# Xcode.
 size:
-	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^TestSizeGate' ./check
+	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^(TestSizeGate|TestPageLegSizeGate)' ./check
+
+# §18.10's size spike for the sidecar_page leg (check/page_leg_spike_test.go): ur.io's page Worker's main
+# with the full connect client and with a C17-shaped one, unstripped and stripped, each started in Node,
+# and a tool-using turn's linear memory. It needs node and the sibling sdk and connect. With
+# SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1 in the environment it rewrites check/testdata/page_leg_spike.json,
+# whose figure sets the gate check's settings hold; without it, it measures and logs the drift.
+page-leg-spike:
+	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^TestPageLegSpike$$' ./check
 
 # The ios_extension legs' list, check/testdata/ios_extension_leg.txt, against the forwarding role's
 # file closure, which check/legs_closure_test.go computes by compiling the legs round after round

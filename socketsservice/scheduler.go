@@ -88,6 +88,9 @@ type SocketDialerShare struct {
 // fills these with defaults applied, so a weight is 1 to 1000. A pick only reads them.
 type SocketCandidate struct {
 	ListenerClientId connect.Id
+	// The lease's sidecar, which the service stamped from the listener's token; nil for ur/ and a lease written
+	// before leases kept it. A pick naming a holder reads it (D-SOCK-17).
+	SidecarId *connect.Id
 	// For the ticket: a pick does not read it.
 	ListenId connect.Id
 	Protocol string
@@ -128,7 +131,10 @@ type SocketPickRequest struct {
 	AffinityKey []byte
 	// A custom host's or an alias's server name, empty for none (17.2.10).
 	ServerName string
-	NowMillis  int64
+	// evs/store's holder (D-SOCK-17): with one, only candidates whose SidecarId is it match, and the pick has no
+	// backup, since another holder serves another store. nil asks none.
+	HolderSidecarId *connect.Id
+	NowMillis       int64
 	// Two uniform draws, one per sampled candidate, which the caller makes: random ARGV to a script.
 	FirstDraw  uint32
 	SecondDraw uint32
@@ -230,6 +236,9 @@ func PickSocketListeners(candidates []*SocketCandidate, request *SocketPickReque
 		if request.ServerName != "" && !slices.Contains(candidate.CertifiedNames, request.ServerName) {
 			return false
 		}
+		if request.HolderSidecarId != nil && (candidate.SidecarId == nil || *candidate.SidecarId != *request.HolderSidecarId) {
+			return false
+		}
 		return len(request.Alpns) == 0 || slices.ContainsFunc(request.Alpns, func(alpn string) bool {
 			return slices.Contains(candidate.Alpns, alpn)
 		})
@@ -268,6 +277,9 @@ func PickSocketListeners(candidates []*SocketCandidate, request *SocketPickReque
 	}
 	if 0 < len(request.AffinityKey) {
 		if result := pickSocketAffinity(pickCandidates, request, settings); result != nil {
+			if request.HolderSidecarId != nil {
+				result.Backup = nil
+			}
 			return result
 		}
 	}
@@ -277,7 +289,8 @@ func PickSocketListeners(candidates []*SocketCandidate, request *SocketPickReque
 	})
 	firstIndex := drawSocketCandidate(pickCandidates, request.FirstDraw, -1)
 	first := pickCandidates[firstIndex]
-	if len(pickCandidates) == 1 {
+	if len(pickCandidates) == 1 || request.HolderSidecarId != nil {
+		// a named holder's pick has no backup (D-SOCK-17)
 		return &SocketPickResult{Outcome: SocketPickFound, Primary: first}
 	}
 	second := pickCandidates[drawSocketCandidate(pickCandidates, request.SecondDraw, firstIndex)]

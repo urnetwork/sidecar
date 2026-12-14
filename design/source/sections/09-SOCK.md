@@ -14,7 +14,7 @@ This section owns PLAN.md's abstract socket listener (PLAN.md:67-69): the `<net>
 | R-SOCK-4 | Reach controlled by client, group, network | PLAN.md:74 |
 | R-SOCK-5 | Renames and reclaims never move or capture registrations | `server/controller/account_controller.go:13` |
 | R-SOCK-6 | Service off the data path; load-aware for uneven listeners | derived |
-| R-SOCK-7 | TLS edge 1/20/200 by tier; forwards unlimited | PLAN.md:358-359 |
+| R-SOCK-7 | TLS edge by tier, as §20.4 gives it (PLAN.md: 1/20/200); forwards unlimited | PLAN.md:358-359; owner decision 911 |
 | R-SOCK-8 | One naming rule for §13-§15; Go adapters; CLI and MCP hooks | PLAN.md:17-20; derived |
 | R-SOCK-9 | Internal names hidden from servers; gates read only the signed projection, and of a Community network none, checking only that both ends are its clients | owner decisions 3, 67, 72, 816 |
 | R-SOCK-10 | `ur share add` makes a link that `ur share get` redeems at most `--count` times; file transfer counts toward the transfer balance | cli/UI.md:35-38, :97; R-CTX-31 |

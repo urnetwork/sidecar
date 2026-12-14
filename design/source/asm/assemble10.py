@@ -19,10 +19,9 @@ design = pathlib.Path(sys.argv[1])
 asm = pathlib.Path(sys.argv[2])
 out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
-MAXD = 822
-# Owner decision 819, the integration skills, landed after 820 (2026-12-01) and stands in numeric order; no number is
-# kept for a later fold now.
-RESERVED = set()
+MAXD = 934
+# The build's folds start at 901. The owner's release-key amendment occupies 822.
+RESERVED = set(range(823, 901))
 VDIR = asm / 'v7'
 
 

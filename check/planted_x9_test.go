@@ -54,10 +54,34 @@ func WithSubprotocolMaxByteCount(byteCount int) SubprotocolListenerOption {
 	wantFindings(t, fixture.open().x9ShapeFindings(t), "C2: connect's WithSubprotocolMaxByteCount makes a SubprotocolListenerOption")
 }
 
+// C4's own file passes; another js file over a browser WebSocket is a second carrier, and fails.
 func TestX9FailsOnAJsCarrier(t *testing.T) {
 	fixture := newFixture(t)
+	fixture.writeSibling("connect/"+x9BrowserCarrierFile, "package connect\n\n// C4's browser WebSocket carrier.\nfunc NewBrowserWebSocketCarrier() {}\n")
+	wantFindings(t, fixture.open().x9ShapeFindings(t))
+
 	fixture.writeSibling("connect/transport_ws_js.go", "package connect\n\n// A browser WebSocket carrier.\nfunc dialBrowserSocket() {}\n")
-	wantFindings(t, fixture.open().x9ShapeFindings(t), "C4: connect's transport_ws_js.go is a js carrier")
+	wantFindings(t, fixture.open().x9ShapeFindings(t), "C4: connect's transport_ws_js.go is a js carrier over a browser WebSocket beside C4's own")
+}
+
+// C4 lands at M13a (owner decision 794), past every gate merge-out passes, so no gate asks for it; once its marker is
+// in connect, its default-off test is asked for at every gate.
+func TestX9HoldsC4ToM13(t *testing.T) {
+	row := x9RowById("C4")
+	if row == nil || row.disposition != x9Lands || row.milestone != 13 || !strings.Contains(row.task, "HARN-M13-02") {
+		t.Fatalf("C4's row is %+v, not HARN-M13-02's at M13", row)
+	}
+	fixture := newFixture(t)
+	for _, finding := range fixture.open().x9ReadyForMainFindings(t, 10) {
+		if strings.Contains(finding, "C4 is due") {
+			t.Errorf("a gate at M10 asks for C4: %s", finding)
+		}
+	}
+	fixture.writeSibling("connect/"+x9BrowserCarrierFile, "package connect\n\n// C4's browser WebSocket carrier.\nfunc NewBrowserWebSocketCarrier() {}\n")
+	wantFindings(t, fixture.open().x9ReadyForMainFindings(t, 0), "C4's marker NewBrowserWebSocketCarrier is in connect, and its default-off test")
+
+	plantConnectTests(fixture, "transport_carrier_ws_auth_test.go", "TestWebSocketCarrierIsOffByDefault")
+	wantFindings(t, fixture.open().x9ReadyForMainFindings(t, 0))
 }
 
 func TestX9FailsOnATunForwarder(t *testing.T) {
@@ -175,15 +199,16 @@ func TestX9ReadyForMainRefusesAMarkerWithNoDefaultOffTest(t *testing.T) {
 	wantFindings(t, fixture.open().x9ReadyForMainFindings(t, 0))
 }
 
-// Plants C3, C11, C12, C21, C22 and C23, which M1 lands, with their default-off tests where they need one: C21 to C23
-// need none, their rows saying why.
+// Plants C3, C11, C12 and C21 to C25, which M1 lands, and the default-off tests their rows require.
 func plantM1ConnectRows(fixture *fixture) {
 	fixture.writeSibling("connect/subprotocol.go", "package connect\n\ntype SubprotocolListenerOption struct{}\n\nfunc WithSubprotocolControlSource() SubprotocolListenerOption {\n\treturn SubprotocolListenerOption{}\n}\n")
-	plantConnectTests(fixture, "subprotocol_source_test.go", "TestSourceRuleOptInsAreOffByDefault", "TestSubprotocolControlSourceDroppedWithoutOptIn", "TestDefaultClientP2pRouteAcceptsAnySource")
+	plantConnectTests(fixture, "subprotocol_source_test.go", "TestSourceRuleOptInsAreOffByDefault", "TestSubprotocolControlSourceDroppedWithoutOptIn", "TestDefaultClientP2pRouteTakesOnlyItsBoundPeer")
 	fixture.writeSibling("connect/api/bringyour.yml", "paths:\n  /sidecar/bind:\n    post: {}\n")
 	fixture.writeSibling("connect/SUBPROTOCOL.md", "The sidecar's one subprotocol is 21842.\n")
 	fixture.writeSibling("connect/transfer_encrypt.go", "package connect\n\ntype EncryptionEventType int\n\nconst EncryptionEventPeerSessionLost EncryptionEventType = 1\n\ntype peerEncryptionSession struct{}\n\nfunc (self *peerEncryptionSession) handshakeRecordStale() bool {\n\treturn false\n}\n")
 	fixture.writeSibling("connect/transfer_recovery.go", "package connect\n\ntype SendRecoveryStats struct {\n\tNothingDeliveredAckCount uint64\n}\n")
+	fixture.writeSibling("connect/session.go", "package connect\n\ntype EncryptionSettings struct {\n\tKeyExchangeGroups []uint16\n}\n\ntype Client struct{}\n\nfunc (self *Client) SessionExporter() {}\n")
+	plantConnectTests(fixture, "session_test.go", "TestEncryptionKeyExchangeGroupsUnsetKeepsDefault")
 }
 
 // A renamed marker reads as a row not landed, so a row due by the gate fails.

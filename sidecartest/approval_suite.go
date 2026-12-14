@@ -191,11 +191,11 @@ type ApprovalWorldDevice struct {
 }
 
 // The identity key's public half.
-func (self *ApprovalWorldDevice) identityKey() ed25519.PublicKey {
+func (self *ApprovalWorldDevice) identityKey() []byte {
 	if self.Key == nil {
 		return self.PublicKey
 	}
-	return self.Key.Public().(ed25519.PublicKey)
+	return IdentityPublicKeyOf(self.Key)
 }
 
 // A device from a fixed seed, so a world repeats.
@@ -589,7 +589,7 @@ func NewApprovalWorldWith(net *Net, name string, options *ApprovalWorldOptions) 
 	if err != nil {
 		return nil, err
 	}
-	if err := runs.Create(net.Context(), &sidecar.RunFile{RunId: world.RunId, Harness: "claude-code"}); err != nil {
+	if err := runs.Create(net.Context(), &sidecar.RunFile{RunId: world.RunId, Harness: "claude"}); err != nil {
 		return nil, err
 	}
 	if _, err := net.AddProcess(name, world.open); err != nil {
@@ -632,7 +632,6 @@ func (self *ApprovalWorld) open(ctx context.Context, instance string) (any, erro
 		States: func() (sidecar.ApprovalStates, error) {
 			return self.State(), nil
 		},
-		Counter:  NewFakePresenceCounter(),
 		Clock:    clock,
 		Settings: settings,
 	}
@@ -938,7 +937,7 @@ func approvalWorldSignedBody(device *ApprovalWorldDevice, signedType bridge.Sign
 	return proto.Marshal(&bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  device.SidecarId.Bytes(),
-		Signature: ed25519.Sign(device.Key, bridge.SignedBytes(sidecar.ApprovalPurpose, signedType, bodyBytes)),
+		Signature: SigningKeyOf(device.Key).Sign(sidecar.ApprovalPurpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }

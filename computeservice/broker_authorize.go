@@ -13,7 +13,8 @@
 //     policy's direct line pins for the model, which the adapter makes from the policy alone (model_refused, reason
 //     policy): the broker signs for nothing else;
 //  5. the network's assurance_floor and providers from the caller's verified projection, which a model labeled none
-//     must meet (model_refused naming the rule, floor or provider);
+//     must meet (model_refused naming the rule, floor or provider); on Community, which has no projection, §16.5's
+//     defaults, floor none and every provider, the network's compute block binding on its devices alone (D-CACL-9);
 //  6. K_P's signer and hotkey (capacity, reason signer), and the provider's lookups: one that failed within
 //     DirectLookupFailingHold gets no new call (capacity, reason lookup);
 //  7. the nonce: within DirectNonceMaxSkew of the broker's clock (invalid, reason nonce), then unused under K_P in the
@@ -22,20 +23,24 @@
 //     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress or
 //     finished is invalid, reason served, and a lookup that fails capacity, reason lookup (§6.6's retries);
 //  9. the settlement key (unavailable where the vault's file does not read);
-//  10. BAL's direct hold (ComputeDirectLedger): the declared model's worst case against the balance, a budget reservation
+//  10. BAL's refusal of a network whose served models did not match twice in 30 days, or after a review (§9.11; model_refused,
+//     reason mismatch), then BAL's direct hold (ComputeDirectLedger): the declared model's worst case against the balance, a budget reservation
 //     up to the provider's costliest worst case in every applicable budget, the exposure rule, and the operation row
 //     committed (§9.7), refusals answered insufficient_quota (balance, budget, held) or capacity; until BAL-M12-21's
-//     script lands the ledger refuses the path and every authorization answers capacity, reason ledger;
+//     script lands the ledger refuses the path and every authorization answers capacity, reason ledger. On Community
+//     the hold counts to the network's owner, untagged, under §16.5's default budgets alone (D-CACL-9);
 //  11. the call's record in {cmpd_<k_p>} before anything is signed: its hash by nonce for DirectHashTtl, its operation
-//     key, network, sidecar and request id by nonce, and the request's newest nonce, for DirectCallTtl, so a broker
-//     stopped after signing leaves every liability findable by nonce;
+//     key, network, sidecar, request id, name and catalog version by nonce in the in-flight index compute_direct_settle
+//     reads, and the request's newest nonce, for DirectCallTtl, so a broker stopped after signing leaves every
+//     liability findable by nonce;
 //  12. the signature over btauth/1's eight lines, and the settlement tag under the epoch's key; a signer that fails
 //     releases the hold and forgets the record.
 //
 // The answer carries the six headers, the method and target they sign, the operation key, the settlement tag and its
 // epoch, and the broker's clock. The hash and the nonce live only in {cmpd_<k_p>}: never in a log line, a metric, an
-// error or the operation row (compute-1). Q-BAL-16 is recorded as (b) (QD-1260): a costlier model served past the
-// reservation is URnetwork's to absorb, at most $5 across a network's open direct calls, which BAL's script holds.
+// error or the operation row (compute-1). Q-BAL-16 is the owner's (a) (QD-1678, replacing QD-1260's (b)): a costlier
+// model served past the reservation is charged to the network, past its budgets, and URnetwork absorbs nothing; BAL's
+// script holds the network's exposure, how far its open direct calls may run past their reservations, within $5.
 //
 // Safe for concurrent use: the per-request work runs on the request's goroutine, the settlement keys are read under
 // their source's lock, and every shared step is one Redis call or the ledger's script.
@@ -77,6 +82,9 @@ const (
 	ComputeDirectRefusedCatalog = "catalog"
 	// model_refused: the policy's direct line pins no target, host or receiver for the model.
 	ComputeDirectRefusedPolicy = "policy"
+	// model_refused: BAL refuses the network's direct calls after a review or a second mismatch in 30 days (§9.11),
+	// never its enclaves or TEE calls.
+	ComputeDirectRefusedMismatch = "mismatch"
 	// capacity: the provider's adapter is not enabled or gated here.
 	ComputeDirectCapacityProvider = "provider"
 	// capacity: K_P's signer is not installed, holds no hotkey for the provider, or did not sign.
@@ -96,7 +104,7 @@ type ComputeDirectHoldRequest struct {
 	RequestId sidecar.Id
 	SidecarId sidecar.Id
 	AgentId   *sidecar.Id
-	// The member it counts to: an untagged sidecar's; nil for a tagged one.
+	// The member it counts to: an untagged sidecar's, on Community the network's owner (D-CACL-9); nil for a tagged one.
 	MemberId *sidecar.Id
 	Tagged   bool
 	// The network's policy names budgets of its own, which only CACL's resolver reads (C§16.4).
@@ -125,13 +133,16 @@ type ComputeDirectHoldAnswer struct {
 	Refusal *ComputeRefusal
 }
 
-// BAL's direct calls (§9.7, D-BAL-15, Q-BAL-16's (b); BAL-M12-21): the hold, its reservation and the exposure rule in
-// the network's one script, the operation row before the headers, and the release a retry's unknown lookup makes. A
-// refusal is an answer, never an error; an error means the ledger could not say, and nothing is signed. Safe for
-// concurrent use.
+// BAL's direct calls (§9.7, D-BAL-15; BAL-M12-21; Q-BAL-16 by the owner, QD-1678): the hold, its reservation and the
+// exposure rule in the network's one script, the operation row before the headers, the release a retry's unknown
+// lookup makes, and the settlement, which charges the network the provider's whole charge, the mismatch flags and the
+// refusal of a flagged network's direct calls (§9.11). A refusal is an answer, never an error; an error means the
+// ledger could not say, and nothing is signed. Safe for concurrent use.
 type ComputeDirectLedger interface {
 	Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error)
 	Release(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id) (controller.ComputeReleaseState, error)
+	// The settlement's calls (INFER-M12-05; broker_direct_settle.go).
+	ComputeDirectSettleLedger
 }
 
 // BAL's ledger over an Env.
@@ -249,8 +260,12 @@ func (self *computeDirectAuthorize) providers() computeDirectProviders {
 }
 
 // The caller's compute block rows as its verified projection holds them (nil before the network's compute_policy feature
-// or without a block: §16.5's defaults), and false where the caller carries no projection to read.
+// or without a block: §16.5's defaults), and false where the caller carries no projection to read. A Community caller
+// has none to read and takes the defaults, whatever a test's rows say (D-CACL-9).
 func (self *computeDirectAuthorize) rows(caller *ComputeCaller) (*protocol.AclComputeRows, bool) {
+	if caller != nil && caller.Community {
+		return nil, true
+	}
 	if test := self.engine.deps.testDirect; test != nil && test.rows != nil {
 		return test.rows(caller)
 	}
@@ -510,6 +525,18 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		id := caller.MemberId
 		memberId = &id
 	}
+	allowed, err := self.ledger().DirectAllowed(request.Ctx, caller.NetworkId)
+	switch {
+	case errors.Is(err, model.ErrComputeHoldPathUnbuilt):
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter})
+		return
+	case err != nil:
+		request.Unavailable()
+		return
+	case !allowed:
+		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedMismatch})
+		return
+	}
 	held, err := self.ledger().Hold(request.Ctx, &ComputeDirectHoldRequest{
 		NetworkId:          caller.NetworkId,
 		RequestId:          call.requestId,
@@ -547,11 +574,13 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 	}
 	// 11: the record, before anything is signed
 	record := &computeDirectRecord{
-		OpKey:     opKey.String(),
-		NetworkId: caller.NetworkId.String(),
-		SidecarId: caller.SidecarId.String(),
-		RequestId: call.requestId.String(),
-		Provider:  string(providerId),
+		OpKey:          opKey.String(),
+		NetworkId:      caller.NetworkId.String(),
+		SidecarId:      caller.SidecarId.String(),
+		RequestId:      call.requestId.String(),
+		Provider:       string(providerId),
+		Model:          parsed.GetModel(),
+		CatalogVersion: version.Version,
 	}
 	barrierKey := sidecar.EvsKeyId(opKey)
 	testHookBarrier(BarrierComputeDirectRecordBefore, barrierKey)
@@ -655,26 +684,49 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 	return &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLookup, RetryAfter: settings.DirectLookupFailingHold}
 }
 
-// One direct call's record in {cmpd_<k_p>} by nonce: ids alone, never the hash, which has its own key and life.
+// One direct call's record in {cmpd_<k_p>} by nonce: ids, the name it was authorized under and its catalog version,
+// never the hash, which has its own key and life.
 type computeDirectRecord struct {
 	OpKey     string `json:"op_key"`
 	NetworkId string `json:"network_id"`
 	SidecarId string `json:"sidecar_id"`
 	RequestId string `json:"request_id"`
 	Provider  string `json:"provider"`
+	// The canonical name and the catalog version that priced its hold, which its charge reads (§9.6).
+	Model          string `json:"model"`
+	CatalogVersion uint64 `json:"catalog_version"`
 }
 
-// One K_P's {cmpd_<k_p>} and its {cmpp_<k_p>} flag, each key under its family's one tag:
+// One K_P's {cmpd_<k_p>} and its {cmpp_<k_p>} keys, each under its family's one tag:
 //
 //	{cmpd_<k_p>}:n:<nonce>                   the nonce, taken once for DirectNonceReuseWindow
 //	{cmpd_<k_p>}:h:<nonce>                   the body's hash, for DirectHashTtl
-//	{cmpd_<k_p>}:c:<nonce>                   the call's record, for DirectCallTtl
+//	{cmpd_<k_p>}:q                           the calls in flight, a hash of nonce to record, each field for
+//	                                         DirectCallTtl: what compute_direct_settle reads
 //	{cmpd_<k_p>}:r:<network_id>:<request_id> the request's newest nonce, for DirectCallTtl
 //	{cmpp_<k_p>}:f                           the provider's lookups failing, for DirectLookupFailingHold
+//	{cmpp_<k_p>}:p                           the calls pending while the lookups fail, a hash of nonce to record, no
+//	                                         hash, each field until DirectPendingMaxAge from its nonce
+//	                                         (broker_direct_settle.go)
+//	{cmpp_<k_p>}:d:<day>:c, :r, :o           a UTC day's settled calls, failed receipts and the provider's suspension
+//	                                         for them, for DirectReceiptCountTtl (broker_direct_settle.go)
+//
+// The authorization holds it over its engine; compute_direct_settle, which runs on taskworker, over the Redis its
+// process was given.
 type computeDirectFlights struct {
-	engine   *ComputeEngine
+	engine *ComputeEngine
+	// the Redis for keys sharing one tag, where engine is nil
+	redis    func(keys ...string) (sidecar.Redis, error)
 	hotkey   []byte
 	settings *ComputeBrokerSettings
+}
+
+// The Redis for keys: the given source's, else the engine's main instance.
+func (self *computeDirectFlights) mainRedis(keys ...string) (sidecar.Redis, error) {
+	if self.redis != nil {
+		return self.redis(keys...)
+	}
+	return self.engine.MainRedis(keys...)
 }
 
 // The nonce's key: {cmpd_<k_p>}:n:<nonce>.
@@ -687,9 +739,14 @@ func computeDirectHashKey(hotkey []byte, nonce int64) string {
 	return ComputeDirectInFlightRedisKey(hotkey) + ":h:" + strconv.FormatInt(nonce, 10)
 }
 
-// The call record's key: {cmpd_<k_p>}:c:<nonce>.
-func computeDirectCallKey(hotkey []byte, nonce int64) string {
-	return ComputeDirectInFlightRedisKey(hotkey) + ":c:" + strconv.FormatInt(nonce, 10)
+// The calls in flight: {cmpd_<k_p>}:q, a hash of nonce to record.
+func computeDirectCallsKey(hotkey []byte) string {
+	return ComputeDirectInFlightRedisKey(hotkey) + ":q"
+}
+
+// A nonce as the in-flight and pending hashes name its field.
+func computeDirectNonceField(nonce int64) string {
+	return strconv.FormatInt(nonce, 10)
 }
 
 // A network's request's key: {cmpd_<k_p>}:r:<network_id>:<request_id>.
@@ -705,19 +762,21 @@ func computeDirectFailingKey(hotkey []byte) string {
 // Takes nonce under K_P: false where it was taken within DirectNonceReuseWindow.
 func (self *computeDirectFlights) takeNonce(ctx context.Context, nonce int64) (bool, error) {
 	nonceKey := computeDirectNonceKey(self.hotkey, nonce)
-	redis, err := self.engine.MainRedis(nonceKey)
+	redis, err := self.mainRedis(nonceKey)
 	if err != nil {
 		return false, err
 	}
 	return redis.SetIfAbsent(ctx, nonceKey, []byte{1}, self.settings.DirectNonceReuseWindow)
 }
 
-// Records the call by nonce, its hash beside it, and the request's newest nonce.
+// Records the call by nonce in the in-flight index, its hash beside it, and the request's newest nonce. A broker
+// stopped between the index's field and its expiry leaves a field with no life, which compute_direct_settle forgets
+// once it settles or releases the call.
 func (self *computeDirectFlights) record(ctx context.Context, nonce int64, bodySha256 []byte, record *computeDirectRecord, networkId sidecar.Id, requestId sidecar.Id) error {
 	hashKey := computeDirectHashKey(self.hotkey, nonce)
-	callKey := computeDirectCallKey(self.hotkey, nonce)
+	callsKey := computeDirectCallsKey(self.hotkey)
 	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
-	redis, err := self.engine.MainRedis(hashKey, callKey, requestKey)
+	redis, err := self.mainRedis(hashKey, callsKey, requestKey)
 	if err != nil {
 		return err
 	}
@@ -728,29 +787,34 @@ func (self *computeDirectFlights) record(ctx context.Context, nonce int64, bodyS
 	if err := redis.Set(ctx, hashKey, bodySha256, self.settings.DirectHashTtl); err != nil {
 		return err
 	}
-	if err := redis.Set(ctx, callKey, recordJson, self.settings.DirectCallTtl); err != nil {
+	field := computeDirectNonceField(nonce)
+	if err := redis.HashSet(ctx, callsKey, map[string][]byte{field: recordJson}); err != nil {
+		return err
+	}
+	if err := redis.HashExpire(ctx, callsKey, []string{field}, self.settings.DirectCallTtl); err != nil {
 		return err
 	}
 	return redis.Set(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)), self.settings.DirectCallTtl)
 }
 
-// Forgets the call of nonce and the request's pointer at it. A failure leaves keys that expire on their own.
+// Forgets the call of nonce and the request's pointer at it. A failure leaves keys and fields that expire on their own.
 func (self *computeDirectFlights) forget(ctx context.Context, nonce int64, networkId sidecar.Id, requestId sidecar.Id) {
 	hashKey := computeDirectHashKey(self.hotkey, nonce)
-	callKey := computeDirectCallKey(self.hotkey, nonce)
+	callsKey := computeDirectCallsKey(self.hotkey)
 	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
-	redis, err := self.engine.MainRedis(hashKey, callKey, requestKey)
+	redis, err := self.mainRedis(hashKey, callsKey, requestKey)
 	if err != nil {
 		return
 	}
-	redis.Delete(ctx, []string{hashKey, callKey})
+	redis.Delete(ctx, []string{hashKey})
+	redis.HashDelete(ctx, callsKey, []string{computeDirectNonceField(nonce)})
 	redis.CompareAndDelete(ctx, requestKey, []byte(strconv.FormatInt(nonce, 10)))
 }
 
 // The request's newest nonce, false for none.
 func (self *computeDirectFlights) requestNonce(ctx context.Context, networkId sidecar.Id, requestId sidecar.Id) (int64, bool, error) {
 	requestKey := computeDirectRequestKey(self.hotkey, networkId, requestId)
-	redis, err := self.engine.MainRedis(requestKey)
+	redis, err := self.mainRedis(requestKey)
 	if err != nil {
 		return 0, false, err
 	}
@@ -767,26 +831,35 @@ func (self *computeDirectFlights) requestNonce(ctx context.Context, networkId si
 
 // The call of nonce, false for none.
 func (self *computeDirectFlights) call(ctx context.Context, nonce int64) (*computeDirectRecord, bool, error) {
-	callKey := computeDirectCallKey(self.hotkey, nonce)
-	redis, err := self.engine.MainRedis(callKey)
+	callsKey := computeDirectCallsKey(self.hotkey)
+	redis, err := self.mainRedis(callsKey)
 	if err != nil {
 		return nil, false, err
 	}
-	value, found, err := redis.Get(ctx, callKey)
+	value, found, err := redis.HashGet(ctx, callsKey, computeDirectNonceField(nonce))
 	if err != nil || !found {
 		return nil, false, err
 	}
-	record := &computeDirectRecord{}
-	if err := json.Unmarshal(value, record); err != nil {
-		return nil, false, fmt.Errorf("compute direct: a call record that does not read")
+	record, err := computeDirectRecordRead(value)
+	if err != nil {
+		return nil, false, err
 	}
 	return record, true, nil
+}
+
+// A record's JSON, refused where it does not read.
+func computeDirectRecordRead(value []byte) (*computeDirectRecord, error) {
+	record := &computeDirectRecord{}
+	if err := json.Unmarshal(value, record); err != nil {
+		return nil, fmt.Errorf("compute direct: a call record that does not read")
+	}
+	return record, nil
 }
 
 // The hash of nonce's call, false once gone.
 func (self *computeDirectFlights) hash(ctx context.Context, nonce int64) ([]byte, bool, error) {
 	hashKey := computeDirectHashKey(self.hotkey, nonce)
-	redis, err := self.engine.MainRedis(hashKey)
+	redis, err := self.mainRedis(hashKey)
 	if err != nil {
 		return nil, false, err
 	}
@@ -796,7 +869,7 @@ func (self *computeDirectFlights) hash(ctx context.Context, nonce int64) ([]byte
 // Whether the provider's lookups failed within DirectLookupFailingHold.
 func (self *computeDirectFlights) lookupFailing(ctx context.Context) (bool, error) {
 	failingKey := computeDirectFailingKey(self.hotkey)
-	redis, err := self.engine.MainRedis(failingKey)
+	redis, err := self.mainRedis(failingKey)
 	if err != nil {
 		return false, err
 	}
@@ -807,7 +880,7 @@ func (self *computeDirectFlights) lookupFailing(ctx context.Context) (bool, erro
 // Marks the provider's lookups failing for DirectLookupFailingHold. A failure to mark leaves the next retry to find it.
 func (self *computeDirectFlights) markLookupFailing(ctx context.Context) {
 	failingKey := computeDirectFailingKey(self.hotkey)
-	redis, err := self.engine.MainRedis(failingKey)
+	redis, err := self.mainRedis(failingKey)
 	if err != nil {
 		return
 	}

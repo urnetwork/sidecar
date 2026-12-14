@@ -45,7 +45,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -144,6 +143,7 @@ func (self *AclGkmAuthState) Sidecar(principal *sidecar.Principal, sidecarId sid
 		Parked:               standing.Parked,
 		Suspended:            snapshot.Acl.Suspended(sidecarId),
 		ReadOnly:             standing.ReadOnly,
+		Enclave:              standing.Enclave,
 		MemberDevice:         standing.MemberDevice,
 		MemberId:             standing.MemberId,
 		RecoveryAdmitted:     standing.RecoveryAdmitted,
@@ -201,10 +201,11 @@ func (self *AclGkmAuthState) Reads(principal *sidecar.Principal, repoId sidecar.
 	return gkmAclScopeAnswer(self.gate.HonorScope(sidecar.Id(principal.NetworkId), sidecarId, repoId, sidecar.AclEvsRead, sidecar.AclTokenAudienceGkm, now))
 }
 
-// Who a pending or wrap-pending hint about repoId goes to at now: its writers, or in the directory group the
-// config's. Empty for a repo the state does not hold.
+// Who a pending or wrap-pending hint about repoId goes to at now: its writers, or in the directory group and the
+// listeners repo's, which every sidecar but a read_only one writes, the config's (directory.go). Empty for a repo the
+// state does not hold.
 func gkmAclHintWriters(snapshot *sidecar.AclGateSnapshot, repoId sidecar.Id, now time.Time) []sidecar.Id {
-	if snapshot.Acl.Repo(repoId).GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY {
+	if gkmDirectoryRepo(snapshot.Acl.Repo(repoId)) {
 		configRepoId, ok := snapshot.Acl.ConfigRepoId()
 		if !ok {
 			return []sidecar.Id{}

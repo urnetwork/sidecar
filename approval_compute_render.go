@@ -129,6 +129,10 @@ type ApprovalComputeRenderArgs struct {
 	Settings *ApprovalComputeRenderSettings
 }
 
+// What a version-5 render withholds of kind 25, whose events the calendar's card shows, one card each with its switch
+// (MAILCAL-M13-06's approval_compute_calendar.go), on an approver's device that builds it.
+const approvalComputeCalendarCardsWithheld = "a calendar write's events are shown one card each, with its switch, only by the calendar's card"
+
 // The fields a version-5 render shows as sections, by message and field name.
 var approvalComputeSectionFields = map[string]string{
 	"SendFields.text":                 "the whole of what is sent",
@@ -136,6 +140,7 @@ var approvalComputeSectionFields = map[string]string{
 	"ServiceCallFields.body":          "the whole body the call sends",
 	"SupportFields.text":              "the whole message",
 	"CalendarEventAction.description": "the event's whole description",
+	"DeviceActionFields.body":         "the whole action body",
 }
 
 // The fields that hold nano-USD, by message and field name.
@@ -279,6 +284,13 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 			self.withhold("%s holds %d entries, more than this device shows whole", name, list.Len())
 			return
 		}
+		if key == "DeviceActionFields.lines" || key == "DeviceActionFields.taint_reasons" {
+			for i := 0; i < list.Len(); i += 1 {
+				lineName := fmt.Sprintf("%s[%d]", name, i)
+				self.field(lineName, self.text(lineName, list.Get(i).String()))
+			}
+			return
+		}
 		if !nested {
 			values := make([]string, 0, list.Len())
 			for i := 0; i < list.Len(); i += 1 {
@@ -296,9 +308,15 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 		self.message(name, value.Message())
 		return
 	}
-	if title, ok := approvalComputeSectionFields[key]; ok && field.Kind() == protoreflect.StringKind {
-		self.section(name, title, value.String())
-		return
+	if title, ok := approvalComputeSectionFields[key]; ok {
+		switch field.Kind() {
+		case protoreflect.StringKind:
+			self.section(name, title, value.String())
+			return
+		case protoreflect.BytesKind:
+			self.section(name, title, string(value.Bytes()))
+			return
+		}
 	}
 	self.field(name, self.scalar(name, key, field, value))
 }
@@ -403,7 +421,8 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 			self.withhold("a release's versions are shown with their writer, taint and whole text only where this device reads them")
 		}
 	case SidecarActionCalendarWrite:
-		self.withhold("a calendar write's events are shown one card each, with its switch, only by the calendar's card")
+		// the calendar's card (approval_compute_calendar.go) replaces this where the approver's device builds it
+		self.withhold(approvalComputeCalendarCardsWithheld)
 	case SidecarActionSupportSend:
 		if 0 < len(action.GetSupport().GetFiles()) {
 			self.withhold("a message's files are shown whole only by the support conversation's card")
@@ -497,6 +516,10 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			meaning += ", continuing item " + self.named("support.entry", "")
 		}
 		return meaning
+	case SidecarActionProgramShare:
+		return "Share a program"
+	case SidecarActionProgramSchedule:
+		return "Give a program schedule standing approval"
 	}
 	return ""
 }

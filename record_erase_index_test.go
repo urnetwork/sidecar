@@ -180,7 +180,7 @@ func testEraseVaultRunDrafts(runId *sidecar.Id, path string) []*sidecar.RecordDr
 	sha := bytes.Repeat([]byte{0x5a}, 32)
 	return []*sidecar.RecordDraft{
 		{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook, RunId: runId, Body: &protocol.ContextBody{
-			Stage: 1, Harness: "claude-code", HarnessVersion: "2.0.1", AgentLabel: "builder", RepoId: repoId.Bytes(),
+			Stage: 1, Harness: "claude", HarnessVersion: "2.0.1", AgentLabel: "builder", RepoId: repoId.Bytes(),
 			Project: "acme-frobnicator", Branch: "rotate-keys", Title: "Rotate the keys",
 		}},
 		{Kind: sidecar.RecordKindChange, Source: sidecar.RecordSourceObserved, RunId: runId, Body: &protocol.ChangeBody{
@@ -195,7 +195,7 @@ func testEraseTeamRunDrafts(runId *sidecar.Id, commit string) []*sidecar.RecordD
 	repoId := sidecar.NewId()
 	return []*sidecar.RecordDraft{
 		{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook, RunId: runId, Body: &protocol.ContextBody{
-			Stage: 1, Harness: "claude-code", HarnessVersion: "2.0.1", AgentLabel: "builder", RepoId: repoId.Bytes(),
+			Stage: 1, Harness: "claude", HarnessVersion: "2.0.1", AgentLabel: "builder", RepoId: repoId.Bytes(),
 		}},
 		{Kind: sidecar.RecordKindChange, Source: sidecar.RecordSourceObserved, RunId: runId, Body: &protocol.ChangeBody{
 			RepoId: repoId.Bytes(), Commits: []string{commit}, Capture: 1,

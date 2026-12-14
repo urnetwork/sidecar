@@ -21,6 +21,15 @@
 // (QD-1032): with the client's prefix settings off, the defaults, no timer runs and FilePrefixRules files nothing,
 // answering ErrAclPrefixRulesDeferred.
 //
+// A store a device holds raises its own hints (§6.8's Local stores, §9.9's kind 2; STORAGE-814 T43): where the
+// transport the client reaches its store over carries a hints stream (StorageHintSource: the holder's evs/store, or
+// this device's own service in process), each generation keeps that stream open into a holder lane of its push feed
+// (runHolderHints), so the subscription above hears the holder's hints as it hears the resident's, and so do gkm's
+// hints and every other subscriber of the feed. A swap of the client's store (SetStoreEndpoint) closes the old
+// store's stream and opens the new one's; the hosted store carries none, its hints being api's. A holder keeps its
+// leases in memory, lost at its restart, so each time the stream's reset completes the subscriptions re-create
+// theirs at once (holderHintsOpened; §11.10's Local stores).
+//
 // connect legs only: the sidecar_http leg runs no component (§18.10). Safe for concurrent use.
 
 package sidecar
@@ -40,6 +49,8 @@ import (
 // The evs component.
 type EvsComponent struct {
 	client *EvsClient
+	// removes the storage status's sources the client fills, nil where the composition registers none
+	removeStatus func()
 
 	stateLock sync.Mutex
 	// the running generation's env, nil between generations
@@ -56,7 +67,18 @@ func NewEvsComponent(client *EvsClient) *EvsComponent {
 	if client.installedPrefixJudge() == nil {
 		client.EnablePrefixRules(nil)
 	}
-	return &EvsComponent{client: client}
+	component := &EvsComponent{client: client}
+	if register := client.args.RegisterStatus; register != nil {
+		// the storage status's fields this client fills, once for the client's life (§5.4): the write queue's count,
+		// the quiet sync status (evs_queue.go), and the cache's bytes (evs_mirror_cache.go)
+		removeQueue := register("queue", client.fillQueueStatus)
+		removeCache := register("cache", client.FillCacheStatus)
+		component.removeStatus = func() {
+			removeQueue()
+			removeCache()
+		}
+	}
+	return component
 }
 
 // "evs".
@@ -101,7 +123,7 @@ func (self *EvsComponent) bindSidecar(running *Sidecar) error {
 
 // The enrolled member's verified client, or the daemon's current EVS component. A stopped replica withholds both.
 func (self *Sidecar) EvsClient() *EvsClient {
-	if self.ctx != nil && self.ctx.Err() != nil {
+	if (self.ctx != nil && self.ctx.Err() != nil) || self.StorageJoinRebinding() {
 		return nil
 	}
 	if replica := self.registeredMemberReplica(); replica != nil {
@@ -117,6 +139,74 @@ func (self *Sidecar) EvsClient() *EvsClient {
 		}
 	}
 	return nil
+}
+
+// The hints stream of the store the client reaches now: nil for the hosted store, whose hints are api's, and for a
+// transport that carries none.
+func (self *EvsComponent) storeHintSource() StorageHintSource {
+	endpoint := self.client.http.currentEndpoint()
+	if !endpoint.peerAuthenticated {
+		return nil
+	}
+	source, _ := endpoint.transport.(StorageHintSource)
+	return source
+}
+
+// Keeps the hints stream of the store the client reaches open into a holder lane of the generation's push feed (the
+// file header), following each swap of that store, until env.Ctx ends. A generation whose dispatcher has no push
+// client runs none, as it subscribes to none.
+func (self *EvsComponent) runHolderHints(env *SidecarEnv) {
+	if env.Subprotocol == nil {
+		return
+	}
+	for env.Ctx.Err() == nil {
+		// before the endpoint is read, so a swap between the two is not missed
+		swapped := self.client.http.endpointSwapped()
+		stop := func() {}
+		if source := self.storeHintSource(); source != nil {
+			lane, err := env.Subprotocol.HolderLane(source.HintHolderId())
+			if err != nil {
+				return
+			}
+			stopFeed, err := source.FeedHints(env.Ctx, lane, self.holderHintsOpened)
+			if err != nil {
+				self.client.log.Warningf("[evs]the store's hints did not open: %v", err)
+			} else {
+				stop = stopFeed
+			}
+		}
+		select {
+		case <-env.Ctx.Done():
+		case <-swapped:
+		}
+		// waits for the stream to close, so a device holds at most one hints stream to a holder (§9.9's count)
+		stop()
+	}
+}
+
+// The holder's hints stream opened and its reset completed (StorageHintDialerArgs.Opened): a holder that restarted
+// lost every lease it kept in memory, so the subscriptions re-create theirs at once (§11.10's Local stores). The next
+// round lists the caller's live leases on each subscribed repo, leases again each one the holder no longer holds and
+// reads the repo fresh, as the hourly resync does; a holder that kept them is asked a listing a repo and nothing more.
+// A store's handful of devices makes no storm of it, so no random wait comes first, as one does after api's incomplete
+// reset on a background daemon. A device with no subscription asks nothing. It never blocks.
+func (self *EvsComponent) holderHintsOpened() {
+	subscriber := self.client.subscriber
+	owed := func() bool {
+		subscriber.stateLock.Lock()
+		defer subscriber.stateLock.Unlock()
+		if len(subscriber.subscriptions) == 0 {
+			return false
+		}
+		now := self.client.clock.Now()
+		if subscriber.resetResyncAt.IsZero() || now.Before(subscriber.resetResyncAt) {
+			subscriber.resetResyncAt = now
+		}
+		return true
+	}()
+	if owed {
+		subscriber.wakeRounds()
+	}
 }
 
 // Follows one generation: subscribes to its push feed's evs: family, whose hints its queue carries until env.Ctx
@@ -145,8 +235,12 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 		self.client.log.Warningf("[evs]subscriptions did not start: %v", err)
 	}
 	go self.runMapper(env.Ctx)
+	// the hints of a store a device holds, into this generation's push feed
+	go self.runHolderHints(env)
 	// the prefix rules' repairs and owed pin pushes, on a device whose composition repairs (DESIGN-DETAILS 16.2.8)
 	go self.runPrefixRepair(env.Ctx)
+	// the write queue's delivery, where a store another device holds is reached (evs_queue_deliver.go)
+	go self.client.runQueue(env.Ctx)
 	// a reconnect: the owned refs' queues held for want of an enrolled client build on this generation (DESIGN-DETAILS
 	// 8.2.8's offline row; evs_local_receive.go)
 	localTier := func() interface{ reconnected() } {
@@ -184,6 +278,9 @@ func (self *EvsComponent) Close() {
 	}()
 	if removeEffectLookups != nil {
 		removeEffectLookups()
+	}
+	if self.removeStatus != nil {
+		self.removeStatus()
 	}
 	self.client.Close()
 }
@@ -322,9 +419,14 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
 	}
 }
 
-// A native host can file the protected private marker when a repo is created.
+// A native host can file the protected private marker when a repo is created, and keeps a write queue where its store
+// is another device's (evs_queue.go): its changes raise the quiet sync status, a revocation this device signed goes
+// ahead of it, and its count joins the storage status.
 func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.PrivateCreate = self.readyPrivateRepo
+	args.QueueChanged = self.StorageChanged
+	args.QueueFirst = self.postQueuedRevocations
+	args.RegisterStatus = self.RegisterStorageStatusSource
 }
 
 // What a prefix rule subject's text is read against: the verified state's members and rows, and the names the

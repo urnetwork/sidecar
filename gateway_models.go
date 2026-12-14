@@ -4,7 +4,10 @@
 //
 //	models    GET /v1/models: the catalog (§6.3) by canonical name in OpenAI's shape, only the names this device may use
 //	          and the grant's model list admits, one per effort; a search endpoint is no model and is not listed.
-//	          Anthropic's shape, when anthropic-version is set, comes with the Messages front (GW-M13-01)
+//	          With anthropic-version set, as Claude Code sends it, Anthropic's shape (GW-M13-01): each model's type,
+//	          id, display_name (its canonical name) and created_at (the epoch, the catalog carrying no date), a page of
+//	          GatewaySettings.ModelsPageCount unless limit asks another, after_id and before_id paging as the API
+//	          pages, with has_more, first_id and last_id; its refusals in Anthropic's words
 //	catalog   GET /v1/ur/catalog: §6.3's entries whole, prices, context, label, efforts, why one is unavailable, with
 //	          each one's canonical names, alias, disclosure id, the names the grant admits and its attestation: local
 //	          for a model on this device, verified at each call for a TEE label (a call that cannot be verified is
@@ -19,6 +22,8 @@ package sidecar
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strconv"
 )
 
 // The routes and the answers' object names: format values.
@@ -27,6 +32,7 @@ const (
 	GatewayRouteCatalog = "GET /v1/ur/catalog"
 	GatewayRouteBalance = "GET /v1/ur/balance"
 
+	gatewayModelsPath         = "/v1/models"
 	gatewayModelsObjectList   = "list"
 	gatewayModelsObjectModel  = "model"
 	gatewayCatalogObject      = "ur.catalog"
@@ -34,6 +40,13 @@ const (
 	gatewayAttestationLocal   = "local"
 	gatewayAttestationPerCall = "verified_per_call"
 	gatewayAttestationNone    = "none"
+
+	// Anthropic's models list: the header that asks for it, its query, and the time a model with no date gives
+	gatewayHeaderAnthropicVersion   = "Anthropic-Version"
+	gatewayModelsQueryLimit         = "limit"
+	gatewayModelsQueryAfterId       = "after_id"
+	gatewayModelsQueryBeforeId      = "before_id"
+	gatewayModelsAnthropicCreatedAt = "1970-01-01T00:00:00Z"
 )
 
 // Registers the three routes.
@@ -86,29 +99,109 @@ func gatewayWriteJson(writer http.ResponseWriter, value any) {
 
 // GET /v1/models (see the file header's models row).
 func (self *GatewayFronts) serveModels(writer http.ResponseWriter, request *http.Request, caller *GatewayCaller) {
+	anthropic := request.Header.Get(gatewayHeaderAnthropicVersion) != ""
+	api := SessionGatewayApiResponses
+	if anthropic {
+		api = SessionGatewayApiMessages
+	}
 	catalog, refusal := self.callerCatalog(request.Context(), caller)
 	if refusal != nil {
-		refusal.write(writer, SessionGatewayApiResponses)
+		refusal.write(writer, api)
 		return
 	}
-	data := []any{}
+	names, providers := []string{}, []string{}
 	for _, entry := range catalog.Entries() {
 		if entry.Kind == InferCatalogKindSearch || entry.Unavailable != "" {
 			continue
 		}
 		for _, name := range entry.Names() {
-			if !caller.Grant.AllowsModel(name) {
-				continue
+			if caller.Grant.AllowsModel(name) {
+				names, providers = append(names, name), append(providers, entry.Provider)
 			}
-			data = append(data, gatewayJsonObject{
-				{Key: "id", Value: name},
-				{Key: "object", Value: gatewayModelsObjectModel},
-				{Key: "created", Value: 0},
-				{Key: "owned_by", Value: entry.Provider},
-			})
 		}
 	}
+	if anthropic {
+		self.writeAnthropicModels(writer, request, names)
+		return
+	}
+	data := []any{}
+	for i, name := range names {
+		data = append(data, gatewayJsonObject{
+			{Key: "id", Value: name},
+			{Key: "object", Value: gatewayModelsObjectModel},
+			{Key: "created", Value: 0},
+			{Key: "owned_by", Value: providers[i]},
+		})
+	}
 	gatewayWriteJson(writer, gatewayJsonObject{{Key: "object", Value: gatewayModelsObjectList}, {Key: "data", Value: data}})
+}
+
+// names in Anthropic's shape (see the file header's models row): the page the request's limit and after_id or
+// before_id ask for, an id the list does not hold paging past every model, so its page is empty.
+func (self *GatewayFronts) writeAnthropicModels(writer http.ResponseWriter, request *http.Request, names []string) {
+	api := SessionGatewayApiMessages
+	query := request.URL.Query()
+	limit := self.settings.ModelsPageCount
+	if raw := query.Get(gatewayModelsQueryLimit); raw != "" {
+		maxCount := self.settings.ModelsPageMaxCount
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || (0 < maxCount && maxCount < parsed) {
+			words := "limit is a whole number of at least 1"
+			if 0 < maxCount {
+				words = "limit is a whole number from 1 to " + strconv.Itoa(maxCount)
+			}
+			gatewayInvalidRequest(GatewayErrorCodeInvalidValue, gatewayModelsQueryLimit, "%s", words).write(writer, api)
+			return
+		}
+		limit = parsed
+	}
+	afterId, beforeId := query.Get(gatewayModelsQueryAfterId), query.Get(gatewayModelsQueryBeforeId)
+	if afterId != "" && beforeId != "" {
+		gatewayInvalidRequest(GatewayErrorCodeInvalidValue, gatewayModelsQueryBeforeId, "after_id and before_id page in opposite directions; send one").write(writer, api)
+		return
+	}
+	page := names
+	switch {
+	case afterId != "":
+		page = names[:0]
+		if index := slices.Index(names, afterId); 0 <= index {
+			page = names[index+1:]
+		}
+	case beforeId != "":
+		page = names[:0]
+		if index := slices.Index(names, beforeId); 0 <= index {
+			page = names[:index]
+		}
+	}
+	hasMore := false
+	if 0 < limit && limit < len(page) {
+		hasMore = true
+		if beforeId != "" {
+			// the page just before the id, as the API pages backward
+			page = page[len(page)-limit:]
+		} else {
+			page = page[:limit]
+		}
+	}
+	data := []any{}
+	for _, name := range page {
+		data = append(data, gatewayJsonObject{
+			{Key: "type", Value: gatewayModelsObjectModel},
+			{Key: "id", Value: name},
+			{Key: "display_name", Value: name},
+			{Key: "created_at", Value: gatewayModelsAnthropicCreatedAt},
+		})
+	}
+	var firstId, lastId any
+	if 0 < len(page) {
+		firstId, lastId = page[0], page[len(page)-1]
+	}
+	gatewayWriteJson(writer, gatewayJsonObject{
+		{Key: "data", Value: data},
+		{Key: "has_more", Value: hasMore},
+		{Key: "first_id", Value: firstId},
+		{Key: "last_id", Value: lastId},
+	})
 }
 
 // One entry of /v1/ur/catalog: §6.3's entry whole, and what the gateway adds.

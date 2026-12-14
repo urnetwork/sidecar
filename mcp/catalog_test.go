@@ -36,6 +36,8 @@ type fakeMcpToolNetwork struct {
 	repoKinds   map[sidecar.Id]protocol.RepoKind
 	credentials [][]byte
 	matcherErr  error
+	// what the person's mcp_mail switch answers (tools_mail_switch.go): nil, on, by default
+	mcpMail error
 }
 
 // A tool network over network, a policy installed that allows nothing.
@@ -91,6 +93,20 @@ func (self *fakeMcpToolNetwork) SecretMatcher() (*sidecar.SecretMatcher, error) 
 		return nil, self.matcherErr
 	}
 	return sidecar.NewSecretMatcher(self.credentials, nil), nil
+}
+
+// See mcpMailSwitchNetwork: what the test set, on by default.
+func (self *fakeMcpToolNetwork) McpMailSwitch(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.mcpMail
+}
+
+// Sets what the person's mcp_mail switch answers from the next call.
+func (self *fakeMcpToolNetwork) setMcpMail(answer error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.mcpMail = answer
 }
 
 // Allows one more grant.

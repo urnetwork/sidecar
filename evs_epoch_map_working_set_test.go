@@ -339,9 +339,6 @@ func TestEvsMapperPartRetriesSendTheSameBytes(t *testing.T) {
 // socket) or evs answers the cut body 503 (in process), and the upload holds no copy of the part meanwhile. A part that
 // fails its seal before its upload ends the call as its length is counted, with nothing sent.
 func TestEvsMapperPartUploadEndsOnALocalReadFailure(t *testing.T) {
-	if evsHeapProbeInChild(t) {
-		return
-	}
 	cases := []struct {
 		name   string
 		socket bool
@@ -351,64 +348,69 @@ func TestEvsMapperPartUploadEndsOnALocalReadFailure(t *testing.T) {
 		{name: "mid-upload in process"},
 		{name: "before the upload", before: true},
 	}
+	names := []string{}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			writer, evs, store := newEvsMapWorkingSetWriter(t)
-			// one part of about 6 MiB
-			job := evsMapWorkingSetBuild(t, writer, evsMapWorkingSetPartPathCount*9/10)
-			if job.PartCount != 1 {
-				t.Fatalf("%d parts", job.PartCount)
-			}
-			partName := evsMapJobDirectory(writer.world.repoId, writer.world.refId) + "part/1"
-			var server *httptest.Server
-			if c.socket {
-				server = evs.overSocket(t, writer)
-			}
-			if c.before {
+		names = append(names, c.name)
+	}
+	name, ran := evsHeapProbeCaseInChild(t, names)
+	if ran {
+		return
+	}
+	c := cases[slices.Index(names, name)]
+	writer, evs, store := newEvsMapWorkingSetWriter(t)
+	// one part of about 6 MiB
+	job := evsMapWorkingSetBuild(t, writer, evsMapWorkingSetPartPathCount*9/10)
+	if job.PartCount != 1 {
+		t.Fatalf("%d parts", job.PartCount)
+	}
+	partName := evsMapJobDirectory(writer.world.repoId, writer.world.refId) + "part/1"
+	var server *httptest.Server
+	if c.socket {
+		server = evs.overSocket(t, writer)
+	}
+	if c.before {
+		store.damage(t, partName)
+	} else {
+		// halfway through the part's sealed file, once its request has opened it and before a byte is sent
+		inner := writer.test.client.http.transport
+		damaged := false
+		writer.test.client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if !damaged && strings.HasSuffix(request.URL.Path, "/path-epoch") {
+				damaged = true
 				store.damage(t, partName)
-			} else {
-				// halfway through the part's sealed file, once its request has opened it and before a byte is sent
-				inner := writer.test.client.http.transport
-				damaged := false
-				writer.test.client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-					if !damaged && strings.HasSuffix(request.URL.Path, "/path-epoch") {
-						damaged = true
-						store.damage(t, partName)
-					}
-					return inner.RoundTrip(request)
-				})
 			}
-			waits := len(writer.test.clock.waited())
-			var err error
-			growth := evsHeapGrowthWhile(t, func() {
-				err = writer.repo.uploadMapPart(context.Background(), writer.world.refId, mustHex(t, job.PathMapSha256), 1)
-			})
-			if server != nil {
-				// the handler of a request cut short finishes on its own
-				server.Close()
-			}
-			if !errors.Is(err, ErrSidecarStoreFailed) || errors.Is(err, errEvsRawBodyUnread) != !c.before {
-				t.Errorf("the upload ended %v", err)
-			}
-			if _, ok := EvsErrorOf(err); ok {
-				t.Errorf("a local failure read as evs's answer: %v", err)
-			}
-			posts, _ := evs.taken()
-			wantPosts := 1
-			if c.before {
-				wantPosts = 0
-			}
-			if len(posts) != wantPosts || (0 < len(posts) && posts[0].status == http.StatusOK) {
-				t.Errorf("%d POSTs", len(posts))
-			}
-			if after := writer.test.clock.waited()[waits:]; len(after) != 0 {
-				t.Errorf("waits %v", after)
-			}
-			t.Logf("a part failing its seal %s: the heap grew %d bytes at most", c.name, growth)
-			if evsTestWorkingSetByteCount <= growth {
-				t.Errorf("the failed upload grew the heap %d bytes", growth)
-			}
+			return inner.RoundTrip(request)
 		})
+	}
+	waits := len(writer.test.clock.waited())
+	var err error
+	growth := evsHeapGrowthWhile(t, func() {
+		err = writer.repo.uploadMapPart(context.Background(), writer.world.refId, mustHex(t, job.PathMapSha256), 1)
+	})
+	if server != nil {
+		// the handler of a request cut short finishes on its own
+		server.Close()
+	}
+	if !errors.Is(err, ErrSidecarStoreFailed) || errors.Is(err, errEvsRawBodyUnread) != !c.before {
+		t.Errorf("the upload ended %v", err)
+	}
+	if _, ok := EvsErrorOf(err); ok {
+		t.Errorf("a local failure read as evs's answer: %v", err)
+	}
+	posts, _ := evs.taken()
+	wantPosts := 1
+	if c.before {
+		wantPosts = 0
+	}
+	if len(posts) != wantPosts || (0 < len(posts) && posts[0].status == http.StatusOK) {
+		t.Errorf("%d POSTs", len(posts))
+	}
+	if after := writer.test.clock.waited()[waits:]; len(after) != 0 {
+		t.Errorf("waits %v", after)
+	}
+	t.Logf("a part failing its seal %s: the heap grew %d bytes at most", c.name, growth)
+	if evsTestWorkingSetByteCount <= growth {
+		t.Errorf("the failed upload grew the heap %d bytes", growth)
 	}
 }
 
@@ -418,9 +420,6 @@ func TestEvsMapperPartUploadEndsOnALocalReadFailure(t *testing.T) {
 // (the owner's answer, 2026-12-01), build within R-EVS-14's 4 MiB; a desktop's of 7 MiB grow the heap by less than
 // twice a part and 2 MiB. Once built, no run is left and no part's moves are spilled.
 func TestEvsMapperBuildHoldsTheSignedPartOnly(t *testing.T) {
-	if evsHeapProbeInChild(t) {
-		return
-	}
 	cases := []struct {
 		name string
 		fill int
@@ -430,40 +429,45 @@ func TestEvsMapperBuildHoldsTheSignedPartOnly(t *testing.T) {
 		{name: "a phone's parts of 1 MiB", fill: 1024 * 1024, bound: evsTestWorkingSetByteCount},
 		{name: "a desktop's parts of 7 MiB", fill: 7 * 1024 * 1024, bound: 2*7*1024*1024 + 2*1024*1024},
 	}
+	names := []string{}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			fill := c.fill
-			writer, _, _ := newEvsMapWorkingSetWriter(t)
-			writer.test.client.settings.MapPartFillByteCount = fill
-			// about 14 MiB of moves: more runs of the build's 1 MiB than one merge reads
-			pathCount := 2 * evsMapWorkingSetPartPathCount
-			index := newEvsTestMapIndex(t, writer, pathCount, evsMapWorkingSetNameByteCount)
-			head, err := writer.repo.readHeadAlone(context.Background(), writer.world.refId, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var job *EvsMapJob
-			start := time.Now()
-			growth := evsHeapGrowthWhile(t, func() {
-				job, err = writer.repo.buildMap(context.Background(), writer.world.refId, head, index, 2)
-			})
-			took := time.Since(start)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sizes, _ := evsMapWorkingSetParts(t, writer, job)
-			store := writer.test.client.args.Store
-			if entries, err := store.List(evsMapJobDirectory(writer.world.repoId, writer.world.refId)); err != nil || len(entries) != job.PartCount+1 {
-				t.Errorf("%d files beside %d parts: %v", len(entries), job.PartCount, err)
-			}
-			if spilled, err := blobStoreOf(store).List(blobDirectory); err != nil || len(spilled) != 0 {
-				t.Errorf("%d spilled files once built: %v", len(spilled), err)
-			}
-			t.Logf("%d paths in %d parts of at most %d bytes: the heap grew %d bytes at most, under %d, in %v", pathCount,
-				len(sizes), slices.Max(sizes), growth, c.bound, took)
-			if c.bound <= growth {
-				t.Errorf("building parts of %d bytes grew the heap %d bytes", fill, growth)
-			}
-		})
+		names = append(names, c.name)
+	}
+	name, ran := evsHeapProbeCaseInChild(t, names)
+	if ran {
+		return
+	}
+	c := cases[slices.Index(names, name)]
+	fill := c.fill
+	writer, _, _ := newEvsMapWorkingSetWriter(t)
+	writer.test.client.settings.MapPartFillByteCount = fill
+	// about 14 MiB of moves: more runs of the build's 1 MiB than one merge reads
+	pathCount := 2 * evsMapWorkingSetPartPathCount
+	index := newEvsTestMapIndex(t, writer, pathCount, evsMapWorkingSetNameByteCount)
+	head, err := writer.repo.readHeadAlone(context.Background(), writer.world.refId, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job *EvsMapJob
+	start := time.Now()
+	growth := evsHeapGrowthWhile(t, func() {
+		job, err = writer.repo.buildMap(context.Background(), writer.world.refId, head, index, 2)
+	})
+	took := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes, _ := evsMapWorkingSetParts(t, writer, job)
+	store := writer.test.client.args.Store
+	if entries, err := store.List(evsMapJobDirectory(writer.world.repoId, writer.world.refId)); err != nil || len(entries) != job.PartCount+1 {
+		t.Errorf("%d files beside %d parts: %v", len(entries), job.PartCount, err)
+	}
+	if spilled, err := blobStoreOf(store).List(blobDirectory); err != nil || len(spilled) != 0 {
+		t.Errorf("%d spilled files once built: %v", len(spilled), err)
+	}
+	t.Logf("%d paths in %d parts of at most %d bytes: the heap grew %d bytes at most, under %d, in %v", pathCount,
+		len(sizes), slices.Max(sizes), growth, c.bound, took)
+	if c.bound <= growth {
+		t.Errorf("building parts of %d bytes grew the heap %d bytes", fill, growth)
 	}
 }

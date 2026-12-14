@@ -131,7 +131,7 @@ func NewDirectoryAuthTestNetwork(t testing.TB) *DirectoryAuthTestNetwork {
 		device := net.device(label, Id{})
 		rows.Sidecars = append(rows.Sidecars, &bridge.SidecarRow{
 			SidecarId: device.sidecarId.Bytes(), AdmissionSigners: [][]byte{net.owner.sidecarId.Bytes()}, AdmittedAt: net.n,
-			IdentityPublicKey: device.publicKey(), IdentityAlg: configIdentityAlgEd25519, TagIds: [][]byte{tagId.Bytes()},
+			IdentityKeySha256: testSigningKeyHash(device.publicKey()), IdentityAlg: configIdentityAlgDouble, TagIds: [][]byte{tagId.Bytes()},
 			Sponsor: sponsor.Bytes(),
 		})
 		return device.sidecarId

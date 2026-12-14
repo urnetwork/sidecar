@@ -14,7 +14,11 @@
 //	3  the handshake within HandshakeTimeout, TLS 1.2 or 1.3, X25519MLKEM768 first, dispatched by the signed
 //	   registration's AppMode and never by ALPN's absence (tls_dispatch.go, D-TLS-13)
 //	4  by route: acme-tls/1 to the responder, which answers in the handshake and closes (tls_alpn_responder.go);
-//	   raw to the forward (tls_raw.go); http to the HTTP front (tls_http.go)
+//	   raw to the forward (tls_raw.go); http to the HTTP front (tls_http.go), which signs visitors in under the
+//	   four sign-in audiences, applies the endpoint's route modes (tls_audience.go, tls_edge_login.go), binds a
+//	   consenting visitor's connection at tlsedge where the endpoint's visitors pay (tls_charge_bind.go; owner
+//	   decisions 812, 813) and hands a signed-in visitor to the service as a TlsVisitorToken (tls_visitor_token.go;
+//	   owner decision 811)
 //	5  a connection whose pass opened the target counts toward its grant's reach receipt, its bytes once it ends
 //	   (tls_reach_receipt.go)
 //
@@ -48,6 +52,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -108,7 +113,7 @@ type TlsFrontSettings struct {
 	// behind: 1 h, a reading.
 	ChallengeBackdate time.Duration
 
-	// A members session's life: 12 h (§7.8).
+	// A session's life, whatever its kind: 12 h (§7.8).
 	SessionLifetime time.Duration
 	// A pending edge login's life, its state and its __Host-ur-pre cookie: 10 min, a reading.
 	PreLoginLifetime time.Duration
@@ -133,17 +138,60 @@ type TlsFrontSettings struct {
 	// How long a members-device login waits for its device's statement, its nonce and its __Host-ur-device-pre
 	// cookie: 10 min, a reading, as a pending edge login.
 	DeviceLoginLifetime time.Duration
-	// The most an edge-login statement's Signed takes: 1 KiB, a reading past a TlsEdgeLogin's ~200 B.
+	// The most an edge-login statement's Signed takes: 4 KiB, a reading past a TlsEdgeLogin's ~3.6 KB signed, the
+	// identity key's double signature 3,373 B of it (owner decision 821).
 	EdgeLoginMaxByteCount int
 
 	// Reach receipts one endpoint holds in memory before it writes them all early, never dropping one: 4,096, a
 	// reading.
 	ReachReceiptMaxCount int
 
+	// Bytes per full session or link cookie. This wire width leaves room within 4 KiB for
+	// the name, suffix and attributes. Listeners must agree on it to find the last part.
+	// A different value is invalid.
+	CookiePartByteCount int
 	// A __Host-ur-link cookie's life, capped by its token's expiry: 12 h (QD-134).
 	LinkCookieLifetime time.Duration
-	// The most a link token's Signed takes: 1 KiB, a reading past a TlsLinkToken's ~200 B.
+	// The most a link token's Signed takes: 4 KiB, a reading past a TlsLinkToken's ~3.6 KB signed, the identity key's
+	// double signature 3,373 B of it (owner decision 821).
 	LinkTokenMaxByteCount int
+
+	// The longest a TlsVisitorToken lives, exp less its minting: §13.7's 5 min, and never past its session's end
+	// (owner decision 811).
+	VisitorTokenLifetime time.Duration
+	// The window in which requests of one session, route and charge state reuse one token: §13.7's minute. At most
+	// VisitorTokenLifetime.
+	VisitorTokenReuse time.Duration
+	// Tokens one endpoint keeps for reuse; past it the past windows' go first, then any: 4,096, a reading, as
+	// PendingLoginMaxCount. Non-positive keeps none, and each request mints its own.
+	VisitorTokenCacheMaxCount int
+	// The most invites an invited endpoint's sign-in sends the issuer as ur_invite: 64, the tls block's own bound
+	// (AclTlsBlockSettings.InviteMaxCount, the one default; tls-signin-plan-invite-identity). An endpoint holding more
+	// signs no one in.
+	InviteMaxCount int
+	// The longest charge grant a session keeps from the token response, for the charge binds (tls_charge_bind.go):
+	// 8 KiB, the format's own bound (TlsChargeGrantSettings.MaxByteCount, the one default). A longer one is dropped and
+	// counted, and the session holds none. A session holding one takes its cookie's parts (tls_session.go).
+	ChargeGrantMaxByteCount int
+	// The longest a request waits for its connection's charge bind, and the longest the bind's call to tlsedge runs:
+	// 5 s, the plan's (tls-signin plan section 3), at most MaxCallTimeout. Past it the bind counts as unanswered: under
+	// ask the request passes unbound, under required it answers 503.
+	ChargeBindTimeout time.Duration
+	// Under required, how long a bind another try may change, BALANCE_EMPTY, an Error or no answer, stands before a
+	// request sends another on its connection: 5 s, doubled for each in a row up to 1 min, both readings. A 503 names
+	// what is left as Retry-After. Under ask a session binds a connection once.
+	ChargeBindRetryInterval    time.Duration
+	ChargeBindRetryMaxInterval time.Duration
+	// Under required, the least age of a session the front sends to sign in again for its charge grant: 1 min, a
+	// reading, long enough that a sign-in giving no grant tlsedge binds never loops, and short for a visitor whose
+	// address just moved. A younger session answers 503, or the top-up page where it holds no grant.
+	ChargeSignInMinInterval time.Duration
+	// The same under ask, where a visitor outside the grant's prefix renews it: 10 min, a reading. The site pays
+	// meanwhile, so a visitor whose addresses at the issuer and at the site differ is seldom sent.
+	ChargeRenewMinInterval time.Duration
+	// The longest network name a session keeps from an ID token: 128 bytes, a reading past ValidateNetworkName's 50 for
+	// names an older rule allowed, within the session format's 255. An ID token naming a longer one signs no one in.
+	NetworkNameMaxByteCount int
 
 	// How long a visitor's acceptance of the Community notice is kept: 30 days, a reading.
 	NoticeLifetime time.Duration
@@ -183,10 +231,22 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		JwksRefetchMinInterval:     1 * time.Minute,
 		ReturnPathMaxByteCount:     2 * 1024,
 		DeviceLoginLifetime:        10 * time.Minute,
-		EdgeLoginMaxByteCount:      1024,
+		EdgeLoginMaxByteCount:      4 * 1024,
 		ReachReceiptMaxCount:       4096,
+		CookiePartByteCount:        3840,
 		LinkCookieLifetime:         12 * time.Hour,
-		LinkTokenMaxByteCount:      1024,
+		LinkTokenMaxByteCount:      4 * 1024,
+		VisitorTokenLifetime:       5 * time.Minute,
+		VisitorTokenReuse:          1 * time.Minute,
+		VisitorTokenCacheMaxCount:  4096,
+		InviteMaxCount:             DefaultAclTlsBlockSettings().InviteMaxCount,
+		ChargeGrantMaxByteCount:    DefaultTlsChargeGrantSettings().MaxByteCount,
+		ChargeBindTimeout:          5 * time.Second,
+		ChargeBindRetryInterval:    5 * time.Second,
+		ChargeBindRetryMaxInterval: 1 * time.Minute,
+		ChargeSignInMinInterval:    1 * time.Minute,
+		ChargeRenewMinInterval:     10 * time.Minute,
+		NetworkNameMaxByteCount:    128,
 		NoticeLifetime:             30 * 24 * time.Hour,
 		CertifiedMargin:            1 * time.Hour,
 		LimitsCacheTimeout:         5 * time.Minute,
@@ -201,7 +261,9 @@ func (self *TlsFrontSettings) validate() error {
 		self.RequestHeaderTimeout, self.IdleTimeout, self.ChallengeBackdate, self.SessionLifetime, self.PreLoginLifetime,
 		self.IdTokenMaxLifetime, self.IssuerRequestTimeout, self.JwksLifetime, self.JwksRefetchMinInterval,
 		self.DeviceLoginLifetime, self.LinkCookieLifetime, self.NoticeLifetime, self.LimitsCacheTimeout,
-		self.LimitsRequestTimeout, self.CertifiedMargin,
+		self.LimitsRequestTimeout, self.CertifiedMargin, self.VisitorTokenLifetime, self.VisitorTokenReuse,
+		self.ChargeBindTimeout, self.ChargeBindRetryInterval, self.ChargeBindRetryMaxInterval, self.ChargeSignInMinInterval,
+		self.ChargeRenewMinInterval,
 	}
 	for _, positiveTime := range positiveTimes {
 		if positiveTime <= 0 {
@@ -213,8 +275,19 @@ func (self *TlsFrontSettings) validate() error {
 		return fmt.Errorf("%w: a clock skew is not negative", errInvalidSettings)
 	case self.VisitorShareDivisor < 1, self.MaxHeaderByteCount < 1, self.TargetIdleConnectionCount < 1,
 		self.PendingLoginMaxCount < 1, self.IssuerResponseMaxByteCount < 1, self.ReturnPathMaxByteCount < 1,
-		self.LinkTokenMaxByteCount < 1, self.EdgeLoginMaxByteCount < 1, self.ReachReceiptMaxCount < 1:
+		self.LinkTokenMaxByteCount < 1, self.EdgeLoginMaxByteCount < 1, self.ReachReceiptMaxCount < 1,
+		self.InviteMaxCount < 0, self.ChargeGrantMaxByteCount < 0, self.NetworkNameMaxByteCount < 1:
 		return fmt.Errorf("%w: a tls front count is positive", errInvalidSettings)
+	case self.CookiePartByteCount != DefaultTlsFrontSettings().CookiePartByteCount:
+		return fmt.Errorf("%w: the cookie part width is fixed across listeners", errInvalidSettings)
+	case self.VisitorTokenLifetime < self.VisitorTokenReuse:
+		return fmt.Errorf("%w: a visitor token is reused within its life", errInvalidSettings)
+	case MaxCallTimeout < self.ChargeBindTimeout:
+		return fmt.Errorf("%w: a charge bind is a call within its maximum", errInvalidSettings)
+	case self.ChargeBindRetryMaxInterval < self.ChargeBindRetryInterval:
+		return fmt.Errorf("%w: a charge bind's retries back off from their first interval", errInvalidSettings)
+	case math.MaxUint8 < self.NetworkNameMaxByteCount, math.MaxUint16 < self.ChargeGrantMaxByteCount:
+		return fmt.Errorf("%w: a session holds what its format can", errInvalidSettings)
 	case self.VisitorIpv4PrefixBitCount < 1 || 32 < self.VisitorIpv4PrefixBitCount,
 		self.VisitorIpv6PrefixBitCount < 1 || 128 < self.VisitorIpv6PrefixBitCount:
 		return fmt.Errorf("%w: a visitor prefix fits its family", errInvalidSettings)
@@ -249,6 +322,12 @@ type TlsFrontTarget struct {
 	// policy (TLS-M8-02, §15.5). Set exactly with SystemPublish, and then LocalAddress is empty, since no request
 	// reaches a port, and the visitor's address goes nowhere.
 	Handler http.Handler
+	// A built-in route table, which overrides the config repo's for this endpoint (§13.7's routes row): the seam for a
+	// system publish's fixed routes, an exception to §13.7's config-repo routes (DESIGN-COMPUTE §29.11's share page;
+	// §13.9). Nil reads the endpoint's table from the policy (TlsFrontRulesPolicy). Each prefix is the tls block's
+	// grammar and each mode one it names, or the target is refused. As for any table, a route opens only under a grant
+	// with open_routes, so a system publish's grant must carry it for an optional or public route.
+	Routes []AclTlsRoute
 }
 
 // --proxy-protocol's behavior (§13.10, a reading): a PROXY v2 header on raw, a Forwarded header on http, where the
@@ -279,6 +358,16 @@ func newTlsFrontTarget(target *TlsFrontTarget) (*TlsFrontTarget, error) {
 		copied.ServerNames = append(copied.ServerNames, serverName)
 	}
 	copied.Alpn = slices.Clone(target.Alpn)
+	if target.Routes != nil {
+		copied.Routes = slices.Clone(target.Routes)
+		prefixes := map[string]bool{}
+		for _, route := range copied.Routes {
+			if !aclTlsRoutePrefixWellFormed(route.Prefix) || route.Mode.String() == "" || prefixes[route.Prefix] {
+				return nil, fmt.Errorf("%w: a built-in route", errTlsFrontTarget)
+			}
+			prefixes[route.Prefix] = true
+		}
+	}
 	if copied.AppMode == "" {
 		copied.AppMode = socketListenDefaultTlsAppMode
 	}
@@ -299,6 +388,8 @@ func newTlsFrontTarget(target *TlsFrontTarget) (*TlsFrontTarget, error) {
 		return nil, fmt.Errorf("%w: http serves h2 and http/1.1 alone", errTlsFrontTarget)
 	case copied.AppMode == socketListenTlsAppModeRaw && copied.Forwarded:
 		return nil, fmt.Errorf("%w: a Forwarded header is http's", errTlsFrontTarget)
+	case copied.AppMode == socketListenTlsAppModeRaw && copied.Routes != nil:
+		return nil, fmt.Errorf("%w: routes are http's", errTlsFrontTarget)
 	case slices.Contains(copied.Alpn, tlsAlpnAcme), slices.Contains(copied.Alpn, ""):
 		return nil, fmt.Errorf("%w: an ALPN id", errTlsFrontTarget)
 	case copied.MaxStreams < 1:
@@ -411,14 +502,17 @@ type TlsFrontArgs struct {
 	// This sidecar's network and sidecar, the subject of the endpoint's own grant.
 	NetworkId Id
 	SidecarId Id
-	// This device's own evaluation of its config (NewTlsFrontConfigPolicy).
+	// This device's own evaluation of its config (NewTlsFrontConfigPolicy), and where it is a TlsFrontRulesPolicy each
+	// endpoint's route table and invite list (NewTlsFrontConfigPolicyWithLocal).
 	Policy TlsFrontPolicy
 	// The certificate this device presents for a visitor's server name, on its own key (Sidecar.TlsDeviceCertificate
 	// for the names that cover it).
 	Certificate func(serverName string) (*tls.Certificate, error)
-	// The tls namespace of this network's keychain.ur, which holds the key sessions are sealed under.
+	// The tls namespace of this network's keychain.ur, which holds the root sessions are sealed under and visitor tokens
+	// signed under.
 	Secrets SidecarSecrets
-	// The edge-login issuer, SidecarSettings.AuthUrl: absolute, no trailing slash. Empty refuses every members login.
+	// The edge-login issuer, SidecarSettings.AuthUrl: absolute, no trailing slash. Empty refuses every sign-in, under
+	// members, members-device, accounts and invited alike.
 	IssuerUrl string
 	// What reaches the issuer. Nil takes a client of its own.
 	IssuerClient *http.Client
@@ -470,8 +564,10 @@ type TlsFront struct {
 	visitors  *tlsFrontVisitors
 	audience  *tlsAudienceCheck
 	sessions  *tlsSessionSealer
+	tokens    *tlsVisitorTokens
 	login     *tlsEdgeLogin
 	device    *tlsMembersDevice
+	charges   *tlsChargeBinds
 	reach     *tlsReachReceipts
 	http      *tlsHttpFront
 	// a visitor's dial failed, so the probe runs early
@@ -511,6 +607,10 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 	if err != nil {
 		return nil, err
 	}
+	tokens, err := newTlsVisitorTokens(args.Secrets, settings)
+	if err != nil {
+		return nil, err
+	}
 	dialTarget := args.DialTarget
 	if dialTarget == nil {
 		localAddress := target.LocalAddress
@@ -538,6 +638,7 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 	})
 	if err != nil {
 		cancel()
+		tokens.close()
 		return nil, err
 	}
 	self := &TlsFront{
@@ -558,6 +659,7 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 		log:         log,
 		updateWake:  make(chan struct{}, 1),
 		sessions:    sessions,
+		tokens:      tokens,
 		reach:       reach,
 		probeWake:   make(chan struct{}, 1),
 		probeDone:   make(chan struct{}),
@@ -573,6 +675,7 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 	self.audience = &tlsAudienceCheck{front: self}
 	self.login = newTlsEdgeLogin(self, args.IssuerUrl, args.IssuerClient)
 	self.device = newTlsMembersDevice(self)
+	self.charges = &tlsChargeBinds{front: self}
 	self.http = newTlsHttpFront(self, args.Limits)
 	go self.run()
 	go self.runProbe()
@@ -814,6 +917,7 @@ func (self *TlsFront) Close() error {
 		conn.reset(protocol.StreamResetCode_RST_CANCELLED)
 	}
 	self.reach.close()
+	self.tokens.close()
 	return err
 }
 
@@ -1041,6 +1145,8 @@ type TlsFrontConn struct {
 	requestSeen atomic.Bool
 	// the grant the first target connection opened under, which the connection's reach counts toward
 	reachGrant atomic.Pointer[TlsPublishGrant]
+	// who pays for the connection's bytes, and its latest charge bind (tls_charge_bind.go)
+	charge tlsChargeConn
 
 	transportOnce sync.Once
 	transport     *http.Transport

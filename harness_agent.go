@@ -4,8 +4,9 @@
 // writes *HarnessAgent, a pointer to an interface, whose intended reading is the interface itself). An agent is one
 // run: NewAgent registers it (§20.5), opens its run (a RunStore run of ur-harness, harness_run.go), makes its workspace
 // in the local profile, picks its tools within the tool budget (harness_tool_set.go), and journals Pi's versioned
-// system message, the recURd skill first (R-SKILL-1, R-HARN-7), then the spec's instructions, then each tool's
-// schema. The cache salt line §6.6 puts first in a remote call's system text is the remote path's, INFER's, to put.
+// system message: the run's cache salt as its first line (§6.6, infer_cache_salt.go), then the recURd skill, before any
+// other instruction (R-SKILL-1, R-HARN-7), then the spec's instructions, then each tool's schema. A run that continues
+// or forks another keeps that run's salt; any other draws its own.
 //
 //   - Prompt starts a run of turns and returns once it is accepted, refused while the agent runs (use Steer or
 //     FollowUp); WaitForIdle waits for the run to settle.
@@ -24,8 +25,10 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -101,20 +104,24 @@ type HarnessAgent interface {
 type harnessContextNode struct {
 	entry  *HarnessPiEntry
 	tokens int64
+	// The node predates the salt patch of a reopened run.
+	needsCacheSaltPatch bool
 }
 
 // One agent.
 type harnessAgent struct {
-	harness     *Harness
-	id          Id
-	name        string
-	spec        *HarnessAgentSpec
-	profile     HarnessProfile
-	run         *HarnessRun
-	workspace   *harnessWorkspace
-	toolSet     *harnessToolSet
-	subscribers *harnessSubscribers
-	maxTurns    int
+	harness      *Harness
+	id           Id
+	statusCardId Id
+	name         string
+	spec         *HarnessAgentSpec
+	profile      HarnessProfile
+	run          *HarnessRun
+	workspace    *harnessWorkspace
+	toolSet      *harnessToolSet
+	subscribers  *harnessSubscribers
+	workEvents   harnessWorkEvents
+	maxTurns     int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -126,6 +133,7 @@ type harnessAgent struct {
 	pendingChangedBy string
 	running          bool
 	closed           bool
+	closeWorkDone    chan struct{}
 	idle             chan struct{}
 	cancelRun        context.CancelFunc
 	steering         []*harnessQueued
@@ -133,15 +141,23 @@ type harnessAgent struct {
 	// the session tree: the system node in force, and the leaf the next node hangs from
 	systemNodeId string
 	leafNodeId   string
+	// The salted skill to record on summaries that branch before a reopened run's patch.
+	reopenedSaltedSkill string
 	// the context the next request carries, for compaction: the nodes after the system message, oldest first
 	contextNodes []*harnessContextNode
 	// an item the loop paused before, when the app left the foreground
 	paused *harnessPause
-	// what the run's calls were charged, in nano-USD
-	chargeNanoUsd uint64
+	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
+	workPlanReminder agentWorkPlanReminder
+	// The run's aggregate usage and the meter's elapsed-time clock.
+	meter harnessMeterAccounting
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	depth  int
+	// The entry agent owns the observed working clock of its tree.
+	workActivity agentWorkActivity
+	// The final numbers kept by a closing agent while its last private views drain.
+	closedWorkProgress *agentWorkTerminal
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
@@ -173,6 +189,9 @@ type HarnessContinuation struct {
 	// The continued run's model where the new run takes another: its first model_change names it as the one it
 	// replaced (§24.7, CTXH-M11-05). Empty where the model is the same.
 	PreviousModel string
+	// The cache salt's line the continued run's system text starts with, which the new run keeps (§6.6). Empty where the
+	// text taken over starts with none: the new run draws its own.
+	CacheSaltLine string
 }
 
 // Starts an agent's run on a context the journal rebuilt (CTXH's continue and fork): its first node hangs from the
@@ -217,6 +236,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if spec == nil || spec.Model == "" {
 		return nil, fmt.Errorf("%w: no model", ErrHarnessSpecInvalid)
 	}
+	// Own the initial tool ceiling before startup callbacks.
+	toolCeiling := slices.Clone(spec.Tools)
 	profile := spec.Profile
 	if profile == "" {
 		profile = HarnessProfileLocal
@@ -249,7 +270,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, spec.Tools, skillText,
+	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
@@ -282,24 +303,26 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		maxTurns = self.settings.MaxTurnCount
 	}
 	specCopy := *spec
+	specCopy.Tools = toolCeiling
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
-		harness:     self,
-		id:          agentId,
-		name:        name,
-		spec:        &specCopy,
-		profile:     profile,
-		run:         run,
-		workspace:   workspace,
-		toolSet:     toolSet,
-		subscribers: newHarnessSubscribers(self.settings, self.log),
-		maxTurns:    maxTurns,
-		lifeCtx:     lifeCtx,
-		lifeCancel:  lifeCancel,
-		model:       resolution.Name,
-		idle:        make(chan struct{}),
-		parent:      start.parent,
-		depth:       max(start.depth, 1),
+		harness:      self,
+		id:           agentId,
+		statusCardId: registration.statusCardId,
+		name:         name,
+		spec:         &specCopy,
+		profile:      profile,
+		run:          run,
+		workspace:    workspace,
+		toolSet:      toolSet,
+		subscribers:  newHarnessSubscribers(self.settings, self.log),
+		maxTurns:     maxTurns,
+		lifeCtx:      lifeCtx,
+		lifeCancel:   lifeCancel,
+		model:        resolution.Name,
+		idle:         make(chan struct{}),
+		parent:       start.parent,
+		depth:        max(start.depth, 1),
 	}
 	close(agent.idle)
 	if err := agent.journalStart(ctx, skillText, resolution, continuation, start.link); err != nil {
@@ -319,11 +342,16 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	return agent, nil
 }
 
-// Journals the agent's first nodes: Pi's versioned system message (the skill, the instructions, each tool's schema) and
-// the run's first model_change, a root, or for a continuation hanging from the continued run's node, or for a launched
-// child hanging from its root link back to the parent (§24.4).
+// Journals the agent's first nodes: Pi's versioned system message (the run's cache salt as its first line, the skill,
+// the instructions, each tool's schema) and the run's first model_change, a root, or for a continuation hanging from the
+// continued run's node, or for a launched child hanging from its root link back to the parent (§24.4).
 func (self *harnessAgent) journalStart(ctx context.Context, skillText string, resolution *InferCatalogResolution, continuation *HarnessContinuation, link *HarnessPiLink) error {
-	sections := []*HarnessPiSection{{Name: "skill", Text: skillText}}
+	saltLine, err := harnessCacheSaltLine(continuation)
+	if err != nil {
+		return err
+	}
+	// the skill's section renders first, so the salt is the system text's first line
+	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: inferCacheSaltText(saltLine, skillText)}}
 	// the skills the agent's tools come with, after recURd's (§28.4's support)
 	for _, skill := range self.toolSet.skills {
 		sections = append(sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
@@ -424,13 +452,45 @@ func harnessSystemPatches(ctx context.Context, now time.Time, parentId string, c
 	return append(first, rest...), nil
 }
 
+// The cache salt's line of a run that starts on continuation, nil for none: the continued run's where it has one, else a
+// fresh one.
+func harnessCacheSaltLine(continuation *HarnessContinuation) (string, error) {
+	if continuation != nil {
+		if line, rest := InferCacheSaltCut(continuation.CacheSaltLine); line != "" && rest == "" {
+			return line, nil
+		}
+	}
+	return NewInferCacheSalt(nil)
+}
+
+// Reads the lead section from a system message that sets it.
+func harnessSystemSkillText(message *HarnessPiMessage) (string, bool) {
+	sections := map[string]string{}
+	if raw := message.Field("sections"); raw == nil || json.Unmarshal(raw, &sections) != nil {
+		return "", false
+	}
+	text, ok := sections[sessionHarnessSectionFirst]
+	return text, ok
+}
+
 // The tokens an entry's context takes, estimated as Pi does.
 func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
+	var meterBytes int
+	if message := entry.Message(); message != nil && (message.Field(harnessResponseUsageMember) != nil ||
+		message.Field(harnessTurnMeterMember) != nil) {
+		entry = entry.Clone()
+		if meter := message.TurnMeter(); meter != nil {
+			meterBytes = 1 + len(meter.Text())
+		}
+		message.object.remove(harnessResponseUsageMember)
+		message.object.remove(harnessTurnMeterMember)
+		entry.object.set("message", message)
+	}
 	encoded, err := entry.Json()
 	if err != nil {
 		return 0
 	}
-	return harnessEstimateTokens(self.harness.settings, len(encoded))
+	return harnessEstimateTokens(self.harness.settings, len(encoded)+meterBytes)
 }
 
 // Journals entry as the run's next node, hanging from the leaf (its parent set at its build), and makes it the leaf.
@@ -515,6 +575,12 @@ func (self *harnessAgent) isClosed() bool {
 
 // Emits event as the agent's.
 func (self *harnessAgent) emit(event *HarnessEvent) {
+	if event.Type == HarnessEventQueueUpdate {
+		self.stateLock.Lock()
+		self.workEntryAgent().workActivity.setQueued(self.id, len(self.steering)+len(self.followUps) != 0)
+		self.stateLock.Unlock()
+		self.workActivityChanged()
+	}
 	if err := self.harness.Emit(self.id, event); err != nil {
 		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
 	}
@@ -584,6 +650,11 @@ func (self *harnessAgent) Running() bool {
 func (self *harnessAgent) startRun() (context.Context, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.startRunWithLock()
+}
+
+// Marks the agent running with stateLock held, so Resume can claim its pause in the same operation.
+func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	switch {
 	case self.closed:
 		return nil, ErrHarnessAgentClosed
@@ -591,22 +662,26 @@ func (self *harnessAgent) startRun() (context.Context, error) {
 		return nil, ErrHarnessAgentRunning
 	}
 	self.running = true
+	self.workEntryAgent().workActivity.setRunning(self.id, true)
 	self.idle = make(chan struct{})
 	runCtx, cancel := context.WithCancel(self.lifeCtx)
 	self.cancelRun = cancel
-	return runCtx, nil
+	return self.workContext(runCtx), nil
 }
 
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	if self.cancelRun != nil {
 		self.cancelRun()
 		self.cancelRun = nil
 	}
 	self.running = false
+	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	close(self.idle)
+	self.stateLock.Unlock()
+	self.refreshEntryWorkProgress()
+	self.workActivityChanged()
 }
 
 // Queues text for after the current turn, as the person's.
@@ -785,21 +860,23 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 		return err
 	}
 	defer self.endRun()
+	self.workActivityChanged()
 	return self.compact(runCtx, HarnessCompactionManual, instructions)
 }
 
 // Ends the run for good: its loop stops and its workspace is removed. The card stays (§20.7).
 func (self *harnessAgent) Close() {
-	first := func() bool {
+	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed {
-			return false
+			return nil
 		}
 		self.closed = true
-		return true
+		self.closeWorkDone = make(chan struct{})
+		return self.closeWorkDone
 	}()
-	if !first {
+	if done == nil {
 		return
 	}
 	self.lifeCancel()
@@ -809,6 +886,14 @@ func (self *harnessAgent) Close() {
 		return self.idle
 	}()
 	<-idle
+	self.freezeWorkProgress("", true)
+	self.stateLock.Lock()
+	self.closedWorkProgress = self.workEntryAgent().workActivity.forget(self.id)
+	self.stateLock.Unlock()
+	self.refreshEntryWorkProgress()
+	self.workEvents.wait()
+	close(done)
+	self.releaseWorkStatus()
 	if err := self.workspace.Remove(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
@@ -826,6 +911,22 @@ func (self *harnessAgent) Close() {
 	self.harness.openRunClosed(self)
 }
 
+// Keeps the Harness's global views alive if this agent is already closing.
+func (self *harnessAgent) waitWorkClosed() {
+	self.stateLock.Lock()
+	done := self.closeWorkDone
+	self.stateLock.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	default:
+		testHookBarrier("harness.shutdown.waiting_agent", self.id.String())
+		<-done
+	}
+}
+
 // What a run was started on, and where it came from.
 type harnessInput struct {
 	text   string
@@ -833,8 +934,9 @@ type harnessInput struct {
 	origin *HarnessOrigin
 }
 
-// An item boundary the loop stopped at when the app left the foreground: the tool calls its turn had left.
+// A prompt paused before a model call or with part of an admitted turn's tool batch left.
 type harnessPause struct {
+	turnCount int
 	message   *HarnessPiMessage
 	remaining []*HarnessPiToolCall
 	results   []*HarnessPiMessage

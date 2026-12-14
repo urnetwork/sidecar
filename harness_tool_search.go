@@ -17,6 +17,10 @@
 //	          leave it as it was
 //	secrets   a hit holding the network's credentials is a stub, and the envelope's matcher refuses any result past
 //	          that (I-7)
+//	sign-in   a hit that shows sign-in mail is withheld as mail_list withholds a listing, its snippet the stand-in and
+//	          its code and links masked, unless the person's sign_in_mail, which the network reads
+//	          (Sidecar.SignInMail), is allow, whatever the run's model (search_tools.go's sign-in row; QD-1617, QD-1630);
+//	          a network that reads no switch withholds
 //
 // Searching is no outward action, even in a tainted run (§7.8): its query goes to this network's index. search_agents
 // and search_status are MCP's and `ur search`'s; the Harness's agents find each other through agent_find (§20).
@@ -68,6 +72,19 @@ type harnessSearchTools interface {
 }
 
 var _ harnessSearchTools = (*SearchTools)(nil)
+
+// A network that reads the person's sign_in_mail switch (§16.4's models key): the Sidecar's. A search on a network
+// without it withholds sign-in mail.
+type harnessSignInMailNetwork interface {
+	SignInMail(ctx context.Context) HarnessSignInMail
+}
+
+var _ harnessSignInMailNetwork = (*harnessSidecarNetwork)(nil)
+
+// The Sidecar's switch.
+func (self *harnessSidecarNetwork) SignInMail(ctx context.Context) HarnessSignInMail {
+	return self.sidecar.SignInMail(ctx)
+}
 
 // The tool's refusals, each constant, MCP's meaning.
 var (
@@ -204,7 +221,7 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 }
 
 // The environment one call searches in: the run's session, its taint through the result, MCP's markers, the network's
-// credentials as the matcher, and the guard on every hit.
+// credentials as the matcher, the guard on every hit, and the person's sign_in_mail switch as the network reads it.
 func harnessSearchEnv(ctx context.Context, call *HarnessCall, network harnessDesignNetwork, result *harnessDesignResult, matches func(text []byte) bool) *SearchToolEnv {
 	return &SearchToolEnv{
 		Session: harnessSearchSession(call),
@@ -213,6 +230,12 @@ func harnessSearchEnv(ctx context.Context, call *HarnessCall, network harnessDes
 		Secret:  matches,
 		Admit: func(repoId Id, path string) bool {
 			return harnessGuardAdmits(harnessEvsTarget(ctx, network, repoId, harnessRepoSearch, path))
+		},
+		SignInMail: func(ctx context.Context) HarnessSignInMail {
+			if reader, ok := network.(harnessSignInMailNetwork); ok {
+				return reader.SignInMail(ctx)
+			}
+			return HarnessSignInMailWithhold
 		},
 	}
 }

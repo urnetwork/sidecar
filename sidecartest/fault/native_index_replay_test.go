@@ -122,28 +122,30 @@ func TestFi22NativeReplayRejectsInvalidEvidence(t *testing.T) {
 		},
 	}
 	for _, row := range cases {
-		t.Run(row.name, func(t *testing.T) {
-			ctx := t.Context()
+		// each row on a net of its own, closed and its context ended before the next row starts
+		func() {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			net := sidecartest.NewNet(ctx, nil)
 			defer net.Close()
 			schedule := row.build(net)
 			schedule.Id = "native FI-22 " + row.name
 			record := SearchRecordOf(net)
 			if len(record.indexes) != 1 {
-				t.Fatalf("expected one registered native source, found %d", len(record.indexes))
+				t.Fatalf("%s: expected one registered native source, found %d", row.name, len(record.indexes))
 			}
 			native, ok := record.indexes[0].(*nativeIndexReplay)
 			if !ok {
-				t.Fatal("the registered source is not the native replay")
+				t.Fatalf("%s: the registered source is not the native replay", row.name)
 			}
 			mutation := &nativeReplayMutation{nativeIndexReplay: native, kind: row.kind, change: row.change}
 			record.indexes[0] = mutation
 			result := Run(ctx, schedule, net)
 			if !mutation.applied || len(result.Violations) != 1 || result.Violations[0].Invariant != "FI-22" ||
 				!strings.Contains(result.Violations[0].Err.Error(), row.want) {
-				t.Fatalf("FI-22 did not reject the changed native evidence: %s", result)
+				t.Errorf("%s: FI-22 did not reject the changed native evidence: %s", row.name, result)
 			}
-		})
+		}()
 	}
 }
 

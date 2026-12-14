@@ -30,7 +30,18 @@ var testListenersFields = map[protoreflect.Name][]string{
 		"6 entries repeated ListenersEntry",
 	},
 	"ListenersRequest": {"1 device_scope bytes", "2 include_own_view bool"},
-	"ListenersResult":  {"1 file bytes", "2 own_view_entries repeated ListenersEntry"},
+	"ListenersResult": {
+		"1 file bytes", "2 own_view_entries repeated ListenersEntry", "3 asker_view ListenersAskerView",
+	},
+	// §26.8's asker_view, {overlay_address, derivation_i, private_name, badges}, numbered in the order written
+	// (storage-plan-wire-numbers, QD-1580)
+	"ListenersAskerBadge": {
+		"1 kind ListenersAskerBadgeKind", "2 admits ListenersAskerAdmits", "3 grant_id bytes", "4 fix ListenersAskerFix",
+	},
+	"ListenersAskerView": {
+		"1 overlay_address string", "2 derivation_i uint32", "3 private_name string",
+		"4 badges repeated ListenersAskerBadge",
+	},
 }
 
 // Each enum's values in declaration order, zero unspecified.
@@ -55,6 +66,21 @@ var testListenersValues = map[protoreflect.Name][]string{
 		"0 LISTENERS_OWN_VIEW_UNSPECIFIED", "1 LISTENERS_OWN_VIEW_LOOPBACK", "2 LISTENERS_OWN_VIEW_ONE_ADDRESS",
 		"3 LISTENERS_OWN_VIEW_IPV6_ONLY", "4 LISTENERS_OWN_VIEW_DAEMON", "5 LISTENERS_OWN_VIEW_HIDDEN",
 		"6 LISTENERS_OWN_VIEW_CONTAINER",
+	},
+	// §26.7's words for an asker outside the host's store
+	"ListenersAskerBadgeKind": {
+		"0 LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED", "1 LISTENERS_ASKER_BADGE_KIND_REACHABLE",
+		"2 LISTENERS_ASKER_BADGE_KIND_BLOCKED", "3 LISTENERS_ASKER_BADGE_KIND_SHARED_PORT",
+		"4 LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS",
+	},
+	"ListenersAskerAdmits": {
+		"0 LISTENERS_ASKER_ADMITS_UNSPECIFIED", "1 LISTENERS_ASKER_ADMITS_NO_POLICY",
+		"2 LISTENERS_ASKER_ADMITS_LISTENERS_RULE", "3 LISTENERS_ASKER_ADMITS_RULE", "4 LISTENERS_ASKER_ADMITS_AUDIENCE",
+		"5 LISTENERS_ASKER_ADMITS_SOCKET_RULE",
+	},
+	"ListenersAskerFix": {
+		"0 LISTENERS_ASKER_FIX_UNSPECIFIED", "1 LISTENERS_ASKER_FIX_NO_LISTENERS_RULE", "2 LISTENERS_ASKER_FIX_NARROWED",
+		"3 LISTENERS_ASKER_FIX_NETWORK_ACK", "4 LISTENERS_ASKER_FIX_UNEVALUATED",
 	},
 }
 
@@ -182,6 +208,13 @@ func TestListenersMessagesRoundTrip(t *testing.T) {
 		&ListenersFile{V: 1, Sidecar: sidecarId, Updated: 1763906700000, Withheld: ListenersWithheld_LISTENERS_WITHHELD_NETWORK_ACK},
 		&ListenersRequest{DeviceScope: sidecarId, IncludeOwnView: true},
 		&ListenersResult{File: []byte(`{"v":1}`), OwnViewEntries: []*ListenersEntry{own}},
+		&ListenersResult{File: []byte(`{"v":1}`), AskerView: &ListenersAskerView{
+			OverlayAddress: "100.65.12.34", DerivationI: 2, PrivateName: "laptop.ravenwood.ur.network",
+			Badges: []*ListenersAskerBadge{
+				{Kind: ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_REACHABLE, Admits: ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_RULE, GrantId: sidecarId},
+				{Kind: ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_BLOCKED, Fix: ListenersAskerFix_LISTENERS_ASKER_FIX_NARROWED},
+			},
+		}},
 	}
 	for _, message := range messages {
 		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)

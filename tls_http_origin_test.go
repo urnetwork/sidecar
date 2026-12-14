@@ -74,7 +74,7 @@ func TestTlsHttpSessionViewRows(t *testing.T) {
 			request.Header.Set(name, value)
 		}
 		request.Header.Add("Cookie", tlsSessionCookieName+"=s; "+tlsLinkCookieName+"=l; "+tlsPreLoginCookieName+"=p; "+tlsNoticeCookieName+"=1")
-		view := newTlsHttpSessionView(request, tlsFrontTestServerName)
+		view := newTlsHttpSessionView(request, tlsFrontTestServerName, DefaultTlsFrontSettings())
 		if view.counts != c.wantCounts || view.navigation != c.wantNavigation || view.sameOrigin != c.wantSameOrigin {
 			t.Errorf("%s: counts %t, navigation %t, same-origin %t", c.name, view.counts, view.navigation, view.sameOrigin)
 		}

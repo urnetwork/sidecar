@@ -107,6 +107,10 @@ var iosExtensionLegSeams = []*closureSeam{
 		name:   "evs_read_erased.go",
 		reason: "init sets evs_reconstruct.go's newEvsErasureJudge (QD-1145): the legs read no erasure ref, so there a key gone from its slot alarms tamper as it did before, and the forwarding role links no ERASE reader",
 	},
+	{
+		name:   "evs_read_offline.go",
+		reason: "init sets evs_read.go's evsReadCache and evsReadOffline (D-EVS-76): the legs reach no store another device holds, so there a read caches nothing and a holder's EVS_HOLDER_OFFLINE reaches its caller as it came, and the forwarding role links no cache",
+	},
 }
 
 // The list's header, which a rewrite writes above its sorted names.

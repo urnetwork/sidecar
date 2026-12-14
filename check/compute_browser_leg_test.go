@@ -1,10 +1,10 @@
 //go:build sidecar_check
 
-// DESIGN-COMPUTE §15.4's and §1.2's browser legs (CSURF-M11-02), as CO-48 leaves them until DESIGN.md's fold: compute
-// stays off the sidecar_http leg, the page Worker as DESIGN.md builds it today (§18.8: "the page Worker gets no
-// compute"), and off sdk.wasm, the sdk's js build, whose Sidecar links no sidecar core. ur.io's page Worker moves to a
-// leg of its own that links the Harness (CO-48, HARN-M13-01), whose rule HARN-M13-01 adds here; the key origin's page
-// CSP gains compute's host with ur.io's Harness (HARN-M13-04), so nothing here holds the CSP free of it. Whether `ur
+// DESIGN-COMPUTE §15.4's and §1.2's browser legs (CSURF-M11-02), as CO-48 and DESIGN.md's fold of it leave them: compute
+// stays off the sidecar_http leg, which the extension's Worker keeps (§18.10), and off sdk.wasm, the sdk's js build,
+// whose Sidecar links no sidecar core. ur.io's page Worker moves to a leg of its own, sidecar_page, that links the
+// compute families as the apps' leg does (CO-48, HARN-M13-01; owner decision 794); the key origin's page CSP gains
+// compute's host with ur.io's Harness (HARN-M13-04), so nothing here holds the CSP free of it. Whether `ur
 // native-host` relays compute to the extension was compute-plan-native-host-compute, answered no (QD-1253): it relays
 // none, and nothing is built for it.
 //
@@ -13,6 +13,9 @@
 //     every leg that reads the vault needs (computeBrowserLegRecordFiles).
 //   - sdk.wasm's leg, GOOS=js with no tag as sdk/js's Makefile builds it, compiles no file of the sdk's root package
 //     that declares §15.3's surface: one of its types, a method of one, or one of Sidecar's compute accessors.
+//   - The sidecar_page leg compiles every root file of a compute family that the apps' js leg, GOOS=js with no tag,
+//     compiles, but for one it leaves out by name (checkSettings.sidecarPageExcludedComputeFiles): no compute file's
+//     constraint changes for the page leg, so none carries !sidecar_page (TestComputeOnThePageLeg).
 
 package check
 
@@ -65,6 +68,15 @@ func isComputeRootFileName(name string) bool {
 // sdk surface.
 func (self *repository) computeBrowserLegFindings(t testing.TB) []string {
 	t.Helper()
+	findings := self.sidecarHttpComputeFindings(t)
+	findings = append(findings, self.sdkWasmComputeFindings()...)
+	slices.Sort(findings)
+	return findings
+}
+
+// The sidecar_http leg compiling a root compute file, but for the session format's.
+func (self *repository) sidecarHttpComputeFindings(t testing.TB) []string {
+	t.Helper()
 	findings := []string{}
 	for _, leg := range self.legs {
 		if !leg.hasTag(sidecarHttpTag) {
@@ -76,13 +88,63 @@ func (self *repository) computeBrowserLegFindings(t testing.TB) []string {
 			}
 			for _, goFile := range slices.Concat(listed.GoFiles, listed.CgoFiles) {
 				if isComputeRootFileName(goFile) && !slices.Contains(computeBrowserLegRecordFiles, goFile) {
-					findings = append(findings, findingf("%s compiles %s, a compute family's, which must carry !%s: the page Worker gets no compute (DESIGN-COMPUTE §15.4, §1.2)",
+					findings = append(findings, findingf("%s compiles %s, a compute family's, which must carry !%s: the extension's Worker gets no compute (DESIGN-COMPUTE §15.4, §1.2)",
 						leg.name, goFile, sidecarHttpTag))
 				}
 			}
 		}
 	}
-	findings = append(findings, self.sdkWasmComputeFindings()...)
+	return findings
+}
+
+// The page leg's compute findings (DESIGN-COMPUTE §7.5; owner decision 794): a root file of a compute family that the
+// apps' js leg compiles and the sidecar_page leg does not, unless the settings leave it out by name, and, as on the
+// browser row, a compute file on the sidecar_http leg. The apps' js leg is GOOS=js with no tag, so a compute file off
+// the page leg is one whose constraint names sidecar_page, which no compute file's may.
+func (self *repository) pageLegComputeFindings(t testing.TB) []string {
+	t.Helper()
+	findings := self.sidecarHttpComputeFindings(t)
+	appsJsContext := build.Default
+	appsJsContext.GOOS = sdkWasmGoos
+	appsJsContext.GOARCH = sdkWasmGoarch
+	appsJsContext.BuildTags = nil
+	appsJsContext.CgoEnabled = false
+	entries, err := os.ReadDir(self.moduleDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leg := range self.legs {
+		if !leg.hasTag(sidecarPageTag) {
+			continue
+		}
+		compiled := map[string]bool{}
+		for _, listed := range self.closure(t, leg) {
+			if listed.ImportPath != self.modulePath {
+				continue
+			}
+			for _, goFile := range slices.Concat(listed.GoFiles, listed.CgoFiles) {
+				compiled[goFile] = true
+			}
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || !isComputeRootFileName(name) {
+				continue
+			}
+			if _, excluded := self.settings.sidecarPageExcludedComputeFiles[name]; compiled[name] || excluded {
+				continue
+			}
+			onAppsJs, err := appsJsContext.MatchFile(self.moduleDirectory, name)
+			if err != nil {
+				findings = append(findings, findingf("matching %s on the apps' js leg: %v", name, err))
+				continue
+			}
+			if onAppsJs {
+				findings = append(findings, findingf("%s does not compile %s, a compute family's that the apps' js leg compiles: the page leg links the compute families as the apps' leg does, so no compute file carries !%s (DESIGN-COMPUTE §7.5; owner decision 794)",
+					leg.name, name, sidecarPageTag))
+			}
+		}
+	}
 	slices.Sort(findings)
 	return findings
 }
@@ -163,6 +225,39 @@ func computeSdkSurfaceDeclared(syntax *ast.File) string {
 		}
 	}
 	return ""
+}
+
+// The page leg over this checkout: every compute family file the apps' js leg compiles is on it, and none is on the
+// sidecar_http leg.
+func TestComputeOnThePageLeg(t *testing.T) {
+	repository := openThisCheckout(t)
+	failFindings(t, "compute page leg", repository.pageLegComputeFindings(t))
+}
+
+// A compute file whose constraint takes it off the page leg is found there, whether it names the tag alone or beside
+// another; a !js one, one the settings leave out by name and one of no compute family are not.
+func TestComputeOnThePageLegFailsOnAComputeFileOffTheLeg(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarPageLegName)
+	fixture.settings.sidecarPageExcludedComputeFiles = map[string]string{"infer_planted_excluded.go": "a planted exclusion"}
+	fixture.write("harness_planted.go", "//go:build !ios_extension && !sidecar_http && !sidecar_page\n\npackage sidecar\n")
+	fixture.write("websearch_planted.go", "//go:build !sidecar_page\n\npackage sidecar\n")
+	fixture.write("fetch_planted.go", "//go:build !ios_extension && !sidecar_http && !js\n\npackage sidecar\n")
+	fixture.write("infer_planted_excluded.go", "//go:build !ios_extension && !sidecar_http && !sidecar_page\n\npackage sidecar\n")
+	fixture.write("record_planted.go", "//go:build !sidecar_page\n\npackage sidecar\n")
+	wantFindings(t, fixture.open().pageLegComputeFindings(t),
+		"sidecar_page js/wasm does not compile harness_planted.go, a compute family's that the apps' js leg compiles",
+		"sidecar_page js/wasm does not compile websearch_planted.go, a compute family's that the apps' js leg compiles")
+}
+
+// One the page leg compiles but that also links into the sidecar_http leg is found there.
+func TestComputeOnThePageLegFailsOnAComputeFileOnTheHttpLeg(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarHttpLegName, sidecarPageLegName)
+	fixture.write("harness_planted.go", "//go:build !ios_extension\n\npackage sidecar\n")
+	fixture.write("infer_planted.go", "//go:build !ios_extension && !sidecar_http\n\npackage sidecar\n")
+	wantFindings(t, fixture.open().pageLegComputeFindings(t),
+		"sidecar_http js/wasm compiles harness_planted.go, a compute family's, which must carry !sidecar_http")
 }
 
 // The browser legs over this checkout and its sibling sdk.

@@ -85,6 +85,10 @@ const (
 	// decided by a repo's prefix rules (DESIGN-DETAILS 16.2.7): a write they allow or leave outside, or
 	// EVS_PREFIX_RULE's refusal, which AclPrefixWriteDecision details
 	AclReasonPrefixRule
+	// allowed by a server gate on membership alone: the network keeps its log in a local store, Community's (D-ACL-26,
+	// owner decision 816), so the gate reads no rows of it and the network's own devices and its store's holder
+	// enforce its signed policy (§8.10's Community paragraph); every check that is no policy has run before it
+	AclReasonLocalStore
 )
 
 // A short name for logs and refusals.
@@ -136,6 +140,8 @@ func (self AclReason) String() string {
 		return "no_state"
 	case AclReasonPrefixRule:
 		return "prefix_rule"
+	case AclReasonLocalStore:
+		return "local_store"
 	}
 	return "unknown"
 }
@@ -424,9 +430,10 @@ func (self *AclState) nextSubjectRule(source *aclResolved, destination *aclResol
 }
 
 // reach(a, b) for §8.10's contract rule: an active dial grant from a to b, a socket dial expanding to the
-// subjects that listen on it, or a route grant whose via subjects name b: its via, or with none the
-// advertisers of the approved routes that name it (QD-764). Ports are not read: the contract gate is who
-// talks to whom, and the endpoints check ports.
+// subjects that listen on it, a route grant whose via subjects name b: its via, or with none the
+// advertisers of the approved routes that name it (QD-764), or a listener grant whose selector names b
+// (DESIGN-COMPUTE §26.7; acl_compute_listeners.go). Ports are not read: the contract gate is who talks to whom, and
+// the endpoints check ports, b's hook a listener grant's against its listed set.
 func (self *AclState) Reach(source AclSubject, destination AclSubject, now time.Time) AclDecision {
 	nowMs := now.UnixMilli()
 	sourceResolved := self.resolve(&source, nowMs)
@@ -438,6 +445,9 @@ func (self *AclState) Reach(source AclSubject, destination AclSubject, now time.
 		return aclDeny(destinationResolved.deny)
 	}
 	if rule := self.findSubjectRule(&sourceResolved, &destinationResolved, nowMs, aclReachActions, nil, true); rule != nil {
+		return aclAllowRule(rule)
+	}
+	if rule := self.listenerRuleReaching(&sourceResolved, &destinationResolved, nowMs); rule != nil {
 		return aclAllowRule(rule)
 	}
 	return aclDeny(AclReasonNoGrant)

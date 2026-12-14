@@ -226,19 +226,24 @@ type EvsWriteGuardWrite struct {
 	CreateOnly bool
 	// the agents client's grant, nil for every other write
 	inboxMessage *evsInboxMessageGrant
+	// The index or LFS writer selected by the file planner. Its reserved-ref and path checks still run.
+	reservedSystem bool
 }
 
 // A guard every plan passes beside the inbox refusal, which always runs (EvsClient.SetWriteGuard).
 type EvsWriteGuard func(ctx context.Context, check *EvsWriteGuardCheck) error
 
-// The inbox refusal (agents_inbox_guard.go): in a repo whose inbox/ takes messages only, every write and delete there
-// refused but an agents client's create-only write of the message path its grant names.
+// The inbox refusal protects inbox/ in each agent repo and all ordinary content in the dedicated Team inbox.
 func evsInboxGuard(check *EvsWriteGuardCheck) error {
 	if !EvsRepoInboxMessagesOnly(check.Repo) {
 		return nil
 	}
+	team := AclRepoIsTeamInbox(check.Repo)
+	if team && check.Git {
+		return ErrEvsInboxMessagesOnly
+	}
 	for _, write := range check.Writes {
-		if !evsInboxPath(write.Path) {
+		if !evsInboxPath(write.Path) && (!team || write.reservedSystem) {
 			continue
 		}
 		granted := !check.Git && write.inboxMessage != nil && write.inboxMessage.path == write.Path && write.CreateOnly &&
@@ -353,6 +358,9 @@ type EvsPlanArgs struct {
 	// The writing run's tainted bit (§16.6), which the push's sealed provenance carries, on format 1 too (§11.6's
 	// Records, from M3; QD-042): EvsWritePathsArgs.Tainted, false for a write bound to no run.
 	Tainted bool
+	// The writing run's limited_use mark (DESIGN-COMPUTE §25.10), which the push's sealed provenance carries beside the
+	// tainted bit: EvsWritePathsArgs.LimitedUse, false for a write bound to no run.
+	LimitedUse bool
 	// The agent the push is made for, which its sealed provenance names and its subkey signs, nil for none.
 	AgentId *Id
 	// The flags the push will carry, which the repo's prefix rules read: one 16.2.4's line 1 leaves outside the rules
@@ -389,6 +397,8 @@ type EvsWritePlan struct {
 	Paths      []*EvsPlannedPath
 	// The writing run's tainted bit, which the push's provenance carries (EvsPlanArgs.Tainted).
 	Tainted bool
+	// The writing run's limited_use mark, which the push's provenance carries (EvsPlanArgs.LimitedUse).
+	LimitedUse bool
 	// The agent the push is made for (EvsPlanArgs.AgentId), nil for none.
 	AgentId *Id
 	// The changes' token paths, in the head's current epoch, and manifest_p of that epoch, which seals a delta's rows.
@@ -612,7 +622,7 @@ func (self *EvsClient) writeIdentity(ctx context.Context, planned *SidecarIdenti
 	}
 	identity := self.args.Identity()
 	if identity == nil {
-		return nil, fmt.Errorf("evs write: %w", ErrSidecarNoIdentity)
+		return nil, fmt.Errorf("evs write: %w: %w", ErrEvsNoConfig, ErrSidecarNoIdentity)
 	}
 	if planned != nil && (identity.NetworkId != planned.NetworkId || identity.SidecarId != planned.SidecarId ||
 		identity.ClientId != planned.ClientId || identity.Generation != planned.Generation ||
@@ -684,7 +694,8 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 	for _, write := range args.Writes {
 		guardCheck.Writes = append(guardCheck.Writes, &EvsWriteGuardWrite{
 			Path: write.Path, Remove: write.Remove, CreateOnly: write.IfVersion != nil && *write.IfVersion == 0,
-			inboxMessage: write.inboxMessage,
+			inboxMessage:   write.inboxMessage,
+			reservedSystem: evsIsIndexWrite(write) || (onLfsRef && evsIsLfsWrite(write)),
 		})
 	}
 	if err := self.client.checkWriteGuards(ctx, guardCheck); err != nil {
@@ -792,7 +803,7 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 					RepoId:         self.repoId, RefId: args.RefId, BaseVersion: result.head.Version, BaseChain: result.head.Chain,
 					Head: head, PathEpoch: evsCurrentEpoch(head.GetPathEpoch()), Sources: evsSourceEpochs(head.GetPathEpoch()),
 					Generation: args.Generation, keys: result.keys, floors: map[string]uint64{},
-					slotKeyed: evsRepoSlotKeyed(repo), Tainted: args.Tainted, AgentId: args.AgentId,
+					slotKeyed: evsRepoSlotKeyed(repo), Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId,
 					refName: args.RefName, repoKind: repo.GetKind(), groupInbox: AclRepoIsInbox(repo),
 					budget: budget,
 				}

@@ -208,14 +208,15 @@ func (self *BridgeDiscoveryComponent) Share(ctx context.Context, origin *BridgeF
 			next.RuleId = hex.EncodeToString(filing.RuleId)
 		}
 	}
-	err = self.commitState(func(state *bridgeDiscoveryState) {
+	err = self.commitState(func(state *bridgeDiscoveryState) error {
 		for i, held := range state.Shares {
 			if held.HostLabel == hostLabel {
 				state.Shares[i] = next
-				return
+				return nil
 			}
 		}
 		state.Shares = append(state.Shares, next)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -253,13 +254,14 @@ func (self *BridgeDiscoveryComponent) Unshare(ctx context.Context, origin *Bridg
 		return nil, ErrBridgeDiscoveryNoDevice
 	}
 	// unpublished first, so no answer names the device while its route drains
-	err = self.commitState(func(state *bridgeDiscoveryState) {
+	err = self.commitState(func(state *bridgeDiscoveryState) error {
 		for i, held := range state.Shares {
 			if held.HostLabel == hostLabel {
 				state.Shares = append(state.Shares[:i], state.Shares[i+1:]...)
-				return
+				return nil
 			}
 		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -307,7 +309,7 @@ func (self *BridgeDiscoveryComponent) upkeepShares(input *bridgeDiscoveryHostInp
 	gathering := self.gathering()
 	withdrawn := []*bridgeDiscoveryShare{}
 	changed := false
-	edit := func(state *bridgeDiscoveryState) {
+	edit := func(state *bridgeDiscoveryState) error {
 		for _, share := range state.Shares {
 			address, isSeen := seen[share.HostLabel]
 			// the sealed file takes a sighting at most once an upkeep interval, not at every report
@@ -334,6 +336,7 @@ func (self *BridgeDiscoveryComponent) upkeepShares(input *bridgeDiscoveryHostInp
 			share.RuleId = ""
 			changed = true
 		}
+		return nil
 	}
 	if err := self.commitStateIf(edit, &changed); err != nil {
 		self.log.Warningf("[discovery]a share's upkeep did not save: %v", err)
@@ -371,21 +374,26 @@ func (self *BridgeDiscoveryComponent) editableState() (*bridgeDiscoveryState, er
 	return self.state.clone(), nil
 }
 
-// Applies edit to the sealed settings, writes them whole and wakes the host loop.
-func (self *BridgeDiscoveryComponent) commitState(edit func(state *bridgeDiscoveryState)) error {
+// Applies edit to the sealed settings, writes them whole and wakes the host loop. An edit that answers an error
+// refuses the change: nothing is written, and that error is the answer (commitStateIf).
+func (self *BridgeDiscoveryComponent) commitState(edit func(state *bridgeDiscoveryState) error) error {
 	changed := true
 	return self.commitStateIf(edit, &changed)
 }
 
-// Applies edit, which sets *changed where it changed anything, and writes the settings where it did.
-func (self *BridgeDiscoveryComponent) commitStateIf(edit func(state *bridgeDiscoveryState), changed *bool) error {
+// Applies edit, which sets *changed where it changed anything, and writes the settings where it did. The edit works on
+// a copy, so one that answers an error, a hide past HideCount's, leaves the sealed file and the settings in force as
+// they were, whatever it set before it refused, and the error is the answer.
+func (self *BridgeDiscoveryComponent) commitStateIf(edit func(state *bridgeDiscoveryState) error, changed *bool) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.stateErr != nil || self.state == nil {
 		return fmt.Errorf("%w: the sealed settings are not in hand", ErrBridgeDiscoveryRefused)
 	}
 	next := self.state.clone()
-	edit(next)
+	if err := edit(next); err != nil {
+		return err
+	}
 	if !*changed {
 		return nil
 	}

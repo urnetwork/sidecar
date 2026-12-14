@@ -105,6 +105,38 @@ func testCalendarLinkGoldens() map[string]*CalendarLink {
 			Egress:     AclComputeEgressDirect,
 			Saved:      saved,
 		},
+		// a private name of the network reached over TLS, its key pinned at save (QD-1468)
+		"caldav-private": {
+			Format:   calendarLinkFormat,
+			Label:    "home",
+			Form:     CalendarLinkFormCaldav,
+			Url:      "https://calendar.home.net.example:8443/dav/person/calendars/family/",
+			Username: "person",
+			Secret:   testCalendarLinkSecret(CalendarLinkFormCaldav, 19),
+			Calendar: &CalendarLinkCalendar{Name: "Family"},
+			Account:  "https://calendar.home.net.example:8443/dav/person/",
+			Pin:      "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+			Salt:     salt,
+			Writable: true,
+			TimeZone: "Europe/Amsterdam",
+			Egress:   AclComputeEgressAuto,
+			Saved:    saved,
+		},
+		// a private name that is a sidecar of the network, by plain http over the overlay (QD-1468)
+		"caldav-sidecar": {
+			Format:   calendarLinkFormat,
+			Label:    "nas",
+			Form:     CalendarLinkFormCaldav,
+			Url:      "http://nas.home.net.example:5232/person/family/",
+			Username: "person",
+			Secret:   testCalendarLinkSecret(CalendarLinkFormCaldav, 19),
+			Calendar: &CalendarLinkCalendar{Name: "Family"},
+			Account:  "http://nas.home.net.example:5232/person/",
+			Salt:     salt,
+			Writable: true,
+			Egress:   AclComputeEgressAuto,
+			Saved:    saved,
+		},
 		"microsoft": {
 			Format:     calendarLinkFormat,
 			Label:      "team",
@@ -307,6 +339,47 @@ func TestCalendarLinkFormRules(t *testing.T) {
 			link.Calendar.Name = "Personal\nInjected"
 			return link
 		},
+		// QD-1468's pin and plain http
+		"a pin in upper case": func(goldens map[string]*CalendarLink) *CalendarLink {
+			link := goldens["caldav-private"]
+			link.Pin = strings.ToUpper(link.Pin)
+			return link
+		},
+		"a short pin": func(goldens map[string]*CalendarLink) *CalendarLink {
+			link := goldens["caldav-private"]
+			link.Pin = link.Pin[:62]
+			return link
+		},
+		"a pin on an OAuth link": func(goldens map[string]*CalendarLink) *CalendarLink {
+			link := goldens["google"]
+			link.Pin = goldens["caldav-private"].Pin
+			return link
+		},
+		"a pin on plain http": func(goldens map[string]*CalendarLink) *CalendarLink {
+			link := goldens["caldav-sidecar"]
+			link.Pin = goldens["caldav-private"].Pin
+			return link
+		},
+		"a pinned principal on another host": func(goldens map[string]*CalendarLink) *CalendarLink {
+			link := goldens["caldav-private"]
+			link.Account = "https://calendar.other.net.example:8443/dav/person/"
+			return link
+		},
+		"a plain http principal on another host": func(goldens map[string]*CalendarLink) *CalendarLink {
+			link := goldens["caldav-sidecar"]
+			link.Account = "http://other.home.net.example:5232/person/"
+			return link
+		},
+		"an https principal under a plain http collection": func(goldens map[string]*CalendarLink) *CalendarLink {
+			link := goldens["caldav-sidecar"]
+			link.Account = "https://nas.home.net.example:5232/person/"
+			return link
+		},
+		"a plain http OAuth link": func(goldens map[string]*CalendarLink) *CalendarLink {
+			link := goldens["microsoft"]
+			link.Url = "http://graph.microsoft.example"
+			return link
+		},
 	}
 	for name, mutate := range cases {
 		link := mutate(testCalendarLinkGoldens())
@@ -325,7 +398,7 @@ func TestCalendarLinkFormRules(t *testing.T) {
 // the clear; anything but an https or webcal URL with a host is refused, the error naming none of it.
 func TestCalendarLinkIcsAddress(t *testing.T) {
 	settings := DefaultCalendarSettings()
-	whole, clear, err := calendarLinkIcsAddress([]byte("webcal://Feeds.Calendar.Example/private-0123456789/basic.ics?key=abc"), settings)
+	whole, clear, err := calendarLinkIcsAddress([]byte("webcal://Feeds.Calendar.Example/private-0123456789/basic.ics?key=abc"), false, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,12 +413,42 @@ func TestCalendarLinkIcsAddress(t *testing.T) {
 		"https://feeds.calendar.example/basic.ics#private-0123456789",
 		"",
 	} {
-		_, _, err := calendarLinkIcsAddress([]byte(address), settings)
+		_, _, err := calendarLinkIcsAddress([]byte(address), false, settings)
 		if !errors.Is(err, ErrCalendarLinkInvalid) {
 			t.Errorf("%q: %v", address, err)
 		} else if strings.Contains(err.Error(), "0123456789") {
 			t.Errorf("%q: the error names the address: %v", address, err)
 		}
+	}
+}
+
+// An ics address to a private name that is a sidecar of the network keeps its plain http, as the save decided
+// (QD-1468), and only then: an https or webcal address under that decision is refused, as an http one is without it.
+func TestCalendarLinkIcsAddressPlainHttp(t *testing.T) {
+	settings := DefaultCalendarSettings()
+	whole, clear, err := calendarLinkIcsAddress([]byte("http://Nas.Home.Net.Example:5232/person/family.ics?export"), true, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(whole) != "http://nas.home.net.example:5232/person/family.ics?export" || clear != "http://nas.home.net.example:5232" {
+		t.Fatalf("read as %q, kept in the clear as %q", whole, clear)
+	}
+	for _, address := range []string{"https://nas.home.net.example/family.ics", "webcal://nas.home.net.example/family.ics"} {
+		if _, _, err := calendarLinkIcsAddress([]byte(address), true, settings); !errors.Is(err, ErrCalendarLinkInvalid) {
+			t.Errorf("%q under plain http: %v", address, err)
+		}
+	}
+	link := testCalendarLinkGoldens()["ics"]
+	link.Url = clear
+	if err := link.check(settings, DefaultDeviceSealSettings()); err != nil {
+		t.Errorf("an ics link's plain http clear part: %v", err)
+	}
+	if !link.Private() || !link.PlainHttp() || link.PinSha256() != nil {
+		t.Errorf("private %v, plain http %v", link.Private(), link.PlainHttp())
+	}
+	pinned := testCalendarLinkGoldens()["caldav-private"]
+	if pin := pinned.PinSha256(); len(pin) != 32 || !pinned.Private() || pinned.PlainHttp() {
+		t.Errorf("the pinned golden reads %x, private %v", pin, pinned.Private())
 	}
 }
 

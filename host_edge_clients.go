@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // EdgeClientPool (§6.10.1, §13.6; TLS-M5-11): the K connect clients an edge process runs in urnetwork-edge, which
 // tlsedge, mxedge and smtpedge share. Each is a platform client on the credential its host's ServiceClientSource
@@ -19,6 +19,10 @@
 // copy of such a contract that reaches a restarted client verifies, rather than being refused for a mode the client
 // does not provide yet and verifying only at its listener's resend. A client keeps one instance id for the process's
 // life, across the jwts it is given (connect's Auth: one id per in-memory instance).
+//
+// The clients' platform transports, the strategy they share and each one's transport settings, take the settings'
+// ServiceKeyExchange as a sidecar's do (service_tls_connect.go; §6.9 names an edge's TLS to URnetwork's hosts beside a
+// sidecar's): connect's own while they keep Chrome's hello, or held to §6.9's rule in post-quantum mode.
 
 package sidecar
 
@@ -59,6 +63,8 @@ type EdgeClientPoolSettings struct {
 	ClientSettings            *connect.ClientSettings
 	ClientStrategySettings    *connect.ClientStrategySettings
 	PlatformTransportSettings *connect.PlatformTransportSettings
+	// The switch the clients' platform transports take, a sidecar's own (DefaultServiceKeyExchangeSettings).
+	ServiceKeyExchange *ServiceKeyExchangeSettings
 }
 
 // The defaults, a fresh value each call.
@@ -72,6 +78,7 @@ func DefaultEdgeClientPoolSettings() *EdgeClientPoolSettings {
 		ClientSettings:            connect.DefaultClientSettings(),
 		ClientStrategySettings:    connect.DefaultClientStrategySettings(),
 		PlatformTransportSettings: connect.DefaultPlatformTransportSettings(),
+		ServiceKeyExchange:        DefaultServiceKeyExchangeSettings(),
 	}
 }
 
@@ -158,6 +165,9 @@ func NewEdgeClientPool(ctx context.Context, args *EdgeClientPoolArgs) (*EdgeClie
 		settings.Protocol == nil || settings.ClientSettings == nil || settings.ClientStrategySettings == nil || settings.PlatformTransportSettings == nil {
 		return nil, fmt.Errorf("%w: settings", ErrEdgeClientPool)
 	}
+	if err := settings.ServiceKeyExchange.validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrEdgeClientPool, err)
+	}
 	platform := args.Platform
 	if platform == nil {
 		platform = connectSidecarPlatform{}
@@ -184,7 +194,8 @@ func NewEdgeClientPool(ctx context.Context, args *EdgeClientPoolArgs) (*EdgeClie
 		log:             log,
 		clientIdClients: map[Id]*edgePoolClient{},
 	}
-	strategy := connect.NewClientStrategy(cancelCtx, settings.ClientStrategySettings)
+	// the platform transports' TLS under ServiceKeyExchange (service_tls_connect.go)
+	strategy := connect.NewClientStrategy(cancelCtx, ServicePlatformClientStrategySettings(settings.ClientStrategySettings, settings.ServiceKeyExchange))
 	budget := NewSubprotocolBudget(settings.Protocol, settings.MemoryBudgetByteCount)
 	for index := range settings.ClientCount {
 		client, err := self.openClient(index, platform, strategy, budget, inbound)
@@ -294,7 +305,8 @@ func (self *EdgeClientPool) openClient(index int, platform SidecarPlatform, stra
 		instanceId: connect.NewId(),
 		authClosed: make(chan struct{}, 1),
 	}
-	transportSettings := *self.settings.PlatformTransportSettings
+	// the h3 carriers' TLS under ServiceKeyExchange, as the strategy's is
+	transportSettings := *ServicePlatformTransportSettings(self.settings.PlatformTransportSettings, self.settings.ServiceKeyExchange)
 	transportSettings.Log = connectLogger(self.log)
 	transportSettings.AuthorizationClosed = func(cause connect.AuthorizationCloseCause) {
 		// nonblocking, as connect requires of it

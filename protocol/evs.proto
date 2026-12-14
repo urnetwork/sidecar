@@ -5,8 +5,9 @@
 // and fields 33 and 34, EvsHead.index_epoch, EvsEntryVersion.versioning, EvsLocator.staged and kind 5,
 // EvsUploadReceipt.versionless, window bits 4 and 5, the read states and the rest of
 // testdata/evs/reserved_numbers.yml. Format-1 code refuses each in use as FORMAT_UNSUPPORTED {needs_format: 2}, never
-// as a fork, tampering or a missing segment, and ignores the window bits and the tainted bit (§11.6, D-PHASE-9), and a
-// head's index_epoch, which a format-1 commit carries and a reader reads past (QD-640).
+// as a fork, tampering or a missing segment, and ignores the window bits, the tainted bit (§11.6, D-PHASE-9) and the
+// limited_use bit beside it (DESIGN-COMPUTE §25.10), and a head's index_epoch, which a format-1 commit carries and a
+// reader reads past (QD-640).
 // EvsEntryVersion has no field 15, and no number serves keep-last-n (owner decisions 165, 167).
 //
 // The design's fences come first, with three fields the owner's answers added before design-records folds them in:
@@ -14,6 +15,8 @@
 // write in prose: the stored objects, sealed values and HTTP bodies, whose names and numbers are proposed, as
 // plan-EVS1-format-bytes's first option, until M2's entry review. Segments, record headers, batches, EvsWindowEntry
 // and EvsRefusal are fixed layouts, not protobuf. EVS-FORMAT.md states those and every rule these messages follow.
+// Owner decision 816's migration states, refusals and routes' bodies join them as the storage plan numbers them
+// (storage-plan-wire-numbers), and the storage family's own wire is protocol/storage.proto.
 //
 // Format 2's own messages come last: a record's purge candidates and the drop routes' bodies, proposed until M10's
 // entry review, with EVS-FORMAT.md's format 2 chapter and testdata/evs/format2/schema.yml.
@@ -27,11 +30,11 @@ import "protocol/envelope.proto";
 
 option go_package = "github.com/urnetwork/sidecar/protocol";
 
-message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 1 KiB signed
+message EvsPush {                       // sidecar/protocol/evs.proto, inside §6 Signed, purpose evs-push; <= 5 KiB signed (owner decision 821)
   bytes repo_id = 1; bytes ref_id = 2; uint32 ref_kind = 3; bytes owner_sidecar_id = 4;
   bytes push_id = 5;                    // 16 random bytes; names this statement only (11.8)
   uint64 base_version = 6; bytes base_chain = 7;        // the head it read: v and C_v
-  repeated EvsChange changes = 8;       // every change, while the signed statement stays <= 1 KiB
+  repeated EvsChange changes = 8;       // every change, while the signed statement stays within its bound
   bytes sealed_metadata_sha256 = 9;     // commits, messages, provenance, epoch_authenticator, EvsImport
   uint64 generation = 10; uint64 path_epoch = 11;
   AuthPin auth = 12;                    // the authorization pin (n, A_n), §7.9
@@ -136,6 +139,7 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   uint64 version = 3; bytes chain = 4;  // the moved head: v and C_v as the source held them
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
+  AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it
@@ -372,7 +376,8 @@ enum EvsNewObjectKind {
   EVS_NEW_OBJECT_SLOT = 3;
 }
 
-// EvsRepoObject.state (11.12's state row).
+// EvsRepoObject.state (11.12's state row), then a migration's three (11.12's Migration; D-EVS-77; owner decision 816),
+// each an If-Match CAS on repo/<repo>.
 enum EvsRepoState {
   EVS_REPO_STATE_UNSPECIFIED = 0;
   EVS_REPO_KEYING = 1;
@@ -380,6 +385,26 @@ enum EvsRepoState {
   EVS_REPO_DELETED = 3;
   EVS_REPO_SHREDDING = 4;
   EVS_REPO_SHREDDED = 5;
+  EVS_REPO_ARRIVING = 6;                // the destination's copy while it lands: every route but the migration's refused,
+                                        // as keying's are, until the activate row turns it active
+  EVS_REPO_MOVING = 7;                  // the source's at the cut-over: pushes answer 409 MOVING while the last versions
+                                        // copy, and reads are served as before
+  EVS_REPO_MOVED = 8;                   // the source's once the destination verified every object: every route answers
+                                        // 409 MOVED naming the destination's mode, its objects freed by the shred's
+                                        // phases 1 to 6 and this kept as its tombstone for the store's life
+  EVS_REPO_MERGE_ARRIVING = 9;          // a cross-log copy may stage history whose source authorization is not judged here
+  EVS_REPO_MERGE_SEALED = 10;           // that copy is closed to new history while activation fences and verifies its refs
+  EVS_REPO_WHOLE_ARRIVING = 11;         // a whole move reserved before intake, which opens only after binding the frozen source
+  EVS_REPO_WHOLE_SEALED = 12;           // the whole arrival's registered witnesses and replay are closed to writes
+}
+
+// A store's mode (11.13.1; D-EVS-72, D-EVS-73): the hosted store of Pro and Team, a Community network's network store
+// on its store indexer, or a device's own island while there is none. A moved repo names its destination's by it.
+enum EvsStoreMode {
+  EVS_STORE_MODE_UNSPECIFIED = 0;
+  EVS_STORE_HOSTED = 1;
+  EVS_STORE_NETWORK = 2;
+  EVS_STORE_ISLAND = 3;
 }
 
 // 11.8's fixed code table: EvsRefusal's code, and EvsRefusalReply's. Each code has one status, which EVS-FORMAT.md
@@ -430,6 +455,9 @@ enum EvsRefusalCode {
                                         // epoch no longer current, or a map part whose key holds other bytes: the
                                         // mapper maps again, where MAP_PARTS uploads again (DESIGN-DETAILS 9.2.6)
   EVS_REFUSAL_REPO_PLACED = 76;         // 409: another creator placed this id; the client picks another
+  EVS_REFUSAL_MOVED = 77;               // 409 on every route of a moved repo, the reply's moved_to naming the destination's
+                                        // mode, which the device's current store then routes to (11.12's Migration); final,
+                                        // the tombstone settling it for good (storage-wire-readings, QD-1714)
 
   EVS_REFUSAL_INVALID = 128;            // a body, statement or signature that does not parse or verify
   EVS_REFUSAL_NOT_FOUND = 129;
@@ -442,6 +470,10 @@ enum EvsRefusalCode {
   EVS_REFUSAL_UNAVAILABLE = 136;        // 503: the store unreachable, evs's clock unsure, or the outcome unknown
   EVS_REFUSAL_UNAUTHENTICATED = 137;    // 401: a token that does not authenticate, or one a rev/ object voids; the
                                         // daemon mints a new token
+  EVS_REFUSAL_MOVING = 138;             // 409 on a push to a repo at its cut-over: the device's write queue keeps the same
+                                        // statement for the destination, or for the source again if the move aborts
+                                        // (11.11, 11.12's Migration), so it refuses nothing and is never recorded
+                                        // (storage-wire-readings, QD-1714)
 }
 
 // EvsRefusalReply.outcome: whether an attempt may yet have committed, which only a 503 leaves open.
@@ -483,6 +515,16 @@ message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of
   bytes sealed_name = 9;                // the display name
   bytes network_id = 10;                // the creating token's, checked against the projection's AclRepo and never
                                         // changed; a repo/ without one reads as held, so nothing is deleted
+  bytes migration_id = 11;              // arriving, moving and moved: the migration's identity, 16 random bytes, which a
+                                        // move back up turns arriving again by If-Match (QD-1559)
+  EvsStoreMode moved_to = 12;           // moved: the destination's mode, which every route's 409 MOVED names
+  bytes migration_source_genesis = 13; // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
+  bytes migration_witness_update = 14; // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
+  uint64 moved_gkm_floor = 15;           // the last carried generation; a hidden whole arrival expects the source's floor
+  uint64 migration_witness_revision = 16; // changes on each whole arrival registration; zero outside whole arrival
+  bytes migration_group_forms = 17;    // whole arrival only: present once frozen source form count and digest are bound
+  bytes migration_activation_receipt = 18; // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests
+  bytes migration_source_cut = 19;       // moving or moved in a cross-log migration: this source cut's random identity
 }
 
 message EvsRepoPlacement {              // place/<repo_id>, <= 256 B, on the first metadata cluster; written once (11.8)
@@ -535,7 +577,7 @@ message EvsDropMark {                   // format 2 (11.7), which format-1 write
   uint64 through_version = 2;
 }
 
-message EvsLogPage {                    // log/<repo>/<ref>/<n>, <= 70 KiB: versions 64n to 64n+63, built alike by any
+message EvsLogPage {                    // log/<repo>/<ref>/<n>, <= 290 KiB: versions 64n to 64n+63, built alike by any
                                         // writer, so a 412 on equal bytes is success
   uint64 page = 1;                      // n
   bytes first_chain = 2;                // C_(64n-1); page 0, which starts at version 1, holds C_0
@@ -600,6 +642,9 @@ message EvsProvenance {                 // 11.6's records row
                                         // empty with no subkey signature (agent_asserted)
   bytes agent_key_id = 4;               // SHA-256 of the subkey's public key
   bytes agent_signature = 5;            // the subkey's Ed25519 signature over EVS-FORMAT.md's push provenance bytes
+  bool limited_use = 6;                 // DESIGN-COMPUTE §25.10: the writing run carries the limited_use mark (Appendix
+                                        // D's §11.6 row), read as tainted is, which format 1 ignores; outside the
+                                        // subkey's signed bytes
 }
 message EvsSealedCommit {
   bytes object = 1;                     // the git commit object, which hashes to its oid
@@ -649,6 +694,51 @@ message EvsReseedRequest {              // POST .../reseed (11.13's re-seed row,
   repeated EvsPlace part_places = 7;    // a seal call: each part's reseed record, as its part call answered, in part
                                         // order, one per part the statement counts (QD-836)
 }
+// The migration routes, which the hosted services and a holder's storage service answer alike (11.12's Migration;
+// D-EVS-77; owner decision 816), and a local store's own object route. Their numbers and names are the storage plan's
+// (storage-plan-wire-numbers, QD-1580), and what neither it nor the design writes the owner's answer to
+// storage-wire-readings (QD-1714), until design-records writes them into 11.12.
+message EvsMigrateRequest {             // POST .../migrate (11.12's take row): one push, one part of a push in parts, that
+                                        // push's seal, one slot, one Signed EvsReseed or one Signed EvsMoved a call, as
+                                        // /reseed takes EvsReseedRequest (11.13's re-seed mode, its quota gate kept), only
+                                        // while repo/ is arriving under the migration; a 200 carries an EvsPushReply
+  bytes statement = 1;                  // as EvsReseedRequest's: the source's Signed EvsPush as stored, never re-signed;
+                                        // alone, a Signed EvsReseed the source kept at reseed/<repo>/<ref>
+  bytes payload = 2;                    // fields 2 to 7 as EvsReseedRequest's
+  repeated bytes parts = 3;
+  bytes slot_id = 4;
+  bytes slot = 5;
+  uint32 part_number = 6;
+  repeated EvsPlace part_places = 7;
+  bytes moved = 8;                      // alone: a merge's Signed EvsMoved for one ref, by a repo admin in this store, which
+                                        // evs keeps at reseed/<repo>/<ref> and serves with the head (11.13.1's boundary row)
+}
+message EvsObjectsReply {               // GET .../objects?after=<key> (11.12's list row; admin, source): a page of the
+                                        // repo's objects by logical key in the mirror layout's names (stmt, rec, seg, slot,
+                                        // pmap, reseed), ascending, each hashed as served, which 11.13.1's verify row
+                                        // compares across stores (storage-plan-migration-object-list, QD-1558)
+  repeated EvsListedObject objects = 1; // at most 1,000
+  string after = 2;                     // the next page's ?after=; empty: this page is the last
+}
+message EvsListedObject {               // one object of a list route's page
+  string key = 1;
+  uint64 byte_count = 2;
+  bytes sha256 = 3;                     // SHA-256 of its bytes as served
+}
+message EvsMoveRequest {                // POST .../move (11.12's cut row; admin, source); a 200 carries no body
+  bytes migration_id = 1;               // the migration repo/ is moving under, or for the cut-over the one it starts
+  EvsRepoState to = 2;                  // MOVING: the cut-over from active; MOVED: the completion, once the destination
+                                        // answers the repo active; ACTIVE: an abort back from moving
+  EvsStoreMode moved_to = 3;            // to MOVED: the destination's mode, which repo/ keeps and MOVED names, the one way
+                                        // a hosted source learns it (storage-wire-readings, QD-1714)
+}
+message EvsStoreObjectsReply {          // GET /evs/v1/store/objects?after=<key>, a local store's alone, for an Owner's
+                                        // consented device (11.12's store row): a page of the store's objects by key as
+                                        // stored, ascending, which a device whose store another holds exports by
+                                        // (11.13.1's export), each object's bytes then by GET /evs/v1/store/object/<key>
+  repeated EvsListedObject objects = 1; // at most 1,000
+  string after = 2;                     // the next page's ?after=; empty: this page is the last
+}
 message EvsLeaseRequest {               // POST .../push/<push_id>/lease, git mode; a 200 carries no body
   bytes ref_id = 1;
   uint64 base_version = 2;
@@ -693,6 +783,7 @@ message EvsRefusalReply {               // every answer of evs's but a 200
   uint32 needs_format = 7;              // FORMAT_UNSUPPORTED
   EvsQuotaRefusal quota = 8;            // QUOTA_PAYMENT, QUOTA_LIMIT and RESOURCE_EXHAUSTED past a quota (§20.7)
   EvsDepositHead deposit_head = 9;      // BASE_STALE on the caller's own deposit ref, read from the cluster head
+  EvsStoreMode moved_to = 10;           // MOVED: the destination's mode, as repo/ names it (11.12's Migration)
 }
 message EvsQuotaRefusal {               // §20.7's QuotaRefusal
   string limit_key = 1;
@@ -842,11 +933,15 @@ message EvsReadObject {                 // a stored object or a range of one; on
   bool missing = 6;                     // evs found no such object, so body is empty
 }
 
-message EvsRefsReply {                  // GET .../refs[?moved_after=] (11.9, 11.10)
+// GET .../refs (11.9, 11.10) omits placeholders. Without refs_after, moved_after can narrow the listing
+// by push sequence. An absent or unplaceable moved_after returns every ref with all set.
+// For migration, refs_after pages physical heads in ref ID order, up to limit per page. A page containing
+// only placeholders has no rows. Follow the Evs-Refs-Next header until it says end, even for an empty page.
+message EvsRefsReply {
   uint32 format = 1;                    // repo/'s object format (11.6)
-  uint64 push_sequence = 2;             // {evsq_<repo_id>}
-  repeated EvsHeadSummary refs = 3;     // a placeholder head is absent
-  bool all = 4;                         // every ref is listed: no moved_after, or one {evsh_} cannot place (11.9)
+  uint64 push_sequence = 2;             // {evsq_<repo_id>}, omitted with refs_after
+  repeated EvsHeadSummary refs = 3;     // with refs_after, only ref_id, version and chain, no push_sequence
+  bool all = 4;                         // with refs_after, true only when the first page is also the last
 }
 message EvsLogReply {                   // GET .../log?ref=&since=, at most 1,000 statements
   repeated EvsReadStatement statements = 1;

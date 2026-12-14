@@ -27,6 +27,16 @@
 // D-TLS-13: the registration's app mode is bound here. raw registers only under public or a certificate-pinned link,
 // and nothing about ALPN picks a less restrictive path. The default audience is members.
 //
+// Sign-in at the TLS edge (owner decisions 811 to 813; §13.10's --sign-in, --route and --visitors-pay): the action
+// also carries open_routes, true where some route of the endpoint's table is optional or public, and visitor_pays, off,
+// ask or required, at CanonicalAction version 6 when it sets either, and at its own version otherwise, so an approver
+// built before version 6 still approves every publish that sets neither. SignIn takes accounts where no audience is
+// named. Both fields mean something only on an http endpoint whose audience signs visitors in (members,
+// members-device, accounts or invited), so they are refused under link, public and raw before anything is filed, as
+// the policy check refuses such a grant (aclPublishOpenRoutesFits, aclPublishVisitorPaysFits). The route table and
+// invite list themselves are the config repo's, which a publish never writes: tls_publish_rules.go writes them, on the
+// person's confirmation alone.
+//
 // A raw link writes the one secret a publish makes: a client key and its certificate, in one file of mode 0600, whose
 // SPKI pin the request carries. The file's path goes to the caller, its bytes to nobody (I-7). The file is written
 // before the request is filed, so the call made again after the approval pins the same key, and it is removed when
@@ -65,12 +75,21 @@ import (
 // §13.10 step 4's line: the visitor's TLS ends on this device's key (X1).
 const TlsPublishPassthrough = "passthrough: key on this device"
 
-// The audiences a publish names (§13.7).
+// The audiences a publish names (§13.7; owner decision 811's accounts and invited).
 const (
 	TlsPublishAudienceMembers       = "members"
 	TlsPublishAudienceMembersDevice = "members-device"
 	TlsPublishAudienceLink          = "link"
 	TlsPublishAudiencePublic        = "public"
+	TlsPublishAudienceAccounts      = "accounts"
+	TlsPublishAudienceInvited       = "invited"
+)
+
+// The visitors-pay modes a publish names (§13.7; owner decisions 812, 813), as the policy writes them.
+const (
+	TlsPublishVisitorPaysOff      = "off"
+	TlsPublishVisitorPaysAsk      = "ask"
+	TlsPublishVisitorPaysRequired = "required"
 )
 
 // The app modes a registration binds (§9.5, D-TLS-13).
@@ -100,8 +119,17 @@ type TlsPublishSettings struct {
 	Port int
 	// [<local ip>:]<local port>; the ip is 127.0.0.1 where none is given.
 	Target string
-	// --audience: members, members-device, link or public. Empty takes members.
+	// --audience: members, members-device, link, public, accounts or invited. Empty takes members, or accounts with
+	// SignIn.
 	Audience string
+	// --sign-in, the one switch (owner decision 811): visitors sign in, under accounts where Audience names none, or
+	// under Audience's choice, which must sign visitors in.
+	SignIn bool
+	// Some route of the endpoint's table is optional or public (§13.7's routes row), which the grant carries so §21's
+	// checks read the name as reachable by anyone. Without it the front serves every route required.
+	OpenRoutes bool
+	// --visitors-pay: off, ask or required (owner decisions 812, 813). Empty takes off.
+	VisitorPays string
 	// --tcp: the registration's app mode is raw, and the local service sees the visitor's bytes after TLS.
 	Tcp bool
 	// --alpn: the ALPN ids served by raw TCP, with an empty list meaning none.
@@ -140,6 +168,9 @@ type TlsPublishResult struct {
 	Expires  time.Time
 	Audience string
 	AppMode  string
+	// The grant's open_routes, and its visitors-pay mode's word: off, ask or required.
+	OpenRoutes  bool
+	VisitorPays string
 	// TlsPublishPassthrough.
 	Passthrough string
 	// A raw link: the client key and certificate's file, mode 0600. Empty otherwise.
@@ -197,14 +228,17 @@ type tlsPublish struct {
 	localAddress netip.AddrPort
 }
 
-// What a publish's action is kept by (GrantActionKeeper): the name, audience and app mode its action names, the local
-// port and the ALPN ids its request binds beside it, and the end it asks as its caller gave it, so the same publish
-// asked again finds the action its request was filed with and one asking another end asks afresh.
+// What a publish's action is kept by (GrantActionKeeper): the name, audience, app mode and sign-in fields its action
+// names, the local port and the ALPN ids its request binds beside it, and the end it asks as its caller gave it, so
+// the same publish asked again finds the action its request was filed with and one asking another end, or other
+// sign-in fields, asks afresh.
 type tlsPublishActionKey struct {
-	name      string
-	audience  protocol.AclAudience
-	appMode   protocol.AclAppMode
-	localPort uint16
+	name        string
+	audience    protocol.AclAudience
+	appMode     protocol.AclAppMode
+	openRoutes  bool
+	visitorPays protocol.AclVisitorPays
+	localPort   uint16
 	// the ids in order, each ended by a NUL
 	alpn        string
 	expires     time.Duration
@@ -242,10 +276,68 @@ type tlsPublishPlan struct {
 	appMode      protocol.AclAppMode
 	appModeText  string
 	alpn         []string
+	// the sign-in fields; unspecified for off, which the action leaves unset
+	openRoutes      bool
+	visitorPays     protocol.AclVisitorPays
+	visitorPaysText string
 }
 
-// Step 1's checks that need no state: the name's grammar, the four ports, the system host, the target, the audience
-// and D-TLS-13's mode rule.
+// A publish's audience word as its protocol value, false for a word that is none.
+func tlsPublishAudienceOf(text string) (protocol.AclAudience, bool) {
+	switch text {
+	case TlsPublishAudienceMembers:
+		return protocol.AclAudience_ACL_AUDIENCE_MEMBERS, true
+	case TlsPublishAudienceMembersDevice:
+		return protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE, true
+	case TlsPublishAudienceLink:
+		return protocol.AclAudience_ACL_AUDIENCE_LINK, true
+	case TlsPublishAudiencePublic:
+		return protocol.AclAudience_ACL_AUDIENCE_PUBLIC, true
+	case TlsPublishAudienceAccounts:
+		return protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, true
+	case TlsPublishAudienceInvited:
+		return protocol.AclAudience_ACL_AUDIENCE_INVITED, true
+	}
+	return protocol.AclAudience_ACL_AUDIENCE_UNSPECIFIED, false
+}
+
+// The word a publish names an audience by, "" for a value this build does not name.
+func tlsPublishAudienceWord(audience protocol.AclAudience) string {
+	switch audience {
+	case protocol.AclAudience_ACL_AUDIENCE_UNSPECIFIED, protocol.AclAudience_ACL_AUDIENCE_MEMBERS:
+		return TlsPublishAudienceMembers
+	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE:
+		return TlsPublishAudienceMembersDevice
+	case protocol.AclAudience_ACL_AUDIENCE_LINK:
+		return TlsPublishAudienceLink
+	case protocol.AclAudience_ACL_AUDIENCE_PUBLIC:
+		return TlsPublishAudiencePublic
+	case protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS:
+		return TlsPublishAudienceAccounts
+	case protocol.AclAudience_ACL_AUDIENCE_INVITED:
+		return TlsPublishAudienceInvited
+	}
+	return ""
+}
+
+// A visitors-pay word as its protocol value, empty taking off, which reads as unspecified so the action leaves it
+// unset (parseAclVisitorPays); false for a word that is none.
+func tlsPublishVisitorPaysOf(text string) (protocol.AclVisitorPays, bool) {
+	if text == "" {
+		text = TlsPublishVisitorPaysOff
+	}
+	visitorPays, err := parseAclVisitorPays(text)
+	return visitorPays, err == nil
+}
+
+// Whether a publish's audience signs visitors in, so its routes, invites and visitors pay apply: members,
+// members-device, accounts or invited (§13.7's routes row), as aclPublishAudienceSignsIn reads a grant.
+func tlsPublishAudienceSignsIn(audience protocol.AclAudience) bool {
+	return audience != protocol.AclAudience_ACL_AUDIENCE_UNSPECIFIED && aclPublishAudienceSignsIn(audience)
+}
+
+// Step 1's checks that need no state: the name's grammar, the four ports, the system host, the target, the audience,
+// D-TLS-13's mode rule and where the sign-in fields mean something (the file header).
 func newTlsPublishPlan(settings *TlsPublishSettings) (*tlsPublishPlan, error) {
 	if settings == nil {
 		return nil, fmt.Errorf("%w: no settings", ErrTlsPublishInvalid)
@@ -277,23 +369,25 @@ func newTlsPublishPlan(settings *TlsPublishSettings) (*tlsPublishPlan, error) {
 	plan.audienceText = settings.Audience
 	if plan.audienceText == "" {
 		plan.audienceText = TlsPublishAudienceMembers
+		if settings.SignIn {
+			// the one switch publishes under accounts (owner decision 811)
+			plan.audienceText = TlsPublishAudienceAccounts
+		}
 	}
-	switch plan.audienceText {
-	case TlsPublishAudienceMembers:
-		plan.audience = protocol.AclAudience_ACL_AUDIENCE_MEMBERS
-	case TlsPublishAudienceMembersDevice:
-		plan.audience = protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE
-	case TlsPublishAudienceLink:
-		plan.audience = protocol.AclAudience_ACL_AUDIENCE_LINK
-	case TlsPublishAudiencePublic:
-		plan.audience = protocol.AclAudience_ACL_AUDIENCE_PUBLIC
-	default:
-		return nil, fmt.Errorf("%w: an audience is members, members-device, link or public", ErrTlsPublishInvalid)
+	var known bool
+	if plan.audience, known = tlsPublishAudienceOf(plan.audienceText); !known {
+		return nil, fmt.Errorf("%w: an audience is members, members-device, link, public, accounts or invited", ErrTlsPublishInvalid)
+	}
+	if settings.SignIn && !tlsPublishAudienceSignsIn(plan.audience) {
+		return nil, fmt.Errorf("%w: --sign-in takes an audience that signs visitors in: members, members-device, accounts or invited", ErrTlsPublishInvalid)
 	}
 
 	plan.appMode, plan.appModeText = protocol.AclAppMode_ACL_APP_MODE_HTTP, TlsPublishAppModeHttp
 	if settings.Tcp {
 		plan.appMode, plan.appModeText = protocol.AclAppMode_ACL_APP_MODE_RAW, TlsPublishAppModeRaw
+		if settings.SignIn {
+			return nil, fmt.Errorf("%w: --sign-in is the HTTP front's, and --tcp has none", ErrTlsPublishInvalid)
+		}
 		// D-TLS-13: a login the front runs needs HTTP, so raw takes only public or a pinned link
 		if plan.audience != protocol.AclAudience_ACL_AUDIENCE_PUBLIC && plan.audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
 			return nil, fmt.Errorf("%w: --tcp takes --audience public or link", ErrTlsPublishInvalid)
@@ -304,6 +398,19 @@ func newTlsPublishPlan(settings *TlsPublishSettings) (*tlsPublishPlan, error) {
 		if len(settings.Alpn) != 0 && !slices.Equal(settings.Alpn, plan.alpn) {
 			return nil, fmt.Errorf("%w: http serves h2 and http/1.1 alone", ErrTlsPublishInvalid)
 		}
+	}
+
+	// the sign-in fields, each only where §13.7 gives it a meaning, as the policy check holds a grant
+	if plan.visitorPays, known = tlsPublishVisitorPaysOf(settings.VisitorPays); !known {
+		return nil, fmt.Errorf("%w: visitors pay off, ask or required", ErrTlsPublishInvalid)
+	}
+	plan.visitorPaysText = aclVisitorPaysWord(plan.visitorPays)
+	if !aclPublishVisitorPaysFits(plan.audience, plan.appMode, plan.visitorPays) {
+		return nil, fmt.Errorf("%w: visitors pay only on an http endpoint whose audience signs visitors in: members, members-device, accounts or invited", ErrTlsPublishInvalid)
+	}
+	plan.openRoutes = settings.OpenRoutes
+	if !aclPublishOpenRoutesFits(plan.audience, plan.appMode, plan.openRoutes) {
+		return nil, fmt.Errorf("%w: routes apply only on an http endpoint whose audience signs visitors in: members, members-device, accounts or invited", ErrTlsPublishInvalid)
 	}
 	// the registration's bounds, which the listen holds it to again
 	format := DefaultSocketFormatSettings()
@@ -327,11 +434,13 @@ func newTlsPublishPlan(settings *TlsPublishSettings) (*tlsPublishPlan, error) {
 // The key the plan's action is kept by, as settings ask it.
 func (self *tlsPublishPlan) actionKey(settings *TlsPublishSettings) tlsPublishActionKey {
 	key := tlsPublishActionKey{
-		name:      self.name,
-		audience:  self.audience,
-		appMode:   self.appMode,
-		localPort: self.localAddress.Port(),
-		expires:   settings.Expires,
+		name:        self.name,
+		audience:    self.audience,
+		appMode:     self.appMode,
+		openRoutes:  self.openRoutes,
+		visitorPays: self.visitorPays,
+		localPort:   self.localAddress.Port(),
+		expires:     settings.Expires,
 	}
 	for _, id := range self.alpn {
 		key.alpn += id + "\x00"
@@ -397,7 +506,7 @@ func tlsPublishClientCertificate(path string, serverName string, now time.Time, 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w: the client-certificate file does not read back", ErrTlsPublishUnavailable)
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -508,12 +617,18 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 
 	// step 2
 	base := &protocol.CanonicalAction{
-		Kind:     uint32(SidecarActionPublish),
-		Version:  1,
-		Host:     plan.host,
-		Port:     uint32(plan.port),
-		Audience: uint32(plan.audience),
-		AppMode:  uint32(plan.appMode),
+		Kind:        uint32(SidecarActionPublish),
+		Version:     1,
+		Host:        plan.host,
+		Port:        uint32(plan.port),
+		Audience:    uint32(plan.audience),
+		AppMode:     uint32(plan.appMode),
+		OpenRoutes:  plan.openRoutes,
+		VisitorPays: uint32(plan.visitorPays),
+	}
+	if plan.openRoutes || plan.visitorPays != protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED {
+		// a publish setting a sign-in field is version 6, which an approver built before it refuses whole (QD-1510)
+		base.Version = canonicalActionVersionTlsSignIn
 	}
 	clientCertificateFile := ""
 	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW && plan.audience == protocol.AclAudience_ACL_AUDIENCE_LINK {
@@ -572,6 +687,8 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 		ServerNames:           serverNames,
 		Audience:              plan.audienceText,
 		AppMode:               plan.appModeText,
+		OpenRoutes:            plan.openRoutes,
+		VisitorPays:           plan.visitorPaysText,
 		Passthrough:           TlsPublishPassthrough,
 		ClientCertificateFile: clientCertificateFile,
 	}
@@ -935,12 +1052,18 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 		Listener:  listener,
 		NetworkId: networkId,
 		SidecarId: sidecarId,
-		Policy: NewTlsFrontConfigPolicy(sidecarId, func() *ConfigState {
+		Policy: NewTlsFrontConfigPolicyWithLocal(sidecarId, func() *ConfigState {
 			state, err := sidecar.configState()
 			if err != nil {
 				return nil
 			}
 			return state
+		}, func() *AclLocalPolicy {
+			// each endpoint's route table and invite list (owner decision 811), the default before a head compiled
+			if follower := sidecar.ConfigFollower(); follower != nil {
+				return follower.AclLocal()
+			}
+			return nil
 		}),
 		Certificate: func(serverName string) (*tls.Certificate, error) {
 			// an issued certificate alone: a visitor is never shown the self-signed leaf

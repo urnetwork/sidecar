@@ -64,7 +64,7 @@ func (self *testGatedCertsDns) awaitWrite(t *testing.T) []string {
 	select {
 	case values := <-self.entered:
 		return values
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		t.Fatal("no write came")
 	}
 	return nil
@@ -75,7 +75,7 @@ func (self *testGatedCertsDns) letThrough(t *testing.T) {
 	t.Helper()
 	select {
 	case self.release <- struct{}{}:
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		t.Fatal("no write to let through")
 	}
 }
@@ -112,7 +112,7 @@ func testGo(call func() error) chan error {
 // Waits for a timer at the clock's now plus timeout.
 func (self *testSolver) awaitTimer(t *testing.T, timeout time.Duration) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(self.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(self.ctx, sidecartest.Scaled(30*time.Second))
 	defer cancel()
 	target := self.clock.Now().Add(timeout)
 	for {
@@ -141,7 +141,7 @@ func testAwait(t *testing.T, done chan error) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(30 * time.Second):
+	case <-time.After(sidecartest.Scaled(30 * time.Second)):
 		t.Fatal("the solver never returned")
 	}
 	return nil

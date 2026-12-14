@@ -4,7 +4,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	cryptorand "crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -25,16 +24,14 @@ import (
 // A member's device as the front's config holds it: its id and identity key.
 type tlsMembersDeviceTestDevice struct {
 	sidecarId Id
-	key       ed25519.PrivateKey
+	key       *bridge.SigningSeamKey
 }
 
 // A fresh device whose key the policy holds, consented for memberId when consented.
 func newTlsMembersDeviceTestDevice(t *testing.T, policy *tlsFrontTestPolicy, memberId Id, consented bool) *tlsMembersDeviceTestDevice {
 	t.Helper()
-	public, private, err := ed25519.GenerateKey(cryptorand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	private := testRandomSigningKey()
+	public := private.PublicKey()
 	device := &tlsMembersDeviceTestDevice{sidecarId: NewId(), key: private}
 	policy.stateLock.Lock()
 	defer policy.stateLock.Unlock()
@@ -50,7 +47,7 @@ func (self *tlsMembersDeviceTestDevice) sign(purpose string, signedType bridge.S
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: self.key.Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -231,7 +228,7 @@ func TestTlsMembersDeviceRefusesAnUnconsentedDevice(t *testing.T) {
 	// consented for another member
 	otherMember := newTlsMembersDeviceTestDevice(t, fixture.policy, NewId(), true)
 	unknown := &tlsMembersDeviceTestDevice{sidecarId: NewId()}
-	_, unknown.key, _ = ed25519.GenerateKey(cryptorand.Reader)
+	unknown.key = testRandomSigningKey()
 	client := fixture.httpClient(tlsAlpnHttp11)
 	_, pending := tlsMembersDeviceTestLogin(t, fixture, issuer, client, memberId, "/")
 	_, challenge := tlsMembersDeviceTestChallenge(t, client, pending)
@@ -475,7 +472,7 @@ func TestTlsSessionKeepsItsDevice(t *testing.T) {
 		"a zero device":  append(bytes.Clone(plaintext), make([]byte, len(Id{}))...),
 		"a short device": append(bytes.Clone(plaintext), 1, 2, 3),
 	} {
-		value, err := restarted.seal(restarted.session, tlsSessionCookieName, tlsFrontTestOrigin, sealed)
+		value, err := restarted.seal(restarted.session, tlsFrontCookieVersion, tlsSessionCookieName, tlsFrontTestOrigin, "", sealed)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -649,13 +646,13 @@ type tlsEdgeLoginTestWorld struct {
 // The world, deterministic, so a seed means the same each run.
 func newTlsEdgeLoginTestWorld(t testing.TB) *tlsEdgeLoginTestWorld {
 	t.Helper()
-	seed := bytes.Repeat([]byte{0x42}, ed25519.SeedSize)
-	key := ed25519.NewKeyFromSeed(seed)
+	seed := bytes.Repeat([]byte{0x42}, bridge.SigningSeedByteCount)
+	key := testSigningKeyFromSeed(seed)
 	memberId := Id(bytes.Repeat([]byte{0x01}, len(Id{})))
 	device := &tlsMembersDeviceTestDevice{sidecarId: Id(bytes.Repeat([]byte{0x02}, len(Id{}))), key: key}
 	policy := newTlsFrontTestPolicy()
 	policy.members[memberId] = true
-	policy.identityKeys[device.sidecarId] = key.Public().(ed25519.PublicKey)
+	policy.identityKeys[device.sidecarId] = key.PublicKey()
 	policy.consentedDevices[[2]Id{device.sidecarId, memberId}] = true
 	world := &tlsEdgeLoginTestWorld{
 		policy:   policy,
@@ -720,7 +717,7 @@ func testTlsEdgeLoginVerifiesOnlyTheGenuine(t *testing.T, world *tlsEdgeLoginTes
 		t.Fatalf("passed a body for %q", login.GetOrigin())
 	}
 	if signed.GetType() != uint32(bridge.SignedType_SIGNED_TLS_EDGE_LOGIN) ||
-		!ed25519.Verify(world.policy.identityKeys[deviceId], bridge.SignedBytes(TlsEdgeLoginPurpose, bridge.SignedType_SIGNED_TLS_EDGE_LOGIN, signed.GetBody()), signed.GetSignature()) {
+		!bridge.VerifySigningMessage(world.policy.identityKeys[deviceId], bridge.SignedBytes(TlsEdgeLoginPurpose, bridge.SignedType_SIGNED_TLS_EDGE_LOGIN, signed.GetBody()), signed.GetSignature()) {
 		t.Fatal("passed a statement the device did not sign as an edge login")
 	}
 }

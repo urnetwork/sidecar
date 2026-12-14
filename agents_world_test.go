@@ -178,7 +178,10 @@ func (self *testAgentsRepoAs) List(ctx context.Context, args *EvsReadArgs) (*Evs
 	self.repo.world.stateLock.Lock()
 	defer self.repo.world.stateLock.Unlock()
 	listing := &EvsListing{Path: args.Path}
-	prefix := args.Path + "/"
+	prefix := args.Path
+	if prefix != "" {
+		prefix += "/"
+	}
 	directories := map[string]bool{}
 	for path := range self.repo.paths {
 		name, found := strings.CutPrefix(path, prefix)
@@ -273,6 +276,25 @@ func (self *testAgentsAuthority) AgentReposOn() bool {
 	return self.world.featureOn
 }
 
+func (self *testAgentsAuthority) DepositAllowed(repoId Id, depositorId Id, now time.Time) bool {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	return !self.world.depositDenied[depositorId]
+}
+
+func (self *testAgentsAuthority) TeamInbox() (Id, bool) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	return self.world.teamInbox, self.world.teamInbox != (Id{})
+}
+
+func (self *testAgentsAuthority) EnclaveOf(sidecarId Id) (*AgentsEnclave, bool) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	enclave, found := self.world.enclaves[sidecarId]
+	return enclave, found
+}
+
 // A member's devices, a tagged sidecar it sponsors, another member's device, and the repos they reach.
 type testAgentCardsWorld struct {
 	t        *testing.T
@@ -313,6 +335,14 @@ type testAgentCardsWorld struct {
 	watchers map[Id][]*testAgentsWatcher
 	// the store each device's outbox seals into
 	stores map[Id]SidecarStore
+	// each repo's deposits by depositor, oldest first (agents_deposit_test.go), and the depositors the policy gives no
+	// deposit right
+	deposits      map[Id]map[Id][]*testAgentsDeposit
+	depositDenied map[Id]bool
+	// the network's Team inbox, zero for none
+	teamInbox Id
+	// each enclave incarnation's enclave, as its admission names it (agents_enclave_test.go)
+	enclaves map[Id]*AgentsEnclave
 }
 
 // A subscription of a repo's paths under its prefixes.
@@ -356,25 +386,28 @@ func (self *testAgentCardsWorld) notifyWithLock(repoId Id, path string) {
 
 func newTestAgentCardsWorld(t *testing.T) *testAgentCardsWorld {
 	world := &testAgentCardsWorld{
-		t:            t,
-		ctx:          context.Background(),
-		clock:        &testAgentCardsClock{now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
-		settings:     DefaultSkillSettings(),
-		member:       testConfigId("agents member"),
-		laptop:       testConfigId("agents laptop"),
-		phone:        testConfigId("agents phone"),
-		cloud:        testConfigId("agents cloud agent"),
-		otherMember:  testConfigId("agents other member"),
-		otherDevice:  testConfigId("agents other device"),
-		featureOn:    true,
-		agentsRepos:  map[Id]Id{},
-		agentRepos:   map[Id]Id{},
-		repos:        map[Id]*testAgentsRepo{},
-		writeRefused: map[Id]bool{},
-		agentIds:     map[Id]map[string]Id{},
-		revoked:      map[Id]bool{},
-		watchers:     map[Id][]*testAgentsWatcher{},
-		stores:       map[Id]SidecarStore{},
+		t:             t,
+		ctx:           context.Background(),
+		clock:         &testAgentCardsClock{now: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
+		settings:      DefaultSkillSettings(),
+		member:        testConfigId("agents member"),
+		laptop:        testConfigId("agents laptop"),
+		phone:         testConfigId("agents phone"),
+		cloud:         testConfigId("agents cloud agent"),
+		otherMember:   testConfigId("agents other member"),
+		otherDevice:   testConfigId("agents other device"),
+		featureOn:     true,
+		agentsRepos:   map[Id]Id{},
+		agentRepos:    map[Id]Id{},
+		repos:         map[Id]*testAgentsRepo{},
+		writeRefused:  map[Id]bool{},
+		agentIds:      map[Id]map[string]Id{},
+		revoked:       map[Id]bool{},
+		watchers:      map[Id][]*testAgentsWatcher{},
+		stores:        map[Id]SidecarStore{},
+		deposits:      map[Id]map[Id][]*testAgentsDeposit{},
+		depositDenied: map[Id]bool{},
+		enclaves:      map[Id]*AgentsEnclave{},
 	}
 	world.members = map[Id]Id{world.laptop: world.member, world.phone: world.member, world.cloud: world.member, world.otherDevice: world.otherMember}
 	world.consented = map[Id]bool{world.laptop: true, world.phone: true, world.otherDevice: true}

@@ -5,8 +5,8 @@
 // TlsKeyAttestation no field list, so theirs are plan-TLS-small-readings' first two, every field inside connect-4 or
 // cert-1. TlsEdgeLogin and TlsLinkToken reach no server: each travels between the visitor and the front inside TLS,
 // TlsEdgeLogin from the member's app or extension. TlsChargeBind is the front's RPC to the tlsedge client that opened a
-// connection, on the pair's Service contract, and TlsChargeBindResult its answer (§13.7; owner decisions 812, 813),
-// whose statuses §13.7 numbers in a comment without names, so TlsChargeBindStatus's names are this file's.
+// connection, moving its spends to a consenting visitor's network (§13.7; owner decisions 812, 813): its grant is api's
+// TlsChargeGrant, which tlsedge checks and records only as tls-5 and tls-3 say.
 //
 // No oneof: TlsHint rides PushHint.hint and TlsEdgeOpen StreamOpen.metadata (§6.11).
 
@@ -89,12 +89,12 @@ type TlsChargeBindStatus int32
 
 const (
 	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_UNSPECIFIED    TlsChargeBindStatus = 0
-	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND          TlsChargeBindStatus = 1
-	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BAD_GRANT      TlsChargeBindStatus = 2
-	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT TlsChargeBindStatus = 3 // another endpoint's
-	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX TlsChargeBindStatus = 4 // the visitor's address outside the grant's prefix
-	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_REVOKED        TlsChargeBindStatus = 5
-	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY  TlsChargeBindStatus = 6 // the visitor's balance is empty
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND          TlsChargeBindStatus = 1 // the connection now spends the visitor's network's lease
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BAD_GRANT      TlsChargeBindStatus = 2 // not a grant tlsedge can verify under the chg- key set
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_OTHER_ENDPOINT TlsChargeBindStatus = 3 // another endpoint's: its host, port or network is not the connection's
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_OUTSIDE_PREFIX TlsChargeBindStatus = 4 // the visitor's address is outside the grant's /64 or /32
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_REVOKED        TlsChargeBindStatus = 5 // {tcr_<grant_id>} is set
+	TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BALANCE_EMPTY  TlsChargeBindStatus = 6 // the visitor's network's balance is empty
 )
 
 // Enum value maps for TlsChargeBindStatus.
@@ -493,9 +493,10 @@ func (x *TlsLinkToken) GetNonce() []byte {
 }
 
 type TlsChargeBind struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ConnectionId  []byte                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"` // TlsEdgeOpen's connection id
-	Grant         string                 `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`                                   // api's TlsChargeGrant, a compact JWS under the chg- key set (§7.8)
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// decision 812): this connection's bytes, from here on, are the grant's visitor's
+	ConnectionId  []byte `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"` // TlsEdgeOpen's connection id
+	Grant         string `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`                                   // api's TlsChargeGrant, a compact JWS under the chg- key set (§7.8)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

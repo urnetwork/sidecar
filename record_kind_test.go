@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"regexp"
 	"strconv"
 	"strings"
@@ -136,7 +137,11 @@ type testRecordEnumerationAddition struct {
 // The values the compute extension adds to section 6.2's rows, which RECORD.md section 21 leaves to the fold while
 // record.proto takes them with their code (QD-1366, compute-plan-record-registry-fold). A line whose value section 6.2
 // comes to give fails until it leaves.
-var testRecordEnumerationAdditions = []testRecordEnumerationAddition{}
+var testRecordEnumerationAdditions = []testRecordEnumerationAddition{
+	{key: "CanonicalAction.kind", number: 28, name: "program_share", source: "DESIGN-COMPUTE §29.11"},
+	{key: "CanonicalAction.kind", number: 29, name: "program_schedule", source: "DESIGN-COMPUTE §29.10"},
+	{key: "ApprovalDecision.channel", number: 5, name: "standing", source: "DESIGN-COMPUTE §29.10 (QD-1520)"},
+}
 
 // One kind DESIGN-COMPUTE.md adds to section 6.3 ahead of a design-records fold, with the section that writes it, and
 // where it gives the body, that body's message, which section 6.4 takes at the fold.
@@ -152,7 +157,9 @@ type testRecordKindAddition struct {
 // RECORD.md waits for the fold (QD-1366, compute-plan-record-registry-fold). A line whose kind section 6.3 comes to
 // give fails until it leaves.
 var testRecordKindAdditions = []testRecordKindAddition{
-	{number: 56, name: "auto_verdict", class: "action", body: "AutoVerdictBody", source: "DESIGN-COMPUTE.md §27.9; SAFE-M13-08"},
+	{number: 58, name: "program", class: "action", body: "ProgramBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
+	{number: 59, name: "program_schedule", class: "action", body: "ProgramScheduleBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
+	{number: 60, name: "program_share", class: "action", body: "ProgramShareBody", source: "DESIGN-COMPUTE §29.13 (QD-1516)"},
 }
 
 // One class DESIGN-COMPUTE.md adds to section 8 ahead of a design-records fold.
@@ -189,6 +196,36 @@ func TestRecordKindAdditionsTakeTheirBodies(t *testing.T) {
 	}
 	if RecordKind(60000).BodyApart() {
 		t.Error("a kind this build does not know files its body apart")
+	}
+}
+
+func TestSessionEntryProgramFields(t *testing.T) {
+	root := &protocol.SessionEntryBody{
+		NodeId: bytes.Repeat([]byte{1}, 16), Type: 1, Item: []byte("{}"),
+		ItemSha256: make([]byte, 32), ChainSha256: make([]byte, 32),
+		ProgramId: bytes.Repeat([]byte{2}, 16), ScheduleId: bytes.Repeat([]byte{3}, 16),
+	}
+	for name, edit := range map[string]struct {
+		mutate func(*protocol.SessionEntryBody)
+		ok     bool
+	}{
+		"root":                     {mutate: func(*protocol.SessionEntryBody) {}, ok: true},
+		"old root":                 {mutate: func(body *protocol.SessionEntryBody) { body.ProgramId, body.ScheduleId = nil, nil }, ok: true},
+		"ordinary program root":    {mutate: func(body *protocol.SessionEntryBody) { body.ScheduleId = nil }, ok: true},
+		"same-run child":           {mutate: func(body *protocol.SessionEntryBody) { body.ParentNodeId = bytes.Repeat([]byte{4}, 16) }},
+		"invalid program id":       {mutate: func(body *protocol.SessionEntryBody) { body.ProgramId = body.ProgramId[:15] }},
+		"invalid schedule id":      {mutate: func(body *protocol.SessionEntryBody) { body.ScheduleId = body.ScheduleId[:15] }},
+		"schedule without program": {mutate: func(body *protocol.SessionEntryBody) { body.ProgramId = nil }},
+		"root with cross-run parent": {mutate: func(body *protocol.SessionEntryBody) {
+			body.ParentNodeId = bytes.Repeat([]byte{4}, 16)
+			body.ParentRunId = bytes.Repeat([]byte{5}, 16)
+		}, ok: true},
+	} {
+		body := proto.Clone(root).(*protocol.SessionEntryBody)
+		edit.mutate(body)
+		if err := RecordBodyValidate(RecordKindSessionEntry, body); (err == nil) != edit.ok {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -338,13 +375,17 @@ func TestRecordKindNumbersKeepSectionSixOne(t *testing.T) {
 		t.Error("a kind outside 64 to 79 reads as derived")
 	}
 	// A block's unassigned numbers are kinds this build does not know, kept and shown generically.
-	for _, kind := range []RecordKind{11, 15, 31, 44, 60} {
+	for _, kind := range []RecordKind{11, 15, 31, 44, 61} {
 		if kind.Known() || kind.String() != "kind "+strconv.Itoa(int(kind)) {
 			t.Errorf("unassigned kind %d reads %q, known %v", kind, kind, kind.Known())
 		}
 	}
 	// Each block holds its own classes (section 6.1's blocks row), but for the kinds its exception row names.
 	doc := newRecordMd(t)
+	addedKinds := map[RecordKind]testRecordKindAddition{}
+	for _, addition := range testRecordKindAdditions {
+		addedKinds[RecordKind(addition.number)] = addition
+	}
 	for _, kind := range RecordKinds() {
 		if !kind.Writable() {
 			continue
@@ -363,6 +404,10 @@ func TestRecordKindNumbersKeepSectionSixOne(t *testing.T) {
 		// DESIGN-COMPUTE.md's kinds from 56 take the numbers after 55 whatever their class, as §27.9 numbers
 		// auto_verdict (owner decision 802; CONTRACTS C-26)
 		if !inBlock && doc.blockException(t, int(kind), kind.String(), class.String()) {
+			inBlock = true
+		}
+		if addition, ok := addedKinds[kind]; ok && 56 <= kind && kind <= 63 &&
+			addition.name == kind.String() && addition.class == class.String() && class == RecordClassAction {
 			inBlock = true
 		}
 		if !inBlock {
@@ -513,6 +558,8 @@ func TestSidecarActionKindsTakeTheProtoNumbers(t *testing.T) {
 		{kind: SidecarActionServiceWrite, name: "SIDECAR_ACTION_KIND_SERVICE_WRITE"},
 		// DESIGN-COMPUTE.md §28.8's (support-skill)
 		{kind: SidecarActionSupportSend, name: "SIDECAR_ACTION_KIND_SUPPORT_SEND"},
+		{kind: SidecarActionProgramShare, name: "SIDECAR_ACTION_KIND_PROGRAM_SHARE"},
+		{kind: SidecarActionProgramSchedule, name: "SIDECAR_ACTION_KIND_PROGRAM_SCHEDULE"},
 	}
 	for _, c := range kindCases {
 		value, ok := protocol.SidecarActionKind_value[c.name]

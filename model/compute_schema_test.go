@@ -26,6 +26,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"settled_nano_usd", "negative_floor_nano_usd", "indexer_reserve_nano_usd", "amount_nano_usd",
 		"remaining_nano_usd", "lapsed_nano_usd", "refunded_nano_usd", "cost_nano_usd", "absorbed_nano_usd",
 		"hold_nano_usd", "reserve_nano_usd", "below_nano_usd", "month_limit_nano_usd", "top_up_month_nano_usd",
+		"costliest_nano_usd", "overrun_nano_usd",
 	},
 	// counts and typed units, a jsonb of them included
 	"unit": {
@@ -37,18 +38,20 @@ var testComputeLedgerColumnClasses = map[string][]string{
 	"time": {
 		"update_time", "create_time", "expire_time", "reversed_time", "start_time", "end_time", "settle_time",
 		"first_charge_day", "day", "top_up_day", "top_up_month", "next_retry_time", "last_day", "redeem_time",
-		"first_purchase_day", "accept_time", "state_time",
+		"first_purchase_day", "accept_time", "state_time", "mismatch_time", "review_time",
 	},
 	// identifiers, enums, flags and versions
 	"code": {
 		"state", "kind", "market", "provider", "shard", "mode", "enabled", "off_reason", "period",
 		"paid_lot_required", "version", "catalog_version", "price_read", "terms_version", "clause", "draw_index",
+		"review",
 	},
 	// another party's id for the same money, model or call: a PaymentIntent, a transaction, an order, a catalog id,
-	// an instance and its nonce, a Stripe customer, method or subscription, a store's subscription
+	// an instance and its nonce, a Stripe customer, method or subscription, a store's subscription, the provider's id
+	// of the model it served, a review's ticket
 	"reference": {
 		"market_ref", "catalog_id", "provider_ref", "stripe_customer_id", "stripe_payment_method_id",
-		"stripe_subscription_id", "store_ref",
+		"stripe_subscription_id", "store_ref", "served_model", "review_ref",
 	},
 	// keyed hashes (§9.11)
 	"hash": {"code_hash", "payer_hash"},
@@ -73,8 +76,9 @@ type testComputeTable struct {
 var (
 	testCreateTablePattern = regexp.MustCompile(`(?is)^\s*CREATE TABLE (\w+) \((.*?)\)\s*(PARTITION BY RANGE \(\w+\))?\s*$`)
 	testConstraintPattern  = regexp.MustCompile(`(?i)^(PRIMARY KEY|UNIQUE|CONSTRAINT|FOREIGN KEY|CHECK)\b`)
-	// a column a later step adds to a table MG-C1 created, nullable, as BAL-M12-12's state_time
-	testAddColumnPattern = regexp.MustCompile(`(?is)^\s*ALTER TABLE (\w+) ADD COLUMN (\w+) \w+\s*$`)
+	// a column a later step adds to a table MG-C1 created, nullable, as BAL-M12-12's state_time, or NOT NULL with a
+	// constant default, as compute_charge's overrun (QD-1713)
+	testAddColumnPattern = regexp.MustCompile(`(?is)^\s*ALTER TABLE (\w+) ADD COLUMN (\w+) \w+(?:\s+NOT NULL DEFAULT \d+)?\s*$`)
 )
 
 // The tables MG-C1's steps create, each with its columns.
@@ -151,12 +155,12 @@ func TestComputeSchemaHoldsNoContentColumn(t *testing.T) {
 			}
 		}
 	}
-	// §14.4's MG-C1 row, table by table
+	// §14.4's MG-C1 row, table by table, and the direct-call mismatch record (QD-1476)
 	want := []string{
 		"compute_account", "compute_lot", "compute_charge", "compute_charge_lot", "compute_charge_day",
 		"compute_charge_total", "compute_charge_pruned", "compute_op", "compute_auto_renew", "compute_dispute",
 		"compute_budget_raise", "compute_promo_code", "compute_promo_redemption", "compute_payer",
-		"compute_payer_day", "compute_terms",
+		"compute_payer_day", "compute_terms", "compute_direct_mismatch",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("MG-C1 creates %v, want %v", names, want)
@@ -249,6 +253,7 @@ func TestComputeLedgerMigrationsRegisterAsBalsPart(t *testing.T) {
 		"UNIQUE (code_id, network_id)",
 		"UNIQUE (effect_key)",
 		"PRIMARY KEY (approval_id, approval_use)",
+		"ON compute_direct_mismatch (network_id, mismatch_time)",
 	} {
 		if !strings.Contains(joined, index) {
 			t.Errorf("MG-C1 lacks %s", index)

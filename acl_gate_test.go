@@ -161,7 +161,7 @@ func aclGateTestNextLoad(t *testing.T, loads chan aclGateTestLoad) aclGateTestLo
 	select {
 	case load := <-loads:
 		return load
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("no load finished")
 	}
 	return aclGateTestLoad{}
@@ -386,6 +386,7 @@ func TestAclGateEvictsUnderItsByteBudgetAndKeepsPins(t *testing.T) {
 
 	settings := DefaultAclGateSettings()
 	settings.ByteBudget = 2*oneNetwork + oneNetwork/2
+	settings.PollInterval = 0
 	settings.FailureBackoff = 0
 	settings.PollInterval = 0
 	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), settings)
@@ -524,8 +525,8 @@ func newTestConfigNetNamed(t *testing.T, label string) *testConfigNet {
 		Sidecars: []*bridge.SidecarRow{{
 			SidecarId:         self.owner.sidecarId.Bytes(),
 			AdmissionSigners:  [][]byte{self.owner.sidecarId.Bytes()},
-			IdentityPublicKey: self.owner.publicKey(),
-			IdentityAlg:       configIdentityAlgEd25519,
+			IdentityKeySha256: testSigningKeyHash(self.owner.publicKey()),
+			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          self.ownerMemberId.Bytes(),
 			AdmissionSha256:   self.chain[:],
 		}},

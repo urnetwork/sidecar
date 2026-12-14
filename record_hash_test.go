@@ -455,7 +455,7 @@ func testRecordDecision(t *testing.T, request *StoredApprovalRequest, channel pr
 
 // The approver key the tests sign decisions with.
 func testRecordApproverKey() ed25519.PrivateKey {
-	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, ed25519.SeedSize))
+	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount))
 }
 
 // An approval of request on channel, with the evidence that channel carries.
@@ -487,7 +487,7 @@ func testRecordSignDecision(t *testing.T, decision *protocol.ApprovalDecision) *
 	body := testRecordStored(t, decision)
 	return &bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(testRecordApproverKey(), bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+		Signature: testRecordSigningKey(testRecordApproverKey()).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}
 }
@@ -666,12 +666,12 @@ func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 			},
 			err: ErrRecordStoredInvalid,
 		},
-		"action version 6": {
+		"action version 7": {
 			change: func(request *protocol.ApprovalRequest) {
-				// 2 is known from M10 (RECORD-M10-03) and 5 from M12a (CACL-M12-01), so 6 stands for a version this
-				// build does not know
+				// 2 is known from M10 (RECORD-M10-03), 5 from M12a (CACL-M12-01) and 6 with §13.17's v1 (QD-1510), so
+				// 7 stands for a version this build does not know
 				action := testRecordDnsAction()
-				action.Version = 6
+				action.Version = 7
 				request.CanonicalAction = testRecordStored(t, action)
 				payloadSha256 := ApprovalPayloadSha256(request.CanonicalAction)
 				actionId := ApprovalActionId(Id(request.ApprovalId), request.CanonicalAction)
@@ -724,8 +724,8 @@ func TestParseSignedApprovalDecisionRefuses(t *testing.T) {
 		change func(decision *protocol.ApprovalDecision)
 		err    error
 	}{
-		// 2 and 3 are DESIGN-COMPUTE.md's (CACL-M12-01), so 4 stands for a version this build does not know
-		"version 4":            {change: func(decision *protocol.ApprovalDecision) { decision.Version = 4 }, err: ErrApprovalVersionUnknown},
+		// Through version 4 is defined; 5 stands for a version this build does not know.
+		"version 5":            {change: func(decision *protocol.ApprovalDecision) { decision.Version = 5 }, err: ErrApprovalVersionUnknown},
 		"version 2, no events": {change: func(decision *protocol.ApprovalDecision) { decision.Version = 2 }, err: ErrRecordStoredInvalid},
 		"verdict 0":            {change: func(decision *protocol.ApprovalDecision) { decision.Decision = 0 }, err: ErrRecordStoredInvalid},
 		"verdict 3":            {change: func(decision *protocol.ApprovalDecision) { decision.Decision = 3 }, err: ErrRecordStoredInvalid},
@@ -787,9 +787,9 @@ func TestStoredApprovalDecisionVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicKey := testRecordApproverKey().Public().(ed25519.PublicKey)
+	publicKey := testIdentityPublicKey(testRecordApproverKey())
 	decision := testRecordDecision(t, request, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)
-	if err := decision.Verify(bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+	if err := decision.Verify(bridge.SignedKeyAlgSigning, publicKey); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(decision.Bytes, decision.Signed.GetBody()) {
@@ -800,20 +800,20 @@ func TestStoredApprovalDecisionVerifies(t *testing.T) {
 	tampered.Body = slices.Clone(tampered.Body)
 	tampered.Body[len(tampered.Body)-1] ^= 1
 	tamperedDecision := &StoredApprovalDecision{Decision: decision.Decision, Signed: tampered, Bytes: tampered.Body}
-	if err := tamperedDecision.Verify(bridge.SignedKeyAlgEd25519, publicKey); err == nil {
+	if err := tamperedDecision.Verify(bridge.SignedKeyAlgSigning, publicKey); err == nil {
 		t.Error("a changed byte verifies")
 	}
 
 	// The same body signed under record-entry is no approval.
 	misPurposed := proto.Clone(decision.Signed).(*bridge.Signed)
-	misPurposed.Signature = ed25519.Sign(testRecordApproverKey(), bridge.SignedBytes(RecordEntryPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, misPurposed.Body))
+	misPurposed.Signature = testRecordSigningKey(testRecordApproverKey()).Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, misPurposed.Body)
 	wrongPurpose := &StoredApprovalDecision{Decision: decision.Decision, Signed: misPurposed, Bytes: misPurposed.Body}
-	if err := wrongPurpose.Verify(bridge.SignedKeyAlgEd25519, publicKey); err == nil {
+	if err := wrongPurpose.Verify(bridge.SignedKeyAlgSigning, publicKey); err == nil {
 		t.Error("a decision signed under record-entry verifies")
 	}
 
-	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x98}, ed25519.SeedSize)).Public().(ed25519.PublicKey)
-	if err := decision.Verify(bridge.SignedKeyAlgEd25519, otherKey); err == nil {
+	otherKey := testIdentityPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x98}, bridge.SigningSeedByteCount)))
+	if err := decision.Verify(bridge.SignedKeyAlgSigning, otherKey); err == nil {
 		t.Error("a decision verifies under another key")
 	}
 }

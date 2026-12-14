@@ -54,7 +54,7 @@ func testDirectoryRunItem() *protocol.Announcement {
 			MemberLabel: "Ana Mar\u00eda",
 			AgentId:     testDirectoryId(0x23),
 			AgentLabel:  "builder",
-			Harness:     "claude-code",
+			Harness:     "claude",
 			Model:       "model-7.1",
 		},
 		What: &protocol.AnnounceWhat{Title: "Fix the deploy script's retry", RunId: testDirectoryId(0x24)},
@@ -88,7 +88,7 @@ func testDirectoryWorkerItem() *protocol.Announcement {
 		Who:            &protocol.AnnounceWho{MemberId: testDirectoryId(0x21), SidecarId: testDirectoryId(0x32), TagIds: [][]byte{testDirectoryId(0x33)}},
 		What: &protocol.AnnounceWhat{
 			Description: "A build box with the staging database.",
-			Harnesses:   []string{"claude-code", "codex"},
+			Harnesses:   []string{"claude", "codex"},
 			AgentLabels: []string{"builder", "reviewer"},
 			Services: []*protocol.Service{
 				{Kind: uint32(DirectoryServiceKindSocket), Name: "db/primary", Description: "staging Postgres"},
@@ -264,7 +264,7 @@ func testDirectoryApprovalDecision(t testing.TB, key ed25519.PrivateKey, request
 	signed, err := proto.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  testDirectoryId(0x22),
-		Signature: ed25519.Sign(key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)),
+		Signature: testRecordSigningKey(key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	})
 	if err != nil {
@@ -347,7 +347,7 @@ func TestDirectoryLabelsTakeTheirCharset(t *testing.T) {
 		want         bool
 	}{
 		{text: "builder", maxByteCount: DirectoryLabelByteCount, want: true},
-		{text: "claude-code", maxByteCount: DirectoryLabelByteCount, want: true},
+		{text: "claude", maxByteCount: DirectoryLabelByteCount, want: true},
 		{text: "a-1-b", maxByteCount: DirectoryLabelByteCount, want: true},
 		{text: "-", maxByteCount: DirectoryLabelByteCount, want: true},
 		{text: strings.Repeat("a", 64), maxByteCount: DirectoryLabelByteCount, want: true},
@@ -1512,10 +1512,11 @@ func TestDirectoryDecodeRequestKeepsItsApprovalAsReceived(t *testing.T) {
 // A decision's ApprovalDecision verifies over its body as received, however it was encoded, and a re-marshal of what
 // was parsed would not.
 func TestDirectoryDecodeDecisionVerifiesOverReceivedBytes(t *testing.T) {
-	publicKey, key, err := ed25519.GenerateKey(nil)
+	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	publicKey := testIdentityPublicKey(key)
 	decision := testDirectoryReachApproval(t, key)
 	// the decision's version written first: valid, and no deterministic marshal writes it
 	decision.ApprovalDecision = testDirectoryApprovalDecision(t, key, decision.RequestId, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, func(approval *protocol.ApprovalDecision) []byte {
@@ -1531,7 +1532,7 @@ func TestDirectoryDecodeDecisionVerifiesOverReceivedBytes(t *testing.T) {
 	if stored.ApprovalDecision == nil {
 		t.Fatal("a reach approval decoded with no ApprovalDecision")
 	}
-	if err := stored.ApprovalDecision.Verify(bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+	if err := stored.ApprovalDecision.Verify(bridge.SignedKeyAlgSigning, publicKey); err != nil {
 		t.Errorf("the ApprovalDecision did not verify over its received body: %v", err)
 	}
 	remarshaled := testDirectoryMarshal(t, stored.ApprovalDecision.Decision)
@@ -1540,7 +1541,7 @@ func TestDirectoryDecodeDecisionVerifiesOverReceivedBytes(t *testing.T) {
 	}
 	signed := proto.CloneOf(stored.ApprovalDecision.Signed)
 	signed.Body = remarshaled
-	if err := bridge.VerifySigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bridge.SignedKeyAlgEd25519, publicKey); err == nil {
+	if err := bridge.VerifySigned(signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bridge.SignedKeyAlgSigning, publicKey); err == nil {
 		t.Error("a re-marshaled body verified")
 	}
 	repo, err := DirectoryDecodeDecision(testDirectoryMarshal(t, testDirectoryRepoApproval()))

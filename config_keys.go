@@ -4,8 +4,19 @@
 //	KeyRegister  the member's consented, approval-capable device: a key_id no key held before; a presence key
 //	               webauthn-es256 or ecdsa-p256-sha256, a 65-byte SEC 1 point (protos-bridge-presence-gaps #1),
 //	               carrying its own signature over the body before field 9 (#3, VerifyPresenceRegistration); an sshsig
-//	               key ssh-ed25519, 32 bytes, with no such proof; a not_after after the entry's time
+//	               key with no such proof, of a form below; a not_after after the entry's time
 //	KeyRevoke    a consented, approval-capable device of the key's member; a revoked key takes it again as nothing
+//
+// An sshsig key's algorithm and public_key (§16.6's register row; owner decision 821), each read here by hand, since
+// this runs on every leg and Go's crypto/ssh links on none of the page's or the extension's:
+//
+//	ssh-ed25519                  the key's 32 bytes; its SSHSIG rests on a 256-bit curve alone (§2.6), which
+//	                             SshKeyRestsOn256BitCurve says wherever the key is shown
+//	ssh-rsa                      the key's SSH wire blob (RFC 4253 §6.6): string "ssh-rsa", mpint e, mpint n and
+//	                             nothing after, each mpint positive and minimal, e odd, at least 3 and at most 24
+//	                             bits, as Go's crypto/ssh reads it, and n of 3,072 bits or more and at most 16,384
+//	ML-DSA-44 with Ed25519       OpenSSH's composite, refused: Go's crypto/ssh cannot read its key, so no device here
+//	                             registers one (ur keys add-ssh says so) and nothing here can check its form
 //
 // The KeyRegister rule never reads attestation (QD-924; owner decision 327): the key's own proof needs no roots, so api,
 // evs, gkm and every member device give one verdict on one statement whatever FIDO roots their release pins, and a
@@ -27,7 +38,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -36,6 +50,16 @@ import (
 
 // A registered key's key_id is at most this long: the hash or credential id its device names it by.
 const configKeyIdMaxByteCount = 64
+
+// An ssh-rsa sshsig key's modulus: 3,072 bits or more (owner decision 821), and at most 16,384, the largest
+// ssh-keygen makes and Go's crypto/ssh reads. Each is a bound of the key's form, the same at every reader.
+const (
+	SshRsaMinModulusBitCount = 3072
+	SshRsaMaxModulusBitCount = 16384
+)
+
+// An ssh-rsa key's public exponent has at most this many bits, as Go's crypto/ssh reads one.
+const sshRsaMaxExponentBitCount = 24
 
 // Registers KeyRegister's and KeyRevoke's rules.
 func init() {
@@ -74,6 +98,10 @@ func (self *ConfigState) approvalCapableSigner(signers []ConfigSigner, memberId 
 // member's consented, approval-capable device as its one signer. Never its attestation (the file header).
 func configCheckKeyRegister(state *ConfigState, statement *configStatement) error {
 	register := statement.body.(*protocol.KeyRegister)
+	if register.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_SSH {
+		// a sidecar's own ssh key, under the enclaves feature (config_enclave.go)
+		return configCheckKeyRegisterSsh(state, statement)
+	}
 	memberId, err := IdFromBytes(register.GetMemberId())
 	if err != nil {
 		return fmt.Errorf("%w: a member_id of %d bytes", ErrConfigRule, len(register.GetMemberId()))
@@ -106,12 +134,10 @@ func configCheckKeyRegister(state *ConfigState, statement *configStatement) erro
 			return fmt.Errorf("%w: %w", ErrConfigRule, err)
 		}
 	case bridge.KeyPurpose_KEY_PURPOSE_SSHSIG:
-		switch {
-		case register.GetAlg() != bridge.KeyAlg_KEY_ALG_SSH_ED25519:
-			return fmt.Errorf("%w: an sshsig key of algorithm %s", ErrConfigRule, register.GetAlg())
-		case len(register.GetPublicKey()) != ed25519.PublicKeySize:
-			return fmt.Errorf("%w: an ssh-ed25519 key of %d bytes", ErrConfigRule, len(register.GetPublicKey()))
-		case len(register.GetKeySignature()) != 0 || register.GetKeyWebauthn() != nil:
+		if err := checkSshsigKey(register.GetAlg(), register.GetPublicKey()); err != nil {
+			return fmt.Errorf("%w: %w", ErrConfigRule, err)
+		}
+		if len(register.GetKeySignature()) != 0 || register.GetKeyWebauthn() != nil {
 			return fmt.Errorf("%w: an sshsig key carries no proof", ErrConfigRule)
 		}
 	default:
@@ -151,6 +177,9 @@ func configCheckKeyRevoke(state *ConfigState, statement *configStatement) error 
 	key := state.keys[string(statement.body.(*protocol.KeyRevoke).GetKeyId())]
 	if key == nil {
 		return fmt.Errorf("%w: no such key", ErrConfigRule)
+	}
+	if key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_SSH {
+		return configCheckKeyRevokeSsh(state, statement, key)
 	}
 	memberId, err := IdFromBytes(key.GetMemberId())
 	if err != nil {
@@ -195,4 +224,91 @@ func (self *ConfigState) livePresenceKeysAt(sidecarId Id, timeMs int64) []*bridg
 // with, and what SidecarAuthority.LiveKeys answers. The caller must not change them.
 func (self *ConfigState) LiveKeys(sidecarId Id) []*bridge.KeyRow {
 	return self.livePresenceKeysAt(sidecarId, self.timeMs)
+}
+
+// The member's keys of purpose that are live at this state, by key_id: not revoked, not void and before their
+// not_after, whichever of the member's devices registered each. What ur keys ls lists of a member's sshsig keys. The
+// caller must not change them.
+func (self *ConfigState) LiveMemberKeys(memberId Id, purpose bridge.KeyPurpose) []*bridge.KeyRow {
+	live := []*bridge.KeyRow{}
+	for _, key := range self.keys {
+		if key.GetPurpose() != purpose || !bytes.Equal(key.GetMemberId(), memberId.Bytes()) || key.GetRevokedAt() != 0 ||
+			key.GetNotAfter() <= self.timeMs || self.CascadeVoids(key.GetSigner(), key.GetAt()) {
+			continue
+		}
+		live = append(live, key)
+	}
+	slices.SortFunc(live, func(a *bridge.KeyRow, b *bridge.KeyRow) int {
+		return bytes.Compare(a.GetKeyId(), b.GetKeyId())
+	})
+	return live
+}
+
+// Whether an sshsig key of alg rests on a 256-bit curve alone (§2.6's Algorithms; owner decision 821): an
+// ssh-ed25519 key's SSHSIG does, which wherever the key is shown says so. An ssh-rsa key's and the composite's do not.
+func SshKeyRestsOn256BitCurve(alg bridge.KeyAlg) bool {
+	return alg == bridge.KeyAlg_KEY_ALG_SSH_ED25519
+}
+
+// An sshsig key's algorithm and public_key in a form the file header names, or why not.
+func checkSshsigKey(alg bridge.KeyAlg, publicKey []byte) error {
+	switch alg {
+	case bridge.KeyAlg_KEY_ALG_SSH_ED25519:
+		if len(publicKey) != ed25519.PublicKeySize {
+			return fmt.Errorf("an ssh-ed25519 key of %d bytes", len(publicKey))
+		}
+		return nil
+	case bridge.KeyAlg_KEY_ALG_SSH_RSA:
+		bitCount, err := sshRsaModulusBitCount(publicKey)
+		if err != nil {
+			return err
+		}
+		if bitCount < SshRsaMinModulusBitCount || SshRsaMaxModulusBitCount < bitCount {
+			return fmt.Errorf("an ssh-rsa key of %d bits, where an sshsig key takes %d to %d", bitCount, SshRsaMinModulusBitCount, SshRsaMaxModulusBitCount)
+		}
+		return nil
+	case bridge.KeyAlg_KEY_ALG_SSH_MLDSA44_ED25519:
+		return errors.New("an sshsig key of OpenSSH's ML-DSA-44 with Ed25519, whose key Go's crypto/ssh cannot read, so nothing here checks its form")
+	}
+	return fmt.Errorf("an sshsig key of algorithm %s", alg)
+}
+
+// An SSH wire blob's length-prefixed strings (RFC 4251 §5), all of it, or an error for any byte left over.
+func sshWireStrings(blob []byte) ([][]byte, error) {
+	fields := [][]byte{}
+	for 0 < len(blob) {
+		if len(blob) < 4 {
+			return nil, errors.New("an SSH wire blob that ends inside a length")
+		}
+		length := binary.BigEndian.Uint32(blob)
+		if uint64(len(blob)-4) < uint64(length) {
+			return nil, errors.New("an SSH wire blob that ends inside a string")
+		}
+		fields = append(fields, blob[4:4+length])
+		blob = blob[4+length:]
+	}
+	return fields, nil
+}
+
+// The modulus bit count of an ssh-rsa key's SSH wire blob, each mpint positive and minimal and the exponent one Go's
+// crypto/ssh reads: odd, at least 3, at most 24 bits.
+func sshRsaModulusBitCount(blob []byte) (int, error) {
+	fields, err := sshWireStrings(blob)
+	if err != nil {
+		return 0, err
+	}
+	if len(fields) != 3 || string(fields[0]) != "ssh-rsa" {
+		return 0, errors.New("an ssh-rsa key that is not string \"ssh-rsa\", mpint e and mpint n")
+	}
+	for _, mpint := range fields[1:] {
+		// positive and minimal: a first byte with no sign bit, and a 0x00 first only before a byte that has one
+		if len(mpint) == 0 || mpint[0]&0x80 != 0 || (mpint[0] == 0 && (len(mpint) == 1 || mpint[1]&0x80 == 0)) {
+			return 0, errors.New("an ssh-rsa key whose mpint is not positive and minimal")
+		}
+	}
+	exponent := new(big.Int).SetBytes(fields[1])
+	if sshRsaMaxExponentBitCount < exponent.BitLen() || exponent.Int64() < 3 || exponent.Bit(0) == 0 {
+		return 0, errors.New("an ssh-rsa key's exponent")
+	}
+	return new(big.Int).SetBytes(fields[2]).BitLen(), nil
 }

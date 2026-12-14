@@ -175,12 +175,14 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 				kind.entryApplied(self, authority, entry)
 			}
 		}
+		self.notifySidecarEntryListeners(entry)
 	})
 	func() {
 		self.alarms.stateLock.Lock()
 		defer self.alarms.stateLock.Unlock()
 		self.alarms.removeCallback = remove
 	}()
+	self.notifySidecarEntryListeners(nil)
 }
 
 // The record as persisted, or a fresh one.
@@ -408,7 +410,7 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			}
 			signerId := sidecarSignerOf(effect.Signers)
 			events = append(events, SidecarEvent{Kind: SidecarEventRecoveryRebind, SidecarId: signerId})
-			subject := rebind.GetEd25519PublicKeySha256()
+			subject := rebind.GetSigningKeySha256()
 			itemId := sidecarApprovalItemId(SidecarApprovalRecoveryRebind, subject, n)
 			record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryRebind, SidecarId: signerId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
 		}

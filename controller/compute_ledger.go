@@ -5,7 +5,8 @@
 // The handoff (D-BAL-13), each step a linearization point a fault schedule can stop on either side of:
 //
 //	ComputeHold          the hold, unconfirmed, in the network's script (balance, floor, budgets); the operation's row
-//	                     committed open in PostgreSQL; the hold confirmed; then the provider's capacity (§10.4). Only
+//	                     committed open in PostgreSQL; the hold confirmed; then the provider's capacity where a caller
+//	                     sets one (§10.4; none does since QD-1638). Only
 //	                     an admitted answer lets the caller forward, since the row precedes the liability. A
 //	                     PostgreSQL that cannot take the row voids the hold and answers capacity with a retry, so
 //	                     nothing reaches a provider without its row; a caller stopped between the hold and its row
@@ -24,11 +25,22 @@
 // operation's room stays reserved in Redis and in its row, so stopping any party on either side of any step, or losing
 // Redis, leaves every liability counted and recoverable, and none booked twice.
 //
-// Built here: a remote TEE call's hold (path tee, kind inference) and a search's (path search, kind web_search, by
-// compute_search.go's ComputeSearchHold under its derived key, BAL-M13-02). The direct call's (BAL-M12-21) and the
-// enclave interval's (BAL-M14-01) hold paths are refused with model.ErrComputeHoldPathUnbuilt until their scripts land,
-// never held some other way. A kind with no remote path is refused: local inference never reaches the ledger (R-BAL-5,
-// IC-5), and budgets bound calls and searches, never an enclave's running time.
+// Built here: a remote TEE call's hold (path tee, kind inference), a direct call's (path direct, kind inference, by the
+// exposure rule's script, with its reservation cut to its budgets' room; compute_direct.go's ComputeDirectHold asks
+// ComputeDirectAllowed first, BAL-M12-21) and a search's (path search, kind web_search, by compute_search.go's
+// ComputeSearchHold under its derived key, BAL-M13-02). The enclave interval's hold path (BAL-M14-01) is refused with
+// model.ErrComputeHoldPathUnbuilt until its script lands, never held some other way. A kind with no remote path is
+// refused: local inference never reaches the ledger (R-BAL-5, IC-5), and budgets bound calls and searches, never an
+// enclave's running time.
+//
+// A direct call differs in four places (§9.7): its request's reservation is the most it may take, its provider's
+// costliest worst case, which the script cuts to its budgets' room and answers; its row keeps the reservation taken and
+// that costliest worst case, which a lost projection's rebuild takes back for the exposure rule; its start, and once it
+// settles its end and settle times, are kept to the minute (compute-1); and it is charged the provider's whole charge,
+// never cut at its hold or its reservation: past the reservation the overrun is its network's, charged past its
+// budgets, and URnetwork absorbs nothing (Q-BAL-16 by the owner, QD-1678). The exposure rule bounds how far a network's
+// open direct calls can run past their reservations, the network's exposure. A charge that takes the balance under
+// the floor is booked as any charge is, and the states' review suspends the network by the floor's rule (§9.9).
 //
 // No request, row, outcome or log line here names content (R-BAL-6): a request holds ids, amounts, codes and times,
 // and the two strings a row keeps, a catalog id and a TEE call's provider reference, are held to printable ASCII
@@ -67,8 +79,10 @@ type ComputeBudgetSubjects struct {
 // them (BAL-M12-04). Calls and searches have lines; an enclave's kinds have none.
 type ComputeBudgetLines func(ctx context.Context, subjects *ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error)
 
-// The provider's capacity (§10.4): GAMMA-M12-05's GammaProviderCapacity, a script on the provider's own key after the
-// network's hold admits. A refusal undoes the network's hold. nil admits: until it lands nothing refuses for capacity.
+// The provider's capacity (§10.4), a seam the broker leaves nil: the owner dropped the broker's capacity check
+// (QD-1638), so nothing fills it, every caller passes nil and nil admits; a provider's own balance refusal answers
+// capacity at the provider, and its low-balance page warns first. A capacity a test or a later answer sets reserves
+// after the network's hold admits, and its refusal undoes that hold.
 type ComputeProviderCapacity interface {
 	// Reserves holdNanoUsd of provider's account for opKey: false, with when to ask again, where the account as last
 	// read, less what it served and the holds open there, cannot cover it.
@@ -102,17 +116,21 @@ type ComputeHoldRequest struct {
 	CatalogVersion *int64
 	Provider       int16
 	PriceRead      *int64
-	// A TEE call's instance and provider nonce, which compute_op_recover looks its usage up by.
+	// A TEE call's instance and provider nonce, which compute_op_recover looks its usage up by; nil for a direct call,
+	// whose nonce and hash stay in Redis (compute-1).
 	ProviderRef *string
-	// The balance hold, the worst case, and the budget reservation, which for a TEE call is the hold.
-	HoldNanoUsd    int64
+	// The balance hold, the worst case: a direct call's declared model's (CO-42).
+	HoldNanoUsd int64
+	// The budget reservation: a TEE call's and a search's is the hold; a direct call asks its provider's costliest worst
+	// case over its whole model list as the broker last read it, which its script cuts to the smallest room a budget has
+	// left where that still covers the hold, the answer giving the reservation taken (D-BAL-15).
 	ReserveNanoUsd int64
 	// The budget lines the call is checked and reserved against.
 	Lines []*model.ComputeBudgetLine
 	// What resolves every row's lines where the network's projection is lost and this call rebuilds it
 	// (ComputeRebuild, BAL-M12-04); nil leaves a lost projection as it is, and the call answers held.
 	Budgets ComputeBudgetLines
-	// The provider's capacity check; nil admits.
+	// The provider's capacity check; nil admits, as every broker path passes since QD-1638.
 	Capacity ComputeProviderCapacity
 }
 
@@ -120,9 +138,12 @@ type ComputeHoldRequest struct {
 type ComputeHoldAnswer struct {
 	// The hold is taken, its row committed open and the hold confirmed: the caller forwards only now.
 	Admitted bool
-	// The operation's key and start, its charge's charge_id and start_time.
+	// The operation's key and start, its charge's charge_id and start_time: a direct call's to the minute.
 	OpKey     operator.Id
 	StartTime time.Time
+	// For an admission, the reservation taken in each budget: the hold for a TEE call and a search, a direct call's
+	// its script's (D-BAL-15).
+	ReserveNanoUsd int64
 	// Why not, where neither admitted nor finished.
 	Refusal *ComputeRefusal
 	// A derived key's operation that has already finished, released or booked: a repeat, and nothing to forward.
@@ -147,9 +168,10 @@ func computeHoldPathTakes(kind model.ComputeChargeKind, path model.ComputeHoldPa
 	return false
 }
 
-// The open row request asks for, under opKey from start.
-func computeHoldRow(request *ComputeHoldRequest, opKey operator.Id, start time.Time) *model.ComputeOp {
-	return &model.ComputeOp{
+// The open row request asks for, under opKey from start, reserving reserve: a direct call's row also keeps its
+// costliest worst case, the reservation its request asked for.
+func computeHoldRow(request *ComputeHoldRequest, opKey operator.Id, start time.Time, reserve int64) *model.ComputeOp {
+	op := &model.ComputeOp{
 		OpKey:          opKey,
 		NetworkId:      request.NetworkId,
 		State:          model.ComputeOpStateOpen,
@@ -166,9 +188,14 @@ func computeHoldRow(request *ComputeHoldRequest, opKey operator.Id, start time.T
 		PriceRead:      request.PriceRead,
 		ProviderRef:    request.ProviderRef,
 		HoldNanoUsd:    request.HoldNanoUsd,
-		ReserveNanoUsd: request.ReserveNanoUsd,
+		ReserveNanoUsd: reserve,
 		StartTime:      start.UTC(),
 	}
+	if request.Path == model.ComputeHoldPathDirect {
+		costliest := request.ReserveNanoUsd
+		op.CostliestNanoUsd = &costliest
+	}
+	return op
 }
 
 // Checks request before any store is asked, so a request the ledger would refuse holds nothing.
@@ -191,8 +218,15 @@ func computeHoldCheck(settings *model.ComputeLedgerSettings, request *ComputeHol
 	if call != request.StartTime.IsZero() {
 		return fmt.Errorf("%w: a call starts at its hold, and a derived key comes with the time it is timed to", ErrComputeLedgerArgs)
 	}
-	if request.Path != model.ComputeHoldPathDirect && request.ReserveNanoUsd != request.HoldNanoUsd {
+	direct := request.Path == model.ComputeHoldPathDirect
+	if !direct && request.ReserveNanoUsd != request.HoldNanoUsd {
 		return fmt.Errorf("%w: a hold held at its worst case reserves its hold", ErrComputeLedgerArgs)
+	}
+	if direct && request.ReserveNanoUsd < request.HoldNanoUsd {
+		return fmt.Errorf("%w: a direct call's provider's costliest worst case is at least its declared model's", ErrComputeLedgerArgs)
+	}
+	if direct && request.ProviderRef != nil {
+		return fmt.Errorf("%w: a direct call keeps no provider reference", ErrComputeLedgerArgs)
 	}
 	if (request.Path == model.ComputeHoldPathSearch) != (request.Attempt != nil) {
 		return fmt.Errorf("%w: a search's hold, and only it, carries its attempt", ErrComputeLedgerArgs)
@@ -202,23 +236,34 @@ func computeHoldCheck(settings *model.ComputeLedgerSettings, request *ComputeHol
 		// the row's own start is its hold's; any time checks the rest of the row
 		start = time.Unix(0, 0)
 	}
-	return model.ComputeOpCheck(settings, computeHoldRow(request, operator.Id{}, start))
+	return model.ComputeOpCheck(settings, computeHoldRow(request, operator.Id{}, start, request.ReserveNanoUsd))
 }
 
-// The network's hold script for request under opKey.
-func computeHoldScript(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest, opKey operator.Id) (*model.ComputeHoldResult, error) {
+// The network's hold script for request under opKey; shortfallMax bounds a direct call's shortfalls, zero for the rest.
+func computeHoldScript(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest, opKey operator.Id, shortfallMax int64) (*model.ComputeHoldResult, error) {
 	testHookBarrier("compute_ledger.hold.before", opKey.String())
 	result, err := model.ComputeProjectionHold(env, ctx, settings, &model.ComputeHoldRequest{
-		NetworkId:      request.NetworkId,
-		OpKey:          opKey,
-		Kind:           request.Kind,
-		Path:           request.Path,
-		HoldNanoUsd:    request.HoldNanoUsd,
-		ReserveNanoUsd: request.ReserveNanoUsd,
-		Lines:          request.Lines,
+		NetworkId:           request.NetworkId,
+		OpKey:               opKey,
+		Kind:                request.Kind,
+		Path:                request.Path,
+		HoldNanoUsd:         request.HoldNanoUsd,
+		ReserveNanoUsd:      request.ReserveNanoUsd,
+		Lines:               request.Lines,
+		ShortfallMaxNanoUsd: shortfallMax,
 	})
 	testHookBarrier("compute_ledger.hold.after", opKey.String())
 	return result, err
+}
+
+// A direct call's shortfall bound (§9.7's exposure rule, D-BAL-15): the settings' DirectExposureNanoUsd, which the
+// mismatch record's refusal bounds over time, a lying device's network refused at its second mismatch in the window
+// (§9.11, QD-1476). Zero for every other path, whose reservation is its hold.
+func computeHoldShortfallMax(settings *model.ComputeLedgerSettings, request *ComputeHoldRequest) int64 {
+	if request.Path != model.ComputeHoldPathDirect {
+		return 0
+	}
+	return settings.DirectExposureNanoUsd
 }
 
 // Serializes a search's projection update with booking and rebuild. A read in the callback sees any booking that
@@ -239,7 +284,7 @@ func computeSearchProjectionTx(env operator.Env, ctx context.Context, networkId 
 // Search keys outlive the Redis memo. Check their durable outcome before the script can take another hold.
 func computeHoldAttempt(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeHoldRequest, opKey operator.Id) (*model.ComputeHoldResult, error) {
 	if request.Path != model.ComputeHoldPathSearch {
-		return computeHoldScript(env, ctx, settings, request, opKey)
+		return computeHoldScript(env, ctx, settings, request, opKey, computeHoldShortfallMax(settings, request))
 	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
@@ -254,7 +299,7 @@ func computeHoldAttempt(env operator.Env, ctx context.Context, settings *model.C
 			result = &model.ComputeHoldResult{Outcome: model.ComputeHoldDropped}
 			return nil
 		}
-		result, err = computeHoldScript(env, checkCtx, settings, request, opKey)
+		result, err = computeHoldScript(env, checkCtx, settings, request, opKey, 0)
 		return err
 	})
 	if err != nil {
@@ -314,7 +359,12 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	start := request.StartTime
 	if start.IsZero() {
 		start = result.Time
+		if request.Path == model.ComputeHoldPathDirect {
+			// a direct call's start is its minute (§9.7, compute-1)
+			start = start.UTC().Truncate(settings.OpMinuteGrain)
+		}
 	}
+	reserve := result.ReserveNanoUsd
 	// the row, before anything can bind URnetwork to a provider for the call; bounded well inside the unconfirmed
 	// hold's age, so the confirm below follows its hold
 	inserted, stands, err := func() (bool, *model.ComputeOp, error) {
@@ -322,7 +372,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		defer testHookBarrier("compute_ledger.row.after", opKey.String())
 		rowCtx, cancel := context.WithTimeout(ctx, settings.OpRowWriteMaxTime)
 		defer cancel()
-		return model.ComputeOpInsertOpen(env, rowCtx, settings, computeHoldRow(request, opKey, start))
+		return model.ComputeOpInsertOpen(env, rowCtx, settings, computeHoldRow(request, opKey, start, reserve))
 	}()
 	if err != nil {
 		// a PostgreSQL that cannot take the row refuses the call: the hold is voided now where Redis answers, and
@@ -336,6 +386,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 			return &ComputeHoldAnswer{OpKey: opKey, Finished: true}, nil
 		}
 		start = stands.StartTime
+		reserve = stands.ReserveNanoUsd
 	}
 	testHookBarrier("compute_ledger.confirm.before", opKey.String())
 	confirmed, err := model.ComputeProjectionConfirm(env, ctx, settings, request.NetworkId, opKey, computeHoldSubjects(request))
@@ -350,7 +401,12 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: settings.CapacityRetry}), nil
 	}
 	if request.Capacity != nil {
-		reserved, retryAfter, err := request.Capacity.Reserve(env, ctx, request.Provider, opKey, request.HoldNanoUsd)
+		// a direct call's provider may serve and bill its costliest model, which its reservation asked for
+		capacityNanoUsd := request.HoldNanoUsd
+		if request.Path == model.ComputeHoldPathDirect {
+			capacityNanoUsd = request.ReserveNanoUsd
+		}
+		reserved, retryAfter, err := request.Capacity.Reserve(env, ctx, request.Provider, opKey, capacityNanoUsd)
 		if err != nil || !reserved {
 			computeHoldReleaseRow(env, ctx, settings, request.NetworkId, opKey)
 			if err != nil || retryAfter <= 0 {
@@ -359,7 +415,7 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 			return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalCapacity, RetryAfter: retryAfter}), nil
 		}
 	}
-	return &ComputeHoldAnswer{Admitted: true, OpKey: opKey, StartTime: start}, nil
+	return &ComputeHoldAnswer{Admitted: true, OpKey: opKey, StartTime: start, ReserveNanoUsd: reserve}, nil
 }
 
 // The subjects a request's hold may name, a superset of its lines' subjects: their counters are where its
@@ -389,17 +445,19 @@ func computeHoldReleaseRow(env operator.Env, ctx context.Context, settings *mode
 	ComputeRelease(env, ctx, settings, networkId, opKey)
 }
 
-// A settlement's outcome (§9.7, step 4): units, amount, cost, absorbed, and the end and settle times, which the
-// producer commits to the operation's row. The amount is usage times the prices of the catalog version the request
-// named, the cost what URnetwork pays the provider.
+// A settlement's outcome (§9.7, step 4): units, amount, cost, and the end and settle times, which the producer commits
+// to the operation's row; its absorbed amount stays zero, since URnetwork absorbs nothing (QD-1678), and an outcome
+// naming one is refused. The amount is usage times the prices of the catalog version the request named, the cost what
+// URnetwork pays the provider.
 type ComputeOutcome = model.ComputeOpOutcome
 
 // One settlement.
 type ComputeSettleRequest struct {
 	NetworkId operator.Id
 	OpKey     operator.Id
-	// The path the operation was held by: a direct call settles by BAL-M12-21's rules and is refused here until it
-	// lands.
+	// The path the operation was held by, which must be its row's: a direct call settles by BAL-M12-21's rules, its
+	// outcome's amount the provider's whole charge, which its network is charged whole, past the call's budget
+	// reservation where it runs over (Q-BAL-16 by the owner, QD-1678), and its end and settle times kept to the minute.
 	Path    model.ComputeHoldPath
 	Outcome *ComputeOutcome
 	// Where the hold is gone from the projection, the lines its charge counts to; nil counts it to the hold's lines
@@ -424,7 +482,9 @@ const (
 // What a settlement came to.
 type ComputeSettleAnswer struct {
 	State ComputeSettleState
-	// For settled and repeat: the outcome the row holds, its amount cut to the hold where it passed it.
+	// For settled and repeat: the outcome the row holds, its amount cut to the hold where a kind held at its worst case
+	// passed it, a direct call's the provider's whole charge, which its network is charged (QD-1678); its absorbed
+	// amount is zero.
 	Outcome *ComputeOutcome
 	// For settled and repeat: whether the hold became an unsettled charge in the projection by this call. Where it
 	// did not (Redis did not answer, or the script was late), compute_settle's drop releases the hold with its charge
@@ -436,18 +496,29 @@ type ComputeSettleAnswer struct {
 // then the hold turned into the unsettled charge. A repeat whose row is still settled runs the script again, which
 // acts once per key, so a first script that failed is made good.
 func ComputeSettle(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeSettleRequest) (*ComputeSettleAnswer, error) {
-	if request.Path == model.ComputeHoldPathDirect {
-		return nil, model.ErrComputeHoldPathUnbuilt
-	}
 	if request.Outcome == nil {
 		return nil, fmt.Errorf("%w: a settlement carries its outcome", ErrComputeLedgerArgs)
+	}
+	direct := request.Path == model.ComputeHoldPathDirect
+	outcome := request.Outcome
+	if outcome.AbsorbedNanoUsd != 0 {
+		// URnetwork absorbs nothing on any path: a direct call's outcome names the provider's whole charge, which its
+		// network is charged (Q-BAL-16 by the owner, QD-1678)
+		return nil, fmt.Errorf("%w: a settlement absorbs nothing", ErrComputeLedgerArgs)
+	}
+	if direct {
+		// a direct call's end and settle times are its minutes (compute-1)
+		minutes := *outcome
+		minutes.EndTime = minutes.EndTime.UTC().Truncate(settings.OpMinuteGrain)
+		minutes.SettleTime = minutes.SettleTime.UTC().Truncate(settings.OpMinuteGrain)
+		outcome = &minutes
 	}
 	clock, err := env.Clock()
 	if err != nil {
 		return nil, err
 	}
 	testHookBarrier("compute_ledger.outcome.before", request.OpKey.String())
-	moved, err := model.ComputeOpSettle(env, ctx, request.NetworkId, request.OpKey, false, request.Outcome)
+	moved, err := model.ComputeOpSettle(env, ctx, request.NetworkId, request.OpKey, direct, outcome)
 	testHookBarrier("compute_ledger.outcome.after", request.OpKey.String())
 	if errors.Is(err, model.ErrComputeOpNotFound) {
 		return &ComputeSettleAnswer{State: ComputeSettleGone}, nil
@@ -618,6 +689,9 @@ type ComputeWriteAnswer struct {
 func computeWriteCheck(write *ComputeSettledWrite) error {
 	if write.Outcome == nil {
 		return fmt.Errorf("%w: a settled write carries its outcome", ErrComputeLedgerArgs)
+	}
+	if write.Outcome.AbsorbedNanoUsd != 0 {
+		return fmt.Errorf("%w: a settled write absorbs nothing (QD-1678)", ErrComputeLedgerArgs)
 	}
 	amount := write.Outcome.AmountNanoUsd
 	var zero operator.Id

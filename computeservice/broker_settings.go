@@ -78,6 +78,71 @@ type ComputeBrokerSettings struct {
 	SettlementKeyReadInterval time.Duration
 	// The largest key file read, in bytes: 64 KiB, far past one base64 key. Positive.
 	SettlementKeyFileMaxByteCount int
+
+	// §6.6's settlement of direct calls (INFER-M12-05; broker_settle.go, broker_direct_settle.go). How long past the
+	// provider's window a call its lookup answers unknown is released at no charge: 1 minute (§6.6), so a body still
+	// arriving at the window's end is not released while it is served. Before it, unknown keeps the hold. Positive.
+	DirectUnknownGrace time.Duration
+	// How long from its nonce a call no lookup has answered stays pending, neither charged nor released, before it is
+	// released at no charge, its cost URnetwork's: 24 hours (§6.6, §9.7), by the last run of compute_direct_settle within
+	// it, DirectSettleRetryAfter before its end at most. A pending call's entry in {cmpp_<k_p>} lives as long. Positive.
+	DirectPendingMaxAge time.Duration
+	// The retry time a pending settlement answers the device: 1 minute, compute_direct_settle's interval, at which the
+	// broker asks the provider again itself. Positive.
+	DirectSettleRetryAfter time.Duration
+	// How many of the newest catalog versions a settlement reads to find the one its call named: 48, two days of the
+	// hourly prune's versions, past a call's 24 hours. A call whose version is older settles by the provider's own
+	// charge times the markup, as one outside the catalog does. Positive.
+	DirectSettleCatalogVersionMaxCount int
+	// The most calls of one K_P a run of compute_direct_settle reads, in flight and pending each: 10,000, many minutes
+	// of a provider's calls, so one run's work is bounded however many are open; the rest wait for the next run.
+	// Positive.
+	DirectSettleBatchMaxCount int
+	// §6.6's receipt rule, with QD-1475's guard (infer-m12-05-receipt-failure-counts): a provider whose receipts fail the
+	// policy's check (a served model the entry does not map to, zero retention not shown where the map requires it) in
+	// more than this share of a UTC day's settled calls, in basis points, from at least DirectReceiptFailureNetworkMinCount
+	// networks, leaves the catalog until a person reviews it: 50, the design's 0.5%. Non-positive takes a provider out at
+	// its first failed receipt that the networks' minimum lets count.
+	DirectReceiptFailureBasisPoints int64
+	// The most failed receipts one network counts toward its provider's day: 10 a UTC day, as §6.7 caps a network's
+	// disputes, so a modified client cannot take a provider out alone (QD-1475). Each failed receipt still alarms.
+	// Positive.
+	DirectReceiptFailureNetworkDayMaxCount int64
+	// The fewest networks whose failed receipts the day's count must hold before the provider is taken out: 3, as §6.7's
+	// page asks of disputes (QD-1475). Below 1 counts as 1.
+	DirectReceiptFailureNetworkMinCount int64
+	// How long a UTC day's receipt counts of a K_P are kept: 48 hours, past the day they count. Positive.
+	DirectReceiptCountTtl time.Duration
+	// The operator a provider's suspension for failed receipts is recorded by in compute_provider's history (§14.10):
+	// the broker's own name, which a person's resumption after the review answers.
+	DirectReceiptSuspendBy string
+
+	// §5.6's beacon nonces (ATTEST-M15-03; broker_beacon.go). Whether the broker fetches beacon evidence at all: off,
+	// since per-device nonces serve until M15 (Q-ATTEST-1 (c)) and the Chutes path waits for G-PROV-chutes; a deployment
+	// turns it on there. Off, every beacon request is refused.
+	BeaconEnabled bool
+	// One window: 2 minutes (§5.6). The broker fetches each instance's evidence once per window, bound to the window's
+	// beacon nonce, and serves that fetch to every device. Positive.
+	BeaconWindow time.Duration
+	// drand's relays, each a base url the chain's rounds are read from as <url>/<chain hash>/public/latest, the chain
+	// hash and the chain's key being the root's (Attest): drand's own and Cloudflare's. A relay is only a source of
+	// bytes, since every round is verified under the pinned key. Hosts are settings.
+	BeaconDrandUrls []string
+	// The largest round a relay's answer may be, in bytes: 4 KiB, a reading, a round's JSON being under 300.
+	BeaconRoundMaxByteCount int
+	// The largest evidence document one fetch may keep, in bytes: 1 MiB, a reading, one instance's quote and eight
+	// GPUs' SPDM evidence with room. Larger is refused.
+	BeaconEvidenceMaxByteCount int
+	// How long one fetch, a round's or an instance's evidence, may take: 10 s, a reading. Positive.
+	BeaconFetchTimeout time.Duration
+	// How long a fetch that failed is answered with its failure before it is asked again: 10 s, a reading, so a burst of
+	// devices costs a failing provider or relay one request (connect/CODESTYLE.md's retry budget). Positive.
+	BeaconFailureHold time.Duration
+	// The most instances one window holds a fetch for: 4096, a reading. Past it a new instance is refused unavailable.
+	// Positive.
+	BeaconEntryMaxCount int
+	// The beacon chain the rounds are verified under, the device's own pin: nil, sidecar.DefaultAttestSettings.
+	Attest *sidecar.AttestSettings
 }
 
 // The defaults, the only place one is set.
@@ -103,7 +168,36 @@ func DefaultComputeBrokerSettings() *ComputeBrokerSettings {
 		SettlementKeyRetiredGrace:     48 * time.Hour,
 		SettlementKeyReadInterval:     5 * time.Minute,
 		SettlementKeyFileMaxByteCount: 64 * 1024,
+
+		DirectUnknownGrace:                     1 * time.Minute,
+		DirectPendingMaxAge:                    24 * time.Hour,
+		DirectSettleRetryAfter:                 1 * time.Minute,
+		DirectSettleCatalogVersionMaxCount:     48,
+		DirectSettleBatchMaxCount:              10_000,
+		DirectReceiptFailureBasisPoints:        50,
+		DirectReceiptFailureNetworkDayMaxCount: 10,
+		DirectReceiptFailureNetworkMinCount:    3,
+		DirectReceiptCountTtl:                  48 * time.Hour,
+		DirectReceiptSuspendBy:                 "compute_direct_settle",
+
+		BeaconEnabled:              false,
+		BeaconWindow:               2 * time.Minute,
+		BeaconDrandUrls:            []string{"https://api.drand.sh", "https://api2.drand.sh", "https://api3.drand.sh", "https://drand.cloudflare.com"},
+		BeaconRoundMaxByteCount:    4 * 1024,
+		BeaconEvidenceMaxByteCount: 1024 * 1024,
+		BeaconFetchTimeout:         10 * time.Second,
+		BeaconFailureHold:          10 * time.Second,
+		BeaconEntryMaxCount:        4096,
+		Attest:                     sidecar.DefaultAttestSettings(),
 	}
+}
+
+// The beacon chain's settings, the defaults where none are set.
+func (self *ComputeBrokerSettings) attest() *sidecar.AttestSettings {
+	if self.Attest == nil {
+		return sidecar.DefaultAttestSettings()
+	}
+	return self.Attest
 }
 
 // The ledger's price rule, the defaults where none is set.
@@ -148,6 +242,10 @@ func (self *ComputeBrokerSettings) Validate() error {
 		{name: "DirectCapacityRetryAfter", value: self.DirectCapacityRetryAfter},
 		{name: "SettlementKeyRetiredGrace", value: self.SettlementKeyRetiredGrace},
 		{name: "SettlementKeyReadInterval", value: self.SettlementKeyReadInterval},
+		{name: "DirectUnknownGrace", value: self.DirectUnknownGrace},
+		{name: "DirectPendingMaxAge", value: self.DirectPendingMaxAge},
+		{name: "DirectSettleRetryAfter", value: self.DirectSettleRetryAfter},
+		{name: "DirectReceiptCountTtl", value: self.DirectReceiptCountTtl},
 	} {
 		if duration.value <= 0 {
 			return fmt.Errorf("compute broker: %s %s is not positive", duration.name, duration.value)
@@ -163,6 +261,10 @@ func (self *ComputeBrokerSettings) Validate() error {
 		return fmt.Errorf("compute broker: the nonce reuse window %s is shorter than the provider's %s", self.DirectNonceReuseWindow, self.DirectProviderWindow)
 	case self.DirectHashTtl < self.DirectProviderWindow:
 		return fmt.Errorf("compute broker: the hash's life %s is shorter than the provider's window %s", self.DirectHashTtl, self.DirectProviderWindow)
+	case self.DirectSettleCatalogVersionMaxCount <= 0 || self.DirectSettleBatchMaxCount <= 0 || self.DirectReceiptFailureNetworkDayMaxCount <= 0:
+		return fmt.Errorf("compute broker: the settlement's version, batch and receipt bounds are positive")
+	case self.DirectReceiptSuspendBy == "":
+		return fmt.Errorf("compute broker: a receipt suspension names its operator")
 	}
 	return nil
 }

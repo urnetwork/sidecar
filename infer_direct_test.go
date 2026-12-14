@@ -111,6 +111,12 @@ func (self *testDirectBroker) asked() []*protocol.InferAuthorizeRequest {
 	return slices.Clone(self.requests)
 }
 
+func (self *testDirectBroker) answered() []*protocol.InferAuthorizeAnswer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.answers)
+}
+
 // The policy's gate as a test sets it.
 type testDirectGate struct {
 	stateLock sync.Mutex
@@ -123,17 +129,6 @@ func (self *testDirectGate) RemoteWork(ctx context.Context, operation sidecar.Co
 	defer self.stateLock.Unlock()
 	self.asked = append(self.asked, operation)
 	return self.lapsed
-}
-
-// A salt per run, as the member's secret would derive one, and a fresh one for a call bound to no run.
-type testDirectSalts struct{}
-
-func (self testDirectSalts) DirectSaltLine(ctx context.Context, scopeId *sidecar.Id) (string, error) {
-	if scopeId == nil {
-		return "[ur:" + strings.Repeat("f", 32) + "]", nil
-	}
-	hash := sha256.Sum256(scopeId.Bytes())
-	return "[ur:" + hex.EncodeToString(hash[:16]) + "]", nil
 }
 
 // Auto egress as a test runs it: each window an exit of its own, the fake provider's host resolved to a documentation
@@ -203,16 +198,24 @@ type testDirectMeter struct {
 func (self *testDirectMeter) Rate() (float64, bool)                           { return self.rate, true }
 func (self *testDirectMeter) Observe(byteCount int64, duration time.Duration) {}
 
-// The settlement keeper and the reporter, recording.
+// The settlement keeper and the reporter, recording; the keeper answers the charge a test planted.
 type testDirectSettlement struct {
 	stateLock sync.Mutex
 	calls     []*sidecar.InferDirectCall
+	charge    *sidecar.InferDirectCharge
 }
 
-func (self *testDirectSettlement) Keep(ctx context.Context, call *sidecar.InferDirectCall) {
+func (self *testDirectSettlement) Keep(ctx context.Context, call *sidecar.InferDirectCall) *sidecar.InferDirectCharge {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.calls = append(self.calls, call)
+	return self.charge
+}
+
+func (self *testDirectSettlement) setCharge(charge *sidecar.InferDirectCharge) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.charge = charge
 }
 
 func (self *testDirectSettlement) kept() []*sidecar.InferDirectCall {
@@ -394,6 +397,7 @@ type testDirectPathWorld struct {
 	signer     *computetest.FakeBtauthSigner
 	broker     *testDirectBroker
 	gate       *testDirectGate
+	salts      *sidecar.InferRunSalts
 	egress     *testDirectEgress
 	settlement *testDirectSettlement
 	reporter   *testDirectReporter
@@ -410,6 +414,8 @@ type testDirectPathOptions struct {
 	policy   func(policy *sidecar.ComputePolicy)
 	meter    sidecar.InferUploadMeter
 	egress   func(provider *computetest.FakeInferenceProvider) sidecar.ServiceEgressDialer
+	// the settlement keeper on the world's clock in place of the recording one
+	settlement func(clock *sidecartest.FakeClock) sidecar.InferDirectSettlement
 }
 
 func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testDirectPathWorld {
@@ -451,6 +457,10 @@ func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testD
 	if options.settings != nil {
 		options.settings(settings)
 	}
+	salts, err := sidecar.NewInferRunSalts(settings, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	world := &testDirectPathWorld{
 		t:        t,
 		clock:    clock,
@@ -465,6 +475,7 @@ func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testD
 			target:   "/v1/chat/completions",
 		},
 		gate:       &testDirectGate{},
+		salts:      salts,
 		egress:     &testDirectEgress{provider: provider},
 		settlement: &testDirectSettlement{},
 		reporter:   &testDirectReporter{},
@@ -476,14 +487,18 @@ func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testD
 	if options.egress != nil {
 		egress = options.egress(provider)
 	}
+	var settlement sidecar.InferDirectSettlement = world.settlement
+	if options.settlement != nil {
+		settlement = options.settlement(clock)
+	}
 	path, err := sidecar.NewInferDirectPath(&sidecar.InferDirectPathArgs{
 		Settings:   settings,
 		Broker:     world.broker,
 		Gate:       world.gate,
-		Salts:      testDirectSalts{},
+		Salts:      salts,
 		Egress:     egress,
 		Meter:      options.meter,
-		Settlement: world.settlement,
+		Settlement: settlement,
 		Reporter:   world.reporter,
 		RootCAs:    provider.RootCAs(),
 		Clock:      clock,
@@ -608,29 +623,83 @@ func TestDirectBodyCarriesRandomUserAndDirectSalt(t *testing.T) {
 	if !userPattern.MatchString(calls[0].User) || !userPattern.MatchString(calls[1].User) || calls[0].User == calls[1].User {
 		t.Errorf("users %q and %q", calls[0].User, calls[1].User)
 	}
-	salt, err := testDirectSalts{}.DirectSaltLine(context.Background(), &world.runId)
+	salt, _, err := world.salts.SaltRequest(world.call("hello").Request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, bodies := world.half.built()
 	asked := world.broker.asked()
 	for i, body := range bodies {
-		parsed := struct {
-			Messages []struct {
-				Role    string `json:"role"`
-				Content string `json:"content"`
-			} `json:"messages"`
-		}{}
-		if err := json.Unmarshal(body, &parsed); err != nil {
-			t.Fatal(err)
-		}
-		if parsed.Messages[0].Role != "system" || !strings.HasPrefix(parsed.Messages[0].Content, salt+"\n") {
-			t.Errorf("call %d's system text starts %q", i, parsed.Messages[0].Content)
+		if system := testDirectSystemText(t, body); !strings.HasPrefix(system, salt+"\n") {
+			t.Errorf("call %d's system text starts %q", i, system)
 		}
 		hash := sha256.Sum256(body)
 		if !bytes.Equal(asked[i].GetBodySha256(), hash[:]) || !bytes.Equal(calls[i].BodySha256, hash[:]) {
 			t.Errorf("call %d: the hash the broker and the provider saw", i)
 		}
+	}
+}
+
+// The system text a body sends, failing the test where the body's first message is no system message.
+func testDirectSystemText(t *testing.T, body []byte) string {
+	t.Helper()
+	parsed := struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}{}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Messages) == 0 || parsed.Messages[0].Role != "system" {
+		t.Fatalf("the body's messages: %+v", parsed.Messages)
+	}
+	return parsed.Messages[0].Content
+}
+
+// A Harness's run sends its recorded system text as it stands: the salt, its first line, once, and the same for each of
+// the run's calls; another run of the same member sends another salt; and the call the router checked is left as it was.
+func TestDirectSendsTheRunsRecordedSalt(t *testing.T) {
+	world := newTestDirectPathWorld(t, nil)
+	world.provider.Script(testDirectTurn(), testDirectTurn(), testDirectTurn())
+	runIds := []sidecar.Id{world.runId, world.runId, sidecar.NewId()}
+	runSystemTexts := map[sidecar.Id]string{}
+	sent := []string{}
+	for _, runId := range runIds {
+		if _, recorded := runSystemTexts[runId]; !recorded {
+			line, err := sidecar.NewInferCacheSalt(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runSystemTexts[runId] = line + "\nYou help."
+		}
+		call := world.call("hello")
+		call.Request.RunId = &runId
+		call.Request.Messages[0].Parts[0].Text = runSystemTexts[runId]
+		if _, err := world.infer(call); err != nil {
+			t.Fatal(err)
+		}
+		if text := call.Request.Messages[0].Text(); text != runSystemTexts[runId] {
+			t.Errorf("the call's own system text was changed: %q", text)
+		}
+		// a nonce is the broker's clock in nanoseconds, which the fake clock holds still: move it
+		world.clock.Advance(time.Millisecond)
+	}
+	_, bodies := world.half.built()
+	if len(bodies) != len(runIds) {
+		t.Fatalf("%d bodies", len(bodies))
+	}
+	for i, body := range bodies {
+		system := testDirectSystemText(t, body)
+		if system != runSystemTexts[runIds[i]] {
+			t.Errorf("call %d sent %q, the record holds %q", i, system, runSystemTexts[runIds[i]])
+		}
+		line, _ := sidecar.InferCacheSaltCut(system)
+		sent = append(sent, line)
+	}
+	if sent[0] == "" || sent[0] != sent[1] || sent[0] == sent[2] {
+		t.Errorf("the runs sent the salts %q", sent)
 	}
 }
 

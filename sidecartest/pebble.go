@@ -130,9 +130,9 @@ func DefaultPebbleSettings() *PebbleSettings {
 		AuthzRetryAfter:       0,
 		OrderRetryAfter:       0,
 		DnsTxtTtl:             60 * time.Second,
-		StartTimeout:          30 * time.Second,
-		ValidationWaitTimeout: 30 * time.Second,
-		CloseTimeout:          10 * time.Second,
+		StartTimeout:          Scaled(30 * time.Second),
+		ValidationWaitTimeout: Scaled(30 * time.Second),
+		CloseTimeout:          Scaled(10 * time.Second),
 	}
 }
 
@@ -216,7 +216,9 @@ func StartPebble(t testing.TB, settings *PebbleSettings) *Pebble {
 		pebble.Dns = newFakeCertsDns(pebble.dnsServer)
 	}
 	logger := log.New(io.Discard, "", 0)
-	authority := ca.New(logger, pebble.memoryStore, "", "ecdsa", settings.AlternateRootCount, settings.ChainLength, map[string]ca.Profile{
+	// RSA roots and intermediates: Pebble's "ecdsa" is P-256, which a device's chain check refuses, and it offers no
+	// P-384 (D-TLS-17)
+	authority := ca.New(logger, pebble.memoryStore, "", "rsa", settings.AlternateRootCount, settings.ChainLength, map[string]ca.Profile{
 		PebbleProfileTlsServer: {Description: "45 days, as LE's tlsserver", ValidityPeriod: uint64(settings.TlsServerValidity.Seconds())},
 		"default":              {Description: "Pebble's default"},
 	})

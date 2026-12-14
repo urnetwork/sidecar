@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !sidecar_page
 
 // QuotaUsageBatcher on FakeQuota and a fake clock: FS-44's producer half. The batcher arms its next wait
 // only once a round has ended, so a test knows a round ended by the timer it waits on, never by a sleep.
@@ -27,7 +27,7 @@ func awaitQuotaTimerAt(t *testing.T, clock *sidecartest.FakeClock, at time.Time)
 		}
 		select {
 		case <-added:
-		case <-time.After(10 * time.Second):
+		case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
 			t.Fatalf("no timer at %s, pending %v", at, pending)
 		}
 	}
@@ -242,7 +242,7 @@ func TestQuotaUsageBatcherDrainWaitsOutALostResponse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
 		t.Fatal("the drain never returned")
 	}
 	if len(fixture.quota.SentBatches()) != 2 || len(fixture.quota.Batches()) != 1 {

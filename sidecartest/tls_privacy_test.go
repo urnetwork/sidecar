@@ -1,14 +1,15 @@
 // §22.7 for §13 (TLS-M5-25): the schema guard's tls and cert rows, the privacy harness's TLS canaries on the composed
 // world (tls_suite_test.go), and the certificates clause of the assert block.
 //
-// The schema guard (I-18, §13.9's last line): tls-1 to tls-4, cert-1 and cert-2, both ways. Each row is backed by
+// The schema guard (I-18, §13.9's last line): tls-1 to tls-5, cert-1 and cert-2, both ways. Each row is backed by
 // something the tree keeps or sends, a field, a family, a table server's half holds or a value only the row's prose
 // names; and each value of §13's a server keeps maps to exactly one row, the one that says so: every field of
-// TlsEdgeOpen and TlsKeyAttestation, the {tes_} kill keys tlsedge, sockets and api's kill switch share, certs' {tcb_}
-// budget key as certs itself builds it, and the four tables. The schema guard proper (schema_guard_test.go) holds the
-// map's every line to a live row; this holds §13's own values to theirs, so a tls field, family or table with no row,
-// or a tls row nothing keeps, fails here by name. After a composed visit, every Redis key it left is held to a row the
-// same way.
+// TlsEdgeOpen, TlsKeyAttestation and the front's charge bind and its answer, the {tes_} kill keys tlsedge, sockets and
+// api's kill switch share, certs' {tcb_} budget key as certs itself builds it, and the four tables. The schema guard
+// proper (schema_guard_test.go) holds the map's every line to a live row; this holds §13's own values to theirs, so a
+// tls field, family or table with no row, or a tls row nothing keeps, fails here by name. After a composed visit, every
+// Redis key it left is held to a row the same way. tls-5's {tcr_} mark is tlsedge's to read (tls-signin-tlsedge);
+// its table joins with the track that builds it (tls-signin-charge-api).
 
 package sidecartest_test
 
@@ -85,11 +86,12 @@ func testTlsRowsNaming(list *sidecartest.MetadataList, kind sidecartest.Metadata
 }
 
 // The Redis keys §13's code builds, each from the builder that writes it: the kill switch's hash and trigger
-// (TlsKillKey, TlsKillTriggerKey) and certs' budget key, from a spend through certs' own CertsBudget on a FakeRedis.
+// (TlsKillKey, TlsKillTriggerKey), a revoked charge grant's mark tlsedge reads (TlsChargeRevokedKey) and certs'
+// budget key, from a spend through certs' own CertsBudget on a FakeRedis.
 func testTlsRedisKeys(t *testing.T) []string {
 	t.Helper()
 	networkId := sidecar.NewId()
-	keys := []string{sidecar.TlsKillKey(networkId), sidecar.TlsKillTriggerKey(networkId)}
+	keys := []string{sidecar.TlsKillKey(networkId), sidecar.TlsKillTriggerKey(networkId), sidecar.TlsChargeRevokedKey(sidecar.NewId())}
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	redis := sidecartest.NewFakeRedis(t.Context(), clock, nil, nil, nil)
 	t.Cleanup(redis.Close)
@@ -182,22 +184,6 @@ func TestTlsRowsAndFamiliesMapBothWays(t *testing.T) {
 		}
 		backed[want] = append(backed[want], field)
 	}
-	// §13.7's charge bind (owner decisions 812, 813): the connection a front binds is a connection record's, and the
-	// grant tlsedge checks and its answer are what tls-5 shows tlsedge of each grant a front binds
-	bindRows := map[string]string{
-		"TlsChargeBind.connection_id": "tls-3",
-		"TlsChargeBind.grant":         "tls-5",
-		"TlsChargeBindResult.status":  "tls-5",
-	}
-	for _, message := range []protoreflect.ProtoMessage{&protocol.TlsChargeBind{}, &protocol.TlsChargeBindResult{}} {
-		for _, field := range testTlsMessageFields(message) {
-			want, known := bindRows[field]
-			if row := fieldRow(field); !known || row != want {
-				t.Errorf("the charge bind's field %s maps to %q, and this test places it in %q", field, row, want)
-			}
-			backed[want] = append(backed[want], field)
-		}
-	}
 	for _, field := range testTlsMessageFields(&protocol.TlsKeyAttestation{}) {
 		row := fieldRow(field)
 		if row != "cert-1" {
@@ -205,7 +191,22 @@ func TestTlsRowsAndFamiliesMapBothWays(t *testing.T) {
 		}
 		backed[row] = append(backed[row], field)
 	}
-	familyRows := map[string]string{"{tes_}": "tls-4", "{tes_}n": "tls-4", "{tcb_}": "cert-1"}
+	// the front's charge bind, which tlsedge decodes and answers (§13.7; owner decisions 812, 813): the connection it
+	// names is tls-3's, and the grant and tlsedge's verdict on it are tls-5's
+	bindRows := map[string]string{
+		"TlsChargeBind.connection_id": "tls-3",
+		"TlsChargeBind.grant":         "tls-5",
+		"TlsChargeBindResult.status":  "tls-5",
+	}
+	bindFields := slices.Concat(testTlsMessageFields(&protocol.TlsChargeBind{}), testTlsMessageFields(&protocol.TlsChargeBindResult{}))
+	for _, field := range bindFields {
+		want, known := bindRows[field]
+		if row := fieldRow(field); !known || row != want {
+			t.Errorf("the charge bind's field %s maps to %q, and this test places it in %q", field, row, want)
+		}
+		backed[want] = append(backed[want], field)
+	}
+	familyRows := map[string]string{"{tes_}": "tls-4", "{tes_}n": "tls-4", "{tcr_}": "tls-5", "{tcb_}": "cert-1"}
 	keys := testTlsRedisKeys(t)
 	for _, key := range keys {
 		family := testTlsRedisFamily(key)
@@ -525,7 +526,7 @@ func TestTlsNoCertificateRestsOnAKeyUrnetworkHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture.AddSecret("device tls key", keyDer)
-	capture.AddSecret("device tls key scalar", device.key.D.FillBytes(make([]byte, 32)))
+	capture.AddSecret("device tls key scalar", device.key.D.FillBytes(make([]byte, 48)))
 	capture.AddSource(func() []*sidecartest.PrivacyItem {
 		items := []*sidecartest.PrivacyItem{}
 		for _, row := range certs.store.Rows() {

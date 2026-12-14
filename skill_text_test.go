@@ -1,8 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
-// The recURd skill's text (§20.9): each profile's rendering within its word bound, its front matter the Agent Skills
+// The sidecar skill's text (§20.9): each profile's rendering within its word bound, its front matter the Agent Skills
 // format's, each profile holding exactly its lines, the tools named by their real names, nothing for the team
-// directory, and each rendering byte for byte its golden under testdata/skill/.
+// directory, and each rendering byte for byte its golden under testdata/skill/; and each embedded skill in the
+// directory its name gives.
 
 package sidecar
 
@@ -10,13 +11,57 @@ import (
 	"crypto/sha256"
 	"embed"
 	"errors"
+	"maps"
 	"os"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 )
 
 //go:embed testdata/skill
 var testSkillGoldenFiles embed.FS
+
+// The skills' sources as the tree holds them, each skill a directory.
+//
+//go:embed skill
+var testSkillSourceFiles embed.FS
+
+// Each skill the package embeds has one name in three places (§20.9's "a name equal to its directory", owner decision
+// 818): its directory under skill/, its front matter's name and its constant, the embedded text being that directory's
+// SKILL.md. skill/ holds no other directory, so no skill keeps a name the package does not answer to, and the old
+// names have no alias.
+func TestSkillDirectoryIsItsName(t *testing.T) {
+	embedded := map[string]string{SkillName: skillTextSource, SupportSkillName: SupportSkillText()}
+	entries, err := testSkillSourceFiles.ReadDir("skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	directories := []string{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			t.Errorf("skill/%s is not a skill's directory", entry.Name())
+			continue
+		}
+		directories = append(directories, entry.Name())
+	}
+	if want := slices.Sorted(maps.Keys(embedded)); !slices.Equal(directories, want) {
+		t.Fatalf("skill/ holds %q, the embedded skills %q", directories, want)
+	}
+	for name, text := range embedded {
+		source, err := testSkillSourceFiles.ReadFile(path.Join("skill", name, "SKILL.md"))
+		if err != nil || string(source) != text {
+			t.Errorf("%s: the embedded text is not skill/%s/SKILL.md: %v", name, name, err)
+		}
+		lines := strings.SplitN(text, "\n", 3)
+		if len(lines) != 3 || lines[0] != "---" || lines[1] != "name: "+name {
+			t.Errorf("%s: front matter %q", name, lines[:min(len(lines), 2)])
+		}
+	}
+	if harnessSupportSkill.Name != SupportSkillName || harnessSupportSkill.Text != SupportSkillText() {
+		t.Errorf("the Harness lists the support skill as %q", harnessSupportSkill.Name)
+	}
+}
 
 func TestSkillWordCountPerProfile(t *testing.T) {
 	settings := DefaultSkillSettings()
@@ -59,7 +104,8 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 		"- outbound from an enclave:": {SkillProfileEnclave, SkillProfileManaging, SkillProfileInstalledEnclave},
 		"- who you are:":              SkillProfiles(),
 		"- inbox:":                    SkillProfiles(),
-		"- web search, where your tools include web_search:": SkillProfiles(),
+		"- For any task with three or more steps, call work_plan": {SkillProfileLocal, SkillProfileEnclave, SkillProfileManaging},
+		"- web search, where your tools include web_search:":      SkillProfiles(),
 	}
 	for line, profiles := range lines {
 		for _, profile := range SkillProfiles() {
@@ -86,7 +132,7 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 	}
 	for _, tool := range []string{"agent_register", "agent_list", "agent_find", "agent_send", "agent_broadcast", "agent_summary",
 		"agent_close", "harness_list", "agent_launch", "agent_prompt", "agent_wait", "agent_stop", "web_search",
-		"connections_list", "connection_request", "service_call", "record_query", "mail_read"} {
+		"connections_list", "connection_request", "service_call", "record_query", "mail_read", "work_plan"} {
 		if !strings.Contains(local+managing, tool) {
 			t.Errorf("no rendering names %s", tool)
 		}
@@ -108,7 +154,7 @@ func TestSkillTextGoldens(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := "testdata/skill/recurd." + string(profile) + ".md"
+		path := "testdata/skill/" + SkillName + "." + string(profile) + ".md"
 		if os.Getenv("SIDECAR_REGENERATE_SKILL_GOLDENS") == "1" {
 			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 				t.Fatal(err)

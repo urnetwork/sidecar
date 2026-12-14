@@ -43,7 +43,7 @@ const (
 
 // How long a test waits for something it expects before it fails, so a broken dispatcher fails with a
 // message instead of hanging. No outcome depends on it.
-const testSubprotocolAwaitTimeout = 30 * time.Second
+var testSubprotocolAwaitTimeout = testScaled(30 * time.Second)
 
 // Waits for one value, failing the test after testSubprotocolAwaitTimeout.
 func testAwait[T any](t testing.TB, values <-chan T, what string) T {

@@ -15,6 +15,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A world device whose own ReaderKeys are a real GkmUpkeep's keychain records and whose hold record is a keychain
@@ -183,7 +185,7 @@ func TestDeviceSealHoldThroughSidecarUpkeepArgs(t *testing.T) {
 	instance, _ := newIdentityTestSecrets(t, networkId)
 	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings()}
 	sidecar.networkId = &networkId
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, 32)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
 	args, err := sidecar.GkmUpkeepArgs(&gkmTestUpkeepApi{}, nil)
 	if err != nil {
 		t.Fatal(err)

@@ -858,3 +858,34 @@ _k = [i for i, r in enumerate(ROUTES) if r[0].startswith("`GET /sidecar/identity
 assert len(_k) == 1, _k
 ROUTES.insert(_k[0] + 1, ("`GET /sidecar/signing-key/<hex hash>`", ROUTES[_k[0]][1],
                           "A signing key's bytes by its hash, which the caller checks", "§5.15"))
+
+# Owner decisions 911, 922, 929, 930 and 934 (2026-11-25 to 2026-11-30), the nineteenth fold's third piece: the owner's
+# plans replace PLAN.md's Team price and storage, a Team's sends, entries and endpoints become Pro's a paid seat, pooled
+# (§20.4, §20.9), and team-create converts the caller's personal network in place (§7.5).
+ROUTES = _replace(ROUTES, '`POST /network/team-create`',
+    ('`POST /network/team-create`', 'Network, role-gated',
+     "Convert the caller's personal network into a team in place (owner decision 934)", '§7.17'))
+_trace('346-350', '"Community / Pro / Team',
+       ('346-350', '"Community / Pro / Team [$100/month+usage based overage]"', '§20.4, §20.5 (D-QUOTA-1); §20.9; §20.13',
+        'departed (Q-QUOTA-1, owner 27, 122, 911, 922, 929, 930)',
+        "Team's first three seats cost $10 a month or $80 a year together and each further seat the same, one price in "
+        "every region, seats bought up front and kept until removed (owner decisions 922, 929, 930); overage only on "
+        "transfer and storage, at existing rates (owner decision 122); sends, entries and endpoints are hard caps"))
+_trace('355', '"Encrypted Storage 1GB, 20GB, 200GB"',
+       ('355', '"Encrypted Storage 1GB, 20GB, 200GB"', '§20.4; §11.13 (D-EVS-16); §20.13',
+        'departed (Q-QUOTA-1, owner 122, 816, 911)',
+        "Local on Community, on its own devices (owner decision 816), and 100 GiB on Pro, each paid Team seat adding "
+        "Pro's, pooled (owner decision 911); in GiB, "
+        "pro.yml's binary unit and owner decision 122's price unit"))
+_trace('356', '"Send Emails/day 5 200 20000"',
+       ('356', '"Send Emails/day 5 200 20000"', '§14.7; §20.4', 'refined (Q-SMTP-2, owner 30); amended for Team (owner 911)',
+        "Outbound connections per day; a hard cap (owner decision 27); Team's is Pro's a paid seat, pooled (owner "
+        "decision 911)"))
+_trace('357', '"DNS entries 5 200 2000"',
+       ('357', '"DNS entries 5 200 2000"', '§12.7 (D-DNS-6); §20.4', 'amended for Team (Q-QUOTA-1, owner 911)',
+        "One user RRset per entry; system, challenge and edge records are free; a hard cap; Team's is Pro's a paid "
+        "seat, pooled (owner decision 911)"))
+_trace('358', '"TLS edge 1 20 200"',
+       ('358', '"TLS edge 1 20 200"', '§13.9 (D-TLS-9); §20.4', 'amended for Team (Q-QUOTA-1, owner 911)',
+        "An endpoint is a (host, port) pair with an active grant; Community publishes need a verified account (owner "
+        "decision 41); Team's is Pro's a paid seat, pooled (owner decision 911)"))

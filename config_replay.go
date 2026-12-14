@@ -42,16 +42,38 @@ import (
 type configRetainedRowsSource struct {
 	rows map[[sha256.Size]byte][]byte
 	next ConfigRowsSource
+	// A sealed restart or private follower page opens each value in a fresh allocation
+	// and keeps all check callbacks inside the follower.
+	privateRestart bool
+}
+
+// External retained values may be reused once replay returns. A sealed
+// source instead gives the log the allocation it just read from scratch.
+func (self configRetainedRowsSource) ownBytes(raw []byte) []byte {
+	if self.privateRestart {
+		return raw
+	}
+	return bytes.Clone(raw)
 }
 
 // The kept rows, else the next source's.
 func (self configRetainedRowsSource) Rows(networkId Id, rowsSha256 []byte) ([]byte, error) {
+	rows, kept, err := self.rawRows(networkId, rowsSha256)
+	if kept {
+		rows = bytes.Clone(rows)
+	}
+	return rows, err
+}
+
+// The borrowed rows and whether they came from the retained map.
+func (self configRetainedRowsSource) rawRows(networkId Id, rowsSha256 []byte) ([]byte, bool, error) {
 	if len(rowsSha256) == sha256.Size {
 		if rows, found := self.rows[[sha256.Size]byte(rowsSha256)]; found {
-			return bytes.Clone(rows), nil
+			return rows, true, nil
 		}
 	}
-	return self.next.Rows(networkId, rowsSha256)
+	rows, err := self.next.Rows(networkId, rowsSha256)
+	return rows, false, err
 }
 
 // The next source's check.
@@ -108,21 +130,33 @@ func (self *ConfigLog) checkFloor(floor *bridge.AuthPin) error {
 // RestoreConfigLog says, a full reader's or a rows-only one's. floor, nil for none, is a pin this reader held before,
 // which a full reader's anchor checks where the entries no longer reach it.
 func (self *ConfigLog) restore(retained *ConfigRetained, rowsSource ConfigRowsSource, floor *bridge.AuthPin) error {
-	if len(retained.Entries) == 0 {
-		return nil
-	}
 	if rowsSource == nil {
 		rowsSource = ConfigNoRowsSource{}
 	}
 	source := configRetainedRowsSource{rows: retained.Rows, next: rowsSource}
-
-	entries := make([]*bridge.AuthEntry, len(retained.Entries))
-	chains := make([][sha256.Size]byte, len(retained.Entries))
-	baseIndex := -1
-	for i, entryBytes := range retained.Entries {
+	return self.restoreEntries(len(retained.Entries), func(i int) (*bridge.AuthEntry, []byte, error) {
+		body := retained.Entries[i]
 		entry := &bridge.AuthEntry{}
-		if err := proto.Unmarshal(entryBytes, entry); err != nil {
-			return fmt.Errorf("%w: kept entry %d: %w", ErrConfigEntryMalformed, i, err)
+		if err := proto.Unmarshal(body, entry); err != nil {
+			return nil, nil, fmt.Errorf("%w: kept entry %d: %w", ErrConfigEntryMalformed, i, err)
+		}
+		return entry, body, nil
+	}, source, floor)
+}
+
+// Restores the newest base and tail from immutable entries indexed by position.
+// The caller keeps the source open through replay. Each read may open just one entry.
+func (self *ConfigLog) restoreEntries(count int, entryAt configReplayEntryLookup, source configRetainedRowsSource, floor *bridge.AuthPin) error {
+	if count == 0 {
+		return nil
+	}
+	chains := make([][sha256.Size]byte, count)
+	previousBaseIndex, baseIndex := -1, -1
+	var precedingN uint64
+	for i := range count {
+		entry, _, err := entryAt(i)
+		if err != nil {
+			return err
 		}
 		if !bytes.Equal(entry.GetNetworkId(), self.networkId.Bytes()) {
 			return fmt.Errorf("%w: kept entry %d is another network's", ErrConfigEntryMalformed, i)
@@ -130,43 +164,58 @@ func (self *ConfigLog) restore(retained *ConfigRetained, rowsSource ConfigRowsSo
 		if len(entry.GetPrevChain()) != sha256.Size {
 			return fmt.Errorf("%w: kept entry %d has no prev_chain", ErrConfigEntryMalformed, i)
 		}
-		if 0 < i {
-			if entry.GetN() != entries[i-1].GetN()+1 || !bytes.Equal(entry.GetPrevChain(), chains[i-1][:]) {
-				return fmt.Errorf("%w: kept entry %d does not chain onto the one before", ErrConfigFork, entry.GetN())
-			}
+		if 0 < i && (entry.GetN() != precedingN+1 || !bytes.Equal(entry.GetPrevChain(), chains[i-1][:])) {
+			return fmt.Errorf("%w: kept entry %d does not chain onto the one before", ErrConfigFork, entry.GetN())
 		}
 		chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
 		if err != nil {
 			return fmt.Errorf("%w: kept entry %d: %w", ErrConfigEntryMalformed, i, err)
 		}
-		entries[i], chains[i] = entry, chain
+		chains[i], precedingN = chain, entry.GetN()
 		if entry.GetKind() == bridge.AuthEntryKindBase {
-			baseIndex = i
+			previousBaseIndex, baseIndex = baseIndex, i
 		}
 	}
 	if baseIndex < 0 {
 		return fmt.Errorf("%w: the kept entries hold no base", ErrConfigEntryMalformed)
 	}
-	if entries[0].GetN() == 1 && !bytes.Equal(entries[0].GetPrevChain(), self.state.Load().chain[:]) {
-		return fmt.Errorf("%w: entry 1 does not chain onto the genesis", ErrConfigFork)
-	}
-
-	if err := self.startAtBase(entries, chains, retained.Entries, baseIndex, source, floor); err != nil {
+	if err := self.startAtBase(entryAt, chains, previousBaseIndex, baseIndex, source, floor); err != nil {
 		return err
 	}
-	for i := baseIndex + 1; i < len(entries); i += 1 {
-		if _, err := self.Apply(retained.Entries[i], source); err != nil {
+	for i := baseIndex + 1; i < count; i += 1 {
+		entry, body, err := entryAt(i)
+		if err != nil {
+			return err
+		}
+		if _, err := self.applyEntry(entry, source.ownBytes(body), source); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// Reads a retained entry by index and returns its verbatim bytes when available.
+type configReplayEntryLookup func(int) (*bridge.AuthEntry, []byte, error)
+
 // Builds S(b) for the base at baseIndex (DESIGN-DETAILS 5.2.4's StartAtBase): its checks and, for a full reader, its
 // anchor; its rows; the kept entries before it chained to its prev_chain; the tail among folded_through+1..b-1
 // re-applied by its tail_verdicts; and b's own shrinks as its shrunk_repo_ids name them (QD-746). Publishes S(b).
-func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256.Size]byte, entryBytes [][]byte, baseIndex int, rowsSource ConfigRowsSource, floor *bridge.AuthPin) error {
-	baseEntry := entries[baseIndex]
+func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sha256.Size]byte, previousBaseIndex, baseIndex int, rowsSource configRetainedRowsSource, floor *bridge.AuthPin) error {
+	first, firstBytes, err := entryAt(0)
+	if err != nil {
+		return err
+	}
+	genesisState := self.state.Load()
+	if first.GetN() == 1 && !bytes.Equal(first.GetPrevChain(), genesisState.chain[:]) {
+		return fmt.Errorf("%w: entry 1 does not chain onto the genesis", ErrConfigFork)
+	}
+	baseEntry, baseBytes := first, firstBytes
+	if baseIndex != 0 {
+		baseEntry, baseBytes, err = entryAt(baseIndex)
+		if err != nil {
+			return err
+		}
+	}
 	baseN := baseEntry.GetN()
 	signed, header, err := configParseBase(baseEntry)
 	if err != nil {
@@ -179,34 +228,86 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 	foldedThrough := header.GetFoldedThrough()
 	// S(b) is b's rows with its tail re-applied, so entries that start after the tail's first position would give a
 	// state missing what the tail did, a revocation among it: refused, never built short
-	if tailFrom := foldedThrough + 1; tailFrom < baseN && tailFrom < entries[0].GetN() {
+	if tailFrom := foldedThrough + 1; tailFrom < baseN && tailFrom < first.GetN() {
 		return fmt.Errorf("%w: the kept entries start at %d, after base %d's tail from %d", ErrConfigEntryMalformed,
-			entries[0].GetN(), baseN, tailFrom)
+			first.GetN(), baseN, tailFrom)
 	}
-	rowsBytes, err := rowsSource.Rows(self.networkId, header.GetRowsSha256())
+	lookupRowsSha256 := header.GetRowsSha256()
+	hasRowsSha256 := len(lookupRowsSha256) == sha256.Size
+	var expectedRowsSha256 [sha256.Size]byte
+	if hasRowsSha256 {
+		// A source can reuse its lookup buffer. Keep the parsed header and the expected digest separate from it.
+		expectedRowsSha256 = [sha256.Size]byte(lookupRowsSha256)
+		lookup := expectedRowsSha256
+		lookupRowsSha256 = lookup[:]
+	}
+	indexed, err := self.readIndexedProjection(rowsSource, header)
 	if err != nil {
 		return fmt.Errorf("%w: base %d's rows: %w", ErrConfigFork, baseN, err)
+	}
+	var rowsBytes []byte
+	if indexed == nil {
+		rowsBytes, _, err = rowsSource.rawRows(self.networkId, lookupRowsSha256)
+		if errors.Is(err, errConfigPageRowsRead) {
+			// Only the follower's local index or content read failed. Retry
+			// the page without attributing an anchor refusal to the holder.
+			return fmt.Errorf("base %d's rows: %w", baseN, err)
+		}
+		if err != nil {
+			return fmt.Errorf("%w: base %d's rows: %w", ErrConfigFork, baseN, err)
+		}
 	}
 
 	// the base the kept entries hold before b, whose header bounds b's versions and fold and names the retention point
 	var previousBase *configBase
-	for i := baseIndex - 1; 0 <= i; i -= 1 {
-		if entries[i].GetKind() != bridge.AuthEntryKindBase {
-			continue
+	if previousBaseIndex >= 0 {
+		previousEntry := first
+		if previousBaseIndex != 0 {
+			previousEntry, _, err = entryAt(previousBaseIndex)
+			if err != nil {
+				return err
+			}
 		}
-		_, previousHeader, err := configParseBase(entries[i])
+		_, previousHeader, err := configParseBase(previousEntry)
 		if err != nil {
-			return fmt.Errorf("%w: base %d: %w", ErrConfigFork, entries[i].GetN(), err)
+			return fmt.Errorf("%w: base %d: %w", ErrConfigFork, previousEntry.GetN(), err)
 		}
-		previousBase = &configBase{n: entries[i].GetN(), chain: chains[i], timeMs: entries[i].GetTimeMs(), header: previousHeader}
-		break
+		previousBase = &configBase{n: previousEntry.GetN(), chain: chains[previousBaseIndex], timeMs: previousEntry.GetTimeMs(), header: previousHeader}
+	}
+
+	rowsByteCount := int64(len(rowsBytes))
+	if indexed != nil {
+		rowsByteCount = indexed.byteCount
+	}
+	if configRowsMaxByteCount < rowsByteCount {
+		return fmt.Errorf("%w: base %d: %w: rows of %d bytes exceed the %d-byte limit", ErrConfigFork,
+			baseN, bridge.ErrBaseRefused, rowsByteCount, configRowsMaxByteCount)
+	}
+	if uint32(rowsByteCount) != header.GetRowsByteCount() {
+		return fmt.Errorf("%w: base %d: %w: rows of %d bytes do not match rows_byte_count %d", ErrConfigFork,
+			baseN, bridge.ErrBaseRefused, rowsByteCount, header.GetRowsByteCount())
+	}
+	// Resumed local rows may be shared with their caller.
+	if indexed == nil {
+		rowsBytes = rowsSource.ownBytes(rowsBytes)
+	}
+	rowsSha256 := sha256.Sum256(rowsBytes)
+	if indexed != nil {
+		rowsSha256 = indexed.digest
+	}
+	if !hasRowsSha256 || rowsSha256 != expectedRowsSha256 {
+		return fmt.Errorf("%w: base %d: %w: rows do not hash to rows_sha256", ErrConfigFork, baseN, bridge.ErrBaseRefused)
 	}
 
 	// what b lands on, as far as a reader that starts here knows it: S(0)'s genesis with b's rows
-	genesisState := self.state.Load()
-	start := &configKeptEntry{n: baseN, chain: chains[baseIndex], entry: baseEntry, entryBytes: bytes.Clone(entryBytes[baseIndex]), verdictHeld: true}
+	start := &configKeptEntry{n: baseN, chain: chains[baseIndex], entry: baseEntry, entryBytes: rowsSource.ownBytes(baseBytes), verdictHeld: true}
 	// a feature this release lacks holds a reader that starts at b, before anything of b is built (§16.6's hold)
-	if err := self.checkBaseAuthFeatures(genesisState, start, rowsBytes); err != nil {
+	if indexed == nil {
+		err = self.checkBaseAuthFeatures(genesisState, start, rowsBytes)
+	} else {
+		err = self.checkBaseFeatures(genesisState, start, AuthFeature(indexed.rows.GetSettings().GetAuthFeatures()))
+	}
+	if err != nil {
 		return err
 	}
 	start.verdict = ConfigVerdict{
@@ -215,7 +316,14 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 		SignedType:  bridge.SignedType_SIGNED_PROJECTION_HEADER,
 		StatementId: bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER, signed.GetBody()),
 	}
-	next, rows, err := self.stateFromBase(genesisState, start, header, rowsBytes)
+	var next *configStateBuilder
+	var rows *bridge.ProjectionRows
+	if indexed == nil {
+		next, rows, err = self.stateFromBase(genesisState, start, header, rowsBytes)
+	} else {
+		rows = indexed.rows
+		next, err = self.stateFromProjection(genesisState, start, header, indexed.rows, indexed.acl)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
@@ -229,13 +337,22 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 	// the kept entries before b, which the tail's re-application and the next base's fold read; those b's rows fold
 	// carry no verdict this reader holds
 	self.kept = nil
-	self.keptFrom = entries[0].GetN()
+	self.keptFrom = first.GetN()
+	var precedingTimeMs int64
 	for i := 0; i < baseIndex; i += 1 {
-		kept := &configKeptEntry{n: entries[i].GetN(), chain: chains[i], entry: entries[i], entryBytes: bytes.Clone(entryBytes[i])}
-		kept.verdict = ConfigVerdict{Pin: &bridge.AuthPin{Version: kept.n, Chain: bytes.Clone(chains[i][:])}, Kind: entries[i].GetKind()}
-		switch entries[i].GetKind() {
+		entry, body := first, firstBytes
+		if i != 0 {
+			entry, body, err = entryAt(i)
+			if err != nil {
+				return err
+			}
+		}
+		precedingTimeMs = entry.GetTimeMs()
+		kept := &configKeptEntry{n: entry.GetN(), chain: chains[i], entry: entry, entryBytes: rowsSource.ownBytes(body)}
+		kept.verdict = ConfigVerdict{Pin: &bridge.AuthPin{Version: kept.n, Chain: bytes.Clone(chains[i][:])}, Kind: entry.GetKind()}
+		switch entry.GetKind() {
 		case bridge.AuthEntryKindBase:
-			keptSigned, _, err := configParseBase(entries[i])
+			keptSigned, _, err := configParseBase(entry)
 			if err != nil {
 				return fmt.Errorf("%w: base %d: %w", ErrConfigFork, kept.n, err)
 			}
@@ -243,7 +360,7 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 			kept.verdict.StatementId = bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_PROJECTION_HEADER, keptSigned.GetBody())
 			kept.verdictHeld = true
 		case bridge.AuthEntryKindStatement:
-			kept.verdict.SignedType, kept.verdict.StatementId = configEntryStatementId(entries[i])
+			kept.verdict.SignedType, kept.verdict.StatementId = configEntryStatementId(entry)
 		}
 		self.keep(kept)
 	}
@@ -256,12 +373,13 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 	// identity key there verifies b's signature. b's rows alone are S(folded_through)'s, and a writer may keep the fold
 	// below its own admission, as a policy-only base does, so the tail is what admits it; and the tail is what revokes a
 	// writer those rows still name standing, which a reader present at b-1 forks on
-	rebuilt, err := self.stateBeforeBase(genesisState, start, header, rowsBytes, next, previousBase, entries, chains, baseIndex, verdicts)
+	baseChains := chains[:baseIndex+1]
+	rebuilt, err := self.stateBeforeBase(start, header, next, first, precedingTimeMs, baseChains, verdicts)
 	if err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
 	signerJudge := rebuilt
-	if previousBase == nil && entries[0].GetN() == 1 {
+	if previousBase == nil && first.GetN() == 1 {
 		// no base precedes b, so S(b-1) stands on none and the genesis owner's device is its one config writer (§7.9's
 		// bootstrap), whatever b's rows name
 		signerJudge = genesisState
@@ -269,21 +387,20 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 	if !signerJudge.IsConfigWriter(signerId) {
 		return fmt.Errorf("%w: base %d's signer is no config writer at %d, b's rows with its tail re-applied", ErrConfigFork, baseN, baseN-1)
 	}
-	if _, err := bridge.VerifyBaseKeyless(baseEntry, signerJudge.IdentityKey(signerId), rowsBytes, previousHeader); err != nil {
+	if _, err := bridge.VerifyBaseKeylessDigest(baseEntry, signerJudge.IdentityKey(signerId), rowsSha256[:], rowsByteCount, previousHeader); err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
 
 	facts := &ConfigHeadFacts{}
 	if !self.rowsOnly {
-		folded, _ := self.foldedRecords(entries[0].GetN(), foldedThrough)
-		facts, err = rowsSource.CheckHead(&ConfigHeadCheck{
+		folded, _ := self.keptForFold(first.GetN(), foldedThrough)
+		facts, err = checkConfigLogHead(rowsSource, folded, rows, &ConfigHeadCheck{
 			Header:         header,
-			Folded:         folded,
 			FoldedKnown:    true,
 			Rows:           rowsBytes,
 			GenesisChain:   genesisState.genesisChain,
-			FoldedFrom:     entries[0].GetN(),
-			FirstPrevChain: [sha256.Size]byte(entries[0].GetPrevChain()),
+			FoldedFrom:     first.GetN(),
+			FirstPrevChain: [sha256.Size]byte(first.GetPrevChain()),
 			Floor:          floor,
 			// S(b-1) as rebuilt, whose identity keys judge the head's pushes (QD-814, QD-1192): those of b's rows and of
 			// the sidecars b's tail admits, b's own signer among them where it pushed the head b names; the head reader
@@ -309,7 +426,7 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
 
-	state.chainsFrom, state.chains = configStartChains(entries, chains, baseIndex)
+	state.chainsFrom, state.chains = configStartChains(first, baseChains)
 	if err := self.reapplyTail(next, foldedThrough, baseN, verdicts, true); err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
@@ -322,7 +439,10 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 	}
 	result := next.finish()
 	self.keep(start)
-	self.retainBase(result, rowsBytes)
+	// An outside full reader can keep its CheckHead argument. The
+	// internal checks never exposed the owned bytes to their callers.
+	_, privatePage := rowsSource.next.(*configClientRowsSource)
+	self.retainBase(result, rowsBytes, self.rowsOnly || rowsSource.privateRestart || privatePage)
 	testHookBarrier("config.restore", self.networkId.String())
 	// StateAt's window starts here: no state before b was built
 	self.history.reset(result, start)
@@ -336,35 +456,37 @@ func (self *ConfigLog) startAtBase(entries []*bridge.AuthEntry, chains [][sha256
 // of its own from b's rows, a dry run that takes no verdict, as api's CheckBase runs one, so next and the kept entries
 // stay as they were and S(b) is built afterward exactly as before. With no tail, b's rows are that state, a snapshot of
 // next. Never published: it judges b's signer and anchors b's head, then goes.
-func (self *ConfigLog) stateBeforeBase(genesisState *ConfigState, start *configKeptEntry, header *bridge.ProjectionHeader, rowsBytes []byte, next *configStateBuilder, previousBase *configBase, entries []*bridge.AuthEntry, chains [][sha256.Size]byte, baseIndex int, verdicts []uint8) (*ConfigState, error) {
+func (self *ConfigLog) stateBeforeBase(start *configKeptEntry, header *bridge.ProjectionHeader, next *configStateBuilder,
+	first *bridge.AuthEntry, precedingTimeMs int64, chains [][sha256.Size]byte, verdicts []uint8) (*ConfigState, error) {
 	baseN := start.n
 	foldedThrough := header.GetFoldedThrough()
-	var rebuilt *ConfigState
+	rebuilt := next.snapshot()
 	if foldedThrough+1 < baseN {
-		dry, _, err := self.stateFromBase(genesisState, start, header, rowsBytes)
-		if err != nil {
-			return nil, err
-		}
-		dry.state.previousBase = previousBase
-		dry.state.chainsFrom, dry.state.chains = configStartChains(entries, chains, baseIndex)
+		// Both dry and final passes start from this immutable snapshot.
+		// Keep head facts and appends private to each pass. Map and row
+		// writes go through the same copy-on-write builder as live replay.
+		base := *rebuilt.base
+		rebuilt.base = &base
+		rebuilt.ring = rebuilt.ring[:len(rebuilt.ring):len(rebuilt.ring)]
+		rebuilt.chains = nil
+		dry := newConfigStateBuilder(rebuilt, baseN, start.chain, start.entry.GetTimeMs())
+		dry.state.chainsFrom, dry.state.chains = configStartChains(first, chains)
 		if err := self.reapplyTail(dry, foldedThrough, baseN, verdicts, false); err != nil {
 			return nil, err
 		}
 		rebuilt = dry.finish()
-	} else {
-		rebuilt = next.snapshot()
 	}
 	rebuilt.n, rebuilt.chain = baseN-1, [sha256.Size]byte(start.entry.GetPrevChain())
-	if 0 < baseIndex {
-		rebuilt.timeMs = entries[baseIndex-1].GetTimeMs()
+	if first.GetN() < baseN {
+		rebuilt.timeMs = precedingTimeMs
 	}
 	return rebuilt, nil
 }
 
-// A_k from the first kept entry's prev_chain through the base at baseIndex, which the tail and the entries after b
+// A_k from the first kept entry's prev_chain through the base, which the tail and the entries after b
 // read, S(b) keeping them from its retention point, and the position the first of them is at.
-func configStartChains(entries []*bridge.AuthEntry, chains [][sha256.Size]byte, baseIndex int) (uint64, [][sha256.Size]byte) {
-	return entries[0].GetN() - 1, append([][sha256.Size]byte{[sha256.Size]byte(entries[0].GetPrevChain())}, chains[:baseIndex+1]...)
+func configStartChains(first *bridge.AuthEntry, chains [][sha256.Size]byte) (uint64, [][sha256.Size]byte) {
+	return first.GetN() - 1, append([][sha256.Size]byte{[sha256.Size]byte(first.GetPrevChain())}, chains...)
 }
 
 // A kept statement's type and id as its Signed gives them, zero when it does not parse as a config statement.

@@ -368,6 +368,10 @@ type EvsWriteEffect struct {
 	// none: what the effect's push seals in its provenance (EvsWritePathsArgs.Tainted, AgentId).
 	Tainted bool
 	AgentId *Id
+	// The run's limited_use mark as the caller read it (DESIGN-COMPUTE §25.10), which the effect's push seals beside
+	// the tainted bit (EvsWritePathsArgs.LimitedUse). A git-mode ref's commit does not carry it yet, so a marked
+	// effect is refused there before anything is sent.
+	LimitedUse bool
 	// The setting the write asks for its version (EvsWriteOptions.Versioning): "" the path's own, "on" or "off", which
 	// the action's field 37 carries at version 2 (§16.8). A git-mode ref takes "" alone.
 	Versioning string
@@ -459,12 +463,17 @@ func (self *EvsWriteEffect) write(ctx context.Context) ([]byte, error) {
 	}
 	result, err := self.Repo.WritePaths(ctx, &EvsWritePathsArgs{
 		RefName: self.RefName, Writes: []*EvsPathWrite{write}, AgentId: self.AgentId, Tainted: self.Tainted,
+		LimitedUse: self.LimitedUse,
 	})
 	if err == nil {
 		return EvsEffectRef(result.PushId, result.PathVersions[0]), nil
 	}
 	if !errors.Is(err, ErrEvsGitRef) {
 		return nil, err
+	}
+	if self.LimitedUse {
+		// a commit through the local tier carries no limited_use bit yet (CONN-M13-07): nothing was sent
+		return nil, fmt.Errorf("%w: a limited_use run's write on a git-mode ref", ErrEvsWriteInvalid)
 	}
 	if self.Versioning == EvsVersioningOff {
 		// git-mode refs refuse versioning off (§11.7's refused row): nothing was sent

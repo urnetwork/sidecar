@@ -336,29 +336,40 @@ func TestListenersCleanDescription(t *testing.T) {
 func TestDefaultListenersSettings(t *testing.T) {
 	settings := DefaultListenersSettings()
 	want := &ListenersSettings{
-		PollInterval:                 15 * time.Second,
-		DumpTimeout:                  5 * time.Second,
-		DumpMinInterval:              time.Second,
-		OwnerScanMaxCount:            4096,
-		TableMaxByteCount:            16 * 1024 * 1024,
-		NetlinkReadByteCount:         64 * 1024,
-		ImageNameMaxCharCount:        32768,
-		EphemeralFirstPort:           49152,
-		LinuxEphemeralFirstPort:      32768,
-		UdpResponderPorts:            []uint16{67, 68, 137, 138, 1900, 5353, 5355},
-		EntryMaxCount:                512,
-		DescriptionMaxCharCount:      64,
-		FieldMaxByteCount:            255,
-		FileMaxByteCount:             256 * 1024,
-		LabelMaxCount:                1024,
-		WebPorts:                     []uint16{80, 443, 3000, 5173, 8000, 8080, 8443, 8888},
-		PublishDelay:                 10 * time.Second,
-		PublishMinInterval:           time.Minute,
-		PublishRefreshInterval:       6 * time.Hour,
-		OfflineAge:                   30 * time.Minute,
-		AskMinInterval:               10 * time.Second,
-		ModelTokenMaxCharCount:       32,
-		ModelDescriptionMaxByteCount: 2048,
+		PollInterval:                  15 * time.Second,
+		DumpTimeout:                   5 * time.Second,
+		DumpMinInterval:               time.Second,
+		OwnerScanMaxCount:             4096,
+		TableMaxByteCount:             16 * 1024 * 1024,
+		NetlinkReadByteCount:          64 * 1024,
+		ImageNameMaxCharCount:         32768,
+		EphemeralFirstPort:            49152,
+		LinuxEphemeralFirstPort:       32768,
+		UdpResponderPorts:             []uint16{67, 68, 137, 138, 1900, 5353, 5355},
+		EntryMaxCount:                 512,
+		DescriptionMaxCharCount:       64,
+		FieldMaxByteCount:             255,
+		FileMaxByteCount:              256 * 1024,
+		LabelMaxCount:                 1024,
+		WebPorts:                      []uint16{80, 443, 3000, 5173, 8000, 8080, 8443, 8888},
+		WebHttpsPorts:                 []uint16{443, 8443},
+		PublishDelay:                  10 * time.Second,
+		PublishMinInterval:            time.Minute,
+		PublishRefreshInterval:        6 * time.Hour,
+		PublishWriteTimeout:           2 * time.Minute,
+		AcknowledgmentRecheckInterval: 15 * time.Second,
+		AcknowledgmentReadTimeout:     30 * time.Second,
+		AddressClaimRetryInterval:     time.Minute,
+		HookRetryInterval:             time.Second,
+		OfflineAge:                    30 * time.Minute,
+		AskMinInterval:                10 * time.Second,
+		ViewLeaseWait:                 30 * time.Second,
+		ViewReadTimeout:               time.Minute,
+		AskTimeout:                    15 * time.Second,
+		MapTimeout:                    11 * time.Minute,
+		DaemonWatchWait:               25 * time.Second,
+		ModelTokenMaxCharCount:        32,
+		ModelDescriptionMaxByteCount:  2048,
 	}
 	if !reflect.DeepEqual(settings, want) {
 		t.Errorf("defaults %+v\nwant %+v", settings, want)
@@ -385,5 +396,41 @@ func TestDefaultListenersSettings(t *testing.T) {
 func TestListenersFilePath(t *testing.T) {
 	if path := ListenersFilePath(testListenersFileWriter(t)); path != "s/"+testListenersFileSidecar {
 		t.Errorf("path %s", path)
+	}
+}
+
+// A tls entry under owner decision 811's audiences reads and writes back by their words, accounts and invited, as
+// `ur bridge public-tls --audience` takes them, so a device publishing such an endpoint lists it; an audience the
+// file does not name is still refused.
+func TestListenersFileKnowsTheSignInAudiences(t *testing.T) {
+	settings := DefaultListenersSettings()
+	writer := testListenersFileWriter(t)
+	for word, audience := range map[string]protocol.AclAudience{
+		"accounts": protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS,
+		"invited":  protocol.AclAudience_ACL_AUDIENCE_INVITED,
+	} {
+		data := `{"v":1,"sidecar":"` + testListenersFileSidecar + `","updated":"2026-11-23T14:05Z","withheld":null,"truncated":false,` +
+			`"entries":[{"kind":"tls","proto":"tcp","port":443,"target":"127.0.0.1:3000","name":"shop","audience":"` + word + `"}]}`
+		file, err := ParseListenersFile([]byte(data), writer, settings)
+		if err != nil {
+			t.Errorf("%s: %v", word, err)
+			continue
+		}
+		if got := file.GetEntries()[0].GetAudience(); got != audience {
+			t.Errorf("%s reads as %s", word, got)
+		}
+		written, err := MarshalListenersFile(file, settings)
+		if err != nil {
+			t.Errorf("%s: written as %v", word, err)
+			continue
+		}
+		if !strings.Contains(string(written), `"audience":"`+word+`"`) {
+			t.Errorf("%s writes back as %s", word, written)
+		}
+	}
+	unknown := `{"v":1,"sidecar":"` + testListenersFileSidecar + `","updated":"2026-11-23T14:05Z","withheld":null,"truncated":false,` +
+		`"entries":[{"kind":"tls","proto":"tcp","port":443,"target":"127.0.0.1:3000","name":"shop","audience":"account"}]}`
+	if file, err := ParseListenersFile([]byte(unknown), writer, settings); !errors.Is(err, ErrListenersFileInvalid) {
+		t.Errorf("an audience the file does not name: read as %v, %v", file, err)
 	}
 }

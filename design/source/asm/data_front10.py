@@ -3583,12 +3583,169 @@ INDEX.append((
     "kind; every other signature stays ML-DSA-65."))
 assert [r[0] for r in INDEX] == list(range(1, 823))
 DATES.update({822: '2026-12-04'})
-_D821 = "rest on a 256-bit elliptic curve (821). "
-assert DECISIONS_INTRO.count(_D821) == 1, 'decisions lead moved'
+
+# Owner decisions 901-905 (2026-11-27 to 2026-11-30): the answers recorded after the seventeenth fold and owner
+# decisions 808 to 810 that change a behavior or a rule this design carries (QD-1455, QD-1458, QD-1459 with QD-1462,
+# QD-1464, QD-1477), folded by the eighteenth fold, track dr26-fold, which files the compute answers recorded beside
+# them in DESIGN-COMPUTE-AMENDMENTS.md and records QD-1457 and QD-1463 as instructions; and owner decision 906
+# (2026-11-30), the owner's own words answering QD-1479, which drop CO-32's gamma requirement (the compute plan's CA-107).
+# Renumbered by design-merge-814 (QD-1545, as amended), then moved to 901 to 906 to leave room for the owner's decisions.
+INDEX += [
+    (901, "The sdk's license check reads replaced texts",
+     "sdk's -check compares the text of each module a local directory replaces, so a changed LICENSE or NOTICE fails."),
+    (902, "dns on every edge: the plan's choices",
+     "TXT under WhoDis's tlds stays WhoDis's; the signer's JSON socket; cached signatures; reports in Redis; a switch."),
+    (903, 'Main merged into the sidecar branches',
+     "warp's and server's main merge in now, connect's and sdk's first for server, with quic-go a sibling on sidecar."),
+    (904, 'The HelloResult waits for its session',
+     "A responder's HelloResult waits up to its Hello's timeout for the session back, one a peer, others with no wait."),
+    (905, 'An archive label',
+     'archive takes a meaning of its own: Inbox leaves an archived message out, an Archive folder lists it, in IMAP too.'),
+    (906, 'Compute: no gamma requirement',
+     'A provider that takes no gamma is paid in USDC or what it needs, not dropped from launch (the owner).'),
+]
+for _n, _note in [
+        (742, ' Narrowed by @@OD:906@@: a provider that takes no gamma is paid in USDC or what it needs.'),
+        (764, ' Superseded by @@OD:906@@: a provider that takes no gamma is paid in USDC or what it needs.'),
+        (808, " Filled by @@OD:902@@: the plan's fourteen choices."),
+        (196, ' Extended by @@OD:903@@: quic-go takes a sidecar branch too.'),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+assert [r[0] for r in INDEX] == list(range(1, 823)) + list(range(901, 907))
+DATES.update({901: '2026-11-27', 902: '2026-11-29', 903: '2026-11-29', 904: '2026-11-29', 905: '2026-11-30',
+              906: '2026-11-30'})
+_D819 = "elliptic curve (821). "
+assert DECISIONS_INTRO.count(_D819) == 1, 'decisions lead moved'
 DECISIONS_INTRO = DECISIONS_INTRO.replace(
-    _D821, "rest on a 256-bit elliptic curve (821). The owner's answer of 2026-12-04 makes the release keys RSA-4096 "
-    "and ML-DSA-87 (822). ")
+    _D819, _D819 + "An eighteenth fold numbers the answers recorded after the seventeenth that change this design, "
+    "after the owner's: the "
+    "sdk's license check reading the texts of the modules a sibling checkout replaces (901); the DNS plan's fourteen "
+    "choices for 808 to 810 (902); main merged into the `sidecar` branches now, connect's and sdk's before server's, "
+    "with quic-go a sibling of its own (903), extending @@OD:196@@; a HelloResult's bounded wait for its session "
+    "(904); and an archive label with a folder of its own (905). The owner's own words of 2026-11-30 then drop CO-32's "
+    "gamma requirement, a provider that takes no gamma paid in USDC or what it needs (906), superseding @@OD:764@@ "
+    "and narrowing @@OD:742@@. ")
 _S821 = "and on 2026-12-03 with owner decision 821, double signatures. "
 assert STATUS.count(_S821) == 1, 'status moved'
-STATUS = STATUS.replace(_S821, "on 2026-12-03 with owner decision 821, double signatures, and on 2026-12-04 with "
-                        "owner decision 822, ML-DSA-87 for the release keys. ")
+STATUS = STATUS.replace(_S821, "on 2026-12-03 with owner decision 821, double signatures, then with the answers "
+                        "recorded after the seventeenth fold, owner decisions 901 to 905, and the owner's drop of the "
+                        "gamma requirement, 906. ")
+
+# Owner decisions 907-934 (2026-11-25 to 2026-11-30): DESIGN-UI.md's owner statements UI-1 to UI-22, as 907 to 928,
+# UI-n as 906 + n (UI-23 is 811 to 813); the owner's answers of 2026-11-26 and 2026-11-27 that DESIGN-UI.md's rows for
+# this design rest on and no UI statement holds, 929 to 933 (Team seats on GitHub's model, one Team price in every
+# region, recurd.dev to ur.io/bot, a full export, the guided team setup); and the build's answer of 2026-11-30 that
+# converts a personal network into a team in place (QD-1487), 934. Folded by the nineteenth fold, dr27-design-ui-fold.
+INDEX += [
+    (907, "UI: the apps' tabs and ur.io's sections",
+     "Connect, Burner, Bot, Support and Account in every app, Leaderboard in Account; ur.io's Products, Install, CLI, "
+     "Burner and Bot (UI-1)."),
+    (908, "UI: the CLI, Burner and Bot pages",
+     'The CLI page adds the TLS edge and email and sends details to the docs; "as many addresses as you want" (UI-2).'),
+    (909, 'UI: Team and Bridge in Account',
+     "Team's ways in, roles as RBAC each with an IPv4 range, the custom domain and identity provider; Bridge's map of "
+     "every endpoint (UI-3)."),
+    (910, "UI: an agent's card",
+     "An agent is tagged with its harness, the device or client name, and shows its IP, email address and public TLS "
+     "names (UI-4)."),
+    (911, "UI: the answers to DESIGN-UI.md's questions",
+     "Roles with ranges; three plans with 100 MB and 100 GB of storage; per-use addresses uncapped; logins per site; "
+     "Create a team in place (UI-5)."),
+    (912, "UI: a category's inbox and address rotation",
+     "A category's mail lives in its own inbox; a rotated address receives for 30 days, then burns, its mail kept "
+     "(UI-6)."),
+    (913, 'UI: the web on phones', "Open goes to the app or its store on a phone, to the web app elsewhere; the web app "
+     "refers phones to the apps (UI-7)."),
+    (914, "UI: the bot's sessions", "Switch, resume, start and compact sessions, kept in EVS, any harness resuming "
+     "another's (UI-8)."),
+    (915, "UI: the session pill", "A session pill names the current session and opens every session by recency, with "
+     "search and the harnesses using each (UI-9)."),
+    (916, 'UI: groups in Burner', "Burner creates groups and adds the network's people to them (UI-10)."),
+    (917, 'UI: passkeys at launch', 'Passkeys are in from launch, one per site, as passwords are (UI-11).'),
+    (918, 'UI: the mail tools', "Unsubscribe, spam detection by a model the person picks, events to the calendar and "
+     "spam reports, for inboxes and groups (UI-12)."),
+    (919, "UI: a category's site cards", "A card per site with its password, one-time code, passkey and notes, and the "
+     "category's own notes (UI-13)."),
+    (920, 'UI: Create a team', 'Create a team upgrades the network to the Team plan (UI-14).'),
+    (921, "UI: a two-seat store subscription", "The store's Team subscription as two seats for one seat's price "
+     "(UI-15)."),
+    (922, "Team's price", "The first three seats cost $10 a month or $80 a year together, each further seat the same; "
+     "the stores sell three (UI-16)."),
+    (923, "UI: web search and full search", "The bot searches the web through the provider chosen; Burner is fully "
+     "searchable (UI-17)."),
+    (924, 'UI: services for teams', "ur.io sells private deployments for teams, the outcome not the software, as "
+     "contracts for each service (UI-18)."),
+    (925, 'UI: local models on your own data', "People will use local models on their own data the more they trust it "
+     "stays theirs (UI-19)."),
+    (926, 'Sign in with URnetwork in version 1', "The default sign-in of every endpoint the TLS edge hosts, open to "
+     "outside accounts, with hosting, in the first release (UI-20)."),
+    (927, 'UI: Cathedral enclaves', 'Cathedral is weighed for version 1 as a second enclave option (UI-21).'),
+    (928, 'UI: names as identity', "Claims of a name by trademark, likeness or X handle, reports of abuse, X and "
+     "Microsoft sign-in; DESIGN-NAMES.md drafts it (UI-22)."),
+    (929, 'Team seats on GitHub\'s model', "A seat past the paid ones waits for an admin's approval, is paid up front "
+     "and stays paid until removed."),
+    (930, 'One Team price', 'Team has one price in every region and every store.'),
+    (931, 'recurd.dev redirects to ur.io/bot', 'recurd.dev and www.recurd.dev redirect to ur.io/bot, not ur.io/recurd.'),
+    (932, 'A full export', "The first release exports Burner's mail and logins and the agents' record beside "
+     "`ur evs export`."),
+    (933, 'The guided team setup', "Plans a team's network, runs each step on its devices, ends with a pass-or-fail "
+     "check and a handover."),
+    (934, 'Create a team converts in place', "team-create turns the caller's personal network into a team, keeping its "
+     "clients, config, addresses and storage."),
+]
+for _n, _note in [
+        (27, " Amended by @@OD:911@@, @@OD:922@@, @@OD:929@@ and @@OD:930@@: three plans, 100 GB of storage on "
+             "Pro, Team's three seats for $10 and seats on GitHub's model."),
+        (55, ' Superseded by @@OD:934@@: Create a team converts a personal network in place.'),
+        (92, ' Amended by @@OD:929@@: seats are paid up front; overage stays post-paid.'),
+        (515, ' Superseded by @@OD:929@@: a team holds the seats it pays for.'),
+        (811, ' Put in the first release by @@OD:926@@.'),
+        (42, ' In the first release, open to outside accounts, by @@OD:926@@.'),
+        (41, " Read with @@OD:926@@: Team's long-lived names are standing names."),
+        (921, ' Superseded by @@OD:922@@.'),
+        (911, " Amended by @@OD:816@@: Community's storage is local, on its own devices, with no hosted storage."),
+        (931, ' Superseded by @@OD:820@@: recurd.dev redirects to https://ur.io/app.'),
+]:
+    _i = [r[0] for r in INDEX].index(_n)
+    assert _note not in INDEX[_i][2], _n
+    INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+assert [r[0] for r in INDEX] == list(range(1, 823)) + list(range(901, 935))
+DATES.update({**{_n: '2026-11-25' for _n in range(907, 916)}, **{_n: '2026-11-26' for _n in range(916, 924)},
+              **{_n: '2026-11-27' for _n in range(924, 929)}, 929: '2026-11-26', 930: '2026-11-26', 931: '2026-11-27',
+              932: '2026-11-27', 933: '2026-11-27', 934: '2026-11-30'})
+_D826 = "and narrowing @@OD:742@@. "
+assert DECISIONS_INTRO.count(_D826) == 1, 'decisions lead moved'
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _D826, _D826 + "A nineteenth fold enters DESIGN-UI.md's owner statements, the apps' and ur.io's UI of 2026-11-25 to "
+    "2026-11-27, UI-1 to UI-22, as 907 to 928, UI-n as 906 + n, among them the five tabs (907), roles as RBAC each with "
+    "an IPv4 range (909), the owner's answers to its questions (911), a category's inbox, site cards and passkeys (912, "
+    "917, 919), the mail tools (918), Team's price (922, superseding 921 and @@OD:27@@'s) and sign-in on every TLS edge "
+    "in the first release (926); then the owner's answers they rest on: Team seats on GitHub's model (929), superseding "
+    "@@OD:515@@ and amending @@OD:92@@, one Team price in every region (930), recurd.dev redirecting to ur.io/bot (931), "
+    "which @@OD:820@@ supersedes, a full export (932) and the guided team setup (933); and the build's answer converting a "
+    "personal network into a team in place (934), superseding @@OD:55@@. ")
+_S826 = "and the owner's drop of the gamma requirement, 906. "
+assert STATUS.count(_S826) == 1, 'status moved'
+STATUS = STATUS.replace(_S826, "and the owner's drop of the gamma requirement, 906, then with DESIGN-UI.md's statements "
+                        "and the answers they rest on, owner decisions 907 to 933, and the conversion of a personal "
+                        "network in place, 934. ")
+_ix = [r[0] for r in X_ROWS].index('X16')
+_x = X_ROWS[_ix]
+_old16 = "reviewed yearly, so storage counts in GiB (@@OD:122@@)."
+assert _x[2].endswith(_old16), 'X16 row moved'
+X_ROWS[_ix] = (_x[0], _x[1], _x[2] + " The owner's plans of 2026-11-25 and 2026-11-26 replace storage and Team's "
+               "price: 100 GB on Pro, each paid Team seat adding Pro's caps, pooled, and Team's "
+               "first three seats $10 a month or $80 a year, each further seat the same, one price in every region, "
+               "bought up front on GitHub's model (@@OD:911@@, @@OD:922@@, @@OD:929@@, @@OD:930@@); Community's storage "
+                 "is local on its own devices (@@OD:816@@).") + tuple(_x[3:])
+
+# The release-key amendment is recorded after the two build folds in the summary.
+assert DECISIONS_INTRO.count(_ANCHOR) == 1, "decisions lead moved"
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _ANCHOR, "The owner's answer of 2026-12-04 makes the release keys RSA-4096 and ML-DSA-87 (822). " + _ANCHOR)
+_S934 = "network in place, 934. "
+assert STATUS.count(_S934) == 1, "status moved"
+STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with owner decision 822, "
+                                "ML-DSA-87 for the release keys. ")

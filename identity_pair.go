@@ -134,7 +134,9 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	if knownNetworkId != nil && *knownNetworkId != networkId {
 		return 0, fmt.Errorf("%w: the device is another network's than this sidecar's", ErrSidecarPairToken)
 	}
-	if bound, err := self.resumeBinding(ctx, knownNetworkId, false, bindingPair, &clientId); err != nil {
+	// Bind verifies the child token. The token carries no authenticated immediate parent.
+	source := sidecarBindingSource{operation: bindingPair}
+	if bound, err := self.resumeBinding(ctx, knownNetworkId, false, source, &clientId); err != nil {
 		return 0, err
 	} else if bound != nil && bound.ClientId == clientId {
 		return bound.Generation, nil
@@ -208,7 +210,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		return abandon(err)
 	}
 	if previous != nil {
-		err := self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, bindingPair, false, nil)
+		err := self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, source, false, nil)
 		if err != nil {
 			return 0, err
 		}
@@ -251,6 +253,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		SidecarId:         sidecarId,
 		ConnectInstanceId: connectInstanceId,
 		Child:             true,
+		Generation:        generation,
 	})
 	testHookBarrier("identity.pair.record.after", sidecarId.String())
 	if err != nil {

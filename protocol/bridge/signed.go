@@ -20,6 +20,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"strings"
 )
 
@@ -36,6 +38,10 @@ const (
 	SignedPurposeBridge    = "bridge"
 )
 
+// The purpose of a presence key's own signature over the KeyRegister that registers it (§16.6's register row; QD-086),
+// under type SIGNED_KEY_REGISTER: the one statement VerifySigned takes from a presence key (D-MCP-43).
+const SignedPurposeKeyProof = "key-proof"
+
 var (
 	// No Signed was given.
 	ErrSignedMissing = errors.New("no signed statement")
@@ -50,8 +56,8 @@ var (
 	ErrSignedEvidence = errors.New("signed evidence refused")
 	// An act's size, index or inclusion path cannot be an act's, whatever it hashes to (§7.9).
 	ErrSignedAct = errors.New("signed act refused")
-	// The key algorithm is unknown, the public key is malformed for it, or a key the statement carries is
-	// not the one its row binds.
+	// The key algorithm is unknown or signs nothing alone at this purpose and type (a presence key's, D-MCP-43),
+	// the public key is malformed for it, or a key the statement carries is not the one its row binds.
 	ErrSignedKey = errors.New("signed key refused")
 	// The signature does not verify.
 	ErrSignedSignature = errors.New("signed signature refused")
@@ -62,14 +68,24 @@ var (
 type SignedKeyAlg int
 
 const (
-	// An Ed25519 public key of 32 bytes: identity keys, agent subkeys and share keys.
+	// An Ed25519 public key of 32 bytes, signing alone. No kind of key decision 821 names signs so any more, each
+	// having switched to SignedKeyAlgDouble, the identity key last; a sockets service's ticket key still does
+	// (socket_ticket.go), until sig-old-out.
 	SignedKeyAlgEd25519 SignedKeyAlg = iota + 1
 	// A P-256 public key as a SEC 1 uncompressed point of 65 bytes, with a DER signature over the signed
-	// bytes (§16.6's ecdsa-p256-sha256).
+	// bytes (§16.6's ecdsa-p256-sha256). A presence key's, which signs no statement alone (D-MCP-43; owner
+	// decision 821's answer 2): VerifySigned takes it only for its KeyRegister's own proof, and everywhere else it
+	// countersigns an act beside the deciding device's double signature (VerifyPresenceCountersign).
 	SignedKeyAlgEcdsaP256
 	// A P-256 public key as for SignedKeyAlgEcdsaP256, with a DER signature over authenticator data and
-	// client data (§16.6's webauthn-es256).
+	// client data (§16.6's webauthn-es256). A presence key's, as SignedKeyAlgEcdsaP256's is.
 	SignedKeyAlgWebAuthnEs256
+	// A double signing key (D-PROTO-27; signing_key.go): Ed25519 and ML-DSA-65, both of which must verify. Its
+	// record holds either the 1,984-byte key, which the check uses, or the key's 32-byte hash (SigningKeyHash),
+	// in which case the check takes the key from Signed.public_key and refuses one whose hash differs. Identity,
+	// recovery, Delegation, forwarding and share keys all sign with it, each kind having switched as its track
+	// landed, the identity key last (sig-switch-identity); a recovery key's statements check by VerifyRecoverySigned.
+	SignedKeyAlgDouble
 )
 
 // What a signature covers (§6.9): "urnetwork-sidecar-v1/" || purpose || 0x00 || u32be(type) || body.
@@ -105,17 +121,46 @@ func SignedBytesSha256(purpose string, signedType SignedType, body []byte) [sha2
 // A heterogeneous list (deltas) maps each Signed.type to its purpose and parser before calling this (§6.11).
 //
 // Evidence must fit: without its key_id only for a webauthn-es256 signer, and with it, a countersignature,
-// only beside an Ed25519 signature, which is as near as this comes to knowing an identity key. A
+// only beside an Ed25519 or double signature, which is as near as this comes to knowing an identity key. A
 // countersignature is never checked here: nil says nothing about one, so a caller holding a statement
-// §7.9's presence row covers must check it apart with VerifyPresenceCountersign, and any other caller
-// ignores it.
+// §7.9's presence row covers, or a presence decision (§16.6), must check it apart with
+// VerifyPresenceCountersign, and any other caller ignores it.
 //
-// For webauthn-es256 this checks everything in §16.6's per-use profile that needs no state: the rp id
-// hash, UP and UV, the client data's type and challenge, its origin against the per-platform list
-// (webAuthnOrigins, QD-073), and the signature. One check stays with the caller: the signCount against
-// the stored one.
+// A presence key, ecdsa-p256-sha256 or webauthn-es256, signs nothing alone (D-MCP-43; owner decision 821's
+// answer 2): either algorithm is refused, ErrSignedKey, at every purpose and type but SignedPurposeKeyProof's
+// SIGNED_KEY_REGISTER, a KeyRegister's own proof (§16.6's register row; QD-086). For that proof's
+// webauthn-es256 this checks everything §16.6's profile asks that needs no state: the rp id hash, UP and UV,
+// the client data's type and challenge, its origin against the per-platform list (webAuthnOrigins, QD-073),
+// and the signature. A registration compares no signCount.
 func VerifySigned(signed *Signed, purpose string, expectedType SignedType, keyAlg SignedKeyAlg, publicKey []byte) error {
 	return verifySigned(signed, purpose, expectedType, keyAlg, publicKey, webAuthnOrigins[:])
+}
+
+// Checks the same identity signature as VerifySigned and returns the verified SignedBytesSha256. The caller
+// supplies the envelope without Body and a size-checked section of the original wire bytes. The current pure
+// signature providers still require one contiguous message. Read directly into it after the domain prefix.
+func VerifySignedIdentityFrom(signed *Signed, purpose string, expectedType SignedType, keyAlg SignedKeyAlg, publicKey []byte, body *io.SectionReader) ([sha256.Size]byte, error) {
+	if keyAlg != SignedKeyAlgEd25519 && keyAlg != SignedKeyAlgDouble {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: identity algorithm %d", ErrSignedKey, int(keyAlg))
+	}
+	if body == nil || signed.GetBody() != nil {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: expected one detached body", ErrSignedMissing)
+	}
+	var message []byte
+	err := verifySignedMessage(signed, purpose, expectedType, keyAlg, publicKey, nil, func() ([]byte, error) {
+		prefix := SignedBytes(purpose, expectedType, nil)
+		if body.Size() < 0 || int64(math.MaxInt-len(prefix)) < body.Size() {
+			return nil, fmt.Errorf("%w: invalid signed body length", ErrSignedMissing)
+		}
+		message = make([]byte, len(prefix)+int(body.Size()))
+		copy(message, prefix)
+		_, err := io.ReadFull(io.NewSectionReader(body, 0, body.Size()), message[len(prefix):])
+		return message, err
+	})
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return sha256.Sum256(message), nil
 }
 
 // VerifySigned's checks with origins in place of webAuthnOrigins. Only tests pass another list, the fixture
@@ -127,6 +172,22 @@ func verifySigned(
 	keyAlg SignedKeyAlg,
 	publicKey []byte,
 	origins []string,
+) error {
+	return verifySignedMessage(signed, purpose, expectedType, keyAlg, publicKey, origins, func() ([]byte, error) {
+		return SignedBytes(purpose, expectedType, signed.GetBody()), nil
+	})
+}
+
+// Resolve the envelope and trusted record before reading the identity signature's message. Both body
+// sources use the same evidence, key binding and pure signature checks.
+func verifySignedMessage(
+	signed *Signed,
+	purpose string,
+	expectedType SignedType,
+	keyAlg SignedKeyAlg,
+	publicKey []byte,
+	origins []string,
+	identityMessage func() ([]byte, error),
 ) error {
 	if signed == nil {
 		return ErrSignedMissing
@@ -152,12 +213,33 @@ func verifySigned(
 		if len(publicKey) != ed25519.PublicKeySize {
 			return fmt.Errorf("%w: ed25519 public key of %d bytes", ErrSignedKey, len(publicKey))
 		}
-		if !ed25519.Verify(publicKey, SignedBytes(purpose, expectedType, signed.GetBody()), signed.GetSignature()) {
+		message, err := identityMessage()
+		if err != nil {
+			return err
+		}
+		if !ed25519.Verify(publicKey, message, signed.GetSignature()) {
 			return ErrSignedSignature
 		}
 		return nil
 
+	case SignedKeyAlgDouble:
+		if evidence != nil && len(evidence.GetKeyId()) == 0 {
+			return fmt.Errorf("%w: webauthn evidence beside a double signature", ErrSignedEvidence)
+		}
+		doubleKey, err := signedDoubleKey(signed, publicKey)
+		if err != nil {
+			return err
+		}
+		message, err := identityMessage()
+		if err != nil {
+			return err
+		}
+		return verifyDouble(doubleKey, message, signed.GetSignature())
+
 	case SignedKeyAlgEcdsaP256:
+		if err := checkPresenceKeySigns(purpose, expectedType); err != nil {
+			return err
+		}
 		if evidence != nil {
 			return fmt.Errorf("%w: evidence beside an ecdsa-p256-sha256 signature", ErrSignedEvidence)
 		}
@@ -165,6 +247,9 @@ func verifySigned(
 		return verifyP256Signature(publicKey, digest[:], signed.GetSignature())
 
 	case SignedKeyAlgWebAuthnEs256:
+		if err := checkPresenceKeySigns(purpose, expectedType); err != nil {
+			return err
+		}
 		if evidence == nil {
 			return fmt.Errorf("%w: a webauthn-es256 signature without evidence", ErrSignedEvidence)
 		}
@@ -189,6 +274,30 @@ func verifySigned(
 	}
 }
 
+// The double key a check runs under (§6.9's "the key"): the record's own 1,984-byte key, which a Signed.public_key
+// beside it must equal, or for a record holding the key's hash, Signed.public_key once its hash matches.
+func signedDoubleKey(signed *Signed, recordKey []byte) ([]byte, error) {
+	carried := signed.GetPublicKey()
+	switch len(recordKey) {
+	case SigningPublicKeySize:
+		if len(carried) != 0 && !bytes.Equal(carried, recordKey) {
+			return nil, fmt.Errorf("%w: a carried key that is not the record's", ErrSignedKey)
+		}
+		return recordKey, nil
+	case SigningKeyHashSize:
+		if len(carried) != SigningPublicKeySize {
+			return nil, fmt.Errorf("%w: a carried double key of %d bytes", ErrSignedKey, len(carried))
+		}
+		carriedHash := SigningKeyHash(carried)
+		if !bytes.Equal(carriedHash[:], recordKey) {
+			return nil, fmt.Errorf("%w: a carried key whose hash is not the record's", ErrSignedKey)
+		}
+		return carried, nil
+	default:
+		return nil, fmt.Errorf("%w: a double key record of %d bytes", ErrSignedKey, len(recordKey))
+	}
+}
+
 // Whether §6.11 registers the value as a statement's type, 0 being none.
 func signedTypeRegistered(signedType SignedType) bool {
 	_, ok := SignedType_name[int32(signedType)]
@@ -199,6 +308,16 @@ func signedTypeRegistered(signedType SignedType) bool {
 // types encode alike, and "presence-act" would reach the countersigned bytes' domain.
 func signedPurposeUsable(purpose string) bool {
 	return purpose != "" && purpose != presenceActPurpose && strings.IndexByte(purpose, 0x00) < 0
+}
+
+// Refuses a presence key's signature anywhere but its KeyRegister's own proof, purpose key-proof and type
+// SIGNED_KEY_REGISTER: a presence key never signs a statement alone, a decision least of all, and countersigns
+// beside an identity key's double signature instead (D-MCP-43; owner decision 821's answer 2).
+func checkPresenceKeySigns(purpose string, expectedType SignedType) error {
+	if purpose != SignedPurposeKeyProof || expectedType != SignedType_SIGNED_KEY_REGISTER {
+		return fmt.Errorf("%w: a presence key signs nothing alone but its KeyRegister's own proof", ErrSignedKey)
+	}
+	return nil
 }
 
 // Checks a DER signature over digest, under a key as SignedKeyAlgEcdsaP256 holds it.
@@ -214,20 +333,27 @@ func verifyP256Signature(publicKey []byte, digest []byte, signature []byte) erro
 }
 
 // Checks a statement a member's recovery key signed (§7.9's Recovery), before or after its device is admitted. The
-// key has no record to resolve: a RecoveryBind seals it and rows keep only its hash, so the statement carries it in
-// Signed.key_id, and recoveryKeySha256 is the MemberRow.recovery_key_sha256 of the member its signer_id names. That
-// match is what vouches for the key, so nothing parses the body first, and VerifySigned then holds it to every rule
-// as an Ed25519 signer. An empty recoveryKeySha256, a member with no binding, refuses.
+// key has no record to resolve: a RecoveryBind seals it and rows keep only its hash, so the statement carries the
+// 1,984-byte double key in Signed.public_key and its hash (SigningKeyHash) in Signed.key_id (§6.9's signers), and
+// recoveryKeySha256 is the MemberRow.recovery_key_sha256 of the member its signer_id names. key_id must be that hash
+// and the carried key must hash to it: that match is what vouches for the key, so nothing parses the body first, and
+// VerifySigned then holds it to every rule as a double signer, both halves. An empty recoveryKeySha256, a member with
+// no binding, refuses.
 //
 // Which statements a recovery key may sign, and whether the binding may still act, are the caller's, as a signer's
-// role is for VerifySigned. Its statements need no presence countersignature, so a nil says nothing of one.
+// role is for VerifySigned. WebAuthn evidence is reserved for a presence key's own proof or an identity signer.
 func VerifyRecoverySigned(signed *Signed, purpose string, expectedType SignedType, recoveryKeySha256 []byte) error {
 	if signed == nil {
 		return ErrSignedMissing
 	}
-	publicKeySha256 := sha256.Sum256(signed.GetKeyId())
-	if !bytes.Equal(publicKeySha256[:], recoveryKeySha256) {
+	if len(recoveryKeySha256) != SigningKeyHashSize {
+		return fmt.Errorf("%w: a recovery key hash of %d bytes", ErrSignedKey, len(recoveryKeySha256))
+	}
+	if !bytes.Equal(signed.GetKeyId(), recoveryKeySha256) {
 		return fmt.Errorf("%w: not the member's recovery key", ErrSignedKey)
 	}
-	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgEd25519, signed.GetKeyId())
+	if signed.GetWebauthn() != nil {
+		return fmt.Errorf("%w: evidence beside a recovery signature", ErrSignedEvidence)
+	}
+	return VerifySigned(signed, purpose, expectedType, SignedKeyAlgDouble, recoveryKeySha256)
 }

@@ -2,7 +2,8 @@
 // RollupDayOffset past 00:00 UTC (02:00), which CSRV-M12-05's registry and schedule call (sidecar/work's registry and
 // taskworker's chain are that task's). A run reads the process's global Env (owner decision 594) and passes it to
 // sidecar/controller's ComputeRollupDay, which makes the partitions ahead, checks and prunes the networks' rollups
-// over one closed UTC day, and drops the charge partitions past their retention.
+// over one closed UTC day, deletes the networks' direct-call mismatches past their 400 days and those of a closed
+// account, which go with the network (compute-1, QD-1476), and drops the charge partitions past their retention.
 //
 // A run answers the cursor it reached: done, or where it stopped, which the job keeps in its run's args
 // (ComputeRollupCursor.Args, ParseComputeRollupCursor) so a failed run's retry resumes there. Each difference is logged

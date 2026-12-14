@@ -19,10 +19,15 @@ package sidecartest
 // refetch's retry, never to the hourly refetch, so a refetch comes only when an input asks for one.
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
+	mathrand "math/rand/v2"
 	"net/http"
+	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,13 +42,127 @@ import (
 )
 
 // How long a push test waits, in real time, for what it expects: only a broken run's bound.
-const testPushTimeout = 45 * time.Second
+var testPushTimeout = Scaled(45 * time.Second)
 
-// One admitted sidecar of the Net's default network, its client's resident, and every notice its push
-// gives for the topics named, in order, with the push's first versions refetch refused at the Net's api:
-// nothing the push fetches has applied, and it waits out its retry, RetryMinInterval on the Net's clock,
-// which is set when this returns and ends only when the test moves the clock there.
-func newTestPushSidecarRefetchRefused(t *testing.T, topics ...string) (*Net, *SubprotocolSidecar, *NetResident, chan sidecar.PushNotice) {
+// Sends one push message as ControlId to laptop's client over P2P, what a P2P peer forging ControlId delivers, and
+// checks that connect drops every frame of it as a forged source, failing t when ctx ends first. Since connect's main
+// (QD-1462) a carrier the platform does not attribute drops each ControlId frame in the receive loop, before decode,
+// so no ack comes back and neither connect's subprotocol dispatch nor the sidecar's push sees it.
+//
+// So one push is not one dropped frame. The resident's client resends the push it never sees acked
+// (MinResendInterval, netClientSettings), and the resident's acks of the client's own sends to ControlId, its key and
+// provide packs, cross the same link and are dropped too, so the client resends what they acked. A count read once
+// it moves holds as many of those as were dropped by then. This holds connect's count to every frame ControlId sent
+// instead: it makes the link (ControlId, client) P2P before the client's resident starts, so each frame from
+// ControlId crosses P2P; waits until the push has crossed at least twice, the push and a resend of it, so more than
+// the push always crosses; ends the resident, so nothing more does; and then waits until the client has counted each
+// frame the exchange carried from ControlId as forged, once. The push is never acked.
+//
+// The client must have no resident yet, so nothing has come from ControlId. The link is left P2P, and a test that
+// sends from ControlId again starts the client's next resident.
+func sendPushDroppedAsForged(
+	t *testing.T,
+	ctx context.Context,
+	net *Net,
+	laptop *SubprotocolSidecar,
+	messageType protocol.MessageType,
+	message proto.Message,
+) {
+	t.Helper()
+	clientId := laptop.ClientId()
+	client := laptop.Client().Client
+	capture := net.Capture()
+	if carriedCount := len(capture.FrameSizes(connect.ControlId, clientId)); carriedCount != 0 {
+		t.Fatalf("ControlId sent the client %d frames before the link was P2P", carriedCount)
+	}
+	forgedCountBefore := client.ReceiveStats().ForgedSourceDropCount
+	net.SetLink(connect.ControlId, clientId, &LinkConditions{TransportType: connect.TransportTypeP2p})
+	resident, err := net.AddResident(clientId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := pushservice.PushFrame(messageType, message, mathrand.Uint64())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// what each copy of the push holds, made unique by its random request id
+	pushMessageBytes := bytes.Clone(frame.MessageBytes)
+	var acked atomic.Bool
+	if !resident.Send(frame, func(err error) {
+		// the resident's end fails the push's send, which is no ack
+		if err == nil {
+			acked.Store(true)
+		}
+	}) {
+		connect.MessagePoolReturn(frame.MessageBytes)
+		t.Fatal("the resident's client refused the push")
+	}
+
+	// the copies of the push among the frames the exchange carried from ControlId to the client, each a pack that
+	// holds it (privacy_frame.go names each frame it is given by its pair)
+	frameName := fmt.Sprintf("frame %s to %s", connect.ControlId, clientId)
+	pushCopyCount := func() int {
+		count := 0
+		for _, item := range capture.snapshot() {
+			if item.Class != PrivacyClassFrame || item.Name != frameName {
+				continue
+			}
+			transferFrame := &connectprotocol.TransferFrame{}
+			if err := proto.Unmarshal(item.Body, transferFrame); err != nil || transferFrame.Pack == nil {
+				continue
+			}
+			if slices.ContainsFunc(transferFrame.Pack.Frames, func(packFrame *connectprotocol.Frame) bool {
+				return bytes.Equal(packFrame.MessageBytes, pushMessageBytes)
+			}) {
+				count += 1
+			}
+		}
+		return count
+	}
+	// the capture is read whole only once the exchange has carried another frame from ControlId
+	scannedCount := 0
+	for {
+		if carriedCount := len(capture.FrameSizes(connect.ControlId, clientId)); scannedCount < carriedCount {
+			scannedCount = carriedCount
+			if 2 <= pushCopyCount() {
+				break
+			}
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("the push and a resend of it never both crossed, of %d frames from ControlId", scannedCount)
+		}
+		runtime.Gosched()
+	}
+	resident.Close()
+
+	var forgedCount uint64
+	for {
+		// read before the carried count, so a count past it is a frame counted twice, or a source other than ControlId
+		forgedCount = client.ReceiveStats().ForgedSourceDropCount - forgedCountBefore
+		carriedCount := uint64(len(capture.FrameSizes(connect.ControlId, clientId)))
+		if carriedCount < forgedCount {
+			t.Fatalf("connect dropped %d frames as forged, more than the %d ControlId sent", forgedCount, carriedCount)
+		}
+		if forgedCount == carriedCount {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("connect dropped %d of the %d frames ControlId sent as forged: %+v", forgedCount, carriedCount, client.ReceiveStats())
+		}
+		runtime.Gosched()
+	}
+	if acked.Load() {
+		t.Error("the client acked the push over P2P")
+	}
+	t.Logf("connect dropped as forged each of the %d frames ControlId sent over P2P, %d of them the push", forgedCount, pushCopyCount())
+}
+
+// One admitted sidecar of the Net's default network and every notice its push gives for the topics named,
+// in order, with the push's first versions refetch refused at the Net's api: nothing the push fetches has
+// applied, and it waits out its retry, RetryMinInterval on the Net's clock, which is set when this returns
+// and ends only when the test moves the clock there. Its client has no resident yet, so nothing has come
+// from ControlId.
+func newTestPushSidecarNoResidentRefetchRefused(t *testing.T, topics ...string) (*Net, *SubprotocolSidecar, chan sidecar.PushNotice) {
 	t.Helper()
 	net := newTestNet(t)
 	// armed before the sidecar starts, so it is the start's refetch the api refuses
@@ -69,10 +188,6 @@ func newTestPushSidecarRefetchRefused(t *testing.T, topics ...string) (*Net, *Su
 			t.Fatal(err)
 		}
 	}
-	resident, err := net.AddResident(laptop.ClientId())
-	if err != nil {
-		t.Fatal(err)
-	}
 	guard := time.After(testPushTimeout)
 	select {
 	case <-refused:
@@ -85,7 +200,7 @@ func newTestPushSidecarRefetchRefused(t *testing.T, topics ...string) (*Net, *Su
 	for {
 		pending, added := clock.WatchTimers()
 		if slices.ContainsFunc(pending, retryTime.Equal) {
-			return net, laptop, resident, notices
+			return net, laptop, notices
 		}
 		select {
 		case <-added:
@@ -95,13 +210,25 @@ func newTestPushSidecarRefetchRefused(t *testing.T, topics ...string) (*Net, *Su
 	}
 }
 
-// newTestPushSidecarRefetchRefused's sidecar once the push's retry has applied: the test moves the Net's
-// clock to the retry and hears its core notice, which every applied refetch gives (push_state.go), so the
-// push applied a page fetched after the test's subscribers were in place, and has no refetch in flight.
-// It refetches again only when an input asks, or at SyncRefetchInterval, which no test here reaches.
-func newTestPushSidecar(t *testing.T, topics ...string) (*Net, *SubprotocolSidecar, *NetResident, chan sidecar.PushNotice) {
+// newTestPushSidecarNoResidentRefetchRefused's sidecar and its client's resident.
+func newTestPushSidecarRefetchRefused(t *testing.T, topics ...string) (*Net, *SubprotocolSidecar, *NetResident, chan sidecar.PushNotice) {
 	t.Helper()
-	net, laptop, resident, notices := newTestPushSidecarRefetchRefused(t, topics...)
+	net, laptop, notices := newTestPushSidecarNoResidentRefetchRefused(t, topics...)
+	resident, err := net.AddResident(laptop.ClientId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return net, laptop, resident, notices
+}
+
+// newTestPushSidecarNoResidentRefetchRefused's sidecar once the push's retry has applied: the test moves
+// the Net's clock to the retry and hears its core notice, which every applied refetch gives
+// (push_state.go), so the push applied a page fetched after the test's subscribers were in place, and has
+// no refetch in flight. It refetches again only when an input asks, or at SyncRefetchInterval, which no
+// test here reaches. Its client has no resident yet.
+func newTestPushSidecarNoResident(t *testing.T, topics ...string) (*Net, *SubprotocolSidecar, chan sidecar.PushNotice) {
+	t.Helper()
+	net, laptop, notices := newTestPushSidecarNoResidentRefetchRefused(t, topics...)
 	cores := make(chan sidecar.PushNotice, 16)
 	removeCore, err := laptop.Subprotocol().Subscribe(sidecar.PushTopicCore, func(notice sidecar.PushNotice) {
 		select {
@@ -115,6 +242,17 @@ func newTestPushSidecar(t *testing.T, topics ...string) (*Net, *SubprotocolSidec
 	defer removeCore()
 	if notice := awaitNoticeSteppingRetries(t, cores, "the retried refetch's core", net.Clock()); !notice.Resync {
 		t.Fatalf("core's first notice is no refetch's: %+v", notice)
+	}
+	return net, laptop, notices
+}
+
+// newTestPushSidecarNoResident's sidecar and its client's resident.
+func newTestPushSidecar(t *testing.T, topics ...string) (*Net, *SubprotocolSidecar, *NetResident, chan sidecar.PushNotice) {
+	t.Helper()
+	net, laptop, notices := newTestPushSidecarNoResident(t, topics...)
+	resident, err := net.AddResident(laptop.ClientId())
+	if err != nil {
+		t.Fatal(err)
 	}
 	return net, laptop, resident, notices
 }
@@ -207,28 +345,26 @@ func expectNoTopicNotice(t *testing.T, notices chan sidecar.PushNotice, topic st
 }
 
 // A ControlId push over a P2P link, what a P2P peer forging ControlId delivers, is dropped before the
-// sidecar's push sees it, and the same frame over h1, the platform's carrier, is kept; and nothing but a
-// push type is taken from ControlId even over h1, which the sidecar's own guard drops.
+// sidecar's push sees it, as is each resend of it and every other frame ControlId sends over the link,
+// and the same frame over h1, the platform's carrier, is kept; and nothing but a push type is taken from
+// ControlId even over h1, which the sidecar's own guard drops.
 func TestPushControlIdDroppedOverP2pKeptOverH1(t *testing.T) {
-	net, laptop, resident, notices := newTestPushSidecar(t, sidecar.PushTopicTeam)
+	net, laptop, notices := newTestPushSidecarNoResident(t, sidecar.PushTopicTeam)
 	ctx, cancel := context.WithTimeout(t.Context(), testPushTimeout)
 	defer cancel()
 	client := laptop.Client().Client
 	hint := &protocol.PushHint{Seq: 1, Topic: sidecar.PushTopicTeam, Version: 7}
 
-	net.SetLink(connect.ControlId, laptop.ClientId(), &LinkConditions{TransportType: connect.TransportTypeP2p})
 	droppedBefore := client.SubprotocolStats().DroppedControlSource
-	// acked once the client's receive callbacks have run, so its dispatch is done with the frame
-	if err := resident.SendPushAcked(ctx, protocol.MessageType_PUSH_HINT, hint); err != nil {
-		t.Fatal(err)
-	}
-	if dropped := client.SubprotocolStats().DroppedControlSource; dropped != droppedBefore+1 {
-		t.Errorf("connect dropped %d ControlId frames over P2P, want 1", dropped-droppedBefore)
-	}
+	sendPushDroppedAsForged(t, ctx, net, laptop, protocol.MessageType_PUSH_HINT, hint)
 	expectNoTopicNotice(t, notices, sidecar.PushTopicTeam)
 
-	// the same frame over h1
+	// the same frame over h1, from the client's next resident, the one that sent it over P2P having ended
 	net.SetLink(connect.ControlId, laptop.ClientId(), nil)
+	resident, err := net.AddResident(laptop.ClientId())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := resident.SendPushAcked(ctx, protocol.MessageType_PUSH_HINT, hint); err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +372,8 @@ func TestPushControlIdDroppedOverP2pKeptOverH1(t *testing.T) {
 	if notice.Version != 7 || notice.Resync {
 		t.Errorf("over h1 the push gave %+v", notice)
 	}
-	if dropped := client.SubprotocolStats().DroppedControlSource; dropped != droppedBefore+1 {
-		t.Errorf("connect dropped the h1 frame too: %d", dropped-droppedBefore)
+	if dropped := client.SubprotocolStats().DroppedControlSource; dropped != droppedBefore {
+		t.Errorf("connect dropped the h1 frame: %d", dropped-droppedBefore)
 	}
 
 	// over h1, a type that is not a push: connect hands it on to the opted-in dispatcher, whose guard

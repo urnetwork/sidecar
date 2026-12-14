@@ -31,7 +31,136 @@ const (
 	HarnessEventAttachStatus     HarnessEventType = "attach_status"
 	HarnessEventUiRequest        HarnessEventType = "ui_request"
 	HarnessEventUiResponse       HarnessEventType = "ui_response"
+	HarnessEventWorkUpdate       HarnessEventType = "work_update"
 )
+
+// The work update's agent is in the event envelope. A nil Work clears the goal.
+type HarnessWorkUpdate struct {
+	RunId     Id                 `json:"run"`
+	ProgramId *Id                `json:"program,omitempty"`
+	Revision  uint64             `json:"revision"`
+	Work      *AgentWorkSnapshot `json:"work"`
+	// Orders changes to progress for the same report within one subscription.
+	ProgressRevision uint64 `json:"progress_revision,omitempty"`
+}
+
+// Makes a work event for the run's private views.
+func NewHarnessWorkUpdateEvent(update *HarnessWorkUpdate) *HarnessEvent {
+	event := newHarnessEventOf(HarnessEventWorkUpdate, "run", update.RunId, "revision", update.Revision, "work", update.Work)
+	if update.ProgramId != nil {
+		event.SetField("program", update.ProgramId)
+	}
+	if update.Work != nil && update.ProgressRevision != 0 {
+		event.SetField("progress_revision", update.ProgressRevision)
+	}
+	return event
+}
+
+// Reads a work update, including an explicit goal clear.
+func (self *HarnessEvent) WorkUpdate() *HarnessWorkUpdate {
+	update := &HarnessWorkUpdate{}
+	if self.Type != HarnessEventWorkUpdate ||
+		!self.Decode("run", &update.RunId) || update.RunId == (Id{}) ||
+		!self.Decode("revision", &update.Revision) || update.Revision == 0 ||
+		!self.Decode("work", &update.Work) || update.Work != nil && update.Work.Revision != update.Revision {
+		return nil
+	}
+	if self.Field("program") != nil && !self.Decode("program", &update.ProgramId) {
+		return nil
+	}
+	if self.Field("progress_revision") != nil && (update.Work == nil ||
+		!self.Decode("progress_revision", &update.ProgressRevision) || update.ProgressRevision == 0) {
+		return nil
+	}
+	return update
+}
+
+// Withholds work payloads for an event view without the person's authorization.
+// It preserves event sequences and other tool calls in mixed messages.
+func (self *HarnessEvent) WithholdWork() *HarnessEvent {
+	switch self.Type {
+	case HarnessEventWorkUpdate:
+		event := self.Clone()
+		event.fields.remove("work")
+		event.fields.remove("progress_revision")
+		event.fields.set("withheld", true)
+		return event
+	case HarnessEventToolExecutionStart, HarnessEventToolExecutionUpdate, HarnessEventToolExecutionEnd:
+		if harnessWorkToolName(self.fields.str("toolName")) {
+			event := self.Clone()
+			for _, name := range []string{"args", "result", "partialResult"} {
+				if event.fields.has(name) {
+					event.fields.setRaw(name, json.RawMessage(`{}`))
+				}
+			}
+			event.fields.set("withheld", true)
+			return event
+		}
+	case HarnessEventMessageUpdate:
+		nested := self.AssistantMessageEvent()
+		if nested != nil && (nested.workPayload || nested.ToolCall != nil && harnessWorkToolName(nested.ToolCall.Name)) {
+			event := self.Clone()
+			nested.Delta = ""
+			if nested.ToolCall != nil {
+				nested.ToolCall.Arguments = json.RawMessage(`{}`)
+			}
+			event.fields.set("assistantMessageEvent", nested.object())
+			return event
+		}
+	case HarnessEventMessageStart, HarnessEventMessageEnd, HarnessEventTurnEnd, HarnessEventAgentEnd:
+		event := self
+		edit := func(name string, value any) {
+			if event == self {
+				event = self.Clone()
+			}
+			event.fields.set(name, value)
+		}
+		if message := self.Message(); message != nil && withholdHarnessWorkMessage(message) {
+			edit("message", message)
+		}
+		for _, name := range []string{"messages", "toolResults"} {
+			var messages []*HarnessPiMessage
+			if !self.Decode(name, &messages) {
+				continue
+			}
+			changed := false
+			for _, message := range messages {
+				if message != nil && withholdHarnessWorkMessage(message) {
+					changed = true
+				}
+			}
+			if changed {
+				edit(name, messages)
+			}
+		}
+		return event
+	}
+	return self
+}
+
+// Leaves only the tool identity and a fixed stub in a restricted view.
+func withholdHarnessWorkMessage(message *HarnessPiMessage) bool {
+	if message.Role() == HarnessPiRoleToolResult && harnessWorkToolName(message.ToolName()) {
+		message.object.set("content", []*HarnessPiBlock{NewHarnessPiTextBlock("Work report withheld.")})
+		message.object.remove("details")
+		return true
+	}
+	if message.Role() != HarnessPiRoleAssistant {
+		return false
+	}
+	blocks := message.Blocks()
+	changed := false
+	for _, block := range blocks {
+		if block != nil && block.Type() == HarnessPiBlockToolCall && harnessWorkToolName(block.object.str("name")) {
+			block.object.setRaw("arguments", json.RawMessage(`{}`))
+			changed = true
+		}
+	}
+	if changed {
+		message.object.set("content", blocks)
+	}
+	return changed
+}
 
 // The note an automatic decision shows in its run, never as the person's approval (§27.9).
 const HarnessAutomaticDecisionNote = "approved automatically by this device's check"
@@ -117,13 +246,27 @@ type HarnessUsage struct {
 	ReasoningTokens uint64
 	ChargeNanoUsd   uint64
 	RunNanoUsd      uint64
+	// Present after a tool-using turn journals its last result.
+	TurnMeter *HarnessTurnMeter
 }
 
 // usage.
 func NewHarnessUsageEvent(usage *HarnessUsage) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventUsage, "model", usage.Model, "inputTokens", usage.InputTokens,
+	event := newHarnessEventOf(HarnessEventUsage, "model", usage.Model, "inputTokens", usage.InputTokens,
 		"outputTokens", usage.OutputTokens, "cachedTokens", usage.CachedTokens, "reasoningTokens", usage.ReasoningTokens,
 		"chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
+	if usage.TurnMeter != nil {
+		event.SetField(harnessTurnMeterMember, usage.TurnMeter)
+	}
+	return event
+}
+
+// The settled snapshot on a usage event, or nil for calls without one.
+func (self *HarnessEvent) TurnMeter() *HarnessTurnMeter {
+	if self.Type != HarnessEventUsage {
+		return nil
+	}
+	return harnessReadTurnMeter(self.Field(harnessTurnMeterMember))
 }
 
 // A child agent as agent_spawned and agent_exited name it (§7.9).

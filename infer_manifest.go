@@ -41,6 +41,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 )
 
@@ -182,6 +183,8 @@ type InferManifestModel struct {
 	MaxOutput int64 `json:"max_output"`
 	// Whether it calls tools; a small model's tool use is weaker, and the catalog says so (§6.5).
 	Tools bool `json:"tools"`
+	// The Harness bench's mode for this model (§7.4). Omitted until measured.
+	HarnessMode HarnessMode `json:"harness_mode,omitempty"`
 	// Whether it gives structured output, LiteRT-LM's LLGuidance mode (§6.5).
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in: text, and image where it reads images.
@@ -196,6 +199,24 @@ type InferManifestModel struct {
 	Files []*InferManifestModelFile `json:"files"`
 	// Decode rates measured on reference devices.
 	DecodeRates []*InferDecodeRate `json:"decode_rates"`
+}
+
+// Reads a model for the release and its draft tooling. The measured mode's member name matches by exact spelling.
+func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	for name := range members {
+		if name != "harness_mode" && strings.EqualFold(name, "harness_mode") {
+			return inferManifestFault("the model's harness mode member must be named harness_mode")
+		}
+	}
+
+	type model InferManifestModel
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*model)(self))
 }
 
 // This build's manifest, parsed from the copy embedded in it.
@@ -379,6 +400,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	}
 	fault := func(format string, a ...any) error {
 		return inferManifestFault("the model %s: %s", self.Model, fmt.Sprintf(format, a...))
+	}
+	if self.HarnessMode != "" && !self.HarnessMode.valid() {
+		return fault("unknown harness mode")
 	}
 	if len(self.Efforts) == 0 {
 		return fault("no effort")

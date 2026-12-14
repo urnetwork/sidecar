@@ -185,7 +185,10 @@ func (self *testDirectProviders) Enabled(ctx context.Context, id ComputeProvider
 
 // BAL's direct hold as §9.7 writes it, in memory: the declared worst case against what the balance has left after open
 // holds, and the exposure rule, every open direct call at its costliest worst case leaving the balance at most
-// ExposureNanoUsd below its floor for calls, zero.
+// ExposureNanoUsd below its floor for calls, zero. And its settlement (INFER-M12-05): the network charged the provider's
+// whole charge, past the call's budget reservation (the provider's costliest worst case unless a test sets less room)
+// where it runs over, which it keeps as the call's overrun, nothing absorbed (Q-BAL-16 by the owner, QD-1678); and
+// §9.11's flags, a network's direct calls refused at its second mismatch in 30 days.
 type testDirectLedger struct {
 	stateLock sync.Mutex
 	// settled less unsettled charges
@@ -195,6 +198,17 @@ type testDirectLedger struct {
 	holds           []*ComputeDirectHoldRequest
 	released        []sidecar.Id
 	err             error
+	// the budgets' room, which caps each reservation below the costliest worst case where positive
+	roomNanoUsd int64
+	settled     map[sidecar.Id]*ComputeDirectSettleRequest
+	settles     []*ComputeDirectSettleRequest
+	charged     map[sidecar.Id]*ComputeDirectSettleAnswer
+	// each settled call's charge past its reservation, which the network was charged with the rest
+	overruns   map[sidecar.Id]int64
+	mismatches []*ComputeDirectMismatch
+	settleErr  error
+	// the time mismatches are counted against, a test's clock
+	now func() time.Time
 }
 
 func newTestDirectLedger() *testDirectLedger {
@@ -202,7 +216,67 @@ func newTestDirectLedger() *testDirectLedger {
 		balanceNanoUsd:  10 * 1_000_000_000,
 		exposureNanoUsd: 5 * 1_000_000_000,
 		open:            map[sidecar.Id]*ComputeDirectHoldRequest{},
+		settled:         map[sidecar.Id]*ComputeDirectSettleRequest{},
+		charged:         map[sidecar.Id]*ComputeDirectSettleAnswer{},
+		overruns:        map[sidecar.Id]int64{},
 	}
+}
+
+func (self *testDirectLedger) SettleDirect(ctx context.Context, request *ComputeDirectSettleRequest) (*ComputeDirectSettleAnswer, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.settleErr != nil {
+		return nil, self.settleErr
+	}
+	copied := *request
+	self.settles = append(self.settles, &copied)
+	if charged, ok := self.charged[request.OpKey]; ok {
+		repeat := *charged
+		repeat.State = controller.ComputeSettleRepeat
+		return &repeat, nil
+	}
+	hold, ok := self.open[request.OpKey]
+	if !ok {
+		if slices.Contains(self.released, request.OpKey) {
+			return &ComputeDirectSettleAnswer{State: controller.ComputeSettleReleased}, nil
+		}
+		return &ComputeDirectSettleAnswer{State: controller.ComputeSettleGone}, nil
+	}
+	reservation := hold.CostliestNanoUsd
+	if 0 < self.roomNanoUsd && self.roomNanoUsd < reservation {
+		reservation = max(self.roomNanoUsd, hold.HoldNanoUsd)
+	}
+	answer := &ComputeDirectSettleAnswer{State: controller.ComputeSettleSettled, AmountNanoUsd: request.ChargeNanoUsd}
+	delete(self.open, request.OpKey)
+	self.settled[request.OpKey] = &copied
+	self.charged[request.OpKey] = answer
+	self.overruns[request.OpKey] = max(0, request.ChargeNanoUsd-reservation)
+	self.balanceNanoUsd -= answer.AmountNanoUsd
+	result := *answer
+	return &result, nil
+}
+
+func (self *testDirectLedger) FlagMismatch(ctx context.Context, mismatch *ComputeDirectMismatch) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	copied := *mismatch
+	self.mismatches = append(self.mismatches, &copied)
+	return nil
+}
+
+func (self *testDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.err != nil {
+		return false, self.err
+	}
+	count := 0
+	for _, mismatch := range self.mismatches {
+		if mismatch.NetworkId == networkId && (self.now == nil || self.now().Sub(mismatch.Time) < 30*24*time.Hour) {
+			count += 1
+		}
+	}
+	return count < 2, nil
 }
 
 func (self *testDirectLedger) Hold(ctx context.Context, request *ComputeDirectHoldRequest) (*ComputeDirectHoldAnswer, error) {
@@ -260,6 +334,8 @@ type testDirectWorld struct {
 	settings *ComputeEngineSettings
 	logger   *testCapturingLogger
 	vaultKey []byte
+	// the settlement's seams (INFER-M12-05), nil for none
+	settleDeps *computeDirectSettleTestDeps
 
 	stateLock sync.Mutex
 	rows      *protocol.AclComputeRows
@@ -333,7 +409,7 @@ func newTestDirectWorld(t *testing.T, edit func(world *testDirectWorld)) *testDi
 		edit(world)
 	}
 	world.fixture = newComputeFixture(t, &computeFixtureOptions{
-		handlers:     map[string]ComputeHandler{ComputeRouteInferAuthorize: serveComputeInferAuthorize},
+		handlers:     map[string]ComputeHandler{ComputeRouteInferAuthorize: serveComputeInferAuthorize, ComputeRouteInferSettle: serveComputeInferSettle},
 		settings:     world.settings,
 		log:          world.logger,
 		catalogStore: world.catalog,
@@ -350,6 +426,7 @@ func newTestDirectWorld(t *testing.T, edit func(world *testDirectWorld)) *testDi
 				},
 				settlementKeyFile: testSettlementKeyFile(world.vaultKey),
 			}
+			deps.testDirectSettle = world.settleDeps
 		},
 	})
 	world.publish(1)
@@ -784,15 +861,16 @@ func TestAuthorizeFailsClosedWithoutItsSeams(t *testing.T) {
 	}
 }
 
-// BAL's direct hold path has not landed: the ledger over an Env refuses it, never holds it some other way.
-func TestAuthorizeRealLedgerRefusesTheUnbuiltDirectPath(t *testing.T) {
+// BAL's direct hold path (BAL-M12-21) checks the hold whole before it asks any store: the ledger over an Env refuses a
+// provider's costliest worst case below the declared model's, and holds nothing some other way.
+func TestAuthorizeRealLedgerChecksTheDirectHoldBeforeAnyStore(t *testing.T) {
 	ledger := NewComputeDirectLedger(nil, nil)
 	_, err := ledger.Hold(context.Background(), &ComputeDirectHoldRequest{
 		NetworkId: testComputeId("network-a"), RequestId: testComputeId("request-1"), SidecarId: testComputeId("sidecar-a"),
 		CatalogId: "engy-glm-5.2", CatalogVersion: 1, Provider: ComputeProviderCodeEngy, PriceRead: 1,
-		HoldNanoUsd: 1, CostliestNanoUsd: 2,
+		HoldNanoUsd: 2, CostliestNanoUsd: 1,
 	})
-	if !errors.Is(err, model.ErrComputeHoldPathUnbuilt) {
+	if !errors.Is(err, controller.ErrComputeLedgerArgs) {
 		t.Errorf("the direct path: %v", err)
 	}
 }

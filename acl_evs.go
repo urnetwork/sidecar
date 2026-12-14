@@ -29,6 +29,13 @@
 // one out of every rule that does not name it. The Team inbox, a general repo whose RepoCreate marks it team, is read
 // and written by every admitted sidecar of the network within §8.6's ceiling.
 //
+// The listeners feature's kind (DESIGN-COMPUTE §26.6, D-LSTN-3; LSTN-M13-05) is the directory's shape, fixed by its kind
+// alone as D-ACL-24 fixes the directory's: every admitted sidecar of the network reads it, ephemeral ones included, every
+// one that is not read_only writes it, and its admins are the config writers, each while consented and not read_only, a
+// RepoAdmin row adding none. No rule, RepoGrant, EvsShare or audit block widens or narrows it, so its rights are the kind
+// default's whatever the document says. Readers hold each writer to its own versionless s/<sidecar_id> (evs sees no
+// path, R-LSTN-7), and the admins' one act beyond it, deleting a removed sidecar's file, is theirs too (LSTN-M13-11).
+//
 // The config repo's row is the state's own where the rows hold none (acl_state.go, QD-719), so its kind default
 // answers in every state. Its admins are the config writers, each a member device of an AdminSet member that is not
 // read_only, at evs and gkm alike (QD-894): the exchange gives each the config's admin scope, and evs and gkm honor it
@@ -107,11 +114,19 @@ type AclEvsAccess struct {
 	AclDecision
 }
 
-// The repo kinds whose storage shapes this build knows. Recognizing a kind does not activate its auth feature.
-// The signed log holds feature kinds until their own base (§16.6). Versioning rules still read §11.12's nine.
+// Whether kind is one this build's readers take: §11.12's nine, general to secret, the agent_repos feature's agents
+// and agent (DESIGN-COMPUTE §20.4, §16.6; SKILL-M11-01), and the listeners feature's listeners (§26.6; LSTN-M13-05),
+// which this build implements (their registrations), so evs places them and gkm forms their groups. Every RepoCreate of
+// one is refused before its feature's base alike in this build and in one that predates the values
+// (configAclAgentReposFeature, configAclListenersFeature), so no repo of those kinds stands at a position where an older
+// reader would judge it. A versioning rule naming a kind reads only §11.12's nine (aclRepoKindVersioningNamed).
 func aclRepoKindKnown(kind protocol.RepoKind) bool {
-	return aclRepoKindVersioningNamed(kind) || aclRepoKindAgentRepos(kind) ||
-		kind == protocol.RepoKind_REPO_KIND_LISTENERS
+	return aclRepoKindVersioningNamed(kind) || aclRepoKindAgentRepos(kind) || aclRepoKindListeners(kind)
+}
+
+// Whether kind is the listeners feature's (DESIGN-COMPUTE §26.6): one a network, read by every admitted sidecar.
+func aclRepoKindListeners(kind protocol.RepoKind) bool {
+	return kind == protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
 // Whether a config head's versioning rule may name kind: §11.12's nine. The feature kinds are no kind there, as they
@@ -272,6 +287,11 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 	if repo == nil {
 		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoRepo)}
 	}
+	if sidecar.class == AclSubjectClassPaired {
+		// D-ACL-29: a paired device reads, writes and deposits none of the island's repos, its config included: no kind
+		// default, grant, share or rule gives it an evs right
+		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
+	}
 	if repo.deleted {
 		return self.deletedRepoAccess(sidecar, repo)
 	}
@@ -313,14 +333,8 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 			accumulator.add(AclEvsAdmin, AclDecision{Reason: AclReasonRepoAdmin})
 		}
 	case protocol.RepoKind_REPO_KIND_LISTENERS:
-		// One inventory slot per admitted sidecar. EVS checks the slot separately from this repo-level right.
-		accumulator.add(AclEvsRead, kindDefault)
-		if !sidecar.readOnly {
-			accumulator.add(AclEvsWrite, kindDefault)
-			if memberDevice && sidecar.configWriter {
-				accumulator.add(AclEvsAdmin, kindDefault)
-			}
-		}
+		// the kind default alone, which nothing a document or the access log holds changes (the file's header)
+		return listenersRepoAccess(sidecar, memberDevice && consented)
 	case protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_SECRET:
 		self.addOwnerBoundRights(&accumulator, sidecar, repoId, repo, consented, nowMs)
 	case protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT:
@@ -402,6 +416,23 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 	return AclEvsAccess{Rights: rights, AclDecision: accumulator.decision}
 }
 
+// EvsAccess on the network's listeners repo (DESIGN-COMPUTE §26.6), the caller having found the sidecar admitted and not
+// hard denied and the repo standing: every admitted sidecar reads, ephemeral ones included; every one not read_only
+// writes; a config writer, a consented member device that is not read_only (consentedMemberDevice), administers. No
+// rule, RepoGrant, EvsShare or audit block adds to it, and it takes no deposit, its group carrying no drop key.
+func listenersRepoAccess(sidecar *aclSidecarState, consentedMemberDevice bool) AclEvsAccess {
+	decision := AclDecision{Allowed: true, Reason: AclReasonKindDefault}
+	rights := AclEvsRead
+	if !sidecar.readOnly {
+		rights |= AclEvsWrite
+		if sidecar.configWriter && consentedMemberDevice {
+			rights |= AclEvsAdmin
+			decision.Reason = AclReasonRepoAdmin
+		}
+	}
+	return AclEvsAccess{Rights: rights, AclDecision: decision}
+}
+
 // EvsAccess on a repo whose newest RepoDelete stands unrestored (QD-880): AclEvsAdmin alone for a standing admin,
 // with no read, write or deposit beside it, and AclReasonRepoDeleted for everyone else. A caller that takes admin
 // to imply write or read must not: on a deleted repo it implies neither.
@@ -416,8 +447,10 @@ func (self *AclState) deletedRepoAccess(sidecar *aclSidecarState, repo *aclRepoS
 }
 
 // Whether §8.8's access log counts the sidecar as one of the repo's admins now, read_only never: in its standing
-// admins; in the directory those and every config writer, each while consented (D-ACL-24); in an owner-bound repo,
-// a Team scope's own mailcfg among them (QD-1107), only an admin that is a consented device of its owner. This is the
+// admins; in the directory those and every config writer, each while consented (D-ACL-24); in the listeners repo the
+// config writers alone, each while consented (DESIGN-COMPUTE §26.6), its RepoCreate's admin row counting only while
+// its signer is one; in an owner-bound repo, a Team scope's own mailcfg among them (QD-1107), only an admin that is a
+// consented device of its owner. This is the
 // admin right the live table gives from the access log alone, with no rule and no kind default in it, so the config,
 // whose admins are its config writers by kind default (QD-894), has none here, and neither has a kind this code does
 // not know.
@@ -428,6 +461,9 @@ func (self *AclState) standingRepoAdmin(sidecar *aclSidecarState, repo *aclRepoS
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
 		return (repo.admins[sidecar.id] || sidecar.configWriter) && self.sidecarConsented(sidecar)
+	case aclRepoKindListeners(repo.kind):
+		// its admins are the config writers by its kind (DESIGN-COMPUTE §26.6); no RepoAdmin row adds one
+		return sidecar.configWriter && sidecar.class == AclSubjectClassMemberDevice && self.sidecarConsented(sidecar)
 	case repo.ownerBound():
 		return repo.admins[sidecar.id] && sidecar.memberId == repo.ownerId && repo.consents[sidecar.id] && self.sidecarConsented(sidecar)
 	case aclRepoKindTakesGrants(repo.kind):

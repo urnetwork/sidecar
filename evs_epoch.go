@@ -228,8 +228,9 @@ func (self *evsClientEpochs) noteHead(client *EvsClient, repoId Id, refId Id, he
 	if err != nil {
 		return
 	}
+	writers := config.RepoWriters(repoId)
 	identity := client.args.Identity()
-	if identity == nil || !slices.Contains(config.RepoWriters(repoId), identity.SidecarId) {
+	if identity == nil || !slices.Contains(writers, identity.SidecarId) {
 		return
 	}
 	epoch := head.GetPathEpoch()

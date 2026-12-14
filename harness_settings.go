@@ -62,6 +62,10 @@ type HarnessSettings struct {
 	// How long a tool call runs before the turn hooks hear it is slow (§20.6's status line): 10 seconds.
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
+	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
+	Work *AgentWorkSettings
+	// Minimum interval between published work updates for an agent, at least the default.
+	WorkUpdateMinInterval time.Duration
 
 	// §7.5's workspace: the most an agent's temp directory may hold, its files and git worktrees counted together,
 	// checked before a write lands. 1 GiB on desktops, 256 MiB on phones, 64 MiB in the browser (Later, Q-HARN-3).
@@ -183,10 +187,12 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ToolBudgetFraction: 0.25,
 		SmallToolNames: []string{
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
-			"agent_register", "agent_summary", "agent_send", "agent_inbox",
+			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan,
 		},
 		TokenEstimateByteCount: 4,
 		ToolCallSlowAfter:      10 * time.Second,
+		Work:                   DefaultAgentWorkSettings(),
+		WorkUpdateMinInterval:  500 * time.Millisecond,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,

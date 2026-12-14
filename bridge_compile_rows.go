@@ -7,11 +7,14 @@
 //	           its links the advertisers of that identical prefix (D-BRIDGE-8's replicas), a withdrawn one until its
 //	           drain's end; S may use one by a rule of via[its advertiser] whose CIDRs meet its prefix, or by one that
 //	           names no ip: destination and no autogroup:internet and whose subject destinations name the advertiser
-//	           for S too (owner decision 575)
+//	           for S too (owner decision 575); on Community a device this island is paired with is linked at its
+//	           derived address and through the routes its reach answer gives, as bridge_community_paired.go checks
+//	           them, S using a route of it as of any advertiser
 //	maps       S's maps in force, their match read into the block by host bits; one onto a block address or a daemon
 //	           listener, or one the device role would refuse, is void here and alarms map_refused
 //	served     S's routes in force, an exposed prefix read into the block, a withdrawn one until its drain's end
-//	subjects   each sidecar that reaches S, its member, tag, client ids and dial, route and exit rows, one a rule and
+//	subjects   each sidecar that reaches S, its member, tag, client ids and dial, route, exit and listener rows (the
+//	           listeners rule's, bridge_compile_listeners.go, with its own overlay addresses beside them), one a rule and
 //	           port range, ports and prefixes from AclLocalPolicy or an activated grant's sealed detail (a dial
 //	           grant's ports at S, a route grant's prefixes and ports: bridge_compile_grants.go, whose detail that
 //	           does not open here waits or alarms alike for both); a port-limited rule whose ports the device cannot
@@ -19,6 +22,9 @@
 //	egress     S's mode from the rows' BridgeRows, and under exits the exits of S's own spec, else of the first atom S
 //	           holds that has one, each a link, and whether that spec requires default egress on (QD-1053)
 //	untagged   autogroup:untagged's rows at S, what an sdk provider gives a sealed subject no row binds (QD-733)
+//	compute    where the host asks (BridgeCompileLocal.LinkComputeExits), the exits of the compute block's fetch,
+//	           connect and calendar under exits, by selector, each resolved as egress resolves a spec's exits but to
+//	           those advertising an exit route in force and not draining, each a link (QD-1478)
 //
 // Route rows name what a flow is sent to: a served prefix's part a rule's CIDR covers, and for a remapped route the
 // same part of its exposed prefix, so a CIDR that happens to cover the block reaches no remap it was not granted. A
@@ -59,6 +65,11 @@ type bridgeCompileReach struct {
 	// via[X]: the rules by which S routes or exits through X
 	viaRoute []AclReachRule
 	viaExit  []AclReachRule
+	// the listeners rule's rules by which X reaches S's listed entries (bridge_compile_listeners.go)
+	listener []AclReachRule
+	// on Community, what X's reach answer gives as a device this island is paired with, once checked; nil for any
+	// other X (bridge_community_paired.go)
+	paired *bridgeCompilePaired
 }
 
 // One route of S's in force.
@@ -83,11 +94,14 @@ func bridgeCompileMember(row *bridge.SidecarRow) Id {
 // With no document an untagged X reaches S with no rows, which rule 4 passes, and S, untagged, reaches every X.
 func (self *bridgeCompiler) reachPass() {
 	for _, sidecarId := range self.state.SidecarIds() {
-		if sidecarId == self.self {
+		if sidecarId == self.self || (self.local.Sources != nil && !slices.Contains(self.local.Sources, sidecarId)) {
 			continue
 		}
 		row, standing := self.state.standingSidecar(sidecarId, self.t)
 		if !standing {
+			continue
+		}
+		if configRowPaired(row) && slices.Contains(self.local.RefusedPairedPeers, sidecarId) {
 			continue
 		}
 		if sidecarState := self.acl.sidecarState(sidecarId); sidecarState == nil || sidecarState.hardDeny(self.t) != 0 {
@@ -98,7 +112,8 @@ func (self *bridgeCompiler) reachPass() {
 		reach.dial = self.acl.DialRules(subject, self.selfSubject, self.now)
 		reach.route = self.acl.RouteRules(subject, self.selfSubject, self.now)
 		reach.exit = self.exitRules(self.acl.ExitRules(subject, self.selfSubject, self.now))
-		reach.in = 0 < len(reach.dial)+len(reach.route)+len(reach.exit) || (!self.hasDocument && !reach.tagged)
+		reach.listener = self.listenerRules(subject)
+		reach.in = 0 < len(reach.dial)+len(reach.route)+len(reach.exit)+len(reach.listener) || (!self.hasDocument && !reach.tagged)
 		if !self.selfDenied {
 			reach.out = 0 < len(self.acl.DialRules(self.selfSubject, subject, self.now)) || (!self.hasDocument && !self.selfTagged)
 			reach.viaRoute = self.acl.RouteRules(self.selfSubject, subject, self.now)
@@ -106,12 +121,15 @@ func (self *bridgeCompiler) reachPass() {
 		}
 		self.reach = append(self.reach, reach)
 	}
+	// the devices this island is paired with, by their reach answers (bridge_community_paired.go)
+	self.pairedPass()
 	other := AclClientSubject(Id{}, Id{}, nil, "")
 	untagged := &bridge.BridgeRuleSubject{}
 	untagged.Dial = self.reachRows(self.acl.DialRules(other, self.selfSubject, self.now), bridgeCompileRowDial)
 	untagged.Route = self.reachRows(self.acl.RouteRules(other, self.selfSubject, self.now), bridgeCompileRowRoute)
 	untagged.Exit = self.reachRows(self.exitRules(self.acl.ExitRules(other, self.selfSubject, self.now)), bridgeCompileRowExit)
-	if 0 < len(untagged.Dial)+len(untagged.Route)+len(untagged.Exit) {
+	untagged.Listener = self.reachRows(self.listenerRules(other), bridgeCompileRowDial)
+	if 0 < len(untagged.Dial)+len(untagged.Route)+len(untagged.Exit)+len(untagged.Listener) {
 		self.untagged = untagged
 	}
 }
@@ -200,7 +218,8 @@ func (self *bridgeCompiler) servedRoutes() {
 // Every advertiser's subnet routes in force at t, S's own among them, as AclEngine.AllowRoute reads them for a route
 // rule that names no prefix (owner decision 575): each prefix of a route, and a remapped route's exposed prefix read into
 // each block, which is what a sender addresses; a withdrawn route until its drain's end, as the entries hold it. A remap
-// with no block reaches nothing, so it serves nothing here. Exits serve no subnet prefix and are left out.
+// with no block reaches nothing, so it serves nothing here. Exits serve no subnet prefix and are left out. On Community
+// a device this island is paired with serves the routes its checked answer gives (bridge_community_paired.go).
 func (self *bridgeCompiler) servedRoutesByAdvertiser() *AclServedRoutes {
 	netipPrefix := func(prefix bridgePrefix) netip.Prefix {
 		address := netip.AddrFrom4([4]byte{byte(prefix.address >> 24), byte(prefix.address >> 16), byte(prefix.address >> 8), byte(prefix.address)})
@@ -208,7 +227,7 @@ func (self *bridgeCompiler) servedRoutesByAdvertiser() *AclServedRoutes {
 	}
 	routes := []AclServedRoute{}
 	for _, rule := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
-		if rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET {
+		if rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET || self.pairedReachOnly(self.state.SidecarRow(rule.Owner)) {
 			continue
 		}
 		if inForce, _, _ := self.ruleInForce(rule); !inForce {
@@ -228,6 +247,17 @@ func (self *bridgeCompiler) servedRoutesByAdvertiser() *AclServedRoutes {
 			if prefix, err := bridgePrefixOf(wirePrefix); err == nil {
 				route.Prefixes = append(route.Prefixes, netipPrefix(prefix))
 			}
+		}
+		routes = append(routes, route)
+	}
+	// on Community, each paired device's routes as its checked answer gives them (bridge_community_paired.go)
+	for _, reach := range self.reach {
+		if reach.paired == nil || len(reach.paired.routes) == 0 {
+			continue
+		}
+		route := AclServedRoute{Advertiser: reach.sidecarId}
+		for _, prefix := range reach.paired.routes {
+			route.Prefixes = append(route.Prefixes, netipPrefix(prefix))
 		}
 		routes = append(routes, route)
 	}
@@ -252,32 +282,35 @@ func (self *bridgeCompiler) build() *bridge.BridgeRules {
 	rules.Egress = self.egress()
 	rules.Untagged = self.untagged
 	rules.Shares, self.shareKeys = self.hostedShares()
+	rules.ComputeExits = self.computeExits()
 	return rules
 }
 
-// A link to a target sidecar, from its current binding, verified under the identity key the config admits; nil, and a
-// wait, for one with none. A live forwarding Delegation that names a host client links to that client and pins the
-// client key the Delegation names, which the target's identity key signed (§17.9's target row; DESIGN-DETAILS 4.7): an
-// app host's link holds every contract to that key and never to a fetched binding's, which names the sidecar's own
-// client. A Delegation that names a host client without a 32-byte key of its own pins nothing a link can check, so the
-// target gets no link, and no binding stands in for it.
+// A link to a target sidecar, from its current binding, verified under the identity key the config admits, which the
+// link pins by its hash (D-TEAM-44); nil, and a wait, for one with none. A live forwarding Delegation that names a host
+// client links to that client and pins the client key the Delegation names, which the target's identity key signed
+// (§17.9's target row; DESIGN-DETAILS 4.7): an app host's link holds every contract to that key and never to a fetched
+// binding's, which names the sidecar's own client. A Delegation that names a host client without a 32-byte key of its
+// own pins nothing a link can check, so the target gets no link, and no binding stands in for it.
+// Paired reach bypasses forwarding delegations and always uses the peer's own verified binding.
 func (self *bridgeCompiler) link(target Id) *bridge.BridgeRuleLink {
 	identityKey := self.state.IdentityKey(target)
 	row := self.state.SidecarRow(target)
-	if len(identityKey) != 32 || row == nil {
+	if len(identityKey) != bridge.SigningPublicKeySize || row == nil {
 		return nil
 	}
 	link := &bridge.BridgeRuleLink{
 		TargetSidecarId:         target.Bytes(),
-		TargetIdentityPublicKey: bytes.Clone(identityKey),
+		TargetIdentityKeySha256: bridgeCompileKeyHash(identityKey),
 		Weight:                  1,
 	}
 	if memberId := bridgeCompileMember(row); memberId != (Id{}) {
 		link.TargetMemberId = memberId.Bytes()
 	}
-	if forwarding := self.state.ForwardingDelegation(target); forwarding != nil && len(forwarding.GetHostClientId()) == len(Id{}) {
+	if forwarding := self.state.ForwardingDelegation(target); !self.pairedReachOnly(row) && forwarding != nil && len(forwarding.GetHostClientId()) == len(Id{}) {
 		hostClientKey := forwarding.GetHostClientPublicKey()
-		if len(hostClientKey) != ed25519.PublicKeySize || bytes.Equal(hostClientKey, identityKey) {
+		// a client key is never the identity key's Ed25519 half (§5.5)
+		if len(hostClientKey) != ed25519.PublicKeySize || bytes.Equal(hostClientKey, identityKey[:ed25519.PublicKeySize]) {
 			return nil
 		}
 		link.TargetClientId = bytes.Clone(forwarding.GetHostClientId())
@@ -325,6 +358,10 @@ func (self *bridgeCompiler) entries() []*bridge.BridgeRuleEntry {
 			continue
 		}
 		addresses := self.addressesOf(reach.sidecarId)
+		if reach.paired != nil && 1 < len(addresses) {
+			// a paired device holds its derived address in the derived block alone (bridge_community_paired.go)
+			addresses = addresses[:1]
+		}
 		if len(addresses) == 0 {
 			continue
 		}
@@ -337,11 +374,12 @@ func (self *bridgeCompiler) entries() []*bridge.BridgeRuleEntry {
 			entries = append(entries, entry)
 		}
 	}
-	// subnet routes S may use
+	// subnet routes S may use, its own island's and then its paired devices' (bridge_community_paired.go)
 	if !self.selfDenied {
 		for _, rule := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
 			self.routeEntries(rule, find, func(entry *bridgeCompileEntry) { entries = append(entries, entry) })
 		}
+		self.pairedEntries(find, func(entry *bridgeCompileEntry) { entries = append(entries, entry) })
 	}
 	// shares' aliases S may use (bridge_compile_share.go)
 	self.shareEntries(find, func(entry *bridgeCompileEntry) { entries = append(entries, entry) })
@@ -361,7 +399,8 @@ func (self *bridgeCompiler) entries() []*bridge.BridgeRuleEntry {
 // One route's entries, when it is a subnet route in force that S may use: a link on each of its prefixes, or on its
 // exposed prefix in each block, added to the entry of that identical prefix.
 func (self *bridgeCompiler) routeEntries(rule *BridgeLedgerRule, find func(prefix bridgePrefix) *bridgeCompileEntry, add func(entry *bridgeCompileEntry)) {
-	if rule.Owner == self.self || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET {
+	if rule.Owner == self.self || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET ||
+		self.pairedReachOnly(self.state.SidecarRow(rule.Owner)) {
 		return
 	}
 	inForce, since, until := self.ruleInForce(rule)
@@ -690,6 +729,10 @@ func (self *bridgeCompiler) subjects() []*bridge.BridgeRuleSubject {
 		subject.Dial = self.reachRows(reach.dial, bridgeCompileRowDial)
 		subject.Route = self.reachRows(reach.route, bridgeCompileRowRoute)
 		subject.Exit = self.reachRows(reach.exit, bridgeCompileRowExit)
+		subject.Listener = self.reachRows(reach.listener, bridgeCompileRowDial)
+		if 0 < len(subject.Listener) {
+			subject.Addresses = self.addressesOf(reach.sidecarId)
+		}
 		subjects = append(subjects, subject)
 	}
 	return subjects
@@ -899,7 +942,7 @@ func (self *bridgeCompiler) egress() *bridge.BridgeRuleEgress {
 		if exitId == self.self {
 			continue
 		}
-		if _, standing := self.state.standingSidecar(exitId, self.t); !standing {
+		if row, standing := self.state.standingSidecar(exitId, self.t); !standing || self.pairedReachOnly(row) {
 			continue
 		}
 		link := self.link(exitId)
@@ -940,8 +983,91 @@ func (self *bridgeCompiler) egressSpec() *BridgeLedgerEgress {
 	return nil
 }
 
+// The compute block's exits (DESIGN-COMPUTE §16.4, §22.4's Path row; QD-1478): each exit selector of fetch, connect
+// and calendar under exits, a tool the block turns off left out, each selector once and by its text, resolved as
+// egress resolves a spec's exits, tag: to every sidecar carrying the tag the policy's tags file names and sidecar: to
+// its own, and each standing sidecar of those other than S, with no hard deny at t, as the reach pass leaves a
+// suspended one out, that advertises an exit route in force and not draining a link, its rule that route's
+// (exitRuleId). A selector that resolves to no such exit is left out, so the egress finds none for it and refuses,
+// closed, as it does for a target with no binding yet, which waits. None unless the host asks, under no block, or for
+// a denied S.
+func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
+	computeExits := []*bridge.BridgeRuleComputeExit{}
+	if !self.local.LinkComputeExits || self.selfDenied || self.aclLocal == nil || self.aclLocal.Compute == nil {
+		return computeExits
+	}
+	block := self.aclLocal.Compute
+	routes := []*AclComputeRoute{block.Fetch, block.Calendar}
+	if block.Connect != nil {
+		routes = append(routes, &block.Connect.AclComputeRoute)
+	}
+	selectors := []AclSelector{}
+	for _, route := range routes {
+		if route == nil || route.Egress != AclComputeEgressExits || route.Exit == nil || (route.Enabled != nil && !*route.Enabled) {
+			continue
+		}
+		if !slices.Contains(selectors, *route.Exit) {
+			selectors = append(selectors, *route.Exit)
+		}
+	}
+	slices.SortFunc(selectors, func(a AclSelector, b AclSelector) int { return cmp.Compare(a.String(), b.String()) })
+	for _, selector := range selectors {
+		exitIds := []Id{}
+		switch selector.Kind {
+		case AclSelectorSidecar:
+			exitIds = append(exitIds, selector.Id)
+		case AclSelectorTag:
+			tagIndex := slices.IndexFunc(self.aclLocal.Names, func(name AclLocalName) bool { return name.Text == selector.String() })
+			if tagIndex < 0 {
+				// a tag the tags file does not hold names no sidecar
+				continue
+			}
+			tagId := self.aclLocal.Names[tagIndex].Id
+			for _, sidecarId := range self.state.SidecarIds() {
+				if sidecar := self.state.Sidecar(sidecarId); sidecar != nil && slices.Contains(sidecar.TagIds, tagId) {
+					exitIds = append(exitIds, sidecarId)
+				}
+			}
+		}
+		slices.SortFunc(exitIds, Id.Cmp)
+		computeExit := &bridge.BridgeRuleComputeExit{Exit: selector.String()}
+		for _, exitId := range slices.Compact(exitIds) {
+			if exitId == self.self {
+				continue
+			}
+			if _, standing := self.state.standingSidecar(exitId, self.t); !standing {
+				continue
+			}
+			if exitState := self.acl.sidecarState(exitId); exitState == nil || exitState.hardDeny(self.t) != 0 {
+				continue
+			}
+			ruleId := self.exitRuleId(exitId)
+			if ruleId == nil {
+				continue
+			}
+			link := self.link(exitId)
+			if link == nil {
+				continue
+			}
+			link.RuleId = ruleId
+			if !slices.ContainsFunc(computeExit.Links, func(held *bridge.BridgeRuleLink) bool {
+				return bytes.Equal(held.GetTargetClientId(), link.GetTargetClientId())
+			}) {
+				computeExit.Links = append(computeExit.Links, link)
+			}
+		}
+		if 0 < len(computeExit.Links) {
+			computeExits = append(computeExits, computeExit)
+		}
+	}
+	return computeExits
+}
+
 // The id of the lowest exit route in force an exit advertises, nil for none.
 func (self *bridgeCompiler) exitRuleId(exitId Id) []byte {
+	if self.pairedReachOnly(self.state.SidecarRow(exitId)) {
+		return nil
+	}
 	for _, rule := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
 		if rule.Owner != exitId || rule.Route.GetKind() != bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_EXIT {
 			continue

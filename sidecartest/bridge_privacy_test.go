@@ -94,7 +94,9 @@ func TestBridgeUnsealedPeerFlowIsDenied(t *testing.T) {
 	sealed := world.OpenWindow("sealed", subject, host, nil)
 	bridgePrivacyOpen(t, world, host, sealed, []byte("the sealed twin's payload"))
 
-	if len(net.Capture().FrameSizes(unsealed.Client.ClientId, host.Client.ClientId)) == 0 {
+	// the unsealed peer's frames cross once its own contract forms, which a loaded run may finish after the sealed
+	// twin's: wait for them as the world waits
+	if !world.WaitFrames(unsealed.Client.ClientId, host.Client.ClientId) {
 		t.Fatal("the unsealed peer's frames never crossed to the host: the run proves nothing of the host")
 	}
 	for _, decision := range host.Decisions(unsealed.Client.ClientId) {
@@ -234,10 +236,13 @@ func TestBridgeSenderLinkFramesAreSealed(t *testing.T) {
 	}
 }
 
-// §22.7's public-exits (C6a, §17.6, owner decision 132): once the release turns DropSharedAddressSpace on, a public
-// exit drops a Public flow to the overlay's 100.64/10 by SecurityPolicyReasonSharedAddressSpace, and RFC 1918 is
-// refused as not public, by the client's own policy before the exit sees it; neither dials anything. The release before,
-// which only counts the reason, carried the same overlay flow to its target, so the drop is what refuses it.
+// §22.7's public-exits (C6a, §17.6, owner decision 132) on connect's tables, which hold all of 100.64/10 not public
+// (QD-1462, QD-1523): a public exit refuses a Public flow to the overlay whether or not its release has turned
+// DropSharedAddressSpace on. The counting exit, a provider of today, refuses it as not public, an incident, and counts
+// the shared-address reason beside it, the shadow count the drop's release reads; the dropping exit drops it by
+// SecurityPolicyReasonSharedAddressSpace. RFC 1918 is refused as not public, by the client's own policy before the exit
+// sees it. Neither exit dials anything. Each window names the overlay block public on its own client, as every window
+// does, so its flow reaches the exit and the exit's own policy is what refuses it.
 func TestBridgePublicExitsRefuseOverlayAndPrivateDestinations(t *testing.T) {
 	net := sidecartest.NewNet(t.Context(), nil)
 	defer net.Close()
@@ -253,22 +258,14 @@ func TestBridgePublicExitsRefuseOverlayAndPrivateDestinations(t *testing.T) {
 	}
 
 	before := world.OpenWindow("before the drop", subject, nil, &sidecartest.BridgeNetWindowArgs{Exit: counting})
-	conn, err := before.DialTcp(netip.AddrPortFrom(overlay, counting.Upstream.TcpPort()))
-	if err != nil {
-		t.Fatalf("the overlay flow before the drop: %v", err)
-	}
-	payload := []byte("before the drop")
-	if _, err := conn.Write(payload); err != nil {
+	if err := before.SendSyn(netip.AddrPortFrom(overlay, counting.Upstream.TcpPort())); err != nil {
 		t.Fatal(err)
 	}
-	conn.Close()
-	if !counting.Upstream.WaitFor(world.Settings().WaitTimeout, func(accepts []sidecartest.BridgeNetAccept, datagrams [][]byte) bool {
-		return slices.ContainsFunc(accepts, func(accept sidecartest.BridgeNetAccept) bool { return bytes.Equal(accept.Bytes, payload) })
-	}) {
-		t.Fatal("the overlay flow before the drop never reached its target")
+	if !counting.WaitReason(connect.SecurityPolicyReasonNotPublic, counting.Upstream.TcpPort()) {
+		t.Fatal("the exit before the drop refused no overlay packet as not public")
 	}
 	if counting.ReasonCount(connect.SecurityPolicyReasonSharedAddressSpace, counting.Upstream.TcpPort()) == 0 {
-		t.Fatal("the release before the drop counted no overlay packet")
+		t.Fatal("the exit before the drop counted no shared-address reason beside its refusal")
 	}
 
 	after := world.OpenWindow("after the drop", subject, nil, &sidecartest.BridgeNetWindowArgs{Exit: dropping})
@@ -278,13 +275,21 @@ func TestBridgePublicExitsRefuseOverlayAndPrivateDestinations(t *testing.T) {
 	if !dropping.WaitReason(connect.SecurityPolicyReasonSharedAddressSpace, dropping.Upstream.TcpPort()) {
 		t.Fatal("the exit judged no overlay packet by the shared address space")
 	}
+	if dropping.ReasonCount(connect.SecurityPolicyReasonNotPublic, dropping.Upstream.TcpPort()) != 0 {
+		t.Fatal("the dropping exit refused an overlay packet as not public, an incident, in place of its drop")
+	}
 	// a public client's own policy refuses RFC 1918 before the exit sees it; one it sent anyway, the exit refuses as
 	// not public
 	if err := after.SendSyn(netip.AddrPortFrom(private, dropping.Upstream.TcpPort())); err == nil &&
 		!dropping.WaitReason(connect.SecurityPolicyReasonNotPublic, dropping.Upstream.TcpPort()) {
 		t.Fatal("an RFC 1918 packet the client sent was judged nothing by the exit")
 	}
-	if dials := dropping.Dials(); 0 < len(dials) {
-		t.Fatalf("the dropping exit dialed %+v", dials)
+	for _, exit := range []*sidecartest.BridgeNetExit{dropping, counting} {
+		if dials := exit.Dials(); 0 < len(dials) {
+			t.Fatalf("an exit dialed %+v", dials)
+		}
+	}
+	if accepts, datagrams := counting.Upstream.Accepts(), counting.Upstream.Datagrams(); 0 < len(accepts) || 0 < len(datagrams) {
+		t.Fatalf("the counting exit's upstream took %d connections and %d datagrams", len(accepts), len(datagrams))
 	}
 }

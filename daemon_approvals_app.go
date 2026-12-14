@@ -9,11 +9,14 @@
 //	approvals.app.requests   the requests waiting for this device, each rendered with what the app may answer, or
 //	                         shown refused; nothing on a device that is no approval-capable device of its member
 //	approvals.app.request    Confirm: one decision, approve or deny, signed by the identity key and filed in the
-//	                         request's log
+//	                         request's log; a calendar write's approval names the events the person left on, every
+//	                         event where it names none (DESIGN-COMPUTE §23.9; MAILCAL-M13-06)
 //
 // Each takes the network the app's pairing bound, else §5.8's rule picks it. ur native-host relays neither: its
 // allow-list holds no request method. Replies carry ids, the render's printable text and answers, never a key or a
-// token (I-7).
+// token (I-7). A calendar write's cards carry the words of the messages it cites, outside mail's, so a list that holds
+// any first taints, fsynced, each run of the network whose harness process is among the caller's ancestors
+// (Sidecar.TaintAncestorRuns; I-9), and goes without them where the caller's process cannot be read or the taint fails.
 
 package sidecar
 
@@ -60,6 +63,8 @@ type DaemonApprovalsAppItem struct {
 	Channel string `json:"channel,omitempty"`
 	// What the app may answer: approve and deny, deny alone, or none.
 	Decisions []string `json:"decisions"`
+	// A calendar write's cards, one per event with its switch, every string escaped (§23.9); nil for every other kind.
+	Calendar *CalendarActionCards `json:"calendar,omitempty"`
 }
 
 // approvals.app.requests' reply.
@@ -73,6 +78,25 @@ type DaemonApprovalsAppDecideParams struct {
 	ApprovalId Id     `json:"approval_id"`
 	// approve or deny.
 	Decision string `json:"decision"`
+	// A calendar write's events the person left on, by index: absent approves every event as shown; a list naming
+	// none is refused, never read as every event.
+	Selected *[]uint32 `json:"selected,omitempty"`
+}
+
+// Whether the caller may read the cited messages' words items' cards show: true where none does, or once its ancestor
+// runs are tainted (the file header's last paragraph).
+func daemonApprovalsAppSources(ctx context.Context, call *DaemonCall, items []*SidecarRequestItem) bool {
+	shows := false
+	for _, item := range items {
+		shows = shows || item.Calendar.showsSources()
+	}
+	if !shows {
+		return true
+	}
+	if call.Hello == nil || call.Hello.PeerPid <= 0 {
+		return false
+	}
+	return call.Sidecar.TaintAncestorRuns(ctx, int(call.Hello.PeerPid)) == nil
 }
 
 // The channel's name as the app shows it, empty where the app signs none.
@@ -104,6 +128,7 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 					return nil, err
 				}
 				reply := &DaemonApprovalsAppReply{Items: []*DaemonApprovalsAppItem{}}
+				withSources := daemonApprovalsAppSources(ctx, call, items)
 				for _, item := range items {
 					replyItem := &DaemonApprovalsAppItem{
 						EntryId:   item.EntryId,
@@ -120,6 +145,10 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
+						replyItem.Calendar = item.Calendar
+						if !withSources {
+							replyItem.Calendar = item.Calendar.withoutSources()
+						}
 					}
 					reply.Items = append(reply.Items, replyItem)
 				}
@@ -142,10 +171,13 @@ func DaemonApprovalsAppMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				decision := &SidecarRequestDecision{Decision: params.Decision}
+				if params.Selected != nil {
+					decision.Selected = append([]uint32{}, *params.Selected...)
+				}
 				// Confirm let only a confirmed control call here; no presence check: the remote-mode row signs no
 				// request on presence
-				err = approver.ForHost(ApprovalHostAppRemote).Decide(ctx, params.ApprovalId, &SidecarRequestDecision{Decision: params.Decision},
-					SidecarActConfirmed, nil)
+				err = approver.ForHost(ApprovalHostAppRemote).Decide(ctx, params.ApprovalId, decision, SidecarActConfirmed, nil)
 				if err != nil {
 					return nil, err
 				}

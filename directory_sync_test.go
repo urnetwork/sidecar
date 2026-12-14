@@ -543,7 +543,7 @@ func (self *testDirectoryWorld) writer() *testDirectoryWriter {
 		self.t.Fatal(err)
 	}
 	writer.env = &sidecar.RecordSealEnv{Chain: sidecar.NewRecordChainStore(store, writer.sidecarId), Sign: writer.sign}
-	self.recordFixture.IdentityKeys[writer.sidecarId] = writer.key.Public().(ed25519.PublicKey)
+	self.recordFixture.IdentityKeys[writer.sidecarId] = sidecartest.IdentityPublicKeyOf(writer.key)
 	repo := self.recordFixture.Repos[self.directoryId]
 	repo.Writers = append(repo.Writers, writer.sidecarId)
 	return writer
@@ -553,7 +553,7 @@ func (self *testDirectoryWriter) sign(purpose string, signedType bridge.SignedTy
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecartest.SigningKeyOf(self.key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -942,7 +942,7 @@ func testDirectorySyncViewCoalesce(t *testing.T, backend testDirectoryBackend) {
 		t.Helper()
 		select {
 		case <-reader.synced:
-		case <-time.After(10 * time.Second):
+		case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
 			t.Fatal("no sync")
 		}
 	}
@@ -1010,7 +1010,7 @@ func testDirectorySyncSessionInterval(t *testing.T, backend testDirectoryBackend
 	for i := 0; i < 3; i += 1 {
 		select {
 		case <-reader.synced:
-		case <-time.After(10 * time.Second):
+		case <-time.After(sidecar.ScaledForTest(10 * time.Second)):
 			t.Fatalf("no sync %d", i)
 		}
 		if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {

@@ -45,7 +45,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -223,7 +222,7 @@ func (self *tlsSuiteWorld) edgeRegistrationIn(caller *socketSuiteSidecar, name s
 	}
 	signed := &bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(caller.device.Key, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Signature: sidecartest.SigningKeyOf(caller.device.Key).Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 	}
 	claim, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
@@ -317,7 +316,7 @@ const tlsSuiteRoot = "ur.example"
 
 // How long, in real time, one step through loopback or an engine's goroutines may take before the test fails: a
 // failure's bound, never a wait a test relies on.
-const tlsSuiteGuard = 30 * time.Second
+var tlsSuiteGuard = sidecartest.Scaled(30 * time.Second)
 
 // The visitor every PROXY header here names, from RFC 5737's documentation range, and the lb address it came in on.
 var (
@@ -1058,7 +1057,7 @@ type tlsSuiteCerts struct {
 }
 
 // How long one order may take against Pebble before the test fails.
-const tlsSuiteAcmeTimeout = 2 * time.Minute
+var tlsSuiteAcmeTimeout = sidecartest.Scaled(2 * time.Minute)
 
 func newTlsSuiteCerts(t *testing.T) *tlsSuiteCerts {
 	t.Helper()
@@ -1075,7 +1074,7 @@ func newTlsSuiteCerts(t *testing.T) *tlsSuiteCerts {
 	host := sidecartest.NewFakeHost(ctx, clock, nil, nil, nil)
 	sidecartest.RegisterCertsBudgetTwins(host.Redis)
 	store := sidecartest.NewFakeCertsStore(host.Redis.Faults())
-	accountKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	accountKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1122,7 +1121,7 @@ type tlsSuiteDeviceCertificate struct {
 // issued it.
 func (self *tlsSuiteCerts) issue(device *sidecartest.AdmissionDevice, networkId sidecar.Id, clientId sidecar.Id, identifierSet []string) *tlsSuiteDeviceCertificate {
 	self.t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -1149,7 +1148,7 @@ func (self *tlsSuiteCerts) issue(device *sidecartest.AdmissionDevice, networkId 
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  device.SidecarId.Bytes(),
-			Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: sidecartest.SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	})

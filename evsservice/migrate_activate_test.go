@@ -1,0 +1,363 @@
+package evsservice
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+type mergeArrivalFixture struct {
+	*migrateFixture
+	genesis [sha256.Size]byte
+	token   string
+	groupId sidecar.Id
+}
+
+func newMergeArrivalFixture(t *testing.T) *mergeArrivalFixture {
+	fixture := newMigrateFixture(t)
+	check := fixture.check
+	world := &mergeArrivalFixture{
+		migrateFixture: fixture,
+		genesis:        sha256.Sum256([]byte("other signed Genesis")),
+		token:          fixture.pushFixture.token(fixture.adminId, "admin"),
+		groupId:        testId("group held by the destination"),
+	}
+	fixture.putRepoObject(&protocol.EvsRepoObject{
+		State: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, MigrationId: fixture.migrationId.Bytes(),
+		MigrationSourceGenesis: world.genesis[:],
+	})
+	fixture.appendState(check.signingKey, []sidecar.Id{check.signerId, check.otherId}, check.otherId)
+	object, err := fixture.cluster.Get(fixture.ctx, sidecar.GkmGenerationPath(check.groupId, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen, err := readAllLimited(object, fixture.settings.GenerationRecordMaxByteCount)
+	object.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ladder := sidecar.NewGkmMovedLadderFold(check.repoId)
+	if err := ladder.Add(gen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.cluster.PutIfNoneMatch(fixture.ctx, sidecar.GkmGenerationPath(world.groupId, 1), gen, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.putGroupForm(ladder.Digest())
+	return world
+}
+
+// Sets the signed GKM fixture's authorization pin independently of the ref witness under test.
+func (self *mergeArrivalFixture) putGroupForm(digest [sha256.Size]byte) {
+	t := self.t
+	t.Helper()
+	check := self.check
+	move := &sidecar.GkmMovedLadder{
+		MigrationId: self.migrationId, SourceGenesis: self.genesis, Digest: digest, Cause: sidecar.GkmCauseRemove,
+	}
+	form, err := proto.Marshal(&protocol.GroupForm{
+		RepoId: check.repoId.Bytes(), GroupId: self.groupId.Bytes(), PreviousGroupId: check.groupId.Bytes(),
+		Generation: 1, Auth: check.auth.Pin(), Moved: move.Bytes(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	witness, err := checkTestSign(check.otherKey, self.adminId)("group-form", bridge.SignedType_SIGNED_GROUP_FORM, form, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := proto.Marshal(witness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := evsGkmFormPrefix(check.repoId) + keyNumber(1)
+	info, err := self.cluster.Head(self.ctx, key)
+	if errors.Is(err, sidecar.ErrBlobNotFound) {
+		_, err = self.cluster.PutIfNoneMatch(self.ctx, key, signed, nil)
+	} else if err == nil {
+		_, err = self.cluster.PutIfMatch(self.ctx, key, info.Etag, signed, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Renews only the GKM fixture's authorization so the test can isolate pruning of the independently signed ref.
+func (self *mergeArrivalFixture) retainGroupForm() {
+	self.t.Helper()
+	object, err := self.cluster.Get(self.ctx, sidecar.GkmGenerationPath(self.groupId, 1))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	raw, err := readAllLimited(object, self.settings.GenerationRecordMaxByteCount)
+	object.Body.Close()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	ladder := sidecar.NewGkmMovedLadderFold(self.check.repoId)
+	if err := ladder.Add(raw); err != nil {
+		self.t.Fatal(err)
+	}
+	self.putGroupForm(ladder.Digest())
+}
+
+func (self *mergeArrivalFixture) sourceOnlyPush(refId sidecar.Id, baseVersion uint64, baseChain [sha256.Size]byte) *protocol.EvsMigrateRequest {
+	plan := self.kept()
+	plan.RefId = refId
+	plan.BaseVersion, plan.BaseChain = baseVersion, baseChain
+	plan.Auth = &bridge.AuthPin{Version: 123, Chain: bytes.Repeat([]byte{7}, sha256.Size)}
+	plan.SignerSidecarId = testId("device only the source log admits")
+	self.create(plan, fmt.Sprintf("path-%d", baseVersion))
+	body := self.signedBody(plan, self.check.signingKey, plan.SignerSidecarId)
+	return &protocol.EvsMigrateRequest{Statement: body.GetStatement(), Payload: body.GetPayload()}
+}
+
+func (self *mergeArrivalFixture) take(body *protocol.EvsMigrateRequest) *httptest.ResponseRecorder {
+	return self.call(self.token, http.MethodPost, "/migrate?migration="+sidecar.EvsKeyId(self.migrationId), body)
+}
+
+func (self *mergeArrivalFixture) activate() *httptest.ResponseRecorder {
+	return self.call(self.token, http.MethodPost, self.activationPath(self.activationDigest()), nil)
+}
+
+// Whole arrivals use the whole-continuation activation policy.
+func (self *mergeArrivalFixture) activateWhole() *httptest.ResponseRecorder {
+	return self.call(self.token, http.MethodPost, "/activate", nil)
+}
+
+// The test's expected cut-over covers the known committed ref and the signed fixture form.
+func (self *mergeArrivalFixture) activationDigest() [sha256.Size]byte {
+	self.t.Helper()
+	repoId, refId := self.check.repoId, self.check.refId
+	refs := sidecar.NewEvsMigrationRefsFold(repoId)
+	if head := self.head(); head.Version() != 0 {
+		refs.Add(refId, head.Version(), [sha256.Size]byte(head.Head.GetChain()))
+	}
+	_, form, err := evsNewestGroupForm(self.ctx, self.cluster, repoId,
+		self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return sidecar.EvsMergeActivationDigest(repoId, self.migrationId, self.genesis, refs.Digest(), sha256.Sum256(form))
+}
+
+// The exact migration activation or receipt check.
+func (self *mergeArrivalFixture) activationPath(digest [sha256.Size]byte) string {
+	return "/activate/migration?migration=" + sidecar.EvsKeyId(self.migrationId) + "&expect=" + hex.EncodeToString(digest[:])
+}
+
+func (self *mergeArrivalFixture) fileBoundary(sourceGenesis []byte) []byte {
+	self.t.Helper()
+	head := self.head()
+	signed, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(self.check.otherKey, self.adminId)), &sidecar.EvsMovedArgs{
+		RepoId: self.check.repoId, RefId: self.check.refId, Version: head.Version(), Chain: [sha256.Size]byte(head.Head.GetChain()),
+		MigrationId: self.migrationId, SourceGenesisSha256: sourceGenesis, Auth: self.check.auth.Pin(),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return signed
+}
+
+func TestMigrateMergeTakesSourceOnlyHistoryAndRequiresItsBoundary(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	body := world.sourceOnlyPush(world.check.refId, 0, sidecar.EvsChainStart(world.check.repoId, world.check.refId))
+	requireRefusal(t, world.call(world.token, http.MethodPost, "/migrate", body), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	world.requireCommitted(world.take(body), 1)
+	if head := world.head(); head.Head.GetAuth() != nil {
+		t.Fatal("the destination inherited the source's authorization fence")
+	}
+	requireRefusal(t, world.call(world.token, http.MethodGet, "/refs", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	requireRefusal(t, world.call(world.token, http.MethodPost, "/activate", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatalf("incomplete activation stopped replay from %s", state)
+	}
+	wrongGenesis := sha256.Sum256([]byte("another source"))
+	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(wrongGenesis[:])}), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	boundary := world.fileBoundary(world.genesis[:])
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: boundary}), 1)
+	world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	for range 2 {
+		if recorder := world.activate(); recorder.Code != http.StatusOK {
+			t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+		}
+	}
+	repo := world.repoObject()
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || len(repo.GetMigrationSourceGenesis()) != 0 || repo.GetMovedGkmFloor() != 1 {
+		t.Fatalf("activation left %v", repo)
+	}
+	read := world.read(world.token, &protocol.EvsReadRequest{RefId: world.check.refId.Bytes(), Fresh: true})
+	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), boundary) {
+		t.Fatal("the active ref did not serve the signed boundary")
+	}
+	world.clock.Advance(2 * world.settings.PushFenceMargin)
+	next := world.plan()
+	world.create(next, "another")
+	requireRefusal(t, world.push(next), http.StatusPreconditionFailed, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)
+}
+
+func TestMigrateActivationDoesNotAcknowledgeASmallerCopyOfTheSameArrival(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	fullPath := world.activationPath(world.activationDigest())
+	if err := world.cluster.Delete(world.ctx, HeadKey(repoId, refId)); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, world.call(world.token, http.MethodPost, fullPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatalf("a missing ref moved the arrival to %s", state)
+	}
+	if err := world.cluster.Delete(world.ctx, ReseedKey(repoId, refId)); err != nil {
+		t.Fatal(err)
+	}
+	emptyPath := world.activationPath(world.activationDigest())
+	if response := world.call(world.token, http.MethodPost, emptyPath, nil); response.Code != http.StatusOK {
+		t.Fatalf("activation of an explicitly empty inventory: %d", response.Code)
+	}
+	requireRefusal(t, world.call(world.token, http.MethodPost, fullPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	requireRefusal(t, world.call(world.token, http.MethodGet, fullPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	if response := world.call(world.token, http.MethodGet, emptyPath, nil); response.Code != http.StatusOK {
+		t.Fatalf("the active receipt for the exact empty move: %d", response.Code)
+	}
+	reader := world.pushFixture.token(world.adminId, "r")
+	requireRefusal(t, world.call(reader, http.MethodGet, emptyPath, nil), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	wrongMove := strings.Replace(emptyPath, sidecar.EvsKeyId(world.migrationId), sidecar.EvsKeyId(testId("another move")), 1)
+	requireRefusal(t, world.call(world.token, http.MethodGet, wrongMove, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+}
+
+func TestMigrateActivationRechecksTheProofWhileTheDestinationIsActive(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	path := world.activationPath(world.activationDigest())
+	if response := world.call(world.token, http.MethodPost, path, nil); response.Code != http.StatusOK {
+		t.Fatalf("activate the correct copy: %d %s", response.Code, refusalOf(t, response).GetCode())
+	}
+	receipt := world.repoObject().GetMigrationActivationReceipt()
+	reader := world.pushFixture.token(world.adminId, "r")
+	response := world.call(reader, http.MethodGet, "", nil)
+	info := &protocol.EvsRepoObject{}
+	if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), info) != nil || len(info.GetMigrationActivationReceipt()) != 0 {
+		t.Fatalf("the ordinary repo read exposed the receipt: %d %v", response.Code, info)
+	}
+	missing := []struct {
+		name string
+		key  string
+	}{
+		{name: "head", key: HeadKey(repoId, refId)},
+		{name: "witness", key: ReseedKey(repoId, refId)},
+		{name: "form", key: evsGkmFormPrefix(repoId) + keyNumber(1)},
+		{name: "ladder", key: sidecar.GkmGenerationPath(world.groupId, 1)},
+	}
+	for _, item := range missing {
+		t.Run(item.name, func(t *testing.T) {
+			object, err := world.cluster.Get(world.ctx, item.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := readAllLimited(object, max(EvsHeadMaxByteCount, world.settings.GenerationRecordMaxByteCount))
+			object.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := world.cluster.Delete(world.ctx, item.key); err != nil {
+				t.Fatal(err)
+			}
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				requireRefusal(t, world.call(world.token, method, path, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+			}
+			if repo := world.repoObject(); repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || !bytes.Equal(repo.GetMigrationActivationReceipt(), receipt) {
+				t.Fatalf("receipt failure changed the active repo: %v", repo)
+			}
+			if _, err := world.cluster.PutIfNoneMatch(world.ctx, item.key, raw, &sidecar.BlobPutOptions{Metadata: object.Metadata}); err != nil {
+				t.Fatal(err)
+			}
+			if reply := world.call(world.token, http.MethodGet, path, nil); reply.Code != http.StatusOK {
+				t.Fatalf("checking the restored proof: %d %s", reply.Code, refusalOf(t, reply).GetCode())
+			}
+		})
+	}
+}
+
+func TestMigrateMergeRejectsACarriedLadderWithDifferentBytes(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	key := sidecar.GkmGenerationPath(world.groupId, 1)
+	info, err := world.cluster.Head(world.ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.cluster.PutIfMatch(world.ctx, key, info.Etag, []byte("different GenRotate"), nil); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+	if world.repoObject().GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		t.Fatal("the mismatched ladder reached activation")
+	}
+}
+
+func TestMigrateMergeRefreshesPrunedWitnessWhileHidden(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	original := world.fileBoundary(world.genesis[:])
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: original}), 1)
+	current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	world.retainGroupForm()
+	world.check.authLog.Retain(current.Pin().GetVersion())
+	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: original}), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	replacement := world.fileBoundary(world.genesis[:])
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: replacement}), 1)
+	if recorder := world.activate(); recorder.Code != http.StatusOK {
+		t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}),
+		http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+	read := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
+	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), replacement) {
+		t.Fatal("the active ref did not serve the refreshed witness")
+	}
+}
+
+func TestMigrateMergePlacementBindsTheSourceGenesis(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin := testId("cross-log repo"), testId("cross-log admin")
+	fixture.projectRepo(repoId, admin)
+	migrationId := testId("cross-log move")
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "?migration=merge-" + sidecar.EvsKeyId(migrationId)
+	token := fixture.token(admin, repoScope(repoId, "admin"))
+	requireRefusal(t, fixture.serve(http.MethodPut, path, token, nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	genesis := sha256.Sum256([]byte("cross-log source"))
+	for range 2 {
+		if recorder := fixture.serve(http.MethodPut, path+"&source_genesis="+hex.EncodeToString(genesis[:]), token, nil); recorder.Code != http.StatusOK {
+			t.Fatalf("place: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+		}
+	}
+	obj := fixture.repoObject(repoId)
+	if obj.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING || !bytes.Equal(obj.GetMigrationSourceGenesis(), genesis[:]) {
+		t.Fatalf("placed %v", obj)
+	}
+	genesis[0] += 1
+	requireRefusal(t, fixture.serve(http.MethodPut, path+"&source_genesis="+hex.EncodeToString(genesis[:]), token, nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), token, nil),
+		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+}

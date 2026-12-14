@@ -41,7 +41,7 @@ import (
 )
 
 // How long one order may take against Pebble before the test fails.
-const testAcmeTimeout = 2 * time.Minute
+var testAcmeTimeout = sidecartest.Scaled(2 * time.Minute)
 
 // An account file for ca with a new P-256 key, and EAB when keyId is given.
 func testAccountFile(t *testing.T, ca certsservice.CertsCa, keyCreateTime time.Time, eabKeyId string, eabMacKey string) []byte {
@@ -56,10 +56,10 @@ func testAccountFile(t *testing.T, ca certsservice.CertsCa, keyCreateTime time.T
 	return []byte(file)
 }
 
-// A new P-256 key as PKCS #8 PEM.
+// A new P-384 key as PKCS #8 PEM.
 func testAccountKeyPem(t *testing.T) string {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

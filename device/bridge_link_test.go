@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -47,7 +48,8 @@ func linkTestTarget(seed byte) device.BridgeLinkTarget {
 		ClientId:  sidecartest.BridgeFixtureClientId(seed),
 		SidecarId: connect.Id(sidecartest.BridgeFixtureSidecarId(seed)),
 	}
-	copy(target.IdentityPublicKey[:], sidecartest.BridgeFixtureIdentityKey(seed).Public().(ed25519.PublicKey))
+	// the rules pin the identity key by its hash (D-TEAM-44)
+	copy(target.IdentityKeySha256[:], sidecartest.SigningKeyHashOf(sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey()))
 	return target
 }
 
@@ -62,7 +64,7 @@ func linkTestSignedBinding(t testing.TB, networkId []byte, seed byte, identityKe
 		ClientId:          clientId[:],
 		Generation:        1,
 		ClientPublicKey:   clientKey.Public().(ed25519.PublicKey),
-		IdentityPublicKey: sidecartest.BridgeFixtureIdentityKey(seed).Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(seed)).PublicKey(),
 		IssuedAtMs:        linkTestTimeMs,
 	}
 	if edit != nil {
@@ -76,8 +78,7 @@ func linkTestSignedBinding(t testing.TB, networkId []byte, seed byte, identityKe
 		Body: bodyBytes,
 		ClientSignature: ed25519.Sign(clientKey,
 			bridge.SignedBytes("binding-client", bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes)),
-		IdentitySignature: ed25519.Sign(identityKey,
-			bridge.SignedBytes("binding-identity", bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes)),
+		IdentitySignature: sidecartest.SigningKeyOf(identityKey).Sign("binding-identity", bridge.SignedType_SIGNED_SIDECAR_BINDING, bodyBytes),
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil {
@@ -198,7 +199,7 @@ func (self *linkTest) signedDelegations() []*bridge.WindowDelegation {
 // Waits until done says so, checking again after each pass of the manager and each build's end.
 func (self *linkTest) await(what string, done func() bool) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	for !done() {
 		select {
@@ -227,7 +228,7 @@ type linkTestHeldClock struct {
 	holds []*linkTestHold
 }
 
-// One hold of an arm: held closes once run waits at it, and released lets it arm its timer.
+// One clock hold. The call signals held and waits for released. The at field selects a timer arm.
 type linkTestHold struct {
 	at       time.Time
 	held     chan struct{}
@@ -301,7 +302,7 @@ func (self *linkTestHeldClock) AfterFuncAt(at time.Time, function func()) (stop 
 // Waits until run is held at the hold's arm; the context is the guard that fails a test it never reaches.
 func (self *linkTest) awaitHeld(hold *linkTestHold) {
 	self.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
 	defer cancel()
 	select {
 	case <-hold.held:
@@ -355,7 +356,7 @@ func (self *linkTest) awaitDown() device.BridgeLinkId {
 	select {
 	case link := <-self.downs:
 		return link
-	case <-time.After(time.Minute):
+	case <-time.After(sidecartest.Scaled(time.Minute)):
 		self.t.Fatal("no link was reported down")
 		return 0
 	}
@@ -437,7 +438,7 @@ func TestBridgeLinkRefusesATargetWhoseBindingDoesNotVerify(t *testing.T) {
 		}},
 		{name: "a substituted identity key", binding: func(t *testing.T) []byte {
 			return linkTestSignedBinding(t, linkTestNetworkId, 4, otherIdentityKey, func(body *bridge.SidecarIdentityBinding) {
-				body.IdentityPublicKey = otherIdentityKey.Public().(ed25519.PublicKey)
+				body.IdentityPublicKey = sidecartest.SigningKeyOf(otherIdentityKey).PublicKey()
 			})
 		}},
 		{name: "an identity signature by another key", binding: func(t *testing.T) []byte {
@@ -520,6 +521,88 @@ func TestBridgeLinkSignErrorFailsClosed(t *testing.T) {
 	if count := test.host.BuildCount(linkTestTarget(4).ClientId); count != 1 {
 		t.Fatalf("%d links built once the role signed", count)
 	}
+}
+
+// A fake clock that can hold its next reading while later reads proceed.
+type linkTestReadClock struct {
+	*sidecartest.FakeClock
+	holds chan *linkTestHold
+}
+
+// Waits if the test armed this reading.
+func (self *linkTestReadClock) Now() time.Time {
+	select {
+	case hold := <-self.holds:
+		close(hold.held)
+		<-hold.released
+	default:
+	}
+	return self.FakeClock.Now()
+}
+
+// A packet can queue a second build while the first failure is reading the clock. The queued build waits for the
+// failure's full retry interval even when run handles the packet's wake before the deadline is published.
+func TestBridgeLinkWaitsForRetryAfterAFailedBuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		downTimeout := 45 * time.Second
+		clock := &linkTestReadClock{
+			FakeClock: sidecartest.NewFakeClock(time.UnixMilli(linkTestTimeMs)),
+			holds:     make(chan *linkTestHold, 1),
+		}
+		signHold := &linkTestHold{held: make(chan struct{}), released: make(chan struct{})}
+		retryHold := &linkTestHold{held: make(chan struct{}), released: make(chan struct{})}
+		test := newClockSelectLinkTest(t, t.Context(), clock, downTimeout, func() {
+			close(signHold.held)
+			<-signHold.released
+		})
+		t.Cleanup(test.manager.Close)
+		t.Cleanup(signHold.release)
+		t.Cleanup(retryHold.release)
+
+		link := test.link(4)
+		test.manager.RouteForTest(link)
+		synctest.Wait()
+		select {
+		case <-signHold.held:
+		default:
+			t.Fatal("the first build did not reach its signer")
+		}
+
+		// The manager is waiting for a wake. The failed build makes the next clock read.
+		clock.holds <- retryHold
+		signHold.release()
+		synctest.Wait()
+		select {
+		case <-retryHold.held:
+		default:
+			t.Fatal("the failed build did not read the clock for its retry deadline")
+		}
+
+		if _, route := test.manager.RouteForTest(link); route != "wait" {
+			t.Fatalf("a packet routes %s while the failed build is setting its deadline", route)
+		}
+		synctest.Wait()
+		if builds := test.host.Builds(); len(builds) != 1 || builds[0].Err == nil {
+			t.Fatalf("builds before the retry deadline is published: %+v, want one failed build", builds)
+		}
+
+		retryHold.release()
+		synctest.Wait()
+		clock.Advance(downTimeout - time.Nanosecond)
+		synctest.Wait()
+		if _, route := test.manager.RouteForTest(link); route != "reject" {
+			t.Fatalf("a packet routes %s just before the retry deadline", route)
+		}
+		if builds := test.host.Builds(); len(builds) != 1 {
+			t.Fatalf("%d builds before the retry deadline, want 1", len(builds))
+		}
+
+		clock.Advance(time.Nanosecond)
+		synctest.Wait()
+		if builds := test.host.Builds(); len(builds) != 2 || builds[1].Link == nil {
+			t.Fatalf("builds at the retry deadline: %+v, want one failed build and one successful retry", builds)
+		}
+	})
 }
 
 // A link that carried nothing for 600 s closes, one that carried a packet since stays open until 600 s after it, and
@@ -820,9 +903,10 @@ func TestBridgeLinkToAnAppHostHoldsThePinnedClientKey(t *testing.T) {
 	if down := substituted.awaitDown(); down != substitutedLink {
 		t.Fatalf("link %d down, want %d", down, substitutedLink)
 	}
-	// the identity key in the client key's place
-	if allowed, _ := substituted.manager.DestinationAllowedForTest(substitutedLink, target.ClientId, target.IdentityPublicKey[:]); allowed {
-		t.Fatal("the identity key as the host client's was allowed")
+	// the identity key's Ed25519 half in the client key's place
+	identityKey := sidecartest.SigningKeyOf(sidecartest.BridgeFixtureIdentityKey(4)).PublicKey()
+	if allowed, _ := substituted.manager.DestinationAllowedForTest(substitutedLink, target.ClientId, identityKey[:ed25519.PublicKeySize]); allowed {
+		t.Fatal("the identity key's Ed25519 half as the host client's was allowed")
 	}
 }
 

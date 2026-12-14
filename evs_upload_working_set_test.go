@@ -47,6 +47,11 @@ type evsWriteWorkingSetBackend struct {
 	SidecarStoreBackend
 }
 
+// Passes the bounded directory count to the same OS backend as a migration on disk.
+func (self evsWriteWorkingSetBackend) CountFlatFiles(ctx context.Context, directory string, pageCount int) (int, error) {
+	return self.SidecarStoreBackend.(sidecarFlatFileCounter).CountFlatFiles(ctx, directory, pageCount)
+}
+
 // A temp file whose Sync does nothing.
 func (self evsWriteWorkingSetBackend) CreateTemp() (SidecarStoreBackendFile, error) {
 	file, err := self.SidecarStoreBackend.CreateTemp()
@@ -340,9 +345,6 @@ func evsWriteWorkingSetSegmentIds(t *testing.T, writer *evsTestWriter, path stri
 // one record just under 8 MiB, in one segment, where reading the record or the segment whole would show twice over;
 // and 4 MiB chunks past 40 MiB, a segment each, where four uploads held whole would show eight times over.
 func TestEvsWriteWorkingSetStaysUnder4MiB(t *testing.T) {
-	if evsHeapProbeInChild(t) {
-		return
-	}
 	// the largest file that is still one checkpoint beside its segment's header and key block
 	recordByteCount := int64(EvsChunkThresholdByteCount)
 	for EvsChunked(uint64(recordByteCount)) {
@@ -356,37 +358,42 @@ func TestEvsWriteWorkingSetStaysUnder4MiB(t *testing.T) {
 		{name: "one record just under 8 MiB", path: "record.bin", size: recordByteCount},
 		{name: "chunks past 40 MiB", path: "chunks.bin", size: 48*1024*1024 + 4321},
 	}
+	names := []string{}
 	for _, file := range files {
-		t.Run(file.name, func(t *testing.T) {
-			writer, evs, _ := newEvsWriteWorkingSetWriter(t)
-			content := newEvsWriteWorkingSetContent(file.name, file.size)
-			result, growth, took := evsWriteWorkingSetWrite(t, writer, file.path, content)
-			if result.Version != 1 {
-				t.Errorf("committed at %d", result.Version)
-			}
-			// every segment the entry names went up once, its bytes its id (the stand-in's check)
-			segmentIds := evsWriteWorkingSetSegmentIds(t, writer, file.path)
-			puts, maxInFlight := evs.taken()
-			if len(puts) != len(segmentIds) {
-				t.Errorf("%d PUTs for %d segments", len(puts), len(segmentIds))
-			}
-			uploaded := int64(0)
-			for _, segmentId := range segmentIds {
-				if segmentPuts := evs.putsOf(segmentId); len(segmentPuts) != 1 || segmentPuts[0].status != http.StatusOK {
-					t.Errorf("segment %s: %d PUTs", segmentId[:8], len(segmentPuts))
-				} else {
-					uploaded += segmentPuts[0].byteCount
-				}
-			}
-			if concurrency := writer.test.client.settings.UploadConcurrency; concurrency < maxInFlight {
-				t.Errorf("%d uploads at once, past %d", maxInFlight, concurrency)
-			}
-			t.Logf("%d bytes in %d segments of %d bytes, at most %d uploads at once: the heap grew %d bytes at most, in %v",
-				file.size, len(segmentIds), uploaded, maxInFlight, growth, took)
-			if evsTestWorkingSetByteCount <= growth {
-				t.Errorf("writing %d bytes grew the heap %d bytes", file.size, growth)
-			}
-		})
+		names = append(names, file.name)
+	}
+	name, ran := evsHeapProbeCaseInChild(t, names)
+	if ran {
+		return
+	}
+	file := files[slices.Index(names, name)]
+	writer, evs, _ := newEvsWriteWorkingSetWriter(t)
+	content := newEvsWriteWorkingSetContent(file.name, file.size)
+	result, growth, took := evsWriteWorkingSetWrite(t, writer, file.path, content)
+	if result.Version != 1 {
+		t.Errorf("committed at %d", result.Version)
+	}
+	// every segment the entry names went up once, its bytes its id (the stand-in's check)
+	segmentIds := evsWriteWorkingSetSegmentIds(t, writer, file.path)
+	puts, maxInFlight := evs.taken()
+	if len(puts) != len(segmentIds) {
+		t.Errorf("%d PUTs for %d segments", len(puts), len(segmentIds))
+	}
+	uploaded := int64(0)
+	for _, segmentId := range segmentIds {
+		if segmentPuts := evs.putsOf(segmentId); len(segmentPuts) != 1 || segmentPuts[0].status != http.StatusOK {
+			t.Errorf("segment %s: %d PUTs", segmentId[:8], len(segmentPuts))
+		} else {
+			uploaded += segmentPuts[0].byteCount
+		}
+	}
+	if concurrency := writer.test.client.settings.UploadConcurrency; concurrency < maxInFlight {
+		t.Errorf("%d uploads at once, past %d", maxInFlight, concurrency)
+	}
+	t.Logf("%d bytes in %d segments of %d bytes, at most %d uploads at once: the heap grew %d bytes at most, in %v",
+		file.size, len(segmentIds), uploaded, maxInFlight, growth, took)
+	if evsTestWorkingSetByteCount <= growth {
+		t.Errorf("writing %d bytes grew the heap %d bytes", file.size, growth)
 	}
 }
 
@@ -485,30 +492,28 @@ func TestEvsSegmentUploadEndsOnALocalReadFailure(t *testing.T) {
 			if socket {
 				name = c.name + " over a socket"
 			}
-			t.Run(name, func(t *testing.T) {
-				writer, evs, store := newEvsWriteWorkingSetWriter(t)
-				var server *httptest.Server
-				if socket {
-					server = evs.overSocket(t, writer)
-				}
-				segmentId, err := c.upload(t, writer, store)
-				if server != nil {
-					// the handler of a request cut short finishes on its own
-					server.Close()
-				}
-				if !errors.Is(err, errEvsRawBodyUnread) || (c.want != nil && !errors.Is(err, c.want)) || !strings.Contains(fmt.Sprint(err), c.words) {
-					t.Errorf("the upload ended %v", err)
-				}
-				if _, ok := EvsErrorOf(err); ok {
-					t.Errorf("a local failure read as evs's answer: %v", err)
-				}
-				if puts := evs.putsOf(segmentId); len(puts) != 1 || puts[0].status == http.StatusOK {
-					t.Errorf("%d PUTs", len(puts))
-				}
-				if waits := writer.test.clock.waited(); len(waits) != 0 {
-					t.Errorf("waits %v", waits)
-				}
-			})
+			writer, evs, store := newEvsWriteWorkingSetWriter(t)
+			var server *httptest.Server
+			if socket {
+				server = evs.overSocket(t, writer)
+			}
+			segmentId, err := c.upload(t, writer, store)
+			if server != nil {
+				// the handler of a request cut short finishes on its own
+				server.Close()
+			}
+			if !errors.Is(err, errEvsRawBodyUnread) || (c.want != nil && !errors.Is(err, c.want)) || !strings.Contains(fmt.Sprint(err), c.words) {
+				t.Errorf("%s: the upload ended %v", name, err)
+			}
+			if _, ok := EvsErrorOf(err); ok {
+				t.Errorf("%s: a local failure read as evs's answer: %v", name, err)
+			}
+			if puts := evs.putsOf(segmentId); len(puts) != 1 || puts[0].status == http.StatusOK {
+				t.Errorf("%s: %d PUTs", name, len(puts))
+			}
+			if waits := writer.test.clock.waited(); len(waits) != 0 {
+				t.Errorf("%s: waits %v", name, waits)
+			}
 		}
 	}
 }

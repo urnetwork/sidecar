@@ -91,6 +91,23 @@ type CalendarSettings struct {
 	// A kind-25 receipt still sending is settled by a read no sooner than 20 s after it was sent (§23.9), so a write in
 	// flight is not read as lost.
 	SendingReceiptReadAfter time.Duration
+	// How many lost answers one write call waits out and settles by a read before it answers: 1, a reading, so a call
+	// waits at most once; past it the event answers uncertain and a later call, a restart or the person settles it.
+	SendingSettleMaxCount int
+	// How long an approver's device reads one message a kind-25 event cites for its card: 5 s, a reading, past any read
+	// of a message the device holds; past it the card says the message was not read.
+	ApprovalSourceReadTimeout time.Duration
+	// The transport's own bounds (MAILCAL-M13-03), each a reading §23.7 leaves open. The redirects one request follows,
+	// each checked again against the registrable domain the person gave: 5, as fetch's FetchRedirectMaxCount; past them
+	// the call answers unreachable. Negative follows none.
+	RedirectMaxCount int
+	// The collections a home set's listing reads at save: 64, past any person's calendars; the rest are left out.
+	HomeCollectionMaxCount int
+	// The addresses a principal's calendar-user-address-set is read for: 16, past any account's aliases.
+	AddressSetMaxCount int
+	// The ics files a device keeps in memory at once, each for IcsCacheDuration: 8, one per link a member keeps; the
+	// oldest goes first.
+	IcsCacheMaxCount int
 
 	// The iCalendar parser's caps (§23.7, MAILCAL-M13-02), which every caller passes from here. A recurring series
 	// expands to at most 10,000 instances (§23.7: rrule-go "run under a cap of 10,000 instances a series").
@@ -133,6 +150,11 @@ type CalendarSettings struct {
 	MailSummaryMaxCountLow         int
 	MailSummaryMaxCountHigh        int
 	MailRunReadMaxCount            int
+	// The runs whose mail reads the Harness keeps (MAILCAL-M13-08), for the caps above and calendar_add's sources: 1,024,
+	// a reading; the oldest run's are dropped first, its sources then refused. And the messages kept of one run, which an
+	// MCP session's listings add to without the caps above: 4,096, a reading; the oldest are dropped first, likewise.
+	MailRunStateMaxCount   int
+	MailRunMessageMaxCount int
 
 	// The one exit a link's calls leave by (§23.7, as a connection's), from its one default.
 	Egress *ServiceEgressSettings
@@ -175,6 +197,14 @@ func DefaultCalendarSettings() *CalendarSettings {
 		AgentWriteMaxCount:      60,
 		AgentWriteWindow:        time.Hour,
 		SendingReceiptReadAfter: 20 * time.Second,
+		SendingSettleMaxCount:   1,
+
+		ApprovalSourceReadTimeout: 5 * time.Second,
+
+		RedirectMaxCount:       5,
+		HomeCollectionMaxCount: 64,
+		AddressSetMaxCount:     16,
+		IcsCacheMaxCount:       8,
 
 		SeriesInstanceMaxCount:    10000,
 		IcsComponentMaxDepth:      3,
@@ -195,6 +225,8 @@ func DefaultCalendarSettings() *CalendarSettings {
 		MailSummaryMaxCountLow:         10,
 		MailSummaryMaxCountHigh:        200,
 		MailRunReadMaxCount:            200,
+		MailRunStateMaxCount:           1024,
+		MailRunMessageMaxCount:         4096,
 
 		Egress: DefaultServiceEgressSettings(),
 	}

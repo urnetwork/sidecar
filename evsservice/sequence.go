@@ -12,6 +12,11 @@
 // master's clock, above every earlier value while that clock trails the old one's by less than the lost family's
 // age less 1 µs per 1,000 raises, which clients see as a gap and resync; a crash before the raise leaves that commit
 // to the hourly resync. A failure is a gap, never an alarm.
+//
+// On a Community holder's store the same script runs on the root's StorageMemory, which wraps it by its Name
+// (sidecar.EvsPushSequenceRaiseScriptName) to seed from its durable ceiling as well as its clock and to keep every
+// value below that ceiling, so a restart, even with its clock set back, never repeats a value (§11.10's closing
+// paragraph).
 
 package evsservice
 
@@ -24,9 +29,6 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// §11.10's sequence row: the key lives 30 d past its last raise.
-const evsPushSequenceTtl = 30 * 24 * time.Hour
-
 // The family's hash tag prefix.
 const pushSequenceKeyPrefix = "{evsq_"
 
@@ -37,7 +39,7 @@ func PushSequenceKey(repoId sidecar.Id) string {
 
 // Raises the sequence. KEYS[1] the repo's key; ARGV[1] the ttl in ms. Replies with the new value as a bulk string.
 var PushSequenceRaiseScript = &sidecar.RedisScript{
-	Name: "evs_push_sequence_raise",
+	Name: sidecar.EvsPushSequenceRaiseScriptName,
 	Source: `
 if redis.call('EXISTS', KEYS[1]) == 0 then
   local now = redis.call('TIME')
@@ -49,13 +51,17 @@ return redis.call('GET', KEYS[1])
 `,
 }
 
-// The repo's sequence raised once: its new value.
-func RaisePushSequence(ctx context.Context, redis sidecar.Redis, repoId sidecar.Id) (uint64, error) {
+// The repo's sequence raised once, the key living ttl past it (EvsHintSettings.PushSequenceTtl): its new value.
+func RaisePushSequence(ctx context.Context, redis sidecar.Redis, repoId sidecar.Id, ttl time.Duration) (uint64, error) {
 	if redis == nil {
 		return 0, fmt.Errorf("no redis for the push sequence")
 	}
+	if ttl.Milliseconds() <= 0 {
+		// PEXPIRE of zero would delete the value the raise just wrote
+		return 0, fmt.Errorf("a push sequence ttl of %s", ttl)
+	}
 	reply, err := redis.RunScript(ctx, PushSequenceRaiseScript, []string{PushSequenceKey(repoId)},
-		[]string{strconv.FormatInt(evsPushSequenceTtl.Milliseconds(), 10)})
+		[]string{strconv.FormatInt(ttl.Milliseconds(), 10)})
 	if err != nil {
 		return 0, err
 	}

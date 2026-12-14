@@ -65,6 +65,8 @@ type HarnessAgentRegistration struct {
 	Parent *Id
 	// Set by the Agents skill after it holds the signed registration.
 	billingAgentId *Id
+	// The status card authenticated by the native registration, when present.
+	statusCardId Id
 }
 
 // One node the loop journals (§24.4, §24.5): an entry of the run's session tree, which CTXH's journal records as a
@@ -87,6 +89,16 @@ type HarnessJournalNode struct {
 	// The signed representation of a reopened packed work entry, whose part
 	// references must survive its now-decoded live Pi entry.
 	recordedWork *SessionJournaled
+	// The verified record identity when this node is read back for a reopen.
+	recorded *sessionRecordedNode
+	// The original verified archive form, including references of restored parts.
+	archived *SessionJournaled
+	// The reader could not establish native Harness authorship for the node.
+	// Tool-payload trust and a run's taint are independent of this decision.
+	untrustedAccounting bool
+	// The verified run writer's sequence. Vault delivery can arrive in a
+	// different order. Meter restore uses this order independently of context.
+	recordSequence uint64
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
@@ -189,6 +201,8 @@ type HarnessArgs struct {
 	// Nil takes DefaultHarnessSettings.
 	Settings *HarnessSettings
 	Log      Logger
+	// The skill's reminder settings. Nil takes DefaultSkillSettings.
+	SkillSettings *SkillSettings
 	// The loop's clock, its retries' and held retries' waits among them; nil for real time.
 	Clock Clock
 	// Required: the router every call goes through.
@@ -243,6 +257,7 @@ type HarnessArgs struct {
 type harnessSubscriber struct {
 	queue    chan *HarnessEvent
 	done     chan struct{}
+	graceful chan struct{}
 	listener func(event *HarnessEvent)
 	stopOnce sync.Once
 }
@@ -252,19 +267,49 @@ func newHarnessSubscriber(settings *HarnessSettings, listener func(event *Harnes
 	subscriber := &harnessSubscriber{
 		queue:    make(chan *HarnessEvent, max(1, settings.EventSubscriberBufferCount)),
 		done:     make(chan struct{}),
+		graceful: make(chan struct{}),
 		listener: listener,
 	}
 	go subscriber.run()
 	return subscriber
 }
 
-// Delivers each queued event until stopped.
+// Delivers queued events in order. Graceful close retains queued final work;
+// unsubscribe or overflow stops without draining.
 func (self *harnessSubscriber) run() {
 	for {
+		select {
+		case <-self.done:
+			return
+		default:
+		}
 		select {
 		case event := <-self.queue:
 			self.listener(event)
 		case <-self.done:
+			return
+		case <-self.graceful:
+			self.drainWork()
+			return
+		}
+	}
+}
+
+// Keeps the remaining work updates at a graceful close. The producer and
+// other subscribers never wait for a blocked callback.
+func (self *harnessSubscriber) drainWork() {
+	for {
+		select {
+		case <-self.done:
+			return
+		default:
+		}
+		select {
+		case event := <-self.queue:
+			if event.Type == HarnessEventWorkUpdate {
+				self.listener(event)
+			}
+		default:
 			return
 		}
 	}
@@ -320,9 +365,16 @@ func (self *harnessSubscribers) add(listener func(event *HarnessEvent)) func() {
 	}
 }
 
+// Whether this set currently contains a live view.
+func (self *harnessSubscribers) hasListeners() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.idSubs) != 0
+}
+
 // Hands event to each subscriber without waiting: a full queue drops a message_update, and a subscriber whose queue is
-// full for anything else is dropped.
-func (self *harnessSubscribers) deliver(event *HarnessEvent) {
+// full for anything else is dropped. A native Calendar notice gives each view its own value.
+func (self *harnessSubscribers) deliver(event *HarnessEvent, calendarNotice bool) {
 	subscribers := func() map[int]*harnessSubscriber {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -333,7 +385,11 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent) {
 		return copied
 	}()
 	for id, subscriber := range subscribers {
-		if subscriber.offer(event) || event.Type == HarnessEventMessageUpdate {
+		shown := event
+		if calendarNotice {
+			shown = event.Clone()
+		}
+		if subscriber.offer(shown) || event.Type == HarnessEventMessageUpdate {
 			continue
 		}
 		func() {
@@ -348,20 +404,21 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent) {
 	}
 }
 
-// Stops every subscriber.
+// Closes each subscribed view after its queued work updates.
 func (self *harnessSubscribers) close() {
 	self.stateLock.Lock()
 	subscribers := self.idSubs
 	self.idSubs = map[int]*harnessSubscriber{}
 	self.stateLock.Unlock()
 	for _, subscriber := range subscribers {
-		subscriber.stop()
+		close(subscriber.graceful)
 	}
 }
 
 // One sidecar host's Harness.
 type Harness struct {
 	settings        *HarnessSettings
+	skillSettings   *SkillSettings
 	log             Logger
 	clock           Clock
 	router          InferRouter
@@ -393,6 +450,8 @@ type Harness struct {
 	view atomic.Pointer[harnessViewLog]
 	// held across one emission: never stateLock
 	emitLock sync.Mutex
+	// Serializes opening a registered run and appending its initial salt when needed.
+	reopenLock sync.Mutex
 	// §7.9's agents at work: a token for each running prompt, at most AgentConcurrentCount (harness_launch.go)
 	workSlots chan struct{}
 
@@ -415,6 +474,10 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	if settings == nil {
 		settings = DefaultHarnessSettings()
 	}
+	skillSettings := args.SkillSettings
+	if skillSettings == nil {
+		skillSettings = DefaultSkillSettings()
+	}
 	log := args.Log
 	if log == nil {
 		log = NewNoopLogger()
@@ -429,6 +492,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	}
 	harness := &Harness{
 		settings:        settings,
+		skillSettings:   skillSettings,
 		log:             log,
 		clock:           clockOrReal(args.Clock),
 		router:          args.Router,
@@ -493,28 +557,45 @@ func (self *Harness) Tools() *HarnessToolRegistry {
 // Emits event as agentId's (HarnessEventSink): stamped with its agent and next seq, refused where its type is not
 // registered, and handed to the agent's subscribers and the Harness's.
 func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
-	return self.emit(agentId, event, false)
+	_, err := self.publishEvent(agentId, event, nil)
+	return err
 }
 
-// Local execution evidence is available to the observer for this emission.
-// The event kept by the sink and sent to views carries only its public fields.
-func (self *Harness) emit(agentId Id, event *HarnessEvent, localModelCall bool) error {
+// Returns the stamp assigned before any callback, or zero if the native Calendar source no longer stands.
+func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection, local ...bool) (uint64, error) {
+	localModelCall := len(local) != 0 && local[0]
 	if event != nil && event.localModelCall {
 		event = event.Clone()
 	}
-	// one emission at a time, so each agent's events reach every queue in their seq's order; nothing below blocks
+	// Give each queue the agent's events in stamp order, without waiting for its listeners.
 	self.emitLock.Lock()
 	defer self.emitLock.Unlock()
-	if err := self.stamper.stamp(agentId, event); err != nil {
-		return err
+	calendarNotice := calendar != nil
+	if !calendarNotice && event != nil && event.Type == harnessEventCalendarProposal {
+		return 0, fmt.Errorf("%w: Calendar notices follow a journaled proposal", ErrHarnessEventInvalid)
 	}
+	if calendarNotice {
+		core, err := calendar.host.CalendarTools()
+		if err != nil || core != calendar.core {
+			return 0, nil
+		}
+	}
+	if err := self.stamper.stamp(agentId, event); err != nil {
+		return 0, err
+	}
+	seq := event.Seq
 	if self.observer != nil {
 		observed := event
-		if localModelCall {
+		if calendarNotice || localModelCall && event.turnReceipt == nil {
 			observed = event.Clone()
+		}
+		if localModelCall {
 			observed.localModelCall = true
 		}
 		self.observer(agentId, observed)
+		if observed == event {
+			event.localModelCall = false
+		}
 	}
 	if view := self.view.Load(); view != nil {
 		view.add(agentId, event)
@@ -525,14 +606,14 @@ func (self *Harness) emit(agentId Id, event *HarnessEvent, localModelCall bool) 
 		return self.agents[agentId]
 	}()
 	if agent != nil {
-		agent.subscribers.deliver(event)
+		agent.subscribers.deliver(event, calendarNotice)
 		// a launched child's events reach its ancestors' subscribers too, nested under its agent_spawned (§7.9)
 		for ancestor := agent.parent; ancestor != nil; ancestor = ancestor.parent {
-			ancestor.subscribers.deliver(event)
+			ancestor.subscribers.deliver(event, calendarNotice)
 		}
 	}
-	self.subscribers.deliver(event)
-	return nil
+	self.subscribers.deliver(event, calendarNotice)
+	return seq, nil
 }
 
 var _ HarnessEventSink = (*Harness)(nil)
@@ -579,6 +660,7 @@ func (self *Harness) Close() {
 	self.unlistenSupport()
 	for _, agent := range agents {
 		agent.Close()
+		agent.waitWorkClosed()
 	}
 	self.subscribers.close()
 }

@@ -57,7 +57,7 @@ func testDirectoryReaderRun(t *testing.T, world *testRecordWorld, device *testRe
 			SidecarId:  device.sidecarId.Bytes(),
 			AgentId:    sidecar.NewId().Bytes(),
 			AgentLabel: "builder",
-			Harness:    "claude-code",
+			Harness:    "claude",
 		},
 		What:  &protocol.AnnounceWhat{Title: "Fix the deploy", RunId: sidecar.NewId().Bytes()},
 		Where: &protocol.AnnounceWhere{Project: "git.example/team/billing", Branch: "fix/deploy"},
@@ -120,7 +120,7 @@ func TestDirectoryReaderIgnoresEntriesPastTheirCaps(t *testing.T) {
 	reader := world.newReader(nil, nil)
 	read := reader.sync(t, world)
 	if len(read) != len(entries) {
-		t.Fatalf("%d entries read of %d", len(read), len(entries))
+		t.Fatalf("%d entries read of %d, alarms %v", len(read), len(entries), reader.reasons())
 	}
 	for index, entry := range read[:4] {
 		if !entry.BodyInvalid || entry.Body != nil || entry.State != sidecar.RecordEntryLive {

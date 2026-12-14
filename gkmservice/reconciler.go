@@ -70,7 +70,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -1393,7 +1392,8 @@ func (self *GkmReconciler) gateClosed(view sidecar.GkmAuthView, repoId sidecar.I
 	return errors.Is(err, sidecar.ErrGkmGateClosed), groupId, true
 }
 
-// The writers of the network's config repo, which a directory group's pending hint goes to (§10.9).
+// The writers of the network's config repo, which a directory or listeners group's pending hint goes to (§10.9;
+// DESIGN-COMPUTE §26.6).
 func gkmConfigWriters(state *GkmNetworkState) []sidecar.Id {
 	for _, repoId := range state.RepoIds {
 		if repo := state.View.Repo(repoId); repo != nil && repo.GetKind() == protocol.RepoKind_REPO_KIND_CONFIG {
@@ -1404,10 +1404,11 @@ func gkmConfigWriters(state *GkmNetworkState) []sidecar.Id {
 }
 
 // pending on the per-client gkm topic about a repo's group: to its writers, signerId first when it is one of them, or
-// in the directory group to signerId and the config writers (§10.6's pending changes, §10.9's directory row).
+// in the directory group and the listeners repo's to signerId and the config writers (§10.6's pending changes, §10.9's
+// directory row; DESIGN-COMPUTE §26.6).
 func (self *GkmReconciler) hintPending(state *GkmNetworkState, repoId sidecar.Id, groupId sidecar.Id, signerId *sidecar.Id, configWriterIds []sidecar.Id) {
 	recipientIds := []sidecar.Id{}
-	directory := state.View.Repo(repoId).GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY
+	directory := gkmDirectoryRepo(state.View.Repo(repoId))
 	writerIds := state.View.RepoWriters(repoId)
 	if directory {
 		writerIds = configWriterIds
@@ -1455,67 +1456,89 @@ func (self *GkmReconciler) sendHint(sidecarIds []sidecar.Id, kind protocol.GkmHi
 
 // The group a repo's newest GroupForm names, read fresh: found false for a repo with none yet.
 func gkmNewestFormGroup(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, settings *GkmServiceSettings) (sidecar.Id, bool, error) {
-	forms, err := gkmReadForms(ctx, cluster, repoId, settings)
-	if err != nil || len(forms) == 0 {
+	form, err := readGkmLatestForm(ctx, cluster, repoId, settings, settings.ObjectMaxByteCount)
+	if err != nil || form == nil {
 		return sidecar.Id{}, false, err
 	}
-	return forms[len(forms)-1].GroupId, true, nil
+	return form.GroupId, true, nil
 }
 
 // RepoAckKeys returns the Redis acknowledgment hash for each group whose
-// stored GroupForm names repoId, including groups preceding a re-form.
+// stored GroupForm and owner name repoId on this cluster, including groups preceding a re-form.
+// This read-only inventory cannot establish exclusive ownership across metadata clusters.
 func RepoAckKeys(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) ([]string, error) {
-	settings := DefaultGkmServiceSettings()
-	forms, err := readRepoForms(ctx, cluster, repoId, settings, false)
+	forms, err := readGkmRepoGroups(ctx, cluster, repoId, DefaultGkmServiceSettings(), gkmAckInventory)
 	if err != nil {
 		return nil, err
 	}
-	owners := newGkmGroupOwnerCache(settings)
 	keys := make([]string, 0, len(forms))
 	for _, form := range forms {
-		owner, found, err := owners.owner(ctx, cluster, form.GroupId)
-		if err != nil {
-			return nil, err
-		}
-		if !found || owner != repoId {
-			return nil, fmt.Errorf("%w: the stored group owner does not match the form's repository", errGkmStoreFault)
-		}
-		keys = append(keys, GkmAckRedisKey(form.GroupId))
+		keys = append(keys, GkmAckRedisKey(form.groupId))
 	}
 	return keys, nil
 }
 
-// A repo's GroupForms, oldest first, with no cache.
-func gkmReadForms(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, settings *GkmServiceSettings) ([]*gkmForm, error) {
-	return readRepoForms(ctx, cluster, repoId, settings, true)
+// Only the identifiers survive a form read. An absent marker on a final shred can be the interrupted
+// deletion of a form after its marker. It never authorizes a group, recovery or Redis deletion.
+type gkmRepoGroup struct {
+	seq     uint64
+	groupId sidecar.Id
+	owned   bool
 }
 
-func readRepoForms(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, settings *GkmServiceSettings, skipGone bool) ([]*gkmForm, error) {
-	prefix := GkmFormPrefix(repoId)
-	infos, err := listGkmKeys(ctx, cluster, prefix, settings.ListPageCount, settings.FormMaxCount)
-	if err != nil {
+type gkmInventoryKind int
+
+const (
+	gkmAckInventory gkmInventoryKind = iota
+	gkmShredInventory
+	gkmFinalShredInventory
+)
+
+// Checks the complete inventory before a caller acts. Read owners from storage without the service's
+// process cache and keep at most FormMaxCount small references, even for a history of legacy forms.
+func readGkmRepoGroups(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, settings *GkmServiceSettings, kind gkmInventoryKind) ([]gkmRepoGroup, error) {
+	numbers, err := gkmFormNumbers(ctx, cluster, repoId, settings)
+	if err != nil || len(numbers) == 0 {
 		return nil, err
 	}
-	forms := []*gkmForm{}
-	for _, info := range infos {
-		seq, ok := parseGkmKeyNumber(strings.TrimPrefix(info.Key, prefix))
-		if !ok {
-			return nil, errors.Join(errGkmStoreFault, errors.New("a GroupForm key out of form"))
+	repo, err := readGkmRepo(ctx, cluster, repoId, settings.RepoObjectMaxByteCount)
+	var networkId sidecar.Id
+	switch {
+	case err == nil:
+		networkId, err = sidecar.IdFromBytes(repo.GetNetworkId())
+		if err != nil || networkId == (sidecar.Id{}) {
+			return nil, fmt.Errorf("%w: invalid repository network", errGkmStoreFault)
 		}
-		objectBytes, _, err := readGkmObject(ctx, cluster, info.Key, settings.ObjectMaxByteCount)
-		if skipGone && errors.Is(err, sidecar.ErrBlobNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		form, err := parseGkmForm(repoId, seq, objectBytes)
-		if err != nil {
-			return nil, err
-		}
-		forms = append(forms, form)
+	case kind == gkmAckInventory && errors.Is(err, errGkmRepoNotFound):
+		// A read-only placement snapshot can have forms and markers without repo/.
+		// The first marker then sets the network all the others must name.
+	default:
+		return nil, err
 	}
-	return forms, nil
+	groups := make([]gkmRepoGroup, 0, len(numbers))
+	for _, seq := range numbers {
+		form, err := readGkmForm(ctx, cluster, repoId, seq, settings.ObjectMaxByteCount)
+		if err != nil {
+			return nil, err
+		}
+		owner, err := readGkmGroupOwner(ctx, cluster, form.GroupId, settings.ObjectMaxByteCount)
+		if err != nil {
+			return nil, err
+		}
+		if owner == nil {
+			if kind != gkmFinalShredInventory {
+				return nil, fmt.Errorf("%w: missing group owner", errGkmStoreFault)
+			}
+		} else {
+			id, err := sidecar.IdFromBytes(owner.networkId)
+			if owner.repoId != repoId || err != nil || id == (sidecar.Id{}) || networkId != (sidecar.Id{}) && id != networkId {
+				return nil, fmt.Errorf("%w: the group owner does not match the repository and network", errGkmStoreFault)
+			}
+			networkId = id
+		}
+		groups = append(groups, gkmRepoGroup{seq: seq, groupId: form.GroupId, owned: owner != nil})
+	}
+	return groups, nil
 }
 
 // The facts of a group's newest generation, by one listing of gen/ and one read, through the accessor: found false

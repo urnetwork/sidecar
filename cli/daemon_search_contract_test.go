@@ -26,6 +26,18 @@ type searchContractFile struct {
 // scope. Compare time-only listing, cache rebuild and per-repo reasons with the
 // independently verified file commits and the admin's actual index setting.
 func TestDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T) {
+	testDaemonSearchReportsTimeBoundsAndPartialScope(t, false)
+}
+
+// The same fixture's time bounds alone, with no path prefix, as a test of its own, as its subtest was: the scopes the
+// test above goes on to compare are checked whatever this one finds.
+func TestDaemonSearchReportsTimeBoundsAlone(t *testing.T) {
+	testDaemonSearchReportsTimeBoundsAndPartialScope(t, true)
+}
+
+// The fixture both tests above share, through the path-and-time query, then the time bounds alone where
+// timeBoundsAlone says, and the cache rebuild and per-repo reasons where it does not.
+func testDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T, timeBoundsAlone bool) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, true)
 	pair := devices[0]
 	const term = "sanderling"
@@ -180,6 +192,9 @@ func TestDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T) {
 	indexedHits(t, timed, evening)
 	coverage(t, timed, morning, "searched")
 	coverage(t, timed, evening, "searched")
+	if timeBoundsAlone {
+		return
+	}
 
 	cache, err := pair.reader.SearchCache()
 	if err != nil {
