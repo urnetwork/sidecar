@@ -35,6 +35,8 @@ type HarnessSources struct {
 	Foreground   HarnessForeground
 	// SKILL's delivery of a reopened agent's untaken messages (harness_reopen.go).
 	Untaken HarnessUntaken
+	// PROG's record of a new session's prompt program (program_session.go).
+	Programs HarnessPrograms
 }
 
 // An owner's installer: sets its own sources, reading the Sidecar at use, never while it installs.
@@ -85,6 +87,7 @@ func installHarnessSources(sidecar *Sidecar, registrations []*harnessSourcesRegi
 			{name: "AutoVerdicts", was: sources.AutoVerdicts, isNow: attempt.AutoVerdicts},
 			{name: "Foreground", was: sources.Foreground, isNow: attempt.Foreground},
 			{name: "Untaken", was: sources.Untaken, isNow: attempt.Untaken},
+			{name: "Programs", was: sources.Programs, isNow: attempt.Programs},
 		} {
 			if field.was != nil && field.was != field.isNow {
 				replaced = append(replaced, field.name)
@@ -334,6 +337,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
+		Programs:      sources.Programs,
 	})
 	if err != nil {
 		return nil, err

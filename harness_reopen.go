@@ -49,6 +49,10 @@ type harnessOpenRun struct {
 	MaxTurnCount int            `json:"max_turn_count,omitempty"`
 	Parent       *Id            `json:"parent,omitempty"`
 	Depth        int            `json:"depth,omitempty"`
+	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
+	// version a reopened run's next prompt writes where none stands yet (program_session.go).
+	Program       *Id  `json:"program,omitempty"`
+	PromptProgram bool `json:"prompt_program,omitempty"`
 
 	// Slots spent before their reminder messages reach the vault.
 	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
@@ -225,7 +229,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	}
 	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
-		Depth: agent.depth}
+		Depth: agent.depth, Program: harnessProgramCopy(agent.spec.Program), PromptProgram: agent.promptProgram != nil}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
@@ -413,7 +417,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, err
 	}
 	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
-		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount}
+		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount
@@ -441,6 +445,10 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		meter:        harnessRestoreMeter(nodes),
 	}
 	close(agent.idle)
+	if open.Program != nil && open.PromptProgram && self.programs != nil {
+		// unnamed until its next prompt, which writes the version where none stands yet
+		agent.promptProgram = &harnessPromptProgram{}
+	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}

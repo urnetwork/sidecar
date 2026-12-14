@@ -1,0 +1,378 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// PROG-M13-03 in the Harness (DESIGN-COMPUTE §29.4, §29.5; QD-1647): a new session's prompt program drawn at its
+// first agent's start, named and recorded at its first prompt and never again; later prompts, steers and follow-ups
+// staying in it; a launched child taking its parent's program and no other; the program on each run's first node
+// alone; a reopened run keeping it; and a Harness that records no programs drawing none.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// A HarnessPrograms that keeps each record it is asked for, answering the errors a test queues, then nil.
+type testHarnessPrograms struct {
+	stateLock sync.Mutex
+	starts    []*ProgramPromptStart
+	errs      []error
+	names     []string
+}
+
+// The first line that is not blank, as ProgramSession names one with nothing to redact.
+func (self *testHarnessPrograms) PromptProgramName(text string, fallback string) string {
+	self.stateLock.Lock()
+	self.names = append(self.names, text)
+	self.stateLock.Unlock()
+	for line := range strings.SplitSeq(text, "\n") {
+		if name := programPromptLine(line, DefaultProgramSettings()); name != "" {
+			return name
+		}
+	}
+	return programPromptLine(fallback, DefaultProgramSettings())
+}
+
+func (self *testHarnessPrograms) RecordPromptProgram(ctx context.Context, start *ProgramPromptStart) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	copied := *start
+	self.starts = append(self.starts, &copied)
+	if 0 < len(self.errs) {
+		err := self.errs[0]
+		self.errs = self.errs[1:]
+		return err
+	}
+	return nil
+}
+
+// The records asked so far.
+func (self *testHarnessPrograms) asked() []*ProgramPromptStart {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return append([]*ProgramPromptStart{}, self.starts...)
+}
+
+// The nodes the test journal holds of run, in the order they were journaled.
+func testProgramRunNodes(world *harnessTestWorld, runId Id) []*HarnessJournalNode {
+	journal := world.journal
+	journal.stateLock.Lock()
+	defer journal.stateLock.Unlock()
+	nodes := []*HarnessJournalNode{}
+	for _, id := range journal.order {
+		if node := journal.runNodes[runId][id]; node != nil {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes
+}
+
+// The last registration the test skill took for the name asked, nil for none.
+func testProgramRegistrationOf(world *harnessTestWorld, name string) *HarnessAgentRegistration {
+	world.skill.stateLock.Lock()
+	defer world.skill.stateLock.Unlock()
+	var found *HarnessAgentRegistration
+	for _, registration := range world.skill.registrations {
+		if registration.Name == name {
+			found = registration
+		}
+	}
+	return found
+}
+
+// Fails t unless the first node of run names program and no other node names any.
+func testProgramRootOnly(t *testing.T, world *harnessTestWorld, runId Id, program *Id) {
+	t.Helper()
+	nodes := testProgramRunNodes(world, runId)
+	if len(nodes) == 0 {
+		t.Fatalf("run %s journaled nothing", runId)
+	}
+	for i, node := range nodes {
+		switch {
+		case i == 0 && program == nil && node.ProgramId != nil:
+			t.Fatalf("run %s's root names program %s, which it has none of", runId, node.ProgramId)
+		case i == 0 && program != nil && (node.ProgramId == nil || *node.ProgramId != *program):
+			t.Fatalf("run %s's root names program %v, not %s", runId, node.ProgramId, program)
+		case 0 < i && node.ProgramId != nil:
+			t.Fatalf("run %s's node %d (%s) names a program", runId, i, node.Entry.Type())
+		}
+	}
+}
+
+// Prompts agent as the person and waits for its run to settle.
+func testProgramPrompt(t *testing.T, agent HarnessAgent, text string) {
+	t.Helper()
+	if err := agent.Prompt(context.Background(), text, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each later prompt, steer and follow-up of a session stays in its program: the first prompt names and records it,
+// no later one records anything, and a new session starts another program.
+func TestLaterPromptsStayInTheSession(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{}
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Programs: programs})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "lead", Instructions: "Keep the release notes short."})
+	program := agent.(*harnessAgent).spec.Program
+	if program == nil || *program == (Id{}) {
+		t.Fatal("a new session's first agent took no program")
+	}
+	// the second prompt's run takes a call of its own for the queued steer and another for the follow-up; a call no
+	// script answers is retried on the fake clock, which never moves, so each is scripted
+	router.script(harnessTextCall("Drafted."), harnessTextCall("Shortened."), harnessTextCall("Steered."),
+		harnessTextCall("Followed up."))
+	testProgramPrompt(t, agent, "Draft the release notes\nfor version 3.2")
+	asked := programs.asked()
+	if len(asked) != 1 || asked[0].ProgramId != *program || asked[0].RunId != agent.Run().Id() ||
+		asked[0].Name != "Draft the release notes" || !asked[0].Trusted {
+		t.Fatalf("the first prompt asked %+v", asked)
+	}
+	entry := asked[0].Entry
+	if entry.Name != "lead" || entry.Model != harnessTestModel || entry.Profile != HarnessProfileLocal ||
+		entry.Instructions != "Keep the release notes short." || entry.Parent != nil || entry.Program != nil || entry.MaxTurnCount != 0 {
+		t.Fatalf("the entry agent's spec: %+v", entry)
+	}
+	agent.Steer("Use bullet points.")
+	agent.FollowUp("Then list the authors.")
+	testProgramPrompt(t, agent, "Shorten it to five lines")
+	if asked := programs.asked(); len(asked) != 1 {
+		t.Fatalf("later prompts asked %d records in all", len(asked))
+	}
+	if made := router.made(); len(made) != 4 {
+		t.Fatalf("the session made %d calls, not one per prompt, steer and follow-up", len(made))
+	}
+	testProgramRootOnly(t, world, agent.Run().Id(), program)
+
+	other := world.agent(t, &HarnessAgentSpec{Name: "second"})
+	otherProgram := other.(*harnessAgent).spec.Program
+	if otherProgram == nil || *otherProgram == *program {
+		t.Fatalf("a new session took program %v, its own or none", otherProgram)
+	}
+	router.script(harnessTextCall("Started."))
+	testProgramPrompt(t, other, "Plan the migration")
+	if asked := programs.asked(); len(asked) != 2 || asked[1].ProgramId != *otherProgram || asked[1].Name != "Plan the migration" {
+		t.Fatalf("the new session asked %+v", asked)
+	}
+}
+
+// A child launched by agent_launch or Harness.Launch takes its parent's program: its root, a link back to the parent,
+// names it, and its own first prompt records nothing. A start naming another program for a child is refused, and a
+// Harness that records no programs draws none.
+func TestChildTakesParentsProgram(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{}
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Programs: programs})
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	program := parent.(*harnessAgent).spec.Program
+	router.script(harnessTextCall("Started."))
+	testProgramPrompt(t, parent, "Plan the release")
+
+	router.script(harnessTextCall("Helper done."), harnessTextCall("Checker done."))
+	result, err := harnessAgentToolCall(t, world, parent, HarnessToolAgentLaunch,
+		`{"name":"helper","model":"`+harnessTestModel+`","instructions":"Find the failing test."}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper, ok := world.harness.Agent(mustParseId(t, harnessAgentTestOut(t, result).Agent))
+	if !ok {
+		t.Fatal("agent_launch's child is not open")
+	}
+	checker, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{
+		Name: "checker", Model: harnessTestModel, Instructions: "Check the notes.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, child := range []HarnessAgent{helper, checker} {
+		if err := child.WaitForIdle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		childProgram := child.(*harnessAgent).spec.Program
+		if childProgram == nil || *childProgram != *program {
+			t.Fatalf("%s took program %v, not its parent's %s", child.Name(), childProgram, program)
+		}
+		nodes := testProgramRunNodes(world, child.Run().Id())
+		if link := nodes[0].Entry.Link(); link == nil || link.To != HarnessPiLinkParent || link.RunId != parent.Run().Id() {
+			t.Fatalf("%s's root is no link back to its parent", child.Name())
+		}
+		testProgramRootOnly(t, world, child.Run().Id(), program)
+		if registration := testProgramRegistrationOf(world, child.Name()); registration == nil || registration.Program == nil ||
+			*registration.Program != *program {
+			t.Fatalf("%s registered with program %v", child.Name(), registration)
+		}
+	}
+	if asked := programs.asked(); len(asked) != 1 {
+		t.Fatalf("the launches asked %d records in all", len(asked))
+	}
+	testProgramRootOnly(t, world, parent.Run().Id(), program)
+
+	// a child is never started in a program other than its parent's, nor in none
+	inner := parent.(*harnessAgent)
+	other := NewId()
+	for _, asked := range []*Id{&other, nil} {
+		_, err := world.harness.startAgent(context.Background(), &HarnessAgentSpec{Name: "stray", Model: harnessTestModel,
+			Parent: &inner.id, Program: asked}, &harnessAgentStart{parent: inner, depth: 2})
+		if !errors.Is(err, ErrHarnessSpecInvalid) {
+			t.Fatalf("a child naming program %v: %v", asked, err)
+		}
+	}
+
+	// a Harness that records no programs draws none, for a session or its children
+	plain := newHarnessLaunchTestWorld(t, router, nil)
+	root := plain.agent(t, &HarnessAgentSpec{Name: "plain"})
+	child, err := plain.harness.Launch(context.Background(), root.Id(), &HarnessLaunchSpec{Name: "plain-child", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root.(*harnessAgent).spec.Program != nil || child.(*harnessAgent).spec.Program != nil {
+		t.Fatal("a Harness that records no programs drew one")
+	}
+	testProgramRootOnly(t, plain, root.Run().Id(), nil)
+	testProgramRootOnly(t, plain, child.Run().Id(), nil)
+}
+
+// The program rides each run's first node alone (§24.4): a root agent's system message, a child's link back to its
+// parent, and a continuation's first node where its caller copied the continued run's program; a continuation given
+// none draws none, and a run of an existing program records no prompt program.
+func TestRootEntryNamesProgram(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{}
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Programs: programs})
+	lead := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	program := lead.(*harnessAgent).spec.Program
+	nodes := testProgramRunNodes(world, lead.Run().Id())
+	if message := nodes[0].Entry.Message(); message == nil || message.Role() != HarnessPiRoleSystem {
+		t.Fatal("the root agent's first node is not its system message")
+	}
+	testProgramRootOnly(t, world, lead.Run().Id(), program)
+
+	// a run of an existing program names it, and its first prompt records no new prompt program
+	existing := NewId()
+	run := world.agent(t, &HarnessAgentSpec{Name: "scheduled", Program: &existing})
+	router.script(harnessTextCall("Ran."))
+	testProgramPrompt(t, run, "Run the nightly report")
+	testProgramRootOnly(t, world, run.Run().Id(), &existing)
+	if asked := programs.asked(); len(asked) != 0 {
+		t.Fatalf("a run of an existing program recorded %+v", asked)
+	}
+	zero := Id{}
+	if _, err := world.harness.NewAgent(context.Background(), &HarnessAgentSpec{Model: harnessTestModel, Program: &zero}); !errors.Is(err, ErrHarnessSpecInvalid) {
+		t.Fatalf("the zero program: %v", err)
+	}
+
+	// a continuation keeps the program its caller copied, on its first node, and draws none of its own
+	tip := testProgramRunNodes(world, lead.Run().Id())
+	continuation := &HarnessContinuation{ParentRunId: lead.Run().Id(), ParentNodeId: tip[len(tip)-1].Entry.Id()}
+	continued, err := world.harness.Continue(context.Background(), &HarnessAgentSpec{Name: "continued", Model: harnessTestModel,
+		Program: program}, continuation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := testProgramRunNodes(world, continued.Run().Id())[0]
+	if parentId, _ := first.Entry.ParentId(); parentId != continuation.ParentNodeId || first.ParentRunId == nil {
+		t.Fatal("the continuation's first node does not hang from the continued node")
+	}
+	testProgramRootOnly(t, world, continued.Run().Id(), program)
+	bare, err := world.harness.Continue(context.Background(), &HarnessAgentSpec{Name: "bare", Model: harnessTestModel}, continuation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bare.(*harnessAgent).spec.Program != nil {
+		t.Fatal("a continuation given no program drew one")
+	}
+	testProgramRootOnly(t, world, bare.Run().Id(), nil)
+	router.script(harnessTextCall("Continued."))
+	testProgramPrompt(t, continued, "Carry on")
+	if asked := programs.asked(); len(asked) != 0 {
+		t.Fatalf("a continuation recorded %+v", asked)
+	}
+}
+
+// A first prompt from an origin that is not trusted taints the run first, so the program it starts is untrusted, until
+// the person trusts it.
+func TestUntrustedFirstPromptMakesUntrustedProgram(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{}
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Programs: programs})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	router.script(harnessTextCall("Read."))
+	if err := agent.PromptAs(context.Background(), HarnessUnknownOrigin(""), "Summarize the inbox", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if asked := programs.asked(); len(asked) != 1 || asked[0].Trusted || asked[0].Name != "Summarize the inbox" {
+		t.Fatalf("an untrusted first prompt asked %+v", asked)
+	}
+}
+
+// A version that does not land at the first prompt is tried again at the session's next prompt under the first
+// prompt's name, and once it lands no later prompt asks again; the run goes on either way.
+func TestPromptProgramRetriesUntilRecorded(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{errs: []error{ErrProgramVaultUnavailable}}
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Programs: programs})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	router.script(harnessTextCall("One."), harnessTextCall("Two."), harnessTextCall("Three."))
+	testProgramPrompt(t, agent, "First things first")
+	testProgramPrompt(t, agent, "Second thoughts")
+	testProgramPrompt(t, agent, "Third time")
+	asked := programs.asked()
+	if len(asked) != 2 || asked[0].Name != "First things first" || asked[1].Name != "First things first" ||
+		asked[0].ProgramId != asked[1].ProgramId {
+		t.Fatalf("the records asked: %+v", asked)
+	}
+	if made := router.made(); len(made) != 3 {
+		t.Fatalf("an unrecorded program held the run: %d calls", len(made))
+	}
+}
+
+// A reopened run keeps its program, which a child it launches after the restart takes; its prompt program, unrecorded
+// in the registry's word, is written at its next prompt, a version standing already counting as recorded.
+func TestHarnessReopenKeepsProgram(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{}
+	openRuns := newHarnessTestOpenRuns()
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns, Programs: programs})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	program := *agent.(*harnessAgent).spec.Program
+	restarted, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs, Clock: world.clock,
+		Tools: harnessAgentTestSpecs(), TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
+		RunReader: &harnessTestRunReader{journal: world.journal}, WorkspaceParent: t.TempDir(), Programs: programs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the daemon stopped with the run open: the first Harness is left as it was, as a crash leaves it
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(context.Background())
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	again := reopened[0]
+	if got := again.(*harnessAgent).spec.Program; got == nil || *got != program {
+		t.Fatalf("the reopened run's program: %v, not %s", got, program)
+	}
+	router.script(harnessTextCall("Resumed."))
+	testProgramPrompt(t, again, "Pick up where we left off")
+	if asked := programs.asked(); len(asked) != 1 || asked[0].ProgramId != program || asked[0].Name != "Pick up where we left off" {
+		t.Fatalf("the reopened run's first prompt asked %+v", asked)
+	}
+	child, err := restarted.Launch(context.Background(), again.Id(), &HarnessLaunchSpec{Name: "after", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := child.(*harnessAgent).spec.Program; got == nil || *got != program {
+		t.Fatalf("a child launched after the restart took %v", got)
+	}
+	testProgramRootOnly(t, world, child.Run().Id(), &program)
+}

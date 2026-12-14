@@ -53,6 +53,9 @@ type AgentRegisterArgs struct {
 	Parent string
 	// agent_launch started it in its parent's Harness: it gets no repo of its own until its first agent_send.
 	ChildOfHarness bool
+	// The session's program (DESIGN-COMPUTE §29.5), which the card names; zero for none, as an external harness's
+	// agent through the gateway or MCP has.
+	Program Id
 }
 
 // What a registration got.
@@ -134,7 +137,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	registration, err := self.claimName(ctx, place, base, func(name AgentName, agentId Id) *AgentCard {
 		return &AgentCard{
 			Name: name, AgentId: agentId, SidecarId: place.sidecarId, Host: args.Host, Harness: args.Harness,
-			Model: args.Model, Started: self.clock.Now(), Parent: parent,
+			Model: args.Model, Started: self.clock.Now(), Parent: parent, Program: args.Program,
 		}
 	})
 	if err != nil {

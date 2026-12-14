@@ -1,2 +1,10 @@
 # programs owns identifiers 31000–31999. Bump version when adding definitions.
-version: 1
+version: 2
+
+codes:
+  # a new session's prompt program (program_session.go): its first version written at the session's first prompt, or
+  # found standing already
+  - {code: prompt_recorded, number: 31100, severity: info, fields: [run]}
+  # the version did not land at this prompt; the run goes on naming the program, and the session's next prompt tries
+  # again
+  - {code: prompt_unrecorded, number: 31101, severity: degraded, fields: [run]}
