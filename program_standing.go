@@ -510,6 +510,9 @@ func programStandingMinutes(name string, value time.Duration, least time.Duratio
 
 // The approval of request over version, as the file header's built row says.
 func (self *ProgramStanding) build(version *ProgramVersion, request *ProgramStandingRequest) (*ProgramStandingApproval, error) {
+	if _, err := ParseProgramTrigger(request.Trigger, request.Zone, &self.program); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrProgramStandingInvalid, err)
+	}
 	program := version.Program
 	digest, err := ProgramManifestSha256(program)
 	if err != nil {
@@ -663,13 +666,26 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 	if review == nil || review.Approval == nil || review.Action == nil {
 		return nil, fmt.Errorf("%w: no review", ErrProgramStandingInvalid)
 	}
-	action, err := NewSidecarAction(review.Action, SidecarRiskNormal, SidecarRiskNormal, nil, nil)
+	// A review may outlive a settings change. Check its exact schedule again and bind what
+	// the person saw to both representations of the action before the gate receives it.
+	schedule := review.Approval.Schedule
+	if _, err := ParseProgramTrigger(schedule.Trigger, schedule.Zone, &self.program); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrProgramStandingInvalid, err)
+	}
+	checked, err := NewProgramScheduleAction(review.Approval, &self.actions)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(checked.Bytes, review.Action.Bytes) || !proto.Equal(checked.Action, review.Action.Action) {
+		return nil, fmt.Errorf("%w: the action differs from the reviewed approval", ErrProgramStandingInvalid)
+	}
+	action, err := NewSidecarAction(checked, SidecarRiskNormal, SidecarRiskNormal, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	// the person's own act, so the request's words are the daemon's title, never an agent's
 	action.Summary = programStandingTitle(review.Approval)
-	action.Effect = &programStandingEffect{standing: self, canonical: bytes.Clone(review.Action.Bytes)}
+	action.Effect = &programStandingEffect{standing: self, canonical: bytes.Clone(checked.Bytes)}
 	if err := self.authorize(ctx, action, nil); err != nil {
 		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
 			self.supportLog.Event(SupportLogCodeProgramsStandingPending, SupportLogFieldRequest(pending.ApprovalId.Bytes()))
@@ -687,7 +703,7 @@ func (self *ProgramStanding) File(ctx context.Context, review *ProgramStandingRe
 	if err != nil {
 		return nil, err
 	}
-	return &ProgramStandingFiled{ScheduleId: review.Approval.Schedule.ScheduleId, ScheduleEntryId: entryId}, nil
+	return &ProgramStandingFiled{ScheduleId: schedule.ScheduleId, ScheduleEntryId: entryId}, nil
 }
 
 // Kind 29's effect for one approved action, as the file header's effect row says.
@@ -1054,6 +1070,11 @@ func programStandingCovers(approvalId Id, approval *ProgramStandingApproval, sch
 // The history row of the file header for approval, over store.
 func (self *ProgramStanding) check(ctx context.Context, store *ProgramStore, approvalId Id, approval *ProgramStandingApproval) (*ProgramStandingStart, error) {
 	schedule := &approval.Schedule
+	// At start the stored schedule already matches these signed fields. At filing an existing
+	// use has already been recovered. Hold a new write or start outside this device's bounds.
+	if _, err := ParseProgramTrigger(schedule.Trigger, schedule.Zone, &self.program); err != nil {
+		return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: "the approved trigger or zone is unavailable on this device"}, nil
+	}
 	view, err := store.standingView(ctx, schedule.ProgramId)
 	if err != nil {
 		return nil, self.logReadFailure(approvalId, err)

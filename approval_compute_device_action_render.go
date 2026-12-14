@@ -417,6 +417,9 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 			return err
 		}
 	}
+	if _, err := parseProgramTriggerForm(schedule.Trigger, schedule.Zone); err != nil {
+		return fmt.Errorf("%w: %w", ErrProgramActionInvalid, err)
+	}
 	for i, agent := range self.Agents {
 		if agent == nil {
 			return fmt.Errorf("%w: an empty agent", ErrProgramActionInvalid)
