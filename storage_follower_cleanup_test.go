@@ -50,10 +50,6 @@ func requireStorageFollowerScratch(t *testing.T, store SidecarStore, empty bool)
 // report both errors, and check the startup sweep if storage stays blocked.
 func TestStorageFollowerReleasesClosingPage(t *testing.T) {
 	for _, persistent := range []bool{false, true} {
-		name := "transient"
-		if persistent {
-			name = "persistent"
-		}
 		func(t *testing.T) {
 			pages := newStorageFollowerTestPages(t)
 			backend := &storageFollowerFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
@@ -104,10 +100,6 @@ func TestStorageFollowerReleasesClosingPage(t *testing.T) {
 // one chunk. Its Abort runs both on a complete page and on a truncated one.
 func TestStorageFollowerReportsStagingCleanup(t *testing.T) {
 	for _, truncated := range []bool{false, true} {
-		name := "complete"
-		if truncated {
-			name = "truncated"
-		}
 		func(t *testing.T) {
 			pages := newStorageFollowerTestPages(t)
 			backend := &storageFollowerFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}

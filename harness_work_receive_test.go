@@ -172,10 +172,6 @@ func closeFixtureWorkFeed(t *testing.T, clock *harnessTestClock, closeFeed func(
 // due even when its timer has not run, with ordinary frames in order either way.
 func TestSdkHarnessWorkWindowFlushAndClose(t *testing.T) {
 	for _, due := range []bool{false, true} {
-		name := "rate-limited"
-		if due {
-			name = "already-due"
-		}
 		func(t *testing.T) {
 			clock := newHarnessTestClock()
 			var logLock sync.Mutex

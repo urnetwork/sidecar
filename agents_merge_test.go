@@ -441,10 +441,6 @@ func TestAgentsMergeRequiresTheStandingSingletonInBothStores(t *testing.T) {
 		{store: "source"}, {store: "destination"},
 		{store: "source", missing: true}, {store: "destination", missing: true},
 	} {
-		name := testCase.store + " noncanonical"
-		if testCase.missing {
-			name = testCase.store + " missing"
-		}
 		func(t *testing.T) {
 			test := newAgentsMergeTest(t)
 			world := test.world

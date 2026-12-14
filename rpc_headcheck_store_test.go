@@ -696,10 +696,6 @@ func (self *testHeadCheckOpenLog) Warningf(format string, args ...any) {
 // The normal attach denies sealing until the promoted log's prior stop has been restored on that generation.
 func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
-		name := "persisted fork"
-		if corrupt {
-			name = "failed reopen"
-		}
 		func(t *testing.T) {
 			instance, enrollment := newTestEnrolledInstance(t)
 			log := &testHeadCheckOpenLog{Logger: NewNoopLogger(), errors: make(chan error, 1)}

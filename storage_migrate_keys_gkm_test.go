@@ -47,10 +47,6 @@ func (self *migrateKeysAuthView) OnChain(pin *bridge.AuthPin) bool {
 
 func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T) {
 	for _, atCutover := range []bool{false, true} {
-		name := "before-form"
-		if atCutover {
-			name = "before-cutover"
-		}
 		func(t *testing.T) {
 			source := newGkmFenceWorld(t)
 			mover, reformer := source.flows[source.b], source.flows[source.a]

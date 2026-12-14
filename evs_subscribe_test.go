@@ -809,10 +809,6 @@ func TestEvsSubscriberDiscoversOwnedRefsAcrossCoalescedHints(t *testing.T) {
 // callers. Known heads can advance while a wildcard scan waits for the gate.
 func TestEvsSubscriberRefDiscoveryWaitsForNewScopeWithinGateWindow(t *testing.T) {
 	for _, grant := range []bool{true, false} {
-		name := "continuing_refusal_is_bounded"
-		if grant {
-			name = "grant_arrives_without_another_hint"
-		}
 		func(t *testing.T) {
 			ctx := t.Context()
 			world := newEvsTestWorld(t)

@@ -206,7 +206,7 @@ func TestStorageMigrateMergeConfigReviewDistinguishesPolicySections(t *testing.T
 // A destination policy lacking a container takes it whole; an empty one becomes the containers alone.
 func TestStorageMigrateMergeConfigAddsAMissingContainer(t *testing.T) {
 	settings := DefaultStorageMergeSettings()
-	for name, destination := range map[string]string{
+	for _, destination := range map[string]string{
 		"empty":         "",
 		"an empty doc":  "{ }",
 		"no grants yet": "{\n\t// tags only\n\t\"tagOwners\": {},\n}",
