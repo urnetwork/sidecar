@@ -1,0 +1,180 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !windows && !sidecar_http && !ios_extension
+
+package sidecar
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// A daemon over a real socket hosting core as its one network, serving the connection methods.
+func startTestConnectionsDaemon(t *testing.T, core *Sidecar, networkId Id) *DaemonClient {
+	t.Helper()
+	started := startTestDaemon(t, nil)
+	for _, method := range DaemonConnectionMethods() {
+		if err := started.daemon.RegisterMethod(method); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := started.daemon.AddSidecar(networkId, core); err != nil {
+		t.Fatal(err)
+	}
+	return dialTestDaemon(t, started, DaemonModeControl)
+}
+
+// One call's raw answer, failing the test on an RPC error.
+func callTestConnections(t *testing.T, client *DaemonClient, method string, params any, confirmed bool) json.RawMessage {
+	t.Helper()
+	raw := json.RawMessage{}
+	if err := client.Call(t.Context(), method, params, confirmed, &raw); err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+	return raw
+}
+
+// The refusal a raw answer carries, failing the test where it carries none.
+func requireTestConnectionsRefusal(t *testing.T, raw json.RawMessage, code string) *DaemonConnectionRefusalReply {
+	t.Helper()
+	reply := &DaemonConnectionRefusalReply{}
+	if err := json.Unmarshal(raw, reply); err != nil || reply.Refusal == nil || reply.Refusal.Code != code {
+		t.Fatalf("the answer %s is not the refusal %s", raw, code)
+	}
+	return reply
+}
+
+// The second usable route of connected services, ur's: a control session over the daemon's own socket asks
+// connections.ls of the network's Sidecar, a desktop of the member that saved a Google connection, and gets that
+// connection as the consenting member's verified read shows it, with the repo id that names it for an act, its route
+// and when it was connected and its refresh token written, and never the token; connections.show answers it by its label,
+// and a label of no connection is not_found.
+func TestDaemonConnectionsListAndShowOverTheSocket(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
+
+	raw := callTestConnections(t, client, DaemonMethodConnectionsLs, &DaemonConnectionsParams{}, false)
+	if strings.Contains(string(raw), "synthetic-refresh") || strings.Contains(string(raw), "109876543210987654321") ||
+		strings.Contains(string(raw), "subject") || strings.Contains(string(raw), "refresh_token") || strings.Contains(string(raw), "client_id") {
+		t.Fatalf("connections.ls carried a token or an identifier it keeps: %s", raw)
+	}
+	views := []*ConnectionView{}
+	if err := json.Unmarshal(raw, &views); err != nil || len(views) != 1 {
+		t.Fatalf("connections.ls answered %s: %v", raw, err)
+	}
+	view := views[0]
+	if view.Label != "personal" || view.Service != "google" || view.State != ConnectionStateActive || view.RepoId == (Id{}) ||
+		view.Egress == "" || view.ConnectedAtMs <= 0 || view.RefreshedAtMs <= 0 || len(view.Features) != 1 ||
+		view.Features[0].Name != "calendar" || !view.Features[0].On {
+		t.Fatalf("connections.ls answered %s", raw)
+	}
+	statuses, err := read.core.ConnectionStatuses(t.Context())
+	if err != nil || len(statuses) != 1 || statuses[0].Label != view.Label || statuses[0].Account != view.Account {
+		t.Fatalf("the view is not the status the same read shows: %v, %v", statuses, err)
+	}
+
+	shown := &ConnectionView{}
+	raw = callTestConnections(t, client, DaemonMethodConnectionsShow, &DaemonConnectionLabelParams{Label: "personal"}, false)
+	if err := json.Unmarshal(raw, shown); err != nil || shown.RepoId != view.RepoId || shown.Label != "personal" {
+		t.Fatalf("connections.show answered %s: %v", raw, err)
+	}
+	raw = callTestConnections(t, client, DaemonMethodConnectionsShow, &DaemonConnectionLabelParams{Label: "nothing"}, false)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeNotFound)
+}
+
+// A withdrawn consent refuses the list over the socket as it refuses the core's own read: nothing of the connection
+// comes back.
+func TestDaemonConnectionsListRefusesWithdrawnConsent(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
+	read.withdraw()
+	raw := callTestConnections(t, client, DaemonMethodConnectionsLs, &DaemonConnectionsParams{}, false)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeRefused)
+	if strings.Contains(string(raw), "personal") {
+		t.Fatalf("a refused list named the connection: %s", raw)
+	}
+}
+
+// The acts are a person's: an unconfirmed control call of connect or disconnect is refused before its handler runs;
+// confirmed on a Sidecar with no connected services' components, each refuses unavailable; the route answers unbuilt;
+// and a Sidecar that is not enrolled answers not_enrolled to a list.
+func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
+	for _, method := range []string{DaemonMethodConnectionsDisconnect, DaemonMethodConnectionsConnect, DaemonMethodConnectionsEgress} {
+		var rpcErr *DaemonRpcError
+		err := client.Call(t.Context(), method, map[string]any{}, false, nil)
+		if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcConfirmationRequired {
+			t.Fatalf("%s unconfirmed: %v", method, err)
+		}
+	}
+	raw := callTestConnections(t, client, DaemonMethodConnectionsDisconnectPlan, &DaemonConnectionLabelParams{Label: "personal"}, false)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	view, err := read.core.ConnectionViewByLabel(t.Context(), "personal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = callTestConnections(t, client, DaemonMethodConnectionsDisconnect, &DaemonConnectionDisconnectParams{RepoId: view.RepoId}, true)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	raw = callTestConnections(t, client, DaemonMethodConnectionsConnect, &DaemonConnectionConnectParams{Service: "google"}, true)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	raw = callTestConnections(t, client, DaemonMethodConnectionsEgress, &DaemonConnectionEgressParams{Label: "personal",
+		Egress: AclComputeEgressDirect}, true)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnbuilt)
+	if after, err := read.core.ConnectionViewByLabel(t.Context(), "personal"); err != nil || after.Egress != view.Egress {
+		t.Fatalf("an unbuilt route change changed the connection: %v, %v", after, err)
+	}
+
+	unenrolled := testComputeSidecar()
+	unenrolled.compute.Store(newSidecarComputeComponents(unenrolled, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(connectionComponentName, func(*Sidecar) (*ConnectionStore, error) {
+			return read.device.store, nil
+		}, nil),
+	}))
+	other := startTestConnectionsDaemon(t, unenrolled, NewId())
+	raw = callTestConnections(t, other, DaemonMethodConnectionsLs, &DaemonConnectionsParams{}, false)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeNotEnrolled)
+}
+
+// Each refusal names its code and only what may be shown: a disclosure's id, version and summary, a connected
+// service's message; an error that is no refusal answers none.
+func TestDaemonConnectionRefusalCodes(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		code string
+	}{
+		{err: ErrSidecarNoIdentity, code: DaemonConnectionCodeNotEnrolled},
+		{err: ErrConnectionNotFound, code: DaemonConnectionCodeNotFound},
+		{err: ErrConnectionDisconnectChanged, code: DaemonConnectionCodeChanged},
+		{err: ErrConnectionNotRevoked, code: DaemonConnectionCodeNotRevoked},
+		{err: ErrConnectionMaxCount, code: DaemonConnectionCodeMaxCount},
+		{err: ErrConnectionLabelTaken, code: DaemonConnectionCodeLabelTaken},
+		{err: ErrConnectionService, code: DaemonConnectionCodeNoService},
+		{err: ErrConnectDeclined, code: DaemonConnectionCodeDeclined},
+		{err: ErrConnectFlowExpired, code: DaemonConnectionCodeExpired},
+		{err: ErrConnectRedirect, code: DaemonConnectionCodeRedirect},
+		{err: ErrConnectionRefused, code: DaemonConnectionCodeRefused},
+		{err: ErrConnectRefused, code: DaemonConnectionCodeRefused},
+		{err: ErrConnectionInvalid, code: DaemonConnectionCodeInvalid},
+		{err: ErrComputePolicyUnread, code: DaemonConnectionCodePolicyUnread},
+		{err: ErrComputeComponentUnavailable, code: DaemonConnectionCodeUnavailable},
+		{err: serviceRefusal(ServiceCodeFeatureMissing, nil, "no feature to add"), code: string(ServiceCodeFeatureMissing)},
+		{err: errDaemonConnectionCallerLeft, code: DaemonConnectionCodeDeclined},
+	} {
+		if code := ConnectionRefusalCode(c.err); code != c.code {
+			t.Errorf("%v answered %q, want %q", c.err, code, c.code)
+		}
+	}
+	reply := NewDaemonConnectionRefusalReply(&DisclosureRequiredError{Id: "connect:google", Version: 3, Summary: "Google sees your account"})
+	if reply == nil || reply.Refusal.Code != ComputeDisclosureCodeRequired || reply.Refusal.Disclosure != "connect:google" ||
+		reply.Refusal.Version != 3 || reply.Refusal.Summary != "Google sees your account" {
+		t.Fatalf("a disclosure's refusal: %+v", reply)
+	}
+	reply = NewDaemonConnectionRefusalReply(serviceRefusal(ServiceCodeRefused, errors.New("a cause the reply never names"), "the network's policy does not let its members connect this service"))
+	if reply == nil || reply.Refusal.Message != "the network's policy does not let its members connect this service" {
+		t.Fatalf("a service's refusal: %+v", reply)
+	}
+	if reply := NewDaemonConnectionRefusalReply(errors.New("a fault that is no refusal")); reply != nil {
+		t.Fatalf("a fault answered a refusal: %+v", reply)
+	}
+}
