@@ -125,29 +125,27 @@ func TestModelEgressRefusesUndeployedProviderRoute(t *testing.T) {
 func TestModelEgressRecheckedAfterDisclosure(t *testing.T) {
 	const name = "engy-glm-5.2-off"
 	for _, provider := range []string{"engy", "chutes"} {
-		t.Run(provider, func(t *testing.T) {
-			request := testInferRunRequest(name, NewId())
-			world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
-				world.asker.attached[*request.RunId] = true
-				world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
-					world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{provider: ModelEgressDevice}}}
-					world.acks.acknowledge(ask.DisclosureId, ask.DisclosureVersion)
-					return true, nil
-				}
-			})
-			err := world.infer(t, request)
-			if asks := world.asker.asked(); len(asks) != 1 || asks[0].DisclosureId != "inference:engy" {
-				t.Fatalf("disclosure asks: %+v", asks)
-			}
-			if provider == "engy" {
-				refused := testInferErrorOf(t, err, InferErrorModelRefused)
-				if refused.Reason != inferRefusedRuleModelEgress || world.dispatched() != 0 {
-					t.Fatalf("route changed during disclosure: %v, dispatches %d", refused, world.dispatched())
-				}
-			} else if err != nil || world.dispatched() != 1 {
-				t.Fatalf("another provider's route changed: %v, dispatches %d", err, world.dispatched())
+		request := testInferRunRequest(name, NewId())
+		world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+			world.asker.attached[*request.RunId] = true
+			world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+				world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{provider: ModelEgressDevice}}}
+				world.acks.acknowledge(ask.DisclosureId, ask.DisclosureVersion)
+				return true, nil
 			}
 		})
+		err := world.infer(t, request)
+		if asks := world.asker.asked(); len(asks) != 1 || asks[0].DisclosureId != "inference:engy" {
+			t.Fatalf("%s: disclosure asks: %+v", provider, asks)
+		}
+		if provider == "engy" {
+			refused := testInferErrorOf(t, err, InferErrorModelRefused)
+			if refused.Reason != inferRefusedRuleModelEgress || world.dispatched() != 0 {
+				t.Fatalf("%s: route changed during disclosure: %v, dispatches %d", provider, refused, world.dispatched())
+			}
+		} else if err != nil || world.dispatched() != 1 {
+			t.Fatalf("%s: another provider's route changed: %v, dispatches %d", provider, err, world.dispatched())
+		}
 	}
 }
 
@@ -167,30 +165,28 @@ func (self testModelEgressBudget) Admit(ctx context.Context, call *InferCall) er
 func TestModelEgressRecheckedBeforeAcknowledgedDirectDispatch(t *testing.T) {
 	const name = "engy-glm-5.2-off"
 	for _, entry := range []string{"infer", "check"} {
-		t.Run(entry, func(t *testing.T) {
-			world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
-				world.acks.acknowledge("inference:engy", 2)
-				world.sources.Budgets = testModelEgressBudget{InferBudgetGate: world.budgets, change: func() {
-					world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{"engy": ModelEgressDevice}}}
-				}}
-			})
-			request := testInferRunRequest(name, NewId())
-			var events <-chan *InferEvent
-			var err error
-			if entry == "infer" {
-				events, err = world.router.Infer(t.Context(), request)
-			} else {
-				err = world.router.Check(t.Context(), request)
-			}
-			refused := testInferErrorOf(t, err, InferErrorModelRefused)
-			if refused.Reason != inferRefusedRuleModelEgress || refused.Model != name || events != nil || world.dispatched() != 0 {
-				t.Fatalf("Direct admission: %v, stream %t, dispatches %d", refused, events != nil, world.dispatched())
-			}
-			if len(world.asker.asked()) != 0 || world.budgets.asked != 1 || len(world.policy.operations) != 1 {
-				t.Fatalf("Direct checks: %d disclosure asks, %d budget checks, %d remote-work checks",
-					len(world.asker.asked()), world.budgets.asked, len(world.policy.operations))
-			}
+		world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+			world.acks.acknowledge("inference:engy", 2)
+			world.sources.Budgets = testModelEgressBudget{InferBudgetGate: world.budgets, change: func() {
+				world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{"engy": ModelEgressDevice}}}
+			}}
 		})
+		request := testInferRunRequest(name, NewId())
+		var events <-chan *InferEvent
+		var err error
+		if entry == "infer" {
+			events, err = world.router.Infer(t.Context(), request)
+		} else {
+			err = world.router.Check(t.Context(), request)
+		}
+		refused := testInferErrorOf(t, err, InferErrorModelRefused)
+		if refused.Reason != inferRefusedRuleModelEgress || refused.Model != name || events != nil || world.dispatched() != 0 {
+			t.Fatalf("%s: Direct admission: %v, stream %t, dispatches %d", entry, refused, events != nil, world.dispatched())
+		}
+		if len(world.asker.asked()) != 0 || world.budgets.asked != 1 || len(world.policy.operations) != 1 {
+			t.Fatalf("%s: Direct checks: %d disclosure asks, %d budget checks, %d remote-work checks",
+				entry, len(world.asker.asked()), world.budgets.asked, len(world.policy.operations))
+		}
 	}
 }
 
@@ -210,31 +206,29 @@ func (self testModelEgressMarks) RunMarks(ctx context.Context, runId Id) ([]stri
 func TestModelEgressRecheckedBeforeTeeDispatch(t *testing.T) {
 	const name = "chutes-qwen3.8-27b-tee-high"
 	for _, provider := range []string{"chutes", "engy"} {
-		t.Run(provider, func(t *testing.T) {
-			world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
-				world.sources.Marks = testModelEgressMarks{InferMarkSource: world.marks, change: func() {
-					world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{provider: ModelEgressDevice}}}
-				}}
-			})
-			events, err := world.router.Infer(t.Context(), testInferRunRequest(name, NewId()))
-			if provider == "chutes" {
-				refused := testInferErrorOf(t, err, InferErrorModelRefused)
-				if refused.Reason != inferRefusedRuleModelEgress || refused.Model != name || events != nil || world.dispatched() != 0 {
-					t.Fatalf("TEE admission: %v, stream %t, dispatches %d", refused, events != nil, world.dispatched())
-				}
-			} else {
-				if err != nil {
-					t.Fatal(err)
-				}
-				all := testInferDrain(t, events)
-				if len(all) == 0 || all[len(all)-1].Kind != InferEventEnd || len(world.tee.called()) != 1 || world.dispatched() != 1 {
-					t.Fatalf("unrelated egress change: %+v, dispatches %d", all, world.dispatched())
-				}
-			}
-			if world.budgets.asked != 1 || len(world.policy.operations) != 1 {
-				t.Fatalf("TEE checks: %d budget checks, %d remote-work checks", world.budgets.asked, len(world.policy.operations))
-			}
+		world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+			world.sources.Marks = testModelEgressMarks{InferMarkSource: world.marks, change: func() {
+				world.key.read = &HarnessModelsKeyRead{Key: &HarnessModelsKey{Egress: map[string]ModelEgress{provider: ModelEgressDevice}}}
+			}}
 		})
+		events, err := world.router.Infer(t.Context(), testInferRunRequest(name, NewId()))
+		if provider == "chutes" {
+			refused := testInferErrorOf(t, err, InferErrorModelRefused)
+			if refused.Reason != inferRefusedRuleModelEgress || refused.Model != name || events != nil || world.dispatched() != 0 {
+				t.Fatalf("%s: TEE admission: %v, stream %t, dispatches %d", provider, refused, events != nil, world.dispatched())
+			}
+		} else {
+			if err != nil {
+				t.Fatalf("%s: %v", provider, err)
+			}
+			all := testInferDrain(t, events)
+			if len(all) == 0 || all[len(all)-1].Kind != InferEventEnd || len(world.tee.called()) != 1 || world.dispatched() != 1 {
+				t.Fatalf("%s: unrelated egress change: %+v, dispatches %d", provider, all, world.dispatched())
+			}
+		}
+		if world.budgets.asked != 1 || len(world.policy.operations) != 1 {
+			t.Fatalf("%s: TEE checks: %d budget checks, %d remote-work checks", provider, world.budgets.asked, len(world.policy.operations))
+		}
 	}
 }
 
