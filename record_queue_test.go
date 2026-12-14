@@ -1,0 +1,493 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The RECORD depositor and a FILE client use the same durable EVS queue. Their component stores stay separate.
+func queuedRecordDepositor(t *testing.T, writer *evsQueueTestWriter, store SidecarStore) *SidecarRecord {
+	t.Helper()
+	client := writer.test.client
+	repoId := writer.world.repoId
+	signer := writer.world.signer
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("record queue group"), Generation: 1,
+		Commitment: evsTestBytes("record queue commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	streams, err := NewRecordEvsStreams(&RecordEvsStreamsArgs{Client: client, Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := &testRecordDepositorAuth{testRecordVaultAuth: &testRecordVaultAuth{
+		fuzzRecordAuth: &fuzzRecordAuth{pin: writer.world.config.Pin(), writerId: signer.sidecarId, logId: repoId, publicKey: signer.publicKey()},
+		memberId:       evsTestId("record queue member"),
+	}}
+	record, err := NewSidecarRecord(&SidecarRecordArgs{
+		SidecarId: signer.sidecarId, IdentityPublicKey: signer.publicKey(), Store: store, Sign: signer.sign,
+		Clock: writer.test.clock, Settings: defaultSidecarRecordSettings(), Streams: streams,
+		Auth:  func() RecordAuthView { return auth },
+		Alarm: func(alarm *RecordAlarm) { t.Errorf("holder availability raised an alarm: %v", alarm.Reason) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func queueRecordNote(t *testing.T, record *SidecarRecord, text string) *RecordEntryRef {
+	t.Helper()
+	refs, err := record.Writer().Append(&RecordDraft{
+		Kind: RecordKindNote, Source: RecordSourceAgent, Body: &protocol.CoordinationBody{Text: text},
+	})
+	if err != nil || len(refs) != 1 || refs[0].Spooled {
+		t.Fatalf("note did not seal: %v %v", refs, err)
+	}
+	return refs[0]
+}
+
+// The FILE server handles all routes except a deposit's POST. Check the saved bytes at the transport boundary.
+type queuedRecordPosts struct {
+	requests [][]byte
+	pushes   []*protocol.EvsPush
+	refuseAt int
+}
+
+func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedRecordPosts {
+	t.Helper()
+	seen := &queuedRecordPosts{}
+	writer.holder.next = &evsTestTransport{handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			writer.server.ServeHTTP(response, request)
+			return
+		}
+		data, err := io.ReadAll(request.Body)
+		message := &protocol.EvsPushRequest{}
+		if err != nil || proto.Unmarshal(data, message) != nil {
+			t.Fatalf("read push: %v", err)
+		}
+		statement, err := ParseEvsStatementFormat2(message.GetStatement())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if statement.Push.GetRefKind() != uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT) {
+			request.Body = io.NopCloser(bytes.NewReader(data))
+			writer.server.ServeHTTP(response, request)
+			return
+		}
+		seen.requests = append(seen.requests, data)
+		seen.pushes = append(seen.pushes, statement.Push)
+		version := statement.Push.GetBaseVersion() + 1
+		head := &protocol.EvsDepositHead{Version: version, Chain: evsTestBytes("record queue head", 32)}
+		var reply proto.Message = &protocol.EvsPushReply{Version: version, DepositHead: head}
+		if seen.refuseAt == len(seen.pushes) {
+			response.WriteHeader(http.StatusConflict)
+			reply = &protocol.EvsRefusalReply{
+				PushId: statement.Push.GetPushId(), Code: protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, DepositHead: head,
+			}
+		}
+		encoded, err := proto.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := response.Write(encoded); err != nil {
+			t.Fatal(err)
+		}
+	})}
+	return seen
+}
+
+// Crash on either side of local acknowledgement. Neither the queue nor the writer may send the deposit again.
+func TestRecordQueueResumesBetweenFileWrites(t *testing.T) {
+	for _, point := range []string{"record.before-ack", "record.after-ack"} {
+		t.Run(point, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			store := testRecordStore(t)
+			record := queuedRecordDepositor(t, writer, store)
+			seen := captureQueuedRecordPosts(t, writer)
+			writer.holder.goAway()
+			first := writer.queue(t, "first.txt", []byte("first"), 1, nil)
+			note := queueRecordNote(t, record, "second")
+			if err := record.Land(t.Context(), []*RecordEntryRef{note}); !errors.Is(err, ErrRecordNotLanded) {
+				t.Fatalf("a queue position counted as landed: %v", err)
+			}
+			plan := record.writer.currentPlan(note.LogId)
+			if plan == nil || plan.Order == nil || !plan.Deposit || note.Seq != 1 {
+				t.Fatal("a pending note needs its durable plan")
+			}
+			second := plan.Order.QueueId
+			third := writer.queue(t, "third.txt", []byte("third"), 3, nil)
+			writer.restart(t)
+			writer.holder.comeBack()
+			client := writer.test.client
+			if err := client.DeliverQueue(t.Context()); !errors.Is(err, ErrRecordStreamsUnavailable) {
+				t.Fatalf("an unbound writer did not hold its place: %v", err)
+			}
+			writer.requireCommitted(t, first)
+			if writer.entry(t, second).State != EvsQueueWaiting || writer.entry(t, third).State != EvsQueueWaiting {
+				t.Fatal("the next FILE passed an unbound RECORD")
+			}
+			queuedRecordDepositor(t, writer, store)
+			client.args.QueueFirst = func(context.Context) error { return errors.New("revocation pending") }
+			if err := client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueFirst) || len(seen.requests) != 0 {
+				t.Fatalf("a deposit passed its revocation: %v", err)
+			}
+			client.args.QueueFirst = nil
+			client.writeQueue().killAt = func(at string) error {
+				if at == point {
+					return errEvsQueueTestKill
+				}
+				return nil
+			}
+			if err := client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueKilled) || len(seen.requests) != 1 {
+				t.Fatalf("local interruption: %v, %d deposit posts", err, len(seen.requests))
+			}
+			if writer.entry(t, third).State != EvsQueueWaiting {
+				t.Fatal("the next FILE passed an interrupted acknowledgement")
+			}
+			writer.restart(t)
+			record = queuedRecordDepositor(t, writer, store)
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			entry := writer.requireCommitted(t, second)
+			writer.requireCommitted(t, third)
+			if len(seen.requests) != 1 || *entry.PushId != plan.PushId || entry.EntryId != EvsToken(plan.DepositId) {
+				t.Fatal("recovery changed the deposit or posted it twice")
+			}
+			if err := record.Land(t.Context(), []*RecordEntryRef{note}); err != nil {
+				t.Fatal(err)
+			}
+			if next := queueRecordNote(t, record, "next"); next.Seq != note.Seq+1 {
+				t.Fatalf("next writer sequence %d after %d", next.Seq, note.Seq)
+			}
+		})
+	}
+}
+
+// A lost reply followed by a later refusal cannot authorize a second deposit. Only the exact request may go again.
+func TestRecordQueueKeepsUnansweredDepositAtOriginalGenesis(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt = 2
+	writer.holder.dropAfterApplying(1)
+	note := queueRecordNote(t, record, "one deposit")
+	if err := record.Flush(t.Context()); err == nil || len(seen.requests) != 1 {
+		t.Fatalf("lost answer: %v, %d posts", err, len(seen.requests))
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	writer.restart(t)
+	writer.holder.comeBack()
+	client := writer.test.client
+	record = queuedRecordDepositor(t, writer, store)
+	writer.holder.genesis = [32]byte{2}
+	writer.hold(t)
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(seen.requests) != 1 {
+		t.Fatalf("the other Genesis was able to replay the deposit: %v", err)
+	}
+	writer.holder.genesis = [32]byte{1}
+	writer.hold(t)
+	if err := client.DeliverQueue(t.Context()); err == nil || len(seen.requests) != 2 {
+		t.Fatalf("a replay refusal resolved an unknown deposit: %v", err)
+	}
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry := writer.requireCommitted(t, plan.Order.QueueId)
+	if *entry.PushId != plan.PushId || len(seen.requests) != 3 || !bytes.Equal(seen.requests[0], seen.requests[1]) ||
+		!bytes.Equal(seen.requests[1], seen.requests[2]) {
+		t.Fatal("an unresolved deposit was rebuilt")
+	}
+}
+
+// A first, definitive refusal spends only the attempt. The replacement cannot include a later capture.
+func TestRecordQueueRebuildKeepsPositionAndBatch(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt = 1
+	note := queueRecordNote(t, record, "first")
+	if err := record.Flush(t.Context()); err == nil || len(seen.requests) != 1 {
+		t.Fatalf("first attempt: %v, %d posts", err, len(seen.requests))
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	later := writer.queue(t, "later.txt", []byte("later"), 2, nil)
+	writer.restart(t)
+	record = queuedRecordDepositor(t, writer, store)
+	next := queueRecordNote(t, record, "last")
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry := writer.requireCommitted(t, plan.Order.QueueId)
+	writer.requireCommitted(t, later)
+	if *entry.PushId == plan.PushId || entry.EntryId == EvsToken(plan.DepositId) || len(seen.pushes) != 2 || seen.pushes[1].GetBaseVersion() != 1 {
+		t.Fatal("the replacement reused ids, lost the refusal's head or changed the admission")
+	}
+	if !record.writer.landed(note.LogId, note.Seq) || record.writer.landed(next.LogId, next.Seq) {
+		t.Fatal("the replacement consumed a later entry")
+	}
+}
+
+func TestRecordQueueKeepsRequiredReceiptsAndApprovalNoticesDirect(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	record := queuedRecordDepositor(t, writer, testRecordStore(t))
+	writer.holder.goAway()
+	request := &RecordReceiptRequest{RepoId: writer.world.repoId, Purpose: RecordReadPurposeRead, ObjectIds: [][]byte{NewId().Bytes()}, NoSession: true}
+	if err := record.Receipts().Deposit(t.Context(), request); !errors.Is(err, ErrRecordReceiptRefused) {
+		t.Fatalf("an offline receipt authorized the read: %v", err)
+	}
+	vault := NewApprovalNoticeEvsVault(writer.repo)
+	if _, err := vault.PutNotice(t.Context(), "a/"+NewId().String(), 0, []byte("notice")); err == nil {
+		t.Fatal("a notice turned into deferred success")
+	}
+	if waiting, err := writer.test.client.QueueWaiting(true); err != nil || len(waiting) != 0 {
+		t.Fatalf("direct acts left deferred work: %v, %v", waiting, err)
+	}
+}
+
+// A failed sealed-file removal leaves the journal intact, like an interrupted device write.
+type recordQueueAckStore struct {
+	SidecarStore
+	blocked string
+}
+
+func (self *recordQueueAckStore) Remove(name string) error {
+	if name == self.blocked {
+		return errEvsQueueTestKill
+	}
+	return self.SidecarStore.Remove(name)
+}
+
+func TestRecordQueueRetriesPartialAcknowledgement(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "same process"
+		if restart {
+			name = "interrupted again during restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			store := &recordQueueAckStore{SidecarStore: testRecordStore(t)}
+			record := queuedRecordDepositor(t, writer, store)
+			seen := captureQueuedRecordPosts(t, writer)
+			first := queueRecordNote(t, record, "first in batch")
+			second := queueRecordNote(t, record, "second in batch")
+			store.blocked = recordJournalName(second.LogId, second.Seq)
+			if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueTestKill) || len(seen.requests) != 1 {
+				t.Fatalf("partial acknowledgement: %v, %d posts", err, len(seen.requests))
+			}
+			plan := record.writer.currentPlan(first.LogId)
+			if plan == nil || len(plan.Entries) != 2 {
+				t.Fatal("lost the batch on partial acknowledgement")
+			}
+			later := writer.queue(t, "after.txt", []byte("after"), 2, nil)
+			if restart {
+				writer.restart(t)
+				record = queuedRecordDepositor(t, writer, store)
+			}
+			if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueTestKill) {
+				t.Fatalf("the blocked acknowledgement stopped retrying: %v", err)
+			}
+			journal, err := store.List(recordJournalDirectory + "/")
+			if err != nil || len(journal) != 1 || journal[0].Name != store.blocked || record.writer.landed(second.LogId, second.Seq) {
+				t.Fatalf("the second entry must still wait: %v, %v", journal, err)
+			}
+			if writer.entry(t, later).State != EvsQueueWaiting {
+				t.Fatal("a FILE passed a partial acknowledgement")
+			}
+			store.blocked = ""
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			writer.requireCommitted(t, plan.Order.QueueId)
+			writer.requireCommitted(t, later)
+			if journal, err := store.List(recordJournalDirectory + "/"); err != nil || len(journal) != 0 {
+				t.Fatalf("journal survived an acknowledged batch: %v, %v", journal, err)
+			}
+			writer.restart(t)
+			record = queuedRecordDepositor(t, writer, store)
+			if err := record.Land(t.Context(), []*RecordEntryRef{first, second}); err != nil || len(seen.requests) != 1 {
+				t.Fatalf("restart reposted the partial batch: %v, %d posts", err, len(seen.requests))
+			}
+		})
+	}
+}
+
+// A revocation can appear after the request became durable. Its refusal is not this push's refusal.
+func TestRecordQueueKeepsAnUnsentAttemptThroughItsLastGuard(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	note := queueRecordNote(t, record, "nothing sent")
+	queue := writer.test.client.writeQueue()
+	queue.killAt = func(at string) error {
+		if at == "sent" {
+			writer.test.client.args.QueueFirst = func(context.Context) error {
+				return &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE}
+			}
+		}
+		return nil
+	}
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueFirst) || len(seen.requests) != 0 {
+		t.Fatalf("a late revocation was passed: %v, %d posts", err, len(seen.requests))
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	head, err := queue.oldest(nil)
+	if err != nil || head == nil || len(head.Attempts) != 1 || !head.Attempts[0].ReplayUnapplied || head.Record.Rebuild != nil {
+		t.Fatalf("the prepared request was lost: %v", err)
+	}
+	writer.test.client.args.QueueFirst = nil
+	writer.restart(t)
+	queuedRecordDepositor(t, writer, store)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if entry := writer.requireCommitted(t, plan.Order.QueueId); len(seen.requests) != 1 || *entry.PushId != plan.PushId {
+		t.Fatal("the revocation spent the push id")
+	}
+}
+
+func TestRecordQueueHoldsItsOriginAndPlanBeforeUpload(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	note := queueRecordNote(t, record, "no upload yet")
+	writer.test.client.args.QueueFirst = func(context.Context) error { return errors.New("pending revocation") }
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueFirst) || len(writer.server.uploads) != 0 {
+		t.Fatalf("a revocation did not precede the first upload: %v", err)
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	writer.test.client.args.QueueFirst = nil
+	writer.restart(t)
+	record = queuedRecordDepositor(t, writer, store)
+	holder := writer.holder.holderId
+	writer.holder.holderId = NewId()
+	writer.hold(t)
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(writer.server.uploads) != 0 {
+		t.Fatalf("another holder started this plan: %v", err)
+	}
+	writer.holder.holderId = holder
+	writer.holder.genesis = [32]byte{2}
+	writer.hold(t)
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(writer.server.uploads) != 0 {
+		t.Fatalf("another Genesis started this plan: %v", err)
+	}
+	writer.holder.genesis = [32]byte{1}
+	writer.hold(t)
+	queuedRecordDepositor(t, writer, testRecordStore(t))
+	if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, ErrEvsQueueContent) || len(seen.requests) != 0 {
+		t.Fatalf("delivery without the writer's plan: %v", err)
+	}
+	queuedRecordDepositor(t, writer, store)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if entry := writer.requireCommitted(t, plan.Order.QueueId); len(seen.requests) != 1 || *entry.PushId != plan.PushId {
+		t.Fatal("re-binding the original writer did not resume its original push")
+	}
+}
+
+// A plan predating shared admission relies on its source-qualified short journal. A newer direct request may
+// run journal collection while this plan is behind a FILE, but must never evict the old exact request.
+func TestRecordQueuePinsAPriorJournalAcrossUpgrade(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	note := queueRecordNote(t, record, "pre-queue deposit")
+	plan, err := record.writer.buildPlan(t.Context(), record.writer.auth(), note.LogId, true)
+	if err != nil || plan == nil {
+		t.Fatalf("build old plan: %v", err)
+	}
+	prior := *plan
+	prior.Order = nil
+	if err := record.writer.installPlan(&prior); err != nil {
+		t.Fatal(err)
+	}
+	// Stop after the direct EVS call and before writer acknowledgement, as the previous writer could.
+	if _, err := record.writer.send(t.Context(), &prior); err != nil || len(seen.requests) != 1 {
+		t.Fatalf("legacy push: %v", err)
+	}
+	writer.restart(t)
+	record = queuedRecordDepositor(t, writer, store)
+	writer.holder.goAway()
+	first := writer.queue(t, "first.txt", []byte("first"), 1, nil)
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueEnqueued) {
+		t.Fatalf("the pre-existing plan did not wait behind FILE: %v", err)
+	}
+	upgraded := record.writer.currentPlan(note.LogId)
+	if upgraded == nil || upgraded.Order == nil || upgraded.Order.Existing == nil || *upgraded.Order.Existing != prior.PushId {
+		t.Fatal("the upgrade lost the pre-existing attempt")
+	}
+	streams := record.writer.boundStreams().(*RecordEvsStreams)
+	streams.settings.JournalKeep = time.Millisecond
+	writer.test.clock.advance(2 * time.Millisecond)
+	if err := streams.writeJournal(note.LogId, &recordEvsJournal{Kind: recordEvsJournalDeposit, PushId: NewId()}); err != nil {
+		t.Fatal(err)
+	}
+	prefix := recordEvsJournalPrefix(note.LogId, &prior.PushId)
+	if saved, err := store.List(prefix); err != nil || len(saved) != 1 || saved[0].Name != prefix+recordEvsJournalQueued {
+		t.Fatalf("the prior request did not survive journal collection: %v, %v", saved, err)
+	}
+	writer.restart(t)
+	queuedRecordDepositor(t, writer, store)
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, first)
+	entry := writer.requireCommitted(t, upgraded.Order.QueueId)
+	if *entry.PushId != prior.PushId || len(seen.requests) != 2 || !bytes.Equal(seen.requests[0], seen.requests[1]) {
+		t.Fatal("an upgrade changed the signed deposit")
+	}
+	if saved, err := store.List(prefix); err != nil || len(saved) != 0 {
+		t.Fatalf("a completed upgrade retained its temporary journal: %v, %v", saved, err)
+	}
+}
+
+func TestRecordQueueMissingJournalNeedsAStoredAnswer(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	queueRecordNote(t, record, "first")
+	second := queueRecordNote(t, record, "missing")
+	writer.test.client.args.QueueFirst = func(context.Context) error { return errors.New("pending revocation") }
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueFirst) {
+		t.Fatalf("unexpected admission: %v", err)
+	}
+	plan := record.writer.currentPlan(second.LogId)
+	writer.test.client.args.QueueFirst = nil
+	if err := store.Remove(recordJournalName(second.LogId, second.Seq)); err != nil {
+		t.Fatal(err)
+	}
+	writer.restart(t)
+	queuedRecordDepositor(t, writer, store)
+	if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, ErrRecordChainCorrupt) || len(seen.requests) != 0 {
+		t.Fatalf("a missing journal was treated as an acknowledgement: %v", err)
+	}
+	if writer.entry(t, plan.Order.QueueId).State != EvsQueueWaiting {
+		t.Fatal("the corrupt plan lost its position")
+	}
+}

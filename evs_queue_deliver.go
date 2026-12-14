@@ -176,8 +176,10 @@ func (self *evsQueue) deliver(ctx context.Context, record *evsQueueRecord) error
 		return self.deliverFile(ctx, record)
 	case EvsQueueKindDeposit:
 		return self.deliverDeposit(ctx, record)
+	case EvsQueueKindRecord:
+		return self.deliverRecord(ctx, record)
 	}
-	// the record and mail tracks' kinds deliver through their own builds
+	// Other kinds deliver through their own builds.
 	record.State, record.Code = EvsQueueRefused, EvsQueueCodeKind
 	return self.end(record)
 }

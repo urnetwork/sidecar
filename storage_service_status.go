@@ -38,8 +38,7 @@ type StorageServiceStatus struct {
 func (self *StorageService) Status() (*StorageServiceStatus, error) {
 	// a fresh disk sample, so a status asked for reads the disk as it is
 	_ = self.cap.SampleDisk()
-	capStatus := self.cap.Status()
-	_, counted := self.backend.ByteCount()
+	capStatus, counted := self.cap.statusWithCount()
 	status := &StorageServiceStatus{
 		StoreBytes:   capStatus.StoreBytes,
 		StoreCounted: counted,
@@ -93,6 +92,10 @@ func (self *StorageService) serveStatus(w http.ResponseWriter, request *http.Req
 	if err != nil {
 		http.Error(w, "the store's status is unavailable", http.StatusInternalServerError)
 		return
+	}
+	// A capped reader needs a complete count from this sample. A negative count was clamped on the wire.
+	if status.StoreCounted && 0 <= status.StoreBytes {
+		w.Header().Set("X-Urnetwork-Store-Counted", "1")
 	}
 	w.Header().Set("Content-Type", "application/x-protobuf")
 	_, _ = w.Write(body)

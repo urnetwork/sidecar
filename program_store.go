@@ -409,7 +409,9 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 					break
 				}
 			}
-			if log.pins != nil && !mayHaveMissingEntries {
+			if log.pinIndex != nil {
+				mayHaveMissingEntries = mayHaveMissingEntries || log.pinIndex.retainedGap
+			} else if log.pins != nil && !mayHaveMissingEntries {
 				for writer, pin := range log.pins.writerHeads {
 					if chain := log.writerChains[writer]; chain == nil || chain.head < pin.Seq {
 						mayHaveMissingEntries = true

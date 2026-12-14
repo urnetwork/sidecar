@@ -20,7 +20,8 @@
 //	          journaled or sent, and a slot key that is not such a block, or does not open, refuses the slot read
 //	journal   a built push, deposit or ERASE is kept in the store under its push id before its first post, so a retry
 //	          of that push id, after a kill or an answer that never came, sends the same bytes and evs answers it as
-//	          that statement (I-EVS-3); the same push id with other content is PUSH_ID_REUSED here, recorded, as evs
+//	          that statement (I-EVS-3); a remote Community attempt names its verified holder and Genesis, and
+//	          sending waits for pending revocations. The same push id with other content is PUSH_ID_REUSED, as evs
 //	          would answer it. A record is kept JournalKeep, past what evs remembers of a push id, then dropped at the
 //	          next journal write of its repo
 //	pin       each push declares its evs client's newest verified pin, which must be at or above the caller's, or the
@@ -41,6 +42,9 @@
 //	          creates no entry file, a BASE's, is left out, and so is an entry file a later BASE removed. Each entry
 //	          is the blob its rebuild made, the read's files sharing one budget, handed on unread for its reader to
 //	          close (record_seam.go's file header; owner decision 815)
+//	writer    on cold direct recovery, walk the same signed history a page at a time and spill statements and checked
+//	          changes for both passes (record_evs_writer_history.go). The writer opens one surviving entry at a time.
+//	          Counter recovery alone never opens a file. Neither operation returns a stream version list.
 //	erased    an entry file whose key a committed ERASE destroyed before any BASE removed it reads as erased
 //	          (ErrEvsErased, no alarm), judged on the ERASEs read after its slot by the one judge every key gone in the
 //	          read shares (evs_read_erased.go): nothing of it is left to give, so it is left out as a removed one is,
@@ -66,6 +70,12 @@
 //	          into the blob it hands on
 //	hints     Subscribe leases the whole repo (EvsRepo.Subscribe) and listens to the client's verified changes, and this
 //	          binding's own commits call the callbacks too, each with no lock held
+//	away      on Community a store's holder may be another device (D-RECORD-16): a post that finds it offline
+//	          (ErrEvsHolderOffline, §11.11) goes back at once, as EvsClient's retries take it, rather than after
+//	          PushRetryCount tries a second apart; its journal stands, so the writer's plan, kept and sent again under
+//	          its push id once the holder answers, burns no seq and raises no alarm (record_writer.go's away row)
+//	merge     no merge refs (RecordMergeStreams): a vault's merge over this binding refuses before it writes, and a
+//	          reader reads no merge stream here (record_merge.go's incomplete row)
 //
 // Every refusal of evs comes back as *RecordStreamRefusal with evs's code and whether evs recorded it; rows refused
 // before sending, a pin behind, an unreachable evs or a gkm failure come back as they are. On desktop and mobile
@@ -101,10 +111,12 @@ import (
 // The journal's own format values.
 const (
 	recordEvsJournalDirectory = "evs-journal/"
-	recordEvsJournalVersion   = 1
-	recordEvsJournalPush      = "push"
-	recordEvsJournalDeposit   = "deposit"
-	recordEvsJournalErase     = "erase"
+	// Sorts after timestamped journals and stays until an upgraded writer plan settles.
+	recordEvsJournalQueued  = "queued"
+	recordEvsJournalVersion = 1
+	recordEvsJournalPush    = "push"
+	recordEvsJournalDeposit = "deposit"
+	recordEvsJournalErase   = "erase"
 	// a stream's ref name after its writer's ur/<Id.String()>/, the dashed id every ur/ name spells (QD-926, QD-485)
 	recordStreamRefNameRest = "record"
 	// the newest repo/ format whose streams this binding reads (§11.6's format row): format 2's, where a log's
@@ -258,10 +270,32 @@ func (self *RecordEvsStreams) sidecarId() Id {
 // holds on a first answer, since evs records such a refusal before it answers and says so only to a retry (§11.8's
 // refuse row).
 func recordEvsRefusal(err error) error {
+	if errors.Is(err, errEvsQueueFirst) || errors.Is(err, errEvsQueueStoreChanged) {
+		return err
+	}
 	if evsError, ok := EvsErrorOf(err); ok && evsError.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 		return &RecordStreamRefusal{Code: evsError.Code, Recorded: evsError.Recorded || EvsRefusalRecordable(evsError.Code)}
 	}
 	return err
+}
+
+// Only the writer pump hands its exact request to the shared queue. A receipt made during a read, even one
+// using the same context, still has its own journal and must receive an immediate answer.
+type recordEvsDispatchKey struct{}
+
+type recordEvsDispatch struct {
+	repoId     Id
+	pushId     Id
+	mustReplay bool
+	post       func(context.Context, *recordEvsJournal, *protocol.EvsPushRequest) (*protocol.EvsPushReply, error)
+}
+
+func recordDispatchOf(ctx context.Context, repoId, pushId Id) *recordEvsDispatch {
+	dispatch, _ := ctx.Value(recordEvsDispatchKey{}).(*recordEvsDispatch)
+	if dispatch == nil || dispatch.repoId != repoId || dispatch.pushId != pushId {
+		return nil
+	}
+	return dispatch
 }
 
 // One built push, deposit or ERASE, journaled under its push id.
@@ -275,6 +309,42 @@ type recordEvsJournal struct {
 	Payload   []byte   `json:"payload"`
 	Receipts  [][]byte `json:"receipts,omitempty"`
 	TimeMs    int64    `json:"time_ms"`
+	// The verified holder and Genesis that received this attempt, for a remote Community store.
+	Source *evsCacheStoreRef `json:"source,omitempty"`
+}
+
+// Keeps network calls on one endpoint and returns the durable source for a remote Community mutation.
+func (self *RecordEvsStreams) bindJournalSource(ctx context.Context) (context.Context, *evsCacheStoreRef, error) {
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	endpoint, err := self.client.http.endpointFor(ctx)
+	if err != nil {
+		return ctx, nil, err
+	}
+	if _, remote := self.client.cacheHolderOf(endpoint); !remote {
+		return ctx, nil, nil
+	}
+	source, err := self.client.queueSource(endpoint)
+	if err != nil {
+		return ctx, nil, err
+	}
+	return ctx, &source, nil
+}
+
+// Makes the verified source available to the receipt's local journal and deduplication.
+func (self *RecordEvsStreams) bindReceiptStore(ctx context.Context) (context.Context, recordReceiptStore, error) {
+	ctx, source, err := self.bindJournalSource(ctx)
+	if err != nil || source == nil {
+		return ctx, recordReceiptStore{}, err
+	}
+	return ctx, recordReceiptStore{HolderId: source.HolderId, GenesisSha256: source.GenesisSha256}, nil
+}
+
+// Refuses to replay an attempt whose original remote store cannot be proved.
+func (self *recordEvsJournal) checkSource(source *evsCacheStoreRef) error {
+	if (self.Source == nil) != (source == nil) || (source != nil && *self.Source != *source) {
+		return errEvsQueueStoreChanged
+	}
+	return nil
 }
 
 // A repo's journal directory, and a push id's prefix in it: <repo>/<push>.<saved ms>, so a listing finds a push id's
@@ -337,6 +407,9 @@ func (self *RecordEvsStreams) writeJournal(repoId Id, journal *recordEvsJournal)
 		return err
 	}
 	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name, "."+recordEvsJournalQueued) {
+			continue
+		}
 		dot := strings.LastIndexByte(entry.Name, '.')
 		savedMs, parseErr := strconv.ParseInt(entry.Name[dot+1:], 10, 64)
 		if dot < 0 || parseErr != nil || self.settings.JournalKeep <= time.Duration(nowMs-savedMs)*time.Millisecond {
@@ -449,9 +522,20 @@ const (
 // most PushRetryMaxWait: §11.8's retry row, but for a quota's 429, RESOURCE_EXHAUSTED, which goes back at once,
 // since a receipt that cannot land refuses its read now (§16.8) and a stream push's wait is its writer's backoff.
 func (self *RecordEvsStreams) post(ctx context.Context, repoId Id, route string, pathRest string, scope string, journal *recordEvsJournal) (*protocol.EvsPushReply, error) {
+	ctx, source, err := self.bindJournalSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := journal.checkSource(source); err != nil {
+		return nil, err
+	}
 	receipts, err := journal.receipts()
 	if err != nil {
 		return nil, err
+	}
+	request := &protocol.EvsPushRequest{Statement: journal.Statement, Payload: journal.Payload, Receipts: receipts}
+	if dispatch := recordDispatchOf(ctx, repoId, journal.PushId); dispatch != nil {
+		return dispatch.post(ctx, journal, request)
 	}
 	call := &evsCall{
 		route:  route,
@@ -459,16 +543,22 @@ func (self *RecordEvsStreams) post(ctx context.Context, repoId Id, route string,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + pathRest,
 		repoId: repoId,
 		role:   scope,
-		body:   &protocol.EvsPushRequest{Statement: journal.Statement, Payload: journal.Payload, Receipts: receipts},
+		body:   request,
 	}
 	settings := self.client.settings
 	for attempt := 0; ; attempt += 1 {
+		if err := self.client.checkQueuedSend(ctx); err != nil {
+			return nil, err
+		}
 		reply := &protocol.EvsPushReply{}
 		err := self.client.http.callMessage(ctx, call, reply)
 		if err == nil {
 			return reply, nil
 		}
-		if ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) || settings.PushRetryCount <= attempt {
+		if ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) ||
+			errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) ||
+			settings.PushRetryCount <= attempt {
+			// the holder away: the caller's plan waits for it (the file header's away row)
 			return nil, err
 		}
 		wait := settings.ReadRetryWait
@@ -510,6 +600,13 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 			return nil, fmt.Errorf("%w: a body file with no content", ErrRecordDraftInvalid)
 		}
 	}
+	ctx, source, err := self.bindJournalSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.client.checkQueuedSend(ctx); err != nil {
+		return nil, err
+	}
 	repo := self.client.Repo(repoId)
 	digest, err := recordEvsPushDigest(repoId, push)
 	if err != nil {
@@ -519,7 +616,11 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 	if err != nil {
 		return nil, err
 	}
+	dispatch := recordDispatchOf(ctx, repoId, push.PushId)
 	if journal == nil {
+		if dispatch != nil && dispatch.mustReplay {
+			return nil, ErrEvsQueueContent
+		}
 		files := make([]*EvsStreamFile, 0, len(push.Entries)+len(push.Bodies))
 		for _, entry := range push.Entries {
 			files = append(files, &EvsStreamFile{Path: entry.Path, Content: entry.Entry.Reader(), Size: entry.Entry.Size()})
@@ -547,10 +648,12 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 		}
 		journal = &recordEvsJournal{
 			Kind: recordEvsJournalPush, PushId: push.PushId, Digest: digest, RefId: built.RefId,
-			Statement: built.Statement, Payload: built.Payload, Receipts: receipts, TimeMs: built.TimeMs,
+			Statement: built.Statement, Payload: built.Payload, Receipts: receipts, TimeMs: built.TimeMs, Source: source,
 		}
-		if err := self.writeJournal(repoId, journal); err != nil {
-			return nil, err
+		if dispatch == nil {
+			if err := self.writeJournal(repoId, journal); err != nil {
+				return nil, err
+			}
 		}
 	} else if journal.Kind != recordEvsJournalPush || !bytes.Equal(journal.Digest, digest) {
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_PUSH_ID_REUSED, Recorded: true}
@@ -611,7 +714,7 @@ func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*Record
 			// another ref of the owner's, which no stream is
 			continue
 		}
-		verified, err := self.streamHead(ctx, repo, refId, ownerId, true)
+		verified, err := self.streamHead(ctx, repo, refId, ownerId, true, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -901,18 +1004,21 @@ func (self *recordStreamReplay) apply(verifier *EvsVerifier, repoId Id, refId Id
 	return nil
 }
 
+// Each reader carries its own copy of the directory replay and checks its version and chain against
+// the verified history before continuing it.
+func (self *RecordEvsStreams) savedReplay(key recordStreamKey) *recordStreamReplay {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if replay := self.streamKeyReplays[key]; replay != nil {
+		return replay.clone()
+	}
+	return nil
+}
+
 // The replay a read of the stream key names continues: the one the binding keeps when walked, the stream's statements
 // from its first, passes through its version with its chain, else one of no push.
 func (self *RecordEvsStreams) streamReplayOf(key recordStreamKey, refId Id, walked []*EvsVerifiedStatement) *recordStreamReplay {
-	kept := func() *recordStreamReplay {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		replay := self.streamKeyReplays[key]
-		if replay == nil {
-			return nil
-		}
-		return replay.clone()
-	}()
+	kept := self.savedReplay(key)
 	if kept == nil || uint64(len(walked)) < kept.through || (0 < kept.through && walked[kept.through-1].Chain != kept.chain) {
 		return newRecordStreamReplay(key.repoId, refId)
 	}
@@ -947,7 +1053,9 @@ func (self *RecordEvsStreams) keepStreamReplay(key recordStreamKey, replay *reco
 // kind, mode and owner constant. Check the last statement for those values, including when the head was already pinned.
 // The head is held to the pin its read asked at and pinned with the walk, the read in flight until then, so a head
 // another call of the client raised the pin past meanwhile stands where that raise's walk places it (evs_pin_walk.go).
-func (self *RecordEvsStreams) streamHead(ctx context.Context, repo *EvsRepo, refId Id, writerSidecarId Id, headOnly bool) (*EvsVerifiedHead, error) {
+func (self *RecordEvsStreams) streamHead(
+	ctx context.Context, repo *EvsRepo, refId Id, writerSidecarId Id, headOnly bool, history *recordWriterHistory,
+) (*EvsVerifiedHead, error) {
 	done := self.client.pins.beginRead(repo.repoId, refId)
 	defer done()
 	head, err := repo.pinnedHead(ctx, refId)
@@ -971,28 +1079,25 @@ func (self *RecordEvsStreams) streamHead(ctx context.Context, repo *EvsRepo, ref
 			return head, nil
 		}
 	}
+	if history != nil {
+		if err := history.verify(ctx, self, head, writerSidecarId); err != nil {
+			return nil, err
+		}
+		self.client.noteVerifiedHead(repo.repoId, refId, head.Head)
+		return head, nil
+	}
 	chain := EvsChainStart(repo.repoId, refId)
 	walked, err := self.client.verifier.Walk(ctx, repo.repoId, refId, 0, chain, head.Version)
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
+	var push *protocol.EvsPush
 	if len(walked) != 0 {
 		last := walked[len(walked)-1]
-		push := last.Statement.Push
-		if protocol.EvsRefKind(push.GetRefKind()) != protocol.EvsRefKind_EVS_REF_OWNED ||
-			protocol.EvsRefMode(push.GetRefMode()) != protocol.EvsRefMode_EVS_REF_FILE ||
-			!bytes.Equal(push.GetOwnerSidecarId(), writerSidecarId[:]) {
-			return nil, fmt.Errorf("%w: the signed ref is not the writer's record stream", ErrEvsStatementRefused)
-		}
-		if head.Head.GetRefKind() != protocol.EvsRefKind(push.GetRefKind()) ||
-			head.Head.GetRefMode() != protocol.EvsRefMode(push.GetRefMode()) ||
-			!bytes.Equal(head.Head.GetOwnerSidecarId(), push.GetOwnerSidecarId()) {
-			return nil, fmt.Errorf("%w: the record stream head disagrees with its signed owner or mode", ErrEvsReplyInvalid)
-		}
-		chain = last.Chain
+		push, chain = last.Statement.Push, last.Chain
 	}
-	if head.Chain != chain {
-		return nil, fmt.Errorf("%w: the record stream does not chain to the fresh head", ErrEvsChainBroken)
+	if err := recordCheckStreamHead(head, writerSidecarId, push, chain); err != nil {
+		return nil, err
 	}
 	// the walk from C_0, which Pin holds to the pin as it stands and the chains other raises kept: a version of it on
 	// another chain than the store holds is a fork, alarmed
@@ -1042,19 +1147,36 @@ func (self *RecordEvsStreams) ReadBody(ctx context.Context, repoId Id, writerSid
 // Replays the verified stream, collecting surviving entries by version, visiting files individually for writer
 // recovery, or rebuilding one body file for ReadBody.
 func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64, writer *recordWriterStreamRead, body *recordStreamBodyRead) ([]*RecordStreamVersion, error) {
+	return self.readStreamTo(ctx, repoId, writerSidecarId, afterVersion, writer, body, nil)
+}
+
+// Only a private initial sync stages the result. Discovery and the signed walk use the usual verifier.
+func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64, writer *recordWriterStreamRead, body *recordStreamBodyRead, stage *recordInitialReplay) ([]*RecordStreamVersion, error) {
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	repo := self.client.Repo(repoId)
 	refId, err := repo.resolveRefId(ctx, RecordStreamRefName(writerSidecarId), nil)
 	if err != nil {
 		return nil, err
 	}
-	head, err := self.streamHead(ctx, repo, refId, writerSidecarId, false)
+	streamKey := recordStreamKey{repoId: repoId, writerSidecarId: writerSidecarId}
+	var history *recordWriterHistory
+	if writer != nil {
+		history = &recordWriterHistory{replay: self.savedReplay(streamKey)}
+		defer history.close()
+	}
+	head, err := self.streamHead(ctx, repo, refId, writerSidecarId, false, history)
 	if err != nil {
 		return nil, err
 	}
 	if head.Version <= afterVersion {
+		if stage != nil {
+			stage.sealed, err = stage.output.Blob()
+			if err != nil {
+				return nil, err
+			}
+		}
 		return []*RecordStreamVersion{}, nil
 	}
-	walked := head.Statements
 	keys := newEvsReadKeys(repo)
 	epochCounters := map[uint64]*recordStreamCounters{}
 	countersOf := func(pathEpoch uint64) (*recordStreamCounters, error) {
@@ -1069,16 +1191,27 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 		if err != nil {
 			return nil, err
 		}
+		if history != nil {
+			// Signed path epochs can only rise. Discard the previous epoch's token tables.
+			clear(epochCounters)
+		}
 		epochCounters[pathEpoch] = counters
 		return counters, nil
 	}
-	streamKey := recordStreamKey{repoId: repoId, writerSidecarId: writerSidecarId}
-	replay := self.streamReplayOf(streamKey, refId, walked)
+	var replay *recordStreamReplay
+	if history != nil {
+		replay = history.replay
+	} else {
+		replay = self.streamReplayOf(streamKey, refId, head.Statements)
+	}
 	// the token paths a BASE removed, which a later read of their files finds gone
 	removed := map[string]bool{}
 	// the payloads of the versions this read answers
 	payloads := map[uint64]*EvsCheckedPayload{}
-	for _, statement := range walked {
+	for statement, err := range history.walk(ctx, head) {
+		if err != nil {
+			return nil, err
+		}
 		base := statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_BASE) != 0
 		answered := afterVersion < statement.Version && !base && (body == nil || statement.Version == body.version)
 		replayed := replay.through < statement.Version
@@ -1118,7 +1251,28 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 			}
 		}
 		if answered {
-			payloads[statement.Version] = payload
+			if history != nil {
+				if err := history.keepChanges(payload); err != nil {
+					return nil, err
+				}
+			} else if stage != nil {
+				if err := stage.keep(ctx, statement.Version, payload); err != nil {
+					return nil, err
+				}
+			} else {
+				payloads[statement.Version] = payload
+			}
+		}
+	}
+	if history != nil {
+		if err := history.openChanges(); err != nil {
+			return nil, err
+		}
+		clear(epochCounters)
+	}
+	if stage != nil {
+		if err := stage.rewind(); err != nil {
+			return nil, err
 		}
 	}
 	self.keepStreamReplay(streamKey, replay)
@@ -1135,9 +1289,24 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 		}
 	}()
 	versions := []*RecordStreamVersion{}
-	for _, statement := range walked {
+	for statement, err := range history.walk(ctx, head) {
+		if err != nil {
+			return nil, err
+		}
 		push := statement.Statement.Push
 		payload := payloads[statement.Version]
+		if history != nil && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_BASE) == 0 {
+			payload, err = history.nextChanges()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if stage != nil && afterVersion < statement.Version && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_BASE) == 0 {
+			payload, err = stage.next(ctx, statement.Version)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if payload == nil {
 			continue
 		}
@@ -1153,9 +1322,9 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 			return nil, err
 		}
 		named := map[Id]bool{}
-		for _, change := range payload.Changes {
-			if !change.WritesEntry() {
-				continue
+		for change, err := range stage.writes(ctx, payload) {
+			if err != nil {
+				return nil, err
 			}
 			entry := &protocol.EvsEntryVersion{}
 			if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
@@ -1183,6 +1352,12 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 				path, err := RecordBodyPath(n)
 				if err != nil {
 					return nil, err
+				}
+				if stage != nil {
+					if err := stage.body(n, entry.GetPaddedSize()); err != nil {
+						return nil, err
+					}
+					continue
 				}
 				if body == nil {
 					version.Bodies = append(version.Bodies, &RecordStreamBodyFile{Path: path, PaddedByteCount: entry.GetPaddedSize()})
@@ -1263,6 +1438,12 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 				}
 				continue
 			}
+			if stage != nil {
+				if err := stage.entry(ctx, n, content); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			// the entry's blob, handed on unread (record_seam.go's file header)
 			given = append(given, content)
 			version.Entries = append(version.Entries, &RecordStreamEntry{Path: path, Entry: content})
@@ -1272,6 +1453,12 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 				continue
 			}
 			version.SlotId = recordIdOf(object.Id)
+		}
+		if stage != nil {
+			if err := stage.end(version); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		// the push's order is its counters', which the statement's token order is not
 		slices.SortFunc(version.Entries, func(a *RecordStreamEntry, b *RecordStreamEntry) int {
@@ -1283,6 +1470,17 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 			versions = append(versions, version)
 		}
 	}
+	if history != nil && history.reader.left != 0 {
+		return nil, ErrSidecarStoreFailed
+	}
+	if stage != nil {
+		if err := stage.seal(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := self.client.http.endpointFor(ctx); err != nil {
+		return nil, err
+	}
 	answered = true
 	return versions, nil
 }
@@ -1290,6 +1488,7 @@ func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerS
 // A slot object's live rows, each opened from its record slot row block: see the file header's rows row. NOT_FOUND for
 // a slot evs does not hold.
 func (self *RecordEvsStreams) ReadSlot(ctx context.Context, repoId Id, slotId Id) (*RecordSlot, error) {
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	repo := self.client.Repo(repoId)
 	refId := EvsErasureRefId(repoId)
 	_, objects, err := self.client.postRead(ctx, repoId, &protocol.EvsReadRequest{RefId: refId.Bytes(), SlotIds: [][]byte{slotId.Bytes()}})
@@ -1310,9 +1509,18 @@ func (self *RecordEvsStreams) ReadSlot(ctx context.Context, repoId Id, slotId Id
 	if err := self.client.preDecrypt(ctx, repoId, refId, [][]byte{slotId.Bytes()}); err != nil {
 		return nil, err
 	}
+	if _, err := self.client.http.endpointFor(ctx); err != nil {
+		return nil, err
+	}
 	keys := newEvsReadKeys(repo)
 	rows, err := openRecordSlotRows(slot, func(generation uint64) (*EvsFekKey, error) { return keys.fek(ctx, generation) })
 	if err != nil {
+		return nil, err
+	}
+	if _, err := self.client.http.endpointFor(ctx); err != nil {
+		for _, row := range rows {
+			clear(row.Row)
+		}
 		return nil, err
 	}
 	return &RecordSlot{SlotId: slotId, Rows: rows}, nil
@@ -1341,6 +1549,13 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 		// another's deposit ref, as evs answers it (§11.8's refs table)
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}
+	ctx, source, err := self.bindJournalSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.client.checkQueuedSend(ctx); err != nil {
+		return nil, err
+	}
 	repo := self.client.Repo(repoId)
 	refId := EvsDepositRefId(repoId, deposit.DepositorSidecarId)
 	digest, err := recordEvsDepositDigest(repoId, deposit)
@@ -1351,7 +1566,11 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 	if err != nil {
 		return nil, err
 	}
+	dispatch := recordDispatchOf(ctx, repoId, deposit.PushId)
 	if journal == nil {
+		if dispatch != nil && dispatch.mustReplay {
+			return nil, ErrEvsQueueContent
+		}
 		state, err := self.client.verifier.config()
 		if err != nil {
 			return nil, err
@@ -1372,7 +1591,7 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 			if err != nil {
 				return nil, err
 			}
-			head, err := repo.depositHead(refId)
+			head, err := repo.depositHeadAt(source, refId)
 			if err != nil {
 				return nil, err
 			}
@@ -1393,25 +1612,27 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 		journal = &recordEvsJournal{
 			Kind: recordEvsJournalDeposit, PushId: deposit.PushId, Digest: digest, RefId: refId,
 			Statement: built.built.Statement.Bytes, Payload: built.built.Payload, Receipts: receipts,
-			TimeMs: built.built.Statement.Push.GetTimeMs(),
+			TimeMs: built.built.Statement.Push.GetTimeMs(), Source: source,
 		}
-		if err := self.writeJournal(repoId, journal); err != nil {
-			return nil, err
+		if dispatch == nil {
+			if err := self.writeJournal(repoId, journal); err != nil {
+				return nil, err
+			}
 		}
 	} else if journal.Kind != recordEvsJournalDeposit || !bytes.Equal(journal.Digest, digest) {
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_PUSH_ID_REUSED, Recorded: true}
 	}
 	reply, err := self.post(ctx, repoId, recordEvsPushRoute, recordEvsPushPathRest, evsScopeDeposit, journal)
 	if err != nil {
-		if evsError, ok := EvsErrorOf(err); ok && evsError.DepositHead != nil {
+		if evsError, ok := EvsErrorOf(err); dispatch == nil && ok && evsError.DepositHead != nil {
 			// the ref's head, which the caller's rebuilt deposit seals on
-			if keepErr := repo.keepDepositHead(refId, evsError.DepositHead); keepErr != nil {
+			if keepErr := repo.keepDepositHeadAt(source, refId, evsError.DepositHead); keepErr != nil {
 				return nil, keepErr
 			}
 		}
 		return nil, recordEvsRefusal(err)
 	}
-	if err := repo.keepDepositHead(refId, reply.GetDepositHead()); err != nil {
+	if err := repo.keepDepositHeadAt(source, refId, reply.GetDepositHead()); err != nil {
 		return nil, err
 	}
 	self.notify(repoId)
@@ -1474,6 +1695,13 @@ func (self *RecordEvsStreams) Consume(ctx context.Context, repoId Id, consume *R
 	if consume == nil || len(consume.DepositIds) == 0 {
 		return nil, fmt.Errorf("%w: a CONSUME of nothing", ErrRecordDraftInvalid)
 	}
+	ctx, _, err := self.bindJournalSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.client.checkQueuedSend(ctx); err != nil {
+		return nil, err
+	}
 	entryIds := make([]EvsToken, 0, len(consume.DepositIds))
 	for _, depositId := range consume.DepositIds {
 		entryIds = append(entryIds, EvsToken(depositId))
@@ -1516,6 +1744,13 @@ func (self *RecordEvsStreams) Erase(ctx context.Context, repoId Id, erase *Recor
 	if erase == nil || len(erase.Keys) == 0 {
 		return nil, fmt.Errorf("%w: an ERASE of no key", ErrRecordDraftInvalid)
 	}
+	ctx, source, err := self.bindJournalSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.client.checkQueuedSend(ctx); err != nil {
+		return nil, err
+	}
 	repo := self.client.Repo(repoId)
 	digest := recordEvsEraseDigest(repoId, erase)
 	journal, err := self.readJournal(repoId, erase.PushId)
@@ -1541,7 +1776,7 @@ func (self *RecordEvsStreams) Erase(ctx context.Context, repoId Id, erase *Recor
 		}
 		journal = &recordEvsJournal{
 			Kind: recordEvsJournalErase, PushId: erase.PushId, Digest: digest, RefId: EvsErasureRefId(repoId),
-			Statement: attempt.built.Statement.Bytes, Payload: attempt.built.Payload, TimeMs: attempt.built.Statement.Push.GetTimeMs(),
+			Statement: attempt.built.Statement.Bytes, Payload: attempt.built.Payload, TimeMs: attempt.built.Statement.Push.GetTimeMs(), Source: source,
 		}
 		if err := self.writeJournal(repoId, journal); err != nil {
 			return nil, err

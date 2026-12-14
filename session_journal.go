@@ -127,7 +127,7 @@ type SessionJournal struct {
 	gap      func(runId Id, code string)
 	// whether history stops leaving the device now (§24.10's caps, session_cap.go): a part that would need a blob is
 	// kept by hash and size; nil for never
-	capped atomic.Pointer[func() bool]
+	capped atomic.Pointer[func(proposed uint64) bool]
 
 	journalLock sync.Mutex
 	stateLock   sync.Mutex
@@ -214,13 +214,18 @@ func (self *SessionJournal) SetCapped(capped func() bool) {
 		self.capped.Store(nil)
 		return
 	}
+	self.setPartLimit(func(uint64) bool { return capped() })
+}
+
+// Includes earlier cuts of this node. The next node sees these bytes in the durable journal.
+func (self *SessionJournal) setPartLimit(capped func(proposed uint64) bool) {
 	self.capped.Store(&capped)
 }
 
-// Whether history is at a cap now.
-func (self *SessionJournal) isCapped() bool {
+// Whether proposed additional bytes would reach a cap.
+func (self *SessionJournal) isCapped(proposed uint64) bool {
 	capped := self.capped.Load()
-	return capped != nil && (*capped)()
+	return capped != nil && (*capped)(proposed)
 }
 
 // Lets the turn's session entries leave, in the run's next push (D-CTXH-12).
@@ -438,9 +443,14 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	if !node.FromHarness && node.Type == SessionNodeMessage {
 		workPointers = sessionWorkArgumentPointers(value)
 	}
+	var proposed uint64
 	item, cuts, err := sessionCutParts(value, recordBody, func(size uint64) bool {
 		// at a cap a part that would need a blob is kept by hash and size, the run's gap oversize (§24.10)
-		return !self.isCapped() && self.chargeRunHour(state, int64(size))
+		if proposed+size < proposed || self.isCapped(proposed+size) || !self.chargeRunHour(state, int64(size)) {
+			return false
+		}
+		proposed += size
+		return true
 	}, workPointers...)
 	if err != nil {
 		return nil, err

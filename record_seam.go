@@ -28,6 +28,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -335,6 +336,75 @@ type RecordStreams interface {
 	// Calls back, with no lock held, each time a ref of repo moves, until unsubscribe runs: a hint to read again,
 	// carrying nothing (§11.10).
 	Subscribe(repoId Id, callback func(repoId Id)) (unsubscribe func())
+}
+
+// A vault merge's refs in a log (§11.12's vault row, §11.13.1's boundary row, D-EVS-82, D-RECORD-16), which a
+// RecordStreams binding may hold beside the rest:
+//
+//	merge ref     a deposit ref used only for the merge, one a depositor and migration, ur/<sidecar_id>/merge/
+//	              <migration_id>: the merge's driver deposits every source entry there in time order, each
+//	              RecordDeposit keeping the source's log_id and, where the source erased the entry, its header alone
+//	              with no key or salt (record_merge.go)
+//	merge stream  one an ingester and migration, holding what its ingest of the merge ref filed (record_ingest.go's
+//	              merge ingest) and nothing else, which the merge's EvsMoved closes: a Signed EvsMoved naming the
+//	              stream's head, v and C_v, by a repo admin of the log, after which it takes no push
+//
+// Optional: a binding without it holds no merged history, so a vault's merge over it refuses before it writes and a
+// reader reads none there. Calls carry this sidecar's token as RecordStreams' do: a merge deposit and a merge stream's
+// push at rw, each to this sidecar's own alone; reads at read; a CONSUME at rw; and the close, which files the
+// EvsMoved, at admin. A merge deposit and a push keep their outcome under their push id as RecordStreams' do. Safe
+// for concurrent use.
+type RecordMergeStreams interface {
+	// Commits one deposit to this sidecar's merge ref of migrationId, as Deposit commits one to its deposit ref.
+	MergeDeposit(ctx context.Context, repoId Id, migrationId Id, deposit *RecordStreamDeposit) (*RecordStreamCommit, error)
+	// The repo's merge refs, with their versions.
+	MergeRefs(ctx context.Context, repoId Id) ([]*RecordMergeHead, error)
+	// A merge ref's unconsumed deposits, each given to visit in version order, its batch lent for that visit alone,
+	// as ReadDeposits gives a deposit ref's.
+	ReadMergeDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, migrationId Id, visit func(deposit *RecordStreamDepositVersion) error) error
+	// Commits a CONSUME on the depositor's merge ref of migrationId, as Consume does on a deposit ref.
+	ConsumeMerge(ctx context.Context, repoId Id, migrationId Id, consume *RecordStreamConsume) (*RecordStreamCommit, error)
+	// Commits one push to this sidecar's merge stream of migrationId, as Append to its own stream. REF_MODE once the
+	// stream is closed.
+	AppendMerged(ctx context.Context, repoId Id, migrationId Id, push *RecordStreamPush) (*RecordStreamCommit, error)
+	// Closes this sidecar's merge stream of migrationId with moved, a Signed EvsMoved (SignEvsMoved) naming the
+	// stream's head. The same bytes again answer as the first close did; an EvsMoved of another head, ref or
+	// migration is INVALID, and a second one of the stream PATH_CONFLICT.
+	CloseMerged(ctx context.Context, repoId Id, migrationId Id, moved []byte) error
+	// The repo's merge streams, each with its EvsMoved once closed.
+	MergedStreams(ctx context.Context, repoId Id) ([]*RecordMergeHead, error)
+	// A merge stream's verified committed pushes after afterVersion, oldest first, with no skipped versions. Each
+	// version gives its verified chain, and each entry is a blob the caller closes (CloseRecordStreamVersions).
+	ReadMerged(ctx context.Context, repoId Id, ingesterSidecarId Id, migrationId Id, afterVersion uint64) ([]*RecordStreamVersion, error)
+}
+
+// One merge ref or merge stream of a log (RecordMergeStreams).
+type RecordMergeHead struct {
+	// A merge ref's depositor, or a merge stream's ingester.
+	SidecarId   Id
+	MigrationId Id
+	// The newest committed version, 0 before the first.
+	Version uint64
+	// C_v at Version, which an EvsMoved names; empty from a binding that does not state it.
+	Chain []byte
+	// The ref's id (§11.6), which an EvsMoved names; zero from a binding that does not state it.
+	RefId Id
+	// A merge stream's Signed EvsMoved, byte for byte, once closed; nil while it is open, and for a merge ref.
+	Moved []byte
+}
+
+// The label RecordMergeStreamId digests under, a format value of this device's own.
+const recordMergeStreamIdLabel = "urnetwork-sidecar-v1/record-merge-stream\x00"
+
+// The stream id a reader holds a merge stream's copies under (RecordEntryCopy.StreamSidecarId): the first 16 bytes of
+// a digest of its ingester and migration, which is no sidecar's id, so a merged copy is never taken for one its
+// ingester filed in its own stream.
+func RecordMergeStreamId(ingesterSidecarId Id, migrationId Id) Id {
+	digest := sha256.New()
+	digest.Write([]byte(recordMergeStreamIdLabel))
+	digest.Write(ingesterSidecarId[:])
+	digest.Write(migrationId[:])
+	return Id(digest.Sum(nil)[:16])
 }
 
 // The streams a sidecar holds until RECORD-M3-12 binds EvsRepo: every call refuses with ErrRecordStreamsUnavailable,

@@ -670,6 +670,8 @@ type sidecarRecords struct {
 	spool          *Spool
 	// the record's writer and push loop (RECORD-M3-02), built by Sidecar.Record
 	record *SidecarRecord
+	// Owned by the host across component replacements and binding changes.
+	pinSession recordPinSession
 	// the team directory's client (RECORD-M6-13), built by Sidecar.DirectoryClient
 	directory *DirectoryClient
 	// each kind's Lookup, which its component registers (Sidecar.RegisterEffectLookup, record_effect.go); kept

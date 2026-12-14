@@ -100,6 +100,7 @@ func (self *Sidecar) wake() {
 // done.
 func (self *Sidecar) run() {
 	defer close(self.done)
+	defer self.closeRecordPinSession()
 	defer func() {
 		if boundary := self.workBoundaryOf(); boundary != nil {
 			boundary.close()

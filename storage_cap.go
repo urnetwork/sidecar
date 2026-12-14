@@ -242,18 +242,18 @@ func (self *StorageCap) binds() bool {
 	return limits.Tier == storageCapCommunityTier
 }
 
-// The store's bytes now and the disk estimated from the last sample, under the lock.
-func (self *StorageCap) stateWithLock() (storeBytes int64, capBytes int64, disk StorageDiskSpace, diskKnown bool) {
-	storeBytes, _ = self.store.ByteCount()
+// The store's bytes and their completeness from one read, and the disk estimated from the last sample.
+func (self *StorageCap) stateWithLock() (storeBytes int64, counted bool, capBytes int64, disk StorageDiskSpace, diskKnown bool) {
+	storeBytes, counted = self.store.ByteCount()
 	capBytes = self.capByteCount
 	if !self.isSampled {
-		return storeBytes, capBytes, StorageDiskSpace{}, false
+		return storeBytes, counted, capBytes, StorageDiskSpace{}, false
 	}
 	disk = self.disk
 	if grown := storeBytes - self.sampleByteCount; 0 < grown {
 		disk.FreeByteCount = max(0, disk.FreeByteCount-grown)
 	}
-	return storeBytes, capBytes, disk, true
+	return storeBytes, counted, capBytes, disk, true
 }
 
 // See StorageCapSource and the file header.
@@ -266,10 +266,14 @@ func (self *StorageCap) CapRefusal() *QuotaRefusal {
 	return self.refusalWithLock()
 }
 
-// The refusal that stands now, under the lock: the cap's once the store's bytes reach a positive cap, else the disk's
-// while a reserve is set and the disk's free space is under it or was never sampled; nil for neither.
+// Each admission decision takes its own fresh count.
 func (self *StorageCap) refusalWithLock() *QuotaRefusal {
-	storeBytes, capBytes, disk, diskKnown := self.stateWithLock()
+	storeBytes, _, capBytes, disk, diskKnown := self.stateWithLock()
+	return self.refusalForStateWithLock(storeBytes, capBytes, disk, diskKnown)
+}
+
+// The cap takes precedence over a disk below reserve or unknown.
+func (self *StorageCap) refusalForStateWithLock(storeBytes, capBytes int64, disk StorageDiskSpace, diskKnown bool) *QuotaRefusal {
 	if 0 < capBytes && capBytes <= storeBytes {
 		return &QuotaRefusal{LimitKey: QuotaLimitKeyStoreCap, Limit: capBytes, Used: storeBytes}
 	}
@@ -293,15 +297,21 @@ func (self *StorageCap) Full() bool {
 
 // See StorageCapStatus.
 func (self *StorageCap) Status() *StorageCapStatus {
+	status, _ := self.statusWithCount()
+	return status
+}
+
+// A recount can finish between reads. Derive Full and the completeness flag from the same count as StoreBytes.
+func (self *StorageCap) statusWithCount() (*StorageCapStatus, bool) {
 	binds := self.binds()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	storeBytes, capBytes, disk, _ := self.stateWithLock()
+	storeBytes, counted, capBytes, disk, diskKnown := self.stateWithLock()
 	return &StorageCapStatus{
 		StoreBytes: storeBytes,
 		CapBytes:   capBytes,
 		DiskBytes:  disk.ByteCount,
 		FreeBytes:  disk.FreeByteCount,
-		Full:       binds && self.refusalWithLock() != nil,
-	}
+		Full:       binds && self.refusalForStateWithLock(storeBytes, capBytes, disk, diskKnown) != nil,
+	}, counted
 }

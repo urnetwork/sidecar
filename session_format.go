@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"slices"
 	"strconv"
@@ -335,6 +336,18 @@ func sessionPointerIndex(token string) (int, bool) {
 // index and the part's piece count, and their concatenation size bytes hashing to the part's sha256. ErrSessionPartInvalid
 // for anything else, and for an omitted part, which has no pieces.
 func SessionPartAssemble(part *protocol.SessionPart, pieces []*protocol.SessionBlobBody) ([]byte, error) {
+	return sessionPartCheck(part, pieces, true, nil)
+}
+
+// A single piece read by the storage tree. Its digest covers the actual content bytes.
+type sessionPieceDigest struct {
+	size int
+	sum  [sha256.Size]byte
+}
+
+// The storage tree checks the same pieces in order and needs only the result of the check.
+func sessionPartCheck(part *protocol.SessionPart, pieces []*protocol.SessionBlobBody, assemble bool,
+	summaries map[*protocol.SessionBlobBody]*sessionPieceDigest) ([]byte, error) {
 	if part == nil || part.GetOmitted() {
 		return nil, fmt.Errorf("%w: an omitted part has no pieces", ErrSessionPartInvalid)
 	}
@@ -342,21 +355,46 @@ func SessionPartAssemble(part *protocol.SessionPart, pieces []*protocol.SessionB
 	if len(pieces) != count || count == 0 {
 		return nil, fmt.Errorf("%w: %d pieces of a part in %d", ErrSessionPartInvalid, len(pieces), count)
 	}
-	assembled := make([]byte, 0, part.GetSize())
+	var assembled []byte
+	var stream hash.Hash
+	if assemble {
+		assembled = make([]byte, 0, part.GetSize())
+	} else {
+		stream = sha256.New()
+	}
+	var size uint64
+	var digest []byte
 	for index, piece := range pieces {
-		if err := recordSessionBlobValidate(piece); err != nil {
+		length := len(piece.GetContent())
+		summary := summaries[piece]
+		if summary != nil {
+			length = summary.size
+		}
+		if err := recordSessionBlobValidateSize(piece, length); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSessionPartInvalid, err)
 		}
 		if !bytes.Equal(piece.GetPartSha256(), part.GetSha256()) || int(piece.GetIndex()) != index || int(piece.GetCount()) != count {
 			return nil, fmt.Errorf("%w: piece %d is not this part's in its place", ErrSessionPartInvalid, index)
 		}
-		if uint64(len(assembled))+uint64(len(piece.GetContent())) > part.GetSize() {
+		size += uint64(length)
+		if size > part.GetSize() {
 			return nil, fmt.Errorf("%w: pieces past the part's size", ErrSessionPartInvalid)
 		}
-		assembled = append(assembled, piece.GetContent()...)
+		if assemble {
+			assembled = append(assembled, piece.GetContent()...)
+		} else if count == 1 && summary != nil {
+			digest = summary.sum[:]
+		} else {
+			stream.Write(piece.GetContent())
+		}
 	}
-	digest := sha256.Sum256(assembled)
-	if uint64(len(assembled)) != part.GetSize() || !bytes.Equal(digest[:], part.GetSha256()) {
+	if assemble {
+		sum := sha256.Sum256(assembled)
+		digest = sum[:]
+	} else if digest == nil {
+		digest = stream.Sum(nil)
+	}
+	if size != part.GetSize() || !bytes.Equal(digest, part.GetSha256()) {
 		return nil, fmt.Errorf("%w: pieces that are not the part's bytes", ErrSessionPartInvalid)
 	}
 	return assembled, nil

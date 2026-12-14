@@ -18,6 +18,7 @@
 //	         read, bound to no run and no session, whose receipt seals tainted by section 5.3's unbound row, the
 //	         closed side
 //	re-reads a receipt committed for an object this UTC day covers every later read of it for that purpose
+//	         in the same remote Community store
 //	         (RecordReceipts' day), so a re-read deposits nothing; this client keeps no plaintext, and whatever caches
 //	         decrypted bytes (§5.9's caches) reads them without reaching the gate again
 //	objects  what the read decrypts: each chain's segments and slots; a listing names none, since a name table is no
@@ -48,8 +49,19 @@ func NewEvsReceiptGate(client *EvsClient, deposit EvsReceiptDepositFunction) Evs
 		if deposit == nil {
 			return ErrEvsReceiptGate
 		}
+		if client.http != nil {
+			ctx, _ = client.http.withQueueEndpoint(ctx)
+			if _, err := client.http.endpointFor(ctx); err != nil {
+				return fmt.Errorf("%w: %w", ErrEvsReceiptGate, err)
+			}
+		}
 		if err := deposit(ctx, repoId, refId, objectIds); err != nil {
 			return fmt.Errorf("%w: %w", ErrEvsReceiptGate, err)
+		}
+		if client.http != nil {
+			if _, err := client.http.endpointFor(ctx); err != nil {
+				return fmt.Errorf("%w: %w", ErrEvsReceiptGate, err)
+			}
 		}
 		return nil
 	}

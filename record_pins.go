@@ -133,6 +133,11 @@ func readRecordPins(chain *RecordChainStore, logId Id) (*recordPins, error) {
 	if err != nil || content == nil {
 		return pins, err
 	}
+	return decodeRecordPins(pins, logId, content)
+}
+
+// The complete v1 decoder, including legacy documents with repeated fields or rows.
+func decodeRecordPins(pins *recordPins, logId Id, content []byte) (*recordPins, error) {
 	document := &recordPinDocument{}
 	if err := recordChainDecode(content, document); err != nil || document.Version != recordPinVersion || document.LogId != logId {
 		return nil, fmt.Errorf("%w: pins of log %s", ErrRecordChainCorrupt, logId)

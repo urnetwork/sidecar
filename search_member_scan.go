@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -129,10 +130,11 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 		return nil, nil
 	}
 	// a sync that changes nothing these rows read leaves the revision, and ends nothing (record_reader.go's search row)
+	var unreadable atomic.Bool
 	valid := func() bool {
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		return log.searchRevision == revision
+		return !unreadable.Load() && log.searchRevision == revision
 	}
 	type name struct {
 		ref  Id
@@ -142,7 +144,15 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 	membership := sync.OnceValue(func() map[name]RecordKind {
 		now := self.host.running.clock.Now()
 		retention := self.record.Retention()
-		policy := retention.governing(repo.RepoId)
+		// The page can first need a row after the open request ends.
+		// This local predicate receives no page context.
+		policy, err := retention.observer().readGoverning(context.Background(), repo.RepoId)
+		if err != nil {
+			// A failed lazy read invalidates this view, even when the
+			// underlying log revision has not changed.
+			unreadable.Store(true)
+			return nil
+		}
 		cardSources := indexRunCardSources(repo.Kind)
 		members := map[name]RecordKind{}
 		reader.stateLock.Lock()
@@ -289,7 +299,10 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 			scan.cards = nil
 		}
 	}
-	scan.policy = retention.governing(repo)
+	scan.policy, err = retention.observer().readGoverning(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
 	return &SearchScanView{Source: scan, RefKey: key, valid: scan.valid}, nil
 }
 

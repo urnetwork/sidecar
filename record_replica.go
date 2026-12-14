@@ -18,6 +18,13 @@ func (self *SidecarRecord) BindMemberReplica(config *ConfigClient, evs *EvsClien
 
 // The follower supplies its live standing check so a refused, closed or replaced follower stops authorizing immediately.
 func (self *SidecarRecord) bindMemberReplica(config *ConfigClient, evs *EvsClient, active func() bool) error {
+	return self.bindRecordStreams(config, evs, active, evs.SetRecordReceipts)
+}
+
+// Only the full replica owns the receipt installation. An unpublished
+// reader keeps the EVS client's existing gate, including its closed default.
+func (self *SidecarRecord) bindRecordStreams(config *ConfigClient, evs *EvsClient, active func() bool,
+	installReceipts func(*RecordReceipts)) error {
 	if config == nil || config.args == nil || evs == nil || evs.args == nil || evs.args.Identity == nil || config.NetworkId() != evs.NetworkId() {
 		return fmt.Errorf("%w: record and replica need one network", ErrRecordDraftInvalid)
 	}
@@ -52,7 +59,9 @@ func (self *SidecarRecord) bindMemberReplica(config *ConfigClient, evs *EvsClien
 		}
 		return open(ctx, logId)
 	})
-	evs.SetRecordReceipts(self.receipts)
+	if installReceipts != nil {
+		installReceipts(self.receipts)
+	}
 	// the approval notices on the vault's main ref (record_approval_notice.go; CTXH-M11-07)
 	self.ApprovalNotices().Bind(func(repoId Id) ApprovalNoticeVault { return NewApprovalNoticeEvsVault(evs.Repo(repoId)) })
 	self.Bind(streams, auth)
@@ -66,19 +75,23 @@ func (self *SidecarConfigFollower) bindRecord(config *ConfigClient) (func(), err
 	if err != nil {
 		return nil, err
 	}
-	record, err := self.sidecar.Record()
+	record, err := self.sidecar.enrolledRecord(newResidentRecordReader)
 	if err != nil {
 		return nil, err
 	}
-	active := func() bool {
+	if err := record.bindMemberReplica(config, evs, self.recordClientActive(config)); err != nil {
+		return nil, err
+	}
+	return self.attachRecord(record)
+}
+
+// The same live standing check applies to an unpublished reader.
+func (self *SidecarConfigFollower) recordClientActive(config *ConfigClient) func() bool {
+	return func() bool {
 		if self.ctx.Err() != nil || self.Client() != config {
 			return false
 		}
 		state, _ := self.sidecar.instance.State()
 		return state == SidecarInstanceOpen
 	}
-	if err := record.bindMemberReplica(config, evs, active); err != nil {
-		return nil, err
-	}
-	return self.attachRecord(record)
 }

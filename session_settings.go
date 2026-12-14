@@ -71,6 +71,14 @@ type SessionSettings struct {
 	// How often a Sidecar checks the caps, and expires at a cap where the person's switch is on (session_component.go):
 	// 5 min. 0 checks only at a storage view, an expiry and a prune.
 	CapCheckInterval time.Duration
+	// Maximum size in bytes of the last sealed holder status. 64 KiB leaves room for the device name
+	// and the four counters. A nonpositive limit disables persistence.
+	HolderStatusByteCount int64
+	// Journal directory entries per read. 64 bounds both listing levels. Nonpositive holds history.
+	JournalCountBatch int
+	// First Community check after startup. One second gives the local store time to open.
+	// Nonpositive uses the ordinary check interval.
+	HolderCheckDelay time.Duration
 	// The fewest hex characters of a node's id that name it, where a person gives a prefix of one (`ur harness continue
 	// --at`, CTXH-M11-05): 8, the short form `ur harness show` prints.
 	NodePrefixMinCount int
@@ -115,6 +123,9 @@ func DefaultSessionSettings() *SessionSettings {
 		MemberShareMax:         1,
 		WarningRunCount:        5,
 		CapCheckInterval:       5 * time.Minute,
+		HolderStatusByteCount:  64 * 1024,
+		JournalCountBatch:      64,
+		HolderCheckDelay:       time.Second,
 		LimitReadInterval:      1 * time.Hour,
 		NodePrefixMinCount:     8,
 		Body:                   DefaultRecordBodySettings(),

@@ -74,6 +74,9 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	}()
 	// the run loop ends the generation, and the wipe waits for it, so nothing of it writes under the keychain again
 	self.wake()
+	// Independent record readers can outlive a generation. Stop their pin I/O
+	// before the network wipe, including a logout with no running generation.
+	self.closeRecordPinSession()
 	for {
 		running, changed := self.runningGenerationNumber.Get()
 		if running == 0 {

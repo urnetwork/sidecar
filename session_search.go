@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -78,13 +79,13 @@ func (self *Sidecar) searchSessions(ctx context.Context, filter *SessionSearchFi
 		return nil, err
 	}
 	result, err := storage.Search(ctx, filter)
-	if err != nil {
+	if _, failedRead := err.(*sessionSearchBodyError); err != nil && !failedRead {
 		return nil, err
 	}
 	if !self.sessionSearchDeviceMatches(network, record.writer.sidecarId) {
 		return nil, errSessionSearchVault
 	}
-	return result, nil
+	return result, err
 }
 
 // Checks that the current network and identity still own this record.
@@ -190,6 +191,7 @@ func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFil
 		retention.now, retention.day = self.record.writer.clock.Now(), retentionSettings.Day
 		retention.policies, _ = RecordRetentionGoverning(scope.auth, scope.vault, snapshot.retention, self.record.writer.settings, retentionSettings)
 	}
+	var readFailure *sessionSearchBodyError
 	for i, run := range snapshot.runs {
 		if searchCtx.Err() != nil || i >= settings.SearchRunCount {
 			incomplete.StoppedEarly = true
@@ -197,6 +199,12 @@ func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFil
 		}
 		entries, missing, err := snapshot.readRun(searchCtx, record, run, retention, &remaining)
 		if err != nil {
+			// A failed read belongs to this generation. Recheck access
+			// and the snapshot before reporting it, just as for matches.
+			if failure, ok := err.(*sessionSearchBodyError); ok {
+				readFailure = failure
+				break
+			}
 			switch {
 			case errors.Is(err, errSessionSearchSnapshot):
 				incomplete.HistoryUnavailable = true
@@ -261,6 +269,8 @@ func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFil
 		return nil, err
 	}
 	if searchCtx.Err() != nil {
+		// Preserve the search deadline if it expired during the read.
+		readFailure = nil
 		incomplete.StoppedEarly = true
 	}
 	current, err := reader.searchScope()
@@ -273,6 +283,8 @@ func (self *SessionStorage) Search(ctx context.Context, filter *SessionSearchFil
 		incomplete.NotSearched = nil
 		incomplete.PartiallySearched = nil
 		incomplete.HistoryUnavailable = true
+	} else if readFailure != nil {
+		return nil, readFailure
 	}
 	if incomplete.HistoryUnavailable || incomplete.StoppedEarly ||
 		len(incomplete.NotSearched) > 0 || len(incomplete.PartiallySearched) > 0 {
@@ -386,53 +398,116 @@ func (self sessionSearchRetention) allows(entry *RecordReadEntry) bool {
 	return entry.PushTimeMillis > 0 && self.now.Before(time.UnixMilli(entry.PushTimeMillis).Add(age))
 }
 
-// Copies only this run's verified, searchable held bodies. A revision change invalidates the snapshot.
+// A borrow of the exact complete revision selected for this search. Keep
+// both locks for the existing run read. In particular, noteErased can
+// close an entry's blob under stateLock without acquiring syncLock.
+type sessionSearchLease struct {
+	reader *RecordReader
+	log    *recordReadLog
+}
+
+func (self sessionSearchSnapshot) acquire(reader *RecordReader, vault Id) (sessionSearchLease, bool) {
+	if !reader.stateLock.TryLock() {
+		return sessionSearchLease{}, false
+	}
+	if reader.logs[vault] != self.log || self.log.searchRevision != self.revision || !self.log.syncLock.TryLock() {
+		reader.stateLock.Unlock()
+		return sessionSearchLease{}, false
+	}
+	lease := sessionSearchLease{reader: reader, log: self.log}
+	if !self.log.complete {
+		lease.release()
+		return sessionSearchLease{}, false
+	}
+	return lease, true
+}
+
+func (self sessionSearchLease) release() {
+	self.log.syncLock.Unlock()
+	self.reader.stateLock.Unlock()
+}
+
+// A present source that failed to read. Keep paths, bytes and backend
+// messages out of the displayed error while preserving errors.Is locally.
+type sessionSearchBodyError struct {
+	cause error
+}
+
+func (self *sessionSearchBodyError) Error() string {
+	return "session search could not read a held body"
+}
+
+func (self *sessionSearchBodyError) Unwrap() error {
+	return self.cause
+}
+
+// Charge the same selected bytes before copying. A missing inline body
+// remains absent. A streamed body must supply its exact advertised length.
+func sessionSearchBody(entry *RecordReadEntry, remaining *int) ([]byte, error) {
+	source := entry.BodyBlob
+	if source == nil {
+		if *remaining < len(entry.Body) {
+			return nil, errSessionSearchBodyBudget
+		}
+		*remaining -= len(entry.Body)
+		return bytes.Clone(entry.Body), nil
+	}
+	size := source.Size()
+	if size < 0 {
+		return nil, &sessionSearchBodyError{cause: errors.New("negative held body size")}
+	}
+	if int64(*remaining) < size {
+		return nil, errSessionSearchBodyBudget
+	}
+	*remaining -= int(size)
+	body := make([]byte, int(size))
+	if size == 0 {
+		return body, nil
+	}
+	n, err := source.ReadAt(body, 0)
+	if n == len(body) && (err == nil || err == io.EOF) {
+		return body, nil
+	}
+	clear(body)
+	if err == nil || err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return nil, &sessionSearchBodyError{cause: err}
+}
+
+// Copy only this run's verified, searchable held bodies. No blob, wrapper,
+// salt or copy list escapes the lease.
 func (self sessionSearchSnapshot) readRun(ctx context.Context, reader *RecordReader, run *sessionSearchRun,
 	retention sessionSearchRetention, remaining *int) ([]*RecordReadEntry, bool, error) {
-	if !reader.stateLock.TryLock() {
+	lease, ok := self.acquire(reader, self.log.logId)
+	if !ok {
 		return nil, false, errSessionSearchSnapshot
 	}
-	defer reader.stateLock.Unlock()
-	if reader.logs[self.log.logId] != self.log || self.log.searchRevision != self.revision || !self.log.syncLock.TryLock() {
-		return nil, false, errSessionSearchSnapshot
-	}
-	defer self.log.syncLock.Unlock()
-	if !self.log.complete {
-		return nil, false, errSessionSearchSnapshot
-	}
+	defer lease.release()
 	entries := make([]*RecordReadEntry, 0, len(run.entries))
 	missing := false
 	for _, index := range run.entries {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		entry := self.log.ordered[index]
+		entry := lease.log.ordered[index]
 		if entry.State == RecordEntryForked || entry.State == RecordEntryLost {
 			missing = true
 			continue
 		}
-		copied := *entry
-		copied.Body = nil
-		// a body past ReadBodyByteCount is read whole under the same budget, and the snapshot shares no blob
-		copied.BodyBlob = nil
-		copied.CommittedBlob = nil
+		copied := &RecordReadEntry{
+			EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
+			Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid,
+		}
 		if entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric &&
 			entry.Kind() != RecordKindModelCall && retention.allows(entry) {
-			byteCount := len(entry.Body)
-			if entry.BodyBlob != nil {
-				byteCount = int(entry.BodyBlob.Size())
+			body, err := sessionSearchBody(entry, remaining)
+			if err != nil {
+				return nil, false, err
 			}
-			if *remaining < byteCount {
-				return nil, false, errSessionSearchBodyBudget
-			}
-			*remaining -= byteCount
-			if entry.BodyBlob != nil {
-				copied.Body = entry.BodyBytes()
-			} else {
-				copied.Body = bytes.Clone(entry.Body)
-			}
+			copied.Body = body
 		}
-		entries = append(entries, &copied)
+		entries = append(entries, copied)
 	}
 	return entries, missing, nil
 }
@@ -447,16 +522,12 @@ func (self sessionSearchSnapshot) valid(reader *RecordReader, scope sessionSearc
 			return false
 		}
 	}
-	if !reader.stateLock.TryLock() {
+	lease, ok := self.acquire(reader, scope.vault)
+	if !ok {
 		return false
 	}
-	defer reader.stateLock.Unlock()
-	if reader.logs[scope.vault] != self.log || self.log.searchRevision != self.revision || !self.log.syncLock.TryLock() {
-		return false
-	}
-	complete := self.log.complete
-	self.log.syncLock.Unlock()
-	return complete
+	lease.release()
+	return true
 }
 
 // A match sink that stops normalization when its search deadline expires.
