@@ -91,7 +91,8 @@ func (self *testStorageReadLookup) CurrentRepoKey(ctx context.Context, repoId Id
 func TestStorageReadLedgerLookup(t *testing.T) {
 	wire := testStorageAttemptTransport(t, []string{testStorageFixed, testStorageChunked})
 	lookup := &testStorageReadLookup{transport: &storageRemoteTransport{transport: wire}, err: errors.New("lookup stopped")}
-	repo := &EvsRepo{client: &EvsClient{args: &EvsClientArgs{Gkm: lookup}}}
+	repo := newEvsTestWriter(t).repo
+	repo.client.args.Gkm = lookup
 	args := &EvsReadArgs{Version: 1, Path: "p", NoWait: true}
 	info, got, err := repo.observeStorageRead(t.Context(), args, io.Discard, true)
 	if info != nil || err != lookup.err || !lookup.seen || !lookup.wrapped || !args.NoWait {

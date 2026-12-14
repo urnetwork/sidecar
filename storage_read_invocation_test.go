@@ -19,7 +19,8 @@ func TestStorageReadInvocationQueue(t *testing.T) {
 func TestStorageReadInvocationHead(t *testing.T) {
 	wire := testStorageAttemptTransport(t, []string{testStorageFixed, testStorageChunked})
 	lookup := &testStorageReadLookup{transport: &storageRemoteTransport{transport: wire}, err: errors.New("lookup stopped")}
-	repo := &EvsRepo{client: &EvsClient{args: &EvsClientArgs{Gkm: lookup}}}
+	repo := newEvsTestWriter(t).repo
+	repo.client.args.Gkm = lookup
 	args := &EvsReadArgs{Version: 1, Path: "p", NoWait: true}
 	info, count, err := repo.ReadWithStorageObservation(t.Context(), args, io.Discard, false)
 	if info != nil || err != lookup.err || count != nil || !lookup.seen || !lookup.wrapped || !args.NoWait {
