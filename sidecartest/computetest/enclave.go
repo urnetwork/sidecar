@@ -57,7 +57,7 @@ type FakeEnclaveVmStep struct {
 
 // A provider call and its outcome. Bootstrap data and credentials never enter
 // the trace.
-type FakeEnclaveCall struct {
+type FakeScriptedEnclaveCall struct {
 	Operation FakeEnclaveOperation
 	Match     FakeEnclaveVmMatch
 	VmId      string
@@ -65,32 +65,32 @@ type FakeEnclaveCall struct {
 }
 
 // The optional catalog, VM scripts and the clock for provider state reports.
-type FakeEnclaveProviderArgs struct {
+type FakeScriptedEnclaveProviderArgs struct {
 	Clock   sidecar.Clock
 	Catalog *computeservice.ComputeProviderCatalog
 	Scripts []FakeEnclaveVmScript
 }
 
 // Implements the reference adapter's VM side. Calls are safe concurrently.
-type FakeEnclaveProvider struct {
+type FakeScriptedEnclaveProvider struct {
 	clock   sidecar.Clock
 	catalog *computeservice.ComputeProviderCatalog
 
 	stateLock     sync.Mutex
 	createScripts map[FakeEnclaveVmMatch][]FakeEnclaveVmScript
 	vmSteps       map[string][]FakeEnclaveVmStep
-	calls         []FakeEnclaveCall
+	calls         []FakeScriptedEnclaveCall
 }
 
-var _ computeservice.ComputeEnclaveSide = (*FakeEnclaveProvider)(nil)
+var _ computeservice.ComputeEnclaveSide = (*FakeScriptedEnclaveProvider)(nil)
 
 // Takes ownership of copies of the supplied fixtures.
-func NewFakeEnclaveProvider(args FakeEnclaveProviderArgs) *FakeEnclaveProvider {
+func NewFakeScriptedEnclaveProvider(args FakeScriptedEnclaveProviderArgs) *FakeScriptedEnclaveProvider {
 	clock := args.Clock
 	if clock == nil {
 		clock = sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	}
-	self := &FakeEnclaveProvider{
+	self := &FakeScriptedEnclaveProvider{
 		clock:         clock,
 		catalog:       cloneFakeEnclaveCatalog(args.Catalog),
 		createScripts: make(map[FakeEnclaveVmMatch][]FakeEnclaveVmScript),
@@ -111,18 +111,20 @@ func NewFakeEnclaveProvider(args FakeEnclaveProviderArgs) *FakeEnclaveProvider {
 }
 
 // Returns a snapshot of all attempted calls.
-func (self *FakeEnclaveProvider) Calls() []FakeEnclaveCall {
+func (self *FakeScriptedEnclaveProvider) Calls() []FakeScriptedEnclaveCall {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.calls)
 }
 
 // Reads the scripted catalog.
-func (self *FakeEnclaveProvider) Catalog(ctx context.Context) (catalog *computeservice.ComputeProviderCatalog, err error) {
+func (self *FakeScriptedEnclaveProvider) Catalog(ctx context.Context) (catalog *computeservice.ComputeProviderCatalog, err error) {
 	ctxErr := ctx.Err()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	defer func() { self.calls = append(self.calls, FakeEnclaveCall{Operation: FakeEnclaveCatalog, Err: err}) }()
+	defer func() {
+		self.calls = append(self.calls, FakeScriptedEnclaveCall{Operation: FakeEnclaveCatalog, Err: err})
+	}()
 	if ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -133,12 +135,12 @@ func (self *FakeEnclaveProvider) Catalog(ctx context.Context) (catalog *computes
 }
 
 // Consumes a create script and makes its follow-up turns available by VM id.
-func (self *FakeEnclaveProvider) CreateVm(ctx context.Context, spec *computeservice.ComputeVmSpec) (vm *computeservice.ComputeVm, err error) {
+func (self *FakeScriptedEnclaveProvider) CreateVm(ctx context.Context, spec *computeservice.ComputeVmSpec) (vm *computeservice.ComputeVm, err error) {
 	ctxErr := ctx.Err()
 	readTime := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	call := FakeEnclaveCall{Operation: FakeEnclaveCreate}
+	call := FakeScriptedEnclaveCall{Operation: FakeEnclaveCreate}
 	if spec != nil {
 		call.Match = FakeEnclaveVmMatch{
 			EnclaveId: spec.EnclaveId, Incarnation: spec.Incarnation, ShapeId: spec.ShapeId, ImageVersion: spec.ImageVersion,
@@ -181,7 +183,7 @@ func (self *FakeEnclaveProvider) CreateVm(ctx context.Context, spec *computeserv
 }
 
 // Returns evidence from the VM's next turn. Evidence remains opaque.
-func (self *FakeEnclaveProvider) VmEvidence(ctx context.Context, vmId string, nonce []byte) (*computeservice.ComputeEvidence, error) {
+func (self *FakeScriptedEnclaveProvider) VmEvidence(ctx context.Context, vmId string, nonce []byte) (*computeservice.ComputeEvidence, error) {
 	step, err := self.step(ctx, vmId, FakeEnclaveEvidence, nonce)
 	if err != nil {
 		return nil, err
@@ -190,7 +192,7 @@ func (self *FakeEnclaveProvider) VmEvidence(ctx context.Context, vmId string, no
 }
 
 // Returns the VM's next scripted status stamped by the fixture's clock.
-func (self *FakeEnclaveProvider) VmStatus(ctx context.Context, vmId string) (*computeservice.ComputeVm, error) {
+func (self *FakeScriptedEnclaveProvider) VmStatus(ctx context.Context, vmId string) (*computeservice.ComputeVm, error) {
 	step, err := self.step(ctx, vmId, FakeEnclaveStatus, nil)
 	if err != nil {
 		return nil, err
@@ -199,17 +201,19 @@ func (self *FakeEnclaveProvider) VmStatus(ctx context.Context, vmId string) (*co
 }
 
 // Consumes the VM's next delete turn. Script repeated deletes explicitly.
-func (self *FakeEnclaveProvider) DeleteVm(ctx context.Context, vmId string) error {
+func (self *FakeScriptedEnclaveProvider) DeleteVm(ctx context.Context, vmId string) error {
 	_, err := self.step(ctx, vmId, FakeEnclaveDelete, nil)
 	return err
 }
 
 // Checks and consumes one turn. An unexpected call leaves the turn available.
-func (self *FakeEnclaveProvider) step(ctx context.Context, vmId string, operation FakeEnclaveOperation, nonce []byte) (step FakeEnclaveVmStep, err error) {
+func (self *FakeScriptedEnclaveProvider) step(ctx context.Context, vmId string, operation FakeEnclaveOperation, nonce []byte) (step FakeEnclaveVmStep, err error) {
 	ctxErr := ctx.Err()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	defer func() { self.calls = append(self.calls, FakeEnclaveCall{Operation: operation, VmId: vmId, Err: err}) }()
+	defer func() {
+		self.calls = append(self.calls, FakeScriptedEnclaveCall{Operation: operation, VmId: vmId, Err: err})
+	}()
 	if ctxErr != nil {
 		return FakeEnclaveVmStep{}, ctxErr
 	}
