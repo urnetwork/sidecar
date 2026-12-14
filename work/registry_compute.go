@@ -11,7 +11,7 @@
 //	compute_enclave_meter     ENC    MG-C3  every 10 minutes
 //	compute_provider_prices   INFER  MG-C2  hourly
 //	compute_model_mirror      CSRV          when a manifest adds a file, once-keyed by its SHA-256 (CO-49)
-//	compute_provider_balance  GAMMA  MG-C2  hourly (CA-152)
+//	compute_provider_balance  GAMMA  MG-C2  hourly once installed (CA-152)
 //	compute_reconcile         GAMMA  MG-C2  daily at 04:00 UTC, web search's part with §10.7's
 //	compute_search_tickets    SRCH   MG-C1  every minute
 //	compute_search_purge      SRCH   MG-C1  every 5 minutes
@@ -19,6 +19,9 @@
 //	compute_search_outcomes   SRCH   MG-C2  hourly
 //	compute_suspend           BAL    MG-C1  every minute
 //	compute_promo_lapse       BAL    MG-C1  hourly
+//
+// Three old chains may have pending, argument-free requests when CA-152 takes effect. The table keeps
+// their names bound as queued-only retirements. The old watch was a process loop with no queued runs.
 //
 // Each area registers its jobs' logic from its own file through RegisterJob, by the name above; a design job no area
 // has registered stays listed in computeJobUnbuilt, and taskworker runs it as a run that fails and waits on
@@ -75,6 +78,7 @@ const (
 	computeJobOwnerBal        = "BAL"
 	computeJobOwnerEnc        = "ENC"
 	computeJobOwnerInfer      = "INFER"
+	computeJobOwnerProv       = "PROV"
 	computeJobOwnerGamma      = "GAMMA"
 	computeJobOwnerSrch       = "SRCH"
 	computeJobOwnerCsrv       = "CSRV"
@@ -174,7 +178,9 @@ func DefaultComputeJobSettings() *ComputeJobSettings {
 	}
 }
 
-// §14.5's table under settings, nil taking the defaults, a fresh copy each call.
+// §14.5's table under settings, nil taking the defaults, a fresh copy each call. The host installs
+// dependencies before binding tasks and keeps that installation for the worker's lifetime. An
+// unconfigured worker binds the balance task but starts no chain and enqueues no successors.
 func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	if settings == nil {
 		settings = DefaultComputeJobSettings()
@@ -197,6 +203,10 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	daily := func(name string, owner string, group string, timeOfDay time.Duration) *ComputeJob {
 		return &ComputeJob{Name: name, Owner: owner, Group: group, Cadence: ComputeJobCadenceDaily, TimeOfDay: timeOfDay}
 	}
+	balance := every(ComputeJobProviderBalance, computeJobOwnerGamma, ComputeJobGroupProviders, balanceInterval)
+	if deps := computeJobDeps.Load(); deps == nil || deps.ProviderBalanceRun == nil {
+		balance.Cadence = ComputeJobCadenceQueued
+	}
 	return []*ComputeJob{
 		{Name: ComputeJobSettle, Owner: computeJobOwnerBal, Group: ComputeJobGroupLedger, Cadence: ComputeJobCadenceShardLoop, Interval: ledger.SettleInterval, ShardCount: ledger.SettleShardCount},
 		every(ComputeJobOpRecover, computeJobOwnerBal, ComputeJobGroupLedger, ledger.RecoverInterval),
@@ -205,7 +215,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobEnclaveMeter, computeJobOwnerEnc, ComputeJobGroupEnclaves, settings.EnclaveMeterInterval),
 		every(ComputeJobProviderPrices, computeJobOwnerInfer, ComputeJobGroupProviders, settings.ProviderPricesInterval),
 		{Name: ComputeJobModelMirror, Owner: computeJobOwnerCsrv, Cadence: ComputeJobCadenceQueued, MaxTime: mirror.CopyTimeout},
-		every(ComputeJobProviderBalance, computeJobOwnerGamma, ComputeJobGroupProviders, balanceInterval),
+		balance,
 		daily(ComputeJobReconcile, computeJobOwnerGamma, ComputeJobGroupProviders, settings.ReconcileTimeOfDay),
 		every(ComputeJobSearchTickets, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchTicketsInterval),
 		every(ComputeJobSearchPurge, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchPurgeInterval),
@@ -213,6 +223,10 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobSearchOutcomes, computeJobOwnerSrch, ComputeJobGroupProviders, settings.SearchOutcomesInterval),
 		every(ComputeJobSuspend, computeJobOwnerBal, ComputeJobGroupLedger, ledger.SuspendInterval),
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
+		// A retirement touches no table, so every binary can acknowledge an old request.
+		{Name: ComputeJobCanary, Owner: computeJobOwnerProv, Cadence: ComputeJobCadenceQueued},
+		{Name: ComputeJobGammaMint, Owner: computeJobOwnerGamma, Cadence: ComputeJobCadenceQueued},
+		{Name: ComputeJobGammaSpend, Owner: computeJobOwnerGamma, Cadence: ComputeJobCadenceQueued},
 	}
 }
 
