@@ -274,8 +274,23 @@ func (self *inferRouter) Check(ctx context.Context, request *InferRequest) error
 	if err != nil {
 		return err
 	}
-	_, err = self.source(call)
-	return err
+	if _, err := self.source(call); err != nil {
+		return err
+	}
+	if refused := call.confirmRemoteAdmission(ctx); refused != nil {
+		return refused
+	}
+	return nil
+}
+
+// Consumes an ordinary remote call's final check. The provider never receives the callback.
+func (self *InferCall) confirmRemoteAdmission(ctx context.Context) *InferError {
+	pending := self.recheckRemoteAdmission
+	self.recheckRemoteAdmission = nil
+	if pending == nil {
+		return nil
+	}
+	return pending.check(ctx)
 }
 
 // See InferRouter.
@@ -318,12 +333,20 @@ func (self *inferRouter) dispatchChecked(ctx context.Context, request *InferRequ
 		return call, nil, err
 	}
 	gpu := self.onGpu(ctx, call)
+	var observation inferDispatchedCall
 	if observed != nil {
 		hash, err := SessionRequestSha256Of(call.Request)
-		*observed = inferDispatchedCall{name: call.Name, entry: call.Entry.clone(),
+		observation = inferDispatchedCall{name: call.Name, entry: call.Entry.clone(),
 			requestSha256: hash, requestHashed: err == nil}
 	}
-	return call, self.dispatch(ctx, call, source, gpu), nil
+	events, err := self.dispatch(ctx, call, source, gpu)
+	if err != nil {
+		return call, nil, err
+	}
+	if observed != nil {
+		*observed = observation
+	}
+	return call, events, nil
 }
 
 // The call request makes, resolved and checked; else the *InferError Infer answers.
@@ -434,15 +457,19 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 	return nil, refused(newInferError(InferErrorModelRefused, "the catalog kind %s is no model's", call.Entry.Kind))
 }
 
-// Starts call on source and returns its stream: the source on its own goroutine, under a context that ends with ctx,
-// with the call or when its reader falls too far behind; and the stream's relay on another, which ends once the
-// terminal event is delivered.
-func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source func(ctx context.Context, call *InferCall, emit InferEmit) error, gpu bool) <-chan *InferEvent {
+// Starts call on source once its final admission succeeds. The source and the stream relay run separately under
+// the app lifecycle and the caller's context.
+func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source func(ctx context.Context, call *InferCall, emit InferEmit) error, gpu bool) (<-chan *InferEvent, error) {
 	callCtx, cancelCall := context.WithCancel(ctx)
 	stream := newInferStream(self.settings, call.Name, cancelCall)
 	// tracked for the app's lifecycle until the source returns (infer_background.go)
 	tracked := self.background.track(gpu, cancelCall)
 	testHookBarrier("infer.dispatch.before", string(call.Entry.Kind))
+	if refused := call.confirmRemoteAdmission(callCtx); refused != nil {
+		cancelCall()
+		tracked()
+		return nil, refused
+	}
 	go func() {
 		defer tracked()
 		defer cancelCall()
@@ -450,7 +477,7 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		stream.finish(err)
 	}()
 	go stream.run(ctx)
-	return stream.out
+	return stream.out, nil
 }
 
 // One call's stream (§6.4): what its engine or path emits, held until its reader takes it, then its one terminal event.
