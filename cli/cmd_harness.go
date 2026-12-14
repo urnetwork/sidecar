@@ -2,10 +2,11 @@
 // terminal, through the daemon's harness methods (the root's harness_daemon.go, appended to the daemon's with
 // urDaemonMethodExtensions), so a run started here stays open after its terminal closes, and /close closes it:
 //
-//	ur harness [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]
+//	ur harness [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]
 //	    an agent of the daemon's Harness: the open one registered as <name>, else a new one on <model>, or on this
 //	    device's recommended local model where none is named; its events rendered as terminal text (§7.11's renderer,
-//	    the root's harness_render_terminal.go), or with --json printed raw, one a line
+//	    the root's harness_render_terminal.go), or with --json printed raw, one a line. --run-budget caps a new
+//	    agent's run in USD to the cent (the root's harness_run_budget.go); an open agent keeps its own
 //	ur harness --enclave=<name> [--plain | --json] [--network=<net>]
 //	    an attached remote session, which urHarnessAttachEntry runs (HARN-M14-03): refused while it is nil
 //	ur harness <subcommand> ...
@@ -42,7 +43,7 @@ import (
 )
 
 // ur harness's own forms.
-const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]\n" +
+const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
 	"  ur harness --enclave=<name> [--plain | --json] [--network=<net>]"
 
 var (
@@ -136,9 +137,11 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network, _ := options.String("--network")
 	name, _ := options.String("--agent")
 	model, _ := options.String("--model")
+	runBudget, _ := options.String("--run-budget")
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
-	if !plain && !jsonOut {
+	// the full-screen console names no run budget, so a budgeted agent opens in the line view
+	if !plain && !jsonOut && runBudget == "" {
 		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model}); handled {
 			return err
 		}
@@ -162,7 +165,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	agent := &sidecar.HarnessAgentReply{}
-	params := &sidecar.HarnessAgentParams{Network: network, Name: name, Model: model}
+	params := &sidecar.HarnessAgentParams{Network: network, Name: name, Model: model, RunBudgetUsd: runBudget}
 	if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodAgent, params, view.person, agent); err != nil {
 		return err
 	}
