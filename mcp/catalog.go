@@ -55,6 +55,8 @@ type McpCatalog struct {
 	stateLock sync.Mutex
 	tools     map[string]*mcpCatalogTool
 	installed bool
+	// Set only by the built-in guarded EVS registration.
+	evsRead *gomcp.Tool
 	// the search the search tools reach, which Install hands the server for hit arguments (tools_hit.go); nil for
 	// a catalog with no search tool
 	searchOf mcpSearchOfFunction
@@ -112,12 +114,12 @@ func (self *McpCatalog) setSearchOf(searchOf mcpSearchOfFunction) {
 // Puts every tool on server's go-sdk Servers, made already or later, and closes the catalog to more tools; the
 // search its search tools reach becomes the one server's hit arguments resolve through.
 func (self *McpCatalog) Install(server *McpServer) {
-	tools, searchOf := func() ([]*mcpCatalogTool, mcpSearchOfFunction) {
+	tools, searchOf, evsRead := func() ([]*mcpCatalogTool, mcpSearchOfFunction, *gomcp.Tool) {
 		self.stateLock.Lock()
 		self.installed = true
-		searchOf := self.searchOf
+		searchOf, evsRead := self.searchOf, self.evsRead
 		self.stateLock.Unlock()
-		return self.sorted(), searchOf
+		return self.sorted(), searchOf, evsRead
 	}()
 	if searchOf != nil {
 		server.setSearchOf(searchOf)
@@ -127,6 +129,11 @@ func (self *McpCatalog) Install(server *McpServer) {
 			server.AddTool(tool.tool, tool.handler)
 		}
 	})
+	if evsRead != nil {
+		server.stateLock.Lock()
+		server.evsRead.tool = evsRead
+		server.stateLock.Unlock()
+	}
 }
 
 // What a registration gets: the catalog, and the daemon's server for what its tools read of it.

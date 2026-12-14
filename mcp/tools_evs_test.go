@@ -98,6 +98,30 @@ type fakeMcpEvsRepo struct {
 	listArgs    []*sidecar.EvsReadArgs
 	previews    []*sidecar.EvsDropPreviewArgs
 	preview     func(args *sidecar.EvsDropPreviewArgs) (*sidecar.EvsDropPreview, error)
+	// On Community (tools_evs_community_test.go): the store's holder away, what needs it answering this error; the
+	// paths this device's cache holds and the offline note a read of each gives while the holder is away; the write
+	// queue's changes, oldest first; and what each Write asked
+	away      *sidecar.EvsHolderOfflineError
+	cached    map[string]*sidecar.EvsOfflineRead
+	queue     []*fakeEvsQueued
+	writeCall []*sidecar.EvsWriteArgs
+}
+
+// A change the fake's write queue holds: its queue_id, what its Write asked, and its content.
+type fakeEvsQueued struct {
+	queueId sidecar.Id
+	args    *sidecar.EvsWriteArgs
+	content []byte
+}
+
+// The path's newest queued change, nil for none. Called with the lock held.
+func (self *fakeMcpEvsRepo) newestQueuedWithLock(path string) *fakeEvsQueued {
+	for i := len(self.queue) - 1; 0 <= i; i -= 1 {
+		if self.queue[i].args.Path == path {
+			return self.queue[i]
+		}
+	}
+	return nil
 }
 
 // A dry run as evs answers it: what the repo's preview answers, else nothing to drop.
@@ -120,6 +144,10 @@ func (self *fakeMcpEvsRepo) List(ctx context.Context, args *sidecar.EvsReadArgs)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.listArgs = append(self.listArgs, args)
+	if self.away != nil {
+		// no cache answers a listing (evs_read_offline.go's header)
+		return nil, self.away
+	}
 	listing := &sidecar.EvsListing{Path: args.Path, HeadVersion: 9}
 	for _, name := range self.children[args.Path] {
 		entry := &sidecar.EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE}
@@ -134,6 +162,9 @@ func (self *fakeMcpEvsRepo) List(ctx context.Context, args *sidecar.EvsReadArgs)
 func (self *fakeMcpEvsRepo) History(ctx context.Context, args *sidecar.EvsReadArgs) (*sidecar.EvsHistory, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.away != nil {
+		return nil, self.away
+	}
 	if history, ok := self.histories[args.Path]; ok {
 		return history, nil
 	}
@@ -157,7 +188,16 @@ func (self *fakeMcpEvsRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadA
 		file, ok = self.retained[args.Path][args.Version]
 	}
 	gate := self.gate
+	away := self.away
+	cached := self.cached[args.Path]
 	self.stateLock.Unlock()
+	if away != nil && (cached == nil || !ok) {
+		if !args.NoWait {
+			// a read that waits for the holder, which no MCP read is
+			return nil, errors.New("the read waited for the holder")
+		}
+		return nil, away
+	}
 	if !ok {
 		return nil, sidecar.ErrEvsPathAbsent
 	}
@@ -187,6 +227,11 @@ func (self *fakeMcpEvsRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadA
 	info := &sidecar.EvsFileInfo{
 		RefId: file.refId, Path: args.Path, Version: file.version, CommitVersion: 9, SignerSidecarId: file.signer, Size: uint64(size),
 		Versioning: file.versioning, Drop: file.drop,
+	}
+	if away != nil {
+		// the cache's version, as verified when it was fetched
+		offline := *cached
+		info.Offline = &offline
 	}
 	if args.Provenance && file.provenance != nil {
 		// only a read that asks is given the push's provenance (EvsReadArgs.Provenance)
@@ -228,6 +273,80 @@ func (self *fakeMcpEvsRepo) WritePaths(ctx context.Context, args *sidecar.EvsWri
 	return &sidecar.EvsWritePathsResult{PushId: sidecar.NewId(), Version: 10, PathVersions: []uint64{*write.IfBaseVersion + 1}}, nil
 }
 
+// The path's newest version with this device's queued change of it over the holder's, as EvsRepo.ReadQueued gives it.
+func (self *fakeMcpEvsRepo) ReadQueued(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
+	self.stateLock.Lock()
+	var newest *fakeEvsQueued
+	if args.RefId == nil && args.Version == 0 {
+		newest = self.newestQueuedWithLock(args.Path)
+	}
+	count := len(self.queue)
+	self.stateLock.Unlock()
+	if newest == nil {
+		return self.ReadHead(ctx, args, out)
+	}
+	if newest.args.Remove {
+		return nil, fmt.Errorf("%w: removed by a queued change", sidecar.ErrEvsPathAbsent)
+	}
+	if 0 < args.MaxByteCount && args.MaxByteCount < int64(len(newest.content)) {
+		return nil, sidecar.ErrEvsReadTooLarge
+	}
+	if _, err := out.Write(newest.content); err != nil {
+		return nil, err
+	}
+	info := &sidecar.EvsFileInfo{
+		Path: args.Path, Mode: newest.args.Mode, Size: uint64(len(newest.content)),
+		Queued: &sidecar.EvsQueued{QueueId: newest.queueId, Count: count},
+	}
+	if args.Provenance && newest.args.LimitedUse {
+		info.Provenance = &sidecar.EvsPushProvenance{LimitedUse: true}
+	}
+	return info, nil
+}
+
+// One path's write as EvsRepo.Write makes it: into the write queue while the holder is away, behind a change already
+// waiting, or on a queued change, a queued base that is not the path's newest and a version's base of a path with a
+// change waiting each a conflict at once; else WritePaths' write.
+func (self *fakeMcpEvsRepo) Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error) {
+	var content []byte
+	if args.Content != nil {
+		read, err := io.ReadAll(args.Content)
+		if err != nil {
+			return nil, err
+		}
+		content = read
+	}
+	self.stateLock.Lock()
+	self.writeCall = append(self.writeCall, args)
+	newest := self.newestQueuedWithLock(args.Path)
+	switch {
+	case args.IfQueued != nil && (newest == nil || newest.queueId != *args.IfQueued),
+		args.IfBaseVersion != nil && newest != nil:
+		self.stateLock.Unlock()
+		return nil, fmt.Errorf("%w: a planned conflict", sidecar.ErrEvsPathMoved)
+	case self.away != nil || len(self.queue) != 0 || args.IfQueued != nil:
+		queued := &fakeEvsQueued{queueId: sidecar.NewId(), args: args, content: content}
+		self.queue = append(self.queue, queued)
+		count := len(self.queue)
+		self.stateLock.Unlock()
+		return &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: queued.queueId, Count: count}}, nil
+	}
+	self.stateLock.Unlock()
+	write := &sidecar.EvsPathWrite{Path: args.Path, Mode: args.Mode, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion}
+	if !args.Remove {
+		write.Content = bytes.NewReader(content)
+		write.Options = &sidecar.EvsWriteOptions{Versioning: args.Versioning}
+	}
+	written, err := self.WritePaths(ctx, &sidecar.EvsWritePathsArgs{
+		RefName: args.RefName, Writes: []*sidecar.EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
+		LimitedUse: args.LimitedUse,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &sidecar.EvsWriteResult{PushId: written.PushId, Version: written.Version, PathVersion: written.PathVersions[0]}, nil
+}
+
 func (self *fakeMcpEvsRepo) WriteAtTip(ctx context.Context, args *sidecar.EvsWriteAtTipArgs) (*sidecar.EvsWriteAtTipResult, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -259,6 +378,38 @@ type fakeMcpEvsNetwork struct {
 	actions   []*sidecar.SidecarAction
 	effects   []*sidecar.EvsWriteEffect
 	authorize func(action *sidecar.SidecarAction) error
+	// the storage status evs_repos reads, nil for a network that reports none; and the daemon's event callbacks
+	storage   *sidecar.SidecarStorageState
+	callbacks []sidecar.SidecarEventFunction
+}
+
+// The storage status set, a copy, nil for none (McpStorageNetwork).
+func (self *fakeMcpEvsNetwork) StorageStatus() *sidecar.SidecarStorageState {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.storage == nil {
+		return nil
+	}
+	state := *self.storage
+	return &state
+}
+
+// Adds an event callback, as the Sidecar's does (mcpEvsEventNetwork).
+func (self *fakeMcpEvsNetwork) AddEventCallback(callback sidecar.SidecarEventFunction) func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.callbacks = append(self.callbacks, callback)
+	return func() {}
+}
+
+// Raises event to every callback, as the Sidecar's emit does.
+func (self *fakeMcpEvsNetwork) emit(event sidecar.SidecarEvent) {
+	self.stateLock.Lock()
+	callbacks := slices.Clone(self.callbacks)
+	self.stateLock.Unlock()
+	for _, callback := range callbacks {
+		callback(event)
+	}
 }
 
 func (self *fakeMcpEvsNetwork) RepoIds() []sidecar.Id {
@@ -310,6 +461,29 @@ type testEvsToolEnv struct {
 
 func newTestEvsToolEnv(t *testing.T) *testEvsToolEnv {
 	t.Helper()
+	return newTestEvsToolEnvWithResponses(t, nil)
+}
+
+// Each server installs one profile before the first session opens.
+func newTestEvsToolEnvWithResponses(t *testing.T, responses *mcpEvsReadResponses) *testEvsToolEnv {
+	t.Helper()
+	env := newTestEvsRepoEnv(t)
+	catalog := NewMcpCatalog(env.server.settings.Mcp, env.clock, nil)
+	env.resources = NewMcpResources(t.Context(), env.server)
+	if responses == nil {
+		addEvsTools(catalog)
+		addEvsResource(env.resources, env.server)
+	} else {
+		responses.addTools(catalog)
+		responses.addResource(env.resources, env.server)
+	}
+	catalog.Install(env.server)
+	env.resources.Install()
+	return env
+}
+
+func newTestEvsRepoEnv(t *testing.T) *testEvsToolEnv {
+	t.Helper()
 	env := &testEvsToolEnv{testToolEnv: newTestToolEnv(t)}
 	env.evs = &fakeMcpEvsNetwork{fakeMcpToolNetwork: env.tools, repos: map[sidecar.Id]*fakeMcpEvsRepo{}}
 	env.daemon.hostNetwork(env.networkId, env.evs)
@@ -328,12 +502,6 @@ func newTestEvsToolEnv(t *testing.T) *testEvsToolEnv {
 		}
 	}
 	env.other = sidecar.NewId()
-	catalog := NewMcpCatalog(env.server.settings.Mcp, env.clock, nil)
-	addEvsTools(catalog)
-	catalog.Install(env.server)
-	env.resources = NewMcpResources(t.Context(), env.server)
-	addEvsResource(env.resources, env.server)
-	env.resources.Install()
 	return env
 }
 
@@ -1005,6 +1173,27 @@ func (self *testSigningEvsRepo) Subscribe(ctx context.Context, args *sidecar.Evs
 // A file-mode ref's repo takes no commit through the local tier.
 func (self *testSigningEvsRepo) WriteAtTip(ctx context.Context, args *sidecar.EvsWriteAtTipArgs) (*sidecar.EvsWriteAtTipResult, error) {
 	return nil, sidecar.ErrEvsGitRef
+}
+
+// A hosted store's Write, which queues nothing: WritePaths' push of the one path.
+func (self *testSigningEvsRepo) Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error) {
+	content, err := io.ReadAll(args.Content)
+	if err != nil {
+		return nil, err
+	}
+	written, err := self.WritePaths(ctx, &sidecar.EvsWritePathsArgs{
+		RefName: args.RefName, AgentId: args.AgentId, Tainted: args.Tainted, LimitedUse: args.LimitedUse,
+		Writes: []*sidecar.EvsPathWrite{{Path: args.Path, Content: bytes.NewReader(content), IfBaseVersion: args.IfBaseVersion}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &sidecar.EvsWriteResult{PushId: written.PushId, Version: written.Version, PathVersion: written.PathVersions[0]}, nil
+}
+
+// A hosted store holds no queued change: ReadHead's answer.
+func (self *testSigningEvsRepo) ReadQueued(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
+	return self.ReadHead(ctx, args, out)
 }
 
 func (self *testSigningEvsRepo) WritePaths(ctx context.Context, args *sidecar.EvsWritePathsArgs) (*sidecar.EvsWritePathsResult, error) {
