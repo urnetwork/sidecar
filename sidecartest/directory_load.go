@@ -1105,28 +1105,33 @@ type DirectoryCostTableRow struct {
 	ColdDesktopByteCount int64
 }
 
-// §16.11's table: 500 members, the Team limit of 2,000, and the 5,000-member stress case.
+// §16.11's table: 500 members, the Team limit of 2,000, and the 5,000-member stress case. The bytes are owner decision
+// 821's: an announce entry's push statement carries the identity key's 3,373-byte double signature, so each column's
+// bytes are this load's under that size (question split1-receive-directory-cost-821), where §16.11's figures before the
+// switch were 38 MiB, 153 MiB and 382 MiB a reader-day, 22 GiB, 360 GiB and 2,200 GiB a team-day, and a cold desktop's
+// 22, 88 and 220 MB. The 5,000-member cold desktop is not measured; its figure scales the 2,000-member one by the
+// members, as §16.11's did.
 func DefaultDirectoryCostTableM6() []*DirectoryCostTableRow {
 	mib := int64(1024 * 1024)
 	gib := 1024 * mib
 	return []*DirectoryCostTableRow{
 		{
 			MemberCount:        500,
-			ReaderDayByteCount: 38 * mib, ReaderDayRequestCount: 420,
-			TeamDayByteCount: 22 * gib, TeamDayRequestCount: 250_000, TeamDayPathReadCount: 9_500_000,
-			DriveDayByteCount: 3 * gib / 2, ColdDesktopByteCount: 22_000_000,
+			ReaderDayByteCount: 127 * mib, ReaderDayRequestCount: 420,
+			TeamDayByteCount: 75 * gib, TeamDayRequestCount: 250_000, TeamDayPathReadCount: 9_500_000,
+			DriveDayByteCount: 3 * gib / 2, ColdDesktopByteCount: 133_000_000,
 		},
 		{
 			MemberCount:        2000,
-			ReaderDayByteCount: 153 * mib, ReaderDayRequestCount: 1140,
-			TeamDayByteCount: 360 * gib, TeamDayRequestCount: 2_700_000, TeamDayPathReadCount: 150_000_000,
-			DriveDayByteCount: 6 * gib, ColdDesktopByteCount: 88_000_000,
+			ReaderDayByteCount: 506 * mib, ReaderDayRequestCount: 1140,
+			TeamDayByteCount: 1190 * gib, TeamDayRequestCount: 2_700_000, TeamDayPathReadCount: 150_000_000,
+			DriveDayByteCount: 6 * gib, ColdDesktopByteCount: 532_000_000,
 		},
 		{
 			MemberCount:        5000,
-			ReaderDayByteCount: 382 * mib, ReaderDayRequestCount: 2640,
-			TeamDayByteCount: 2200 * gib, TeamDayRequestCount: 15_900_000, TeamDayPathReadCount: 950_000_000,
-			DriveDayByteCount: 15 * gib, ColdDesktopByteCount: 220_000_000,
+			ReaderDayByteCount: 1270 * mib, ReaderDayRequestCount: 2640,
+			TeamDayByteCount: 7420 * gib, TeamDayRequestCount: 15_900_000, TeamDayPathReadCount: 950_000_000,
+			DriveDayByteCount: 15 * gib, ColdDesktopByteCount: 1_330_000_000,
 		},
 	}
 }

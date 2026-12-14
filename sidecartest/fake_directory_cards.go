@@ -34,9 +34,10 @@ import (
 // The cards ref's name in the world's push sequence.
 const fakeDirectoryCardsRef = "cards"
 
-// What a version's push statement adds to a stream read's bytes: about 0.8 KiB (§16.11's sizes row), since the world
-// holds no statement bytes of its own.
-const fakeDirectoryStatementByteCount = 800
+// What a version's push statement adds to a stream read's bytes, since the world holds no statement bytes of its own:
+// about 4.0 KiB, §16.11's 0.8 KiB grown by what the identity key's signature grew under owner decision 821, 64 B to its
+// 3,373-byte double signature and a byte of length (EvsFormatSettings.StatementMaxByteCount's reading).
+const fakeDirectoryStatementByteCount = 4110
 
 type FakeDirectoryCardsSettings struct {
 	// Versions of one stream a read carries before answering more: its 4 MiB frame.

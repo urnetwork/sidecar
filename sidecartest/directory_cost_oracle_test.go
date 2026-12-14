@@ -663,9 +663,17 @@ func TestDirectoryLoadColdPhoneShowsPartialCoverage(t *testing.T) {
 		t.Fatalf("the oracle: %v", errs)
 	}
 
-	// a phone whose state fits the cap
-	load, result = directoryLoadTestRun(t, directoryLoadTestSmallSettings(), nil, nil)
-	if errs := result.CheckPhone(load.Oracle(), nil); 0 < len(errs) {
+	// a phone whose state fits the cap, which is raised above it: under owner decision 821's double signatures this
+	// team's state passes the default 8 MiB (question split1-receive-directory-cost-821)
+	settings = directoryLoadTestSmallSettings()
+	directory = sidecar.DefaultSidecarSettings().Directory
+	directory.PhoneMeteredByteCount = 64 * 1024 * 1024
+	settings.Directory = directory
+	load, result = directoryLoadTestRun(t, settings, nil, nil)
+	if directory.PhoneMeteredByteCount < result.StreamByteCount {
+		t.Fatalf("the state of %d bytes passes the raised cap of %d", result.StreamByteCount, directory.PhoneMeteredByteCount)
+	}
+	if errs := result.CheckPhone(load.Oracle(), directory); 0 < len(errs) {
 		t.Fatalf("the phone under the cap: %v", errs)
 	}
 	if !result.Phone.Metered.Complete {
