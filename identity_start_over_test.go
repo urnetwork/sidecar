@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -339,12 +340,24 @@ func TestStartOverCanceledBeforeReplacementCommitKeepsTheRetainedNetwork(t *test
 	}
 	_, err = world.sidecar.DpopSigner()
 	requireError(t, err, ErrSidecarNoIdentity)
+	genesis := sha256.Sum256([]byte("replacement genesis"))
+	_, err = world.sidecar.Anchor()
+	requireError(t, err, ErrSidecarNoIdentity)
+	requireError(t, world.sidecar.TrustFirstUse(genesis[:]), ErrSidecarNoIdentity)
+	world.requireRetained(t)
 	if err := world.enroll(); err != nil {
 		t.Fatal(err)
 	}
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	if world.sidecar.Identity().SidecarId == staged.identity.SidecarId {
 		t.Fatal("the canceled identity was reused")
+	}
+	if err := world.sidecar.TrustFirstUse(genesis[:]); err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := world.sidecar.Anchor()
+	if err != nil || anchor == nil || anchor.Source != SidecarAnchorFirstUse || !bytes.Equal(anchor.GenesisSha256, genesis[:]) {
+		t.Fatalf("replacement anchor = %+v, %v", anchor, err)
 	}
 	world.requireRemoved(t)
 }
