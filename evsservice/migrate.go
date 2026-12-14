@@ -27,6 +27,7 @@
 package evsservice
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/urnetwork/sidecar"
@@ -122,6 +123,10 @@ func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObj
 	}
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+		if _, valid := arrivalMigrationId(read.Object); !valid {
+			self.answerTransition(request, fmt.Errorf("%w: arriving repo has no valid migration id", sidecar.ErrEvsRepoInvalid))
+			return nil
+		}
 		return read.Object
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		// the destination holds the repo, and no arrival of it: the same-id rule's (§11.12) moves only what the
@@ -131,4 +136,10 @@ func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObj
 	}
 	request.RefuseRepo(repoStateRefusal(read.Object))
 	return nil
+}
+
+// An arrival must name the nonzero migration id that placed it.
+func arrivalMigrationId(repo *protocol.EvsRepoObject) (sidecar.Id, bool) {
+	id, err := sidecar.IdFromBytes(repo.GetMigrationId())
+	return id, err == nil && id != (sidecar.Id{})
 }

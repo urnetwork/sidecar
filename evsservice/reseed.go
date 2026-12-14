@@ -629,7 +629,12 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 		case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 			return newEvsCheckRefusal(EvsCheckReasonRepoNotArriving, "repo/ active with no migration arrival")
 		case protocol.EvsRepoState_EVS_REPO_ARRIVING:
-			if !bytes.Equal(repo.GetMigrationId(), arrival.GetMigrationId()) {
+			admitted, admittedValid := arrivalMigrationId(arrival)
+			observed, observedValid := arrivalMigrationId(repo)
+			if !admittedValid || !observedValid {
+				return newEvsCheckRefusal(EvsCheckReasonGateUnknown, "arriving repo has no valid migration id")
+			}
+			if observed != admitted {
 				return newEvsCheckRefusal(EvsCheckReasonGateUnknown, "the migration arrival has changed")
 			}
 		default:

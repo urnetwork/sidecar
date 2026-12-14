@@ -180,6 +180,18 @@ func TestMigrationReseedRepoRecheckRequiresTheSameArrival(t *testing.T) {
 	if refusal := attempt.checkReseedRepo(view); refusal != nil {
 		t.Fatalf("the admitted arrival was refused: %v", refusal)
 	}
+	for _, invalidId := range [][]byte{nil, {1}, make([]byte, len(sidecar.Id{}))} {
+		invalid := cloneEvsRepoObject(arrival)
+		invalid.MigrationId = invalidId
+		for _, pair := range [][2]*protocol.EvsRepoObject{{arrival, invalid}, {invalid, arrival}, {invalid, invalid}} {
+			check := &pushAttempt{reseed: &reseedAttempt{arrival: pair[0]}}
+			invalidView := &PushView{Repo: pair[1], InstanceFormat: sidecar.EvsRepoFormat1}
+			refusal := check.checkReseedRepo(invalidView)
+			if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE || refusal.Fate != EvsRefusalNothing {
+				t.Fatalf("an arrival with invalid migration id bytes of length %d must be refused without recording: %v", len(invalidId), refusal)
+			}
+		}
+	}
 
 	view.Repo.MigrationId = testId("next migration").Bytes()
 	refusal := attempt.checkReseedRepo(view)
@@ -206,6 +218,21 @@ func TestMigrationReseedRepoRecheckRequiresTheSameArrival(t *testing.T) {
 	refusal = attempt.checkReseedRepo(view)
 	if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED || refusal.MovedTo != view.Repo.MovedTo {
 		t.Fatalf("the moved repo must still name its destination: %v", refusal)
+	}
+}
+
+func TestMigrateRefusesAnArrivalWithNoValidMigrationId(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	for _, invalidId := range [][]byte{nil, make([]byte, len(sidecar.Id{}))} {
+		fixture.putRepoObject(&protocol.EvsRepoObject{
+			State:       protocol.EvsRepoState_EVS_REPO_ARRIVING,
+			MigrationId: invalidId,
+		})
+		response := fixture.migrate(&protocol.EvsReseedRequest{})
+		requireRefusal(t, response, http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+		if refusalOf(t, response).GetRecorded() {
+			t.Fatal("an arrival with no valid migration id was recorded")
+		}
 	}
 }
 
