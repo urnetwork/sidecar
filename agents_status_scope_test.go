@@ -112,13 +112,21 @@ func TestNativeHarnessStatusStaysWithItsSidecar(t *testing.T) {
 
 	secondAgent, completeSecond := start(second)
 	checkPublished(second, secondAgent, AgentStateWorking)
-	firstPending := func() *AgentStatus {
+	// The first owner's writer may still hold its own run's last idle, noted after its idle was published and waiting
+	// out the minimum interval. What it noted last and what it holds must both be its own run's.
+	firstLatest, firstPending := func() (*AgentStatus, *AgentStatus) {
 		first.writer.stateLock.Lock()
 		defer first.writer.stateLock.Unlock()
-		return first.writer.lines[name].pending
+		line := first.writer.lines[name]
+		if line == nil {
+			return nil, nil
+		}
+		return line.latest, line.pending
 	}()
-	if firstPending != nil {
-		t.Fatal("the first owner's writer enqueued the second owner's same-name run")
+	for _, status := range []*AgentStatus{firstLatest, firstPending} {
+		if status != nil && status.RunId != firstAgent.Run().Id() {
+			t.Fatalf("the first owner's writer enqueued the second owner's same-name run %v", status.RunId)
+		}
 	}
 	close(completeSecond)
 	if err := secondAgent.WaitForIdle(ctx); err != nil {
