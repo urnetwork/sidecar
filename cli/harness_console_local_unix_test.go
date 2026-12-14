@@ -47,7 +47,7 @@ func TestUrHarnessConsoleLocalTerminal(t *testing.T) {
 		if err := pty.Setsize(slave, &pty.Winsize{Cols: uint16(initialSize.columns), Rows: uint16(initialSize.rows)}); err != nil {
 			t.Fatal(err)
 		}
-		child := testUrHarnessConsoleUnixStart(t, slave, form)
+		child := testUrHarnessConsoleUnixStart(t, master, slave, form)
 		masterFd := int(master.Fd())
 		if err := unix.SetNonblock(masterFd, true); err != nil {
 			t.Fatal(err)
@@ -69,7 +69,7 @@ func TestUrHarnessConsoleLocalTerminal(t *testing.T) {
 		child.step(t, 'S')
 		write("\x04")
 		child.wait(t)
-		testUrHarnessConsoleUnixScreen(t, masterFd, want)
+		child.screen(t, want)
 	}
 }
 
@@ -261,13 +261,9 @@ func TestUrHarnessConsoleLocalDeclinesUnowned(t *testing.T) {
 		return
 	}
 	master, slave := testUrHarnessConsoleUnixOpenPTY(t)
-	child := testUrHarnessConsoleUnixStart(t, slave, "")
+	child := testUrHarnessConsoleUnixStart(t, master, slave, "")
 	child.wait(t)
-	masterFd := int(master.Fd())
-	if err := unix.SetNonblock(masterFd, true); err != nil {
-		t.Fatal(err)
-	}
-	testUrHarnessConsoleUnixScreen(t, masterFd, "")
+	child.screen(t, "")
 }
 
 // Checks stream identity, file access and declined display authority without running a view.

@@ -40,7 +40,7 @@ func TestUrHarnessConsoleUnixTransport(t *testing.T) {
 	if err := pty.Setsize(slave, &pty.Winsize{Cols: 40, Rows: 12}); err != nil {
 		t.Fatal(err)
 	}
-	child := testUrHarnessConsoleUnixStart(t, slave, "")
+	child := testUrHarnessConsoleUnixStart(t, master, slave, "")
 	fd := int(master.Fd())
 	if err := unix.SetNonblock(fd, true); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestUrHarnessConsoleUnixTransport(t *testing.T) {
 
 	want := urConsoleEnterScreen + urConsoleEnablePaste + urConsoleDisablePaste +
 		urConsoleResetStyle + urConsoleShowCursor + urConsoleLeaveScreen
-	testUrHarnessConsoleUnixScreen(t, fd, want)
+	child.screen(t, want)
 }
 
 // Checks the slave through terminal setup, input, a kernel resize and restoration.
@@ -138,12 +138,12 @@ func TestUrHarnessConsoleUnixDisplayBackpressure(t *testing.T) {
 	}
 
 	for _, scenario := range []string{"cancel", "timeout"} {
-		// Keep the master open and leave its output queue unread for the life of the child.
-		_, slave := testUrHarnessConsoleUnixOpenPTY(t)
+		// Leave the master's output queue unread until the child verifies both the wait and restoration.
+		master, slave := testUrHarnessConsoleUnixOpenPTY(t)
 		if err := pty.Setsize(slave, &pty.Winsize{Cols: 40, Rows: 12}); err != nil {
 			t.Fatal(err)
 		}
-		child := testUrHarnessConsoleUnixStart(t, slave, scenario)
+		child := testUrHarnessConsoleUnixStart(t, master, slave, scenario)
 		child.step(t, 'W')
 		if scenario == "cancel" {
 			if err := child.parent.Close(); err != nil {
@@ -306,6 +306,9 @@ func TestUrHarnessConsoleUnixDeclinesUnowned(t *testing.T) {
 
 // Owns the report and lifetime pipes for one private terminal child.
 type testUrHarnessConsoleUnixProcess struct {
+	master *os.File
+	output []byte
+	waited bool
 	report *os.File
 	parent *os.File
 	logs   *bytes.Buffer
@@ -313,7 +316,7 @@ type testUrHarnessConsoleUnixProcess struct {
 }
 
 // The parent holds a pipe whose EOF cancels the child even if its test parent exits abruptly.
-func testUrHarnessConsoleUnixStart(t *testing.T, slave *os.File, scenario string) *testUrHarnessConsoleUnixProcess {
+func testUrHarnessConsoleUnixStart(t *testing.T, master, slave *os.File, scenario string) *testUrHarnessConsoleUnixProcess {
 	t.Helper()
 	report, reportWriter, err := os.Pipe()
 	if err != nil {
@@ -358,7 +361,7 @@ func testUrHarnessConsoleUnixStart(t *testing.T, slave *os.File, scenario string
 		done <- cmd.Wait()
 		close(done)
 	}()
-	child := &testUrHarnessConsoleUnixProcess{report: report, parent: parent, logs: logs, done: done}
+	child := &testUrHarnessConsoleUnixProcess{master: master, report: report, parent: parent, logs: logs, done: done}
 	t.Cleanup(func() {
 		parent.Close()
 		child.wait(t)
@@ -375,11 +378,38 @@ func (self *testUrHarnessConsoleUnixProcess) step(t *testing.T, want byte) {
 	}
 }
 
-// Waits for the child to be reaped and reports its diagnostics on failure.
+// The child closes its report pipe after the terminal guard and its assertions have finished.
+// Darwin can wait for queued terminal output on session-leader exit. Read it after this barrier
+// and before waiting for exit, leaving the queue untouched throughout the backpressure checks.
 func (self *testUrHarnessConsoleUnixProcess) wait(t *testing.T) {
 	t.Helper()
+	if self.waited {
+		return
+	}
+	self.waited = true
+	var extra [1]byte
+	if n, err := self.report.Read(extra[:]); n != 0 || !errors.Is(err, io.EOF) {
+		t.Errorf("unexpected final PTY report: %d bytes, %v", n, err)
+	}
+	fd := int(self.master.Fd())
+	if err := unix.SetNonblock(fd, true); err != nil {
+		t.Fatal(err)
+	}
+	self.output = testUrHarnessConsoleUnixRead(t, fd)
 	if err := <-self.done; err != nil {
 		t.Errorf("PTY child: %v\n%s", err, self.logs)
+	}
+	// A write subsequent to the report barrier would violate the fixture's ownership contract.
+	if trailing := testUrHarnessConsoleUnixRead(t, fd); len(trailing) != 0 {
+		t.Errorf("%d late PTY bytes", len(trailing))
+	}
+}
+
+// Checks the complete output collected across terminal restoration.
+func (self *testUrHarnessConsoleUnixProcess) screen(t *testing.T, want string) {
+	t.Helper()
+	if !self.waited || string(self.output) != want {
+		t.Fatalf("PTY display %q, want %q", self.output, want)
 	}
 }
 
@@ -460,9 +490,17 @@ func testUrHarnessConsoleUnixOpenPTY(t *testing.T) (*os.File, *os.File) {
 // The fixture's writers have stopped and the parent keeps the slave open for this read.
 func testUrHarnessConsoleUnixScreen(t *testing.T, input int, want string) {
 	t.Helper()
+	if output := testUrHarnessConsoleUnixRead(t, input); string(output) != want {
+		t.Fatalf("PTY display %q, want %q", output, want)
+	}
+}
+
+// Collects all queued bytes, including the backpressure fixture's deliberately filled queue.
+func testUrHarnessConsoleUnixRead(t *testing.T, input int) []byte {
+	t.Helper()
 	var buf [128]byte
 	var output []byte
-	for len(output) <= len(want) {
+	for {
 		n, err := unix.Read(input, buf[:])
 		if errors.Is(err, unix.EINTR) {
 			continue
@@ -475,7 +513,5 @@ func testUrHarnessConsoleUnixScreen(t *testing.T, input int, want string) {
 		}
 		output = append(output, buf[:n]...)
 	}
-	if string(output) != want {
-		t.Fatalf("PTY display %q, want %q", output, want)
-	}
+	return output
 }
