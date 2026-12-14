@@ -1,0 +1,50 @@
+# Handoff to the ur.io site developer: "Get more from your AI"
+
+*2026-12-05. For the developer who builds ur.io's pages. The decisions are in DESIGN-UI.md, UI-33 and UI-37 to UI-43. The outbound campaigns have their own note: [FOCUS-OUTBOUND-HANDOFF.md](FOCUS-OUTBOUND-HANDOFF.md).*
+
+## What was decided
+
+sidecar's focus is getting more from your AI: making AI cheaper and easier to get value from. The headline is **"Get more from your AI"**. The owner corrected an earlier "API": "`Get more from your AI` not `Get more from your API` AI not API" (UI-37). Phrases about API spending, like "value from API tokens", keep "API".
+
+The owner also asked for minimal messages and pages (UI-43): a headline, the few points that matter, and one action.
+
+## The CLI page (ur.io/cli)
+
+Not built yet. The spec is DESIGN-UI.md's **CLI page**, and the mock is `w-cli` in [design/mocks/ui-site.html](design/mocks/ui-site.html).
+
+1. **The headline:** "Get more from your AI".
+2. **Six points:**
+   - "10x value from API tokens by pairing smaller models with a larger mentor"
+   - "5x fewer deviations: a goal-focused harness keeps models focused on delivering value"
+   - "Zero lock-in: mix and match any model and coordinate across machines, including private inference in verified hardware"
+   - "Zero extra charge for privacy: end-to-end encryption tools built in: file storage, email, private models"
+   - "Instant results: continuously deploy and support users"
+   - "Full audit trail: every action is logged in your encrypted storage for review and compliance"
+3. **Works with:**
+   - Models: OpenAI, Grok, Claude\* and Antigravity\*, with the footnote "\* API plans only".
+   - Enclaves: AWS and GCP.
+   - Private decentralized infrastructure: Cathedral, "confidential enclaves", and engy, "decentralized inference".
+4. **The install box**, then the technical features as boxes linking to their docs, as README.md's Services boxes do.
+
+## The landing page and /install
+
+Merged to mmm's main as 3f566edf0 (owner approved, 2026-12-05), from the branch `site/minimal-hero-1204` (3dae19b1d).
+
+- **Home:** the hero is the heading and "Get connected". The subtitle, the audit badge and the platform icons are gone. Later the same day the owner changed the heading to **"Privacy Rebuilt"**, translated in all six languages, and removed the badge above it: on mmm's main as f4317734e, from the branch `site/own-ur-peace-1205` (256573c5f).
+- **Search and share text** follows the heading: the home page's title "URnetwork: Privacy Rebuilt — Free VPN Alternative", its description ("We're rebuilding the internet as a privacy network, …", which keeps "privacy network" as a plain description), the link-preview image's text and the /install video's name, with the title and description translated and restamped. On the branch `site/seo-privacy-rebuilt-1205`, not yet merged. `llms-full.txt` and `index.md` regenerate from these at build time.
+- **/install:** the audit badge moves here, under the hero's subtitle, still linking to the scoped /audit page. It reuses the existing `home.auditBadge` string, so no new translations are needed.
+
+## Rules
+
+- **Figures:** no number goes on a page until the harness bench has measured it (Q-UI-109). Until then, the 10x and 5x points read without their numbers; after that, they're rounded and footnoted. SITE-7 checks this.
+- **TEE:** say "private inference in verified hardware", never "complete privacy".
+- **Audits:** never say sidecar is "audited" (Q-OB-29). "Audit trail" is the feature, not a claim.
+- **engy:** its first-version models have no TEE, so every name in "Works with" says what it is.
+- **Comparisons:** "Works with" lists names; it never compares us with anyone.
+
+## Related
+
+- README.md and design/pitch6 already lead with the focus.
+- The console's welcome says "Get more from your AI" (DESIGN-COMPUTE.md §7.11).
+- The heading is drawn as waves of light inside the letters on desktop layouts (781 px and wider), and stays the site's plain white heading in the mobile layout (780 px and under). At the top of the page the light is turned up, and it eases back as the painting opens. Its colors are white, light blue, light yellow and magenta (the owner's pick, 2026-12-05); the letters' outline is thin; and where the light blends with the painting, the painting is drawn bent: the brighter the light, the further from straight under it the painting is taken from. First merged as 58b5c2d56 (`site/ripple-heading-1205`), now as shipped in f4317734e. Its values are named constants in `ur.io/react/src/components/rippleHeadingRenderer.js`.
+- Open: "10x value per API dollar" needs a baseline, and "deviations" a definition, before the bench can publish those numbers.

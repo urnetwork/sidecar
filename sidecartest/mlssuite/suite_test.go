@@ -317,13 +317,15 @@ func TestRealMlsPassesTheEngineSuite(t *testing.T) {
 
 // Real engines for one test, each its own sidecar, admitted to one another.
 func realEngines(t *testing.T, count int) []sidecar.MlsEngine {
-	admitted := &suiteAdmissions{sidecarIdKeys: map[sidecar.Id]ed25519.PublicKey{}}
+	admitted := &suiteAdmissions{sidecarIdKeys: map[sidecar.Id][]byte{}}
 	engines := []sidecar.MlsEngine{}
 	for index := 0; index < count; index += 1 {
-		publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+		_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// the identity key, the double key of privateKey's seed that Sign signs with (owner decision 821)
+		publicKey := sidecartest.IdentityPublicKeyOf(privateKey)
 		sidecarId := sidecar.NewId()
 		admitted.admit(sidecarId, publicKey)
 		admission := sha256.Sum256(append([]byte("admission of "), sidecarId.Bytes()...))
@@ -335,7 +337,7 @@ func realEngines(t *testing.T, count int) []sidecar.MlsEngine {
 				return &bridge.Signed{
 					Body:      bytes.Clone(body),
 					SignerId:  sidecarId.Bytes(),
-					Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)),
+					Signature: sidecartest.SigningKeyOf(privateKey).Sign(purpose, signedType, body),
 					Type:      uint32(signedType),
 				}, nil
 			},
@@ -353,10 +355,10 @@ func realEngines(t *testing.T, count int) []sidecar.MlsEngine {
 // The identity keys a test admitted, standing in for KEYS-M2-19's check against the log.
 type suiteAdmissions struct {
 	stateLock     sync.Mutex
-	sidecarIdKeys map[sidecar.Id]ed25519.PublicKey
+	sidecarIdKeys map[sidecar.Id][]byte
 }
 
-func (self *suiteAdmissions) admit(sidecarId sidecar.Id, publicKey ed25519.PublicKey) {
+func (self *suiteAdmissions) admit(sidecarId sidecar.Id, publicKey []byte) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.sidecarIdKeys[sidecarId] = publicKey

@@ -2,14 +2,15 @@
 
 // search_status (§16.10's search_status and coverage rows; §18.5's GetStatus; SEARCH-M10-26): per repo in scope, its
 // index state, what its cache holds of all, what all lacks, and where the buckets cover from, read from the sync
-// engine's snapshots and the cache, never a query. A secret repo and a repo this sidecar cannot read are never listed;
-// CORE fills the policy and the remote mode after. With a nil repo, every repo's together: on while any is, the
-// earliest coverage, the sums of what all holds and lacks. Safe for concurrent use.
+// engine's snapshots and the cache, never a query. Reports exclusions from the same scope as search. CORE fills policy
+// and remote mode after. With a nil repo the metrics summarize the network: on while any is, earliest coverage, and
+// the sums of what all holds and lacks. Safe for concurrent use.
 
 package sidecar
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -28,12 +29,16 @@ func (self *SearchEngine) status(repoId *Id, allowRepo func(Id) bool) (*SearchSt
 	if repoId != nil {
 		request.Repos = []Id{*repoId}
 	}
-	scoped, _ := searchResolveScope(repos, request)
-	status := &SearchStatus{FormatSupported: true}
+	scoped, excluded := searchResolveScope(repos, request)
+	status := &SearchStatus{FormatSupported: true, Excluded: excluded}
 	for _, entry := range scoped {
-		refStatus, err := self.refStatus(entry)
+		refStatus, reason, err := self.refStatus(entry)
 		if err != nil {
 			return nil, err
+		}
+		if reason != "" {
+			refId := entry.ref.RefId
+			status.Excluded = append(status.Excluded, SearchExclusion{RepoId: entry.repo.RepoId, RefId: &refId, Reason: reason})
 		}
 		status.IndexOn = status.IndexOn || refStatus.IndexOn
 		status.FormatSupported = status.FormatSupported && refStatus.FormatSupported
@@ -50,22 +55,36 @@ func (self *SearchEngine) status(repoId *Id, allowRepo func(Id) bool) (*SearchSt
 	return status, nil
 }
 
-// One ref's status from its snapshot and the cache.
-func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, error) {
-	status := &SearchStatus{FormatSupported: true, IndexOn: !entry.ref.IndexOff && !entry.ref.Unbuilt}
-	if !status.IndexOn {
-		return status, nil
-	}
+// One ref's status and reason it is unavailable to indexed search, from its snapshot and cache.
+func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, string, error) {
+	status := &SearchStatus{FormatSupported: true, IndexOn: entry.scanReason == ""}
 	repoId, refId := entry.repo.RepoId, entry.ref.RefId
+	if entry.scanReason != "" {
+		if entry.repo.ReceiptRequired && errors.Is(self.args.Sync.lastError(repoId, entry.ref.indexId()), errSearchSyncReceipt) {
+			return status, SearchExcludedReceipt, nil
+		}
+		return status, entry.scanReason, nil
+	}
 	snapshot, err := self.args.Sync.Snapshot(repoId, entry.ref.indexId())
-	if err != nil {
-		// not synced yet: on, nothing cached
-		return status, nil
+	switch {
+	case errors.Is(err, errSearchSyncReceipt):
+		return status, SearchExcludedReceipt, nil
+	case errors.Is(err, ErrSidecarStoreAbsent), errors.Is(err, ErrSearchSyncUnfollowed):
+		return status, SearchExcludedUnbuilt, nil
+	case err != nil:
+		return nil, "", err
 	}
 	defer snapshot.Release()
 	holding := searchHoldingOfSnapshot(snapshot, repoId, refId, nil)
-	status.FormatSupported = !holding.newerFormat
+	status.FormatSupported = holding.formatSupported(indexLinkedTables())
 	status.IndexOn = !holding.off
+	reason := ""
+	switch {
+	case holding.off:
+		reason = SearchExcludedIndexOff
+	case !status.FormatSupported:
+		reason = SearchExcludedUpdate
+	}
 	if fromMs := snapshot.LatestFromMs(); 0 < fromMs {
 		status.LatestFrom = time.UnixMilli(fromMs).UTC()
 	}
@@ -85,10 +104,10 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, erro
 	}
 	missing, _, err := self.args.Sync.moreMissing(repoId, entry.ref.indexId())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	for _, wanted := range missing {
 		status.AllMissingByteCount += wanted.ByteCount
 	}
-	return status, nil
+	return status, reason, nil
 }

@@ -33,6 +33,13 @@
 // tls/443/mta-sts listener's own tls/ grants count for nothing, and the service holds its half (socketsservice's
 // system_publish.go).
 //
+// The store socket, evs/store (§9.9, §11.13.1's socket and caller rows; D-SOCK-17, D-PROTO-25), is the one namespace a
+// restricted Hello reaches: every other refuses a restricted peer at step 3, denied. Its step 6 reads no config and no
+// grant, since a Community holder's store judges its own callers: the listener asks the storage service's
+// StorageCallerClassifier at the store's tip. An unloaded state asks the dialer to retry, and a refusal is denied.
+// A ticket on evs/store carries policy_version 0 (owner decision 816), so no position wait runs. Each live stream's re-check
+// asks the classifier again, never the policy (storage_listen.go's StoreChanged).
+//
 // A platform listener on ur/<service> (SocketPlatformListener; SOCK-M9-01) runs steps 1 to 5 and 7: its dialer is a
 // sidecar that sent it no Hello and no edge, and it holds no config, since the service authorizes what comes through
 // it (§14.5). §20's stop it is told is urnetwork-edge's own, which stops no dialer's stream; Find judged the dialer's.
@@ -46,6 +53,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -60,6 +68,19 @@ const (
 	SocketSystemPublishName       = aclSystemPublishName
 	SocketSystemPublishListenName = aclSystemPublishListen
 )
+
+// A peer the store refuses every route: another network's, a client naming none, a binding whose key is not its
+// admission's, or a sidecar whose admission no longer stands.
+var ErrStoragePeerRefused = errors.New("storage peer refused")
+
+// The store's newest verified state is not loaded, so it cannot judge the peer: unavailable, never an allow.
+var ErrStoragePeerUnknown = errors.New("storage peer unknown: the store's state is not loaded")
+
+// The storage service's word on a caller of evs/store at the store's tip (storage_listen.go adapts the service to it):
+// nil when the store reaches the caller at any route, ErrStoragePeerUnknown while the store's state is unloaded,
+// and another error when admission must deny it. The arguments identify the dialer's network, its client, its
+// sidecar and the identity key its Hello proved. Must not block on I/O.
+type StorageCallerClassifier func(networkId Id, clientId Id, sidecarId Id, identityPublicKey []byte) error
 
 // One open as admission judges it.
 type socketAdmissionRequest struct {
@@ -106,6 +127,8 @@ type socketAdmission struct {
 	// the token paths this listener registers under, newest first; nil for an edge name
 	nameTokens func() [][]byte
 	maxStreams int
+	// evs/store alone: the storage service's word on each caller, which stands in for step 6; nil denies every open
+	classifier StorageCallerClassifier
 
 	stateLock sync.Mutex
 	// ticket_id to its expiry in the service's milliseconds
@@ -202,6 +225,10 @@ func (self *socketAdmission) admit(ctx context.Context, request *socketAdmission
 			return socketAdmissionRefusal(protocol.StreamRejectCode_SR_INVALID)
 		}
 	}
+	// a restricted Hello (D-PROTO-25) reaches evs/store alone
+	if request.peer != nil && request.peer.Restricted && self.namespace != SocketNamespaceStore {
+		return socketAdmissionRefusal(protocol.StreamRejectCode_SR_DENIED)
+	}
 
 	// 4: unexpired, and seen once
 	if ticket.GetExpireTimeMillis() <= nowMillis {
@@ -216,11 +243,24 @@ func (self *socketAdmission) admit(ctx context.Context, request *socketAdmission
 	if !inputs.serving || self.maxStreams <= inputs.inflight {
 		return socketAdmissionRefusal(protocol.StreamRejectCode_SR_BUSY)
 	}
-	if admission.streamsStopped && self.namespace != SocketNamespacePlatform {
+	// a spent network still reaches its own store (§20.6; QD-1573): Find marks such a ticket direct-only, and the stop
+	// holds back no evs/store stream here
+	if admission.streamsStopped && self.namespace != SocketNamespacePlatform && self.namespace != SocketNamespaceStore {
 		return socketAdmissionRefusal(protocol.StreamRejectCode_SR_QUOTA)
 	}
 	if self.namespace == SocketNamespacePlatform {
 		// 7 at once: a platform listener holds no config for step 6
+		return &socketAdmissionVerdict{ticket: ticket}
+	}
+
+	if self.namespace == SocketNamespaceStore {
+		// 6 on evs/store: the store's own word at its tip, no config and no grant
+		switch err := self.storeCallerError(request); {
+		case errors.Is(err, ErrStoragePeerUnknown):
+			return socketAdmissionRefusal(protocol.StreamRejectCode_SR_RETRY)
+		case err != nil:
+			return socketAdmissionRefusal(protocol.StreamRejectCode_SR_DENIED)
+		}
 		return &socketAdmissionVerdict{ticket: ticket}
 	}
 
@@ -250,6 +290,9 @@ func (self *socketAdmission) admit(ctx context.Context, request *socketAdmission
 // Step 6's evaluation at now, which a stream's live check repeats as the state moves: the grant re-derived, never
 // the ticket's.
 func (self *socketAdmission) allows(policy SocketPolicy, request *socketAdmissionRequest, sidecarId Id, ticket *protocol.SocketTicket) bool {
+	if self.namespace == SocketNamespaceStore {
+		return self.storeCallerError(request) == nil
+	}
 	if policy == nil {
 		return false
 	}
@@ -275,6 +318,14 @@ func (self *socketAdmission) allows(policy SocketPolicy, request *socketAdmissio
 		SocketName: self.name,
 		NameToken:  ticket.GetNameToken(),
 	}, now).Allowed
+}
+
+// The store's decision on the caller verified by this stream's Hello.
+func (self *socketAdmission) storeCallerError(request *socketAdmissionRequest) error {
+	if self.classifier == nil || request == nil || request.peer == nil || len(request.peer.IdentityPublicKey) == 0 {
+		return ErrStoragePeerRefused
+	}
+	return self.classifier(self.networkId, request.sourceId, request.peer.SidecarId, request.peer.IdentityPublicKey)
 }
 
 // Whether this device's own config, policy, holds sidecarId's smtp/25/mx listen grant at now: what stands in for the

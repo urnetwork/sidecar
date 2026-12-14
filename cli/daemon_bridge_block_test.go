@@ -187,7 +187,7 @@ func testUrJoinSecondOwnerDevice(t *testing.T, ctx context.Context, net *sidecar
 			NetworkId:         networkId.Bytes(),
 			SidecarId:         identity.SidecarId.Bytes(),
 			IdentityPublicKey: identity.IdentityPublicKey,
-			IdentityAlg:       "ed25519",
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          ownerMemberId.Bytes(),
 		}
 	})

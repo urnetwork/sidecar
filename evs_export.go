@@ -74,6 +74,9 @@ const evsExportSkippedDirectory = ".ur-index"
 
 // Rebuilds plain git from the repo's refs into args.Dir.
 func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExportResult, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
 	writer, err := newEvsGitObjectWriter(args.Dir)
 	if err != nil {
 		return nil, err

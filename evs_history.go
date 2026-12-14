@@ -60,6 +60,9 @@ import (
 
 // A path's versions, newest first.
 func (self *EvsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if err := self.checkListenersGenericView(); err != nil {
+		return nil, err
+	}
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
 		return nil, err
@@ -360,4 +363,43 @@ func evsHistoryEntrySha256(verified *EvsVerifiedPath) []byte {
 	}
 	sum := sha256.Sum256(verified.EntryBytes)
 	return sum[:]
+}
+
+// How many of history's versions, newest first, sit at or below the ref's verified EvsMoved, so taken from another
+// store unjudged (§11.13.1's boundary row), and the boundary, nil where no merge moved the ref: `ur evs log` marks the
+// boundary as moved from that store above the first such version. A version's ref version is its CommitVersion.
+func (self *EvsRepo) EvsHistoryMovedBelow(history *EvsHistory) (*EvsMovedBoundary, int) {
+	if history == nil {
+		return nil, 0
+	}
+	boundary := self.client.MovedBoundary(self.repoId, history.RefId)
+	if boundary == nil {
+		return nil, 0
+	}
+	count := 0
+	for _, version := range history.Versions {
+		if version.CommitVersion <= boundary.Version {
+			count += 1
+		}
+	}
+	return boundary, count
+}
+
+// `ur evs log`'s lines with a merged ref's boundary marked (§11.13.1's boundary row): lines are history's versions'
+// own, one a version, newest first, and the mark goes above the first version at or below the ref's verified EvsMoved,
+// naming the source store by the hex of its Genesis's SHA-256's first 8 bytes (as StorageStoreDirectoryName names a
+// second store's directory), the moved head, the migration and the repo admin that vouched for what lies below. The
+// lines as they are where no merge moved the ref, or none of the listed versions lies at or below its boundary.
+func (self *EvsRepo) EvsHistoryMarkMoved(history *EvsHistory, lines []string) []string {
+	boundary, below := self.EvsHistoryMovedBelow(history)
+	if boundary == nil || below == 0 || len(lines) != len(history.Versions) {
+		return lines
+	}
+	source := boundary.SourceGenesisSha256[:min(8, len(boundary.SourceGenesisSha256))]
+	mark := fmt.Sprintf("moved from store %x at ref version %d by migration %s, vouched for by sidecar %s: the versions below were written there and are not judged here",
+		source, boundary.Version, boundary.MigrationId, boundary.SignerId)
+	marked := make([]string, 0, len(lines)+1)
+	marked = append(marked, lines[:len(lines)-below]...)
+	marked = append(marked, mark)
+	return append(marked, lines[len(lines)-below:]...)
 }

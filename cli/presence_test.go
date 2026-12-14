@@ -334,9 +334,10 @@ func newTestFidoProvider(t *testing.T, device *testFidoDevice) *urFidoProvider {
 	}, defaultUrFidoSettings(), sidecar.NewNoopLogger())
 }
 
-// A security key registers and asserts in the bytes §16.6's per-use profile verifies: the key's SEC 1 point, an
-// assertion over a statement's signed bytes passing VerifyPresenceUse, its counter rising, over CTAPHID continuations
-// and keepalives; and the provider holds the key by its id across a fresh provider on the same directory.
+// A security key registers and asserts in the bytes §16.6's countersign profile verifies: the key's SEC 1 point, and an
+// assertion over a decision's act of one, beside the deciding device's double signature, passing VerifyPresenceSigned
+// (D-MCP-43), its counter rising and never compared, over CTAPHID continuations and keepalives; and the provider holds
+// the key by its id across a fresh provider on the same directory.
 func TestFidoRegisterAndAssertVerify(t *testing.T) {
 	device := newTestFidoDevice(t)
 	provider := newTestFidoProvider(t, device)
@@ -348,18 +349,38 @@ func TestFidoRegisterAndAssertVerify(t *testing.T) {
 		t.Fatalf("the handle: %+v", handle)
 	}
 	row := &bridge.KeyRow{KeyId: handle.KeyId, Alg: handle.Alg, PublicKey: handle.PublicKey, Purpose: bridge.KeyPurpose_KEY_PURPOSE_PRESENCE}
+	identityKey := bridge.TestSigningKey("ur fido deciding device")
+	signerId := sidecar.NewId().Bytes()
 	body := []byte("a decision's body, as signed")
+	decisionType := bridge.SignedType_SIGNED_APPROVAL_DECISION
+	root, err := bridge.PresenceActRoot([][sha256.Size]byte{bridge.SignedBytesSha256(sidecar.ApprovalPurpose, decisionType, body)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
-		evidence, err := provider.Assert(t.Context(), handle.KeyId, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body))
+		evidence, err := provider.Assert(t.Context(), handle.KeyId, bridge.PresenceActBytes(signerId, 1, root))
 		if err != nil {
 			t.Fatal(err)
 		}
+		countersignature := &bridge.WebAuthnEvidence{
+			AuthenticatorData: evidence.GetAuthenticatorData(), ClientDataJson: evidence.GetClientDataJson(),
+			KeyId: evidence.GetKeyId(), Signature: evidence.GetSignature(), ActSize: 1,
+		}
 		signed := &bridge.Signed{
-			Body: body, KeyId: evidence.GetKeyId(), Signature: evidence.GetSignature(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
+			Body: body, SignerId: signerId, Signature: identityKey.Sign(sidecar.ApprovalPurpose, decisionType, body),
+			Type: uint32(decisionType), Webauthn: countersignature,
+		}
+		if err := sidecar.VerifyPresenceSigned(signed, sidecar.ApprovalPurpose, decisionType, identityKey.PublicKey(), row); err != nil {
+			t.Fatalf("the assertion does not verify: %v", err)
+		}
+		// the key's assertion alone, as the decision's signature, decides nothing
+		alone := &bridge.Signed{
+			Body: body, KeyId: evidence.GetKeyId(), Signature: evidence.GetSignature(), Type: uint32(decisionType),
 			Webauthn: &bridge.WebAuthnEvidence{AuthenticatorData: evidence.GetAuthenticatorData(), ClientDataJson: evidence.GetClientDataJson()},
 		}
-		if err := sidecar.VerifyPresenceUse(signed, sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, row, nil); err != nil {
-			t.Fatalf("the assertion does not verify: %v", err)
+		err = sidecar.VerifyPresenceSigned(alone, sidecar.ApprovalPurpose, decisionType, identityKey.PublicKey(), row)
+		if !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("the assertion alone: %v", err)
 		}
 	}
 	reopened := newUrFidoProvider(provider.directory, provider.devices, defaultUrFidoSettings(), sidecar.NewNoopLogger())

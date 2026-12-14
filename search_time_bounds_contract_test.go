@@ -1,4 +1,4 @@
-//go:build sidecar_e2e && sidecar_search_diagnostics && !ios_extension
+//go:build !ios_extension
 
 package sidecar
 
@@ -68,9 +68,13 @@ func TestSearchEngineListsWithTimeBoundsAlone(t *testing.T) {
 	}{
 		{name: "path_and_time_control", since: times[1], until: times[1], prefix: "midday", want: paths[1:2]},
 		{name: "since_inclusive", since: times[1], want: []string{paths[2], paths[1]}},
+		{name: "since_fractional", since: times[1].Add(time.Nanosecond), want: paths[2:]},
 		{name: "until_inclusive", until: times[1], want: []string{paths[1], paths[0]}},
+		{name: "until_fractional", until: times[1].Add(time.Nanosecond), want: paths[:2]},
 		{name: "same_second", since: times[1], until: times[1], want: paths[1:2]},
 		{name: "between_commits", since: times[0].Add(time.Second), until: times[1].Add(-time.Second), want: []string{}},
+		{name: "until_epoch", until: time.Unix(0, 0), want: []string{}},
+		{name: "until_before_epoch", until: time.Unix(-1, 0), want: []string{}},
 	} {
 		request := &SearchRequest{Since: row.since, Until: row.until}
 		if row.prefix != "" {
@@ -86,7 +90,6 @@ func TestSearchEngineListsWithTimeBoundsAlone(t *testing.T) {
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: listed paths %v, want %v", row.name, got, want)
-			continue
 		}
 		if len(progress.Coverage) != 1 || progress.Coverage[0].RepoId != world.sync.repoId ||
 			progress.Coverage[0].RefId != world.sync.refId || progress.Coverage[0].State != "searched" ||

@@ -11,8 +11,8 @@
 //     shape evs's codec holds it to;
 //   - a repo's GroupForms, gkm/repo/<repo_id>/<seq>, which tie each group to its repo: a group route resolves its
 //     group to one of the repos the token scopes, and a write needs the repo's newest form to name the group. A
-//     group's repo never changes, so a process remembers it; the forms themselves are cached as repo/ is, so a
-//     re-form is seen within 5 s.
+//     group's repo never changes, so a process remembers it. A complete forms reply can be cached for up to 5 s.
+//     Individual lookups can read the bounded statement directly.
 //
 // Writes go through createGkmObject, replaceGkmObject and deleteGkmObject. Every gkm write is a create
 // (If-None-Match), an overwrite of a key that changes in place (If-Match) or a delete, since the store has no
@@ -73,8 +73,13 @@ func parseGkmEvsRepoObject(repoId sidecar.Id, objectBytes []byte, maxByteCount i
 	if _, ok := protocol.RepoKind_name[int32(object.GetKind())]; !ok || object.GetKind() == 0 {
 		return nil, fmt.Errorf("%w: repo/ kind %d", errGkmStoreFault, object.GetKind())
 	}
-	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_SHREDDED < object.GetState() {
+	if object.GetState() < protocol.EvsRepoState_EVS_REPO_KEYING || protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED < object.GetState() {
 		return nil, fmt.Errorf("%w: repo/ state %d", errGkmStoreFault, object.GetState())
+	}
+	if sidecar.EvsRepoMergeArrival(object.GetState()) || sidecar.EvsRepoWholeArrival(object.GetState()) {
+		if _, err := sidecar.ParseEvsRepoObject(repoId, objectBytes); err != nil {
+			return nil, fmt.Errorf("%w: an invalid hidden arrival: %v", errGkmStoreFault, err)
+		}
 	}
 	if object.GetFormat() != gkmEvsRepoFormat1 && object.GetFormat() != gkmEvsRepoFormat2 {
 		return nil, fmt.Errorf("%w: repo/ format %d", errGkmStoreFault, object.GetFormat())
@@ -103,22 +108,39 @@ func readGkmObject(ctx context.Context, cluster sidecar.BlobCluster, key string,
 // Every key under prefix, a page of pageCount at a time, at most maxCount of them: errGkmStoreFault past it, so a
 // family that has grown past its bound alarms rather than costing unbounded work.
 func listGkmKeys(ctx context.Context, cluster sidecar.BlobCluster, prefix string, pageCount int, maxCount int) ([]*sidecar.BlobInfo, error) {
-	return listGkmKeysAfter(ctx, cluster, prefix, "", pageCount, maxCount)
+	return listGkmKeysAfter(ctx, cluster, prefix, "", pageCount, maxCount, false)
 }
 
-// listGkmKeys from the first key past startAfter.
-func listGkmKeysAfter(ctx context.Context, cluster sidecar.BlobCluster, prefix string, startAfter string, pageCount int, maxCount int) ([]*sidecar.BlobInfo, error) {
+// Keys strictly after startAfter. A complete listing alarms on overflow. A prefix listing stops at
+// maxCount and asks the cluster for only the remaining keys.
+func listGkmKeysAfter(ctx context.Context, cluster sidecar.BlobCluster, prefix string, startAfter string, pageCount int, maxCount int, firstOnly bool) ([]*sidecar.BlobInfo, error) {
 	infos := []*sidecar.BlobInfo{}
 	for {
-		page, more, err := cluster.List(ctx, prefix, startAfter, pageCount)
+		limit := pageCount
+		if firstOnly {
+			limit = min(limit, maxCount-len(infos))
+		}
+		page, more, err := cluster.List(ctx, prefix, startAfter, limit)
 		if err != nil {
 			return nil, err
+		}
+		if firstOnly {
+			if len(page) > limit || (more && len(page) == 0) {
+				return nil, fmt.Errorf("%w: an invalid page of keys", errGkmStoreFault)
+			}
+			previous := startAfter
+			for _, info := range page {
+				if info == nil || info.Key <= previous || !strings.HasPrefix(info.Key, prefix) {
+					return nil, fmt.Errorf("%w: keys outside their ordered prefix", errGkmStoreFault)
+				}
+				previous = info.Key
+			}
 		}
 		infos = append(infos, page...)
 		if maxCount < len(infos) {
 			return nil, fmt.Errorf("%w: more than %d keys under a prefix", errGkmStoreFault, maxCount)
 		}
-		if !more || len(page) == 0 {
+		if !more || len(page) == 0 || (firstOnly && len(infos) == maxCount) {
 			return infos, nil
 		}
 		startAfter = page[len(page)-1].Key
@@ -229,6 +251,13 @@ func newGkmRepoCache(clock sidecar.Clock, settings *GkmServiceSettings) *gkmRepo
 	return &gkmRepoCache{clock: clock, settings: settings, repoEntries: map[sidecar.Id]*gkmRepoCacheEntry{}}
 }
 
+// Discards states read by writes before a local migration reached its cut-over.
+func (self *gkmRepoCache) forgetAll() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.repoEntries)
+}
+
 // repo/ from this cache while its answer is under its ttl old, else one GET on cluster: errGkmRepoNotFound for a 404,
 // errGkmStoreFault for bytes that break its shape, which is not cached. An answer its creation moves on from within
 // moments, keying or a 404, is kept only RepoKeyingCacheTtl, so the activation that follows KF1's deliveries is seen
@@ -255,17 +284,9 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 		return cached.object, nil
 	}
 	readAt := self.clock.Now()
-	objectBytes, _, err := readGkmObject(ctx, cluster, GkmEvsRepoKey(repoId), self.settings.RepoObjectMaxByteCount)
-	var object *protocol.EvsRepoObject
-	switch {
-	case errors.Is(err, sidecar.ErrBlobNotFound):
-	case err != nil:
+	object, err := self.readFresh(ctx, cluster, repoId)
+	if err != nil && !errors.Is(err, errGkmRepoNotFound) {
 		return nil, err
-	default:
-		object, err = parseGkmEvsRepoObject(repoId, objectBytes, self.settings.RepoObjectMaxByteCount)
-		if err != nil {
-			return nil, err
-		}
 	}
 	ttl := self.settings.RepoCacheTtl
 	if object == nil || object.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
@@ -290,6 +311,22 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 		return nil, errGkmRepoNotFound
 	}
 	return object, nil
+}
+
+// Reads the repo across an arrival transition without retaining its previous answer in the route cache.
+func (self *gkmRepoCache) readFresh(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (*protocol.EvsRepoObject, error) {
+	return readGkmRepo(ctx, cluster, repoId, self.settings.RepoObjectMaxByteCount)
+}
+
+func readGkmRepo(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, maxByteCount int64) (*protocol.EvsRepoObject, error) {
+	objectBytes, _, err := readGkmObject(ctx, cluster, GkmEvsRepoKey(repoId), maxByteCount)
+	if errors.Is(err, sidecar.ErrBlobNotFound) {
+		return nil, errGkmRepoNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseGkmEvsRepoObject(repoId, objectBytes, maxByteCount)
 }
 
 // One GroupForm as gkm stored it: a Signed, purpose group-form, whose signer §10.6's form rule checked when it was
@@ -327,6 +364,80 @@ func parseGkmForm(repoId sidecar.Id, seq uint64, objectBytes []byte) (*gkmForm, 
 	return &gkmForm{Seq: seq, Signed: signed, Raw: objectBytes, Body: body, GroupId: groupId}, nil
 }
 
+// Reads only form sequence numbers, one metadata page at a time. A bounded lookup still checks the complete
+// prefix so an oversized inventory or malformed key cannot select an older form.
+func gkmFormNumbers(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, settings *GkmServiceSettings) ([]uint64, error) {
+	prefix := GkmFormPrefix(repoId)
+	startAfter := ""
+	var numbers []uint64
+	for {
+		limit := min(settings.ListPageCount, settings.FormMaxCount-len(numbers))
+		page, more, err := cluster.List(ctx, prefix, startAfter, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) > limit || more && len(page) == 0 {
+			return nil, fmt.Errorf("%w: an invalid page of GroupForm keys", errGkmStoreFault)
+		}
+		for _, info := range page {
+			if info == nil || !strings.HasPrefix(info.Key, prefix) || info.Key <= startAfter {
+				return nil, fmt.Errorf("%w: GroupForm keys outside their ordered prefix", errGkmStoreFault)
+			}
+			seq, ok := parseGkmKeyNumber(info.Key[len(prefix):])
+			if !ok || seq == 0 {
+				return nil, fmt.Errorf("%w: a GroupForm key out of form", errGkmStoreFault)
+			}
+			numbers = append(numbers, seq)
+			startAfter = info.Key
+		}
+		if !more {
+			return numbers, nil
+		}
+		if len(numbers) == settings.FormMaxCount {
+			return nil, fmt.Errorf("%w: more than %d GroupForm keys", errGkmStoreFault, settings.FormMaxCount)
+		}
+	}
+}
+
+// Opens one stored statement. Ordinary reads honor the persisted-object bound for forms copied by a legacy arrival.
+func readGkmForm(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, seq uint64, maxByteCount int64) (*gkmForm, error) {
+	raw, _, err := readGkmObject(ctx, cluster, GkmFormKey(repoId, seq), maxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	return parseGkmForm(repoId, seq, raw)
+}
+
+// Reads just the newest listed form. A form removed between listing and reading must not authorize the older group.
+func readGkmLatestForm(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, settings *GkmServiceSettings, maxByteCount int64) (*gkmForm, error) {
+	numbers, err := gkmFormNumbers(ctx, cluster, repoId, settings)
+	if err != nil || len(numbers) == 0 {
+		return nil, err
+	}
+	return readGkmForm(ctx, cluster, repoId, numbers[len(numbers)-1], min(settings.ObjectMaxByteCount, maxByteCount))
+}
+
+// Reads only as far as the newest form naming groupId, holding one body at a time. A missing object can be a shred.
+func readGkmFormForGroup(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id, settings *GkmServiceSettings) (*gkmForm, error) {
+	numbers, err := gkmFormNumbers(ctx, cluster, repoId, settings)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(numbers) - 1; i >= 0; i-- {
+		form, err := readGkmForm(ctx, cluster, repoId, numbers[i], settings.ObjectMaxByteCount)
+		if errors.Is(err, sidecar.ErrBlobNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if form.GroupId == groupId {
+			return form, nil
+		}
+	}
+	return nil, nil
+}
+
 // One repo's forms as a read found them, oldest first, good until expiresAt.
 type gkmFormCacheEntry struct {
 	forms     []*gkmForm
@@ -353,24 +464,46 @@ func newGkmFormCache(clock sidecar.Clock, settings *GkmServiceSettings) *gkmForm
 	}
 }
 
+// Returns an unexpired list already read by a caller that needed every form.
+func (self *gkmFormCache) cachedForms(repoId sidecar.Id) []*gkmForm {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entry, ok := self.repoEntries[repoId]
+	if !ok {
+		return nil
+	}
+	if self.clock.Now().Before(entry.expiresAt) {
+		return entry.forms
+	}
+	delete(self.repoEntries, repoId)
+	return nil
+}
+
+// A single-form lookup may reuse a warm list without filling the list cache on a miss.
+func (self *gkmFormCache) latest(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (*gkmForm, error) {
+	if cached := self.cachedForms(repoId); len(cached) != 0 {
+		return cached[len(cached)-1], nil
+	}
+	return readGkmLatestForm(ctx, cluster, repoId, self.settings, self.settings.ObjectMaxByteCount)
+}
+
+// Resolves just the form for groupId, taking the cache's usual TTL when a complete list already stands.
+func (self *gkmFormCache) forGroup(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, groupId sidecar.Id) (*gkmForm, error) {
+	if cached := self.cachedForms(repoId); len(cached) != 0 {
+		for i := len(cached) - 1; i >= 0; i-- {
+			if cached[i].GroupId == groupId {
+				return cached[i], nil
+			}
+		}
+		return nil, nil
+	}
+	return readGkmFormForGroup(ctx, cluster, repoId, groupId, self.settings)
+}
+
 // A repo's forms, oldest first: from this cache while under FormCacheTtl old, else one LIST and a GET each on
 // cluster. Each form's group is remembered as the repo's.
 func (self *gkmFormCache) forms(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) ([]*gkmForm, error) {
-	var cached []*gkmForm
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		entry, ok := self.repoEntries[repoId]
-		if !ok {
-			return
-		}
-		if self.clock.Now().Before(entry.expiresAt) {
-			cached = entry.forms
-			return
-		}
-		delete(self.repoEntries, repoId)
-	}()
-	if cached != nil {
+	if cached := self.cachedForms(repoId); cached != nil {
 		return cached, nil
 	}
 	readAt := self.clock.Now()
@@ -495,21 +628,35 @@ func (self *gkmGroupOwnerCache) owner(ctx context.Context, cluster sidecar.BlobC
 	if cachedRepoId, cached := self.known(groupId); cached {
 		return cachedRepoId, true, nil
 	}
-	ownerBytes, _, err := readGkmObject(ctx, cluster, GkmGroupOwnerKey(groupId), self.settings.ObjectMaxByteCount)
+	owner, err := readGkmGroupOwner(ctx, cluster, groupId, self.settings.ObjectMaxByteCount)
+	if err != nil || owner == nil {
+		return sidecar.Id{}, false, err
+	}
+	self.remember(groupId, owner.repoId)
+	return owner.repoId, true, nil
+}
+
+type gkmGroupBinding struct {
+	repoId    sidecar.Id
+	networkId []byte
+}
+
+// Reads the immutable binding from this cluster, independently of any previously resolved group.
+func readGkmGroupOwner(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, maxByteCount int64) (*gkmGroupBinding, error) {
+	ownerBytes, _, err := readGkmObject(ctx, cluster, GkmGroupOwnerKey(groupId), maxByteCount)
 	if errors.Is(err, sidecar.ErrBlobNotFound) {
-		return sidecar.Id{}, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return sidecar.Id{}, false, err
+		return nil, err
 	}
 	owner := &protocol.GkmGroupOwner{}
 	if err := proto.Unmarshal(ownerBytes, owner); err != nil {
-		return sidecar.Id{}, false, fmt.Errorf("%w: a group owner marker that does not parse", errGkmStoreFault)
+		return nil, fmt.Errorf("%w: a group owner marker that does not parse", errGkmStoreFault)
 	}
 	repoId, err := sidecar.IdFromBytes(owner.GetRepoId())
 	if err != nil || repoId == (sidecar.Id{}) {
-		return sidecar.Id{}, false, fmt.Errorf("%w: a group owner marker's repo of %d bytes", errGkmStoreFault, len(owner.GetRepoId()))
+		return nil, fmt.Errorf("%w: a group owner marker's repo of %d bytes", errGkmStoreFault, len(owner.GetRepoId()))
 	}
-	self.remember(groupId, repoId)
-	return repoId, true, nil
+	return &gkmGroupBinding{repoId: repoId, networkId: owner.GetNetworkId()}, nil
 }

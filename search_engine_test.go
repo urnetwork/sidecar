@@ -171,7 +171,10 @@ func TestSearchEngineScopeAndExclusions(t *testing.T) {
 	unreadable.Readable = false
 	off := repo("off", protocol.RepoKind_REPO_KIND_GENERAL)
 	off.Refs[0].IndexOff = true
-	world.scope.repos = append(world.scope.repos, secret, config, deposit, parked, unreadable, off)
+	unbuilt := repo("unbuilt", protocol.RepoKind_REPO_KIND_GENERAL)
+	unbuilt.Refs[0].Unbuilt = true
+	unsynced := repo("unsynced", protocol.RepoKind_REPO_KIND_GENERAL)
+	world.scope.repos = append(world.scope.repos, secret, config, deposit, parked, unreadable, off, unbuilt, unsynced)
 	hits, progress := world.all(t, &SearchRequest{Text: "harbor"})
 	if len(hits) != 1 {
 		t.Fatalf("hits %v", testHitPaths(hits))
@@ -183,6 +186,7 @@ func TestSearchEngineScopeAndExclusions(t *testing.T) {
 	want := map[Id]string{
 		evsTestId("config"): SearchExcludedNoIndex, evsTestId("deposit"): SearchExcludedDepositOnly,
 		evsTestId("parked"): SearchExcludedConsentPending, evsTestId("off"): SearchExcludedIndexOff,
+		evsTestId("unbuilt"): SearchExcludedUnbuilt, evsTestId("unsynced"): SearchExcludedUnbuilt,
 	}
 	for repoId, reason := range want {
 		if reasons[repoId] != reason {
@@ -193,6 +197,23 @@ func TestSearchEngineScopeAndExclusions(t *testing.T) {
 		if _, listed := reasons[never]; listed {
 			t.Errorf("%s was listed", never)
 		}
+	}
+	status, err := world.engine.Status(nil)
+	if err != nil || !status.IndexOn || !slices.EqualFunc(status.Excluded, progress.Excluded, func(a, b SearchExclusion) bool {
+		if a.RepoId != b.RepoId || a.Reason != b.Reason {
+			return false
+		}
+		if a.RefId == nil || b.RefId == nil {
+			return a.RefId == b.RefId
+		}
+		return *a.RefId == *b.RefId
+	}) {
+		t.Fatalf("status did not retain the search's exclusions: %+v, %v", status, err)
+	}
+	status, err = world.engine.Status(&off.RepoId)
+	if err != nil || status.IndexOn || len(status.Excluded) != 1 || status.Excluded[0].RepoId != off.RepoId ||
+		status.Excluded[0].RefId == nil || *status.Excluded[0].RefId != off.Refs[0].RefId || status.Excluded[0].Reason != SearchExcludedIndexOff {
+		t.Fatalf("named status for the disabled index: %+v, %v", status, err)
 	}
 	// repo breadth: an unreadable repo named reads nothing and is not listed
 	hits, progress = world.all(t, &SearchRequest{Text: "harbor", Repos: []Id{evsTestId("unreadable")}})
@@ -334,6 +355,10 @@ func TestSearchEngineReceiptsBeforeDecrypts(t *testing.T) {
 	if err != nil || len(page) != 0 || len(progress.Excluded) != 1 || progress.Excluded[0].Reason != SearchExcludedReceipt {
 		t.Fatalf("a repo whose receipt failed: %v, %+v, %v", page, progress.Excluded, err)
 	}
+	status, err := engine.Status(nil)
+	if err != nil || len(status.Excluded) != 1 || status.Excluded[0].Reason != SearchExcludedReceipt {
+		t.Fatalf("network status for the waiting receipt: %+v, %v", status, err)
+	}
 	repo.Refs[0].Unbuilt = true
 	engine.args.Scan = func(context.Context, Id, Id) (*SearchScanView, error) {
 		t.Fatal("opened a scan after a refused search receipt")
@@ -348,6 +373,10 @@ func TestSearchEngineReceiptsBeforeDecrypts(t *testing.T) {
 	if err != nil || len(page) != 0 || len(progress.Excluded) != 1 || progress.Excluded[0].Reason != SearchExcludedReceipt {
 		t.Fatalf("named repo after a refused receipt: %v, %+v, %v", page, progress.Excluded, err)
 	}
+	status, err = engine.Status(&world.repoId)
+	if err != nil || len(status.Excluded) != 1 || status.Excluded[0].Reason != SearchExcludedReceipt {
+		t.Fatalf("named status for the waiting receipt: %+v, %v", status, err)
+	}
 	repo.Refs[0].Unbuilt = false
 	fail = false
 	world.round(t)
@@ -359,6 +388,10 @@ func TestSearchEngineReceiptsBeforeDecrypts(t *testing.T) {
 	stream.Close()
 	if err != nil || len(page) != 1 {
 		t.Fatalf("after the receipt landed: %v, %v", page, err)
+	}
+	status, err = engine.Status(nil)
+	if err != nil || !status.IndexOn || len(status.Excluded) != 0 {
+		t.Fatalf("status after the receipt landed: %+v, %v", status, err)
 	}
 }
 

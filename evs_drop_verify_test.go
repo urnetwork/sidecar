@@ -48,8 +48,17 @@ type evsTestDropReadWorld struct {
 
 // The world: "notes/plan.md" written five times and dropped, with now when now is set.
 func newEvsTestDropReadWorld(t *testing.T, now bool) *evsTestDropReadWorld {
+	return newEvsTestDropReadWorldWithEarlierWrite(t, now, nil)
+}
+
+// The DROP world with an optional unrelated write placed immediately before the DROP.
+func newEvsTestDropReadWorldWithEarlierWrite(t *testing.T, now bool, before func(*evsTestWriter)) *evsTestDropReadWorld {
+	t.Helper()
 	writer, server, capture := newEvsTestDropPusher(t)
 	evsTestDropHistory(t, writer, server, "notes/plan.md", 3000, 5)
+	if before != nil {
+		before(writer)
+	}
 	preview, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{"notes/plan.md"}})
 	if err != nil {
 		t.Fatal(err)

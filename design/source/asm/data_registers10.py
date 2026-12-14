@@ -647,6 +647,11 @@ for _k, _a, _b in [
     assert D[_k].count(_a) == 1, (_k, D[_k])
     D[_k] = D[_k].replace(_a, _b)
 
+# Owner decision 822 (2026-12-04): the release keys are RSA-4096 and ML-DSA-87.
+_a = "Releases carry RSA-4096 and ML-DSA-65 signatures;"
+assert D['D-REPO-12'].count(_a) == 1, D['D-REPO-12']
+D['D-REPO-12'] = D['D-REPO-12'].replace(_a, "Releases carry RSA-4096 and ML-DSA-87 signatures;")
+
 # Owner decisions 907-934 (2026-11-25 to 2026-11-30): DESIGN-UI.md's rows for this design, folded by the nineteenth
 # fold: roles as RBAC (D-TEAM-3), the conversion in place (D-TEAM-2, Q-TEAM-2) and Team's plans and price (Q-QUOTA-1).
 # Q-DNS-3's recurd.dev is owner decision 820's, above, which supersedes 931's ur.io/bot.

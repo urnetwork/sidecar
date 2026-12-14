@@ -381,7 +381,7 @@ compute:
       - "OpenCode and Aider smoke"
     owners: [CTEST-M12-03, CTEST-M13-05]
     milestone: M12a
-    tests: [TestConformanceReplaysCodexCurrent, TestConformanceReplaysCodexPrevious, TestConformanceLiveCodex]
+    tests: [TestConformanceReplaysCodexCurrent, TestConformanceReplaysCodexPrevious, TestConformanceLiveCodex, TestConformanceReplaysClaudeCode, TestConformanceLiveClaudeCode, TestHostedSearchIsOffInBothHarnesses]
     peers:
       - peer: Codex, the current release
         pin: "0.171.0"
@@ -392,7 +392,8 @@ compute:
         source: "openai/codex rust-v0.168.0 (2026-11-13), the newest earlier release the research names (hosted_search_in_harnesses.md's #59033); its transcripts are sidecartest/conformance/testdata/codex/0.168.0"
         runs: []
       - peer: Claude Code
-        unpinned: "CTEST-M13-05 pins the Claude Code release its Messages transcripts are written from (2.1.330 was read for the design on 2026-11-23)"
+        pin: "2.1.330"
+        source: "The Claude Code package examined on 2026-11-23 in hosted_search_in_harnesses.md. Its synthetic Messages transcripts are under sidecartest/conformance/testdata/claude/2.1.330."
         runs: []
       - peer: Open Responses' conformance suite
         unpinned: "External: the compute rota runs the published suite against the gateway per release (§14.10) and pins the revision it ran"

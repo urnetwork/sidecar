@@ -61,14 +61,16 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 		t.Fatal(err)
 	}
 	writerId, readerId, memberId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
-	writerPublic, writerKey, err := ed25519.GenerateKey(nil)
+	// each identity key is the double key of a fresh seed, which the fixture holds as an ed25519.PrivateKey
+	_, writerKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	readerPublic, readerKey, err := ed25519.GenerateKey(nil)
+	_, readerKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	writerPublic, readerPublic := sidecartest.IdentityPublicKeyOf(writerKey), sidecartest.IdentityPublicKeyOf(readerKey)
 	for id, scope := range map[sidecar.Id]sidecartest.RecordStreamsScope{
 		writerId: {Read: true, Write: true, Deposit: true},
 		readerId: {Read: true, Deposit: true},
@@ -92,7 +94,7 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 	runs := sidecartest.NewFakeRunView()
 	runId := sidecar.NewId()
 	runs.StartRun(runId)
-	open := func(id sidecar.Id, public ed25519.PublicKey, key ed25519.PrivateKey) *sidecar.SidecarRecord {
+	open := func(id sidecar.Id, public []byte, key ed25519.PrivateKey) *sidecar.SidecarRecord {
 		t.Helper()
 		store, err := sidecartest.NewFakeStore().Root().Directory("record", "record")
 		if err != nil {
@@ -104,7 +106,7 @@ func newCheckpointWorld(t *testing.T) *checkpointWorld {
 			Sign: func(purpose string, signedType bridge.SignedType, body []byte, _ *sidecar.Id) (*bridge.Signed, error) {
 				return &bridge.Signed{
 					Body: bytes.Clone(body), SignerId: id.Bytes(),
-					Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)), Type: uint32(signedType),
+					Signature: sidecartest.SigningKeyOf(key).Sign(purpose, signedType, body), Type: uint32(signedType),
 				}, nil
 			},
 		})

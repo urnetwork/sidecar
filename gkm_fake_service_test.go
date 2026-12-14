@@ -426,6 +426,20 @@ func (self *gkmFakeApi) Forms(ctx context.Context, repoId sidecar.Id) (*protocol
 	return reply, err
 }
 
+// Returns the newest form independently of the ordinary forms list.
+func (self *gkmFakeApi) LatestMigrationForm(ctx context.Context, repoId sidecar.Id) (*bridge.Signed, error) {
+	var latest *bridge.Signed
+	err := self.call("LatestMigrationForm", func() error {
+		forms := self.store.repoForms[repoId]
+		if len(forms) == 0 {
+			return gkmFakeRefusal(http.StatusNotFound, nil)
+		}
+		latest = forms[len(forms)-1]
+		return nil
+	})
+	return latest, err
+}
+
 func (self *gkmFakeApi) Epochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
 	reply := &protocol.GkmEpochsReply{}
 	err := self.call("Epochs", func() error {
@@ -479,6 +493,19 @@ func (self *gkmFakeApi) Generations(ctx context.Context, repoId sidecar.Id, grou
 		generations := self.store.groupGenerations[groupId]
 		if since < uint64(len(generations)) {
 			reply.Generations = slices.Clone(generations[since:])
+		}
+		return nil
+	})
+	return reply, err
+}
+
+// Returns one bounded page of the carried ladder.
+func (self *gkmFakeApi) MovedLadderPage(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	reply := &protocol.GkmGenerationsReply{}
+	err := self.call("MovedLadderPage", func() error {
+		generations := self.store.groupGenerations[groupId]
+		if since < uint64(len(generations)) {
+			reply.Generations = []*bridge.Signed{generations[since]}
 		}
 		return nil
 	})
@@ -614,6 +641,30 @@ func (self *gkmFakeApi) UploadRecoveryWraps(ctx context.Context, repoId sidecar.
 		return nil
 	})
 	return reply, err
+}
+
+// Stores moved recovery ciphertext at the destination group's canonical path.
+func (self *gkmFakeApi) UploadMovedRecoveryWraps(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, migrationId sidecar.Id, generation uint64, commitment []byte, batch *protocol.GkmRecoveryWrapBatch) (*protocol.GkmWrapBatchReply, error) {
+	if err := self.call("UploadMovedRecoveryWraps", func() error {
+		forms := self.store.repoForms[repoId]
+		if len(forms) == 0 {
+			return gkmFakeRefusal(http.StatusForbidden, nil)
+		}
+		signed := forms[len(forms)-1]
+		form := &protocol.GroupForm{}
+		if err := proto.Unmarshal(signed.GetBody(), form); err != nil {
+			return err
+		}
+		move, err := sidecar.ParseGkmMovedLadder(form)
+		if err != nil || move == nil || move.MigrationId != migrationId || !bytes.Equal(form.GetGroupId(), groupId.Bytes()) ||
+			!bytes.Equal(signed.GetSignerId(), self.sidecarId.Bytes()) || form.GetGeneration() != generation {
+			return gkmFakeRefusal(http.StatusForbidden, nil)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return self.UploadRecoveryWraps(ctx, repoId, groupId, generation, commitment, batch)
 }
 
 func (self *gkmFakeApi) ReaderKey(ctx context.Context, sidecarId sidecar.Id) (*bridge.Signed, error) {

@@ -8,12 +8,14 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -28,8 +30,9 @@ const (
 
 // What the stand-in lb answers one request in evs's place.
 type evsTestLbAnswer struct {
-	status int
-	body   []byte
+	status     int
+	body       []byte
+	retryAfter *string
 	// The request goes on to evs first and its answer is dropped: the lb's 502 after the block it reached committed.
 	passFirst bool
 }
@@ -41,7 +44,7 @@ type evsTestLbRequest struct {
 }
 
 // A stand-in lb in front of a test evs: it answers each route's next requests from its queue, and passes the rest on.
-// Routes are "segment" for a segment PUT, "push" for a push's POST and "other".
+// Routes distinguish the read, segment upload and push steps of a write.
 type evsTestLb struct {
 	evs http.Handler
 
@@ -61,6 +64,8 @@ func evsTestLbRoute(request *http.Request) string {
 		return "segment"
 	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push"):
 		return "push"
+	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read"):
+		return "read"
 	}
 	return "other"
 }
@@ -103,6 +108,9 @@ func (self *evsTestLb) ServeHTTP(writer http.ResponseWriter, request *http.Reque
 	}
 	if answer.passFirst {
 		self.evs.ServeHTTP(httptest.NewRecorder(), request)
+	}
+	if answer.retryAfter != nil {
+		writer.Header().Set("Retry-After", *answer.retryAfter)
 	}
 	writer.WriteHeader(answer.status)
 	writer.Write(answer.body)
@@ -294,6 +302,122 @@ func TestEvsPushRetriesALbBadGatewayWithTheSameStatement(t *testing.T) {
 	retryWait := writer.test.client.settings.ReadRetryWait
 	if waits := writer.test.clock.waited(); len(waits) < 2 || waits[len(waits)-2] != retryWait || waits[len(waits)-1] != retryWait {
 		t.Errorf("waits %v", waits)
+	}
+}
+
+// A restart can span the standalone read's retry window. The write's first
+// planning read survives that window and only one signed push reaches EVS.
+func TestEvsWriteSurvivesUnavailablePlanningReads(t *testing.T) {
+	writer, lb := newEvsTestWriterBehind(t)
+	settings := writer.test.client.settings
+	refusedCount := settings.ReadRetryCount + 1
+	for range refusedCount {
+		lb.answer("read", &evsTestLbAnswer{status: http.StatusServiceUnavailable, body: []byte("no upstream\n")})
+	}
+	content := []byte("a write across the EVS restart")
+	result, err := writer.write(t, "restart.txt", content)
+	if err != nil {
+		t.Fatalf("write after %d unavailable planning reads, with %d submitted pushes: %v",
+			len(lb.requestsOf("read")), len(lb.requestsOf("push")), err)
+	}
+	reads := lb.requestsOf("read")
+	if len(reads) < refusedCount+1 || !evsTestLbSameBytes(reads[:refusedCount+1]) {
+		t.Fatalf("%d planning reads did not show the unavailable attempts and their identical retry", len(reads))
+	}
+	if posts := lb.requestsOf("push"); len(posts) != 1 || len(writer.world.commits) != 1 || result.Version != 1 {
+		t.Fatalf("%d push requests and %d commits for version %d", len(posts), len(writer.world.commits), result.Version)
+	}
+	read, info, err := writer.read(t, "restart.txt")
+	if err != nil || info == nil || info.PushId != result.PushId || !bytes.Equal(read, content) {
+		t.Fatalf("read back the acknowledged write: %+v, %v", info, err)
+	}
+}
+
+// Standalone reads, other refusals and longer server-requested waits retain
+// their original limits. A persistent 503 also exhausts the write's budget.
+func TestEvsPlanningRetriesKeepTheReadRefusalLimits(t *testing.T) {
+	for _, check := range []struct {
+		name         string
+		readOnly     bool
+		status       int
+		code         protocol.EvsRefusalCode
+		longThrottle bool
+		recorded     bool
+	}{
+		{name: "standalone read", readOnly: true, status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE},
+		{name: "rate limit", status: http.StatusTooManyRequests, code: protocol.EvsRefusalCode_EVS_REFUSAL_WAIT},
+		{name: "too long a wait", status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, longThrottle: true},
+		{name: "recorded refusal", status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, recorded: true},
+		{name: "scope refusal", status: http.StatusForbidden, code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE},
+		{name: "persistent unavailable service", status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE},
+	} {
+		writer, lb := newEvsTestWriterBehind(t)
+		settings := writer.test.client.settings
+		settings.PushRetryCount = settings.ReadRetryCount + 2
+		refusal := &protocol.EvsRefusalReply{Code: check.code, Recorded: check.recorded}
+		wantCount := settings.ReadRetryCount + 1
+		switch {
+		case check.longThrottle:
+			refusal.RetryAfterMs = uint32(settings.ReadRetryMaxWait.Milliseconds() + 1)
+			wantCount = 1
+		case check.status == http.StatusForbidden:
+			wantCount = 1
+		case check.status == http.StatusServiceUnavailable && !check.readOnly && !check.recorded:
+			wantCount = settings.PushRetryCount + 1
+		}
+		body, err := proto.Marshal(refusal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range settings.PushRetryCount + 1 {
+			lb.answer("read", &evsTestLbAnswer{status: check.status, body: body})
+		}
+		if check.readOnly {
+			_, err = writer.repo.ReadHead(t.Context(), &EvsReadArgs{Path: "restart.txt"}, io.Discard)
+		} else {
+			_, err = writer.write(t, "restart.txt", []byte("content"))
+		}
+		if readCount, pushCount := len(lb.requestsOf("read")), len(lb.requestsOf("push")); !IsEvsRefusal(err, check.code) || readCount != wantCount || pushCount != 0 {
+			t.Errorf("%s made %d reads and %d pushes and answered %v, want %d reads and %s", check.name, readCount, pushCount, err, wantCount, check.code)
+		}
+	}
+}
+
+type evsTestRetryClock struct {
+	Clock
+	waits chan chan time.Time
+}
+
+func (self *evsTestRetryClock) After(time.Duration) <-chan time.Time {
+	fired := make(chan time.Time, 1)
+	self.waits <- fired
+	return fired
+}
+
+func TestEvsWritePlanningRetryStopsOnCancellation(t *testing.T) {
+	writer, lb := newEvsTestWriterBehind(t)
+	httpClient := writer.test.client.http
+	clock := &evsTestRetryClock{Clock: httpClient.clock, waits: make(chan chan time.Time, 1)}
+	httpClient.clock = clock
+	for range httpClient.settings.ReadRetryCount + 1 {
+		lb.answer("read", &evsTestLbAnswer{status: http.StatusServiceUnavailable, body: []byte("no upstream\n")})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	written := make(chan error, 1)
+	go func() {
+		_, err := writer.repo.Write(ctx, &EvsWriteArgs{Path: "restart.txt", Content: strings.NewReader("content"), Size: 7})
+		written <- err
+	}()
+	for range httpClient.settings.ReadRetryCount {
+		wait := testAwait(t, clock.waits, "planning read retry")
+		wait <- clock.Now()
+	}
+	testAwait(t, clock.waits, "planning read retry beyond the standalone read limit")
+	cancel()
+	err := testAwait(t, written, "the write's cancellation")
+	if reads, pushes := len(lb.requestsOf("read")), len(lb.requestsOf("push")); !errors.Is(err, context.Canceled) || reads != httpClient.settings.ReadRetryCount+1 || pushes != 0 {
+		t.Fatalf("canceled write made %d reads and %d pushes and answered %v", reads, pushes, err)
 	}
 }
 

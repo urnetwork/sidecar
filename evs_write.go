@@ -50,6 +50,14 @@
 // agent. A run carrying DESIGN-COMPUTE §25.10's limited_use mark names it the same way (EvsWritePathsArgs.LimitedUse),
 // sealed beside the tainted bit (Appendix D's §11.6 row; CONN-M13-07). None is anything evs reads (§11.5, I-18).
 //
+// On Community, Write is the write queue's (evs_queue.go; §11.11's queue row, D-SDK-37, D-MCP-36): a write made while
+// a change waits in the queue, or one naming a queued change (`queued:<id>`, EvsWriteArgs.IfQueued), is queued behind
+// it at once, so none overtakes a change made before it; one whose try meets the store's holder away
+// (EVS_HOLDER_OFFLINE) is queued with the attempt the try may have sent, which delivery resolves from the history
+// before anything is sent again. Its answer names its queue_id (EvsWriteResult.Queued), and the version each committed
+// write landed at is noted, a later queued write of the path being held to it. WritePaths queues nothing: its callers,
+// the record, mail, lfs and directory stores among them, answer EVS_HOLDER_OFFLINE as before.
+//
 // On every leg. Safe for concurrent use, each call its own push.
 
 package sidecar
@@ -89,6 +97,13 @@ type EvsWritePathsArgs struct {
 	// the write's one blob budget, which its content, its plans' reads of the previous versions and its diffs share
 	// (owner decision 815): Write's, which its content's copy took first; nil for one writePathsPlanned makes
 	budget *BlobBudget
+	// Keeps the planned change and its base durable before the first segment upload.
+	beforeUpload func(plan *EvsWritePlan) error
+	// the write queue's (evs_queue.go): called with each attempt built, before its statement's first POST, so the
+	// attempt is kept SENT before anything of it may commit; its error ends the write there, nothing posted. Nil for
+	// none. A write split into halves (evs_write_split.go) sends its halves with none, the queue's writes being one
+	// path each, which never split
+	sent func(plan *EvsWritePlan, attempt *evsPushAttempt) error
 	// The guard of an explicitly scoped single file write. Ordinary writes leave it unset.
 	guard *evsFileWriteGuard
 }
@@ -121,12 +136,14 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	// the write's one blob budget: its content, its previous version's read and its diff share it, so a write holds
 	// about 1 MiB of blobs beside the delta encoder (owner decision 815)
 	budget := self.client.newBlobBudget()
+	var content *Blob
 	if !args.Remove {
 		if args.Content == nil || args.Size < 0 || EvsFileMaxByteCount < args.Size {
 			return nil, fmt.Errorf("%w: content of %d bytes", ErrEvsWriteInvalid, args.Size)
 		}
 		// the content in a blob, held to its size, which a byte past it ends
-		content, err := CopyToBlob(self.client.args.Store, budget, args.Content, args.Size)
+		var err error
+		content, err = CopyToBlob(self.client.args.Store, budget, args.Content, args.Size)
 		if errors.Is(err, ErrBlobTooLarge) {
 			return nil, fmt.Errorf("%w: content past its %d bytes", ErrEvsWriteInvalid, args.Size)
 		}
@@ -139,10 +156,105 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 		}
 		write.Content = content
 	}
-	result, err := self.WritePaths(ctx, &EvsWritePathsArgs{
+	if args.IfQueued != nil && args.IfBaseVersion != nil {
+		return nil, fmt.Errorf("%w: a write on both a queued change and a version", ErrEvsWriteInvalid)
+	}
+	// on Community, away from the store's holder or behind a change already waiting: the write queue (the file
+	// header's queue paragraph)
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	endpoint, err := self.client.http.endpointFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var queue *evsQueue
+	var source evsCacheStoreRef
+	if _, remote := self.client.cacheHolderOf(endpoint); remote {
+		queue = self.client.writeQueue()
+		var err error
+		source, err = self.client.queueSource(endpoint)
+		if err != nil {
+			return nil, err
+		}
+		queued, err := queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
+			args: args, content: content, onlyBehind: true, source: source,
+		})
+		if err != nil || queued != nil {
+			return queued, err
+		}
+	} else if args.IfQueued != nil {
+		// no queue holds anything here, so no queued change is the path's newest
+		return nil, newEvsPlannedConflict([]string{args.Path}, nil)
+	}
+	if args.IfBaseVersion != nil {
+		baseVersion := *args.IfBaseVersion
+		write.IfBaseVersion = &baseVersion
+	}
+	writePathsArgs := &EvsWritePathsArgs{
 		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
 		LimitedUse: args.LimitedUse, budget: budget,
-	})
+	}
+	var online evsQueueOnline
+	var joined *EvsWriteResult
+	if queue != nil {
+		writePathsArgs.beforeUpload = func(plan *EvsWritePlan) error {
+			if online.record != nil {
+				return nil
+			}
+			var base *uint64
+			for _, path := range plan.Paths {
+				if path.Path == args.Path {
+					baseVersion := path.BaseEntryVersion
+					base = &baseVersion
+					break
+				}
+			}
+			var err error
+			joined, err = queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
+				args: args, content: content, source: source, online: &online, base: base,
+			})
+			if err != nil {
+				return err
+			}
+			if online.record == nil {
+				return errEvsQueueEnqueued
+			}
+			return nil
+		}
+		writePathsArgs.sent = func(plan *EvsWritePlan, attempt *evsPushAttempt) error {
+			if err := queue.keepFileAttempt(online.record, plan, attempt, writePathsArgs.Writes); err != nil {
+				return err
+			}
+			return queue.noteSent(online.record)
+		}
+	}
+	result, err := self.WritePaths(ctx, writePathsArgs)
+	if errors.Is(err, errEvsQueueEnqueued) {
+		return joined, nil
+	}
+	if record := online.record; record != nil {
+		if err != nil {
+			queued, finishErr := queue.finishOnlineFailure(record, err)
+			if finishErr != nil || ctx.Err() != nil {
+				return nil, errors.Join(finishErr, ctx.Err())
+			}
+			return &EvsWriteResult{Queued: queued}, nil
+		}
+		if err := queue.killed("online.after-post"); err != nil {
+			return nil, err
+		}
+		pushId := result.PushId
+		record.State, record.PushId = EvsQueueCommitted, &pushId
+		record.CommitVersion, record.PathVersions = result.Version, result.PathVersions
+		if err := queue.end(record); err != nil {
+			return nil, err
+		}
+	}
+	offline, away := EvsHolderOfflineOf(err)
+	if queue != nil && ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst)) {
+		return queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
+			args: args, content: content, offline: offline, source: source,
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +265,24 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 // writes through, each path's ForceCheckpoint set.
 func (self *EvsRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	return self.writePaths(ctx, args, nil)
+}
+
+var errEvsSecretExactHeadUnsupported = errors.New("evs: signed exact-head secret writes are not supported")
+
+// Commits the keeper's updates at the verified head of an owner-bound secret repo, which is never indexed.
+// There is no exact-head variant for a general repo or a different ref.
+func (self *EvsRepo) writeSealPathsAtHead(ctx context.Context, writes []*EvsPathWrite, head evsSecretWriteHead) (*EvsWritePathsResult, error) {
+	repo, err := self.repoRow()
+	if err != nil {
+		return nil, err
+	}
+	if head.version == 0 || !evsIsOwnerSecretRepo(repo) {
+		return nil, fmt.Errorf("%w: an exact-head seal update requires an existing owner-bound secret repo", ErrEvsWriteInvalid)
+	}
+	return self.writePaths(ctx, &EvsWritePathsArgs{Writes: writes}, &evsPushExtras{
+		flags:      uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD),
+		secretHead: &head,
+	})
 }
 
 // WritePaths with what the push carries beside its changes, nil for none: a CLOSURE's flag, erased list, scope and
@@ -200,9 +330,51 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	if refName == nil {
 		refName = EvsMainRefName
 	}
+	view, err := self.listenersRepoState()
+	if err != nil {
+		return nil, nil, err
+	}
+	if view != nil {
+		identity, err := self.client.writeIdentity(ctx, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		var flags uint32
+		if extras != nil {
+			flags = extras.flags
+		}
+		if err := checkListenersRepoWrite(view, self.repoId, identity.SidecarId, refName, args.Writes, flags, self.client.clock.Now()); err != nil {
+			return nil, nil, err
+		}
+		if !self.client.Format2Admitted() {
+			return nil, nil, fmt.Errorf("%w: the listeners repo requires versionless storage", ErrEvsFormatUnsupported)
+		}
+		write := *args.Writes[0]
+		if !write.Remove && write.Options == nil {
+			write.Options = &EvsWriteOptions{}
+		}
+		copyArgs := *args
+		copyArgs.Writes = []*EvsPathWrite{&write}
+		args = &copyArgs
+	}
 	refId, err := self.resolveRefId(ctx, refName, nil)
 	if err != nil {
 		return nil, nil, err
+	}
+	exact := extras != nil && extras.secretHead != nil
+	if exact {
+		// A path read can spend Fresh on an epoch bootstrap or a lookup. The capability belongs to this
+		// separately verified fresh head read, not to the final path round. Each planned path still has to agree.
+		head, err := self.readHeadAlone(ctx, refId, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !extras.secretHead.matches(head) {
+			return nil, nil, errEvsSecretHeadMoved
+		}
+		if head.Head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE || !head.Head.GetSupportsExactHead() {
+			return nil, nil, errEvsSecretExactHeadUnsupported
+		}
 	}
 	// after a creation's 409: the paths the write itself created, which no later plan may find standing, and the 409
 	// that goes back if one does, with the plan its push was made of
@@ -212,14 +384,22 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	rebuilds := 0
 	dueWaits := 0
 	for attempt := 0; ; attempt += 1 {
-		result, plan, err := self.writeOnce(ctx, args, refName, refId, 0 < attempt, &rebuilds, extras, creations)
+		result, plan, err := self.writeOnce(ctx, args, refName, refId, exact || 0 < attempt, &rebuilds, extras, creations)
 		switch {
 		case err == nil:
 			return result, plan, nil
+		case exact:
+			if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
+				err = fmt.Errorf("%w: %w", errEvsSecretHeadMoved, err)
+			}
+			return nil, plan, err
 		case errors.Is(err, errEvsCreationStands):
 			// another writer created a path this write created: the write's content would replace theirs
 			return nil, creationPlan, creationErr
 		case errors.Is(err, errEvsWriteSplits):
+			if args.sent != nil {
+				return nil, plan, fmt.Errorf("%w: a journaled write cannot split into separate pushes", ErrEvsWriteInvalid)
+			}
 			// its new slots' bodies pass one push's (QD-819): its halves, each its own write (evs_write_split.go)
 			return self.writeSplit(ctx, args)
 		case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH_DUE):
@@ -282,10 +462,20 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		// a newer generation, which may be a removal this device rotated to: its refs' mappers tick
 		self.client.NoteGeneration(self.repoId)
 	}
-	// a removed directory's versionless files, each listed as a removal of its own (§11.7's removal row)
-	planWrites, err := self.withRemovalLists(ctx, refName, writes)
+	// An unavailable service can interrupt the reads that prepare a write before
+	// the push sender's own retry loop has started.
+	planningCtx := context.WithValue(ctx, evsWritePlanningKey{}, struct{}{})
+	view, err := self.listenersRepoState()
 	if err != nil {
 		return nil, nil, err
+	}
+	planWrites := writes
+	if view == nil {
+		// A removed directory's versionless files each need a removal (§11.7). A listener slot can only be a file.
+		planWrites, err = self.withRemovalLists(planningCtx, refName, writes)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
@@ -294,8 +484,9 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)
 		planArgs.Flags = extras.flags
+		planArgs.secretHead = extras.secretHead
 	}
-	plan, err := self.PlanWrite(ctx, planArgs)
+	plan, err := self.PlanWrite(planningCtx, planArgs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -327,6 +518,10 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 			plan.SignedTimeMs = extras.signedTimeMs
 		}
 	}
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS && writes[0].Remove {
+		// PlanWrite has already limited this to a config writer cleaning up a revoked slot.
+		plan.scope = evsScopeAdmin
+	}
 	sealed, err := self.client.sealWrite(ctx, plan, repoKey)
 	if err != nil {
 		return nil, plan, err
@@ -337,7 +532,18 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		// before any upload: a write past one push's slot bodies splits, or fails closed (evs_write_split.go)
 		return nil, plan, err
 	}
-	pushId, reply, err := self.sendSealedChecked(ctx, sealed, rebuilds, nil, nil, args.guard)
+	if args.beforeUpload != nil {
+		if err := args.beforeUpload(plan); err != nil {
+			return nil, plan, err
+		}
+	}
+	var beforePost func(attempt *evsPushAttempt) error
+	if args.sent != nil {
+		beforePost = func(attempt *evsPushAttempt) error {
+			return args.sent(plan, attempt)
+		}
+	}
+	pushId, reply, err := self.sendSealedChecked(ctx, sealed, rebuilds, nil, beforePost, args.guard)
 	if err != nil {
 		return nil, plan, err
 	}

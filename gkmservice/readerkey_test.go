@@ -50,6 +50,11 @@ func TestGkmReaderKeyUploadLandsAndReadsBack(t *testing.T) {
 	world := newGkmReaderKeyWorld(t)
 	fixture := world.fixture
 	readerKey := world.readerKey(sidecar.GkmReaderKeyLifetime)
+	fixture.engine.settings.ReaderKeySignedMaxByteCount = int64(len(readerKey) - 1)
+	if status := world.upload(world.token, readerKey); status != http.StatusBadRequest {
+		t.Fatalf("a ReaderKey past the configured limit: %d", status)
+	}
+	fixture.engine.settings.ReaderKeySignedMaxByteCount = int64(len(readerKey))
 	if status := world.upload(world.token, readerKey); status != http.StatusOK {
 		t.Fatalf("upload: %d", status)
 	}

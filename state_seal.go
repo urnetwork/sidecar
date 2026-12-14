@@ -29,7 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
+	"sync/atomic"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -61,15 +61,35 @@ type (
 	sealSealedBuffer    = [sealChunkByteCount + sealTagByteCount]byte
 )
 
-// The buffers a stream holds a chunk in, each zeroed before it goes back (giveSealBuffers).
+// One spare buffer per size. A per-P pool can keep several copies while a
+// serial stream moves between Ps during file I/O. A busy cache lets the
+// caller allocate its own buffer, so any number of streams may hold buffers.
+type sealBufferCache[T any] struct {
+	idle atomic.Pointer[T]
+}
+
+// Takes the spare or allocates a buffer for the caller.
+func (self *sealBufferCache[T]) take() *T {
+	if buffer := self.idle.Swap(nil); buffer != nil {
+		return buffer
+	}
+	return new(T)
+}
+
+// Keeps one zeroed spare and allows an excess buffer to be collected.
+func (self *sealBufferCache[T]) give(buffer *T) {
+	self.idle.CompareAndSwap(nil, buffer)
+}
+
+// The buffers a stream holds a chunk in, each zeroed before it goes back.
 var (
-	sealPlaintextPool = sync.Pool{New: func() any { return new(sealPlaintextBuffer) }}
-	sealSealedPool    = sync.Pool{New: func() any { return new(sealSealedBuffer) }}
+	sealPlaintextPool sealBufferCache[sealPlaintextBuffer]
+	sealSealedPool    sealBufferCache[sealSealedBuffer]
 )
 
 // A stream's two buffers from their pools.
 func takeSealBuffers() (*sealPlaintextBuffer, *sealSealedBuffer) {
-	return sealPlaintextPool.Get().(*sealPlaintextBuffer), sealSealedPool.Get().(*sealSealedBuffer)
+	return sealPlaintextPool.take(), sealSealedPool.take()
 }
 
 // Zeroes a stream's buffers and gives them back, either nil for none. The stream drops its every reference
@@ -77,11 +97,11 @@ func takeSealBuffers() (*sealPlaintextBuffer, *sealSealedBuffer) {
 func giveSealBuffers(plaintext *sealPlaintextBuffer, sealed *sealSealedBuffer) {
 	if plaintext != nil {
 		clear(plaintext[:])
-		sealPlaintextPool.Put(plaintext)
+		sealPlaintextPool.give(plaintext)
 	}
 	if sealed != nil {
 		clear(sealed[:])
-		sealSealedPool.Put(sealed)
+		sealSealedPool.give(sealed)
 	}
 }
 

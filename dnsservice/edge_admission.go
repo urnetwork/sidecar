@@ -25,27 +25,41 @@ package dnsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
 
+	"github.com/miekg/dns"
 	"github.com/urnetwork/sidecar"
 )
 
-// Why an admitted query got no answer, beside edge.go's reasons for the dropped metric.
-const (
-	// The queue was full as the decoder handed it over, by count or by bytes.
-	dnsDroppedQueueFull = "queue_full"
-	// Answering it panicked.
-	dnsDroppedPanic = "panic"
-	// The admission was closed, as it was handed over or while it waited.
-	dnsDroppedClosed = "closed"
-)
+// The admission closed as the query was handed over or while it waited.
+const dnsDroppedClosed = "closed"
 
 // What an admission takes beyond its edge.
 type DnsEdgeAdmissionDeps struct {
 	// Lifecycle only: nothing here logs a query, a name or an address. nil discards.
 	Log sidecar.Logger
+}
+
+// dnsEdgeAdmissionOptions accepts either an edge settings override or admission dependencies.
+type dnsEdgeAdmissionOptions interface {
+	dnsEdgeAdmissionConfig(defaults *DnsEdgeSettings) (*DnsEdgeSettings, sidecar.Logger)
+}
+
+func (self *DnsEdgeSettings) dnsEdgeAdmissionConfig(defaults *DnsEdgeSettings) (*DnsEdgeSettings, sidecar.Logger) {
+	if self == nil {
+		return defaults, nil
+	}
+	return self, nil
+}
+
+func (self *DnsEdgeAdmissionDeps) dnsEdgeAdmissionConfig(defaults *DnsEdgeSettings) (*DnsEdgeSettings, sidecar.Logger) {
+	if self == nil {
+		return defaults, nil
+	}
+	return defaults, self.Log
 }
 
 // One query the decoder handed over: its bytes, its source, and the socket to answer on.
@@ -62,8 +76,10 @@ type DnsEdgeAdmission struct {
 	edge    *DnsEdge
 	log     sidecar.Logger
 	metrics *dnsMetrics
-	queue   chan *dnsAdmittedQuery
-	workers sync.WaitGroup
+	// Detaching the queue releases pending packets. The old channel is never closed.
+	queue     atomic.Pointer[chan *dnsAdmittedQuery]
+	workers   sync.WaitGroup
+	closeOnce sync.Once
 	// edge.queue_bytes, and the bytes the queue's queries hold now.
 	queueByteCount  int64
 	queuedByteCount atomic.Int64
@@ -74,20 +90,20 @@ type DnsEdgeAdmission struct {
 
 // An admission for edge with edge.workers workers and a queue of edge.queue queries and edge.queue_bytes
 // bytes, under edge's settings and metrics. It runs until ctx ends or Close.
-func NewDnsEdgeAdmission(ctx context.Context, edge *DnsEdge, deps *DnsEdgeAdmissionDeps) (*DnsEdgeAdmission, error) {
-	if edge == nil {
+func NewDnsEdgeAdmission(ctx context.Context, edge *DnsEdge, options dnsEdgeAdmissionOptions) (*DnsEdgeAdmission, error) {
+	if edge == nil || edge.settings == nil {
 		return nil, errors.New("dns edge admission needs an edge")
 	}
-	if deps == nil {
-		deps = &DnsEdgeAdmissionDeps{}
+	settings := &edge.settings.Edge
+	var log sidecar.Logger
+	if options != nil {
+		settings, log = options.dnsEdgeAdmissionConfig(settings)
 	}
-	log := deps.Log
 	if log == nil {
 		log = sidecar.NewNoopLogger()
 	}
-	settings := &edge.settings.Edge
 	if settings.WorkerCount <= 0 || settings.QueueCount <= 0 || settings.QueueByteCount <= 0 {
-		return nil, errors.New("dns edge admission needs edge.workers, edge.queue and edge.queue_bytes")
+		return nil, fmt.Errorf("%w: edge.workers, edge.queue and edge.queue_bytes must be positive", ErrDnsSettingsRefused)
 	}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &DnsEdgeAdmission{
@@ -96,20 +112,26 @@ func NewDnsEdgeAdmission(ctx context.Context, edge *DnsEdge, deps *DnsEdgeAdmiss
 		edge:    edge,
 		log:     log,
 		metrics: edge.metrics,
-		queue:   make(chan *dnsAdmittedQuery, settings.QueueCount),
 		// a query's bytes count from its offer until a worker takes it
 		queueByteCount: int64(settings.QueueByteCount),
 	}
+	queue := make(chan *dnsAdmittedQuery, settings.QueueCount)
+	self.queue.Store(&queue)
 	self.answer = func(query []byte, addr net.Addr) []byte {
-		return self.edge.answer(query, dnsPeerAddr(addr), false)
+		return self.edge.answerWithContext(self.ctx, query, dnsPeerAddr(addr), false)
 	}
+	self.workers.Add(settings.WorkerCount)
 	for range settings.WorkerCount {
-		self.workers.Add(1)
 		go func() {
 			defer self.workers.Done()
-			self.work()
+			self.work(queue)
 		}()
 	}
+	stopEdge := context.AfterFunc(edge.ctx, cancel)
+	context.AfterFunc(self.ctx, func() {
+		stopEdge()
+		self.Close()
+	})
 	return self, nil
 }
 
@@ -124,8 +146,13 @@ func (self *DnsEdgeAdmission) Handler(conn net.PacketConn) func(query []byte, ad
 
 // Queues one query without waiting, or drops and counts it: past edge.queue_bytes, or with the queue full.
 func (self *DnsEdgeAdmission) offer(item *dnsAdmittedQuery) {
-	if self.ctx.Err() != nil {
+	queue := self.queue.Load()
+	if queue == nil || self.stopping() {
 		self.metrics.dropped.Add(1, dnsDroppedClosed)
+		return
+	}
+	if item.conn == nil || item.addr == nil || len(item.query) < dnsHeaderByteCount || dns.MaxMsgSize < len(item.query) {
+		self.metrics.dropped.Add(1, dnsDroppedMalformed)
 		return
 	}
 	byteCount := int64(len(item.query))
@@ -135,7 +162,7 @@ func (self *DnsEdgeAdmission) offer(item *dnsAdmittedQuery) {
 		return
 	}
 	select {
-	case self.queue <- item:
+	case *queue <- item:
 	default:
 		self.queuedByteCount.Add(-byteCount)
 		self.metrics.dropped.Add(1, dnsDroppedQueueFull)
@@ -148,14 +175,18 @@ func (self *DnsEdgeAdmission) taken(item *dnsAdmittedQuery) {
 }
 
 // One worker: answers what it takes until the admission closes.
-func (self *DnsEdgeAdmission) work() {
+func (self *DnsEdgeAdmission) stopping() bool {
+	return self.ctx.Err() != nil || self.edge.ctx.Err() != nil
+}
+
+func (self *DnsEdgeAdmission) work(queue <-chan *dnsAdmittedQuery) {
 	for {
 		select {
 		case <-self.ctx.Done():
 			return
-		case item := <-self.queue:
+		case item := <-queue:
 			self.taken(item)
-			if self.ctx.Err() != nil {
+			if self.stopping() {
 				self.metrics.dropped.Add(1, dnsDroppedClosed)
 				return
 			}
@@ -176,7 +207,7 @@ func (self *DnsEdgeAdmission) answerOne(item *dnsAdmittedQuery) {
 	testHookBarrier("dnsservice.edge_admission_answer.before", "")
 	reply := self.answer(item.query, item.addr)
 	testHookBarrier("dnsservice.edge_admission_answer", "")
-	if reply != nil {
+	if reply != nil && !self.stopping() {
 		// a failed write names the address, so it is neither logged nor retried, as the edge's own UDP path
 		item.conn.WriteTo(reply, item.addr)
 	}
@@ -186,15 +217,18 @@ func (self *DnsEdgeAdmission) answerOne(item *dnsAdmittedQuery) {
 // Stops admitting and ends every worker, dropping what is still queued. Returns once each has ended: a worker
 // in an answer finishes it first, a signer's call bounded by signer.timeout_ms. Safe more than once.
 func (self *DnsEdgeAdmission) Close() {
-	self.cancel()
-	self.workers.Wait()
-	for {
-		select {
-		case item := <-self.queue:
-			self.taken(item)
-			self.metrics.dropped.Add(1, dnsDroppedClosed)
-		default:
-			return
+	self.closeOnce.Do(func() {
+		self.cancel()
+		queue := self.queue.Swap(nil)
+		self.workers.Wait()
+		for {
+			select {
+			case item := <-*queue:
+				self.taken(item)
+				self.metrics.dropped.Add(1, dnsDroppedClosed)
+			default:
+				return
+			}
 		}
-	}
+	})
 }

@@ -497,6 +497,88 @@ func TestDaemonSearchMethods(t *testing.T) {
 	}
 }
 
+// The desktop adapter can open an ordinary result without publishing any path
+// beyond what the search trust check already put in its plain evs_read action.
+func TestDaemonSearchControlShowsAuthorizedFilePath(t *testing.T) {
+	const path = "notes/harbor.md"
+	const privatePath = "notes/ur_test_secret_canary.md"
+	const outsidePath = "notes/imported.md"
+	plain := testEngineDocument(t, "plain", 1, 1, path, "harbor tide")
+	private := testEngineDocument(t, "private", 2, 1, privatePath, "harbor tide")
+	outside := testEngineDocument(t, "outside", 3, 1, outsidePath, "harbor tide")
+	outside.row.flags |= indexRowOutside
+	world := newTestEngineWorld(t, nil, plain, private, outside)
+	daemon := newTestSearchDaemon(t, &testSearchBackends{tools: testSearchTools(t, world)})
+	for _, mode := range []string{DaemonModeControl, DaemonModeMcp} {
+		t.Run(mode, func(t *testing.T) {
+			session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: mode, Version: "synthetic-version"}}
+			reply := daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":1,"method":"search","params":{"query":"harbor"}}`), session, runUnbounded)
+			var result SearchToolResult
+			if reply.Error != nil || json.Unmarshal(reply.Result, &result) != nil || len(result.Hits) != 3 || !result.Status.Complete {
+				t.Fatalf("search did not produce a complete page of three hits: %+v", reply.Error)
+			}
+			if strings.Contains(string(reply.Result), privatePath) || strings.Contains(string(reply.Result), outsidePath) {
+				t.Fatal("the search response carried a withheld path")
+			}
+			whole := 0
+			for _, hit := range result.Hits {
+				if hit.Stub {
+					if _, exists := hit.Fields["path"]; exists {
+						t.Fatal("a stub received a path field")
+					}
+					continue
+				}
+				whole++
+				if hit.Open == nil || hit.Open.Tool != "evs_read" || hit.Open.Arguments["path"] != path ||
+					hit.Open.Arguments["repo"] != world.sync.repoId.String() || hit.Open.Arguments["version"] != float64(hit.Version) {
+					t.Fatal("the ordinary file lost its authorized open action")
+				}
+				displayPath, displayed := hit.Fields["path"]
+				if mode == DaemonModeControl && (!displayed || displayPath != path) || mode == DaemonModeMcp && displayed {
+					t.Fatal("the authorized file's path was not scoped to the desktop display field")
+				}
+			}
+			if whole != 1 {
+				t.Fatalf("search returned %d whole hits, wanted the plain file alone", whole)
+			}
+		})
+	}
+}
+
+func TestDaemonSearchFilePathsRequiresAPlainFileAction(t *testing.T) {
+	const releasedPath = "notes/harbor.md"
+	const existingPath = "notes/held.md"
+	plain := &SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"path": releasedPath}}
+	for _, row := range []struct {
+		name string
+		hit  *SearchToolHit
+		want string
+	}{
+		{name: "nil hit"},
+		{name: "no action", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"}}},
+		{name: "stub", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"}, Stub: true, Open: plain}},
+		{name: "different document", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "entry"}, Open: plain}},
+		{name: "different action", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"},
+			Open: &SearchToolOpen{Tool: "record_query", Arguments: plain.Arguments}}},
+		{name: "opaque action", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"},
+			Open: &SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"hit": "synthetic hit"}}}},
+		{name: "non-string path", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"},
+			Open: &SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"path": 12}}}},
+		{name: "empty path", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"},
+			Open: &SearchToolOpen{Tool: "evs_read", Arguments: map[string]any{"path": ""}}}},
+		{name: "existing display", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"}, Open: plain,
+			Fields: map[string]string{"path": existingPath}}, want: existingPath},
+		{name: "ordinary file", hit: &SearchToolHit{Doc: SearchToolDoc{Type: "file"}, Open: plain}, want: releasedPath},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			daemonSearchFilePaths([]*SearchToolHit{row.hit})
+			if row.hit != nil && row.hit.Fields["path"] != row.want {
+				t.Fatal("the display field differed from the already authorized path")
+			}
+		})
+	}
+}
+
 func TestDaemonSearchAllResumesAcrossHostedNetworks(t *testing.T) {
 	daemon := newDispatchTestDaemon(t)
 	hosted := map[*Sidecar]*SearchTools{}
@@ -585,6 +667,24 @@ func TestDaemonSearchAllResumesAcrossHostedNetworks(t *testing.T) {
 	world.sync.round(t)
 	if result, failure := call(s, &SearchToolArgs{Cursor: first.Status.NextCursor}); result != nil || failure == nil || !strings.Contains(failure.Message, ErrSearchCursorExpired.Error()) {
 		t.Fatalf("continued past remote-network cut: %+v, %+v", result, failure)
+	}
+
+	worlds[0].scope.repos[0].Refs[0].Unbuilt = true
+	worlds[1].scope.repos[0].Refs[0].IndexOff = true
+	reply := daemon.dispatch([]byte(`{"jsonrpc":"2.0","id":2,"method":"search.status","params":{"scope":"all"}}`), s, runUnbounded)
+	var status SearchStatusToolResult
+	if reply.Error != nil || json.Unmarshal(reply.Result, &status) != nil || len(status.Repos) != 2 || len(status.Excluded) != 2 {
+		t.Fatalf("all-network status: %+v %s", reply.Error, reply.Result)
+	}
+	wantReasons := map[string]string{
+		evsTestId("east network").String(): SearchExcludedUnbuilt,
+		evsTestId("west network").String(): SearchExcludedIndexOff,
+	}
+	for _, row := range status.Excluded {
+		if row == nil || row.RepoId != world.sync.repoId.String() || row.RefId != world.sync.refId.String() || row.Reason != wantReasons[row.Network] {
+			t.Fatalf("status associated an exclusion with the wrong network or ref: %s", reply.Result)
+		}
+		delete(wantReasons, row.Network)
 	}
 }
 

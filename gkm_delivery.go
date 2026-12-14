@@ -6,7 +6,7 @@
 //	wrap_aad      u8(1 ReaderWrap | 2 DelegationWrap) || group_id || u64be(g) || C_g || SHA-256(recipient)
 //	              || recipient_key_sha256 || u8(delivery_kind), then, LATE only, u64be(auth.version) ||
 //	              auth.chain || i64be(time_ms)
-//	recovery aad  member_id || group_id || u64be(g) || C_g || b8, b8 being SHA-256(the binding's Ed25519 key)[0:8]
+//	recovery aad  member_id || group_id || u64be(g) || C_g || b8, b8 being the binding's signing key hash (§6.9)[0:8]
 //
 // A KeyDelivery names the key it was sealed to, and wrap_aad binds that digest, so a delivery to one ReaderKey
 // never opens as one to another (D-KEYS-24, FI-28): moving it to another key's path changes its AAD. Who may
@@ -260,7 +260,7 @@ func ParseGkmDelivery(signed *bridge.Signed, wrapType GkmWrapType, identityKey G
 	if err != nil {
 		return nil, err
 	}
-	err = bridge.VerifySigned(signed, gkmReaderWrapPurpose, signedType, bridge.SignedKeyAlgEd25519, publicKey)
+	err = bridge.VerifySigned(signed, gkmReaderWrapPurpose, signedType, bridge.SignedKeyAlgSigning, publicKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
 	}
@@ -403,7 +403,7 @@ func LoadGkmDelegationKey(seed []byte) (hpke.PrivateKey, error) {
 // sidecarId, with timeMs < not_after <= timeMs + 7 days + 10 min (§10.5's readerkey row). A lapse is no
 // expiry of the holder (§7.9): it stops deliveries to this key and nothing else.
 func CheckGkmReaderKey(signed *bridge.Signed, sidecarId Id, identityPublicKey []byte, timeMs int64) (*GkmReaderKey, error) {
-	err := bridge.VerifySigned(signed, gkmReaderKeyPurpose, bridge.SignedType_SIGNED_READER_KEY, bridge.SignedKeyAlgEd25519, identityPublicKey)
+	err := bridge.VerifySigned(signed, gkmReaderKeyPurpose, bridge.SignedType_SIGNED_READER_KEY, bridge.SignedKeyAlgSigning, identityPublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGkmAuthentication, err)
 	}
@@ -432,11 +432,11 @@ func CheckGkmReaderKey(signed *bridge.Signed, sidecarId Id, identityPublicKey []
 // What a RecoveryWrap binds RK_g to, besides the key (QD-468).
 type GkmRecoveryArgs struct {
 	MemberId Id
-	// The group of its recovery/ path, the group gen/<g> names.
+	// The group named by the signed gen/<g>. A carried wrap is stored at the destination group's path.
 	GroupId Id
 	// The binding's X-Wing recovery public key, from its RecoveryBind (§7.9).
 	RecoveryPublicKey []byte
-	// SHA-256 of the binding's Ed25519 key, RecoveryBind's ed25519_public_key_sha256: b8 is its first 8 bytes.
+	// The binding's signing key hash (§6.9), RecoveryBind's signing_key_sha256: b8 is its first 8 bytes.
 	BindingKeySha256 []byte
 }
 

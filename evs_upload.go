@@ -422,8 +422,8 @@ func (self *EvsRepo) uploadSegments(ctx context.Context, sealed *EvsSealedWrite,
 }
 
 // One segment's PUT under scope (rw when empty), retried with its same bytes after a 429 or 503 that refuses nothing
-// or no answer at all, the lb's 502 or 504 among them (retryRefusingNothing), and its receipt held to the segment.
-// Each attempt streams the segment from its blob, never holding it (owner decision 814); a chunk that fails its seal
+// or no answer at all, the lb's 502 or 504 among them, and its receipt held to the segment. A typed holder cap or
+// disk refusal with no window is returned without a timed retry. Each attempt streams the segment from its blob, never holding it (owner decision 814); a chunk that fails its seal
 // ends the call.
 func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegment, pushId Id, scope string) error {
 	if scope == "" {
@@ -442,7 +442,9 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 		}},
 	}
 	receipt := &protocol.EvsUploadReceipt{}
-	if err := self.client.retryRefusingNothing(ctx, func() error { return self.client.http.callMessage(ctx, call, receipt) }); err != nil {
+	if err := self.client.retryRefusingNothingExcept(ctx, func() error {
+		return self.client.http.callMessage(ctx, call, receipt)
+	}, (*EvsError).noWindowLocalCapacity); err != nil {
 		return err
 	}
 	receiptBytes, err := proto.Marshal(receipt)
@@ -465,6 +467,9 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 		return fmt.Errorf("%w: a receipt for another segment", ErrEvsReplyInvalid)
 	}
 	segment.Receipt = receipt
+	// written segments stay cached where the store is another device's, clean, the holder holding them (§11.11's
+	// cache row; evs_mirror_cache.go)
+	self.client.cacheWrittenSegment(self.repoId, segment.Id[:], content)
 	return nil
 }
 
@@ -486,13 +491,25 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 // An upload whose own bytes could not be read, a blob or mirror file failing its seal or a source not its length,
 // ends the call at once with that error (owner decision 814): it is neither evs's answer nor a lost one, which would
 // send the bytes again.
+//
+// A store whose holder is another device that could not be dialed (*EvsHolderOfflineError; storage_current_remote.go)
+// ends the call at once too: nothing was sent, the holder's link redials on its own, and the caller queues the write
+// or shows the holder offline (D-SDK-37), which PushRetryCount tries a second apart would only delay.
 func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() error) error {
+	return self.retryRefusingNothingExcept(ctx, call, nil)
+}
+
+func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func() error, stop func(*EvsError) bool) error {
 	// the first of the exchange's invalid_scope answers to this call, zero while none came
 	var scopeRefusedAt time.Time
 	for attempt := 0; ; attempt += 1 {
+		if err := self.checkQueuedSend(ctx); err != nil {
+			return err
+		}
 		err := call()
 		if err == nil || ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) ||
-			errors.Is(err, errEvsRawBodyUnread) {
+			errors.Is(err, errEvsRawBodyUnread) || errors.Is(err, ErrEvsHolderOffline) ||
+			errors.Is(err, errEvsQueueStoreChanged) {
 			return err
 		}
 		if self.settings.PushRetryCount <= attempt {
@@ -502,6 +519,9 @@ func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() err
 		// the scope wait's end, which the retry's wait does not pass, zero for none
 		var scopeWaitEnd time.Time
 		if evsError, ok := EvsErrorOf(err); ok {
+			if stop != nil && stop(evsError) {
+				return err
+			}
 			if !evsError.RefusesNothing() && !evsError.OutcomeUnknown {
 				return err
 			}

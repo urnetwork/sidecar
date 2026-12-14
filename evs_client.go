@@ -86,6 +86,11 @@ type EvsClientArgs struct {
 	// new one (evs_http.go). Nil for a ServiceToken that keeps no token, as an exchange each call does, whose retry
 	// mints a new one anyway; beside a ServiceToken that keeps one, nil retries with the token refused.
 	ForgetServiceToken EvsForgetServiceTokenFunction
+	// The store handle's endpoint is peer-authenticated (sidecar_store_handle.go): no token is minted or sent, a 401
+	// re-mints nothing, and ServiceToken and ForgetServiceToken may be nil. False on Pro and Team.
+	PeerAuthenticated bool
+	// The current store selection's typed refusal observer.
+	observeStoreMove func(error)
 	// Sidecar.Sign: the identity key, which signs every statement.
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
@@ -137,6 +142,15 @@ type EvsClientArgs struct {
 	// with the write's locks held and applies entries on the caller's goroutine, so no entry callback may wait on
 	// that write. Nil on a leg with no follower, which skips the follow.
 	ConfigFollow func(ctx context.Context) error
+	// The write queue's seams (evs_queue.go; §11.11's queue row, §7.10's queued revocation). QueueChanged is called
+	// after the queue's count or an outcome changed, never under a lock: the Sidecar's StorageChanged, which raises the
+	// quiet sync status. QueueFirst runs before each queued change: the device's pending statements posted again, and
+	// an error while a revocation it signed is still pending, so no queued write goes ahead of it. RegisterStatus adds
+	// the storage status's sources this client fills, "queue" and "cache" (EvsComponent), answering their removal:
+	// the Sidecar's RegisterStorageStatusSource. Each nil for none.
+	QueueChanged   func()
+	QueueFirst     func(ctx context.Context) error
+	RegisterStatus func(name string, source StorageStatusSource) func()
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.
@@ -176,7 +190,8 @@ type EvsClient struct {
 	// the local tier's mount registry, an *EvsMounts on desktop legs (evs_local_mount.go), nil in head mode
 	localTier any
 	// each repo's sealed mirror, one per repo so its puts serialize (evs_mirror_layout.go)
-	repoIdMirrors map[Id]*EvsMirrorStore
+	repoIdMirrors      map[Id]*EvsMirrorStore
+	mirrorSegmentCache *EvsMirrorSegmentCache
 	// format 2's reader, nil until a composition installs it (EnableFormat2Reader, evs_verify_format2.go), and each
 	// repo's ur/index and ur/lfs ref ids, derived once
 	format2Reads       evsFormat2Reader
@@ -188,6 +203,8 @@ type EvsClient struct {
 	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil
 	// answers false
 	format2Source func() (admitted bool, known bool)
+	// The first host to bind this client's rollout for its network also owns the component's approval lookups.
+	effectLookupSidecar *Sidecar
 	// a new path's versioning rules, from the composition's config state (evs_write_versionless.go); nil reads as
 	// no rule
 	versioningRules func(repoId Id, filePath string, size uint64) (uint32, error)
@@ -223,7 +240,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 	switch {
 	case args == nil:
 		return nil, fmt.Errorf("%w: no evs client args", errInvalidSettings)
-	case args.Transport == nil || args.ServiceToken == nil || args.Sign == nil || args.Identity == nil:
+	case args.Transport == nil || (args.ServiceToken == nil && !args.PeerAuthenticated) || args.Sign == nil || args.Identity == nil:
 		return nil, fmt.Errorf("%w: an evs client needs a transport, tokens, a signer and an identity", errInvalidSettings)
 	case args.Gkm == nil || args.Store == nil || args.Settings == nil:
 		return nil, fmt.Errorf("%w: an evs client needs gkm, a store and settings", errInvalidSettings)
@@ -248,16 +265,35 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			settings:           args.Settings,
 			clock:              clock,
 		},
-		pins:           NewEvsPinStore(args.Store, args.Settings),
+		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
 		gateRefusals:   map[evsRefKey]*evsGateRefusal{},
 		refEpochs:      map[evsRefKey]*evsRefEpoch{},
 		epochs:         newEvsClientEpochs(),
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
 	}
+	if args.PeerAuthenticated || args.observeStoreMove != nil {
+		self.http.setEndpoint(StorageEndpoint{
+			Url: args.EvsUrl, Transport: args.Transport, Token: args.ServiceToken, ForgetToken: args.ForgetServiceToken,
+			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove,
+		})
+	}
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)
 	return self, nil
+}
+
+// Swaps the store the client reaches (the store handle's Evs()), atomically for every later attempt: a call already
+// sent ends where it went. A peer-authenticated endpoint sends no Authorization and re-mints nothing on 401.
+func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
+	if endpoint.Transport == nil || (!endpoint.PeerAuthenticated && endpoint.Token == nil) {
+		return fmt.Errorf("%w: an evs endpoint needs a transport and, unless peer-authenticated, a token", errInvalidSettings)
+	}
+	if err := checkServiceUrl("EvsUrl", endpoint.Url, "http", "https"); err != nil {
+		return err
+	}
+	self.http.setEndpoint(endpoint)
+	return nil
 }
 
 // The network the client serves.
@@ -403,19 +439,15 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if self.args.FileStatement == nil {
 		return nil, ErrEvsNoStatementPoster
 	}
-	if args.ResumeRepoId == nil {
-		// §16.6's before row: a device files no entry that uses a feature its network has not turned on
-		feature := AuthFeature(0)
-		switch {
-		case aclRepoCreateUsesAgentRepos(&protocol.RepoCreate{Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: args.LabelMac}):
-			feature = AuthFeatureAgentRepos
-		case aclRepoKindListeners(args.Kind):
-			feature = AuthFeatureListeners
+	if args.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
+		if err := self.checkRepoAuthFeatureOn(AuthFeatureListeners); err != nil {
+			return nil, err
 		}
-		if feature != 0 {
-			if err := self.checkAuthFeatureOn(feature); err != nil {
-				return nil, err
-			}
+	}
+	if args.ResumeRepoId == nil && aclRepoCreateUsesAgentRepos(&protocol.RepoCreate{Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: args.LabelMac}) {
+		// §16.6's before row: a device files no entry that uses a feature its network has not turned on
+		if err := self.checkRepoAuthFeatureOn(AuthFeatureAgentRepos); err != nil {
+			return nil, err
 		}
 	}
 	if args.ResumeRepoId == nil && args.Private {
@@ -464,10 +496,8 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	return repo, nil
 }
 
-// Nil where this sidecar's verified state has feature on (DESIGN-COMPUTE §16.6): agent_repos for its kinds and marker,
-// listeners for the listeners repo; else an error wrapping ErrAuthFeatureOff, ErrEvsNoConfig before a verified state, so
-// no RepoCreate that uses the feature is filed for every reader to refuse.
-func (self *EvsClient) checkAuthFeatureOn(feature AuthFeature) error {
+// Refuses to file a feature repo creation before the verified state has activated the feature (§16.6).
+func (self *EvsClient) checkRepoAuthFeatureOn(feature AuthFeature) error {
 	if self.args.Config == nil {
 		return ErrEvsNoConfig
 	}

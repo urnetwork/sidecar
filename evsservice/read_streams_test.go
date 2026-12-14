@@ -42,32 +42,40 @@ func TestReadStreamsRefusesItsShape(t *testing.T) {
 	}
 }
 
-// The moved form's choice of heads: the refs past the value and those the hash lacks, or every ref with all set for a
-// value past the sequence, an unreadable sequence or an unreadable hash; and its value's parse.
+// The moved form reads heads with a newer or missing sequence or a changed or unavailable ETag. A cursor
+// that cannot be checked needs every ref.
 func TestMovedRefsCandidates(t *testing.T) {
 	a, b, c := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	refIds := []sidecar.Id{a, b, c}
-	sequences := map[sidecar.Id]uint64{a: 10, b: 20, c: 30}
+	cached := map[sidecar.Id]cachedRefHead{
+		a: {version: 1, pushSequence: 10, etag: "a"},
+		b: {version: 1, pushSequence: 20, etag: "b"},
+		c: {version: 1, pushSequence: 30, etag: "c"},
+	}
+	etags := map[sidecar.Id]string{a: "a", b: "b", c: "c"}
 	cases := []struct {
 		name         string
 		movedAfter   uint64
 		sequence     uint64
 		sequenceRead bool
-		sequences    map[sidecar.Id]uint64
+		cached       map[sidecar.Id]cachedRefHead
 		hashRead     bool
+		etags        map[sidecar.Id]string
 		want         []sidecar.Id
 		all          bool
 	}{
-		{name: "past 15", movedAfter: 15, sequence: 30, sequenceRead: true, sequences: sequences, hashRead: true, want: []sidecar.Id{b, c}},
-		{name: "past the newest", movedAfter: 30, sequence: 30, sequenceRead: true, sequences: sequences, hashRead: true, want: []sidecar.Id{}},
-		{name: "past the sequence, a restart's", movedAfter: 31, sequence: 30, sequenceRead: true, sequences: sequences, hashRead: true, want: refIds, all: true},
-		{name: "no sequence read", movedAfter: 15, sequences: sequences, hashRead: true, want: refIds, all: true},
-		{name: "no hash read", movedAfter: 15, sequence: 30, sequenceRead: true, hashRead: false, want: refIds, all: true},
-		// read to tell whether it stands: serveRefs answers every ref when it does
-		{name: "a ref the hash lacks", movedAfter: 15, sequence: 30, sequenceRead: true, sequences: map[sidecar.Id]uint64{a: 10, b: 20}, hashRead: true, want: []sidecar.Id{b, c}},
+		{name: "past 15", movedAfter: 15, sequence: 30, sequenceRead: true, cached: cached, hashRead: true, etags: etags, want: []sidecar.Id{b, c}},
+		{name: "past the newest", movedAfter: 30, sequence: 30, sequenceRead: true, cached: cached, hashRead: true, etags: etags},
+		{name: "past the sequence, a restart's", movedAfter: 31, sequence: 30, sequenceRead: true, cached: cached, hashRead: true, etags: etags, want: refIds, all: true},
+		{name: "no sequence read", movedAfter: 15, cached: cached, hashRead: true, etags: etags, want: refIds, all: true},
+		{name: "no hash read", movedAfter: 15, sequence: 30, sequenceRead: true, etags: etags, want: refIds, all: true},
+		{name: "a ref the hash lacks", movedAfter: 30, sequence: 30, sequenceRead: true, cached: map[sidecar.Id]cachedRefHead{a: cached[a], b: cached[b]}, hashRead: true, etags: etags, want: []sidecar.Id{c}},
+		{name: "an older ref with a different ETag", movedAfter: 15, sequence: 30, sequenceRead: true, cached: cached, hashRead: true, etags: map[sidecar.Id]string{a: "new a", b: "b", c: "c"}, want: refIds},
+		{name: "at the watermark with a different ETag", movedAfter: 30, sequence: 30, sequenceRead: true, cached: cached, hashRead: true, etags: map[sidecar.Id]string{a: "new a", b: "b", c: "c"}, want: []sidecar.Id{a}},
+		{name: "no ETag for an older ref", movedAfter: 30, sequence: 30, sequenceRead: true, cached: cached, hashRead: true, etags: map[sidecar.Id]string{a: "a", b: "b"}, want: []sidecar.Id{c}},
 	}
 	for _, c := range cases {
-		candidates, all := movedRefCandidates(c.movedAfter, c.sequence, c.sequenceRead, c.sequences, c.hashRead, refIds)
+		candidates, all := movedRefCandidates(c.movedAfter, c.sequence, c.sequenceRead, c.cached, c.hashRead, refIds, c.etags)
 		if all != c.all || !slices.Equal(candidates, c.want) {
 			t.Errorf("%s: %v, all %t", c.name, candidates, all)
 		}

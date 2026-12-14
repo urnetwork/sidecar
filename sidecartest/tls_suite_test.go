@@ -45,7 +45,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -223,7 +222,7 @@ func (self *tlsSuiteWorld) edgeRegistrationIn(caller *socketSuiteSidecar, name s
 	}
 	signed := &bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(caller.device.Key, bridge.SignedBytes(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body)),
+		Signature: sidecartest.SigningKeyOf(caller.device.Key).Sign(sidecar.SocketRegistrationPurpose, bridge.SignedType_SIGNED_SOCKET_REGISTRATION, body),
 		Type:      uint32(bridge.SignedType_SIGNED_SOCKET_REGISTRATION),
 	}
 	claim, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
@@ -1075,7 +1074,7 @@ func newTlsSuiteCerts(t *testing.T) *tlsSuiteCerts {
 	host := sidecartest.NewFakeHost(ctx, clock, nil, nil, nil)
 	sidecartest.RegisterCertsBudgetTwins(host.Redis)
 	store := sidecartest.NewFakeCertsStore(host.Redis.Faults())
-	accountKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	accountKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1122,7 +1121,7 @@ type tlsSuiteDeviceCertificate struct {
 // issued it.
 func (self *tlsSuiteCerts) issue(device *sidecartest.AdmissionDevice, networkId sidecar.Id, clientId sidecar.Id, identifierSet []string) *tlsSuiteDeviceCertificate {
 	self.t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -1149,7 +1148,7 @@ func (self *tlsSuiteCerts) issue(device *sidecartest.AdmissionDevice, networkId 
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  device.SidecarId.Bytes(),
-			Signature: ed25519.Sign(device.Key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: sidecartest.SigningKeyOf(device.Key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	})

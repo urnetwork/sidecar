@@ -55,6 +55,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -249,8 +250,8 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		switch reason {
 		case SafetyReasonInjection, SafetyReasonHiddenText, SafetyReasonRule, SafetyReasonInputsUnknown:
 			if flagOnAsk && sources.Limits != nil {
-				// the flag stands in memory even where its write fails, and the verdict asks either way
-				sources.Limits.Flag(ctx, args.RunId)
+				// The local stop outlives the call that discovered it, even if the caller has stopped waiting.
+				sources.Limits.Flag(context.WithoutCancel(ctx), args.RunId)
 			}
 		}
 		verdict.Duration = clock.Now().Sub(started)
@@ -336,7 +337,7 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		return ask(SafetyReasonLimit, "no record of the limits")
 	}
 	if flagged, err := sources.Limits.Flagged(args.RunId); err != nil || flagged {
-		return ask(SafetyReasonRunFlagged, "an ask or a decline ended automatic approvals in this run")
+		return ask(SafetyReasonRunFlagged, "%s", errRunAutoFlagged)
 	}
 
 	// §27.7's rules at the decision
@@ -368,9 +369,12 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	}
 
 	// §27.8's limits
-	counts, err := sources.Limits.Check(args.RunId)
+	counts, err := sources.Limits.checkAdmission(args.RunId)
 	if counts != nil {
 		verdict.RunCount, verdict.DayCount = counts.RunCount, counts.DayCount
+	}
+	if errors.Is(err, errRunAutoFlagged) {
+		return ask(SafetyReasonRunFlagged, "%s", err)
 	}
 	if err != nil {
 		return ask(SafetyReasonLimit, "%s", err)
@@ -419,7 +423,11 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleHiddenText)
 		return ask(SafetyReasonHiddenText, "the action's text holds characters no reader sees")
 	}
+	// Scoring does not reserve a place ahead of an ask.
 	taken, err := sources.Limits.Take(ctx, args.RunId)
+	if errors.Is(err, errRunAutoFlagged) {
+		return ask(SafetyReasonRunFlagged, "%s", err)
+	}
 	if err != nil {
 		return ask(SafetyReasonLimit, "%s", err)
 	}

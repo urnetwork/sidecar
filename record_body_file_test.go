@@ -207,7 +207,7 @@ type testRecordBodyWorld struct {
 }
 
 func newTestRecordBodyWorld() *testRecordBodyWorld {
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, ed25519.SeedSize))
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, bridge.SigningSeedByteCount))
 	writerId := Id(bytes.Repeat([]byte{0x11}, 16))
 	return &testRecordBodyWorld{
 		writerId: writerId,
@@ -217,7 +217,7 @@ func newTestRecordBodyWorld() *testRecordBodyWorld {
 				pin:       &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{0x07}, 32)},
 				writerId:  writerId,
 				logId:     Id(bytes.Repeat([]byte{0x44}, 16)),
-				publicKey: key.Public().(ed25519.PublicKey),
+				publicKey: testIdentityPublicKey(key),
 			},
 			memberId: Id(bytes.Repeat([]byte{0x22}, 16)),
 		},
@@ -236,7 +236,7 @@ func (self *testRecordBodyWorld) recordWith(t *testing.T, store SidecarStore, ch
 	t.Helper()
 	args := &SidecarRecordArgs{
 		SidecarId:         self.writerId,
-		IdentityPublicKey: self.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: testIdentityPublicKey(self.key),
 		Store:             store,
 		Sign:              testRecordSigner(self.writerId, self.key),
 		Streams:           self.streams,

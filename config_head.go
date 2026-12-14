@@ -186,6 +186,10 @@ func configHeadPathKnown(path string) bool {
 	if _, ok := configFoldIndex(path); ok {
 		return true
 	}
+	// keys/<hex hash>, a signing key by its hash (§6.9's keys row; signing_keys.go)
+	if configHeadSigningKeyPathKnown(path) {
+		return true
+	}
 	shareIdHexKnown := func(shareIdHex string) bool {
 		decoded, err := hex.DecodeString(shareIdHex)
 		return err == nil && len(shareIdHex) == configHeadShareIdHexLength && hex.EncodeToString(decoded) == shareIdHex
@@ -615,16 +619,28 @@ func (self *ConfigHead) foldAt(index uint64) (*protocol.ConfigFold, error) {
 // The records in (after, through]: the folds that tile that range exactly, end to end, each read from its file as it
 // is reached. A range no folds tile, one starting or ending inside a fold, is an error; an empty range holds none.
 func (self *ConfigHead) RecordsIn(after uint64, through uint64) ([]*protocol.ConfigRecord, error) {
-	if through < after {
-		return nil, fmt.Errorf("%w: the range (%d, %d]", ErrConfigHeadMismatch, after, through)
-	}
 	records := []*protocol.ConfigRecord{}
+	err := self.eachFoldIn(after, through, func(fold *protocol.ConfigFold) {
+		records = append(records, fold.GetRecords()...)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+// Visits exactly the folds that tile (after, through]. A verifier can
+// release each decoded fold before opening the next file.
+func (self *ConfigHead) eachFoldIn(after, through uint64, visit func(*protocol.ConfigFold)) error {
+	if through < after {
+		return fmt.Errorf("%w: the range (%d, %d]", ErrConfigHeadMismatch, after, through)
+	}
 	if after == through {
-		return records, nil
+		return nil
 	}
 	start := slices.IndexFunc(self.folds, func(fold *configHeadFoldShape) bool { return fold.after == after })
 	if start < 0 {
-		return nil, fmt.Errorf("%w: no fold starts after %d", ErrConfigHeadMismatch, after)
+		return fmt.Errorf("%w: no fold starts after %d", ErrConfigHeadMismatch, after)
 	}
 	for i, shape := range self.folds[start:] {
 		if through < shape.foldedThrough {
@@ -632,14 +648,14 @@ func (self *ConfigHead) RecordsIn(after uint64, through uint64) ([]*protocol.Con
 		}
 		fold, err := self.foldAt(uint64(start+i) + 1)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		records = append(records, fold.GetRecords()...)
+		visit(fold)
 		if shape.foldedThrough == through {
-			return records, nil
+			return nil
 		}
 	}
-	return nil, fmt.Errorf("%w: no folds end at %d", ErrConfigHeadMismatch, through)
+	return fmt.Errorf("%w: no folds end at %d", ErrConfigHeadMismatch, through)
 }
 
 // Calls each with every record the head's folds hold, in n order, until it answers false: one fold read from its
@@ -835,7 +851,7 @@ func configHeadRecordSignedByRole(state *ConfigState, signed *bridge.Signed, sig
 		if !state.IsConfigWriter(signerId) {
 			return fmt.Errorf("its signer %s is not the genesis owner's device", signerId)
 		}
-		return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, state.IdentityKey(signerId))
+		return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, state.IdentityKey(signerId))
 	}
 	row, standing := state.standingSidecar(signerId, state.TimeMs())
 	if !standing {
@@ -848,7 +864,7 @@ func configHeadRecordSignedByRole(state *ConfigState, signed *bridge.Signed, sig
 	if !allow(state.Member(memberId).GetRole()) {
 		return fmt.Errorf("its signer %s's member holds no role that signs it", signerId)
 	}
-	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, state.IdentityKey(signerId))
+	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, state.IdentityKey(signerId))
 }
 
 // Whether the sidecar may write config heads at state: a config writer (§7.9's Repo paragraph), never an ephemeral
@@ -863,6 +879,31 @@ func CheckConfigHeadWriter(state *ConfigState, sidecarId Id) error {
 	return nil
 }
 
+// The public check carries its own records. A standing client's private
+// check can instead borrow entries and the already decoded anchor policy
+// until the check returns, before committing the base or pruning history.
+type configHeadVerification struct {
+	*ConfigHeadCheck
+	kept       []*configKeptEntry
+	anchorRows *bridge.ProjectionRows
+}
+
+// Number of entries covered by this check.
+func (self configHeadVerification) recordCount() int {
+	if self.kept != nil {
+		return len(self.kept)
+	}
+	return len(self.Folded)
+}
+
+// The entry at the given offset, borrowed for one comparison.
+func (self configHeadVerification) record(i int) ConfigFoldRecord {
+	if self.kept != nil {
+		return self.kept[i].foldRecord()
+	}
+	return self.Folded[i]
+}
+
 // Checks head against one base (§7.9's BASE row), for a full reader's ConfigRowsSource.CheckHead: the head's genesis is
 // the log's; it holds as records exactly check.Folded, each by id with its carrying position, and none past the base's
 // folded_through; its ServiceSettings, if any, was signed by an Owner's or Admin's standing device, and its
@@ -872,11 +913,16 @@ func CheckConfigHeadWriter(state *ConfigState, sidecarId Id) error {
 // the reader's, check.CompileRows: nil refuses, since no base compiles from nothing. Without check.Previous, a reader
 // starting at the base, it checks the anchor instead (checkConfigAnchor). Any error makes the base a fork.
 func CheckConfigBase(head *ConfigHead, check *ConfigHeadCheck, rows *ConfigCompileRows) (*ConfigHeadFacts, error) {
-	if head == nil || check == nil || check.Header == nil {
+	return checkConfigBase(head, configHeadVerification{ConfigHeadCheck: check}, rows)
+}
+
+// Compares the same signed header and policy for both sources of records.
+func checkConfigBase(head *ConfigHead, check configHeadVerification, rows *ConfigCompileRows) (*ConfigHeadFacts, error) {
+	if head == nil || check.ConfigHeadCheck == nil || check.Header == nil {
 		return nil, fmt.Errorf("%w: nothing to check", ErrConfigHeadMismatch)
 	}
 	if check.Previous == nil {
-		return checkConfigAnchor(head, check)
+		return checkConfigAnchorRecords(head, check)
 	}
 	if bridge.GenesisChain(head.signedGenesis) != check.Previous.genesisChain {
 		return nil, fmt.Errorf("%w: another network's genesis", ErrConfigHeadMismatch)
@@ -891,19 +937,30 @@ func CheckConfigBase(head *ConfigHead, check *ConfigHeadCheck, rows *ConfigCompi
 		if check.Previous.base != nil {
 			previousFoldedThrough = check.Previous.base.header.GetFoldedThrough()
 		}
-		records, err := head.RecordsIn(previousFoldedThrough, foldedThrough)
+		// A later file error still takes precedence over the record count,
+		// and the count over a difference in any one record.
+		count := 0
+		var mismatch error
+		err := head.eachFoldIn(previousFoldedThrough, foldedThrough, func(fold *protocol.ConfigFold) {
+			for _, record := range fold.GetRecords() {
+				if mismatch == nil && count < check.recordCount() {
+					want := check.record(count)
+					if !bytes.Equal(record.GetId(), want.Id) || record.GetN() != want.N || record.GetTimeMs() != want.TimeMs ||
+						record.GetKind() != want.Kind || !bytes.Equal(record.GetBody(), want.Body) {
+						mismatch = fmt.Errorf("%w: the head's record at %d is not the log's entry %d", ErrConfigHeadMismatch, record.GetN(), want.N)
+					}
+				}
+				count++
+			}
+		})
 		if err != nil {
 			return nil, err
 		}
-		if len(records) != len(check.Folded) {
-			return nil, fmt.Errorf("%w: the head holds %d records in (%d, %d], the log %d", ErrConfigHeadMismatch, len(records), previousFoldedThrough, foldedThrough, len(check.Folded))
+		if count != check.recordCount() {
+			return nil, fmt.Errorf("%w: the head holds %d records in (%d, %d], the log %d", ErrConfigHeadMismatch, count, previousFoldedThrough, foldedThrough, check.recordCount())
 		}
-		for i, record := range records {
-			want := check.Folded[i]
-			if !bytes.Equal(record.GetId(), want.Id) || record.GetN() != want.N || record.GetTimeMs() != want.TimeMs ||
-				record.GetKind() != want.Kind || !bytes.Equal(record.GetBody(), want.Body) {
-				return nil, fmt.Errorf("%w: the head's record at %d is not the log's entry %d", ErrConfigHeadMismatch, record.GetN(), want.N)
-			}
+		if mismatch != nil {
+			return nil, mismatch
 		}
 	}
 
@@ -973,6 +1030,7 @@ func CheckConfigBase(head *ConfigHead, check *ConfigHeadCheck, rows *ConfigCompi
 	if !bytes.Equal(compiled, check.Rows) {
 		return nil, fmt.Errorf("%w: the head compiles to other rows", ErrConfigHeadMismatch)
 	}
+	facts.recompiledProjection = check.FoldedKnown
 	return facts, nil
 }
 
@@ -988,6 +1046,11 @@ func CheckConfigBase(head *ConfigHead, check *ConfigHeadCheck, rows *ConfigCompi
 // refused BridgeBlock forks no reader, so its readers may hold another, and this one holds the head's only as one a
 // head first holds, judged at check.AnchorState, none without (QD-1205).
 func checkConfigAnchor(head *ConfigHead, check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
+	return checkConfigAnchorRecords(head, configHeadVerification{ConfigHeadCheck: check})
+}
+
+// Walks the historical chain through the floor and the retained suffix.
+func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*ConfigHeadFacts, error) {
 	if bridge.GenesisChain(head.signedGenesis) != check.GenesisChain {
 		return nil, fmt.Errorf("%w: another genesis", ErrConfigHeadMismatch)
 	}
@@ -1006,8 +1069,12 @@ func checkConfigAnchor(head *ConfigHead, check *ConfigHeadCheck) (*ConfigHeadFac
 	var rowsErr error
 	var recovery *configRecoveryWalk
 	if len(check.Rows) > 0 {
-		rows = &bridge.ProjectionRows{}
-		if rowsErr = proto.Unmarshal(check.Rows, rows); rowsErr == nil {
+		rows = check.anchorRows
+		if rows == nil {
+			rows = &bridge.ProjectionRows{}
+			rowsErr = proto.Unmarshal(check.Rows, rows)
+		}
+		if rowsErr == nil {
 			recovery = newConfigRecoveryWalk(rows.GetMembers())
 		}
 	}
@@ -1042,11 +1109,11 @@ func checkConfigAnchor(head *ConfigHead, check *ConfigHeadCheck) (*ConfigHeadFac
 			return true
 		}
 		index := n - from
-		if uint64(len(check.Folded)) <= index {
+		if uint64(check.recordCount()) <= index {
 			recordErr = fmt.Errorf("%w: the reader holds no entry at %d", ErrConfigHeadMismatch, n)
 			return false
 		}
-		want := check.Folded[index]
+		want := check.record(int(index))
 		if !bytes.Equal(record.GetId(), want.Id) || record.GetN() != want.N || record.GetTimeMs() != want.TimeMs ||
 			record.GetKind() != want.Kind || !bytes.Equal(record.GetBody(), want.Body) {
 			recordErr = fmt.Errorf("%w: the head's record at %d is not the log's entry %d", ErrConfigHeadMismatch, n, want.N)

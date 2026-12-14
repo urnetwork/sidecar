@@ -315,6 +315,7 @@ fields:
   SocketTicket.grant_expire_time_millis: sock-2
   SocketTicket.name_token: sock-2
   SocketTicket.dialer_sidecar_id: sock-2
+  SocketTicket.direct_only: sock-2
   SignedSocketTicket.key_id: sock-2
   SignedSocketTicket.ticket: sock-2
   SignedSocketTicket.signature: sock-2
@@ -480,6 +481,7 @@ fields:
   EvsMoved.chain: evs-29
   EvsMoved.migration_id: evs-29
   EvsMoved.source_genesis_sha256: evs-29
+  EvsMoved.auth: evs-29
   EvsDropHistory.drop_id: evs-12
   EvsDropHistory.action: evs-12
   EvsDropHistory.cancels_drop_id: evs-12
@@ -556,6 +558,7 @@ fields:
   Signed.signature: api-7
   Signed.webauthn: api-7
   Signed.type: api-7
+  Signed.public_key: api-7
   WebAuthnEvidence.authenticator_data: api-7
   WebAuthnEvidence.client_data_json: api-7
   WebAuthnEvidence.key_id: api-7
@@ -901,6 +904,7 @@ values:
   "URnetwork's ACME accounts": cert-2
 
 not_keys:
+  "urnetwork/evs-merge-activation-witnesses/v1<>": "the hash domain for a merge activation's signed ref witness inventory (§11.13.1)"
   "http/1.1": "an ALPN id, the second a route probe's hello offers, which the lb's http branch selects (§13.4)"
   "tls/<>/<>": "a tls/<port>/<host> socket name (§9.4), what tlsedge's name map resolves a visitor's SNI to for Find (§13.5): no stored key"
   "tls/": "the first segment of a tls/<port>/<host> socket name (§9.4), which a sockets store matches in a client's set to say whether it still holds an edge name (DESIGN-DETAILS 13.2.3's step 9): no stored key"

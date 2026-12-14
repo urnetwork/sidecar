@@ -15,10 +15,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/connect/protocol"
@@ -47,6 +50,217 @@ func routeTestFixture() *sidecartest.BridgeRulesFixture {
 			{Prefix: "100.80.1.5", Links: []sidecartest.BridgeRulesFixtureLink{{Target: 5}, {Target: 6}}},
 			{Prefix: "192.0.2.0/24", Links: []sidecartest.BridgeRulesFixtureLink{{Target: 7, Route: 1}}},
 		},
+	}
+}
+
+// A local reach refusal narrows the actual restored router even when its next state fails to install. Unrestricted
+// target routes keep working, and a new state cannot lift the refusal by itself.
+func TestBridgePairedLocalReachRefusalHoldsRestoredRules(t *testing.T) {
+	fixture := routeTestFixture()
+	fixture.Entries = append(fixture.Entries,
+		sidecartest.BridgeRulesFixtureEntry{Prefix: "198.51.100.0/24", Links: []sidecartest.BridgeRulesFixtureLink{{Target: 4, Route: 2}}})
+	fixture.Egress = &sidecartest.BridgeRulesFixtureEgress{Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS,
+		Exits: []sidecartest.BridgeRulesFixtureLink{{Target: 7, Route: 3}}, RequireDefaultEgress: true}
+	test := newRouteTest(t, fixture, nil)
+	peer := connect.Id(sidecartest.BridgeFixtureSidecarId(4))
+	sibling := connect.Id(sidecartest.BridgeFixtureSidecarId(7))
+	peerPrefixes := []netip.Addr{netip.MustParseAddr("100.80.1.4"), netip.MustParseAddr("198.51.100.23")}
+	ordinary := netip.MustParseAddr("192.0.2.23")
+	check := func(wantPeer, wantSibling []connect.Id) {
+		t.Helper()
+		for _, address := range peerPrefixes {
+			if got := test.bridge.RouteTargets(address); !slices.Equal(got, wantPeer) {
+				t.Fatalf("%s targets %v, want %v", address, got, wantPeer)
+			}
+		}
+		if got := test.bridge.RouteTargets(ordinary); !slices.Equal(got, wantSibling) {
+			t.Fatalf("%s targets %v, want %v", ordinary, got, wantSibling)
+		}
+	}
+	check([]connect.Id{peer}, []connect.Id{sibling})
+	test.bridge.SetLocalReachRefusals(1, []connect.Id{peer}, false)
+	installed := test.bridge.Decision().BridgeState
+	bad := proto.CloneOf(installed)
+	bad.HasDocument = !installed.HasDocument
+	if err := test.bridge.SetState(bad, nil); err == nil || test.bridge.Decision().BridgeState != installed {
+		t.Fatalf("the test's damaged state was not refused: %v", err)
+	}
+	check(nil, []connect.Id{sibling})
+	if err := test.bridge.SetState(proto.CloneOf(installed), nil); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, []connect.Id{sibling})
+	test.bridge.SetLocalReachRefusals(2, nil, true)
+	test.bridge.SetLocalReachRefusals(1, nil, false)
+	check(nil, nil)
+	for _, address := range append(slices.Clone(peerPrefixes), ordinary) {
+		packet := routeTestPacket(17, "100.80.1.2", address.String(), make([]byte, 8))
+		if _, ok := test.bridge.Route(packet).(*device.BridgeRejectClient); !ok {
+			t.Fatalf("%s could escape via the tun's default route while the posture's rows were unknown", address)
+		}
+	}
+	if route := test.bridge.Route(routeTestPacket(17, "100.80.1.2", "203.0.113.20", make([]byte, 8))); route == nil {
+		t.Fatal("required default egress fell through while the posture's rows were unknown")
+	}
+	test.bridge.SetLocalReachRefusals(3, nil, false)
+	check([]connect.Id{peer}, []connect.Id{sibling})
+}
+
+// Cached DNS data follows the paired reach refusal even after the last live link is removed from the old posture.
+func TestBridgePairedDnsAnswersRespectLiveReach(t *testing.T) {
+	fixture := routeTestFixture()
+	fixture.Entries = append(fixture.Entries,
+		sidecartest.BridgeRulesFixtureEntry{Prefix: "198.51.100.0/24", Links: []sidecartest.BridgeRulesFixtureLink{{Target: 4, Route: 2}}})
+	test := newRouteTest(t, fixture, nil)
+	state := proto.CloneOf(test.bridge.Decision().BridgeState)
+	state.NameZones = []string{"acme.ur.example"}
+	state.Names = map[string]uint32{"local": 0x64500102, "peer": 0x64500104, "ordinary": 0x64500105}
+	if err := test.bridge.SetState(state, nil); err != nil {
+		t.Fatal(err)
+	}
+	peer := connect.Id(sidecartest.BridgeFixtureSidecarId(4))
+	sibling := connect.Id(sidecartest.BridgeFixtureSidecarId(5))
+	printerAddr := netip.MustParseAddr("198.51.100.12")
+	if targets := test.bridge.RouteTargets(printerAddr); !slices.Equal(targets, []connect.Id{peer}) {
+		t.Fatalf("the printer's accepted subnet route reaches %v, want %v", targets, peer)
+	}
+	if dropped := test.bridge.SetDiscoveryView([]*device.BridgeDiscoveryInstance{
+		{HostSidecarId: peer, Name: "Peer Printer", Service: "_ipp._tcp",
+			HostLabel: "printer", ClientName: "peer", Port: 631, Ipv4: printerAddr},
+		{HostSidecarId: sibling, Name: "Ordinary SSH", Service: "_ssh._tcp",
+			HostLabel: "shell", ClientName: "ordinary", Port: 22, Ipv4: netip.MustParseAddr("100.80.1.5")},
+	}); dropped != 0 {
+		t.Fatal("the fixture's cached discovery source was refused")
+	}
+	reverse := []string{"4", "1", "80", "100", "in-addr", "arpa"}
+	discovery := []struct {
+		name []string
+		kind uint16
+	}{
+		{[]string{"_ipp", "_tcp", "acme", "ur", "example"}, 12},
+		{[]string{"Peer Printer", "_ipp", "_tcp", "acme", "ur", "example"}, 33},
+		{[]string{"Peer Printer", "_ipp", "_tcp", "acme", "ur", "example"}, 16},
+		{[]string{"printer", "peer", "acme", "ur", "example"}, 1},
+	}
+	ask := func(name []string, kind uint16) []byte {
+		t.Helper()
+		packet := connect.MessagePoolCopy(resolverTestUdp(5353, discoveryTestQuery(7, name, kind, 0)))
+		client := test.bridge.Route(packet)
+		if client == nil || !client.SendPacket(connect.TransferPath{}, protocol.ProvideMode_Network, packet, 0) {
+			connect.MessagePoolReturn(packet)
+			t.Fatal("the bridge did not accept the local DNS query")
+		}
+		responses := test.takeReceived()
+		if len(responses) != 1 {
+			t.Fatalf("%v returned %d packets", name, len(responses))
+		}
+		transport := resolverTestReply(t, responses[0], 17)
+		return transport[8:]
+	}
+	// Private A records point back to the question. DNS-SD and reverse records carry whole names.
+	checkPrivate := func(name string, want ...netip.Addr) {
+		t.Helper()
+		message := ask([]string{name, "acme", "ur", "example"}, 1)
+		answer := resolverTestReadAnswer(t, message)
+		if extra := binary.BigEndian.Uint16(message[10:12]); extra != 0 || !slices.Equal(answer.addresses, want) {
+			t.Fatalf("%s answered %v with %d additional records, want %v and no additionals", name, answer.addresses, extra, want)
+		}
+	}
+	checkPrivate("peer", netip.MustParseAddr("100.80.1.4"))
+	if names := discoveryTestNames(discoveryTestRead(t, ask(reverse, 12)).answers); !slices.Equal(names, []string{"peer.acme.ur.example"}) {
+		t.Fatalf("the peer's reverse record names %v", names)
+	}
+	for _, query := range discovery {
+		if response := discoveryTestRead(t, ask(query.name, query.kind)); len(response.answers) == 0 {
+			t.Fatalf("the unrefused peer did not answer %v", query.name)
+		}
+	}
+	checkDenied := func(name []string, kind uint16) {
+		t.Helper()
+		response := discoveryTestRead(t, ask(name, kind))
+		if response.flags&0x0400 == 0 || response.rcode != 3 || len(response.answers) != 0 || len(response.additionals) != 0 {
+			t.Fatalf("%v needed a local denial, got %+v", name, response)
+		}
+	}
+
+	// Both peers remain reachable as their labels change hands. The cached printer still belongs to the
+	// first host, so it cannot be published below the second host's name.
+	renamed := proto.CloneOf(state)
+	renamed.Names["peer"], renamed.Names["ordinary"] = state.Names["ordinary"], state.Names["peer"]
+	if err := test.bridge.SetState(renamed, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkPrivate("peer", netip.MustParseAddr("100.80.1.5"))
+	checkPrivate("ordinary", netip.MustParseAddr("100.80.1.4"))
+	if targets := test.bridge.RouteTargets(printerAddr); !slices.Equal(targets, []connect.Id{peer}) {
+		t.Fatalf("the printer's subnet changed with the labels: %v", targets)
+	}
+	for _, query := range discovery {
+		checkDenied(query.name, query.kind)
+	}
+	if err := test.bridge.SetState(state, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkRefusal := func(nameOwned bool) {
+		t.Helper()
+		checkPrivate("peer")
+		checkDenied(reverse, 12)
+		for _, query := range discovery {
+			checkDenied(query.name, query.kind)
+		}
+		if addrs, _, owned := test.bridge.LocalZone().Answer("peer.acme.ur.example", 1); owned != nameOwned || len(addrs) != 0 {
+			t.Fatalf("the local zone gave the refused name addresses %v, owned %v", addrs, owned)
+		}
+		checkPrivate("local", netip.MustParseAddr("100.80.1.2"))
+		checkPrivate("ordinary", netip.MustParseAddr("100.80.1.5"))
+		response := discoveryTestRead(t, ask([]string{"_ssh", "_tcp", "acme", "ur", "example"}, 12))
+		if len(response.answers) != 1 || len(response.additionals) == 0 {
+			t.Fatal("the unrelated discovery service lost its records")
+		}
+	}
+	test.bridge.SetLocalReachRefusals(1, []connect.Id{peer}, false)
+	checkRefusal(true)
+	installed := test.bridge.Decision().BridgeState
+	if err := test.bridge.Revoke(bridge.SignedType_SIGNED_SIDECAR_REVOKE, peer.Bytes(), test.bridge.Status().PinN+1); err != nil {
+		t.Fatal(err)
+	}
+	if got := test.bridge.Status().HeldRejectCount; got != 2 {
+		t.Fatalf("held %d entries after revoking the peer's /32 and subnet, want 2", got)
+	}
+	bad := proto.CloneOf(installed)
+	bad.HasDocument = !installed.HasDocument
+	if err := test.bridge.SetState(bad, nil); err == nil || test.bridge.Decision().BridgeState != installed {
+		t.Fatalf("the test's damaged state was not refused: %v", err)
+	}
+	checkRefusal(true)
+
+	// Revocation alone must also suppress private A and reverse PTR while the old names are still installed.
+	test.bridge.SetLocalReachRefusals(2, nil, false)
+	checkRefusal(true)
+	test.bridge.SetLocalReachRefusals(3, []connect.Id{peer}, false)
+
+	// The verified routes and names were replaced, but the async discovery refresh has not run yet.
+	fixture.Entries = slices.DeleteFunc(fixture.Entries, func(entry sidecartest.BridgeRulesFixtureEntry) bool {
+		return entry.Prefix == "100.80.1.4" || entry.Prefix == "198.51.100.0/24"
+	})
+	replacement := proto.CloneOf(installed)
+	replacement.Rules = fixture.Bytes()
+	delete(replacement.Names, "peer")
+	if err := test.bridge.SetState(replacement, nil); err != nil || test.bridge.Decision().BridgeState != replacement {
+		t.Fatalf("the test's corrective state was not installed: %v", err)
+	}
+	test.bridge.SetLocalReachRefusals(4, nil, false)
+	checkRefusal(false)
+	zone := test.bridge.LocalZone()
+	if addrs, ttl, owned := zone.Answer("Printer.Peer.acme.ur.example.", 1); !owned || len(addrs) != 0 || ttl != 10 {
+		t.Fatalf("the cached target needs local NODATA, got %v, ttl %d, owned %v", addrs, ttl, owned)
+	}
+	if _, _, owned := zone.Answer("other.peer.acme.ur.example", 1); owned {
+		t.Fatal("the withdrawn client name captured an unrelated target")
+	}
+	test.bridge.SetDiscoveryView(nil)
+	if _, _, owned := zone.Answer("printer.peer.acme.ur.example", 1); owned {
+		t.Fatal("the refreshed view still owns the withdrawn target")
 	}
 }
 
@@ -371,7 +585,9 @@ func TestBridgeRouteRevokedEntryRejectsThenLeaves(t *testing.T) {
 		settings.LinkIdleTimeout = 2 * settings.RejectEntryHoldTimeout
 	})
 	packet := routeTestUdp(routeTestSource, "192.0.2.10", 9)
-	test.awaitLink(packet)
+	revokedLink := test.awaitLink(packet)
+	peerPacket := routeTestUdp(routeTestSource, "100.80.1.4", 9)
+	peerLink := test.awaitLink(peerPacket)
 	if err := test.bridge.Revoke(bridge.SignedType_SIGNED_SIDECAR_REVOKE, sidecartest.BridgeFixtureSidecarId(7), test.bridge.Status().PinN+1); err != nil {
 		t.Fatal(err)
 	}
@@ -380,6 +596,18 @@ func TestBridgeRouteRevokedEntryRejectsThenLeaves(t *testing.T) {
 	}
 	if status := test.bridge.Status(); status.HeldRejectCount != 1 {
 		t.Fatalf("held %d entries", status.HeldRejectCount)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for !revokedLink.Closed() {
+		select {
+		case <-test.passes:
+		case <-ctx.Done():
+			t.Fatal("the link to the revoked device stayed open")
+		}
+	}
+	if !revokedLink.ClosedWithTcpReset() || peerLink.Closed() || test.bridge.Route(peerPacket) != peerLink {
+		t.Fatal("revocation did not reset exactly the revoked device's link")
 	}
 	changes := make(chan struct{}, 1)
 	test.bridge.AddChangeCallback(func() {
@@ -395,8 +623,6 @@ func TestBridgeRouteRevokedEntryRejectsThenLeaves(t *testing.T) {
 		t.Fatal("the entry left before its hold ended")
 	}
 	test.clock.AdvanceTo(holdEnd)
-	ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
-	defer cancel()
 	for test.bridge.Route(packet) != nil {
 		select {
 		case <-changes:

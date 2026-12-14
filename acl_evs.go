@@ -287,6 +287,11 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 	if repo == nil {
 		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoRepo)}
 	}
+	if sidecar.class == AclSubjectClassPaired {
+		// D-ACL-29: a paired device reads, writes and deposits none of the island's repos, its config included: no kind
+		// default, grant, share or rule gives it an evs right
+		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
+	}
 	if repo.deleted {
 		return self.deletedRepoAccess(sidecar, repo)
 	}
@@ -659,7 +664,7 @@ func (self *AclState) addAccessLogRights(accumulator *aclEvsAccumulator, sidecar
 // opt-in's record (acl_audit.go), and past its not_after the reader drops as an expiry (§7.9).
 func (self *AclState) addAuditRights(accumulator *aclEvsAccumulator, sidecar *aclSidecarState, repoId Id, repo *aclRepoState, nowMs int64) {
 	audit := self.rows.GetAudit()
-	if audit == nil || !self.auditStands(nowMs) {
+	if repo.kind == protocol.RepoKind_REPO_KIND_LISTENERS || audit == nil || !self.auditStands(nowMs) {
 		return
 	}
 	named := slices.Contains(audit.GetRepoKinds(), uint32(repo.kind)) ||

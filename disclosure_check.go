@@ -209,6 +209,16 @@ func (self *ComputeDisclosureCheck) covering(ctx context.Context) (ComputeDisclo
 // acknowledge, a DisclosureRequiredError with its reason; where the acknowledgments do not read, that error, and the
 // caller refuses.
 func (self *ComputeDisclosureCheck) Check(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
+	return self.checkCoveredBy(ctx, id, self.covering)
+}
+
+// The ordinary disclosure verdict over one acknowledgment read. The desktop publisher pins that read to the
+// same verified actor that would publish, while other callers use the check's normal covering source.
+func (self *ComputeDisclosureCheck) checkCoveredBy(
+	ctx context.Context,
+	id string,
+	covering func(context.Context) (ComputeDisclosureScope, map[string]uint32, error),
+) (*ComputeDisclosureVerdict, error) {
 	disclosure, err := self.registry.Disclosure(id)
 	if err != nil {
 		if errors.Is(err, ErrComputeDisclosureIdInvalid) {
@@ -217,7 +227,7 @@ func (self *ComputeDisclosureCheck) Check(ctx context.Context, id string) (*Comp
 		return nil, &DisclosureRequiredError{Id: id, cause: err}
 	}
 	verdict := &ComputeDisclosureVerdict{Id: disclosure.Id.String(), Version: disclosure.Version(), Asks: disclosure.Asks}
-	scope, versions, readErr := self.covering(ctx)
+	scope, versions, readErr := covering(ctx)
 	if readErr == nil {
 		verdict.Scope, verdict.Acknowledged = scope, versions[verdict.Id]
 	}

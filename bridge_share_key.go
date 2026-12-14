@@ -1,14 +1,16 @@
 //go:build !ios_extension
 
 // A share's ShareKey on the accepting admin's device (BRIDGE-M6-04; §17.9's share signers, D-BRIDGE-17; DESIGN-DETAILS
-// 12.2.8; I-1, I-4): the Ed25519 key that certifies one ShareSigner a generation of the accepting network's config,
-// and signs nothing else.
+// 12.2.8; I-1, I-4): the double signing key (§6.9; owner decision 821) that certifies one ShareSigner a generation of
+// the accepting network's config, and signs nothing else.
 //
 //	Create(share_id)      a seed of 32 random bytes, kept as bridge/share-key/<share_id hex> in the keyring's store,
-//	                      created only where none is kept, so two accepts of one share hold one key; never in the config
-//	Certify(share_id, g)  a new ShareSigner seed for every cert, and its ShareCert{share_id, g, the signer's public
-//	                      key, not_after_ms := now + CertLifetime} signed by the ShareKey: the BridgeShareSigner file a
-//	                      config head carries at g
+//	                      created only where none is kept, so two accepts of one share hold one key; never in the config.
+//	                      Its public key is the seed's SigningKey's, 1,984 bytes, which the accept seals for the sharing
+//	                      network
+//	Certify(share_id, g)  a new ShareSigner seed for every cert, itself a double key's, and its ShareCert{share_id, g,
+//	                      the signer's 1,984-byte public key, not_after_ms := now + CertLifetime} signed by the ShareKey:
+//	                      the BridgeShareSigner file a config head carries at g
 //
 // A cert is never renewed in place: every Certify makes a new seed, so one seed rides one file, in a head sealed at the
 // generation its cert names, and "who holds this seed" is "who reads a head sealed at that generation".
@@ -24,7 +26,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -99,7 +100,7 @@ func (self *bridgeShareKeyLocalStore) ReadShareKey(ctx context.Context, name str
 		return nil, err
 	}
 	defer reader.Close()
-	return io.ReadAll(io.LimitReader(reader, 2*ed25519.SeedSize))
+	return io.ReadAll(io.LimitReader(reader, 2*bridge.SigningKeySeedSize))
 }
 
 // The names kept under prefix, in the store's order.
@@ -182,8 +183,8 @@ func (self *BridgeShareKeyring) seed(ctx context.Context, shareId Id) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("the share key kept is %d bytes, no Ed25519 seed", len(seed))
+	if len(seed) != bridge.SigningKeySeedSize {
+		return nil, fmt.Errorf("the share key kept is %d bytes, no signing seed", len(seed))
 	}
 	testHookSecret("bridge-share-key", seed)
 	return seed, nil
@@ -191,11 +192,11 @@ func (self *BridgeShareKeyring) seed(ctx context.Context, shareId Id) ([]byte, e
 
 // Creates the share's ShareKey where this device holds none and answers its public key; where it holds one, a
 // second accept or a resumed one, answers that key's.
-func (self *BridgeShareKeyring) Create(ctx context.Context, shareId Id) (ed25519.PublicKey, error) {
+func (self *BridgeShareKeyring) Create(ctx context.Context, shareId Id) ([]byte, error) {
 	if shareId == (Id{}) {
 		return nil, fmt.Errorf("%w: no share", ErrBridgeFileRefused)
 	}
-	seed := make([]byte, ed25519.SeedSize)
+	seed := make([]byte, bridge.SigningKeySeedSize)
 	if _, err := io.ReadFull(self.random, seed); err != nil {
 		return nil, err
 	}
@@ -205,20 +206,20 @@ func (self *BridgeShareKeyring) Create(ctx context.Context, shareId Id) (ed25519
 	testHookBarrier("bridge_share_key.create.after", shareId.String())
 	switch {
 	case err == nil:
-		return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
+		return bridgeShareSigningPublicKey(seed)
 	case errors.Is(err, ErrBridgeShareKeyExists):
 		return self.PublicKey(ctx, shareId)
 	}
 	return nil, err
 }
 
-// The public half of a share's ShareKey. ErrBridgeShareKeyAbsent where this device does not hold it.
-func (self *BridgeShareKeyring) PublicKey(ctx context.Context, shareId Id) (ed25519.PublicKey, error) {
+// The public half of a share's ShareKey, 1,984 bytes. ErrBridgeShareKeyAbsent where this device does not hold it.
+func (self *BridgeShareKeyring) PublicKey(ctx context.Context, shareId Id) ([]byte, error) {
 	seed, err := self.seed(ctx, shareId)
 	if err != nil {
 		return nil, err
 	}
-	return ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), nil
+	return bridgeShareSigningPublicKey(seed)
 }
 
 // The shares whose ShareKey this device holds, in id order.
@@ -254,15 +255,19 @@ func (self *BridgeShareKeyring) Certify(ctx context.Context, shareId Id, generat
 	if err != nil {
 		return nil, err
 	}
-	signerSeed := make([]byte, ed25519.SeedSize)
+	signerSeed := make([]byte, bridge.SigningKeySeedSize)
 	if _, err := io.ReadFull(self.random, signerSeed); err != nil {
 		return nil, err
 	}
 	testHookSecret("bridge-share-signer", signerSeed)
+	signerPublicKey, err := bridgeShareSigningPublicKey(signerSeed)
+	if err != nil {
+		return nil, err
+	}
 	cert := &bridge.ShareCert{
 		ShareId:          shareId.Bytes(),
 		ConfigGeneration: generation,
-		SignerPublicKey:  ed25519.NewKeyFromSeed(signerSeed).Public().(ed25519.PublicKey),
+		SignerPublicKey:  signerPublicKey,
 		NotAfterMs:       self.clock.Now().Add(self.settings.CertLifetime).UnixMilli(),
 	}
 	signedCert, err := bridge.ShareCertSigned(cert, shareSeed, self.settings.Cert)
@@ -270,4 +275,14 @@ func (self *BridgeShareKeyring) Certify(ctx context.Context, shareId Id, generat
 		return nil, err
 	}
 	return &bridge.BridgeShareSigner{ShareId: shareId.Bytes(), ConfigGeneration: generation, SignerSeed: signerSeed, ShareCert: signedCert}, nil
+}
+
+// The public key of the double signing key a ShareKey's or ShareSigner's seed holds, 1,984 bytes (protocol/bridge's
+// SigningKey).
+func bridgeShareSigningPublicKey(seed []byte) ([]byte, error) {
+	key, err := bridge.NewSigningKey(seed)
+	if err != nil {
+		return nil, err
+	}
+	return key.PublicKey(), nil
 }

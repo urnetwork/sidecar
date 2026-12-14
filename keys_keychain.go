@@ -8,8 +8,8 @@
 //	record: name length, uint16 | name | value length, uint32 | value
 //
 // sorted by name, each name once, integers big endian. A component's secrets are records under
-// <namespace>/. Writing one rewrites the file, which is small: identities, keys and statements in
-// flight, never content.
+// <namespace>/. An update streams the sorted records into a new seal. The generation cache in
+// keychain.ur can span many chunks. Only its authenticated locations stay resident.
 //
 // Locks: commitLock orders a file's swap against a rotation's re-seal of that file and against close,
 // and persistLock orders writes of keychain.ur, and both are held across I/O, so neither is stateLock
@@ -155,6 +155,7 @@ type keychain struct {
 	currentGeneration uint64
 	classKeys         map[keychainClassKey][]byte
 	records           map[string][]byte
+	positions         map[string]keychainRecordPosition
 	// streams open on each generation, which a rotation may not drop from under them
 	generationStreams map[uint64]int
 
@@ -202,6 +203,7 @@ func (self *keychain) close() {
 	self.generationRoots = nil
 	self.classKeys = nil
 	self.records = nil
+	self.positions = nil
 }
 
 // A class's key under a root, derived once. The hook runs with no lock held.
@@ -445,6 +447,7 @@ type sealedFileWriter struct {
 	// a scratch file's, committed with no fsync (createScratch)
 	scratch   bool
 	committed bool
+	renamed   bool
 	closed    bool
 }
 
@@ -488,7 +491,7 @@ func (self *sealedFileWriter) commitFile() error {
 	if self.scratch {
 		err = commitScratchBackendFile(self.file, backendPath)
 	} else {
-		err = commitBackendFile(self.keychain.instance.backend, self.file, backendPath)
+		self.renamed, err = swapBackendFile(self.keychain.instance.backend, self.file, backendPath)
 	}
 	stale := func() bool {
 		self.keychain.stateLock.Lock()
@@ -587,102 +590,6 @@ func (self *keychain) listSealed(base string, prefix string) ([]SidecarStoreEntr
 	return entries, nil
 }
 
-// Reads keychain.ur into memory, the records staying empty if none has been written. Whether that is
-// fine is the caller's to say, which knows if a sidecar_id is recorded here.
-func (self *keychain) loadRecords() error {
-	reader, err := self.openSealed(keychainRecordsClass, keychainRecordsName)
-	if err != nil {
-		return err
-	}
-	defer reader.Close()
-	encoded, err := io.ReadAll(io.LimitReader(reader, keychainMaxByteCount+1))
-	if err != nil {
-		return err
-	}
-	defer clear(encoded)
-	if keychainMaxByteCount < len(encoded) {
-		return errKeychainRecordsFormat
-	}
-	records, err := decodeKeychainRecords(encoded)
-	if err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.closed {
-		return ErrSidecarStoreLocked
-	}
-	self.records = records
-	return nil
-}
-
-// Applies edit to a copy of the records, seals the copy into keychain.ur, and only then makes it what
-// this keychain reads, so memory never runs ahead of the disk. A kill leaves the old file or the new one
-// (§22.8). A keychain that closed once the swap had landed answers nil and keeps nothing, since the disk
-// has the write and the keychain opened next reads it; one that closed first refuses the swap.
-func (self *keychain) updateRecords(edit func(nameValues map[string][]byte)) error {
-	testHookBarrier("keys.keychain_write.before", self.hookKey)
-	err := func() error {
-		self.persistLock.Lock()
-		defer self.persistLock.Unlock()
-
-		var next map[string][]byte
-		var encoded []byte
-		err := func() error {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.closed {
-				return ErrSidecarStoreLocked
-			}
-			next = maps.Clone(self.records)
-			edit(next)
-			encoded = encodeKeychainRecords(next)
-			return nil
-		}()
-		if err != nil {
-			return err
-		}
-		defer clear(encoded)
-		if keychainMaxByteCount < len(encoded) {
-			return fmt.Errorf("%w: keychain over its bound", ErrSidecarStoreFailed)
-		}
-		writer, err := self.createSealed(keychainRecordsClass, keychainRecordsName)
-		if err != nil {
-			return err
-		}
-		defer writer.Close()
-		if _, err := writer.Write(encoded); err != nil {
-			return err
-		}
-		if err := writer.commitFile(); err != nil {
-			return err
-		}
-
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if !self.closed {
-			self.records = next
-		}
-		return nil
-	}()
-	testHookBarrier("keys.keychain_write.after", self.hookKey)
-	return err
-}
-
-// The record under recordName, a copy.
-func (self *keychain) getRecord(recordName string) ([]byte, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.closed {
-		return nil, ErrSidecarStoreLocked
-	}
-	value, ok := self.records[recordName]
-	if !ok {
-		return nil, ErrSidecarStoreAbsent
-	}
-	return bytes.Clone(value), nil
-}
-
 // The names of the records under namespacePrefix, without it, that start with prefix, sorted.
 func (self *keychain) listRecords(namespacePrefix string, prefix string) ([]string, error) {
 	self.stateLock.Lock()
@@ -757,9 +664,7 @@ func (self *keychainSecrets) Put(name string, value []byte) error {
 	if stored == nil {
 		stored = []byte{}
 	}
-	return opened.updateRecords(func(nameValues map[string][]byte) {
-		nameValues[recordName] = stored
-	})
+	return opened.updateRecords(keychainEdit{name: recordName, value: stored})
 }
 
 // Takes name away. See SidecarSecrets.
@@ -772,9 +677,7 @@ func (self *keychainSecrets) Delete(name string) error {
 	if err != nil {
 		return err
 	}
-	return opened.updateRecords(func(nameValues map[string][]byte) {
-		delete(nameValues, recordName)
-	})
+	return opened.updateRecords(keychainEdit{name: recordName})
 }
 
 // The names under prefix. See SidecarSecrets.
@@ -785,4 +688,12 @@ func (self *keychainSecrets) List(prefix string) ([]string, error) {
 		return nil, err
 	}
 	return opened.listRecords(self.prefix, prefix)
+}
+
+// Fences a single keychain edit, including a streamed migration, with the normal write barriers.
+func (self *keychain) updateRecords(edit keychainEdit) error {
+	testHookBarrier("keys.keychain_write.before", self.hookKey)
+	err := self.commitRecords(edit)
+	testHookBarrier("keys.keychain_write.after", self.hookKey)
+	return err
 }

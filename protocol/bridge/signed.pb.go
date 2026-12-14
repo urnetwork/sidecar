@@ -336,13 +336,14 @@ type Signed struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Body     []byte                 `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
 	SignerId []byte                 `protobuf:"bytes,2,opt,name=signer_id,json=signerId,proto3" json:"signer_id,omitempty"` // a recovery key's statement (§7.9): the member_id it stands for
-	KeyId    []byte                 `protobuf:"bytes,3,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`          // a recovery key's statement: the Ed25519 public key itself, which rows
-	// hold only as a hash, so the statement carries it (VerifyRecoverySigned)
+	KeyId    []byte                 `protobuf:"bytes,3,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`          // a recovery key's statement: the key's hash, which rows hold, the key
+	// itself riding in public_key (VerifyRecoverySigned)
 	Signature []byte            `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
 	Webauthn  *WebAuthnEvidence `protobuf:"bytes,5,opt,name=webauthn,proto3" json:"webauthn,omitempty"` // a presence key's evidence: for Signed's own signature by a
 	// webauthn-es256 key, or, key_id set, §7.9's presence
 	// countersignature beside an identity key's
-	Type          uint32 `protobuf:"varint,6,opt,name=type,proto3" json:"type,omitempty"` // SignedType (§6.11)
+	Type          uint32 `protobuf:"varint,6,opt,name=type,proto3" json:"type,omitempty"`                           // SignedType (§6.11)
+	PublicKey     []byte `protobuf:"bytes,7,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"` // a double signing key (D-PROTO-27), where a verifier may hold only its hash;
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -417,6 +418,13 @@ func (x *Signed) GetType() uint32 {
 		return x.Type
 	}
 	return 0
+}
+
+func (x *Signed) GetPublicKey() []byte {
+	if x != nil {
+		return x.PublicKey
+	}
+	return nil
 }
 
 // countersigned bytes: "urnetwork-sidecar-v1/presence-act" || 0x00 || signer_id || u32be(act_size) ||
@@ -518,14 +526,16 @@ var File_protocol_bridge_signed_proto protoreflect.FileDescriptor
 
 const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\n" +
-	"\x1cprotocol/bridge/signed.proto\x12\x11urnetwork.sidecar\"\xc3\x01\n" +
+	"\x1cprotocol/bridge/signed.proto\x12\x11urnetwork.sidecar\"\xe2\x01\n" +
 	"\x06Signed\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12\x1b\n" +
 	"\tsigner_id\x18\x02 \x01(\fR\bsignerId\x12\x15\n" +
 	"\x06key_id\x18\x03 \x01(\fR\x05keyId\x12\x1c\n" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12?\n" +
 	"\bwebauthn\x18\x05 \x01(\v2#.urnetwork.sidecar.WebAuthnEvidenceR\bwebauthn\x12\x12\n" +
-	"\x04type\x18\x06 \x01(\rR\x04type\"\xf3\x01\n" +
+	"\x04type\x18\x06 \x01(\rR\x04type\x12\x1d\n" +
+	"\n" +
+	"public_key\x18\a \x01(\fR\tpublicKey\"\xf3\x01\n" +
 	"\x10WebAuthnEvidence\x12-\n" +
 	"\x12authenticator_data\x18\x01 \x01(\fR\x11authenticatorData\x12(\n" +
 	"\x10client_data_json\x18\x02 \x01(\fR\x0eclientDataJson\x12\x15\n" +

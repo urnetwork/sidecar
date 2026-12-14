@@ -54,6 +54,8 @@ const (
 const (
 	dnsDroppedMalformed = "malformed"
 	dnsDroppedNotReady  = "not_ready"
+	dnsDroppedQueueFull = "queue_full"
+	dnsDroppedPanic     = "panic"
 )
 
 // Why a TCP connection is closed at accept, the values of the tcp_refused metric's reason label.
@@ -266,6 +268,11 @@ func dnsMalformedReply(packet []byte) *dns.Msg {
 // The answer to one packet from source, packed, or nil for none. Over UDP RRL decides before anything
 // is signed, so a flood it drops costs no signature.
 func (self *DnsEdge) answer(packet []byte, source netip.Addr, tcp bool) []byte {
+	return self.answerWithContext(self.ctx, packet, source, tcp)
+}
+
+// The same answer path with the lifetime of the caller's signer request.
+func (self *DnsEdge) answerWithContext(ctx context.Context, packet []byte, source netip.Addr, tcp bool) []byte {
 	now := self.clock.Now()
 	request := &dns.Msg{}
 	var reply *dns.Msg
@@ -322,7 +329,7 @@ func (self *DnsEdge) answer(packet []byte, source netip.Addr, tcp bool) []byte {
 			}
 		}
 		if !unsigned {
-			reply = self.signer.signReply(self.ctx, query, reply, view, keys, healthy, now)
+			reply = self.signer.signReply(ctx, query, reply, view, keys, healthy, now)
 		}
 	}
 	return self.pack(reply)

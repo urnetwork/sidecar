@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -166,7 +167,7 @@ func (self *budgetFixture) report() *WriteBudgetReport {
 	return self.account.reportWithLock(self.clock.Now())
 }
 
-// An AdmitP1 running on its own goroutine.
+// A write-budget admission running on its own goroutine.
 type pendingAdmission struct {
 	done  chan struct{}
 	grant sidecar.WriteGrant
@@ -788,6 +789,106 @@ func TestWriteBudgetPaysUncoveredFundedWorkFromAU(t *testing.T) {
 	}
 	if left := fixture.left(); left.UnfundedByteCount != 300 || left.UncoveredByteCount != 0 {
 		t.Errorf("left %+v", left)
+	}
+}
+
+// An ordinary retention table write can receive its exact allowance across
+// the funded and uncovered shares. A refused recheck restores both shares.
+func TestWriteBudgetFundsDropAcrossShares(t *testing.T) {
+	fixture := newBudgetFixture(t)
+	const funded, uncovered, unfunded = 10231, 20489, 4096
+	work := &sidecar.WriteP2Work{Rank: sidecar.WriteP2RankDrop, ByteCount: funded + uncovered + 1, Funded: true}
+	fixture.setPools(&WriteBudgetShare{FundedByteCount: math.MinInt64})
+	if _, ok, err := fixture.client.TryAcquireP2(t.Context(), "meta-1", work); ok || err != nil {
+		t.Fatalf("an invalid allowance funded the drop: %t, %v", ok, err)
+	}
+	share := &WriteBudgetShare{FundedByteCount: funded, UncoveredByteCount: uncovered, UnfundedByteCount: uncovered + unfunded}
+	fixture.setPools(share)
+	if _, ok, err := fixture.client.TryAcquireP2(t.Context(), "meta-1", work); ok || err != nil {
+		t.Fatalf("a funded work spent the unfunded share: %t, %v", ok, err)
+	}
+	work.ByteCount--
+	refused := errors.New("the drop was cancelled")
+	work.Recheck = func(context.Context) error { return refused }
+	if _, ok, err := fixture.client.TryAcquireP2(t.Context(), "meta-1", work); ok || !errors.Is(err, refused) {
+		t.Fatalf("the funded drop's recheck returned %t, %v", ok, err)
+	}
+	if left := fixture.left(); *left != *share {
+		t.Fatalf("the refusal left %+v, want %+v", left, share)
+	}
+	if report := fixture.report(); report.FundedByteCount != 0 || report.UnfundedByteCount != 0 || report.InFlightByteCount != 0 {
+		t.Fatalf("the recheck refusal charged the budget: %+v", report)
+	}
+	work.Recheck = nil
+	grant, ok, err := fixture.client.TryAcquireP2(t.Context(), "meta-1", work)
+	if !ok || err != nil {
+		t.Fatalf("reserve the ordinary drop across both shares: %t, %v", ok, err)
+	}
+	if report := fixture.report(); report.FundedByteCount != funded || report.UnfundedByteCount != uncovered || report.InFlightByteCount != work.ByteCount {
+		t.Fatalf("the split reservation was charged incorrectly: %+v", report)
+	}
+	grant.Close()
+	if left := fixture.left(); left.FundedByteCount != 0 || left.UncoveredByteCount != 0 || left.UnfundedByteCount != unfunded {
+		t.Fatalf("after the split reservation, the budget holds %+v", left)
+	}
+}
+
+// A recheck can run into a new interval while the next work waits. Refusing the
+// first work can't add either share of its expired reservation to the new one.
+func TestWriteBudgetSplitReservationLapsesAtNextInterval(t *testing.T) {
+	fixture := newBudgetFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	acquire := func(work *sidecar.WriteP2Work) *pendingAdmission {
+		pending := &pendingAdmission{done: make(chan struct{})}
+		go func() {
+			defer close(pending.done)
+			pending.grant, pending.err = fixture.client.AcquireP2(ctx, "meta-1", work)
+		}()
+		return pending
+	}
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	refused := errors.New("the drop was cancelled")
+	first := acquire(&sidecar.WriteP2Work{
+		Rank: sidecar.WriteP2RankDrop, ByteCount: 100, Funded: true,
+		Recheck: func(ctx context.Context) error {
+			close(started)
+			select {
+			case <-finish:
+				return refused
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	fixture.awaitWaits(1)
+	second := acquire(&sidecar.WriteP2Work{Rank: sidecar.WriteP2RankDrop, ByteCount: 100, Funded: true})
+	fixture.awaitWaits(2)
+	fixture.setPools(&WriteBudgetShare{FundedByteCount: 40, UnfundedByteCount: 60, UncoveredByteCount: 60})
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatalf("the first drop did not reserve its split share: %v", ctx.Err())
+	}
+	nextShare := &WriteBudgetShare{FundedByteCount: 10, UnfundedByteCount: 20, UncoveredByteCount: 20}
+	fixture.setPools(nextShare)
+	close(finish)
+	first.wait(t)
+	if !errors.Is(first.err, refused) {
+		t.Fatalf("the first drop's recheck returned %v", first.err)
+	}
+	if left := fixture.left(); *left != *nextShare || second.decided() {
+		t.Fatalf("the expired refund left %+v and decided the second drop: %t", left, second.decided())
+	}
+	fixture.setPools(&WriteBudgetShare{FundedByteCount: 30, UnfundedByteCount: 70, UncoveredByteCount: 70})
+	second.wait(t)
+	if second.err != nil || second.grant == nil {
+		t.Fatalf("the waiting drop was not admitted with its new share: %v", second.err)
+	}
+	second.grant.Close()
+	if report := fixture.report(); report.FundedByteCount != 30 || report.UnfundedByteCount != 70 || report.InFlightByteCount != 0 {
+		t.Fatalf("the two drops were charged incorrectly: %+v", report)
 	}
 }
 

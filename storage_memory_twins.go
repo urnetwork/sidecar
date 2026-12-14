@@ -19,12 +19,31 @@ import (
 	"time"
 )
 
+// Shred retries check that an ack key is absent, without loading its fields.
+const GkmAckExistsScriptName = "gkm_ack_exists"
+
+// Mirrors Redis EXISTS for a single group acknowledgement key, including one with no creation time.
+func GkmAckExistsTwin(call *RedisTwinCall) (*RedisReply, error) {
+	if len(call.Keys) != 1 {
+		return nil, fmt.Errorf("%s takes one key", GkmAckExistsScriptName)
+	}
+	exists, err := call.Exists(call.Keys[0])
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return RedisIntegerReply(1), nil
+	}
+	return RedisIntegerReply(0), nil
+}
+
 // Binds each evs script's twin to its Name through register: FakeRedis's RegisterScript, or StorageMemory's at its
 // construction.
 func RegisterEvsRedisTwins(register func(name string, twin RedisTwin)) {
 	register(EvsHeadCachePutScriptName, evsHeadCachePutTwin)
 	register(EvsBudgetLeaseTakeScriptName, evsBudgetLeaseTakeTwin)
 	register(EvsBudgetLeaseReleaseScriptName, evsBudgetLeaseReleaseTwin)
+	register("evs_budget_publish_epoch", evsBudgetPublishEpochTwin)
 	register(EvsPushSequenceRaiseScriptName, evsPushSequenceRaiseTwin)
 	register(EvsLeasePutScriptName, evsLeasePutTwin)
 	register(EvsLeaseDeleteScriptName, evsLeaseDeleteTwin)
@@ -78,8 +97,38 @@ func evsNightlySumsMissingTwin(call *RedisTwinCall) (*RedisReply, error) {
 	return RedisArrayReply(missing...), nil
 }
 
+// The holder commits its saved state and published allowance under the same lease check.
+func evsBudgetPublishEpochTwin(call *RedisTwinCall) (*RedisReply, error) {
+	key, args := call.Keys[0], call.Args
+	current, found, err := call.HashGet(key, args[0])
+	if err != nil {
+		return nil, err
+	}
+	if !found || string(current) != args[1] {
+		return RedisIntegerReply(0), nil
+	}
+	stateMs, err := strconv.ParseInt(args[4], 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	allowanceMs, err := strconv.ParseInt(args[7], 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	if err := call.HashSet(key, map[string][]byte{args[2]: []byte(args[3]), args[5]: []byte(args[6])}); err != nil {
+		return nil, err
+	}
+	if err := call.HashExpire(key, []string{args[2]}, time.Duration(stateMs)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	if err := call.HashExpire(key, []string{args[5]}, time.Duration(allowanceMs)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	return RedisIntegerReply(1), nil
+}
+
 // A lease field taken or renewed: set to the holder while absent or already the holder's, with its own ttl. KEYS[1]
-// the cluster's {nvb_} key; ARGV the field, the holder, the ttl in ms. 1 when held.
+// the cluster's {nvb_} key; ARGV the field, the holder, the ttl in ms. 2 taken, 1 renewed.
 func evsBudgetLeaseTakeTwin(call *RedisTwinCall) (*RedisReply, error) {
 	key := call.Keys[0]
 	field, holder, ttlText := call.Args[0], call.Args[1], call.Args[2]
@@ -99,6 +148,9 @@ func evsBudgetLeaseTakeTwin(call *RedisTwinCall) (*RedisReply, error) {
 	}
 	if err := call.HashExpire(key, []string{field}, ttl); err != nil {
 		return nil, err
+	}
+	if !found {
+		return RedisIntegerReply(2), nil
 	}
 	return RedisIntegerReply(1), nil
 }

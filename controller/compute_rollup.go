@@ -398,7 +398,9 @@ func computeRollupDrops(env operator.Env, ctx context.Context, settings *model.C
 			}
 			return dropped, err
 		}
-		dropped = append(dropped, one)
+		if one != nil {
+			dropped = append(dropped, one)
+		}
 	}
 	return dropped, nil
 }

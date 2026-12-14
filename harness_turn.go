@@ -158,6 +158,22 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
+	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopAborted {
+		return
+	}
+	queuesEmpty := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return !self.closed && len(self.steering) == 0 && len(self.followUps) == 0
+	}()
+	if !queuesEmpty {
+		return
+	}
+	self.hooks(func(hook HarnessTurnHook) {
+		if settledHook, ok := hook.(harnessRunSettledHook); ok {
+			settledHook.runSettled(self)
+		}
+	})
 }
 
 // Delivers queued text as user messages before the next request, text from an origin that is not trusted fenced (its
@@ -538,10 +554,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if !nativeJournal {
 		// Injected journals can return a request independently of the render parameters.
 		request.Model = model
-		request.RunId = &runId
-		request.AgentId = &agentId
 		request.Budget = budget
 	}
+	self.run.bindInferRequest(request)
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 
@@ -614,9 +629,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		// the failed call's partial output is kept beside the leaf, off the context's path
 		self.journalAside(partial)
 		if stream.started {
-			end := NewHarnessMessageEndEvent(partial)
-			end.turnReceipt = receipt
-			self.emit(end)
+			self.emitCallEnd(partial, resolution.Entry.Kind, receipt)
 		} else if receipt != nil && stream.actualUsage != nil {
 			receipt.journal.recorder.abandonTurnReceipt(receipt)
 		}
@@ -644,10 +657,17 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		receipt.output = nil
 		receipt.context.OutputNodeIds = nil
 	}
-	end := NewHarnessMessageEndEvent(message)
-	end.turnReceipt = receipt
-	self.emit(end)
+	self.emitCallEnd(message, resolution.Entry.Kind, receipt)
 	return message, nil, nil
+}
+
+// Gives the recorder the local route the completed call was admitted to.
+func (self *harnessAgent) emitCallEnd(message *HarnessPiMessage, kind InferCatalogKind, receipt *harnessTurnReceipt) {
+	event := NewHarnessMessageEndEvent(message)
+	event.turnReceipt = receipt
+	if _, err := self.harness.publishEvent(self.id, event, nil, kind == InferCatalogKindLocal); err != nil {
+		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
+	}
 }
 
 // Journals a failed call's partial message beside the leaf, leaving the leaf where it was.

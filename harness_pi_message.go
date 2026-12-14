@@ -291,7 +291,7 @@ type HarnessPiSection struct {
 }
 
 // Pi's versioned system message: content empty, the prompt in named sections, and the tools it adds. The Harness's
-// first one carries every section and tool; a later one patches by name.
+// first one sets the sections and tools that fit; a later one patches by name.
 func NewHarnessPiSystemMessage(sections []*HarnessPiSection, tools []*HarnessPiTool, timestampMs int64) *HarnessPiMessage {
 	message := &HarnessPiMessage{}
 	message.object.set("role", HarnessPiRoleSystem)

@@ -494,7 +494,9 @@ func TestSearchConfirmFilters(t *testing.T) {
 	if locators := testHitLocators(hits); !slices.Equal(locators, []string{"src/b.md"}) || counts.filtered != 1 || counts.rejected != 2 {
 		t.Fatalf("filtered to %v, %+v", testHitLocators(hits), counts)
 	}
-	if !(&searchRowFilters{untilSeconds: 10}).timeHolds(10) || (&searchRowFilters{untilSeconds: 10}).timeHolds(11) {
+	untilSeconds := int64(10)
+	filters := &searchRowFilters{untilSeconds: &untilSeconds}
+	if !filters.timeHolds(10) || filters.timeHolds(11) {
 		t.Error("until is inclusive")
 	}
 }

@@ -125,6 +125,15 @@ func (self *harnessSidecarRouter) Catalog(ctx context.Context) (*InferCatalog, e
 	return router.Catalog(ctx)
 }
 
+// The catalog needed to resolve model, through the Sidecar's router.
+func (self *harnessSidecarRouter) catalogForModel(ctx context.Context, model string) (*InferCatalog, error) {
+	router, err := self.router()
+	if err != nil {
+		return nil, err
+	}
+	return inferCatalogForModel(ctx, router, model)
+}
+
 // A call, through the Sidecar's router.
 func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
 	router, err := self.router()

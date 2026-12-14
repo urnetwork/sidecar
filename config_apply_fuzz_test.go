@@ -55,11 +55,11 @@ func testConfigDeltaSeeds(t testing.TB) map[string][]byte {
 	device := testConfigDevice{sidecarId: testConfigId("fuzz device"), memberId: testConfigId("fuzz member"), key: testConfigDeviceKey("fuzz device")}
 	admit := &protocol.SidecarAdmit{
 		NetworkId: testConfigId("network").Bytes(), SidecarId: device.sidecarId.Bytes(), IdentityPublicKey: device.publicKey(),
-		IdentityAlg: configIdentityAlgEd25519, MemberId: member,
+		IdentityAlg: configIdentityAlgDouble, MemberId: member,
 	}
 	ephemeral := &protocol.SidecarAdmit{
 		NetworkId: testConfigId("network").Bytes(), SidecarId: testConfigId("fuzz worker").Bytes(), IdentityPublicKey: device.publicKey(),
-		IdentityAlg: configIdentityAlgEd25519, MemberId: member, Ephemeral: true, NotAfter: testConfigStartMs + 24*60*60*1000,
+		IdentityAlg: configIdentityAlgDouble, MemberId: member, Ephemeral: true, NotAfter: testConfigStartMs + 24*60*60*1000,
 	}
 	proposal := &protocol.AuthorityProposal{
 		StatementType: uint32(bridge.SignedType_SIGNED_MEMBER_ADMIT),

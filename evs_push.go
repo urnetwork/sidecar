@@ -54,10 +54,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -133,6 +135,8 @@ type evsPushAttempt struct {
 	refId        Id
 	// the token scope it posts under
 	scope string
+	// A queued multipart push saves the exact seal request before its first POST.
+	beforeSeal func(*protocol.EvsPushRequest) error
 	// A confirmed file write's local check before each signed request, including a retry.
 	beforeSend func() error
 	// a git-mode push in parts: when it last took its seal lease, which renewLease takes again
@@ -168,9 +172,9 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 		// the statement evs just refused, on the same pin and generation: not built again (the file header's follow row)
 		return nil, err
 	}
-	identity := self.client.args.Identity()
-	if guard != nil && identity == nil {
-		return nil, ErrEvsNoConfig
+	identity, err := self.client.writeIdentity(ctx, plan.writerIdentity)
+	if err != nil {
+		return nil, err
 	}
 	timeMs := self.client.clock.Now().UnixMilli()
 	if plan.SignedTimeMs != 0 {
@@ -216,8 +220,18 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 	}
 	if plan.AgentId != nil {
 		// the agent's subkey signs this push and its commits inside the sealed metadata, never a field evs reads (§11.5)
-		message := EvsAgentProvenanceMessage(plan.RepoId, plan.RefId, pushId, timeMs, evsSealedCommitOids(metadata.Commits))
-		if err := evsSignPushProvenance(metadata.Provenance, self.client.args.SignProvenance, *plan.AgentId, message); err != nil {
+		commitOids := evsSealedCommitOids(metadata.Commits)
+		sign := func() error {
+			message := EvsAgentProvenanceMessage(plan.RepoId, plan.RefId, pushId, pushPlan.TimeMs, commitOids)
+			return evsSignPushProvenance(metadata.Provenance, self.client.args.SignProvenance, *plan.AgentId, message)
+		}
+		err := sign()
+		if errors.Is(err, errAgentProvenanceTime) && plan.SignedTimeMs == 0 {
+			// the signer selected its live certificate after the original time was sampled
+			pushPlan.TimeMs = self.client.clock.Now().UnixMilli()
+			err = sign()
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -273,7 +287,7 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 		}
 	}
 	for _, path := range sealed.Paths {
-		change, err := path.change(pushId, plan.BaseVersion, timeMs)
+		change, err := path.change(pushId, plan.BaseVersion, pushPlan.TimeMs)
 		if err != nil {
 			return nil, err
 		}
@@ -372,6 +386,9 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 			}
 		}
 	}
+	if _, err := self.client.writeIdentity(ctx, identity); err != nil {
+		return nil, err
+	}
 	handed = true
 	return attempt, nil
 }
@@ -434,11 +451,14 @@ func (self *EvsRepo) sendPush(ctx context.Context, attempt *evsPushAttempt) (*pr
 	if 0 < len(attempt.built.Parts) {
 		return self.sendParts(ctx, attempt)
 	}
-	request := &protocol.EvsPushRequest{
-		Statement: attempt.built.Statement.Bytes, Payload: attempt.built.Payload, Receipts: attempt.receipts,
-		Staged: attempt.staged,
+	return self.postPushBody(ctx, attempt.pushId, attempt.pushRequest(), nil, attempt.scope, attempt.beforeSend)
+}
+
+func (self *evsPushAttempt) pushRequest() *protocol.EvsPushRequest {
+	return &protocol.EvsPushRequest{
+		Statement: self.built.Statement.Bytes, Payload: self.built.Payload, Receipts: self.receipts,
+		Staged: self.staged,
 	}
-	return self.postPushRequest(ctx, attempt.pushId, request, attempt.scope, attempt.beforeSend)
 }
 
 // POST .../push, the same bytes until it answers anything but a 429, a 503 or nothing.
@@ -448,11 +468,25 @@ func (self *EvsRepo) postPush(ctx context.Context, pushId Id, request *protocol.
 
 // postPush under the token scope scope: a deposit's deposit, or rw.
 func (self *EvsRepo) postPushAs(ctx context.Context, pushId Id, request *protocol.EvsPushRequest, scope string) (*protocol.EvsPushReply, error) {
-	return self.postPushRequest(ctx, pushId, request, scope, nil)
+	return self.postPushRequest(ctx, pushId, request, nil, scope)
 }
 
-// Posts the signed request under scope with an optional local check on every attempt to send it.
-func (self *EvsRepo) postPushRequest(ctx context.Context, pushId Id, request *protocol.EvsPushRequest, scope string, beforeSend func() error) (*protocol.EvsPushReply, error) {
+// Sends the exact encoded body where an earlier deposit already owns it.
+func (self *EvsRepo) postPushRequest(
+	ctx context.Context, pushId Id, request *protocol.EvsPushRequest, encoded []byte, scope string,
+) (*protocol.EvsPushReply, error) {
+	if encoded == nil {
+		return self.postPushBody(ctx, pushId, request, nil, scope, nil)
+	}
+	return self.postPushBody(ctx, pushId, nil, &evsRawBody{
+		byteCount: int64(len(encoded)), contentType: evsHttpContentType,
+		open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(encoded)), nil },
+	}, scope, nil)
+}
+
+func (self *EvsRepo) postPushBody(
+	ctx context.Context, pushId Id, request *protocol.EvsPushRequest, body *evsRawBody, scope string, beforeSend func() error,
+) (*protocol.EvsPushReply, error) {
 	call := &evsCall{
 		route:      "POST /evs/v1/repos/{repo_id}/push",
 		method:     http.MethodPost,
@@ -460,17 +494,45 @@ func (self *EvsRepo) postPushRequest(ctx context.Context, pushId Id, request *pr
 		repoId:     self.repoId,
 		role:       scope,
 		body:       request,
+		rawBody:    body,
 		beforeSend: beforeSend,
 	}
-	reply := &protocol.EvsPushReply{}
+	var reply *protocol.EvsPushReply
+	selected, bound := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint)
+	queued := false
+	if bound {
+		_, queued = self.client.cacheHolderOf(selected.endpoint)
+	}
+	unsettled := false
 	err := self.client.retryRefusingNothing(ctx, func() error {
 		reply = &protocol.EvsPushReply{}
-		return self.client.http.callMessage(ctx, call, reply)
+		err := self.client.http.callMessage(ctx, call, reply)
+		if err != nil && queued {
+			if refusal, ok := EvsErrorOf(err); ok && refusal.Recorded && !refusal.OutcomeUnknown &&
+				refusal.PushId != nil && *refusal.PushId == pushId {
+				unsettled = false
+			} else if evsPushMayHaveCommitted(err) {
+				unsettled = true
+			}
+		}
+		return err
 	})
 	if err != nil {
+		if unsettled {
+			return nil, &evsUnsettledPushError{cause: err}
+		}
 		return nil, err
 	}
 	return reply, nil
+}
+
+func evsPushMayHaveCommitted(err error) bool {
+	if refusal, ok := EvsErrorOf(err); ok {
+		return refusal.OutcomeUnknown || (refusal.Status >= http.StatusInternalServerError && !refusal.RefusesNothing())
+	}
+	// These failures are returned before a write can reach the holder.
+	return !(errors.Is(err, errEvsNoServiceToken) || errors.Is(err, ErrEvsUnauthorized) ||
+		errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst))
 }
 
 // Whether err is evs's refusal of a creation's version or base, which a fresh read of the removal standing there
@@ -481,7 +543,8 @@ func evsCreationConflict(err error) bool {
 }
 
 // Sends sealed under a new push id until evs commits it, answering that push id and its version: uploads, builds and
-// posts it (above), and on 412 PATH_EPOCH re-tokenizes it and sends it again (the file header's retoken row).
+// posts it (above), and on 412 PATH_EPOCH re-tokenizes it and sends it again unless held to the exact head
+// (the file header's retoken row).
 // rebuilds counts the write's rebuilds and retokens against PushRebuildCount.
 func (self *EvsRepo) sendSealed(ctx context.Context, sealed *EvsSealedWrite, rebuilds *int) (Id, *protocol.EvsPushReply, error) {
 	return self.sendSealedNoting(ctx, sealed, rebuilds, nil, nil)
@@ -500,12 +563,18 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
 	}
 	for {
+		if _, err := self.client.writeIdentity(ctx, sealed.Plan.writerIdentity); err != nil {
+			return Id{}, nil, err
+		}
 		pushId := NewEvsPushId()
 		if note != nil {
 			note(pushId)
 		}
 		// a versionless record's kind-5 segment names this push: sealed under it, and uploaded again for it
 		if err := self.client.bindPush(sealed, pushId); err != nil {
+			return pushId, nil, err
+		}
+		if _, err := self.client.writeIdentity(ctx, sealed.Plan.writerIdentity); err != nil {
 			return pushId, nil, err
 		}
 		if err := self.uploadSegments(ctx, sealed, pushId); err != nil {
@@ -525,6 +594,10 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		reply, err := self.sendPush(ctx, attempt)
 		// the parts' blobs go once it is sent, whatever evs answered: a rebuild builds them again
 		attempt.built.Close()
+		exact := sealed.Plan.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD) != 0
+		if exact && err == nil && (reply.GetVersion() == 0 || reply.GetVersion()-1 != sealed.Plan.BaseVersion) {
+			return pushId, nil, fmt.Errorf("%w: an exact-head commit did not land directly on its base", ErrEvsReplyInvalid)
+		}
 		if err == nil {
 			self.client.epochs.noteCommitted(self.repoId, sealed.Plan.RefId, reply.GetVersion())
 			self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
@@ -533,7 +606,7 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 			self.client.followClosedGate(ctx, evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId},
 				attempt.built.Statement.Push.GetAuth().GetVersion(), sealed.RepoKey.Generation(), err)
 		}
-		if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH) {
+		if exact || !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH) {
 			return pushId, reply, err
 		}
 		if evsEpochExempt(sealed.Plan.RefKind) || self.client.settings.PushRebuildCount <= *rebuilds {

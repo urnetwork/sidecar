@@ -402,7 +402,13 @@ const (
 // A caller selects the missing display and hash representations by form.
 // A supplied structured part always has to match the archived bytes.
 func sessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes map[string][]byte, form sessionPartRestoreForm) ([]byte, error) {
+	if form == sessionPartRestoreHash {
+		partBytes = nil
+	}
 	if len(parts) == 0 {
+		if sessionHasPackedWorkArguments(item) {
+			return nil, fmt.Errorf("%w: a packed work item has no parts", ErrSessionNodeInvalid)
+		}
 		return bytes.Clone(item), nil
 	}
 	value, err := sessionItemDecode(item)
@@ -441,6 +447,9 @@ func sessionItemRestore(item []byte, parts []*protocol.SessionPart, partBytes ma
 		if err := SessionPointerSet(value, part.GetPointer(), restored); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSessionNodeInvalid, err)
 		}
+	}
+	if err := sessionRestoreWorkArguments(value, parts, partBytes); err != nil {
+		return nil, err
 	}
 	restored, err := json.Marshal(value)
 	if err != nil {

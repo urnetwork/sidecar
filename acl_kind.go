@@ -97,6 +97,11 @@ func AclKindDefaults() []AclKindDefault {
 			Write: AclKindAudienceNotReadOnly,
 		},
 		{
+			Kind:  protocol.RepoKind_REPO_KIND_LISTENERS,
+			Read:  AclKindAudienceAdmitted,
+			Write: AclKindAudienceNotReadOnly,
+		},
+		{
 			Kind:           protocol.RepoKind_REPO_KIND_TEAM_RECORD,
 			Read:           AclKindAudienceAdminsAuditors,
 			Deposit:        AclKindAudienceMembersTagged,

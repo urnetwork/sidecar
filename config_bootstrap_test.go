@@ -10,7 +10,6 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -52,7 +51,7 @@ func (self *testBootstrapSeams) args(device testWriterDevice, publisher sidecar.
 		NetworkId:         world.networkId,
 		OwnerMemberId:     device.memberId,
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: device.publicKey(),
 		Sign:              device.sign(),
 		ConfigRepoId:      world.repoId,
 		First: &sidecar.ConfigFirstHead{
@@ -243,7 +242,7 @@ func (self *testBootstrapImplicitTagFixture) checkSignedGenesis(signed *bridge.S
 		t.Fatal("the attempt's Genesis does not name its expected network and Owner")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_GENESIS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("the attempt did not sign its own Genesis: %v", err)
 	}
 	record := &bridge.Signed{}
@@ -254,7 +253,7 @@ func (self *testBootstrapImplicitTagFixture) checkSignedGenesis(signed *bridge.S
 		t.Fatal("the supplied settings were not signed by that Genesis Owner")
 	}
 	if err := bridge.VerifySigned(record, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("the supplied settings signature does not verify: %v", err)
 	}
 	message, err := sidecar.ParseConfigStatement(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS, record.GetBody())

@@ -5,7 +5,7 @@
 //	one past    a hint whose push sequence is one past the repo's last names the only commit between, so only its ref
 //	            is read
 //	skip        a hint further on, or the first since the start, sends the client to the window: every subscribed ref
-//	            of the repo is read, each read bringing every statement after its pin
+//	            of the repo is read fresh. A whole-repo subscription also discovers refs the skipped hints may name
 //	fall        a sequence at or below the last is a gap, after Redis lost the family or a master changed, never an
 //	            alarm: every subscribed ref is read, and the new sequence adopted
 //	reset       a reset notice that moved the repo's topic catches the repo up at once, fresh
@@ -29,11 +29,18 @@ func (self *evsSubscriber) noteHint(repoId Id, sequence uint64, refId Id) {
 		if !self.followsWithLock(repoId) {
 			return
 		}
-		if known && sequence == held+1 {
+		if known && held < sequence && sequence-held == 1 {
 			self.queueSyncWithLock(repoId, &refId, false, self.client.clock.Now())
 			return
 		}
-		self.queueSyncWithLock(repoId, nil, false, self.client.clock.Now())
+		now := self.client.clock.Now()
+		self.queueSyncWithLock(repoId, &refId, true, now)
+		discovery := evsDiscoverMoved
+		if known && sequence <= held {
+			self.invalidateDiscoveryWithLock(repoId)
+			discovery = evsDiscoverAll
+		}
+		self.queueDiscoveryWithLock(repoId, discovery, true, now)
 	}()
 	self.wakeRounds()
 }
@@ -46,7 +53,8 @@ func (self *evsSubscriber) noteResync(repoId Id, version uint64) {
 		// the reset is the new baseline, whatever it shows
 		self.repoSequences[repoId] = version
 		if self.followsWithLock(repoId) {
-			self.queueSyncWithLock(repoId, nil, true, self.client.clock.Now())
+			self.invalidateDiscoveryWithLock(repoId)
+			self.queueDiscoveryWithLock(repoId, evsDiscoverAll, true, self.client.clock.Now())
 		}
 	}()
 	self.wakeRounds()

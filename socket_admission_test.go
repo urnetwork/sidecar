@@ -662,3 +662,86 @@ func TestSocketListenSystemPublishRefusesANonReceiver(t *testing.T) {
 		t.Fatalf("tls/443/other on a receiver: %v, %d actions gated", err, len(fixture.authorized))
 	}
 }
+
+// evs/store's admission (§9.9, D-SOCK-17, D-PROTO-25): a restricted Hello is admitted there alone, step 6 is the
+// storage service's classifier at the tip, with no policy or position wait. An unloaded state asks the dialer to
+// retry. §20's stop holds back no store stream (QD-1573), and every other namespace denies a restricted peer.
+func TestStorageSocketAdmission(t *testing.T) {
+	fixture := newTestAdmissionFixture(t, SocketStoreName)
+	fixture.dialerPeer.IdentityPublicKey = bytes.Repeat([]byte{0x22}, 32)
+	asked := 0
+	var refuse error
+	fixture.admission.classifier = func(networkId Id, clientId Id, sidecarId Id, identityPublicKey []byte) error {
+		asked += 1
+		if networkId != testRegistrarNetworkId || clientId != fixture.dialerClientId || sidecarId != fixture.dialerPeer.SidecarId ||
+			!bytes.Equal(identityPublicKey, fixture.dialerPeer.IdentityPublicKey) {
+			t.Errorf("classifier asked of %v %v %v", networkId, clientId, sidecarId)
+		}
+		return refuse
+	}
+	storeTicket := func(mutate func(ticket *protocol.SocketTicket)) []byte {
+		return fixture.ticket(t, func(ticket *protocol.SocketTicket) {
+			ticket.PolicyVersion = 0
+			ticket.GrantId = nil
+			if mutate != nil {
+				mutate(ticket)
+			}
+		})
+	}
+	// no policy at all: the store's word stands in
+	inputs := fixture.inputs()
+	inputs.policy = nil
+	if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != testAccepted || asked != 1 {
+		t.Fatalf("an admitted caller: %v, asked %d", code, asked)
+	}
+	fixture.dialerPeer.Restricted = true
+	if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != testAccepted {
+		t.Fatalf("a restricted caller: %v", code)
+	}
+	for _, err := range []error{ErrStoragePeerRefused, errors.New("any")} {
+		refuse = err
+		if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != protocol.StreamRejectCode_SR_DENIED {
+			t.Errorf("%v: %v", err, code)
+		}
+	}
+	refuse = ErrStoragePeerUnknown
+	if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != protocol.StreamRejectCode_SR_RETRY {
+		t.Errorf("an unloaded store: %v", code)
+	}
+	refuse = nil
+	// a position past this device's state waits for nothing on evs/store
+	if code := fixture.admit(fixture.request(storeTicket(func(ticket *protocol.SocketTicket) { ticket.PolicyVersion = 99 })), inputs); code != testAccepted {
+		t.Errorf("a position: %v", code)
+	}
+	// a spent network still reaches its store
+	fixture.state.streamsStopped = true
+	if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != testAccepted {
+		t.Errorf("a spent network: %v", code)
+	}
+	fixture.state.streamsStopped = false
+	// no Hello, an edge, and no classifier refuse
+	request := fixture.request(storeTicket(nil))
+	request.peer = nil
+	if code := fixture.admit(request, inputs); code != protocol.StreamRejectCode_SR_INVALID {
+		t.Errorf("no Hello: %v", code)
+	}
+	fixture.admission.classifier = nil
+	if code := fixture.admit(fixture.request(storeTicket(nil)), inputs); code != protocol.StreamRejectCode_SR_DENIED {
+		t.Errorf("no classifier: %v", code)
+	}
+
+	// every other namespace denies a restricted peer, whatever its grants
+	for _, name := range []string{"db/primary", "smtp/25/mx"} {
+		other := newTestAdmissionFixture(t, name)
+		other.dialerPeer.Restricted = true
+		if code := other.admit(other.request(other.ticket(t, nil)), other.inputs()); code != protocol.StreamRejectCode_SR_DENIED && code != protocol.StreamRejectCode_SR_INVALID {
+			t.Errorf("%s: a restricted caller %v", name, code)
+		}
+		other.dialerPeer.Restricted = false
+	}
+	app := newTestAdmissionFixture(t, "db/primary")
+	app.dialerPeer.Restricted = true
+	if code := app.admit(app.request(app.ticket(t, nil)), app.inputs()); code != protocol.StreamRejectCode_SR_DENIED {
+		t.Errorf("an application name: a restricted caller %v", code)
+	}
+}

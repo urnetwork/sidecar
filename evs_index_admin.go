@@ -719,13 +719,14 @@ func (self *EvsRepo) IndexStatus(ctx context.Context, args *EvsIndexStatusArgs) 
 	status := &EvsIndexStatus{}
 	for _, target := range targets {
 		roots, err := indexReadStatus(ctx, &indexStatusArgs{
-			store:     target.store,
-			repoId:    self.repoId,
-			refId:     target.refId,
-			repoKind:  kind,
-			companion: target.companion,
-			isAdmin:   isAdmin,
-			format:    DefaultIndexFormatSettings(),
+			store:        target.store,
+			repoId:       self.repoId,
+			refId:        target.refId,
+			repoKind:     kind,
+			companion:    target.companion,
+			isAdmin:      isAdmin,
+			format:       DefaultIndexFormatSettings(),
+			restartCount: self.client.settings.ReadReplacedRestartCount,
 		}, args.contents)
 		if err != nil {
 			return status, err
@@ -744,18 +745,37 @@ type indexStatusArgs struct {
 	companion bool
 	isAdmin   func(file *indexFileVersion) bool
 	format    *IndexFormatSettings
+	// Retries after the index changes between verified reads.
+	restartCount int
 }
 
 // One index ref's roots' status, with each content ref's coverage where contents gives readers.
 func indexReadStatus(ctx context.Context, args *indexStatusArgs, contents func(refId Id, companion bool) []indexContentRef) ([]*EvsIndexRootStatus, error) {
-	view, err := indexLoadView(ctx, &indexViewArgs{
-		store: args.store, repoId: args.repoId, refId: args.refId, repoKind: args.repoKind, companion: args.companion,
-		isAdmin: args.isAdmin, settings: args.format,
-	})
-	if err != nil {
-		return nil, err
+	read := func() (*indexView, *indexListing, error) {
+		head, err := args.store.Head(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		view, err := indexLoadView(ctx, &indexViewArgs{
+			store: args.store, repoId: args.repoId, refId: args.refId, repoKind: args.repoKind, companion: args.companion,
+			refVersion: head.version, isAdmin: args.isAdmin, settings: args.format,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		listing, err := args.store.List(ctx, view.head.version)
+		return view, listing, err
 	}
-	listing, err := args.store.List(ctx, view.head.version)
+	view, listing, err := read()
+	for range args.restartCount {
+		if !errors.Is(err, errIndexCollected) {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		view, listing, err = read()
+	}
 	if err != nil {
 		return nil, err
 	}

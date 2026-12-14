@@ -3,12 +3,14 @@ package blobsuite
 import (
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,18 +104,22 @@ func (self *inProcessStore) ServeHTTP(writer http.ResponseWriter, request *http.
 func newInProcessTarget(t *testing.T, honorsDeadline bool, clockBehind time.Duration) (*inProcessStore, *Target) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	store := &inProcessStore{clock: clock, clockBehind: clockBehind, honorsDeadline: honorsDeadline, objects: map[string][]byte{}}
-	// CheckStackAddress takes loopback above 50000 only
+	// Bind within the stack's allowed range without depending on the host's ephemeral port policy.
 	var listener net.Listener
-	for listener == nil {
-		candidate, err := net.Listen("tcp", "127.0.0.1:0")
+	for port := 50001; port <= 65535; port++ {
+		address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		candidate, err := net.Listen("tcp", address)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if 50000 < candidate.Addr().(*net.TCPAddr).Port {
-			listener = candidate
-		} else {
-			candidate.Close()
-		}
+		listener = candidate
+		break
+	}
+	if listener == nil {
+		t.Fatal("no loopback listener port available above the stack floor")
 	}
 	server := &http.Server{Handler: store}
 	go server.Serve(listener)

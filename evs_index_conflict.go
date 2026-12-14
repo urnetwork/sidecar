@@ -43,6 +43,10 @@ func evsIndexRebuilds(err error, plan *EvsWritePlan) bool {
 	if plan == nil || !plan.indexHooked {
 		return false
 	}
+	if errors.Is(err, errAgentProvenanceTime) {
+		// the index entries and the statement must be built with the same timestamp
+		return true
+	}
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_INDEX_EPOCH) {
 		return true
 	}

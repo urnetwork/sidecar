@@ -23,12 +23,24 @@ import (
 // A gateway over one T2 Sidecar with the scripted model behind its router, closed at the test's end.
 func newTestCodexTarget(t *testing.T) (*GatewayTarget, *computetest.ScriptedModel) {
 	t.Helper()
+	return newTestScriptedGateway(t, newTestConformanceSidecar(t), HarnessCodex, nil, nil)
+}
+
+// The T2 Sidecar that hosts every gateway needed by one test. The net owns the process's test hooks.
+func newTestConformanceSidecar(t *testing.T) *sidecartest.TestSidecar {
+	t.Helper()
 	net := sidecartest.NewNet(t.Context(), nil)
 	t.Cleanup(net.Close)
 	laptop, err := net.AddSidecar("laptop", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return laptop
+}
+
+// A loopback gateway over a T2 Sidecar with a scripted local model behind the ordinary router.
+func newTestScriptedGateway(t *testing.T, laptop *sidecartest.TestSidecar, harness string, clock sidecar.Clock, configureTurn func(*TranscriptRequest, *computetest.ScriptedTurn)) (*GatewayTarget, *computetest.ScriptedModel) {
+	t.Helper()
 	model, err := computetest.NewScriptedModel(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -41,10 +53,14 @@ func newTestCodexTarget(t *testing.T) (*GatewayTarget, *computetest.ScriptedMode
 		Sidecar:        laptop.Sidecar(),
 		NetworkId:      laptop.NetworkId(),
 		Router:         router,
-		Harness:        HarnessCodex,
+		Harness:        harness,
 		StateDirectory: t.TempDir(),
+		Clock:          clock,
 		Script: func(ctx context.Context, session *TranscriptSession, request *TranscriptRequest) error {
 			if turn := ScriptedTurnOf(request.Model); turn != nil {
+				if configureTurn != nil {
+					configureTurn(request, turn)
+				}
 				return model.Script(turn)
 			}
 			return nil

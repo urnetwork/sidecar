@@ -190,6 +190,7 @@ type evsTestWorld struct {
 	beforeRead     func(read *protocol.EvsReadRequest)
 	mutatePath     func(reply *protocol.EvsReadPathReply)
 	headOverride   *protocol.EvsHeadSummary
+	headOnlyExact  bool
 	logPageCount   int
 	reads          int
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
@@ -1017,7 +1018,7 @@ func (self *evsTestWorld) pathReplyWithLock(named map[uint64]EvsTokenPath, versi
 // Serves POST .../read, GET .../log and GET .../refs.
 func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/refs") {
-		self.serveRefs(writer)
+		self.serveRefs(writer, request)
 		return
 	}
 	if other := self.otherOf(request); other != nil {
@@ -1048,7 +1049,12 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		frames := []*protocol.EvsReadFrame{{Head: self.headSummaryWithLock()}}
+		summary := self.headSummaryWithLock()
+		if self.headOnlyExact && read.GetFresh() && len(read.GetPaths()) == 0 {
+			summary = proto.Clone(summary).(*protocol.EvsHeadSummary)
+			summary.SupportsExactHead = true
+		}
+		frames := []*protocol.EvsReadFrame{{Head: summary}}
 		head := uint64(len(self.commits))
 		first := read.GetPinVersion() + 1
 		if self.window < int(head)-int(read.GetPinVersion()) {
@@ -1162,6 +1168,9 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		reply := &protocol.EvsLogReply{}
 		head := uint64(len(self.commits))
 		pageSize := uint64(16)
+		if limit, err := strconv.ParseUint(request.URL.Query().Get("limit"), 10, 64); err == nil && limit != 0 {
+			pageSize = min(pageSize, limit)
+		}
 		for version := since; version <= head && version < since+pageSize; version += 1 {
 			if version == self.omitVersion {
 				continue
@@ -1314,7 +1323,7 @@ func (self *evsTestWorld) otherOfId(refId Id) *evsTestWorld {
 
 // GET .../refs (§11.9's listing, EVS1-M6-01): every ref of the repo the world and its others hold a version of, each
 // head as a read gives it with its last push's auth pin, a ref with no version absent as a placeholder is.
-func (self *evsTestWorld) serveRefs(writer http.ResponseWriter) {
+func (self *evsTestWorld) serveRefs(writer http.ResponseWriter, request *http.Request) {
 	worlds := []*evsTestWorld{self}
 	self.stateLock.Lock()
 	for _, other := range self.others {
@@ -1330,6 +1339,28 @@ func (self *evsTestWorld) serveRefs(writer http.ResponseWriter) {
 			reply.Refs = append(reply.Refs, head)
 		}
 		world.stateLock.Unlock()
+	}
+	query := request.URL.Query()
+	if query.Has(EvsMigrationRefsAfterParameter) {
+		reply.Format = 1
+		after := query.Get(EvsMigrationRefsAfterParameter)
+		limit, _ := strconv.Atoi(query.Get("limit"))
+		slices.SortFunc(reply.Refs, func(a, b *protocol.EvsHeadSummary) int {
+			return bytes.Compare(a.GetRefId(), b.GetRefId())
+		})
+		reply.Refs = slices.DeleteFunc(reply.Refs, func(ref *protocol.EvsHeadSummary) bool {
+			return evsUrlId(Id(ref.GetRefId())) <= after
+		})
+		next := EvsMigrationRefsEnd
+		if 0 < limit && limit < len(reply.Refs) {
+			next = evsUrlId(Id(reply.Refs[limit-1].GetRefId()))
+			reply.Refs = reply.Refs[:limit]
+		}
+		reply.All = after == "" && next == EvsMigrationRefsEnd
+		for i, ref := range reply.Refs {
+			reply.Refs[i] = &protocol.EvsHeadSummary{RefId: ref.GetRefId(), Version: ref.GetVersion(), Chain: ref.GetChain()}
+		}
+		writer.Header().Set(EvsMigrationRefsNextHeader, next)
 	}
 	body, _ := proto.Marshal(reply)
 	writer.WriteHeader(http.StatusOK)

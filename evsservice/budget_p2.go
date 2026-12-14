@@ -17,23 +17,23 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Which part of a share a P2 reservation came from.
-type writeBudgetPool int
-
-const (
-	writeBudgetPoolFunded writeBudgetPool = iota + 1
-	writeBudgetPoolUncovered
-	writeBudgetPoolUnfunded
-)
+// The bytes taken from each share for one work in one interval.
+type writeBudgetP2Reservation struct {
+	rank               sidecar.WriteP2Rank
+	walletBacked       bool
+	fundedByteCount    int64
+	uncoveredByteCount int64
+	unfundedByteCount  int64
+}
 
 // One P2 work waiting.
 type writeBudgetP2Waiter struct {
 	work  *sidecar.WriteP2Work
 	seq   uint64
 	state writeBudgetWaiterState
-	// set when admitted: the pool and the interval its bytes came from
-	pool  writeBudgetPool
-	epoch uint64
+	// The shares and interval that reserved this work's bytes.
+	reservation writeBudgetP2Reservation
+	epoch       uint64
 	// closed once state leaves waiting
 	decided chan struct{}
 }

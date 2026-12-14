@@ -175,6 +175,8 @@ type testEgressWorld struct {
 	clock   *sidecartest.FakeClock
 	links   *testEgressLinks
 	network *testEgressNetwork
+	// Where to route approved non-DoH dials, when not using the fake web.
+	publicDial func(ctx context.Context, network, address string) (net.Conn, error)
 
 	stateLock sync.Mutex
 	// every dial an exit made, as exit id and address
@@ -240,6 +242,9 @@ func (self *testEgressWorld) route(exitId sidecar.Id) func(ctx context.Context, 
 		if address == net.JoinHostPort(testEgressDohAddr.String(), "443") {
 			var dialer net.Dialer
 			return dialer.DialContext(ctx, "tcp", self.doh.server.Listener.Addr().String())
+		}
+		if self.publicDial != nil {
+			return self.publicDial(ctx, network, address)
 		}
 		return self.web.DialContext(ctx, network, address)
 	}

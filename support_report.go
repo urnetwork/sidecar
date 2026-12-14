@@ -118,17 +118,15 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	}
 
 	// disclosure, grace 0
-	disclosureVersion := uint32(0)
-	if sources.Disclosures != nil {
-		if disclosure, err := sources.Disclosures.SupportDisclosure(); err == nil && disclosure != nil &&
-			0 < disclosure.Current && disclosure.Acknowledged == disclosure.Current {
-			disclosureVersion = disclosure.Current
-		}
-	}
+	disclosureVersion := supportDisclosure(sources.Disclosures).approvedVersion()
 	if disclosureVersion == 0 {
 		refusal := supportRefused(SupportRefusalDisclosureRequired)
 		refusal.DisclosureId = SupportDisclosureId
 		return nil, self.refuse(sendArgs, refusal)
+	}
+	scope, err := initialSupportScope(sources.Policy, true)
+	if err != nil {
+		return nil, self.refuse(sendArgs, supportRefused(SupportRefusalNoHost))
 	}
 
 	// the code, which the ring must hold
@@ -197,6 +195,7 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 		CreatedMillis: self.clock.Now().UnixMilli(),
 		State:         supportOutboxPending,
 		Disclosure:    disclosureVersion,
+		Scope:         scope,
 	}
 	if err := self.enqueue(item, [][]byte{nil}, nil); err != nil {
 		return nil, err

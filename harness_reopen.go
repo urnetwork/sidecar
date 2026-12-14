@@ -38,17 +38,18 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
-	AgentId      Id             `json:"agent_id"`
-	StatusCardId Id             `json:"status_card_id,omitzero"`
-	RunId        Id             `json:"run_id"`
-	Name         string         `json:"name"`
-	Model        string         `json:"model"`
-	Profile      HarnessProfile `json:"profile"`
-	Tools        []string       `json:"tools,omitempty"`
-	Budget       *HarnessBudget `json:"budget,omitempty"`
-	MaxTurnCount int            `json:"max_turn_count,omitempty"`
-	Parent       *Id            `json:"parent,omitempty"`
-	Depth        int            `json:"depth,omitempty"`
+	AgentId        Id             `json:"agent_id"`
+	BillingAgentId *Id            `json:"billing_agent_id,omitempty"`
+	StatusCardId   Id             `json:"status_card_id,omitzero"`
+	RunId          Id             `json:"run_id"`
+	Name           string         `json:"name"`
+	Model          string         `json:"model"`
+	Profile        HarnessProfile `json:"profile"`
+	Tools          []string       `json:"tools,omitempty"`
+	Budget         *HarnessBudget `json:"budget,omitempty"`
+	MaxTurnCount   int            `json:"max_turn_count,omitempty"`
+	Parent         *Id            `json:"parent,omitempty"`
+	Depth          int            `json:"depth,omitempty"`
 
 	// Slots spent before their reminder messages reach the vault.
 	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
@@ -225,7 +226,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	}
 	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
-		Depth: agent.depth}
+		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
@@ -387,7 +388,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, err
 	}
 	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
-		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit})
+		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId})
 	if err != nil {
 		return nil, err
 	}

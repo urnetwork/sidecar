@@ -22,11 +22,15 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 )
 
 // One subprocessor that reads support's entries for URnetwork (§28.10): today the triage model's provider.
@@ -58,21 +62,57 @@ func ParseSupportPolicyLine(raw []byte) (*SupportPolicyLine, error) {
 	if decoder.More() {
 		return nil, errors.New("support policy line: more than one value")
 	}
-	if !supportPolicyHostPattern.MatchString(line.Host) {
-		return nil, errors.New("support policy line: no host of DNS labels")
-	}
-	for _, subprocessor := range line.Subprocessors {
-		if subprocessor == nil || subprocessor.Name == "" || subprocessor.Purpose == "" || subprocessor.Retention == "" {
-			return nil, errors.New("support policy line: a subprocessor without its name, purpose or retention")
-		}
+	if err := line.validate(); err != nil {
+		return nil, err
 	}
 	return line, nil
+}
+
+// Validates signed and injected policy lines before their recipients can be used.
+func (self *SupportPolicyLine) validate() error {
+	if !supportPolicyHostPattern.MatchString(self.Host) {
+		return errors.New("support policy line: no host of DNS labels")
+	}
+	for _, subprocessor := range self.Subprocessors {
+		if subprocessor == nil || subprocessor.Name == "" || subprocessor.Purpose == "" || subprocessor.Retention == "" {
+			return errors.New("support policy line: a subprocessor without its name, purpose or retention")
+		}
+	}
+	return nil
+}
+
+// Identifies the destination and all named readers. Policy renewals and changes to reader ordering keep the same scope.
+func (self *SupportPolicyLine) scope() string {
+	readers := make([]SupportSubprocessor, 0, len(self.Subprocessors))
+	for _, reader := range self.Subprocessors {
+		readers = append(readers, *reader)
+	}
+	slices.SortFunc(readers, func(a, b SupportSubprocessor) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Purpose, b.Purpose), cmp.Compare(a.Retention, b.Retention))
+	})
+	encoded, _ := json.Marshal(struct {
+		Host    string
+		Readers []SupportSubprocessor
+	}{self.Host, slices.Compact(readers)})
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
 }
 
 // Where the support line comes from: the newest policy the device verified, its release's copy at least, whatever that
 // policy's not_after, since support must work when nothing else does (§28.10).
 type SupportPolicySource interface {
 	SupportLine() (*SupportPolicyLine, error)
+}
+
+// Reads the currently verified support destination and its subprocessors.
+func supportLine(source SupportPolicySource) (*SupportPolicyLine, error) {
+	if source != nil {
+		line, err := source.SupportLine()
+		if err == nil && line != nil && line.validate() == nil {
+			return line, nil
+		}
+	}
+	return nil, supportRefused(SupportRefusalNoHost)
 }
 
 // support:urnetwork's id (§2.8, §28.13).
@@ -88,6 +128,25 @@ type SupportDisclosureState struct {
 // Where the disclosure's state comes from: CTRUST's acknowledgments.
 type SupportDisclosureSource interface {
 	SupportDisclosure() (*SupportDisclosureState, error)
+}
+
+// An unreadable or missing source proves no acknowledgment.
+func supportDisclosure(source SupportDisclosureSource) SupportDisclosureState {
+	if source != nil {
+		state, err := source.SupportDisclosure()
+		if err == nil && state != nil {
+			return *state
+		}
+	}
+	return SupportDisclosureState{}
+}
+
+// The exact version the current disclosure allows the device to use.
+func (self SupportDisclosureState) approvedVersion() uint32 {
+	if self.Acknowledged == self.Current {
+		return self.Current
+	}
+	return 0
 }
 
 // FB section 5's token for this sidecar, minted as it nears its end; never handed to an agent.
