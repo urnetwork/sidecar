@@ -498,7 +498,7 @@ M2's review of this document exists to catch what format 1 cannot hold. This dra
 These checks hold, and `record_md_test.go` recomputes each figure:
 
 - A slot row of 64 bytes fits §11.6's slot object at 64 rows: 64 × 104 B is 6,656 B of its 8 KiB (section 5.2).
-- A read receipt of 64 object ids, each 16 or 32 bytes, stays under §11.12's 4 KiB with its header, nonce, keys and file overhead: under 3 KiB at worst, Padmé included.
+- A read receipt of 64 object ids, each 16 or 32 bytes, stays under the 8 KiB evs holds a receipt to (`evs_read_receipt_bytes`, 4 KiB in §11.12 before owner decision 821's double signatures) with its header, nonce, keys and file overhead: 6,400 B at worst, Padmé included.
 - Streams take creates only, so nothing here needs a rewrite: re-slotting touches no signed byte (§16.8).
 - A stream's three-level path stays inside §11.7's directory bound for about 15 billion entries, where 400 days at section 13.2's Team limit keeps about 114 million (section 5.2).
 - `BASE` keeps every push statement (§11.8's Refs table), so a checkpoint batch's stream versions stay checkable after expiry (section 10).
