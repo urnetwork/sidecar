@@ -204,7 +204,7 @@ func TestConfigLocalStoreMovedKeepsSignedActAcrossOSReopen(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := bridge.VerifySigned(&wrapper, bridge.SignedPurposeAcl, bridge.SignedType_SIGNED_OWNER_CONFIRM,
-			bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+			bridge.SignedKeyAlgDouble, identity.IdentityPublicKey); err != nil {
 			t.Fatalf("queued statement does not carry the device signature: %v", err)
 		}
 	}
