@@ -383,6 +383,20 @@ func TestEvsPlanningRetriesKeepTheReadRefusalLimits(t *testing.T) {
 	}
 }
 
+// Waits for one value, failing the test after testScaled's 30 s. testAwait's file stays off the http leg, which
+// builds this one.
+func evsHttpTestAwait[T any](t *testing.T, values <-chan T, what string) T {
+	t.Helper()
+	select {
+	case value := <-values:
+		return value
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatalf("no %s", what)
+		var zero T
+		return zero
+	}
+}
+
 type evsTestRetryClock struct {
 	Clock
 	waits chan chan time.Time
@@ -410,12 +424,12 @@ func TestEvsWritePlanningRetryStopsOnCancellation(t *testing.T) {
 		written <- err
 	}()
 	for range httpClient.settings.ReadRetryCount {
-		wait := testAwait(t, clock.waits, "planning read retry")
+		wait := evsHttpTestAwait(t, clock.waits, "planning read retry")
 		wait <- clock.Now()
 	}
-	testAwait(t, clock.waits, "planning read retry beyond the standalone read limit")
+	evsHttpTestAwait(t, clock.waits, "planning read retry beyond the standalone read limit")
 	cancel()
-	err := testAwait(t, written, "the write's cancellation")
+	err := evsHttpTestAwait(t, written, "the write's cancellation")
 	if reads, pushes := len(lb.requestsOf("read")), len(lb.requestsOf("push")); !errors.Is(err, context.Canceled) || reads != httpClient.settings.ReadRetryCount+1 || pushes != 0 {
 		t.Fatalf("canceled write made %d reads and %d pushes and answered %v", reads, pushes, err)
 	}

@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !js
 
 // The segment cap follows real read order and protects both pending and pinned
 // data. The test reopens the same disk without restoring eviction authority.
