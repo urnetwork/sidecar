@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -194,6 +195,9 @@ func TestServiceTlsLeavesOtherHostsAlone(t *testing.T) {
 
 // The refusal reaches an HTTP caller of a service transport as UNAVAILABLE, the server's own alert included.
 func TestServiceHttpTransportReportsUnavailable(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("a Worker's transport is the browser's fetch, whose TLS is the browser's: the native legs see the refusal")
+	}
 	chain := newServiceTlsTestChain(t, serviceTlsTestRsaKey(t, 2048), serviceTlsTestRsaKey(t, 2048))
 	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
 		Certificates:     []tls.Certificate{chain.leaf},
