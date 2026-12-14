@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -54,12 +55,14 @@ func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId
 			return
 		}
 		catalog.revision = log.searchRevision
-		catalog.complete = programScheduleChainsComplete(log, record.writer.sidecarId, journal)
+		writer := record.writer.sidecarId
+		disputed := programScheduleDisputed(log, writer, journal)
+		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, writer, journal)
 		for _, entry := range log.ordered {
 			if entry.Kind() != RecordKindProgramSchedule {
 				continue
 			}
-			if entry.State == RecordEntryForked || entry.State == RecordEntryLost {
+			if entry.State == RecordEntryForked || entry.State == RecordEntryLost || disputed[entry.Leaf] {
 				catalog.complete = false
 				continue
 			}
@@ -75,7 +78,7 @@ func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId
 			catalog.versions = append(catalog.versions, version)
 		}
 		for _, version := range pending {
-			if log.leafEntries[version.leaf] == nil {
+			if !disputed[version.leaf] && log.leafEntries[version.leaf] == nil {
 				if log.erasedEntryIds[version.entryId] {
 					version.body = nil
 				}
@@ -84,6 +87,32 @@ func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId
 		}
 	})
 	return catalog, err
+}
+
+// Recovery can use a signed journal header despite an incomplete read. A known
+// contradiction is different. Exclude the conflicting link and the journal suffix
+// that depends on it, even when the first conflicting entry is of another kind.
+func programScheduleDisputed(log *recordReadLog, writer Id, journal *programJournal) map[[sha256.Size]byte]bool {
+	disputed := map[[sha256.Size]byte]bool{}
+	chain := log.writerChains[writer]
+	var pin RecordChainHead
+	if log.pins != nil {
+		pin = log.pins.writerHeads[writer]
+	}
+	for _, link := range journal.entries {
+		seq, leaf := link.head.Seq, link.head.Leaf
+		conflict := pin.Seq == seq && pin.Leaf != leaf || pin.Seq == seq-1 && pin.Leaf != link.previous
+		if chain != nil {
+			at, seen := chain.seqLeafs[seq]
+			before, held := chain.seqLeafs[seq-1]
+			conflict = conflict || seen && at != leaf || held && before != link.previous ||
+				chain.forkedLeafs[leaf] || chain.forkedLeafs[link.previous]
+		}
+		if conflict || len(disputed) != 0 {
+			disputed[leaf] = true
+		}
+	}
+	return disputed
 }
 
 // A missing link, even of another kind, might conceal a newer schedule. A pin by itself

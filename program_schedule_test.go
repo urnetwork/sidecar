@@ -263,3 +263,55 @@ func TestProgramScheduleErasedVersionHoldsPublication(t *testing.T) {
 		t.Fatalf("new use after erasure: %+v, %v", next, err)
 	}
 }
+
+// The same writer's verified stream contradicts its pending schedule or an earlier
+// journal link. A signed header on that branch cannot recover a completed use.
+func TestProgramScheduleRecoveryHoldsOnJournalFork(t *testing.T) {
+	ctx := t.Context()
+	for _, notes := range []int{0, 2} {
+		world := newTestStandingWorld(t)
+		world.settings.LandTimeout = 0
+		world.open()
+		review := world.review(world.request())
+		for range notes {
+			testRecordAppend(t, world.record, testRecordNote(nil, "Before the pending schedule."))
+		}
+		filed := world.approve(review)
+		chain := sidecar.NewRecordChainStore(world.device.store, world.device.sidecarId)
+		head, err := chain.Head(world.records.vaultId)
+		if err != nil || head.Seq != world.ref.Seq+uint64(notes)+1 {
+			t.Fatalf("the pending schedule's journal position: %+v, %v", head, err)
+		}
+		spend := world.gate.spend(ctx, review.Action.Bytes)
+		lookup := func() *sidecar.SidecarOutcome {
+			outcome, err := world.standing.Lookup(spend, review.Action.Bytes, world.gate.effectKey)
+			if err != nil || outcome == nil {
+				t.Fatalf("recover a pending use: %+v, %v", outcome, err)
+			}
+			return outcome
+		}
+		if recovered := lookup(); recovered.State != sidecar.ApprovalOutcomeDone || !bytes.Equal(recovered.EffectRef, filed.ScheduleEntryId[:]) {
+			t.Fatalf("lost the undisputed journaled schedule: %+v", recovered)
+		}
+		hand := world.device.handChain()
+		if _, err := hand.env.Chain.Adopt(world.records.vaultId, sidecar.RecordChainHead{Seq: world.ref.Seq, Leaf: world.ref.Leaf}); err != nil {
+			t.Fatal(err)
+		}
+		other := hand.seal("The confirmed note on the other branch.")
+		defer other.Clear()
+		world.device.pushHand([]uint64{2}, []*sidecar.RecordSealedEntry{other}, nil)
+		if outcome := lookup(); outcome.State != sidecar.ApprovalOutcomeUncertain || len(outcome.EffectRef) != 0 {
+			t.Fatalf("recovered the disputed schedule after %d preceding notes: %+v", notes, outcome)
+		}
+		if entry, ok := world.record.Reader().Entry(world.records.vaultId, other.EntryId); !ok ||
+			entry.State != sidecar.RecordEntryLive || entry.Leaf != other.Leaf {
+			t.Fatal("the competing note did not verify")
+		}
+		if again, err := world.standing.File(ctx, review); again != nil || !errors.Is(err, sidecar.ErrProgramStandingHistoryUnproved) {
+			t.Fatalf("retried a disputed approval: %+v, %v", again, err)
+		}
+		if after, err := sidecar.NewRecordChainStore(world.device.store, world.device.sidecarId).Head(world.records.vaultId); err != nil || after != head {
+			t.Fatalf("changed a disputed journal: %+v, %v", after, err)
+		}
+	}
+}
