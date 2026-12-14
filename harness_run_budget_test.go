@@ -332,3 +332,42 @@ func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 		t.Fatalf("a run with no run cap stopped %q: %s", stop, message)
 	}
 }
+
+// The turn meter's run budget left is the ledger's room for the run, which its launched child's spending narrows,
+// not the cap less the run's own charges alone.
+func TestHarnessRunBudgetMeterShowsLedgerRoom(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	tools := harnessAgentTestSpecs()
+	tools["read"] = harnessLoopTool("read", "", HarnessToolTierRead, func(context.Context, []byte) (*HarnessToolResult, error) {
+		return &HarnessToolResult{Text: "data", Trust: HarnessToolTrusted}, nil
+	})
+	world := newHarnessTestWorld(t, router, tools, nil)
+	capNanoUsd := 3 * harnessRunBudgetTestWorstCase
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: capNanoUsd}}).(*harnessAgent)
+	router.script(harnessRunBudgetTextCall("done", harnessRunBudgetTestCharge))
+	child, err := world.harness.Launch(context.Background(), parent.Id(), &HarnessLaunchSpec{Name: "helper",
+		Model: harnessTestModel, Instructions: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ownCharge := harnessRunBudgetTestCharge / 2
+	call := harnessToolsCall([3]string{"read", "read", `{}`})
+	call.events[len(call.events)-2].Usage.ChargeNanoUsd = ownCharge
+	router.script(call, harnessRunBudgetTextCall("read it", 0))
+	log := harnessCollect(t, parent)
+	harnessPromptIdle(t, parent, "read")
+	var meter *HarnessTurnMeter
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		if current := event.TurnMeter(); current != nil {
+			meter = current
+		}
+	}
+	want := capNanoUsd - harnessRunBudgetTestCharge - ownCharge
+	if meter == nil || meter.RunNanoUsd != ownCharge || meter.BudgetLeft == nil || meter.BudgetLeft.Period != "run" ||
+		meter.BudgetLeft.NanoUsd != want {
+		t.Fatalf("the meter after the child spent: %+v, want %d left", meter, want)
+	}
+}

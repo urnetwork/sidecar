@@ -66,6 +66,22 @@ func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 	return chain
 }
 
+// What the device's ledger has left of the run's own budget, read only: its cap less what the run and the runs it
+// launched spent and hold; false where the run has no run cap or no ledger reads. An ancestor's room is another
+// run's, which this run's meter never states.
+func (self *harnessAgent) observedRunBudgetRoom() (uint64, bool) {
+	if self.spec == nil || self.spec.Budget == nil || self.spec.Budget.RunNanoUsd == 0 || self.run == nil ||
+		self.harness.runBudgets == nil {
+		return 0, false
+	}
+	ledger, err := self.harness.runBudgets.Ledger()
+	if err != nil || ledger == nil {
+		return 0, false
+	}
+	return ledger.Room(&ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: self.run.Id(), Period: ComputeBudgetPeriodRun,
+		CapNanoUsd: self.spec.Budget.RunNanoUsd, DeviceCounts: true}), true
+}
+
 // Whether a call on entry spends the compute balance, and so a run's budget: a TEE or direct model's.
 func harnessRunBudgetBinds(entry *InferCatalogEntry) bool {
 	return entry != nil && (entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect)
