@@ -1123,10 +1123,15 @@ func (self *agentsTurnHook) noteWork(agent *harnessAgent) {
 	self.noteStatus(agent, member.Busy, member.Activity, nil, true)
 }
 
-// Native states follow observed work even when a turn is queued or waiting.
+// Native states follow observed work even when a turn is queued or waiting. An idle agent reads "idle", as every other
+// writer's idle note does.
 func (self *agentsTurnHook) noteMeasured(agent *harnessAgent, summary *AgentSummary) {
 	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	self.noteStatus(agent, member.Busy, member.Activity, summary, false)
+	activity := member.Activity
+	if member.Busy == AgentStateIdle && activity == "" {
+		activity = "idle"
+	}
+	self.noteStatus(agent, member.Busy, activity, summary, false)
 }
 
 // Routes native work only to its actual network's writer.
