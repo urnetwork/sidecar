@@ -44,17 +44,17 @@ func directoryCostTestExpect(t *testing.T, what string, got *DirectoryCost, want
 	}
 }
 
-// By hand, with a statement at 800 bytes and a listed ref at 64. Two writers; the reader syncs after the first two
-// versions and again after a third and a notice.
+// By hand, with a statement at 4,110 bytes (owner decision 821) and a listed ref at 64. Two writers; the reader syncs
+// after the first two versions and again after a third and a notice.
 //
 //	first   cards: 1 request, 1 path read, nothing after the pin
 //	        listing: every ref, the two streams: 1 request, 1 path read, 128 bytes
-//	        streams: both in one request, 2 path reads, 2 x (800 + 1,500) bytes
-//	        = 3 requests, 4 path reads, 4,728 bytes
-//	later   cards: 1 request, 1 + 1 path reads, 800 + 256 bytes
+//	        streams: both in one request, 2 path reads, 2 x (4,110 + 1,500) bytes
+//	        = 3 requests, 4 path reads, 11,348 bytes
+//	later   cards: 1 request, 1 + 1 path reads, 4,110 + 256 bytes
 //	        listing: the refs that moved, one stream and the cards ref: 1 request, 1 path read, 128 bytes
-//	        streams: 1 request, 1 path read, 800 + 1,000 bytes
-//	        = 3 requests, 4 path reads, 2,984 bytes
+//	        streams: 1 request, 1 path read, 4,110 + 1,000 bytes
+//	        = 3 requests, 4 path reads, 9,604 bytes
 func TestDirectoryCostOracleCountsAFirstAndALaterSync(t *testing.T) {
 	writerA := sidecar.NewId()
 	writerB := sidecar.NewId()
@@ -71,25 +71,25 @@ func TestDirectoryCostOracleCountsAFirstAndALaterSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "the first sync", directoryCostTestOnlyDay(t, first), directoryCostTestCost(3, 4, 4728))
+	directoryCostTestExpect(t, "the first sync", directoryCostTestOnlyDay(t, first), directoryCostTestCost(3, 4, 11348))
 
 	both, err := oracle.Expected(&DirectoryCostSchedule{Events: events, Readers: []*DirectoryCostReader{{SidecarId: readerId, SyncMillis: []int64{2500, 5000}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "both syncs", directoryCostTestOnlyDay(t, both), directoryCostTestCost(6, 8, 7712))
+	directoryCostTestExpect(t, "both syncs", directoryCostTestOnlyDay(t, both), directoryCostTestCost(6, 8, 11348+9604))
 
 	// an event at a sync's own time is seen by that sync
 	atOnce, err := oracle.Expected(&DirectoryCostSchedule{Events: events, Readers: []*DirectoryCostReader{{SidecarId: readerId, SyncMillis: []int64{2000}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "a sync at an event's time", directoryCostTestOnlyDay(t, atOnce), directoryCostTestCost(3, 4, 4728))
+	directoryCostTestExpect(t, "a sync at an event's time", directoryCostTestOnlyDay(t, atOnce), directoryCostTestCost(3, 4, 11348))
 }
 
 // 130 writers with one version of 100 bytes each, read cold: the cards ref and the listing are a request each, and
 // the streams go 64, 64 and 2 to a request. 5 requests; 1 + 1 + 130 path reads; 130 x 64 listed bytes and
-// 130 x 900 read.
+// 130 x 4,210 read.
 func TestDirectoryCostOracleReadsStreamsSixtyFourToARequest(t *testing.T) {
 	events := []*DirectoryCostEvent{}
 	for i := range 130 {
@@ -99,11 +99,11 @@ func TestDirectoryCostOracleReadsStreamsSixtyFourToARequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "130 streams", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(5, 132, 130*64+130*900))
+	directoryCostTestExpect(t, "130 streams", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(5, 132, 130*64+130*4210))
 }
 
 // One writer with 150 versions of 10 bytes, read cold: the stream answers 64 versions and more twice, so it is asked
-// three times. 1 + 1 + 3 requests; 1 + 1 + 150 path reads; 64 listed bytes and 150 x 810 read.
+// three times. 1 + 1 + 3 requests; 1 + 1 + 150 path reads; 64 listed bytes and 150 x 4,120 read.
 func TestDirectoryCostOracleAsksAgainForAStreamPastAFrame(t *testing.T) {
 	writerId := sidecar.NewId()
 	events := []*DirectoryCostEvent{}
@@ -114,7 +114,7 @@ func TestDirectoryCostOracleAsksAgainForAStreamPastAFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "150 versions of one stream", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(5, 152, 64+150*810))
+	directoryCostTestExpect(t, "150 versions of one stream", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(5, 152, 64+150*4120))
 }
 
 // The same stream with a window of 100 versions and log pages of 40: the read answers behind, and the reader pages
@@ -132,11 +132,11 @@ func TestDirectoryCostOraclePagesAStreamBehindItsWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "a stream behind its window", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(7, 156, 64+150*810))
+	directoryCostTestExpect(t, "a stream behind its window", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(7, 156, 64+150*4120))
 }
 
 // One version on day 0, then two syncs on day 1 with nothing new: the day's first lists every ref, 64 bytes for the
-// one stream, and the second lists only what moved, nothing. Day 0 is 3 requests, 3 path reads and 64 + 800 + 500
+// one stream, and the second lists only what moved, nothing. Day 0 is 3 requests, 3 path reads and 64 + 4,110 + 500
 // bytes; day 1 is 4 requests, 4 path reads and 64 bytes.
 func TestDirectoryCostOracleListsEveryRefAtADaysFirstSync(t *testing.T) {
 	dayMillis := (24 * time.Hour).Milliseconds()
@@ -151,7 +151,7 @@ func TestDirectoryCostOracleListsEveryRefAtADaysFirstSync(t *testing.T) {
 	if len(costs.ReaderDays) != 2 {
 		t.Fatalf("%d reader-days, not two", len(costs.ReaderDays))
 	}
-	directoryCostTestExpect(t, "day 0", costs.ReaderDays[DirectoryCostDay{SidecarId: readerId, Day: 0}], directoryCostTestCost(3, 3, 1364))
+	directoryCostTestExpect(t, "day 0", costs.ReaderDays[DirectoryCostDay{SidecarId: readerId, Day: 0}], directoryCostTestCost(3, 3, 64+4110+500))
 	directoryCostTestExpect(t, "day 1", costs.ReaderDays[DirectoryCostDay{SidecarId: readerId, Day: 1}], directoryCostTestCost(4, 4, 64))
 	// a team-day sums its readers
 	team := costs.TeamDays(nil)
@@ -159,7 +159,7 @@ func TestDirectoryCostOracleListsEveryRefAtADaysFirstSync(t *testing.T) {
 }
 
 // An ERASE of 100 bytes and a notice's removal, read cold: the cards ref's one statement (1 request, 2 path reads,
-// 800 bytes), the listing of the cards ref and the erasure ref (1, 1, 128), and the erasure ref (1, 1 + 1, 900).
+// 4,110 bytes), the listing of the cards ref and the erasure ref (1, 1, 128), and the erasure ref (1, 1 + 1, 4,210).
 func TestDirectoryCostOracleReadsTheErasureRefWhenItMoved(t *testing.T) {
 	readerId := sidecar.NewId()
 	events := []*DirectoryCostEvent{
@@ -171,18 +171,18 @@ func TestDirectoryCostOracleReadsTheErasureRefWhenItMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "an ERASE and a removal", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(3, 5, 1828))
+	directoryCostTestExpect(t, "an ERASE and a removal", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(3, 5, 4110+128+4210))
 
 	// a later sync with neither moved reads the erasure ref no more: the cards ref and an empty listing
 	costs, err = oracle.Expected(&DirectoryCostSchedule{Events: events, Readers: []*DirectoryCostReader{{SidecarId: readerId, SyncMillis: []int64{2000, 3000}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "with an idle sync after", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(5, 7, 1828))
+	directoryCostTestExpect(t, "with an idle sync after", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(5, 7, 4110+128+4210))
 }
 
 // Five notices of 256 bytes with the cards ref read two statements to a request: three requests for the cards ref,
-// 3 + 5 path reads and 5 x 1,056 bytes, and the listing of the one ref.
+// 3 + 5 path reads and 5 x 4,366 bytes, and the listing of the one ref.
 func TestDirectoryCostOraclePagesTheCardsRef(t *testing.T) {
 	settings := DefaultDirectoryCostOracleSettings()
 	settings.CardsPageCount = 2
@@ -194,7 +194,7 @@ func TestDirectoryCostOraclePagesTheCardsRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	directoryCostTestExpect(t, "five notices", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(4, 9, 5*1056+64))
+	directoryCostTestExpect(t, "five notices", directoryCostTestOnlyDay(t, costs), directoryCostTestCost(4, 9, 5*4366+64))
 }
 
 func TestDirectoryCostOracleRefusesAScheduleItCannotWalk(t *testing.T) {

@@ -31,17 +31,18 @@ func directoryCostTestCardDays(t *testing.T, settings *DirectoryCostOracleSettin
 	return days
 }
 
-// By hand, with a statement at 800 bytes, a listed ref at 64 and a card stored at 2,048. One card written at 1 s,
-// renewed at 2 s and changed at 3 s, a second card written at 4 s, and a reader that syncs once an hour on:
+// By hand, with a statement at 4,110 bytes (owner decision 821), a listed ref at 64 and a card stored at 2,048. One
+// card written at 1 s, renewed at 2 s and changed at 3 s, a second card written at 4 s, and a reader that syncs once
+// an hour on:
 //
-//	cards    one page of 4 statements: 1 request, 1 + 4 path reads, 4 x 800 bytes
+//	cards    one page of 4 statements: 1 request, 1 + 4 path reads, 4 x 4,110 bytes
 //	fetched  each card's newest version alone, the two earlier versions of the first purged a minute after its
 //	         newest landed: 2 cards in one read, 1 request, 2 path reads, 2 x 2,048 bytes
 //	listing  the cards ref: 1 request, 1 path read, 64 bytes
-//	= 3 requests, 8 path reads, 7,360 bytes
+//	= 3 requests, 8 path reads, 20,600 bytes
 //
 // A reader that syncs 30 s after the last of them is still carried the replaced versions, the purge not yet run: 4
-// cards fetched, 10 path reads and 11,456 bytes.
+// cards fetched, 10 path reads and 24,696 bytes.
 func TestDirectoryCostOracleFetchesEachChangedCardsNewestVersion(t *testing.T) {
 	first, second := "d/aa/first", "d/bb/second"
 	events := []*DirectoryCostEvent{
@@ -52,13 +53,13 @@ func TestDirectoryCostOracleFetchesEachChangedCardsNewestVersion(t *testing.T) {
 	}
 	hour := time.Hour.Milliseconds()
 	days := directoryCostTestCardDays(t, nil, events, hour)
-	directoryCostTestExpect(t, "an hour on", days[0], directoryCostTestCost(3, 8, 4*800+2*2048+64))
+	directoryCostTestExpect(t, "an hour on", days[0], directoryCostTestCost(3, 8, 4*4110+2*2048+64))
 	days = directoryCostTestCardDays(t, nil, events, 34_000)
-	directoryCostTestExpect(t, "30 s on", days[0], directoryCostTestCost(3, 10, 4*800+4*2048+64))
+	directoryCostTestExpect(t, "30 s on", days[0], directoryCostTestCost(3, 10, 4*4110+4*2048+64))
 
 	// a reader that synced between the writes fetched what was newest then, and the newest again
 	days = directoryCostTestCardDays(t, nil, events, 1500, hour)
-	directoryCostTestExpect(t, "two syncs", days[0], directoryCostTestCost(3+3, (1+1+1+1)+(1+3+2+1), (800+2048+64)+(3*800+2*2048+64)))
+	directoryCostTestExpect(t, "two syncs", days[0], directoryCostTestCost(3+3, (1+1+1+1)+(1+3+2+1), (4110+2048+64)+(3*4110+2*2048+64)))
 }
 
 // 130 cards changed since a reader's sync, read 64 to a request: 1 request for the statements, 3 for the cards, 1
@@ -71,11 +72,11 @@ func TestDirectoryCostOracleReadsCardsSixtyFourToARequest(t *testing.T) {
 	}
 	hour := time.Hour.Milliseconds()
 	days := directoryCostTestCardDays(t, nil, events, hour)
-	directoryCostTestExpect(t, "130 cards", days[0], directoryCostTestCost(1+3+1, 1+130+130+1, 130*(800+2048)+64))
+	directoryCostTestExpect(t, "130 cards", days[0], directoryCostTestCost(1+3+1, 1+130+130+1, 130*(4110+2048)+64))
 	paged := DefaultDirectoryCostOracleSettings()
 	paged.CardsPageCount = 100
 	days = directoryCostTestCardDays(t, paged, events, hour)
-	directoryCostTestExpect(t, "130 cards in two pages", days[0], directoryCostTestCost(2+2+1+1, 2+130+130+1, 130*(800+2048)+64))
+	directoryCostTestExpect(t, "130 cards in two pages", days[0], directoryCostTestCost(2+2+1+1, 2+130+130+1, 130*(4110+2048)+64))
 }
 
 // A removed card carries its statement alone and purges what it replaced; a notice in M10's form rides its statement
@@ -90,7 +91,7 @@ func TestDirectoryCostOracleCardRemovalsAndVersionlessNotices(t *testing.T) {
 	}
 	days := directoryCostTestCardDays(t, nil, events, time.Hour.Milliseconds())
 	// 4 statements and the one notice version that stands: no card is fetched
-	directoryCostTestExpect(t, "a removal and a rewritten notice", days[0], directoryCostTestCost(2, 1+4+1, 4*800+256+64))
+	directoryCostTestExpect(t, "a removal and a rewritten notice", days[0], directoryCostTestCost(2, 1+4+1, 4*4110+256+64))
 	oracle := NewDirectoryCostOracle(nil)
 	for _, bad := range []*DirectoryCostEvent{
 		{TimeMillis: 1, Kind: DirectoryCostEventCard, ByteCount: 2048},
