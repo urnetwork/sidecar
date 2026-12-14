@@ -1,6 +1,6 @@
 module github.com/urnetwork/sidecar
 
-go 1.27.4
+go 1.27.5
 
 tool google.golang.org/protobuf/cmd/protoc-gen-go
 
