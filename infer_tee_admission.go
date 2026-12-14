@@ -150,7 +150,7 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier
 		Log:        sharedVerifier.log,
 	})
 	if err != nil {
-		return nil, newInferError(InferErrorTeeUnverified, "the device could not initialize admission-scoped TEE verification")
+		return nil, inferTeeRefuse(SupportLogTeeRefusalVerifier, newInferError(InferErrorTeeUnverified, "the device could not initialize admission-scoped TEE verification"))
 	}
 	if err := scope.checkPolicy(verifier); err != nil {
 		return nil, err
@@ -234,11 +234,24 @@ func (self *inferTeeSelection) covered(now time.Time) bool {
 
 // Consumes the admission before checking an attempt. Only prepared records
 // with independent model evidence can supply the key used for this invoke.
+// The device's own nonce is the only authority, and prepare gave no lifetime of
+// its nonces: the path takes prepare's whole answer through takePrepared.
 func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []inferTeePreparedInstance, method string, endpoint ComputePolicyTeeEndpoint, envelope string) (*inferTeeVerifiedInvocation, error) {
-	return self.takeScopedInvocation(ctx, prepared, method, endpoint, envelope, nil)
+	return self.takeScopedInvocation(ctx, prepared, time.Time{}, method, endpoint, envelope, nil)
 }
 
-func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepared []inferTeePreparedInstance, method string, endpoint ComputePolicyTeeEndpoint, envelope string, beacon *inferTeeBeaconPrepare) (*inferTeeVerifiedInvocation, error) {
+// Spends the admission without taking it, so nothing can take it after a
+// refusal of prepare's answer.
+func (self *inferTeeAdmission) spend() {
+	if self != nil && self.state != nil {
+		self.state.Swap(nil)
+	}
+}
+
+// One take of the admission: under the device's own nonce alone where beacon is
+// nil, and under both authorities where it is not (infer_tee_admission_beacon.go).
+// A non-zero noncesExpire bounds the handoff with prepare's nonce lifetime.
+func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepared []inferTeePreparedInstance, noncesExpire time.Time, method string, endpoint ComputePolicyTeeEndpoint, envelope string, beacon *inferTeeBeaconPrepare) (*inferTeeVerifiedInvocation, error) {
 	if self == nil || self.state == nil || self.scope == nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the invoke has no device TEE admission"))
 	}
@@ -259,6 +272,9 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	if !state.verifier.clock.Now().Before(state.evidenceExpires) {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired"))
 	}
+	if !noncesExpire.IsZero() && !state.verifier.clock.Now().Before(noncesExpire) {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "prepare's one-use nonces expired before the device verified them"))
+	}
 	listed := state.evidence.InstanceIds()
 	// A failed evidence fetch leaves the instance in the provider's list and
 	// cannot shrink the independent coverage denominator.
@@ -271,7 +287,7 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	var beacons *inferTeeBeaconEvidenceSet
 	if beacon != nil {
 		if scope.binding != AttestSchemeChutesE2e {
-			return nil, newInferError(InferErrorTeeUnverified, "the signed TEE binding does not accept beacon evidence")
+			return nil, inferTeeRefuse(SupportLogTeeRefusalPrepare, newInferError(InferErrorTeeUnverified, "the signed TEE binding does not accept beacon evidence"))
 		}
 		beacons, err = beacon.evidenceSet(state.verifier.settings)
 		if err != nil {
@@ -282,6 +298,9 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	passing := make([]inferTeeVerifiedCandidate, 0, len(candidates))
 	provider := scope.policy.Provider(scope.provider)
 	scopeExpires := attestEarlier(state.evidenceExpires, time.UnixMilli(scope.policy.NotAfterMs))
+	if !noncesExpire.IsZero() {
+		scopeExpires = attestEarlier(scopeExpires, noncesExpire)
+	}
 	var failedChecks []string
 	addFailedChecks := func(checks ...string) {
 		for _, check := range checks {
@@ -404,7 +423,7 @@ func (self *inferTeeScope) matchesPass(pass *AttestPass, candidate inferTeePrepa
 		pass.KeySha256 == key && bytes.Equal(result.GetKeySha256(), key[:])
 }
 
-// Drops candidates at the first expiry of their evidence, profile, pass, policy or beacon round.
+// Drops candidates at the first expiry of their evidence, profile, pass, policy, beacon round or prepare's nonces.
 func inferTeeCurrentCandidates(candidates []inferTeeVerifiedCandidate, now time.Time) []inferTeeVerifiedCandidate {
 	return slices.DeleteFunc(candidates, func(candidate inferTeeVerifiedCandidate) bool {
 		return !now.Before(candidate.expires)
