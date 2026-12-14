@@ -191,7 +191,7 @@ type EvsClient struct {
 	localTier any
 	// each repo's sealed mirror, one per repo so its puts serialize (evs_mirror_layout.go)
 	repoIdMirrors      map[Id]*EvsMirrorStore
-	mirrorSegmentCache *EvsMirrorSegmentCache
+	mirrorSegmentCache *evsClientSegmentCache
 	// format 2's reader, nil until a composition installs it (EnableFormat2Reader, evs_verify_format2.go), and each
 	// repo's ur/index and ur/lfs ref ids, derived once
 	format2Reads       evsFormat2Reader
