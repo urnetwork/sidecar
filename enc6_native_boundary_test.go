@@ -72,7 +72,7 @@ func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDisk(t *t
 				EnclaveId: enclaveId, Incarnation: 2, ShapeId: cloud + "-snp", ImageVersion: "synthetic-replacement",
 			}
 			wantVM := &computeservice.ComputeVm{VmId: cloud + "-replacement", State: computeservice.ComputeVmRunning}
-			fake := computetest.NewFakeEnclaveProvider(computetest.FakeEnclaveProviderArgs{
+			fake := computetest.NewFakeScriptedEnclaveProvider(computetest.FakeScriptedEnclaveProviderArgs{
 				Scripts: []computetest.FakeEnclaveVmScript{{
 					Match: computetest.FakeEnclaveVmMatch{
 						EnclaveId: enclaveId, Incarnation: spec.Incarnation, ShapeId: spec.ShapeId, ImageVersion: spec.ImageVersion,

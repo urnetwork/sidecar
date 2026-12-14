@@ -2,6 +2,10 @@
 
 The split runner paused track development at **91 of 110 tracks landed locally, with 19 pending**. The main runner owns the remaining work. [HANDOFF11.md](HANDOFF11.md) describes the workflow but its December 10 counts and pins are historical. [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md) records the implementation assumptions.
 
+## Integration status
+
+The accepted split tip was merged into `origin/sidecar` in merge commit `2a10f74de82c649962738851af5c10ec015a2e83`. Its parents are the upstream handoff commit `a72c3a86` and the accepted split tip `e0c2a5a8`. Use the latest `origin/sidecar` to continue the 19 pending tracks. The earlier integration instructions and conflict list below record how the completed merge was prepared. The shared-host integration worktree now contains the merged line.
+
 ## Integration target and source
 
 - GitHub target is `urnetwork/sidecar:sidecar`. Upstream was `b25637b8bbb55ef2a5a09d7cb3324f6e3f7e3895` when the merge was previewed.
