@@ -6,6 +6,8 @@ The split runner paused track development at **91 of 110 tracks landed locally, 
 
 The accepted split tip was merged into `origin/sidecar` in merge commit `2a10f74de82c649962738851af5c10ec015a2e83`. Its parents are the upstream handoff commit `a72c3a86` and the accepted split tip `e0c2a5a8`. Use the latest `origin/sidecar` to continue the 19 pending tracks. The earlier integration instructions and conflict list below record how the completed merge was prepared. The shared-host integration worktree now contains the merged line.
 
+Post-merge checks passed for the focused root suites in plain and `sidecar_testhooks` builds, the CLI smoke tests over an isolated Unix socket, the protocol and WebAssembly signature tests, and the separated synthetic enclave fixtures. The tagged CLI end-to-end tests compiled. Full end-to-end execution and quiet performance qualification remain open. Local receipts are under `/mnt/data/urnetwork/split1/merge-handoff/`.
+
 ## Integration target and source
 
 - GitHub target is `urnetwork/sidecar:sidecar`. Upstream was `b25637b8bbb55ef2a5a09d7cb3324f6e3f7e3895` when the merge was previewed.

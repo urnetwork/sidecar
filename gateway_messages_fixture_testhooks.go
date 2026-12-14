@@ -90,8 +90,8 @@ func (self gatewayMessagesFixtureFront) responseIdPrefix() string {
 func (self gatewayMessagesFixtureFront) keepaliveFrame() []byte { return gatewayMessagesFixturePing }
 
 // The hosted-search decision has already been made before entering the shared inference path.
-func (self gatewayMessagesFixtureFront) filter(*GatewayHostedSearch, string, []byte) ([]byte, error) {
-	return self.filtered, nil
+func (self gatewayMessagesFixtureFront) filter(*GatewayHostedSearch, string, []byte) ([]byte, *GatewayHostedSearchAnswer, error) {
+	return self.filtered, nil, nil
 }
 
 // Drops the fixture's synthetic Claude attribution header from the routed system prompt.
