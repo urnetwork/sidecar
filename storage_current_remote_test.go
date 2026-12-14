@@ -228,8 +228,7 @@ func (self *storageCurrentRemoteTestHolder) drainServed() {
 // timer, which nothing else fires here.
 func (self *storageCurrentRemoteTestHolder) awaitServed(t *testing.T, clock *evsSubscribeLoopClock, route string) {
 	t.Helper()
-	timeout := time.NewTimer(testSocketAwaitTimeout)
-	defer timeout.Stop()
+	deadline := time.After(testSocketAwaitTimeout)
 	for {
 		select {
 		case served := <-self.served:
@@ -237,7 +236,7 @@ func (self *storageCurrentRemoteTestHolder) awaitServed(t *testing.T, clock *evs
 				return
 			}
 		case clock.fire <- clock.Now():
-		case <-timeout.C:
+		case <-deadline:
 			t.Fatalf("the holder never served %s", route)
 		}
 	}
@@ -703,10 +702,6 @@ func TestStorageCurrentRemoteFirstUseAnchorKeepsItsEnrollment(t *testing.T) {
 // Checks the paid hosted destination's Genesis before following its log or writing a base.
 func TestStorageCurrentRemoteFollowerProbesHostedGenesisBeforeRebinding(t *testing.T) {
 	for _, matched := range []bool{true, false} {
-		name := "matching log"
-		if !matched {
-			name = "different log"
-		}
 		func(t *testing.T) {
 			signedGenesis := []byte("synthetic Signed Genesis")
 			genesis := bridge.GenesisChain(signedGenesis)

@@ -518,7 +518,7 @@ func NewStorageMigrationEngine(args *StorageMigrationEngineArgs) (*StorageMigrat
 		settings = DefaultSidecarStorageSettings().Migrate
 	}
 	if args.Clock == nil {
-		args.Clock = time.Now
+		args.Clock = RealClock{}.Now
 	}
 	mergeSettings := args.MergeSettings
 	if mergeSettings == nil {
