@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"sync"
@@ -183,9 +184,11 @@ func testEnclaveSshHandshake(ctx context.Context, address string, pinned ssh.Pub
 // and enrolls, and its join runs the daemon's enclave mode. The sponsor's device calls EVIDENCE over the verified peer
 // RPC and reads each answer as step 9 does: B, the keys step 5 bound, the report data over its own nonce, the identity
 // its Hello verified and the role's health, not ready until the cards are taken over. It then pins the SSH host key
-// the evidence binds in an SSH handshake the daemon signs through its channel. The broker's stop ends the incarnation
-// with its own revocation, after which nothing answers. Stand-ins: the TEE's quote, the broker and the device behind
-// it, the overlay join, the logout path, and the role's SSH server, Harness and cards (other tracks build them).
+// the evidence binds in an SSH handshake the daemon signs through its channel. The broker's stop, read from the
+// enclave's own row through the broker's route client with the incarnation's credentials (QD-1808), ends the
+// incarnation with its own revocation, after which nothing answers. Stand-ins: the TEE's quote, the broker's relay and
+// the device behind it, the broker's row (a scripted transport under the real client) and the credentials' token, the
+// overlay join, the logout path, and the role's SSH server, Harness and cards (other tracks build them).
 func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -216,6 +219,27 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 	liveness := make(chan time.Time, 1)
 	lifecycle := atomic.Int32{}
 	lifecycle.Store(int32(protocol.EnclaveState_ENCLAVE_STATE_RUNNING))
+	// the broker's row of this enclave, which the incarnation reads with its own credentials (QD-1808)
+	const brokerAccessToken = "synthetic-compute-token"
+	rowTarget := bootstrap.GetBrokerUrl() + "/v1/enclaves/" + EvsKeyId(enclaveId)
+	rowReads := atomic.Int32{}
+	brokerClient := &http.Client{Transport: testEnclaveClientRoundTrip(func(request *http.Request) (*http.Response, error) {
+		rowReads.Add(1)
+		if request.Method != http.MethodGet || request.URL.String() != rowTarget ||
+			request.Header.Get("Authorization") != "Bearer "+brokerAccessToken ||
+			request.Header.Get("DPoP") != "proof GET "+rowTarget+" "+dpopAth(brokerAccessToken) {
+			t.Errorf("the lifecycle read %s %s was not the incarnation's own row with its credentials", request.Method, request.URL)
+			return nil, errors.New("synthetic broker refusal")
+		}
+		body, err := proto.Marshal(&protocol.EnclaveView{
+			EnclaveId: enclaveId.Bytes(), Incarnation: bootstrap.GetIncarnation(),
+			State: protocol.EnclaveState(lifecycle.Load()), Role: bootstrap.GetRole(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return testEnclaveClientReply(http.StatusOK, "application/x-protobuf", body), nil
+	})}
 
 	var stateLock sync.Mutex
 	var daemon *EnclaveDaemon
@@ -255,6 +279,12 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 			case enclave = <-admitted:
 			case <-ctx.Done():
 				return ctx.Err()
+			}
+			// ur enclave boot builds the reader at join, from B and the enrolled identity (Sidecar.EnclaveIncarnationLifecycle)
+			readLifecycle, err := newEnclaveIncarnationLifecycle(guestJoined.Bootstrap, brokerClient,
+				&testComputeCredentials{tokens: []string{brokerAccessToken}}, DefaultSidecarSettings(), newTestEnvelopeClock(), nil)
+			if err != nil {
+				return err
 			}
 			settings := DefaultEnclaveDaemonSettings()
 			running, err := NewEnclaveDaemon(&EnclaveDaemonArgs{
@@ -296,9 +326,7 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 					readinessAtRevoke = daemon.Readiness()
 					return nil
 				},
-				Lifecycle: func(context.Context) (protocol.EnclaveState, error) {
-					return protocol.EnclaveState(lifecycle.Load()), nil
-				},
+				Lifecycle: readLifecycle,
 				Agents: &EnclaveDaemonAgents{
 					ReadSettings: func(context.Context) (*EnclaveDaemonSponsorSettings, error) {
 						return &EnclaveDaemonSponsorSettings{Enclave: &EnclaveSettingsFile{Role: "agents"}, Harness: &MemberHarnessConfigRead{}}, nil
@@ -485,7 +513,9 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 		t.Fatal("a client pinning another host key completed the handshake")
 	}
 
-	// the broker's stop: the next liveness reading sees stopping, and the incarnation revokes itself and ends
+	// the broker's stop: the next liveness reading of the incarnation's own row sees stopping, and the incarnation
+	// revokes itself and ends
+	readsBeforeStop := rowReads.Load()
 	lifecycle.Store(int32(protocol.EnclaveState_ENCLAVE_STATE_STOPPING))
 	liveness <- time.Time{}
 	select {
@@ -507,6 +537,9 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 	defer stateLock.Unlock()
 	if revocations != 1 || readinessAtRevoke != (EnclaveReadiness{}) {
 		t.Fatalf("%d revocations, readiness at the revocation %+v", revocations, readinessAtRevoke)
+	}
+	if rowReads.Load() != readsBeforeStop+1 {
+		t.Fatalf("the stop took %d reads of the broker's row, want the one after it", rowReads.Load()-readsBeforeStop)
 	}
 	if !slices.Equal(events, []SupportLogCode{SupportLogCodeEnclaveDaemonServing, SupportLogCodeEnclaveDaemonRevoked}) {
 		t.Fatalf("support events %v", events)

@@ -10,10 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -220,27 +223,174 @@ func testEnclaveDaemonStop(t *testing.T, support SupportLogWriter) {
 	}
 }
 
-// TestEnclaveDaemonStopsBeforeNetworkAdmission keeps a stopped incarnation from claiming an address.
+// TestEnclaveDaemonStopsBeforeNetworkAdmission keeps a stopped or deleted incarnation from claiming an address, and it
+// revokes itself (QD-1808: stopping and deleting are each its stop).
 func TestEnclaveDaemonStopsBeforeNetworkAdmission(t *testing.T) {
+	for _, state := range []protocol.EnclaveState{protocol.EnclaveState_ENCLAVE_STATE_STOPPING, protocol.EnclaveState_ENCLAVE_STATE_DELETING} {
+		args := testEnclaveDaemonArgs(t)
+		args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
+			return state, nil
+		}
+		args.JoinNetwork = func(context.Context) (netip.Addr, error) {
+			t.Fatalf("an incarnation reading %v started network admission", state)
+			return netip.Addr{}, nil
+		}
+		revoked := false
+		args.Logout = func(context.Context) error {
+			revoked = true
+			return nil
+		}
+		daemon, err := NewEnclaveDaemon(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := daemon.Run(t.Context()); err != nil || !revoked {
+			t.Fatalf("confirmed %v: revoked %t, error %v", state, revoked, err)
+		}
+	}
+}
+
+// TestEnclaveDaemonStopsOnlyOnStoppingOrDeleting takes those two states of its own row as the incarnation's stop, and
+// no other state, nor any read that failed (QD-1808, §11.11).
+func TestEnclaveDaemonStopsOnlyOnStoppingOrDeleting(t *testing.T) {
 	args := testEnclaveDaemonArgs(t)
+	var state protocol.EnclaveState
+	var readErr error
 	args.Lifecycle = func(context.Context) (protocol.EnclaveState, error) {
-		return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, nil
-	}
-	args.JoinNetwork = func(context.Context) (netip.Addr, error) {
-		t.Fatal("a stopped incarnation started network admission")
-		return netip.Addr{}, nil
-	}
-	revoked := false
-	args.Logout = func(context.Context) error {
-		revoked = true
-		return nil
+		return state, readErr
 	}
 	daemon, err := NewEnclaveDaemon(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := daemon.Run(t.Context()); err != nil || !revoked {
-		t.Fatalf("confirmed stop: revoked %t, error %v", revoked, err)
+	for _, readErr = range []error{nil, errors.New("synthetic broker outage")} {
+		for state = protocol.EnclaveState_ENCLAVE_STATE_UNSPECIFIED; state <= protocol.EnclaveState_ENCLAVE_STATE_FAILED; state++ {
+			want := readErr == nil &&
+				(state == protocol.EnclaveState_ENCLAVE_STATE_STOPPING || state == protocol.EnclaveState_ENCLAVE_STATE_DELETING)
+			if got := daemon.readStopping(t.Context()); got != want {
+				t.Errorf("state %v, read error %v: stop %t", state, readErr, got)
+			}
+		}
+	}
+}
+
+// TestEnclaveIncarnationLifecycleReadsItsOwnRow reads the incarnation's own row through the broker's enclave route,
+// with the compute credentials and their proof, over the client it was handed: the row's state, a newer
+// incarnation's row as stopping, and as no answer a row older than this incarnation, another enclave's row, a refusal
+// and a redirect, which it does not follow (QD-1808).
+func TestEnclaveIncarnationLifecycleReadsItsOwnRow(t *testing.T) {
+	_, parsed := testEnclaveGuestBootstrap(t)
+	bootstrap := proto.Clone(parsed).(*protocol.EnclaveBootstrap)
+	bootstrap.Incarnation = 3
+	enclaveId, err := IdFromBytes(bootstrap.GetEnclaveId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherId := enclaveId
+	otherId[0] ^= 0xff
+	const accessToken = "synthetic-compute-token"
+	target := bootstrap.GetBrokerUrl() + "/v1/enclaves/" + EvsKeyId(enclaveId)
+	view := func(id Id, incarnation uint64, state protocol.EnclaveState) *http.Response {
+		body, err := proto.Marshal(&protocol.EnclaveView{
+			EnclaveId: id.Bytes(), Incarnation: incarnation, State: state, Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return testEnclaveClientReply(http.StatusOK, "application/x-protobuf", body)
+	}
+	redirect := &http.Response{
+		StatusCode: http.StatusFound,
+		Header:     http.Header{"Location": []string{"https://elsewhere.example/v1/enclaves/" + EvsKeyId(enclaveId)}},
+		Body:       http.NoBody,
+	}
+	cases := []struct {
+		answer *http.Response
+		state  protocol.EnclaveState
+		err    error
+	}{
+		{answer: view(enclaveId, 3, protocol.EnclaveState_ENCLAVE_STATE_RUNNING), state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING},
+		{answer: view(enclaveId, 3, protocol.EnclaveState_ENCLAVE_STATE_STOPPING), state: protocol.EnclaveState_ENCLAVE_STATE_STOPPING},
+		{answer: view(enclaveId, 3, protocol.EnclaveState_ENCLAVE_STATE_DELETING), state: protocol.EnclaveState_ENCLAVE_STATE_DELETING},
+		{answer: view(enclaveId, 4, protocol.EnclaveState_ENCLAVE_STATE_RUNNING), state: protocol.EnclaveState_ENCLAVE_STATE_STOPPING},
+		{answer: view(enclaveId, 2, protocol.EnclaveState_ENCLAVE_STATE_STOPPING), err: ErrEnclaveIncarnationUnknown},
+		{answer: view(otherId, 3, protocol.EnclaveState_ENCLAVE_STATE_STOPPING), err: ErrComputeServiceAnswer},
+		{answer: testEnclaveClientReply(http.StatusServiceUnavailable, "application/json", []byte(`{"code":"not_built"}`)), err: &ComputeServiceError{Code: "not_built"}},
+		{answer: redirect, err: ErrComputeServiceAnswer},
+	}
+	var answer *http.Response
+	requests := 0
+	// the measured boot's marked client follows redirects; the reader's copy of it must not
+	client := &http.Client{Transport: testEnclaveClientRoundTrip(func(request *http.Request) (*http.Response, error) {
+		requests++
+		if request.Method != http.MethodGet || request.URL.String() != target || request.Body != nil {
+			t.Errorf("request %s %s did not match the incarnation's own row", request.Method, request.URL)
+		}
+		if request.Header.Get("Authorization") != "Bearer "+accessToken ||
+			request.Header.Get("DPoP") != "proof GET "+target+" "+dpopAth(accessToken) ||
+			request.Header.Get("Accept") != "application/x-protobuf" {
+			t.Error("request was missing the compute credentials, their proof or the protobuf media type")
+		}
+		return answer, nil
+	})}
+	credentials := &testComputeCredentials{tokens: []string{accessToken}}
+	read, err := newEnclaveIncarnationLifecycle(bootstrap, client, credentials, DefaultSidecarSettings(), newTestEnvelopeClock(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, test := range cases {
+		answer = test.answer
+		state, err := read(t.Context())
+		if requests != i+1 || state != test.state || (test.err == nil) != (err == nil) || (test.err != nil && !errors.Is(err, test.err)) {
+			t.Errorf("case %d: state %v, error %v after %d requests", i, state, err, requests)
+		}
+	}
+}
+
+// TestEnclaveIncarnationLifecycleRefusals builds no reader without B's enclave, incarnation and https broker, or without
+// a client, and a Sidecar that cannot get a service token reads no state and reaches no broker.
+func TestEnclaveIncarnationLifecycleRefusals(t *testing.T) {
+	_, bootstrap := testEnclaveGuestBootstrap(t)
+	client := &http.Client{Transport: testEnclaveClientRoundTrip(func(*http.Request) (*http.Response, error) {
+		t.Error("a refused reader reached the broker")
+		return nil, errors.New("synthetic unreachable broker")
+	})}
+	credentials := &testComputeCredentials{tokens: []string{"synthetic-compute-token"}}
+	settings := DefaultSidecarSettings()
+	broken := []*protocol.EnclaveBootstrap{nil}
+	for _, change := range []func(*protocol.EnclaveBootstrap){
+		func(changed *protocol.EnclaveBootstrap) { changed.Incarnation = 0 },
+		func(changed *protocol.EnclaveBootstrap) {
+			changed.EnclaveId = changed.EnclaveId[:len(changed.EnclaveId)-1]
+		},
+		func(changed *protocol.EnclaveBootstrap) { changed.EnclaveId = make([]byte, len(Id{})) },
+		func(changed *protocol.EnclaveBootstrap) { changed.BrokerUrl = "http://compute.example" },
+		func(changed *protocol.EnclaveBootstrap) { changed.BrokerUrl = "https://compute.example/elsewhere" },
+	} {
+		changed := proto.Clone(bootstrap).(*protocol.EnclaveBootstrap)
+		change(changed)
+		broken = append(broken, changed)
+	}
+	for i, changed := range broken {
+		if read, err := newEnclaveIncarnationLifecycle(changed, client, credentials, settings, newTestEnvelopeClock(), nil); read != nil || !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+			t.Errorf("bootstrap %d: a reader, or error %v", i, err)
+		}
+	}
+	if read, err := newEnclaveIncarnationLifecycle(bootstrap, nil, credentials, settings, newTestEnvelopeClock(), nil); read != nil || !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+		t.Errorf("no client: a reader, or error %v", err)
+	}
+
+	// a Sidecar with no api, as before enrollment, gets no service token, so a read is no stop
+	running := &Sidecar{settings: settings, clock: RealClock{}}
+	if read, err := running.EnclaveIncarnationLifecycle(nil, client); read != nil || !errors.Is(err, ErrEnclaveDaemonUnavailable) {
+		t.Errorf("no bootstrap: a reader, or error %v", err)
+	}
+	read, err := running.EnclaveIncarnationLifecycle(bootstrap, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := read(t.Context()); state != protocol.EnclaveState_ENCLAVE_STATE_UNSPECIFIED || err == nil {
+		t.Errorf("a Sidecar with no service token read %v, error %v", state, err)
 	}
 }
 

@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -144,7 +146,9 @@ type EnclaveDaemonArgs struct {
 	ReleaseAuthority func()
 	// OwnerOperated is set only by the owner's authenticated cloud launch path, which has no broker.
 	OwnerOperated bool
-	// Lifecycle reads only this incarnation's authenticated managed state and returns when its context ends.
+	// Reads only this incarnation's authenticated managed state and returns when its context ends: its own row, read
+	// with its admitted identity (Sidecar.EnclaveIncarnationLifecycle; QD-1808). Stopping or deleting is its stop; a
+	// failed read is none.
 	Lifecycle    func(context.Context) (protocol.EnclaveState, error)
 	Agents       *EnclaveDaemonAgents
 	StartIndexer func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error)
@@ -516,7 +520,9 @@ func (self *EnclaveDaemon) TaintedInput() bool {
 	return self.tainted.Load()
 }
 
-// readStopping accepts an affirmative transition from this incarnation's authenticated lifecycle source.
+// Whether this incarnation's authenticated lifecycle source affirms its stop: stopping or deleting, a newer
+// incarnation's row reading as stopping (QD-1808). A failed read revokes nothing, so a broker outage stops no enclave
+// (§11.11).
 func (self *EnclaveDaemon) readStopping(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
@@ -524,7 +530,8 @@ func (self *EnclaveDaemon) readStopping(ctx context.Context) bool {
 	readCtx, cancel := context.WithTimeout(ctx, self.settings.LivenessTimeout)
 	defer cancel()
 	state, err := self.args.Lifecycle(readCtx)
-	return err == nil && state == protocol.EnclaveState_ENCLAVE_STATE_STOPPING
+	return err == nil &&
+		(state == protocol.EnclaveState_ENCLAVE_STATE_STOPPING || state == protocol.EnclaveState_ENCLAVE_STATE_DELETING)
 }
 
 // watchLifecycle polls while joining or serving and owns the retained authority until a witnessed stop has posted.
@@ -865,4 +872,75 @@ func (self *Sidecar) EnclaveEvidencePeer(peerId Id) bool {
 	}
 	acl, err := state.Acl()
 	return err == nil && acl.ConsentedFor(peerId, memberId)
+}
+
+// A lifecycle read whose row names an incarnation older than this one: the broker has not taken this incarnation in, so
+// the read says nothing of it (QD-1808).
+var ErrEnclaveIncarnationUnknown = errors.New("enclave: the broker's row predates this incarnation")
+
+// A reader of this incarnation's own row, with the identity it enrolled (QD-1808): GET compute/v1/enclaves/{id} at the
+// broker B names, which admits the enclave's own sidecar by its capability and its enclave's tag, with this Sidecar's
+// service token for that broker and its ClientKey's proof of each request, over client, the measured boot's marked
+// transport, here following no redirect. Each read answers the row's state; a newer incarnation's row reads as
+// stopping, since this incarnation is then over, and a row older than this incarnation is ErrEnclaveIncarnationUnknown.
+// The daemon takes any error as no stop (§11.11).
+func (self *Sidecar) EnclaveIncarnationLifecycle(bootstrap *protocol.EnclaveBootstrap, client *http.Client) (func(context.Context) (protocol.EnclaveState, error), error) {
+	if bootstrap == nil {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	credentials := &computeServiceSidecarCredentials{sidecar: self, resource: strings.TrimSuffix(bootstrap.GetBrokerUrl(), "/")}
+	return newEnclaveIncarnationLifecycle(bootstrap, client, credentials, self.settings, self.clock, self.log)
+}
+
+// The reader EnclaveIncarnationLifecycle returns, over credentials for B's broker, the Sidecar's or a test's.
+func newEnclaveIncarnationLifecycle(bootstrap *protocol.EnclaveBootstrap, client *http.Client, credentials computeServiceCredentials, settings *SidecarSettings, clock Clock, log Logger) (func(context.Context) (protocol.EnclaveState, error), error) {
+	if bootstrap == nil || client == nil || credentials == nil || settings == nil {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	enclaveId, err := IdFromBytes(bootstrap.GetEnclaveId())
+	incarnation := bootstrap.GetIncarnation()
+	if err != nil || enclaveId == (Id{}) || incarnation == 0 {
+		return nil, ErrEnclaveDaemonUnavailable
+	}
+	inferSettings := settings.Infer
+	if inferSettings == nil {
+		inferSettings = DefaultInferSettings()
+	}
+	enclaveSettings := settings.Enclave
+	if enclaveSettings == nil {
+		enclaveSettings = DefaultEnclaveSettings()
+	}
+	// a broker that redirects is not answering, and its redirect would carry the proof elsewhere
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	compute, err := newComputeServiceClient(&computeServiceClientArgs{
+		BaseUrl:     bootstrap.GetBrokerUrl(),
+		Credentials: credentials,
+		Settings:    inferSettings,
+		HttpClient:  &noRedirect,
+		Clock:       clock,
+		Log:         log,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrEnclaveDaemonUnavailable, err)
+	}
+	enclaveClient := newEnclaveClient(&enclaveClientArgs{
+		Compute: func() (*ComputeServiceClient, error) { return compute, nil },
+		Formats: enclaveSettings.Formats, Settings: enclaveSettings.Client,
+	})
+	return func(ctx context.Context) (protocol.EnclaveState, error) {
+		view, err := enclaveClient.Get(ctx, enclaveId)
+		if err != nil {
+			return protocol.EnclaveState_ENCLAVE_STATE_UNSPECIFIED, err
+		}
+		switch {
+		case incarnation < view.GetIncarnation():
+			return protocol.EnclaveState_ENCLAVE_STATE_STOPPING, nil
+		case view.GetIncarnation() < incarnation:
+			return protocol.EnclaveState_ENCLAVE_STATE_UNSPECIFIED, ErrEnclaveIncarnationUnknown
+		}
+		return view.GetState(), nil
+	}, nil
 }

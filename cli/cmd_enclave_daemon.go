@@ -36,6 +36,8 @@ type urEnclaveHarness struct {
 
 func init() {
 	urEnclaveBootJoin = runUrEnclaveDaemon
+	// the incarnation's own row, read with its admitted identity over the boot's marked client (QD-1808)
+	urEnclaveBootManagedLifecycle = (*sidecar.Sidecar).EnclaveIncarnationLifecycle
 }
 
 // runUrEnclaveDaemon takes over after enrollment and keeps everything under the private, volatile runtime directory.

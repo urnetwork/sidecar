@@ -75,9 +75,11 @@ type urEnclaveBootState struct {
 // enrolled.
 var urEnclaveBootJoin func(ctx context.Context, cli *urCli, state *urEnclaveBootState, joined *sidecar.EnclaveGuestJoined) error
 
-// urEnclaveBootManagedLifecycle is installed by the broker lifecycle integration. It constructs the status
-// reader for the same target and per-VM credential as this boot's evidence exchange.
-var urEnclaveBootManagedLifecycle func(*sidecar.EnclaveGuestBrokerTarget, []byte, *http.Client) (func(context.Context) (protocol.EnclaveState, error), error)
+// Builds the incarnation's status reader once B is in and the Sidecar enrolled: its own row, read with the running
+// Sidecar's admitted identity over the boot's marked client (QD-1808), since the per-VM token is good only until
+// running. The daemon's enclave mode installs it (Sidecar.EnclaveIncarnationLifecycle); nil refuses the boot at its
+// start.
+var urEnclaveBootManagedLifecycle func(*sidecar.Sidecar, *protocol.EnclaveBootstrap, *http.Client) (func(context.Context) (protocol.EnclaveState, error), error)
 
 // Registers ur enclave boot.
 func init() {
@@ -189,13 +191,6 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			if err != nil {
 				return nil, err
 			}
-			state.Lifecycle, err = urEnclaveBootManagedLifecycle(target, vmToken, brokerClient)
-			if err != nil {
-				return nil, err
-			}
-			if state.Lifecycle == nil {
-				return nil, sidecar.ErrEnclaveDaemonUnavailable
-			}
 			return broker, nil
 		},
 		Firewall:     firewall,
@@ -206,6 +201,16 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			if urEnclaveBootJoin == nil {
 				return errors.New("the daemon's enclave mode is not built (ENC-M14-15), so nothing joins the network")
 			}
+			// the incarnation's own row, read with the identity it has just enrolled (QD-1808)
+			lifecycle, err := urEnclaveBootManagedLifecycle(running, joined.Bootstrap, brokerClient)
+			if err == nil && lifecycle == nil {
+				err = sidecar.ErrEnclaveDaemonUnavailable
+			}
+			if err != nil {
+				clear(joined.SshHostKey)
+				return err
+			}
+			state.Lifecycle = lifecycle
 			// The enrolled daemon takes ownership until its lifecycle reader and bounded revoke finish.
 			if !releaseOnBootCancellation() {
 				clear(joined.SshHostKey)
