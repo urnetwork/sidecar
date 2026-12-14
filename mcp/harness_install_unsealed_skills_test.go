@@ -362,6 +362,13 @@ func TestInstallDoesNotClaimMatchingPersonalSkill(t *testing.T) {
 	if err := os.Remove(initial.Seal.path(args.StateDirectory)); err != nil {
 		t.Fatal(err)
 	}
+	// Simulate a home with no installation metadata at all. An orphaned
+	// first-write record is a separate refusal, covered by the uninstall tests.
+	for _, name := range []string{codexInstallOwnershipName, codexOwnershipProofName} {
+		if err := os.Remove(filepath.Join(args.StateDirectory, harnessSealDirectoryName, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	reinstalled := testInstallHarness(t, args)
 	if strings.Contains(reinstalled.Diff(), filepath.ToSlash(path)) {
 		t.Fatal("identical existing file was rewritten")
