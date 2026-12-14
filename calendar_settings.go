@@ -55,6 +55,10 @@ type CalendarSettings struct {
 	// The events a write call takes (§23.8's schema, §23.7's caps): 20; and a read returns: 500.
 	WriteEventMaxCount int
 	ReadEventMaxCount  int
+	// The events, or calendars, one page of Google's events.list and calendarList.list or Graph's calendarView asks
+	// for (MAILCAL-M13-12): 250, Google's default page size, well under Graph's 1,000; a read pages on to
+	// ReadEventMaxCount. Non-positive asks for one a page.
+	OauthListPageCount int
 	// The seven small fields of a native calendar notice, in bytes. A non-positive cap disables publication.
 	ProposalNoticeMaxByteCount int
 	// An event as calendar_add takes it (§23.8's schema): a title at most 200 characters, a location 500 and a
@@ -177,6 +181,7 @@ func DefaultCalendarSettings() *CalendarSettings {
 		QueryMaxCharacterCount:            200,
 		WriteEventMaxCount:                20,
 		ReadEventMaxCount:                 500,
+		OauthListPageCount:                250,
 		ProposalNoticeMaxByteCount:        512,
 		EventTitleMaxCharacterCount:       200,
 		EventLocationMaxCharacterCount:    500,
