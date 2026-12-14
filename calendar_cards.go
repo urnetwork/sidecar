@@ -1,8 +1,19 @@
 //go:build !ios_extension && !sidecar_http
 
 // Calendar Add's local notices (§7.6, §23.11). Only the native Harness can publish them, after it journals the
-// ordinary tool result. A notice carries the event's time and the approved batch's declined state or the reason an
-// addition became a proposal.
+// ordinary tool result. A notice carries the event's time and the reason an addition became a proposal, or what the
+// approved batch came to for it, from the use's receipts as the ledger holds them (MAILCAL-M13-10):
+//
+//	proposed    no link, or none that writes: the person's add sheet or an .ics file (calendar_proposal.go)
+//	waiting     selected and not sent yet, within the use's time
+//	written     written: its uid, by which the card opens the event in the person's calendar app (QD-1662: no Undo)
+//	declined    the approval left it out
+//	uncertain   its answer was lost and the provider could not settle it: the approval's id and the event's index in
+//	            it, which the person's Applied or Not applied names (CalendarComponent.Reconcile, ur calendar
+//	            reconcile, the sdk's Reconcile)
+//
+// An addition that failed (not done, conflict) has no card: the tool result says why. A notice never carries the
+// event's title, place, people or text; the local card reads those from the in-memory offer, a proposal's alone.
 
 package sidecar
 
@@ -13,12 +24,20 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
 
 // The Calendar event, reserved to the journaled-result publisher.
 const harnessEventCalendarProposal HarnessEventType = "calendar_event"
+
+// The card's states besides the tool result's declined and uncertain (see the file header): identifiers.
+const (
+	calendarCardProposed = "proposed"
+	calendarCardWaiting  = "waiting"
+	calendarCardWritten  = "written"
+)
 
 // The renderer's refusal, independent of the input's content.
 var errCalendarProposalNotice = errors.New("calendar: invalid proposal notice")
@@ -42,13 +61,30 @@ type calendarProposalNotice struct {
 	End       string            `json:"end"`
 	AllDay    *bool             `json:"all_day"`
 	ResultSeq uint64            `json:"result_seq"`
+	// written's uid; empty otherwise.
+	Uid string `json:"uid,omitempty"`
+	// uncertain's approval and the event's index in its action; empty otherwise.
+	ApprovalId    string `json:"approval_id,omitempty"`
+	ApprovalIndex *int   `json:"approval_index,omitempty"`
 }
 
-// Returns the closed card's formatted dates where both are canonical and in order.
+// Returns the closed card's formatted dates where its state's members hold and both dates are canonical and in order.
 func (self calendarProposalNotice) dates() (string, string, bool) {
+	plain := self.Uid == "" && self.ApprovalId == "" && self.ApprovalIndex == nil
 	switch {
-	case self.State == "proposed" && (self.Reason == CalendarCodeNoLink || self.Reason == CalendarCodeReadOnlyLink):
-	case self.State == CalendarStateDeclined && self.Reason == CalendarCodeDeclined:
+	case self.State == calendarCardProposed && (self.Reason == CalendarCodeNoLink || self.Reason == CalendarCodeReadOnlyLink) && plain:
+	case self.State == CalendarStateDeclined && self.Reason == CalendarCodeDeclined && plain:
+	case self.State == calendarCardWaiting && self.Reason == "" && plain:
+	case self.State == calendarCardWritten && self.Reason == "" && self.ApprovalId == "" && self.ApprovalIndex == nil:
+		// an addition's uid is always one the daemon made
+		if _, ok := CalendarEventUidDigits(self.Uid); !ok {
+			return "", "", false
+		}
+	case self.State == CalendarStateUncertain && self.Reason == CalendarCodeUncertain && self.Uid == "" &&
+		self.ApprovalIndex != nil && 0 <= *self.ApprovalIndex:
+		if approvalId, err := ParseId(self.ApprovalId); err != nil || approvalId.String() != self.ApprovalId {
+			return "", "", false
+		}
 	default:
 		return "", "", false
 	}
@@ -86,7 +122,7 @@ func calendarProposalsOf(core *CalendarTools, items []*calendarWriteItem, reason
 			continue
 		}
 		notice := calendarProposalNotice{
-			State: "proposed", Reason: reason, Index: new(item.index), AllDay: new(event.AllDay),
+			State: calendarCardProposed, Reason: reason, Index: new(item.index), AllDay: new(event.AllDay),
 			Start: calendarActionTime(event.Start, event.AllDay), End: calendarActionTime(event.End, event.AllDay),
 		}
 		if _, _, ok := notice.dates(); ok {
@@ -190,21 +226,21 @@ func (self *calendarNativeWriteEffect) attemptFor(state *ApprovalLedgerState, re
 // Reads a native Add's saved use and Calendar receipts. The gate's key locates the use, while the decisions and
 // receipts determine its answer. Reading the use can neither run its effect nor open a calendar link.
 func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *CalendarToolEnv, stored *StoredCanonicalAction,
-	outcome *SidecarOutcome, effect *calendarNativeWriteEffect) *CalendarWriteAnswers {
+	outcome *SidecarOutcome, effect *calendarNativeWriteEffect) (*CalendarWriteAnswers, Id) {
 	if effect == nil || outcome == nil || len(outcome.effectKey) != recordHashByteCount {
-		return nil
+		return nil, Id{}
 	}
 	core, err := sidecar.CalendarTools()
 	if err != nil || core != self {
-		return nil
+		return nil, Id{}
 	}
 	gate, err := sidecar.ApprovalGate()
 	if err != nil || gate != effect.gate {
-		return nil
+		return nil, Id{}
 	}
 	ledger, err := effect.component.ledger()
 	if err != nil || ledger != gate.args.Ledger {
-		return nil
+		return nil, Id{}
 	}
 	for _, candidate := range gate.Inbox().candidates(stored, nil, &env.RunId, &env.AgentId) {
 		request := candidate.request
@@ -217,19 +253,23 @@ func (self *CalendarTools) verifiedCalendarWriteAnswers(sidecar *Sidecar, env *C
 		}
 		state, err := ledger.State(approvalId)
 		if err != nil || !bytes.Equal(state.Request, request.Bytes) {
-			return nil
+			return nil, Id{}
 		}
 		reserve, recorded := state.FindReserve(actionId[:]), state.Outcome(actionId[:])
 		payload := stored.PayloadSha256()
 		if reserve == nil || !bytes.Equal(reserve.EffectKey, key[:]) || !bytes.Equal(reserve.PayloadSha256, payload[:]) ||
 			(len(reserve.Canonical) != 0 && !bytes.Equal(reserve.Canonical, stored.Bytes)) ||
 			recorded == nil || recorded.State != outcome.State {
-			return nil
+			return nil, Id{}
 		}
 		attempt := effect.attemptFor(state, recorded, key[:])
-		return effect.component.calendarAnswersFromLedger(stored, request, state, reserve, recorded, attempt)
+		answers := effect.component.calendarAnswersFromLedger(stored, request, state, reserve, recorded, attempt)
+		if answers == nil {
+			return nil, Id{}
+		}
+		return answers, approvalId
 	}
-	return nil
+	return nil, Id{}
 }
 
 // The rows the recorded outcome follows. Decisions and receipts written later belong to a different observation.
@@ -317,9 +357,10 @@ func (self *CalendarComponent) calendarAnswersFromLedger(stored *StoredCanonical
 	return answers
 }
 
-// Projects the additions the approval left out, from the component's matching per-event answers and the action's times.
+// Projects what the approved batch came to for each addition (see the file header), from the component's matching
+// per-event answers, the action's times and the approval's id.
 func calendarDeclinesOf(core *CalendarTools, stored *StoredCanonicalAction, live []*calendarWriteItem,
-	answers *CalendarWriteAnswers) *calendarProposalProjection {
+	answers *CalendarWriteAnswers, approvalId Id) *calendarProposalProjection {
 	events := stored.Action.GetCalendarEvents()
 	if answers == nil || len(answers.Events) != len(events) || len(live) != len(events) {
 		return nil
@@ -331,15 +372,25 @@ func calendarDeclinesOf(core *CalendarTools, stored *StoredCanonicalAction, live
 			answer.Uid == "" || answer.Uid != event.GetUid() {
 			return nil
 		}
-		if answer.State != calendarWriteDeclined {
-			continue
-		}
-		if answer.Code != "" || answer.Revision != "" || answer.Ref != "" {
-			return nil
-		}
 		notice := calendarProposalNotice{
-			State: CalendarStateDeclined, Reason: CalendarCodeDeclined, Index: new(live[i].index),
-			Start: event.GetStart(), End: event.GetEnd(), AllDay: new(event.GetAllDay()),
+			Index: new(live[i].index), Start: event.GetStart(), End: event.GetEnd(), AllDay: new(event.GetAllDay()),
+		}
+		switch answer.State {
+		case calendarWriteDeclined:
+			if answer.Code != "" || answer.Revision != "" || answer.Ref != "" {
+				return nil
+			}
+			notice.State, notice.Reason = CalendarStateDeclined, CalendarCodeDeclined
+		case calendarWriteUnsent:
+			notice.State = calendarCardWaiting
+		case string(CalendarReceiptDone):
+			notice.State, notice.Uid = calendarCardWritten, answer.Uid
+		case string(CalendarReceiptUncertain), string(CalendarReceiptSending):
+			notice.State, notice.Reason = CalendarStateUncertain, CalendarCodeUncertain
+			notice.ApprovalId, notice.ApprovalIndex = approvalId.String(), new(i)
+		default:
+			// not done or a conflict: the tool result says why, and no card follows
+			continue
 		}
 		if _, _, ok := notice.dates(); ok {
 			notices = append(notices, notice)
@@ -412,11 +463,18 @@ func renderCalendarProposalNotice(event *HarnessEvent) ([]string, error) {
 	if !ok {
 		return nil, errCalendarProposalNotice
 	}
-	label := "Proposed calendar event "
-	if notice.State == CalendarStateDeclined {
-		label = "Declined calendar event "
+	switch notice.State {
+	case CalendarStateDeclined:
+		return []string{"Declined calendar event " + from + " to " + to}, nil
+	case calendarCardWaiting:
+		return []string{"Calendar event waiting to be written " + from + " to " + to}, nil
+	case calendarCardWritten:
+		return []string{"Calendar event written " + from + " to " + to + ": open it in your calendar app"}, nil
+	case CalendarStateUncertain:
+		return []string{"Calendar event uncertain " + from + " to " + to + ": check your calendar, then answer with " +
+			"ur calendar reconcile " + notice.ApprovalId + " " + strconv.Itoa(*notice.ApprovalIndex) + " --applied, or --send to send it again"}, nil
 	}
-	return []string{label + from + " to " + to}, nil
+	return []string{"Proposed calendar event " + from + " to " + to}, nil
 }
 
 // Installs the informational card in the ordinary Harness renderer registry.
