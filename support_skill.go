@@ -27,7 +27,7 @@ description: Talk with URnetwork's support team for your person: report a proble
   or behaves unexpectedly and you cannot fix it, or when your person asks you to contact support.
 ---`
 
-// SupportSkillText renders support for existing Harness and installer callers that do not yet supply a skill set.
+// Renders the legacy support text for existing Harness and installer callers.
 func SupportSkillText() string {
 	_, body, _ := strings.Cut(supportSkillText, "\n---\n")
 	return legacySupportSkillFrontMatter + "\n" + body

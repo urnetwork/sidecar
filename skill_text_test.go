@@ -97,17 +97,16 @@ func TestSkillWordCountPerProfile(t *testing.T) {
 			t.Fatalf("%s has no word cap", skill.Name)
 		}
 		for _, profile := range SkillProfiles() {
-			t.Run(skill.Name+"/"+string(profile), func(t *testing.T) {
-				text, err := skill.Text(profile, set)
-				if err != nil {
-					t.Fatal(err)
-				}
-				cap := wordsMax
-				if skill.Name == SkillName && profile != SkillProfileInstalled {
-					cap = settings.Skill.TextWordCount
-				}
-				checkSkillTextBounds(t, skill.Name, text, settings.Skill, cap)
-			})
+			text, err := skill.Text(profile, set)
+			if err != nil {
+				t.Fatalf("rendering %s for %s returned %v", skill.Name, profile, err)
+			}
+			cap := wordsMax
+			if skill.Name == SkillName && profile != SkillProfileInstalled {
+				cap = settings.Skill.TextWordCount
+			}
+			t.Logf("checking the bounds of %s for %s", skill.Name, profile)
+			checkSkillTextBounds(t, skill.Name, text, settings.Skill, cap)
 		}
 	}
 	if _, err := SkillTextForSet("everything", set); !errors.Is(err, ErrSkillProfileUnknown) {

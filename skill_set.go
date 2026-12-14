@@ -15,7 +15,7 @@ const SkillGitName = "sidecar-git"
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
-// SidecarSkill describes an integration skill compiled into ur (DESIGN-COMPUTE §20.9).
+// An integration skill compiled into ur (DESIGN-COMPUTE §20.9).
 type SidecarSkill struct {
 	Name       string
 	WhenToRead string
@@ -37,8 +37,8 @@ var sidecarSkills = []SidecarSkill{
 	},
 }
 
-// SkillSet returns the release skills allowed by the device's network tiers and feature switches.
-// Without tier information it returns only the release skills every tier allows.
+// Selects release skills according to the device's network tiers and feature switches.
+// With no known network tiers, a skill must be allowed on every tier.
 func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 	var selection *SkillSettings
 	if settings != nil {
@@ -70,6 +70,7 @@ func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 	return skills
 }
 
+// Reports whether any known network tier allows the skill, or every tier when the device knows none.
 func skillAllowedByTiers(networks, allowed []string) bool {
 	if len(networks) != 0 {
 		return slices.ContainsFunc(networks, func(tier string) bool {
@@ -84,7 +85,7 @@ func skillAllowedByTiers(networks, allowed []string) bool {
 	return true
 }
 
-// Text renders the whole SKILL.md. Only the core varies with the profile and the available skills.
+// Renders the whole SKILL.md. The core selects profile sections and lists the available skills.
 func (self *SidecarSkill) Text(profile SkillProfile, set []*SidecarSkill) (string, error) {
 	if self.Name == SkillName {
 		return SkillTextForSet(profile, set)
@@ -92,7 +93,7 @@ func (self *SidecarSkill) Text(profile SkillProfile, set []*SidecarSkill) (strin
 	return self.source, nil
 }
 
-// HarnessToolRegistered reports whether the release builds a Harness tool, even if a host disables it.
+// Reports whether the release builds the named Harness tool. Host settings control availability separately.
 func HarnessToolRegistered(name string) bool {
 	_, ok := harnessToolSpecs[name]
 	return ok
