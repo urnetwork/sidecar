@@ -2,10 +2,10 @@
 // EvsObjectsReply, QD-1558): a page of a repo's objects, by logical key in the sealed mirror layout's names
 // (evs_mirror_layout.go), ascending, at most EvsSettings.ObjectListPageCount (1,000), each with its size and the
 // SHA-256 of its bytes as served, which the migration engine compares across stores. Admin, on a placed repo in any
-// state that holds a migration's objects: at the source active, moving (the cut-over's last versions are listed too)
-// and moved until its frees (shred.go), so a verify after the completion reads what is left; at the destination
-// arriving, so the engine verifies the copy before it activates the repo. Keying, deleted and past answer their
-// refusal (a deleted repo moves deleted by the engine's own reads, never this list).
+// state that holds a migration's objects: at the source active or moving, including the cut-over's last versions;
+// at the destination arriving, so the engine verifies the copy before it activates the repo. A moved source names
+// the destination's mode. Keying, deleted and past answer their refusal (a deleted repo moves deleted by the
+// engine's own reads, never this list).
 //
 // The families listed, in their logical keys' byte order:
 //
@@ -110,13 +110,12 @@ func (self *EvsEngine) objectsListRoutes() []*EvsRoute {
 
 // See the file header.
 func (self *EvsEngine) serveObjectsList(request *EvsRequest) {
-	read, err := self.repos.Read(request.Ctx, request.Cluster, request.RepoId)
+	read, err := self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
 	if !self.answerTransition(request, err) {
 		return
 	}
 	switch read.Object.GetState() {
-	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_MOVED,
-		protocol.EvsRepoState_EVS_REPO_ARRIVING:
+	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsRepoState_EVS_REPO_ARRIVING:
 	default:
 		request.RefuseRepo(repoStateRefusal(read.Object))
 		return

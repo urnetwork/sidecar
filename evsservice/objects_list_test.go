@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,7 +84,8 @@ func listedFamily(listed []*protocol.EvsListedObject, family string) []*protocol
 // The list row: a repo's pmap, reseed, seg and slot objects by logical key in the mirror layout's names, ascending,
 // paged at the page bound by ?after=, each with its size and the SHA-256 of its bytes as served; the repo's other
 // stored families (idx, head, log, pidx, spidx, hp, drops, pack) are no listed object. stmt/ is read through the
-// heads, so a head that does not parse is a store's fault, 503. A moving and a moved source still list.
+// heads, so a head that does not parse is a store's fault, 503. A moving source still lists and a moved source names
+// the destination's mode.
 func TestObjectsListPagesTheReposObjectsByLogicalKey(t *testing.T) {
 	fixture := newEvsFixtureWith(t, func(hostSettings *sidecartest.FakeHostSettings, settings *EvsSettings) {
 		settings.ObjectListPageCount = 2
@@ -121,9 +123,22 @@ func TestObjectsListPagesTheReposObjectsByLogicalKey(t *testing.T) {
 			t.Errorf("object %d: %s %d %x, want %s", i, object.GetKey(), object.GetByteCount(), object.GetSha256(), want[i])
 		}
 	}
-	fixture.moveOut(repoId, admin, testId("migration"), protocol.EvsStoreMode_EVS_STORE_NETWORK)
-	if moved := fixture.listObjects(repoId, admin, 2); len(moved) != len(want) {
-		t.Fatalf("a moved source lists %d", len(moved))
+	migrationId := testId("migration")
+	token := fixture.token(admin, repoScope(repoId, "admin"))
+	movePath := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "/move"
+	move := mustMarshal(t, &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVING})
+	if response := fixture.serve(http.MethodPost, movePath, token, move); response.Code != http.StatusOK {
+		t.Fatalf("cut over answered %d", response.Code)
+	}
+	if moving := fixture.listObjects(repoId, admin, 2); !slices.EqualFunc(moving, listed, func(a, b *protocol.EvsListedObject) bool { return proto.Equal(a, b) }) {
+		t.Fatalf("a moving source changed its object list: %v", moving)
+	}
+
+	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	response := fixture.serve(http.MethodGet, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/objects", token, nil)
+	requireRefusal(t, response, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if refusal := refusalOf(t, response); refusal.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_NETWORK || refusal.GetRecorded() {
+		t.Fatalf("a moved source answered %v", refusal)
 	}
 }
 
