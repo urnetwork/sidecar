@@ -20,12 +20,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"google.golang.org/protobuf/proto"
 )
 
 // One node a recorder journaled: the entry as the Harness built it, what the journal answered, and its trust.
@@ -569,7 +571,8 @@ func (self *testSessionMailPresence) Stands(ctx context.Context, reference *side
 // shows the reference with the hash whole and none of the text; a presence check that finds the message gone reads the
 // node erased and the call still inexact and checked; one that cannot tell is no alarm; a call that sent the reference
 // itself, as a continued run's does, is exact and verifies, the message's erasure changing nothing it read; and the
-// call's hash holds the text's hash, another text's reference hashing otherwise.
+// call's hash holds the text's hash, another text's reference hashing otherwise. The legacy call flag has no effect
+// on the rebuilt request or its hash (QD-1630).
 func TestSessionMailReferenceErasedReadsInexact(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
 	recorder := newTestSessionRecorder(t, world)
@@ -588,10 +591,37 @@ func TestSessionMailReferenceErasedReadsInexact(t *testing.T) {
 	// the same context sent as the record holds it, the reference in the text's place
 	recorder.write(&protocol.CallContext{InputNodeId: context.GetInputNodeId(), SystemNodeId: context.GetSystemNodeId(),
 		RequestSha256: context.GetRequestSha256(), Exact: true, Renderer: sidecar.SessionRendererHarness2, Params: context.GetParams()})
+	legacyContext := proto.CloneOf(context)
+	legacyContext.SignInWithheld = true
+	recorder.write(legacyContext)
 	digest := testSessionSha256(text)
 	textSha256 := hex.EncodeToString(digest[:])
 	_, _, view := world.openOn(t, recorder.run.RunId)
-	call, _ := view.Call(1)
+	call, ok := view.Call(1)
+	if !ok {
+		t.Fatal("missing signed mail call")
+	}
+	t.Run("ignores legacy signed call flag", func(t *testing.T) {
+		legacyCall, ok := view.Call(3)
+		if !ok || !legacyCall.Body.GetContext().GetSignInWithheld() || call.Body.GetContext().GetSignInWithheld() {
+			t.Fatal("signed calls did not retain opposite legacy flag values")
+		}
+		current := testSessionRebuildCall(t, view, 1)
+		legacy := testSessionRebuildCall(t, view, 3)
+		if current.Check != sidecar.SessionCheckInexact || legacy.Check != current.Check ||
+			current.Request == nil || !reflect.DeepEqual(legacy.Request, current.Request) || legacy.RequestSha256 != current.RequestSha256 {
+			t.Fatalf("legacy call rebuilt as %s with hash %x, compared with %s and hash %x for the current call",
+				legacy.Check, legacy.RequestSha256, current.Check, current.RequestSha256)
+		}
+		for _, renderType := range []reflect.Type{
+			reflect.TypeFor[sidecar.SessionRenderInput](),
+			reflect.TypeFor[sidecar.SessionRenderContext](),
+		} {
+			if _, found := renderType.FieldByName("SignInWithheld"); found {
+				t.Errorf("%s still accepts the legacy call flag", renderType)
+			}
+		}
+	})
 	for _, c := range []struct {
 		mail   sidecar.SessionMailPresence
 		erased bool

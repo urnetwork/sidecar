@@ -1,9 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // DESIGN-COMPUTE §24.6's renderers and request hashes (CTXH-M11-04; R-CTXH-2, D-CTXH-4): a call's request is a pure
-// function, by the renderer its CallContext names, of the nodes of its context, each node's trust, the call's params
-// and whether it withheld sign-in mail, so the Harness's loop builds each request from its journaled nodes and a
-// rebuild from the record equals what was sent by construction.
+// function of its context nodes, each node's trust and its params, by the renderer its CallContext names. The mail
+// tools apply sign_in_mail before their results enter the context (QD-1630).
 //
 //	renderers  a release holds its own renderers, by id, and checks calls against those alone (QD-1631, S-RUNTIME-2):
 //	           harness-<version> (session_render_harness.go), and the gateway's gateway-<api>-<version>, which GW
@@ -70,8 +69,6 @@ type SessionRenderContext struct {
 	System []*SessionRenderItem
 	// The request's fields beside its system text, tools and messages, RFC 8785 (CallContext.params).
 	Params []byte
-	// Sign-in mail was withheld from the call's rendering (§23.4).
-	SignInWithheld bool
 }
 
 // A renderer: a pure function of a context to the request it sends (see the file header). Safe for concurrent use.
@@ -139,10 +136,9 @@ type SessionRenderNode struct {
 
 // The nodes of a render, as SessionContextOf finds them.
 type SessionRenderInput struct {
-	Nodes          []*SessionRenderNode
-	System         []*SessionRenderNode
-	Params         []byte
-	SignInWithheld bool
+	Nodes  []*SessionRenderNode
+	System []*SessionRenderNode
+	Params []byte
 }
 
 // What a render puts at a part's pointer.
@@ -182,7 +178,7 @@ func sessionRenderItemOf(node *SessionRenderNode, form sessionRenderForm) (*Sess
 
 // The context of input in form.
 func sessionRenderContextOf(input *SessionRenderInput, form sessionRenderForm) (*SessionRenderContext, error) {
-	context := &SessionRenderContext{Params: input.Params, SignInWithheld: input.SignInWithheld}
+	context := &SessionRenderContext{Params: input.Params}
 	for _, node := range input.Nodes {
 		item, err := sessionRenderItemOf(node, form)
 		if err != nil {
