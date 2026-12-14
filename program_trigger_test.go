@@ -5,7 +5,10 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -129,6 +132,29 @@ func TestTriggerOnceFiresOnce(t *testing.T) {
 	for _, after := range []time.Time{first, first.Add(45 * time.Minute), first.AddDate(0, 0, 1)} {
 		if next, ok := trigger.Next(after); ok || !next.IsZero() {
 			t.Errorf("another fire after %v: %v", after, next)
+		}
+	}
+}
+
+// Platform files and the case rules of the runner's filesystem cannot widen the release's zone list.
+func TestTriggerPortableZones(t *testing.T) {
+	zones := strings.Fields(programTriggerZones)
+	digest := sha256.Sum256([]byte(strings.Join(zones, "\n") + "\n"))
+	if hex.EncodeToString(digest[:]) != "92b90ad47e72e7d816bee5df595b9dc387ba95b43f48090cf47a9953064cdfa1" {
+		t.Fatal("the program zones differ from the release inventory")
+	}
+	for _, zone := range zones {
+		trigger, err := ParseProgramTrigger("daily 08:00", zone, nil)
+		if err != nil || trigger == nil || trigger.location.String() != zone {
+			t.Fatalf("release zone %q: %v", zone, err)
+		}
+	}
+	for _, zone := range []string{
+		"america/new_york", "America/new_York", "utc", "Etc/utc", "posixrules", "Factory",
+		"right/UTC", "posix/America/New_York", "SystemV/EST5", "US/Eastern Canada/Eastern",
+	} {
+		if trigger, err := ParseProgramTrigger("daily 08:00", zone, nil); trigger != nil || !errors.Is(err, ErrProgramTriggerInvalid) {
+			t.Errorf("nonportable zone %q: %v", zone, err)
 		}
 	}
 }
