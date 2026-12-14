@@ -1164,8 +1164,9 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 	}
 	untrusted, sender := sessionHarnessEntryTrust(entry)
 	entry.object.remove(sessionHarnessUntrustedMember)
+	// a flagged run keeps its flag on every node, and each entry keeps its own payload provenance
 	node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
-		Untrusted: untrusted || read.Untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
+		Untrusted: untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
 	if sessionHasPackedWorkArguments(held.Body.GetItem()) {
 		node.recordedWork = &SessionJournaled{Item: held.Body.GetItem(), Parts: held.Body.GetParts(),
 			Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs())}
