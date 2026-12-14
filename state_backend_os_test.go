@@ -308,6 +308,32 @@ func TestOsBackendInitializesBelowHostAnchor(t *testing.T) {
 	}
 }
 
+// A removal from a directory that was never made removes nothing, and its directory sync, which a sealed removal makes
+// after it, answers nil as Remove does: the Community feed drops the rows file of every entry it read, and only a
+// base's entry wrote one (ForwarderCommunity.dropEntriesWithLock). A directory that is there still syncs.
+func TestOsBackendSyncsNoDirectoryThatIsNotThere(t *testing.T) {
+	backend, directory := newTestOsBackend(t)
+	if err := backend.Remove("net/a/never/file"); err != nil {
+		t.Fatalf("removing a file from a directory that is not there: %v", err)
+	}
+	if err := backend.SyncDirectory("net/a/never/file"); err != nil {
+		t.Fatalf("syncing a directory that is not there: %v", err)
+	}
+	if err := writeBackendFile(backend, "net/a/kept/file", []byte("synthetic")); err != nil {
+		t.Fatal(err)
+	}
+	failedSync := storeFault(errors.New("synthetic directory sync failure"))
+	backend.(*osStoreBackend).directorySync = func(string) error {
+		return failedSync
+	}
+	if err := backend.SyncDirectory("net/a/kept/file"); !errors.Is(err, failedSync) {
+		t.Fatalf("a failed sync of a directory that is there answered %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(directory, "net", "a", "never")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the sync made the directory: %v", err)
+	}
+}
+
 // A failed parent sync leaves the file unpublished. The next write must sync that parent before
 // publishing anything below the directory the failed write created.
 func TestOsBackendRetriesDurableDirectorySync(t *testing.T) {

@@ -119,13 +119,21 @@ func (self *osStoreBackend) CreateTemp() (SidecarStoreBackendFile, error) {
 	return &osStoreFile{backend: self, file: file}, nil
 }
 
-// fsyncs the directory holding path.
+// fsyncs the directory holding path. A directory that is not there holds no entry to make durable: a removal from it
+// removed nothing, which Remove answers nil for, so its sync answers nil too (a sealed removal syncs after it).
 func (self *osStoreBackend) SyncDirectory(storePath string) error {
 	osPath, err := self.osPath(storePath)
 	if err != nil {
 		return err
 	}
-	return self.directorySync(filepath.Dir(osPath))
+	directory := filepath.Dir(osPath)
+	if err := self.directorySync(directory); err != nil {
+		if _, statErr := os.Lstat(directory); errors.Is(statErr, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // Windows opens no directory for fsync, and NTFS journals the rename itself.
