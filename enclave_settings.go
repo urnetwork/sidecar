@@ -43,6 +43,8 @@ type EnclaveSettings struct {
 	Scratch *EnclaveScratchSettings
 	// The egress modes' application on the incarnation's daemon (enclave_egress.go; ENC-M14-12).
 	Egress *EnclaveEgressSettings
+	// The device's client of the broker's enclave routes (enclave_client.go; ENC-M14-07).
+	Client *EnclaveClientSettings
 	// Step 6's verifier on the device (enclave_verify.go; ENC-M14-07).
 	Verify *EnclaveVerifySettings
 
@@ -149,6 +151,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		Firewall:                    DefaultEnclaveFirewallSettings(),
 		Scratch:                     DefaultEnclaveScratchSettings(),
 		Egress:                      DefaultEnclaveEgressSettings(),
+		Client:                      DefaultEnclaveClientSettings(),
 		Verify:                      DefaultEnclaveVerifySettings(),
 		RequestedTimeout:            15 * time.Minute,
 		CreatingTimeout:             15 * time.Minute,
