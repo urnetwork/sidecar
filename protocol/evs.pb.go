@@ -8063,12 +8063,16 @@ func (x *EvsReadObject) GetMissing() bool {
 	return false
 }
 
+// GET .../refs (11.9, 11.10) omits placeholders. Without refs_after, moved_after can narrow the listing
+// by push sequence. An absent or unplaceable moved_after returns every ref with all set.
+// For migration, refs_after pages physical heads in ref ID order, up to limit per page. A page containing
+// only placeholders has no rows. Follow the Evs-Refs-Next header until it says end, even for an empty page.
 type EvsRefsReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Format        uint32                 `protobuf:"varint,1,opt,name=format,proto3" json:"format,omitempty"`                                 // repo/'s object format (11.6)
-	PushSequence  uint64                 `protobuf:"varint,2,opt,name=push_sequence,json=pushSequence,proto3" json:"push_sequence,omitempty"` // {evsq_<repo_id>}
-	Refs          []*EvsHeadSummary      `protobuf:"bytes,3,rep,name=refs,proto3" json:"refs,omitempty"`                                      // a placeholder head is absent
-	All           bool                   `protobuf:"varint,4,opt,name=all,proto3" json:"all,omitempty"`                                       // every ref is listed: no moved_after, or one {evsh_} cannot place (11.9)
+	PushSequence  uint64                 `protobuf:"varint,2,opt,name=push_sequence,json=pushSequence,proto3" json:"push_sequence,omitempty"` // {evsq_<repo_id>}, omitted with refs_after
+	Refs          []*EvsHeadSummary      `protobuf:"bytes,3,rep,name=refs,proto3" json:"refs,omitempty"`                                      // with refs_after, only ref_id, version and chain, no push_sequence
+	All           bool                   `protobuf:"varint,4,opt,name=all,proto3" json:"all,omitempty"`                                       // with refs_after, true only when the first page is also the last
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
