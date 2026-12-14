@@ -1227,13 +1227,17 @@ func agentsTurnHookNow(writers []*AgentStatusWriter) time.Time {
 	return RealClock{}.Now()
 }
 
-// A turn starts: working.
+// A turn starts: working. A native agent's measured state is used where it is working or names what it waits for;
+// before the turn's first operation it reads only as running, which is this turn's start.
 func (self *agentsTurnHook) TurnStart(agent HarnessAgent) {
 	writers := agentsTurnWriters(agent)
 	self.summaryClock(agent, writers).TurnStart(agentsTurnHookNow(writers))
 	if native, ok := agent.(*harnessAgent); ok {
-		self.noteMeasured(native, nil)
-		return
+		member, _, _ := native.workMember(native.harness.clock.Now())
+		if member.Busy == AgentStateWorking || member.Activity != "" {
+			self.noteStatus(native, member.Busy, member.Activity, nil, false)
+			return
+		}
 	}
 	self.note(agent, AgentStateWorking, "working on a turn", nil)
 }
