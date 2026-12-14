@@ -59,7 +59,8 @@ func TestCodexWholeUninstallRoundTrip(t *testing.T) {
 			hooks: "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\"hooks\":[{\"type\":\"command\",\"command\":\"echo mine\"}]}, // keep\n    ],\n    \"SessionEnd\": [ \t\n    ],\n  },\n}\n",
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Logf("case %s", tc.name)
+		func() {
 			install, uninstall := testCodexUninstallArgs(t)
 			configPath := filepath.Join(install.Home, ".codex", "config.toml")
 			hooksPath := filepath.Join(install.Home, ".codex", "hooks.json")
@@ -107,7 +108,7 @@ func TestCodexWholeUninstallRoundTrip(t *testing.T) {
 					t.Fatalf("%s remains after uninstall: %v", path, err)
 				}
 			}
-		})
+		}()
 	}
 }
 
@@ -220,7 +221,8 @@ func TestCodexWholeUninstallRefusesChangedOwnedBytes(t *testing.T) {
 
 func TestCodexWholeUninstallKeepsUserEmptiedFile(t *testing.T) {
 	for _, name := range []string{"direct", "after reinstall"} {
-		t.Run(name, func(t *testing.T) {
+		t.Logf("case %s", name)
+		func() {
 			install, uninstall := testCodexUninstallArgs(t)
 			testInstallHarness(t, install)
 			config := filepath.Join(install.Home, ".codex", "config.toml")
@@ -242,7 +244,7 @@ func TestCodexWholeUninstallKeepsUserEmptiedFile(t *testing.T) {
 			if got, err := os.ReadFile(config); err != nil || len(got) != 0 {
 				t.Fatalf("the person's empty file = %q, %v", got, err)
 			}
-		})
+		}()
 	}
 }
 
@@ -268,7 +270,8 @@ func TestCodexWholeUninstallRefusesAmbiguousReinstall(t *testing.T) {
 
 func TestCodexWholeUninstallKeepsRecreatedSkillPaths(t *testing.T) {
 	for _, name := range []string{"install-created directory", "user-recreated directory", "user-recreated skill"} {
-		t.Run(name, func(t *testing.T) {
+		t.Logf("case %s", name)
+		func() {
 			install, uninstall := testCodexUninstallArgs(t)
 			testInstallHarness(t, install)
 			skillDir := filepath.Join(install.Home, ".agents", "skills", "sidecar")
@@ -311,7 +314,7 @@ func TestCodexWholeUninstallKeepsRecreatedSkillPaths(t *testing.T) {
 			} else if !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("newly installed skill was not removed: %v", err)
 			}
-		})
+		}()
 	}
 }
 
@@ -325,27 +328,28 @@ func testCodexRecoveryRoot(t *testing.T, path string) *os.Root {
 	return root
 }
 
-func TestCodexInstallRecovery(t *testing.T) {
-	t.Run("ownership cannot be published", func(t *testing.T) {
-		install, _ := testCodexUninstallArgs(t)
-		path := filepath.Join(install.StateDirectory, harnessSealDirectoryName, codexInstallOwnershipName)
-		if err := os.MkdirAll(path, 0o700); err != nil {
-			t.Fatal(err)
+// An install whose ownership record cannot be published writes none of its files.
+func TestCodexInstallRefusesUnpublishableOwnership(t *testing.T) {
+	install, _ := testCodexUninstallArgs(t)
+	path := filepath.Join(install.StateDirectory, harnessSealDirectoryName, codexInstallOwnershipName)
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanHarnessInstall(install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Write(); !errors.Is(err, ErrHarnessConfig) {
+		t.Fatalf("install with unavailable ownership = %v", err)
+	}
+	for _, file := range plan.Files {
+		if _, err := os.Lstat(file.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s was written before ownership could be published: %v", file.Path, err)
 		}
-		plan, err := PlanHarnessInstall(install)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := plan.Write(); !errors.Is(err, ErrHarnessConfig) {
-			t.Fatalf("install with unavailable ownership = %v", err)
-		}
-		for _, file := range plan.Files {
-			if _, err := os.Lstat(file.Path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("%s was written before ownership could be published: %v", file.Path, err)
-			}
-		}
-	})
+	}
+}
 
+func TestCodexInstallRecovery(t *testing.T) {
 	for _, test := range []struct {
 		name        string
 		applied     int
@@ -358,7 +362,8 @@ func TestCodexInstallRecovery(t *testing.T) {
 		{name: "after the seal", applied: 3, sealWritten: true},
 		{name: "third state refuses", applied: 1, unexpected: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Logf("case %s", test.name)
+		func() {
 			install, uninstall := testCodexUninstallArgs(t)
 			initial, err := PlanHarnessInstall(install)
 			if err != nil {
@@ -414,13 +419,14 @@ func TestCodexInstallRecovery(t *testing.T) {
 					t.Fatalf("%s was misclassified as preexisting: %v", file.Path, err)
 				}
 			}
-		})
+		}()
 	}
 }
 
 func TestCodexWholeUninstallRecovery(t *testing.T) {
 	for _, name := range []string{"after a rebased edit", "third state refuses", "seal already removed"} {
-		t.Run(name, func(t *testing.T) {
+		t.Logf("case %s", name)
+		func() {
 			install, uninstall := testCodexUninstallArgs(t)
 			configPath := filepath.Join(install.Home, ".codex", "config.toml")
 			hookPath := filepath.Join(install.Home, ".codex", "hooks.json")
@@ -492,7 +498,7 @@ func TestCodexWholeUninstallRecovery(t *testing.T) {
 			if again, err := PlanHarnessUninstall(uninstall); again != nil || err != nil {
 				t.Fatalf("cleanup left uninstall work: %v, %v", again, err)
 			}
-		})
+		}()
 	}
 }
 

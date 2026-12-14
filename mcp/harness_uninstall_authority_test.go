@@ -190,7 +190,8 @@ func TestCodexUninstallIncompleteMetadata(t *testing.T) {
 		{"invalid_record", seal, append(bytes.Clone(record), '!'), proof},
 		{"invalid_proof", seal, record, proof[:len(proof)-1]},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Logf("case %s", tc.name)
+		func() {
 			args := *uninstall
 			args.StateDirectory = t.TempDir()
 			dir := filepath.Join(args.StateDirectory, "harness")
@@ -221,6 +222,6 @@ func TestCodexUninstallIncompleteMetadata(t *testing.T) {
 				t.Fatalf("wanted a configuration refusal, got %v", err)
 			}
 			unchanged()
-		})
+		}()
 	}
 }

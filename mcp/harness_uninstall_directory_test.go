@@ -60,7 +60,8 @@ func testOrdinaryCodexDirectory(t *testing.T, writer string) (*HarnessInstallArg
 func TestCodexOrdinarySkillDirectoryRecovery(t *testing.T) {
 	for _, writer := range []string{"legacy", "inventory"} {
 		for _, stage := range []string{"unlink", "completed", "seal-retired", "directory-removed"} {
-			t.Run(writer+"/"+stage, func(t *testing.T) {
+			t.Logf("case %s", writer+"/"+stage)
+			func() {
 				install, remove, path, dir := testOrdinaryCodexDirectory(t, writer)
 				installed := testInstallHarness(t, install)
 				testInstallHarness(t, install)
@@ -113,7 +114,7 @@ func TestCodexOrdinarySkillDirectoryRecovery(t *testing.T) {
 				if again, err := PlanHarnessUninstall(remove); again != nil || err != nil {
 					t.Fatalf("retirement incomplete: %v %v", again, err)
 				}
-			})
+			}()
 		}
 	}
 }
@@ -121,7 +122,8 @@ func TestCodexOrdinarySkillDirectoryRecovery(t *testing.T) {
 func TestCodexOrdinarySkillDirectoryAuthority(t *testing.T) {
 	for _, writer := range []string{"legacy", "inventory"} {
 		for _, kind := range []string{"missing", "preexisting", "interrupted-creation", "bare-record", "replaced", "nonempty", "edited", "same-bytes-replacement", "returned"} {
-			t.Run(writer+"/"+kind, func(t *testing.T) {
+			t.Logf("case %s", writer+"/"+kind)
+			func() {
 				install, remove, path, dir := testOrdinaryCodexDirectory(t, writer)
 				file := filepath.Join(install.Home, path)
 				home := testCodexRecoveryRoot(t, install.Home)
@@ -219,7 +221,7 @@ func TestCodexOrdinarySkillDirectoryAuthority(t *testing.T) {
 				} else {
 					preserved()
 				}
-			})
+			}()
 		}
 	}
 }

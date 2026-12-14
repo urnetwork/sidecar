@@ -22,7 +22,8 @@ func TestCodexUninstallRechecksProjectAndProof(t *testing.T) {
 		t.Skip("the fixtures name POSIX paths")
 	}
 	for _, instance := range []string{"default", "test"} {
-		t.Run(instance, func(t *testing.T) {
+		t.Logf("case %s", instance)
+		func() {
 			base := t.TempDir()
 			root, err := os.OpenRoot(base)
 			if err != nil {
@@ -126,6 +127,6 @@ func TestCodexUninstallRechecksProjectAndProof(t *testing.T) {
 				t.Fatalf("project remained selectable as a user install, got %v, %v", plan, err)
 			}
 			unchanged()
-		})
+		}()
 	}
 }

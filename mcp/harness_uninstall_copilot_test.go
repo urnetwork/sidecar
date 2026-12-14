@@ -548,250 +548,312 @@ func TestCopilotInstallRejectsLinkedHomeFiles(t *testing.T) {
 // Stop immediately after unlinking the last skill. The final journal is
 // the only list of removed files after restart. A recorded identity lets
 // recovery remove the same empty directory without claiming a replacement.
-func TestCopilotUninstallSkillDirectoryRecovery(t *testing.T) {
-	for _, scenario := range []string{"unlinked", "completed", "replaced", "nonempty", "preexisting"} {
-		t.Run(scenario, func(t *testing.T) {
-			install, leave := testCopilotUninstallArgs(t)
-			directory := filepath.Join(install.Home, ".agents", "skills", "sidecar")
-			path := filepath.Join(directory, "SKILL.md")
-			relative := filepath.Join(".agents", "skills", "sidecar", "SKILL.md")
-			if scenario == "preexisting" {
-				if err := os.MkdirAll(directory, 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			testInstallHarness(t, install)
-			peer, last := *install, *leave
-			peer.Harness, last.Harness = codexHookHarness, codexHookHarness
-			testInstallHarness(t, &peer)
-			state := testCodexRecoveryRoot(t, install.StateDirectory)
-			creator, err := copilotOwnershipDomain.readOwnership(state, install.Ingest)
-			if err != nil {
-				t.Fatal(err)
-			}
-			joined, err := codexOwnershipDomain.readOwnership(state, install.Ingest)
-			if err != nil {
-				t.Fatal(err)
-			}
-			firstID, lastID := creator.Skills[relative].Directory, joined.Skills[relative].Directory
-			if scenario == "preexisting" {
-				if firstID != nil || lastID != nil {
-					t.Fatal("claimed an existing directory")
-				}
-			} else if firstID == nil || lastID == nil || *firstID != *lastID {
-				t.Fatal("lost the creator's directory identity")
-			}
-
-			first, err := PlanHarnessUninstall(leave)
-			if err != nil || first == nil {
-				t.Fatalf("missing creator uninstall: %v", err)
-			}
-			if err := first.Write(); err != nil {
-				t.Fatal(err)
-			}
-			plan, err := PlanHarnessUninstall(&last)
-			if err != nil || plan == nil {
-				t.Fatalf("missing final uninstall: %v", err)
-			}
-			if err := plan.prepareUninstall(state); err != nil {
-				t.Fatal(err)
-			}
-			if err := plan.writeChanges(); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("skill still exists: %v", err)
-			}
-			before, err := os.Lstat(directory)
-			if err != nil || !before.IsDir() {
-				t.Fatalf("missed the unlink boundary: %v", err)
-			}
-			switch scenario {
-			case "completed":
-				if err := plan.checkUninstallResult(state); err != nil {
-					t.Fatal(err)
-				}
-				plan.ownership.Uninstalling.Complete = true
-				if err := plan.ownership.write(state, install.Ingest); err != nil {
-					t.Fatal(err)
-				}
-			case "replaced":
-				if err := os.Rename(directory, directory+".original"); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Mkdir(directory, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				before, err = os.Lstat(directory)
-				if err != nil {
-					t.Fatal(err)
-				}
-			case "nonempty":
-				testWriteCodexUninstallFixture(t, filepath.Join(directory, "mine"), "keep")
-			}
-			retry, err := PlanHarnessUninstall(&last)
-			if err != nil || retry == nil || retry.Diff() != "" {
-				t.Fatalf("unexpected retry preview: %v", err)
-			}
-			if err := retry.Write(); err != nil {
-				t.Fatal(err)
-			}
-			after, err := os.Lstat(directory)
-			if scenario == "unlinked" || scenario == "completed" {
-				if !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("left an owned empty directory: %v", err)
-				}
-			} else if err != nil || !os.SameFile(before, after) {
-				t.Fatalf("removed an unowned or nonempty directory: %v", err)
-			}
-			if scenario == "nonempty" {
-				if got, err := os.ReadFile(filepath.Join(directory, "mine")); err != nil || string(got) != "keep" {
-					t.Fatalf("changed another file: %v", err)
-				}
-			}
-			if entries, err := os.ReadDir(filepath.Join(install.StateDirectory, harnessSealDirectoryName)); err != nil || len(entries) != 0 {
-				t.Fatalf("retirement residue %v: %v", entries, err)
-			}
-		})
+func testCopilotUninstallSkillDirectoryRecovery(t *testing.T, scenario string) {
+	install, leave := testCopilotUninstallArgs(t)
+	directory := filepath.Join(install.Home, ".agents", "skills", "sidecar")
+	path := filepath.Join(directory, "SKILL.md")
+	relative := filepath.Join(".agents", "skills", "sidecar", "SKILL.md")
+	if scenario == "preexisting" {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	testInstallHarness(t, install)
+	peer, last := *install, *leave
+	peer.Harness, last.Harness = codexHookHarness, codexHookHarness
+	testInstallHarness(t, &peer)
+	state := testCodexRecoveryRoot(t, install.StateDirectory)
+	creator, err := copilotOwnershipDomain.readOwnership(state, install.Ingest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := codexOwnershipDomain.readOwnership(state, install.Ingest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstID, lastID := creator.Skills[relative].Directory, joined.Skills[relative].Directory
+	if scenario == "preexisting" {
+		if firstID != nil || lastID != nil {
+			t.Fatal("claimed an existing directory")
+		}
+	} else if firstID == nil || lastID == nil || *firstID != *lastID {
+		t.Fatal("lost the creator's directory identity")
+	}
+
+	first, err := PlanHarnessUninstall(leave)
+	if err != nil || first == nil {
+		t.Fatalf("missing creator uninstall: %v", err)
+	}
+	if err := first.Write(); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanHarnessUninstall(&last)
+	if err != nil || plan == nil {
+		t.Fatalf("missing final uninstall: %v", err)
+	}
+	if err := plan.prepareUninstall(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.writeChanges(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("skill still exists: %v", err)
+	}
+	before, err := os.Lstat(directory)
+	if err != nil || !before.IsDir() {
+		t.Fatalf("missed the unlink boundary: %v", err)
+	}
+	switch scenario {
+	case "completed":
+		if err := plan.checkUninstallResult(state); err != nil {
+			t.Fatal(err)
+		}
+		plan.ownership.Uninstalling.Complete = true
+		if err := plan.ownership.write(state, install.Ingest); err != nil {
+			t.Fatal(err)
+		}
+	case "replaced":
+		if err := os.Rename(directory, directory+".original"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		before, err = os.Lstat(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+	case "nonempty":
+		testWriteCodexUninstallFixture(t, filepath.Join(directory, "mine"), "keep")
+	}
+	retry, err := PlanHarnessUninstall(&last)
+	if err != nil || retry == nil || retry.Diff() != "" {
+		t.Fatalf("unexpected retry preview: %v", err)
+	}
+	if err := retry.Write(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Lstat(directory)
+	if scenario == "unlinked" || scenario == "completed" {
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("left an owned empty directory: %v", err)
+		}
+	} else if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("removed an unowned or nonempty directory: %v", err)
+	}
+	if scenario == "nonempty" {
+		if got, err := os.ReadFile(filepath.Join(directory, "mine")); err != nil || string(got) != "keep" {
+			t.Fatalf("changed another file: %v", err)
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(install.StateDirectory, harnessSealDirectoryName)); err != nil || len(entries) != 0 {
+		t.Fatalf("retirement residue %v: %v", entries, err)
+	}
+}
+
+// The unlinked scenario.
+func TestCopilotUninstallSkillDirectoryRecoveryUnlinked(t *testing.T) {
+	testCopilotUninstallSkillDirectoryRecovery(t, "unlinked")
+}
+
+// The completed scenario.
+func TestCopilotUninstallSkillDirectoryRecoveryCompleted(t *testing.T) {
+	testCopilotUninstallSkillDirectoryRecovery(t, "completed")
+}
+
+// The replaced scenario.
+func TestCopilotUninstallSkillDirectoryRecoveryReplaced(t *testing.T) {
+	testCopilotUninstallSkillDirectoryRecovery(t, "replaced")
+}
+
+// The nonempty scenario.
+func TestCopilotUninstallSkillDirectoryRecoveryNonempty(t *testing.T) {
+	testCopilotUninstallSkillDirectoryRecovery(t, "nonempty")
+}
+
+// The preexisting scenario.
+func TestCopilotUninstallSkillDirectoryRecoveryPreexisting(t *testing.T) {
+	testCopilotUninstallSkillDirectoryRecovery(t, "preexisting")
 }
 
 // Exercise a real missing-file preview, distinct from recovering a file
 // unlink. A completed transaction can also resume after its seal is gone.
-func TestCopilotUninstallMissingSkillDirectory(t *testing.T) {
-	for _, scenario := range []string{"before-files", "after-files", "completed", "retired-seal", "replaced", "nonempty", "interrupted-creation", "unproved-id", "unknown-key"} {
-		t.Run(scenario, func(t *testing.T) {
-			install, leave := testCopilotUninstallArgs(t)
-			home := testCodexRecoveryRoot(t, install.Home)
-			state := testCodexRecoveryRoot(t, install.StateDirectory)
-			path := filepath.Join(".agents", "skills", "sidecar", "SKILL.md")
-			dir := filepath.Dir(path)
-			if scenario == "interrupted-creation" {
-				plan, err := PlanHarnessInstall(install)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer plan.Close()
-				if _, err := plan.prepareOwnedInstall(state, home, nil, nil); err != nil {
-					t.Fatal(err)
-				}
-				// Simulate a stop after creation, before its physical id was
-				// durably witnessed. The retry cannot claim this directory.
-				if err := home.MkdirAll(dir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			testInstallHarness(t, install)
-			if err := home.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			initial, err := home.Lstat(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			plan, err := PlanHarnessUninstall(leave)
-			if err != nil || plan == nil {
-				t.Fatalf("missing preview: %v", err)
-			}
-			if scenario == "interrupted-creation" {
-				if len(plan.emptySkills) != 0 {
-					t.Fatal("claimed a directory without witnessed creation")
-				}
-				if err := plan.Write(); err != nil {
-					t.Fatal(err)
-				}
-				if after, err := home.Lstat(dir); err != nil || !os.SameFile(initial, after) {
-					t.Fatal("removed an unproved directory")
-				}
-				return
-			}
-			id := plan.ownership.Skills[path].Directory
-			if id == nil || len(plan.emptySkills) != 1 || plan.emptySkills[path] != *id {
-				t.Fatal("missing witnessed directory preview")
-			}
-			if err := plan.prepareUninstall(state); err != nil {
-				t.Fatal(err)
-			}
-			pending := plan.ownership.Uninstalling
-			if _, ok := pending.Files[path]; ok || pending.EmptySkills[path] != *id {
-				t.Fatal("unexpected missing-file transition")
-			}
-			if scenario == "unproved-id" || scenario == "unknown-key" {
-				// Test the scope validator independently of its outer proof.
-				if scenario == "unknown-key" {
-					pending.EmptySkills["unrelated/SKILL.md"] = *id
-				} else {
-					changed := *id
-					changed.Inode++
-					pending.EmptySkills[path] = changed
-				}
-				adapter := harnessInstallAdapters[install.Harness]
-				skills := harnessSkillFiles(adapter.skillDirectory(install.Home, ""), "", &harnessTemplate{supportSkill: true})
-				if err := plan.previewEmptySkills(home, nil, skills); !errors.Is(err, ErrHarnessConfig) {
-					t.Fatalf("accepted unrelated pending authority: %v", err)
-				}
-				if after, err := home.Lstat(dir); err != nil || !os.SameFile(initial, after) {
-					t.Fatal("changed an unproved directory")
-				}
-				return
-			}
-			if scenario != "before-files" {
-				if err := plan.writeChanges(); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if scenario == "completed" || scenario == "retired-seal" {
-				if err := plan.checkUninstallResult(state); err != nil {
-					t.Fatal(err)
-				}
-				pending.Complete = true
-				if err := plan.ownership.write(state, install.Ingest); err != nil {
-					t.Fatal(err)
-				}
-				if scenario == "retired-seal" {
-					if err := state.Remove(filepath.Join(harnessSealDirectoryName, "copilot.json")); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			if scenario == "replaced" {
-				if err := home.Rename(dir, dir+".original"); err != nil {
-					t.Fatal(err)
-				}
-				if err := home.Mkdir(dir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				initial, err = home.Lstat(dir)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			if scenario == "nonempty" {
-				if err := home.WriteFile(filepath.Join(dir, "mine"), []byte("keep"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			retry, err := PlanHarnessUninstall(leave)
-			if err != nil || retry == nil {
-				t.Fatalf("missing retry: %v", err)
-			}
-			retain := scenario == "replaced" || scenario == "nonempty"
-			if (len(retry.emptySkills) == 0) != retain {
-				t.Fatal("wrong retry scope")
-			}
-			if err := retry.Write(); err != nil {
-				t.Fatal(err)
-			}
-			after, err := home.Lstat(dir)
-			if retain {
-				if err != nil || !os.SameFile(initial, after) {
-					t.Fatal("changed a replacement or nonempty directory")
-				}
-			} else if !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("left a witnessed empty directory: %v", err)
-			}
-		})
+func testCopilotUninstallMissingSkillDirectory(t *testing.T, scenario string) {
+	install, leave := testCopilotUninstallArgs(t)
+	home := testCodexRecoveryRoot(t, install.Home)
+	state := testCodexRecoveryRoot(t, install.StateDirectory)
+	path := filepath.Join(".agents", "skills", "sidecar", "SKILL.md")
+	dir := filepath.Dir(path)
+	if scenario == "interrupted-creation" {
+		plan, err := PlanHarnessInstall(install)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer plan.Close()
+		if _, err := plan.prepareOwnedInstall(state, home, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate a stop after creation, before its physical id was
+		// durably witnessed. The retry cannot claim this directory.
+		if err := home.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	testInstallHarness(t, install)
+	if err := home.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := home.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanHarnessUninstall(leave)
+	if err != nil || plan == nil {
+		t.Fatalf("missing preview: %v", err)
+	}
+	if scenario == "interrupted-creation" {
+		if len(plan.emptySkills) != 0 {
+			t.Fatal("claimed a directory without witnessed creation")
+		}
+		if err := plan.Write(); err != nil {
+			t.Fatal(err)
+		}
+		if after, err := home.Lstat(dir); err != nil || !os.SameFile(initial, after) {
+			t.Fatal("removed an unproved directory")
+		}
+		return
+	}
+	id := plan.ownership.Skills[path].Directory
+	if id == nil || len(plan.emptySkills) != 1 || plan.emptySkills[path] != *id {
+		t.Fatal("missing witnessed directory preview")
+	}
+	if err := plan.prepareUninstall(state); err != nil {
+		t.Fatal(err)
+	}
+	pending := plan.ownership.Uninstalling
+	if _, ok := pending.Files[path]; ok || pending.EmptySkills[path] != *id {
+		t.Fatal("unexpected missing-file transition")
+	}
+	if scenario == "unproved-id" || scenario == "unknown-key" {
+		// Test the scope validator independently of its outer proof.
+		if scenario == "unknown-key" {
+			pending.EmptySkills["unrelated/SKILL.md"] = *id
+		} else {
+			changed := *id
+			changed.Inode++
+			pending.EmptySkills[path] = changed
+		}
+		adapter := harnessInstallAdapters[install.Harness]
+		skills := harnessSkillFiles(adapter.skillDirectory(install.Home, ""), "", &harnessTemplate{supportSkill: true})
+		if err := plan.previewEmptySkills(home, nil, skills); !errors.Is(err, ErrHarnessConfig) {
+			t.Fatalf("accepted unrelated pending authority: %v", err)
+		}
+		if after, err := home.Lstat(dir); err != nil || !os.SameFile(initial, after) {
+			t.Fatal("changed an unproved directory")
+		}
+		return
+	}
+	if scenario != "before-files" {
+		if err := plan.writeChanges(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if scenario == "completed" || scenario == "retired-seal" {
+		if err := plan.checkUninstallResult(state); err != nil {
+			t.Fatal(err)
+		}
+		pending.Complete = true
+		if err := plan.ownership.write(state, install.Ingest); err != nil {
+			t.Fatal(err)
+		}
+		if scenario == "retired-seal" {
+			if err := state.Remove(filepath.Join(harnessSealDirectoryName, "copilot.json")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if scenario == "replaced" {
+		if err := home.Rename(dir, dir+".original"); err != nil {
+			t.Fatal(err)
+		}
+		if err := home.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		initial, err = home.Lstat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if scenario == "nonempty" {
+		if err := home.WriteFile(filepath.Join(dir, "mine"), []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retry, err := PlanHarnessUninstall(leave)
+	if err != nil || retry == nil {
+		t.Fatalf("missing retry: %v", err)
+	}
+	retain := scenario == "replaced" || scenario == "nonempty"
+	if (len(retry.emptySkills) == 0) != retain {
+		t.Fatal("wrong retry scope")
+	}
+	if err := retry.Write(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := home.Lstat(dir)
+	if retain {
+		if err != nil || !os.SameFile(initial, after) {
+			t.Fatal("changed a replacement or nonempty directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("left a witnessed empty directory: %v", err)
+	}
+}
+
+// The before-files scenario.
+func TestCopilotUninstallMissingSkillDirectoryBeforeFiles(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "before-files")
+}
+
+// The after-files scenario.
+func TestCopilotUninstallMissingSkillDirectoryAfterFiles(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "after-files")
+}
+
+// The completed scenario.
+func TestCopilotUninstallMissingSkillDirectoryCompleted(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "completed")
+}
+
+// The retired-seal scenario.
+func TestCopilotUninstallMissingSkillDirectoryRetiredSeal(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "retired-seal")
+}
+
+// The replaced scenario.
+func TestCopilotUninstallMissingSkillDirectoryReplaced(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "replaced")
+}
+
+// The nonempty scenario.
+func TestCopilotUninstallMissingSkillDirectoryNonempty(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "nonempty")
+}
+
+// The interrupted-creation scenario.
+func TestCopilotUninstallMissingSkillDirectoryInterruptedCreation(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "interrupted-creation")
+}
+
+// The unproved-id scenario.
+func TestCopilotUninstallMissingSkillDirectoryUnprovedId(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "unproved-id")
+}
+
+// The unknown-key scenario.
+func TestCopilotUninstallMissingSkillDirectoryUnknownKey(t *testing.T) {
+	testCopilotUninstallMissingSkillDirectory(t, "unknown-key")
 }
 
 // A Codex record created in the paired design fixture must never be
