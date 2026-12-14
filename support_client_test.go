@@ -859,6 +859,13 @@ func TestSupportSkillTextIsWithinItsBound(t *testing.T) {
 	}
 }
 
+func TestLegacySupportSkillTextKeepsItsBytes(t *testing.T) {
+	const want = "d742ed0014d6e0c896b5a497671a1cd36d7c440b01268ea8075423cdbe72d54d"
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(SupportSkillText()))); got != want {
+		t.Errorf("legacy support rendering hash %s, want %s", got, want)
+	}
+}
+
 // The support client's inputs through the canary corpus: every message a canary, refused or queued, and the ring
 // scanned by the corpus test.
 func init() {
