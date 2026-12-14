@@ -555,8 +555,10 @@ func TestReadCacheNeverServesBelowAPinOrOnFresh(t *testing.T) {
 	if reply := fixture.readPath(token, 1, false, path); reply.head.GetVersion() != 1 {
 		t.Fatalf("pin 1 served version %d", reply.head.GetVersion())
 	}
-	if got := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet) - gets; got != 1 {
-		t.Errorf("%d GETs with a cached head, want the entry's alone", got)
+	// no head GET: the ref's reseed or moved marker, which every read of a standing head looks for (reseed.go), and the
+	// entry
+	if got := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet) - gets; got != 2 {
+		t.Errorf("%d GETs with a cached head, want the ref's marker's and the entry's alone", got)
 	}
 	// pin 2: the cache is below the pin, so the cluster's head is served
 	if reply := fixture.readPath(token, 2, false, path); reply.head.GetVersion() != 2 {
