@@ -23,6 +23,8 @@ package sidecartest_test
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -46,6 +48,33 @@ func evsGitHookCommand(t *testing.T) []string {
 	return []string{binary, "-test.run=^TestEvsGitHookHelperProcess$", "--"}
 }
 
+// On macOS /usr/bin/git launches the selected developer tool. Its cache diagnostics can mix
+// with git's replies in a read-only test environment. Run that tool directly only when
+// its version and helper directory match the launcher's.
+func evsGitClientPath(path, version string) string {
+	if runtime.GOOS != "darwin" || path != "/usr/bin/git" {
+		return path
+	}
+	found, err := exec.Command("/usr/bin/xcrun", "--find", "git").Output()
+	client := strings.TrimSpace(string(found))
+	if err != nil || !filepath.IsAbs(client) || filepath.Base(client) != "git" {
+		return path
+	}
+	direct, err := exec.Command(client, "--version").Output()
+	if err != nil || string(direct) != version {
+		return path
+	}
+	helpers, err := exec.Command(path, "--exec-path").Output()
+	if err != nil || len(helpers) == 0 {
+		return path
+	}
+	resolved, err := exec.Command(client, "--exec-path").Output()
+	if err != nil || string(resolved) != string(helpers) {
+		return path
+	}
+	return client
+}
+
 // The stock gits this host runs, each once by version: PATH's, and /usr/bin/git when it is another.
 func evsGitClients(t *testing.T) []string {
 	t.Helper()
@@ -61,6 +90,8 @@ func evsGitClients(t *testing.T) []string {
 			continue
 		}
 		versions = append(versions, string(out))
+		path = evsGitClientPath(path, string(out))
+		t.Logf("stock client %s at %s", strings.TrimSpace(string(out)), path)
 		clients = append(clients, path)
 	}
 	if len(clients) == 0 {
