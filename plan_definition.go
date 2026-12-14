@@ -279,3 +279,15 @@ func (self *PlanPolicyDefinitionSource) PlanDefinitions() (*PlanDefinitions, err
 	}
 	return ParsePlanDefinitions(policy.Plans, policy.Version, &self.settings)
 }
+
+// This Sidecar's plan definitions, read at each call from its newest verified policy through its remote-work gate, the
+// policy's own lifetime and clock floors and no ticket (QD-1742); or an error wrapping ErrComputeComponentUnavailable
+// that says why there is none, and then no plan is listed and none signs in. The source holds the plan defaults until
+// the Sidecar's settings carry a PlanSettings (settings.go is reserved; plan_settings.go).
+func (self *Sidecar) PlanDefinitionSource() (PlanDefinitionSource, error) {
+	gate, err := self.ComputePolicyGate()
+	if err != nil {
+		return nil, err
+	}
+	return NewPlanPolicyDefinitionSource(gate, DefaultPlanSettings()), nil
+}
