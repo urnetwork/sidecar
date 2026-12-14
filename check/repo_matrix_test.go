@@ -249,11 +249,11 @@ func TestEveryRepoIdHasEvidence(t *testing.T) {
 	}
 }
 
-// Owner decision 821 answer 6 and the §4.10 promise before the release keys exist.
+// Owner decision 821 answer 6, owner decision 822 for ML-DSA-87, and the §4.10 promise before the release keys exist.
 const (
-	repoReleaseSigningProposal = "**D-REPO-12 (proposed).** Releases carry two signatures, RSA-4096 by `ssh-keygen` and ML-DSA-65, by two offline two-person keys; " +
-		"`install.sh` checks the first, with tools the host already has, and `ur` both wherever it checks a release. *Why:* owner decision 821's answer 6; " +
-		"the release key was to be Ed25519 (owner decision 77) and is not made yet; a fresh host has no ML-DSA-65 verifier, and RSA is the advisory's stopgap."
+	repoReleaseSigningProposal = "**D-REPO-12 (proposed).** Releases carry two signatures, RSA-4096 by `ssh-keygen` and ML-DSA-87, by two offline two-person keys; " +
+		"`install.sh` checks the first, with tools the host already has, and `ur` both wherever it checks a release. *Why:* [owner decision 821](#od-821)'s answer 6, and [owner decision 822](#od-822) for ML-DSA-87, so that every long-lived release key is of one kind; " +
+		"the release key was to be Ed25519 ([owner decision 77](#od-77)) and is not made yet; a fresh host has no ML-DSA verifier, and RSA is the advisory's stopgap."
 	repoReleaseIntegrityHeading = "- **Release integrity.**"
 	repoOwnerDecisionsPath      = "design/source/owner/DECISIONS.md"
 	repoReleasePinPath          = "attest_policy_root.go"
