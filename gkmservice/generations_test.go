@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -141,6 +142,19 @@ func TestGkmClaimLostResponseRetriedSucceedsOnce(t *testing.T) {
 	}
 }
 
+type gkmClaimReadHook struct {
+	reader *bytes.Reader
+	before func()
+}
+
+func (self *gkmClaimReadHook) Read(buffer []byte) (int, error) {
+	if before := self.before; before != nil {
+		self.before = nil
+		before()
+	}
+	return self.reader.Read(buffer)
+}
+
 // A re-formed group takes no claim at or below its form's generation, which its ladder carries (QD-074(5)).
 func TestGkmReformedGroupTakesNoClaimAtOrBelowItsFormsGeneration(t *testing.T) {
 	world := newGkmGroupWorld(t)
@@ -161,7 +175,30 @@ func TestGkmReformedGroupTakesNoClaimAtOrBelowItsFormsGeneration(t *testing.T) {
 	reformedKey1, reformedRotate1 := world.firstGeneration(world.admin, reformedGroupId, fixture.clock.Now(), fakeGkmPin(10))
 	fixture.put("meta-2", GkmGenerationKey(reformedGroupId, 1), fixture.marshal(reformedRotate1))
 	reformedKey2, claim2 := world.nextGeneration(world.admin, reformedKey1, nil)
-	if recorder := world.postClaim(world.adminToken, 2, claim2); recorder.Code != http.StatusForbidden {
+	old, err := parseGkmForm(world.repoId, 1, fixture.object("meta-2", GkmFormKey(world.repoId, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A complete-list reader from before the re-form finishes after the current group guard resolved the claim.
+	rawClaim := fixture.marshal(claim2)
+	installed := false
+	body := &gkmClaimReadHook{
+		reader: bytes.NewReader(rawClaim),
+		before: func() {
+			cache := fixture.engine.forms
+			cache.stateLock.Lock()
+			defer cache.stateLock.Unlock()
+			cache.repoEntries[world.repoId] = &gkmFormCacheEntry{forms: []*gkmForm{old}, expiresAt: fixture.clock.Now().Add(fixture.settings.FormCacheTtl)}
+			installed = true
+		},
+	}
+	path := "/gkm/groups/" + sidecar.EvsKeyId(reformedGroupId) + "/gen/2"
+	claim := httptest.NewRequestWithContext(fixture.ctx, http.MethodPost, path, body)
+	claim.ContentLength = int64(len(rawClaim))
+	claim.Header.Set("Authorization", "Bearer "+world.adminToken)
+	recorder := httptest.NewRecorder()
+	fixture.engine.Handler().ServeHTTP(recorder, claim)
+	if !installed || recorder.Code != http.StatusForbidden || fixture.object("meta-2", GkmGenerationKey(reformedGroupId, 2)) != nil {
 		t.Errorf("a claim at the form's generation: %d", recorder.Code)
 	}
 	fixture.put("meta-2", GkmGenerationKey(reformedGroupId, 2), fixture.marshal(claim2))
@@ -200,6 +237,122 @@ func TestGkmGenerationsReadAnswersInOrderUpToItsBound(t *testing.T) {
 	}
 	if third := read("3"); len(third) != 0 {
 		t.Errorf("after the newest: %d", len(third))
+	}
+}
+
+// An invalid page cannot trigger a generation listing, even if another field decoded successfully.
+func TestGkmGenerationsReadRejectsMalformedQueriesBeforeListing(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	world.createAndActivate()
+	world.putGeneration(world.admin, world.key1)
+	path := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId) + "/gen"
+	faults := fixture.host.Blobs.Faults()
+	listed, err := faults.Add(&sidecartest.FaultPlan{
+		Op: sidecartest.FaultOpList, KeyPrefix: GkmGenerationPrefix(world.groupId), Nth: 1, Result: sidecartest.FailBeforeApply,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		"since=", "since=%zz&limit=1", "sin%zzce=1", "since=0;limit=1",
+		"since=0&since=0", "since=0&s%69nce=1", "since=0&since=%zz",
+		"limit", "limit=", "limit=0", "since=1&limit=%zz", "lim%zzit=1", "limit=1;other=1",
+		"limit=1&limit=1", "limit=2&l%69mit=1", "limit=1&limit=%zz",
+	} {
+		response := fixture.serve(http.MethodGet, path+"?"+query, world.adminToken, nil)
+		if response.Code != http.StatusBadRequest || response.Body.Len() != 0 {
+			t.Fatalf("query %q returned %d with %d bytes", query, response.Code, response.Body.Len())
+		}
+		select {
+		case <-listed:
+			t.Fatalf("query %q listed generations", query)
+		default:
+		}
+	}
+	faults.Clear()
+	response := fixture.serve(http.MethodGet, path+"?l%69mit=%31", world.adminToken, nil)
+	got := &protocol.GkmGenerationsReply{}
+	want := &protocol.GkmGenerationsReply{Generations: []*bridge.Signed{world.rotate1}}
+	if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), got) != nil || !proto.Equal(got, want) {
+		t.Fatalf("encoded limit returned %d with %d generations", response.Code, len(got.GetGenerations()))
+	}
+}
+
+func TestGkmGenerationsReadUsesBoundedStorePages(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	fixture.settings.ListPageCount = 2
+	fixture.settings.GenerationsReplyMaxCount = 4
+	fixture.start()
+	world.createAndActivate()
+	key2, _ := world.putGeneration(world.admin, world.key1)
+	key3, _ := world.putGeneration(world.admin, key2)
+	fixture.put("meta-2", GkmGenerationKey(world.groupId, 0), []byte{0xff})
+	prefix := GkmGenerationPrefix(world.groupId)
+	faults := fixture.host.Blobs.Faults()
+	reachedSuffix, err := faults.Add(&sidecartest.FaultPlan{
+		Op: sidecartest.FaultOpList, KeyPrefix: prefix, Nth: 2, Result: sidecartest.FailBeforeApply,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(since uint64, limit uint64) []uint64 {
+		t.Helper()
+		path := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId) + "/gen?since=" + strconv.FormatUint(since, 10) +
+			"&limit=" + strconv.FormatUint(limit, 10)
+		recorder := fixture.serve(http.MethodGet, path, world.adminToken, nil)
+		reply := &protocol.GkmGenerationsReply{}
+		if recorder.Code != http.StatusOK || proto.Unmarshal(recorder.Body.Bytes(), reply) != nil {
+			t.Fatalf("GET gen since %d limit %d: %d", since, limit, recorder.Code)
+		}
+		var numbers []uint64
+		for _, signed := range reply.GetGenerations() {
+			rotate := &protocol.GenRotate{}
+			if err := proto.Unmarshal(signed.GetBody(), rotate); err != nil {
+				t.Fatal(err)
+			}
+			numbers = append(numbers, rotate.GetGeneration())
+		}
+		return numbers
+	}
+	if got := read(0, 1); !slices.Equal(got, []uint64{1}) {
+		t.Fatalf("first generation: %v", got)
+	}
+	select {
+	case <-reachedSuffix:
+		t.Fatal("one reply did a second generation list")
+	default:
+	}
+	faults.Clear()
+
+	// An append between replies remains after the original cursor, including across store pages.
+	world.putGeneration(world.admin, key3)
+	if got := read(1, 3); !slices.Equal(got, []uint64{2, 3, 4}) {
+		t.Fatalf("after generation 1: %v", got)
+	}
+	closing := world.reformBytes(testId("bounded generations next group"), world.groupId, 3)
+	fixture.put("meta-2", GkmGroupClosedKey(world.groupId), closing)
+	if got := read(2, 2); !slices.Equal(got, []uint64{3}) {
+		t.Fatalf("page crossed the re-form fence: %v", got)
+	}
+	if got := read(3, 1); len(got) != 0 {
+		t.Fatalf("generation after a closed group's ceiling: %v", got)
+	}
+	cluster, err := fixture.host.Blobs.Cluster("meta-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := listGkmGenerations(fixture.ctx, cluster, world.groupId, 0, 2, 10); err != nil || !slices.Equal(got, []uint64{0, 1, 2, 3, 4}) {
+		t.Fatalf("complete inventory: %v %v", got, err)
+	}
+	recorded := &probeRecordingCluster{BlobCluster: cluster}
+	if got, err := listGkmGenerationKeys(fixture.ctx, recorded, world.groupId, 1, 1000, 1, true); err != nil || !slices.Equal(got, []uint64{2}) {
+		t.Fatalf("one generation of the remaining suffix: %v %v", got, err)
+	}
+	_, lists := recorded.recordedLists()
+	if len(lists) != 1 || lists[0].keyPrefix != prefix || lists[0].limit != 1 {
+		t.Fatalf("the holder asked for more than one key: %v", lists)
 	}
 }
 

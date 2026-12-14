@@ -9,9 +9,12 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,6 +93,86 @@ func TestKeyAccessWalksTheLadderFromAnyHeldGeneration(t *testing.T) {
 		if len(device.alarms) != 0 {
 			t.Errorf("%s alarmed: %+v", device.label, device.alarms[0])
 		}
+	}
+}
+
+func TestHeldRepoKeysReadWhileSyncWaitsForGkm(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	reader := world.flows[world.c]
+	world.advance(time.Minute)
+	latest, err := world.flows[world.a].client.RotateRepo(t.Context(), world.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key, err := reader.client.RepoKey(t.Context(), world.repoId, latest.Generation()); err != nil || key == nil || !key.HoldsFirst() {
+		t.Fatalf("the reader did not open the new generation and its first key: %v", err)
+	}
+	first := world.gen1.key
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	// Hold a normal sync at its first remote call while the service is unavailable.
+	world.store.setDown(true)
+	called := make(chan struct{})
+	resume := make(chan struct{})
+	synced := make(chan struct{})
+	world.store.plantHook(reader.label, "Forms", func() {
+		close(called)
+		<-resume
+	})
+	var work sync.WaitGroup
+	defer func() {
+		close(resume)
+		work.Wait()
+	}()
+	work.Go(func() {
+		defer close(synced)
+		_ = reader.client.SyncRepo(ctx, world.repoId)
+	})
+	select {
+	case <-called:
+	case <-synced:
+		t.Fatal("the sync returned before asking GKM for the repo's forms")
+	case <-ctx.Done():
+		t.Fatal("the sync did not reach GKM")
+	}
+	calls := world.store.callsOf(reader.label)
+
+	type keyResult struct {
+		key *sidecar.EvsRepoKey
+		err error
+	}
+	current := make(chan keyResult, 1)
+	byGeneration := make(chan keyResult, 1)
+	work.Go(func() {
+		key, err := reader.client.CurrentRepoKey(ctx, world.repoId)
+		current <- keyResult{key: key, err: err}
+	})
+	work.Go(func() {
+		key, err := reader.client.RepoKey(ctx, world.repoId, first.Generation())
+		byGeneration <- keyResult{key: key, err: err}
+	})
+	for _, read := range []struct {
+		name   string
+		result <-chan keyResult
+		want   *sidecar.EvsRepoKey
+	}{
+		{name: "current", result: current, want: latest},
+		{name: "by generation", result: byGeneration, want: first},
+	} {
+		select {
+		case result := <-read.result:
+			if result.err != nil || result.key == nil || result.key.RepoId() != world.repoId ||
+				result.key.GroupId() != world.groupId || result.key.Generation() != read.want.Generation() ||
+				!result.key.HoldsFirst() || !bytes.Equal(result.key.Commitment(), read.want.Commitment()) {
+				t.Fatalf("%s key was not the opened generation: %v", read.name, result.err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s held key read waited on the in-flight GKM sync: %v", read.name, ctx.Err())
+		}
+	}
+	if !slices.Equal(world.store.callsOf(reader.label), calls) {
+		t.Fatal("reading held keys sent another request to GKM")
 	}
 }
 

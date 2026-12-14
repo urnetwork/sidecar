@@ -113,8 +113,8 @@ type searchScopedRef struct {
 	ref  *SearchScopeRef
 	// Its place in the request's order, which breaks time ties (DESIGN-DETAILS 7.2.5's candidate order).
 	index int
-	// No index serves it: scanned by §11.14's off row where a scan source is given.
-	scan bool
+	// Why it has no index, when named for a scan.
+	scanReason string
 }
 
 // The refs a request reads and what it leaves out, from repos as the scope source answered them.
@@ -150,7 +150,8 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 		case protocol.RepoKind_REPO_KIND_SECRET:
 			// search_status omits it (16.6)
 			continue
-		case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_UNSPECIFIED:
+		case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_UNSPECIFIED,
+			protocol.RepoKind_REPO_KIND_LISTENERS:
 			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedNoIndex})
 			continue
 		}
@@ -198,7 +199,7 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 					excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, RefId: &refId, Reason: reason})
 					continue
 				}
-				scoped = append(scoped, &searchScopedRef{repo: repo, ref: ref, index: len(scoped), scan: true})
+				scoped = append(scoped, &searchScopedRef{repo: repo, ref: ref, index: len(scoped), scanReason: reason})
 				continue
 			}
 			scoped = append(scoped, &searchScopedRef{repo: repo, ref: ref, index: len(scoped)})

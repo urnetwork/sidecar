@@ -24,7 +24,8 @@ func openTestAdmissionAlarm(t *testing.T, world *alarmTestWorld) (Id, *SidecarAp
 	byAdmin := NewId()
 	world.admit(byAdmin, world.memberId)
 	world.authority.stateLock.Lock()
-	world.authority.sidecars[byAdmin].Row.IdentityPublicKey = bytes.Repeat([]byte{7}, 32)
+	world.authority.sidecars[byAdmin].IdentityKey = bytes.Repeat([]byte{7}, 32)
+	world.authority.sidecars[byAdmin].Row.IdentityKeySha256 = testSigningKeyHash(bytes.Repeat([]byte{7}, 32))
 	world.authority.stateLock.Unlock()
 	world.apply(func(entry *SidecarAuthorityEntry) {
 		entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, byAdmin, world.memberId, alarmTestSigner(NewId()))}
@@ -156,6 +157,7 @@ func TestReadOnlyDeviceSignsNoApproval(t *testing.T) {
 // as §7.9's presence row asks; a device outside the AdminSet may only let the window run.
 func TestVetoCountersignedWhenCovered(t *testing.T) {
 	world := newAlarmTestWorld(t)
+	identity := world.sidecar.currentIdentity()
 	key, keyId := addTestPresenceKey(t, world.authority)
 	world.authority.stateLock.Lock()
 	world.authority.covered[bridge.SignedType_SIGNED_RECOVERY_VETO] = true
@@ -195,23 +197,32 @@ func TestVetoCountersignedWhenCovered(t *testing.T) {
 	if len(posted) != 1 || bridge.SignedType(posted[0].GetType()) != bridge.SignedType_SIGNED_RECOVERY_VETO {
 		t.Fatalf("%+v", posted)
 	}
-	publicKey := world.authority.LiveKeys(world.sidecar.currentIdentity().SidecarId)[0].GetPublicKey()
-	if err := bridge.VerifyPresenceCountersign(posted[0], bridge.SignedPurposeAuthority, bridge.SignedKeyAlgEcdsaP256, publicKey); err != nil {
+	signed := posted[0]
+	if !bytes.Equal(signed.GetSignerId(), identity.SidecarId.Bytes()) {
+		t.Error("the veto does not name the standing admin device as signer")
+	}
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_RECOVERY_VETO,
+		bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+		t.Errorf("the veto's identity signature: %v", err)
+	}
+	publicKey := world.authority.LiveKeys(identity.SidecarId)[0].GetPublicKey()
+	if err := bridge.VerifyPresenceCountersign(signed, bridge.SignedPurposeAuthority, bridge.SignedKeyAlgEcdsaP256, publicKey); err != nil {
 		t.Errorf("the veto's countersignature: %v", err)
 	}
 	veto := &protocol.RecoveryVeto{}
-	proto.Unmarshal(posted[0].GetBody(), veto)
+	proto.Unmarshal(signed.GetBody(), veto)
 	if !bytes.Equal(veto.GetProposalId(), proposalId[:]) {
 		t.Error("the veto names another proposal")
 	}
 }
 
 // D-CORE-13: the admission alarm's item carries the safety number over the anchored genesis and the admitted device's
-// identity key, which ur approve and the apps show before an OwnerConfirm.
+// identity key's hash, which ur approve and the apps show before an OwnerConfirm. The hash is the admission row's, so
+// the number shows though the view's key store holds no key for it.
 func TestApproveShowsSafetyNumber(t *testing.T) {
 	world := newAlarmTestWorld(t)
 	world.consentSelf()
-	_, item := openTestAdmissionAlarm(t, world)
+	byAdmin, item := openTestAdmissionAlarm(t, world)
 	if item.SafetyNumber != "" {
 		t.Fatal("a safety number with no anchor")
 	}
@@ -223,9 +234,69 @@ func TestApproveShowsSafetyNumber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := SafetyNumber(genesis[:], bytes.Repeat([]byte{7}, 32))
+	want, _ := SafetyNumber(genesis[:], bridge.SigningKeyHash(bytes.Repeat([]byte{7}, 32)))
 	if len(items) == 0 || items[0].SafetyNumber != want || len(want) != 60 {
 		t.Errorf("%+v, want %s", items, want)
+	}
+
+	world.authority.stateLock.Lock()
+	world.authority.sidecars[byAdmin].IdentityKey = nil
+	world.authority.stateLock.Unlock()
+	if items, err = world.sidecar.PendingApprovals(); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) == 0 || items[0].SafetyNumber != want {
+		t.Errorf("with no key in the view: %+v, want %s", items, want)
+	}
+}
+
+// The safety number takes the identity key's hash (QD-1731), on every leg: genesis_sha256 0x01..0x20 with the hash
+// 0x21..0x40 gives plan-CORE-safety-number's digits, with the hash of a double key's 1,984 bytes of 0xa1 its own, and
+// with the hash of the seam key 0x21..0x40 others than over that key's bytes; computed apart from this code.
+func TestSafetyNumberTakesTheKeyHash(t *testing.T) {
+	genesisSha256 := make([]byte, 32)
+	var sequence [bridge.SigningKeyHashSize]byte
+	for i := range 32 {
+		genesisSha256[i] = byte(i + 1)
+		sequence[i] = byte(i + 33)
+	}
+	for _, vector := range []struct {
+		name              string
+		identityKeySha256 [bridge.SigningKeyHashSize]byte
+		number            string
+		formatted         string
+	}{
+		{
+			name:              "the hash 0x21..0x40",
+			identityKeySha256: sequence,
+			number:            "565625921663244531324035006436199424699255817544032889870537",
+			formatted:         "56562 59216 63244 53132\n40350 06436 19942 46992\n55817 54403 28898 70537",
+		},
+		{
+			name:              "a double key's hash",
+			identityKeySha256: bridge.SigningKeyHash(bytes.Repeat([]byte{0xa1}, bridge.SigningPublicKeySize)),
+			number:            "526640013348461836429425448806720186317440720858317314723292",
+			formatted:         "52664 00133 48461 83642\n94254 48806 72018 63174\n40720 85831 73147 23292",
+		},
+		{
+			name:              "a seam key's hash",
+			identityKeySha256: bridge.SigningKeyHash(sequence[:]),
+			number:            "359863421068114263450935878843515152302691787243639211862006",
+		},
+	} {
+		number, err := SafetyNumber(genesisSha256, vector.identityKeySha256)
+		if err != nil {
+			t.Fatalf("%s: %v", vector.name, err)
+		}
+		if number != vector.number {
+			t.Errorf("%s: %s, want %s", vector.name, number, vector.number)
+		}
+		if vector.formatted != "" && FormatSafetyNumber(number) != vector.formatted {
+			t.Errorf("%s: formatted %q", vector.name, FormatSafetyNumber(number))
+		}
+	}
+	if _, err := SafetyNumber(genesisSha256, [bridge.SigningKeyHashSize]byte{}); !errors.Is(err, ErrSidecarSafetyNumber) {
+		t.Errorf("a zero hash: %v", err)
 	}
 }
 
@@ -234,7 +305,7 @@ func TestApproveShowsSafetyNumber(t *testing.T) {
 func TestConsentedDeviceAdmitsItsMembersDevice(t *testing.T) {
 	world := newAlarmTestWorld(t)
 	newDevice := NewId()
-	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, 32)})
+	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeySize)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +322,7 @@ func TestConsentedDeviceAdmitsItsMembersDevice(t *testing.T) {
 	}
 	admit := &protocol.SidecarAdmit{}
 	proto.Unmarshal(posted[0].GetBody(), admit)
-	if !bytes.Equal(admit.GetSidecarId(), newDevice.Bytes()) || !bytes.Equal(admit.GetMemberId(), world.memberId.Bytes()) || admit.GetIdentityAlg() != "ed25519" {
+	if !bytes.Equal(admit.GetSidecarId(), newDevice.Bytes()) || !bytes.Equal(admit.GetMemberId(), world.memberId.Bytes()) || admit.GetIdentityAlg() != configIdentityAlgDouble {
 		t.Errorf("%+v", admit)
 	}
 }

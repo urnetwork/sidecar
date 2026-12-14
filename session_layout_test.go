@@ -65,14 +65,14 @@ type testSessionWriter struct {
 
 func newTestSessionWriter(t *testing.T) *testSessionWriter {
 	t.Helper()
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x54}, ed25519.SeedSize))
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x54}, bridge.SigningSeedByteCount))
 	writerId := NewId()
 	logId := NewId()
 	auth := &fuzzRecordAuth{
 		pin:       &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{0x07}, 32)},
 		writerId:  writerId,
 		logId:     logId,
-		publicKey: key.Public().(ed25519.PublicKey),
+		publicKey: testIdentityPublicKey(key),
 	}
 	streams := &testSessionPushStreams{}
 	clock := &testRecordStillClock{now: time.UnixMilli(1762387200000)}

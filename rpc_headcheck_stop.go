@@ -438,17 +438,20 @@ func (self *HeadStopState) sweepForks() {
 		}
 		return peerIds
 	}()
-	settled := map[Id]bool{}
+	peers := map[Id]HeadCheckPeer{}
 	for _, peerId := range peerIds {
-		peer := self.env.Sources.Peers.HeadCheckPeer(peerId)
-		settled[peerId] = peer.Revoked || peer.Parked
+		peers[peerId] = self.env.Sources.Peers.HeadCheckPeer(peerId)
 	}
 	dropped := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		count := len(self.forks)
 		self.forks = slices.DeleteFunc(self.forks, func(fork *headStopFork) bool {
-			return fork.fork.PeerId != nil && settled[*fork.fork.PeerId]
+			if fork.fork.PeerId == nil {
+				return false
+			}
+			peer := peers[*fork.fork.PeerId]
+			return peer.Revoked || peer.Parked || (fork.fork.Kind == HeadForkAuth && peer.OtherStore)
 		})
 		if len(self.forks) == count {
 			return false
@@ -463,9 +466,12 @@ func (self *HeadStopState) sweepForks() {
 
 // What this device's HeadCheck to peerId carries of the relay rows (headCheckState.relayed).
 func (self *HeadStopState) relayed(peerId Id) (*bridge.AuthPin, []*protocol.UnverifiedPin) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.state.relayed(peerId)
+	state := func() headCheckState {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.state
+	}()
+	return state.relayedTo(peerId, self.env.Sources.Peers)
 }
 
 // The proof this device verified for its withheld tip, which it serves while it sends that tip as

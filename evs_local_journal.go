@@ -17,8 +17,8 @@
 //	resolve    replay(r) to the head, from the cluster; then under L_r: an attempt's push id in the history
 //	           (its statement hash equal; another hash alarms) -> committed, settle applies it and deletes the update;
 //	           the head above every attempt's base and none in the history -> dead, TIP lets none commit, a shared
-//	           ref's update deleted and an owned ref's back to LOCAL; else pending ("remote outcome pending"), asked
-//	           again at each hint and each JournalResolveInterval, and dead once the local clock is past each attempt's
+//	           receive deleted and an owned or locally accepted Community update back to LOCAL. Otherwise pending,
+//	           checked at each hint and each JournalResolveInterval, and dead once the local clock is past each attempt's
 //	           time bound (10 min, 30 for parts) plus JournalResolveMargin and a head read after that shows none
 //
 // A daemon never sends a statement again after a restart, and never needs to: an attempt in the history committed,
@@ -64,7 +64,13 @@ const (
 // One ref's journal (8.2.8's EvsJournalRef).
 type EvsJournalRef struct {
 	RefName []byte `json:"ref_name,omitempty"`
-	// Oldest first; a shared ref holds at most one.
+	// The authenticated Community store for all active updates and attempts.
+	Source *evsCacheStoreRef `json:"source,omitempty"`
+	// A Git ref transaction moving this journal's work to an owned conflict branch.
+	Conflict *evsGitConflictIntent `json:"conflict,omitempty"`
+	// A linked conflict target remains fenced until the source handoff is complete.
+	TransferFrom *Id `json:"transfer_from,omitempty"`
+	// Oldest first. More than one shared update can wait behind a local acceptance on Community.
 	Updates []*EvsJournalUpdate `json:"updates,omitempty"`
 	// Every push id sent for them and not yet resolved, oldest first.
 	Attempts []*EvsJournalAttempt `json:"attempts,omitempty"`
@@ -81,7 +87,8 @@ type EvsJournalRef struct {
 
 // One update of a ref.
 type EvsJournalUpdate struct {
-	Seq uint64 `json:"seq"`
+	Seq   uint64           `json:"seq"`
+	Queue *evsGitQueueSlot `json:"queue,omitempty"`
 	// Hex oids, empty for none.
 	Old        string          `json:"old,omitempty"`
 	New        string          `json:"new,omitempty"`
@@ -92,6 +99,8 @@ type EvsJournalUpdate struct {
 
 // One attempt sent for a ref's updates.
 type EvsJournalAttempt struct {
+	// Last update covered by this attempt, zero for legacy and foreground attempts.
+	Through         uint64 `json:"through,omitempty"`
 	PushId          Id     `json:"push_id"`
 	StatementSha256 string `json:"statement_sha256"`
 	BaseVersion     uint64 `json:"base_version"`
@@ -148,7 +157,7 @@ func (self *evsLocalState) journal(refId Id) (*EvsJournalRef, error) {
 // Writes the ref's journal whole, durable once it answers, or removes it when it holds no work.
 func (self *evsLocalState) writeJournal(refId Id, journal *EvsJournalRef) error {
 	key := EvsLocalKey{Family: EvsLocalJournals, RefId: refId}
-	if len(journal.Updates) == 0 && len(journal.Attempts) == 0 && journal.HoldCode == "" {
+	if len(journal.Updates) == 0 && len(journal.Attempts) == 0 && journal.HoldCode == "" && journal.Conflict == nil {
 		return self.remove(key)
 	}
 	return self.writeJson(key, journal)
@@ -167,6 +176,44 @@ func (self *evsLocalState) journalRefIds() ([]Id, error) {
 	return refIds, nil
 }
 
+// The bound operation's remote journal source. Hosted and local stores retain their existing journal behavior.
+func (self *EvsClient) gitJournalSource(ctx context.Context) (*evsCacheStoreRef, error) {
+	endpoint, err := self.http.endpointFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, remote := self.cacheHolderOf(endpoint); !remote {
+		return nil, nil
+	}
+	source, err := self.queueSource(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return &source, nil
+}
+
+func (self *EvsJournalRef) checkSource(source *evsCacheStoreRef) error {
+	if len(self.Updates) == 0 && len(self.Attempts) == 0 && self.HoldCode == "" && self.Conflict == nil {
+		return nil
+	}
+	if self.Source == nil && source == nil || self.Source != nil && source != nil && *self.Source == *source {
+		return nil
+	}
+	return errEvsQueueStoreChanged
+}
+
+func (self *EvsGitSyncEngine) checkJournalSource(ctx context.Context, refId Id) error {
+	source, err := self.client.gitJournalSource(ctx)
+	if err != nil {
+		return err
+	}
+	journal, err := self.state.journal(refId)
+	if err != nil {
+		return err
+	}
+	return journal.checkSource(source)
+}
+
 // Adds an update in state, answering it.
 func (self *EvsJournalRef) add(old *EvsGitOid, new *EvsGitOid, state EvsJournalState, kind EvsJournalKind, at time.Time) *EvsJournalUpdate {
 	self.NextSeq += 1
@@ -175,6 +222,53 @@ func (self *EvsJournalRef) add(old *EvsGitOid, new *EvsGitOid, state EvsJournalS
 	}
 	self.Updates = append(self.Updates, update)
 	return update
+}
+
+// Called only after the receive moved the local ref. Keep the acceptance of a shared update in the same
+// journal write as LOCAL so a later SENT can be distinguished from an unanswered foreground receive.
+func (self *EvsJournalRef) acceptLocal(update *EvsJournalUpdate) {
+	update.State = EvsJournalLocal
+	if _, owned := EvsOwnedRefOwner(self.RefName); self.Source != nil && !owned {
+		update.Kind = EvsJournalKindQueue
+	}
+}
+
+// A shared Community receive or a linked owned push whose history has yet to resolve.
+func (self *EvsJournalRef) pendingQueuedAttempt() bool {
+	_, owned := EvsOwnedRefOwner(self.RefName)
+	return self.Source != nil && len(self.Attempts) != 0 && (!owned || self.Attempts[0].Through != 0)
+}
+
+// A shared receive accepted offline by an older binary kept KindReceive at LOCAL. Upgrade only a durable
+// local queue on its authenticated store. A previous SENT cannot prove how the receive was answered.
+func (self *EvsJournalRef) legacySharedQueue(tip *EvsGitOid) (bool, error) {
+	if _, owned := EvsOwnedRefOwner(self.RefName); self.Source == nil || owned || len(self.Attempts) != 0 {
+		return false, nil
+	}
+	if !slices.ContainsFunc(self.Updates, func(update *EvsJournalUpdate) bool {
+		return update != nil && update.Kind == EvsJournalKindReceive && update.State == EvsJournalLocal
+	}) {
+		return false, nil
+	}
+	if len(self.RefName) == 0 || self.Conflict != nil || self.HoldCode != "" {
+		return false, ErrEvsJournalInvalid
+	}
+	var previous *EvsJournalUpdate
+	for _, update := range self.Updates {
+		if update == nil || update.State != EvsJournalLocal || update.Seq == 0 ||
+			(update.Kind != EvsJournalKindReceive && update.Kind != EvsJournalKindQueue) {
+			return false, ErrEvsJournalInvalid
+		}
+		// Settle can retire covered intermediate updates. Consecutive updates must join.
+		if previous != nil && (update.Seq <= previous.Seq || update.Seq == previous.Seq+1 && update.Old != previous.New) {
+			return false, ErrEvsJournalInvalid
+		}
+		previous = update
+	}
+	if previous.New != evsOidText(tip) {
+		return false, ErrEvsJournalInvalid
+	}
+	return true, nil
 }
 
 // The update of seq, nil for none.
@@ -196,6 +290,9 @@ func (self *EvsJournalRef) deleteUpdate(seq uint64) {
 		}
 	}
 	self.Updates = kept
+	self.Attempts = slices.DeleteFunc(self.Attempts, func(attempt *EvsJournalAttempt) bool {
+		return attempt.Through != 0 && attempt.Through == seq
+	})
 	if len(self.Updates) == 0 {
 		// no update left for an attempt to cover
 		self.Attempts = nil
@@ -207,6 +304,9 @@ func (self *EvsJournalRef) addAttempt(attempt *EvsJournalAttempt) {
 	self.Attempts = append(self.Attempts, attempt)
 	// every update the attempt covers, a receive's RECEIVED or the queue's LOCAL, goes SENT
 	for _, update := range self.Updates {
+		if attempt.Through != 0 && update.Seq > attempt.Through {
+			break
+		}
 		update.State = EvsJournalSent
 	}
 }
@@ -250,29 +350,49 @@ const (
 // alarms), any other is dead; a head still at b is pending until the attempt's time bound and JournalResolveMargin
 // have passed and a head read after that still shows none.
 func (self *EvsGitReceiver) resolve(ctx context.Context, refId Id) error {
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	source, err := self.client.gitJournalSource(ctx)
+	if err != nil {
+		return err
+	}
+	if err := self.engine.recoverConflictHandoff(ctx, refId, source); err != nil {
+		return err
+	}
 	journal, err := self.engine.state.journal(refId)
-	if err != nil || len(journal.Attempts) == 0 {
+	if err != nil {
+		return err
+	}
+	if err := journal.checkSource(source); err != nil || len(journal.Attempts) == 0 {
 		return err
 	}
 	if err := self.engine.Replay(ctx, refId); err != nil {
 		return err
 	}
+	// An earlier snapshot can arrive after expiry and still miss a push accepted before the deadline.
+	readStarted := self.clock.Now()
 	head, err := self.repo.pinnedHead(ctx, refId)
 	if err != nil {
 		return err
 	}
 	outcomes := map[Id]evsJournalOutcome{}
-	now := self.clock.Now()
 	for _, attempt := range journal.Attempts {
-		outcome, err := self.judgeAttempt(ctx, refId, head, attempt, now)
+		outcome, err := self.judgeAttempt(ctx, refId, head, attempt, readStarted)
 		if err != nil {
 			return err
 		}
 		outcomes[attempt.PushId] = outcome
 	}
+	for _, attempt := range journal.Attempts {
+		if attempt.Through != 0 {
+			return self.resolveLinked(ctx, refId, source, outcomes)
+		}
+	}
 	return self.withApply(ctx, refId, func() error {
 		journal, err := self.engine.state.journal(refId)
 		if err != nil {
+			return err
+		}
+		if err := journal.checkSource(source); err != nil {
 			return err
 		}
 		committed, pending := false, false
@@ -310,7 +430,9 @@ func (self *EvsGitReceiver) resolve(ctx context.Context, refId Id) error {
 				if update.State != EvsJournalSent {
 					continue
 				}
-				if owned {
+				// A shared receive that answered ok locally still owes the holder its update (§11.11).
+				// An ordinary or unmarked SENT carries no such evidence.
+				if owned || source != nil && update.Kind == EvsJournalKindQueue {
 					update.State = EvsJournalLocal
 				} else {
 					journal.deleteUpdate(update.Seq)
@@ -324,6 +446,9 @@ func (self *EvsGitReceiver) resolve(ctx context.Context, refId Id) error {
 // One attempt's outcome against the verified head.
 func (self *EvsGitReceiver) judgeAttempt(ctx context.Context, refId Id, head *EvsVerifiedHead, attempt *EvsJournalAttempt, now time.Time) (evsJournalOutcome, error) {
 	if head.Version <= attempt.BaseVersion {
+		if attempt.Through != 0 && (head.Version < attempt.BaseVersion || evsStatementHashText(head.Chain) != attempt.BaseChain) {
+			return evsJournalPending, ErrEvsChainBroken
+		}
 		bound := evsStatementPostBound
 		if attempt.Parts {
 			bound = evsStatementSealBound
@@ -354,6 +479,9 @@ func (self *EvsGitReceiver) judgeAttempt(ctx context.Context, refId Id, head *Ev
 	if evsStatementHashText(statement.Sha256) != attempt.StatementSha256 {
 		// a statement under this device's push id that is not the one it journaled: one push id signed twice
 		self.client.alarm(self.mount.RepoId, refId, SidecarEvsAlarmTamper, "", nil)
+		if attempt.Through != 0 {
+			return evsJournalPending, ErrEvsChainBroken
+		}
 	}
 	return evsJournalCommitted, nil
 }

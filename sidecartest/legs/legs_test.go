@@ -108,6 +108,7 @@ func TestALegWithNoRunnerReadsNotRun(t *testing.T) {
 // the js/wasm leg alone, naming it.
 func TestFixturePassesInNodeAndAMismatchNamesItsLeg(t *testing.T) {
 	settings := fixtureSettings(t)
+	t.Setenv("GOMAXPROCS", "4")
 	settings.RunPattern = "^TestFixturePasses$"
 	results := Run(context.Background(), settings, fixtureLegs("tests darwin/arm64", "tests js/wasm"))
 	for _, result := range results {
@@ -120,6 +121,7 @@ func TestFixturePassesInNodeAndAMismatchNamesItsLeg(t *testing.T) {
 	}
 
 	settings.RunPattern = "^TestFixtureVector$"
+	settings.Environment = []string{"GOMAXPROCS=4"}
 	results = Run(context.Background(), settings, fixtureLegs("tests darwin/arm64", "tests js/wasm"))
 	if results[0].Outcome != OutcomePass {
 		t.Errorf("the vector failed natively: %s: %s", results[0], firstOutput(results[0]))

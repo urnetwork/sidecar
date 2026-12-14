@@ -14,13 +14,14 @@
 //
 // When it calls. A round sends the whole set: a sweep from the start of all keys in pages of at most 1,024, each page
 // cut from the set as it stands when that page goes, under the round's one set_version. A change (a Listen, an
-// unlisten, serving, draining, new rows under a new ring or identity key, a rotation's overlap ending), a SocketHint
-// on topic sock and a new generation each ask for a round at once, after any round in progress; otherwise a round goes
-// every HeartbeatInterval ± Jitter, carrying each entry's in-flight count. Between rounds an entry whose count moved
-// from what the service last saw by max(EagerReportMinMove, EagerReportMoveFraction of its max_streams) has its own
-// page sent alone, under a set_version of its own, at most one such page every EagerReportInterval (§9.5, §9.7). A
-// hint changes nothing by itself, since the answer is authoritative (§9.5); a forced drain is only handed to the entry
-// it names, for SOCK-M5-11's listener, a drain being a denial a server may originate (I-4).
+// unlisten, serving, draining, a tls/ entry's ALPN ids, lists or stated expiry, new rows under a new ring or identity
+// key, a rotation's overlap ending), a SocketHint on topic sock and a new generation each ask for a round at once,
+// after any round in progress; otherwise a round goes every HeartbeatInterval ± Jitter, carrying each entry's in-flight
+// count. Between rounds an entry whose count moved from what the service last saw by max(EagerReportMinMove,
+// EagerReportMoveFraction of its max_streams) has its own page sent alone, under a set_version of its own, at most one
+// such page every EagerReportInterval (§9.5, §9.7). A hint changes nothing by itself, since the answer is authoritative
+// (§9.5); a forced drain is only handed to the entry it names, for SOCK-M5-11's listener, a drain being a denial a
+// server may originate (I-4).
 //
 // set_version is millisecond time, raised past the last one used, so a restarted daemon's first set is newer than what
 // it sent before, and a stale refusal's stored value is jumped past at once (plan reading 11).
@@ -96,14 +97,20 @@ type socketRegistrationArgs struct {
 	Protocol string
 	Version  int
 	Alpns    []string
-	// tls/: "http" or "raw". Any other name: "".
+	// tls/: "http" or "raw". evs/store: its mark, SocketStoreAppModeNetwork or SocketStoreAppModeIsland. Any other
+	// name: "".
 	AppMode string
+	// evs/store alone: the SHA-256 of its store's Signed Genesis, which the claim covers (§9.9). Other names: nil.
+	StoreGenesis []byte
 	// 1 to 1000.
 	Weight int
 	// At least 1.
 	MaxStreams int
 	Exclusive  bool
 	Affinity   bool
+	// tls/: the expiry the registration states at first (SocketRegistration.GrantExpireMillis), in Unix milliseconds,
+	// 0 for none, which setGrantExpire moves as the listener's own config moves. Any other name: 0.
+	GrantExpireMillis int64
 	// The entry starts not serving, so its lease takes no ticket until SetServing: an smtp/ receiver's until its key
 	// is published (§15.5).
 	NotServing bool
@@ -119,18 +126,22 @@ type socketRegistrationArgs struct {
 // One Listen as the registrar holds it: what it registers, fixed at add, and its state, which the registrar's lock
 // guards.
 type socketRegistrarEntry struct {
-	listenId   Id
-	name       string
-	namespace  SocketNamespace
-	protocol   string
-	version    int
-	alpns      []string
-	appMode    string
-	weight     int
-	maxStreams int
-	exclusive  bool
-	affinity   bool
-	owner      *socketRegistration
+	listenId  Id
+	name      string
+	namespace SocketNamespace
+	protocol  string
+	version   int
+	alpns     []string
+	appMode   string
+	// evs/store: its store's Genesis digest, under the claim
+	storeGenesis []byte
+	weight       int
+	maxStreams   int
+	exclusive    bool
+	affinity     bool
+	// tls/: the expiry each call states (SocketRegistration.GrantExpireMillis), 0 for none; its claim does not cover it
+	grantExpireMillis int64
+	owner             *socketRegistration
 	// tls/: DESIGN-DETAILS 17.2.10's two lists, which UpdateTls changes with alpns
 	certifiedNames []string
 	acmeNames      []*SocketAcmeName
@@ -185,8 +196,15 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		return nil, fmt.Errorf("%w: %w", errSocketRegistrationInvalid, err)
 	}
 	appModeValid := args.AppMode == ""
-	if namespace == SocketNamespaceTls {
+	storeValid := len(args.StoreGenesis) == 0
+	switch namespace {
+	case SocketNamespaceTls:
 		appModeValid = args.AppMode == "http" || args.AppMode == "raw"
+	case SocketNamespaceStore:
+		// a mark, the store's Genesis digest and evs-store's protocol and version, all under the claim (§9.9)
+		appModeValid = args.AppMode == SocketStoreAppModeNetwork || args.AppMode == SocketStoreAppModeIsland
+		storeValid = len(args.StoreGenesis) == socketStoreGenesisByteCount && args.Protocol == SocketStoreProtocol &&
+			args.Version == SocketStoreProtocolVersion
 	}
 	switch {
 	case namespace == SocketNamespaceReserved:
@@ -201,20 +219,27 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		return nil, fmt.Errorf("%w: max_streams below 1", errSocketRegistrationInvalid)
 	case !appModeValid:
 		return nil, fmt.Errorf("%w: an app_mode the namespace does not take", errSocketRegistrationInvalid)
+	case !storeValid:
+		return nil, fmt.Errorf("%w: a store_genesis, protocol or version evs/store does not take", errSocketRegistrationInvalid)
+	case args.GrantExpireMillis < 0 || (args.GrantExpireMillis != 0 && namespace != SocketNamespaceTls):
+		return nil, fmt.Errorf("%w: only a tls/ registration states an expiry", errSocketRegistrationInvalid)
 	}
 	return &socketRegistrarEntry{
-		listenId:   args.ListenId,
-		name:       name,
-		namespace:  namespace,
-		protocol:   args.Protocol,
-		version:    args.Version,
-		alpns:      slices.Clone(args.Alpns),
-		appMode:    args.AppMode,
-		weight:     args.Weight,
-		maxStreams: args.MaxStreams,
-		exclusive:  args.Exclusive,
-		affinity:   args.Affinity,
-		serving:    !args.NotServing,
+		listenId:     args.ListenId,
+		name:         name,
+		namespace:    namespace,
+		protocol:     args.Protocol,
+		version:      args.Version,
+		alpns:        slices.Clone(args.Alpns),
+		appMode:      args.AppMode,
+		storeGenesis: slices.Clone(args.StoreGenesis),
+		weight:       args.Weight,
+		maxStreams:   args.MaxStreams,
+		exclusive:    args.Exclusive,
+		affinity:     args.Affinity,
+		serving:      !args.NotServing,
+
+		grantExpireMillis: args.GrantExpireMillis,
 	}, nil
 }
 
@@ -257,21 +282,25 @@ func (self *socketRegistrarEntry) dualUntilMs(nowMs int64) (int64, bool) {
 func (self *socketRegistrarEntry) registration(row *socketRegistrarRow) *SocketRegistration {
 	listenId := connect.Id(self.listenId)
 	registration := &SocketRegistration{
-		NameToken:  row.tokenPath,
-		SealedName: row.sealedName,
-		ListenId:   &listenId,
-		Protocol:   self.protocol,
-		Version:    self.version,
-		Alpn:       slices.Clone(self.alpns),
-		AppMode:    self.appMode,
-		Weight:     self.weight,
-		MaxStreams: self.maxStreams,
-		Exclusive:  self.exclusive,
-		Affinity:   self.affinity,
-		Serving:    self.serving,
-		Draining:   self.draining,
-		Inflight:   self.inflight,
-		Claim:      row.claim,
+		NameToken:    row.tokenPath,
+		SealedName:   row.sealedName,
+		ListenId:     &listenId,
+		Protocol:     self.protocol,
+		Version:      self.version,
+		Alpn:         slices.Clone(self.alpns),
+		AppMode:      self.appMode,
+		StoreGenesis: slices.Clone(self.storeGenesis),
+		Weight:       self.weight,
+		MaxStreams:   self.maxStreams,
+		Exclusive:    self.exclusive,
+		Affinity:     self.affinity,
+		Serving:      self.serving,
+		Draining:     self.draining,
+		Inflight:     self.inflight,
+		Claim:        row.claim,
+	}
+	if self.namespace == SocketNamespaceTls && 0 < self.grantExpireMillis {
+		registration.GrantExpireMillis = self.grantExpireMillis
 	}
 	registration.CertifiedNames = slices.Clone(self.certifiedNames)
 	for _, acmeName := range self.acmeNames {
@@ -350,6 +379,8 @@ func signSocketRegistrationClaim(networkId Id, sign socketSignFunction, entry *s
 		ListenId:  entry.listenId.Bytes(),
 		Protocol:  entry.protocol,
 		AppMode:   entry.appMode,
+		// evs/store: the claim covers its store, so a dialer opens only to the holder of the Genesis it expects
+		StoreGenesis: entry.storeGenesis,
 	}
 	if tokenPath == nil {
 		claim.Name = entry.name
@@ -393,11 +424,8 @@ func (self *socketAdmissionState) serverNowMillis(now time.Time) uint64 {
 	return uint64(millis)
 }
 
-// Whether a platform dial can verify a ticket with the advertised metadata now.
-func (self *socketAdmissionState) platformKeysCurrent(now time.Time) bool {
-	if self.urnetworkEdge == nil {
-		return false
-	}
+// Whether the advertised metadata includes a ticket key that can still verify.
+func (self *socketAdmissionState) ticketKeysCurrent(now time.Time) bool {
 	serverNow := self.serverNowMillis(now)
 	return slices.ContainsFunc(self.ticketKeys, func(key *SocketTicketKey) bool {
 		return key != nil && key.KeyId != "" && serverNow < key.ExpireTimeMillis
@@ -583,6 +611,19 @@ func (self *socketRegistrarState) setTls(listenId Id, alpns []string, certifiedN
 	for _, acmeName := range acmeNames {
 		entry.acmeNames = append(entry.acmeNames, &SocketAcmeName{Name: acmeName.Name, ClaimSeq: acmeName.ClaimSeq})
 	}
+	self.roundPending = true
+	return true
+}
+
+// A tls/ entry's stated expiry, 0 for none (SocketRegistration.GrantExpireMillis; D-TLS-16), which its claim does not
+// cover, so its rows stand. True when it changed the set, which a round then sends at once: the service judges an
+// entry on what its newest call states.
+func (self *socketRegistrarState) setGrantExpire(listenId Id, grantExpireMillis int64) bool {
+	entry := self.entries[listenId]
+	if entry == nil || entry.namespace != SocketNamespaceTls || grantExpireMillis < 0 || entry.grantExpireMillis == grantExpireMillis {
+		return false
+	}
+	entry.grantExpireMillis = grantExpireMillis
 	self.roundPending = true
 	return true
 }
@@ -1146,6 +1187,13 @@ func (self *socketRegistration) setTls(alpns []string, certifiedNames []string, 
 	})
 }
 
+// A tls/ entry's stated expiry, 0 for none, sent at once under the same listen_id where it moved.
+func (self *socketRegistration) setGrantExpire(grantExpireMillis int64) {
+	self.registrar.update(func(state *socketRegistrarState) bool {
+		return state.setGrantExpire(self.listenId, grantExpireMillis)
+	})
+}
+
 // Drain's flag: no new tickets, issued ones accepted (§9.5).
 func (self *socketRegistration) setDraining(draining bool) {
 	self.registrar.update(func(state *socketRegistrarState) bool {
@@ -1404,6 +1452,14 @@ func (self *socketRegistrar) endMetadataRead() {
 // Idle dialers refresh on use, and concurrent dials share a single round. A ticket
 // signed by a new key needs an answer newer than the revision that could not verify it.
 func (self *socketRegistrar) platformAdmission(ctx context.Context, stale *socketAdmissionState) (*socketAdmissionState, error) {
+	return self.ticketAdmission(ctx, stale, true)
+}
+
+// The same authenticated metadata round for a ticket witness that does not require a platform network.
+func (self *socketRegistrar) ticketAdmission(ctx context.Context, stale *socketAdmissionState, requireEdge bool) (*socketAdmissionState, error) {
+	usable := func(admission *socketAdmissionState, now time.Time) bool {
+		return admission != nil && (!requireEdge || admission.urnetworkEdge != nil) && admission.ticketKeysCurrent(now)
+	}
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	attachment := self.attachment
@@ -1412,7 +1468,7 @@ func (self *socketRegistrar) platformAdmission(ctx context.Context, stale *socke
 		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
 	}
 	newEnough := stale == nil || stale.revision != self.state.admission.revision
-	if newEnough && !self.state.admissionAt.IsZero() && now.Before(self.state.admissionAt.Add(self.settings.HeartbeatInterval)) && self.state.admission.platformKeysCurrent(now) {
+	if newEnough && !self.state.admissionAt.IsZero() && now.Before(self.state.admissionAt.Add(self.settings.HeartbeatInterval)) && usable(&self.state.admission, now) {
 		admission := self.state.admission.clone()
 		self.stateLock.Unlock()
 		return admission, nil
@@ -1430,7 +1486,7 @@ func (self *socketRegistrar) platformAdmission(ctx context.Context, stale *socke
 	self.wake()
 	select {
 	case <-read.done:
-		if read.admission != nil {
+		if usable(read.admission, self.clock.Now()) {
 			return read.admission, nil
 		}
 	case <-ctx.Done():
@@ -1505,7 +1561,7 @@ func (self *socketRegistrar) run() {
 				effects := self.state.finish(call, result, err, sentAt, receivedAt)
 				rebase := err == nil && result != nil && result.Error != nil && result.Error.Code == SocketErrorCodeStale && self.state.staleCount == 1
 				if read := self.metadataRead; read != nil && self.attachment == attachment && !rebase {
-					if revision != self.state.admission.revision && self.state.admission.platformKeysCurrent(receivedAt) {
+					if revision != self.state.admission.revision && self.state.admission.ticketKeysCurrent(receivedAt) {
 						read.admission = self.state.admission.clone()
 					}
 					self.endMetadataRead()

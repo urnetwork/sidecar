@@ -11,6 +11,7 @@ package evsservice
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -63,6 +64,8 @@ type EvsSettings struct {
 	// The most bytes of a request body a route reads: the lb's client_max_body_size, 16 MiB (§11.3). A
 	// streamed segment upload is EVSB-M2-09's and takes its own bound. Non-positive refuses every body.
 	RequestBodyMaxByteCount int64
+	// The padded size cap for one signed read receipt. Non-positive uses the 8 KiB default.
+	ReadReceiptMaxByteCount int64
 	// How long Drain waits for requests in flight. Non-positive does not wait for them.
 	DrainTimeout time.Duration
 	// How long Drain then waits for §11.8's step 8 of every commit those requests answered (its push sequence and
@@ -153,6 +156,8 @@ type EvsSettings struct {
 	// How many refs a process keeps fold state for: its horizon, its triggers, its idle timer. Past it one idle
 	// ref's is dropped, costing only a horizon raise. Non-positive keeps none.
 	FoldRefStateCount int
+	// The most bytes of one log page on write, read or pack lookup. Non-positive uses the format default.
+	LogPageMaxByteCount int64
 	// The bytes of log pages a process keeps, which never change (§11.8's Resolve row), 16 MiB. Non-positive keeps
 	// none.
 	LogPageCacheByteCount int64
@@ -296,6 +301,16 @@ type EvsSettings struct {
 	RepoTransitionRetryCount int
 	// The keys one LIST of a shred's delete pass or a reconciliation's walk returns, 1,000. Positive.
 	ShredListPageCount int
+
+	// §11.12's Migration: the objects one page of GET .../objects or GET /evs/v1/store/objects lists, 1,000, the
+	// design's bound. Positive, at most 1,000.
+	ObjectListPageCount int
+	// The bytes one object of GET /evs/v1/store/object/<key> or one listed object's hash streams through, at a time:
+	// 64 KiB, inside §11.15's 4 MiB working set. Positive.
+	ObjectStreamChunkByteCount int
+	// GET /evs/v1/store/objects and /evs/v1/store/object/<key> are a local store's alone (11.12's store row): false
+	// on the hosted store, which answers them 404 as routes it does not take; a holder's storage service sets it.
+	LocalStoreRoutes bool
 	// How long a shred a preservation hold stopped at its step 4 waits before it reads the holds again, when no
 	// hold covering the repo names an end: 24 h. Positive.
 	ShredHoldRecheckInterval time.Duration
@@ -322,7 +337,7 @@ type EvsSettings struct {
 	CopyLogPageCount int
 	// DESIGN-DETAILS 9.2.6's source rule: how far below the window a PATH_EPOCH's map source may lie, in log pages
 	// counted down from the one just below it, of which its check reads the one holding the source, a cached GET
-	// of at most 70 KiB: 1. Non-positive reads none, so only a source the window holds commits.
+	// of at most 290 KiB: 1. Non-positive reads none, so only a source the window holds commits.
 	MapSourcePageCount int
 	// §11.6's commit, due and map rows and DESIGN-DETAILS 9.2.2's EvsReadPath, the format's values
 	// (sidecar.EvsFormatSettings), which the client reads too: the sources a head lists at most, 3, and those a
@@ -378,8 +393,8 @@ type EvsSettings struct {
 	// min, the seal's 30 min bound with margin, so a pending record whose ref's fence_ms is later is dead. Past both
 	// PushTimeBound and SealTimeBound.
 	ResolveStatementLife time.Duration
-	// gen/<g>'s bound: a Signed GenRotate with its GenLink and leaf wrap, 16 KiB, well under a metadata object's
-	// 4 KiB block count. Positive.
+	// gen/<g>'s bound: a Signed GenRotate with its GenLink and leaf wrap, 16 KiB, past §10.6's ~3.8 KB and ~5.0 KB with
+	// a drop key under the identity key's double signature (owner decision 821). Positive.
 	GenerationRecordMaxByteCount int64
 	// §11.12's push row: how many times an ERASE's slot rewrite reads and writes one slot again after a 412 or a lost
 	// answer before it leaves the slot to the reconciler, 8. Non-negative.
@@ -407,6 +422,7 @@ func DefaultEvsSettings() *EvsSettings {
 		RepoCacheCount:              100 * 1000,
 		PriceBlockByteCount:         4 * 1024,
 		RequestBodyMaxByteCount:     16 * 1024 * 1024,
+		ReadReceiptMaxByteCount:     8 * 1024,
 		DrainTimeout:                30 * time.Second,
 		StepEightDrainTimeout:       10 * time.Second,
 		UnavailableRetryAfter:       time.Second,
@@ -436,6 +452,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FoldEntryRetryCount:         16,
 		FoldListPageCount:           1000,
 		FoldRefStateCount:           100 * 1000,
+		LogPageMaxByteCount:         sidecar.DefaultEvsFormatSettings().LogPageMaxByteCount,
 		LogPageCacheByteCount:       16 * 1024 * 1024,
 		PushMaxStepSevenWindow:      5 * time.Second,
 		PushStepSevenWindow:         5 * time.Second,
@@ -474,7 +491,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadHeadRetryCount:              2,
 		ReadVersionScanCount:            16 * 1024,
 		ReadCollectedAfter:              60 * time.Second,
-		LogReplyStatementCount:          evsLogReplyMaxStatementCount,
+		LogReplyStatementCount:          sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount,
 		RefsListPageCount:               1000,
 		ReadStreamRefMaxCount:           sidecar.DefaultEvsFormatSettings().ReadStreamMaxRefCount,
 		ReadStreamMaxByteCount:          sidecar.DefaultEvsFormatSettings().ReadStreamMaxByteCount,
@@ -488,7 +505,10 @@ func DefaultEvsSettings() *EvsSettings {
 
 		RepoTransitionRetryCount: 8,
 		ShredListPageCount:       1000,
-		ShredHoldRecheckInterval: 24 * time.Hour,
+
+		ObjectListPageCount:        1000,
+		ObjectStreamChunkByteCount: 64 * 1024,
+		ShredHoldRecheckInterval:   24 * time.Hour,
 
 		CopyRepoOpsPerSecond:        50,
 		CopyRepoSourcesOpsPerSecond: 150,
@@ -527,6 +547,22 @@ func DefaultEvsSettings() *EvsSettings {
 		ErasureFinishDelay:           time.Minute,
 		CompletionLookbackCount:      1024,
 	}
+}
+
+// The configured log page bound, with room to detect an extra byte on a read.
+func (self *EvsSettings) logPageMaxByteCount() int64 {
+	if 0 < self.LogPageMaxByteCount {
+		return min(self.LogPageMaxByteCount, math.MaxInt64-1)
+	}
+	return sidecar.DefaultEvsFormatSettings().LogPageMaxByteCount
+}
+
+// The configured padded receipt limit, or its format default.
+func (self *EvsSettings) readReceiptMaxByteCount() int64 {
+	if 0 < self.ReadReceiptMaxByteCount {
+		return self.ReadReceiptMaxByteCount
+	}
+	return DefaultEvsSettings().ReadReceiptMaxByteCount
 }
 
 // The ceilings and floors the design's arguments rest on, and the fields that must be positive.
@@ -646,14 +682,17 @@ func (self *EvsSettings) Validate() error {
 	if frameMax := sidecar.DefaultEvsFormatSettings().ReadFrameMaxByteCount; self.ReadFrameByteCount <= 0 || frameMax <= self.ReadFrameByteCount {
 		return fmt.Errorf("%w: a read frame's body %d, outside (0, %d)", ErrEvsSettings, self.ReadFrameByteCount, frameMax)
 	}
-	if self.LogReplyStatementCount <= 0 || evsLogReplyMaxStatementCount < self.LogReplyStatementCount {
-		return fmt.Errorf("%w: a log page of %d statements, outside (0, %d]", ErrEvsSettings, self.LogReplyStatementCount, evsLogReplyMaxStatementCount)
+	if limit := sidecar.DefaultEvsFormatSettings().LogReplyMaxStatementCount; self.LogReplyStatementCount <= 0 || limit < self.LogReplyStatementCount {
+		return fmt.Errorf("%w: a log page of %d statements, outside (0, %d]", ErrEvsSettings, self.LogReplyStatementCount, limit)
 	}
 	if self.LeaseMaxPrefixCount <= 0 || self.LeaseLife <= 0 || self.SubscriptionRequestMaxByteCount <= 0 || self.LeaseSweepListPageCount <= 0 {
 		return fmt.Errorf("%w: a lease request's prefixes and body, a lease's life and the sweep's list page must be positive", ErrEvsSettings)
 	}
 	if self.LeaseKeyTtl <= self.LeaseLife {
 		return fmt.Errorf("%w: leases kept %s in a hash that lives %s", ErrEvsSettings, self.LeaseLife, self.LeaseKeyTtl)
+	}
+	if self.ObjectListPageCount <= 0 || evsObjectListMaxCount < self.ObjectListPageCount || self.ObjectStreamChunkByteCount <= 0 {
+		return fmt.Errorf("%w: an object list's page outside (0, %d], or a stream chunk not positive", ErrEvsSettings, evsObjectListMaxCount)
 	}
 	if self.RepoTransitionRetryCount <= 0 || self.ShredListPageCount <= 0 || self.ShredHoldRecheckInterval <= 0 {
 		return fmt.Errorf("%w: a transition's retry count, a shred's list page and its hold recheck must be positive", ErrEvsSettings)

@@ -435,7 +435,7 @@ func fs38SenderRow(world *fsBridgeWorld, substituted bool) error {
 	host := world.host
 	settings := &sidecartest.BridgeNetSenderSettings{}
 	if substituted {
-		settings.SubstitutedTargetKey = sidecartest.BridgeFixtureIdentityKey(0x38).Public().(ed25519.PublicKey)
+		settings.SubstitutedTargetKey = sidecartest.IdentityPublicKeyOf(sidecartest.BridgeFixtureIdentityKey(0x38))
 	}
 	sender := world.world.StartSender(world.subjects["sender"], settings)
 	dialCount := len(host.Dials())

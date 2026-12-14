@@ -191,8 +191,11 @@ func testUrSearchWorld(t *testing.T, terminal bool) (*testUrSearchDaemon, *urCli
 			Key: "net/sidecar/limiter-fix", AgentLabel: "limiter-fix", Device: "dana-laptop", Member: "Dana", Trust: "member",
 			Active: true, HitCount: 2, Runs: []*sidecar.SearchToolRun{{RunId: "4b7e", Title: "Fix the limiter"}},
 		}}},
-		status: &sidecar.SearchStatusToolResult{Repos: []*sidecar.SearchToolRepoStatus{{RepoId: "repo-a", IndexOn: true, FormatSupported: true, Policy: "background"}}},
-		sync:   &sidecar.DaemonSearchSyncReply{Synced: 2, Evicted: true, Policy: "never"},
+		status: &sidecar.SearchStatusToolResult{
+			Repos:    []*sidecar.SearchToolRepoStatus{{RepoId: "repo-a", IndexOn: true, FormatSupported: true, Policy: "background"}},
+			Excluded: []*sidecar.SearchToolExclusion{{RepoId: "repo-a", RefId: "ref-a", Reason: sidecar.SearchExcludedIndexOff}},
+		},
+		sync: &sidecar.DaemonSearchSyncReply{Synced: 2, Evicted: true, Policy: "never"},
 	}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
 	cli, _, _ := newTestUrCli(daemon.socketPath)
@@ -428,7 +431,8 @@ func TestUrSearchStatusAndSync(t *testing.T) {
 	if code := testUrRun(cli, "search", "status", "--repo", "repo-a"); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "repo-a  index on  format read  all policy background") {
+	if !strings.Contains(stdout.String(), "repo-a  index on  format read  all policy background") ||
+		!strings.Contains(stdout.String(), "repo-a ref ref-a: index_off") {
 		t.Fatalf("the status %q", stdout.String())
 	}
 	if code := testUrRun(cli, "search", "sync", "--repo", "repo-a", "--more", "--evict", "--policy", "never"); code != urExitOk {

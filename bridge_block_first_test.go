@@ -9,7 +9,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -28,7 +27,7 @@ func testFirstBlockSign(device testConfigDevice) ConfigSignFunction {
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  device.sidecarId.Bytes(),
-			Signature: ed25519.Sign(device.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: bridgeTestSeamKeyOf(device.key).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}

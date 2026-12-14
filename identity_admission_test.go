@@ -125,16 +125,17 @@ func TestNoGenesisSurfaces(t *testing.T) {
 	}
 }
 
-// plan-CORE-safety-number's vector, which every leg answers alike: genesis_sha256 0x01..0x20 and identity key
-// 0x21..0x40, computed apart from this code.
+// plan-CORE-safety-number's vector, which every leg answers alike: genesis_sha256 0x01..0x20 and, where the identity
+// key stood, its hash 0x21..0x40 (QD-1731), computed apart from this code. TestSafetyNumberTakesTheKeyHash holds the
+// vector of a key's hash.
 func TestSafetyNumberVector(t *testing.T) {
 	genesisSha256 := make([]byte, 32)
-	identityKey := make([]byte, 32)
+	var identityKeySha256 [bridge.SigningKeyHashSize]byte
 	for i := range 32 {
 		genesisSha256[i] = byte(i + 1)
-		identityKey[i] = byte(i + 33)
+		identityKeySha256[i] = byte(i + 33)
 	}
-	number, err := sidecar.SafetyNumber(genesisSha256, identityKey)
+	number, err := sidecar.SafetyNumber(genesisSha256, identityKeySha256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func TestSafetyNumberVector(t *testing.T) {
 	if len(lines) != 3 || lines[0] != "56562 59216 63244 53132" || len(strings.Fields(lines[2])) != 4 {
 		t.Errorf("%q", formatted)
 	}
-	if _, err := sidecar.SafetyNumber(genesisSha256[:31], identityKey); !errors.Is(err, sidecar.ErrSidecarSafetyNumber) {
+	if _, err := sidecar.SafetyNumber(genesisSha256[:31], identityKeySha256); !errors.Is(err, sidecar.ErrSidecarSafetyNumber) {
 		t.Errorf("a short hash: %v", err)
 	}
 }
@@ -206,7 +207,7 @@ func TestAnchorPassedToConfigClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := laptop.Sidecar().Identity()
-	if want, _ := sidecar.SafetyNumber(genesis[:], identity.IdentityPublicKey); number != want {
+	if want, _ := sidecar.SafetyNumber(genesis[:], bridge.SigningKeyHash(identity.IdentityPublicKey)); number != want {
 		t.Errorf("%s, want %s", number, want)
 	}
 }

@@ -1,0 +1,24 @@
+{
+  "harness": "claude",
+  "version": "2.1.330",
+  "pin": "@anthropic-ai/claude-code@2.1.330",
+  "role": "current",
+  "api": "messages",
+  "path": "/v1/messages?beta=true",
+  "auth_header": "x-api-key",
+  "headers": {
+    "Content-Type": "application/json",
+    "Accept": "text/event-stream",
+    "Anthropic-Version": "2023-06-01",
+    "Anthropic-Beta": "claude-code-20250219,context-management-2025-06-27",
+    "User-Agent": "claude-cli/2.1.330 (external, cli)"
+  },
+  "session_header": "X-Claude-Code-Session-Id",
+  "sources": [
+    "gateway_harness_compat.md, Claude Code's Messages request shape and gateway protocol",
+    "hosted_search_in_harnesses.md, the WebSearch side request from the 2.1.330 package",
+    "the Messages and CountTokens schemas in Anthropic's Python SDK 2.12.0"
+  ],
+  "read": "2026-11-23",
+  "recorded": "Synthetic requests derived from the pinned harness and the documented Messages schema. All values are invented."
+}

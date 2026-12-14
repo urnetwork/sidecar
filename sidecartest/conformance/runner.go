@@ -1,9 +1,9 @@
 // Run: a transcript replayed against a gateway (see doc.go). Each session takes a token of its own before its first
 // request, from the target, as a harness's credential command mints one for its process; each request is sent with the
-// manifest's headers, its own, the session header and the bearer, its body exactly as recorded but for an earlier
-// answer's reasoning blob where a placeholder asks; each answer is read whole, a stream parsed as Server-Sent Events,
-// and held to the harness's profile and the request's expectation. A contract broken is a failure in the report,
-// never an error: Run errs only where the target cannot be asked at all.
+// manifest's headers, its own, and the session header and credential when supplied. Its body is exactly as recorded
+// but for an earlier answer's reasoning blob where a placeholder asks. Each answer is read whole, with any stream
+// parsed as Server-Sent Events, and held to the harness's profile and the request's expectation. A contract broken
+// is a failure in the report, never an error: Run errs only where the target cannot be asked at all.
 
 package conformance
 
@@ -156,7 +156,7 @@ func Run(ctx context.Context, transcript *Transcript, target *Target) (*Report, 
 	}
 	client := target.Client
 	if client == nil {
-		client = &http.Client{}
+		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	report := &Report{Harness: transcript.Manifest.Harness, Version: transcript.Manifest.Version, Pin: transcript.Manifest.Pin}
 	for _, session := range transcript.Sessions {
@@ -178,7 +178,11 @@ func Run(ctx context.Context, transcript *Transcript, target *Target) (*Report, 
 					return report, fmt.Errorf("conformance: scripting %s/%s: %w", session.Id, request.Name, err)
 				}
 			}
-			answer, err := send(ctx, client, settings, target.BaseUrl+transcript.Manifest.Path, transcript.Manifest, session, request, body, token)
+			path := request.Path
+			if path == "" {
+				path = transcript.Manifest.Path
+			}
+			answer, err := send(ctx, client, settings, target.BaseUrl+path, transcript.Manifest, session, request, body, token)
 			if err != nil {
 				return report, fmt.Errorf("conformance: %s/%s: %w", session.Id, request.Name, err)
 			}
@@ -206,8 +210,16 @@ func send(ctx context.Context, client *http.Client, settings *RunSettings, url s
 	for name, value := range request.Headers {
 		httpRequest.Header.Set(name, value)
 	}
-	httpRequest.Header.Set(manifest.SessionHeader, session.Id)
-	httpRequest.Header.Set("Authorization", "Bearer "+token)
+	if manifest.SessionHeader != "" {
+		httpRequest.Header.Set(manifest.SessionHeader, session.Id)
+	}
+	if token != "" {
+		if strings.EqualFold(manifest.AuthHeader, "x-api-key") {
+			httpRequest.Header.Set("X-Api-Key", token)
+		} else {
+			httpRequest.Header.Set("Authorization", "Bearer "+token)
+		}
+	}
 	response, err := client.Do(httpRequest)
 	if err != nil {
 		return nil, err

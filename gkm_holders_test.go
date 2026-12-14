@@ -7,7 +7,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -1072,7 +1071,7 @@ func TestGkmNeverEventsDropNoHolder(t *testing.T) {
 func TestKeyHoldersOverAConfigState(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := net.device("member device", net.ownerMemberId)
-	agentKey := testConfigDeviceKey("agent")
+	agentKey := testConfigSigningKey("agent")
 	agentId := testConfigId("agent")
 	tagId := testConfigId("tag")
 	configId := Id(net.log.State().Genesis().GetConfigRepoId())
@@ -1099,11 +1098,11 @@ func TestKeyHoldersOverAConfigState(t *testing.T) {
 	rows.Sidecars = append(rows.Sidecars,
 		&bridge.SidecarRow{
 			SidecarId: device.sidecarId.Bytes(), AdmissionSigners: [][]byte{net.owner.sidecarId.Bytes()}, AdmittedAt: 1,
-			IdentityPublicKey: device.publicKey(), IdentityAlg: configIdentityAlgEd25519, MemberId: net.ownerMemberId.Bytes(),
+			IdentityKeySha256: testSigningKeyHash(device.publicKey()), IdentityAlg: configIdentityAlgDouble, MemberId: net.ownerMemberId.Bytes(),
 		},
 		&bridge.SidecarRow{
 			SidecarId: agentId.Bytes(), AdmissionSigners: [][]byte{delegationId[:]}, AdmittedAt: 1, NotAfter: notAfter,
-			IdentityPublicKey: agentKey.Public().(ed25519.PublicKey), IdentityAlg: configIdentityAlgEd25519, TagIds: [][]byte{tagId.Bytes()},
+			IdentityKeySha256: testSigningKeyHash(agentKey.PublicKey()), IdentityAlg: configIdentityAlgDouble, TagIds: [][]byte{tagId.Bytes()},
 			DelegationId: delegationId[:], Sponsor: net.ownerMemberId.Bytes(),
 		},
 	)

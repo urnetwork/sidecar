@@ -257,7 +257,7 @@ func TestCompileWithNoDocumentLinksEveryAddressedPeer(t *testing.T) {
 		}
 		got := entry.GetLinks()[0]
 		if Id(got.GetTargetSidecarId()) != peer.device.sidecarId || Id(got.GetTargetClientId()) != testBridgeCompileClientId(peer.device, 1) ||
-			!bytes.Equal(got.GetTargetIdentityPublicKey(), peer.device.publicKey()) || Id(got.GetTargetMemberId()) != peer.device.memberId ||
+			!bytes.Equal(got.GetTargetIdentityKeySha256(), testSigningKeyHash(peer.device.publicKey())) || Id(got.GetTargetMemberId()) != peer.device.memberId ||
 			got.GetWeight() != 1 || len(got.GetRuleId()) != 0 {
 			t.Errorf("the link of %v: %v", peer.address, got)
 		}
@@ -273,7 +273,7 @@ func TestCompileWithNoDocumentLinksEveryAddressedPeer(t *testing.T) {
 			t.Errorf("subject %x: %v", subject.GetSidecarId(), subject)
 		}
 		identity := state.GetIdentities()[i]
-		if !bytes.Equal(identity.GetSidecarId(), subject.GetSidecarId()) || len(identity.GetIdentityPublicKey()) != 32 || identity.GetRevoked() {
+		if !bytes.Equal(identity.GetSidecarId(), subject.GetSidecarId()) || len(identity.GetIdentityKeySha256()) != bridge.SigningKeyHashSize || identity.GetRevoked() {
 			t.Errorf("identity %d: %v", i, identity)
 		}
 	}
@@ -560,6 +560,59 @@ func TestAWithdrawnRouteDrainsThenLeaves(t *testing.T) {
 	}
 }
 
+// Re-sharing the same remap on the same client must serve new flows while
+// the earlier route drains. Both rule ID orders keep the original transport.
+func TestCompileResharedPrefixKeepsLiveLink(t *testing.T) {
+	first := bytes.Repeat([]byte{1}, sha256.Size)
+	second := bytes.Repeat([]byte{2}, sha256.Size)
+	for _, order := range []struct {
+		name        string
+		withdrawnId []byte
+		resharedId  []byte
+	}{
+		{name: "withdrawn rule sorts first", withdrawnId: first, resharedId: second},
+		{name: "re-shared rule sorts first", withdrawnId: second, resharedId: first},
+	} {
+		t.Run(order.name, func(t *testing.T) {
+			net := newTestBridgeCompileNet(t)
+			prefix := testBridgePrefix(192, 0, 2, 22, 32)
+			exposed := testBridgePrefix(100, 80, 128, 1, 32)
+			post := func(ruleId []byte) {
+				t.Helper()
+				body := testBridgeSubnet(prefix, "private phone")
+				body.ExposedPrefix = exposed
+				net.mustPost(net.peer, bridge.SignedType_SIGNED_BRIDGE_ROUTE, net.bridgeRoute(net.peer, ruleId, body))
+			}
+			compiledLink := func() *bridge.BridgeRuleLink {
+				t.Helper()
+				_, rules := testBridgeCompile(t, net.view(), net.local())
+				entry := testBridgeCompileEntry(rules, exposed)
+				if len(entry.GetLinks()) != 1 {
+					t.Fatalf("the shared prefix must have one link to its client, got %v", entry)
+				}
+				return entry.GetLinks()[0]
+			}
+
+			post(order.withdrawnId)
+			original := compiledLink()
+			if !bytes.Equal(original.GetRuleId(), order.withdrawnId) || original.GetDrainingSince() != 0 {
+				t.Fatalf("the original share must start live: %v", original)
+			}
+			net.mustPost(net.peer, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, net.bridgeWithdraw(order.withdrawnId, bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN))
+			if draining := compiledLink(); !bytes.Equal(draining.GetRuleId(), order.withdrawnId) || draining.GetDrainingSince() != net.timeMs {
+				t.Fatalf("the withdrawn share must leave the link draining: %v", draining)
+			}
+
+			post(order.resharedId)
+			expected := proto.Clone(original).(*bridge.BridgeRuleLink)
+			expected.RuleId = order.resharedId
+			if live := compiledLink(); !proto.Equal(live, expected) {
+				t.Fatalf("the re-share must use the original transport and the live rule: got %v, want %v", live, expected)
+			}
+		})
+	}
+}
+
 // D-BRIDGE-16: a head whose block no admin signed keeps the previous block and alarms block_refused; with none held, the
 // rest compiles with no address and no entry.
 func TestCompileKeepsThePreviousBlockOnARefusal(t *testing.T) {
@@ -716,7 +769,7 @@ func TestCompileBridgePendingAnchorsTheNetwork(t *testing.T) {
 	state := net.log.State()
 	pending := CompileBridgePending(state, &SidecarIdentity{SidecarId: net.host.sidecarId, IdentityPublicKey: net.host.publicKey()})
 	if Id(pending.GetNetworkId()) != net.networkId || !bytes.Equal(pending.GetGenesisSha256(), state.genesisChain[:]) ||
-		Id(pending.GetSidecarId()) != net.host.sidecarId || !bytes.Equal(pending.GetIdentityPublicKey(), net.host.publicKey()) {
+		Id(pending.GetSidecarId()) != net.host.sidecarId || !bytes.Equal(pending.GetIdentityKeySha256(), testSigningKeyHash(net.host.publicKey())) {
 		t.Fatalf("pending %v", pending)
 	}
 	if CompileBridgePending(nil, nil) != nil {

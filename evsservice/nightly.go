@@ -552,6 +552,7 @@ func (self *NightlyPass) runRepo(ctx context.Context, cluster sidecar.BlobCluste
 		result.Orphans.HeldCount += orphans.HeldCount
 		result.Orphans.FailedCount += orphans.FailedCount
 		result.Orphans.MapPartDeletedCount += orphans.MapPartDeletedCount
+		result.Orphans.MigrationMapObjectDeletedCount += orphans.MigrationMapObjectDeletedCount
 		result.Orphans.More = result.Orphans.More || orphans.More
 		if orphans.Skipped != "" {
 			result.OrphanSkippedRepoCount += 1

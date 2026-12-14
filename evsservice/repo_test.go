@@ -127,7 +127,7 @@ func TestRepoKindsKnownOrRefusedAtCreation(t *testing.T) {
 		}
 	}
 	if createdCount != 12 {
-		t.Errorf("%d kinds created, and §11.12 has nine, agent_repos two and listeners one", createdCount)
+		t.Errorf("%d kinds created, want nine ordinary and three feature repo kinds", createdCount)
 	}
 	refused := []*EvsRepoFacts{
 		{Kind: protocol.RepoKind(99), NetworkId: sidecar.Id(fixture.networkId)},

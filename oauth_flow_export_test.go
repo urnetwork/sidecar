@@ -260,8 +260,8 @@ type connectReposForTest struct {
 }
 
 // See connectionRepos.
-func (self *connectReposForTest) write(ctx context.Context, repoId Id, writes []*deviceSealWrite) error {
-	err := self.testConnectionRepos.write(ctx, repoId, writes)
+func (self *connectReposForTest) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	err := self.testConnectionRepos.write(ctx, repoId, writes, head)
 	if err == nil {
 		self.world.notify(repoId)
 	}

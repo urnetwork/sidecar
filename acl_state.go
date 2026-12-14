@@ -83,6 +83,11 @@ func (self aclBits) set(index int32) {
 	self[index>>6] |= 1 << (uint32(index) & 63)
 }
 
+// Takes the rule out of the set.
+func (self aclBits) clear(index int32) {
+	self[index>>6] &^= 1 << (uint32(index) & 63)
+}
+
 // Adds every rule of other.
 func (self aclBits) union(other aclBits) {
 	for i := range self {
@@ -214,6 +219,31 @@ func (self *aclRule) hasSrcAtom(atomIndex int32) bool {
 	return found
 }
 
+// D-ACL-29's class: an untagged, non-ephemeral admission carrying capability bit 5, a Community island's admission of a
+// member device it is paired with (§7.9's pair row). It takes its member's atoms for reach rules alone, dial, route,
+// ssh and listener: (whose grants compile into dial rows), and no kind default, grant, share, deposit or evs right; it
+// consents, signs and writes heads for no one; and once a store indexer's designation stands (§7.9's retire row) it is
+// no admission at all. acl_subject.go's classes are acl_eval.go's (CACL-M14-01's), so this one is declared here.
+const AclSubjectClassPaired AclSubjectClass = AclSubjectClassOther + 1
+
+// The actions a paired device's rules may hold: a rule holding any other is none of its rules, so a rule that mixes
+// reach with a read, a send or a publish gives it nothing (the closed direction).
+const aclPairedActions = uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_DIAL) |
+	uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_ROUTE) |
+	uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_SSH)
+
+// Whether the rule is one a paired device may be in the src of: reach actions alone.
+func (self *aclRule) pairedReach() bool {
+	return self.actions != 0 && self.actions&^aclPairedActions == 0
+}
+
+// What a view that knows §7.9's Indexers answers of IndexerSet.store (ConfigState's, config_indexer.go): the subjects of
+// the store designations that hold, unrevoked and unparked, which this state's suspensions then judge. A view that
+// does not answer holds no store indexer.
+type aclStoreIndexerView interface {
+	aclStoreIndexerSubjects() []Id
+}
+
 // One indexed sidecar: its admission classed, and the rule sets a check intersects.
 type aclSidecarState struct {
 	id    Id
@@ -229,7 +259,9 @@ type aclSidecarState struct {
 	tagged     bool
 	ephemeral  bool
 	readOnly   bool
-	memberId   Id
+	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
+	paired   bool
+	memberId Id
 	// the member that autogroup:self and approvers read: its member, or a tagged one's live sponsor
 	owner      Id
 	hasOwner   bool
@@ -330,6 +362,9 @@ type AclState struct {
 	// subjects an active Suspend names (plan-ACL-folded-grant-state #1)
 	suspended map[Id]bool
 
+	// whether a store indexer's designation stands (§7.9's retire row): a paired device's admission then grants nothing
+	storeIndexerStands bool
+
 	// whether AclRows.bridge is bytes no verifier folded: no route row names an advertiser, and every egress mode reads
 	// as none (acl_reach.go), the closed direction
 	bridgeMalformed bool
@@ -389,6 +424,7 @@ func NewAclState(rows *protocol.AclRows, view AclAuthView) (*AclState, error) {
 	if err := self.indexSuspensions(); err != nil {
 		return nil, err
 	}
+	self.indexStoreIndexer()
 	if err := self.indexRepos(); err != nil {
 		return nil, err
 	}
@@ -791,6 +827,7 @@ func (self *AclState) indexSuspensions() error {
 func (self *AclState) indexRepos() error {
 	adminInbox := false
 	teamInbox := false
+	listenersRepo := false
 	for i, row := range self.rows.GetRepos() {
 		field := fmt.Sprintf("repos[%d]", i)
 		repoId, err := aclRowsId(row.GetRepoId(), field+".repo_id")
@@ -821,6 +858,12 @@ func (self *AclState) indexRepos() error {
 				return aclRowsRefusal("%s repeats the standing Team inbox", field)
 			}
 			teamInbox = true
+		}
+		if row.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
+			if listenersRepo || !aclListenersRepoRowFits(row) {
+				return aclRowsRefusal("%s is an invalid or repeated listeners repo", field)
+			}
+			listenersRepo = true
 		}
 		repo := &aclRepoState{
 			row:      row,
@@ -917,8 +960,13 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 	slices.SortFunc(sidecarIds, Id.Cmp)
 	sidecarIds = slices.Compact(sidecarIds)
 	self.sidecars = make([]aclSidecarState, 0, len(sidecarIds))
+	admission := self.view.Sidecar
+	if config, ok := self.view.(*ConfigState); ok {
+		// ACL indexing uses the verified row's subject facts. The identity key is needed when checking signatures.
+		admission = config.sidecarAdmission
+	}
 	for _, sidecarId := range sidecarIds {
-		facts := self.view.Sidecar(sidecarId)
+		facts := admission(sidecarId)
 		if facts == nil || facts.Row == nil {
 			continue
 		}
@@ -940,6 +988,14 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 		}
 		for _, atomIndex := range sidecar.atoms {
 			sidecar.srcRules.union(self.srcRulesByAtom[atomIndex])
+		}
+		if sidecar.paired {
+			// D-ACL-29: the member's atoms for reach rules alone
+			for j := range self.rules {
+				if rule := &self.rules[j]; sidecar.srcRules.has(rule.index) && !rule.pairedReach() {
+					sidecar.srcRules.clear(rule.index)
+				}
+			}
 		}
 		if sidecar.ephemeral {
 			sidecar.ceilingRules = newBits()
@@ -986,7 +1042,15 @@ func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAto
 		sidecar.class = AclSubjectClassOther
 		return sidecar
 	}
+	sidecar.paired = !sidecar.tagged && !sidecar.ephemeral && facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
+	if sidecar.paired {
+		// no config writer whatever its member's role, and once a store indexer stands no admission (retire)
+		sidecar.configWriter = false
+		sidecar.valid = !self.storeIndexerStands
+	}
 	switch {
+	case sidecar.paired:
+		sidecar.class = AclSubjectClassPaired
 	case sidecar.ephemeral:
 		sidecar.class = AclSubjectClassEphemeral
 	case sidecar.tagged:
@@ -1029,6 +1093,31 @@ func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAto
 	slices.Sort(atoms)
 	sidecar.atoms = slices.Compact(atoms)
 	return sidecar
+}
+
+// Whether a store indexer's designation stands at this state: a subject the view names that no active Suspend names.
+func (self *AclState) indexStoreIndexer() {
+	view, ok := self.view.(aclStoreIndexerView)
+	if !ok {
+		return
+	}
+	for _, subjectId := range view.aclStoreIndexerSubjects() {
+		if !self.suspended[subjectId] {
+			self.storeIndexerStands = true
+			return
+		}
+	}
+}
+
+// Whether a store indexer's designation stands at this state (§7.9's retire row), as this state's acl part reads it.
+func (self *AclState) StoreIndexerStands() bool {
+	return self.storeIndexerStands
+}
+
+// Whether the sidecar's admission is a paired one, capability bit 5 (D-ACL-29), whether or not it still grants.
+func (self *AclState) Paired(sidecarId Id) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return sidecar != nil && sidecar.paired
 }
 
 // Whether a rule's subject targets name the sidecar as a destination: an atom it holds, or its id.

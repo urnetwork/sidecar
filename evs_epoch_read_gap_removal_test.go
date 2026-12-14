@@ -78,7 +78,7 @@ func TestEvsGapHeadDropsTheRecordOfAPathServedItsPrefixsRemoval(t *testing.T) {
 	head, _ := world.head()
 	removal, statement := evsGapRemovalTestMarker(t, world, "d", "d/a.txt")
 	evsGapRemovalTestServeRemoval(world, "d/a.txt", removal, statement)
-	reader.client.settings.CatchUpByteCount = 2 * 1024
+	reader.client.settings.CatchUpByteCount = evsGapTestLogBudget(t, world)
 	pages := world.logPageCount
 	if _, _, err := evsTestRead(t, reader, world, "d/a.txt"); !errors.Is(err, ErrEvsPathAbsent) {
 		t.Fatalf("d's removal at %d past the gap: %v", removed, err)
@@ -120,7 +120,9 @@ func TestEvsGapHeadDroppedRecordLeavesALaterVersionToTheWalk(t *testing.T) {
 	evsTestPushOthers(world, "g", 2)
 	gapHead, _ := world.head()
 	removal, statement := evsGapRemovalTestMarker(t, world, "x.txt", "x.txt")
-	reader.client.settings.CatchUpByteCount = 2 * 1024
+	// room for two statements of about 3.6 KB each, their double signatures in them (owner decision 821), so the
+	// walk past the 43 versions gaps and the one after the gap head does not
+	reader.client.settings.CatchUpByteCount = 8 * 1024
 	if _, _, err := evsTestRead(t, reader, world, "x.txt"); !errors.Is(err, ErrEvsPathAbsent) {
 		t.Fatalf("x.txt's removal at %d past the gap: %v", removed, err)
 	}

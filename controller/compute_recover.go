@@ -12,9 +12,8 @@
 // released at no charge whatever its source says: its cost, where the provider bills it, is URnetwork's, and the run
 // answers those by provider for §10.7's reconciliation.
 //
-// A void row's hold is dropped again before its row is deleted, once it started past the memo's window and on a run
-// after the one that released it, so a release whose script did not reach Redis leaves no room held; a search's void
-// row stays for its purge (§14.5).
+// Recovery clears void rows' holds on a pass after the release. For searches it acknowledges the drop and keeps
+// their rows for the purge. Other void rows are deleted after the memo window.
 
 package controller
 
@@ -151,7 +150,7 @@ func ComputeRecover(env operator.Env, ctx context.Context, settings *model.Compu
 			result.WaitingCount += 1
 		}
 	}
-	// void rows past the memo's window: their holds dropped again where a release's script missed, then deleted
+	// Retry interrupted search releases and clear other void rows past their memo window.
 	voids, err := model.ComputeOpListVoid(env, ctx, now.Add(-settings.ProjectionMemoTtl), settings.RecoverBatchRowCount)
 	if err != nil {
 		return result, err
@@ -159,6 +158,10 @@ func ComputeRecover(env operator.Env, ctx context.Context, settings *model.Compu
 	deleteKeys := []operator.Id{}
 	for _, op := range voids {
 		if released[op.OpKey] {
+			continue
+		}
+		if op.Kind == model.ComputeChargeKindWebSearch {
+			computeDropSearchVoid(env, ctx, settings, op)
 			continue
 		}
 		if _, err := model.ComputeProjectionVoid(env, ctx, settings, op.NetworkId, op.OpKey, op.SubjectIds()); err != nil {

@@ -42,12 +42,16 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // This build's manifest. A source build's holds the format and no entry; the release pipeline writes its entries.
 //
 //go:embed infer_manifest.json
 var inferManifestJson []byte
+
+// The source-build test fixture's manifest. Only the test-hooks build has a setter.
+var inferReleaseManifestForTest atomic.Pointer[[]byte]
 
 // The format's version, which the file's version member carries.
 const inferManifestVersion = 1
@@ -217,7 +221,11 @@ func (self *InferManifestModel) UnmarshalJSON(data []byte) error {
 
 // This build's manifest, parsed from the copy embedded in it.
 func InferReleaseManifest(settings *InferSettings) (*InferManifest, error) {
-	return ParseInferManifest(inferManifestJson, settings)
+	data := inferManifestJson
+	if fixture := inferReleaseManifestForTest.Load(); fixture != nil {
+		data = *fixture
+	}
+	return ParseInferManifest(data, settings)
 }
 
 // The manifest data holds, refused with ErrInferManifestInvalid unless it is one JSON value of at most the settings'

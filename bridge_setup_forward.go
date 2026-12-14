@@ -265,9 +265,10 @@ func (self *Sidecar) saveForwardingSetupRecord(setup *sidecarForwardingSetup, re
 	return writer.Commit()
 }
 
-// Holds the keys to the forms §7.9's forwarding row takes and a setup hands off: a 16-byte key_set_id, an Ed25519
-// forwarding key, a 1,216-byte X-Wing reader key, F's Ed25519 ClientKey, and a host client both named or neither, which
-// only a child of a device client names. The keys deterministically encoded, as the record keeps them.
+// Holds the keys to the forms §7.9's forwarding row takes and a setup hands off: a 16-byte key_set_id, a forwarding
+// key that is a double signing key's whole 1,984-byte public key (§6.9; owner decision 821), a 1,216-byte X-Wing reader
+// key, F's Ed25519 ClientKey, and a host client both named or neither, which only a child of a device client names. The
+// keys deterministically encoded, as the record keeps them.
 func (self *Sidecar) checkForwardingKeys(keys *bridge.ForwardingKeys) ([]byte, error) {
 	if keys == nil {
 		return nil, fmt.Errorf("%w: no keys", ErrForwardingSetupRefused)
@@ -276,7 +277,7 @@ func (self *Sidecar) checkForwardingKeys(keys *bridge.ForwardingKeys) ([]byte, e
 	switch {
 	case len(keys.GetKeySetId()) != len(Id{}):
 		return nil, fmt.Errorf("%w: a key_set_id of %d bytes", ErrForwardingSetupRefused, len(keys.GetKeySetId()))
-	case len(keys.GetForwardPublicKey()) != ed25519.PublicKeySize:
+	case len(keys.GetForwardPublicKey()) != bridge.SigningPublicKeySize:
 		return nil, fmt.Errorf("%w: a forwarding key of %d bytes", ErrForwardingSetupRefused, len(keys.GetForwardPublicKey()))
 	case len(keys.GetReaderXwingPublicKey()) != configXwingPublicKeyByteCount:
 		return nil, fmt.Errorf("%w: a reader key of %d bytes", ErrForwardingSetupRefused, len(keys.GetReaderXwingPublicKey()))

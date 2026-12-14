@@ -7,9 +7,12 @@
 //     opens (PROTO-M5-02 calls the hook), starts an exchange with that peer in the background, unless
 //     one ran within the interval, either way. The side that starts the RPC or stream runs it: one
 //     exchange reconciles and witnesses on both sides, so the side that serves the request does not
-//     start a second. HeadCheck's own messages and Hello do not count.
+//     start a second. HeadCheck's own messages and Hello do not count. A restricted peer gets none, its
+//     session carrying no HeadCheck (D-PROTO-25); a paired device of another island does, and compares
+//     only generations and ref heads (D-PROTO-26).
 //   - Each HeadCheckInterval, and at each start: a round of up to HeadCheckRoundPeerCount admitted
-//     sidecars, at random, those sharing a repo with this device first, else any: up to
+//     sidecars of this device's current store, those of another witnessing nothing here (D-PROTO-26),
+//     at random, those sharing a repo with this device first, else any: up to
 //     SidecarProtocolSettings.HeadCheckRoundOtherMemberCount of other members (their devices or the agents they sponsor), the
 //     rest this member's own devices and agents. A round with fewer candidates picks fewer. Each pick's
 //     client comes from its standing Hello or from api's binding, checked against its admission before
@@ -63,9 +66,10 @@ func cryptoRandomInt(n int) int {
 	}
 }
 
-// Picks a round's peers from candidates: those not standing, or suspended, left out; up to count in
-// all, at most otherCount of other members, the rest own; within each, those sharing a repo first, each
-// group in a random order random draws. selfId is never picked.
+// Picks a round's peers from candidates: those not standing, suspended, or of another current store
+// (D-PROTO-26), none of which is a witness, left out; up to count in all, at most otherCount of other
+// members, the rest own; within each, those sharing a repo first, each group in a random order random
+// draws. selfId is never picked.
 func headCheckRoundPicks(candidates []HeadCheckCandidate, peers HeadCheckPeerState, selfId Id, count int, otherCount int, random func(n int) int) []Id {
 	return headCheckRoundPicksWith(candidates, peers, selfId, count, otherCount, random, nil)
 }
@@ -90,7 +94,7 @@ func headCheckRoundPicksWith(candidates []HeadCheckCandidate, peers HeadCheckPee
 				continue
 			}
 			peer := peers.HeadCheckPeer(candidate.SidecarId)
-			if !headCheckStanding(peer) || peer.Suspended {
+			if !headCheckStanding(peer) || peer.Suspended || peer.OtherStore {
 				continue
 			}
 			if candidate.SharesRepo {
@@ -257,7 +261,8 @@ func (self *Subprotocol) headCheckOnExchange(clientId connect.Id, messageType pr
 		return
 	}
 	peer, ok := self.PeerIdentity(Id(clientId))
-	if !ok {
+	if !ok || peer.Restricted {
+		// a restricted peer is never a witness (D-PROTO-25)
 		return
 	}
 	now := self.clock.Now()

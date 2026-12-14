@@ -3572,6 +3572,18 @@ for _a, _b in [("FS-1 to FS-149 (", "FS-1 to FS-150 ("), ("C1-C23 (connect chang
     assert HOW.count(_a) == 1, _a
     HOW = HOW.replace(_a, _b)
 
+# Owner decision 822 (2026-12-04): the release keys are RSA-4096 and ML-DSA-87, amending 821's answer 6.
+_i = [r[0] for r in INDEX].index(821)
+_a = "releases RSA-4096 and ML-DSA-65;"
+assert INDEX[_i][2].count(_a) == 1, '821 moved'
+INDEX[_i] = (821, INDEX[_i][1], INDEX[_i][2] + " Amended by @@OD:822@@: the release keys take ML-DSA-87.")
+INDEX.append((
+    822, 'the release keys take ML-DSA-87',
+    "The two offline release keys are RSA-4096 and ML-DSA-87, not ML-DSA-65, so every long-lived release key is of one "
+    "kind; every other signature stays ML-DSA-65."))
+assert [r[0] for r in INDEX] == list(range(1, 823))
+DATES.update({822: '2026-12-04'})
+
 # Owner decisions 901-905 (2026-11-27 to 2026-11-30): the answers recorded after the seventeenth fold and owner
 # decisions 808 to 810 that change a behavior or a rule this design carries (QD-1455, QD-1458, QD-1459 with QD-1462,
 # QD-1464, QD-1477), folded by the eighteenth fold, track dr26-fold, which files the compute answers recorded beside
@@ -3601,7 +3613,7 @@ for _n, _note in [
     _i = [r[0] for r in INDEX].index(_n)
     assert _note not in INDEX[_i][2], _n
     INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
-assert [r[0] for r in INDEX] == list(range(1, 822)) + list(range(901, 907))
+assert [r[0] for r in INDEX] == list(range(1, 823)) + list(range(901, 907))
 DATES.update({901: '2026-11-27', 902: '2026-11-29', 903: '2026-11-29', 904: '2026-11-29', 905: '2026-11-30',
               906: '2026-11-30'})
 _D819 = "elliptic curve (821). "
@@ -3699,7 +3711,7 @@ for _n, _note in [
     _i = [r[0] for r in INDEX].index(_n)
     assert _note not in INDEX[_i][2], _n
     INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
-assert [r[0] for r in INDEX] == list(range(1, 822)) + list(range(901, 935))
+assert [r[0] for r in INDEX] == list(range(1, 823)) + list(range(901, 935))
 DATES.update({**{_n: '2026-11-25' for _n in range(907, 916)}, **{_n: '2026-11-26' for _n in range(916, 924)},
               **{_n: '2026-11-27' for _n in range(924, 929)}, 929: '2026-11-26', 930: '2026-11-26', 931: '2026-11-27',
               932: '2026-11-27', 933: '2026-11-27', 934: '2026-11-30'})
@@ -3728,3 +3740,12 @@ X_ROWS[_ix] = (_x[0], _x[1], _x[2] + " The owner's plans of 2026-11-25 and 2026-
                "first three seats $10 a month or $80 a year, each further seat the same, one price in every region, "
                "bought up front on GitHub's model (@@OD:911@@, @@OD:922@@, @@OD:929@@, @@OD:930@@); Community's storage "
                  "is local on its own devices (@@OD:816@@).") + tuple(_x[3:])
+
+# The release-key amendment is recorded after the two build folds in the summary.
+assert DECISIONS_INTRO.count(_ANCHOR) == 1, "decisions lead moved"
+DECISIONS_INTRO = DECISIONS_INTRO.replace(
+    _ANCHOR, "The owner's answer of 2026-12-04 makes the release keys RSA-4096 and ML-DSA-87 (822). " + _ANCHOR)
+_S934 = "network in place, 934. "
+assert STATUS.count(_S934) == 1, "status moved"
+STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with owner decision 822, "
+                                "ML-DSA-87 for the release keys. ")

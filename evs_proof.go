@@ -124,6 +124,9 @@ type EvsVerifiedPath struct {
 	// Format 2: the version is listed by a DROP that passed this reader's checks (evs_drop_verify.go): drop_pending or
 	// dropped by this device's clock; nil for every other version, one whose drop failed them among them.
 	Drop *EvsDropState
+	// The checked DROP body and the lineage the verifier named and matched to this path.
+	dropStatement *EvsStatement
+	dropLineage   *protocol.EvsDropPath
 }
 
 // A removal of a path, or of a prefix holding it, that the reader's own walk holds and evs no longer names: the
@@ -291,7 +294,9 @@ func (self *EvsVerifier) statementAt(ctx context.Context, head *EvsVerifiedHead,
 	if len(sent) == 0 {
 		return nil, fmt.Errorf("%w: no statement for a version below the walk", ErrEvsEntryRefused)
 	}
-	statement, err := self.VerifyStatement(ctx, sent, head.RepoId, head.RefId)
+	// a merged ref's version at or below its EvsMoved is taken as the boundary row takes a statement alone
+	// (storage_migrate_boundary.go)
+	statement, err := self.verifyAlone(ctx, sent, head.RepoId, head.RefId, version)
 	if err != nil {
 		return nil, err
 	}

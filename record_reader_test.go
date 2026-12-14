@@ -293,7 +293,7 @@ func TestRecordReaderRefusesAForgedWriter(t *testing.T) {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  device.sidecarId.Bytes(),
-			Signature: ed25519.Sign(otherKey, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: sidecartest.SigningKeyOf(otherKey).Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}

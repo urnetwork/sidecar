@@ -396,6 +396,16 @@ func runUrSearchStatus(ctx context.Context, cli *urCli, options docopt.Opts) err
 		line += fmt.Sprintf("  all %d B cached, %d B missing  %d not yet searchable", repo.AllCachedByteCount, repo.AllMissingByteCount, repo.Uncovered)
 		cli.printf("%s\n", urSearchSafe(line))
 	}
+	for _, exclusion := range reply.Excluded {
+		line := exclusion.RepoId
+		if exclusion.Network != "" {
+			line = exclusion.Network + "  " + line
+		}
+		if exclusion.RefId != "" {
+			line += " ref " + exclusion.RefId
+		}
+		cli.printf("%s\n", urSearchSafe(line+": "+exclusion.Reason))
+	}
 	if len(reply.Repos) == 0 {
 		cli.printf("no repo in scope\n")
 	}

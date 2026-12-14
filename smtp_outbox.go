@@ -36,7 +36,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -89,7 +88,7 @@ type SmtpOutboxMessage struct {
 // that could not be read is the reader's error. The message's SendId is the send its Message-ID names, the zero Id
 // where it names none of MailOutboxMessageId's form, and the message comes whole, as Message: a caller that sends
 // it reads it at offsets instead (verifySmtpOutboxEntry).
-func VerifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId Id) ed25519.PublicKey) (*SmtpOutboxMessage, error) {
+func VerifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId Id) []byte) (*SmtpOutboxMessage, error) {
 	verified, err := verifySmtpOutboxEntry(file, memberDeviceKey)
 	if err != nil {
 		return nil, err
@@ -105,7 +104,7 @@ func VerifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId 
 // VerifySmtpOutboxEntry with the message read at offsets and never held whole (R-EVS-14, owner decision 815): its
 // hash taken a chunk at a time, and the verified message's Source file's Message itself, which the caller keeps
 // open until it is done with the message.
-func verifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId Id) ed25519.PublicKey) (*SmtpOutboxMessage, error) {
+func verifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId Id) []byte) (*SmtpOutboxMessage, error) {
 	if file == nil || file.Message == nil || memberDeviceKey == nil {
 		return nil, ErrSmtpOutboxEntryRefused
 	}
@@ -118,10 +117,10 @@ func verifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId 
 		return nil, ErrSmtpOutboxEntryRefused
 	}
 	key := memberDeviceKey(signerId)
-	if len(key) != ed25519.PublicKeySize {
+	if len(key) != bridge.SigningPublicKeyByteCount {
 		return nil, ErrSmtpOutboxEntryRefused
 	}
-	if err := bridge.VerifySigned(signed, SmtpOutboxPurpose, bridge.SignedType_SIGNED_SMTP_OUTBOX, bridge.SignedKeyAlgEd25519, key); err != nil {
+	if err := bridge.VerifySigned(signed, SmtpOutboxPurpose, bridge.SignedType_SIGNED_SMTP_OUTBOX, bridge.SignedKeyAlgSigning, key); err != nil {
 		return nil, ErrSmtpOutboxEntryRefused
 	}
 	entry := &protocol.SmtpOutboxEntry{}
@@ -207,7 +206,7 @@ type SmtpOutboxRunnerArgs struct {
 	SidecarId Id
 	// The identity key of an admitted, consented device of the mailbox's member, nil for any other sidecar: what an
 	// entry's signature and a p/ record's host are held to (§8.5, owner decision 126).
-	MemberDeviceKey func(sidecarId Id) ed25519.PublicKey
+	MemberDeviceKey func(sidecarId Id) []byte
 	// Whether this host takes the member's mail at all: a consented device of the member, never an agent sidecar
 	// holding a wrap. nil takes nothing.
 	Consented func() bool
@@ -265,7 +264,7 @@ func (self *SmtpOutboxRunner) memberRecords(ctx context.Context) (map[Id]*SmtpPr
 		return nil, err
 	}
 	for sidecarId := range records {
-		if len(self.args.MemberDeviceKey(sidecarId)) != ed25519.PublicKeySize {
+		if len(self.args.MemberDeviceKey(sidecarId)) != bridge.SigningPublicKeyByteCount {
 			delete(records, sidecarId)
 		}
 	}

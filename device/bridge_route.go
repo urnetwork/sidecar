@@ -161,7 +161,7 @@ func (self *Bridge) Route(packet []byte) connect.UserNatClient {
 		}
 		return self.routeLink(routeEntry.state, packet)
 	case bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_SERVICE:
-		if state.resolves(packet) {
+		if local := self.localReach.Load(); (local == nil || !local.pending) && state.resolves(packet) {
 			return self.resolver
 		}
 		return self.reject
@@ -178,6 +178,12 @@ func (self *Bridge) routeLink(entryState *BridgeEntryState, packet []byte) conne
 	linkId := self.pins.Pick(entryState, packet)
 	if linkId == 0 {
 		return self.reject
+	}
+	if limit := self.localReach.Load(); limit != nil && (limit.pending || len(limit.refused) != 0) {
+		link := (*self.links.links.Load())[linkId]
+		if limit.pending || link == nil || limit.refused[link.target.SidecarId] {
+			return self.reject
+		}
 	}
 	client, route := self.links.route(linkId, self.clock.Now())
 	switch route {
@@ -365,7 +371,7 @@ func bridgeRouteLinkTarget(link *bridge.BridgeRuleLink, shareDigests map[BridgeL
 		ClientId:  connect.Id(link.GetTargetClientId()),
 		SidecarId: connect.Id(link.GetTargetSidecarId()),
 	}
-	copy(target.IdentityPublicKey[:], link.GetTargetIdentityPublicKey())
+	copy(target.IdentityKeySha256[:], link.GetTargetIdentityKeySha256())
 	// an app host's pinned device client key; checkBridgeRuleLink holds it to 32 bytes or none
 	copy(target.HostClientPublicKey[:], link.GetTargetClientPublicKey())
 	// a share link's share and network; checkBridgeRuleLink holds them to 16 bytes each, together, or neither
@@ -471,7 +477,7 @@ func (self *Bridge) buildRouteWithLock(rules *bridge.BridgeRules, overlayEntries
 			}
 		}
 	}
-	uses := self.links.RetainShares(targets, shareAliases)
+	uses := self.links.retainShares(targets, shareAliases, overlay.revokedSidecarIds)
 	entryLinks := func(ruleLinks []*bridge.BridgeRuleLink) []BridgeEntryLink {
 		links := []BridgeEntryLink{}
 		for _, link := range ruleLinks {

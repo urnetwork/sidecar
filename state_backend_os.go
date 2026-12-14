@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -155,6 +156,45 @@ func (self *osStoreBackend) Remove(storePath string) error {
 	return nil
 }
 
+// Removes one component directory with the OS's batched traversal. As with directory removals
+// in Remove, invalidate cached namespace checks when the directory structure may have changed.
+func (self *osStoreBackend) RemoveDirectory(storePath string) error {
+	osPath, err := self.osPath(storePath)
+	if err != nil {
+		return err
+	}
+	osStoreDirectoryNamespace.stateLock.Lock()
+	defer osStoreDirectoryNamespace.stateLock.Unlock()
+	info, err := os.Lstat(osPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The last attempt may have removed the subtree and failed to sync the
+		// parent. A never-created subtree can also have no parent at all.
+		parent := filepath.Dir(osPath)
+		info, err := os.Lstat(parent)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return storeFault(err)
+		}
+		if !info.IsDir() {
+			return ErrSidecarStoreFailed
+		}
+		return self.directorySync(parent)
+	}
+	if err != nil {
+		return storeFault(err)
+	}
+	if !info.IsDir() {
+		return ErrSidecarStoreFailed
+	}
+	osStoreDirectoryNamespace.generation++
+	if err := os.RemoveAll(osPath); err != nil {
+		return storeFault(err)
+	}
+	return self.directorySync(filepath.Dir(osPath))
+}
+
 // File unlinks leave the directory namespace alone. A removal that can also remove a
 // directory retires the cached proofs on success, while holding the namespace write lock.
 func removeOsStorePath(path string) error {
@@ -175,6 +215,44 @@ func removeOsStorePath(path string) error {
 	}
 	osStoreDirectoryNamespace.generation++
 	return nil
+}
+
+// Counts a flat directory one batch at a time. WalkDir would first sort every entry in memory.
+func (self *osStoreBackend) CountFlatFiles(ctx context.Context, directory string, pageCount int) (int, error) {
+	if pageCount <= 0 {
+		return 0, ErrSidecarStoreFailed
+	}
+	name, err := self.osPath(directory)
+	if err != nil {
+		return 0, err
+	}
+	dir, err := os.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, ctx.Err()
+	}
+	if err != nil {
+		return 0, storeFault(err)
+	}
+	defer dir.Close()
+	count := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		entries, err := dir.ReadDir(pageCount)
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() {
+				return 0, ErrSidecarStoreFailed
+			}
+			count++
+		}
+		if err == io.EOF {
+			return count, nil
+		}
+		if err != nil {
+			return 0, storeFault(err)
+		}
+	}
 }
 
 // Walks from the deepest directory the prefix fixes, so a listing of one directory never walks the
@@ -228,6 +306,38 @@ func (self *osStoreBackend) List(prefix string) ([]SidecarStoreEntry, error) {
 		return strings.Compare(a.Name, b.Name)
 	})
 	return entries, nil
+}
+
+// Walks just one directory, reading a bounded batch of names at a time.
+func (self *osStoreBackend) WalkDirectFiles(directory string, visit func(string) error) error {
+	target, err := self.osPath(directory)
+	if err != nil {
+		return err
+	}
+	dir, err := os.Open(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return storeFault(err)
+	}
+	defer dir.Close()
+	for {
+		entries, err := dir.ReadDir(sidecarStoreDirectFileBatch)
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				if err := visit(entry.Name()); err != nil {
+					return err
+				}
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return storeFault(err)
+		}
+	}
 }
 
 // Empties <state>/tmp, each file one a writer never finished, nothing having renamed it out, and takes
@@ -475,6 +585,15 @@ func (self *osStoreReader) Read(p []byte) (int, error) {
 		return n, storeFault(err)
 	}
 	return n, err
+}
+
+// Positions a new reader at an authenticated chunk boundary without exposing an OS path.
+func (self *osStoreReader) Seek(offset int64, whence int) (int64, error) {
+	position, err := self.file.Seek(offset, whence)
+	if err != nil {
+		return 0, storeFault(err)
+	}
+	return position, nil
 }
 
 // Closes the file.

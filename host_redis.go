@@ -407,6 +407,20 @@ func (self *RedisTwinCall) StreamAdd(key string, maxLength int64, fieldValues ma
 	return self.store.StreamAddWithLock(key, maxLength, fieldValues)
 }
 
+// XGROUP CREATE with 0-0 and MKSTREAM. False means the group existed and retained its cursor.
+func (self *RedisTwinCall) StreamGroupCreateFromStart(key string, group string) (bool, error) {
+	if err := self.check(key); err != nil {
+		return false, err
+	}
+	store, ok := self.store.(interface {
+		StreamGroupCreateFromStartWithLock(key string, group string) (bool, error)
+	})
+	if !ok {
+		return false, errors.New("redis twin store does not support creating stream groups")
+	}
+	return store.StreamGroupCreateFromStartWithLock(key, group)
+}
+
 // XREVRANGE + - COUNT 1: the stream's last entry, found false while the stream is absent or empty.
 func (self *RedisTwinCall) StreamLast(key string) (*RedisStreamEntry, bool, error) {
 	if err := self.check(key); err != nil {

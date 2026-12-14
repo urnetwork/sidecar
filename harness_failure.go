@@ -146,7 +146,7 @@ func (self *harnessAgent) pickLocal(ctx context.Context) error {
 // Files compute_budget_raise (kind 21) for the person through the run's gate and waits for its decision.
 func (self *harnessAgent) raiseBudget(ctx context.Context, failure *InferError) error {
 	request, err := self.harness.budgetRaiser.BudgetRaise(ctx, &HarnessBudgetRaise{RunId: self.run.Id(), AgentId: self.id,
-		Budget: self.spec.Budget, Period: failure.Period})
+		Budget: self.spec.Budget, Period: failure.Period, billingAgentId: self.run.billingAgentId})
 	if err != nil {
 		return err
 	}

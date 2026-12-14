@@ -13,6 +13,7 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"google.golang.org/protobuf/proto"
 )
 
 // The requester's approvals as a test steers them: one approval's status, the decisions kept, and the callbacks a
@@ -380,4 +381,244 @@ func TestHarnessAuthorizeFailsClosed(t *testing.T) {
 	if world.effect.count() != 0 {
 		t.Fatal("a refused action ran its effect")
 	}
+}
+
+// Witnesses a slow timer without changing native status.
+type testStatusSlowHook struct{ toolCallIds chan string }
+
+func (self *testStatusSlowHook) TurnStart(HarnessAgent) {}
+func (self *testStatusSlowHook) TurnEnd(HarnessAgent)   {}
+func (self *testStatusSlowHook) ToolCallSlow(_ HarnessAgent, id string, _ string) {
+	self.toolCallIds <- id
+}
+
+// A still-pending call retains its bounded Waiting status past the actual
+// slow timer and a signed status refresh.
+func TestHarnessPublishesApprovalWaitAcrossSlowTimer(t *testing.T) {
+	env := newTestAgentStatusEnv(t)
+	env.world.settings.StatusActivityCharCount = 12
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	const toolCallId = "write"
+	approval := newHarnessApprovalWorld(t, nil)
+	request := approval.request(t)
+	outward := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{
+		name:    "held-write",
+		tier:    HarnessToolTierOutward,
+		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil },
+	}}, false, HarnessProfileLocal)
+	first := harnessToolsCall([3]string{toolCallId, outward.Name, "{}"})
+	first.release = make(chan struct{})
+	router := newHarnessScriptedRouter(t)
+	router.script(first, harnessTextCall("The edit is complete."))
+	slowHook := &testStatusSlowHook{toolCallIds: make(chan string, 1)}
+	harness := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{outward.Name: outward}, &HarnessArgs{
+		Gate: approval.gate, Approvals: approval.approvals,
+		TurnHooks: map[string]HarnessTurnHook{agentsTurnHookName: agentsHarnessTurnHook, "slow-observer": slowHook},
+	})
+	approval.gate.runs = harness.runs
+	agent := harness.agent(t, &HarnessAgentSpec{Name: "fix", Tools: []string{outward.Name}})
+
+	check := func(state AgentState, activity string, version uint64) {
+		t.Helper()
+		select {
+		case written := <-env.written:
+			if written.err != nil || written.name != "fix" {
+				t.Fatalf("publish the native %s status: %+v", state, written)
+			}
+		case <-ctx.Done():
+			t.Fatalf("wait for native status version %d %s: %v", version, state, ctx.Err())
+		}
+		read, err := env.phone.Status(ctx, "fix")
+		if err != nil || read == nil || read.Status == nil {
+			t.Fatalf("open the independent agent status: %v", err)
+		}
+		if read.Version != version || read.State != state || read.Status.Activity != activity ||
+			read.Status.RunId != agent.Run().Id() || read.WriterSidecarId != env.world.laptop || !read.Trusted {
+			t.Fatalf("phone verified v%d %s %q, want v%d %s %q", read.Version, read.State, read.Status.Activity, version, state, activity)
+		}
+	}
+	stepWriter := func(duration time.Duration) {
+		env.world.timers.Advance(duration)
+		env.writer.signal()
+	}
+	if err := agent.Prompt(ctx, "Write the reviewed note.", nil); err != nil {
+		t.Fatal(err)
+	}
+	check(AgentStateWorking, "working on a", 1)
+	close(first.release)
+	select {
+	case <-approval.gate.presented:
+	case <-ctx.Done():
+		t.Fatalf("the native outward call did not reach the gate: %v", ctx.Err())
+	}
+	stepWriter(env.world.settings.StatusMinInterval)
+	check(AgentStateWaiting, "waiting for", 2)
+	if approval.effect.count() != 0 {
+		t.Fatal("the effect ran while the gate still waited")
+	}
+
+	harness.clock.Advance(harness.harness.Settings().ToolCallSlowAfter)
+	select {
+	case name := <-slowHook.toolCallIds:
+		if name != toolCallId {
+			t.Fatalf("the wrong tool's slow timer ran: %q", name)
+		}
+	default:
+		t.Fatal("the actual tool's slow timer did not fire")
+	}
+	stepWriter(env.world.settings.StatusRefreshInterval)
+	check(AgentStateWaiting, "waiting for", 3)
+
+	approval.approvals.decide(approval.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stepWriter(env.world.settings.StatusMinInterval)
+	check(AgentStateIdle, "idle", 4)
+	if approval.effect.count() != 1 {
+		t.Fatal("the effect did not run once after the decision")
+	}
+}
+
+// A wait is per call. A sibling's real work and a stale timer both matter,
+// even if the model supplied the same call ID for both.
+func TestStatusApprovalWaitKeepsActiveSiblingWorking(t *testing.T) {
+	runId := NewId()
+	line := &agentStatusLine{}
+	outward := &HarnessCall{toolCallId: "same", toolName: "outward"}
+	read := &HarnessCall{toolCallId: "same", toolName: "read"}
+	note := func(call *HarnessCall, phase harnessToolActivity, state AgentState) {
+		t.Helper()
+		status := &AgentStatus{RunId: runId, State: AgentStateWorking, Activity: "working on a turn"}
+		emits := line.noteToolActivityWithLock(status, call, phase, 200)
+		if emits != (state != "") || emits && status.State != state {
+			t.Fatalf("tool %q phase %v queued %t (%s), want %s", call.ToolName(), phase, emits, status.State, state)
+		}
+	}
+
+	note(read, harnessToolStarted, "")
+	note(outward, harnessToolStarted, "")
+	note(outward, harnessToolWaiting, "")
+	note(outward, harnessToolSlow, "")
+	note(read, harnessToolSlow, AgentStateWorking)
+	note(read, harnessToolFinished, AgentStateWaiting)
+	note(read, harnessToolSlow, "")
+	note(outward, harnessToolSlow, "")
+	note(outward, harnessToolResumed, AgentStateWorking)
+	note(outward, harnessToolFinished, "")
+	note(outward, harnessToolSlow, "")
+}
+
+// Holds the first verified pending snapshot until the enrolled phone's decision
+// lands. The subsequent gate presentation reads the actual signed terminal state.
+type testHarnessPendingSnapshot struct {
+	*harnessGateApprovals
+	first     sync.Once
+	pendingId chan Id
+	resume    chan struct{}
+}
+
+func (self *testHarnessPendingSnapshot) Status(id Id) (*ApprovalStatus, error) {
+	status, err := self.harnessGateApprovals.Status(id)
+	if err == nil && status.State == ApprovalStatusPending {
+		self.first.Do(func() {
+			self.pendingId <- id
+			<-self.resume
+		})
+	}
+	return status, err
+}
+
+// The real gate surfaces a phone's denial or cancellation as a typed error
+// when the Harness presents its original action again. Its view sees one
+// matching resolution and the ledger retains zero reservations and effects.
+func TestHarnessResolvesRealGateRefusal(t *testing.T) {
+	for _, state := range []ApprovalStatusState{ApprovalStatusDenied, ApprovalStatusCancelled} {
+		checkHarnessRealGateRefusal(t, state)
+	}
+}
+
+// Checks one signed terminal outcome of the native gate.
+func checkHarnessRealGateRefusal(t *testing.T, state ApprovalStatusState) {
+	t.Helper()
+	world := newTestApprovalWorld(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	approvals := &testHarnessPendingSnapshot{
+		harnessGateApprovals: &harnessGateApprovals{gate: world.gate},
+		pendingId:            make(chan Id, 1), resume: make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(approvals.resume) })
+	defer release()
+	emitter := newHarnessUiTestEmitter()
+	run := newHarnessTestRun(t, world.runs, &HarnessRunArgs{
+		RunId: world.runId, AgentId: world.agentId, Gate: world.gate, Approvals: approvals, Emit: emitter.emit,
+	})
+	action := world.mailAction("review@example.test")
+	request := &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: action, PolicyRisk: SidecarRiskNormal, Effect: world.effect}
+	done := make(chan error, 1)
+	go func() {
+		_, err := run.Authorize(ctx, request)
+		done <- err
+	}()
+	var id Id
+	select {
+	case id = <-approvals.pendingId:
+	case <-ctx.Done():
+		t.Fatalf("wait for the real pending approval: %v", ctx.Err())
+	}
+	stored, err := ParseStoredApprovalRequest(world.state(id).Request)
+	if err != nil || stored.ApprovalId() != id || !slices.Equal(stored.Request.GetRunId(), world.runId.Bytes()) ||
+		!slices.Equal(stored.Request.GetAgentId(), world.agentId.Bytes()) || !slices.Equal(stored.Action.Bytes, action.Bytes) {
+		t.Fatalf("the gate filed a different request or action: %v", err)
+	}
+	wantErr := ErrApprovalDenied
+	verdict, uses := protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, uint32(0)
+	if state == ApprovalStatusCancelled {
+		wantErr = ErrApprovalCancelled
+		verdict, uses = protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1
+	}
+	signed := world.decision(stored, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, uses)
+	world.log.putDecision(id, signed)
+	if err := world.inbox.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if state == ApprovalStatusCancelled {
+		cancelBytes, err := proto.Marshal(world.signedCancel(world.spend.phone, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancelledId, err := world.inbox.ReceiveCancel(ctx, cancelBytes)
+		if err != nil || cancelledId != id {
+			t.Fatalf("the approver's signed cancellation did not land: %v", err)
+		}
+	}
+	if world.status(id) != state {
+		t.Fatalf("the ledger did not accept the phone's %s decision", state)
+	}
+	release()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		t.Fatalf("the Harness stayed in the real terminal gate: %v", ctx.Err())
+	}
+	rows := world.state(id)
+	calls, effects := world.effect.counts()
+	if calls != 0 || effects != 0 || len(rows.Reserves) != 0 || len(rows.Outcomes) != 0 ||
+		len(rows.Decisions) != 1 || !slices.Equal(rows.Decisions[0], signed) || world.log.filedCount() != 1 {
+		t.Fatal("the phone's terminal decision lost its signed record, reserved a use, repeated a request or ran an effect")
+	}
+	if !errors.Is(err, wantErr) || !errors.Is(err, ErrHarnessApprovalRefused) || len(emitter.events) != 2 {
+		t.Errorf("terminal gate status %s returned %v with %d native events, want both refusal causes and one pending/resolved pair", state, err, len(emitter.events))
+		return
+	}
+	pending, resolved := emitter.events[0], emitter.events[1]
+	var pendingId, resolvedId, resolvedState string
+	if pending.Type != HarnessEventApprovalPending || resolved.Type != HarnessEventApprovalResolved ||
+		!pending.Decode("approvalId", &pendingId) || !resolved.Decode("approvalId", &resolvedId) ||
+		pendingId != id.String() || resolvedId != pendingId || !resolved.Decode("state", &resolvedState) || resolvedState != string(state) {
+		t.Fatal("the Harness closed a different approval or reported a different terminal state")
+	}
+	t.Logf("the signed %s decision closed its exact native approval without a reservation or effect", state)
 }

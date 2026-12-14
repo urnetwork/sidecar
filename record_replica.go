@@ -60,7 +60,7 @@ func (self *SidecarRecord) bindMemberReplica(config *ConfigClient, evs *EvsClien
 }
 
 // Binds both read authorization and erasure before the anchored client is published. The native record component
-// belongs to this follower's authority and drains the durable writer and erasure journals on each generation.
+// wakes on verified log changes and drains durable writer and erasure journals on each generation.
 func (self *SidecarConfigFollower) bindRecord(config *ConfigClient) (func(), error) {
 	evs, err := self.args.RecordEvs()
 	if err != nil {
@@ -80,5 +80,13 @@ func (self *SidecarConfigFollower) bindRecord(config *ConfigClient) (func(), err
 	if err := record.bindMemberReplica(config, evs, active); err != nil {
 		return nil, err
 	}
-	return self.attachRecord(record)
+	removeRecord, err := self.attachRecord(record)
+	if err != nil || removeRecord == nil {
+		return nil, err
+	}
+	removeEntries := config.AddEntryCallback(func(*SidecarAuthorityEntry) { record.writer.signal() })
+	return func() {
+		removeEntries()
+		removeRecord()
+	}, nil
 }

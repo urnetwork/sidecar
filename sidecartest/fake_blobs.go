@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -66,6 +67,12 @@ type FakeBlobsSettings struct {
 	// Told each rule a caller broke, as it happens. A test passes t.Errorf's shape here so the failure
 	// lands on the test. nil: Violations alone holds them.
 	Report func(violation string)
+	// What holds the objects (D-TEST-19): FakeBlobsBackendMemory, or FakeBlobsBackendLocal, a local backend
+	// (sidecar.OpenStorageBackend) per cluster on one FakeFs, the fault, count, dump and delay layer unchanged over
+	// either. The default is SIDECAR_STORE_BACKEND's, memory when it is unset.
+	Backend string
+	// The local backend's disk, nil for the defaults. Its faults come from the fake's queue.
+	Disk *FakeFsSettings
 }
 
 func DefaultFakeBlobsSettings() *FakeBlobsSettings {
@@ -75,6 +82,7 @@ func DefaultFakeBlobsSettings() *FakeBlobsSettings {
 		RequestTimeout:     10 * time.Second,
 		StreamTimeout:      40 * time.Second,
 		SettlePassed:       true,
+		Backend:            StoreBackendFromEnv(),
 	}
 }
 
@@ -88,6 +96,9 @@ type FakeBlobs struct {
 	stateLock        sync.Mutex
 	newRepoClusterId string
 	violations       []string
+
+	// the local backends while Backend is local, nil in memory (local_store.go)
+	local *fakeBlobsLocal
 }
 
 // clock and settings may be nil, for a fresh clock and the defaults. faults may be nil, for a queue of
@@ -115,8 +126,14 @@ func NewFakeBlobs(clock Clock, faults *FaultQueue, barriers *BarrierDriver, sett
 			store:         self,
 			clusterId:     clusterId,
 			settlePassed:  settings.SettlePassed,
-			objects:       map[string]*fakeBlob{},
+			engine:        newFakeBlobMemory(),
 			requestCounts: map[string]int{},
+		}
+		self.clusters[clusterId].mutex.Store(newFakeBlobClusterLock())
+	}
+	if settings.Backend == FakeBlobsBackendLocal {
+		if err := self.UseLocal(nil); err != nil {
+			panic(fmt.Errorf("the fake store's local backend: %w", err))
 		}
 	}
 	return self
@@ -162,8 +179,8 @@ func (self *FakeBlobs) SetNewRepoClusterId(clusterId string) {
 // What SettlePassed answers for one cluster (FS-114's gate).
 func (self *FakeBlobs) SetSettlePassed(clusterId string, settlePassed bool) {
 	cluster := self.clusters[clusterId]
-	cluster.stateLock.Lock()
-	defer cluster.stateLock.Unlock()
+	unlock := cluster.lock()
+	defer unlock()
 	cluster.settlePassed = settlePassed
 }
 
@@ -225,8 +242,8 @@ func (self *FakeBlobs) Violations() []string {
 // deliver from one that never parked.
 func (self *FakeBlobs) DeliverDelayed(clusterId string, keyPrefix string) int {
 	cluster := self.clusters[clusterId]
-	cluster.stateLock.Lock()
-	defer cluster.stateLock.Unlock()
+	unlock := cluster.lock()
+	defer unlock()
 	delivered := 0
 	for _, request := range slices.Clone(cluster.delayed) {
 		if strings.HasPrefix(request.key, keyPrefix) {
@@ -242,8 +259,8 @@ func (self *FakeBlobs) DelayedCount() int {
 	count := 0
 	for _, cluster := range self.clusters {
 		func() {
-			cluster.stateLock.Lock()
-			defer cluster.stateLock.Unlock()
+			unlock := cluster.lock()
+			defer unlock()
 			count += len(cluster.delayed)
 		}()
 	}
@@ -255,9 +272,14 @@ func (self *FakeBlobs) Dump() map[string][]byte {
 	dump := map[string][]byte{}
 	for clusterId, cluster := range self.clusters {
 		func() {
-			cluster.stateLock.Lock()
-			defer cluster.stateLock.Unlock()
-			for key, blob := range cluster.objects {
+			unlock := cluster.lock()
+			defer unlock()
+			ctx := InspectContext(context.Background())
+			for _, key := range cluster.sortedKeys {
+				blob, exists, err := cluster.engine.lookup(ctx, key)
+				if err != nil || !exists {
+					continue
+				}
 				var serialized bytes.Buffer
 				serialized.WriteString(key)
 				serialized.WriteByte(0)
@@ -278,8 +300,8 @@ func (self *FakeBlobs) Dump() map[string][]byte {
 // Requests one cluster has served by operation, so a test can hold a cost to what §11.13 prices.
 func (self *FakeBlobs) RequestCount(clusterId string, op string) int {
 	cluster := self.clusters[clusterId]
-	cluster.stateLock.Lock()
-	defer cluster.stateLock.Unlock()
+	unlock := cluster.lock()
+	defer unlock()
 	return cluster.requestCounts[op]
 }
 
@@ -288,8 +310,8 @@ func (self *FakeBlobs) RequestCount(clusterId string, op string) int {
 // store's cap on a host's connections.
 func (self *FakeBlobs) ClientPacedRequests(clusterId string) []string {
 	cluster := self.clusters[clusterId]
-	cluster.stateLock.Lock()
-	defer cluster.stateLock.Unlock()
+	unlock := cluster.lock()
+	defer unlock()
 	return slices.Clone(cluster.clientPacedRequests)
 }
 
@@ -334,14 +356,63 @@ type fakeBlobCluster struct {
 	store     *FakeBlobs
 	clusterId string
 
-	stateLock     sync.Mutex
-	settlePassed  bool
-	objects       map[string]*fakeBlob
+	// the cluster's lock (lock), which a holder's restart replaces (FakeBlobs.ReopenLocal): a request a crash on the
+	// disk ended parks where it died, holding the lock it took
+	mutex        atomic.Pointer[fakeBlobClusterLock]
+	settlePassed bool
+	// what holds the objects: memory, or a local backend (fake_blobs_local.go's part of local_store.go)
+	engine fakeBlobEngine
+	// every key the engine holds, sorted: the engine's own listing, rebuilt from it when a local engine opens
 	sortedKeys    []string
 	delayed       []*delayedBlobRequest
 	requestCounts map[string]int
 	// each Get, GetRange and PutStream on a client-paced ctx, as its operation and key
 	clientPacedRequests []string
+}
+
+// Takes the cluster's lock, and gives what releases that same lock.
+func (self *fakeBlobCluster) lock() func() {
+	for {
+		if unlock := self.waitLock(self.mutex.Load()); unlock != nil {
+			return unlock
+		}
+	}
+}
+
+// Waits for mutex, the cluster's lock as lock read it: what releases it, or nil when it was replaced meanwhile.
+func (self *fakeBlobCluster) waitLock(mutex *fakeBlobClusterLock) func() {
+	select {
+	case mutex.held <- struct{}{}:
+		if self.mutex.Load() == mutex {
+			return mutex.unlock
+		}
+		// replaced as it was taken: the new one is the cluster's
+		mutex.unlock()
+		return nil
+	case <-mutex.abandoned:
+		// a dead holder's request parks holding it (local_store.go's replaceClusterLocks): take the new one
+		return nil
+	}
+}
+
+// A cluster's lock, which a holder's restart can abandon: a waiter on it then takes the lock that replaced it, so a
+// request parked by a crash while holding it blocks no one after.
+type fakeBlobClusterLock struct {
+	held          chan struct{}
+	abandoned     chan struct{}
+	abandonedOnce sync.Once
+}
+
+func newFakeBlobClusterLock() *fakeBlobClusterLock {
+	return &fakeBlobClusterLock{held: make(chan struct{}, 1), abandoned: make(chan struct{})}
+}
+
+func (self *fakeBlobClusterLock) unlock() {
+	<-self.held
+}
+
+func (self *fakeBlobClusterLock) abandon() {
+	self.abandonedOnce.Do(func() { close(self.abandoned) })
 }
 
 func (self *fakeBlobCluster) ClusterId() string {
@@ -353,8 +424,8 @@ func (self *fakeBlobCluster) RequestTimeout() time.Duration {
 }
 
 func (self *fakeBlobCluster) SettlePassed() bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	unlock := self.lock()
+	defer unlock()
 	return self.settlePassed
 }
 
@@ -450,8 +521,8 @@ func (self *fakeBlobCluster) request(
 ) error {
 	stopIfDead(ctx)
 	if isInspecting(ctx) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
+		unlock := self.lock()
+		defer unlock()
 		return serve()
 	}
 	if err := ctx.Err(); err != nil {
@@ -477,8 +548,8 @@ func (self *fakeBlobCluster) request(
 	}
 
 	err := func() error {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
+		unlock := self.lock()
+		defer unlock()
 		self.requestCounts[op] += 1
 		self.settleWithLock(matches)
 		if self.pastDeadline(deadline) {
@@ -517,8 +588,8 @@ func (self *fakeBlobCluster) requestDelayed(
 		landed:   make(chan struct{}),
 	}
 	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
+		unlock := self.lock()
+		defer unlock()
 		self.delayed = append(self.delayed, request)
 	}()
 
@@ -543,23 +614,78 @@ func (self *fakeBlobCluster) deadline(ctx context.Context) time.Time {
 	return sidecar.BlobRequestDeadline(ctx, clockOf(ctx, self.store.clock).Now(), self.RequestTimeout())
 }
 
-func (self *fakeBlobCluster) writeWithLock(key string, body []byte, options *sidecar.BlobPutOptions) string {
-	sum := md5.Sum(body)
+func (self *fakeBlobCluster) writeWithLock(ctx context.Context, key string, body []byte, options *sidecar.BlobPutOptions) (string, error) {
 	blob := &fakeBlob{
 		body:         bytes.Clone(body),
-		etag:         hex.EncodeToString(sum[:]),
+		etag:         fakeBlobEtag(body),
 		lastModified: self.now(),
 	}
 	if options != nil {
 		blob.metadata = maps.Clone(options.Metadata)
 	}
-	if _, exists := self.objects[key]; !exists {
+	if !self.indexedWithLock(key) {
 		self.checkPrefixWithLock(key)
-		index := sort.SearchStrings(self.sortedKeys, key)
-		self.sortedKeys = slices.Insert(self.sortedKeys, index, key)
 	}
-	self.objects[key] = blob
-	return blob.etag
+	if err := self.engine.store(ctx, key, blob); err != nil {
+		// what a failed write left on disk is the store's, whatever the index thought
+		self.reindexWithLock(ctx, key)
+		return "", err
+	}
+	self.indexWithLock(key)
+	return blob.etag, nil
+}
+
+// An ETag as MinIO's is: the MD5 of the bytes.
+func fakeBlobEtag(body []byte) string {
+	sum := md5.Sum(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func (self *fakeBlobCluster) indexedWithLock(key string) bool {
+	index := sort.SearchStrings(self.sortedKeys, key)
+	return index < len(self.sortedKeys) && self.sortedKeys[index] == key
+}
+
+func (self *fakeBlobCluster) indexWithLock(key string) {
+	index := sort.SearchStrings(self.sortedKeys, key)
+	if index < len(self.sortedKeys) && self.sortedKeys[index] == key {
+		return
+	}
+	self.sortedKeys = slices.Insert(self.sortedKeys, index, key)
+}
+
+func (self *fakeBlobCluster) unindexWithLock(key string) {
+	index := sort.SearchStrings(self.sortedKeys, key)
+	if index < len(self.sortedKeys) && self.sortedKeys[index] == key {
+		self.sortedKeys = slices.Delete(self.sortedKeys, index, index+1)
+	}
+}
+
+// Sets the index for key by what the engine holds, after a write whose outcome the engine left open.
+func (self *fakeBlobCluster) reindexWithLock(ctx context.Context, key string) {
+	if _, exists, err := self.engine.lookup(ctx, key); err == nil && exists {
+		self.indexWithLock(key)
+	} else if err == nil {
+		self.unindexWithLock(key)
+	}
+}
+
+func (self *fakeBlobCluster) hasWithLock(ctx context.Context, key string) (bool, error) {
+	_, exists, err := self.engine.lookup(ctx, key)
+	return exists, err
+}
+
+func (self *fakeBlobCluster) lookupWithLock(ctx context.Context, key string) (*fakeBlob, bool, error) {
+	return self.engine.lookup(ctx, key)
+}
+
+func (self *fakeBlobCluster) removeWithLock(ctx context.Context, key string) error {
+	if err := self.engine.remove(ctx, key); err != nil {
+		self.reindexWithLock(ctx, key)
+		return err
+	}
+	self.unindexWithLock(key)
+	return nil
 }
 
 // §11.8's keys row, as a path prefix: an existing key equal to this one cut before one of its / bytes, or
@@ -572,7 +698,7 @@ func (self *fakeBlobCluster) checkPrefixWithLock(key string) {
 		if key[index] != '/' {
 			continue
 		}
-		if _, exists := self.objects[key[:index]]; exists {
+		if self.indexedWithLock(key[:index]) {
 			self.store.violate(fmt.Sprintf("key %q prefixes key %q", key[:index], key))
 		}
 	}
@@ -600,8 +726,8 @@ func (self *fakeBlobCluster) notePaced(ctx context.Context, op string, key strin
 	if !sidecar.BlobClientPaced(ctx) || isInspecting(ctx) {
 		return
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	unlock := self.lock()
+	defer unlock()
 	self.clientPacedRequests = append(self.clientPacedRequests, op+" "+key)
 }
 
@@ -611,14 +737,17 @@ func (self *fakeBlobCluster) PutIfNoneMatch(ctx context.Context, key string, bod
 	}
 	var newEtag string
 	err := self.request(ctx, FaultOpPut, key, true, self.deadline(ctx), self.keyEquals(key), func() error {
-		if _, exists := self.objects[key]; exists {
+		if exists, err := self.hasWithLock(ctx, key); err != nil {
+			return err
+		} else if exists {
 			return sidecar.ErrBlobPrecondition
 		}
 		if !blobChecksumOk(body, options) {
 			return sidecar.ErrBlobChecksum
 		}
-		newEtag = self.writeWithLock(key, body, options)
-		return nil
+		etag, err := self.writeWithLock(ctx, key, body, options)
+		newEtag = etag
+		return err
 	})
 	if err != nil {
 		return "", err
@@ -635,15 +764,19 @@ func (self *fakeBlobCluster) PutIfMatch(ctx context.Context, key string, etag st
 	}
 	var newEtag string
 	err := self.request(ctx, FaultOpPut, key, true, self.deadline(ctx), self.keyEquals(key), func() error {
-		blob, exists := self.objects[key]
+		blob, exists, err := self.lookupWithLock(ctx, key)
+		if err != nil {
+			return err
+		}
 		if !exists || blob.etag != etag {
 			return sidecar.ErrBlobPrecondition
 		}
 		if !blobChecksumOk(body, options) {
 			return sidecar.ErrBlobChecksum
 		}
-		newEtag = self.writeWithLock(key, body, options)
-		return nil
+		etag, err := self.writeWithLock(ctx, key, body, options)
+		newEtag = etag
+		return err
 	})
 	if err != nil {
 		return "", err
@@ -668,14 +801,17 @@ func (self *fakeBlobCluster) PutStream(ctx context.Context, key string, body io.
 	var newEtag string
 	self.notePaced(ctx, FaultOpPut, key)
 	err = self.request(ctx, FaultOpPut, key, true, deadline, self.keyEquals(key), func() error {
-		if _, exists := self.objects[key]; exists {
+		if exists, err := self.hasWithLock(ctx, key); err != nil {
+			return err
+		} else if exists {
 			return sidecar.ErrBlobPrecondition
 		}
 		if !blobChecksumOk(bodyBytes, options) {
 			return sidecar.ErrBlobChecksum
 		}
-		newEtag = self.writeWithLock(key, bodyBytes, options)
-		return nil
+		etag, err := self.writeWithLock(ctx, key, bodyBytes, options)
+		newEtag = etag
+		return err
 	})
 	if err != nil {
 		return "", err
@@ -687,7 +823,10 @@ func (self *fakeBlobCluster) Get(ctx context.Context, key string) (*sidecar.Blob
 	var object *sidecar.BlobObject
 	self.notePaced(ctx, FaultOpGet, key)
 	err := self.request(ctx, FaultOpGet, key, false, self.deadline(ctx), self.keyEquals(key), func() error {
-		blob, exists := self.objects[key]
+		blob, exists, err := self.lookupWithLock(ctx, key)
+		if err != nil {
+			return err
+		}
 		if !exists {
 			return sidecar.ErrBlobNotFound
 		}
@@ -707,7 +846,10 @@ func (self *fakeBlobCluster) GetRange(ctx context.Context, key string, offset in
 	var object *sidecar.BlobObject
 	self.notePaced(ctx, FaultOpGet, key)
 	err := self.request(ctx, FaultOpGet, key, false, self.deadline(ctx), self.keyEquals(key), func() error {
-		blob, exists := self.objects[key]
+		blob, exists, err := self.lookupWithLock(ctx, key)
+		if err != nil {
+			return err
+		}
 		if !exists {
 			return sidecar.ErrBlobNotFound
 		}
@@ -730,7 +872,10 @@ func (self *fakeBlobCluster) GetRange(ctx context.Context, key string, offset in
 func (self *fakeBlobCluster) Head(ctx context.Context, key string) (*sidecar.BlobInfo, error) {
 	var info *sidecar.BlobInfo
 	err := self.request(ctx, FaultOpGet, key, false, self.deadline(ctx), self.keyEquals(key), func() error {
-		blob, exists := self.objects[key]
+		blob, exists, err := self.lookupWithLock(ctx, key)
+		if err != nil {
+			return err
+		}
 		if !exists {
 			return sidecar.ErrBlobNotFound
 		}
@@ -766,7 +911,15 @@ func (self *fakeBlobCluster) List(ctx context.Context, keyPrefix string, startAf
 				more = true
 				break
 			}
-			info := self.objects[key].info(key)
+			blob, exists, err := self.lookupWithLock(ctx, key)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				// a file the index named that a failed write left out: the store lists what it holds
+				continue
+			}
+			info := blob.info(key)
 			// a listing carries no metadata (host_blobs.go)
 			info.Metadata = nil
 			objects = append(objects, &info)
@@ -786,14 +939,51 @@ func (self *fakeBlobCluster) List(ctx context.Context, keyPrefix string, startAf
 func (self *fakeBlobCluster) Delete(ctx context.Context, key string) error {
 	named, isNamed := sidecar.BlobUnmodified(ctx)
 	return self.request(ctx, FaultOpDelete, key, true, self.deadline(ctx), self.keyEquals(key), func() error {
-		if object, exists := self.objects[key]; exists {
+		object, exists, err := self.lookupWithLock(ctx, key)
+		if err != nil {
+			return err
+		}
+		if exists {
 			if isNamed && sidecar.BlobUnmodifiedRefuses(named, object.lastModified) {
 				return sidecar.ErrBlobPrecondition
 			}
-			delete(self.objects, key)
-			index := sort.SearchStrings(self.sortedKeys, key)
-			self.sortedKeys = slices.Delete(self.sortedKeys, index, index+1)
+			return self.removeWithLock(ctx, key)
 		}
 		return nil
 	})
+}
+
+// What holds a cluster's objects under the fake's fault, count, dump and delay layer, each call made under the
+// cluster's lock: memory, or a local backend (local_store.go). A lookup's ctx says whether the oracle asks
+// (InspectContext).
+type fakeBlobEngine interface {
+	lookup(ctx context.Context, key string) (*fakeBlob, bool, error)
+	// Puts blob at key, whatever was there.
+	store(ctx context.Context, key string, blob *fakeBlob) error
+	// Removes key, which may be missing.
+	remove(ctx context.Context, key string) error
+}
+
+// The objects in memory, the fake's own engine.
+type fakeBlobMemory struct {
+	objects map[string]*fakeBlob
+}
+
+func newFakeBlobMemory() *fakeBlobMemory {
+	return &fakeBlobMemory{objects: map[string]*fakeBlob{}}
+}
+
+func (self *fakeBlobMemory) lookup(ctx context.Context, key string) (*fakeBlob, bool, error) {
+	blob, exists := self.objects[key]
+	return blob, exists, nil
+}
+
+func (self *fakeBlobMemory) store(ctx context.Context, key string, blob *fakeBlob) error {
+	self.objects[key] = blob
+	return nil
+}
+
+func (self *fakeBlobMemory) remove(ctx context.Context, key string) error {
+	delete(self.objects, key)
+	return nil
 }

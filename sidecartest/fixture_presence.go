@@ -1,8 +1,10 @@
 // Presence keys of both §16.6 profiles, from fixed seeds, for the cases that need a person's key without a person:
 // TEAM-M2-06's countersignature rule and FS-124 at api and member devices, CORE's acts, and the spend check's presence
-// decisions. A FixturePresenceKey signs per use, countersigns an act (§7.9's presence row) and registers itself with its
-// own proof (QD-086), each in the bytes a real authenticator's evidence takes, so what it makes verifies through the
-// root's VerifyPresenceUse, VerifyPresenceCountersignature and VerifyPresenceRegistration, which the tests hold to.
+// decisions. A FixturePresenceKey countersigns an act (§7.9's presence row, and a presence decision's act of one beside
+// its device's identity signature, D-MCP-43) and registers itself with its own proof (QD-086), each in the bytes a real
+// authenticator's evidence takes, so what it makes verifies through the root's VerifyPresenceCountersignature,
+// VerifyPresenceSigned and VerifyPresenceRegistration, which the tests hold to. Sign makes the statement a presence
+// key would sign alone, which decides nothing (D-MCP-43): what a test shows refused.
 //
 // A key's scalar is SHA-256("urnetwork-sidecar-test/presence-key" || seed) and its key_id the first 16 bytes of
 // SHA-256("urnetwork-sidecar-test/presence-key-id" || seed), the derivation testdata/presence/vectors.json states, so
@@ -26,7 +28,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
-	"sync"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -148,8 +149,9 @@ func (self *FixturePresenceKey) signDigest(digest []byte) []byte {
 	return signature
 }
 
-// The key's own Signed of body as signedType under purpose (§16.6's per use), a presence decision's among them:
-// key_id the key's, and for webauthn-es256 the assertion beside the signature.
+// The key's own Signed of body as signedType under purpose, as an authenticator's signature alone would be: key_id the
+// key's, and for webauthn-es256 the assertion beside the signature. Every verifier refuses it but at a KeyRegister's
+// own proof (D-MCP-43), so a decision signed this way decides nothing; what a case of that refusal presents.
 func (self *FixturePresenceKey) Sign(purpose string, signedType bridge.SignedType, body []byte) *bridge.Signed {
 	evidence, signature := self.Assert(bridge.SignedBytes(purpose, signedType, body))
 	return &bridge.Signed{
@@ -235,53 +237,4 @@ func (self *FixturePresenceKey) RegisterBody(register *protocol.KeyRegister) ([]
 		body = protowire.AppendBytes(body, evidenceBytes)
 	}
 	return body, nil
-}
-
-// A PresenceCounter in memory: what a daemon's durable store keeps, without the durability, for tests. Safe for
-// concurrent use.
-type FakePresenceCounter struct {
-	stateLock   sync.Mutex
-	keyIdCounts map[string]uint32
-	// Failing every update, when set: a store that cannot write.
-	err error
-}
-
-// An empty store: every key's count 0.
-func NewFakePresenceCounter() *FakePresenceCounter {
-	return &FakePresenceCounter{keyIdCounts: map[string]uint32{}}
-}
-
-func (self *FakePresenceCounter) UpdatePresenceCount(keyId []byte, update func(storedCount uint32) (uint32, error)) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.err != nil {
-		return self.err
-	}
-	signCount, err := update(self.keyIdCounts[string(keyId)])
-	if err != nil {
-		return err
-	}
-	self.keyIdCounts[string(keyId)] = signCount
-	return nil
-}
-
-// The count stored for keyId, 0 when none is.
-func (self *FakePresenceCounter) Count(keyId []byte) uint32 {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.keyIdCounts[string(keyId)]
-}
-
-// Sets the count stored for keyId, as a store a restart reloaded would hold it.
-func (self *FakePresenceCounter) SetCount(keyId []byte, signCount uint32) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.keyIdCounts[string(keyId)] = signCount
-}
-
-// Makes every later update fail with err, nil restoring the store.
-func (self *FakePresenceCounter) SetErr(err error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.err = err
 }

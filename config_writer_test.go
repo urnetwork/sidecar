@@ -47,13 +47,23 @@ func testWriterDeviceOf(label string, memberId sidecar.Id) testWriterDevice {
 	return testWriterDevice{sidecarId: testWriterId(label), memberId: memberId, key: ed25519.NewKeyFromSeed(seed[:])}
 }
 
+// Its identity key's seam key (sidecartest.SigningKeyOf): the same bytes as key.
+func (self testWriterDevice) signingKey() *bridge.SigningSeamKey {
+	return sidecartest.SigningKeyOf(self.key)
+}
+
+// Its identity public key.
+func (self testWriterDevice) publicKey() []byte {
+	return self.signingKey().PublicKey()
+}
+
 // Its identity key's signer.
 func (self testWriterDevice) sign() sidecar.ConfigSignFunction {
 	return func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  self.sidecarId.Bytes(),
-			Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: self.signingKey().Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -113,7 +123,7 @@ func (self *testWriterWorld) bootstrap(device testWriterDevice) (*sidecar.Config
 		NetworkId:         self.networkId,
 		OwnerMemberId:     device.memberId,
 		SidecarId:         device.sidecarId,
-		IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: device.publicKey(),
 		Sign:              device.sign(),
 		ConfigRepoId:      self.repoId,
 		Heads:             self.heads.For(device.sidecarId, device.key),
@@ -551,8 +561,8 @@ func newTestWriterPolicyWorld(t *testing.T) *testWriterPolicyWorld {
 			Header:            world.header(),
 			NetworkId:         world.networkId.Bytes(),
 			SidecarId:         device.sidecarId.Bytes(),
-			IdentityPublicKey: device.key.Public().(ed25519.PublicKey),
-			IdentityAlg:       "ed25519",
+			IdentityPublicKey: device.publicKey(),
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          device.memberId.Bytes(),
 		}))
 		if err != nil {

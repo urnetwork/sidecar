@@ -323,6 +323,9 @@ func TestAllocateBridgeUpperBlockFitsFirstFromTheBottom(t *testing.T) {
 	}
 
 	empty := planOf(nil)
+	if got := allocate(empty, 32); got.GetAddress() != testBridgeIpv4(100, 80, 128, 1) || got.GetLength() != 32 {
+		t.Errorf("the first usable /32: %v", got)
+	}
 	if got := allocate(empty, 24); got.GetAddress() != testBridgeIpv4(100, 80, 128, 0) || got.GetLength() != 24 {
 		t.Errorf("the first /24: %v", got)
 	}
@@ -344,7 +347,21 @@ func TestAllocateBridgeUpperBlockFitsFirstFromTheBottom(t *testing.T) {
 	if got := allocate(held, 23); got.GetAddress() != testBridgeIpv4(100, 80, 130, 0) {
 		t.Errorf("a /23 past an alias: %v", got)
 	}
-	if got := allocate(held, 32); got.GetAddress() != testBridgeIpv4(100, 80, 129, 0) {
+	if got := allocate(held, 32); got.GetAddress() != testBridgeIpv4(100, 80, 129, 1) {
 		t.Errorf("a /32 past an alias: %v", got)
+	}
+
+	// The first octet boundary skips both 128.255 and 129.0.
+	occupied, _ := testBridgeLedgerOf(t, nil, nil,
+		aliasStatement(1, testBridgePrefix(100, 80, 128, 0, 25)),
+		aliasStatement(2, testBridgePrefix(100, 80, 128, 128, 26)),
+		aliasStatement(3, testBridgePrefix(100, 80, 128, 192, 27)),
+		aliasStatement(4, testBridgePrefix(100, 80, 128, 224, 28)),
+		aliasStatement(5, testBridgePrefix(100, 80, 128, 240, 29)),
+		aliasStatement(6, testBridgePrefix(100, 80, 128, 248, 30)),
+		aliasStatement(7, testBridgePrefix(100, 80, 128, 252, 31)),
+		aliasStatement(8, testBridgePrefix(100, 80, 128, 254, 32)))
+	if got := allocate(planOf(occupied), 32); got.GetAddress() != testBridgeIpv4(100, 80, 129, 1) {
+		t.Errorf("a /32 past the last usable host of the preceding /24: %v", got)
 	}
 }

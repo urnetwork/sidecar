@@ -140,7 +140,8 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return urEvsLogLines(history), nil
+			// a merged ref's boundary is marked above the first version taken from the source store (§11.13.1)
+			return repo.EvsHistoryMarkMoved(history, urEvsLogLines(history)), nil
 		}),
 		method(urMethodEvsDelete, true, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			_, repo, repoId, err := urEvsRepoOf(evs, params)

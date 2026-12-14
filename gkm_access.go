@@ -50,33 +50,31 @@ import (
 // The newest generation of the repo this sidecar holds a key of. See the file header.
 func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	manager := self.manager(repoId)
+	if key, err := manager.readHeldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
+		return key, err
+	}
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
-	if !self.holdsState() {
-		return nil, fmt.Errorf("%w: this process does not hold the network's state", ErrGkmUnavailable)
+	// A flow may have published a key while this call waited.
+	if key, err := manager.heldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
+		return key, err
 	}
-	held, err := self.newestOpenedGeneration(repoId)
-	if errors.Is(err, ErrGkmKeyMissing) {
-		// nothing opened yet: a first wrap, or a delivery that came since this device last looked
-		state, stateErr := self.keyState(repoId)
-		if stateErr != nil {
-			return nil, stateErr
-		}
-		if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
-			if gkmUnreachable(ctx, err) || errors.Is(err, ErrGkmKeyMissing) {
-				return nil, fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, err)
-			}
-			return nil, err
-		}
-		held, err = self.newestOpenedGeneration(repoId)
-		if errors.Is(err, ErrGkmKeyMissing) {
-			return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
-		}
-	}
+	// nothing opened yet: a first wrap, or a delivery that came since this device last looked
+	state, err := self.keyState(repoId)
 	if err != nil {
 		return nil, err
 	}
-	return self.withFirst(repoId, held.key)
+	if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
+		if gkmUnreachable(ctx, err) || errors.Is(err, ErrGkmKeyMissing) {
+			return nil, fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, err)
+		}
+		return nil, err
+	}
+	key, err := manager.heldRepoKey(0)
+	if errors.Is(err, ErrGkmKeyMissing) {
+		return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+	}
+	return key, err
 }
 
 // Generation g of the repo. See the file header.
@@ -85,22 +83,12 @@ func (self *GkmGroupClient) RepoKey(ctx context.Context, repoId Id, generation u
 		return nil, fmt.Errorf("%w: generation 0", ErrGkmKeyMissing)
 	}
 	manager := self.manager(repoId)
+	if key, err := manager.readHeldRepoKey(generation); !errors.Is(err, ErrGkmKeyMissing) {
+		return key, err
+	}
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
-	if !self.holdsState() {
-		return nil, fmt.Errorf("%w: this process does not hold the network's state", ErrGkmUnavailable)
-	}
-	answer := func() (*EvsRepoKey, error) {
-		held, err := self.heldGeneration(repoId, generation)
-		if err != nil {
-			return nil, err
-		}
-		if held.key == nil {
-			return nil, fmt.Errorf("%w: generation %d is held without its key", ErrGkmKeyMissing, generation)
-		}
-		return self.withFirst(repoId, held.key)
-	}
-	if key, err := answer(); !errors.Is(err, ErrGkmKeyMissing) {
+	if key, err := manager.heldRepoKey(generation); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
 	}
 	// not in the keychain: past this device's newest, or below one it opened
@@ -123,7 +111,42 @@ func (self *GkmGroupClient) RepoKey(ctx context.Context, repoId Id, generation u
 	} else if !errors.Is(err, ErrGkmKeyMissing) {
 		return nil, err
 	}
-	return answer()
+	return manager.heldRepoKey(generation)
+}
+
+// Looks up a fully opened key while a group flow may be waiting on GKM. A partial ladder and code recovery still
+// go through the flow lock while they reach RK_1 or finish the recovery anchor.
+func (self *gkmGroupManager) readHeldRepoKey(generation uint64) (*EvsRepoKey, error) {
+	self.keyReadLock.RLock()
+	defer self.keyReadLock.RUnlock()
+	key, err := self.heldRepoKey(generation)
+	awaitingAnchor := self.client.args.AwaitingRecoveryAnchor
+	if err == nil && (!key.HoldsFirst() || awaitingAnchor != nil && awaitingAnchor()) {
+		return nil, ErrGkmKeyMissing
+	}
+	return key, err
+}
+
+// Reads generation or, for zero, the newest opened one. The caller holds keyReadLock or flowLock.
+func (self *gkmGroupManager) heldRepoKey(generation uint64) (*EvsRepoKey, error) {
+	client := self.client
+	if !client.holdsState() {
+		return nil, fmt.Errorf("%w: this process does not hold the network's state", ErrGkmUnavailable)
+	}
+	var held *gkmHeldGeneration
+	var err error
+	if generation == 0 {
+		held, err = client.newestOpenedGeneration(self.repoId)
+	} else {
+		held, err = client.heldGeneration(self.repoId, generation)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if held.key == nil {
+		return nil, fmt.Errorf("%w: generation %d is held without its key", ErrGkmKeyMissing, generation)
+	}
+	return client.withFirst(self.repoId, held.key)
 }
 
 // What gkm holds past this device's generations: its first wrap for a repo it holds nothing of, else the refresh.
@@ -175,6 +198,10 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 	if err := GkmDirectoryRepoCheck(repo); err != nil {
 		return nil, err
 	}
+	// a repo a merge moved in rotates at this store's pin before its first write here (§10.5's merge row)
+	if err := self.migrationRotateInFlow(ctx); err != nil {
+		return nil, err
+	}
 
 	// 2 and 3, unless gkm cannot be reached (KF7); a token refused for good ends the write here
 	err = self.takeGenerationsInFlow(ctx, state)
@@ -195,6 +222,10 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 		if err := self.commitAndRotateInFlow(ctx, state); err != nil {
 			return nil, err
 		}
+	}
+	// A writer can learn the moved form during catch-up, without a local mark from the migration driver.
+	if err := self.migrationRotateInFlow(ctx); err != nil {
+		return nil, err
 	}
 
 	// 4
@@ -292,6 +323,8 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
+	manager.keyReadLock.Lock()
+	defer manager.keyReadLock.Unlock()
 	pins, err := self.repoPins(repoId)
 	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
 		return err
@@ -305,26 +338,55 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 			return err
 		}
 	}
-	names, err := self.args.Secrets.List(gkmRepoRecordName(repoId, ""))
-	if err != nil {
-		return err
-	}
-	// the pins last: a shred a kill cut short is found again by them and finished
-	pinsName := gkmRepoRecordName(repoId, "pins")
-	for _, name := range names {
-		if name == pinsName {
-			continue
-		}
-		if err := self.args.Secrets.Delete(name); err != nil {
-			return err
-		}
-	}
-	if err := self.args.Secrets.Delete(pinsName); err != nil {
+	if err := self.records.forget(repoId); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.repoIdHeads, repoId)
 	delete(self.repoIdWantAskedAt, repoId)
+	return nil
+}
+
+// Rotates before a write when the adopted moved form or a legacy local mark requires it. A retry keeps its
+// obligation until a rotation past the carried generation stands.
+func (self *gkmGroupManager) migrationRotateInFlow(ctx context.Context) error {
+	client := self.client
+	cause, marked, err := client.migrationRotation(self.repoId)
+	if err != nil {
+		return err
+	}
+	form, err := client.adoptedForm(self.repoId)
+	if err != nil {
+		return err
+	}
+	if !marked && (form == nil || form.moved == nil) {
+		return nil
+	}
+	pins, err := client.repoPins(self.repoId)
+	if err != nil {
+		return err
+	}
+	if form != nil && form.moved != nil {
+		if form.groupId != pins.groupId {
+			return nil // this device has yet to adopt the carried group
+		}
+		cause = form.moved.Cause
+	}
+	top, err := client.newestHeldGeneration(self.repoId)
+	if err != nil {
+		return err
+	}
+	// a generation past the form's already names the new group at this store's pin: the re-form's finishing rotation,
+	// or another writer's, was the merge's, and nothing rotates twice
+	rotated := form != nil && form.groupId == pins.groupId && form.generation < top.generation.Rotate.GetGeneration()
+	if !rotated {
+		if _, err := self.rotateInFlow(ctx, cause); err != nil {
+			return fmt.Errorf("%w: the moved repo's first rotation: %w", ErrGkmWait, err)
+		}
+	}
+	if marked {
+		return client.args.Secrets.Delete(gkmMigrationRotationRecordName(self.repoId))
+	}
 	return nil
 }

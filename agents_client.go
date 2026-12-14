@@ -86,6 +86,9 @@ type AgentsClientArgs struct {
 	// The device's sealed store, read at each use, which holds the outbox of messages composed and not yet landed
 	// (agents_outbox.go). Nil, or an error, sends no message.
 	Store func() (SidecarStore, error)
+	// The store this device's clients use now (Sidecar.RefreshCurrentStore): on a Community island the skill's answers
+	// name it (agents_list.go's AgentsIsland, D-SKILL-13). Nil answers as a hosted store does.
+	CurrentStore func() StorageStoreRef
 	// Team provisioning uses the existing tier and follower and reports field-free support events.
 	teamTier    func(ctx context.Context) (bool, error)
 	teamCatchUp func(ctx context.Context) error
@@ -188,7 +191,8 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 		Store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(agentsStoreName, agentsStoreName)
 		},
-		teamTier: sidecar.teamTier,
+		CurrentStore: sidecar.RefreshCurrentStore,
+		teamTier:     sidecar.teamTier,
 		teamCatchUp: func(ctx context.Context) error {
 			authority, ok := sidecar.authority().(*ConfigAuthority)
 			if !ok {
@@ -376,6 +380,11 @@ func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*Ag
 	if err != nil {
 		return nil, err
 	}
+	return self.cardsAt(ctx, place, includeRetired)
+}
+
+// The verified cards in the member's repo selected by place.
+func (self *AgentsClient) cardsAt(ctx context.Context, place *agentsPlace, includeRetired bool) ([]*AgentCardView, error) {
 	names, err := self.cardNames(ctx, place)
 	if err != nil {
 		return nil, err

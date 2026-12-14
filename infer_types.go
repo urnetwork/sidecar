@@ -141,6 +141,18 @@ type InferRequest struct {
 	Binding *InferBinding `json:"binding,omitempty"`
 	// The budget it spends, or nil (§16.4).
 	Budget *InferBudgetRef `json:"budget,omitempty"`
+	// The signed Harness registration for accounting. AgentId is the live
+	// session handle for local conversations and disclosure events.
+	billingAgentId *Id
+}
+
+// The agent whose balance lines and charges a call uses. Callers outside a
+// registered Harness, and reopened runs written before attribution, use AgentId.
+func (self *InferRequest) agentForBilling() *Id {
+	if self.billingAgentId != nil && *self.billingAgentId != (Id{}) {
+		return self.billingAgentId
+	}
+	return self.AgentId
 }
 
 // A tool call the model makes: its id, the tool's name, and its arguments as JSON text, whole on tool_call_end and a

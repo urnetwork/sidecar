@@ -108,7 +108,13 @@ func ChooseBridgeBlock(random io.Reader) (*bridge.BridgeIpv4Prefix, error) {
 // BridgeBlock with no block before it, signed by sign as an admin's device signs a head's record (§17.8's BridgeBlock
 // row). BootstrapNetwork writes it into the first head, and WithBridgeBlock into a writer's next head.
 func bridgeFirstBlockRecord(sign ConfigSignFunction, random io.Reader) ([]byte, error) {
-	prefix, err := ChooseBridgeBlock(random)
+	return bridgePolicyFirstBlockRecord(hostedBridgeAddressPolicy{}, sign, random)
+}
+
+// bridgeFirstBlockRecord under policy: on Community the derived block (§17.4's Community addresses; an island's
+// Genesis takes it in its first head).
+func bridgePolicyFirstBlockRecord(policy bridgeAddressPolicy, sign ConfigSignFunction, random io.Reader) ([]byte, error) {
+	prefix, err := policy.firstBlock(random)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +142,12 @@ func bridgeFirstBlockRecord(sign ConfigSignFunction, random io.Reader) ([]byte, 
 // heads drawn from one blockless head one lands and the other's save conflicts, and its retry reads the first one's
 // block and draws none. Two re-signing at once leave one record alike.
 func WithBridgeBlock(state *ConfigState, head *ConfigHead, sign ConfigSignFunction, random io.Reader) (*ConfigHead, error) {
+	return withPolicyBridgeBlock(hostedBridgeAddressPolicy{}, state, head, sign, random)
+}
+
+// WithBridgeBlock under policy, whose firstBlock a head holding none takes: on Community the derived block
+// (Sidecar.withBridgeBlock).
+func withPolicyBridgeBlock(policy bridgeAddressPolicy, state *ConfigState, head *ConfigHead, sign ConfigSignFunction, random io.Reader) (*ConfigHead, error) {
 	if head == nil {
 		return head, nil
 	}
@@ -144,7 +156,7 @@ func WithBridgeBlock(state *ConfigState, head *ConfigHead, sign ConfigSignFuncti
 	}
 	var block *bridge.BridgeBlock
 	if !head.HasFile(ConfigHeadBridgeBlockPath) {
-		prefix, err := ChooseBridgeBlock(random)
+		prefix, err := policy.firstBlock(random)
 		if err != nil {
 			return nil, fmt.Errorf("first bridge block: %w", err)
 		}
@@ -311,8 +323,8 @@ func RenumberBridgeAddress(address uint32, block *bridge.BridgeIpv4Prefix) (uint
 }
 
 // A prefix of the block's upper /17 for an alias (BRIDGE-M6-03) or an exposed_prefix (plan-BRIDGE-small-readings #14),
-// of the length asked, /17 to /32: first fit from the upper /17's bottom, aligned to its own size, skipping any
-// candidate that overlaps an alias or exposed prefix in force or that a host, live or a tombstone, sits inside.
+// of the length asked, /17 to /32: first aligned fit from the upper /17's bottom. A /32 must be a usable host
+// address. Skip any candidate that overlaps an alias, an exposed prefix, a live host or a host's tombstone.
 // ErrBridgeUpperBlockNoSpace when none fits, and ErrBridgeAddressInvalid for a length the upper /17 cannot hold.
 func AllocateBridgeUpperBlock(plan *BridgeAddressPlan, length uint32) (*bridge.BridgeIpv4Prefix, error) {
 	if length < 17 || 32 < length {
@@ -320,6 +332,9 @@ func AllocateBridgeUpperBlock(plan *BridgeAddressPlan, length uint32) (*bridge.B
 	}
 	size := uint32(1) << (32 - length)
 	for first := bridgeUpperHostBits; first <= 0xffff; first += size {
+		if length == 32 && !bridgeHostBitsValid(first) {
+			continue
+		}
 		last := first + size - 1
 		if plan.ledger.upperRangeHolding(first, last) == nil && !plan.ledger.hostIn(first, last) {
 			return &bridge.BridgeIpv4Prefix{Address: plan.block.address | first, Length: length}, nil

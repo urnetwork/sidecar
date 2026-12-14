@@ -385,7 +385,9 @@ func newHarnessTestWorld(t *testing.T, router *harnessScriptedRouter, tools map[
 	if args == nil {
 		args = &HarnessArgs{}
 	}
-	args.Router = router
+	if args.Router == nil {
+		args.Router = router
+	}
 	args.Journal = world.journal
 	args.Skill = world.skill
 	args.Runs = runs

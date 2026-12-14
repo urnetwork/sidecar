@@ -270,7 +270,7 @@ func waitDaemonSearchReaderFormat2(t *testing.T, world *testUrFollowWorld, write
 	}
 }
 
-func dialDaemonSearchReaders(t *testing.T, world *testUrFollowWorld, devices []daemonSearchReaderDevices) *sidecar.DaemonClient {
+func dialDaemonSearchReaders(t *testing.T, world *testUrFollowWorld, devices []daemonSearchReaderDevices, wrap ...func(*sidecar.DaemonMethod)) *sidecar.DaemonClient {
 	t.Helper()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, pair := range devices {
@@ -279,6 +279,9 @@ func dialDaemonSearchReaders(t *testing.T, world *testUrFollowWorld, devices []d
 			}
 		}
 		for _, method := range slices.Concat(sidecar.DaemonSearchMethods(nil), sidecar.DaemonSearchSyncMethods()) {
+			for _, apply := range wrap {
+				apply(method)
+			}
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
 			}

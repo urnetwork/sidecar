@@ -563,11 +563,15 @@ func inferCatalogEntryKey(entry *InferCatalogEntry) string {
 // list. Budgets, marks and disclosures turn on the call, so they leave an entry listed; the router answers them when it
 // is called. Where no remote entry stays usable, why: the one reason every remote refusal gave, else a general one.
 func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog) *InferCatalog {
-	facts := self.read(ctx, true)
+	entries := catalog.Entries()
+	remote := slices.ContainsFunc(entries, func(entry *InferCatalogEntry) bool {
+		return entry.remote() && entry.Unavailable == ""
+	})
+	facts := self.read(ctx, remote)
 	refusals := map[string]string{}
 	remoteReasons := []string{}
 	policyChanged := false
-	for _, entry := range catalog.Entries() {
+	for _, entry := range entries {
 		policyChanged = policyChanged || entry.policyChanged(facts.policy)
 		if entry.Kind == InferCatalogKindSearch || entry.Unavailable != "" {
 			continue

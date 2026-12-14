@@ -1798,11 +1798,7 @@ func (self *DropJob) readLogPage(ctx context.Context, cluster sidecar.BlobCluste
 	if !errors.Is(err, ErrEvsRecordEvacuated) {
 		return logPage, err
 	}
-	pageBytes, err := self.locator.ReadLogPage(ctx, cluster, repoId, refId, page)
-	if err != nil {
-		return nil, err
-	}
-	return ParseLogPage(repoId, refId, page, pageBytes)
+	return self.logPages.readPackedLogPage(ctx, self.locator, cluster, repoId, refId, page)
 }
 
 // The DROP body of the push whose record is at place: a one-part push's from its payload, a seal's from its parts.

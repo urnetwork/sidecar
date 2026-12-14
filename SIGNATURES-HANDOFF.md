@@ -5,6 +5,7 @@
 ## What was decided
 
 - **Double signatures** ([owner decision 821](DESIGN.md#od-821)). Every signed statement carries two signatures, Ed25519 and ML-DSA-65, and both must pass. The reason is the NSA's advisory of 2026-12-01, which reads as a warning about 256-bit elliptic curves. It is a version 0 requirement.
+- **The release keys** ([owner decision 822](DESIGN.md#od-822), 2026-12-04). They are RSA-4096 and ML-DSA-87, so every long-lived release key is the same kind. Everything else stays ML-DSA-65.
 - **ChatGPT and Grok login** (CO-54, [DESIGN-COMPUTE.md §30](DESIGN-COMPUTE.md#30-plans-chatgpt-and-grok-sign-in-and-where-model-calls-leave)). Sign in once, use it on your own devices. Both ship turned on, without waiting for either company's approval.
 - **Where model calls leave** (CO-55, §30.8). Each person picks: this device, or any other exit they may use.
 - **Intel's proof and our wallets** (CO-53). Intel's proof keeps its label with the risk stated. One switch stops all chain payments.
@@ -25,7 +26,7 @@ Do these before any format freezes at M2.
 | 6 | A passkey never decides alone | §16.6 | the approval verifier and the spend check |
 | 7 | No key exchange without ML-KEM between our own ends | §6.9, §18.8 | TLS configs of every service client; the lb's `Sidecar-Tls-Group` header |
 | 8 | P-384 for device certificates, ACME accounts and DNSSEC | §12.6, §13.8 | `certsservice`, `dnsservice` |
-| 9 | The release keys, RSA-4096 and ML-DSA-65, and `ur-sign` | §4.10 | `ur-promote.zsh`, `install.sh` |
+| 9 | The release keys, RSA-4096 and ML-DSA-87, and `ur-sign`. Since 2026-12-04 the second key is ML-DSA-87, not ML-DSA-65 ([owner decision 822](DESIGN.md#od-822)) | §4.10 | `ur-promote.zsh`, `install.sh` |
 
 Then M12a's plans and exits (§30), and the payment stop with M12b (§10.4).
 

@@ -530,7 +530,8 @@ func (self *ComputeLabeler) Agent(agentId *Id, memberId *Id) *ComputeDisplayName
 	if agentId == nil {
 		return computePlainName(computeNameNoneText)
 	}
-	if card, ok := self.index.agents[*agentId]; ok && card != nil {
+	if card := self.index.agents[*agentId]; card != nil &&
+		(card.MemberId == nil || memberId == nil || *card.MemberId == *memberId) {
 		if !self.agentNameValid(card.Name) {
 			return computeUnknownName()
 		}
