@@ -41,7 +41,7 @@ func TestRecordReaderVerifiesALargeAgentBodyAsItStreams(t *testing.T) {
 	if _, err := world.open(t, reader, session); err != nil {
 		t.Fatal(err)
 	}
-	identity := world.identity.Public().(ed25519.PublicKey)
+	identity := testIdentityPublicKey(world.identity)
 
 	var read *RecordReadEntry
 	var readErr error
