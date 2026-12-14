@@ -69,14 +69,14 @@ func TestMcpCatalogHasNoStorageOrCloudTool(t *testing.T) {
 	}
 
 	// Include the methods inherited from McpNetwork. LocalStore opens the daemon's sealed local state.
-	reviewedMethods := []string{
+	reviewedMethodNames := []string{
 		"Status", "Runs", "Spool", "LocalStore",
 		"Identity", "PolicyInstalled", "Allow", "RepoKind", "SecretMatcher",
 	}
-	network := reflect.TypeFor[McpToolNetwork]()
-	for i := range network.NumMethod() {
-		name := network.Method(i).Name
-		if !slices.Contains(reviewedMethods, name) {
+	networkType := reflect.TypeFor[McpToolNetwork]()
+	for i := range networkType.NumMethod() {
+		name := networkType.Method(i).Name
+		if !slices.Contains(reviewedMethodNames, name) {
 			t.Errorf("McpToolNetwork.%s needs D-MCP-37 and D-MCP-39 review", name)
 		}
 	}
