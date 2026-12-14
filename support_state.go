@@ -16,7 +16,9 @@
 // returns and markReadIn, the screen's own call (AN-46), to the seq the person saw. A page (support_page.go) and a read
 // mark read and write through the store their scope captured (support_sent_bundle.go), the client's own store func
 // never consulted again for them. An attributed view and its outbox descriptors carry the signed member that owned
-// their write. An existing populated view with no recorded member stays available to the legacy APIs alone.
+// their write, or the enrollment's sidecar id where no verified admission named a member then (QD-1803): that
+// enrollment's verified member reads and posts those as its own and takes such a view at its first write. An existing
+// populated view with no recorded member stays available to the legacy APIs alone.
 
 package sidecar
 
@@ -139,9 +141,11 @@ type supportState struct {
 	Waiting map[string]string `json:"waiting,omitempty"`
 }
 
-// An unattributed view can answer an empty page but cannot assign an existing conversation to its current reader.
-func (self *supportState) canReadAs(memberId Id) bool {
+// An unattributed view can answer an empty page but cannot assign an existing conversation to its current reader. The
+// view the reader's own enrollment kept while no member could be verified, writerId's, is the reader's (QD-1803).
+func (self *supportState) canReadAs(memberId Id, writerId Id) bool {
 	return self.supportDataAuthor == (supportDataAuthor{MemberId: memberId}) ||
+		self.supportDataAuthor == (supportDataAuthor{WriterId: writerId}) ||
 		(self.supportDataAuthor == (supportDataAuthor{}) && len(self.Items) == 0)
 }
 
@@ -381,10 +385,16 @@ func (self *SupportClient) changeStateFor(ctx context.Context, owner supportWrit
 		return err
 	}
 	author := owner.author()
-	if state.supportDataAuthor != (supportDataAuthor{}) && state.supportDataAuthor != author {
+	if state.supportDataAuthor != (supportDataAuthor{}) && !owner.accepts(state.supportDataAuthor) {
 		return ErrSupportUnavailable
 	}
-	if state.supportDataAuthor == (supportDataAuthor{}) && state.canSetOwner() {
+	switch {
+	case state.supportDataAuthor == (supportDataAuthor{}):
+		if state.canSetOwner() {
+			state.supportDataAuthor = author
+		}
+	case state.supportDataAuthor != author:
+		// a verified member takes the view its enrollment kept while it could not be verified (QD-1803)
 		state.supportDataAuthor = author
 	}
 	if err := change(state); err != nil {
@@ -408,9 +418,14 @@ type supportWriteOwner struct {
 	store   SidecarStore
 }
 
-// A Core-hosted writer needs a verified member. Existing standalone clients own the store their host gave them. A scope
+// A Core-hosted writer takes its verified member, or a tagged writer its verified sidecar identity. Where no verified
+// config judges the device, or one has not admitted it yet, it writes as its enrollment instead, so support still works
+// when nothing else does (DESIGN-COMPUTE §28.10, QD-1803, support_reading.go's captureSupportScope): its items and an
+// empty view it starts carry the enrollment's sidecar id, which that enrollment's verified member later reads and posts
+// as its own. A view a verified member already holds stays that member's alone, so an enrollment writer is refused it
+// (loadStateFor, changeStateFor). A verified refusal (revoked, parked, expired, another identity key) refuses. A scope
 // a step holds is tried again on the client's clock, ScopeAttemptCount times in all, as a page's is, and then refused
-// ErrSupportUnavailable.
+// ErrSupportUnavailable. Existing standalone clients own the store their host gave them.
 func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (supportWriteOwner, error) {
 	host, ok := self.host.(*Sidecar)
 	if !ok {
@@ -451,6 +466,17 @@ func (self supportWriteOwner) author() supportDataAuthor {
 	return supportDataAuthor{WriterId: self.reading.store.identity.SidecarId}
 }
 
+// Whether the owner may write, post or read as its own what author wrote: its own author, and for a verified member
+// also what its enrollment wrote while no member could be verified (QD-1803), since the store is that enrollment's
+// alone. A legacy owner takes only unattributed data.
+func (self supportWriteOwner) accepts(author supportDataAuthor) bool {
+	if author == self.author() {
+		return true
+	}
+	return self.reading != nil && self.reading.member != (Id{}) &&
+		author == (supportDataAuthor{WriterId: self.reading.store.identity.SidecarId})
+}
+
 func (self supportWriteOwner) current(ctx context.Context) error {
 	if self.reading == nil {
 		return ctx.Err()
@@ -474,7 +500,7 @@ func (self *SupportClient) loadStateFor(ctx context.Context, owner supportWriteO
 	if err != nil {
 		return nil, err
 	}
-	if state.supportDataAuthor != (supportDataAuthor{}) && state.supportDataAuthor != owner.author() {
+	if state.supportDataAuthor != (supportDataAuthor{}) && !owner.accepts(state.supportDataAuthor) {
 		return nil, ErrSupportUnavailable
 	}
 	if err := owner.current(ctx); err != nil {
@@ -492,7 +518,7 @@ func (self *SupportClient) markReadIn(ctx context.Context, host *Sidecar, readin
 	if err != nil {
 		return err
 	}
-	if !state.canReadAs(reading.member) {
+	if !state.canReadAs(reading.member, reading.store.identity.SidecarId) {
 		return ErrSupportUnavailable
 	}
 	item := state.item(entry)
@@ -504,6 +530,10 @@ func (self *SupportClient) markReadIn(ctx context.Context, host *Sidecar, readin
 	}
 	if !item.markReadThrough("", seq) {
 		return host.useSupportReadingIfCurrent(ctx, reading, nil)
+	}
+	if state.supportDataAuthor != (supportDataAuthor{}) {
+		// the view its enrollment kept becomes the verified member's (QD-1803)
+		state.supportDataAuthor = supportDataAuthor{MemberId: reading.member}
 	}
 	data, err := json.Marshal(state)
 	if err != nil {
@@ -588,7 +618,7 @@ func supportOutboxName(clientRef string, suffix string) string {
 // takes it where it is pending. A message of this client_ref already there is kept: a resumed run's repeat posts once.
 func (self *SupportClient) storeOutboxItem(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
 	if existing, err := self.readOutboxItem(item.ClientRef, owner.store.Open); err == nil {
-		if existing.supportDataAuthor != owner.author() {
+		if !owner.accepts(existing.supportDataAuthor) {
 			return ErrSupportUnavailable
 		}
 		return owner.current(ctx)
@@ -754,7 +784,7 @@ func (self *SupportClient) changeOutboxItemFor(ctx context.Context, owner suppor
 	if err != nil {
 		return err
 	}
-	if item.supportDataAuthor != owner.author() {
+	if !owner.accepts(item.supportDataAuthor) {
 		return ErrSupportUnavailable
 	}
 	change(item)

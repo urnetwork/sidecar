@@ -16,7 +16,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The signed member and verified log observation for one call on an open support store.
+// The signed member and verified log observation for one call on an open support store. An enrollment's writer
+// (QD-1803) has no member: its store scope alone where no verified config judged the device, and that config too where
+// one did but has not admitted the device yet.
 type supportReadingScope struct {
 	store          supportStoreScope
 	member         Id
@@ -36,15 +38,24 @@ type supportReadingEpoch struct {
 
 // Captures the verified admission and open store. A human page requires the device to act for its signed member.
 // A service writer with another admission can own its device's store under that signed sidecar identity.
+//
+// A writer (personOnly false) whose device no verified config judges takes its enrollment instead, so support still
+// works when nothing else does (DESIGN-COMPUTE §28.10, QD-1803): no installed authority, a log that is not current
+// (forked, unconfirmed or rederiving), or a verified log that has not admitted this sidecar yet. That is decided in
+// the same look, under the same locks, as the store scope it writes through, and the scope's recheck sees an authority
+// installed since. A verified refusal (revoked, parked, expired or another identity key) refuses the writer too, and a
+// page needs a verified member always.
 func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, personOnly bool) (*supportReadingScope, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	reading := &supportReadingScope{}
+	unverified := false
 	scope, encoded, err := self.supportStoreScopeWith(networkId, nil, func(store supportStoreScope) error {
 		authority, _ := self.authorities.authority.(*ConfigAuthority)
 		if authority == nil || authority.client == nil {
-			return ErrSupportUnavailable
+			unverified = true
+			return nil
 		}
 		client := authority.client
 		if !client.followLock.TryLock() {
@@ -52,12 +63,20 @@ func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, pers
 		}
 		defer client.followLock.Unlock()
 		log := client.Log()
-		if log == nil || !log.stateLock.TryLock() {
+		if log == nil {
+			unverified = true
+			return nil
+		}
+		if !log.stateLock.TryLock() {
 			return errSupportScopeBusy
 		}
 		defer log.stateLock.Unlock()
 		state := log.State()
-		if !supportReadingConfigCurrentWithLock(client, log) || state == nil || state.NetworkId() != networkId {
+		if !supportReadingConfigCurrentWithLock(client, log) || state == nil {
+			unverified = true
+			return nil
+		}
+		if state.NetworkId() != networkId {
 			return ErrSupportUnavailable
 		}
 		reading.client, reading.log, reading.state = client, log, state
@@ -67,26 +86,20 @@ func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, pers
 		return nil, err
 	}
 	reading.store = scope
-
-	record, err := decodeSidecarIdentityRecord(encoded)
-	clear(encoded)
-	if err != nil {
-		return nil, ErrSupportUnavailable
+	if err := verifySupportScopeIdentity(scope, encoded); err != nil {
+		return nil, err
 	}
-	record.keys.erase()
-	if !sameSupportScopeIdentity(record.identity, scope.identity) {
-		return nil, ErrSupportUnavailable
+	if unverified {
+		return self.supportEnrollmentScope(ctx, reading, personOnly)
 	}
-	signed, err := VerifySidecarIdentityBinding(record.binding)
 	identity := scope.identity
-	if err != nil || signed.NetworkId != identity.NetworkId || signed.SidecarId != identity.SidecarId ||
-		signed.ClientId != identity.ClientId || signed.Generation != identity.Generation ||
-		!bytes.Equal(signed.IdentityPublicKey, identity.IdentityPublicKey) || !bytes.Equal(signed.ClientPublicKey, identity.ClientPublicKey) {
-		return nil, ErrSupportUnavailable
-	}
 
 	admission := reading.state.Sidecar(identity.SidecarId)
-	if admission == nil || admission.Row == nil || admission.Row.GetRevokedAt() != 0 || reading.state.Parked(identity.SidecarId) ||
+	if admission == nil || admission.Row == nil {
+		// verified, and not admitted yet: the enrollment writes, its config held, so an admission since retires it
+		return self.supportEnrollmentScope(ctx, reading, personOnly)
+	}
+	if admission.Row.GetRevokedAt() != 0 || reading.state.Parked(identity.SidecarId) ||
 		!bytes.Equal(reading.state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
 		return nil, ErrSupportUnavailable
 	}
@@ -116,6 +129,45 @@ func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, pers
 	return reading, nil
 }
 
+// The enrollment's writer of a capture no verified admission judged (QD-1803): its open store and signed identity
+// binding, no member, so its items carry the enrollment's sidecar id; a page refuses it. Its recheck answers
+// errSupportScopeBusy where a step took one of the scope's locks or the scope moved, an authority installed since among
+// them, so a writer's next attempt looks again.
+func (self *Sidecar) supportEnrollmentScope(ctx context.Context, reading *supportReadingScope, personOnly bool) (*supportReadingScope, error) {
+	if personOnly {
+		return nil, ErrSupportUnavailable
+	}
+	if err := self.useSupportReadingIfCurrentOrBusy(ctx, reading, nil); err != nil {
+		if errors.Is(err, errSupportScopeBusy) {
+			return nil, errSupportScopeBusy
+		}
+		return nil, ErrSupportUnavailable
+	}
+	return reading, nil
+}
+
+// Decodes the identity record a scope captured, outside the scope's locks, and holds it to the scope's enrollment and
+// to its signed identity binding. encoded is cleared.
+func verifySupportScopeIdentity(scope supportStoreScope, encoded []byte) error {
+	record, err := decodeSidecarIdentityRecord(encoded)
+	clear(encoded)
+	if err != nil {
+		return ErrSupportUnavailable
+	}
+	record.keys.erase()
+	if !sameSupportScopeIdentity(record.identity, scope.identity) {
+		return ErrSupportUnavailable
+	}
+	signed, err := VerifySidecarIdentityBinding(record.binding)
+	identity := scope.identity
+	if err != nil || signed.NetworkId != identity.NetworkId || signed.SidecarId != identity.SidecarId ||
+		signed.ClientId != identity.ClientId || signed.Generation != identity.Generation ||
+		!bytes.Equal(signed.IdentityPublicKey, identity.IdentityPublicKey) || !bytes.Equal(signed.ClientPublicKey, identity.ClientPublicKey) {
+		return ErrSupportUnavailable
+	}
+	return nil
+}
+
 // Checks the installed verified log while its state lock is held.
 func supportReadingConfigCurrentWithLock(client *ConfigClient, log *ConfigLog) bool {
 	return client.ctx != nil && client.ctx.Err() == nil && client.Log() == log &&
@@ -140,6 +192,16 @@ func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, readi
 		return ErrSupportUnavailable
 	}
 	_, _, err := self.supportStoreScopeWith(reading.store.identity.NetworkId, &reading.store, func(supportStoreScope) error {
+		if reading.client == nil {
+			// an enrollment's writer (QD-1803): its store scope alone, just checked, and no config to hold
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if publishWithLocks != nil {
+				return publishWithLocks()
+			}
+			return nil
+		}
 		authority, _ := self.authorities.authority.(*ConfigAuthority)
 		if authority == nil || authority.client != reading.client {
 			return ErrSupportUnavailable

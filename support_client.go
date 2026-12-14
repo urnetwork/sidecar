@@ -1090,7 +1090,7 @@ func (self *SupportClient) pass() error {
 		if self.ctx.Err() != nil {
 			return self.ctx.Err()
 		}
-		if item.supportDataAuthor != owner.author() {
+		if !owner.accepts(item.supportDataAuthor) {
 			continue
 		}
 		if err := owner.current(self.ctx); err != nil {

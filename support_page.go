@@ -322,7 +322,7 @@ func (self *SupportClient) pageIn(reading *supportReadingScope, args *SupportPag
 	if err != nil {
 		return nil, err
 	}
-	if !state.canReadAs(reading.member) {
+	if !state.canReadAs(reading.member, reading.store.identity.SidecarId) {
 		return nil, ErrSupportUnavailable
 	}
 	items, next, err := supportPageOf(state, after, limit, args.Status, self.settings)
@@ -369,7 +369,10 @@ func (self *SupportClient) pageIn(reading *supportReadingScope, args *SupportPag
 			// one unreadable descriptor costs its own metadata, never the page
 			continue
 		}
-		if item.supportDataAuthor != (supportDataAuthor{MemberId: reading.member}) {
+		if item.supportDataAuthor != (supportDataAuthor{MemberId: reading.member}) &&
+			item.supportDataAuthor != (supportDataAuthor{WriterId: reading.store.identity.SidecarId}) {
+			// another member's, or a legacy item without provenance; the enrollment's own unverified writes are the
+			// reader's (QD-1803)
 			continue
 		}
 		outboxItems[clientRef] = item

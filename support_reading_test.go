@@ -118,13 +118,14 @@ func (self *supportReadingClock) AfterFunc(timeout time.Duration, function func(
 	return func() bool { return true }
 }
 
-// An enrolled Sidecar, its support client, and the probe and clock under it.
+// An enrolled Sidecar, its support client, the verified config it installed, and the probe and clock under it.
 type supportReadingFixture struct {
 	backend    *supportReadingProbe
 	clock      *supportReadingClock
 	enrollment *testEnrollment
 	running    *Sidecar
 	client     *SupportClient
+	config     *ConfigClient
 	person     testConfigDevice
 	other      testConfigDevice
 }
@@ -160,7 +161,7 @@ func newSupportReadingFixtureWithNetwork(t *testing.T, net *testConfigNet, devic
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &supportReadingFixture{backend: backend, clock: clock, enrollment: enrollment, running: running, client: client, person: device}
+	return &supportReadingFixture{backend: backend, clock: clock, enrollment: enrollment, running: running, client: client, config: config, person: device}
 }
 
 // Uses the signed member device's test identity and a freshly generated synthetic client key.
@@ -192,6 +193,16 @@ func (self *supportReadingFixture) selectPerson(t *testing.T, person testConfigD
 	}
 	self.running.wake()
 	awaitSupportSentReadGeneration(t, self.running, generation)
+}
+
+// Removes the fixture's verified config, as a device whose config does not stand (not followed yet, forked,
+// unconfirmed or rederiving) has none, until the answer installs it again.
+func (self *supportReadingFixture) unverify(t *testing.T) (reinstall func()) {
+	t.Helper()
+	self.running.InstallAuthority(nil)
+	return func() {
+		t.Cleanup(self.running.InstallAuthority(self.config.Authority()))
+	}
 }
 
 // Writes items as the view.
@@ -755,4 +766,141 @@ func TestSupportWriteOwnerTriesABusyScopeAgain(t *testing.T) {
 		t.Fatalf("waited %d times for a call of %d attempts", waited, attemptCount)
 	}
 	fixture.requireBadge(t, 1)
+}
+
+// QD-1803: a device no verified config judges writes as its enrollment, so Send and the outbox's pass still work: the
+// message and the empty view it starts carry the enrollment's sidecar id, and a page waits for a verified member. Once
+// the config stands again, that enrollment's member pages and posts them as its own and takes the view at its first
+// write. Another enrollment's message on the retained store is never the member's, and a view the member holds is
+// refused to an unverified writer.
+func TestSupportUnverifiedWriterQueuesAsItsEnrollment(t *testing.T) {
+	fixture := newSupportReadingFixture(t)
+	client, networkId := fixture.client, fixture.enrollment.networkId
+	enrollment := supportDataAuthor{WriterId: fixture.person.sidecarId}
+	member := supportDataAuthor{MemberId: fixture.person.memberId}
+	another := supportDataAuthor{WriterId: fixture.other.sidecarId}
+	reinstall := fixture.unverify(t)
+
+	owner, err := client.captureSupportWriteOwner(t.Context())
+	if err != nil || owner.reading == nil || owner.reading.client != nil || owner.author() != enrollment {
+		t.Fatalf("an unverified writer took %+v, %v", owner.author(), err)
+	}
+	if owner.accepts(member) || owner.accepts(another) || owner.accepts(supportDataAuthor{}) {
+		t.Fatal("an unverified writer accepted a member's, another enrollment's or an unattributed message")
+	}
+	item := &supportOutboxItem{
+		ClientRef: supportReadingPendingRef, Body: []byte(`{}`), Tier: SupportTierHuman, State: supportOutboxPending,
+		CreatedMillis: fixture.clock.at.UnixMilli(),
+	}
+	if err := client.storeOutboxItem(t.Context(), owner, item, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := client.outboxItem(item.ClientRef); err != nil || stored.supportDataAuthor != enrollment {
+		t.Fatalf("the unverified message's owner = %+v, %v", stored, err)
+	}
+	state, err := client.loadState()
+	if err != nil || state.supportDataAuthor != enrollment || len(state.Sends) != 1 {
+		t.Fatalf("the unverified send left the view %+v, %v", state, err)
+	}
+	if _, waiting := state.Waiting[item.ClientRef]; !waiting {
+		t.Fatal("the unverified message does not count as waiting")
+	}
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), networkId, nil); page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("an unverified device answered a page: %+v, %v", page, err)
+	}
+
+	// another enrollment's message, left on the retained store
+	store, err := client.supportStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := json.Marshal(&supportOutboxItem{
+		supportDataAuthor: another, ClientRef: supportReadingOtherRef, Body: []byte(`{}`), Tier: SupportTierHuman,
+		State: supportOutboxPending, CreatedMillis: fixture.clock.at.UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := supportWriteStoreFile(store, supportOutboxName(supportReadingOtherRef, ".json"), foreign); err != nil {
+		t.Fatal(err)
+	}
+
+	reinstall()
+	verified, err := client.captureSupportWriteOwner(t.Context())
+	if err != nil || verified.author() != member || !verified.accepts(enrollment) || verified.accepts(another) {
+		t.Fatalf("the verified member took %+v, %v", verified.author(), err)
+	}
+	page := fixture.page(t, nil)
+	if len(page.Outbox) != 1 || page.Outbox[0].ClientRef != item.ClientRef || page.Outbox[0].State != "sending" {
+		t.Fatalf("the member's first page listed %+v", page.Outbox)
+	}
+	if err := client.changeStateFor(t.Context(), verified, func(*supportState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := client.loadState(); err != nil || state.supportDataAuthor != member || len(state.Sends) != 1 {
+		t.Fatalf("the member's first write left the view %+v, %v", state, err)
+	}
+
+	fixture.unverify(t)
+	unverified, err := client.captureSupportWriteOwner(t.Context())
+	if err != nil || unverified.author() != enrollment {
+		t.Fatalf("the writer took %+v, %v", unverified.author(), err)
+	}
+	if _, err := client.loadStateFor(t.Context(), unverified); !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("an unverified writer read the member's view: %v", err)
+	}
+	if err := client.changeStateFor(t.Context(), unverified, func(*supportState) error { return nil }); !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("an unverified writer changed the member's view: %v", err)
+	}
+	if state, err := client.loadState(); err != nil || state.supportDataAuthor != member {
+		t.Fatalf("the refused writer left the view %+v, %v", state, err)
+	}
+}
+
+// A verified config that has not admitted the device yet lets it write as its enrollment, that config held: the
+// admission retires the enrollment's owner, and the next capture takes the admitted member, which accepts what its
+// enrollment wrote.
+func TestSupportUnadmittedWriterIsRetiredByItsAdmission(t *testing.T) {
+	net := newTestConfigNet(t)
+	memberId := testConfigId("support newcomer")
+	net.admitMember(net.owner, memberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	device := net.device("support newcomer device", memberId)
+	fixture := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
+	enrollment := supportDataAuthor{WriterId: device.sidecarId}
+	owner, err := fixture.client.captureSupportWriteOwner(t.Context())
+	if err != nil || owner.reading == nil || owner.reading.client == nil || owner.author() != enrollment {
+		t.Fatalf("the unadmitted device took %+v, %v", owner.author(), err)
+	}
+	if err := owner.current(t.Context()); err != nil {
+		t.Fatalf("the enrollment's owner is not current: %v", err)
+	}
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), net.networkId, nil); page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("an unadmitted device answered a page: %+v, %v", page, err)
+	}
+	net.admitDevice(net.owner, device, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	if err := owner.current(t.Context()); !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("the enrollment's owner outlived the admission: %v", err)
+	}
+	admitted, err := fixture.client.captureSupportWriteOwner(t.Context())
+	if err != nil || admitted.author() != (supportDataAuthor{MemberId: memberId}) || !admitted.accepts(enrollment) {
+		t.Fatalf("the admitted device took %+v, %v", admitted.author(), err)
+	}
+}
+
+// A verified refusal is not an unverified device: once its admission is revoked the writer takes no owner at all,
+// its enrollment's included, as a page takes none.
+func TestSupportRevokedWriterTakesNoEnrollment(t *testing.T) {
+	net := newTestConfigNet(t)
+	memberId, device := net.consentedMember("support member")
+	fixture := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
+	if owner, err := fixture.client.captureSupportWriteOwner(t.Context()); err != nil || owner.author() != (supportDataAuthor{MemberId: memberId}) {
+		t.Fatalf("the admitted member took %+v, %v", owner.author(), err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if owner, err := fixture.client.captureSupportWriteOwner(t.Context()); !errors.Is(err, ErrSupportUnavailable) || owner.reading != nil {
+		t.Fatalf("the revoked device took %+v, %v", owner.author(), err)
+	}
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), net.networkId, nil); page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("the revoked device answered a page: %+v, %v", page, err)
+	}
 }
