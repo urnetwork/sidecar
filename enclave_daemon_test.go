@@ -611,7 +611,8 @@ func TestEnclaveHostKeyStaysInDaemon(t *testing.T) {
 }
 
 func init() {
-	registerSupportLogCanaryDriver("enclave", func(t *testing.T, log *SupportLog) {
+	// enclave_verify_support_test.go drives the component's verifier codes under "enclave"; this drives the daemon's.
+	registerSupportLogCanaryDriver("enclave_daemon", func(t *testing.T, log *SupportLog) {
 		testEnclaveDaemonStop(t, log)
 		args := testEnclaveDaemonArgs(t)
 		args.Support = log
