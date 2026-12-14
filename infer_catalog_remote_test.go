@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -207,6 +210,115 @@ func TestRemoteCatalogDirectFieldsFromPolicyOnly(t *testing.T) {
 		if entry := direct(change); entry.Unavailable == "" || !strings.Contains(entry.Unavailable, "policy") {
 			t.Errorf("a catalog naming %s left the model usable: %q", name, entry.Unavailable)
 		}
+	}
+}
+
+// Neither a broker row nor a policy decoded without verification can select lean.
+func TestRemoteCatalogHarnessModeRequiresVerifiedPolicy(t *testing.T) {
+	legacy, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
+	unknown := protowire.AppendTag(nil, 99, protowire.BytesType)
+	model.ProtoReflect().SetUnknown(protowire.AppendString(unknown, "lean"))
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{model}}
+	remote := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, legacy, newTestEnvelopeClock())
+	entries, err := remote.Entries(t.Context())
+	if err != nil || len(entries) != 1 || entries[0].HarnessMode != HarnessModeGuided || entries[0].Unavailable != "" {
+		t.Fatalf("the broker changed the signed legacy policy's guided default: %+v, %v", entries, err)
+	}
+
+	const pin = `"provider_model_id": "chute-test-0001"`
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	var unsigned ComputePolicy
+	if err := json.Unmarshal(document, &unsigned); err != nil {
+		t.Fatal(err)
+	}
+	if unsigned.Provider("teetest").Model("test-model-27b").HarnessMode != HarnessModeLean {
+		t.Fatal("unsigned fixture did not decode lean")
+	}
+	parsed, faults, err := InferCatalogAnswerEntries(answer, DefaultInferSettings())
+	if err != nil || len(parsed) != 1 || len(faults) != 0 {
+		t.Fatalf("could not read the broker fixture: %v, %v", faults, err)
+	}
+	parsed[0].Entry.HarnessMode = HarnessModeLean
+	if entry := inferJoinCatalogEntry(parsed[0], &unsigned); entry.HarnessMode != HarnessModeGuided {
+		t.Fatalf("an unsigned row survived the policy join: %s", entry.HarnessMode)
+	}
+	verified, err := testAttestVerifyDocument(t, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	measured := inferJoinCatalogEntry(parsed[0], verified)
+	if measured.HarnessMode != HarnessModeLean {
+		t.Fatalf("a verified row did not select lean: %s", measured.HarnessMode)
+	}
+	data, err := json.Marshal(measured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded InferCatalogEntry
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, err := NewInferCatalog([]*InferCatalogEntry{&decoded}, DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rebuilt.Entries()[0].HarnessMode; got != HarnessModeGuided {
+		t.Fatalf("decoded catalog JSON authorized a mode: %s", got)
+	}
+}
+
+// An exported entry can keep its measured mode through a clone. Edits to what the signature vouches for drop it.
+func TestRemoteCatalogHarnessModeRecompositionBindsSignedSelection(t *testing.T) {
+	const pin = `"provider_model_id": "chute-test-0001"`
+	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode": "lean"`)
+	lean, err := testAttestVerifyDocument(t, document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guided, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := testInferCatalogAnswerModel("teetest", "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
+	raw := &InferCatalogAnswerEntry{Model: model, Entry: inferCatalogModelEntry(model)}
+	settings := DefaultInferSettings()
+	compose := func(entry *InferCatalogEntry) *InferCatalogEntry {
+		t.Helper()
+		catalog, err := NewInferCatalog([]*InferCatalogEntry{entry}, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return catalog.Entries()[0]
+	}
+	measured := compose(inferJoinCatalogEntry(raw, lean))
+	if restored := compose(measured); restored.HarnessMode != HarnessModeLean || !restored.matchesPolicyModel() {
+		t.Fatalf("an unchanged copy lost the signed mode: %+v", restored)
+	}
+	for _, edit := range []struct {
+		name  string
+		apply func(entry *InferCatalogEntry)
+	}{
+		{name: "provider", apply: func(entry *InferCatalogEntry) { entry.Provider = "anothertee" }},
+		{name: "model", apply: func(entry *InferCatalogEntry) { entry.Model = "another-model" }},
+		{name: "provider pin", apply: func(entry *InferCatalogEntry) { entry.Remote.ProviderModelId = "another-pin" }},
+		{name: "label", apply: func(entry *InferCatalogEntry) { entry.Label = ComputeLabelA1 }},
+	} {
+		copy := measured.clone()
+		edit.apply(copy)
+		if restored := compose(copy); restored.HarnessMode != HarnessModeGuided || restored.policyModel != nil {
+			t.Errorf("an edited %s kept the signed mode: %+v", edit.name, restored)
+		}
+	}
+	populated := compose(inferJoinCatalogEntry(raw, guided))
+	if err := json.Unmarshal([]byte(`{"harness_mode":"lean"}`), populated); err != nil {
+		t.Fatal(err)
+	}
+	if restored := compose(populated); restored.HarnessMode != HarnessModeGuided || restored.policyModel != nil {
+		t.Fatalf("decoding into a populated copy conferred a signed mode: %+v", restored)
 	}
 }
 

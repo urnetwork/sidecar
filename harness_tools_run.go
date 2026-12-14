@@ -34,6 +34,8 @@ type harnessCallResult struct {
 	builtIn bool
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
 	searchStub []byte
+	// Live notices from this Harness's own Calendar Add.
+	calendarProposals *calendarProposalProjection
 }
 
 // The tool result message of a settled call; its details left out where they are not to be kept.
@@ -68,6 +70,12 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 		ToolCallId: toolCall.Id,
 		ToolName:   toolCall.Name,
 		Emit: func(event *HarnessEvent) error {
+			if event != nil {
+				event = event.Clone()
+				if harnessToolEventHasAccounting(event) {
+					return fmt.Errorf("%w: usage is emitted by the Harness", ErrHarnessEventInvalid)
+				}
+			}
 			return self.harness.Emit(self.id, event)
 		},
 		Ask: func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error) {
@@ -100,6 +108,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	result.keep = ran.keep
 	result.untrusted = ran.result.Trust == HarnessToolUntrusted
 	result.searchStub = ran.result.SearchStub
+	result.calendarProposals = self.bindCalendarProposals(tool, result, ran.result.calendarProposals)
 	return result
 }
 
@@ -125,12 +134,19 @@ func (self *harnessAgent) batchSequential(toolCalls []*HarnessPiToolCall) bool {
 
 // Runs a turn's tool calls as the file header says, answering their results in call order. done holds results a
 // paused batch already settled, which are kept. errHarnessBackgrounded where the app left the foreground before a call
-// started, the batch paused.
-func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessage, toolCalls []*HarnessPiToolCall, done []*HarnessPiMessage) ([]*HarnessPiMessage, error) {
+// started, the batch paused with its current prompt's turn count.
+func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessage, toolCalls []*HarnessPiToolCall,
+	done []*HarnessPiMessage, turnCount int, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	if message.StopReason() == HarnessPiStopLength {
-		return self.failTruncated(ctx, toolCalls)
+		return self.failTruncated(ctx, toolCalls, settleMeter)
 	}
 	results := make([]*harnessCallResult, len(toolCalls))
+	meterFor := func(index int) func() *HarnessTurnMeter {
+		if index == len(toolCalls)-1 {
+			return settleMeter
+		}
+		return nil
+	}
 	var emitLock sync.Mutex
 	emitEnd := func(result *harnessCallResult) {
 		emitLock.Lock()
@@ -141,7 +157,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	if self.batchSequential(toolCalls) {
 		for i, toolCall := range toolCalls {
 			if !self.foreground() {
-				self.pause(message, toolCalls[i:], done)
+				self.pause(message, toolCalls[i:], done, turnCount)
 				return nil, errHarnessBackgrounded
 			}
 			self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
@@ -149,11 +165,11 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			var err error
 			tool, _, _ := self.toolSet.tool(toolCall.Name)
 			if work, ok := tool.(*harnessWorkTool); ok {
-				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd)
+				resultMessage, err = self.runWorkCall(ctx, toolCall, work.settings, emitEnd, meterFor(i))
 			} else {
 				result := self.runCall(ctx, self.run, toolCall)
 				emitEnd(result)
-				resultMessage, err = self.persistResult(ctx, result)
+				resultMessage, err = self.persistResult(ctx, result, meterFor(i))
 			}
 			if err != nil {
 				return nil, err
@@ -163,7 +179,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return done, nil
 	}
 	if !self.foreground() {
-		self.pause(message, toolCalls, done)
+		self.pause(message, toolCalls, done, turnCount)
 		return nil, errHarnessBackgrounded
 	}
 	for _, toolCall := range toolCalls {
@@ -196,8 +212,8 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		}()
 	}
 	group.Wait()
-	for _, result := range results {
-		resultMessage, err := self.persistResult(ctx, result)
+	for i, result := range results {
+		resultMessage, err := self.persistResult(ctx, result, meterFor(i))
 		if err != nil {
 			return nil, err
 		}
@@ -208,19 +224,29 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 
 // Journals a settled call's result, before its message's events, its details left out of the journal where they are
 // not to be kept, and emits its message_start and message_end with them.
-func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCallResult) (*HarnessPiMessage, error) {
-	shown, err := self.journalToolResult(ctx, result)
+func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
+	shown, err := self.journalToolResult(ctx, result, settleMeter)
 	if err != nil {
 		return nil, err
 	}
-	self.emitToolResult(shown)
+	seq := self.emitToolResult(shown)
+	if result.keep {
+		self.emitCalendarProposals(result.calendarProposals, seq)
+	}
 	return shown, nil
 }
 
 // Writes the ordinary result entry before work state or result messages become visible.
-func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult) (*HarnessPiMessage, error) {
+func (self *harnessAgent) journalToolResult(ctx context.Context, result *harnessCallResult, settleMeter func() *HarnessTurnMeter) (*HarnessPiMessage, error) {
+	var meter *HarnessTurnMeter
+	if settleMeter != nil {
+		meter = settleMeter()
+	}
 	timestampMs := self.harness.clock.Now().UnixMilli()
 	journaled := result.message(timestampMs, true)
+	if meter != nil {
+		journaled.object.set(harnessTurnMeterMember, meter)
+	}
 	tool := &HarnessJournalTool{Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
 	if _, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool); err != nil {
 		return nil, err
@@ -229,25 +255,36 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if !result.keep {
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
+		if meter != nil {
+			shown.object.set(harnessTurnMeterMember, meter)
+		}
 	}
 	return shown, nil
 }
 
-// Emits the result messages of a journaled call.
-func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) {
+// Emits a journaled call's result messages and returns the original stamp of message_end.
+func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) uint64 {
 	self.emit(NewHarnessMessageStartEvent(shown))
-	self.emit(NewHarnessMessageEndEvent(shown))
+	seq, err := self.harness.publishEvent(self.id, NewHarnessMessageEndEvent(shown), nil)
+	if err != nil {
+		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
+	}
+	return seq
 }
 
 // Fails every tool call of a response cut by length, as Pi does: none runs.
-func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall) ([]*HarnessPiMessage, error) {
+func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	messages := []*HarnessPiMessage{}
-	for _, toolCall := range toolCalls {
+	for i, toolCall := range toolCalls {
 		self.emit(NewHarnessToolExecutionStartEvent(toolCall.Id, toolCall.Name, toolCall.Arguments))
 		result := &harnessCallResult{toolCall: toolCall, keep: true, isError: true,
 			text: fmt.Sprintf("Tool call %q was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.", toolCall.Name)}
 		self.emit(NewHarnessToolExecutionEndEvent(toolCall.Id, toolCall.Name, result.payload(), true, nil))
-		message, err := self.persistResult(ctx, result)
+		var meter func() *HarnessTurnMeter
+		if i == len(toolCalls)-1 {
+			meter = settleMeter
+		}
+		message, err := self.persistResult(ctx, result, meter)
 		if err != nil {
 			return nil, err
 		}
@@ -256,9 +293,9 @@ func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*Harnes
 	return messages, nil
 }
 
-// Keeps what a batch had left when the app left the foreground, for Resume.
-func (self *harnessAgent) pause(message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage) {
+// Keeps the prompt's turn count and any unfinished tool calls together for Resume.
+func (self *harnessAgent) pause(message *HarnessPiMessage, remaining []*HarnessPiToolCall, done []*HarnessPiMessage, turnCount int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.paused = &harnessPause{message: message, remaining: remaining, results: done}
+	self.paused = &harnessPause{turnCount: turnCount, message: message, remaining: remaining, results: done}
 }

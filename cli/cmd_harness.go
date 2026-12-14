@@ -2,11 +2,11 @@
 // terminal, through the daemon's harness methods (the root's harness_daemon.go, appended to the daemon's with
 // urDaemonMethodExtensions), so a run started here stays open after its terminal closes, and /close closes it:
 //
-//	ur harness [--agent=<name>] [--model=<name>] [--json] [--network=<net>]
+//	ur harness [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]
 //	    an agent of the daemon's Harness: the open one registered as <name>, else a new one on <model>, or on this
 //	    device's recommended local model where none is named; its events rendered as terminal text (§7.11's renderer,
 //	    the root's harness_render_terminal.go), or with --json printed raw, one a line
-//	ur harness --enclave=<name> [--json] [--network=<net>]
+//	ur harness --enclave=<name> [--plain | --json] [--network=<net>]
 //	    an attached remote session, which urHarnessAttachEntry runs (HARN-M14-03): refused while it is nil
 //	ur harness <subcommand> ...
 //	    each subcommand (rpc, ls, serve, show, runs, continue, export) from its own cmd_harness_<name>.go, which
@@ -42,8 +42,8 @@ import (
 )
 
 // ur harness's own forms.
-const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--json] [--network=<net>]\n" +
-	"  ur harness --enclave=<name> [--json] [--network=<net>]"
+const urHarnessUsage = "  ur harness [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]\n" +
+	"  ur harness --enclave=<name> [--plain | --json] [--network=<net>]"
 
 var (
 	// --enclave until HARN-M14-03's attach lands.
@@ -137,6 +137,12 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	name, _ := options.String("--agent")
 	model, _ := options.String("--model")
 	jsonOut, _ := options.Bool("--json")
+	plain, _ := options.Bool("--plain")
+	if !plain && !jsonOut {
+		if handled, err := cli.tryHarnessConsole(ctx, urHarnessConsoleArgs{network: network, agentName: name, modelName: model}); handled {
+			return err
+		}
+	}
 
 	// the person's input comes from /dev/tty; with none, lines come from stdin, an unknown run's
 	view := &urHarnessView{cli: cli, network: network, json: jsonOut, settled: make(chan struct{}, 1)}

@@ -13,7 +13,9 @@
 //
 // Locks: commitLock orders a file's swap against a rotation's re-seal of that file and against close,
 // and persistLock orders writes of keychain.ur, and both are held across I/O, so neither is stateLock
-// and neither is taken under it. Order: persistLock, then commitLock, then stateLock.
+// and neither is taken under it. Order: persistLock, then commitLock, then stateLock. persistLock is a
+// one-permit channel rather than a mutex, so a Team read's first capture (member_team_scope.go) can
+// wait for a write in flight and still end with its ctx.
 //
 // An unlock opens a new keychain over the same files, so nothing this one writes may land once it has
 // closed: close waits out a swap or a removal already holding commitLock, and every later one finds it
@@ -110,6 +112,29 @@ type keychainClassKey struct {
 	generation uint64
 }
 
+// A single permit orders durable record writes and supports cancellation while an initial read waits.
+type keychainPersistenceLock chan struct{}
+
+// Takes the permit for a writer.
+func (self keychainPersistenceLock) Lock() {
+	self <- struct{}{}
+}
+
+// Takes the permit if it is immediately available.
+func (self keychainPersistenceLock) TryLock() bool {
+	select {
+	case self <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// Releases the held permit.
+func (self keychainPersistenceLock) Unlock() {
+	<-self
+}
+
 // One network's root keys and secrets (D-CORE-14). Holds nothing of any other network, which is what
 // keeps one network's material from opening another's. Safe for concurrent use.
 type keychain struct {
@@ -118,7 +143,7 @@ type keychain struct {
 	// what §22.4's hooks key this network's steps by
 	hookKey string
 
-	persistLock sync.Mutex
+	persistLock keychainPersistenceLock
 	commitLock  sync.RWMutex
 	// append-only logs' per-path locks and tails (state_log.go), each path's lock taken before commitLock
 	logs storeLogPaths
@@ -144,6 +169,7 @@ func newKeychain(instance *SidecarInstance, networkId Id, generationRoots map[ui
 		instance:          instance,
 		networkId:         networkId,
 		hookKey:           networkId.String(),
+		persistLock:       make(keychainPersistenceLock, 1),
 		generationRoots:   generationRoots,
 		currentGeneration: currentGeneration,
 		classKeys:         map[keychainClassKey][]byte{},

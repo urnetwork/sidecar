@@ -142,6 +142,8 @@ func (self *DirectoryApprovers) HasAutogroup(autogroup protocol.AclAutogroup) bo
 type DirectoryRepo struct {
 	RepoId Id
 	Kind   protocol.RepoKind
+	// The verified general repo's dedicated Team inbox marker (§20.4).
+	TeamInbox bool
 	// An owner-bound repo's owner; zero for any other kind.
 	OwnerMemberId Id
 	// The position of its RepoCreate, as the rows keep it: its earliest admin row's.
@@ -518,6 +520,7 @@ func directoryRepoOf(repo *protocol.AclRepo, live bool) *DirectoryRepo {
 	return &DirectoryRepo{
 		RepoId:        recordIdOf(repo.GetRepoId()),
 		Kind:          repo.GetKind(),
+		TeamInbox:     AclRepoIsTeamInbox(repo),
 		OwnerMemberId: recordIdOf(repo.GetOwnerMemberId()),
 		CreatedAt:     directoryRepoCreatedAt(repo),
 		Live:          live,

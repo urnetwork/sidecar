@@ -31,10 +31,10 @@
 // takes a head's block from, unless the caller's files hold one already. Of two first devices racing, each draws its
 // own, and only the winner's head is ever pushed, so the network holds one block.
 //
-// The first head turns on every authorization feature this release implements (DESIGN-COMPUTE §16.6's turn-on row;
-// AuthFeaturesImplemented), since no device of the network is older than its creating release: its ServiceSettings,
-// the caller's or a new one, carries them in auth_features, signed by this device, the network's first Owner device,
-// after the starting policy is added. A release that implements none adds no record.
+// The first head turns on the authorization features this release implements that are eligible for automatic defaults
+// (DESIGN-COMPUTE §16.6's turn-on row). Implicit tag ownership requires separate confirmation after the first base.
+// The caller's or a new ServiceSettings record carries the defaults beside the other settings, signed by the first
+// Owner device. A release with no eligible defaults adds no record.
 //
 // A retry posts the same base 1 only where it signs the same genesis, head and push again, which this function does not
 // keep: a kill after base 1 leaves the device's own genesis at entry 0, so a retry with a new genesis answers Won false.
@@ -286,25 +286,26 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	return &ConfigBootstrapResult{SignedGenesis: signedGenesis, GenesisChain: genesisChain, Won: true, Pin: pin, Push: push, State: state}, nil
 }
 
-// head with features turned on in its ServiceSettings: the record it holds, every other field kept, or a new one, signed
-// by sign, the network's first Owner device; head itself where features are none or on already. Deterministic, as
-// sign is, so a retry signs the same record again.
-func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, features AuthFeature) (*ConfigHead, error) {
-	if features == 0 {
-		return head, nil
-	}
+// Applies the automatic first-head defaults, preserving current settings. An existing record stays byte-identical
+// when it already carries those defaults. Implicit tag ownership must first be confirmed on an existing network.
+func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defaults AuthFeature) (*ConfigHead, error) {
 	current, _, err := head.ServiceSettings()
 	if err != nil {
 		return nil, err
+	}
+	currentFeatures := AuthFeature(current.GetAuthFeatures())
+	if currentFeatures&configImplicitTagSettingsFeature != 0 {
+		return nil, fmt.Errorf("%w: implicit tag ownership requires separate confirmation after the first base", ErrConfigRule)
+	}
+	defaults &^= configImplicitTagSettingsFeature
+	if currentFeatures&defaults == defaults {
+		return head, nil
 	}
 	settings := &protocol.ServiceSettings{}
 	if current != nil {
 		settings = proto.Clone(current).(*protocol.ServiceSettings)
 	}
-	if AuthFeature(settings.GetAuthFeatures())&features == features {
-		return head, nil
-	}
-	settings.AuthFeatures |= uint32(features)
+	settings.AuthFeatures |= uint32(defaults)
 	if err := CheckServiceSettings(settings); err != nil {
 		return nil, err
 	}
