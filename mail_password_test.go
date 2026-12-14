@@ -13,7 +13,7 @@ import (
 
 // Checks the length, allowed alphabet, and class coverage with system randomness.
 func TestGenerateMailPasswordFollowsPolicy(t *testing.T) {
-	settings := mailPasswordSettings{minLength: 4, maxLength: 64}
+	settings := &MailPasswordSettings{MinLength: 4, MaxLength: 64}
 	tests := []struct {
 		name    string
 		length  int
@@ -60,7 +60,7 @@ func TestGenerateMailPasswordFollowsPolicy(t *testing.T) {
 
 // Invalid requests and missing bounds fail before consuming entropy.
 func TestGenerateMailPasswordRejectsInvalidPolicy(t *testing.T) {
-	settings := mailPasswordSettings{minLength: 2, maxLength: 64}
+	settings := &MailPasswordSettings{MinLength: 2, MaxLength: 64}
 	tests := []struct {
 		name    string
 		length  int
@@ -86,18 +86,20 @@ func TestGenerateMailPasswordRejectsInvalidPolicy(t *testing.T) {
 		}
 	}
 
-	password, err := generateMailPasswordFromReader(mailPasswordSettings{}, mailPasswordPolicy{
-		length:  16,
-		classes: mailPasswordLowercase,
-	}, random)
-	if err != errMailPasswordLength || password != "" {
-		t.Fatalf("expected an empty result with missing bounds, got error %v", err)
+	for _, missing := range []*MailPasswordSettings{nil, {}, {MinLength: 8, MaxLength: 4}} {
+		password, err := generateMailPasswordFromReader(missing, mailPasswordPolicy{
+			length:  16,
+			classes: mailPasswordLowercase,
+		}, random)
+		if err != errMailPasswordLength || password != "" {
+			t.Fatalf("expected an empty result with missing bounds, got error %v", err)
+		}
 	}
 }
 
 // A fresh draw consumes new entropy. Each accepted sample covers every requested class.
 func TestGenerateMailPasswordRejectsIncompleteDrawAndRedraws(t *testing.T) {
-	settings := mailPasswordSettings{minLength: 2, maxLength: 64}
+	settings := &MailPasswordSettings{MinLength: 2, MaxLength: 64}
 	policy := mailPasswordPolicy{length: 2, classes: mailPasswordLowercase | mailPasswordDigits}
 	random := bytes.NewReader([]byte{
 		63,   // Outside the 36-character alphabet.
@@ -118,7 +120,7 @@ func TestGenerateMailPasswordRejectsIncompleteDrawAndRedraws(t *testing.T) {
 
 // A read failure after a rejected draw and a partial candidate returns only an error.
 func TestGenerateMailPasswordRejectsEntropyFailure(t *testing.T) {
-	settings := mailPasswordSettings{minLength: 2, maxLength: 64}
+	settings := &MailPasswordSettings{MinLength: 2, MaxLength: 64}
 	policy := mailPasswordPolicy{length: 2, classes: mailPasswordLowercase | mailPasswordDigits}
 	random := bytes.NewReader([]byte{0, 1, 26})
 
@@ -143,7 +145,7 @@ func (self *testMailPasswordCancelReader) Read(buffer []byte) (int, error) {
 
 // A cancellation during sampling stops redraws and withholds even a complete password.
 func TestGenerateMailPasswordDiscardsCanceledDraw(t *testing.T) {
-	settings := mailPasswordSettings{minLength: 1, maxLength: 64}
+	settings := &MailPasswordSettings{MinLength: 1, MaxLength: 64}
 	policy := mailPasswordPolicy{length: 1, classes: mailPasswordLowercase}
 	for _, firstByte := range []byte{0, 31} {
 		ctx, cancel := context.WithCancel(t.Context())
