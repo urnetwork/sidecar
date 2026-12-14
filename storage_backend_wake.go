@@ -449,9 +449,12 @@ func StorageWakeEngines(engines SidecarStorageEngines, wake *StorageWake, settin
 			if router, ok := host.Push.(*StorageHintRouter); ok && router != nil {
 				push := NewStorageWakePush(router, wake, settings)
 				host.Push = push
-				if authenticator, ok := host.Authenticator.(*StorageAuthenticator); ok && authenticator != nil {
-					host.Authenticator = &storageWakeAuthenticator{authenticator: authenticator, push: push}
-				}
+				host.wrapAuthenticator(func(authenticator Authenticator) Authenticator {
+					if store, ok := authenticator.(*StorageAuthenticator); ok && store != nil {
+						return &storageWakeAuthenticator{authenticator: store, push: push}
+					}
+					return authenticator
+				})
 			}
 		}
 		return engines(host)
