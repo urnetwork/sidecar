@@ -91,12 +91,14 @@ func serviceTlsTestRsaKey(t *testing.T, bitCount int) *rsa.PrivateKey {
 	return key
 }
 
-// Runs one TLS handshake of a client on clientConfig against a server on serverConfig over a pipe, and returns the
-// client's error. No sleeps: each end runs to its handshake's end, and then closes its end of the pipe rather than its
-// TLS connection, whose close_notify would wait out crypto/tls's 5 s write deadline on a pipe no one reads.
+// Runs one TLS handshake of a client on clientConfig against a server on serverConfig over a loopback connection, and
+// returns the client's error. The connection buffers writes as net.Pipe does not: a server that asks again
+// (HelloRetryRequest), as an X25519-only one does of a plain client whose first key share is the hybrid one, writes
+// while the client writes, which on a pipe waits forever. No sleeps: each end runs to its handshake's end, and then
+// closes its end of the connection rather than its TLS connection, whose close_notify would wait on a peer gone.
 func serviceTlsTestHandshake(t *testing.T, clientConfig *tls.Config, serverConfig *tls.Config) error {
 	t.Helper()
-	clientConn, serverConn := net.Pipe()
+	clientConn, serverConn := serviceTlsTestConns(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	serverDone := make(chan struct{})
@@ -109,6 +111,35 @@ func serviceTlsTestHandshake(t *testing.T, clientConfig *tls.Config, serverConfi
 	clientConn.Close()
 	<-serverDone
 	return serviceTlsError(err)
+}
+
+// A connected loopback TCP pair, the client's end first; the listener is closed by the time it returns.
+func serviceTlsTestConns(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	type accepted struct {
+		conn net.Conn
+		err  error
+	}
+	accepts := make(chan accepted, 1)
+	go func() {
+		conn, err := listener.Accept()
+		accepts <- accepted{conn: conn, err: err}
+	}()
+	clientConn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := <-accepts
+	if server.err != nil {
+		clientConn.Close()
+		t.Fatal(server.err)
+	}
+	return clientConn, server.conn
 }
 
 func serviceTlsTestClient(chain *serviceTlsTestChain) *tls.Config {
