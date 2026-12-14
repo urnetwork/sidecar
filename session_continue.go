@@ -550,13 +550,33 @@ func (self *SessionContinue) agentOf(view *SessionRunView, writerId Id) Id {
 		if node.WriterSidecarId != writerId {
 			continue
 		}
-		if entry, ok := self.reader.record.reader.Entry(view.LogId, node.EntryId); ok {
-			if agentId := entry.Header.Header.GetAgentId(); len(agentId) == len(Id{}) {
-				return recordIdOf(agentId)
-			}
+		if agentId, ok := self.reader.record.reader.sessionEntryAgent(view.LogId, node.EntryId); ok {
+			return agentId
 		}
 	}
 	return Id{}
+}
+
+// Use Entry's first match for this node, copying only the agent ID in its verified header.
+// An absent or malformed ID advances to the next node, even on a duplicate.
+func (self *RecordReader) sessionEntryAgent(logId Id, entryId Id) (Id, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return Id{}, false
+	}
+	for _, entry := range log.ordered {
+		if entry.EntryId != entryId {
+			continue
+		}
+		agentId := entry.Header.Header.GetAgentId()
+		if len(agentId) != len(Id{}) {
+			break
+		}
+		return recordIdOf(agentId), true
+	}
+	return Id{}, false
 }
 
 // Whether the run is live, and its state: its agent running in this Harness, else its status (SessionRunLiveness).

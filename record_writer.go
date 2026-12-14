@@ -14,6 +14,11 @@
 //	                   bytes, then its copy in the vault when T takes it by deposit; or the directory's (RECORD-M6-01)
 //	refused            a kind no log of this network takes, a claim or handoff that is state of a run's announcement,
 //	                   and read receipts, which are deposited before their reads (RECORD-M3-05)
+//	holder away        on Community, while the store's holder is another device and offline (D-RECORD-16; §11.11's
+//	                   EVS_HOLDER_OFFLINE): sealed and journaled as when routed; the push loop's plan stays journaled
+//	                   under its push id and slot and goes again, unchanged, once the holder answers, so a queued push
+//	                   is neither delivered nor failed, no seq is burned and no alarm is raised (record_batch.go's
+//	                   refused, which backs off on an answer that refuses nothing; record_evs.go's away row)
 //
 // A spooled draft holds its body as marshaled once at capture and its capture time, so sealing later changes neither,
 // and the run's taint at capture, which sealing ORs with the run's bit then: taint never clears, so a later seal can
@@ -45,6 +50,11 @@
 // either stops the drain, failing closed: nothing after a taint record is sealed until it applies. A record draft
 // drained again after a kill is recognized by the cursor in its committed capture file or the installed spool mark.
 // Older complete journals can still supply their capture ids when rebuilding the mark.
+//
+// Incomplete on Community (D-RECORD-16): a record push goes from this writer's own journal, not through evs's write
+// queue (evs_write_queue.go's record kind delivers nothing yet), so ur status counts it nowhere while the holder is
+// away; and a direct writer that starts while the holder is away spools until its startup reconcile reads the
+// stream's head (the direct startup row), which needs the holder.
 //
 // Safe for concurrent use. Locks are taken in this order: runLock, pumpLock, drainLock, sealLock, stateLock; the chain
 // store's own locks sit inside sealLock. stateLock is never held across I/O, a barrier or a call out.
@@ -418,11 +428,13 @@ func (self *recordWriter) landed(logId Id, seq uint64) bool {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if !self.loaded {
+		return false
+	}
 	queue, ok := self.logQueues[logId]
 	if !ok {
-		// nothing of this log was queued in this process, so nothing of it waits unless the journal says so, which
-		// load puts on a queue
-		return self.loaded
+		// The completed load found no waiting entry in this log.
+		return true
 	}
 	_, waiting := queue.waitingSeqEntries[seq]
 	_, planned := queue.planSeqEntries[seq]
@@ -539,6 +551,10 @@ type recordWriter struct {
 	log               Logger
 	wake              chan struct{}
 
+	// Set once before the first binding of an unpublished writer.
+	// A retired private writer can never become an ordinary registrant.
+	privateQueue recordQueueAdmission
+
 	runLock   sync.Mutex
 	pumpLock  sync.Mutex
 	drainLock sync.Mutex
@@ -548,6 +564,8 @@ type recordWriter struct {
 	// A committed capture may still need installation, including on first open. Guarded by sealLock.
 	capturePending bool
 	loadLock       sync.Mutex
+	// Under loadLock, the remainder of local acknowledgements interrupted during restart.
+	recovering []*recordPushPlan
 
 	stateLock sync.Mutex
 	streams   RecordStreams
@@ -648,6 +666,9 @@ func (self *recordWriter) bind(streams RecordStreams, auth func() RecordAuthView
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if owner := self.privateQueue; owner != nil {
+			owner.observeBinding(streams)
+		}
 		if streams != nil {
 			self.streams = streams
 		}
@@ -657,6 +678,12 @@ func (self *recordWriter) bind(streams RecordStreams, auth func() RecordAuthView
 		// a new binding may let a log take what waited
 		self.adoptedLogs = map[Id]bool{}
 	}()
+	if self.privateQueue != nil {
+		return
+	}
+	if binding, ok := streams.(recordQueueBinding); ok {
+		binding.bindRecordQueue(self)
+	}
 	self.signal()
 }
 
@@ -1365,6 +1392,9 @@ func (self *recordWriter) load() error {
 	}() {
 		return nil
 	}
+	if len(self.recovering) != 0 {
+		return self.finishRecovery()
+	}
 	var mark *SpoolRecordId
 	content, err := self.chain.readFile(recordSpoolMarkName)
 	if err != nil {
@@ -1427,6 +1457,29 @@ func (self *recordWriter) load() error {
 			}
 		}
 	}
+	// Only the queue's durable answer can distinguish a partial acknowledgement from a missing journal
+	// file on restore. Check before adopting or discarding anything in memory.
+	for _, plan := range plans {
+		if plan.Order == nil {
+			continue
+		}
+		missing := map[uint64]bool{}
+		for _, seq := range plan.ownSeqs() {
+			missing[seq] = true
+		}
+		for _, entry := range pendingLogEntries[plan.LogId] {
+			delete(missing, entry.Seq)
+		}
+		if len(missing) != 0 {
+			binding, ok := self.boundStreams().(recordQueueBinding)
+			if !ok {
+				return ErrRecordStreamsUnavailable
+			}
+			if err := binding.confirmRecordAnswer(self, plan); err != nil {
+				return err
+			}
+		}
+	}
 	committedPlans := []*recordPushPlan{}
 	func() {
 		self.stateLock.Lock()
@@ -1463,12 +1516,23 @@ func (self *recordWriter) load() error {
 			}
 		}
 		self.captureMark = mark
-		self.loaded = true
 	}()
-	for _, plan := range committedPlans {
-		if err := self.finishCommittedPlan(plan); err != nil {
+	self.recovering = committedPlans
+	return self.finishRecovery()
+}
+
+// Under loadLock. A missing entry proves the holder committed, but the writer may still have files to remove.
+// Keep an unfinished cleanup ahead of all sends and of any queue retirement, even on a same-process retry.
+func (self *recordWriter) finishRecovery() error {
+	for len(self.recovering) != 0 {
+		if err := self.finishCommittedPlan(self.recovering[0]); err != nil {
 			return err
 		}
+		self.recovering = self.recovering[1:]
 	}
+	self.recovering = nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loaded = true
 	return nil
 }

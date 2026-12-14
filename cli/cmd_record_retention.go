@@ -135,8 +135,12 @@ func (self *urDaemonNetwork) recordRetentionShow(ctx context.Context, params *ur
 	if err != nil {
 		return nil, err
 	}
+	policies, err := retention.ReadPolicies(ctx, logId)
+	if err != nil {
+		return nil, err
+	}
 	reply := &urRecordRetentionReply{LogId: logId}
-	for _, policy := range retention.Policies(logId) {
+	for _, policy := range policies {
 		reply.Policies = append(reply.Policies, urRecordRetentionPolicyOf(policy))
 	}
 	return reply, nil
@@ -163,8 +167,12 @@ func (self *urDaemonNetwork) recordRetentionPlan(ctx context.Context, params *ur
 	if err != nil {
 		return nil, err
 	}
-	reply := &urRecordRetentionReply{LogId: args.LogId, Shortens: retention.Shortens(args)}
-	if policy := retention.Policy(args.LogId, args.Class); policy != nil {
+	policy, shortens, err := retention.Plan(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	reply := &urRecordRetentionReply{LogId: args.LogId, Shortens: shortens}
+	if policy != nil {
 		reply.Policies = append(reply.Policies, urRecordRetentionPolicyOf(policy))
 	}
 	return reply, nil

@@ -234,36 +234,64 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 	} else if err := self.record.reader.Sync(ctx, vaultId); err != nil {
 		return nil, err
 	}
-	open := self.openRuns()
+	if err := self.sizeRuns(sizes, filter); err != nil {
+		return nil, err
+	}
+	if filter.Tree && filter.RunId != nil {
+		if sizes.Tree, err = self.tree(ctx, vaultId, *filter.RunId); err != nil {
+			return nil, err
+		}
+	}
+	return sizes, nil
+}
+
+// Compute the rows and their labels from the same resident snapshot. A reserved log
+// keeps its signed lengths and context bodies separately and cannot be sized this way.
+func sessionSizeSnapshot(reader *RecordReader, sizes *SessionSizes, open map[Id]bool) (map[Id]*SessionRunSize, error) {
 	runs := map[Id]*SessionRunSize{}
-	contexts := map[Id][]*RecordReadEntry{}
-	for _, entry := range self.record.reader.Entries(vaultId) {
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	log := reader.logs[sizes.LogId]
+	if log == nil {
+		return runs, nil
+	}
+	if log.payloadReserved {
+		return nil, errRecordPayloadMode
+	}
+	entries := log.ordered
+	for _, entry := range entries {
 		header := entry.Header.Header
 		size := sessionEntryByteCount(entry)
 		sizes.VaultByteCount += size
-		if len(header.GetRunId()) != len(Id{}) {
+		kind := entry.Kind()
+		if len(header.GetRunId()) != len(Id{}) || (kind != RecordKindSessionEntry && kind != RecordKindSessionBlob) {
 			continue
 		}
 		runId := recordIdOf(header.GetRunId())
-		kind := entry.Kind()
-		if kind == RecordKindContext {
-			contexts[runId] = append(contexts[runId], entry)
-		}
-		if kind != RecordKindSessionEntry && kind != RecordKindSessionBlob {
-			continue
-		}
-		run := sessionRunSizeAdd(runs[runId], runId, open[runId], entry, size)
-		runs[runId] = run
+		runs[runId] = sessionRunSizeAdd(runs[runId], runId, open[runId], entry, size)
 		if kind == RecordKindSessionEntry {
 			sizes.NodeByteCount += size
 		} else {
 			sizes.BlobByteCount += size
 		}
 	}
-	for runId, run := range runs {
-		for _, entry := range contexts[runId] {
+	for _, entry := range entries {
+		if entry.Kind() != RecordKindContext || len(entry.Header.Header.GetRunId()) != len(Id{}) {
+			continue
+		}
+		if run := runs[recordIdOf(entry.Header.Header.GetRunId())]; run != nil {
 			sessionRunSizeContext(run, entry)
 		}
+	}
+	return runs, nil
+}
+
+// Size and rank the runs in the local listing without fetching their bodies.
+func (self *SessionStorage) sizeRuns(sizes *SessionSizes, filter *SessionSizesFilter) error {
+	open := self.openRuns()
+	runs, err := sessionSizeSnapshot(self.record.reader, sizes, open)
+	if err != nil {
+		return err
 	}
 	byAgent := map[Id]*SessionSizeGroup{}
 	byDevice := map[Id]*SessionSizeGroup{}
@@ -293,12 +321,7 @@ func (self *SessionStorage) Sizes(ctx context.Context, filter *SessionSizesFilte
 			sizes.Runs = append(sizes.Runs, run)
 		}
 	}
-	if filter.Tree && filter.RunId != nil {
-		if sizes.Tree, err = self.tree(ctx, vaultId, *filter.RunId); err != nil {
-			return nil, err
-		}
-	}
-	return sizes, nil
+	return nil
 }
 
 // Adds a session node or blob's header to its run's row.
@@ -390,15 +413,20 @@ func sessionSizeGroups(groups map[Id]*SessionSizeGroup) []*SessionSizeGroup {
 
 // A run's tree, its bodies fetched only now.
 func (self *SessionStorage) tree(ctx context.Context, vaultId Id, runId Id) ([]*SessionTreeNode, error) {
-	view, err := self.record.SessionReader().Open(ctx, vaultId, runId)
+	parts := sessionTreeParts{}
+	view, err := self.record.SessionReader().open(ctx, vaultId, runId, parts)
 	if err != nil {
 		return nil, err
 	}
-	return sessionTreeOf(view), nil
+	return sessionTreeRows(view, parts), nil
 }
 
 // Projects the verified view into the run tree's metadata rows.
 func sessionTreeOf(view *SessionRunView) []*SessionTreeNode {
+	return sessionTreeRows(view, nil)
+}
+
+func sessionTreeRows(view *SessionRunView, parts sessionTreeParts) []*SessionTreeNode {
 	tree := []*SessionTreeNode{}
 	for _, node := range view.Nodes {
 		row := &SessionTreeNode{State: node.State, Untrusted: node.Untrusted}
@@ -421,7 +449,11 @@ func sessionTreeOf(view *SessionRunView) []*SessionTreeNode {
 			if itemNode, ok := view.itemOf(node); ok {
 				row.PartCount = len(itemNode.Body.GetParts())
 				for _, part := range itemNode.Body.GetParts() {
-					if _, held := itemNode.PartBytes[part.GetPointer()]; !held && !part.GetOmitted() {
+					_, held := itemNode.PartBytes[part.GetPointer()]
+					if parts != nil {
+						held = parts[itemNode][part.GetPointer()]
+					}
+					if !held && !part.GetOmitted() {
 						row.PrunedPartCount += 1
 					}
 				}
@@ -595,17 +627,39 @@ func (self *SessionStorage) Tick(ctx context.Context) (*SessionCapState, error) 
 	return state, nil
 }
 
-// What retention's expiry leaves of the vault (the file header's hold row): each session_entry of a run live now, open
-// in this Harness or live by its agent's status, and of the runs those runs continue. Blobs are not held.
-func (self *SessionStorage) LiveHold(ctx context.Context) (func(entry *RecordReadEntry) bool, error) {
-	vaultId, err := self.record.SessionReader().VaultId()
-	if err != nil {
-		return nil, err
+// An unreadable hold stops expiry. Retain the cause without printing
+// backend paths in the pass error.
+type sessionHoldReadError struct {
+	cause error
+}
+
+func (self *sessionHoldReadError) Error() string {
+	return "session storage could not read the current live-run dependencies"
+}
+
+func (self *sessionHoldReadError) Unwrap() error {
+	return self.cause
+}
+
+// Borrow the vault once, returning only owned IDs. Never hold a reader
+// lock or payload lease across a liveness callback.
+func (self *RecordReader) sessionHoldInputs(ctx context.Context, vaultId Id) (*recordLiveHoldInputs, error) {
+	self.stateLock.Lock()
+	log := self.logs[vaultId]
+	if log != nil && log.payloadReserved {
+		read := log.readLiveHold
+		self.stateLock.Unlock()
+		if read == nil {
+			return nil, errRecordPayloadMode
+		}
+		return read(ctx)
 	}
-	live := self.openRuns()
-	runAgents := map[Id]Id{}
-	continues := map[Id][]Id{}
-	for _, entry := range self.record.reader.Entries(vaultId) {
+	defer self.stateLock.Unlock()
+	inputs := &recordLiveHoldInputs{agents: map[Id]Id{}, continues: map[Id][]Id{}}
+	if log == nil {
+		return inputs, nil
+	}
+	for _, entry := range log.ordered {
 		header := entry.Header.Header
 		if len(header.GetRunId()) != len(Id{}) {
 			continue
@@ -614,17 +668,36 @@ func (self *SessionStorage) LiveHold(ctx context.Context) (func(entry *RecordRea
 		switch entry.Kind() {
 		case RecordKindSessionEntry:
 			if agentId := header.GetAgentId(); len(agentId) == len(Id{}) {
-				runAgents[runId] = recordIdOf(agentId)
+				inputs.agents[runId] = recordIdOf(agentId)
 			}
 		case RecordKindContext:
 			body := &protocol.ContextBody{}
 			if entry.Body != nil && proto.Unmarshal(entry.Body, body) == nil && len(body.GetContinuesRunId()) == len(Id{}) {
-				continues[runId] = append(continues[runId], recordIdOf(body.GetContinuesRunId()))
+				inputs.continues[runId] = append(inputs.continues[runId], recordIdOf(body.GetContinuesRunId()))
 			}
 		}
 	}
+	return inputs, nil
+}
+
+// What retention's expiry leaves of the vault (the file header's hold row): each session_entry of a run live now, open
+// in this Harness or live by its agent's status, and of the runs those runs continue. Blobs are not held.
+func (self *SessionStorage) LiveHold(ctx context.Context) (func(entry *RecordReadEntry) bool, error) {
+	vaultId, err := self.record.SessionReader().VaultId()
+	if err != nil {
+		return nil, err
+	}
+	live := self.openRuns()
+	reader := self.record.reader
+	inputs, err := reader.sessionHoldInputs(ctx, vaultId)
+	if err != nil {
+		if err == context.Canceled || err == context.DeadlineExceeded {
+			return nil, err
+		}
+		return nil, &sessionHoldReadError{cause: err}
+	}
 	if self.live != nil {
-		for runId, agentId := range runAgents {
+		for runId, agentId := range inputs.agents {
 			if live[runId] {
 				continue
 			}
@@ -643,12 +716,29 @@ func (self *SessionStorage) LiveHold(ctx context.Context) (func(entry *RecordRea
 	for changed := true; changed; {
 		changed = false
 		for runId := range live {
-			for _, continued := range continues[runId] {
+			for _, continued := range inputs.continues[runId] {
 				if !live[continued] {
 					live[continued] = true
 					changed = true
 				}
 			}
+		}
+	}
+	// A status lookup can rebind the vault, refresh or retire the owner.
+	// Only the owned set of live run IDs escapes this decision.
+	if inputs.current != nil {
+		id, err := self.record.SessionReader().VaultId()
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if id != vaultId || reader != self.record.reader {
+			return nil, errRecordPayloadMode
+		}
+		if err := inputs.current(); err != nil {
+			return nil, &sessionHoldReadError{cause: err}
 		}
 	}
 	return func(entry *RecordReadEntry) bool {

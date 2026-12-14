@@ -347,7 +347,11 @@ func (self *memberSearchSource) directoryAge(ctx context.Context, repo Id) (time
 		return 0, nil
 	}
 	retention := self.record.Retention()
-	age := memberSearchAge(retention.SearchableDays(repo, RecordClassCoordination), retention.settings.Day)
+	policies, err := retention.observer().readGoverning(ctx, repo)
+	if err != nil || policies[RecordClassCoordination] == nil {
+		return 0, nil
+	}
+	age := memberSearchAge(policies[RecordClassCoordination].SearchableDays, retention.settings.Day)
 	// a sync that changes nothing the policy reads leaves the revision, and ends nothing (record_reader.go's search row)
 	valid := func() bool {
 		reader.stateLock.Lock()

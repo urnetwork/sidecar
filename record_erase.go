@@ -332,6 +332,8 @@ type recordEraseJournalCard struct {
 type recordErasing struct {
 	stateLock         sync.Mutex
 	open              RecordEraseIndexOpen
+	cardStream        func(*indexRecordReaderStream) recordReenterStream
+	privateReads      *recordPrivateEraseReads
 	hooked            bool
 	lateLogIds        map[Id]bool
 	othersLogIdLooks  map[Id]time.Time
@@ -377,6 +379,22 @@ func (self *SidecarRecord) SetEraseIndex(open RecordEraseIndexOpen) {
 // there, takes up others' erasures there at most once a RetryInterval, and goes on with every journaled erasure whose
 // next try has come. Once a record; NewRecordComponent calls it.
 func (self *SidecarRecord) hookErasures() {
+	self.installErasureHooks(func(erasing *recordErasing) {
+		self.reader.addSyncHook(func(ctx context.Context, logId Id) {
+			erasing.markSynced(logId)
+		})
+	})
+}
+
+func (self *recordErasing) markSynced(logId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lateLogIds[logId] = true
+}
+
+// The reader's publication path determines where to register the
+// marker. Both kinds of record retain the same single loop hook.
+func (self *SidecarRecord) installErasureHooks(register func(*recordErasing)) {
 	erasing := self.erasingState()
 	hooked := func() bool {
 		erasing.stateLock.Lock()
@@ -388,11 +406,7 @@ func (self *SidecarRecord) hookErasures() {
 	if hooked {
 		return
 	}
-	self.reader.addSyncHook(func(ctx context.Context, logId Id) {
-		erasing.stateLock.Lock()
-		defer erasing.stateLock.Unlock()
-		erasing.lateLogIds[logId] = true
-	})
+	register(erasing)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.tendHooks = append(self.tendHooks, func(ctx context.Context) {
@@ -678,39 +692,96 @@ func (self *RecordEraser) indexOf(ctx context.Context, logId Id) (RecordEraseInd
 	return index, nil
 }
 
+// Take the stream map once, then a separate first-match snapshot at
+// each point in caller order. Neither the selector nor DocKey runs under
+// a reader lock or a payload lease.
+type recordEraseDocumentReads struct {
+	refs    map[Id]Id
+	point   func(Id) (*recordEraseDocumentPoint, error)
+	current func() error
+}
+
+type recordEraseDocumentPoint struct {
+	kind   RecordKind
+	runId  Id
+	hasRun bool
+	copies func(func(*RecordEntryCopy) bool)
+}
+
+func (self *RecordEraser) documentReads(ctx context.Context, logId Id, count int) (*recordEraseDocumentReads, error) {
+	if reads := self.privateReads(logId); reads != nil {
+		return reads.documents(ctx, self, logId, count)
+	}
+	reader := self.record.reader
+	streams, _ := reader.Streams(logId)
+	refs := map[Id]Id{}
+	for _, stream := range streams {
+		refs[stream.StreamSidecarId] = stream.RefId
+	}
+	return &recordEraseDocumentReads{refs: refs, point: func(entryId Id) (*recordEraseDocumentPoint, error) {
+		entry, ok := reader.Entry(logId, entryId)
+		if !ok || entry.Header == nil || entry.Header.Header == nil {
+			return nil, nil
+		}
+		point := &recordEraseDocumentPoint{kind: entry.Kind(), copies: slices.Values(entry.Copies)}
+		if id := entry.Header.Header.GetRunId(); len(id) == len(Id{}) {
+			point.runId, point.hasRun = Id(id), true
+		}
+		return point, nil
+	}}, nil
+}
+
+// A reentrant callback may retire the selected binding or change its
+// published prefix. Still preserve the callback's own failure.
+func (self *recordEraseDocumentReads) checked(err error) error {
+	if self.current != nil {
+		if current := self.current(); err == nil {
+			return current
+		}
+	}
+	return err
+}
+
 // The documents a CUT lists for copies of entryIds (DESIGN-DETAILS 15.2.10's step 4; 15.7's note): each copy that
 // RECORD.md 7.1 makes a document of its own, at its path's entry version, and the card of each stream holding a copy of
 // a run card's source entry, through the CUT's epoch, with that card's stream and run for the re-entry; documents by
 // doc_key. include picks the copies, nil taking every one.
-func (self *RecordEraser) documentsOf(index RecordEraseIndex, logId Id, entryIds []Id, include func(entryCopy *RecordEntryCopy) bool) ([]*recordEraseJournalDocument, []*recordEraseJournalCard, error) {
-	reader := self.record.reader
+func (self *RecordEraser) documentsOf(ctx context.Context, index RecordEraseIndex, logId Id, entryIds []Id, include func(entryCopy *RecordEntryCopy) bool) ([]*recordEraseJournalDocument, []*recordEraseJournalCard, error) {
 	logKind := index.LogKind()
-	streams, _ := reader.Streams(logId)
-	streamRefIds := map[Id]Id{}
-	for _, stream := range streams {
-		streamRefIds[stream.StreamSidecarId] = stream.RefId
+	read, err := self.documentReads(ctx, logId, len(entryIds))
+	if err != nil {
+		return nil, nil, err
 	}
+	streamRefIds := read.refs
 	sources := indexRunCardSources(logKind)
 	keyDocuments := map[[indexIdByteCount]byte]*recordEraseJournalDocument{}
 	cards := []*recordEraseJournalCard{}
 	for _, entryId := range entryIds {
-		entry, ok := reader.Entry(logId, entryId)
-		if !ok || entry.Header == nil || entry.Header.Header == nil {
+		point, err := read.point(entryId)
+		if err != nil {
+			return nil, nil, err
+		}
+		if point == nil {
 			continue
 		}
-		kind := entry.Kind()
-		indexed := indexRecordIndexesEntry(logKind, kind)
-		runId, hasRun := Id{}, len(entry.Header.Header.GetRunId()) == len(Id{})
-		if hasRun {
-			runId = Id(entry.Header.Header.GetRunId())
-		}
-		source := hasRun && slices.Contains(sources, kind)
+		indexed := indexRecordIndexesEntry(logKind, point.kind)
+		runId := point.runId
+		source := point.hasRun && slices.Contains(sources, point.kind)
 		if !indexed && !source {
 			continue
 		}
-		for _, entryCopy := range entry.Copies {
-			if entryCopy.Path == "" || (include != nil && !include(entryCopy)) {
+		for entryCopy := range point.copies {
+			if entryCopy.Path == "" {
 				continue
+			}
+			if include != nil {
+				keep := include(entryCopy)
+				if err := read.checked(nil); err != nil {
+					return nil, nil, err
+				}
+				if !keep {
+					continue
+				}
 			}
 			refId := streamRefIds[entryCopy.StreamSidecarId]
 			if refId == (Id{}) {
@@ -719,7 +790,7 @@ func (self *RecordEraser) documentsOf(index RecordEraseIndex, logId Id, entryIds
 			}
 			if indexed {
 				key, err := index.DocKey(refId, []byte(entryCopy.Path))
-				if err != nil {
+				if err := read.checked(err); err != nil {
 					return nil, nil, err
 				}
 				if held := keyDocuments[key]; held == nil || held.Version < entryCopy.Version {
@@ -728,7 +799,7 @@ func (self *RecordEraser) documentsOf(index RecordEraseIndex, logId Id, entryIds
 			}
 			if source {
 				key, err := index.DocKey(refId, indexRunCardName(runId))
-				if err != nil {
+				if err := read.checked(err); err != nil {
 					return nil, nil, err
 				}
 				if keyDocuments[key] == nil {
@@ -750,6 +821,9 @@ func (self *RecordEraser) documentsOf(index RecordEraseIndex, logId Id, entryIds
 	slices.SortFunc(cards, func(a *recordEraseJournalCard, b *recordEraseJournalCard) int {
 		return bytes.Compare(a.Key, b.Key)
 	})
+	if err := read.checked(nil); err != nil {
+		return nil, nil, err
+	}
 	return documents, cards, nil
 }
 
@@ -838,11 +912,18 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 	if err != nil {
 		return err
 	}
-	if err := reader.Sync(ctx, logId); err != nil {
+	// Use the same first-match snapshot as the later reread, at
+	// this step's own refresh point after both deposit scans.
+	points, err := self.rereadPoints(ctx, journal)
+	if err != nil {
 		return err
 	}
 	keys := []*RecordSlotKey{}
-	for _, entryId := range journal.EntryIds {
+	for i, entryId := range journal.EntryIds {
+		if points != nil {
+			keys = points[i].planningKeys(entryId, found, keys)
+			continue
+		}
 		entry, ok := reader.Entry(logId, entryId)
 		if !ok {
 			continue
@@ -857,7 +938,7 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 	}
 	if index != nil {
 		// format 2: the documents its CUT would list now, a late read adding at most a few
-		documents, _, err := self.documentsOf(index, logId, journal.EntryIds, nil)
+		documents, _, err := self.documentsOf(ctx, index, logId, journal.EntryIds, nil)
 		if err != nil {
 			return err
 		}
@@ -927,47 +1008,121 @@ func (self *RecordEraser) sendErases(ctx context.Context, logId Id, erasureId Id
 	return committed, nil
 }
 
-// Step 3: reads the log's streams again and draws an ERASE for each copy of a named entry found now, journaled before
-// it goes, with the CUT's documents in a format-2 log.
-func (self *RecordEraser) reread(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) error {
-	reader := self.record.reader
-	logId := journal.LogId
-	if err := reader.Sync(ctx, logId); err != nil {
-		return err
+// One first-match result. The private reader stages scalar keys only.
+// A resident lookup keeps one clone for the current iteration.
+type recordEraseRereadPoint struct {
+	found    bool
+	keys     []RecordSlotKey
+	resident []*RecordEntryCopy
+}
+
+// Planning keeps the first occurrence of every key, including a zero
+// slot. A copyless match still counts, and a miss leaves any earlier
+// deposit finding intact. The later reread applies its own exclusions.
+func (point recordEraseRereadPoint) planningKeys(entryId Id, found map[Id]bool, keys []*RecordSlotKey) []*RecordSlotKey {
+	if point.found {
+		found[entryId] = true
+		for _, key := range point.keys {
+			if !slices.ContainsFunc(keys, func(held *RecordSlotKey) bool { return *held == key }) {
+				keys = append(keys, &key)
+			}
+		}
 	}
+	return keys
+}
+
+func (point recordEraseRereadPoint) appendKeys(keys []*RecordSlotKey, held map[RecordSlotKey]bool) []*RecordSlotKey {
+	add := func(key RecordSlotKey) {
+		if key.SlotId == (Id{}) || held[key] {
+			return
+		}
+		held[key] = true
+		keys = append(keys, &key)
+	}
+	for _, entryCopy := range point.resident {
+		add(RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex})
+	}
+	for _, key := range point.keys {
+		add(key)
+	}
+	return keys
+}
+
+// The selected reader must finish every fallible point read before
+// the first missing entry can be promoted. The ordinary path continues
+// to take its individual snapshots in the loop below.
+func (self *RecordEraser) rereadPoints(ctx context.Context, journal *recordEraseJournal) ([]recordEraseRereadPoint, error) {
+	if reads := self.privateReads(journal.LogId); reads != nil {
+		return reads.reread(ctx, self, journal)
+	}
+	return nil, self.record.reader.Sync(ctx, journal.LogId)
+}
+
+// The journal belongs to the caller. A failed private listing must
+// leave its prior classifications intact for the existing retry path.
+// Resident, late and unindexed rereads retain their in-loop updates.
+func (self *RecordEraser) rereadMetadata(ctx context.Context, reader *RecordReader, journal *recordEraseJournal, index RecordEraseIndex, points []recordEraseRereadPoint) ([]*RecordSlotKey, error) {
+	logId := journal.LogId
 	held := map[RecordSlotKey]bool{}
 	for _, key := range journal.keys() {
 		held[*key] = true
 	}
-	keys := []*RecordSlotKey{}
-	for _, entryId := range journal.EntryIds {
-		entry, ok := reader.Entry(logId, entryId)
-		if !ok {
-			continue
-		}
+	promote := func(entryId Id) {
 		if slices.Contains(journal.Missing, entryId) {
 			// missing at the first read and found now: erased with the rest
 			journal.Missing = slices.DeleteFunc(journal.Missing, func(missing Id) bool { return missing == entryId })
 			journal.Erased = append(journal.Erased, entryId)
 		}
-		for _, entryCopy := range entry.Copies {
-			key := RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}
-			if entryCopy.SlotId == (Id{}) || held[key] {
-				continue
-			}
-			held[key] = true
-			keys = append(keys, &key)
+	}
+	stage := points != nil && index != nil && !journal.Late
+	keys := []*RecordSlotKey{}
+	for i, entryId := range journal.EntryIds {
+		var point recordEraseRereadPoint
+		if points != nil {
+			point = points[i]
+		} else if entry, ok := reader.Entry(logId, entryId); ok {
+			point.found, point.resident = true, entry.Copies
 		}
+		if !point.found {
+			continue
+		}
+		if !stage {
+			promote(entryId)
+		}
+		keys = point.appendKeys(keys, held)
 	}
 	if index != nil && !journal.Late {
-		documents, cards, err := self.documentsOf(index, logId, journal.EntryIds, nil)
+		documents, cards, err := self.documentsOf(ctx, index, logId, journal.EntryIds, nil)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		// Selected points are the bounded staging list. The lookup
+		// consults only EntryIds, not Missing or Erased. Replay the
+		// same promotions in order once every document is available.
+		for i, point := range points {
+			if point.found {
+				promote(journal.EntryIds[i])
+			}
 		}
 		journal.Listing = journal.Listing || 0 < len(documents)
 		if journal.Listing {
 			journal.Documents, journal.Cards = documents, cards
 		}
+	}
+	return keys, nil
+}
+
+// Step 3: reads the log's streams again and draws an ERASE for each copy of a named entry found now, journaled before
+// it goes, with the CUT's documents in a format-2 log.
+func (self *RecordEraser) reread(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) error {
+	reader := self.record.reader
+	points, err := self.rereadPoints(ctx, journal)
+	if err != nil {
+		return err
+	}
+	keys, err := self.rereadMetadata(ctx, reader, journal, index, points)
+	if err != nil {
+		return err
 	}
 	if journal.Listing && index == nil {
 		return ErrRecordEraseIndexUnavailable
@@ -1192,6 +1347,14 @@ func recordEraseCompletionKey(erasures []*RecordStreamErasure, erasureId Id) *Re
 	return key
 }
 
+// A reserved vault cannot offer the bulk Entries operation. Its Head
+// still runs after the index view opens, once per attempted fold.
+type recordReenterStream interface {
+	indexRecordStream
+	head(context.Context) (uint64, error)
+	readCard(context.Context, uint64, *indexRunCardArgs) (*IndexDocument, uint64, error)
+}
+
 // Step 5: each of cards folded at its stream's head as this device's reader reads it, without what the log's ERASEs
 // and the set at the push's base say is erased at its epoch, and entered in this device's own index head.
 func (self *RecordEraser) reenter(ctx context.Context, logId Id, index RecordEraseIndex, erasureId Id, cards []*recordEraseJournalCard) (*IndexReenterResult, error) {
@@ -1200,15 +1363,20 @@ func (self *RecordEraser) reenter(ctx context.Context, logId Id, index RecordEra
 	if err != nil {
 		return nil, err
 	}
+	erasing := self.record.erasingState()
+	erasing.stateLock.Lock()
+	cardStream := erasing.cardStream
+	erasing.stateLock.Unlock()
 	args := &IndexReenterArgs{ErasureId: erasureId, Erasures: erasures}
 	for _, card := range cards {
 		if len(card.Key) != indexIdByteCount {
 			return nil, fmt.Errorf("%w: erasure journal %s", ErrRecordChainCorrupt, erasureId)
 		}
 		streamSidecarId := card.StreamSidecarId
-		args.Cards = append(args.Cards, &IndexReenterCard{
+		stream := newIndexRecordReaderStream(reader, logId, index.LogKind(), streamSidecarId, card.RefId)
+		input := &IndexReenterCard{
 			Key:    [indexIdByteCount]byte(card.Key),
-			Stream: newIndexRecordReaderStream(reader, logId, index.LogKind(), streamSidecarId, card.RefId),
+			Stream: stream,
 			RunId:  card.RunId,
 			Head: func(ctx context.Context) (uint64, error) {
 				// the stream's head from evs, read after the index's
@@ -1223,7 +1391,13 @@ func (self *RecordEraser) reenter(ctx context.Context, logId Id, index RecordEra
 				}
 				return 0, nil
 			},
-		})
+		}
+		if cardStream != nil {
+			if reserved := cardStream(stream); reserved != nil {
+				input.Stream, input.Head = reserved, reserved.head
+			}
+		}
+		args.Cards = append(args.Cards, input)
 	}
 	testHookBarrier("record.erase.reenter.before", recordChainIdText(logId))
 	reentered, err := index.Reenter(ctx, args)
@@ -1309,6 +1483,58 @@ func (self *RecordEraser) indexParts(ctx context.Context, journal *recordEraseJo
 	return owed, nil
 }
 
+// The read starts at the usual optional refresh. Take the ordered
+// snapshot only after the caller has read the erasure notes and journals.
+type recordEraseLateRead func(named map[Id]Id, journaled map[Id]bool, held map[RecordSlotKey]bool) (*recordEraseLateGroups, error)
+
+type recordEraseLateGroups struct {
+	keys    map[Id][]*RecordSlotKey
+	entries map[Id][]Id
+}
+
+func newRecordEraseLateGroups() *recordEraseLateGroups {
+	return &recordEraseLateGroups{keys: map[Id][]*RecordSlotKey{}, entries: map[Id][]Id{}}
+}
+
+// Each admitted slot belongs to its first occurrence across all groups.
+// Preserve key order and include each contributing entry once per group.
+func (self *recordEraseLateGroups) add(group, entry Id, key RecordSlotKey) {
+	self.keys[group] = append(self.keys[group], &key)
+	if !slices.Contains(self.entries[group], entry) {
+		self.entries[group] = append(self.entries[group], entry)
+	}
+}
+
+func (self *RecordEraser) lateRead(ctx context.Context, logId Id, sync bool) (recordEraseLateRead, error) {
+	if reads := self.privateReads(logId); reads != nil {
+		return reads.late(ctx, self, logId, sync)
+	}
+	reader := self.record.reader
+	if sync {
+		if err := reader.Sync(ctx, logId); err != nil {
+			return nil, err
+		}
+	}
+	return func(entryErasureIds map[Id]Id, journaled map[Id]bool, erasedKeys map[RecordSlotKey]bool) (*recordEraseLateGroups, error) {
+		out := newRecordEraseLateGroups()
+		for _, entry := range reader.Entries(logId) {
+			erasureId, named := entryErasureIds[entry.EntryId]
+			if !named || journaled[erasureId] || entry.Header == nil || entry.Kind().Class() == RecordClassLog {
+				continue
+			}
+			for _, entryCopy := range entry.Copies {
+				key := RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}
+				if entryCopy.SlotId == (Id{}) || erasedKeys[key] {
+					continue
+				}
+				erasedKeys[key] = true
+				out.add(erasureId, entry.EntryId, key)
+			}
+		}
+		return out, nil
+	}, nil
+}
+
 // Erases each live copy of an erased entry this device reads in logId now (the file header's late row): one whose
 // key row no ERASE names, of an entry an erasure's note names, erased under that erasure, the first naming it, with
 // steps 4 to 6 for its copies in a format-2 log. Nothing where this sidecar does not erase in the log, and an erasure
@@ -1322,14 +1548,12 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 	self.record.eraseLock.Lock()
 	defer self.record.eraseLock.Unlock()
 	writer := self.record.writer
-	reader := self.record.reader
 	if recordEraseAdmin(writer.auth(), writer.sidecarId, logId) != nil {
 		return nil, nil
 	}
-	if sync {
-		if err := reader.Sync(ctx, logId); err != nil {
-			return nil, err
-		}
+	read, err := self.lateRead(ctx, logId, sync)
+	if err != nil {
+		return nil, err
 	}
 	erasures, err := writer.boundStreams().ReadErasures(ctx, logId, 0)
 	if err != nil {
@@ -1368,26 +1592,11 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 			}
 		}
 	}
-	// the late copies, by the erasure that named their entry
-	erasureKeys := map[Id][]*RecordSlotKey{}
-	erasureEntryIds := map[Id][]Id{}
-	for _, entry := range reader.Entries(logId) {
-		erasureId, named := entryErasureIds[entry.EntryId]
-		if !named || journaled[erasureId] || entry.Header == nil || entry.Kind().Class() == RecordClassLog {
-			continue
-		}
-		for _, entryCopy := range entry.Copies {
-			key := RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}
-			if entryCopy.SlotId == (Id{}) || erasedKeys[key] {
-				continue
-			}
-			erasedKeys[key] = true
-			erasureKeys[erasureId] = append(erasureKeys[erasureId], &key)
-			if !slices.Contains(erasureEntryIds[erasureId], entry.EntryId) {
-				erasureEntryIds[erasureId] = append(erasureEntryIds[erasureId], entry.EntryId)
-			}
-		}
+	groups, err := read(entryErasureIds, journaled, erasedKeys)
+	if err != nil {
+		return nil, err
 	}
+	erasureKeys, erasureEntryIds := groups.keys, groups.entries
 	if len(erasureKeys) == 0 {
 		return nil, nil
 	}
@@ -1417,7 +1626,7 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 			for _, key := range keys {
 				lateKeys[*key] = true
 			}
-			documents, cards, err := self.documentsOf(index, logId, entryIds, func(entryCopy *RecordEntryCopy) bool {
+			documents, cards, err := self.documentsOf(ctx, index, logId, entryIds, func(entryCopy *RecordEntryCopy) bool {
 				return lateKeys[RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}]
 			})
 			if err != nil {
@@ -1514,7 +1723,7 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 				entryIds = append(entryIds, Id(entryId))
 			}
 		}
-		documents, cards, err := self.documentsOf(index, logId, entryIds, nil)
+		documents, cards, err := self.documentsOf(ctx, index, logId, entryIds, nil)
 		if err != nil {
 			return results, err
 		}
@@ -1612,6 +1821,30 @@ func (self *RecordEraser) resumeRole(auth RecordAuthView, logId Id, eraserId Id)
 	return 0, false
 }
 
+// Installed on a private record before publication, for its selected
+// vault only. Other logs keep their ordinary reader.
+type recordPrivateEraseReads struct {
+	logId     Id
+	plan      func(context.Context, *RecordEraser, []Id) (*RecordErasePlan, error)
+	reread    func(context.Context, *RecordEraser, *recordEraseJournal) ([]recordEraseRereadPoint, error)
+	documents func(context.Context, *RecordEraser, Id, int) (*recordEraseDocumentReads, error)
+	late      func(context.Context, *RecordEraser, Id, bool) (recordEraseLateRead, error)
+}
+
+func (self *RecordEraser) privateReads(logId Id) *recordPrivateEraseReads {
+	self.record.stateLock.Lock()
+	state, _ := self.record.erasing.(*recordErasing)
+	self.record.stateLock.Unlock()
+	if state != nil {
+		state.stateLock.Lock()
+		defer state.stateLock.Unlock()
+		if reads := state.privateReads; reads != nil && reads.logId == logId {
+			return reads
+		}
+	}
+	return nil
+}
+
 // A dry run of args: what an erasure would take, nothing written. The same refusals as Erase but a person's
 // confirmation, which comes after the person has seen this.
 func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*RecordErasePlan, error) {
@@ -1625,6 +1858,9 @@ func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*Rec
 	reader := self.record.reader
 	if err := recordEraseAdmin(writer.auth(), writer.sidecarId, args.LogId); err != nil {
 		return nil, err
+	}
+	if preview := self.privateReads(args.LogId); preview != nil {
+		return preview.plan(ctx, self, args.EntryIds)
 	}
 	if err := reader.Sync(ctx, args.LogId); err != nil {
 		return nil, err

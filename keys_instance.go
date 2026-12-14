@@ -105,6 +105,9 @@ type SidecarInstance struct {
 	// through with its directory sync failing, and so does a file a killed process left, which this one
 	// never wrote. Nothing goes under a key such a file names until it is written again (keys_rotate.go).
 	durableWrapPaths map[string]bool
+	// Native private record claims under stateLock. Each attempt owns its
+	// network's durable record prefix until its completion channel closes.
+	recordStoreClaims map[Id]<-chan struct{}
 }
 
 // Reads sidecar.json and sweeps a kill's temp files. An instance that cannot read its state comes back

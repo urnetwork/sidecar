@@ -116,12 +116,18 @@ func indexRunCardVersion(epoch uint64, c uint64, bits int) (uint64, error) {
 // note's searchRunCard), and c beside it. Nil document, no error, for a run with no source entry or an empty fold;
 // errIndexCardBlocked for a blocked card; errIndexCardVersionSpace past the version's bits.
 func searchRunCard(ctx context.Context, stream indexRecordStream, runId Id, refVersion uint64, epoch uint64, erasedAtEpoch func(entry *indexRecordEntry) bool, settings *IndexRecordSettings, format *IndexFormatSettings) (*IndexDocument, uint64, error) {
+	if erasedAtEpoch == nil {
+		erasedAtEpoch = func(entry *indexRecordEntry) bool { return false }
+	}
+	if reserved, ok := stream.(recordReenterStream); ok {
+		return reserved.readCard(ctx, refVersion, &indexRunCardArgs{
+			logKind: stream.LogKind(), runId: runId, epoch: epoch, erasedAtEpoch: erasedAtEpoch,
+			settings: settings, format: format,
+		})
+	}
 	entries, err := stream.Entries(ctx, refVersion)
 	if err != nil {
 		return nil, 0, err
-	}
-	if erasedAtEpoch == nil {
-		erasedAtEpoch = func(entry *indexRecordEntry) bool { return false }
 	}
 	return searchRunCardOf(&indexRunCardArgs{
 		logKind: stream.LogKind(), entries: entries, runId: runId, epoch: epoch, erasedAtEpoch: erasedAtEpoch,
@@ -143,6 +149,12 @@ type indexRunCardArgs struct {
 
 // The card of args.runId among args.entries, and c: see searchRunCard.
 func searchRunCardOf(args *indexRunCardArgs) (*IndexDocument, uint64, error) {
+	return indexFoldRunCard(args, nil)
+}
+
+// A private source can load just the surviving bodies. All callers use
+// the same copy, epoch, duplicate, blocked, version and ordering rules.
+func indexFoldRunCard(args *indexRunCardArgs, hydrate func([]*indexRecordEntry) error) (*IndexDocument, uint64, error) {
 	sources := indexRunCardSources(args.logKind)
 	if sources == nil {
 		return nil, 0, nil
@@ -175,6 +187,11 @@ func searchRunCardOf(args *indexRunCardArgs) (*IndexDocument, uint64, error) {
 		return nil, c, err
 	}
 	slices.SortFunc(folded, indexRecordFoldCompare)
+	if hydrate != nil {
+		if err := hydrate(folded); err != nil {
+			return nil, c, err
+		}
+	}
 	document := indexRunCardMap(args, folded)
 	document.Version = version
 	if err := indexRecordFieldRegistry().check(document); err != nil {

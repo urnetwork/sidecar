@@ -198,24 +198,60 @@ func (self *SessionCaps) setAutoExpire(on bool) {
 	}
 }
 
-// The history and vault totals of logId as the reader holds it: a session entry's or blob's header and padded body,
-// and every entry's, by the same reckoning, an inline body by its stored size.
-func sessionVaultTotals(reader *RecordReader, logId Id) (history int64, vault int64) {
-	for _, entry := range reader.Entries(logId) {
-		size := sessionEntryByteCount(entry)
-		vault += size
-		if entry.Kind() == RecordKindSessionEntry || entry.Kind() == RecordKindSessionBlob {
-			history += size
-		}
+// Take both totals under the same reader lock, without cloning a log of
+// signed headers, copy lists and inline bodies. An ordinary reader counts
+// exactly the entries it holds, including a partial or still-empty vault.
+func sessionVaultTotals(reader *RecordReader, logId Id) (recordSessionTotals, error) {
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	var totals recordSessionTotals
+	log := reader.logs[logId]
+	if log == nil {
+		return totals, nil
 	}
-	return history, vault
+	if log.payloadReserved {
+		if log.sessionTotalsWithLock == nil {
+			return totals, errRecordPayloadMode
+		}
+		return log.sessionTotalsWithLock(reader, log)
+	}
+	for _, entry := range log.ordered {
+		totals.add(entry, sessionEntryByteCount(entry))
+	}
+	return totals, nil
+}
+
+func (self *recordSessionTotals) add(entry *RecordReadEntry, size int64) {
+	self.vault += size
+	if entry.Kind() == RecordKindSessionEntry || entry.Kind() == RecordKindSessionBlob {
+		self.history += size
+	}
+}
+
+// Keep any underlying storage path out of the tick's warning.
+type sessionCapReadError struct {
+	cause error
+}
+
+func (self *sessionCapReadError) Error() string {
+	return "session caps could not read the current vault totals"
+}
+
+func (self *sessionCapReadError) Unwrap() error {
+	return self.cause
 }
 
 // An entry's bytes in the vault: its signed header, and its body: a body filed apart by the padded size its listing
 // states, none while it is withheld or dropped; an inline body by its stored size while held. An erased entry counts
 // its header alone.
 func sessionEntryByteCount(entry *RecordReadEntry) int64 {
-	size := int64(len(entry.SignedBytes))
+	return sessionStoredByteCount(entry, len(entry.SignedBytes), entry.CommittedBlob)
+}
+
+// Detached entries keep the original signed length and the entire
+// commitment, including an agent envelope. Neither needs to be opened.
+func sessionStoredByteCount(entry *RecordReadEntry, signed int, committed *Blob) int64 {
+	size := int64(signed)
 	if entry.State.KeyGone() {
 		return size
 	}
@@ -227,9 +263,9 @@ func sessionEntryByteCount(entry *RecordReadEntry) int64 {
 		}
 		return size
 	}
-	if entry.CommittedBlob != nil {
+	if committed != nil {
 		// past ReadBodyByteCount the body stays in its blob
-		return size + entry.CommittedBlob.Size()
+		return size + committed.Size()
 	}
 	return size + int64(len(entry.CommittedBody()))
 }
@@ -276,7 +312,16 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 			return nil, err
 		}
 	}
-	history, vault := sessionVaultTotals(self.record.reader, vaultId)
+	source := self.record.reader
+	totals, err := sessionVaultTotals(source, vaultId)
+	if err != nil {
+		return nil, &sessionCapReadError{cause: err}
+	}
+	if totals.publish != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	limit, err := self.storageLimit(ctx)
 	if err != nil {
 		if last := self.State(); last != nil {
@@ -284,8 +329,8 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 		}
 		return nil, err
 	}
-	state := &SessionCapState{StorageLimit: limit, NetworkCap: -1, MemberCap: -1, NetworkUsed: vault, NetworkUsedEstimated: true,
-		MemberUsed: history, CheckedMillis: self.clock.Now().UnixMilli()}
+	state := &SessionCapState{StorageLimit: limit, NetworkCap: -1, MemberCap: -1, NetworkUsed: totals.vault, NetworkUsedEstimated: true,
+		MemberUsed: totals.history, CheckedMillis: self.clock.Now().UnixMilli()}
 	if self.sources.NetworkStored != nil {
 		stored, ok, err := self.sources.NetworkStored(ctx)
 		if err != nil {
@@ -331,14 +376,42 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 			break
 		}
 	}
-	func() {
+	// A reserved sample cannot release an existing hold or trigger a
+	// drop after a callback changed the vault or retired its owner.
+	var done <-chan struct{}
+	commit := func() error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		select {
+		case <-done:
+			return context.Canceled
+		default:
+		}
 		self.vaultId = vaultId
 		self.capped = state.Capped()
 		state.AutoExpire = self.autoExpire
 		self.state = state
-	}()
+		return nil
+	}
+	if totals.publish == nil {
+		err = commit()
+	} else {
+		done = ctx.Done()
+		id, routeErr := reader.VaultId()
+		if routeErr != nil {
+			return nil, routeErr
+		}
+		if id != vaultId || source != self.record.reader {
+			return nil, errRecordPayloadMode
+		}
+		err = totals.publish(commit)
+	}
+	if err != nil {
+		if err == context.Canceled && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, &sessionCapReadError{cause: err}
+	}
 	// the hold reads the new state at the writer's next plan
 	self.record.SetBodyHold(self.holds)
 	if err := self.dropOverflow(ctx, vaultId, state); err != nil {
@@ -426,10 +499,27 @@ func (self *SessionCaps) heldRunId(vaultId Id, body *recordHeldBody) Id {
 	if len(body.RunId) == len(Id{}) {
 		return recordIdOf(body.RunId)
 	}
+	// The writer has already dropped this sequence. Attribute it to
+	// the first verified header in read order, including a partial
+	// sync's headers. The signed IDs survive erasure and retirement.
+	// No decision here depends on a payload or archive publication.
 	sidecarId := self.record.writer.sidecarId
-	for _, entry := range self.record.reader.Entries(vaultId) {
+	reader := self.record.reader
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	log := reader.logs[vaultId]
+	if log == nil {
+		return Id{}
+	}
+	compact := 0
+	for _, entry := range log.ordered {
 		header := entry.Header.Header
-		if recordIdOf(header.GetWriterSidecarId()) == sidecarId && header.GetSeq() == body.Seq {
+		seq := header.GetSeq()
+		if notes := log.notes; notes != nil && entry.Header == notes.header {
+			seq = notes.seqs[compact]
+			compact++
+		}
+		if recordIdOf(header.GetWriterSidecarId()) == sidecarId && seq == body.Seq {
 			return recordIdOf(header.GetRunId())
 		}
 	}

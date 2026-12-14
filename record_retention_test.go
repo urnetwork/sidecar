@@ -484,6 +484,54 @@ func TestRecordRetentionArchiveKeepsTheKey(t *testing.T) {
 	}
 }
 
+// A hold can read and change the reader. Its next candidate still comes from the same snapshot,
+// and changing the copy passed to it leaves the reader's own bytes and locations intact.
+func TestRecordRetentionHoldSnapshot(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device, _ := world.eraserDevice()
+	record := device.open()
+	retention := record.Retention()
+	testRetentionSet(t, record, &sidecar.RecordRetentionSetArgs{
+		LogId: world.vaultId, Class: sidecar.RecordClassCoordination, KeepDays: 30, Confirmed: true,
+	})
+	first := testRecordAppend(t, record, testRecordNote(nil, "first")).EntryId
+	second := testRecordAppend(t, record, testRecordNote(nil, "second")).EntryId
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(31 * testRetentionDay)
+	testRecordAppend(t, record, testRecordNote(nil, "fresh"))
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reader := record.Reader()
+	var seen []sidecar.Id
+	hold := func(entry *sidecar.RecordReadEntry) bool {
+		seen = append(seen, entry.EntryId)
+		if entry.State != sidecar.RecordEntryLive || len(entry.Body) == 0 || len(entry.Copies) == 0 {
+			t.Fatalf("hold saw a changed candidate %s", entry.EntryId)
+		}
+		if entry.EntryId == first {
+			reader.SetArchivedForTest(world.vaultId, []sidecar.Id{second})
+		}
+		clear(entry.Body)
+		entry.Copies[0].Path = ""
+		return true
+	}
+	pass, err := retention.Expire(t.Context(), &sidecar.RecordRetentionExpireArgs{LogId: world.vaultId, Hold: hold})
+	if err != nil || len(pass.Expired) != 0 || !slices.Equal(seen, []sidecar.Id{first, second}) {
+		t.Fatalf("expiry saw %v and returned %+v, %v", seen, pass, err)
+	}
+	for index, id := range seen {
+		entry, ok := reader.Entry(world.vaultId, id)
+		body := &protocol.CoordinationBody{}
+		if !ok || entry.State != sidecar.RecordEntryLive || len(entry.Copies) == 0 || entry.Copies[0].Path == "" ||
+			proto.Unmarshal(entry.Body, body) != nil || body.GetText() != []string{"first", "second"}[index] {
+			t.Fatalf("hold changed the reader's copy of %s", id)
+		}
+	}
+}
+
 // searchable_days as a query mask reads it: an entry past it is masked from search and stays readable by id, one
 // within it is not masked, 0 masks nothing, and class 7 is never masked.
 func TestRecordRetentionSearchableDaysMask(t *testing.T) {

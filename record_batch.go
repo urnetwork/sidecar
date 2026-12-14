@@ -52,6 +52,32 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The queue names the plan, never the entry bodies. Only a remote Community binding assigns a queue id.
+type recordPlanOrder struct {
+	QueueId  Id                 `json:"queue_id"`
+	Source   recordReceiptStore `json:"source"`
+	Existing *Id                `json:"existing,omitempty"`
+}
+
+// The writer pump alone offers batches for deferred delivery. Direct deposits, including required read receipts,
+// and approval notice writes still need an immediate answer from the holder.
+type recordQueueBinding interface {
+	bindRecordQueue(*recordWriter)
+	newRecordOrder(context.Context) (context.Context, *recordPlanOrder, error)
+	bindRecordOrder(context.Context, *recordPushPlan) (context.Context, error)
+	confirmRecordAnswer(*recordWriter, *recordPushPlan) error
+	dispatchRecord(context.Context, *recordWriter, *recordPushPlan) error
+}
+
+// Only installed on a private writer before its first bind. These
+// operations never invoke an observer, take a writer lock or wait for
+// admitted work. The existing ordinary writer has no admission owner.
+type recordQueueAdmission interface {
+	observeBinding(RecordStreams)
+	enter(RecordStreams) bool
+	leave()
+}
+
 // One log's entries on their way to evs. Fields are the writer's stateLock's.
 type recordLogQueue struct {
 	logId Id
@@ -386,6 +412,12 @@ func (self *recordWriter) Flush(ctx context.Context) error {
 func (self *recordWriter) pump(ctx context.Context, force bool) error {
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
+	if owner := self.privateQueue; owner != nil {
+		if !owner.enter(self.boundStreams()) {
+			return ErrRecordStreamsUnavailable
+		}
+		defer owner.leave()
+	}
 	if err := self.load(); err != nil {
 		return err
 	}
@@ -454,15 +486,34 @@ func (self *recordWriter) pumpLog(ctx context.Context, logId Id, force bool) (bo
 		}
 		plan = built
 	}
-	commit, err := self.send(ctx, plan)
-	if err != nil {
-		self.refused(plan, err)
-		return false, err
-	}
-	if err := self.committed(plan, commit); err != nil {
+	if binding, ok := self.boundStreams().(recordQueueBinding); ok {
+		if err := binding.dispatchRecord(ctx, self, plan); err != nil {
+			return false, err
+		}
+	} else if plan.Order != nil {
+		self.backoff(logId)
+		return false, ErrRecordStreamsUnavailable
+	} else if err := self.sendDirect(ctx, plan); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// Hosted, local and test bindings use the writer's ordinary refusal and commit paths.
+func (self *recordWriter) sendDirect(ctx context.Context, plan *recordPushPlan) error {
+	commit, err := self.send(ctx, plan)
+	if err != nil {
+		self.refused(plan, err)
+		return err
+	}
+	return self.committed(plan, commit)
+}
+
+// The writer's pump serializes changes to an installed plan.
+func (self *recordWriter) currentPlan(logId Id) *recordPushPlan {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.queueWithLock(logId).plan
 }
 
 // Reconciles the verified stream head and resends all already signed work before enabling fresh signatures. The
@@ -475,7 +526,18 @@ func (self *recordWriter) adopt(ctx context.Context, logId Id) error {
 	}() {
 		return nil
 	}
-	read, err := self.chain.readWriterStream(ctx, self.boundStreams(), logId, self.identityPublicKey)
+	streams := self.boundStreams()
+	plan := self.currentPlan(logId)
+	if binding, ok := streams.(recordQueueBinding); ok {
+		var err error
+		ctx, err = binding.bindRecordOrder(ctx, plan)
+		if err != nil {
+			return err
+		}
+	} else if plan != nil && plan.Order != nil {
+		return ErrRecordStreamsUnavailable
+	}
+	read, err := self.chain.readWriterStream(ctx, streams, logId, self.identityPublicKey)
 	raised := false
 	if err == nil && read.head != nil {
 		raised, err = func() (bool, error) {

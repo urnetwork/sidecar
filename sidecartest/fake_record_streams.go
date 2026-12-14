@@ -28,7 +28,13 @@
 //   - RemoveStreamEntries takes entry files out of a stream as a committed BASE does (§11.8), leaving its versions;
 //   - a push's body files (DESIGN-COMPUTE §24.5's s/<n>) are created as its entry files are, creates only, and a read
 //     lists each version's by path alone, their bytes coming only from ReadBody, so a reader that never calls it
-//     never holds a body; BodyReadCount counts what ReadBody gave.
+//     never holds a body; BodyReadCount counts what ReadBody gave;
+//   - a vault merge's refs (sidecar.RecordMergeStreams; D-RECORD-16): a merge ref, ur/<sidecar_id>/merge/
+//     <migration_id>, takes deposits from its own sidecar alone at rw, as a deposit ref takes them at deposit, and a
+//     CONSUME at rw; a merge stream takes pushes from its own sidecar alone at rw, as a stream does, until its close,
+//     REF_MODE after; the close, at admin, takes a Signed EvsMoved of the stream's head, its repo, ref id, v, C_v and
+//     migration the stream's and its signer the closing sidecar, INVALID otherwise, its signature left to readers as
+//     every statement's is; the same EvsMoved again answers as the first did, another PATH_CONFLICT.
 //
 // It holds no format code: entries, slot rows, batches and notes are the caller's bytes, kept and returned as they
 // came, and nothing is sealed, tokenized or verified. A deposit's slot holds one key at index 0 with no bytes, which an
@@ -52,6 +58,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -123,6 +131,21 @@ type fakeRecordRepo struct {
 	sequence     uint64
 	restartedAt  uint64
 	refSequences map[FakeRecordRef]uint64
+	// a vault merge's merge refs and merge streams, by their sidecar and migration
+	mergeRefs    map[fakeRecordMergeKey]*fakeRecordDepositRef
+	mergeStreams map[fakeRecordMergeKey]*fakeRecordMergeStream
+}
+
+// One merge ref's depositor or merge stream's ingester, and its migration.
+type fakeRecordMergeKey struct {
+	sidecarId   sidecar.Id
+	migrationId sidecar.Id
+}
+
+// A merge stream: a stream, and the Signed EvsMoved that closed it, nil while it is open.
+type fakeRecordMergeStream struct {
+	stream *fakeRecordStream
+	moved  []byte
 }
 
 // The value a repo's push sequence starts at, as a master's clock in µs × 1,000 would be (§11.10's sequence row): a
@@ -145,6 +168,9 @@ const (
 	FakeRecordRefDeposit
 	FakeRecordRefErasure
 	FakeRecordRefNamed
+	// a merge ref and a merge stream, each by its sidecar and, in Name, its migration's id
+	FakeRecordRefMergeDeposit
+	FakeRecordRefMergeStream
 )
 
 // A repo's push sequence as GET .../refs reads it.
@@ -178,6 +204,12 @@ type fakeRecordStream struct {
 // K_ref, which this fake holds no key for; a frontier only needs it stable and distinct.
 func FakeRecordStreamRefId(repoId sidecar.Id, writerSidecarId sidecar.Id) sidecar.Id {
 	digest := fakeRecordStatement([]byte("stream ref"), repoId[:], writerSidecarId[:])
+	return sidecar.Id(digest[:16])
+}
+
+// A merge stream's ref id here, as FakeRecordStreamRefId's: a digest of the repo, the ingester and the migration.
+func FakeRecordMergeRefId(repoId sidecar.Id, ingesterSidecarId sidecar.Id, migrationId sidecar.Id) sidecar.Id {
+	digest := fakeRecordStatement([]byte("merge stream ref"), repoId[:], ingesterSidecarId[:], migrationId[:])
 	return sidecar.Id(digest[:16])
 }
 
@@ -243,6 +275,8 @@ func (self *FakeRecordStreams) NewRepo(ctx context.Context) (sidecar.Id, error) 
 		sequence:      fakeRecordSequenceStart,
 		restartedAt:   fakeRecordSequenceStart,
 		refSequences:  map[FakeRecordRef]uint64{},
+		mergeRefs:     map[fakeRecordMergeKey]*fakeRecordDepositRef{},
+		mergeStreams:  map[fakeRecordMergeKey]*fakeRecordMergeStream{},
 	}
 	return repoId, nil
 }
@@ -354,6 +388,8 @@ func (self *FakeRecordStreams) LoseSite(repoId sidecar.Id) {
 	}
 	repo.streams = map[sidecar.Id]*fakeRecordStream{}
 	repo.deposits = map[sidecar.Id]*fakeRecordDepositRef{}
+	repo.mergeRefs = map[fakeRecordMergeKey]*fakeRecordDepositRef{}
+	repo.mergeStreams = map[fakeRecordMergeKey]*fakeRecordMergeStream{}
 	repo.slots = map[sidecar.Id]map[uint32][]byte{}
 	repo.erasures = nil
 	repo.outcomes = map[sidecar.Id]*fakeRecordOutcome{}
@@ -514,30 +550,9 @@ func (self *fakeRecordStreamsClient) read(step string, repoId sidecar.Id, read f
 }
 
 func (self *fakeRecordStreamsClient) Append(ctx context.Context, repoId sidecar.Id, push *sidecar.RecordStreamPush) (*sidecar.RecordStreamCommit, error) {
-	// each entry's and body's bytes, read from its blob as a binding reads it to seal it
-	entryBytes := [][]byte{}
-	bodyBytes := [][]byte{}
-	if push != nil {
-		for _, entry := range push.Entries {
-			if entry == nil || entry.Entry == nil {
-				return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-			}
-			content, err := sidecar.RecordStreamBytes(entry.Entry)
-			if err != nil {
-				return nil, err
-			}
-			entryBytes = append(entryBytes, content)
-		}
-		for _, body := range push.Bodies {
-			if body == nil || body.Body == nil {
-				return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-			}
-			content, err := sidecar.RecordStreamBytes(body.Body)
-			if err != nil {
-				return nil, err
-			}
-			bodyBytes = append(bodyBytes, content)
-		}
+	entryBytes, bodyBytes, err := fakeRecordPushBytes(push)
+	if err != nil {
+		return nil, err
 	}
 	return self.mutate("append", repoId, func() (*sidecar.RecordStreamCommit, error) {
 		repo, ok := self.world.repos[repoId]
@@ -547,98 +562,156 @@ func (self *fakeRecordStreamsClient) Append(ctx context.Context, repoId sidecar.
 		if push == nil {
 			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
-		parts := [][]byte{[]byte("append"), push.WriterSidecarId[:], push.SlotId[:], fakeRecordPinBytes(push.AuthPin)}
-		for _, row := range push.SlotRows {
-			parts = append(parts, binary.BigEndian.AppendUint32(nil, row.KeyIndex), row.Row)
+		return self.appendWithLock(repo, push, entryBytes, bodyBytes, &fakeRecordAppendTarget{
+			tag:    [][]byte{[]byte("append")},
+			stream: repo.streams[self.sidecarId],
+			refId:  FakeRecordStreamRefId(repoId, self.sidecarId),
+			repoId: repoId,
+			keep:   func(stream *fakeRecordStream) { repo.streams[self.sidecarId] = stream },
+			ref:    FakeRecordRef{Kind: FakeRecordRefStream, SidecarId: self.sidecarId},
+		})
+	})
+}
+
+// Each entry's and body's bytes of a push, read from its blob as a binding reads it to seal it: nil for a nil push,
+// which its commit refuses.
+func fakeRecordPushBytes(push *sidecar.RecordStreamPush) ([][]byte, [][]byte, error) {
+	entryBytes := [][]byte{}
+	bodyBytes := [][]byte{}
+	if push == nil {
+		return entryBytes, bodyBytes, nil
+	}
+	for _, entry := range push.Entries {
+		if entry == nil || entry.Entry == nil {
+			return nil, nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
-		for i, entry := range push.Entries {
-			parts = append(parts, []byte(entry.Path), entryBytes[i])
+		content, err := sidecar.RecordStreamBytes(entry.Entry)
+		if err != nil {
+			return nil, nil, err
 		}
-		for i, body := range push.Bodies {
-			parts = append(parts, []byte("body"), []byte(body.Path), bodyBytes[i])
+		entryBytes = append(entryBytes, content)
+	}
+	for _, body := range push.Bodies {
+		if body == nil || body.Body == nil {
+			return nil, nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
-		statement := fakeRecordStatement(parts...)
-		if commit, err, ok := repo.retryAnswerWithLock(push.PushId, statement); ok {
-			return commit, err
+		content, err := sidecar.RecordStreamBytes(body.Body)
+		if err != nil {
+			return nil, nil, err
 		}
-		if !repo.scopes[self.sidecarId].Write {
-			return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
-		}
-		if push.WriterSidecarId != self.sidecarId {
-			return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE)
-		}
-		if repo.gateClosed {
-			return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)
-		}
-		if len(push.Entries) == 0 || self.world.settings.SlotRowCount < len(push.SlotRows) {
+		bodyBytes = append(bodyBytes, content)
+	}
+	return entryBytes, bodyBytes, nil
+}
+
+// The stream a push goes to: a writer's own, or a merge stream.
+type fakeRecordAppendTarget struct {
+	// the statement digest's first parts, which tell the stream's pushes from another kind's
+	tag [][]byte
+	// the stream, nil before its first push; and a merge stream's close, which ends its pushes
+	stream *fakeRecordStream
+	closed bool
+	// the stream's ref id and repo, for a new one's chain
+	refId  sidecar.Id
+	repoId sidecar.Id
+	// makes a new stream the repo's
+	keep func(stream *fakeRecordStream)
+	// the ref the commit raises the push sequence for
+	ref FakeRecordRef
+}
+
+// Commits push to target with the world's lock held: see the file header's stream rows.
+func (self *fakeRecordStreamsClient) appendWithLock(repo *fakeRecordRepo, push *sidecar.RecordStreamPush, entryBytes [][]byte, bodyBytes [][]byte, target *fakeRecordAppendTarget) (*sidecar.RecordStreamCommit, error) {
+	parts := append(slices.Clone(target.tag), push.WriterSidecarId[:], push.SlotId[:], fakeRecordPinBytes(push.AuthPin))
+	for _, row := range push.SlotRows {
+		parts = append(parts, binary.BigEndian.AppendUint32(nil, row.KeyIndex), row.Row)
+	}
+	for i, entry := range push.Entries {
+		parts = append(parts, []byte(entry.Path), entryBytes[i])
+	}
+	for i, body := range push.Bodies {
+		parts = append(parts, []byte("body"), []byte(body.Path), bodyBytes[i])
+	}
+	statement := fakeRecordStatement(parts...)
+	if commit, err, ok := repo.retryAnswerWithLock(push.PushId, statement); ok {
+		return commit, err
+	}
+	if !repo.scopes[self.sidecarId].Write {
+		return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	}
+	if push.WriterSidecarId != self.sidecarId || target.closed {
+		return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE)
+	}
+	if repo.gateClosed {
+		return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)
+	}
+	if len(push.Entries) == 0 || self.world.settings.SlotRowCount < len(push.SlotRows) {
+		return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	}
+	for i, row := range push.SlotRows {
+		if 0 < i && row.KeyIndex <= push.SlotRows[i-1].KeyIndex {
 			return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
-		for i, row := range push.SlotRows {
-			if 0 < i && row.KeyIndex <= push.SlotRows[i-1].KeyIndex {
-				return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-			}
+	}
+	if _, held := repo.slots[push.SlotId]; held {
+		self.world.violateWithLock(fmt.Sprintf("push %s reuses slot %s another push holds", push.PushId, push.SlotId))
+		return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	}
+	stream := target.stream
+	if stream == nil {
+		stream = &fakeRecordStream{paths: map[string]bool{}, refId: target.refId, chain: sidecar.EvsChainStart(target.repoId, target.refId), versionPathBodies: map[uint64]map[string][]byte{}}
+	}
+	created := map[string]bool{}
+	createdPaths := []string{}
+	for _, entry := range push.Entries {
+		createdPaths = append(createdPaths, entry.Path)
+	}
+	for _, body := range push.Bodies {
+		createdPaths = append(createdPaths, body.Path)
+	}
+	for _, path := range createdPaths {
+		if path == "" || created[path] {
+			return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
-		if _, held := repo.slots[push.SlotId]; held {
-			self.world.violateWithLock(fmt.Sprintf("push %s reuses slot %s another push holds", push.PushId, push.SlotId))
-			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+		created[path] = true
+	}
+	for _, path := range createdPaths {
+		if stream.paths[path] {
+			// creates only (§11.8's refs table), as evs's 5c answers a write of a path that stands
+			return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
 		}
-		stream := repo.streams[self.sidecarId]
-		if stream == nil {
-			refId := FakeRecordStreamRefId(repoId, self.sidecarId)
-			stream = &fakeRecordStream{paths: map[string]bool{}, refId: refId, chain: sidecar.EvsChainStart(repoId, refId), versionPathBodies: map[uint64]map[string][]byte{}}
-		}
-		created := map[string]bool{}
-		createdPaths := []string{}
-		for _, entry := range push.Entries {
-			createdPaths = append(createdPaths, entry.Path)
-		}
-		for _, body := range push.Bodies {
-			createdPaths = append(createdPaths, body.Path)
-		}
-		for _, path := range createdPaths {
-			if path == "" || created[path] {
-				return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-			}
-			created[path] = true
-		}
-		for _, path := range createdPaths {
-			if stream.paths[path] {
-				// creates only (§11.8's refs table), as evs's 5c answers a write of a path that stands
-				return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
-			}
-		}
-		repo.streams[self.sidecarId] = stream
-		stream.version += 1
-		stream.chain = sidecar.EvsChainNext(stream.chain, push.PushId, statement)
-		commit := &sidecar.RecordStreamCommit{Version: stream.version, TimeMillis: self.world.clock.Now().UnixMilli()}
-		version := &sidecar.RecordStreamVersion{
-			Version:    commit.Version,
-			PushId:     push.PushId,
-			TimeMillis: commit.TimeMillis,
-			AuthPin:    fakeRecordClonePin(push.AuthPin),
-			SlotId:     push.SlotId,
-			Chain:      bytes.Clone(stream.chain[:]),
-		}
-		for i, entry := range push.Entries {
-			stream.paths[entry.Path] = true
-			version.Entries = append(version.Entries, &sidecar.RecordStreamEntry{Path: entry.Path, Entry: sidecar.BlobOf(entryBytes[i])})
-		}
-		pathBodies := map[string][]byte{}
-		for i, body := range push.Bodies {
-			stream.paths[body.Path] = true
-			version.Bodies = append(version.Bodies, &sidecar.RecordStreamBodyFile{Path: body.Path, PaddedByteCount: sidecar.EvsPadme(uint64(len(bodyBytes[i])))})
-			pathBodies[body.Path] = bodyBytes[i]
-		}
-		stream.versionPathBodies[version.Version] = pathBodies
-		stream.versions = append(stream.versions, version)
-		rows := map[uint32][]byte{}
-		for _, row := range push.SlotRows {
-			rows[row.KeyIndex] = bytes.Clone(row.Row)
-		}
-		repo.slots[push.SlotId] = rows
-		repo.raiseWithLock(FakeRecordRef{Kind: FakeRecordRefStream, SidecarId: self.sidecarId})
-		return repo.commitWithLock(push.PushId, statement, commit), nil
-	})
+	}
+	target.keep(stream)
+	stream.version += 1
+	stream.chain = sidecar.EvsChainNext(stream.chain, push.PushId, statement)
+	commit := &sidecar.RecordStreamCommit{Version: stream.version, TimeMillis: self.world.clock.Now().UnixMilli()}
+	version := &sidecar.RecordStreamVersion{
+		Version:    commit.Version,
+		PushId:     push.PushId,
+		TimeMillis: commit.TimeMillis,
+		AuthPin:    fakeRecordClonePin(push.AuthPin),
+		SlotId:     push.SlotId,
+		Chain:      bytes.Clone(stream.chain[:]),
+	}
+	for i, entry := range push.Entries {
+		stream.paths[entry.Path] = true
+		version.Entries = append(version.Entries, &sidecar.RecordStreamEntry{Path: entry.Path, Entry: sidecar.BlobOf(entryBytes[i])})
+	}
+	pathBodies := map[string][]byte{}
+	for i, body := range push.Bodies {
+		stream.paths[body.Path] = true
+		version.Bodies = append(version.Bodies, &sidecar.RecordStreamBodyFile{Path: body.Path, PaddedByteCount: sidecar.EvsPadme(uint64(len(bodyBytes[i])))})
+		pathBodies[body.Path] = bodyBytes[i]
+	}
+	stream.versionPathBodies[version.Version] = pathBodies
+	stream.versions = append(stream.versions, version)
+	rows := map[uint32][]byte{}
+	for _, row := range push.SlotRows {
+		rows[row.KeyIndex] = bytes.Clone(row.Row)
+	}
+	repo.slots[push.SlotId] = rows
+	repo.raiseWithLock(target.ref)
+	return repo.commitWithLock(push.PushId, statement, commit), nil
 }
 
 func (self *fakeRecordStreamsClient) Streams(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
@@ -665,39 +738,46 @@ func (self *fakeRecordStreamsClient) ReadStream(ctx context.Context, repoId side
 		if !scope.Read {
 			return fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 		}
-		stream := repo.streams[writerSidecarId]
-		if stream == nil {
-			return nil
-		}
-		for _, version := range stream.versions {
-			if version.Version <= afterVersion {
-				continue
-			}
-			copied := &sidecar.RecordStreamVersion{
-				Version:    version.Version,
-				PushId:     version.PushId,
-				TimeMillis: version.TimeMillis,
-				AuthPin:    fakeRecordClonePin(version.AuthPin),
-				SlotId:     version.SlotId,
-				Chain:      bytes.Clone(version.Chain),
-			}
-			for _, entry := range version.Entries {
-				// a blob of the reader's own, as a binding gives each read: its bytes are the held entry's, read again
-				content, err := sidecar.RecordStreamBytes(entry.Entry)
-				if err != nil {
-					return err
-				}
-				copied.Entries = append(copied.Entries, &sidecar.RecordStreamEntry{Path: entry.Path, Entry: sidecar.BlobOf(content)})
-			}
-			for _, body := range version.Bodies {
-				copied.Bodies = append(copied.Bodies, &sidecar.RecordStreamBodyFile{Path: body.Path, PaddedByteCount: body.PaddedByteCount})
-			}
-			versions = append(versions, copied)
-		}
-		return nil
+		read, err := repo.streams[writerSidecarId].versionsAfterWithLock(afterVersion)
+		versions = read
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return versions, nil
+}
+
+// The stream's versions after afterVersion, each a copy, none for a nil stream.
+func (self *fakeRecordStream) versionsAfterWithLock(afterVersion uint64) ([]*sidecar.RecordStreamVersion, error) {
+	versions := []*sidecar.RecordStreamVersion{}
+	if self == nil {
+		return versions, nil
+	}
+	for _, version := range self.versions {
+		if version.Version <= afterVersion {
+			continue
+		}
+		copied := &sidecar.RecordStreamVersion{
+			Version:    version.Version,
+			PushId:     version.PushId,
+			TimeMillis: version.TimeMillis,
+			AuthPin:    fakeRecordClonePin(version.AuthPin),
+			SlotId:     version.SlotId,
+			Chain:      bytes.Clone(version.Chain),
+		}
+		for _, entry := range version.Entries {
+			// a blob of the reader's own, as a binding gives each read: its bytes are the held entry's, read again
+			content, err := sidecar.RecordStreamBytes(entry.Entry)
+			if err != nil {
+				return nil, err
+			}
+			copied.Entries = append(copied.Entries, &sidecar.RecordStreamEntry{Path: entry.Path, Entry: sidecar.BlobOf(content)})
+		}
+		for _, body := range version.Bodies {
+			copied.Bodies = append(copied.Bodies, &sidecar.RecordStreamBodyFile{Path: body.Path, PaddedByteCount: body.PaddedByteCount})
+		}
+		versions = append(versions, copied)
 	}
 	return versions, nil
 }
@@ -921,37 +1001,42 @@ func (self *fakeRecordStreamsClient) Consume(ctx context.Context, repoId sidecar
 		if commit, err, ok := repo.retryAnswerWithLock(consume.PushId, statement); ok {
 			return commit, err
 		}
-		if !repo.scopes[self.sidecarId].Write {
-			return nil, repo.refuseWithLock(consume.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
-		}
-		if len(consume.DepositIds) == 0 {
-			return nil, repo.refuseWithLock(consume.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-		}
-		ref := repo.deposits[consume.DepositorSidecarId]
-		if ref == nil {
-			return nil, repo.refuseWithLock(consume.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
-		}
-		standing := slices.ContainsFunc(ref.deposits, func(deposit *sidecar.RecordStreamDepositVersion) bool {
-			return slices.Contains(consume.DepositIds, deposit.DepositId)
-		})
-		if !standing {
-			return nil, repo.refuseWithLock(consume.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
-		}
-		ref.deposits = slices.DeleteFunc(ref.deposits, func(deposit *sidecar.RecordStreamDepositVersion) bool {
-			consumed := slices.Contains(consume.DepositIds, deposit.DepositId)
-			if consumed {
-				// evs deletes a consumed deposit's slot (§11.12)
-				delete(repo.slots, deposit.SlotId)
-			}
-			return consumed
-		})
-		// evs's rule: the higher of the head's mark and the CONSUME's, never past the version consumed at
-		ref.consumedThrough = max(ref.consumedThrough, min(consume.ConsumedThrough, ref.version))
-		ref.version += 1
-		commit := &sidecar.RecordStreamCommit{Version: ref.version, TimeMillis: self.world.clock.Now().UnixMilli()}
-		repo.raiseWithLock(FakeRecordRef{Kind: FakeRecordRefDeposit, SidecarId: consume.DepositorSidecarId})
-		return repo.commitWithLock(consume.PushId, statement, commit), nil
+		return self.consumeWithLock(repo, repo.deposits[consume.DepositorSidecarId], consume, statement, FakeRecordRef{Kind: FakeRecordRefDeposit, SidecarId: consume.DepositorSidecarId})
 	})
+}
+
+// Commits a CONSUME of ref's deposits, nil for a ref never deposited to, with the world's lock held: see the file
+// header's CONSUME row.
+func (self *fakeRecordStreamsClient) consumeWithLock(repo *fakeRecordRepo, ref *fakeRecordDepositRef, consume *sidecar.RecordStreamConsume, statement [sha256.Size]byte, raise FakeRecordRef) (*sidecar.RecordStreamCommit, error) {
+	if !repo.scopes[self.sidecarId].Write {
+		return nil, repo.refuseWithLock(consume.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	}
+	if len(consume.DepositIds) == 0 {
+		return nil, repo.refuseWithLock(consume.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	}
+	if ref == nil {
+		return nil, repo.refuseWithLock(consume.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+	}
+	standing := slices.ContainsFunc(ref.deposits, func(deposit *sidecar.RecordStreamDepositVersion) bool {
+		return slices.Contains(consume.DepositIds, deposit.DepositId)
+	})
+	if !standing {
+		return nil, repo.refuseWithLock(consume.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+	}
+	ref.deposits = slices.DeleteFunc(ref.deposits, func(deposit *sidecar.RecordStreamDepositVersion) bool {
+		consumed := slices.Contains(consume.DepositIds, deposit.DepositId)
+		if consumed {
+			// evs deletes a consumed deposit's slot (§11.12)
+			delete(repo.slots, deposit.SlotId)
+		}
+		return consumed
+	})
+	// evs's rule: the higher of the head's mark and the CONSUME's, never past the version consumed at
+	ref.consumedThrough = max(ref.consumedThrough, min(consume.ConsumedThrough, ref.version))
+	ref.version += 1
+	commit := &sidecar.RecordStreamCommit{Version: ref.version, TimeMillis: self.world.clock.Now().UnixMilli()}
+	repo.raiseWithLock(raise)
+	return repo.commitWithLock(consume.PushId, statement, commit), nil
 }
 
 func (self *fakeRecordStreamsClient) Erase(ctx context.Context, repoId sidecar.Id, erase *sidecar.RecordStreamErase) (*sidecar.RecordStreamCommit, error) {
@@ -1101,4 +1186,269 @@ func (self *fakeRecordStreamsClient) Subscribe(repoId sidecar.Id, callback func(
 		defer self.world.stateLock.Unlock()
 		delete(self.world.subscribers[repoId], subscriberId)
 	}
+}
+
+// Commits deposit to this sidecar's merge ref of migrationId: see the file header's merge row.
+func (self *fakeRecordStreamsClient) MergeDeposit(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, deposit *sidecar.RecordStreamDeposit) (*sidecar.RecordStreamCommit, error) {
+	return self.mutate("merge_deposit", repoId, func() (*sidecar.RecordStreamCommit, error) {
+		repo, ok := self.world.repos[repoId]
+		if !ok {
+			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		}
+		if deposit == nil || deposit.Batch == nil {
+			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		}
+		// an in-memory evs holds what it is given: the batch lent for this call, copied whole
+		batch, err := sidecar.RecordStreamBytes(deposit.Batch)
+		if err != nil {
+			return nil, err
+		}
+		statement := fakeRecordStatement(
+			[]byte("merge deposit"), migrationId[:], deposit.DepositorSidecarId[:], deposit.DepositId[:], batch,
+			fakeRecordPinBytes(deposit.AuthPin),
+		)
+		if commit, err, ok := repo.retryAnswerWithLock(deposit.PushId, statement); ok {
+			return commit, err
+		}
+		if !repo.scopes[self.sidecarId].Write {
+			return nil, repo.refuseWithLock(deposit.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		}
+		if deposit.DepositorSidecarId != self.sidecarId {
+			return nil, repo.refuseWithLock(deposit.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE)
+		}
+		if repo.gateClosed {
+			return nil, repo.refuseWithLock(deposit.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)
+		}
+		if len(batch) == 0 {
+			return nil, repo.refuseWithLock(deposit.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		}
+		key := fakeRecordMergeKey{sidecarId: self.sidecarId, migrationId: migrationId}
+		ref := repo.mergeRefs[key]
+		if ref == nil {
+			ref = &fakeRecordDepositRef{depositIds: map[sidecar.Id]bool{}}
+			repo.mergeRefs[key] = ref
+		}
+		if ref.depositIds[deposit.DepositId] {
+			// creates only, as a deposit ref's
+			return nil, repo.refuseWithLock(deposit.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+		}
+		ref.depositIds[deposit.DepositId] = true
+		ref.version += 1
+		commit := &sidecar.RecordStreamCommit{Version: ref.version, TimeMillis: self.world.clock.Now().UnixMilli(), ConsumedThrough: ref.consumedThrough}
+		// the deposit's one key, at index 0 of a slot of its own, as a deposit's
+		slotId := sidecar.NewEvsSlotId()
+		repo.slots[slotId] = map[uint32][]byte{0: nil}
+		ref.deposits = append(ref.deposits, &sidecar.RecordStreamDepositVersion{
+			Version:    commit.Version,
+			PushId:     deposit.PushId,
+			TimeMillis: commit.TimeMillis,
+			AuthPin:    fakeRecordClonePin(deposit.AuthPin),
+			DepositId:  deposit.DepositId,
+			Batch:      sidecar.BlobOf(batch),
+			SlotId:     slotId,
+		})
+		repo.raiseWithLock(FakeRecordRef{Kind: FakeRecordRefMergeDeposit, SidecarId: self.sidecarId, Name: migrationId.String()})
+		return repo.commitWithLock(deposit.PushId, statement, commit), nil
+	})
+}
+
+// The repo's merge refs, by depositor and migration.
+func (self *fakeRecordStreamsClient) MergeRefs(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordMergeHead, error) {
+	heads := []*sidecar.RecordMergeHead{}
+	err := self.read("merge_refs", repoId, func(repo *fakeRecordRepo, scope RecordStreamsScope) error {
+		if !scope.Read && !scope.Write {
+			return fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		}
+		for key, ref := range repo.mergeRefs {
+			heads = append(heads, &sidecar.RecordMergeHead{SidecarId: key.sidecarId, MigrationId: key.migrationId, Version: ref.version})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	fakeRecordSortMergeHeads(heads)
+	return heads, nil
+}
+
+// Each standing deposit of the merge ref given to visit in version order, as ReadDeposits gives a deposit ref's.
+func (self *fakeRecordStreamsClient) ReadMergeDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id, migrationId sidecar.Id, visit func(deposit *sidecar.RecordStreamDepositVersion) error) error {
+	deposits := []*sidecar.RecordStreamDepositVersion{}
+	err := self.read("read_merge_deposits", repoId, func(repo *fakeRecordRepo, scope RecordStreamsScope) error {
+		if !scope.Read && !scope.Write {
+			return fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		}
+		ref := repo.mergeRefs[fakeRecordMergeKey{sidecarId: depositorSidecarId, migrationId: migrationId}]
+		if ref == nil {
+			return nil
+		}
+		for _, deposit := range ref.deposits {
+			copied := *deposit
+			copied.AuthPin = fakeRecordClonePin(deposit.AuthPin)
+			deposits = append(deposits, &copied)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, deposit := range deposits {
+		if err := visit(deposit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Commits a CONSUME on the depositor's merge ref of migrationId, as Consume does on a deposit ref.
+func (self *fakeRecordStreamsClient) ConsumeMerge(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, consume *sidecar.RecordStreamConsume) (*sidecar.RecordStreamCommit, error) {
+	return self.mutate("consume_merge", repoId, func() (*sidecar.RecordStreamCommit, error) {
+		repo, ok := self.world.repos[repoId]
+		if !ok {
+			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		}
+		if consume == nil {
+			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		}
+		parts := [][]byte{[]byte("consume merge"), migrationId[:], consume.DepositorSidecarId[:]}
+		for _, depositId := range consume.DepositIds {
+			parts = append(parts, depositId[:])
+		}
+		parts = append(parts, binary.BigEndian.AppendUint64(nil, consume.ConsumedThrough))
+		statement := fakeRecordStatement(parts...)
+		if commit, err, ok := repo.retryAnswerWithLock(consume.PushId, statement); ok {
+			return commit, err
+		}
+		ref := repo.mergeRefs[fakeRecordMergeKey{sidecarId: consume.DepositorSidecarId, migrationId: migrationId}]
+		raise := FakeRecordRef{Kind: FakeRecordRefMergeDeposit, SidecarId: consume.DepositorSidecarId, Name: migrationId.String()}
+		return self.consumeWithLock(repo, ref, consume, statement, raise)
+	})
+}
+
+// Commits push to this sidecar's merge stream of migrationId: see the file header's merge row.
+func (self *fakeRecordStreamsClient) AppendMerged(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, push *sidecar.RecordStreamPush) (*sidecar.RecordStreamCommit, error) {
+	entryBytes, bodyBytes, err := fakeRecordPushBytes(push)
+	if err != nil {
+		return nil, err
+	}
+	return self.mutate("append_merged", repoId, func() (*sidecar.RecordStreamCommit, error) {
+		repo, ok := self.world.repos[repoId]
+		if !ok {
+			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		}
+		if push == nil {
+			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		}
+		key := fakeRecordMergeKey{sidecarId: self.sidecarId, migrationId: migrationId}
+		merged := repo.mergeStreams[key]
+		target := &fakeRecordAppendTarget{
+			tag:    [][]byte{[]byte("append merged"), migrationId[:]},
+			refId:  FakeRecordMergeRefId(repoId, self.sidecarId, migrationId),
+			repoId: repoId,
+			keep: func(stream *fakeRecordStream) {
+				if merged == nil {
+					merged = &fakeRecordMergeStream{}
+					repo.mergeStreams[key] = merged
+				}
+				merged.stream = stream
+			},
+			ref: FakeRecordRef{Kind: FakeRecordRefMergeStream, SidecarId: self.sidecarId, Name: migrationId.String()},
+		}
+		if merged != nil {
+			target.stream = merged.stream
+			target.closed = merged.moved != nil
+		}
+		return self.appendWithLock(repo, push, entryBytes, bodyBytes, target)
+	})
+}
+
+// Closes this sidecar's merge stream of migrationId with moved: see the file header's merge row.
+func (self *fakeRecordStreamsClient) CloseMerged(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, moved []byte) error {
+	_, err := self.mutate("close_merged", repoId, func() (*sidecar.RecordStreamCommit, error) {
+		repo, ok := self.world.repos[repoId]
+		if !ok {
+			return nil, fakeRecordRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		}
+		if !repo.scopes[self.sidecarId].Admin {
+			return nil, fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		}
+		merged := repo.mergeStreams[fakeRecordMergeKey{sidecarId: self.sidecarId, migrationId: migrationId}]
+		if merged == nil || merged.stream == nil || merged.stream.version == 0 {
+			// a stream with no history has nothing to vouch for
+			return nil, fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		}
+		if merged.moved != nil {
+			if bytes.Equal(merged.moved, moved) {
+				return nil, nil
+			}
+			return nil, fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+		}
+		stream := merged.stream
+		signed := &bridge.Signed{}
+		body := &protocol.EvsMoved{}
+		if proto.Unmarshal(moved, signed) != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_EVS_MOVED) ||
+			!bytes.Equal(signed.GetSignerId(), self.sidecarId[:]) || proto.Unmarshal(signed.GetBody(), body) != nil ||
+			!bytes.Equal(body.GetRepoId(), repoId[:]) || !bytes.Equal(body.GetRefId(), stream.refId[:]) ||
+			body.GetVersion() != stream.version || !bytes.Equal(body.GetChain(), stream.chain[:]) ||
+			!bytes.Equal(body.GetMigrationId(), migrationId[:]) {
+			return nil, fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		}
+		merged.moved = bytes.Clone(moved)
+		repo.raiseWithLock(FakeRecordRef{Kind: FakeRecordRefMergeStream, SidecarId: self.sidecarId, Name: migrationId.String()})
+		return nil, nil
+	})
+	return err
+}
+
+// The repo's merge streams, each with its EvsMoved once closed.
+func (self *fakeRecordStreamsClient) MergedStreams(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordMergeHead, error) {
+	heads := []*sidecar.RecordMergeHead{}
+	err := self.read("merged_streams", repoId, func(repo *fakeRecordRepo, scope RecordStreamsScope) error {
+		if !scope.Read {
+			return fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		}
+		for key, merged := range repo.mergeStreams {
+			heads = append(heads, &sidecar.RecordMergeHead{
+				SidecarId: key.sidecarId, MigrationId: key.migrationId, Version: merged.stream.version,
+				Chain: bytes.Clone(merged.stream.chain[:]), RefId: merged.stream.refId, Moved: bytes.Clone(merged.moved),
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	fakeRecordSortMergeHeads(heads)
+	return heads, nil
+}
+
+// A merge stream's versions after afterVersion, as ReadStream gives a stream's.
+func (self *fakeRecordStreamsClient) ReadMerged(ctx context.Context, repoId sidecar.Id, ingesterSidecarId sidecar.Id, migrationId sidecar.Id, afterVersion uint64) ([]*sidecar.RecordStreamVersion, error) {
+	versions := []*sidecar.RecordStreamVersion{}
+	err := self.read("read_merged", repoId, func(repo *fakeRecordRepo, scope RecordStreamsScope) error {
+		if !scope.Read {
+			return fakeRecordReadRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		}
+		merged := repo.mergeStreams[fakeRecordMergeKey{sidecarId: ingesterSidecarId, migrationId: migrationId}]
+		if merged == nil {
+			return nil
+		}
+		read, err := merged.stream.versionsAfterWithLock(afterVersion)
+		versions = read
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return versions, nil
+}
+
+// Merge heads in sidecar then migration order.
+func fakeRecordSortMergeHeads(heads []*sidecar.RecordMergeHead) {
+	slices.SortFunc(heads, func(a, b *sidecar.RecordMergeHead) int {
+		if order := bytes.Compare(a.SidecarId[:], b.SidecarId[:]); order != 0 {
+			return order
+		}
+		return bytes.Compare(a.MigrationId[:], b.MigrationId[:])
+	})
 }

@@ -36,6 +36,32 @@
 // Step 6 knows an erasure by what this device's reader holds: erasure entries, an ERASE's note, which names its
 // entries (record_erase.go), the keys ERASEs took, and an erasure this device runs, from its start.
 //
+// A vault merge's ingest (§11.12's vault row, RECORD.md section 4.1, D-RECORD-16; record_merge.go drives it) reads only
+// its own merge ref, ur/<sidecar_id>/merge/<migration_id>, which RecordMergeStreams holds apart from the deposit refs
+// a pass above reads, and files what passes in a merge stream of its own, which the merge's EvsMoved closes. Only
+// there do steps 2 and 3 change:
+//
+//	2 signer  as above, but the writer need not be the depositor, since the merge's driver deposits every writer's
+//	          entries, and log_id may name the merge's source vault as well as this log; the identity key is the
+//	          state's now, where no pin is judged
+//	3 right   no pin judged and no right asked: the entry's right was judged in the source's log, where its pins
+//	          lie (D-EVS-82); a writer this state holds a compromise revocation of is refused, as a reader refuses it
+//	4 body    a keyed entry's as above; a keyless one, a header alone that the source erased, carries no body and
+//	          stays erased
+//	5 class   none: a program entry and a receipt were judged in the source, where they were written
+//	6 erased  an entry an erasure here names goes keyless, its header alone, so its writer's chain stays whole and
+//	          its body never comes back
+//	8 write   each deposit's entries in pushes of the merge stream's own (RecordMergeStreams.AppendMerged), from the
+//	          stream's next e/<n>, the keyed ones' rows in each push's slot, unless the stream or the log holds the
+//	          leaf already, a push cut where §16.8's order within a push (RecordCompareInPush) would put an entry
+//	          before the one the merge deposited ahead of it, so readers take them in the merge's time order; then one
+//	          CONSUME of the deposits settled. A pass reads the stream first, so a kill between a push and its CONSUME
+//	          only consumes on the next
+//
+// An entry filed apart is refused on a merge ref, as a merge stream holds no body file: the merge joins a body apart
+// inline before it deposits. A source log_id anywhere else, a deposit ref or a stream, is refused at step 2 as any
+// other log's, with bad_entry.
+//
 // Safe for concurrent use: one pass at a time.
 
 package sidecar
@@ -43,12 +69,17 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -57,11 +88,19 @@ import (
 // This sidecar may not ingest the log: it has no rw there as a consented device (§11.12).
 var ErrRecordNotIngester = errors.New("record log not ingested by this sidecar")
 
+// Ingestion uses the same reader's verified presence and erasure metadata.
+// It needs no access to payloads or full entry snapshots.
+type recordIngestReader interface {
+	Sync(ctx context.Context, logId Id) error
+	Erased(logId Id, entryId Id) bool
+	HoldsIn(logId Id, streamId Id, leaf [sha256.Size]byte) bool
+}
+
 // A log's ingester on this device, over the record's writer and reader.
 type RecordIngester struct {
 	sidecarId Id
 	writer    *recordWriter
-	reader    *RecordReader
+	reader    recordIngestReader
 	alarm     func(alarm *RecordAlarm)
 	settings  *SidecarRecordSettings
 	log       Logger
@@ -70,7 +109,7 @@ type RecordIngester struct {
 }
 
 // An ingester writing through writer and judging copies by reader, which share their bindings.
-func newRecordIngester(writer *recordWriter, reader *RecordReader) *RecordIngester {
+func newRecordIngester(writer *recordWriter, reader recordIngestReader) *RecordIngester {
 	return &RecordIngester{
 		sidecarId: writer.sidecarId,
 		writer:    writer,
@@ -179,24 +218,35 @@ func (self *RecordIngester) ingestDeposit(auth RecordAuthView, logId Id, deposit
 	return done
 }
 
-// Steps 2 to 8 for one deposited entry: true once it is written or refused.
-func (self *RecordIngester) ingestEntry(auth RecordAuthView, pinView RecordAuthView, logId Id, depositorId Id, deposit *RecordStreamDepositVersion, entry *RecordDepositedEntry) bool {
+// What steps 2 to 5 made of one deposited entry.
+type recordDepositVerdict int
+
+const (
+	// It passed: step 6's erasure and step 8's write follow.
+	recordDepositPassed recordDepositVerdict = iota
+	// Consumed unrecorded, with its alarm.
+	recordDepositRefused
+	// A read failed, which judges nothing of it: kept for a later pass.
+	recordDepositKept
+)
+
+// Steps 2 to 5 for one entry of depositorId's deposit, its right at the deposit's own pin (pinView) and its
+// compromise and ended right in the state now (auth): the entry's header, and what the steps made of it, with the
+// alarm a refusal raises. The header is nil where the entry's Signed does not parse.
+func recordJudgeDeposited(auth RecordAuthView, pinView RecordAuthView, logId Id, depositorId Id, deposit *RecordStreamDepositVersion, entry *RecordDepositedEntry, settings *SidecarRecordSettings) (*StoredRecordHeader, recordDepositVerdict, SidecarRecordAlarm) {
 	header, signed, err := recordSignedHeader(entry.Signed)
 	if err != nil {
-		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
-		return true
+		return nil, recordDepositRefused, SidecarRecordAlarmBadEntry
 	}
 	writerId := recordIdOf(header.Header.GetWriterSidecarId())
 	// 2 signer
 	if writerId != depositorId || !bytes.Equal(signed.GetSignerId(), writerId[:]) || !bytes.Equal(header.Header.GetLogId(), logId[:]) ||
 		signed.GetType() != uint32(bridge.SignedType_SIGNED_RECORD_HEADER) {
-		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
-		return true
+		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
 	}
 	key := pinView.IdentityKey(writerId)
 	if len(key) == 0 || bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key) != nil {
-		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
-		return true
+		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
 	}
 	// 3 right, at the deposit's own pin
 	pinVersion := deposit.AuthPin.GetVersion()
@@ -205,26 +255,36 @@ func (self *RecordIngester) ingestEntry(auth RecordAuthView, pinView RecordAuthV
 		rightHeld = false
 	}
 	if endMillis, ended := auth.RightEnded(logId, writerId, pinVersion); ended &&
-		time.Duration(deposit.TimeMillis-endMillis)*time.Millisecond > self.settings.TimeSkewTimeout {
+		time.Duration(deposit.TimeMillis-endMillis)*time.Millisecond > settings.TimeSkewTimeout {
 		rightHeld = false
 	}
 	if !rightHeld {
-		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
-		return true
+		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
 	}
 	// 4 body
 	if err := recordOpenCheck(header, entry.SealedBody, entry.Key, entry.Salt); err != nil {
 		if !errors.Is(err, ErrRecordBodyInvalid) {
 			// the batch did not read, which judges nothing of it: kept for a later pass
-			return false
+			return header, recordDepositKept, ""
 		}
-		self.raise(SidecarRecordAlarmBadEntry, logId, depositorId)
-		return true
+		return header, recordDepositRefused, SidecarRecordAlarmBadEntry
 	}
 	// 5 class
 	if recordProgramKind(header.Kind()) || (pinView.ReceiptOnly(logId, writerId) &&
 		(header.Kind() != RecordKindRead || RecordSource(header.Header.GetSource()) != RecordSourceObserved)) {
-		self.raise(SidecarRecordAlarmDepositorKind, logId, depositorId)
+		return header, recordDepositRefused, SidecarRecordAlarmDepositorKind
+	}
+	return header, recordDepositPassed, ""
+}
+
+// Steps 2 to 8 for one deposited entry: true once it is written or refused.
+func (self *RecordIngester) ingestEntry(auth RecordAuthView, pinView RecordAuthView, logId Id, depositorId Id, deposit *RecordStreamDepositVersion, entry *RecordDepositedEntry) bool {
+	header, verdict, alarm := recordJudgeDeposited(auth, pinView, logId, depositorId, deposit, entry, self.settings)
+	switch verdict {
+	case recordDepositKept:
+		return false
+	case recordDepositRefused:
+		self.raise(alarm, logId, depositorId)
 		return true
 	}
 	// 6 erased
@@ -317,4 +377,504 @@ func (self *recordWriter) enqueueIngested(logId Id, ingested *recordIngestedEntr
 		return
 	}
 	self.signal()
+}
+
+// A vault merge's ingest of its own merge ref: see the file header's merge rows.
+type recordMergeIngest struct {
+	// the ingester, which deposited what its merge ref holds
+	sidecarId   Id
+	logId       Id
+	migrationId Id
+	// the merge's source vault, the one log besides this one a merged entry may name
+	sourceLogId Id
+	streams     RecordMergeStreams
+	auth        RecordAuthView
+	// whether an erasure of this log, as this device read it, names an entry (RecordReader.Erased)
+	erased func(ctx context.Context, entryId Id) (bool, error)
+	// whether the log's streams, as this device read them, hold a leaf already (RecordReader.Holds)
+	holds    func(ctx context.Context, leaf [sha256.Size]byte) (bool, error)
+	settings *SidecarRecordSettings
+	// the scratch an entry past the bound is held in, under budget (owner decision 815)
+	store  SidecarStore
+	budget *BlobBudget
+	random io.Reader
+	alarm  func(alarm *RecordAlarm)
+}
+
+// What one pass of a merge's ingest did.
+type recordMergeIngestOutcome struct {
+	// entries filed in the merge stream, and refused with an alarm
+	Filed   int
+	Refused int
+	// deposits left standing, a read of theirs failing: a later pass takes them
+	Left int
+}
+
+// A merge stream as its ingester read it before a pass: its head, nil before its first push; the leaves it holds; the
+// counter of its newest e/<n>.
+type recordMergeStreamRead struct {
+	head    *RecordMergeHead
+	leaves  map[[sha256.Size]byte]bool
+	counter uint64
+	// the leaves this pass files, across its deposits, so a leaf two deposits hold is filed once
+	taken map[[sha256.Size]byte]bool
+}
+
+// One merged entry a pass files, its bytes as deposited, slot fields out: a keyed one with its key and salt, a header
+// alone with none.
+type recordMergeFiled struct {
+	header *StoredRecordHeader
+	entry  *Blob
+	key    []byte
+	salt   []byte
+	leaf   [sha256.Size]byte
+}
+
+// One deposit of the merge ref as a pass read it: its entries to file, in order, or left standing for a later pass.
+type recordMergeFiling struct {
+	depositId Id
+	version   uint64
+	entries   []*recordMergeFiled
+	kept      bool
+}
+
+// Closes the blobs a filing holds.
+func (self *recordMergeFiling) close() {
+	for _, filed := range self.entries {
+		filed.entry.Close()
+		clear(filed.key)
+		clear(filed.salt)
+	}
+}
+
+// One alarm through the record's sink.
+func (self *recordMergeIngest) raise(reason SidecarRecordAlarm, sidecarId Id) {
+	if self.alarm != nil {
+		self.alarm(&RecordAlarm{Reason: reason, LogId: self.logId, SidecarId: &sidecarId})
+	}
+}
+
+// 16 random bytes as an Id: a push, slot or CONSUME's push id.
+func (self *recordMergeIngest) drawId() (Id, error) {
+	return recordDrawId(self.random)
+}
+
+// 16 bytes of random, crypto/rand's for nil, as an Id: what the writer's drawId draws.
+func recordDrawId(random io.Reader) (Id, error) {
+	if random == nil {
+		random = cryptorand.Reader
+	}
+	var id Id
+	if _, err := io.ReadFull(random, id[:]); err != nil {
+		return Id{}, fmt.Errorf("record: draw: %w", err)
+	}
+	return id, nil
+}
+
+// Reads this ingester's merge stream of the migration: its head, leaves and newest counter (recordMergeStreamRead).
+func readRecordMergeStream(ctx context.Context, streams RecordMergeStreams, logId Id, sidecarId Id, migrationId Id) (*recordMergeStreamRead, error) {
+	read := &recordMergeStreamRead{leaves: map[[sha256.Size]byte]bool{}, taken: map[[sha256.Size]byte]bool{}}
+	heads, err := streams.MergedStreams(ctx, logId)
+	if err != nil {
+		return nil, err
+	}
+	for _, head := range heads {
+		if head.SidecarId == sidecarId && head.MigrationId == migrationId {
+			read.head = head
+		}
+	}
+	if read.head == nil || read.head.Version == 0 {
+		return read, nil
+	}
+	versions, err := streams.ReadMerged(ctx, logId, sidecarId, migrationId, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer CloseRecordStreamVersions(versions)
+	if !recordMergeHistoryReaches(versions, 0, read.head.Version, read.head.Chain) {
+		return nil, fmt.Errorf("%w: the merge stream's history does not reach its head", ErrRecordEntryRefused)
+	}
+	for _, version := range versions {
+		for _, streamEntry := range version.Entries {
+			if counter, ok := RecordStreamPathCounter(streamEntry.Path); ok {
+				read.counter = max(read.counter, counter)
+			}
+			// its header's Signed alone, from its framing, so an entry past the working set is never whole here
+			signed, err := recordEntrySignedOf(streamEntry.Entry)
+			if err != nil {
+				return nil, err
+			}
+			header, _, err := recordSignedHeader(signed)
+			if err != nil {
+				// what the stream's readers refuse, never this pass's to file again
+				continue
+			}
+			read.leaves[header.LeafHash()] = true
+		}
+	}
+	return read, nil
+}
+
+// An entry's header's Signed bytes, read from its framing (recordEntryPlacesOf), its body never read.
+func recordEntrySignedOf(source BlobSource) ([]byte, error) {
+	places, err := recordEntryPlacesFrom(source)
+	if err != nil {
+		return nil, err
+	}
+	return places.signed, nil
+}
+
+// recordEntryPlacesOf over a whole entry.
+func recordEntryPlacesFrom(source BlobSource) (*recordEntryPlaces, error) {
+	reader := NewBlobReader(source)
+	defer reader.Close()
+	wire := &recordWireReader{source: reader, window: make([]byte, recordWireWindowByteCount)}
+	return recordEntryPlacesOf(wire, 0, source.Size())
+}
+
+// One pass: the merge stream read, then each standing deposit of the merge ref in version order, its entries copied
+// out of the lent batch into blobs, then filed in pushes of the stream's own, then one CONSUME of every deposit
+// settled. A merge stream its EvsMoved closed takes nothing. The first failure to read, push or consume stops the
+// pass, keeping what it did.
+func (self *recordMergeIngest) ingest(ctx context.Context) (*recordMergeIngestOutcome, error) {
+	outcome := &recordMergeIngestOutcome{}
+	stream, err := readRecordMergeStream(ctx, self.streams, self.logId, self.sidecarId, self.migrationId)
+	if err != nil {
+		return nil, err
+	}
+	if stream.head != nil && stream.head.Moved != nil {
+		return outcome, nil
+	}
+	filings := []*recordMergeFiling{}
+	defer func() {
+		for _, filing := range filings {
+			filing.close()
+		}
+	}()
+	err = self.streams.ReadMergeDeposits(ctx, self.logId, self.sidecarId, self.migrationId, func(deposit *RecordStreamDepositVersion) error {
+		filing, err := self.readDeposit(ctx, stream, deposit, outcome)
+		if err != nil {
+			return err
+		}
+		filings = append(filings, filing)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	settled := []Id{}
+	consumedThrough := uint64(0)
+	anyLeft := false
+	for _, filing := range filings {
+		if filing.kept {
+			outcome.Left += 1
+			anyLeft = true
+			continue
+		}
+		if err := self.file(ctx, stream, filing, outcome); err != nil {
+			return outcome, err
+		}
+		settled = append(settled, filing.depositId)
+		if !anyLeft {
+			consumedThrough = max(consumedThrough, filing.version)
+		}
+	}
+	if len(settled) == 0 {
+		return outcome, nil
+	}
+	pushId, err := self.drawId()
+	if err != nil {
+		return outcome, err
+	}
+	consume := &RecordStreamConsume{PushId: pushId, DepositorSidecarId: self.sidecarId, DepositIds: settled, ConsumedThrough: consumedThrough}
+	testHookBarrier("record.merge.consume.before", recordChainIdText(self.logId))
+	_, err = self.streams.ConsumeMerge(ctx, self.logId, self.migrationId, consume)
+	testHookBarrier("record.merge.consume.after", recordChainIdText(self.logId))
+	if code, ok := RecordStreamRefusalCode(err); ok && code == protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT {
+		// consumed already, by an earlier pass whose answer never came
+		err = nil
+	}
+	return outcome, err
+}
+
+// The erasure check precedes both duplicate checks. A private index failure ends the visit before
+// any filing can be written. It cannot be treated as an absent leaf or an entry with a live key.
+func (self *recordMergeIngest) filingState(ctx context.Context, stream *recordMergeStreamRead, keyed bool, id Id, leaf [sha256.Size]byte) (bool, bool, error) {
+	if keyed && self.erased != nil {
+		erased, err := self.erased(ctx, id)
+		if err != nil {
+			return false, false, err
+		}
+		keyed = !erased
+	}
+	held := stream.leaves[leaf] || stream.taken[leaf]
+	if !held && self.holds != nil {
+		found, err := self.holds(ctx, leaf)
+		if err != nil {
+			return false, false, err
+		}
+		held = found
+	}
+	return keyed, held, nil
+}
+
+// Steps 1 to 6 for one deposit of the merge ref, during its visit: what to file of it, each entry copied out of the
+// lent batch, or kept where a read failed.
+func (self *recordMergeIngest) readDeposit(ctx context.Context, stream *recordMergeStreamRead, deposit *RecordStreamDepositVersion, outcome *recordMergeIngestOutcome) (*recordMergeFiling, error) {
+	filing := &recordMergeFiling{depositId: deposit.DepositId, version: deposit.Version}
+	entries, err := recordMergeBatchParse(deposit.Batch, self.settings.DepositByteCount)
+	if err != nil && !errors.Is(err, ErrRecordDepositInvalid) {
+		filing.kept = true
+		return filing, nil
+	}
+	if err != nil {
+		// 1 parse
+		self.raise(SidecarRecordAlarmBadEntry, self.sidecarId)
+		outcome.Refused += 1
+		return filing, nil
+	}
+	// the pin a push of this pass declares, which a compromise revocation of a writer must not reach
+	position := self.auth.Pin().GetVersion()
+	for _, entry := range entries {
+		// 2 signer and 3 right: merged, no pin judged
+		verified, _, err := verifyRecordMergedEntry(self.auth, self.logId, entry.Signed, &self.sourceLogId, position)
+		if err != nil {
+			writerId := self.sidecarId
+			if header, _, parseErr := recordSignedHeader(entry.Signed); parseErr == nil {
+				writerId = recordIdOf(header.Header.GetWriterSidecarId())
+			}
+			self.raise(SidecarRecordAlarmBadEntry, writerId)
+			outcome.Refused += 1
+			continue
+		}
+		header := verified.Header
+		writerId := recordIdOf(header.Header.GetWriterSidecarId())
+		places, err := recordEntryPlacesFrom(entry.Entry)
+		if err != nil && !errors.Is(err, ErrRecordDepositInvalid) {
+			filing.close()
+			return &recordMergeFiling{depositId: deposit.DepositId, version: deposit.Version, kept: true}, nil
+		}
+		if err != nil || places.bodyApart {
+			// a merge stream holds no body file: the merge joins a body apart before it deposits
+			self.raise(SidecarRecordAlarmBadEntry, writerId)
+			outcome.Refused += 1
+			continue
+		}
+		keyed := entry.Key != nil
+		// 4 body
+		if keyed {
+			if err := recordOpenCheck(header, entry.SealedBody, entry.Key, entry.Salt); err != nil {
+				if !errors.Is(err, ErrRecordBodyInvalid) {
+					filing.close()
+					return &recordMergeFiling{depositId: deposit.DepositId, version: deposit.Version, kept: true}, nil
+				}
+				self.raise(SidecarRecordAlarmBadEntry, writerId)
+				outcome.Refused += 1
+				continue
+			}
+		}
+		leaf := header.LeafHash()
+		keyed, held, err := self.filingState(ctx, stream, keyed, recordIdOf(header.Header.GetEntryId()), leaf)
+		if err != nil {
+			filing.close()
+			return nil, err
+		}
+		if held {
+			continue
+		}
+		blob, err := recordMergeEntryBlob(self.store, self.budget, entry.Entry, !keyed, nil)
+		if err != nil {
+			filing.close()
+			return &recordMergeFiling{depositId: deposit.DepositId, version: deposit.Version, kept: true}, nil
+		}
+		filed := &recordMergeFiled{header: header, entry: blob, leaf: leaf}
+		if keyed {
+			filed.key, filed.salt = bytes.Clone(entry.Key), bytes.Clone(entry.Salt)
+		}
+		stream.taken[leaf] = true
+		filing.entries = append(filing.entries, filed)
+	}
+	return filing, nil
+}
+
+// Step 8 for one deposit's entries: pushes of at most a push's entries, each from the stream's next e/<n>, the keyed
+// ones re-slotted to its slot's rows in order. A push holds a run of the deposit's order that §16.8's order within a
+// push keeps (RecordCompareInPush), and the next starts where it would not, so the stream reads in the deposit's
+// order: a writer's run goes whole, writers that interleave in time a push a turn.
+func (self *recordMergeIngest) file(ctx context.Context, stream *recordMergeStreamRead, filing *recordMergeFiling, outcome *recordMergeIngestOutcome) error {
+	pushEntryCount := recordPushEntryCount(self.settings)
+	for start := 0; start < len(filing.entries); {
+		end := start + 1
+		for end < len(filing.entries) && end-start < pushEntryCount &&
+			RecordCompareInPush(filing.entries[end-1].header, filing.entries[end].header) < 0 {
+			end += 1
+		}
+		chunk := filing.entries[start:end]
+		if err := self.push(ctx, stream, chunk); err != nil {
+			return err
+		}
+		outcome.Filed += len(chunk)
+		start = end
+	}
+	return nil
+}
+
+// One push of entries to the merge stream, at the state's pin now.
+func (self *recordMergeIngest) push(ctx context.Context, stream *recordMergeStreamRead, entries []*recordMergeFiled) error {
+	pushId, err := self.drawId()
+	if err != nil {
+		return err
+	}
+	slotId, err := self.drawId()
+	if err != nil {
+		return err
+	}
+	push := &RecordStreamPush{PushId: pushId, WriterSidecarId: self.sidecarId, SlotId: slotId, AuthPin: self.auth.Pin()}
+	made := []*Blob{}
+	rows := [][]byte{}
+	defer func() {
+		for _, blob := range made {
+			blob.Close()
+		}
+		for _, row := range rows {
+			clear(row)
+		}
+	}()
+	counter := stream.counter
+	keyIndex := uint32(0)
+	for _, filed := range entries {
+		counter += 1
+		path, err := RecordStreamPath(counter)
+		if err != nil {
+			return err
+		}
+		entry := filed.entry
+		if filed.key != nil {
+			reslotted, _, err := recordEntryReslotSource(self.store, self.budget, filed.entry, &slotId, keyIndex, false)
+			if err != nil {
+				return err
+			}
+			made = append(made, reslotted)
+			row, err := RecordSlotRowJoin(filed.key, filed.salt)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, row)
+			push.SlotRows = append(push.SlotRows, &RecordSlotRow{KeyIndex: keyIndex, Row: row})
+			entry = reslotted
+			keyIndex += 1
+		}
+		push.Entries = append(push.Entries, &RecordStreamEntry{Path: path, Entry: entry})
+	}
+	testHookBarrier("record.merge.push.before", recordChainIdText(self.logId))
+	_, err = self.streams.AppendMerged(ctx, self.logId, self.migrationId, push)
+	testHookBarrier("record.merge.push.after", recordChainIdText(self.logId))
+	if err != nil {
+		return err
+	}
+	stream.counter = counter
+	for _, filed := range entries {
+		stream.leaves[filed.leaf] = true
+	}
+	return nil
+}
+
+// A merge deposit's batch as RecordDepositBatchParse reads a deposit's, but an entry may come keyless, its key and
+// salt both empty, as the merge deposits a header the source erased, which then holds no sealed body (record_merge.go).
+// One alone past byteCount is a keyed entry's, parsed from its framing. Any failure is ErrRecordDepositInvalid; a
+// read that fails is the store's.
+func recordMergeBatchParse(source BlobSource, byteCount int) ([]*RecordDepositedEntry, error) {
+	if int64(byteCount) < source.Size() {
+		entry, err := recordDepositParseAlone(source)
+		if err != nil {
+			return nil, err
+		}
+		return []*RecordDepositedEntry{entry}, nil
+	}
+	batchBytes, err := RecordStreamBytes(source)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(batchBytes)
+	batch := &protocol.RecordDepositBatch{}
+	if err := proto.Unmarshal(batchBytes, batch); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRecordDepositInvalid, err)
+	}
+	if len(batch.GetEntries()) == 0 || recordDepositEntryCount < len(batch.GetEntries()) {
+		return nil, fmt.Errorf("%w: %d entries", ErrRecordDepositInvalid, len(batch.GetEntries()))
+	}
+	if 1 < len(batch.GetEntries()) && byteCount < len(batchBytes) {
+		return nil, fmt.Errorf("%w: %d entries in %d bytes", ErrRecordDepositInvalid, len(batch.GetEntries()), len(batchBytes))
+	}
+	deposited := make([]*RecordDepositedEntry, 0, len(batch.GetEntries()))
+	for _, deposit := range batch.GetEntries() {
+		keyless := len(deposit.GetKey()) == 0 && len(deposit.GetSalt()) == 0
+		if !keyless && (len(deposit.GetKey()) != RecordKeyByteCount || len(deposit.GetSalt()) != RecordSaltByteCount) {
+			return nil, fmt.Errorf("%w: a key of %d bytes and a salt of %d", ErrRecordDepositInvalid, len(deposit.GetKey()), len(deposit.GetSalt()))
+		}
+		fields := &recordEntryFields{}
+		if err := fields.parse(deposit.GetEntry()); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrRecordDepositInvalid, err)
+		}
+		if len(fields.keySlotId) != 0 || fields.keyIndex != 0 {
+			return nil, fmt.Errorf("%w: a deposited entry names a slot", ErrRecordDepositInvalid)
+		}
+		if keyless && (len(fields.sealedBody) != 0 || fields.bodyApart) {
+			return nil, fmt.Errorf("%w: a keyless entry with a body", ErrRecordDepositInvalid)
+		}
+		entry := &RecordDepositedEntry{
+			Entry:      BlobOf(bytes.Clone(deposit.GetEntry())),
+			Signed:     fields.signed,
+			SealedBody: BlobOf(fields.sealedBody),
+		}
+		if !keyless {
+			testHookSecret("record_entry_key", deposit.GetKey())
+			testHookSecret("record_entry_salt", deposit.GetSalt())
+			entry.Key, entry.Salt = bytes.Clone(deposit.GetKey()), bytes.Clone(deposit.GetSalt())
+		}
+		deposited = append(deposited, entry)
+	}
+	return deposited, nil
+}
+
+// A merged entry's bytes as a merge files them, from an entry as stored: every field as it came but key_slot_id and
+// key_index, which its next slot names; for a header alone (keyless) its sealed_body and body_apart too; and a body
+// that sat apart (joined) inline as its sealed_body, body_apart out. Written a field at a time into a blob of store's
+// under budget, so no entry is whole here past it (owner decision 815). The fields are refused as
+// recordEntryFields.parse refuses them, as ErrRecordDepositInvalid.
+func recordMergeEntryBlob(store SidecarStore, budget *BlobBudget, source BlobSource, keyless bool, joined BlobSource) (*Blob, error) {
+	reader := NewBlobReader(source)
+	defer reader.Close()
+	wire := &recordWireReader{source: reader, window: make([]byte, recordWireWindowByteCount)}
+	if _, err := recordEntryPlacesOf(wire, 0, source.Size()); err != nil {
+		return nil, err
+	}
+	writer := NewBlobWriter(store, budget)
+	defer writer.Abort()
+	err := wire.walk(0, source.Size(), false, func(field *recordWireField) error {
+		switch field.number {
+		case recordEntryKeySlotIdField, recordEntryKeyIndexField:
+			return nil
+		case recordEntrySealedBodyField, recordEntryBodyApartField:
+			if keyless || joined != nil {
+				return nil
+			}
+		}
+		_, err := io.Copy(writer, io.NewSectionReader(reader, field.start, field.end-field.start))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if joined != nil && !keyless {
+		head := protowire.AppendTag(nil, recordEntrySealedBodyField, protowire.BytesType)
+		head = protowire.AppendVarint(head, uint64(joined.Size()))
+		if _, err := writer.Write(head); err != nil {
+			return nil, err
+		}
+		if _, err := io.Copy(writer, io.NewSectionReader(joined, 0, joined.Size())); err != nil {
+			return nil, err
+		}
+	}
+	return writer.Blob()
 }

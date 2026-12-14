@@ -223,32 +223,39 @@ func (self *indexRecordReaderStream) Entries(ctx context.Context, refVersion uin
 	}
 	entries := []*indexRecordEntry{}
 	for _, entry := range read {
-		if entry.State == RecordEntryLost || entry.Header == nil {
-			continue
-		}
-		slotKeys := []RecordSlotKey{}
-		for _, entryCopy := range entry.Copies {
-			if entryCopy.SlotId != (Id{}) {
-				slotKeys = append(slotKeys, RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex})
-			}
-		}
-		for _, entryCopy := range entry.Copies {
-			if entryCopy.StreamSidecarId != self.streamSidecarId || refVersion < entryCopy.Version {
-				continue
-			}
-			entries = append(entries, &indexRecordEntry{
-				entryId:    entry.EntryId,
-				header:     entry.Header.Header,
-				path:       entryCopy.Path,
-				version:    entryCopy.Version,
-				slotKeys:   slotKeys,
-				body:       entry.Body,
-				unreadable: entry.BodyInvalid || entry.BodyGeneric,
-				keyGone:    entry.State.KeyGone(),
-			})
-		}
+		entries = self.appendCopies(entries, entry, refVersion)
 	}
 	return entries, nil
+}
+
+// Each visible copy in R carries every key of the entry, including keys
+// outside R and after this pin. A reserved reader supplies metadata only.
+func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, entry *RecordReadEntry, refVersion uint64) []*indexRecordEntry {
+	if entry.State == RecordEntryLost || entry.Header == nil {
+		return entries
+	}
+	slotKeys := []RecordSlotKey{}
+	for _, entryCopy := range entry.Copies {
+		if entryCopy.SlotId != (Id{}) {
+			slotKeys = append(slotKeys, RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex})
+		}
+	}
+	for _, entryCopy := range entry.Copies {
+		if entryCopy.StreamSidecarId != self.streamSidecarId || refVersion < entryCopy.Version {
+			continue
+		}
+		entries = append(entries, &indexRecordEntry{
+			entryId:    entry.EntryId,
+			header:     entry.Header.Header,
+			path:       entryCopy.Path,
+			version:    entryCopy.Version,
+			slotKeys:   slotKeys,
+			body:       entry.Body,
+			unreadable: entry.BodyInvalid || entry.BodyGeneric,
+			keyGone:    entry.State.KeyGone(),
+		})
+	}
+	return entries
 }
 
 // The kinds a log's documents read, nil for every kind: a vault's coordination entries and card sources, a team
