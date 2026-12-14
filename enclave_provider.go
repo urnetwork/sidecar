@@ -202,8 +202,9 @@ func (self *EnclaveProviderRules) Image(version string) (*EnclaveImage, error) {
 }
 
 // Whether profile, the one the CPU's evidence matched, is ur-enclave's for bootstrap's image version on this provider,
-// in the first form, pinning the payload root hash bootstrap carries (step 6). The profile is the one ATTEST's verifier
-// read the evidence under, from the same policy snapshot, so no newer policy is mixed into one verification.
+// in the first form, pinning the payload root hash bootstrap carries (step 6). The profile must be one of these rules'
+// entry, the very object: ATTEST's verifier matched it in the policy it read, so a policy that changed between that read
+// and these rules' fails here rather than mixing two versions in one verification, and the device verifies again.
 func (self *EnclaveProviderRules) CheckProfile(profile *ComputePolicyProfile, bootstrap *protocol.EnclaveBootstrap) error {
 	if self.Unattested {
 		return fmt.Errorf("%w: %s", ErrEnclaveUnattested, self.ProviderId)
