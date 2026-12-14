@@ -125,7 +125,7 @@ type inferTeeInvokeRequest struct {
 	// Informational maxima: the broker holds the model's worst case (§9.7).
 	MaxInputTokens  uint32
 	MaxOutputTokens uint32
-	// The call's agent, nil for none.
+	// The agent whose budget pays for the call, nil without an agent.
 	AgentId *Id
 	// Whether the sealed body asks for a stream.
 	Stream bool
@@ -533,7 +533,7 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 		Nonce:           invocation.nonce,
 		MaxInputTokens:  inferDirectTokens(call.Entry.ContextWindow),
 		MaxOutputTokens: inferDirectTokens(call.Entry.MaxOutput),
-		AgentId:         call.Request.AgentId,
+		AgentId:         call.Request.agentForBilling(),
 		Stream:          plan.request.Stream,
 		Method:          http.MethodPost,
 		Route:           scope.invoke,

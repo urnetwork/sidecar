@@ -959,6 +959,12 @@ func newTestTeePathWorld(t *testing.T, change func(world *testTeePathWorld)) *te
 	dialer := newTestAttestDialer(t, http.HandlerFunc(world.serve))
 	world.dialer = dialer
 	world.brokerServer = dialer.server
+	return testTeePathWithRouter(t, world)
+}
+
+// The same router for the TCP and in-memory endpoints.
+func testTeePathWithRouter(t *testing.T, world *testTeePathWorld) *testTeePathWorld {
+	t.Helper()
 	tdx := world.chutes.tdx
 	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
 		Policy:     func() (*ComputePolicy, error) { return world.gate.PolicyCurrent() },
@@ -1357,6 +1363,48 @@ func testTeeEventsOf(events []*InferEvent, kind InferEventKind) []*InferEvent {
 		}
 	}
 	return found
+}
+
+// Invoke spends the signed Harness agent's budget when present. The live agent stays on the request
+// for the session and disclosures, and a call without an agent carries no agent to the broker.
+func TestTeePathBillsTheRegisteredAgentWithoutChangingTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		why                 string
+		live, billing, want *Id
+	}{
+		{"registered Harness", &Id{1}, &Id{2}, &Id{2}},
+		{"plain call", &Id{1}, nil, &Id{1}},
+		{"empty registration", &Id{1}, &Id{}, &Id{1}},
+		{"no agent", nil, nil, nil},
+	} {
+		world := testTeePathWithRouter(t, newTestTeePipeEndpoints(t))
+		request := world.request("teeone")
+		if tc.live != nil {
+			live := *tc.live
+			request.AgentId = &live
+		}
+		request.billingAgentId = tc.billing
+		call, stream, err := world.router.inferWithCall(context.Background(), request)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.why, err)
+		}
+		events := testInferDrain(t, stream)
+		world.watch.Wait()
+		if len(events) == 0 || events[len(events)-1].Kind != InferEventEnd {
+			t.Fatalf("%s did not complete: %v", tc.why, testInferKinds(events))
+		}
+		prepares, invokes := world.broker.asked()
+		if len(prepares) != 1 || len(invokes) != 1 {
+			t.Fatalf("%s: got %d prepares and %d invokes", tc.why, len(prepares), len(invokes))
+		}
+		if !reflect.DeepEqual(invokes[0].AgentId, tc.want) {
+			t.Fatalf("%s: broker agent %v, want %v", tc.why, invokes[0].AgentId, tc.want)
+		}
+		if call == nil || call.Request == nil || !reflect.DeepEqual(call.Request.AgentId, tc.live) ||
+			!reflect.DeepEqual(request.AgentId, tc.live) {
+			t.Fatalf("%s: the router did not preserve the live session agent", tc.why)
+		}
+	}
 }
 
 // A TEE model in a signed test policy runs through the router: the device reads its provider's evidence over its own
