@@ -427,13 +427,14 @@ func TestAutoCapableEnclaveOwnRunsOnly(t *testing.T) {
 		at(enclaveId), states, nil), SpendRefusalSigner)
 }
 
-// DESIGN's evidenceDefault, every channel, admits auto (DESIGN-COMPUTE §27.10; Appendix D's §16.6 row): no document,
-// a document writing no evidenceDefault, and a requests rule writing no evidence under one each admit it, and the
-// network's join with the compute block lets the classifier decide each of the five kinds and no other.
+// The network's switch admits auto by default (DESIGN-COMPUTE §27.10, QD-1676): no document, a document writing no
+// evidenceDefault, and one whose requests rule writes no evidence each admit it for an action no requests rule
+// governs, and the classifier may decide each of the five kinds and no other. No requests rule's action is channel
+// 4's (§27.9), and a kinds list from before QD-1676 admits no kind.
 func TestEvidenceAdmitsAutoByDefault(t *testing.T) {
 	implicit, _ := testAutoMustLocal(t, "", 0)
 	if implicit.HasDocument || !implicit.EvidenceAdmitsAuto(nil) {
-		t.Error("the implicit document's evidenceDefault does not admit auto")
+		t.Error("the implicit document does not admit auto")
 	}
 	empty, _ := testAutoMustLocal(t, `{}`, 0)
 	if !empty.EvidenceAdmitsAuto(nil) {
@@ -441,8 +442,11 @@ func TestEvidenceAdmitsAutoByDefault(t *testing.T) {
 	}
 	source := `{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"]}]}`
 	withRule, _ := testAutoMustLocal(t, source, 0)
-	if ruleId := testAutoRequestId(t, source, withRule, 0); !withRule.EvidenceAdmitsAuto(ruleId.Bytes()) || !withRule.EvidenceAdmitsAuto(nil) {
-		t.Error("a requests rule writing no evidence does not admit auto")
+	if !withRule.EvidenceAdmitsAuto(nil) {
+		t.Error("a document whose requests rule writes no evidence does not admit auto")
+	}
+	if withRule.EvidenceAdmitsAuto(testAutoRequestId(t, source, withRule, 0).Bytes()) {
+		t.Error("an action a requests rule governs admits auto")
 	}
 	if withRule.EvidenceAdmitsAuto(NewId().Bytes()) {
 		t.Error("a rule the head did not give admits auto")
@@ -470,14 +474,14 @@ func TestEvidenceAdmitsAutoByDefault(t *testing.T) {
 		t.Error("the classifier decides with no network policy read")
 	}
 	narrowed := NewComputePolicyView(&AclComputeBlock{Approvals: &AclComputeApprovals{Auto: []SidecarActionKind{SidecarActionServiceWrite}}}, true)
-	if ApprovalAutoAllowed(narrowed, empty, SidecarActionFetchUnlistedUrl, nil) || !ApprovalAutoAllowed(narrowed, empty, SidecarActionServiceWrite, nil) {
-		t.Error("the compute block's approvals.auto does not narrow the kinds")
+	if ApprovalAutoAllowed(narrowed, empty, SidecarActionFetchUnlistedUrl, nil) || ApprovalAutoAllowed(narrowed, empty, SidecarActionServiceWrite, nil) {
+		t.Error("a kinds list from before QD-1676 admits a kind")
 	}
 }
 
-// A list the document writes admits auto only by naming it (DESIGN-COMPUTE §27.10, DESIGN §8.5): evidenceDefault or a
-// requests rule's evidence narrowed to persons' channels forces ask for what it governs, at ApprovalAutoAllowed and at
-// the spend check, and one naming auto admits it, a name that compiles only under compute_policy.
+// A document from before QD-1676 that wrote evidenceDefault forced ask with it (DESIGN-COMPUTE §27.10 as it stood):
+// such a document keeps asking, at ApprovalAutoAllowed and at the spend check, until it writes the network's switch,
+// which then governs alone. Whatever a requests rule's list says, its action is never channel 4's (§27.9).
 func TestEvidenceListWithoutAutoForcesAsk(t *testing.T) {
 	view := NewComputePolicyView(nil, true)
 	for _, source := range []string{`{"evidenceDefault": ["device", "presence"]}`, `{"evidenceDefault": ["device", "presence", "harness"]}`} {
@@ -486,14 +490,23 @@ func TestEvidenceListWithoutAutoForcesAsk(t *testing.T) {
 			t.Errorf("%s admits auto", source)
 		}
 	}
-	named, _ := testAutoMustLocal(t, `{"evidenceDefault": ["device", "auto"]}`, AuthFeatureComputePolicy)
-	if !named.EvidenceAdmitsAuto(nil) || !ApprovalAutoAllowed(view, named, SidecarActionFetchUnlistedUrl, nil) {
-		t.Error("an evidenceDefault naming auto does not admit it")
+	for _, c := range []struct {
+		source string
+		want   bool
+	}{
+		{source: `{"evidenceDefault": ["device"], "compute": {"approvals": {"auto": true}}}`, want: true},
+		{source: `{"evidenceDefault": ["device"], "compute": {"approvals": {"auto": false}}}`},
+	} {
+		local, _ := testAutoMustLocal(t, c.source, AuthFeatureComputePolicy)
+		switched := NewComputePolicyView(local.Compute, true)
+		if local.EvidenceAdmitsAuto(nil) != c.want || ApprovalAutoAllowed(switched, local, SidecarActionFetchUnlistedUrl, nil) != c.want {
+			t.Errorf("%s: admits auto %t", c.source, !c.want)
+		}
 	}
 
 	rules := `"requests": [
 		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["device", "presence"]},
-		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["route"], "evidence": ["presence", "auto"]},
+		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["route"], "evidence": ["presence"]},
 		{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial", "route"]}]`
 	for _, c := range []struct {
 		source      string
@@ -501,23 +514,20 @@ func TestEvidenceListWithoutAutoForcesAsk(t *testing.T) {
 	}{
 		{source: `{` + rules + `}`, defaultAuto: true},
 		{source: `{"evidenceDefault": ["device"], ` + rules + `}`, defaultAuto: false},
+		{source: `{"evidenceDefault": ["device"], "compute": {"approvals": {"auto": true}}, ` + rules + `}`, defaultAuto: true},
 	} {
 		local, _ := testAutoMustLocal(t, c.source, AuthFeatureComputePolicy)
 		if local.EvidenceAdmitsAuto(nil) != c.defaultAuto {
-			t.Errorf("%s: evidenceDefault admits auto %t", c.source, !c.defaultAuto)
+			t.Errorf("%s: an action no rule governs admits auto %t", c.source, !c.defaultAuto)
 		}
-		if local.EvidenceAdmitsAuto(testAutoRequestId(t, c.source, local, 0).Bytes()) {
-			t.Errorf("%s: a rule narrowed to persons' channels admits auto", c.source)
-		}
-		if !local.EvidenceAdmitsAuto(testAutoRequestId(t, c.source, local, 1).Bytes()) {
-			t.Errorf("%s: a rule naming auto does not admit it", c.source)
-		}
-		if local.EvidenceAdmitsAuto(testAutoRequestId(t, c.source, local, 2).Bytes()) != c.defaultAuto {
-			t.Errorf("%s: a rule writing no evidence does not follow evidenceDefault", c.source)
+		for index := range 3 {
+			if local.EvidenceAdmitsAuto(testAutoRequestId(t, c.source, local, index).Bytes()) {
+				t.Errorf("%s: requests rule %d's action admits auto", c.source, index)
+			}
 		}
 	}
 
-	// the spend check reads the same list: a channel-4 decision under a narrowed evidenceDefault is refused at evidence
+	// the spend check reads the same answer: a channel-4 decision under a held or denying policy is refused at evidence
 	net := newTestSpendNet(t)
 	fetch := testComputeStored(t, SidecarActionFetchUnlistedUrl)
 	own := testSpendParse(t, testSpendSignedBy(t, net.laptop.sidecarId, net.laptop.key, testAutoDecisionBody(fetch, NewId(), net.member,
@@ -528,7 +538,8 @@ func TestEvidenceListWithoutAutoForcesAsk(t *testing.T) {
 	}{
 		{source: `{}`},
 		{source: `{"evidenceDefault": ["device", "presence", "harness"]}`, want: SpendRefusalEvidence},
-		{source: `{"evidenceDefault": ["harness", "auto"]}`},
+		{source: `{"evidenceDefault": ["harness"], "compute": {"approvals": {"auto": true}}}`},
+		{source: `{"compute": {"approvals": {"auto": false}}}`, want: SpendRefusalEvidence},
 	} {
 		local, _ := testAutoMustLocal(t, c.source, AuthFeatureComputePolicy)
 		states, err := NewConfigApprovalStates(net.log.State(), false, local)
@@ -545,9 +556,10 @@ func TestEvidenceListWithoutAutoForcesAsk(t *testing.T) {
 }
 
 // Rows never carry auto (DESIGN-COMPUTE §16.6's spend-check row; the plan's device-side reading): evidenceDefault
-// written with the persons' three channels compiles to the bytes a document leaving it out does, a list naming auto
-// compiles its persons' channels alone, no row lists channel 4, and a rule's id is what it was; auto alone is refused
-// at the parse, and naming auto before compute_policy is on at the compile.
+// written with the persons' three channels compiles to the bytes a document leaving it out does, the network's switch
+// puts no channel 4 in any row, and a rule's id is what it was; auto in any evidence list, alone or beside a person's
+// channel, is refused at the parse as an unknown channel (QD-1676), and so by both compilers under every feature
+// (TestCompileAclRejectsAutoEvidence).
 func TestEvidenceDefaultRowsUnchanged(t *testing.T) {
 	all := []uint32{
 		uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE),
@@ -556,11 +568,12 @@ func TestEvidenceDefaultRowsUnchanged(t *testing.T) {
 	request := `"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"]}]`
 	_, leftOut := testAutoMustLocal(t, `{`+request+`}`, AuthFeatureComputePolicy)
 	_, written := testAutoMustLocal(t, `{"evidenceDefault": ["device", "presence", "harness"], `+request+`}`, AuthFeatureComputePolicy)
-	_, withAuto := testAutoMustLocal(t, `{"evidenceDefault": ["device", "presence", "harness", "auto"], `+request+`}`, AuthFeatureComputePolicy)
+	_, switched := testAutoMustLocal(t, `{"evidenceDefault": ["device", "presence", "harness"], "compute": {"approvals": {"auto": true}}, `+request+`}`,
+		AuthFeatureComputePolicy)
 	if !bytes.Equal(aclEncodeRows(t, written), aclEncodeRows(t, leftOut)) {
 		t.Error("evidenceDefault written with the three persons' channels changes the rows")
 	}
-	for name, rows := range map[string]*protocol.AclRows{"left out": leftOut, "written": written, "naming auto": withAuto} {
+	for name, rows := range map[string]*protocol.AclRows{"left out": leftOut, "written": written, "with the switch": switched} {
 		if !slices.Equal(rows.GetEvidenceDefault(), all) {
 			t.Errorf("%s: evidence_default %v", name, rows.GetEvidenceDefault())
 		}
@@ -569,11 +582,6 @@ func TestEvidenceDefaultRowsUnchanged(t *testing.T) {
 				t.Errorf("%s: a requests row lists channel 4", name)
 			}
 		}
-	}
-	_, ruleNamingAuto := testAutoMustLocal(t, `{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["device", "auto"]}]}`,
-		AuthFeatureComputePolicy)
-	if got := ruleNamingAuto.GetRequests()[0].GetEvidence(); !slices.Equal(got, []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)}) {
-		t.Errorf("a rule naming device and auto compiles to %v", got)
 	}
 
 	// a requests rule's id stays what it was whether the three channels are written or left out
@@ -596,17 +604,14 @@ func TestEvidenceDefaultRowsUnchanged(t *testing.T) {
 		t.Error("writing the three persons' channels changes a rule's id")
 	}
 
-	for _, source := range []string{`{"evidenceDefault": ["auto"]}`, `{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["auto"]}]}`} {
+	for _, source := range []string{
+		`{"evidenceDefault": ["auto"]}`,
+		`{"evidenceDefault": ["device", "auto"]}`,
+		`{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["auto"]}]}`,
+		`{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["device", "auto"]}]}`,
+	} {
 		if _, err := ParseAclPolicy([]byte(source)); !errors.Is(err, ErrAclPolicyInvalid) {
 			t.Errorf("%s parses: %v", source, err)
-		}
-	}
-	for _, source := range []string{`{"evidenceDefault": ["device", "auto"]}`, `{"requests": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"], "evidence": ["device", "auto"]}]}`} {
-		if _, err := ParseAclPolicy([]byte(source)); err != nil {
-			t.Errorf("%s does not parse: %v", source, err)
-		}
-		if _, _, err := testAutoLocal(t, source, 0); !errors.Is(err, ErrAclCompile) {
-			t.Errorf("%s compiles while compute_policy is off: %v", source, err)
 		}
 	}
 }
