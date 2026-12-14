@@ -1,0 +1,1 @@
+External prerequisite: PROG-M13-11 and PROG-M13-15 real schedule/share readers are absent from the available Sidecar refs. The branch depends on STUB 8801180c; integration also needs PROG-M13-16, PROG-M14-01 and enclave vault authorization. Candidate 6520dec9 is preserved.

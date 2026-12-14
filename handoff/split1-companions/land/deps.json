@@ -1,0 +1,1146 @@
+{
+"sig-agent-cert": {
+"preds": [
+"sig-session-proof",
+"sig-switch-identity",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-connect": {
+"preds": [
+"sig-key"
+],
+"repos": [
+"connect"
+]
+},
+"sig-fs150": {
+"preds": [
+"sig-presence",
+"sig-session-proof",
+"sig-tickets",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"server sidecar"
+]
+},
+"sig-headcheck": {
+"preds": [
+"sig-rows-config",
+"sig-seam-wire",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-hello-size": {
+"preds": [
+"sig-connect",
+"sig-seam-wire"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-kem-clients": {
+"preds": [
+"sig-connect",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar sdk"
+]
+},
+"sig-kem-edges": {
+"preds": [
+"sig-kem-clients",
+"sig-seam-identity"
+],
+"repos": [
+"server"
+]
+},
+"sig-kem-lb": {
+"preds": [
+"sig-token-lb"
+],
+"repos": [
+"warp"
+]
+},
+"sig-kem-page": {
+"preds": [
+"sig-kem-lb",
+"sig-switch-forward",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"connect sdk"
+]
+},
+"sig-key": {
+"preds": [
+"sig-measure"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-keys-server": {
+"preds": [
+"sig-seam-server"
+],
+"repos": [
+"server connect"
+]
+},
+"sig-keys-store": {
+"preds": [
+"sig-seam-bridge",
+"sig-seam-config",
+"sig-seam-identity",
+"sig-seam-record",
+"sig-seam-stores",
+"sig-seam-wire"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-links": {
+"preds": [
+"sig-rows-bridge",
+"sig-rows-config",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-measure": {
+"preds": [],
+"repos": [
+"sidecar"
+]
+},
+"sig-old-out": {
+"preds": [
+"sig-presence",
+"sig-session-proof",
+"sig-switch-identity",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-p384-certs": {
+"preds": [
+"sig-measure",
+"sig-seam-wire"
+],
+"repos": [
+"sidecar server"
+]
+},
+"sig-p384-dns": {
+"preds": [
+"sig-measure"
+],
+"repos": [
+"sidecar server"
+]
+},
+"sig-platform-certs": {
+"preds": [
+"sig-measure"
+],
+"repos": [
+"xops"
+]
+},
+"sig-presence": {
+"preds": [
+"sig-switch-identity",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar sdk"
+]
+},
+"sig-record-note": {
+"preds": [
+"sig-switch-identity",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-release": {
+"preds": [
+"sig-measure"
+],
+"repos": [
+"build sidecar"
+]
+},
+"sig-rows-bridge": {
+"preds": [
+"sig-rows-config",
+"sig-seam-identity"
+],
+"repos": [
+"sdk sidecar"
+]
+},
+"sig-rows-config": {
+"preds": [
+"sig-keys-server",
+"sig-keys-store",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar server"
+]
+},
+"sig-seam-bridge": {
+"preds": [
+"sig-key",
+"sig-seam-fakes"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-seam-config": {
+"preds": [
+"sig-key",
+"sig-seam-fakes"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-seam-fakes": {
+"preds": [
+"sig-key"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-seam-identity": {
+"preds": [
+"sig-key",
+"sig-seam-fakes"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-seam-record": {
+"preds": [
+"sig-key",
+"sig-seam-fakes",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-seam-sdk": {
+"preds": [
+"sig-key"
+],
+"repos": [
+"sdk"
+]
+},
+"sig-seam-server": {
+"preds": [
+"sig-key"
+],
+"repos": [
+"server"
+]
+},
+"sig-seam-stores": {
+"preds": [
+"sig-key",
+"sig-seam-fakes"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-seam-wire": {
+"preds": [
+"sig-key",
+"sig-seam-fakes"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-session-proof": {
+"preds": [
+"sig-hello-size",
+"sig-switch-identity",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-sizes": {
+"preds": [
+"sig-switch-identity",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-switch-delegation": {
+"preds": [
+"sig-keys-store",
+"sig-links",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-switch-forward": {
+"preds": [
+"sig-keys-store",
+"sig-links",
+"sig-rows-bridge",
+"sig-seam-sdk",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sdk server sidecar"
+]
+},
+"sig-switch-identity": {
+"preds": [
+"storage-community-api",
+"sig-seam-sdk",
+"sig-seam-server",
+"sig-switch-delegation",
+"sig-switch-forward",
+"sig-switch-recovery",
+"sig-switch-share",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar server sdk"
+]
+},
+"sig-switch-recovery": {
+"preds": [
+"sig-keys-store",
+"sig-links",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar server"
+]
+},
+"sig-switch-share": {
+"preds": [
+"sig-keys-store",
+"sig-links",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"sig-tickets": {
+"preds": [
+"sig-seam-wire",
+"sig-session-proof",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar server"
+]
+},
+"sig-token-jwt": {
+"preds": [
+"sig-token-verify",
+"storage-sockets-server"
+],
+"repos": [
+"connect server sidecar"
+]
+},
+"sig-token-keys": {
+"preds": [
+"sig-measure"
+],
+"repos": [
+"server"
+]
+},
+"sig-token-lb": {
+"preds": [
+"sig-measure"
+],
+"repos": [
+"warp"
+]
+},
+"sig-token-verify": {
+"preds": [
+"sig-token-keys"
+],
+"repos": [
+"server sidecar"
+]
+},
+"storage-auth-reserve": {
+"preds": [
+"storage-log-sequencer"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-bridge-derive": {
+"preds": [
+"storage-current-store",
+"storage-island-genesis",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-bridge-paired": {
+"preds": [
+"storage-bridge-derive",
+"storage-pair-route",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-cache": {
+"preds": [
+"storage-caps",
+"storage-current-remote",
+"storage-migrate-keys",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-caps": {
+"preds": [
+"storage-service"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-community-abuse": {
+"preds": [
+"storage-community-api",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"server"
+]
+},
+"storage-community-api": {
+"preds": [
+"sig-seam-identity",
+"storage-community-gates",
+"storage-daemon-core",
+"storage-grace-delete",
+"storage-grace-pass",
+"storage-log-adopt-server"
+],
+"repos": [
+"server connect"
+]
+},
+"storage-community-edge-login": {
+"preds": [
+"storage-community-api",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"server"
+]
+},
+"storage-community-gates": {
+"preds": [
+"storage-log-sequencer"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-community-names": {
+"preds": [
+"storage-community-abuse",
+"storage-community-tls",
+"sig-seam-identity",
+"storage-daemon-core",
+"storage-sockets-server"
+],
+"repos": [
+"server"
+]
+},
+"storage-community-tls": {
+"preds": [
+"storage-socket",
+"storage-socket-service",
+"storage-sockets-gate",
+"storage-sockets-server",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar server"
+]
+},
+"storage-compute-agents": {
+"preds": [
+"storage-migrate-clash",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-compute-broker": {
+"preds": [
+"storage-community-api",
+"storage-community-gates",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar server"
+]
+},
+"storage-compute-history": {
+"preds": [
+"storage-daemon-core",
+"storage-queue",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-compute-programs": {
+"preds": [
+"storage-queue",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar sdk"
+]
+},
+"storage-conformance": {
+"preds": [
+"storage-caps",
+"storage-service",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-current-remote": {
+"preds": [
+"storage-current-store",
+"storage-listeners-list",
+"storage-socket",
+"storage-socket-hints",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-current-store": {
+"preds": [
+"storage-daemon-core",
+"storage-log-sequencer",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-daemon-core": {
+"preds": [
+"storage-service",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-daemon-migrate": {
+"preds": [
+"storage-community-api",
+"storage-current-remote",
+"storage-daemon-core",
+"storage-export-import",
+"storage-migrate-clash",
+"sig-seam-identity"
+],
+"repos": [
+"connect server sidecar"
+]
+},
+"storage-export-import": {
+"preds": [
+"sig-key",
+"storage-migrate-engine",
+"storage-migrate-routes",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-grace-delete": {
+"preds": [
+"storage-grace-pass",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"server sidecar"
+]
+},
+"storage-grace-evs": {
+"preds": [
+"storage-migrate-routes",
+"storage-tiers-server",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-grace-monitor": {
+"preds": [
+"storage-grace-pass",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"server"
+]
+},
+"storage-grace-pass": {
+"preds": [
+"storage-tiers-server",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"server config"
+]
+},
+"storage-grace-team": {
+"preds": [
+"storage-community-api",
+"storage-grace-delete",
+"storage-grace-pass",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"server sidecar"
+]
+},
+"storage-headcheck-community": {
+"preds": [
+"storage-auth-reserve",
+"storage-current-remote",
+"storage-restricted-session",
+"storage-socket",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-hints-wake": {
+"preds": [
+"storage-socket-hints",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar server connect"
+]
+},
+"storage-island-genesis": {
+"preds": [
+"storage-current-store",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-listeners-community": {
+"preds": [
+"storage-migrate-clash",
+"storage-bridge-paired",
+"storage-pair-route",
+"storage-restricted-session",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar sdk"
+]
+},
+"storage-listeners-list": {
+"preds": [
+"storage-sockets-gate"
+],
+"repos": [
+"sidecar connect"
+]
+},
+"storage-listeners-warp": {
+"preds": [
+"storage-listeners-list"
+],
+"repos": [
+"warp"
+]
+},
+"storage-log-adopt-server": {
+"preds": [
+"storage-log-server",
+"storage-tiers-server",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"server connect"
+]
+},
+"storage-log-sequencer": {
+"preds": [],
+"repos": [
+"sidecar"
+]
+},
+"storage-log-server": {
+"preds": [
+"storage-log-sequencer"
+],
+"repos": [
+"server"
+]
+},
+"storage-mail-merge-grace": {
+"preds": [
+"storage-grace-evs",
+"storage-mail-receiver",
+"storage-migrate-clash",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"server sidecar"
+]
+},
+"storage-mail-outbox": {
+"preds": [
+"storage-mail-merge-grace",
+"storage-mail-remote",
+"storage-queue",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-mail-paired-wake": {
+"preds": [
+"storage-hints-wake",
+"storage-mail-remote",
+"storage-mail-remote-apps",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar server sdk"
+]
+},
+"storage-mail-receiver": {
+"preds": [
+"storage-listeners-list",
+"storage-mcp-community",
+"storage-migrate-clash",
+"storage-queue",
+"storage-socket",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-mail-remote": {
+"preds": [
+"storage-mail-merge-grace",
+"storage-mail-receiver",
+"storage-mcp-community",
+"storage-pair-route",
+"storage-socket",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-mail-remote-apps": {
+"preds": [
+"storage-mail-remote",
+"storage-sdk",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar sdk"
+]
+},
+"storage-mail-remote-send": {
+"preds": [
+"storage-mail-outbox",
+"storage-mail-remote-apps",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-mcp-community": {
+"preds": [
+"storage-daemon-core",
+"storage-pair-route",
+"storage-queue",
+"sig-seam-identity",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-memory-probes": {
+"preds": [
+"storage-current-store",
+"storage-service",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-migrate-clash": {
+"preds": [
+"storage-migrate-keys",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-migrate-engine": {
+"preds": [
+"storage-current-store",
+"storage-island-genesis",
+"storage-log-sequencer",
+"storage-migrate-routes",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-migrate-keys": {
+"preds": [
+"storage-migrate-engine",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"connect",
+"sidecar"
+]
+},
+"storage-migrate-routes": {
+"preds": [],
+"repos": [
+"sidecar connect"
+]
+},
+"storage-moves": {
+"preds": [
+"storage-daemon-migrate",
+"storage-export-import",
+"storage-network-store",
+"storage-queue",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-network-store": {
+"preds": [
+"storage-auth-reserve",
+"storage-current-remote",
+"storage-daemon-core",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-pair-route": {
+"preds": [
+"storage-community-api",
+"sig-links",
+"storage-auth-reserve",
+"storage-bridge-derive",
+"storage-daemon-core",
+"storage-listeners-list",
+"storage-restricted-session",
+"storage-revoke-at-api",
+"storage-socket",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-queue": {
+"preds": [
+"storage-cache",
+"storage-migrate-clash",
+"storage-revoke-at-api",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-record-community": {
+"preds": [
+"storage-migrate-clash",
+"storage-queue",
+"storage-record-v3-read",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-record-v3-read": {
+"preds": [],
+"repos": [
+"sidecar"
+]
+},
+"storage-restricted-session": {
+"preds": [
+"storage-daemon-core",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-revoke-at-api": {
+"preds": [
+"storage-community-gates",
+"storage-island-genesis",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-sdk": {
+"preds": [
+"storage-moves",
+"storage-daemon-migrate",
+"storage-network-store",
+"storage-pair-route",
+"storage-queue",
+"sig-seam-identity",
+"storage-daemon-core",
+"sig-rows-config"
+],
+"repos": [
+"sdk sidecar"
+]
+},
+"storage-sdk-vpn": {
+"preds": [
+"storage-bridge-paired",
+"storage-daemon-core",
+"storage-pair-route",
+"storage-revoke-at-api",
+"sig-seam-identity"
+],
+"repos": [
+"sidecar sdk"
+]
+},
+"storage-service": {
+"preds": [
+"storage-log-sequencer"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-socket": {
+"preds": [
+"storage-restricted-session",
+"storage-service",
+"storage-socket-service",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-socket-hints": {
+"preds": [
+"storage-service",
+"storage-socket",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-socket-service": {
+"preds": [
+"storage-listeners-list",
+"storage-sockets-gate"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-sockets-gate": {
+"preds": [
+"storage-community-gates"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-sockets-server": {
+"preds": [
+"storage-listeners-list",
+"storage-socket-service",
+"storage-sockets-gate"
+],
+"repos": [
+"server"
+]
+},
+"storage-tier-rule-island-reruns": {
+"preds": [
+"storage-island-genesis",
+"storage-log-sequencer",
+"sig-seam-identity",
+"storage-daemon-core"
+],
+"repos": [
+"sidecar"
+]
+},
+"storage-tiers-server": {
+"preds": [
+"storage-daemon-core",
+"sig-seam-identity"
+],
+"repos": [
+"operator-core server sidecar config connect"
+]
+}
+}
