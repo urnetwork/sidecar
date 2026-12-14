@@ -15,7 +15,7 @@ package sidecar
 import (
 	"time"
 
-	"github.com/urnetwork/sidecar/internal/computeclause"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // DESIGN-COMPUTE §9, the device's compute client: the balance, purchases, auto-renew and the spend view
@@ -101,7 +101,7 @@ func DefaultComputeClientSettings() *ComputeClientSettings {
 		ChargesPageRowCount:        100,
 		CursorMaxByteCount:         256,
 		AnswerMaxRowCount:          10000,
-		TermsTextMaxByteCount:      computeclause.DefaultTextMaxByteCount(),
+		TermsTextMaxByteCount:      protocol.DefaultComputeTermsClauseTextMaxByteCount(),
 		BudgetRaiseCapMultiple:     2,
 	}
 }

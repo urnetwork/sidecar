@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/urnetwork/sidecar/internal/computeclause"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The stock asset is empty. A release carrying counsel's approved clause puts
@@ -33,8 +33,8 @@ func ComputeTermsWebSearchClause() *ComputeTermsClauseText {
 
 func readComputeTermsWebSearchClause(publication string) *ComputeTermsClauseText {
 	header, text, found := strings.Cut(publication, "\n")
-	if !found || computeclause.DefaultTextMaxByteCount() < len(text) ||
-		strings.TrimSpace(text) == "" || !computeclause.TextValid(text) {
+	if !found || protocol.DefaultComputeTermsClauseTextMaxByteCount() < len(text) ||
+		strings.TrimSpace(text) == "" || !protocol.ComputeTermsClauseTextValid(text) {
 		return nil
 	}
 	version, err := strconv.ParseInt(header, 10, 64)
