@@ -247,7 +247,8 @@ func TestProgramScheduleErasedVersionHoldsPublication(t *testing.T) {
 	review := world.review(world.request())
 	filed := world.approve(review)
 	world.schedule(filed.ScheduleId)
-	erasure, err := world.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+	eraser, _ := world.records.eraserDevice()
+	erasure, err := eraser.open().Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
 		LogId: world.records.vaultId, EntryIds: []sidecar.Id{filed.ScheduleEntryId},
 		Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
 	})
@@ -256,6 +257,10 @@ func TestProgramScheduleErasedVersionHoldsPublication(t *testing.T) {
 	}
 	if recovered := world.approve(review); *recovered != *filed {
 		t.Fatalf("changed the erased effect: %+v", recovered)
+	}
+	if entry, ok := world.record.Reader().Entry(world.records.vaultId, filed.ScheduleEntryId); !ok ||
+		entry.State != sidecar.RecordEntryErased || entry.Body != nil || len(entry.SignedBytes) == 0 {
+		t.Fatal("the writer did not retain the signed schedule header without its erased body")
 	}
 	world.gate.approvalId = sidecar.NewId()
 	if next, err := world.standing.File(ctx, world.review(world.request())); next != nil ||
