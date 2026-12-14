@@ -75,7 +75,8 @@ func TestHarnessLargeInitialToolSetJournalsAndRebuilds(t *testing.T) {
 			t.Fatalf("tool %d did not keep its name, description, or schema: %s", i, tool.Name)
 		}
 	}
-	if text := requests[0].Messages[0].Text(); text != skillText+"\n\n"+instructions {
+	// the run's cache salt line comes first (infer_cache_salt.go), then the system text as recorded
+	if saltLine, text := InferCacheSaltCut(requests[0].Messages[0].Text()); saltLine == "" || text != skillText+"\n\n"+instructions {
 		t.Fatal("the original skill and instructions did not reach the model together")
 	}
 
