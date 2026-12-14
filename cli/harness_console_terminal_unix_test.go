@@ -36,7 +36,7 @@ func TestUrHarnessConsoleUnixTransport(t *testing.T) {
 		return
 	}
 
-	master, slave := testUrHarnessConsoleUnixOpenPTY(t)
+	master, slave := testUrHarnessConsoleUnixOpenPty(t)
 	if err := pty.Setsize(slave, &pty.Winsize{Cols: 40, Rows: 12}); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestUrHarnessConsoleUnixDisplayBackpressure(t *testing.T) {
 
 	for _, scenario := range []string{"cancel", "timeout"} {
 		// Leave the master's output queue unread until the child verifies both the wait and restoration.
-		master, slave := testUrHarnessConsoleUnixOpenPTY(t)
+		master, slave := testUrHarnessConsoleUnixOpenPty(t)
 		if err := pty.Setsize(slave, &pty.Winsize{Cols: 40, Rows: 12}); err != nil {
 			t.Fatal(err)
 		}
@@ -250,9 +250,9 @@ func testUrHarnessConsoleUnixFillDisplay(t *testing.T, path string) {
 
 // Checks refusal without changing the PTY modes or redirected file.
 func TestUrHarnessConsoleUnixDeclinesUnowned(t *testing.T) {
-	master, slave := testUrHarnessConsoleUnixOpenPTY(t)
-	slaveFD := int(slave.Fd())
-	before, err := term.GetState(slaveFD)
+	master, slave := testUrHarnessConsoleUnixOpenPty(t)
+	slaveFd := int(slave.Fd())
+	before, err := term.GetState(slaveFd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestUrHarnessConsoleUnixDeclinesUnowned(t *testing.T) {
 			t.Errorf("%s: PTY handled %v: %v", c.name, handled, err)
 		}
 	}
-	after, err := term.GetState(slaveFD)
+	after, err := term.GetState(slaveFd)
 	if err != nil || !testUrHarnessConsolePtyAttributesRestored(before, after) {
 		t.Fatalf("unowned PTY attributes changed: %v", err)
 	}
@@ -297,11 +297,11 @@ func TestUrHarnessConsoleUnixDeclinesUnowned(t *testing.T) {
 	if err != nil || string(content) != "original" {
 		t.Fatalf("redirected output %q: %v", content, err)
 	}
-	masterFD := int(master.Fd())
-	if err := unix.SetNonblock(masterFD, true); err != nil {
+	masterFd := int(master.Fd())
+	if err := unix.SetNonblock(masterFd, true); err != nil {
 		t.Fatal(err)
 	}
-	testUrHarnessConsoleUnixScreen(t, masterFD, "")
+	testUrHarnessConsoleUnixScreen(t, masterFd, "")
 }
 
 // Owns the report and lifetime pipes for one private terminal child.
@@ -435,15 +435,15 @@ func testUrHarnessConsoleUnixChildContext(t *testing.T, path string) (context.Co
 		t.Fatalf("fixture does not own its input PTY: %v", err)
 	}
 
-	const parentFD = 4
+	const parentFd = 4
 	var pipeInfo unix.Stat_t
-	if err := unix.Fstat(parentFD, &pipeInfo); err != nil || pipeInfo.Mode&unix.S_IFMT != unix.S_IFIFO {
+	if err := unix.Fstat(parentFd, &pipeInfo); err != nil || pipeInfo.Mode&unix.S_IFMT != unix.S_IFIFO {
 		t.Fatalf("missing private PTY parent pipe: %v", err)
 	}
-	if err := unix.SetNonblock(parentFD, true); err != nil {
+	if err := unix.SetNonblock(parentFd, true); err != nil {
 		t.Fatal(err)
 	}
-	parent := os.NewFile(parentFD, "PTY fixture parent")
+	parent := os.NewFile(parentFd, "PTY fixture parent")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	deadline, _ := ctx.Deadline()
@@ -474,7 +474,7 @@ func testUrHarnessConsoleUnixReport(t *testing.T, report *os.File, value byte) {
 }
 
 // Allocates a disposable terminal pair and registers both ends for cleanup.
-func testUrHarnessConsoleUnixOpenPTY(t *testing.T) (*os.File, *os.File) {
+func testUrHarnessConsoleUnixOpenPty(t *testing.T) (*os.File, *os.File) {
 	t.Helper()
 	master, slave, err := pty.Open()
 	if err != nil {

@@ -183,58 +183,56 @@ func TestUrHarnessConsoleCanceledAcquisitionDoesNotFallBack(t *testing.T) {
 		{name: "harness_cleanup_error", args: []string{"ur", "harness"}, surface: true, cancelAt: "release",
 			stopErr: errors.New("fixture stop failure"), releaseErr: errors.New("fixture release failure")},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			cli, stdout, stderr := newTestUrCli("console-fixture")
-			cli.stdinIsTerminal = func() bool { return true }
-			cli.stdoutIsTerminal = func() bool { return true }
-			var cleanup []string
-			cleanupStep := func(name string, err error) error {
-				cleanup = append(cleanup, name)
-				if fixture.cancelAt == name {
+		ctx, cancel := context.WithCancel(t.Context())
+		cli, stdout, stderr := newTestUrCli("console-fixture")
+		cli.stdinIsTerminal = func() bool { return true }
+		cli.stdoutIsTerminal = func() bool { return true }
+		var cleanup []string
+		cleanupStep := func(name string, err error) error {
+			cleanup = append(cleanup, name)
+			if fixture.cancelAt == name {
+				cancel()
+			}
+			return err
+		}
+		cli.harnessConsole = &urHarnessConsole{
+			acquire: func(io.Reader, io.Writer) *urHarnessConsoleTerminal {
+				if fixture.cancelAt == "acquire" {
 					cancel()
 				}
-				return err
-			}
-			cli.harnessConsole = &urHarnessConsole{
-				acquire: func(io.Reader, io.Writer) *urHarnessConsoleTerminal {
-					if fixture.cancelAt == "acquire" {
-						cancel()
-					}
-					if !fixture.surface {
-						return nil
-					}
-					return &urHarnessConsoleTerminal{
-						stop:    func() error { return cleanupStep("stop", fixture.stopErr) },
-						release: func() error { return cleanupStep("release", fixture.releaseErr) },
-					}
-				},
-				run: func(context.Context, *urHarnessConsoleTerminal, urHarnessConsoleSize, urHarnessConsoleArgs) error {
-					t.Fatal("ran a canceled console session")
+				if !fixture.surface {
 					return nil
-				},
-			}
-			cli.dialDaemon = func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-				t.Fatal("a canceled console invocation reached the ordinary daemon route")
-				return nil, nil
-			}
-			var wantCleanup []string
-			if fixture.surface {
-				wantCleanup = []string{"stop", "release"}
-			}
-			wantErr := errors.Join(fixture.stopErr, fixture.releaseErr)
-			if wantErr == nil {
-				wantErr = context.Canceled
-			}
-			code := cli.main(ctx, fixture.args)
-			if code != urExitFailed || stdout.Len() != 0 || stderr.String() != "ur harness: "+wantErr.Error()+"\n" {
-				t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
-			}
-			if !slices.Equal(cleanup, wantCleanup) {
-				t.Fatalf("cleanup %v, expected %v", cleanup, wantCleanup)
-			}
-		})
+				}
+				return &urHarnessConsoleTerminal{
+					stop:    func() error { return cleanupStep("stop", fixture.stopErr) },
+					release: func() error { return cleanupStep("release", fixture.releaseErr) },
+				}
+			},
+			run: func(context.Context, *urHarnessConsoleTerminal, urHarnessConsoleSize, urHarnessConsoleArgs) error {
+				t.Fatalf("%s: ran a canceled console session", fixture.name)
+				return nil
+			},
+		}
+		cli.dialDaemon = func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+			t.Fatalf("%s: a canceled console invocation reached the ordinary daemon route", fixture.name)
+			return nil, nil
+		}
+		var wantCleanup []string
+		if fixture.surface {
+			wantCleanup = []string{"stop", "release"}
+		}
+		wantErr := errors.Join(fixture.stopErr, fixture.releaseErr)
+		if wantErr == nil {
+			wantErr = context.Canceled
+		}
+		code := cli.main(ctx, fixture.args)
+		cancel()
+		if code != urExitFailed || stdout.Len() != 0 || stderr.String() != "ur harness: "+wantErr.Error()+"\n" {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", fixture.name, code, stdout.String(), stderr.String())
+		}
+		if !slices.Equal(cleanup, wantCleanup) {
+			t.Errorf("%s: cleanup %v, expected %v", fixture.name, cleanup, wantCleanup)
+		}
 	}
 }
 

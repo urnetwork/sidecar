@@ -25,7 +25,7 @@ func TestUrHarnessConsoleLocalMemberSearch(t *testing.T) {
 		testUrHarnessConsoleMemberChild(t, path)
 		return
 	}
-	master, slave := testUrHarnessConsoleUnixOpenPTY(t)
+	master, slave := testUrHarnessConsoleUnixOpenPty(t)
 	if err := pty.Setsize(slave, &pty.Winsize{Cols: 40, Rows: 6}); err != nil {
 		t.Fatal(err)
 	}

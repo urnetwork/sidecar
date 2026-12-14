@@ -27,18 +27,16 @@ func TestUrHarnessConsolePlainRoutesMatchLineRenderer(t *testing.T) {
 		{name: "plain_alias", args: []string{"ur", "--plain"}, stdoutTty: true},
 		{name: "bare_redirected_output", args: []string{"ur"}},
 	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			want := testUrHarnessPlainRouteOutput(t, agent, []string{"ur", "harness"}, fixture.stdoutTty, false)
-			got := testUrHarnessPlainRouteOutput(t, agent, fixture.args, fixture.stdoutTty, true)
-			if got != want {
-				t.Fatalf("the line output changed:\ngot  %q\nwant %q", got, want)
-			}
-		})
+		want := testUrHarnessPlainRouteOutput(t, fixture.name+" line view", agent, []string{"ur", "harness"}, fixture.stdoutTty, false)
+		got := testUrHarnessPlainRouteOutput(t, fixture.name, agent, fixture.args, fixture.stdoutTty, true)
+		if got != want {
+			t.Errorf("%s: the line output changed:\ngot  %q\nwant %q", fixture.name, got, want)
+		}
 	}
 }
 
-// Runs the real command on a synthetic running agent and leaves after its result renders.
-func testUrHarnessPlainRouteOutput(t *testing.T, agent sidecar.HarnessAgentReply, args []string, stdoutTty, probeConsole bool) string {
+// Runs the real command on a synthetic running agent and leaves after its result renders. Failures name the route.
+func testUrHarnessPlainRouteOutput(t *testing.T, route string, agent sidecar.HarnessAgentReply, args []string, stdoutTty, probeConsole bool) string {
 	t.Helper()
 	fake := newTestUrHarnessDaemon()
 	fake.agent = &agent
@@ -88,7 +86,7 @@ func testUrHarnessPlainRouteOutput(t *testing.T, agent sidecar.HarnessAgentReply
 		select {
 		case <-done:
 		case <-time.After(urTestTimeout):
-			t.Error("the command did not leave the test terminal")
+			t.Errorf("%s: the command did not leave the test terminal", route)
 		}
 	}()
 
@@ -96,32 +94,32 @@ func testUrHarnessPlainRouteOutput(t *testing.T, agent sidecar.HarnessAgentReply
 	fake.await(t, sidecar.HarnessDaemonMethodEvents)
 	fake.await(t, sidecar.HarnessDaemonMethodEvents)
 	if output := stdout.String(); !strings.Contains(output, body) {
-		t.Fatalf("the line renderer lost the event: %q", output)
+		t.Fatalf("%s: the line renderer lost the event: %q", route, output)
 	}
 	tty.lines <- "/quit"
 	select {
 	case <-done:
 	case <-ctx.Done():
-		t.Fatal("the command did not leave on /quit")
+		t.Fatalf("%s: the command did not leave on /quit", route)
 	}
 	if code != urExitOk || stderr.Len() != 0 {
-		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+		t.Fatalf("%s: exit %d, stderr %q", route, code, stderr.String())
 	}
 	output := stdout.String()
 	if consoleAttempted || strings.Contains(output, urConsoleEnterScreen) || strings.Contains(output, urConsoleEnablePaste) {
-		t.Fatal("the line command tried to acquire the full-screen terminal")
+		t.Fatalf("%s: the line command tried to acquire the full-screen terminal", route)
 	}
 	if !stdoutTty && strings.ContainsRune(output, '\x1b') {
-		t.Fatalf("redirected output contains terminal escapes: %q", output)
+		t.Fatalf("%s: redirected output contains terminal escapes: %q", route, output)
 	}
 	agents := fake.callsOf(sidecar.HarnessDaemonMethodAgent)
 	events := fake.callsOf(sidecar.HarnessDaemonMethodEvents)
 	if len(agents) != 1 || !agents[0].confirmed || len(events) < 2 ||
 		slices.ContainsFunc(events, func(call testUrHarnessCall) bool { return !call.confirmed }) {
-		t.Fatalf("the line view did not open and poll with terminal confirmation: agents %+v, events %+v", agents, events)
+		t.Fatalf("%s: the line view did not open and poll with terminal confirmation: agents %+v, events %+v", route, agents, events)
 	}
 	if len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 || len(fake.callsOf(sidecar.HarnessDaemonMethodClose)) != 0 {
-		t.Fatal("/quit sent a prompt or closed the running agent")
+		t.Fatalf("%s: /quit sent a prompt or closed the running agent", route)
 	}
 	return output
 }

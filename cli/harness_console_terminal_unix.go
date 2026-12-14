@@ -81,15 +81,15 @@ func withUrHarnessConsoleUnixDevice(
 	if err != nil {
 		return true, err
 	}
-	displayFD := int(display.Fd())
-	foreground, err := unix.IoctlGetInt(displayFD, unix.TIOCGPGRP)
+	displayFd := int(display.Fd())
+	foreground, err := unix.IoctlGetInt(displayFd, unix.TIOCGPGRP)
 	if err != nil || foreground != unix.Getpgrp() || !os.SameFile(displayInfo, inputInfo) {
 		return false, nil
 	}
 	if admit != nil && !admit(input, display) {
 		return false, nil
 	}
-	if err := unix.SetNonblock(displayFD, true); err != nil {
+	if err := unix.SetNonblock(displayFd, true); err != nil {
 		return true, err
 	}
 
@@ -108,9 +108,9 @@ func withUrHarnessConsoleUnixDevice(
 		wake()
 	}()
 
-	wakeFD := int(wakeRead.Fd())
+	wakeFd := int(wakeRead.Fd())
 	settings := defaultUrHarnessConsoleUnixSettings()
-	output := &urHarnessConsoleUnixDisplay{settings: settings, ctx: ctx, fd: displayFD, wake: wakeFD}
+	output := &urHarnessConsoleUnixDisplay{settings: settings, ctx: ctx, fd: displayFd, wake: wakeFd}
 	terminal.output = output
 
 	// Subscribe before the guard measures its initial size, so a resize during setup is kept.
@@ -129,7 +129,7 @@ func withUrHarnessConsoleUnixDevice(
 	return terminal.withSession(ctx, func(ctx context.Context, size urHarnessConsoleSize) error {
 		workers.Go(func() {
 			defer close(chunks)
-			inputErr = readUrHarnessConsoleUnixInput(ctx, int(input.Fd()), wakeFD, settings.readByteCount, chunks)
+			inputErr = readUrHarnessConsoleUnixInput(ctx, int(input.Fd()), wakeFd, settings.readByteCount, chunks)
 		})
 		workers.Go(func() {
 			defer close(resizes)

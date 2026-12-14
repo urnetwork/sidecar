@@ -43,7 +43,7 @@ func TestUrHarnessConsoleLocalTerminal(t *testing.T) {
 		frame.layout(initialSize, "").screen() + drafted.layout(initialSize, "").screen() + drafted.layout(resized, "").screen() +
 		urConsoleDisablePaste + urConsoleResetStyle + urConsoleShowCursor + urConsoleLeaveScreen
 	for _, form := range []string{"bare", "harness"} {
-		master, slave := testUrHarnessConsoleUnixOpenPTY(t)
+		master, slave := testUrHarnessConsoleUnixOpenPty(t)
 		if err := pty.Setsize(slave, &pty.Winsize{Cols: uint16(initialSize.columns), Rows: uint16(initialSize.rows)}); err != nil {
 			t.Fatal(err)
 		}
@@ -260,7 +260,7 @@ func TestUrHarnessConsoleLocalDeclinesUnowned(t *testing.T) {
 		testUrHarnessConsoleLocalDeclinesChild(t, path)
 		return
 	}
-	master, slave := testUrHarnessConsoleUnixOpenPTY(t)
+	master, slave := testUrHarnessConsoleUnixOpenPty(t)
 	child := testUrHarnessConsoleUnixStart(t, master, slave, "")
 	child.wait(t)
 	child.screen(t, "")
@@ -271,7 +271,7 @@ func testUrHarnessConsoleLocalDeclinesChild(t *testing.T, path string) {
 	ctx, _, _ := testUrHarnessConsoleUnixChildContext(t, path)
 	output := testUrHarnessConsoleLocalOpen(t, path, os.O_WRONLY)
 	readOnly := testUrHarnessConsoleLocalOpen(t, path, os.O_RDONLY)
-	master, foreign := testUrHarnessConsoleUnixOpenPTY(t)
+	master, foreign := testUrHarnessConsoleUnixOpenPty(t)
 	pipeReader, pipeWriter, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
