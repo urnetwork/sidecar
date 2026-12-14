@@ -129,6 +129,38 @@ func aclRepoKindListeners(kind protocol.RepoKind) bool {
 	return kind == protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
+// The singleton is never deleted, and a second id cannot become the listeners repository.
+func aclListenersRepoStands(repos []*protocol.AclRepo) bool {
+	return slices.ContainsFunc(repos, func(repo *protocol.AclRepo) bool {
+		return repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS
+	})
+}
+
+// This row's only mutable fields are the reader-set shrink position and time. The enclosing index also checks
+// the id and singleton.
+func aclListenersRepoRowFits(repo *protocol.AclRepo) bool {
+	return len(repo.GetOwnerMemberId()) == 0 && len(repo.GetConsentedSidecarIds()) == 0 &&
+		listenersRepoCreatorRowFits(repo.GetAdmins()) && len(repo.GetGrants()) == 0 && len(repo.GetShares()) == 0 &&
+		len(repo.GetRevokes()) == 0 && repo.GetDeletion() == nil &&
+		repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_UNSPECIFIED &&
+		len(repo.GetPrefixRules()) == 0 && len(repo.GetLabelMac()) == 0 &&
+		repo.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE
+}
+
+// A creation row may identify its filer for resumption. It grants no administration rights.
+func listenersRepoCreatorRowFits(admins []*protocol.AclRepoAdminRow) bool {
+	if len(admins) == 0 {
+		return true
+	}
+	if len(admins) != 1 {
+		return false
+	}
+	admin := admins[0]
+	creator, err := IdFromBytes(admin.GetSidecarId())
+	return err == nil && creator != (Id{}) && bytes.Equal(admin.GetSigner(), creator.Bytes()) &&
+		admin.GetAt() != 0 && AclRepoAdminStands(admin)
+}
+
 // Whether a config head's versioning rule may name kind: §11.12's nine. The feature kinds are no kind there, as they
 // were none to a reader that predates their values, so no head names one that such a reader would refuse.
 func aclRepoKindVersioningNamed(kind protocol.RepoKind) bool {

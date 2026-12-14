@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// LSTN-M13-05: the network's listeners repo on the test network (DESIGN-COMPUTE §26.6; listeners_repo.go), whose log
+// LSTN-M13-05: the listeners repo on the test network (DESIGN-COMPUTE §26.6; listeners_repo_file.go), whose log
 // judges each RepoCreate at its position as api and every reader do: refused before the listeners feature's base alike
 // by a reader that implements the feature and one that predates it, two filers landing one repo, a config writer that
 // finds none filing it, a non-writer filing nothing, a creation a kill cut short resuming, and the kind's rights at the
