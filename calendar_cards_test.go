@@ -977,6 +977,9 @@ func TestHarnessCalendarDeclinedCardFollowsJournaledResult(t *testing.T) {
 	if err != nil || !slices.Equal(lines, []string{"Declined calendar event 2026-12-04T10:00:00Z to 2026-12-04T11:00:00Z"}) {
 		t.Fatalf("the decline rendered as %v, %v", lines, err)
 	}
+	if data, err := cards[0].CalendarProposalIcs(); data != nil || !errors.Is(err, ErrCalendarEventInvalid) || cards[0].CalendarProposal() != nil {
+		t.Fatal("a declined addition offered a manual import")
+	}
 	if err := world.harness.Emit(agent.Id(), cards[0].Clone()); !errors.Is(err, ErrHarnessEventInvalid) {
 		t.Fatalf("an old decline could be emitted again: %v", err)
 	}
@@ -1118,5 +1121,145 @@ func TestCalendarDeclineEvidenceUsesRecordedAttempt(t *testing.T) {
 	later := approval.state(approvalId)
 	if effect.attemptFor(later, later.Outcome(actionId[:]), key[:]) != nil {
 		t.Fatal("the live witness survived a competing outcome row")
+	}
+}
+
+// Export follows the actual native calls. Keep the original indexes past a bad item, the local zone across
+// daylight savings, the exclusive all-day end and the private fields out of the wire notice.
+func TestCalendarProposalIcs(t *testing.T) {
+	const args = `{"events":[
+		{"title":"Skipped","start":"bad-date"},
+		{"title":"Planning, spring","start":"2027-03-22T09:00:00+01:00","time_zone":"Europe/Berlin",
+		 "location":"Room 1; West","description":"Hello\r\nMETHOD:REQUEST","recurrence":"FREQ=WEEKLY;COUNT=3",
+		 "reminders":[10,60],"attendees":["person@calendar.example"],"source":"private-source"},
+		{"title":"Holiday","start":"2027-04-01"}
+	]}`
+	for _, readOnly := range []bool{false, true} {
+		host := newTestCalendarProposalHost(t, readOnly)
+		world := host.world(t, nil, nil, nil)
+		agent, events := testCalendarProposalPrompt(t, world, [3]string{"offer", CalendarToolAdd, args})
+		cards := testCalendarProposalCards(events)
+		if len(cards) != 2 {
+			t.Fatalf("read only %t, got %d cards", readOnly, len(cards))
+		}
+		key, err := CalendarWriteKey(agent.Run().Id(), "offer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, card := range cards {
+			proposal := card.CalendarProposal()
+			if proposal == nil || proposal.Index != i+1 {
+				t.Fatalf("missing proposal at original index %d", i+1)
+			}
+			wire, err := card.Json()
+			if err != nil || strings.Contains(string(wire), proposal.Title) || strings.Contains(string(wire), "calendar.example") {
+				t.Fatalf("a wire card carried private proposal data or failed to encode: %v", err)
+			}
+			content, err := card.CalendarProposalIcs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, text := range []string{"private-source", "link-canary", "calendar-canary", "credential-canary", "\r\nMETHOD:", "\r\nORGANIZER"} {
+				if strings.Contains(string(content), text) {
+					t.Fatal("the file contained a scheduling directive or a private source or link field")
+				}
+			}
+			data, err := CalendarParseIcs(content, &CalendarParseArgs{Caps: testCalendarIcsCaps()})
+			if err != nil || data.Skipped != 0 || data.Method != "" || len(data.Events) != 1 {
+				t.Fatalf("manual calendar import: %+v, %v", data, err)
+			}
+			event := data.Events[0]
+			uid, err := NewCalendarEventUid(key, i+1)
+			if err != nil || event.Uid != uid.Uid() || event.Title != proposal.Title || event.Organizer != nil ||
+				calendarActionTime(event.Start, event.AllDay) != proposal.Start || calendarActionTime(event.End, event.AllDay) != proposal.End {
+				t.Fatalf("the proposal changed during export: %+v", event)
+			}
+			if i == 0 {
+				if event.Title != "Planning, spring" || event.Location != "Room 1; West" || event.Description != "Hello\nMETHOD:REQUEST" ||
+					event.Recurrence != "FREQ=WEEKLY;COUNT=3" || event.Zone != "Europe/Berlin" || event.AllDay ||
+					!strings.Contains(string(content), "BEGIN:VTIMEZONE") || len(event.Attendees) != 1 ||
+					event.Attendees[0].Address != "person@calendar.example" || !slices.Equal(event.Reminders, []int{10, 60}) {
+					t.Fatalf("missing timed event fields: %+v", event)
+				}
+				proposal.Reminders[0] = 99
+				proposal.Attendees[0] = "changed@calendar.example"
+				again := card.Clone().CalendarProposal()
+				if again.Reminders[0] != 10 || again.Attendees[0] != "person@calendar.example" {
+					t.Fatal("the add sheet changed a second view of the event")
+				}
+			} else if !event.AllDay || event.Title != "Holiday" || proposal.End != "2027-04-02" ||
+				!strings.Contains(string(content), "DTEND;VALUE=DATE:20270402") || strings.Contains(string(content), "VTIMEZONE") {
+				t.Fatalf("all-day event changed: %+v", event)
+			}
+			saved := string(content)
+			clear(content)
+			again, err := card.Clone().CalendarProposalIcs()
+			if err != nil || string(again) != saved {
+				t.Fatalf("a second export changed the content: %v", err)
+			}
+		}
+		if host.forbidden.Load() != 0 || host.listCalls.Load() != 1 {
+			t.Fatal("a manual offer reached a provider, mailbox or approval gate or reopened the link store")
+		}
+	}
+}
+
+// Neither an altered view nor a card read back from untrusted JSON has the live proposal's authority.
+func TestCalendarProposalIcsRequiresOriginalNotice(t *testing.T) {
+	host := newTestCalendarProposalHost(t, false)
+	world := host.world(t, nil, nil, nil)
+	_, events := testCalendarProposalPrompt(t, world, [3]string{"offer", CalendarToolAdd, testCalendarProposalArgs})
+	card := testCalendarProposalCards(events)[0]
+	wire, err := card.Json()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed := &HarnessEvent{}
+	if err := json.Unmarshal(wire, replayed); err != nil {
+		t.Fatal(err)
+	}
+	wrongAgent, remote, restamped := card.Clone(), card.Clone(), card.Clone()
+	wrongAgent.Agent = NewId().String()
+	remote.Enclave = "remote"
+	restamped.Seq += 1
+	changed, renamed := card.Clone(), card.Clone()
+	changed.Field("card")[0] = 'x'
+	renamed.Type = HarnessEventQueueUpdate
+	if err := world.harness.Emit(NewId(), renamed); !errors.Is(err, ErrHarnessEventInvalid) {
+		t.Fatalf("restamped a proposal as a different event: %v", err)
+	}
+	for _, event := range []*HarnessEvent{nil, replayed, wrongAgent, remote, restamped, changed, renamed, testCalendarProposalResultEnds(events)[0]} {
+		if content, err := event.CalendarProposalIcs(); content != nil || !errors.Is(err, ErrCalendarEventInvalid) || event.CalendarProposal() != nil {
+			t.Fatalf("an invalid offer produced %d bytes: %v", len(content), err)
+		}
+	}
+	if _, err := card.CalendarProposalIcs(); err != nil {
+		t.Fatalf("a subscriber changed the original proposal: %v", err)
+	}
+}
+
+// A published card keeps the producing component's file bound. A smaller cap on notices leaves the ordinary result.
+func TestCalendarProposalIcsRespectsSettings(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		host := newTestCalendarProposalHost(t, false)
+		core, err := host.sidecar.CalendarTools()
+		if err != nil {
+			t.Fatal(err)
+		}
+		core.settings.IcsFileMaxByteCount = 1
+		if hide {
+			core.settings.ProposalNoticeMaxByteCount = 0
+		}
+		world := host.world(t, nil, nil, nil)
+		_, events := testCalendarProposalPrompt(t, world, [3]string{"offer", CalendarToolAdd, testCalendarProposalArgs})
+		cards := testCalendarProposalCards(events)
+		if len(testCalendarProposalResultEnds(events)) != 1 || len(cards) > 1 || (len(cards) == 0) != hide {
+			t.Fatalf("hide %t, got %d cards or lost the ordinary result", hide, len(cards))
+		}
+		if !hide {
+			if content, err := cards[0].CalendarProposalIcs(); content != nil || !errors.Is(err, ErrCalendarIcsTooLarge) {
+				t.Fatalf("the export ignored its bound: %v", err)
+			}
+		}
 	}
 }

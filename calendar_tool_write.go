@@ -665,7 +665,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 		if err != nil {
 			return nil, err
 		}
-		answer.calendarProposals = calendarProposalsOf(self, result.Proposals, refusal)
+		answer.calendarProposals = calendarProposalsOf(self, items, refusal)
 		return answer, nil
 	}
 	result.Calendar = entry.Link.Label

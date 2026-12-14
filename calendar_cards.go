@@ -20,9 +20,6 @@ import (
 // The Calendar event, reserved to the journaled-result publisher.
 const harnessEventCalendarProposal HarnessEventType = "calendar_event"
 
-// A notice body holds seven small fields, including two calendar dates and one event sequence.
-const calendarProposalNoticeMaxByteCount = 512
-
 // The renderer's refusal, independent of the input's content.
 var errCalendarProposalNotice = errors.New("calendar: invalid proposal notice")
 
@@ -31,6 +28,9 @@ type calendarProposalProjection struct {
 	core    *CalendarTools
 	host    *Sidecar
 	notices []calendarProposalNotice
+	// Only a local proposal carries an event for manual import, keyed by the index in the original call.
+	events   map[int]*CalendarEvent
+	writeKey []byte
 }
 
 // The live card's body. An index of zero and a false all-day value are required on the wire too.
@@ -67,37 +67,37 @@ func (self calendarProposalNotice) dates() (string, string, bool) {
 	if err != nil || end.Before(start) {
 		return "", "", false
 	}
-	_, startOffset := start.Zone()
-	_, endOffset := end.Zone()
-	const secondsPerDay = 24 * 60 * 60
+	// The parser accepts offsets outside RFC 3339. The strict encoder rejects them.
+	_, startErr := start.MarshalText()
+	_, endErr := end.MarshalText()
 	from, to := start.Format(layout), end.Format(layout)
-	if from != self.Start || to != self.End ||
-		startOffset <= -secondsPerDay || secondsPerDay <= startOffset ||
-		endOffset <= -secondsPerDay || secondsPerDay <= endOffset {
+	if from != self.Start || to != self.End || startErr != nil || endErr != nil {
 		return "", "", false
 	}
 	return from, to, true
 }
 
 // Owns the displayable part of each actual proposal, leaving the tool response intact even for omitted dates.
-func calendarProposalsOf(core *CalendarTools, proposals []*CalendarProposal, reason CalendarErrorCode) *calendarProposalProjection {
-	if len(proposals) == 0 {
-		return nil
-	}
-	notices := make([]calendarProposalNotice, 0, len(proposals))
-	for _, proposal := range proposals {
+func calendarProposalsOf(core *CalendarTools, items []*calendarWriteItem, reason CalendarErrorCode) *calendarProposalProjection {
+	projection := &calendarProposalProjection{core: core, events: map[int]*CalendarEvent{}}
+	for _, item := range items {
+		event := item.event
+		if item.operation != approvalComputeEventOperationAdd || event == nil {
+			continue
+		}
 		notice := calendarProposalNotice{
-			State: "proposed", Reason: reason, Index: new(proposal.Index), Start: proposal.Start, End: proposal.End,
-			AllDay: new(proposal.AllDay),
+			State: "proposed", Reason: reason, Index: new(item.index), AllDay: new(event.AllDay),
+			Start: calendarActionTime(event.Start, event.AllDay), End: calendarActionTime(event.End, event.AllDay),
 		}
 		if _, _, ok := notice.dates(); ok {
-			notices = append(notices, notice)
+			projection.notices = append(projection.notices, notice)
+			projection.events[item.index] = event
 		}
 	}
-	if len(notices) == 0 {
+	if len(projection.notices) == 0 {
 		return nil
 	}
-	return &calendarProposalProjection{core: core, notices: notices}
+	return projection
 }
 
 // Identifies a native Calendar Add and returns its Sidecar when the call binds it to this write.
@@ -366,6 +366,10 @@ func (self *harnessAgent) bindCalendarProposals(tool HarnessTool, result *harnes
 	}
 	bound := *proposals
 	bound.host = network.sidecar
+	if len(bound.events) != 0 {
+		// A call without a usable key can still show a notice. It cannot offer an import with a made-up uid.
+		bound.writeKey, _ = CalendarWriteKey(self.run.Id(), result.toolCall.Id)
+	}
 	return &bound
 }
 
@@ -377,6 +381,10 @@ func (self *harnessAgent) emitCalendarProposals(proposals *calendarProposalProje
 	for _, notice := range proposals.notices {
 		notice.ResultSeq = resultSeq
 		event := newHarnessEventOf(harnessEventCalendarProposal, "card", notice)
+		if len(event.Field("card")) > proposals.core.settings.ProposalNoticeMaxByteCount {
+			continue
+		}
+		event.calendarOffer = proposals.offer(notice, event.Field("card"))
 		seq, err := self.harness.publishEvent(self.id, event, proposals)
 		if err != nil {
 			self.harness.log.Warningf("[harness]a calendar proposal notice did not emit: %v", err)
@@ -392,7 +400,7 @@ func renderCalendarProposalNotice(event *HarnessEvent) ([]string, error) {
 	agentId, err := ParseId(event.Agent)
 	raw := event.Field("card")
 	if err != nil || agentId.String() != event.Agent || event.Enclave != "" ||
-		len(event.fields) != 1 || len(raw) > calendarProposalNoticeMaxByteCount {
+		len(event.fields) != 1 || len(raw) > DefaultCalendarSettings().ProposalNoticeMaxByteCount {
 		return nil, errCalendarProposalNotice
 	}
 	notice := calendarProposalNotice{}
