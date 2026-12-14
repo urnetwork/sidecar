@@ -1,0 +1,23 @@
+[
+  {
+    "ref": "refs/heads/split1/t47-record-community-tested",
+    "snapshot_commit": "314a04b874ac605f52de430df0d84bd2460519f8",
+    "tested_tree": "a2ff617802952c23bb511a345f3c746703cbc12b",
+    "paths": 10390,
+    "packaging_parent": "e0c2a5a89abce2538696b188818c0e32f49ebde7"
+  },
+  {
+    "ref": "refs/heads/split1/t52-mcp-community-tested",
+    "snapshot_commit": "bcc422fac4ff797a431ef94bb2b16641e49d2ff1",
+    "tested_tree": "8ecf3cbe56bd1276540f246008b819cef4e43859",
+    "paths": 10287,
+    "packaging_parent": "e0c2a5a89abce2538696b188818c0e32f49ebde7"
+  },
+  {
+    "ref": "refs/heads/split1/t56-compute-history-tested",
+    "snapshot_commit": "9d098d30371968796acf35dd463738e9526150a6",
+    "tested_tree": "3b639e0554039990e28cbe9981fce0ee64ff00a8",
+    "paths": 10373,
+    "packaging_parent": "e0c2a5a89abce2538696b188818c0e32f49ebde7"
+  }
+]
