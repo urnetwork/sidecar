@@ -1,11 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
 // Prepares the device's evidence and one-use handoff for an admitted TEE call
-// (DESIGN-COMPUTE §5.5, §5.7 and §6.6). The device reads aggregate evidence
-// through its tunnel. The broker's authenticated prepare supplies only the
-// instance keys and invocation nonces. Broker serialization, response
-// authentication and an active remote-work ticket at invoke are prerequisites
-// for registering the remote path.
+// (DESIGN-COMPUTE §5.5–5.7 and §6.6). The device reads aggregate evidence
+// through its tunnel. The broker's authenticated prepare supplies the instance
+// keys and invocation nonces, with per-instance evidence in beacon mode.
+// Broker serialization, response authentication and an active remote-work
+// ticket at invoke are prerequisites for registering the remote path.
 
 package sidecar
 
@@ -126,16 +126,31 @@ type inferTeeAdmissionState struct {
 
 // Reads the selected model's evidence over the device's own tunneled TLS.
 // The signed instance-list endpoint stays available for the broker prepare.
-func beginInferTeeAdmission(ctx context.Context, call *InferCall, verifier *AttestVerifier) (*inferTeeAdmission, error) {
+func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier *AttestVerifier) (*inferTeeAdmission, error) {
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
-	if verifier == nil || verifier.dialer == nil || verifier.policy == nil || verifier.clock == nil {
+	if sharedVerifier == nil || sharedVerifier.dialer == nil || sharedVerifier.policy == nil || sharedVerifier.clock == nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalVerifier, newInferError(InferErrorTeeUnverified, "the TEE admission has no device evidence tunnel"))
 	}
-	scope, err := inferTeeScopeOf(call, verifier.settings)
+	scope, err := inferTeeScopeOf(call, sharedVerifier.settings)
 	if err != nil {
 		return nil, err
+	}
+	// Keep verification passes in the constructor's private cache for this
+	// admission. The trusted dependencies and live policy source are shared.
+	verifier, err := NewAttestVerifier(&AttestVerifierArgs{
+		Policy:     sharedVerifier.policy,
+		Collateral: sharedVerifier.collateral,
+		Gpus:       sharedVerifier.gpus,
+		Dialer:     sharedVerifier.dialer,
+		Name:       sharedVerifier.name,
+		Settings:   sharedVerifier.settings,
+		Clock:      sharedVerifier.clock,
+		Log:        sharedVerifier.log,
+	})
+	if err != nil {
+		return nil, newInferError(InferErrorTeeUnverified, "the device could not initialize admission-scoped TEE verification")
 	}
 	if err := scope.checkPolicy(verifier); err != nil {
 		return nil, err
@@ -220,6 +235,10 @@ func (self *inferTeeSelection) covered(now time.Time) bool {
 // Consumes the admission before checking an attempt. Only prepared records
 // with independent model evidence can supply the key used for this invoke.
 func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []inferTeePreparedInstance, method string, endpoint ComputePolicyTeeEndpoint, envelope string) (*inferTeeVerifiedInvocation, error) {
+	return self.takeScopedInvocation(ctx, prepared, method, endpoint, envelope, nil)
+}
+
+func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepared []inferTeePreparedInstance, method string, endpoint ComputePolicyTeeEndpoint, envelope string, beacon *inferTeeBeaconPrepare) (*inferTeeVerifiedInvocation, error) {
 	if self == nil || self.state == nil || self.scope == nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the invoke has no device TEE admission"))
 	}
@@ -249,36 +268,82 @@ func (self *inferTeeAdmission) takeInvocation(ctx context.Context, prepared []in
 	if err != nil {
 		return nil, err
 	}
+	var beacons *inferTeeBeaconEvidenceSet
+	if beacon != nil {
+		if scope.binding != AttestSchemeChutesE2e {
+			return nil, newInferError(InferErrorTeeUnverified, "the signed TEE binding does not accept beacon evidence")
+		}
+		beacons, err = beacon.evidenceSet(state.verifier.settings)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	passing := make([]inferTeeVerifiedCandidate, 0, len(candidates))
 	provider := scope.policy.Provider(scope.provider)
 	scopeExpires := attestEarlier(state.evidenceExpires, time.UnixMilli(scope.policy.NotAfterMs))
 	var failedChecks []string
+	addFailedChecks := func(checks ...string) {
+		for _, check := range checks {
+			if !slices.Contains(failedChecks, check) {
+				failedChecks = append(failedChecks, check)
+			}
+		}
+	}
+	verify := func(candidate inferTeePreparedInstance, document *AttestChutesEvidence, expected *AttestExpected) (*AttestPass, time.Time) {
+		pass, err := state.verifier.Verify(ctx, &AttestEvidence{
+			Provider: scope.provider, InstanceId: candidate.InstanceId, Chutes: document,
+		}, scope.binding, expected)
+		if err != nil {
+			addFailedChecks(AttestChecksOf(err)...)
+			return nil, time.Time{}
+		}
+		if !scope.matchesPass(pass, candidate) {
+			return nil, time.Time{}
+		}
+		profile := provider.Profile(pass.Result.GetProfileId())
+		if profile == nil {
+			return nil, time.Time{}
+		}
+		return pass, attestEarlier(pass.Expires, time.UnixMilli(profile.ExpiresMs))
+	}
 	for _, candidate := range candidates {
 		if ctx.Err() != nil {
 			return nil, inferErrorOf(ctx.Err())
 		}
-		pass, err := state.verifier.Verify(ctx, &AttestEvidence{
-			Provider: scope.provider, InstanceId: candidate.InstanceId, Chutes: state.evidence,
-		}, scope.binding, &AttestExpected{
+		var relay *inferTeeBeaconCandidateEvidence
+		if beacons != nil {
+			var failedCheck string
+			relay, failedCheck = beacons.candidate(state, candidate.InstanceId)
+			if relay == nil {
+				addFailedChecks(failedCheck)
+				continue
+			}
+		}
+		// The independent challenge must bind the current envelope key even if
+		// the VM's signing key survived a rotation of its envelope key.
+		pass, expires := verify(candidate, state.evidence, &AttestExpected{
 			Nonce: state.nonce, Model: scope.model, E2ePublicKey: candidate.E2ePublicKey,
 		})
-		if err != nil {
-			for _, check := range AttestChecksOf(err) {
-				if !slices.Contains(failedChecks, check) {
-					failedChecks = append(failedChecks, check)
-				}
+		if pass == nil {
+			continue
+		}
+		expires = attestEarlier(scopeExpires, expires)
+		if relay != nil {
+			beaconPass, beaconExpires := verify(candidate, relay.document, &AttestExpected{
+				Beacon: &relay.round, ListedInstanceIds: listed, Model: scope.model, E2ePublicKey: candidate.E2ePublicKey,
+			})
+			if beaconPass == nil {
+				continue
 			}
-			continue
+			expires = attestEarlier(expires, attestEarlier(beaconExpires, relay.expires))
+			pass = beaconPass
+			if !beacons.acceptDistinctKeys(relay.vmKey, pass.KeySha256) {
+				addFailedChecks(AttestCheckInstance)
+				continue
+			}
 		}
-		if !scope.matchesPass(pass, candidate) {
-			continue
-		}
-		profile := provider.Profile(pass.Result.GetProfileId())
-		if profile != nil {
-			expires := attestEarlier(scopeExpires, attestEarlier(pass.Expires, time.UnixMilli(profile.ExpiresMs)))
-			passing = append(passing, inferTeeVerifiedCandidate{instance: candidate, pass: pass, expires: expires})
-		}
+		passing = append(passing, inferTeeVerifiedCandidate{instance: candidate, pass: pass, expires: expires})
 	}
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
@@ -339,7 +404,7 @@ func (self *inferTeeScope) matchesPass(pass *AttestPass, candidate inferTeePrepa
 		pass.KeySha256 == key && bytes.Equal(result.GetKeySha256(), key[:])
 }
 
-// Drops candidates whose evidence, profile, pass or signed policy has expired.
+// Drops candidates at the first expiry of their evidence, profile, pass, policy or beacon round.
 func inferTeeCurrentCandidates(candidates []inferTeeVerifiedCandidate, now time.Time) []inferTeeVerifiedCandidate {
 	return slices.DeleteFunc(candidates, func(candidate inferTeeVerifiedCandidate) bool {
 		return !now.Before(candidate.expires)

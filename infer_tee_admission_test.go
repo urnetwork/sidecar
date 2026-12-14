@@ -143,6 +143,9 @@ func TestInferTeeAdmissionUsesSignedRouteAndBoundInstance(t *testing.T) {
 		invoke.attestation.GetInstanceId() != world.instanceId || !bytes.Equal(invoke.attestation.GetKeySha256(), key[:]) {
 		t.Fatal("the invoke did not bind the independently attested instance and key")
 	}
+	if pass := verifier.Passes().Get(scope.provider, world.instanceId, key, call.Policy.Version); pass != nil {
+		t.Fatal("a successful provisional handoff published a pass in the shared verifier")
+	}
 	if again, err := admission.takeInvocation(ctx, prepared, http.MethodPost, transport.Invoke, transport.Envelope); again != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
 		t.Fatalf("a second handoff took the same admission: %v", err)
 	}
@@ -196,6 +199,10 @@ func TestInferTeeAdmissionRefusesClaimedMajorityWithOneVerifiedKey(t *testing.T)
 	if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), "verified 1 of 5") {
 		t.Fatalf("three prepare rows with only one verified key yielded %v, %v", invoke, err)
 	}
+	key := sha256.Sum256(world.e2eKey)
+	if pass := verifier.Passes().Get(call.Entry.Provider, world.instanceId, key, call.Policy.Version); pass != nil {
+		t.Fatal("the failed quorum published its singleton pass in the shared verifier")
+	}
 }
 
 func TestInferTeeAdmissionBoundsHandoffToEvidenceChallenge(t *testing.T) {
@@ -243,12 +250,13 @@ func TestInferTeeAdmissionRefusesProfileExpiredAfterVerification(t *testing.T) {
 
 	// Advance the trusted test clock after the real verifier has produced a
 	// pass. This leaves the evidence challenge and pass lifetime current.
-	readPolicy := verifier.policy
+	admissionVerifier := admission.state.Load().verifier
+	readPolicy := admissionVerifier.policy
 	key := sha256.Sum256(world.e2eKey)
 	verified := false
-	verifier.policy = func() (*ComputePolicy, error) {
+	admissionVerifier.policy = func() (*ComputePolicy, error) {
 		policy, err := readPolicy()
-		if policy != nil && verifier.passes.Get(provider.Id, world.instanceId, key, policy.Version) != nil {
+		if policy != nil && admissionVerifier.Passes().Get(provider.Id, world.instanceId, key, policy.Version) != nil {
 			verified = true
 			world.tdx.clock.Set(profileExpires)
 		}
