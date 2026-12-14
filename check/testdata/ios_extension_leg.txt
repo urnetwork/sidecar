@@ -414,6 +414,8 @@ state_seal.go
 state_store.go
 storage_component_none.go
 storage_engines_none.go
+storage_http_delivery_extension.go
+storage_http_framing.go
 storage_limits.go
 storage_migrate_boundary.go
 storage_state.go
@@ -421,6 +423,7 @@ storage_status.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go
+stream_delivery.go
 stream_edge.go
 stream_ids_extension.go
 stream_keepalive.go
