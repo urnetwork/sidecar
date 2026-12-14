@@ -96,9 +96,82 @@ func (self *Sidecar) ConnectionStatuses(ctx context.Context) ([]ConnectionStatus
 	return statuses, readErr
 }
 
+// A service choice with its verified, localized connection disclosure and their common compute policy version.
+type ConnectionServiceWithDisclosure struct {
+	*ServiceListedService
+	PolicyVersion uint64                      `json:"policy_version"`
+	Disclosure    ConnectionServiceDisclosure `json:"disclosure"`
+}
+
+// The plain text of a connection disclosure and the version, revision and actual locale it came from.
+type ConnectionServiceDisclosure struct {
+	Id       string   `json:"id"`
+	Version  uint32   `json:"version"`
+	Revision uint32   `json:"revision"`
+	Locale   string   `json:"locale"`
+	Summary  string   `json:"summary"`
+	Exposed  []string `json:"exposed"`
+	Private  []string `json:"private"`
+}
+
 // Shows service choices for the consenting member's platform under the two locally verified policies.
-// Browsing needs neither a connection record nor a running transport.
 func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedService, error) {
+	return readConnectionServices(self, ctx, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
+		return services, nil
+	})
+}
+
+// Shows permitted service choices with their disclosure text from the same verified compute policy.
+func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, locale string) ([]*ConnectionServiceWithDisclosure, error) {
+	return readConnectionServices(self, ctx, func(services []*ServiceListedService, policy *ComputePolicy) ([]*ConnectionServiceWithDisclosure, error) {
+		if policy == nil {
+			return nil, ErrComputeDisclosurePolicyUnavailable
+		}
+		rows := make([]*ConnectionServiceWithDisclosure, 0, len(services))
+		if len(services) == 0 {
+			return rows, nil
+		}
+		registry, err := self.ComputeDisclosureRegistry()
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := registry.current()
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.policy != policy {
+			return nil, ErrConnectionRefused
+		}
+		for _, service := range services {
+			disclosure, err := snapshot.disclosure(serviceDisclosurePrefix + service.Id)
+			if err != nil {
+				return nil, err
+			}
+			if disclosure.PolicyVersion != policy.Version {
+				return nil, ErrConnectionRefused
+			}
+			view := NewComputeDisclosureView(disclosure, locale)
+			rows = append(rows, &ConnectionServiceWithDisclosure{
+				ServiceListedService: service,
+				PolicyVersion:        policy.Version,
+				Disclosure: ConnectionServiceDisclosure{
+					Id:       view.Id,
+					Version:  view.Version,
+					Revision: view.Revision,
+					Locale:   view.Locale,
+					Summary:  view.Summary,
+					Exposed:  view.Exposed,
+					Private:  view.Private,
+				},
+			})
+		}
+		return rows, nil
+	})
+}
+
+// Reads and projects one catalogue between two checks of the consenting owner, ACL and release policy.
+// Browsing needs neither a connection record nor a running transport.
+func readConnectionServices[T any](self *Sidecar, ctx context.Context, project func([]*ServiceListedService, *ComputePolicy) ([]T, error)) ([]T, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -120,11 +193,15 @@ func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedSe
 
 	policyStore, readErr := self.ComputePolicyStore()
 	var policy *ComputePolicy
-	var services []*ServiceListedService
+	var rows []T
 	if readErr == nil {
 		policy = policyStore.Newest()
 		view := NewComputePolicyView(installed.local.Compute, scope.configState.AuthFeatureOn(AuthFeatureComputePolicy))
+		var services []*ServiceListedService
 		services, readErr = connectionListedServices(view, scope.platform, policy, store.settings)
+		if readErr == nil {
+			rows, readErr = project(services, policy)
+		}
 	}
 
 	current, err := self.connectionStatusScope(store)
@@ -141,7 +218,7 @@ func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedSe
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return services, readErr
+	return rows, readErr
 }
 
 // Projects the signed catalogue in its original order, without exposing the definition's operational fields.
