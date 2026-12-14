@@ -936,7 +936,6 @@ func TestStandingApprovalThroughTheGate(t *testing.T) {
 		Approvals: approvals.Log(),
 		Runs:      sidecartest.NewFakeRunView(),
 		States:    func() (sidecar.ApprovalStates, error) { return approvals.State(), nil },
-		Counter:   sidecartest.NewFakePresenceCounter(),
 		Clock:     net.Clock(),
 		Settings:  settings,
 	}
