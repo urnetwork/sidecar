@@ -35,17 +35,20 @@ func fsListenersFile(net *Net, device sidecar.Id, port uint32) ([]byte, error) {
 }
 
 // Each repo has its own engine, log, group, reader and writer beside the migrating device.
-// The Net owns the shared clock, process hooks, Redis scripts and faults.
+// The Net owns the shared clock, process hooks, Redis scripts and faults. The listeners repo's files are versionless,
+// which only a network in the format2 gate writes (§26.6), so the instance and every device run format 2.
 func newFsListenersRepo(net *Net, instance string, other string) *EvsWorld {
 	settings := DefaultEvsWorldSettings()
 	settings.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
 	settings.Instances = []string{instance}
 	settings.LbTries = 1
 	settings.Devices = []*EvsWorldDeviceSettings{
-		{Name: "writerA", Instances: settings.Instances, Writer: true},
-		{Name: other, Instances: settings.Instances, Writer: true},
-		{Name: "reader", Instances: settings.Instances},
+		{Name: "writerA", Instances: settings.Instances, Writer: true, Format2: true},
+		{Name: other, Instances: settings.Instances, Writer: true, Format2: true},
+		{Name: "reader", Instances: settings.Instances, Format2: true},
 	}
+	settings.Format2 = DefaultEvsWorldFormat2Settings()
+	settings.InstanceFormats = map[string]uint32{instance: sidecar.EvsRepoFormat2}
 	return NewEvsWorld(net, settings)
 }
 

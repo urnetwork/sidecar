@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -131,13 +133,12 @@ func TestListenersKindNoRuleWidensOrNarrows(t *testing.T) {
 }
 
 // The kind's admins are the config writers by kind (§26.6): the creator's admin row counts only while it writes config
-// heads, a config writer that created nothing administers, a RepoAdmin row of another device adds nothing, and a deleted
-// repo leaves the config writers admin alone.
+// heads, and a config writer that created nothing administers. The row holds nothing but that creator row: one that
+// also holds another device's RepoAdmin row, or a deletion, which no statement makes, is refused by every reader.
 func TestListenersKindAdminsAreTheConfigWriters(t *testing.T) {
 	cast := newTestListenersKindCast()
 	fixture := cast.fixture
 	row := fixture.rows.Repos[len(fixture.rows.Repos)-1]
-	row.Admins = append(row.Admins, &protocol.AclRepoAdminRow{SidecarId: cast.laptop.Bytes(), Signer: cast.ownerDevice.Bytes(), At: fixture.next()})
 	// the creator stops writing config heads
 	fixture.view.configWriters[cast.ownerDevice] = false
 	state := fixture.state(t)
@@ -145,25 +146,32 @@ func TestListenersKindAdminsAreTheConfigWriters(t *testing.T) {
 		t.Errorf("a creator that writes no config heads administers: %b", rights)
 	}
 	if rights := aclTestRights(state, cast.laptop, cast.listenersId, AclTokenAudienceEvs); rights.Has(AclEvsAdmin) {
-		t.Errorf("an admin row's device administers: %b", rights)
+		t.Errorf("a member's device administers: %b", rights)
 	}
 	if rights := aclTestRights(state, cast.adminDevice, cast.listenersId, AclTokenAudienceEvs); !rights.Has(AclEvsAdmin) {
 		t.Errorf("a config writer does not administer: %b", rights)
 	}
-	// deleted: the config writers' admin alone, nothing else to anyone
-	row.Deletion = &protocol.AclRepoDeletionRow{DeletionId: NewId().Bytes(), DeletedAt: fixture.next(), DeletedTimeMs: aclTestNow.UnixMilli()}
-	state = fixture.state(t)
-	if access := state.EvsAccess(AclSidecarSubject(cast.adminDevice), cast.listenersId, AclTokenAudienceEvs, aclTestNow); access.Rights != AclEvsAdmin {
-		t.Errorf("a config writer on the deleted repo: %+v", access)
-	}
-	if access := state.EvsAccess(AclSidecarSubject(cast.laptop), cast.listenersId, AclTokenAudienceEvs, aclTestNow); access.Allowed || access.Reason != AclReasonRepoDeleted {
-		t.Errorf("a member's device on the deleted repo: %+v", access)
+	for name, change := range map[string]func(*protocol.AclRepo){
+		"another device's admin row": func(row *protocol.AclRepo) {
+			row.Admins = append(row.Admins, &protocol.AclRepoAdminRow{SidecarId: cast.laptop.Bytes(), Signer: cast.ownerDevice.Bytes(), At: fixture.next()})
+		},
+		"a deletion": func(row *protocol.AclRepo) {
+			row.Deletion = &protocol.AclRepoDeletionRow{DeletionId: NewId().Bytes(), DeletedAt: fixture.next(), DeletedTimeMs: aclTestNow.UnixMilli()}
+		},
+	} {
+		held := proto.Clone(row).(*protocol.AclRepo)
+		change(row)
+		if _, err := NewAclState(fixture.rows, fixture.view); err == nil {
+			t.Errorf("a listeners row holding %s was taken", name)
+		}
+		proto.Reset(row)
+		proto.Merge(row, held)
 	}
 }
 
-// §26.6's refusals at the access log: a RepoCreate only by a config writer, one a network, a second refused standing or
-// deleted; RepoAdmin adds, RepoGrant, RepoRevoke, RepoVersioning and EvsShare refused whoever signs; a RepoAdmin
-// remove and a RepoDelete by a config writer taken, a RepoDelete by any other refused; and the kind takes no drop.
+// §26.6's refusals at the access log: a RepoCreate only by a config writer, one a network, a second refused; after
+// its creation the singleton takes no statement whoever signs, RepoAdmin adds and removes, RepoGrant, RepoRevoke,
+// RepoVersioning, EvsShare and RepoDelete alike, so it is never deleted; and the kind takes no drop.
 func TestListenersKindStatements(t *testing.T) {
 	cast := newTestListenersKindCast()
 	fixture := cast.fixture
@@ -192,7 +200,7 @@ func TestListenersKindStatements(t *testing.T) {
 	check("a RepoAdmin add by a config writer", fixture.statement(bridge.SignedType_SIGNED_REPO_ADMIN,
 		&protocol.RepoAdmin{RepoId: repoId, SidecarId: member, Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}, cast.ownerDevice), ErrConfigRule)
 	check("a RepoAdmin remove by a config writer", fixture.statement(bridge.SignedType_SIGNED_REPO_ADMIN,
-		&protocol.RepoAdmin{RepoId: repoId, SidecarId: cast.ownerDevice.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE}, cast.adminDevice), nil)
+		&protocol.RepoAdmin{RepoId: repoId, SidecarId: cast.ownerDevice.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE}, cast.adminDevice), ErrConfigRule)
 	check("a RepoGrant by a config writer", fixture.statement(bridge.SignedType_SIGNED_REPO_GRANT,
 		&protocol.RepoGrant{RepoId: repoId, Subject: member, Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER}, cast.ownerDevice), ErrConfigRule)
 	check("a RepoRevoke by a config writer", fixture.statement(bridge.SignedType_SIGNED_REPO_REVOKE,
@@ -202,21 +210,14 @@ func TestListenersKindStatements(t *testing.T) {
 	check("an EvsShare by a config writer", fixture.statement(bridge.SignedType_SIGNED_EVS_SHARE,
 		&protocol.EvsShare{RepoId: repoId, Subject: cast.agent.Bytes()}, cast.ownerDevice), ErrConfigRule)
 	check("a RepoDelete by a member's device", fixture.statement(bridge.SignedType_SIGNED_REPO_DELETE,
-		&protocol.RepoDelete{RepoId: repoId, DeletionId: NewId().Bytes()}, cast.laptop), ErrConfigAuthority)
+		&protocol.RepoDelete{RepoId: repoId, DeletionId: NewId().Bytes()}, cast.laptop), ErrConfigRule)
 	check("a RepoDelete by a config writer", fixture.statement(bridge.SignedType_SIGNED_REPO_DELETE,
-		&protocol.RepoDelete{RepoId: repoId, DeletionId: NewId().Bytes()}, cast.adminDevice), nil)
+		&protocol.RepoDelete{RepoId: repoId, DeletionId: NewId().Bytes()}, cast.adminDevice), ErrConfigRule)
 	if decision := state.MayDrop(cast.ownerDevice, cast.listenersId, aclTestNow); decision.Allowed {
 		t.Errorf("a config writer may drop in the listeners repo: %+v", decision)
 	}
 
-	// a second RepoCreate is refused once the first is deleted too, and a network with none takes a config writer's
-	deleted := newTestListenersKindCast()
-	deleted.fixture.rows.Repos[len(deleted.fixture.rows.Repos)-1].Deletion = &protocol.AclRepoDeletionRow{
-		DeletionId: NewId().Bytes(), DeletedAt: deleted.fixture.next(), DeletedTimeMs: aclTestNow.UnixMilli()}
-	deletedState := deleted.fixture.state(t)
-	if _, err := deletedState.CheckStatement(deleted.fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, create(), deleted.adminDevice), nil); aclTestRefusal(err) != ErrConfigRule {
-		t.Errorf("a RepoCreate beside a deleted listeners repo: %v", err)
-	}
+	// a network with none takes a config writer's
 	none := newAclStatementCast()
 	noneState := none.fixture.state(t)
 	if _, err := noneState.CheckStatement(none.fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, create(), none.adminDevice), nil); err != nil {

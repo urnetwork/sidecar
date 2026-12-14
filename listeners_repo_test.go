@@ -277,16 +277,18 @@ func TestAListenersRepoThisDeviceFiledResumes(t *testing.T) {
 		t.Fatalf("another device: %+v %v %+v", found, err, other.createdRepos)
 	}
 
-	// deleted by a config writer, its admin: nothing resumes, and no second is filed
-	team.mustPost(team.adminB, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+	// the singleton is never deleted (§26.6's admins delete only removed sidecars' files): a config writer's RepoDelete
+	// is refused, the repo stands, and no second is due
+	verdict := team.post(team.adminB, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
 		Header: team.header(), RepoId: filed.RepoId.Bytes(), DeletionId: testConfigId("listeners deletion").Bytes(),
 	})
-	afterDelete := &testListenersRepoFiler{net: team.testConfigNet, device: team.owner}
-	left, err := FileListenersRepo(context.Background(), afterDelete.args())
-	if err != nil || left.Filed || left.RepoId != filed.RepoId || len(afterDelete.posted) != 0 || len(afterDelete.createdRepos) != 0 {
-		t.Fatalf("after the delete: %+v %v posted %d created %d", left, err, len(afterDelete.posted), len(afterDelete.createdRepos))
+	if verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigRule) {
+		t.Fatalf("a config writer's RepoDelete of the listeners repo: %v", verdict.Refusal)
+	}
+	if repo := team.log.State().ListenersRepo(); repo == nil || !bytes.Equal(repo.GetRepoId(), filed.RepoId.Bytes()) {
+		t.Fatalf("the listeners repo after the refused delete: %v", repo)
 	}
 	if ListenersRepoDue(team.log.State(), team.owner.sidecarId) {
-		t.Error("a deleted repo leaves a second due")
+		t.Error("a standing repo leaves a second due")
 	}
 }

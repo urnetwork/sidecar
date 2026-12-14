@@ -1235,6 +1235,8 @@ type storageSameIdTest struct {
 	*storageClashTest
 	source      *evsTestWriter
 	destination *evsTestWriter
+	// whether the repo is the listeners repo, whose versionless files only a format 2 network writes (§26.6)
+	listeners bool
 }
 
 // Writes paths on the source, then copies its repo as the destination's.
@@ -1260,6 +1262,9 @@ func newStorageSameIdTest(t *testing.T, common map[string]string) *storageSameId
 // Writes content to path on writer's store, nil removing it, both stand-ins knowing its name.
 func (self *storageSameIdTest) write(writer *evsTestWriter, path string, content []byte) {
 	self.t.Helper()
+	if self.listeners {
+		storageSameIdAdmitFormat2(writer)
+	}
 	self.source.server.know(path)
 	self.destination.server.know(path)
 	if _, err := writer.write(self.t, path, content); err != nil {
@@ -1318,8 +1323,18 @@ func TestStorageMigrateClashSameIdExtendsMovesOnlyLaterVersions(t *testing.T) {
 	}
 }
 
-// Branches the initially common config into two independently readable listener views.
+// Admits writer and its stand-in to format 2, as the listeners repo's versionless files need (§26.6).
+func storageSameIdAdmitFormat2(writer *evsTestWriter) {
+	writer.server.format2 = true
+	writer.test.client.SetFormat2Source(func() bool { return true })
+	writer.test.client.EnableFormat2Reader()
+}
+
+// Branches the initially common config into two independently readable listener views, both admitted to format 2.
 func (self *storageSameIdTest) useListenerRows() {
+	self.listeners = true
+	storageSameIdAdmitFormat2(self.source)
+	storageSameIdAdmitFormat2(self.destination)
 	config := self.source.world.config
 	config.repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
 	self.destination.world.config = &evsTestConfig{
