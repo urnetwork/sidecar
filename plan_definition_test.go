@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These definitions only use reserved example hosts and synthetic sign-in inputs.
@@ -212,6 +213,22 @@ func TestPlanDefinitionLimits(t *testing.T) {
 		if definitions, err := ParsePlanDefinitions(raw, 7, settings); definitions != nil || !errors.Is(err, ErrPlanDefinitionRefused) {
 			t.Errorf("restricted settings %+v: got %+v, %v", settings, definitions, err)
 		}
+	}
+}
+
+// The plans area's defaults are §30's: the device code's 15 minutes, the exit's 20 seconds, two gateway calls at once
+// and a daily model list, beside the definitions reader's bounds.
+func TestPlanSettingsDefaults(t *testing.T) {
+	settings := DefaultPlanSettings()
+	if settings.DeviceCodeWaitMax != 15*time.Minute || settings.EgressWaitMax != 20*time.Second ||
+		settings.GatewayCallMaxCount != 2 || settings.ModelListInterval != 24*time.Hour {
+		t.Fatalf("the plans area's defaults %+v", settings)
+	}
+	if settings.DefinitionLineMaxByteCount < len(testPlansLine) || settings.HostMaxByteCount != 253 {
+		t.Fatalf("the reader's bounds %+v refuse the test line", settings)
+	}
+	if DefaultPlanSettings() == settings {
+		t.Fatal("the defaults are shared")
 	}
 }
 
