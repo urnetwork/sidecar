@@ -2,7 +2,7 @@
 
 // `ur install-harness <claude-code|codex|cursor> [--agent <n>] [--instance <i>] [--project]` (§16.7, R-MCP-2, D-MCP-5,
 // D-MCP-9, I-9; MCP-M3-16): ur's MCP entry, the ask rule naming each outward tool, and the hooks, in the harness's own
-// files, with the sidecar skill beside them (DESIGN-COMPUTE §20.9; harness_install_skill.go), shown as a diff and then
+// files, with the release's plain skills beside them (DESIGN-COMPUTE §20.9; harness_install_skill.go), shown as a diff and then
 // written, and a seal of what ur installed for the config check (harness_hash.go).
 //
 //	template   everything ur writes is one function of the harness, ur's absolute path (§4.10), the agent, the
@@ -127,8 +127,11 @@ type HarnessInstallArgs struct {
 	// The harness runs in an enclave, so its sidecar skill is the installed-enclave rendering, with the being-managed
 	// lines (DESIGN-COMPUTE §20.9; harness_install_skill.go). False for every other install.
 	Enclave bool
-	// The release's support switch is on (SupportSettings.ServiceEnabled, off until G-SUP-service passes, §28.21), so
-	// support's SKILL.md goes beside the sidecar skill's. False writes the sidecar skill's alone.
+	// The release's ordered names from SetSkills, including an explicitly empty set. Nil retains the historical
+	// rendering for callers that predate the release inventory.
+	Skills         []string
+	selectedSkills []*sidecar.SidecarSkill
+	// Only the historical Core and Support rendering uses this switch.
 	SupportSkill bool
 	// The gateway's settings beside ur's entries (DESIGN-COMPUTE §8.8; harness_install_gateway.go): nil writes none. A
 	// user install's alone, of a harness HarnessGatewayRefusal does not refuse.
@@ -162,6 +165,7 @@ type harnessTemplate struct {
 	// (HarnessInstallArgs.SupportSkill).
 	skillEnclave bool
 	supportSkill bool
+	skills       []*sidecar.SidecarSkill
 	// The gateway's settings, nil for none (HarnessInstallArgs.Gateway).
 	gateway *HarnessGateway
 }
@@ -348,11 +352,10 @@ var harnessInstallAdapters = map[string]harnessInstallAdapter{
 	cursorHookHarness: &cursorInstallAdapter{},
 }
 
-// Every file an install writes and seals, in order: the adapter's, then the skills' (harness_install_skill.go), then
-// the gateway's own where the template holds the gateway (harness_install_gateway.go).
-func harnessInstallFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate) []*harnessFile {
+// The adapter's files and then the gateway's own. An install preview includes the plain skill files between them.
+func harnessInstallFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate, skills ...*harnessFile) []*harnessFile {
 	files := adapter.files(home, projectDirectory)
-	files = append(files, harnessSkillFiles(adapter.skillDirectory(home, projectDirectory), projectDirectory, template)...)
+	files = append(files, skills...)
 	return append(files, harnessGatewayFiles(adapter, home, template)...)
 }
 
@@ -438,16 +441,18 @@ type HarnessFilePlan struct {
 	Existed bool
 	Before  []byte
 	After   []byte
+	// A previously written plain skill leaving the release.
+	Remove bool
 	// The file's mode after: an existing file's kept.
 	Mode os.FileMode
-	// Whether the seal covers it: every harness file, not `.ur`.
+	// Whether the seal covers it. The installed skills and `.ur` are plain files.
 	sealed bool
 	file   *harnessFile
 }
 
 // Whether the plan changes the file.
 func (self *HarnessFilePlan) Changed() bool {
-	return !self.Existed || !bytes.Equal(self.Before, self.After)
+	return self.Remove || !self.Existed || !bytes.Equal(self.Before, self.After)
 }
 
 // An install planned: each file's edit and the seal it writes.
@@ -456,6 +461,9 @@ type HarnessInstallPlan struct {
 	template *harnessTemplate
 	Files    []*HarnessFilePlan
 	Seal     *HarnessSeal
+	// Stale skills kept because a person edited them or another install needs them.
+	KeptSkills  []string
+	skillRecord *harnessSkillRecordPlan
 	// What a first --default replaces, written before any file; nil where none is new (harness_install_gateway.go).
 	replaced *harnessGatewayReplaced
 }
@@ -498,18 +506,28 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	template.telemetry = telemetry
 	template.skillEnclave = args.Enclave
 	template.supportSkill = args.SupportSkill
+	if err := args.installSkills(template); err != nil {
+		return nil, err
+	}
 	gateway, replaced, err := checkHarnessInstallGateway(args, adapter, template)
 	if err != nil {
 		return nil, err
 	}
 	template.gateway = gateway
 	plan := &HarnessInstallPlan{args: args, template: template, replaced: replaced}
-	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template) {
+	skills := harnessSkillFiles(adapter.skillDirectory(args.Home, args.ProjectDirectory), args.ProjectDirectory, template)
+	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template, skills...) {
+		if _, skill := file.kind.(*harnessSkillFile); skill {
+			if err := harnessCheckSkillPath(file.path); err != nil {
+				return nil, err
+			}
+		}
 		filePlan, err := planHarnessFile(file, template, args.Ingest)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file.path, err)
 		}
-		filePlan.sealed = true
+		_, skill := file.kind.(*harnessSkillFile)
+		filePlan.sealed = !skill
 		plan.Files = append(plan.Files, filePlan)
 	}
 	if args.ProjectDirectory != "" {
@@ -526,6 +544,11 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		return nil, err
 	}
 	plan.Seal = seal
+	if template.skills != nil {
+		if err := plan.planSkillRecord(adapter); err != nil {
+			return nil, err
+		}
+	}
 	return plan, nil
 }
 
@@ -568,6 +591,9 @@ func planHarnessProjectFile(args *HarnessInstallArgs) (*HarnessFilePlan, error) 
 
 // Whether the plan changes anything: a file, the seal, or the telemetry pair it names.
 func (self *HarnessInstallPlan) Changed() (bool, error) {
+	if self.skillRecord != nil && !bytes.Equal(self.skillRecord.before, self.skillRecord.after) {
+		return true, nil
+	}
 	for _, file := range self.Files {
 		if file.Changed() {
 			return true, nil
@@ -607,7 +633,11 @@ func (self *HarnessInstallPlan) Diff() string {
 		if !file.Existed {
 			before = "/dev/null"
 		}
-		diff.WriteString(harnessUnifiedDiff(before, "b"+filepath.ToSlash(file.Path), file.Before, file.After, self.args.Ingest.HarnessDiffContextLineCount))
+		after := "b" + filepath.ToSlash(file.Path)
+		if file.Remove {
+			after = "/dev/null"
+		}
+		diff.WriteString(harnessUnifiedDiff(before, after, file.Before, file.After, self.args.Ingest.HarnessDiffContextLineCount))
 	}
 	text := diff.String()
 	for _, token := range self.hiddenTokens() {
@@ -622,6 +652,16 @@ func (self *HarnessInstallPlan) Diff() string {
 // seal. A file the harness rewrote since the plan is planned again from its new bytes, up to
 // Ingest.HarnessInstallRetryCount times. A pair another install sealed since the plan stops the write before any file.
 func (self *HarnessInstallPlan) Write() error {
+	if self.skillRecord != nil {
+		lock, err := self.lockSkillInstall()
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		if err := self.checkSkillPreview(); err != nil {
+			return err
+		}
+	}
 	if telemetry := self.template.telemetry; telemetry != nil {
 		sealed, err := ReadHarnessTelemetry(self.args.StateDirectory, self.args.Ingest.HarnessConfigByteCount)
 		switch {
@@ -646,6 +686,11 @@ func (self *HarnessInstallPlan) Write() error {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
 	}
+	if record := self.skillRecord; record != nil && (record.staged || !bytes.Equal(record.before, record.after)) {
+		if err := harnessWriteFile(record.path, record.after, 0o600, true); err != nil {
+			return err
+		}
+	}
 	return writeHarnessSeal(self.args.StateDirectory, self.Seal)
 }
 
@@ -653,6 +698,20 @@ func (self *HarnessInstallPlan) Write() error {
 func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 	if !file.Changed() {
 		return nil
+	}
+	if file.file != nil {
+		if _, skill := file.file.kind.(*harnessSkillFile); skill {
+			if err := self.checkSkillFile(file); err != nil {
+				return err
+			}
+			if file.Remove {
+				return os.Remove(file.Path)
+			}
+			if self.skillRecord != nil {
+				return self.writeSkill(file)
+			}
+			return harnessWriteFile(file.Path, file.After, file.Mode, self.args.ProjectDirectory == "")
+		}
 	}
 	ingest := self.args.Ingest
 	current := file
@@ -681,6 +740,15 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 // Writes content to path by a temporary file in its directory, synced and renamed over it, the directory made where
 // missing, private ones for a user install.
 func harnessWriteFile(path string, content []byte, mode os.FileMode, private bool) error {
+	return harnessWriteStagedFile(path, content, mode, private, nil)
+}
+
+// Random bytes in the private staged file name format, also checked when reading an interrupted install.
+const harnessInstallSuffixByteCount = 8
+
+// For an owned plain skill the private record names the synced stage before rename, following restore_journal.go.
+// The stage must survive a failed rename once published, so that a retry can tell it did not install the file.
+func harnessWriteStagedFile(path string, content []byte, mode os.FileMode, private bool, publish func(string) (bool, error)) error {
 	directory := filepath.Dir(path)
 	directoryMode := os.FileMode(0o755)
 	if private {
@@ -689,7 +757,7 @@ func harnessWriteFile(path string, content []byte, mode os.FileMode, private boo
 	if err := os.MkdirAll(directory, directoryMode); err != nil {
 		return err
 	}
-	suffix := make([]byte, 8)
+	suffix := make([]byte, harnessInstallSuffixByteCount)
 	rand.Read(suffix)
 	temporaryPath := filepath.Join(directory, "."+filepath.Base(path)+".ur-install-"+hex.EncodeToString(suffix))
 	temporary, err := os.OpenFile(temporaryPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
@@ -714,6 +782,13 @@ func harnessWriteFile(path string, content []byte, mode os.FileMode, private boo
 	}
 	if err := temporary.Close(); err != nil {
 		return err
+	}
+	if publish != nil {
+		// Retain the stage once the intent is durable, including if the last preimage check failed.
+		committed, err = publish(filepath.Base(temporaryPath))
+		if err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(temporaryPath, path); err != nil {
 		return err

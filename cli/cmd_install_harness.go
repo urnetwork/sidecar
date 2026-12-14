@@ -86,6 +86,9 @@ var urHarnessExecutable = func() (string, error) {
 // The person's home, under which a user install's files go. A test replaces it.
 var urHarnessHome = os.UserHomeDir
 
+// The same release defaults the daemon starts from. An unavailable daemon gives no enclave or tier authority.
+var urHarnessSkillSettings = sidecar.DefaultSidecarSettings
+
 // A port the loopback interface has free now, for a telemetry pair drawn here. A test replaces it.
 var urHarnessTelemetryPort = func() (int, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -155,6 +158,7 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 		RecordRequired: recordRequired,
 		Ingest:         cli.ingest,
 	}
+	args.SetSkills(urHarnessSkillSettings())
 	// a Team's record_required, from a running daemon's config head (owner decision 305): asked only for a harness ur
 	// installs into, and said once the plan stands
 	requiredNote := ""
@@ -200,6 +204,9 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	cli.printf("%s", requiredNote)
 	cli.printf("%s", urInstallHarnessMailLine(harness))
+	for _, path := range plan.KeptSkills {
+		cli.printf("leaving an edited or shared skill in place at %s\n", path)
+	}
 	changed, err := plan.Changed()
 	if err != nil {
 		return err
@@ -211,10 +218,12 @@ func runUrInstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) e
 		urInstallHarnessReload(ctx, cli, plan.Telemetry())
 		return nil
 	}
+	question := fmt.Sprintf("update the local install metadata for %s, including config seal %s?", harness, plan.Seal.ConfigSha256)
 	if diff := plan.Diff(); diff != "" {
 		fmt.Fprint(cli.stdout, diff)
+		question = fmt.Sprintf("write these changes to %s's files and record its config seal?", harness)
 	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("write these changes to %s's files and seal them?", harness))
+	confirmed, err := confirmOnTty(cli, "The config seal covers the MCP entry, hooks and other harness configuration. Skill files are plain files.\n"+question)
 	if err != nil {
 		gatewayInstall.undo(ctx, cli)
 		return err
