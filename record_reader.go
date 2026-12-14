@@ -1224,12 +1224,14 @@ func (self *RecordReader) pin(log *recordReadLog) error {
 				pins.writerHeads[writerId] = pinned
 				continue
 			}
-			if chain.seqLeafs[pinned.Seq] != pinned.Leaf {
+			if leaf, ok := chain.seqLeafs[pinned.Seq]; !ok || leaf != pinned.Leaf {
 				findings = append(findings, &finding{reason: SidecarRecordAlarmChainFork, writerId: writerId})
+				pins.writerHeads[writerId] = pinned
 			}
 		}
 		for writerId, chain := range log.writerChains {
-			if pinned, ok := pins.writerHeads[writerId]; ok && chain.head < pinned.Seq {
+			// A gap or fork cannot replace the previously observed head.
+			if _, retained := pins.writerHeads[writerId]; retained {
 				continue
 			}
 			if 0 < chain.head {
