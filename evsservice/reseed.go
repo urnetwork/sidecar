@@ -143,8 +143,8 @@ func (self *EvsEngine) reseedRoutes() []*EvsRoute {
 type reseedAttempt struct {
 	// The unrestored RepoDelete a restorable repo's repo/ names while it takes its history; nil for a live repo.
 	deletion *EvsRepoDeletionFacts
-	// A migration's take row (migrate.go): the repo arriving, and 5c's storage limit kept (owner decision 816).
-	migration bool
+	// The arrival that admitted a migration's take. Nil for a recovery's re-seed.
+	arrival *protocol.EvsRepoObject
 	// Each new segment's object size on the segment cluster, by id, read once per attempt; one seg/ does not hold has
 	// no entry.
 	segments     map[[32]byte]int64
@@ -624,9 +624,15 @@ func (self *pushAttempt) checkReseedRepo(view *PushView) *EvsCheckRefusal {
 	if repo == nil {
 		return newEvsCheckRefusal(EvsCheckReasonUnchecked, "no repo/ read")
 	}
-	if self.reseed.migration {
-		// the take row's: arriving alone, which the route read first and 5c reads again on the attempt's own repo/
-		if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+	if arrival := self.reseed.arrival; arrival != nil {
+		switch repo.GetState() {
+		case protocol.EvsRepoState_EVS_REPO_ACTIVE:
+			return newEvsCheckRefusal(EvsCheckReasonRepoNotArriving, "repo/ active with no migration arrival")
+		case protocol.EvsRepoState_EVS_REPO_ARRIVING:
+			if !bytes.Equal(repo.GetMigrationId(), arrival.GetMigrationId()) {
+				return newEvsCheckRefusal(EvsCheckReasonGateUnknown, "the migration arrival has changed")
+			}
+		default:
 			if refusal := checkMigrationState(repo); refusal != nil {
 				return refusal
 			}
@@ -1278,7 +1284,7 @@ func reseedStatementFrame(refId sidecar.Id, statement []byte) *protocol.EvsReadF
 // 5c's storage limit for a migration's push (migrate.go): the push route's own check, judged on the network the
 // destination's token names; nil for a recovery's re-seed, which passes at the limit (QD-084).
 func (self *pushAttempt) checkMigrationStorageLimit(view *PushView) *EvsCheckRefusal {
-	if !self.reseed.migration {
+	if self.reseed.arrival == nil {
 		return nil
 	}
 	return checkStorageLimit(view)

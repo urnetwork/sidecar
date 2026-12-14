@@ -209,6 +209,8 @@ const (
 	// A repo arriving under a migration: every route but the migration's refused as keying's are, 409 REPO_KEYING,
 	// never recorded, since the arrival's activation ends it.
 	EvsCheckReasonRepoArriving
+	// A migration's take found an active repo at 5c: 404 NOT_FOUND, never recorded.
+	EvsCheckReasonRepoNotArriving
 )
 
 // One row of the table.
@@ -249,6 +251,7 @@ var evsCheckReasonRows = map[EvsCheckReason]evsCheckReasonRow{
 	EvsCheckReasonRepoMoving:        {name: "repo_moving", code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVING, fate: EvsRefusalNothing},
 	EvsCheckReasonRepoMoved:         {name: "repo_moved", code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, fate: EvsRefusalFinal},
 	EvsCheckReasonRepoArriving:      {name: "repo_arriving", code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, fate: EvsRefusalFinal},
+	EvsCheckReasonRepoNotArriving:   {name: "repo_not_arriving", code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, fate: EvsRefusalFinal},
 
 	EvsCheckReasonGateClosed:   {name: "gate_closed", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalRecorded},
 	EvsCheckReasonPinBelowHead: {name: "pin_below_head", code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED, fate: EvsRefusalFinal},

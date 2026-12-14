@@ -116,8 +116,9 @@ func (self *pushAttempt) readStep4(cached bool) (*pushOutcome, bool) {
 	waitGroup.Add(3)
 	go func() {
 		defer waitGroup.Done()
-		if !cached {
+		if !cached || self.reseed != nil && self.reseed.arrival != nil {
 			// a step 4 from the cluster reads repo/ there too, so a refusal on its state rests on a cluster read
+			// a migration must also recheck that the same arrival is still open
 			reads.repo, repoErr = engine.repos.ReadFresh(self.ctx, self.cluster, self.repoId)
 			return
 		}

@@ -73,7 +73,8 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	if !request.ReadMessage(body, self.settings.ReseedBodyMaxByteCount) {
 		return
 	}
-	if !self.migrateArriving(request) {
+	arrival := self.migrateArriving(request)
+	if arrival == nil {
 		return
 	}
 	if len(body.GetMoved()) != 0 {
@@ -103,7 +104,7 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 		if !ok {
 			return
 		}
-		attempt.reseed.migration = true
+		attempt.reseed.arrival = arrival
 		if attempt.part != nil {
 			attempt.answer(attempt.runReseedPart())
 			return
@@ -112,22 +113,22 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	}
 }
 
-// The take row's gate: repo/ read from the cluster, never the cache, arriving. false once it has answered: a placed
+// The take row's gate: repo/ read from the cluster, never the cache, arriving. Nil once it has answered: a placed
 // repo in another state its own refusal, an active one 404 NOT_FOUND.
-func (self *EvsEngine) migrateArriving(request *EvsRequest) bool {
+func (self *EvsEngine) migrateArriving(request *EvsRequest) *protocol.EvsRepoObject {
 	read, err := self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
 	if !self.answerTransition(request, err) {
-		return false
+		return nil
 	}
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING:
-		return true
+		return read.Object
 	case protocol.EvsRepoState_EVS_REPO_ACTIVE:
 		// the destination holds the repo, and no arrival of it: the same-id rule's (§11.12) moves only what the
 		// destination lacks, by a write queue, never by this row
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
-		return false
+		return nil
 	}
 	request.RefuseRepo(repoStateRefusal(read.Object))
-	return false
+	return nil
 }

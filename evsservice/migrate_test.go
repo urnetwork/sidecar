@@ -168,6 +168,47 @@ func TestMigrateRefusesARepoTheDestinationDoesNotHoldArriving(t *testing.T) {
 	}
 }
 
+func TestMigrationReseedRepoRecheckRequiresTheSameArrival(t *testing.T) {
+	migrationId := testId("first migration")
+	arrival := &protocol.EvsRepoObject{
+		Format:      sidecar.EvsRepoFormat1,
+		State:       protocol.EvsRepoState_EVS_REPO_ARRIVING,
+		MigrationId: migrationId.Bytes(),
+	}
+	attempt := &pushAttempt{reseed: &reseedAttempt{arrival: arrival}}
+	view := &PushView{Repo: cloneEvsRepoObject(arrival), InstanceFormat: sidecar.EvsRepoFormat1}
+	if refusal := attempt.checkReseedRepo(view); refusal != nil {
+		t.Fatalf("the admitted arrival was refused: %v", refusal)
+	}
+
+	view.Repo.MigrationId = testId("next migration").Bytes()
+	refusal := attempt.checkReseedRepo(view)
+	if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE || refusal.Fate != EvsRefusalNothing {
+		t.Fatalf("the replacement arrival must be refused without a recorded outcome: %v", refusal)
+	}
+
+	view.Repo.State = protocol.EvsRepoState_EVS_REPO_ACTIVE
+	view.Repo.MigrationId = nil
+	refusal = attempt.checkReseedRepo(view)
+	if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND || refusal.Fate != EvsRefusalFinal {
+		t.Fatalf("the active repo must answer NOT_FOUND without recording: %v", refusal)
+	}
+	if status, ok := sidecar.EvsRefusalStatus(refusal.Reply(sidecar.Id{}).GetCode()); !ok || status != http.StatusNotFound {
+		t.Fatalf("the active repo's refusal maps to HTTP %d, want 404", status)
+	}
+	recovery := &pushAttempt{reseed: &reseedAttempt{}}
+	if refusal := recovery.checkReseedRepo(view); refusal != nil {
+		t.Fatalf("an ordinary recovery of the active repo was refused: %v", refusal)
+	}
+
+	view.Repo.State = protocol.EvsRepoState_EVS_REPO_MOVED
+	view.Repo.MovedTo = protocol.EvsStoreMode_EVS_STORE_ISLAND
+	refusal = attempt.checkReseedRepo(view)
+	if refusal == nil || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED || refusal.MovedTo != view.Repo.MovedTo {
+		t.Fatalf("the moved repo must still name its destination: %v", refusal)
+	}
+}
+
 // A merge's EvsMoved is not built here: the call fails closed, 400 refusing nothing, and writes nothing.
 func TestMigrateRefusesAMergesEvsMovedClosed(t *testing.T) {
 	fixture := newMigrateFixture(t)
