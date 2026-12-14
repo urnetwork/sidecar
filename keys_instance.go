@@ -38,6 +38,19 @@ var (
 // past D-CORE-15's table, never a lock or a fault.
 var errNothingLost = errors.New("nothing is lost")
 
+var (
+	// No lost network can be started over in this state.
+	ErrSidecarStartOverNothingLost = errNothingLost
+	// The backend cannot move and durably isolate one network's tree.
+	ErrSidecarStartOverStore = errors.New("the state store does not support retaining a lost network")
+	// The network is waiting for a fresh enrollment after a confirmed loss.
+	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
+	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
+	ErrSidecarStartOverCommitPending = errors.New("the start-over commit needs the state store reopened")
+	// Signing out would discard the proof needed to finish a previous replacement's cleanup.
+	ErrSidecarStartOverCleanupPending = errors.New("the old network files must be removed before signing out")
+)
+
 // A record with an id unset, which a reader of sidecar.json would refuse.
 var errNetworkRecord = errors.New("a network record is missing an id")
 
@@ -89,6 +102,8 @@ type SidecarInstance struct {
 	state *MonitorValue[SidecarInstanceState]
 
 	operationLock sync.Mutex
+	// Serializes first enrollment writes from multiple Sidecars sharing the instance.
+	firstEnrollmentLock sync.Mutex
 
 	lastUseMillis atomic.Int64
 	holdCount     atomic.Int64
@@ -273,6 +288,42 @@ func (self *SidecarInstance) Networks() []SidecarNetworkRecord {
 	return slices.Clone(document.NetworkRecords)
 }
 
+// What the person can use to find the old device in the network's device list.
+type SidecarStartOverResult struct {
+	NetworkId    Id
+	OldSidecarId Id
+}
+
+// PendingStartOverNetworks gives a host the networks waiting for replacement. A host reopening a
+// Sidecar for one of them passes that network's id to Store, even though Networks no longer lists it.
+func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult {
+	var pending []SidecarStartOverResult
+	if document := self.currentDocument(); document != nil {
+		for _, retained := range document.RetainedNetworks {
+			if !retained.ReplacementCommitted {
+				pending = append(pending, SidecarStartOverResult{NetworkId: retained.NetworkId, OldSidecarId: retained.OldSidecarId})
+			}
+		}
+	}
+	return pending
+}
+
+// The receipt at the latest local commit, if one exists for the network.
+func (self *SidecarInstance) retainedStartOverNetwork(networkId Id) (sidecarRetainedNetwork, bool) {
+	if document := self.currentDocument(); document != nil {
+		if i := document.retainedNetworkIndex(networkId); i >= 0 {
+			return document.RetainedNetworks[i], true
+		}
+	}
+	return sidecarRetainedNetwork{}, false
+}
+
+// Whether the live tree holds at most an interrupted enrollment.
+func (self *SidecarInstance) startOverPending(networkId Id) bool {
+	retained, ok := self.retainedStartOverNetwork(networkId)
+	return ok && !retained.ReplacementCommitted
+}
+
 // Records a network, the last step of an enrollment (CORE-M1-09). From here a lost key for this network
 // is a loss and not a first run. A parent client id is optional and belongs only to a child.
 func (self *SidecarInstance) RecordNetwork(record SidecarNetworkRecord) error {
@@ -281,6 +332,12 @@ func (self *SidecarInstance) RecordNetwork(record SidecarNetworkRecord) error {
 
 // Commits the new client and its replacement of this network's previous machine in the same rename.
 func (self *SidecarInstance) recordNetwork(record SidecarNetworkRecord, replace bool) error {
+	return self.commitNetworkRecord(record, replace, nil)
+}
+
+// An enrollment may complete a pending start-over by passing its last check before the local commit.
+// A caller that only records network metadata cannot complete one.
+func (self *SidecarInstance) commitNetworkRecord(record SidecarNetworkRecord, replace bool, checkStartOver func() error) error {
 	if record.NetworkId == (Id{}) || record.ClientId == (Id{}) || record.SidecarId == (Id{}) ||
 		record.ConnectInstanceId == (Id{}) {
 		return errNetworkRecord
@@ -288,11 +345,8 @@ func (self *SidecarInstance) recordNetwork(record SidecarNetworkRecord, replace 
 	if !record.validEnrollment() {
 		return errors.New("a network record has invalid enrollment data")
 	}
-	testHookBarrier("keys.record_network.before", record.NetworkId.String())
-	err := func() error {
-		self.operationLock.Lock()
-		defer self.operationLock.Unlock()
-		return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
+	return self.withNetworkRecordChange(record.NetworkId, func() error {
+		edit := func(document *sidecarStateDocument) error {
 			for _, other := range document.NetworkRecords {
 				if other.NetworkId == record.NetworkId && other.ReplaceRequired && !replace {
 					return ErrSidecarRestored
@@ -307,9 +361,41 @@ func (self *SidecarInstance) recordNetwork(record SidecarNetworkRecord, replace 
 			})
 			document.NetworkRecords = append(document.NetworkRecords, record)
 			return nil
-		})
+		}
+		if !self.startOverPending(record.NetworkId) {
+			if checkStartOver != nil {
+				return ErrSidecarEnrolled
+			}
+			return self.editDocumentWithLock(edit)
+		}
+		if checkStartOver == nil {
+			return ErrSidecarStartOverPending
+		}
+		if err := self.stateError(); err != nil {
+			return err
+		}
+		document := self.currentDocument().clone()
+		retained := &document.RetainedNetworks[document.retainedNetworkIndex(record.NetworkId)]
+		if replace || record.Generation != 1 || record.SidecarId == retained.OldSidecarId {
+			return ErrSidecarStartOverPending
+		}
+		if err := edit(document); err != nil {
+			return err
+		}
+		retained.ReplacementCommitted = true
+		return self.writeStartOverDocumentWithLock(document, checkStartOver)
+	})
+}
+
+// Orders changes to a network's committed record and brackets the operation for fault schedules.
+func (self *SidecarInstance) withNetworkRecordChange(networkId Id, change func() error) error {
+	testHookBarrier("keys.record_network.before", networkId.String())
+	err := func() error {
+		self.operationLock.Lock()
+		defer self.operationLock.Unlock()
+		return change()
 	}()
-	testHookBarrier("keys.record_network.after", record.NetworkId.String())
+	testHookBarrier("keys.record_network.after", networkId.String())
 	return err
 }
 
@@ -382,40 +468,49 @@ func (self *SidecarInstance) keychainWithLock(networkId Id) (*keychain, error) {
 	if opened != nil {
 		return opened, nil
 	}
-	recorded := self.currentDocument().recordsNetwork(networkId)
-	wrap, err := self.readKeychainWrap(networkId)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		if recorded {
-			return nil, ErrSidecarKeystoreLost
-		}
-		return nil, ErrSidecarStoreAbsent
-	}
+	opened, wrap, err := self.readNetworkKeychainWithLock(networkId)
 	if err != nil {
 		return nil, err
 	}
-	roots, err := self.openRoots(wrap)
-	if err != nil {
-		return nil, err
-	}
-	opened = newKeychain(self, networkId, roots, wrap.roots[0].generation)
-	if err := opened.loadRecords(); err != nil {
-		if !errors.Is(err, ErrSidecarStoreAbsent) {
-			opened.close()
-			return nil, err
-		}
-		if recorded {
-			opened.close()
-			return nil, ErrSidecarKeystoreLost
-		}
-	}
-	// every write of this keychain goes under the newest root, which must outlive what goes under it.
-	// Only a keychain that opens gets here, since a failed or lost one overwrites nothing (D-CORE-15)
+	// A write goes under the newest root, which must outlive what goes under it.
 	if err := self.requireDurableWrapWithLock(keychainWrapPath(networkId), wrap.encode()); err != nil {
 		opened.close()
 		return nil, err
 	}
 	self.cacheKeychain(opened)
 	return opened, nil
+}
+
+// Reads a keychain without updating its wrap or cache. A recorded network with a missing wrap or
+// keychain is lost. A damaged one stays failed.
+func (self *SidecarInstance) readNetworkKeychainWithLock(networkId Id) (*keychain, *keychainWrap, error) {
+	recorded := self.currentDocument().recordsNetwork(networkId)
+	wrap, err := self.readKeychainWrap(networkId)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		if recorded {
+			return nil, nil, ErrSidecarKeystoreLost
+		}
+		return nil, nil, ErrSidecarStoreAbsent
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	roots, err := self.openRoots(wrap)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened := newKeychain(self, networkId, roots, wrap.roots[0].generation)
+	if err := opened.loadRecords(); err != nil {
+		if !errors.Is(err, ErrSidecarStoreAbsent) {
+			opened.close()
+			return nil, nil, err
+		}
+		if recorded {
+			opened.close()
+			return nil, nil, ErrSidecarKeystoreLost
+		}
+	}
+	return opened, wrap, nil
 }
 
 // Reads a network's keychain.wrap, which must name that network.
@@ -585,24 +680,11 @@ func (self *SidecarInstance) ConfirmNewDevice() error {
 	return nil
 }
 
-// The person confirmed a lost network's re-enrollment as a new device, with the instance open
-// (D-CORE-15). Only a network reading as lost allows this, and its next enrollment is a first one.
+// Retains a lost network after the trusted host checked the person's confirmation. Use the Sidecar's
+// StartOverAsNewDevice entry for its lifecycle and confirmation checks.
 func (self *SidecarInstance) ConfirmNewNetworkDevice(networkId Id) error {
-	self.operationLock.Lock()
-	defer self.operationLock.Unlock()
-	_, err := self.keychainWithLock(networkId)
-	if !errors.Is(err, ErrSidecarKeystoreLost) {
-		return errNothingLost
-	}
-	if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
-		return err
-	}
-	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		document.NetworkRecords = slices.DeleteFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
-			return record.NetworkId == networkId
-		})
-		return nil
-	})
+	_, err := self.confirmNewNetworkDevice(networkId, self.ctx.Err)
+	return err
 }
 
 // Removes every file under prefix.

@@ -89,6 +89,11 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
+	startingOver := self.isStartingOver(knownNetworkId)
+	allowStartOver := startingOver && pageNetwork == nil && !credential.Replace && !credential.Ephemeral
+	if (startingOver || self.isStartingOver(pageNetwork)) && !allowStartOver {
+		return ErrSidecarStartOverPending
+	}
 	source := sidecarBindingSource{operation: bindingChild, parentClientId: credential.ParentClientId}
 	if pageNetwork != nil {
 		if knownNetworkId != nil && *pageNetwork != *knownNetworkId {
@@ -103,15 +108,17 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	if enrollErr != nil && !errors.Is(enrollErr, ErrSidecarEnrolled) {
 		return enrollErr
 	}
-	if bound, err := self.resumeBinding(ctx, knownNetworkId, credential.Replace, source, nil); err != nil || bound != nil {
-		return err
+	if !startingOver {
+		if bound, err := self.resumeBinding(ctx, knownNetworkId, credential.Replace, source, nil); err != nil || bound != nil {
+			return err
+		}
 	}
 	if enrollErr != nil {
 		return enrollErr
 	}
 	var previous *sidecarIdentityRecord
 	previousByJwt := ""
-	if knownNetworkId != nil {
+	if knownNetworkId != nil && !startingOver {
 		secrets := self.instance.secrets(*knownNetworkId, sidecarCoreSecretsNamespace)
 		record, err := loadSidecarIdentity(secrets)
 		switch {
@@ -193,6 +200,9 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 			return abandon(fmt.Errorf("%w: this instance is enrolled in that network already", ErrSidecarEnrolled))
 		}
 	}
+	if self.instance.startOverPending(networkId) && !allowStartOver {
+		return abandon(ErrSidecarStartOverPending)
+	}
 
 	signedBinding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
 		NetworkId:  networkId,
@@ -217,36 +227,18 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		return abandon(fmt.Errorf("%w: api bound generation %d, not %d", ErrSidecarApiReply, boundGeneration, generation))
 	}
 
-	// both marks confirmed and the binding recorded: the keychain first, sidecar.json last of all
-	if _, err := self.instance.createKeychain(networkId); err != nil {
-		return abandon(err)
-	}
-	secrets := self.instance.secrets(networkId, sidecarCoreSecretsNamespace)
-	if _, err := persistSidecarIdentity(secrets, keys, signedBinding); err != nil {
-		return abandon(err)
-	}
-	if err := persistSidecarByJwt(secrets, result.ByClientJwt); err != nil {
-		return abandon(err)
-	}
-	if readerKeySeed != nil {
-		if err := secrets.Put(sidecarReaderKeyRecordName, readerKeySeed); err != nil {
-			return abandon(err)
-		}
-	}
-	connectInstanceId, ok := self.connectInstanceIdOf(networkId)
-	if !ok {
-		connectInstanceId = NewId()
-	}
-	err = self.instance.RecordNetwork(SidecarNetworkRecord{
-		NetworkId:         networkId,
-		ClientId:          clientId,
-		SidecarId:         sidecarId,
-		ConnectInstanceId: connectInstanceId,
-		Child:             pageNetwork == nil,
-		ParentClientId:    source.parentClientId,
-		Generation:        generation,
+	err = self.persistFirstEnrollment(ctx, &sidecarFirstEnrollment{
+		record: SidecarNetworkRecord{
+			NetworkId: networkId, ClientId: clientId, SidecarId: sidecarId, Generation: generation,
+			Child: pageNetwork == nil, ParentClientId: source.parentClientId,
+		},
+		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed,
+		knownNetwork: knownNetworkId != nil, startingOver: startingOver, allowStartOver: allowStartOver,
 	})
 	if err != nil {
+		if errors.Is(err, ErrSidecarStartOverCommitPending) {
+			return err
+		}
 		return abandon(err)
 	}
 	func() {

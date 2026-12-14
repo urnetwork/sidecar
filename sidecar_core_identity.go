@@ -39,6 +39,27 @@ func (self *Sidecar) reconcileOpen() {
 		self.leaveForUnenrolled("")
 		return
 	}
+	if self.instance.startOverPending(*networkId) {
+		// An interrupted enrollment may already have written a new-looking keychain. Only the
+		// committed network record and receipt can make it this Sidecar's identity.
+		self.stopGeneration()
+		if self.instance.startOverPending(*networkId) {
+			self.clearLostIdentity()
+			self.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+		} else {
+			self.wake()
+		}
+		return
+	}
+	if err := self.instance.finishRetainedStartOver(*networkId); err != nil {
+		if errors.Is(err, ErrSidecarStoreLocked) {
+			self.stopGeneration()
+			self.enterLocked()
+		} else {
+			self.lockFailedKeychain(err)
+		}
+		return
+	}
 	runGeneration := true
 	if foreground != nil {
 		running := self.runningGeneration()
@@ -61,6 +82,10 @@ func (self *Sidecar) reconcileOpen() {
 				foreground.generationStopped()
 			}
 		}
+	}
+	var observedRecord *SidecarNetworkRecord
+	if record, ok := self.networkRecordOf(*networkId); ok {
+		observedRecord = &record
 	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
 	restored := self.instance.networkRestored(networkId)
@@ -98,7 +123,7 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	case errors.Is(err, ErrSidecarKeystoreLost):
 		self.stopGeneration()
-		self.leaveForUnenrolled(SidecarReasonKeystoreLost)
+		self.leaveForLostNetwork(observedRecord)
 		return
 	case errors.Is(err, ErrSidecarStoreLocked):
 		// the instance locked under us, which wakes the loop again
@@ -110,12 +135,16 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	defer record.keys.erase()
+	if self.instance.startOverPending(*networkId) {
+		self.wake()
+		return
+	}
 	keepsConnectIdentity := self.leg != nil && self.leg.keepsConnectIdentity()
 	var connectIdentitySeed []byte
 	if keepsConnectIdentity {
 		connectIdentitySeed, err = loadSidecarConnectIdentitySeed(secrets, record.identity)
 		if err != nil {
-			self.connectIdentityFailed(err)
+			self.connectIdentityFailed(err, observedRecord)
 			return
 		}
 		defer clear(connectIdentitySeed)
@@ -164,6 +193,7 @@ func (self *Sidecar) reconcileOpen() {
 		self.leaveForUnenrolled("")
 		return
 	}
+	self.instance.finishStartOverReceipt(*networkId, secrets)
 	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
 		if self.runningGeneration() == nil {
 			self.publishPausedEnrollment(identity.Generation)
@@ -182,7 +212,7 @@ func (self *Sidecar) reconcileOpen() {
 		defer clear(connectIdentitySeed)
 		if err := persistSidecarConnectIdentitySeed(secrets, identity, connectIdentitySeed); err != nil {
 			if errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarStoreFailed) || errors.Is(err, ErrSidecarKeystoreLost) {
-				self.connectIdentityFailed(err)
+				self.connectIdentityFailed(err, observedRecord)
 				return
 			}
 			// the keychain is open and the write did not finish: the client runs on the seed all the same, and a later
@@ -223,17 +253,29 @@ func (self *Sidecar) publishPausedEnrollment(generation int64) {
 // The keychain answered err for the generation's connect identity, as it may for the identity record (D-CORE-15):
 // Locked while it is locked, Unenrolled with keystore_lost for a lost one, and for a record that fails decoding or a
 // keychain that fails, Locked with the alarm, the record left as it is.
-func (self *Sidecar) connectIdentityFailed(err error) {
+func (self *Sidecar) connectIdentityFailed(err error, observedRecord *SidecarNetworkRecord) {
 	switch {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		self.stopGeneration()
 		self.enterLocked()
 	case errors.Is(err, ErrSidecarKeystoreLost):
 		self.stopGeneration()
-		self.leaveForUnenrolled(SidecarReasonKeystoreLost)
+		self.leaveForLostNetwork(observedRecord)
 	default:
 		self.lockFailedKeychain(err)
 	}
+}
+
+// Publishes a network loss only while its observed enrollment is still the committed one.
+func (self *Sidecar) leaveForLostNetwork(observedRecord *SidecarNetworkRecord) {
+	generation := self.lifecycleGeneration()
+	if self.lifecycleState() == SidecarStateOnline {
+		self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation, lostNetworkRecord: observedRecord})
+	}
+	self.applyTransition(sidecarTransition{
+		to: SidecarStateUnenrolled, reason: SidecarReasonKeystoreLost,
+		generation: generation, lostNetworkRecord: observedRecord,
+	})
 }
 
 // A failed keychain read during binding recovery or identity loading locks this network and raises its alarm (D-CORE-15).

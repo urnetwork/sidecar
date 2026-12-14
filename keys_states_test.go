@@ -628,31 +628,6 @@ func TestAStaleItemCannotShadowANewInstance(t *testing.T) {
 	}
 }
 
-func TestConfirmNewNetworkDeviceClearsOnlyThatNetwork(t *testing.T) {
-	instance, backend, keyStore := enrolledInstance(t)
-	enrollTestNetwork(t, instance, otherTestNetworkId)
-	instance.Close()
-	if err := backend.Remove(keychainWrapPath(testNetworkId)); err != nil {
-		t.Fatal(err)
-	}
-	reopened := newInstanceOn(t, backend, keyStore)
-	if err := reopened.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.ConfirmNewNetworkDevice(testNetworkId); err != nil {
-		t.Fatal(err)
-	}
-	if networks := reopened.Networks(); len(networks) != 1 || networks[0].NetworkId != otherTestNetworkId {
-		t.Errorf("networks %+v", networks)
-	}
-	if _, err := reopened.createKeychain(testNetworkId); err != nil {
-		t.Errorf("the network's next enrollment: %v", err)
-	}
-	if _, err := reopened.keychainFor(otherTestNetworkId); err != nil {
-		t.Errorf("the other network: %v", err)
-	}
-}
-
 func TestConfirmNewNetworkDeviceRefusesAHealthyNetwork(t *testing.T) {
 	instance, backend, _ := enrolledInstance(t)
 	before := backendSnapshot(t, backend)

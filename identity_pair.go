@@ -81,6 +81,9 @@ func (self *Sidecar) checkPairable() error {
 	if lifecycle.reason == SidecarReasonKeystoreLost {
 		return ErrSidecarKeystoreLost
 	}
+	if self.isStartingOver(self.enrolledNetworkId()) {
+		return ErrSidecarStartOverPending
+	}
 	if self.instance.networkRestored(self.enrolledNetworkId()) {
 		// a restored or copied state takes --replace's path, which a pairing has no flag for
 		return ErrSidecarRestored
@@ -101,7 +104,7 @@ func (self *Sidecar) Pair(ctx context.Context, childJwt string) error {
 // loop moves to; 0 before an identity or while the keychain cannot be read.
 func (self *Sidecar) BoundGeneration() int64 {
 	networkId := self.enrolledNetworkId()
-	if self.instance == nil || networkId == nil {
+	if self.instance == nil || networkId == nil || self.isStartingOver(networkId) {
 		return 0
 	}
 	record, err := loadSidecarIdentity(self.instance.secrets(*networkId, sidecarCoreSecretsNamespace))
@@ -129,6 +132,9 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	networkId, clientId, ok := sidecarJwtClient(childJwt)
 	if !ok || !sidecarJwtPairMarks(childJwt) {
 		return 0, ErrSidecarPairToken
+	}
+	if self.instance.startOverPending(networkId) {
+		return 0, ErrSidecarStartOverPending
 	}
 	knownNetworkId := self.enrolledNetworkId()
 	if knownNetworkId != nil && *knownNetworkId != networkId {
