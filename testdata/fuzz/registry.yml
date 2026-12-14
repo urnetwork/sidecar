@@ -348,6 +348,16 @@ rows:
       - {name: FuzzParseSocketAddress, package: ".", seeds: [testdata/fuzz/FuzzParseSocketAddress]}
       - {name: FuzzSocketTicket, package: ".", owner: SOCK-M5-01, milestone: M5}
 
+  # The storage plan's T9 (storage-service, M2) and T39 (storage-socket, M5) name no task; QD-1752's TEST-M2-20
+  # holds the plan's test rows, and split1-receive's question (store-open-fuzz-owner) gives it these two.
+  - id: store-open
+    spec: "STORAGE-814 T9's and T39's Tests lines (D-SOCK-17): the StoreOpen header and the evs/store claim"
+    owner: TEST-M2-20
+    milestone: M2
+    targets:
+      - {name: FuzzStorageStreamStoreOpen, package: "."}
+      - {name: FuzzStoreOpen, package: ".", milestone: M5}
+
   - id: socket-share
     spec: "SOCK-M5-15's Tests line: FuzzShareHeader, the fixed-width share header refusing malformed input without state change"
     owner: SOCK-M5-15
