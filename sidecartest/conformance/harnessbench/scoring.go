@@ -295,8 +295,8 @@ type expectedTask struct {
 	requiredProfile Profile
 }
 
-// Checks all of the pinned rounds before producing a measurement. Invalid or incomplete evidence returns an error
-// and a guided comparison with no measurement. Complete scores with unknown or incomparable cost select guided.
+// Checks the pinned rounds using the historical one-point rule. Invalid or incomplete evidence returns an error
+// and a guided comparison with no measurement. Use ComparePaired for the §31.4 rule and report.
 func Compare(expected Provenance, rounds []Round) (Comparison, error) {
 	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) {
 		return Comparison{}, fmt.Errorf("harness bench: expected Harness, model and fixture pins are required")

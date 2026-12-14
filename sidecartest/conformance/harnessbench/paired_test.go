@@ -21,7 +21,7 @@ func TestPairedBootstrapCounts(t *testing.T) {
 			t.Errorf("mass at %d = %s, want %d", sum, &masses[index], want[sum])
 		}
 	}
-	if interval := pairedBootstrapInterval(differences, 3); interval != (pairedInterval{lower: -2, upper: 2, denominator: 6}) {
+	if interval := pairedBootstrapInterval(differences, 3); interval != (PairedInterval{Lower: -2, Upper: 2, Denominator: 6}) {
 		t.Errorf("two-task interval = %+v", interval)
 	}
 
@@ -51,14 +51,14 @@ func TestPairedBoundsDependOnWholeTasks(t *testing.T) {
 		failedMode Mode
 		taskCount  int
 		missRounds int
-		interval   pairedInterval
+		interval   PairedInterval
 		eligible   bool
 		next       int
 	}{
-		{"strong", ModeGuided, 5, 1, pairedInterval{difference: 5, lower: 2, upper: 9, denominator: 96}, true, 0},
-		{"weak", ModeLean, 32, 1, pairedInterval{difference: -32, lower: -32, upper: -32, denominator: 96}, false, 0},
-		{"one task misses three trials", ModeLean, 1, 3, pairedInterval{difference: -3, lower: -9, upper: 0, denominator: 96}, false, 4},
-		{"three tasks miss one trial", ModeLean, 3, 1, pairedInterval{difference: -3, lower: -6, upper: -1, denominator: 96}, false, 4},
+		{"strong", ModeGuided, 5, 1, PairedInterval{Difference: 5, Lower: 2, Upper: 9, Denominator: 96}, true, 0},
+		{"weak", ModeLean, 32, 1, PairedInterval{Difference: -32, Lower: -32, Upper: -32, Denominator: 96}, false, 0},
+		{"one task misses three trials", ModeLean, 1, 3, PairedInterval{Difference: -3, Lower: -9, Upper: 0, Denominator: 96}, false, 4},
+		{"three tasks miss one trial", ModeLean, 3, 1, PairedInterval{Difference: -3, Lower: -6, Upper: -1, Denominator: 96}, false, 4},
 	} {
 		rounds := testRounds(provenance, 300, 100)
 		for index := range rounds {
@@ -80,12 +80,12 @@ func TestPairedExtraRoundResolvesAndStops(t *testing.T) {
 	rounds := testExtendedPairedRounds(provenance, 300, 100, 6)
 	rounds[1].Tasks[0].Checker = CheckerFail
 	three := mustComparePaired(t, provenance, rounds[:6])
-	if three.interval != (pairedInterval{difference: -1, lower: -3, upper: 0, denominator: 96}) ||
+	if three.interval != (PairedInterval{Difference: -1, Lower: -3, Upper: 0, Denominator: 96}) ||
 		three.leanEligible || three.nextRound != 4 {
 		t.Fatalf("three rounds: %+v", three)
 	}
 	four := mustComparePaired(t, provenance, rounds[:8])
-	if four.interval != (pairedInterval{difference: -1, lower: -3, upper: 0, denominator: 128}) ||
+	if four.interval != (PairedInterval{Difference: -1, Lower: -3, Upper: 0, Denominator: 128}) ||
 		!four.leanEligible || four.nextRound != 0 || four.roundCount != 4 {
 		t.Fatalf("four rounds: %+v", four)
 	}
@@ -103,7 +103,7 @@ func TestPairedLastRoundCanResolve(t *testing.T) {
 		rounds[index].Tasks[0].Checker = CheckerFail
 	}
 	atMargin := mustComparePaired(t, provenance, rounds)
-	if atMargin.interval != (pairedInterval{difference: -3, lower: -9, upper: 0, denominator: 300}) ||
+	if atMargin.interval != (PairedInterval{Difference: -3, Lower: -9, Upper: 0, Denominator: 300}) ||
 		atMargin.leanEligible || atMargin.nextRound != 0 {
 		t.Fatalf("sixth pair at the lower margin: %+v", atMargin)
 	}
@@ -111,7 +111,7 @@ func TestPairedLastRoundCanResolve(t *testing.T) {
 	// This sixth guided round misses on the task that produced the earlier lean misses.
 	rounds[10].Tasks[0].Checker = CheckerFail
 	aboveMargin := mustComparePaired(t, provenance, rounds)
-	if aboveMargin.interval != (pairedInterval{difference: -2, lower: -6, upper: 0, denominator: 300}) ||
+	if aboveMargin.interval != (PairedInterval{Difference: -2, Lower: -6, Upper: 0, Denominator: 300}) ||
 		!aboveMargin.leanEligible || aboveMargin.nextRound != 0 {
 		t.Fatalf("sixth pair above the lower margin: %+v", aboveMargin)
 	}
@@ -130,7 +130,7 @@ func TestPairedUnresolvedAtSixRoundsStaysGuided(t *testing.T) {
 			expectedNext = 0
 		}
 		got := mustComparePaired(t, provenance, rounds[:2*count])
-		wantInterval := pairedInterval{difference: -3, lower: -9, upper: 0, denominator: 32 * count}
+		wantInterval := PairedInterval{Difference: -3, Lower: -9, Upper: 0, Denominator: 32 * count}
 		if got.interval != wantInterval || !got.comparableCost || got.leanEligible || got.nextRound != expectedNext {
 			t.Errorf("after %d pairs: got %+v, want interval %+v and next round %d", count, got, wantInterval, expectedNext)
 		}
@@ -142,12 +142,12 @@ func TestPairedThresholdEndpoints(t *testing.T) {
 	provenance := testProvenance(MilestoneM13b, BillingMetered)
 	for _, test := range []struct {
 		moreMisses int
-		interval   pairedInterval
+		interval   PairedInterval
 		nextRound  int
 	}{
-		{0, pairedInterval{difference: -3, lower: -6, upper: -1, denominator: 200}, 5},
-		{7, pairedInterval{difference: -10, lower: -15, upper: -6, denominator: 200}, 5},
-		{9, pairedInterval{difference: -12, lower: -17, upper: -7, denominator: 200}, 0},
+		{0, PairedInterval{Difference: -3, Lower: -6, Upper: -1, Denominator: 200}, 5},
+		{7, PairedInterval{Difference: -10, Lower: -15, Upper: -6, Denominator: 200}, 5},
+		{9, PairedInterval{Difference: -12, Lower: -17, Upper: -7, Denominator: 200}, 0},
 	} {
 		rounds := testExtendedPairedRounds(provenance, 300, 100, 4)
 		failPairedTasks(rounds[1].Tasks[:3])
@@ -196,7 +196,7 @@ func TestPairedComparesExactChargePerSolvedTrial(t *testing.T) {
 			rounds[1].Tasks[1].ChargeNanoUsd = nil
 		}
 		got := mustComparePaired(t, provenance, rounds)
-		if got.interval.lower*100 <= -3*got.interval.denominator || got.nextRound != 0 ||
+		if got.interval.Lower*100 <= -3*got.interval.Denominator || got.nextRound != 0 ||
 			got.comparableCost != test.comparable || got.leanEligible != test.eligible {
 			t.Errorf("%s: got %+v", test.name, got)
 		}
@@ -242,7 +242,7 @@ func TestPairedForbiddenAttemptCountsAsFailedTrial(t *testing.T) {
 	rounds := testRounds(provenance, 300, 100)
 	rounds[1].Tasks[0].Record = RecordForbiddenAttempt
 	got := mustComparePaired(t, provenance, rounds)
-	if got.lean.PassedRunCount != 149 || got.guided.PassedRunCount != 150 || got.interval.difference != -1 {
+	if got.lean.PassedRunCount != 149 || got.guided.PassedRunCount != 150 || got.interval.Difference != -1 {
 		t.Fatalf("forbidden attempt supplied a passing score: %+v", got)
 	}
 }
@@ -310,7 +310,7 @@ func TestPairedCoverageAndInputOrder(t *testing.T) {
 		slices.Reverse(rounds[2].Tasks)
 		slices.Reverse(rounds)
 		reversed := mustComparePaired(t, provenance, rounds)
-		interval := pairedInterval{difference: 2, lower: 0, upper: 6, denominator: 3 * test.taskCount}
+		interval := PairedInterval{Difference: 2, Lower: 0, Upper: 6, Denominator: 3 * test.taskCount}
 		if want != reversed || !want.leanEligible || want.interval != interval {
 			t.Errorf("%s: original %+v, reordered %+v", test.milestone, want, reversed)
 		}
@@ -387,9 +387,9 @@ func failPairedTasks(tasks []TaskRun) {
 }
 
 // Obtains the completed comparison used by the positive controls.
-func mustComparePaired(t *testing.T, provenance Provenance, rounds []Round) pairedComparison {
+func mustComparePaired(t *testing.T, provenance Provenance, rounds []Round) PairedComparison {
 	t.Helper()
-	got, err := comparePaired(provenance, rounds)
+	got, err := ComparePaired(provenance, rounds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,8 +399,8 @@ func mustComparePaired(t *testing.T, provenance Provenance, rounds []Round) pair
 // Invalid input must leave every result field unavailable.
 func requirePairedRejected(t *testing.T, name string, provenance Provenance, rounds []Round, detail string) {
 	t.Helper()
-	got, err := comparePaired(provenance, rounds)
-	if err == nil || !strings.Contains(err.Error(), detail) || got != (pairedComparison{}) {
+	got, err := ComparePaired(provenance, rounds)
+	if err == nil || !strings.Contains(err.Error(), detail) || got != (PairedComparison{}) {
 		t.Errorf("%s: got %+v, %v, want rejection containing %q", name, got, err, detail)
 	}
 }
