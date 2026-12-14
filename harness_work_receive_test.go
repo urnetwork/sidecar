@@ -262,8 +262,8 @@ func TestSdkHarnessWorkWindowBoundsOrdinarySuffix(t *testing.T) {
 		count     int
 		byteCount int64
 	}{
-		{"count", 8, 1024 * 1024},
-		{"bytes", 100, 3072},
+		{name: "count", count: 8, byteCount: 1024 * 1024},
+		{name: "bytes", count: 100, byteCount: 3072},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := newHarnessTestClock()

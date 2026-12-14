@@ -27,15 +27,15 @@ func TestEvsUploadLocalCapacityDoesNotStartTimedRetries(t *testing.T) {
 		unknown     bool
 		stop        bool
 	}{
-		{"local_cap", http.StatusTooManyRequests, resource, "store_cap", 0, nil, false, true},
-		{"local_disk", http.StatusTooManyRequests, resource, "store_disk", 0, nil, false, true},
-		{"local_cap_http_date", http.StatusTooManyRequests, resource, "store_cap", 0, &httpDate, false, false},
-		{"local_disk_zero_header", http.StatusTooManyRequests, resource, "store_disk", 0, &zeroHeader, false, false},
-		{"local_cap_empty_header", http.StatusTooManyRequests, resource, "store_cap", 0, &emptyHeader, false, false},
-		{"hosted_rate", http.StatusTooManyRequests, resource, "evs_closure_uploads_per_s", 1500, nil, false, false},
-		{"hosted_no_window", http.StatusTooManyRequests, resource, "other_quota", 0, nil, false, false},
-		{"wait_without_quota", http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_WAIT, "", 0, nil, false, false},
-		{"unknown_upload", http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, "", 0, nil, true, false},
+		{name: "local_cap", status: http.StatusTooManyRequests, code: resource, limitKey: "store_cap", retryMs: 0, retryHeader: nil, unknown: false, stop: true},
+		{name: "local_disk", status: http.StatusTooManyRequests, code: resource, limitKey: "store_disk", retryMs: 0, retryHeader: nil, unknown: false, stop: true},
+		{name: "local_cap_http_date", status: http.StatusTooManyRequests, code: resource, limitKey: "store_cap", retryMs: 0, retryHeader: &httpDate, unknown: false, stop: false},
+		{name: "local_disk_zero_header", status: http.StatusTooManyRequests, code: resource, limitKey: "store_disk", retryMs: 0, retryHeader: &zeroHeader, unknown: false, stop: false},
+		{name: "local_cap_empty_header", status: http.StatusTooManyRequests, code: resource, limitKey: "store_cap", retryMs: 0, retryHeader: &emptyHeader, unknown: false, stop: false},
+		{name: "hosted_rate", status: http.StatusTooManyRequests, code: resource, limitKey: "evs_closure_uploads_per_s", retryMs: 1500, retryHeader: nil, unknown: false, stop: false},
+		{name: "hosted_no_window", status: http.StatusTooManyRequests, code: resource, limitKey: "other_quota", retryMs: 0, retryHeader: nil, unknown: false, stop: false},
+		{name: "wait_without_quota", status: http.StatusTooManyRequests, code: protocol.EvsRefusalCode_EVS_REFUSAL_WAIT, limitKey: "", retryMs: 0, retryHeader: nil, unknown: false, stop: false},
+		{name: "unknown_upload", status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, limitKey: "", retryMs: 0, retryHeader: nil, unknown: true, stop: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writer, lb := newEvsTestWriterBehind(t)

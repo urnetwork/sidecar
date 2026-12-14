@@ -176,8 +176,8 @@ func TestHarnessManualCompactionAfterContinue(t *testing.T) {
 		call  *InferRequest
 		texts []string
 	}{
-		{"summary call", requests[2], []string{firstPrompt, firstAnswer, continuedPrompt, continuedAnswer, harnessCompactionInstruction + "\n\n" + instructions}},
-		{"after compaction", requests[3], []string{"Summary of the conversation so far:\n" + summary, nextPrompt}},
+		{label: "summary call", call: requests[2], texts: []string{firstPrompt, firstAnswer, continuedPrompt, continuedAnswer, harnessCompactionInstruction + "\n\n" + instructions}},
+		{label: "after compaction", call: requests[3], texts: []string{"Summary of the conversation so far:\n" + summary, nextPrompt}},
 	} {
 		messages := expectation.call.Messages
 		if len(messages) != len(expectation.texts)+1 || messages[0].Role != InferRoleSystem {

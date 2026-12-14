@@ -113,8 +113,8 @@ func TestIslandRecoveryActiveCheckpointRequiresRecompiledLineage(t *testing.T) {
 		name   string
 		client *ConfigClient
 	}{
-		{"retained-base-at-the-same-pin", cold.client},
-		{"settings-only-at-the-same-pin", settingsOnly},
+		{name: "retained-base-at-the-same-pin", client: cold.client},
+		{name: "settings-only-at-the-same-pin", client: settingsOnly},
 	} {
 		t.Run(unqualified.name, func(t *testing.T) {
 			state := unqualified.client.State()

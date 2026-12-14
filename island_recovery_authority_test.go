@@ -145,8 +145,8 @@ func TestIslandRecoveryAuthorityUnattestedTickSuffix(t *testing.T) {
 		name       string
 		checkpoint *islandRecoveryTrustedCheckpoint
 	}{
-		{"disk-only", nil},
-		{"trusted-prefix-only", checkpoint},
+		{name: "disk-only", checkpoint: nil},
+		{name: "trusted-prefix-only", checkpoint: checkpoint},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := confirmIslandRecoveryAuthority(replay, tc.checkpoint)
@@ -193,12 +193,12 @@ func TestIslandRecoveryAuthorityCheckpointSources(t *testing.T) {
 		name   string
 		client *ConfigClient
 	}{
-		{"no-existing-destination", nil},
-		{"uninitialized-destination", &ConfigClient{}},
-		{"rows-only-at-exact-pin", heldIslandAuthorityTestClient(rowsOnly)},
-		{"unconfirmed-at-exact-pin", joining},
-		{"not-yet-published-at-exact-pin", starting},
-		{"destination-held", stopped},
+		{name: "no-existing-destination", client: nil},
+		{name: "uninitialized-destination", client: &ConfigClient{}},
+		{name: "rows-only-at-exact-pin", client: heldIslandAuthorityTestClient(rowsOnly)},
+		{name: "unconfirmed-at-exact-pin", client: joining},
+		{name: "not-yet-published-at-exact-pin", client: starting},
+		{name: "destination-held", client: stopped},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := tc.client.captureIslandRecoveryCheckpoint()
@@ -226,13 +226,13 @@ func TestIslandRecoveryAuthorityExactCheckpointScope(t *testing.T) {
 		want error
 		edit func(*islandRecoveryReplay)
 	}{
-		{"other-network", ErrIslandRecoveryScope, func(r *islandRecoveryReplay) {
+		{name: "other-network", want: ErrIslandRecoveryScope, edit: func(r *islandRecoveryReplay) {
 			r.networkId = testConfigId("unrelated destination network")
 		}},
-		{"same-network-another-genesis", ErrIslandRecoveryScope, func(r *islandRecoveryReplay) {
+		{name: "same-network-another-genesis", want: ErrIslandRecoveryScope, edit: func(r *islandRecoveryReplay) {
 			r.genesisSha256[0] ^= 1
 		}},
-		{"same-version-another-chain", ErrIslandRecoveryUnattested, func(r *islandRecoveryReplay) {
+		{name: "same-version-another-chain", want: ErrIslandRecoveryUnattested, edit: func(r *islandRecoveryReplay) {
 			r.chain[0] ^= 1
 		}},
 	} {
@@ -264,22 +264,22 @@ func TestIslandRecoveryAuthorityExactRefusals(t *testing.T) {
 		want error
 		edit func(*testing.T, *islandAuthorityTestFixture)
 	}{
-		{"wrong-code", ErrIslandRecoveryUnanchored, func(t *testing.T, f *islandAuthorityTestFixture) {
+		{name: "wrong-code", want: ErrIslandRecoveryUnanchored, edit: func(t *testing.T, f *islandAuthorityTestFixture) {
 			f.keys = newIslandAuthorityTestKeys(t, 0x74)
 		}},
-		{"no-code", ErrIslandRecoveryUnanchored, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "no-code", want: ErrIslandRecoveryUnanchored, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			f.keys = nil
 		}},
-		{"other-network", ErrIslandRecoveryScope, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "other-network", want: ErrIslandRecoveryScope, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			f.args.networkId = testConfigId("independent network")
 		}},
-		{"other-member", ErrIslandRecoveryUnanchored, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "other-member", want: ErrIslandRecoveryUnanchored, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			f.args.memberId = testConfigId("independent member")
 		}},
-		{"other-genesis-hash", ErrIslandRecoveryScope, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "other-genesis-hash", want: ErrIslandRecoveryScope, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			f.args.genesisSha256[0] ^= 1
 		}},
-		{"folded-head-from-another-genesis", ErrIslandRecoveryUnanchored, func(t *testing.T, f *islandAuthorityTestFixture) {
+		{name: "folded-head-from-another-genesis", want: ErrIslandRecoveryUnanchored, edit: func(t *testing.T, f *islandAuthorityTestFixture) {
 			foreign := newTestConfigNetOf(t, "other head")
 			head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: foreign.signedGenesis})
 			if err != nil {
@@ -287,22 +287,22 @@ func TestIslandRecoveryAuthorityExactRefusals(t *testing.T) {
 			}
 			f.args.head = head
 		}},
-		{"missing-prefix", ErrIslandRecoveryHistory, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "missing-prefix", want: ErrIslandRecoveryHistory, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			f.args.history.Entries = f.args.history.Entries[1:]
 		}},
-		{"repeated-entry", ErrIslandRecoveryHistory, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "repeated-entry", want: ErrIslandRecoveryHistory, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			f.args.history.Entries[1] = bytes.Clone(f.args.history.Entries[0])
 		}},
-		{"missing-base-rows", ErrIslandRecoveryHistory, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "missing-base-rows", want: ErrIslandRecoveryHistory, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			clear(f.args.history.Rows)
 		}},
-		{"different-tip-at-same-version", ErrIslandRecoveryChain, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "different-tip-at-same-version", want: ErrIslandRecoveryChain, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			f.args.claimedTip.Chain[0] ^= 1
 		}},
-		{"unavailable-config-generation", ErrIslandRecoveryHistory, func(_ *testing.T, f *islandAuthorityTestFixture) {
+		{name: "unavailable-config-generation", want: ErrIslandRecoveryHistory, edit: func(_ *testing.T, f *islandAuthorityTestFixture) {
 			f.args.keyAt = func(uint64) *EvsRepoKey { return nil }
 		}},
-		{"base-from-unadmitted-signer", ErrIslandRecoveryChain, func(t *testing.T, f *islandAuthorityTestFixture) {
+		{name: "base-from-unadmitted-signer", want: ErrIslandRecoveryChain, edit: func(t *testing.T, f *islandAuthorityTestFixture) {
 			var entry bridge.AuthEntry
 			var signed bridge.Signed
 			var base bridge.ProjectionHeader

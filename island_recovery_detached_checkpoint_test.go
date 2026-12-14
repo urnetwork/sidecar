@@ -86,23 +86,23 @@ func TestIslandRecoveryDetachedCheckpointRejectsMismatchedEvidence(t *testing.T)
 		want error
 		edit func(*testing.T, *islandAuthorityTestFixture, *islandRecoveryDetachedBase)
 	}{
-		{"missing-header", ErrIslandRecoveryDetachedWitness, func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "missing-header", want: ErrIslandRecoveryDetachedWitness, edit: func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.signedHeader = nil
 		}},
-		{"missing-rows", ErrIslandRecoveryDetachedWitness, func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "missing-rows", want: ErrIslandRecoveryDetachedWitness, edit: func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.rows = nil
 		}},
-		{"oversize-header", ErrIslandRecoveryDetachedWitness, func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "oversize-header", want: ErrIslandRecoveryDetachedWitness, edit: func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.signedHeader = make([]byte, configRowsMaxByteCount+1)
 			f.args.keyAt = func(uint64) *EvsRepoKey {
 				t.Fatal("an oversized witness reached the config ladder")
 				return nil
 			}
 		}},
-		{"altered-rows", ErrIslandRecoveryDetachedWitness, func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "altered-rows", want: ErrIslandRecoveryDetachedWitness, edit: func(_ *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.rows[0] ^= 1
 		}},
-		{"invalid-signature", ErrIslandRecoveryDetachedWitness, func(t *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "invalid-signature", want: ErrIslandRecoveryDetachedWitness, edit: func(t *testing.T, _ *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			var signed bridge.Signed
 			if proto.Unmarshal(w.signedHeader, &signed) != nil || len(signed.GetSignature()) == 0 {
 				t.Fatal("the ordinary fixture did not produce a signed BASE")
@@ -110,19 +110,19 @@ func TestIslandRecoveryDetachedCheckpointRejectsMismatchedEvidence(t *testing.T)
 			signed.Signature[0] ^= 1
 			w.signedHeader = testConfigMarshal(t, &signed)
 		}},
-		{"wrong-signed-type", ErrIslandRecoveryDetachedWitness, func(_ *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "wrong-signed-type", want: ErrIslandRecoveryDetachedWitness, edit: func(_ *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			w.signedHeader = f.net.sign(f.net.owner, bridge.SignedType_SIGNED_GENESIS, f.net.log.State().Genesis())
 		}},
-		{"another-signed-network", ErrIslandRecoveryDetachedConflict, func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "another-signed-network", want: ErrIslandRecoveryDetachedConflict, edit: func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			islandTestReSignHeader(t, f, w, func(h *bridge.ProjectionHeader) { h.NetworkId = testConfigId("different export scope").Bytes() })
 		}},
-		{"another-signed-position", ErrIslandRecoveryDetachedConflict, func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "another-signed-position", want: ErrIslandRecoveryDetachedConflict, edit: func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			islandTestReSignHeader(t, f, w, func(h *bridge.ProjectionHeader) { h.Version++ })
 		}},
-		{"another-signed-predecessor", ErrIslandRecoveryDetachedConflict, func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
+		{name: "another-signed-predecessor", want: ErrIslandRecoveryDetachedConflict, edit: func(t *testing.T, f *islandAuthorityTestFixture, w *islandRecoveryDetachedBase) {
 			islandTestReSignHeader(t, f, w, func(h *bridge.ProjectionHeader) { h.PrevChain[0] ^= 1 })
 		}},
-		{"unanchored-code", ErrIslandRecoveryUnanchored, func(t *testing.T, f *islandAuthorityTestFixture, _ *islandRecoveryDetachedBase) {
+		{name: "unanchored-code", want: ErrIslandRecoveryUnanchored, edit: func(t *testing.T, f *islandAuthorityTestFixture, _ *islandRecoveryDetachedBase) {
 			f.keys = newIslandAuthorityTestKeys(t, 0x74)
 		}},
 	} {

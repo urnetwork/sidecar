@@ -248,9 +248,9 @@ func TestConfigHostedConflictStillDropsPendingAct(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"coded_409", http.StatusConflict, "config_tip_moved"},
-		{"bare_409", http.StatusConflict, ""},
-		{"same_code_on_403", http.StatusForbidden, "local_store_moved"},
+		{name: "coded_409", status: http.StatusConflict, code: "config_tip_moved"},
+		{name: "bare_409", status: http.StatusConflict, code: ""},
+		{name: "same_code_on_403", status: http.StatusForbidden, code: "local_store_moved"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			wire := &configMovedWire{replies: []configMovedWireReply{
@@ -282,10 +282,10 @@ func TestConfigLocalStoreMovedProjectionIsNotTipMovement(t *testing.T) {
 		code   string
 		want   error
 	}{
-		{"moved_store", http.StatusConflict, "local_store_moved", nil},
-		{"coded_409", http.StatusConflict, "config_tip_moved", ErrConfigTipMoved},
-		{"bare_409", http.StatusConflict, "", ErrConfigTipMoved},
-		{"same_code_on_403", http.StatusForbidden, "local_store_moved", ErrConfigRefused},
+		{name: "moved_store", status: http.StatusConflict, code: "local_store_moved", want: nil},
+		{name: "coded_409", status: http.StatusConflict, code: "config_tip_moved", want: ErrConfigTipMoved},
+		{name: "bare_409", status: http.StatusConflict, code: "", want: ErrConfigTipMoved},
+		{name: "same_code_on_403", status: http.StatusForbidden, code: "local_store_moved", want: ErrConfigRefused},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			wire := &configMovedWire{replies: []configMovedWireReply{

@@ -28,14 +28,14 @@ func TestEvsWritePlannersRequireSameIdentityAfterRead(t *testing.T) {
 		name string
 		plan func(context.Context, *evsTestWriter) (*EvsWritePlan, error)
 	}{
-		{"file", func(ctx context.Context, writer *evsTestWriter) (*EvsWritePlan, error) {
+		{name: "file", plan: func(ctx context.Context, writer *evsTestWriter) (*EvsWritePlan, error) {
 			writer.server.know("note.txt")
 			return writer.repo.PlanWrite(ctx, &EvsPlanArgs{
 				RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
 				Writes: []*EvsPathWrite{{Path: "note.txt", Content: strings.NewReader("ordinary notice")}},
 			})
 		}},
-		{"git", func(ctx context.Context, writer *evsTestWriter) (*EvsWritePlan, error) {
+		{name: "git", plan: func(ctx context.Context, writer *evsTestWriter) (*EvsWritePlan, error) {
 			writer.world.mode = protocol.EvsRefMode_EVS_REF_GIT
 			return writer.repo.PlanGitUpdate(ctx, &EvsGitPlanArgs{
 				RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
@@ -50,9 +50,9 @@ func TestEvsWritePlannersRequireSameIdentityAfterRead(t *testing.T) {
 				name string
 				want error
 			}{
-				{"unchanged", nil},
-				{"withdrawn", ErrSidecarNoIdentity},
-				{"rebound", ErrEvsWriteInvalid},
+				{name: "unchanged", want: nil},
+				{name: "withdrawn", want: ErrSidecarNoIdentity},
+				{name: "rebound", want: ErrEvsWriteInvalid},
 			} {
 				t.Run(state.name, func(t *testing.T) {
 					writer := newEvsTestWriter(t)

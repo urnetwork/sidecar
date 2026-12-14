@@ -52,9 +52,9 @@ func TestListenersDesktopConfirmationDoesNotTravelWithThePerson(t *testing.T) {
 		t.Fatalf("same desktop did not retain its permission: %t, %v", held, err)
 	}
 	for _, other := range []listenersDesktopScope{
-		{scope.networkId, evsTestId("another desktop"), scope.memberId},
-		{scope.networkId, scope.sidecarId, evsTestId("another member")},
-		{evsTestId("another network"), scope.sidecarId, scope.memberId},
+		{networkId: scope.networkId, sidecarId: evsTestId("another desktop"), memberId: scope.memberId},
+		{networkId: scope.networkId, sidecarId: scope.sidecarId, memberId: evsTestId("another member")},
+		{networkId: evsTestId("another network"), sidecarId: scope.sidecarId, memberId: scope.memberId},
 	} {
 		check, err := openListenersDesktopConfirmation(store, other)
 		if err != nil {
@@ -147,7 +147,7 @@ func listenersDesktopTestDump(at time.Time, ports ...uint16) *ListenersInputs {
 	for _, port := range ports {
 		dump.Sockets = append(dump.Sockets, &ListenersSocket{
 			Protocol: protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP,
-			Port: port, Bind: netip.IPv4Unspecified(), Owner: ListenersOwnerProgram, Program: "node",
+			Port:     port, Bind: netip.IPv4Unspecified(), Owner: ListenersOwnerProgram, Program: "node",
 		})
 	}
 	return &ListenersInputs{Dump: dump}
@@ -530,9 +530,9 @@ func TestListenersDesktopPublisherRejectsForeignConsent(t *testing.T) {
 		name string
 		acks *ComputeDisclosureAcks
 	}{
-		{"different network", disclosure.acksOf(t, writerId, &foreignNetwork, authority.vaultId, disclosure.vault)},
-		{"different member", disclosure.acksOf(t, writerId, foreignAuthority, foreign.vaultId, foreign.vault)},
-		{"another device's checker", disclosure.acks},
+		{name: "different network", acks: disclosure.acksOf(t, writerId, &foreignNetwork, authority.vaultId, disclosure.vault)},
+		{name: "different member", acks: disclosure.acksOf(t, writerId, foreignAuthority, foreign.vaultId, foreign.vault)},
+		{name: "another device's checker", acks: disclosure.acks},
 	} {
 		held := args
 		held.hook = &listenersDesktopTestHook{changed: make(chan struct{}, 1)}
@@ -897,9 +897,9 @@ func TestListenersDesktopPublisherChecksConcreteVaultClientAndSlot(t *testing.T)
 		repo *EvsRepo
 		want error
 	}{
-		{"matching native client and vault", client.Repo(vaultId), ErrListenersRepoViewNotBuilt},
-		{"different native client of the same identity", other.Repo(vaultId), ErrDisclosureRequired},
-		{"different native vault on the same client", client.Repo(evsTestId("different actual vault")), ErrDisclosureRequired},
+		{name: "matching native client and vault", repo: client.Repo(vaultId), want: ErrListenersRepoViewNotBuilt},
+		{name: "different native client of the same identity", repo: other.Repo(vaultId), want: ErrDisclosureRequired},
+		{name: "different native vault on the same client", repo: client.Repo(evsTestId("different actual vault")), want: ErrDisclosureRequired},
 	} {
 		held := args
 		acks := disclosure.acksOf(t, writerId, disclosure.authority, vaultId, control.repo)
