@@ -130,6 +130,23 @@ func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
 	return nil
 }
 
+// Takes a work slot as takeWorkSlot does, telling the agent's status it waits only where every slot is taken: a run
+// that starts at once publishes its turn and its first operation, never a wait it did not have.
+func (self *harnessAgent) takeWorkSlotObserved(ctx context.Context) error {
+	if slots := self.harness.workSlots; 0 < cap(slots) {
+		select {
+		case slots <- struct{}{}:
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.workSlotHeld = true
+			return nil
+		default:
+		}
+	}
+	self.workActivityChanged()
+	return self.takeWorkSlot(ctx)
+}
+
 // Gives the agent's work slot back, where it holds one.
 func (self *harnessAgent) releaseWorkSlot() {
 	held := func() bool {

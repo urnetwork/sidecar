@@ -70,8 +70,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
-	self.workActivityChanged()
-	if err := self.takeWorkSlot(ctx); err != nil {
+	if err := self.takeWorkSlotObserved(ctx); err != nil {
 		self.settle(nil, self.slotEnd(ctx, err))
 		return
 	}
@@ -119,8 +118,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 	}
 	go func() {
 		defer self.endRun()
-		self.workActivityChanged()
-		if err := self.takeWorkSlot(runCtx); err != nil {
+		if err := self.takeWorkSlotObserved(runCtx); err != nil {
 			self.settle(nil, self.slotEnd(runCtx, err))
 			return
 		}
