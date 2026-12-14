@@ -134,6 +134,27 @@ func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferReque
 	return router.Infer(ctx, request)
 }
 
+// Opens an ordinary native Harness request with a private observation of the actual dispatch.
+func (self *harnessSidecarRouter) inferObserved(ctx context.Context, request *InferRequest, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
+	component, err := sidecarComputeComponent[sidecarInfer](self.sidecar, computeInferComponentName)
+	if err != nil {
+		return nil, err
+	}
+	return component.router.inferObserved(ctx, request, nil, observed)
+}
+
+// A call with the exact model selection that shaped its Harness context.
+func (self *harnessSidecarRouter) infer(ctx context.Context, request *InferRequest, expected *InferCatalogResolution) (<-chan *InferEvent, error) {
+	if expected == nil {
+		return nil, newInferError(InferErrorModelRefused, "the Harness call is missing its selected model")
+	}
+	component, err := sidecarComputeComponent[sidecarInfer](self.sidecar, computeInferComponentName)
+	if err != nil {
+		return nil, err
+	}
+	return component.router.infer(ctx, request, expected)
+}
+
 // A check, through the Sidecar's router.
 func (self *harnessSidecarRouter) Check(ctx context.Context, request *InferRequest) error {
 	router, err := self.router()
@@ -310,8 +331,9 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
-		RunReader: &harnessSidecarRunReader{sidecar: sidecar},
-		Untaken:   sources.Untaken,
+		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
+		Untaken:       sources.Untaken,
+		SkillSettings: sidecar.settings.Skill,
 	})
 	if err != nil {
 		return nil, err

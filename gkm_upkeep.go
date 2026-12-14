@@ -144,6 +144,8 @@ type GkmUpkeepArgs struct {
 	// nil is real time.
 	Clock Clock
 	Log   Logger
+	// A foreground-only member parks between passes and ReaderKey retries.
+	beforeWork sidecarWorkWait
 }
 
 // One ReaderKey this sidecar signed, as its keychain record holds it.
@@ -340,8 +342,7 @@ func (self *GkmUpkeep) run() {
 	// select takes any of its ready cases at random: a case taken as the upkeep ended reads as the end
 	for self.ctx.Err() == nil {
 		_, asked := self.passAsked.Get()
-		self.pass(self.ctx)
-		if self.ctx.Err() != nil {
+		if !self.runItem(self.pass) || self.ctx.Err() != nil {
 			// an upkeep that ended as the pass ran asks the clock for nothing
 			return
 		}
@@ -360,11 +361,22 @@ func (self *GkmUpkeep) run() {
 			case <-scopesChanged:
 				retry = true
 			}
-			if retry && self.ctx.Err() == nil {
-				self.retryReaderKey(self.ctx)
+			if retry && !self.runItem(self.retryReaderKey) {
+				return
 			}
 		}
 	}
+}
+
+// Runs one upkeep pass or ReaderKey retry under the app's current permission.
+func (self *GkmUpkeep) runItem(run func(context.Context)) bool {
+	release, err := self.args.beforeWork.begin(self.ctx)
+	if err != nil {
+		return false
+	}
+	defer release()
+	run(self.ctx)
+	return true
 }
 
 // What the loop waits on for the ReaderKey's next try between passes: retryDue fires once it is due, at the backoff's
@@ -887,16 +899,17 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 		return nil, fmt.Errorf("%w: gkm needs an enrolled network", errInvalidSettings)
 	}
 	return &GkmUpkeepArgs{
-		SidecarId: identity.SidecarId,
-		Api:       api,
-		Sign:      self.Sign,
-		Secrets:   self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
-		Hints:     hints,
-		Held:      self.gkmReaderKeyHeld,
-		Emit:      self.emitEvent,
-		Settings:  self.settings.Gkm,
-		Clock:     self.clock,
-		Log:       self.log,
+		SidecarId:  identity.SidecarId,
+		Api:        api,
+		Sign:       self.Sign,
+		Secrets:    self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
+		Hints:      hints,
+		Held:       self.gkmReaderKeyHeld,
+		Emit:       self.emitEvent,
+		Settings:   self.settings.Gkm,
+		Clock:      self.clock,
+		Log:        self.log,
+		beforeWork: self.awaitWorkItem,
 	}, nil
 }
 

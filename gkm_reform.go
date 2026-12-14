@@ -140,8 +140,8 @@ type GkmRepoAdminView interface {
 	RepoAdmins(repoId Id) []Id
 }
 
-// §10.6's GroupForm signer rule at a state: a standing writable sidecar and, in an owner-bound
-// repo, the owner's consented device; outside owner-bound kinds, one of the repo's admins, its access log's
+// §10.6's GroupForm signer rule at a state: a standing writable sidecar without capability bit 3 and, in an
+// owner-bound repo, the owner's consented device; outside owner-bound kinds, one of the repo's admins, its access log's
 // RepoAdmins (owner decision 8), a device of a network admin, a member whose role is Owner or Admin, or a device a
 // state answering GkmRepoAdminView names. ErrGkmNotWriter for a signer the rule refuses. The rows hold no deletion's
 // effect on these, so a repo re-seeded as deleted is re-formed by the devices that formed it.
@@ -156,6 +156,9 @@ func GkmFormSignerAllowed(view GkmAuthView, repoId Id, signerId Id) error {
 	row := view.SidecarRow(signerId)
 	if !gkmRowStanding(row) || gkmRowReadOnly(row) {
 		return fmt.Errorf("%w: a GroupForm needs a standing, writable sidecar", ErrGkmNotWriter)
+	}
+	if configRowEnclave(row) {
+		return fmt.Errorf("%w: an agents' enclave cannot sign a GroupForm", ErrGkmNotWriter)
 	}
 	if ownerMemberId := repo.GetOwnerMemberId(); 0 < len(ownerMemberId) {
 		consented := slices.ContainsFunc(repo.GetConsentedSidecarIds(), func(consentedId []byte) bool {

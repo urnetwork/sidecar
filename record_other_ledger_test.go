@@ -78,7 +78,7 @@ func (self *testLedgerWorld) ledgerEntries(writerId sidecar.Id) []*sidecar.Recor
 func testLedgerRunDrafts(runId *sidecar.Id, project string) []*sidecar.RecordDraft {
 	return []*sidecar.RecordDraft{
 		{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook, RunId: runId, Body: &protocol.ContextBody{
-			Stage: 1, Harness: "claude-code", AgentLabel: "builder", Project: project, Branch: "feature/secret-branch", Title: "Fix the frobnicator in widget.go"}},
+			Stage: 1, Harness: "claude", AgentLabel: "builder", Project: project, Branch: "feature/secret-branch", Title: "Fix the frobnicator in widget.go"}},
 		{Kind: sidecar.RecordKindChange, Source: sidecar.RecordSourceObserved, RunId: runId, Body: &protocol.ChangeBody{
 			Project: project, PathCount: 1, EditCount: 1, Capture: 1,
 			Paths: []*protocol.ChangedPath{{Path: "widget.go", AfterSha256: bytes.Repeat([]byte{0x5a}, 32), Attribution: 1}}}},

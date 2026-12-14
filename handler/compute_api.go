@@ -11,7 +11,7 @@
 //	POST /compute/auto-renew    MayBuy
 //	GET  /compute/charges       SeesNetwork, or a Member's own (SeesMember); ?cursor=&limit=, as the device pages
 //	GET  /compute/statement     as charges
-//	GET  /compute/spend         as charges, and only from the person's consented device
+//	GET  /compute/spend         as charges, and only from the person's consented device; ?by=&days=
 //	POST /compute/refund        an Owner or a Billing admin
 //	POST /compute/promo/redeem  MayBuy
 //	GET  /compute/terms         a member device or the network's credential
@@ -192,7 +192,7 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		route(http.MethodPost, "/compute/auto-renew", computeApiMayBuy),
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),
 		route(http.MethodGet, "/compute/statement", computeApiMaySee, "month"),
-		route(http.MethodGet, "/compute/spend", computeApiMaySeeFromConsentedDevice, "by"),
+		route(http.MethodGet, "/compute/spend", computeApiMaySeeFromConsentedDevice, "by", "days"),
 		route(http.MethodPost, "/compute/refund", computeApiMayRefund),
 		route(http.MethodPost, "/compute/promo/redeem", computeApiMayBuy),
 		route(http.MethodGet, "/compute/terms", computeApiMemberDeviceOrNetwork),

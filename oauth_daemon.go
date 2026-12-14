@@ -1,0 +1,487 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+)
+
+// The connection metadata shown on the member's own device (DESIGN-COMPUTE §15.3, §25.6).
+type ConnectionStatus struct {
+	Label   string          `json:"label"`
+	Service string          `json:"service"`
+	Account string          `json:"account"`
+	State   ConnectionState `json:"state"`
+	// The chosen features, with their grants evaluated for this platform under the current definition.
+	Features []ConnectionFeature `json:"features"`
+	// The scopes recorded for the connection.
+	Scopes []string `json:"scopes"`
+}
+
+// Shows the consenting member's connection metadata in the store's order. The enrolled owner and its consent
+// must still agree when the result is ready.
+func (self *Sidecar) ConnectionStatuses(ctx context.Context) ([]ConnectionStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	store, err := self.ConnectionStore()
+	if err != nil {
+		return nil, err
+	}
+	// Before taking the enrollment interlock, keep the unenrolled answer even while the run loop is starting.
+	if self.currentIdentity() == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	scope, err := self.connectionStatusScope(store)
+	if err != nil {
+		return nil, err
+	}
+
+	statuses, readErr := func() ([]ConnectionStatus, error) {
+		entries, err := store.list(ctx, scope.memberId)
+		if err != nil {
+			return nil, err
+		}
+		statuses := make([]ConnectionStatus, 0, len(entries))
+		for _, entry := range entries {
+			connection := entry.Connection
+			if connection.State == ConnectionStateRemoved {
+				continue
+			}
+			var definition *ServiceDefinition
+			switch {
+			case connection.Service.Id == ServiceCustomId:
+				definition, err = store.Definition(connection)
+				if err != nil && !errors.Is(err, ErrConnectionService) {
+					return nil, err
+				}
+			case store.definitions != nil:
+				// The store groups source failures and absent definitions under ErrConnectionService.
+				// Here a missing policy leaves the features off, and a failed read belongs to this scope.
+				definitions, err := store.definitions.ServiceDefinitions()
+				if err == nil {
+					definition = definitions.Get(connection.Service.Id)
+				} else if !errors.Is(err, ErrComputeComponentUnavailable) {
+					return nil, fmt.Errorf("%w: %w", ErrConnectionService, err)
+				}
+			}
+			status := ConnectionStatus{
+				Label:    connection.Label,
+				Service:  connection.Service.Id,
+				Account:  connection.Account.Name,
+				State:    connection.State,
+				Features: make([]ConnectionFeature, 0, len(connection.Features)),
+				Scopes:   append([]string{}, connection.Scopes...),
+			}
+			for _, feature := range connection.Features {
+				status.Features = append(status.Features, ConnectionFeature{
+					Name: feature.Name,
+					On:   connection.FeatureOnFor(definition, feature.Name, scope.platform),
+				})
+			}
+			statuses = append(statuses, status)
+		}
+		return statuses, nil
+	}()
+	current, err := self.connectionStatusScope(store)
+	if err != nil || !scope.matches(current) {
+		return nil, ErrConnectionRefused
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return statuses, readErr
+}
+
+// Shows service choices for the consenting member's platform under the two locally verified policies.
+// Browsing needs neither a connection record nor a running transport.
+func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedService, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	store, err := self.ConnectionStore()
+	if err != nil {
+		return nil, err
+	}
+	if self.currentIdentity() == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	scope, err := self.connectionStatusScope(store)
+	if err != nil {
+		return nil, err
+	}
+	installed, err := scope.connectionServiceACL()
+	if err != nil {
+		return nil, err
+	}
+
+	policyStore, readErr := self.ComputePolicyStore()
+	var policy *ComputePolicy
+	var services []*ServiceListedService
+	if readErr == nil {
+		policy = policyStore.Newest()
+		view := NewComputePolicyView(installed.local.Compute, scope.configState.AuthFeatureOn(AuthFeatureComputePolicy))
+		services, readErr = connectionListedServices(view, scope.platform, policy, store.settings)
+	}
+
+	current, err := self.connectionStatusScope(store)
+	if err != nil || !scope.matches(current) || scope.configState != current.configState ||
+		scope.installedConfig != current.installedConfig || scope.installedState != current.installedState ||
+		scope.followerChanged != current.followerChanged || !self.connectionServicePolicyCurrent(policyStore, policy) {
+		return nil, ErrConnectionRefused
+	}
+	currentInstall, err := current.connectionServiceACL()
+	if err != nil || currentInstall != installed || !self.connectionServicePolicyCurrent(policyStore, policy) ||
+		!self.connectionServiceOwnerCurrent(current) {
+		return nil, ErrConnectionRefused
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return services, readErr
+}
+
+// Projects the signed catalogue in its original order, without exposing the definition's operational fields.
+func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatform, policy *ComputePolicy, settings *OauthSettings) ([]*ServiceListedService, error) {
+	services := []*ServiceListedService{}
+	if policy == nil {
+		return services, nil
+	}
+	definitions, err := ParseServiceDefinitions(policy.Services, policy.Version, settings)
+	if err != nil {
+		return nil, err
+	}
+	for _, definition := range definitions.List() {
+		if !view.AllowsService(definition.Id) || connectionClientFor(definition, platform) == nil {
+			continue
+		}
+		service := &ServiceListedService{
+			Id:       definition.Id,
+			Name:     definition.Name,
+			Features: make([]*ServiceListedWords, 0, len(definition.Features)),
+		}
+		for _, feature := range definition.Features {
+			service.Features = append(service.Features, &ServiceListedWords{Name: feature.Name, Words: serviceFeatureWords(feature)})
+		}
+		services = append(services, service)
+	}
+	return services, nil
+}
+
+// Checks the accepted catalogue in memory. A reply can also carry the original component error.
+func (self *Sidecar) connectionServicePolicyCurrent(store *ComputePolicyStore, policy *ComputePolicy) bool {
+	current, err := self.ComputePolicyStore()
+	if store == nil {
+		return err != nil
+	}
+	return err == nil && current == store && current.snapshot().newest == policy
+}
+
+// Checks the owner and installed authority after the two-client sample. Open lifetimes cannot be reopened under
+// their old change channels, and installation changes have their own counter.
+func (self *Sidecar) connectionServiceOwnerCurrent(scope connectionStatusScope) bool {
+	owner, err := self.connectionStatusOwner()
+	if err != nil || !scope.owner.matches(owner) || !self.authorities.stateLock.TryLock() {
+		return false
+	}
+	changes := self.authorities.changes
+	self.authorities.stateLock.Unlock()
+	if changes != scope.authorityChanges {
+		return false
+	}
+	select {
+	case <-scope.instanceChanged:
+		return false
+	case <-scope.followerChanged:
+		return false
+	default:
+		return true
+	}
+}
+
+// One reader of the common confirmed authorization state and the state this read checked with that reader.
+type connectionServiceConfig struct {
+	client *ConfigClient
+	state  *ConfigState
+}
+
+// Reads the ACL engine's immutable compiled policy at the exact confirmed member and admission position. Follow
+// locks keep the normal appliers from changing the published logs. The separate state locks also fence hints that
+// can arrive before either follow starts. None of these locks encloses a file read or an authority callback.
+func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, error) {
+	replicaState, installedState := self.configState, self.installedState
+	if self.owner.replica == nil || self.config == nil || self.installedConfig == nil ||
+		replicaState == nil || installedState == nil || replicaState.Base() == nil || installedState.Base() == nil ||
+		replicaState.NetworkId() != self.owner.identity.NetworkId || installedState.NetworkId() != replicaState.NetworkId() ||
+		replicaState.n == 0 || installedState.n != replicaState.n || installedState.chain != replicaState.chain {
+		return nil, ErrConnectionRefused
+	}
+	engine, config := self.owner.replica.follower.StandingPolicy()
+	if config != self.config {
+		return nil, ErrConnectionRefused
+	}
+	acl, err := replicaState.Acl()
+	if err != nil {
+		return nil, ErrConnectionRefused
+	}
+	readers := [...]connectionServiceConfig{
+		{client: self.config, state: replicaState},
+		{client: self.installedConfig, state: installedState},
+	}
+	configs := readers[:]
+	if self.config == self.installedConfig {
+		if replicaState != installedState {
+			return nil, ErrConnectionRefused
+		}
+		configs = configs[:1]
+	}
+	for _, reader := range configs {
+		if !reader.client.followLock.TryLock() {
+			return nil, ErrConnectionRefused
+		}
+		defer reader.client.followLock.Unlock()
+	}
+	for _, reader := range configs {
+		if !reader.client.stateLock.TryLock() {
+			return nil, ErrConnectionRefused
+		}
+		defer reader.client.stateLock.Unlock()
+	}
+	var previousLog *ConfigLog
+	for _, reader := range configs {
+		client, state := reader.client, reader.state
+		log := client.configLog.Load()
+		if log == nil || log.rowsOnly || log.State() != state || client.ctx == nil || client.ctx.Err() != nil ||
+			client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.startFork.Load() != nil ||
+			client.hinted > state.n || !client.withheldSince.IsZero() {
+			return nil, ErrConnectionRefused
+		}
+		if floor := client.floor; floor != nil &&
+			(floor.GetVersion() > state.n || (floor.GetVersion() == state.n && !bytes.Equal(floor.GetChain(), state.chain[:]))) {
+			return nil, ErrConnectionRefused
+		}
+		if log != previousLog {
+			if !log.stateLock.TryLock() {
+				return nil, ErrConnectionRefused
+			}
+			defer log.stateLock.Unlock()
+			if log.fork != nil || log.rederive != nil {
+				return nil, ErrConnectionRefused
+			}
+			previousLog = log
+		}
+	}
+	if engine == nil {
+		return nil, ErrComputePolicyUnread
+	}
+	install := engine.installed.Load()
+	if install == nil || install.state != acl || install.local == nil {
+		return nil, ErrComputePolicyUnread
+	}
+	return install, nil
+}
+
+// The local enrollment and the owner of its verified reads. The transport is relevant only without a member
+// replica. The identity's public fields are immutable.
+type connectionStatusOwner struct {
+	identity   *SidecarIdentity
+	replica    *MemberReplica
+	generation *sidecarGeneration
+}
+
+// Compares owners across a read. An unchanged enrollment can have a fresh in-memory identity copy.
+func (self connectionStatusOwner) matches(other connectionStatusOwner) bool {
+	return self.replica == other.replica && self.generation == other.generation &&
+		connectionStatusIdentityMatches(self.identity, other.identity)
+}
+
+// Compares the actual committed binding, including both public keys.
+func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
+	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId &&
+		a.ClientId == b.ClientId && a.Generation == b.Generation &&
+		bytes.Equal(a.IdentityPublicKey, b.IdentityPublicKey) && bytes.Equal(a.ClientPublicKey, b.ClientPublicKey)
+}
+
+// Samples the owner without waiting or calling getters under either lock. Replica registration takes
+// memberReplicaLock before stateLock, including when it installs a fresh replica.
+func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
+	if !self.memberReplicaLock.TryLock() {
+		return connectionStatusOwner{}, ErrConnectionRefused
+	}
+	defer self.memberReplicaLock.Unlock()
+	if !self.stateLock.TryLock() {
+		return connectionStatusOwner{}, ErrConnectionRefused
+	}
+	defer self.stateLock.Unlock()
+	if self.closed || (self.ctx != nil && self.ctx.Err() != nil) {
+		return connectionStatusOwner{}, ErrConnectionRefused
+	}
+	identity := self.identity
+	if identity == nil {
+		return connectionStatusOwner{}, ErrSidecarNoIdentity
+	}
+	if self.networkId == nil || *self.networkId != identity.NetworkId || identity.Generation <= self.endedGeneration {
+		return connectionStatusOwner{}, ErrConnectionRefused
+	}
+
+	replica, _ := self.memberReplica.(*MemberReplica)
+	owner := connectionStatusOwner{identity: identity, replica: replica}
+	if replica != nil {
+		if replica.ctx.Err() != nil {
+			return connectionStatusOwner{}, ErrConnectionRefused
+		}
+	} else if generation := self.generation; generation != nil {
+		if generation.ctx.Err() != nil || generation.generation != identity.Generation ||
+			!connectionStatusIdentityMatches(generation.identity, identity) {
+			return connectionStatusOwner{}, ErrConnectionRefused
+		}
+		owner.generation = generation
+	}
+	return owner, nil
+}
+
+// The member, platform and live instance owning a metadata read.
+type connectionStatusScope struct {
+	owner            connectionStatusOwner
+	config           *ConfigClient
+	configState      *ConfigState
+	installedConfig  *ConfigClient
+	installedState   *ConfigState
+	authorityChanges uint64
+	memberId         Id
+	platform         DeviceSealPlatform
+	instanceChanged  <-chan struct{}
+	followerChanged  <-chan struct{}
+}
+
+// A successful scan and a storage refusal both belong to their original scope.
+func (self connectionStatusScope) matches(other connectionStatusScope) bool {
+	return self.memberId == other.memberId && self.platform == other.platform &&
+		self.instanceChanged == other.instanceChanged && self.config == other.config &&
+		self.authorityChanges == other.authorityChanges && self.owner.matches(other.owner)
+}
+
+// Verifies the local binding, then the member's current consent. Repo and definition reads run between two such
+// samples, outside the enrollment and owner locks.
+func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionStatusScope, error) {
+	owner, err := self.connectionStatusOwner()
+	if err != nil {
+		return connectionStatusScope{}, err
+	}
+	var installedConfig *ConfigClient
+	var installedState *ConfigState
+	var authorityChanges uint64
+	if owner.replica != nil {
+		// The follower installs a ConfigAuthority. Its admission state may differ from the replica's
+		// standing config, so keep both snapshots current through the read check.
+		authority, changes := func() (*ConfigAuthority, uint64) {
+			self.authorities.stateLock.Lock()
+			defer self.authorities.stateLock.Unlock()
+			configAuthority, _ := self.authorities.authority.(*ConfigAuthority)
+			return configAuthority, self.authorities.changes
+		}()
+		if authority == nil || authority.client == nil {
+			return connectionStatusScope{}, ErrConnectionRefused
+		}
+		installedConfig = authority.client
+		installedState = installedConfig.State()
+		if installedState == nil || installedState.NetworkId() != owner.identity.NetworkId || !self.admittedBy(authority) {
+			return connectionStatusScope{}, ErrConnectionRefused
+		}
+		authorityChanges = changes
+	}
+	if !self.enrollLock.TryLock() {
+		return connectionStatusScope{}, ErrConnectionRefused
+	}
+	defer self.enrollLock.Unlock()
+	if self.instance == nil {
+		return connectionStatusScope{}, ErrConnectionRefused
+	}
+	instanceState, instanceChanged := self.instance.State()
+	if instanceState != SidecarInstanceOpen {
+		return connectionStatusScope{}, ErrConnectionRefused
+	}
+	identity := owner.identity
+	row, found := self.networkRecordOf(identity.NetworkId)
+	if !found || row.ReplaceRequired || row.SidecarId != identity.SidecarId || row.ClientId != identity.ClientId ||
+		(row.Generation != 0 && row.Generation != identity.Generation) {
+		return connectionStatusScope{}, ErrConnectionRefused
+	}
+	bound, err := loadSidecarIdentity(self.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace))
+	if err != nil {
+		return connectionStatusScope{}, ErrConnectionRefused
+	}
+	bound.keys.erase()
+	if !connectionStatusIdentityMatches(identity, bound.identity) {
+		return connectionStatusScope{}, ErrConnectionRefused
+	}
+	me, memberId, err := store.member(false)
+	if err != nil {
+		return connectionStatusScope{}, err
+	}
+	if me.SidecarId != identity.SidecarId || memberId == (Id{}) {
+		return connectionStatusScope{}, ErrConnectionRefused
+	}
+
+	var config *ConfigClient
+	var state *ConfigState
+	var followerChanged <-chan struct{}
+	if owner.replica != nil {
+		followerState, changed := owner.replica.follower.state.Get()
+		if followerState != SidecarConfigFollowerStanding {
+			return connectionStatusScope{}, ErrConnectionRefused
+		}
+		followerChanged = changed
+		config = owner.replica.Config()
+		if config == nil {
+			return connectionStatusScope{}, ErrConnectionRefused
+		}
+		state = config.State()
+		if state == nil || state.NetworkId() != identity.NetworkId ||
+			!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
+			return connectionStatusScope{}, ErrConnectionRefused
+		}
+		acl, err := state.Acl()
+		if err != nil || !acl.ConsentedFor(identity.SidecarId, memberId) {
+			return connectionStatusScope{}, ErrConnectionRefused
+		}
+	}
+
+	// After the getters have finished, refuse a retired owner or a replica whose verified state has moved.
+	current, err := self.connectionStatusOwner()
+	if err != nil || !owner.matches(current) {
+		return connectionStatusScope{}, ErrConnectionRefused
+	}
+	if config != nil {
+		if !self.authorities.stateLock.TryLock() {
+			return connectionStatusScope{}, ErrConnectionRefused
+		}
+		currentChanges := self.authorities.changes
+		self.authorities.stateLock.Unlock()
+		if currentChanges != authorityChanges || config.State() != state || installedConfig.State() != installedState {
+			return connectionStatusScope{}, ErrConnectionRefused
+		}
+	}
+	select {
+	case <-instanceChanged:
+		return connectionStatusScope{}, ErrConnectionRefused
+	case <-followerChanged:
+		return connectionStatusScope{}, ErrConnectionRefused
+	default:
+		return connectionStatusScope{
+			owner:            owner,
+			config:           config,
+			configState:      state,
+			installedConfig:  installedConfig,
+			installedState:   installedState,
+			authorityChanges: authorityChanges,
+			memberId:         memberId,
+			platform:         me.Platform,
+			instanceChanged:  instanceChanged,
+			followerChanged:  followerChanged,
+		}, nil
+	}
+}

@@ -15,9 +15,12 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -777,5 +780,250 @@ func TestCalendarReceiptPastEvents(t *testing.T) {
 	if _, err := world.component.Reconcile(context.Background(), &sidecar.CalendarReconcileArgs{ApprovalId: use.approvalId, Index: 1,
 		Applied: true, Confirmed: true}); err == nil {
 		t.Error("the person's answer to a receipt past the events")
+	}
+}
+
+// Reads back the exact approval ledger rows for a receipt fixture.
+func (self *testCalendarDispatch) recordState(use *testCalendarUse) *sidecar.ApprovalLedgerState {
+	self.t.Helper()
+	state, err := self.ledger.State(use.approvalId)
+	if err != nil {
+		self.t.Fatal("could not read the recorded-response fixture ledger")
+	}
+	return state
+}
+
+// Seeds an event under a provider-assigned name so CalDAV finds it through the collection REPORT.
+func (self *testCalendarDispatch) seedRecordedUpdate(account string, resource string, uid string) *sidecar.CalendarActionEvent {
+	self.t.Helper()
+	event := testCalendarEvent(self.stand, uid, "Standing appointment", 10)
+	ics, err := sidecar.CalendarWriteIcs(event, &sidecar.CalendarWriteArgs{
+		Now: self.stand.clock.Now(), Settings: sidecar.DefaultCalendarSettings(),
+	})
+	if err != nil {
+		self.t.Fatal("could not encode the synthetic standing event")
+	}
+	if _, err := self.stand.fake.PutCaldavObject(account, "personal", resource, string(ics)); err != nil {
+		self.t.Fatal("could not seed the synthetic provider resource")
+	}
+	requestCount := len(self.stand.fake.Requests())
+	standing, err := self.client.Get(self.t.Context(), uid)
+	if err != nil || standing == nil || standing.Ref != url.PathEscape(resource) || standing.Revision == "" {
+		self.t.Fatal("the provider did not return the assigned resource and revision")
+	}
+	requests := self.stand.fake.Requests()[requestCount:]
+	if !slices.ContainsFunc(requests, func(request *computetest.FakeCalendarRequest) bool {
+		return request.Method == "REPORT"
+	}) {
+		self.t.Fatal("the assigned resource did not come through REPORT")
+	}
+	updated := *standing
+	updated.Title = "Recorded appointment"
+	return &sidecar.CalendarActionEvent{Operation: 2, Event: &updated, Before: standing, Expected: standing.Revision}
+}
+
+// Verifies the exact provider effect, sending and final ledger bodies, and outcome of a selected update.
+func (self *testCalendarDispatch) requireRecordedUpdate(use *testCalendarUse, before *sidecar.ApprovalLedgerState,
+	writesBefore int, resource string, wantRef string, outcome *sidecar.SidecarOutcome, canaries ...string) {
+	self.t.Helper()
+	event := use.stored.Action.GetCalendarEvents()[0]
+	writes := self.stand.fake.Writes()
+	if len(writes) != writesBefore+1 {
+		self.t.Fatal("the approved update should have one provider write")
+	}
+	write := writes[writesBefore]
+	if write.Method != "PUT" || write.Resource != resource || write.Uid != event.GetUid() || !write.Applied ||
+		write.IfMatch != `"`+event.GetExpected()+`"` {
+		self.t.Fatal("the selected update lost its provider resource or approved If-Match")
+	}
+	revision := strings.Trim(write.RevisionAfter, `"`)
+	if revision == "" || revision == event.GetExpected() || outcome == nil || outcome.State != sidecar.ApprovalOutcomeDone {
+		self.t.Fatal("the approved update did not return a new revision and done")
+	}
+
+	state := self.recordState(use)
+	if len(state.Rows) != len(before.Rows)+2 || len(state.Decisions) != 1 || len(state.Reserves) != 1 ||
+		!bytes.Equal(state.Decisions[0], use.spend.Decisions[0]) {
+		self.t.Fatal("the decision and reserve should stand before exactly two receipt rows")
+	}
+	actionId := use.stored.ActionId(use.approvalId)
+	payloadSha256 := use.stored.PayloadSha256()
+	reserve := state.Reserves[0]
+	if !bytes.Equal(reserve.ActionId, actionId[:]) || !bytes.Equal(reserve.Canonical, use.stored.Bytes) ||
+		!bytes.Equal(reserve.PayloadSha256, payloadSha256[:]) || !bytes.Equal(reserve.EffectKey, use.key) {
+		self.t.Fatal("the approval reserve changed")
+	}
+	for index, row := range before.Rows {
+		if state.Rows[index].Kind != row.Kind || !bytes.Equal(state.Rows[index].Body, row.Body) {
+			self.t.Fatal("an existing approval row changed")
+		}
+	}
+
+	for _, canary := range canaries {
+		if bytes.Contains(outcome.EffectRef, []byte(canary)) {
+			self.t.Fatal("an outcome carried private provider metadata")
+		}
+		for _, row := range state.Rows[len(before.Rows):] {
+			if bytes.Contains(row.Body, []byte(canary)) {
+				self.t.Fatal("a raw ledger row carried private provider metadata")
+			}
+		}
+	}
+	for index, row := range state.Rows[len(before.Rows):] {
+		receipt := &sidecar.CalendarReceipt{}
+		if row.Kind != sidecar.ApprovalLedgerCalendarReceipt || json.Unmarshal(row.Body, receipt) != nil ||
+			!bytes.Equal(receipt.ActionId, actionId[:]) || receipt.Index != 0 || receipt.Operation != event.GetOperation() ||
+			receipt.Uid != event.GetUid() || receipt.Expected != event.GetExpected() {
+			self.t.Fatal("the recorded result lost the approved event binding")
+		}
+		hasRef := bytes.Contains(row.Body, []byte(`"ref":`))
+		if index == 0 {
+			if receipt.State != sidecar.CalendarReceiptSending || receipt.Revision != "" || hasRef {
+				self.t.Fatal("the sending receipt carried response metadata")
+			}
+		} else if receipt.State != sidecar.CalendarReceiptDone || receipt.Revision != revision || receipt.Ref != wantRef ||
+			hasRef != (wantRef != "") {
+			self.t.Fatal("the completed receipt did not keep exactly the permitted response fields")
+		}
+	}
+	answers := &sidecar.CalendarWriteAnswers{}
+	if json.Unmarshal(outcome.EffectRef, answers) != nil || len(answers.Events) != len(use.stored.Action.GetCalendarEvents()) {
+		self.t.Fatal("the recorded outcome lost its event order")
+	}
+	if answer := answers.Events[0]; answer == nil || answer.Index != 0 || answer.Uid != event.GetUid() ||
+		answer.State != string(sidecar.CalendarReceiptDone) || answer.Ref != wantRef || answer.Revision != revision {
+		self.t.Fatal("the approved event's outcome did not match its settled receipt")
+	}
+	for index, answer := range answers.Events[1:] {
+		if answer == nil || answer.Index != uint32(index+1) || answer.State != "declined" ||
+			answer.Ref != "" || answer.Revision != "" {
+			self.t.Fatal("a switched-off event received provider metadata")
+		}
+	}
+}
+
+// Records the provider's one segment and exact new revision while preserving an older signed use's ledger view.
+func TestCalendarRecordHrefRelative(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	const resource = "provider+alternate@uid.calendar.example.ics"
+	updated := world.seedRecordedUpdate(testCalendarUser, resource, "e1111111111111112222222222222222@uid.calendar.example")
+	declined := testCalendarAddition(world.stand, "e3333333333333334444444444444444@uid.calendar.example", "Off", 11)
+	stored := world.action(updated, declined)
+	use := world.use(stored, []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+	before := world.recordState(use)
+	writesBefore := len(world.stand.fake.Writes())
+	outcome, err := world.dispatch(t.Context(), use)
+	if err != nil {
+		t.Fatal("the synthetic relative-reference write failed")
+	}
+	world.requireRecordedUpdate(use, before, writesBefore, resource, resource, outcome, world.entry.Link.Url, world.entry.Link.Account,
+		testCalendarUser, testCalendarPassword)
+
+	legacyUse := world.use(world.action(updated), []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+	actionId := legacyUse.stored.ActionId(legacyUse.approvalId)
+	legacy := &sidecar.CalendarReceipt{
+		ActionId: actionId[:], Index: 0, Operation: 2, Uid: updated.Event.Uid,
+		Expected: updated.Expected, State: sidecar.CalendarReceiptDone,
+		Revision: "legacy-revision", Ref: "older/nested-resource.ics", Millis: world.stand.clock.Now().UnixMilli(),
+	}
+	legacyBody, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal("could not encode the synthetic legacy receipt")
+	}
+	if err := world.ledger.Append(legacyUse.approvalId, legacy); err != nil {
+		t.Fatal("could not store the synthetic legacy receipt")
+	}
+	legacyBefore := world.recordState(legacyUse)
+	world.open(nil)
+	requestsBefore := len(world.stand.fake.Requests())
+	replayed, err := world.dispatch(t.Context(), legacyUse)
+	if err != nil || replayed == nil || replayed.State != sidecar.ApprovalOutcomeDone ||
+		len(world.stand.fake.Requests()) != requestsBefore {
+		t.Fatal("legacy receipt replay needed a provider operation")
+	}
+	wantReplay, err := json.Marshal(&sidecar.CalendarWriteAnswers{Events: []*sidecar.CalendarWriteAnswer{{
+		Index: 0, State: string(sidecar.CalendarReceiptDone), Uid: legacy.Uid, Revision: legacy.Revision, Ref: legacy.Ref,
+	}}})
+	if err != nil || !bytes.Equal(replayed.EffectRef, wantReplay) {
+		t.Fatal("legacy receipt replay lost the original response metadata")
+	}
+	legacyAfter := world.recordState(legacyUse)
+	if len(legacyAfter.Rows) != len(legacyBefore.Rows) || !bytes.Equal(legacyAfter.Rows[len(legacyAfter.Rows)-1].Body, legacyBody) {
+		t.Fatal("reading the legacy receipt rewrote it")
+	}
+}
+
+// A credential returned as the resource name stays out of fresh receipts, including one settled after a lost reply.
+func TestCalendarRecordNoCredential(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	const (
+		username = "receipt-user-qa7"
+		password = "marble-entry-fixture-84"
+	)
+	if err := world.stand.fake.AddAccount(&computetest.FakeCalendarAccountArgs{
+		Protocol: computetest.FakeCalendarCaldav, Name: username, Password: password,
+	}); err != nil {
+		t.Fatal("could not set up the synthetic calendar account")
+	}
+	if _, err := world.stand.fake.AddCalendar(username,
+		&computetest.FakeCalendarArgs{Id: "personal", Name: "Personal", TimeZone: "Europe/Berlin"}); err != nil {
+		t.Fatal("could not set up the synthetic calendar collection")
+	}
+	link := world.stand.caldavLink("personal")
+	link.Url = strings.Replace(link.Url, "/"+testCalendarUser+"/", "/"+username+"/", 1)
+	link.Account = strings.Replace(link.Account, "/"+testCalendarUser+"/", "/"+username+"/", 1)
+	link.Username = username
+	world.links = &testCalendarToolLinks{secrets: map[sidecar.Id]string{}}
+	world.links.add(link, password)
+	world.entry = world.links.entries[0]
+	_, world.client = world.stand.client(world.stand.newTransport(), world.stand.open(link, password))
+
+	basic := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+	standaloneUser := base64.RawStdEncoding.EncodeToString([]byte(username))
+	standalonePassword := base64.RawStdEncoding.EncodeToString([]byte(password))
+	if strings.Contains(password, username) || strings.Contains(basic, username) || strings.Contains(basic, password) ||
+		strings.Contains(basic, standaloneUser) || strings.Contains(basic, standalonePassword) || strings.ContainsAny(basic, "/?#") {
+		t.Fatal("the synthetic credential controls overlap or are not one segment")
+	}
+	for _, test := range []struct {
+		resource  string
+		uid       string
+		lostReply bool
+	}{
+		{resource: password + ".ics", uid: "e5555555555555556666666666666666@uid.calendar.example"},
+		{resource: basic + ".ics", uid: "e7777777777777778888888888888888@uid.calendar.example", lostReply: true},
+	} {
+		updated := world.seedRecordedUpdate(username, test.resource, test.uid)
+		use := world.use(world.action(updated), []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+		before := world.recordState(use)
+		writesBefore := len(world.stand.fake.Writes())
+		if test.lostReply {
+			stop := world.stand.fake.StopAfterApplying(&computetest.FakeCalendarStopMatch{Uid: test.uid})
+			stop.Drop()
+		}
+		outcome, err := world.dispatch(t.Context(), use)
+		if err != nil || outcome == nil {
+			t.Fatal("could not dispatch the synthetic recorded update")
+		}
+		if test.lostReply {
+			receipt := world.receipts(use)[0]
+			if outcome.State != sidecar.ApprovalOutcomeUncertain || receipt == nil || receipt.State != sidecar.CalendarReceiptSending {
+				t.Fatal("the lost reply should be awaiting a settling read")
+			}
+			world.open(nil)
+			world.stand.clock.Advance(sidecar.DefaultCalendarSettings().SendingReceiptReadAfter)
+			outcome, err = world.dispatch(t.Context(), use)
+			if err != nil {
+				t.Fatal("could not settle the synthetic lost response")
+			}
+		}
+		world.requireRecordedUpdate(use, before, writesBefore, test.resource, "", outcome,
+			url.PathEscape(test.resource), link.Url, link.Account, username, password, basic)
+		requestsBefore := len(world.stand.fake.Requests())
+		replayed, err := world.dispatch(t.Context(), use)
+		if err != nil || replayed == nil || replayed.State != sidecar.ApprovalOutcomeDone ||
+			!bytes.Equal(replayed.EffectRef, outcome.EffectRef) || len(world.stand.fake.Requests()) != requestsBefore {
+			t.Fatal("replaying the finished write changed its outcome or reached the provider")
+		}
 	}
 }

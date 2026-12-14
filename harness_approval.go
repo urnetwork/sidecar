@@ -143,7 +143,10 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 	announcedIds := []Id{}
 	// the approval's status read just before the latest presentation, nil before one is known
 	var presentedWith *ApprovalStatus
+	resumeWork := func() {}
+	defer func() { resumeWork() }()
 	for {
+		resumeWork()
 		err := self.gate.Authorize(ctx, action, nil)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
@@ -158,6 +161,8 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 			return nil, fmt.Errorf("%w: approval %s waits for a person", ErrHarnessApprovalUnavailable, pending.ApprovalId)
 		}
 		approvalId := pending.ApprovalId
+		resumeWork = harnessObserveWorkWait(ctx, runId, agentId, "waiting for approval",
+			AgentWorkAttentionApproval, approvalId.String())
 		if !slices.Contains(announcedIds, approvalId) {
 			announcedIds = append(announcedIds, approvalId)
 			self.emitPending(approvalId)
@@ -168,6 +173,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		}
 		switch status.State {
 		case ApprovalStatusDenied, ApprovalStatusCancelled, ApprovalStatusExpired:
+			resumeWork()
 			self.emitResolved(approvalId)
 			return nil, fmt.Errorf("%w: approval %s is %s", ErrHarnessApprovalRefused, approvalId, status.State)
 		}

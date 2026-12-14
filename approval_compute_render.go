@@ -123,7 +123,8 @@ type ApprovalComputeRenderArgs struct {
 	// What its sealed_detail opened to on this device (Sidecar.OpenActionDetail5): nil for an action that carries none,
 	// or one that did not open, which then takes no approval.
 	Detail *protocol.CanonicalActionDetail5
-	// Kind 19's disclosure line's source; nil renders none, and a kind-19 card takes no approval.
+	// Kind 19's disclosure line's source, and kind 29's for each disclosure its standing approval acknowledges; nil
+	// renders none, and a kind-19 card, or a kind-29 card acknowledging one, takes no approval.
 	Disclosures ApprovalComputeDisclosureLines
 	// Nil reads DefaultApprovalComputeRenderSettings().
 	Settings *ApprovalComputeRenderSettings
@@ -140,6 +141,7 @@ var approvalComputeSectionFields = map[string]string{
 	"ServiceCallFields.body":          "the whole body the call sends",
 	"SupportFields.text":              "the whole message",
 	"CalendarEventAction.description": "the event's whole description",
+	"DeviceActionFields.body":         "the whole action body",
 }
 
 // The fields that hold nano-USD, by message and field name.
@@ -180,6 +182,9 @@ type approvalComputeRenderer struct {
 	compute  *ApprovalComputeRender
 	// the fields by path, for the meaning
 	shown map[string]string
+	// kinds 29's and 28's bodies as renderDeviceActionCard read them back, nil where none did
+	programStanding *ProgramStandingApproval
+	programShare    *ProgramShareApproval
 }
 
 // Adds a reason the action takes no approval here.
@@ -283,6 +288,13 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 			self.withhold("%s holds %d entries, more than this device shows whole", name, list.Len())
 			return
 		}
+		if key == "DeviceActionFields.lines" || key == "DeviceActionFields.taint_reasons" {
+			for i := 0; i < list.Len(); i += 1 {
+				lineName := fmt.Sprintf("%s[%d]", name, i)
+				self.field(lineName, self.text(lineName, list.Get(i).String()))
+			}
+			return
+		}
 		if !nested {
 			values := make([]string, 0, list.Len())
 			for i := 0; i < list.Len(); i += 1 {
@@ -300,9 +312,15 @@ func (self *approvalComputeRenderer) value(name string, field protoreflect.Field
 		self.message(name, value.Message())
 		return
 	}
-	if title, ok := approvalComputeSectionFields[key]; ok && field.Kind() == protoreflect.StringKind {
-		self.section(name, title, value.String())
-		return
+	if title, ok := approvalComputeSectionFields[key]; ok {
+		switch field.Kind() {
+		case protoreflect.StringKind:
+			self.section(name, title, value.String())
+			return
+		case protoreflect.BytesKind:
+			self.section(name, title, string(value.Bytes()))
+			return
+		}
 	}
 	self.field(name, self.scalar(name, key, field, value))
 }
@@ -413,6 +431,9 @@ func (self *approvalComputeRenderer) kindChecks(disclosures ApprovalComputeDiscl
 		if 0 < len(action.GetSupport().GetFiles()) {
 			self.withhold("a message's files are shown whole only by the support conversation's card")
 		}
+	case SidecarActionProgramShare, SidecarActionProgramSchedule:
+		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
+		self.renderDeviceActionCard(disclosures)
 	}
 }
 
@@ -502,6 +523,16 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			meaning += ", continuing item " + self.named("support.entry", "")
 		}
 		return meaning
+	case SidecarActionProgramShare:
+		if meaning, ok := self.deviceActionMeaning(); ok {
+			return meaning
+		}
+		return "Share a program"
+	case SidecarActionProgramSchedule:
+		if meaning, ok := self.deviceActionMeaning(); ok {
+			return meaning
+		}
+		return "Give a program schedule standing approval"
 	}
 	return ""
 }

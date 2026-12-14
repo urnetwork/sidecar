@@ -226,19 +226,24 @@ type EvsWriteGuardWrite struct {
 	CreateOnly bool
 	// the agents client's grant, nil for every other write
 	inboxMessage *evsInboxMessageGrant
+	// The index or LFS writer selected by the file planner. Its reserved-ref and path checks still run.
+	reservedSystem bool
 }
 
 // A guard every plan passes beside the inbox refusal, which always runs (EvsClient.SetWriteGuard).
 type EvsWriteGuard func(ctx context.Context, check *EvsWriteGuardCheck) error
 
-// The inbox refusal (agents_inbox_guard.go): in a repo whose inbox/ takes messages only, every write and delete there
-// refused but an agents client's create-only write of the message path its grant names.
+// The inbox refusal protects inbox/ in each agent repo and all ordinary content in the dedicated Team inbox.
 func evsInboxGuard(check *EvsWriteGuardCheck) error {
 	if !EvsRepoInboxMessagesOnly(check.Repo) {
 		return nil
 	}
+	team := AclRepoIsTeamInbox(check.Repo)
+	if team && check.Git {
+		return ErrEvsInboxMessagesOnly
+	}
 	for _, write := range check.Writes {
-		if !evsInboxPath(write.Path) {
+		if !evsInboxPath(write.Path) && (!team || write.reservedSystem) {
 			continue
 		}
 		granted := !check.Git && write.inboxMessage != nil && write.inboxMessage.path == write.Path && write.CreateOnly &&
@@ -622,7 +627,8 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 	for _, write := range args.Writes {
 		guardCheck.Writes = append(guardCheck.Writes, &EvsWriteGuardWrite{
 			Path: write.Path, Remove: write.Remove, CreateOnly: write.IfVersion != nil && *write.IfVersion == 0,
-			inboxMessage: write.inboxMessage,
+			inboxMessage:   write.inboxMessage,
+			reservedSystem: evsIsIndexWrite(write) || (onLfsRef && evsIsLfsWrite(write)),
 		})
 	}
 	if err := self.client.checkWriteGuards(ctx, guardCheck); err != nil {
@@ -727,7 +733,11 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 					refName: args.RefName, repoKind: repo.GetKind(), groupInbox: AclRepoIsInbox(repo),
 					budget: budget,
 				}
-				if err := plan.setRef(head, args.RefName, self.client.args.Identity().SidecarId, rekeyOnly); err != nil {
+				identity := self.client.args.Identity()
+				if identity == nil {
+					return ErrEvsNoConfig
+				}
+				if err := plan.setRef(head, args.RefName, identity.SidecarId, rekeyOnly); err != nil {
 					return err
 				}
 				// a ref with no head, which the read sent no path of: the push commits only as the one that creates

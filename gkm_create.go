@@ -175,6 +175,8 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 			if err := self.putPendingRecord(record); err != nil {
 				return nil, err
 			}
+		} else if configRowEnclave(state.SidecarRow(client.args.SidecarId)) {
+			return nil, fmt.Errorf("%w: an agents' enclave cannot submit a signed creation draft", ErrGkmNotWriter)
 		}
 		taken, err := self.postCreate(ctx, draft)
 		if err != nil {

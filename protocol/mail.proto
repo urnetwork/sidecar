@@ -414,3 +414,15 @@ message MailSpamModel {            // s/model (§15.9), a mailbox's naive Bayes 
   repeated uint32 counts = 2;      // the spam then the not-spam messages trained, then each of the 4,096 feature
                                    //   buckets' spam count, then each one's not-spam count: 8,194 values
 }
+
+// s/inboxes (QD-1727), a member's own preferences even for a shared inbox.
+message MailInboxPreferences {
+  repeated MailInboxPreferenceEntry entries = 1; // strictly ordered by address, one entry per address
+}
+
+message MailInboxPreferenceEntry {
+  string address = 1;              // the lowercase address from mailcfg
+  string display_name = 2;         // empty to show the address as-is
+  bool exclude_from_all = 3;       // false keeps the old inclusion rule
+  bool mute_notifications = 4;     // false keeps notifications enabled
+}

@@ -246,7 +246,8 @@ func agentStatusWorkValid(work *AgentWorkSnapshot, settings *AgentWorkSettings) 
 		work.OmittedSteps < 0 || settings.StepCount-len(work.Steps) < work.OmittedSteps ||
 		(work.OmittedSteps != 0 && !work.Truncated) ||
 		checkAgentWorkText(work.Goal, "goal", settings.TitleCharCount, true) != nil ||
-		!agentStatusWorkCountsValid(work.Counts, math.MaxInt) {
+		!agentStatusWorkCountsValid(work.Counts, math.MaxInt) ||
+		work.Progress != nil && !work.Progress.validFor(work, settings) {
 		return false
 	}
 	stepIds := make(map[string]bool, len(work.Steps))
@@ -571,6 +572,7 @@ type agentStatusWork struct {
 	agentId  Id
 	run      *HarnessRun
 	settings *AgentWorkSettings
+	agent    *harnessAgent
 }
 
 // One agent's status line as a writer holds it.
@@ -876,9 +878,16 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 	if job.work != nil {
 		write.agentId = job.work.agentId
 		// The status still stands if a configured work projection budget is too tight.
-		snapshot, _ := job.work.run.work.status(self.clock.Now(), job.work.settings)
+		snapshot := job.work.run.work.snapshot(self.clock.Now(), job.work.settings)
+		if native := job.work.agent; native != nil {
+			now := native.harness.clock.Now()
+			member, _, _ := native.workMember(now)
+			status.State = member.Busy
+			status.Activity = AgentStatusText(member.Activity, self.settings.StatusActivityCharCount)
+			native.projectWorkSnapshot(snapshot, now)
+		}
 		if agentStatusWorkValid(snapshot, DefaultAgentWorkSettings()) {
-			status.Work = snapshot
+			status.Work = projectAgentStatusWork(snapshot, job.work.settings.StatusByteCount)
 		}
 		write.Tainted = write.Tainted || job.work.run.Tainted()
 	}
@@ -995,11 +1004,14 @@ func (self *agentsTurnHook) note(agent HarnessAgent, state AgentState, activity 
 
 // A native report is another reason to write status, through the same minute gate.
 func (self *agentsTurnHook) noteWork(agent *harnessAgent) {
-	state, activity := AgentStateIdle, "idle"
-	if agent.Running() {
-		state, activity = AgentStateWorking, "working on a turn"
-	}
-	self.noteStatus(agent, state, activity, nil, true)
+	member, _, _ := agent.workMember(agent.harness.clock.Now())
+	self.noteStatus(agent, member.Busy, member.Activity, nil, true)
+}
+
+// Native states follow observed work even when a turn is queued or waiting.
+func (self *agentsTurnHook) noteMeasured(agent *harnessAgent, summary *AgentSummary) {
+	member, _, _ := agent.workMember(agent.harness.clock.Now())
+	self.noteStatus(agent, member.Busy, member.Activity, summary, false)
 }
 
 // Routes native work only to its actual network's writer.
@@ -1018,7 +1030,7 @@ func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, act
 			}
 			writers = []*AgentStatusWriter{writer}
 			if native.statusCardId != (Id{}) {
-				work = &agentStatusWork{agentId: native.statusCardId, run: run, settings: native.harness.workSettings()}
+				work = &agentStatusWork{agentId: native.statusCardId, run: run, settings: native.harness.workSettings(), agent: native}
 			}
 		}
 	}
@@ -1104,6 +1116,10 @@ func agentsTurnHookNow() time.Time {
 // A turn starts: working.
 func (self *agentsTurnHook) TurnStart(agent HarnessAgent) {
 	self.summaryClock(agent).TurnStart(agentsTurnHookNow())
+	if native, ok := agent.(*harnessAgent); ok {
+		self.noteMeasured(native, nil)
+		return
+	}
 	self.note(agent, AgentStateWorking, "working on a turn", nil)
 }
 
@@ -1123,6 +1139,10 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	case outcome.Remind:
 		agent.Steer(AgentSummaryReminderText)
 	}
+	if native, ok := agent.(*harnessAgent); ok {
+		self.noteMeasured(native, summary)
+		return
+	}
 	if agent.Running() {
 		self.note(agent, AgentStateWorking, "between turns", summary)
 		return
@@ -1132,5 +1152,9 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 
 // A tool call runs past HarnessSettings.ToolCallSlowAfter: working, naming the tool.
 func (self *agentsTurnHook) ToolCallSlow(agent HarnessAgent, toolCallId string, toolName string) {
+	if native, ok := agent.(*harnessAgent); ok {
+		self.noteMeasured(native, nil)
+		return
+	}
 	self.note(agent, AgentStateWorking, "running "+toolName, nil)
 }

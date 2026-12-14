@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -104,7 +105,8 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 		"- outbound from an enclave:": {SkillProfileEnclave, SkillProfileManaging, SkillProfileInstalledEnclave},
 		"- who you are:":              SkillProfiles(),
 		"- inbox:":                    SkillProfiles(),
-		"- web search, where your tools include web_search:": SkillProfiles(),
+		"- For any task with three or more steps, call work_plan": {SkillProfileLocal, SkillProfileEnclave, SkillProfileManaging},
+		"- web search, where your tools include web_search:":      SkillProfiles(),
 	}
 	for line, profiles := range lines {
 		for _, profile := range SkillProfiles() {
@@ -131,7 +133,7 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 	}
 	for _, tool := range []string{"agent_register", "agent_list", "agent_find", "agent_send", "agent_broadcast", "agent_summary",
 		"agent_close", "harness_list", "agent_launch", "agent_prompt", "agent_wait", "agent_stop", "web_search",
-		"connections_list", "connection_request", "service_call", "record_query", "mail_read"} {
+		"connections_list", "connection_request", "service_call", "record_query", "mail_read", "work_plan"} {
 		if !strings.Contains(local+managing, tool) {
 			t.Errorf("no rendering names %s", tool)
 		}
@@ -144,6 +146,23 @@ func TestSkillProfilesHoldTheirLines(t *testing.T) {
 // SHA-256 of a golden's bytes.
 func testSkillSha256(data []byte) [sha256.Size]byte {
 	return sha256.Sum256(data)
+}
+
+// The prior renderings are still the inputs to existing Harness callers and installer seals.
+func TestLegacySkillTextKeepsItsBytes(t *testing.T) {
+	wantHashes := map[SkillProfile]string{
+		SkillProfileLocal:            "5a05c97e5639b3f96474b5d26c5d5130c95fc37729d99a65359b586df4508fe4",
+		SkillProfileEnclave:          "9f28a37960c1aa1e814c3e14473b776ce00a6f8fcb02ca555c6e0b61339fef7c",
+		SkillProfileManaging:         "4d6b0918ca551752ca38dcffb91a97341995cfba8e9bef515b3d4a659fbf3840",
+		SkillProfileInstalled:        "defc7cbe0959730aa8bfb717b1c49d3d3c52b65a457cdaac7ccfe8300250ca1e",
+		SkillProfileInstalledEnclave: "f251b60cea6c7d52653a029426a838dfab5ee65bd6dbb3959cc90c872bf5bb54",
+	}
+	for _, profile := range SkillProfiles() {
+		hash, err := SkillTextSha256(profile)
+		if err != nil || fmt.Sprintf("%x", hash) != wantHashes[profile] {
+			t.Errorf("%s legacy rendering hash: %x (%v)", profile, hash, err)
+		}
+	}
 }
 
 // Each rendering is its golden's bytes; SIDECAR_REGENERATE_SKILL_GOLDENS=1 rewrites them in the worktree.
