@@ -478,8 +478,10 @@ type HarnessInstallPlan struct {
 	args         *HarnessInstallArgs
 	template     *harnessTemplate
 	project      *harnessInstallProject
-	Files        []*HarnessFilePlan
-	Seal         *HarnessSeal
+	// Claude's separate gateway settings, written and removed as one sealed whole (harness_install_gateway_claude.go).
+	overlay *claudeOverlayPlan
+	Files   []*HarnessFilePlan
+	Seal    *HarnessSeal
 	// Stale skills kept because a person edited them or another install needs them.
 	KeptSkills  []string
 	skillRecord *harnessSkillRecordPlan
@@ -606,6 +608,19 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		plan.replaced = replaced
 	}
 	plan.template = template
+	if template.gateway != nil && args.Harness == claudeHookHarness {
+		plan.overlay, err = previewClaudeOverlay(args.Home, args.Ingest)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkClaudeGatewayDestination(args, template.gateway); err != nil {
+			return nil, err
+		}
+		if err := plan.overlay.check(); err != nil {
+			return nil, err
+		}
+		readFile = plan.overlay.read
+	}
 	skills := harnessInstallSkillFiles(adapter, args.Home, args.ProjectDirectory, template)
 	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template, skills...) {
 		if _, skill := file.kind.(*harnessSkillFile); skill && scope == nil {
@@ -800,7 +815,7 @@ func (self *HarnessInstallPlan) Diff() string {
 }
 
 // Writes the telemetry pair where it is new, every changed file, each by a temporary file renamed over it, then the
-// seal. A file the harness rewrote since the plan is planned again from its new bytes, up to
+// seal. A stale Claude overlay always stops the write. A shared configuration the harness rewrote is replanned up to
 // Ingest.HarnessInstallRetryCount times. A pair another install sealed since the plan stops the write before any file.
 func (self *HarnessInstallPlan) Write() error {
 	owned := self.scope != nil || self.args.ProjectDirectory == "" && harnessRecordsOwnership(self.args.Harness, self.args.Home, self.args.StateDirectory)
@@ -837,6 +852,11 @@ func (self *HarnessInstallPlan) Write() error {
 			return harnessConfigError("cannot establish first-write ownership for %s", self.args.Harness)
 		}
 	}
+	if self.overlay != nil {
+		if err := self.overlay.begin(); err != nil {
+			return err
+		}
+	}
 	if telemetry := self.template.telemetry; telemetry != nil {
 		sealed, err := ReadHarnessTelemetry(self.args.StateDirectory, self.args.Ingest.HarnessConfigByteCount)
 		switch {
@@ -864,6 +884,13 @@ func (self *HarnessInstallPlan) Write() error {
 	if err := self.publishSkillInventory(); err != nil {
 		return err
 	}
+	if self.overlay != nil {
+		expected, err := claudeGatewaySettings(self.template)
+		if err != nil || !bytes.Equal(expected, self.overlay.before) {
+			return claudeOverlayChanged()
+		}
+		return writeHarnessSealChecked(self.args.StateDirectory, self.Seal, self.overlay.check)
+	}
 	if self.project == nil {
 		return writeHarnessSeal(self.args.StateDirectory, self.Seal)
 	}
@@ -889,6 +916,14 @@ func (self *HarnessInstallPlan) publishSkillInventory() error {
 
 // One file's write.
 func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
+	if self.overlay != nil {
+		if file.Path == ClaudeGatewaySettingsPath(self.overlay.home) {
+			return self.overlay.write(file, self.template)
+		}
+		if err := self.overlay.check(); err != nil {
+			return err
+		}
+	}
 	if !file.Changed() {
 		return nil
 	}
@@ -943,6 +978,12 @@ func harnessWriteFile(path string, content []byte, mode os.FileMode, private boo
 	return harnessWriteFileIn(nil, path, content, mode, private, nil)
 }
 
+// Writes as harnessWriteFileIn does, or with exclusive creates a missing entry by linking the synced temporary file
+// under root, so a concurrent creator wins without having their file overwritten.
+func harnessPublishFile(root *os.Root, path string, content []byte, mode os.FileMode, private bool, beforeRename func() error, exclusive bool) error {
+	return harnessWriteStagedFile(root, path, content, mode, private, beforeRename, nil, exclusive)
+}
+
 // Writes by temporary rename under root when one is held, with a final scope check before publication.
 func harnessWriteFileIn(root *os.Root, path string, content []byte, mode os.FileMode, private bool, beforeRename func() error) error {
 	return harnessWriteStagedFileIn(root, path, content, mode, private, beforeRename, nil)
@@ -954,6 +995,11 @@ const harnessInstallSuffixByteCount = 8
 // For an owned plain skill the private record names the synced stage before rename, following restore_journal.go.
 // The stage must survive a failed rename once published, so that a retry can tell it did not install the file.
 func harnessWriteStagedFileIn(root *os.Root, path string, content []byte, mode os.FileMode, private bool, beforeRename func() error, publish func(string) (bool, error)) error {
+	return harnessWriteStagedFile(root, path, content, mode, private, beforeRename, publish, false)
+}
+
+// The staged write both forms share: exclusive links the stage into a missing entry rather than renaming over one.
+func harnessWriteStagedFile(root *os.Root, path string, content []byte, mode os.FileMode, private bool, beforeRename func() error, publish func(string) (bool, error), exclusive bool) error {
 	mkdirAll, openFile, rename, remove, open := os.MkdirAll, os.OpenFile, os.Rename, os.Remove, os.Open
 	if root != nil {
 		mkdirAll, openFile, rename, remove, open = root.MkdirAll, root.OpenFile, root.Rename, root.Remove, root.Open
@@ -1004,7 +1050,17 @@ func harnessWriteStagedFileIn(root *os.Root, path string, content []byte, mode o
 			return err
 		}
 	}
-	if err := rename(temporaryPath, path); err != nil {
+	if exclusive {
+		if root == nil {
+			return os.ErrInvalid
+		}
+		if err := root.Link(temporaryPath, path); err != nil {
+			return err
+		}
+		if err := remove(temporaryPath); err != nil {
+			return err
+		}
+	} else if err := rename(temporaryPath, path); err != nil {
 		return err
 	}
 	committed = true
