@@ -53,8 +53,8 @@ func TestStorageMigrationRefInventoryOnDisk(t *testing.T) {
 // The earlier full local listing holds every name at once. Both children start with the same filenames
 // in the backend, outside the measured interval. Counting the flat directory must not copy the names.
 func TestStorageMigrationRefInventoryLocalWorkingSet(t *testing.T) {
-	mode, child := evsHeapProbeCaseInChild(t, []string{"count", "list"})
-	if !child {
+	mode, parent := evsHeapProbeCaseInChild(t, []string{"count", "list"})
+	if parent {
 		return
 	}
 	const count = 200_000
@@ -85,8 +85,8 @@ func TestStorageMigrationRefInventoryLocalWorkingSet(t *testing.T) {
 // Streams an inventory larger than the 4 MiB bound into the migration's sealed file. The complete-list control
 // uses the same source and makes the working-set difference between the two consumers observable.
 func TestStorageMigrationRefInventoryWorkingSet(t *testing.T) {
-	mode, child := evsHeapProbeCaseInChild(t, []string{"paged", "whole"})
-	if !child {
+	mode, parent := evsHeapProbeCaseInChild(t, []string{"paged", "whole"})
+	if parent {
 		return
 	}
 	const count = 100_000
