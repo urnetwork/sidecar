@@ -28,8 +28,9 @@ type urHarnessConsoleArgs struct {
 	modelName string
 }
 
-// A guarded terminal acquisition and an attached input and session entry.
+// An attached console entry with either a local terminal owner or an injected surface.
 type urHarnessConsole struct {
+	local   func(context.Context, io.Reader, io.Writer, urHarnessConsoleArgs) (bool, error)
 	acquire func(input io.Reader, output io.Writer) *urHarnessConsoleTerminal
 	run     func(context.Context, *urHarnessConsoleTerminal, urHarnessConsoleSize, urHarnessConsoleArgs) error
 }
@@ -37,21 +38,27 @@ type urHarnessConsole struct {
 // Tries the full-screen view only after both streams and the registered entry qualify.
 func (self *urCli) tryHarnessConsole(ctx context.Context, args urHarnessConsoleArgs) (bool, error) {
 	console := self.harnessConsole
-	if console == nil || console.acquire == nil || console.run == nil ||
+	if console == nil || (console.local == nil && (console.acquire == nil || console.run == nil)) ||
 		!self.stdinIsTerminal() || !self.stdoutIsTerminal() {
 		return false, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
-	terminal := console.acquire(self.stdin, self.stdout)
-	if terminal == nil {
-		return false, nil
-	}
 	args.instance = self.instance
-	handled, err := terminal.withSession(ctx, func(ctx context.Context, size urHarnessConsoleSize) error {
-		return console.run(ctx, terminal, size, args)
-	})
+	var handled bool
+	var err error
+	if console.local != nil {
+		handled, err = console.local(ctx, self.stdin, self.stdout, args)
+	} else if terminal := console.acquire(self.stdin, self.stdout); terminal != nil {
+		handled, err = terminal.withSession(ctx, func(ctx context.Context, size urHarnessConsoleSize) error {
+			return console.run(ctx, terminal, size, args)
+		})
+	}
+	if !handled && err == nil {
+		// Admission or cleanup can cancel the caller while declining the console.
+		err = ctx.Err()
+	}
 	return handled || err != nil, err
 }
 
@@ -135,18 +142,24 @@ func (self *urHarnessConsoleTerminal) withSession(
 			err = errors.Join(err, self.release())
 		}
 	}()
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
 	if !self.ownsDisplayBaseline || self.output == nil || self.size == nil ||
 		self.saveAttributes == nil || self.makeRaw == nil || self.restoreAttributes == nil {
 		return false, nil
 	}
+	size, err := self.size()
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
-	size, err := self.size()
 	if err != nil || size.columns <= 0 || size.rows <= 0 {
 		return false, nil
 	}
 	saved, err = self.saveAttributes()
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
 	if err != nil || saved == nil {
 		return false, nil
 	}
@@ -159,6 +172,9 @@ func (self *urHarnessConsoleTerminal) withSession(
 	}
 	attemptedScreen = true
 	if err := self.write(urConsoleEnterScreen); err != nil {
+		return true, err
+	}
+	if err := ctx.Err(); err != nil {
 		return true, err
 	}
 	attemptedPaste = true
