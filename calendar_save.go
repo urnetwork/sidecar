@@ -536,6 +536,8 @@ const (
 	DaemonMethodCalendarLinkRm      = "calendar.link.rm"
 	DaemonMethodCalendarLinkDefault = "calendar.link.default"
 	DaemonMethodCalendarLinkReplace = "calendar.link.replace"
+	// The person's own events (`ur calendar`, the sdk's List), the caller's runs tainted first (MAILCAL-M13-10).
+	DaemonMethodCalendarList = "calendar.list"
 )
 
 // The refusal codes a link method answers beside §23.11's: identifiers.
@@ -583,6 +585,12 @@ type DaemonCalendarReplaceParams struct {
 	RevokedAtMs             int64 `json:"revoked_at_ms,omitempty"`
 	EnclaveIncarnationEnded bool  `json:"enclave_incarnation_ended,omitempty"`
 	LeavingMember           bool  `json:"leaving_member,omitempty"`
+}
+
+// calendar.list's params: calendar_list's arguments, on the call's network.
+type DaemonCalendarListParams struct {
+	Network string `json:"network,omitempty"`
+	CalendarListRequest
 }
 
 // A refusal's reply.

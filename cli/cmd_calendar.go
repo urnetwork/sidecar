@@ -1,6 +1,8 @@
 // ur calendar (DESIGN-COMPUTE §15.1, §23.6; MAILCAL-M13-04): the person's calendar links from the terminal, over the
 // daemon's calendar.link methods (the root's calendar_daemon.go, registered by cmd_calendar_methods.go):
 //
+//	ur calendar [--from=<date>] [--to=<date>] [--calendar=<label>] [--json]
+//	    the person's events, the runs above this process tainted first (cmd_calendar_list.go, MAILCAL-M13-10)
 //	ur calendar link set <label> --caldav=<url-or-host> --user=<name> [--egress=direct] [--default]
 //	    the app password read on /dev/tty with echo off, then discovery through the egress and what it found shown
 //	    there: the calendar's name and the person's privileges, each host, what else the password opens, a private
@@ -36,7 +38,8 @@ import (
 )
 
 // ur calendar's forms.
-const urCalendarUsage = "  ur calendar link set <label> --caldav=<url-or-host> --user=<name> [--egress=<mode>] [--default] [--network=<net>]\n" +
+const urCalendarUsage = "  ur calendar [--from=<date>] [--to=<date>] [--calendar=<label>] [--json] [--network=<net>]\n" +
+	"  ur calendar link set <label> --caldav=<url-or-host> --user=<name> [--egress=<mode>] [--default] [--network=<net>]\n" +
 	"  ur calendar link set <label> --ics [--egress=<mode>] [--default] [--network=<net>]\n" +
 	"  ur calendar link set <label> (--google | --microsoft) [--connection=<label>] [--network=<net>]\n" +
 	"  ur calendar link ls [--json] [--network=<net>]\n" +
@@ -62,7 +65,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name:    "calendar",
 		usage:   urCalendarUsage,
-		summary: "the person's calendar links, which only sidecar's calendar tools read",
+		summary: "the person's events, and the calendar links only sidecar's calendar tools read",
 		run:     runUrCalendar,
 	})
 }
@@ -80,8 +83,10 @@ func runUrCalendar(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrCalendarLinkDefault(ctx, cli, options)
 	case urOptionBool(options, "reconcile"):
 		return runUrCalendarReconcile(ctx, cli, options)
+	case urOptionBool(options, "link"):
+		return errors.New("ur calendar: a form its usage does not name")
 	}
-	return errors.New("ur calendar: a form its usage does not name")
+	return runUrCalendarList(ctx, cli, options)
 }
 
 // A refusal the daemon answered: its code, with the check of a save that waits on the person.

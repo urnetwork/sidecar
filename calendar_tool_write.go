@@ -872,9 +872,10 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	// each event's answer from the use's receipts, as the component's dispatch left them (the action's events are the
 	// live items, in order)
 	var verified *CalendarWriteAnswers
+	var approvalId Id
 	if nativeAdd {
 		if nativeEffect != nil {
-			verified = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, nativeEffect)
+			verified, approvalId = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, nativeEffect)
 		}
 		if verified == nil {
 			for _, item := range live {
@@ -916,7 +917,7 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	}
 	answer, err := calendarToolWriteResult(result)
 	if err == nil && verified != nil {
-		answer.calendarProposals = calendarDeclinesOf(self, stored, live, verified)
+		answer.calendarProposals = calendarDeclinesOf(self, stored, live, verified, approvalId)
 	}
 	return answer, err
 }

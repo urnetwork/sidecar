@@ -14,6 +14,11 @@
 // ModelDescriptionMaxCharacterCount characters; never an attendee's address, a link's address or a user name. A
 // calendar whose read failed is listed with its code. query keeps the events whose title, location or description
 // contains it, case folded. The details for the UI are the same, kind calendar_list (an agenda).
+//
+// The person's own listing (PersonList: `ur calendar` through the daemon's calendar.list, the sdk's List; MAILCAL-M13-10)
+// reads the same way under the same rules and caps, with two differences: the device's rate counts it and no agent's,
+// and the taint is the caller's own, each run the caller's process ancestry binds, fsynced before any calendar is read
+// (D-MCP-23, as ur search taints its caller's runs), so an agent's shell that prints events has its run tainted first.
 
 package sidecar
 
@@ -35,12 +40,27 @@ var calendarListSchema = []byte(`{"type":"object","required":["start","end"],"pr
 	`"calendar":{"type":"string","description":"a link's label; omitted, every linked calendar"},` +
 	`"query":{"type":"string","maxLength":200,"description":"keep events whose title, location or description contain it"}}}`)
 
-// calendar_list's arguments.
-type calendarListArgs struct {
-	Start    string `json:"start"`
-	End      string `json:"end"`
+// calendar_list's arguments, which the person's own listing takes too.
+type CalendarListRequest struct {
+	// An RFC 3339 time or a date, read at midnight UTC.
+	Start string `json:"start"`
+	// The same, after Start and at most ListWindowMax past it.
+	End string `json:"end"`
+	// A link's label; empty for every linked calendar.
 	Calendar string `json:"calendar,omitempty"`
-	Query    string `json:"query,omitempty"`
+	// Keeps the events whose title, location or description holds it, case folded; at most QueryMaxCharacterCount.
+	Query string `json:"query,omitempty"`
+}
+
+// What the person's own listing is given (see the file header).
+type CalendarPersonListArgs struct {
+	Request *CalendarListRequest
+	// Taints, fsynced, each run the caller's process ancestry binds: Sidecar.TaintAncestorRuns of its pid. Required:
+	// nil refuses the read.
+	Taint func(ctx context.Context) error
+	// Holds a link reached through a connection to its service's disclosure, as CalendarToolEnv.Disclosure; nil refuses
+	// every such link.
+	Disclosure func(ctx context.Context, id string) error
 }
 
 // One linked calendar as the model reads it.
@@ -156,9 +176,43 @@ func (self *CalendarTools) List(ctx context.Context, env *CalendarToolEnv, raw [
 	if err := self.enabled(); err != nil {
 		return nil, err
 	}
-	args := &calendarListArgs{}
-	if err := harnessToolArgs(raw, args); err != nil || args.Start == "" || args.End == "" ||
-		self.settings.QueryMaxCharacterCount < utf8.RuneCountInString(args.Query) {
+	args := &CalendarListRequest{}
+	if err := harnessToolArgs(raw, args); err != nil {
+		return nil, ErrCalendarToolArgs
+	}
+	result, err := self.read(ctx, env, &env.AgentId, args)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	return &HarnessToolResult{
+		Text:    HarnessUntrustedText("the person's calendars", string(data)),
+		Details: data,
+		Trust:   HarnessToolUntrusted,
+	}, nil
+}
+
+// The person's own events (see the file header): calendar_list's read, the caller's runs tainted before it.
+func (self *CalendarTools) PersonList(ctx context.Context, args *CalendarPersonListArgs) (*CalendarListResult, error) {
+	if args == nil || args.Taint == nil {
+		return nil, errCalendarToolNoRun
+	}
+	if args.Request == nil {
+		return nil, ErrCalendarToolArgs
+	}
+	if err := self.enabled(); err != nil {
+		return nil, err
+	}
+	return self.read(ctx, &CalendarToolEnv{Taint: args.Taint, Disclosure: args.Disclosure}, nil, args.Request)
+}
+
+// One listing in env, the transport's rate counting agentId's call, or the device's alone for nil (calendar_list's
+// rules, the file header's).
+func (self *CalendarTools) read(ctx context.Context, env *CalendarToolEnv, agentId *Id, args *CalendarListRequest) (*CalendarListResult, error) {
+	if args.Start == "" || args.End == "" || self.settings.QueryMaxCharacterCount < utf8.RuneCountInString(args.Query) {
 		return nil, ErrCalendarToolArgs
 	}
 	start, _, err := calendarToolTime(args.Start, time.UTC)
@@ -190,7 +244,7 @@ func (self *CalendarTools) List(ctx context.Context, env *CalendarToolEnv, raw [
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
-	if err := transport.Admit(&env.AgentId); err != nil {
+	if err := transport.Admit(agentId); err != nil {
 		return nil, err
 	}
 	// every calendar read taints, before any of it is read (Q-MAILCAL-6)
@@ -225,13 +279,5 @@ func (self *CalendarTools) List(ctx context.Context, env *CalendarToolEnv, raw [
 		result.Events = result.Events[:self.settings.ReadEventMaxCount]
 		result.Truncated = true
 	}
-	data, err := json.Marshal(result)
-	if err != nil {
-		return nil, err
-	}
-	return &HarnessToolResult{
-		Text:    HarnessUntrustedText("the person's calendars", string(data)),
-		Details: data,
-		Trust:   HarnessToolUntrusted,
-	}, nil
+	return result, nil
 }
