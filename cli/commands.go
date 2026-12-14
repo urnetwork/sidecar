@@ -106,6 +106,9 @@ type urSettings struct {
 	// The longest line `ur mcp` takes from the daemon: 64 MiB, far past a result's 256 KiB cap (§16.4), so a broken
 	// daemon cannot make the relay hold more; a longer one counts as the daemon lost.
 	RelayAnswerByteCount int64
+	// Optional EVS meter identifier for the daemon and relay. A command
+	// can supply its own identifier. Empty enables no server extension.
+	RelayEvsReadExtension string
 	// How long `ur mcp` waits after a failed reconnect before it dials, and spawns, again: 1 s.
 	RelayReconnectInterval time.Duration
 	// How long ur daemon waits at its end for each Sidecar, and for the ingest, to close: 30 s, a generation's

@@ -502,6 +502,9 @@ var _ StorageHintSource = (*storageRemoteTransport)(nil)
 
 // See http.RoundTripper: one request over an evs/store stream to the holder, stripped of every token.
 func (self *storageRemoteTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if owner := storageReadOwner(request.Context()); owner != nil {
+		return owner.roundTrip(self.transport, request, true)
+	}
 	return self.transport.RoundTrip(request)
 }
 

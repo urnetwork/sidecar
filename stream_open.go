@@ -228,6 +228,7 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 	stream.identity = identity
 	stream.clientPublicKey = clientPublicKey
 	stream.target = request.Target
+	stream.delivery = newStorageHttpDelivery(stream, request.EarlyData)
 	stream.metadata = request.Metadata
 	stream.ticket = request.Ticket
 	open := &protocol.StreamOpen{

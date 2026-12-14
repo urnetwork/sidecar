@@ -79,6 +79,8 @@ type McpResources struct {
 	stateLock sync.Mutex
 	families  []*mcpResourceFamily
 	installed bool
+	// Set only by the built-in guarded EVS registration.
+	evsRead bool
 	// URIs changed and not yet sent, and the wake of the sender
 	pending map[string]bool
 	wake    chan struct{}
@@ -229,11 +231,11 @@ func (self *McpResources) family(uri string) (*mcpResourceFamily, map[string]str
 // Puts every family's template on the server's go-sdk Servers, made already or later, sets the server's subscribe
 // check to the map's, and closes the map to more families.
 func (self *McpResources) Install() {
-	families := func() []*mcpResourceFamily {
+	families, evsRead := func() ([]*mcpResourceFamily, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.installed = true
-		return slices.Clone(self.families)
+		return slices.Clone(self.families), self.evsRead
 	}()
 	self.server.Install(func(server *gomcp.Server) {
 		for _, family := range families {
@@ -249,6 +251,11 @@ func (self *McpResources) Install() {
 		}
 	})
 	self.server.SetSubscribeCheck(self.subscribe)
+	if evsRead {
+		self.server.stateLock.Lock()
+		self.server.evsRead.resource = true
+		self.server.stateLock.Unlock()
+	}
 }
 
 // A resource the map does not hold, by go-sdk's code, naming nothing of the URI.

@@ -13,10 +13,13 @@
 //	   request is filed and the answer is pending; a harness decision in a tainted run whose rule's own list does not
 //	   name harness (owner decision 142); a channel-4 decision on a request its run did not file tainted (TS1,
 //	   DESIGN-COMPUTE §27.9); expired past not_after, or for a gate kind past not_after minus §8.6's skew,
-//	   so a prompt presentation meets the gate's clock; a kind with no registered Lookup
+//	   so a prompt presentation meets the gate's clock; a kind with no registered Lookup; on Community, an effect
+//	   whose store's holder is unreachable (SidecarEffectHolder), refused retryably with its *EvsHolderOfflineError,
+//	   EVS_HOLDER_OFFLINE, so no use waits reserved on a holder the push could not reach
 //	4  Reserve{use_index = the count}, fsynced, the action's bytes kept in it: the linearization point of a local use
 //	5  after the mutex: the effect under effect_key, the spend on its context (ApprovalSpendFromContext), record.effect's
-//	   barriers around it
+//	   barriers around it. On Community a holder lost after step 4 leaves the push in the write queue under its
+//	   effect_key, the use uncertain until Lookup finds it delivered (EvsWriteEffect, evs_lookup.go)
 //	6  Outcome, fsynced between record.outcome's barriers: done with the effect's reference; not_done only where the
 //	   effect proved it, never on a gate kind's second presentation, since the first may still commit; else uncertain;
 //	   then the use's approval_use entry
@@ -223,6 +226,13 @@ func (self *ApprovalGate) planWithHold(hold *ApprovalHold, action *SidecarAction
 	if self.lookup(kind) == nil {
 		return nil, fmt.Errorf("%w: kind %d", ErrApprovalNoLookup, kind)
 	}
+	if holder, ok := action.Effect.(SidecarEffectHolder); ok {
+		// on Community, the store's holder unreachable: refused as it is, EVS_HOLDER_OFFLINE, which a retry once the
+		// holder answers spends, no use reserved meanwhile
+		if err := holder.HolderAway(); err != nil {
+			return nil, err
+		}
+	}
 
 	// 4: the Reserve, fsynced before the mutex is released
 	payloadSha256 := stored.PayloadSha256()
@@ -300,6 +310,26 @@ func approvalOutcomeOfRun(effectRef []byte, runErr error, presentedBefore bool) 
 		return &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: runErr}
 	}
 	return &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: runErr}
+}
+
+// Step 3's holder clause for an effect on this device's current store (SidecarEffectHolder.HolderAway): nil for a
+// hosted store, one this device holds, or one whose holder answered its last dial; else an *EvsHolderOfflineError
+// naming the holder, as a read away from it answers.
+func (self *Sidecar) StoreHolderAway() error {
+	return storageStateHolderAway(self.StorageStatus())
+}
+
+// The holder clause on one status: a holder never dialed yet counts as unreachable, since nothing proves it answers.
+func storageStateHolderAway(state *SidecarStorageState) error {
+	switch {
+	case state == nil, state.Mode == "", state.Mode == string(StorageModeHosted), state.HolderThis, state.HolderReachable:
+		return nil
+	}
+	away := &EvsHolderOfflineError{Holder: state.Holder}
+	if state.HolderId != nil {
+		away.HolderId = *state.HolderId
+	}
+	return away
 }
 
 // One spend in flight per effect key, which every caller of the same action joins (§16.6's retry row).

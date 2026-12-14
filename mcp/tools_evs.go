@@ -48,6 +48,24 @@
 //	           after a refusal, so a crash after the effect takes no second push; pending answers approval_pending
 //	secrets    a shared repo's write whose content Redactor.Scan matches is refused (R-MCP-5); owner-bound vault
 //	           writes keep their bytes, as the vault's own redaction is the record's
+//	community  on Community (owner decision 816; §16.5's store and offline rows; D-MCP-36, D-MCP-37) the tools work
+//	           against the network's current store as this device sees it: evs_repos names it in a read-only store
+//	           {mode, holder, holder_id, holder_provider, holder_this, reachable, queued, full, grace} from the Sidecar's
+//	           storage status, and no tool acts on storage. Reads never wait for an absent holder
+//	           (EvsReadArgs.NoWait): a version this device's cache holds reads with offline {holder, since} in the
+//	           envelope, from the read's own EvsFileInfo.Offline, and one it lacks answers UNAVAILABLE, retryable,
+//	           EVS_HOLDER_OFFLINE naming the holder in its data, at once. evs_read of a path's newest version shows
+//	           this device's queued change of it (ReadQueued) with state queued and its queue_id, version 0, its
+//	           content untrusted while queued, with the limited-use mark preserved. evs_write and evs_delete
+//	           write through EvsRepo.Write, which queues while the holder is away or behind a change already waiting,
+//	           answering status queued with queue_id and the queue's count and no version; base_queue_id, beside a
+//	           base_version of 0, writes behind a queued change of the path, and a base_version of a path with a change
+//	           waiting is the conflict FAILED_PRECONDITION answers. A delivery conflict raises evs_conflict, which the
+//	           daemon's events carry and ur://evs's subscriptions of the path hear (resources_evs.go). An outward write
+//	           names a version the holder has, never a queued change: its effect is refused EVS_HOLDER_OFFLINE before
+//	           its Reserve while the holder is away (§16.6's step 3), and one whose push the queue took after its
+//	           Reserve answers queued, the use uncertain until delivered (EvsWriteEffect). The installed catalog
+//	           retains the legacy content-length approximation. See mcpEvsReadResponses for the compatible form.
 //
 // marks      a version whose push carries DESIGN-COMPUTE §25.10's limited_use bit (EvsPushProvenance.MarksLimitedUse)
 //            is read only into a session whose harness process holds a run handle at the gateway, its run marked
@@ -70,6 +88,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -84,7 +103,11 @@ type McpEvsRepo interface {
 	List(ctx context.Context, args *sidecar.EvsReadArgs) (*sidecar.EvsListing, error)
 	History(ctx context.Context, args *sidecar.EvsReadArgs) (*sidecar.EvsHistory, error)
 	ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error)
+	// ReadHead with this device's queued change of the path over the holder's newest (the header's community row).
+	ReadQueued(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error)
 	WritePaths(ctx context.Context, args *sidecar.EvsWritePathsArgs) (*sidecar.EvsWritePathsResult, error)
+	// One path's write, which on Community the write queue may hold (EvsWriteResult.Queued).
+	Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error)
 	WriteAtTip(ctx context.Context, args *sidecar.EvsWriteAtTipArgs) (*sidecar.EvsWriteAtTipResult, error)
 	Subscribe(ctx context.Context, args *sidecar.EvsSubscribeArgs) (*sidecar.EvsSubscription, error)
 }
@@ -144,7 +167,35 @@ func (self *mcpSidecarNetwork) EvsWriteEffect(repoId sidecar.Id, effect *sidecar
 		return nil
 	}
 	effect.Repo = client.Repo(repoId)
+	if self.Sidecar != nil {
+		// §16.6's step 3 on Community: refused before its Reserve while the store's holder is away
+		effect.Holder = self.Sidecar.StoreHolderAway
+	}
 	return effect
+}
+
+// What evs_repos' store reads of a network (§16.5's store row; D-MCP-37): *sidecar.Sidecar's storage status, which
+// says where the network's store lives and nothing a tool could change. A network that is none names no store.
+type McpStorageNetwork interface {
+	StorageStatus() *sidecar.SidecarStorageState
+}
+
+var _ McpStorageNetwork = (*sidecar.Sidecar)(nil)
+
+// The call's network's storage status, nil where it reports none.
+func mcpStorageStatus(call *McpCall) *sidecar.SidecarStorageState {
+	network, ok := call.Network.(McpStorageNetwork)
+	if !ok {
+		return nil
+	}
+	return network.StorageStatus()
+}
+
+// Whether the bytes a call moved through its network's store count as metered_bytes (the header's community row): not
+// where this device holds the Community store itself, since no byte left it.
+func mcpEvsStoreMetered(call *McpCall) bool {
+	state := mcpStorageStatus(call)
+	return state == nil || state.Mode == string(sidecar.StorageModeHosted) || !state.HolderThis
 }
 
 // The ref every tool reads and writes: §16.2's tools write main.
@@ -180,6 +231,8 @@ var (
 	errMcpEvsUnchanged   = NewMcpError(McpCodeFailedPrecondition, "the write changes nothing: the path holds that content already, or a removal names a path the ref lacks", false)
 	errMcpEvsInvalid     = NewMcpError(McpCodeInvalidArguments, "the repo takes no such write: content past its file bound, or a name or label it cannot carry", false)
 	errMcpEvsLimitedUse  = NewMcpError(McpCodeFailedPrecondition, "this run carries a connected service's limited_use mark, which a commit through the local tier does not carry yet: write the file to a file-mode ref", false)
+	errMcpEvsQueueBase   = NewMcpError(McpCodeInvalidArguments, "base_queue_id is a queued change's queue_id, with base_version 0", false)
+	errMcpEvsQueuedBase  = NewMcpError(McpCodeFailedPrecondition, "an agent-config file's write is outward and is made on a version its store holds, never on a queued change: write it again once the queued change has landed", false)
 )
 
 // The repo a call names, its id parsed.
@@ -260,6 +313,10 @@ func mcpEvsAccess(repoId sidecar.Id, action protocol.AclAction) []McpAccess {
 
 // An evs error as a tool answers it, by constant text, never a path (I-13).
 func mcpEvsError(err error) error {
+	if offline, ok := sidecar.EvsHolderOfflineOf(err); ok {
+		// on Community, what the store's holder alone answers while it is away (the header's community row)
+		return mcpHolderOfflineError(offline)
+	}
 	var conflict *sidecar.EvsPathConflictError
 	switch {
 	case errors.As(err, &conflict), errors.Is(err, sidecar.ErrEvsPathMoved):
@@ -304,6 +361,9 @@ const mcpCanonicalActionVersionVersioning = 2
 
 // What a pending drop's version reads with (§16.5): the drop is named beside it.
 const mcpEvsDropPendingWarning = "a drop lists this version: from not_before_millis its history is dropped, and it reads no more"
+
+// The state evs_read gives this device's queued change of a path (the header's community row).
+const mcpEvsQueuedState = "queued"
 
 // A version's setting as the tools name it: on (0), off (1) or index (2), §11.7's.
 func mcpEvsVersioningName(versioning uint32) string {
@@ -372,6 +432,55 @@ type mcpEvsRepoOut struct {
 // evs_repos' data.
 type mcpEvsReposOut struct {
 	Repos []*mcpEvsRepoOut `json:"repos"`
+	// Where the network's store lives, read-only (D-MCP-37); absent where the network reports none.
+	Store *mcpEvsStoreOut `json:"store,omitempty"`
+}
+
+// evs_repos' store (§16.5's store row; owner decision 816; D-MCP-37), from the Sidecar's storage status: what an
+// agent needs to understand an offline answer or a queued write, and nothing it could act on.
+type mcpEvsStoreOut struct {
+	// hosted, network or island
+	Mode string `json:"mode"`
+	// The holder's config device name, an indexer enclave's, its sidecar_id and an enclave's provider; absent when
+	// hosted, as is holder_this, true where this device holds the store.
+	Holder         string `json:"holder,omitempty"`
+	HolderId       string `json:"holder_id,omitempty"`
+	HolderProvider string `json:"holder_provider,omitempty"`
+	HolderThis     bool   `json:"holder_this,omitempty"`
+	// The store answers: hosted, this device's own, or a holder that answered its last dial.
+	Reachable bool `json:"reachable"`
+	// This device's pushes waiting in the write queue for the holder.
+	Queued int `json:"queued"`
+	// The holder at its cap or its disk's reserve, refusing pushes that add payload.
+	Full bool `json:"full"`
+	// A downgrade's or a lapse's grace, the hosted store read-only meanwhile; absent for none.
+	Grace *mcpEvsGraceOut `json:"grace,omitempty"`
+}
+
+// A grace: chosen (a chosen downgrade) or lapse, and when the hosted copies are deleted, ms.
+type mcpEvsGraceOut struct {
+	Kind      string `json:"kind"`
+	EndMillis int64  `json:"end_millis"`
+}
+
+// The store a status names, as evs_repos shows it.
+func mcpEvsStoreOf(state *sidecar.SidecarStorageState) *mcpEvsStoreOut {
+	store := &mcpEvsStoreOut{Mode: state.Mode, Queued: state.Queued, Full: state.Full}
+	hosted := state.Mode == string(sidecar.StorageModeHosted)
+	if !hosted {
+		store.Holder, store.HolderThis = state.Holder, state.HolderThis
+		if state.HolderId != nil {
+			store.HolderId = state.HolderId.String()
+		}
+		if state.HolderEnclave {
+			store.HolderProvider = state.HolderProvider
+		}
+	}
+	store.Reachable = hosted || state.HolderThis || state.HolderReachable
+	if state.GraceKind != "" {
+		store.Grace = &mcpEvsGraceOut{Kind: state.GraceKind, EndMillis: state.GraceEnd.UnixMilli()}
+	}
+	return store
 }
 
 // A repo and path, as evs_list, evs_history and evs_delete's arguments start.
@@ -456,11 +565,14 @@ type mcpEvsReadOut struct {
 	Content string `json:"content"`
 	// on, off or index (§11.7)
 	Versioning string `json:"versioning"`
-	// kept, or drop_pending for a version a DROP lists whose window has not ended, which reads with a warning
+	// kept, drop_pending for a version a DROP lists whose window has not ended, which reads with a warning, or on
+	// Community queued: this device's change of the path waiting in the write queue, which a later write names as
+	// base_queue_id, version 0 since the holder has not given it one
 	State           string `json:"state"`
 	DropId          string `json:"drop_id,omitempty"`
 	DropSignerId    string `json:"drop_signer_id,omitempty"`
 	NotBeforeMillis int64  `json:"not_before_millis,omitempty"`
+	QueueId         string `json:"queue_id,omitempty"`
 	Warning         string `json:"warning,omitempty"`
 }
 
@@ -471,6 +583,9 @@ type mcpEvsWriteIn struct {
 	Content string `json:"content"`
 	// The path's version the content was made on, 0 for a path that does not stand.
 	BaseVersion uint64 `json:"base_version"`
+	// On Community, the queue_id of this device's queued change of the path the content was made on, as evs_read or
+	// evs_write named it, base_version 0: the write waits behind it (§16.5's offline row; D-MCP-36).
+	BaseQueueId string `json:"base_queue_id,omitempty"`
 	// A git-mode ref's commit message.
 	Message string `json:"message,omitempty"`
 	// on or off; omitted, the path's own.
@@ -482,6 +597,28 @@ type mcpEvsDeleteIn struct {
 	Repo        string `json:"repo"`
 	Path        string `json:"path"`
 	BaseVersion uint64 `json:"base_version"`
+	// As evs_write's.
+	BaseQueueId string `json:"base_queue_id,omitempty"`
+}
+
+// The queued change a write names as its base, nil for none: its queue_id, bare or as `queued:<id>`, with base_version
+// 0, since the two name one base.
+func mcpEvsQueueBase(text string, base uint64) (*sidecar.Id, error) {
+	if text == "" {
+		return nil, nil
+	}
+	queueId, ok := sidecar.ParseEvsQueuedBase(text)
+	if !ok {
+		parsed, err := sidecar.ParseId(text)
+		if err != nil {
+			return nil, errMcpEvsQueueBase
+		}
+		queueId = parsed
+	}
+	if queueId == (sidecar.Id{}) || base != 0 {
+		return nil, errMcpEvsQueueBase
+	}
+	return &queueId, nil
 }
 
 // What evs_drop_preview reaches of a repo: *sidecar.EvsRepo's dry run, or a test's. Only the dry run: no MCP path
@@ -539,11 +676,19 @@ func mcpEvsDropPreviewError(err error) error {
 
 // evs_write's and evs_delete's data.
 type mcpEvsWriteOut struct {
-	// written, or approval_pending with approval_id
+	// written; approval_pending with approval_id; or on Community queued, with queue_id and the queue's count of
+	// changes waiting, no version, since the holder gives it at delivery
 	Status     string `json:"status"`
 	Version    uint64 `json:"version,omitempty"`
 	PushId     string `json:"push_id,omitempty"`
 	ApprovalId string `json:"approval_id,omitempty"`
+	QueueId    string `json:"queue_id,omitempty"`
+	QueueCount int    `json:"queue_count,omitempty"`
+}
+
+// The answer of a write the write queue holds.
+func mcpEvsQueuedOut(queued *sidecar.EvsQueued) *mcpEvsWriteOut {
+	return &mcpEvsWriteOut{Status: "queued", QueueId: queued.QueueId.String(), QueueCount: queued.Count}
 }
 
 // An entry kind's name.
@@ -551,13 +696,13 @@ func mcpEvsEntryKindName(kind protocol.EvsEntryKind) string {
 	return strings.TrimPrefix(strings.ToLower(kind.String()), "evs_entry_")
 }
 
-// How a version reads by its signer and its push's sealed provenance (the header's trust row): untrusted where the
-// provenance is unknown, a tainted run's, an import's or one whose agent signature was refused; else own for this
-// sidecar's version, member for another's.
+// How a version reads by its signer and its push's sealed provenance (the header's trust row). Queued changes,
+// unknown provenance, tainted runs, imports and refused agent signatures read untrusted. Other versions read own
+// for this sidecar's version and member for another's.
 func mcpEvsTrust(info *sidecar.EvsFileInfo, ownSidecarId sidecar.Id) McpTrust {
 	provenance := info.Provenance
 	switch {
-	case provenance == nil || provenance.Tainted || provenance.Imported || provenance.Refused:
+	case info.Queued != nil || provenance == nil || provenance.Tainted || provenance.Imported || provenance.Refused:
 		return McpTrustUntrusted
 	case info.SignerSidecarId == ownSidecarId:
 		return McpTrustOwn
@@ -565,10 +710,91 @@ func mcpEvsTrust(info *sidecar.EvsFileInfo, ownSidecarId sidecar.Id) McpTrust {
 	return McpTrustMember
 }
 
+// A profile shared by the EVS tool and resource. The default registration stays legacy unless an explicitly
+// configured server and the session agree on both the measurement and nullable schema. The MCP protocol date
+// alone says nothing about support. An absent report on a compatible read means incomplete evidence.
+type mcpEvsReadResponses struct {
+	// A profile can supply a reader for another backend. It must return the
+	// sealed observation with the file from the same invocation.
+	observe func(context.Context, McpEvsRepo, *sidecar.EvsReadArgs, io.Writer, bool) (*sidecar.EvsFileInfo, mcpEvsReadReport, error)
+}
+
+// Keep McpEvsRepo unchanged. The concrete observer is available only on
+// storage builds. A wrapper's own read must never be bypassed by a promoted
+// observation method.
+type mcpEvsStorageReader interface {
+	ReadWithStorageObservation(context.Context, *sidecar.EvsReadArgs, io.Writer, bool) (*sidecar.EvsFileInfo, *int64, error)
+}
+
+func mcpEvsObserveStorage(ctx context.Context, reader mcpEvsStorageReader, args *sidecar.EvsReadArgs, out io.Writer, queued bool) (*sidecar.EvsFileInfo, mcpEvsReadReport, error) {
+	info, count, err := reader.ReadWithStorageObservation(ctx, args, out, queued)
+	var report mcpEvsReadReport
+	if err == nil && info != nil && count != nil && *count >= 0 {
+		report = mcpEvsReadReport{complete: true, relayed: uint64(*count)}
+	}
+	return info, report, err
+}
+
+func (self *mcpEvsReadResponses) fetch(ctx context.Context, repo McpEvsRepo, args *sidecar.EvsReadArgs, out io.Writer, queued bool) (*sidecar.EvsFileInfo, mcpEvsReadReport, error) {
+	if self != nil {
+		if self.observe != nil {
+			return self.observe(ctx, repo, args, out, queued)
+		}
+		if _, direct := repo.(*sidecar.EvsRepo); direct {
+			if reader, ok := repo.(mcpEvsStorageReader); ok {
+				return mcpEvsObserveStorage(ctx, reader, args, out, queued)
+			}
+		}
+	}
+	read := repo.ReadHead
+	if queued {
+		read = repo.ReadQueued
+	}
+	info, err := read(ctx, args, out)
+	return info, mcpEvsReadReport{}, err
+}
+
+// Complete requires verified delivery for every attributable request and response, including retries and key
+// lookups. Mixed hosted and Community attempts are incomplete. The zero value is unknown.
+type mcpEvsReadReport struct {
+	complete   bool
+	hostedOnly bool
+	relayed    uint64
+}
+
+func (self *mcpEvsReadReport) relayBytes() *int64 {
+	if !self.complete || self.hostedOnly || self.relayed > math.MaxInt64 {
+		return nil
+	}
+	count := int64(self.relayed)
+	return &count
+}
+
+// Preserve hosted reporting only when the read was wholly hosted. Never infer the route or a known zero
+// from current storage status, a queued version, a cache hit or the legacy counter.
+func (self *mcpEvsReadResponses) meter(ctx context.Context, call *McpCall, info *sidecar.EvsFileInfo, size int64, report mcpEvsReadReport, result *McpResult) {
+	if self == nil {
+		if info.Offline == nil && info.Queued == nil && mcpEvsStoreMetered(call) {
+			McpMeter(ctx, size)
+		}
+		return
+	}
+	if report.complete && report.hostedOnly && report.relayed == 0 && info.Offline == nil && info.Queued == nil {
+		McpMeter(ctx, size)
+		return
+	}
+	result.stateLock.Lock()
+	defer result.stateLock.Unlock()
+	result.evsRead = &report
+}
+
 // A read of one path's version into the result: its bytes held to the settings' bound, its trust by its push's
 // provenance (mcpEvsTrust), and for an untrusted version the run tainted first and its content fenced then. The
 // resource of the path is named for an over-limit result.
-func mcpEvsRead(ctx context.Context, call *McpCall, repo McpEvsRepo, ref *sidecar.SearchHitRef, hit string, result *McpResult) (*mcpEvsReadOut, error) {
+func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo McpEvsRepo, ref *sidecar.SearchHitRef, hit string, result *McpResult) (*mcpEvsReadOut, error) {
+	if self == nil {
+		self, _ = ctx.Value(mcpEvsReadProfileKey{}).(*mcpEvsReadResponses)
+	}
 	repoId, path := ref.RepoId, ref.Path
 	network, ok := mcpToolNetworkOf(call)
 	if !ok {
@@ -585,11 +811,14 @@ func mcpEvsRead(ctx context.Context, call *McpCall, repo McpEvsRepo, ref *sideca
 	// size before any of it is read, and the buffer takes no byte past it besides
 	limit := call.Session.server.settings.Mcp.ResourceByteCount
 	content := &mcpLimitedBuffer{limit: limit}
-	args := &sidecar.EvsReadArgs{Path: path, Version: ref.Version, Provenance: true, MaxByteCount: limit}
+	// on Community never waiting for an absent holder: the cache's version, or EVS_HOLDER_OFFLINE at once
+	args := &sidecar.EvsReadArgs{Path: path, Version: ref.Version, Provenance: true, MaxByteCount: limit, NoWait: true}
 	if ref.RefName != "" {
 		args.RefName = []byte(ref.RefName)
 	}
-	info, err := repo.ReadHead(ctx, args, content)
+	// Main's newest version shows this device's queued change first. A named
+	// ref reads its head. Keep the observation local until the hit checks pass.
+	info, report, err := self.fetch(ctx, repo, args, content, ref.RefName == "")
 	if err != nil {
 		if content.over || errors.Is(err, sidecar.ErrEvsReadTooLarge) {
 			return nil, errMcpEvsTooLarge
@@ -617,8 +846,14 @@ func mcpEvsRead(ctx context.Context, call *McpCall, repo McpEvsRepo, ref *sideca
 		}
 		uri += "&hit=" + url.QueryEscape(hit)
 	}
+	if info.Queued != nil {
+		// a queued change has no version to pin: the path's own resource reads it while it waits
+		uri = McpEvsUri(repoId, path)
+	}
 	result.SetResource(uri)
-	McpMeter(ctx, int64(content.buffer.Len()))
+	// the cache's copy names its holder (§16.5's offline row)
+	result.SetOffline(info.Offline)
+	self.meter(ctx, call, info, int64(content.buffer.Len()), report, result)
 	out := &mcpEvsReadOut{
 		Path:          path,
 		Version:       info.Version,
@@ -636,6 +871,12 @@ func mcpEvsRead(ctx context.Context, call *McpCall, repo McpEvsRepo, ref *sideca
 		out.DropId, out.DropSignerId = drop.DropId.String(), drop.SignerSidecarId.String()
 		out.NotBeforeMillis = drop.NotBefore.UnixMilli()
 		out.Warning = mcpEvsDropPendingWarning
+	}
+	if queued := info.Queued; queued != nil {
+		// This device's own change has no version, signer or time from the holder. It reads untrusted even if it
+		// carries a limited-use mark from the queue.
+		out.State, out.QueueId = mcpEvsQueuedState, queued.QueueId.String()
+		out.SignerId, out.TimeMillis = identity.SidecarId.String(), 0
 	}
 	text := content.buffer.String()
 	if !utf8.ValidString(text) {
@@ -716,9 +957,10 @@ func mcpEvsVersioningOffAllowed(network McpEvsNetwork, repoId sidecar.Id) error 
 	return nil
 }
 
-// One write or removal of path on base, the W path or, for a shared repo's agent-config file, the outward one, its
-// version's setting versioning: "" the path's own, a new path's from its rules, or "on" or "off".
-func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path string, base uint64, content []byte, remove bool, message string, versioning string, result *McpResult) (*mcpEvsWriteOut, error) {
+// One write or removal of path on base, or on Community on the queued change baseQueued names, the W path or, for a
+// shared repo's agent-config file, the outward one, its version's setting versioning: "" the path's own, a new path's
+// from its rules, or "on" or "off".
+func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path string, base uint64, baseQueued *sidecar.Id, content []byte, remove bool, message string, versioning string, result *McpResult) (*mcpEvsWriteOut, error) {
 	network, repo, err := mcpEvsRepoOf(call, repoId)
 	if err != nil {
 		return nil, err
@@ -751,23 +993,43 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 		}
 	}
 	if shared && McpAgentConfigPath(call.Session.server.settings.Ingest, path) {
+		if baseQueued != nil {
+			// the outward action names a version its store holds (CanonicalAction.base_version), never a queued change
+			return nil, errMcpEvsQueuedBase
+		}
 		return mcpEvsWriteOutward(ctx, call, network, repoId, path, base, content, remove, message, versioning, agentLabel, agentId, tainted, limitedUse)
 	}
-	write := &sidecar.EvsPathWrite{Path: path, Remove: remove, IfBaseVersion: &base}
-	if !remove {
-		write.Content = bytes.NewReader(content)
-		// the plan takes the version's setting from this one on its own read of the path (§11.7's choose row)
-		write.Options = &sidecar.EvsWriteOptions{Versioning: versioning}
+	// through Write, which on Community the write queue holds while the holder is away or behind a change waiting
+	// (the header's community row); the plan takes the version's setting from this one on its own read of the path
+	// (§11.7's choose row)
+	write := &sidecar.EvsWriteArgs{Path: path, Remove: remove, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse}
+	if baseQueued != nil {
+		write.IfQueued = baseQueued
+	} else {
+		write.IfBaseVersion = &base
 	}
-	written, err := repo.WritePaths(ctx, &sidecar.EvsWritePathsArgs{
-		Writes: []*sidecar.EvsPathWrite{write}, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse,
-	})
+	var source sidecar.BlobSource
+	if !remove {
+		source = bytes.NewReader(content)
+		write.Content, write.Size, write.Versioning = bytes.NewReader(content), int64(len(content)), versioning
+	}
+	written, err := repo.Write(ctx, write)
 	if err == nil {
-		McpMeter(ctx, int64(len(content)))
-		return &mcpEvsWriteOut{Status: "written", Version: written.PathVersions[0], PushId: written.PushId.String()}, nil
+		if written.Queued != nil {
+			// nothing has reached the holder yet: delivery's push is metered as it goes
+			return mcpEvsQueuedOut(written.Queued), nil
+		}
+		if mcpEvsStoreMetered(call) {
+			McpMeter(ctx, int64(len(content)))
+		}
+		return &mcpEvsWriteOut{Status: "written", Version: written.PathVersion, PushId: written.PushId.String()}, nil
 	}
 	if !errors.Is(err, sidecar.ErrEvsGitRef) {
 		return nil, mcpEvsError(err)
+	}
+	if baseQueued != nil {
+		// a git-mode ref's update queues in the local tier, never behind a file change's queue_id
+		return nil, errMcpEvsConflict
 	}
 	if versioning == sidecar.EvsVersioningOff {
 		// git-mode refs refuse versioning off (§11.7's refused row)
@@ -780,13 +1042,15 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 	// a git-mode ref: a commit through the local tier on the current tip, while the path is unchanged, its content the
 	// same reader the file-mode write took, nil for a removal
 	committed, err := repo.WriteAtTip(ctx, &sidecar.EvsWriteAtTipArgs{
-		Path: path, BaseVersion: base, Content: write.Content, Remove: remove, Message: message, AgentLabel: agentLabel,
+		Path: path, BaseVersion: base, Content: source, Remove: remove, Message: message, AgentLabel: agentLabel,
 		AgentId: agentId, Tainted: tainted,
 	})
 	if err != nil {
 		return nil, mcpEvsError(err)
 	}
-	McpMeter(ctx, int64(len(content)))
+	if mcpEvsStoreMetered(call) {
+		McpMeter(ctx, int64(len(content)))
+	}
 	return &mcpEvsWriteOut{Status: "written", Version: committed.PathVersion, PushId: committed.PushId.String()}, nil
 }
 
@@ -842,6 +1106,11 @@ func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwor
 		if errors.As(err, &pending) {
 			return &mcpEvsWriteOut{Status: "approval_pending", ApprovalId: pending.ApprovalId.String()}, nil
 		}
+		if offline, ok := sidecar.EvsHolderOfflineOf(err); ok {
+			// §16.6's step 3 on Community: no use reserved while the holder is away, and the same call spends it once
+			// the holder answers
+			return nil, mcpHolderOfflineError(offline)
+		}
 		return nil, errMcpEvsOutward
 	}
 	outcome := sidecarAction.Outcome
@@ -853,10 +1122,21 @@ func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwor
 		if err != nil {
 			return &mcpEvsWriteOut{Status: "written"}, nil
 		}
-		McpMeter(ctx, int64(len(content)))
+		if mcpEvsStoreMetered(call) {
+			McpMeter(ctx, int64(len(content)))
+		}
 		return &mcpEvsWriteOut{Status: "written", Version: pathVersion, PushId: pushId.String()}, nil
 	case outcome.State == sidecar.ApprovalOutcomeNotDone:
+		if offline, ok := sidecar.EvsHolderOfflineOf(outcome.Err); ok {
+			// a standing grant's run, which sends nothing while the holder is away
+			return nil, mcpHolderOfflineError(offline)
+		}
 		return nil, errMcpEvsConflict
+	}
+	if queued, ok := sidecar.EvsEffectQueuedOf(outcome.Err); ok {
+		// the holder lost after the Reserve: the push waits in the write queue, the use uncertain until delivered, and
+		// the same call answers its outcome then
+		return mcpEvsQueuedOut(&queued.Queued), nil
 	}
 	return nil, errMcpEvsUncertain
 }
@@ -867,12 +1147,20 @@ func init() {
 	})
 }
 
-// Registers the six evs tools on catalog.
+// Registers the evs tools on the installed legacy catalog.
 func addEvsTools(catalog *McpCatalog) {
+	(*mcpEvsReadResponses)(nil).addTools(catalog)
+	catalog.stateLock.Lock()
+	defer catalog.stateLock.Unlock()
+	catalog.evsRead = catalog.tools["evs_read"].tool
+}
+
+func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 	AddTool(catalog, &McpToolSpec[mcpEvsReposIn]{
-		Name:        "evs_repos",
-		Tier:        McpTierRead,
-		Description: "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named.",
+		Name: "evs_repos",
+		Tier: McpTierRead,
+		Description: "Lists the repos this sidecar may read in the network, by id and kind, and whether it may write each; secret repos are never named. " +
+			"store says where the network's store lives, read-only: its mode, its holder and whether it is reachable, the changes waiting for it, and whether it is full.",
 		// the listing names repos, each judged by the guard as it is named
 		Targets: func(call *McpCall, in *mcpEvsReposIn) ([]McpTarget, error) { return nil, nil },
 		Access:  func(call *McpCall, in *mcpEvsReposIn) ([]McpAccess, error) { return nil, nil },
@@ -897,6 +1185,9 @@ func addEvsTools(catalog *McpCatalog) {
 			}
 			writable, _ := network.Allow(protocol.AclAction_ACL_ACTION_WRITE, mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_WRITE)[0].Resource, now)
 			out.Repos = append(out.Repos, &mcpEvsRepoOut{RepoId: repoId.String(), Kind: mcpRepoKindName(network.RepoKind(repoId)), Write: writable.Allowed})
+		}
+		if state := mcpStorageStatus(call); state != nil {
+			out.Store = mcpEvsStoreOf(state)
 		}
 		return out, nil
 	})
@@ -1014,7 +1305,7 @@ func addEvsTools(catalog *McpCatalog) {
 		return out, nil
 	})
 
-	AddTool(catalog, &McpToolSpec[mcpEvsReadIn]{
+	addMcpTool(catalog, self != nil, &McpToolSpec[mcpEvsReadIn]{
 		Name:        "evs_read",
 		Tier:        McpTierRead,
 		Description: "Reads a file of a repo, its newest version or an older one, or the file a search hit names by its hit id; content a tainted run wrote, or an import brought in from outside, comes back marked untrusted, and reading it taints the run.",
@@ -1042,7 +1333,7 @@ func addEvsTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
-		return mcpEvsRead(ctx, call, repo, ref, in.Hit, result)
+		return self.read(ctx, call, repo, ref, in.Hit, result)
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpEvsDropPreviewIn]{
@@ -1119,10 +1410,11 @@ func addEvsTools(catalog *McpCatalog) {
 	}
 
 	AddTool(catalog, &McpToolSpec[mcpEvsWriteIn]{
-		Name:        "evs_write",
-		Tier:        McpTierWrite,
-		MayAct:      true,
-		Description: "Writes a file of a repo on the version it was read at, as one signed push; a shared repo's agent-config file is an outward action that waits for approval.",
+		Name:   "evs_write",
+		Tier:   McpTierWrite,
+		MayAct: true,
+		Description: "Writes a file of a repo on the version it was read at, as one signed push; a shared repo's agent-config file is an outward action that waits for approval. " +
+			"While the device that holds a Community store is offline the push waits in this device's queue and answers queued with its queue_id, which a later write of the path names as base_queue_id.",
 		Targets: func(call *McpCall, in *mcpEvsWriteIn) ([]McpTarget, error) {
 			return writeTargets(call, in.Repo, in.Path, McpRepoWrite)
 		},
@@ -1133,22 +1425,31 @@ func addEvsTools(catalog *McpCatalog) {
 		default:
 			return nil, errMcpInvalidArguments
 		}
+		baseQueued, err := mcpEvsQueueBase(in.BaseQueueId, in.BaseVersion)
+		if err != nil {
+			return nil, err
+		}
 		repoId, _ := mcpEvsRepoId(in.Repo)
-		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, []byte(in.Content), false, in.Message, in.Versioning, result)
+		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, baseQueued, []byte(in.Content), false, in.Message, in.Versioning, result)
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpEvsDeleteIn]{
-		Name:        "evs_delete",
-		Tier:        McpTierWrite,
-		MayAct:      true,
-		Description: "Removes a file of a repo on the version it was read at, as one signed push; a shared repo's agent-config file is an outward action that waits for approval.",
+		Name:   "evs_delete",
+		Tier:   McpTierWrite,
+		MayAct: true,
+		Description: "Removes a file of a repo on the version it was read at, as one signed push; a shared repo's agent-config file is an outward action that waits for approval. " +
+			"While the device that holds a Community store is offline the push waits in this device's queue and answers queued with its queue_id.",
 		Targets: func(call *McpCall, in *mcpEvsDeleteIn) ([]McpTarget, error) {
 			return writeTargets(call, in.Repo, in.Path, McpRepoDelete)
 		},
 		Access: func(call *McpCall, in *mcpEvsDeleteIn) ([]McpAccess, error) { return writeAccess(in.Repo) },
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsDeleteIn, result *McpResult) (*mcpEvsWriteOut, error) {
+		baseQueued, err := mcpEvsQueueBase(in.BaseQueueId, in.BaseVersion)
+		if err != nil {
+			return nil, err
+		}
 		repoId, _ := mcpEvsRepoId(in.Repo)
-		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, nil, true, "", sidecar.EvsVersioningKeepSetting, result)
+		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, baseQueued, nil, true, "", sidecar.EvsVersioningKeepSetting, result)
 	})
 }
 

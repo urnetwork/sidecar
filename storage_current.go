@@ -71,6 +71,9 @@ var _ StorageHintSource = (*storageOwnTransport)(nil)
 
 // See http.RoundTripper: one request over a kind 1 stream in process.
 func (self *storageOwnTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if owner := storageReadOwner(request.Context()); owner != nil {
+		return owner.roundTrip(self.transport, request, false)
+	}
 	return self.transport.RoundTrip(request)
 }
 
