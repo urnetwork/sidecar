@@ -721,3 +721,38 @@ func TestSupportPageTriesABusyScopeAgain(t *testing.T) {
 	}
 	fixture.requireBadge(t, 1)
 }
+
+// A writer's scope is taken as a page's is: a step that ends between two attempts lets Send and the outbox's pass take
+// the signed member's owner, and a step held throughout refuses it ErrSupportUnavailable after ScopeAttemptCount
+// attempts, nothing written.
+func TestSupportWriteOwnerTriesABusyScopeAgain(t *testing.T) {
+	fixture := newSupportReadingFixture(t)
+	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
+	fixture.running.enrollLock.Lock()
+	release := func() {
+		fixture.running.enrollLock.Unlock()
+		fixture.clock.onWait.Store(nil)
+	}
+	fixture.clock.onWait.Store(&release)
+	owner, err := fixture.client.captureSupportWriteOwner(t.Context())
+	if err != nil || owner.reading == nil || owner.author() != (supportDataAuthor{MemberId: fixture.person.memberId}) ||
+		fixture.clock.waits.Load() != 1 {
+		t.Fatalf("a writer after one busy attempt took %+v, %v after %d waits", owner.author(), err, fixture.clock.waits.Load())
+	}
+	if err := owner.current(t.Context()); err != nil {
+		t.Fatalf("the writer's owner is not current: %v", err)
+	}
+
+	attemptCount := fixture.client.Settings().ScopeAttemptCount
+	fixture.running.enrollLock.Lock()
+	waits := fixture.clock.waits.Load()
+	_, ownerErr := fixture.client.captureSupportWriteOwner(t.Context())
+	fixture.running.enrollLock.Unlock()
+	if !errors.Is(ownerErr, ErrSupportUnavailable) || errors.Is(ownerErr, errSupportScopeBusy) {
+		t.Fatalf("a writer's scope held throughout answered %v", ownerErr)
+	}
+	if waited := fixture.clock.waits.Load() - waits; waited != int64(attemptCount-1) {
+		t.Fatalf("waited %d times for a call of %d attempts", waited, attemptCount)
+	}
+	fixture.requireBadge(t, 1)
+}

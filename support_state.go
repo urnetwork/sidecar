@@ -408,7 +408,9 @@ type supportWriteOwner struct {
 	store   SidecarStore
 }
 
-// A Core-hosted writer needs a verified member. Existing standalone clients own the store their host gave them.
+// A Core-hosted writer needs a verified member. Existing standalone clients own the store their host gave them. A scope
+// a step holds is tried again on the client's clock, ScopeAttemptCount times in all, as a page's is, and then refused
+// ErrSupportUnavailable.
 func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (supportWriteOwner, error) {
 	host, ok := self.host.(*Sidecar)
 	if !ok {
@@ -419,11 +421,24 @@ func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (suppor
 	if networkId == nil {
 		return supportWriteOwner{}, ErrSupportUnavailable
 	}
-	reading, err := host.captureSupportScope(ctx, *networkId, false)
-	if err != nil {
-		return supportWriteOwner{}, err
+	attemptCount := max(self.settings.ScopeAttemptCount, 1)
+	for attempt := 1; ; attempt += 1 {
+		reading, err := host.captureSupportScope(ctx, *networkId, false)
+		if err == nil {
+			return supportWriteOwner{host: host, reading: reading, store: reading.store.store()}, nil
+		}
+		if !errors.Is(err, errSupportScopeBusy) {
+			return supportWriteOwner{}, err
+		}
+		if attemptCount <= attempt {
+			return supportWriteOwner{}, ErrSupportUnavailable
+		}
+		select {
+		case <-ctx.Done():
+			return supportWriteOwner{}, ctx.Err()
+		case <-self.clock.After(self.settings.ScopeRetryInterval):
+		}
 	}
-	return supportWriteOwner{host: host, reading: reading, store: reading.store.store()}, nil
 }
 
 func (self supportWriteOwner) author() supportDataAuthor {
