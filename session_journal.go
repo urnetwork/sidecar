@@ -466,7 +466,9 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	}
 	var item []byte
 	var cuts []*sessionPartCut
-	if self.settings.WorkArgumentParts && node.FromHarness {
+	// The opt-in selects the packed format for native journal entries too.
+	// FromHarness names the external hook source.
+	if self.settings.WorkArgumentParts {
 		item, cuts, err = sessionCutPartsWithWorkArguments(value, recordBody, keepWhole, true)
 	} else {
 		item, cuts, err = sessionCutParts(value, recordBody, keepWhole, workPointers...)
