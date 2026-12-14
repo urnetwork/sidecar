@@ -206,7 +206,7 @@ func (self *fixture) writeForks() {
 	}
 	for _, old := range slices.Sorted(maps.Keys(forkReplaces)) {
 		directory := forkReplaces[old]
-		self.write(directory+"/go.mod", "module "+old+"\n\ngo 1.27.4\n")
+		self.write(directory+"/go.mod", "module "+old+"\n\ngo 1.27.5\n")
 		self.write(directory+"/fork.go", "package fork\n")
 		appendTo("go.mod", "\nrequire "+old+" v0.0.0\n\nreplace "+old+" => ./"+directory+"\n")
 		for _, nested := range []string{"cli", "smtpproof", "mlsinterop"} {
