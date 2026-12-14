@@ -47,7 +47,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/internal/storagebody"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -835,7 +834,7 @@ func (self *GkmEngine) repoCluster(ctx context.Context, repoId sidecar.Id, write
 // The body, at most maxByteCount and RequestBodyMaxByteCount. false once it has answered 400.
 func (self *GkmRequest) ReadBody(maxByteCount int64) ([]byte, bool) {
 	maxByteCount = min(maxByteCount, self.engine.settings.RequestBodyMaxByteCount)
-	body, err, beforeReply := storagebody.ReadBounded(self.Http, maxByteCount)
+	body, err, beforeReply := sidecar.StorageBodyReadBounded(self.Http, maxByteCount)
 	self.requestByteCount += int64(len(body))
 	if err != nil {
 		self.Unavailable()

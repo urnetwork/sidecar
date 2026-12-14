@@ -25,7 +25,6 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/internal/storagebody"
 )
 
 type TransferMeterSettings struct {
@@ -72,7 +71,7 @@ func (self *transferMeter) ServeHTTP(writer http.ResponseWriter, request *http.R
 	if request.Body != nil {
 		body := &transferMeterBody{ReadCloser: request.Body, writer: meterWriter}
 		meteredRequest.Body = body
-		storagebody.ObserveTransfer(meteredRequest, &body.ReadCloser)
+		sidecar.StorageBodyObserveTransfer(meteredRequest, &body.ReadCloser)
 	}
 	self.handler.ServeHTTP(meterWriter, meteredRequest)
 }

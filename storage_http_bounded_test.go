@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar/internal/storagebody"
 )
 
 const testStorageBoundedLast = "POST /last HTTP/1.1\r\nHost: evs-store.invalid\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello"
@@ -28,7 +26,7 @@ func TestStorageHttpRequestBoundedDispatch(t *testing.T) {
 			original := r.Body
 			peer, _ := StoragePeerOf(r.Context())
 			r = r.WithContext(WithStoragePeer(r.Context(), peer))
-			data, err, accept := storagebody.ReadBounded(r, int64(5+i))
+			data, err, accept := StorageBodyReadBounded(r, int64(5+i))
 			if err != nil || string(data) != steps[i][len(steps[i])-5:] || r.Body != original || accept == nil {
 				t.Errorf("dispatch %d read %q, %v, callback %t", i, data, err, accept != nil)
 				return
@@ -97,7 +95,7 @@ func TestStorageHttpRequestBoundedFallback(t *testing.T) {
 					expired()
 				}
 			}
-			data, err, accept := storagebody.ReadBounded(r, bound)
+			data, err, accept := StorageBodyReadBounded(r, bound)
 			if err != nil || string(data) != want || (accept != nil) != (i >= 3) {
 				t.Errorf("dispatch %d read %q, %v, callback %t", i, data, err, accept != nil)
 			}
@@ -128,7 +126,7 @@ func TestStorageHttpRequestBoundedCapacity(t *testing.T) {
 			if r.URL.Path != "/b" {
 				return
 			}
-			_, err, accept := storagebody.ReadBounded(r, 5)
+			_, err, accept := StorageBodyReadBounded(r, 5)
 			if err != nil || accept == nil {
 				t.Errorf("read body: %v, callback %t", err, accept != nil)
 				return
@@ -166,12 +164,12 @@ func (self *testStorageReadFailure) Read(p []byte) (int, error) {
 func TestStorageHttpRequestBoundedError(t *testing.T) {
 	r := testStorageRequestParsed(t, testStorageBoundedLast)
 	r.Body = &testStorageReadFailure{ReadCloser: r.Body}
-	r, end := storagebody.Observe(r, func() { t.Error("failed read accepted") })
+	r, end := StorageBodyObserve(r, func() { t.Error("failed read accepted") })
 	if end == nil {
 		t.Fatal("missing dispatch")
 	}
 	defer end()
-	data, err, accept := storagebody.ReadBounded(r, 5)
+	data, err, accept := StorageBodyReadBounded(r, 5)
 	if err != io.ErrUnexpectedEOF || string(data) != "hello" || accept != nil {
 		t.Fatalf("read %q, %v, callback %t", data, err, accept != nil)
 	}

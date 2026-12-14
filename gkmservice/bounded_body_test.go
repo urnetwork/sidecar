@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/urnetwork/sidecar/internal/storagebody"
+	"github.com/urnetwork/sidecar"
 )
 
 // Exercise only the ordinary application reader. The synthetic request has
@@ -35,7 +35,7 @@ func TestGkmBoundedBodyObservation(t *testing.T) {
 			calls := 0
 			if test.observed {
 				var end func()
-				request.Http, end = storagebody.Observe(parsed, func() {
+				request.Http, end = sidecar.StorageBodyObserve(parsed, func() {
 					calls++
 					if request.requestByteCount != 5 || request.answered {
 						t.Error("observation outside the bounded read success path")

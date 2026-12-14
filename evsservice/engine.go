@@ -51,7 +51,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/internal/storagebody"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -861,7 +860,7 @@ func (self *EvsRequest) ReadBody(maxByteCount int64) ([]byte, bool) {
 		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return nil, false
 	}
-	body, err, beforeReply := storagebody.ReadBounded(self.Http, maxByteCount)
+	body, err, beforeReply := sidecar.StorageBodyReadBounded(self.Http, maxByteCount)
 	self.requestByteCount += int64(len(body))
 	if err != nil {
 		self.Unavailable(nil)

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/urnetwork/sidecar/internal/storagebody"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -101,7 +100,7 @@ func observeStorageHttpRequests(server *http.Server, settings storageHttpRequest
 			if ordinal := queue.bind(request); ordinal != 0 {
 				length := request.ContentLength
 				var end func()
-				request, end = storagebody.Observe(request, func() { queue.bounded(ordinal, length) })
+				request, end = StorageBodyObserve(request, func() { queue.bounded(ordinal, length) })
 				if end != nil {
 					defer end()
 				}
