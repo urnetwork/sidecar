@@ -30,6 +30,10 @@ const (
 	supportReadingGivenUpRef = "07070707070707070707070707070707"
 	// no other wait of the Sidecar's is this long, so the fixture's clock answers the scope's retries alone
 	supportReadingRetryInterval = 1234567 * time.Nanosecond
+	// the fixture scope's attempts: its clock fires each retry at once, and the Sidecar's start and the connection
+	// lifecycle's loop, which an authority's install wakes (oauth_lifecycle.go), may hold a scope lock a moment, so a
+	// few would end before such a step does; a test that holds a lock throughout counts them from the settings
+	supportReadingAttemptCount = 100_000
 )
 
 // Counts the support state's reads and durable writes, and runs an armed call after one read.
@@ -150,6 +154,7 @@ func newSupportReadingFixtureWithNetwork(t *testing.T, net *testConfigNet, devic
 	}
 	settings := DefaultSupportSettings()
 	settings.ScopeRetryInterval = supportReadingRetryInterval
+	settings.ScopeAttemptCount = supportReadingAttemptCount
 	clock := &supportReadingClock{at: now}
 	_, running := newSupportEnrolledSidecar(t, enrollment, backend, clock, settings)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -506,7 +511,8 @@ func TestSupportPageAnswersNothingPastTheEnd(t *testing.T) {
 	}
 }
 
-// A page that was already reading when the enrollment changed refuses. A new call refuses the old cursor.
+// A page that was already reading when the enrollment changed refuses, its check after the read trying again only a
+// lock the replacement's next start holds, never the scope that moved. A new call refuses the old cursor.
 func TestSupportPageRefusesACursorOfAnEndedEnrollment(t *testing.T) {
 	fixture := newSupportReadingFixture(t)
 	fixture.seed(t, supportReadingItems(3, fixture.clock.at))
@@ -516,12 +522,11 @@ func TestSupportPageRefusesACursorOfAnEndedEnrollment(t *testing.T) {
 		fixture.enrollment.commitReplacement(t, fixture.running)
 	}
 	fixture.backend.afterStateOpen.Store(&rebind)
-	waits := fixture.clock.waits.Load()
 	page, err := fixture.running.SupportPageForNetwork(t.Context(), fixture.enrollment.networkId, &SupportPageArgs{After: first.Cursor, Limit: 1})
 	if page != nil || !errors.Is(err, ErrSupportUnavailable) {
 		t.Fatalf("the in-flight page across the replacement answered %+v, %v", page, err)
 	}
-	if fixture.backend.afterStateOpen.Load() != nil || fixture.clock.waits.Load() != waits {
+	if fixture.backend.afterStateOpen.Load() != nil {
 		t.Fatal("the page did not read across the replacement")
 	}
 	awaitSupportSentReadGeneration(t, fixture.running, 2)
@@ -714,7 +719,7 @@ func TestSupportPageTriesABusyScopeAgain(t *testing.T) {
 		fixture.clock.onWait.Store(nil)
 	}
 	fixture.clock.onWait.Store(&release)
-	if page := fixture.page(t, &SupportPageArgs{Limit: 1}); len(page.Items) != 1 || fixture.clock.waits.Load() != 1 {
+	if page := fixture.page(t, &SupportPageArgs{Limit: 1}); len(page.Items) != 1 || fixture.clock.waits.Load() < 1 {
 		t.Fatalf("a page after one busy attempt answered %+v after %d waits", page, fixture.clock.waits.Load())
 	}
 
@@ -747,7 +752,7 @@ func TestSupportWriteOwnerTriesABusyScopeAgain(t *testing.T) {
 	fixture.clock.onWait.Store(&release)
 	owner, err := fixture.client.captureSupportWriteOwner(t.Context())
 	if err != nil || owner.reading == nil || owner.author() != (supportDataAuthor{MemberId: fixture.person.memberId}) ||
-		fixture.clock.waits.Load() != 1 {
+		fixture.clock.waits.Load() < 1 {
 		t.Fatalf("a writer after one busy attempt took %+v, %v after %d waits", owner.author(), err, fixture.clock.waits.Load())
 	}
 	if err := owner.current(t.Context()); err != nil {

@@ -49,8 +49,8 @@ func TestSupportWriteOwnerTriesAgainWhenTheRecheckMeetsAFollow(t *testing.T) {
 	if err != nil || held.Load() || owner.author() != (supportDataAuthor{MemberId: fixture.person.memberId}) {
 		t.Fatalf("a writer whose recheck met a follow took %+v, %v, without trying again: %t", owner.author(), err, held.Load())
 	}
-	if waited := fixture.clock.waits.Load() - waits; waited != 1 {
-		t.Fatalf("the writer waited %d times, want one retry", waited)
+	if waited := fixture.clock.waits.Load() - waits; waited < 1 {
+		t.Fatalf("the writer waited %d times, want a retry", waited)
 	}
 	if err := owner.current(t.Context()); err != nil {
 		t.Fatalf("the retried writer's owner is not current: %v", err)

@@ -542,8 +542,8 @@ func (self *SupportClient) markReadIn(ctx context.Context, host *Sidecar, readin
 	return host.writeInSupportReadingScope(ctx, reading, supportStateFileName, data, guard)
 }
 
-// Stages and syncs a sealed write, then authorizes its atomic rename under the original member and store locks.
-// A refused rename leaves the temporary file for Close to discard.
+// Stages and syncs a sealed write, waits out a keychain write in flight, then authorizes its atomic rename under the
+// original member and store locks. A refused rename leaves the temporary file for Close to discard.
 func (self *Sidecar) writeInSupportReadingScope(ctx context.Context, reading *supportReadingScope, name string, data []byte, guard func(func() error) error) error {
 	store := reading.store.store()
 	path, err := store.path(name)
@@ -567,6 +567,9 @@ func (self *Sidecar) writeInSupportReadingScope(ctx context.Context, reading *su
 	}
 	backendPath := networkFilePath(keychain.networkId, path)
 	testHookBarrier("state.commit.before", keychain.hookKey)
+	if err := self.waitForSupportKeychainIdle(ctx, keychain); err != nil {
+		return err
+	}
 	renamed := false
 	rename := func() error {
 		return self.useSupportReadingIfCurrent(ctx, reading, func() error {
@@ -594,6 +597,28 @@ func (self *Sidecar) writeInSupportReadingScope(ctx context.Context, reading *su
 	err = keychain.instance.backend.SyncDirectory(backendPath)
 	testHookBarrier("state.commit.after", keychain.hookKey)
 	return err
+}
+
+// Waits on keychain's persistence gate (keys_keychain.go's persistLock), whose permit a keychain write holds across its
+// sync, so a write in flight delays a support write's rename rather than refusing it, as a Team read's first capture
+// waits (member_team_scope.go). ctx, the Sidecar and its instance end the wait. The permit is let go at once, before
+// the rename's check takes it and every other scope lock in their order.
+func (self *Sidecar) waitForSupportKeychainIdle(ctx context.Context, keychain *keychain) error {
+	instance := self.instance
+	if self.ctx == nil || instance == nil || instance.ctx == nil {
+		return ErrSupportUnavailable
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-self.ctx.Done():
+		return ErrSupportUnavailable
+	case <-instance.ctx.Done():
+		return ErrSupportUnavailable
+	case keychain.persistLock <- struct{}{}:
+		keychain.persistLock.Unlock()
+		return nil
+	}
 }
 
 // Writes name whole and durably.

@@ -124,11 +124,12 @@ type SupportSettings struct {
 	// The times a page of the person's conversation or their read mark (support_reading.go), or a Send or the outbox's
 	// pass (support_state.go's write owner), takes its store's scope (support_sent_bundle.go) before it answers
 	// ErrSupportUnavailable: 4. A scope refuses at once, without waiting, while an enrollment, keychain or document
-	// step holds one of its locks. A captured operation keeps that owner; a non-positive count takes one admission
-	// attempt.
+	// step holds one of its locks. A captured operation keeps that owner, and each later check of it, a write's rename
+	// among them, takes the same count of tries for a lock held; a non-positive count takes one attempt.
 	ScopeAttemptCount int
-	// The wait between two such attempts, on the client's clock: 25 ms, past a keychain or document write's sync.
-	ScopeRetryInterval time.Duration
+	// The wait between two such attempts, on the client's clock: 25 ms, past a keychain or document write's sync. Zero
+	// tries again at once, for a host whose clock moves only when a test moves it.
+	ScopeRetryInterval time.Duration `settings:"zero"`
 	// The items a page of the person's conversation holds when its caller names no count (AN-46): 50, a screen's
 	// scroll or two.
 	PageItemCount int

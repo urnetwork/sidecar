@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -176,17 +177,40 @@ func supportReadingConfigCurrentWithLock(client *ConfigClient, log *ConfigLog) b
 
 // Orders publication or a prepared store rename against local enrollment and signed authority changes. The callback
 // may only publish a finished result or rename a staged file. It must not open a keychain or acquire any scope lock.
-// A lock another step holds refuses ErrSupportUnavailable, since the scope is already in use.
+// A lock another step holds is tried again on the support client's clock, ScopeAttemptCount times in all, as a
+// capture's is, since a status read or a keychain write holds one a moment at any time; then it refuses
+// ErrSupportUnavailable. A scope that moved since its capture refuses at once, and the callback runs once at most.
 func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
-	err := self.useSupportReadingIfCurrentOrBusy(ctx, reading, publishWithLocks)
-	if errors.Is(err, errSupportScopeBusy) {
-		return ErrSupportUnavailable
+	attemptCount, retryInterval, clock := 1, time.Duration(0), self.settings.ClockOrReal()
+	if client, err := self.Support(); err == nil {
+		attemptCount, retryInterval, clock = max(client.settings.ScopeAttemptCount, 1), client.settings.ScopeRetryInterval, client.clock
 	}
-	return err
+	published := false
+	publish := publishWithLocks
+	if publishWithLocks != nil {
+		publish = func() error {
+			published = true
+			return publishWithLocks()
+		}
+	}
+	for attempt := 1; ; attempt += 1 {
+		err := self.useSupportReadingIfCurrentOrBusy(ctx, reading, publish)
+		if !errors.Is(err, errSupportScopeBusy) {
+			return err
+		}
+		if published || errors.Is(err, errSupportScopeMoved) || attemptCount <= attempt {
+			return ErrSupportUnavailable
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-clock.After(retryInterval):
+		}
+	}
 }
 
-// useSupportReadingIfCurrent's check, a lock another step holds answering errSupportScopeBusy, for a capture that has
-// not used its scope yet and so may try again.
+// useSupportReadingIfCurrent's check once, a lock another step holds answering errSupportScopeBusy and a scope that
+// moved errSupportScopeMoved, for a capture that has not used its scope yet and so may look again either way.
 func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
 	if reading.notAfterMillis != 0 && reading.notAfterMillis <= self.settings.Clock.Now().UnixMilli() {
 		return ErrSupportUnavailable
@@ -228,7 +252,8 @@ func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, readi
 	return err
 }
 
-// Acquires a new reading scope or accepts the caller's original one. Busy locks are retried only before capture.
+// Acquires a new reading scope or accepts the caller's original one. A busy capture looks again; once captured, the
+// scope's checks try only a held lock again.
 func (self *Sidecar) supportReading(ctx context.Context, networkId Id, expected string) (*SupportClient, *supportReadingScope, error) {
 	if self.instance == nil {
 		return nil, nil, ErrSupportUnavailable

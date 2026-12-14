@@ -7,8 +7,9 @@
 //
 // The scope takes its locks with TryLock and refuses rather than waits, as the calendar's link read does: an
 // enrollment, pairing or logout under way, or a keychain or document write not yet published in memory, refuses. A
-// refusal of that kind, and a recheck that finds the scope changed during the read, is errSupportScopeBusy.
-// A page or read mark (support_reading.go) may retry before taking its scope, and keeps that scope once admitted.
+// refusal of that kind, and a recheck that finds the scope changed during the read, is errSupportScopeBusy; a change
+// is errSupportScopeMoved too. A page, read mark or write (support_reading.go) tries a busy scope again before taking
+// it, keeps that scope once admitted, and tries its later checks again only for a lock held, never for a scope moved.
 //
 // Here too the sent bundle's read (§28.7): a retained bundle of the selected network, read once, its descriptor and
 // attachment from the same keychain, released only once the scope still holds.
@@ -27,6 +28,10 @@ import (
 // What a scope answers while a step holding one of its locks is under way, or when what it captured changed during the
 // read: worth another attempt, unlike a refusal that is ErrSupportUnavailable alone.
 var errSupportScopeBusy = fmt.Errorf("%w: its store is changing", ErrSupportUnavailable)
+
+// What a recheck answers when the scope it was given is no longer the one its locks find: errSupportScopeBusy to a
+// capture, which looks again, and a refusal to an operation that already uses the scope.
+var errSupportScopeMoved = fmt.Errorf("%w: it moved", errSupportScopeBusy)
 
 // The enrolled network, open keychain and authorization observations one support read or write is bound to.
 type supportStoreScope struct {
@@ -196,7 +201,7 @@ func (self *Sidecar) supportStoreScopeWith(networkId Id, prior *supportStoreScop
 		authorityChanges: self.authorities.changes, identityHash: sha256.Sum256(encoded),
 	}
 	if prior != nil && !scope.matches(*prior) {
-		return supportStoreScope{}, nil, errSupportScopeBusy
+		return supportStoreScope{}, nil, errSupportScopeMoved
 	}
 	if inspectWithLocks != nil {
 		if err := inspectWithLocks(scope); err != nil {

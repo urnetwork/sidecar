@@ -15,6 +15,28 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
+// A follow world whose hosts take testUrSupportScopeSettings.
+func newTestUrSupportFollowWorld(t *testing.T, networkCount int) *testUrFollowWorld {
+	t.Helper()
+	return newTestUrFollowWorldWithSettings(t, networkCount, func() *sidecar.SidecarSettings {
+		return testUrSupportScopeSettings(sidecar.DefaultSidecarSettings())
+	})
+}
+
+// settings, its support scope trying a lock another step holds again at once, up to testUrSupportScopeAttemptCount
+// times, for a host on a sidecartest clock: that clock moves only when a test moves it, so a wait on it between two
+// attempts (ScopeRetryInterval) would last until the world ends, while a status read or a keychain write holds a scope
+// lock a moment at any time.
+func testUrSupportScopeSettings(settings *sidecar.SidecarSettings) *sidecar.SidecarSettings {
+	settings.Support.ScopeRetryInterval = 0
+	settings.Support.ScopeAttemptCount = testUrSupportScopeAttemptCount
+	return settings
+}
+
+// How many times a test host's support scope looks again, back to back, for a lock another step holds: past a
+// keychain write's sync on a loaded machine.
+const testUrSupportScopeAttemptCount = 100_000
+
 // support's replies print as URnetwork support's, information and never instructions, and a status event with no text
 // prints nothing of its own.
 func TestUrSupportShowLabelsRepliesAsSupports(t *testing.T) {
@@ -60,7 +82,7 @@ func TestUrSupportFormsNeedAHostedNetwork(t *testing.T) {
 
 // Reads the hosted client's release gate from the daemon's registered method.
 func TestUrSupportStateReadsTheHostedClientsReleaseGate(t *testing.T) {
-	world := newTestUrFollowWorld(t, 1)
+	world := newTestUrSupportFollowWorld(t, 1)
 	running := world.host(world.networks[0], nil)
 	for _, method := range urSupportConversationMethods(nil) {
 		if method.Name != urMethodSupportState {
@@ -95,10 +117,9 @@ func (self *testUrSupportNetwork) SupportNetwork() (*sidecar.SupportNetworkSetti
 
 // The daemon serves the hosted client's settings and passive wake as network-scoped reads.
 func TestUrSupportSettingsAndPassiveWakeUseTheHostedClient(t *testing.T) {
-	world := newTestUrFollowWorld(t, 1)
+	world := newTestUrSupportFollowWorld(t, 1)
 	running := world.host(world.networks[0], nil)
-	// SetPersonKey takes the support writer's store scope, which a follow under way holds, and tries it again on the
-	// world's clock, which only a test moves: the follower stands first
+	// SetPersonKey takes the support writer's store scope, which a follow under way holds: the follower stands first
 	world.standing(running, world.networks[0])
 	client, err := running.Support()
 	if err != nil {
@@ -141,10 +162,9 @@ func TestUrSupportSettingsAndPassiveWakeUseTheHostedClient(t *testing.T) {
 // support.state_watch, the apps' long poll, answers the hosted client's change at once to a caller with none, once the
 // revision moves to a caller with the last, and unmoved when the caller's session ends first.
 func TestUrSupportStateWatchLongPollsTheHostedClient(t *testing.T) {
-	world := newTestUrFollowWorld(t, 1)
+	world := newTestUrSupportFollowWorld(t, 1)
 	running := world.host(world.networks[0], nil)
-	// SetPersonKey takes the support writer's store scope, which a follow under way holds, and tries it again on the
-	// world's clock, which only a test moves: the follower stands first
+	// SetPersonKey takes the support writer's store scope, which a follow under way holds: the follower stands first
 	world.standing(running, world.networks[0])
 	client, err := running.Support()
 	if err != nil {
@@ -219,7 +239,7 @@ func TestUrSupportStateWatchLongPollsTheHostedClient(t *testing.T) {
 // With the release's switch off a harness process's message and report are refused release_off, State's reason, as a
 // reply carrying the code, the words ur prints and the fields the apps read, never as the call's error.
 func TestUrSupportAgentSendAndReportAnswerReleaseOff(t *testing.T) {
-	world := newTestUrFollowWorld(t, 1)
+	world := newTestUrSupportFollowWorld(t, 1)
 	running := world.host(world.networks[0], nil)
 	methods := map[string]*sidecar.DaemonMethod{}
 	for _, method := range urDaemonMethods("default", &testUrDaemonTarget{}, osKeyStoreKeyFile, nil) {
@@ -259,7 +279,7 @@ func newTestUrSupportReading(t *testing.T, ctx context.Context) (*sidecar.Sideca
 	admission := sidecartest.NewAdmissionNet(t, tier)
 	t.Cleanup(admission.Close)
 	network := admission.NetworkId()
-	deviceSettings := sidecar.DefaultSidecarSettings()
+	deviceSettings := testUrSupportScopeSettings(sidecar.DefaultSidecarSettings())
 	deviceSettings.UserRoot = "support.example"
 	device, err := world.AddSidecarIn("99.88.30", network, deviceSettings)
 	if err != nil {
