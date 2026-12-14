@@ -841,8 +841,10 @@ func TestSessionHarnessMeterRebuildPreservesLegacyRecord(t *testing.T) {
 	current := recorder.call(secondResult, system)
 	device, _, view := world.openOn(t, recorder.run.RunId)
 	old := testSessionRebuildCall(t, view, 1)
-	if old.Check != sidecar.SessionCheckUnverifiable || old.Fault != "" || old.Request != nil ||
-		old.Renderer != sidecar.SessionRendererHarness1 || !bytes.Equal(old.CallSha256, legacySum[:]) {
+	// harness-1 stays registered to replay calls recorded before the meter, so the older call verifies as recorded
+	if old.Check != sidecar.SessionCheckVerified || old.Fault != "" || old.Request == nil ||
+		old.Renderer != sidecar.SessionRendererHarness1 || !bytes.Equal(old.CallSha256, legacySum[:]) ||
+		old.RequestSha256 != legacySum {
 		t.Fatalf("the older call did not retain its recorded identity: %+v", old)
 	}
 	for _, node := range old.Path {
