@@ -236,10 +236,15 @@ func harnessSkillRecordPath(seal *HarnessSeal, state string) string {
 // Check each component from the harness directory to SKILL.md before reading and again before writing.
 // A link would move an edit outside the directory shown in the preview.
 func harnessCheckSkillPath(path string) error {
+	return harnessCheckSkillComponents(path, os.Lstat)
+}
+
+// Check each skill component relative to the pinned root or the user's home.
+func harnessCheckSkillComponents(path string, lstat func(string) (os.FileInfo, error)) error {
 	dir := filepath.Dir(path)
 	parent := filepath.Dir(dir)
 	for _, part := range []string{filepath.Dir(parent), parent, dir, path} {
-		info, err := os.Lstat(part)
+		info, err := lstat(part)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -251,6 +256,91 @@ func harnessCheckSkillPath(path string) error {
 		}
 	}
 	return nil
+}
+
+// A project skill uses the same pinned ancestors as config files. Skill paths also reject
+// links at every component below the project root, including a pending stage's name.
+func (self *HarnessInstallPlan) checkSkillPath(path string) error {
+	if self.project == nil {
+		if self.args.ProjectDirectory != "" {
+			return harnessConfigError("the project scope is unavailable")
+		}
+		return harnessCheckSkillPath(path)
+	}
+	if err := self.project.checkDirectories(); err != nil {
+		return err
+	}
+	relative, err := self.project.relative(path)
+	if err != nil {
+		return err
+	}
+	return harnessCheckSkillComponents(relative, self.project.root.Lstat)
+}
+
+// Both preview and recovery read the same rooted files that the person will confirm.
+func (self *HarnessInstallPlan) readSkillFile(path string) ([]byte, os.FileMode, bool, error) {
+	if err := self.checkSkillPath(path); err != nil {
+		return nil, 0, false, err
+	}
+	if self.project == nil {
+		return harnessReadFile(path, self.args.Ingest)
+	}
+	content, mode, exists, err := self.project.readFile(path, self.args.Ingest)
+	if err == nil {
+		err = self.checkSkillPath(path)
+	}
+	return content, mode, exists, err
+}
+
+// A project edit uses only its confirmed parent handle. Removing a skill or cancelled
+// stage never creates a directory. A user install retains its absolute skill path.
+func (self *HarnessInstallPlan) skillDestination(path string, create bool) (*os.Root, string, error) {
+	if err := self.checkSkillPath(path); err != nil {
+		return nil, "", err
+	}
+	project := self.project
+	if project == nil {
+		return nil, path, nil
+	}
+	relative, err := project.relative(path)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, known := project.files[relative]; !known || project.files[relative] != nil {
+		return nil, "", harnessConfigError("unconfirmed project skill destination")
+	}
+	if err := project.check(); err != nil {
+		return nil, "", err
+	}
+	directory := filepath.Dir(relative)
+	var parent *os.Root
+	if create {
+		parent, err = project.directoryForWrite(directory)
+		if err != nil {
+			return nil, "", err
+		}
+	} else if pinned := project.directories[directory]; pinned != nil {
+		parent = pinned.root
+	}
+	if parent == nil {
+		return nil, "", harnessConfigError("no pinned directory for project skill")
+	}
+	if err := project.check(); err != nil {
+		return nil, "", err
+	}
+	return parent, filepath.Base(relative), nil
+}
+
+// Remove a retired skill or a cancelled stage through its pinned parent.
+func (self *HarnessInstallPlan) removeSkillFile(path string) error {
+	parent, name, err := self.skillDestination(path, false)
+	if err != nil {
+		return err
+	}
+	if parent != nil {
+		return parent.Remove(name)
+	}
+	return os.Remove(name)
 }
 
 // A private record must be one exact writer output. Reject repeated or unknown keys and malformed checksums.
@@ -419,10 +509,7 @@ func (self *HarnessInstallPlan) planSkillRecord(adapter harnessInstallAdapter) e
 			continue
 		}
 		path := filepath.Join(directory, harnessSkillsDirectoryName, entry.Name, harnessSkillFileName)
-		if err := harnessCheckSkillPath(path); err != nil {
-			return err
-		}
-		content, mode, exists, err := harnessReadFile(path, args.Ingest)
+		content, mode, exists, err := self.readSkillFile(path)
 		if err != nil {
 			return err
 		}
@@ -459,10 +546,7 @@ func harnessSkillShared(others []*harnessSkillRecord, name string) bool {
 
 // A skill is replaced as a whole. Never silently replan a different edit under a prior confirmation.
 func (self *HarnessInstallPlan) checkSkillFile(file *HarnessFilePlan) error {
-	if err := harnessCheckSkillPath(file.Path); err != nil {
-		return err
-	}
-	now, mode, exists, err := harnessReadFile(file.Path, self.args.Ingest)
+	now, mode, exists, err := self.readSkillFile(file.Path)
 	if err != nil {
 		return err
 	}
@@ -515,7 +599,7 @@ func (self *HarnessInstallPlan) checkSkillPreview() error {
 			if err := record.publish(self.skillRecord.path); err != nil {
 				return err
 			}
-			return os.Remove(record.unconsumed)
+			return self.removeSkillFile(record.unconsumed)
 		}
 	}
 	return nil
@@ -564,7 +648,15 @@ func (self *harnessSkillRecord) publish(path string) error {
 func (self *HarnessInstallPlan) writeSkill(file *HarnessFilePlan) error {
 	plan := self.skillRecord
 	entry := harnessSkillEntry{Name: file.file.kind.(*harnessSkillFile).skill, WrittenSha256: harnessWrittenSkill(file.After)}
-	err := harnessWriteStagedFile(file.Path, file.After, file.Mode, self.args.ProjectDirectory == "", func(base string) (bool, error) {
+	parent, name, err := self.skillDestination(file.Path, true)
+	if err != nil {
+		return err
+	}
+	var check func() error
+	if self.project != nil {
+		check = self.project.check
+	}
+	err = harnessWriteStagedFileIn(parent, name, file.After, file.Mode, parent == nil, check, func(base string) (bool, error) {
 		if err := self.checkSkillFile(file); err != nil {
 			return false, err
 		}
@@ -594,14 +686,8 @@ func (self *HarnessInstallPlan) recoverSkill(record *harnessSkillRecord) error {
 	args := self.args
 	dir := harnessInstallAdapters[args.Harness].skillDirectory(args.Home, args.ProjectDirectory)
 	path := filepath.Join(dir, harnessSkillsDirectoryName, stage.Entry.Name, harnessSkillFileName)
-	if err := harnessCheckSkillPath(path); err != nil {
-		return err
-	}
 	staged := filepath.Join(filepath.Dir(path), stage.Base)
-	if err := harnessCheckSkillPath(staged); err != nil {
-		return err
-	}
-	content, _, exists, err := harnessReadFile(staged, args.Ingest)
+	content, _, exists, err := self.readSkillFile(staged)
 	if err != nil {
 		return err
 	}
@@ -612,7 +698,7 @@ func (self *HarnessInstallPlan) recoverSkill(record *harnessSkillRecord) error {
 		record.unconsumed = staged
 		return nil
 	}
-	now, _, exists, err := harnessReadFile(path, args.Ingest)
+	now, _, exists, err := self.readSkillFile(path)
 	if err != nil {
 		return err
 	}

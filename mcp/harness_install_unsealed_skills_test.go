@@ -216,6 +216,7 @@ func TestInstallReleaseSkillsPerHarness(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				again.Close()
 				if changed, err := again.Changed(); err != nil || changed || again.Diff() != "" {
 					t.Fatalf("repeat writes %v: %s", err, again.Diff())
 				}
@@ -750,5 +751,140 @@ func TestInstallRejectsMalformedStageAndLinkedPeer(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A disposable project install with a published Git skill.
+func testInstalledProjectSkill(t *testing.T) (*HarnessInstallArgs, string, *HarnessInstallPlan) {
+	t.Helper()
+	args := testHarnessArgs(codexHookHarness, testHarnessHome(t, codexHookHarness), t.TempDir())
+	args.ProjectDirectory = t.TempDir()
+	args.SetSkills(sidecar.DefaultSidecarSettings())
+	return args, filepath.Join(args.ProjectDirectory, ".agents", "skills", sidecar.SkillGitName, "SKILL.md"), testInstallHarness(t, args)
+}
+
+// A confirmed retirement must still have the same parent, even if the file bytes have not changed.
+func TestProjectSkillRetirementChecksParent(t *testing.T) {
+	args, path, initial := testInstalledProjectSkill(t)
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := testReleaseWithoutGit(t, args)
+	before, err := os.ReadFile(initial.skillRecord.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Rename(dir, dir+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := preview.Write(); !errors.Is(err, ErrHarnessConfig) {
+		t.Fatalf("changed parent accepted for retirement: %v", err)
+	}
+	for _, name := range []string{path, filepath.Join(dir+".saved", "SKILL.md")} {
+		if got, err := os.ReadFile(name); err != nil || !bytes.Equal(got, content) {
+			t.Fatalf("project file changed: %v", err)
+		}
+	}
+	if got, err := os.ReadFile(initial.skillRecord.path); err != nil || !bytes.Equal(got, before) {
+		t.Fatalf("inventory changed: %v", err)
+	}
+}
+
+// Both consumed and unconsumed project stages require fresh confirmation under the inventory lock.
+func TestProjectSkillRecoveryUnderLock(t *testing.T) {
+	for _, consumed := range []bool{false, true} {
+		args, path, initial := testInstalledProjectSkill(t)
+		record, _, err := readHarnessSkillRecord(args, initial.Seal)
+		if err != nil || record == nil {
+			t.Fatalf("reading inventory: %v", err)
+		}
+		entry, ok := record.find(sidecar.SkillGitName)
+		if !ok {
+			t.Fatal("missing Git entry")
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record.Skills = record.Skills[:1]
+		record.Pending = &harnessSkillStage{Entry: entry, Base: ".SKILL.md.ur-install-0123456789abcdef"}
+		stage := filepath.Join(filepath.Dir(path), record.Pending.Base)
+		if !consumed {
+			if err := os.WriteFile(stage, content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := record.publish(initial.skillRecord.path); err != nil {
+			t.Fatal(err)
+		}
+		preview := testReleaseWithoutGit(t, args)
+		lock, err := preview.lockSkillInstall()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := preview.Write(); !errors.Is(err, sidecar.ErrStorageHeld) {
+			t.Errorf("project recovery while held: %v", err)
+		}
+		if err := lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, content) {
+			t.Fatalf("unconfirmed edit: %v", err)
+		}
+		if !consumed {
+			if got, err := os.ReadFile(stage); err != nil || !bytes.Equal(got, content) {
+				t.Fatalf("unconfirmed cancellation: %v", err)
+			}
+		}
+		retry := testReleaseWithoutGit(t, args)
+		if strings.Contains(retry.Diff(), "--- a"+filepath.ToSlash(path)+"\n+++ /dev/null") != consumed {
+			t.Fatal("incorrect removal preview")
+		}
+		if err := retry.Write(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected stage after recovery: %v", err)
+		}
+		got, err := os.ReadFile(path)
+		if consumed && !errors.Is(err, os.ErrNotExist) || !consumed && (err != nil || !bytes.Equal(got, content)) {
+			t.Fatalf("wrong recovered ownership for consumed=%t: %v", consumed, err)
+		}
+	}
+}
+
+// After publication the staged bytes must survive a failed scope check. Nothing reaches the final name.
+func TestProjectSkillKeepsPublishedStage(t *testing.T) {
+	dir := t.TempDir()
+	parent, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	content := []byte("private fixture")
+	var staged string
+	stopped := errors.New("scope changed")
+	err = harnessWriteStagedFileIn(parent, "SKILL.md", content, 0o644, false,
+		func() error { return stopped },
+		func(name string) (bool, error) {
+			staged = name
+			return true, nil
+		})
+	if !errors.Is(err, stopped) || staged == "" {
+		t.Fatalf("stage not retained: %v", err)
+	}
+	if got, err := parent.ReadFile(staged); err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("missing published bytes: %v", err)
+	}
+	if _, err := parent.Stat("SKILL.md"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("destination already published: %v", err)
 	}
 }

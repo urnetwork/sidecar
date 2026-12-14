@@ -240,11 +240,16 @@ func readHarnessSeal(path string, byteCount int64) (*HarnessSeal, error) {
 
 // Writes a seal under state, private, by a temporary file renamed over it.
 func writeHarnessSeal(stateDirectory string, seal *HarnessSeal) error {
+	return writeHarnessSealChecked(stateDirectory, seal, nil)
+}
+
+// Checks the install's scope after the new seal is staged and before it replaces the current seal.
+func writeHarnessSealChecked(stateDirectory string, seal *HarnessSeal, beforeRename func() error) error {
 	encoded, err := json.MarshalIndent(seal, "", "  ")
 	if err != nil {
 		return err
 	}
-	return harnessWriteFile(seal.path(stateDirectory), append(encoded, '\n'), 0o600, true)
+	return harnessWriteFileIn(nil, seal.path(stateDirectory), append(encoded, '\n'), 0o600, true, beforeRename)
 }
 
 // What the daemon's config check reads with.
