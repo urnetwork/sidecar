@@ -21,11 +21,12 @@ func TestGkmBoundedBodyObservation(t *testing.T) {
 		{name: "before reply", observed: true, want: 1},
 		{name: "already answered", observed: true, answered: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		// each case in its own call, so its defers run before the next
+		func() {
 			const wire = "POST / HTTP/1.1\r\nHost: evs-store.invalid\r\nContent-Length: 5\r\n\r\nhello"
 			parsed, err := http.ReadRequest(bufio.NewReader(strings.NewReader(wire)))
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("%s: %v", test.name, err)
 			}
 			defer parsed.Body.Close()
 			request := &GkmRequest{
@@ -38,18 +39,18 @@ func TestGkmBoundedBodyObservation(t *testing.T) {
 				request.Http, end = sidecar.StorageBodyObserve(parsed, func() {
 					calls++
 					if request.requestByteCount != 5 || request.answered {
-						t.Error("observation outside the bounded read success path")
+						t.Errorf("%s: observation outside the bounded read success path", test.name)
 					}
 				})
 				if end == nil {
-					t.Fatal("missing dispatch")
+					t.Fatalf("%s: missing dispatch", test.name)
 				}
 				defer end()
 			}
 			data, ok := request.ReadBody(10)
 			if !ok || string(data) != "hello" || request.requestByteCount != 5 || request.answered != test.answered || calls != test.want {
-				t.Fatalf("read %q, success %v, bytes %d, answered %v, observations %d", data, ok, request.requestByteCount, request.answered, calls)
+				t.Fatalf("%s: read %q, success %v, bytes %d, answered %v, observations %d", test.name, data, ok, request.requestByteCount, request.answered, calls)
 			}
-		})
+		}()
 	}
 }

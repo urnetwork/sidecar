@@ -23,11 +23,12 @@ func TestEvsBoundedBodyObservation(t *testing.T) {
 		{name: "before reply", observed: true, want: 1},
 		{name: "already answered", observed: true, answered: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		// each case in its own call, so its defers run before the next
+		func() {
 			const wire = "POST / HTTP/1.1\r\nHost: evs-store.invalid\r\nContent-Length: 5\r\n\r\nhello"
 			parsed, err := http.ReadRequest(bufio.NewReader(strings.NewReader(wire)))
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("%s: %v", test.name, err)
 			}
 			defer parsed.Body.Close()
 			request := &EvsRequest{
@@ -40,19 +41,19 @@ func TestEvsBoundedBodyObservation(t *testing.T) {
 				request.Http, end = sidecar.StorageBodyObserve(parsed, func() {
 					calls++
 					if request.requestByteCount != 5 || request.answered {
-						t.Error("observation outside the bounded read success path")
+						t.Errorf("%s: observation outside the bounded read success path", test.name)
 					}
 				})
 				if end == nil {
-					t.Fatal("missing dispatch")
+					t.Fatalf("%s: missing dispatch", test.name)
 				}
 				defer end()
 			}
 			data, ok := request.ReadBody(10)
 			if !ok || string(data) != "hello" || request.requestByteCount != 5 || request.answered != test.answered || calls != test.want {
-				t.Fatalf("read %q, success %v, bytes %d, answered %v, observations %d", data, ok, request.requestByteCount, request.answered, calls)
+				t.Fatalf("%s: read %q, success %v, bytes %d, answered %v, observations %d", test.name, data, ok, request.requestByteCount, request.answered, calls)
 			}
-		})
+		}()
 	}
 }
 
@@ -69,11 +70,12 @@ func TestEvsBoundedBodyTransfer(t *testing.T) {
 		{name: "extra wrapper", observed: true, extra: true},
 		{name: "new reader", observed: true, replaced: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		// each case in its own call, so its defers run before the next
+		func() {
 			const wire = "POST / HTTP/1.1\r\nHost: evs-store.invalid\r\nContent-Length: 5\r\n\r\nhello"
 			parsed, err := http.ReadRequest(bufio.NewReader(strings.NewReader(wire)))
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("%s: %v", test.name, err)
 			}
 			defer parsed.Body.Close()
 			calls := 0
@@ -81,7 +83,7 @@ func TestEvsBoundedBodyTransfer(t *testing.T) {
 				var end func()
 				parsed, end = sidecar.StorageBodyObserve(parsed, func() { calls++ })
 				if end == nil {
-					t.Fatal("missing dispatch")
+					t.Fatalf("%s: missing dispatch", test.name)
 				}
 				defer end()
 			}
@@ -89,7 +91,7 @@ func TestEvsBoundedBodyTransfer(t *testing.T) {
 			handler := MeterTransfer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				wrapped, ok := r.Body.(*transferMeterBody)
 				if !ok || wrapped.ReadCloser != parsed.Body || wrapped.writer != w {
-					t.Fatal("the transfer wrapper lost the original reader or writer")
+					t.Fatalf("%s: the transfer wrapper lost the original reader or writer", test.name)
 				}
 				counter = wrapped.writer
 				if test.replaced {
@@ -105,19 +107,19 @@ func TestEvsBoundedBodyTransfer(t *testing.T) {
 				}
 				data, ok := request.ReadBody(5)
 				if !ok || string(data) != "hello" || request.requestByteCount != 5 || calls != test.want {
-					t.Fatalf("read %q, success %v, bytes %d, observations %d", data, ok, request.requestByteCount, calls)
+					t.Fatalf("%s: read %q, success %v, bytes %d, observations %d", test.name, data, ok, request.requestByteCount, calls)
 				}
 			}), new(UsageBatcher), nil, nil)
 			handler.ServeHTTP(httptest.NewRecorder(), parsed)
 			if counter == nil {
-				t.Fatal("missing transfer counter")
+				t.Fatalf("%s: missing transfer counter", test.name)
 			}
 			counter.stateLock.Lock()
 			counted := counter.pendingByteCount
 			counter.stateLock.Unlock()
 			if counted != 5 || calls != test.want {
-				t.Fatalf("counted %d transfer bytes, observations %d", counted, calls)
+				t.Fatalf("%s: counted %d transfer bytes, observations %d", test.name, counted, calls)
 			}
-		})
+		}()
 	}
 }

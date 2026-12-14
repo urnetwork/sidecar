@@ -182,25 +182,23 @@ func TestStorageHttpRequestUnavailable(t *testing.T) {
 		{name: "version", wire: "GET /a HTTP/1.0\r\nHost: evs-store.invalid\r\n\r\n"},
 		{name: "upgrade", wire: header + "Upgrade: test\r\n\r\n"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			called := false
-			intervals := testStorageRequestServe(t, test.wire, test.short, 1, func(r *http.Request, published int) {
-				called = true
-				if test.closeEarly {
-					if err := r.Body.Close(); err != nil {
-						t.Error(err)
-					}
-					return
+		called := false
+		intervals := testStorageRequestServe(t, test.wire, test.short, 1, func(r *http.Request, published int) {
+			called = true
+			if test.closeEarly {
+				if err := r.Body.Close(); err != nil {
+					t.Errorf("%s: %v", test.name, err)
 				}
-				data, err := io.ReadAll(r.Body)
-				if string(data) != test.want || test.short && !errors.Is(err, io.ErrUnexpectedEOF) || !test.short && err != nil {
-					t.Errorf("body %q, %v", data, err)
-				}
-			})
-			if !called || len(intervals) != 0 {
-				t.Fatalf("handler called %v, intervals %+v", called, intervals)
+				return
+			}
+			data, err := io.ReadAll(r.Body)
+			if string(data) != test.want || test.short && !errors.Is(err, io.ErrUnexpectedEOF) || !test.short && err != nil {
+				t.Errorf("%s: body %q, %v", test.name, data, err)
 			}
 		})
+		if !called || len(intervals) != 0 {
+			t.Fatalf("%s: handler called %v, intervals %+v", test.name, called, intervals)
+		}
 	}
 }
 
@@ -307,35 +305,33 @@ func TestStorageHttpRequestLimits(t *testing.T) {
 		{name: "pending limit", pending: 2, results: 3, want: []uint64{1, 2}},
 		{name: "result limit", pending: 3, results: 1, want: []uint64{1}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			s, conn, results := testStorageRequestAcceptor(t, storageHttpRequestSettings{pendingRequestCount: test.pending, resultCount: test.results})
-			for i := range 3 {
-				carrier := connect.ReceiveCarrierRelay
-				if test.mixed && i == 1 {
-					carrier = connect.ReceiveCarrierDirect
-				}
-				s.receive(&protocol.StreamData{Offset: s.state.receivedOffset, Data: []byte(testStorageRequestGet)}, carrier)
+		s, conn, results := testStorageRequestAcceptor(t, storageHttpRequestSettings{pendingRequestCount: test.pending, resultCount: test.results})
+		for i := range 3 {
+			carrier := connect.ReceiveCarrierRelay
+			if test.mixed && i == 1 {
+				carrier = connect.ReceiveCarrierDirect
 			}
-			wire := strings.Repeat(testStorageRequestGet, 3)
-			data := make([]byte, len(wire))
-			if _, err := io.ReadFull(conn, data); err != nil || string(data) != wire {
-				t.Fatalf("read %q, %v", data, err)
+			s.receive(&protocol.StreamData{Offset: s.state.receivedOffset, Data: []byte(testStorageRequestGet)}, carrier)
+		}
+		wire := strings.Repeat(testStorageRequestGet, 3)
+		data := make([]byte, len(wire))
+		if _, err := io.ReadFull(conn, data); err != nil || string(data) != wire {
+			t.Fatalf("%s: read %q, %v", test.name, data, err)
+		}
+		for range 3 {
+			conn.queue.bind(testStorageRequestParsed(t, testStorageRequestGet))
+			conn.queue.transition(http.StateIdle)
+		}
+		if len(results) != len(test.want) {
+			t.Fatalf("%s: got %d intervals", test.name, len(results))
+		}
+		for _, ordinal := range test.want {
+			interval := <-results
+			if interval.ordinal != ordinal {
+				t.Fatalf("%s: ordinal %d, want %d", test.name, interval.ordinal, ordinal)
 			}
-			for range 3 {
-				conn.queue.bind(testStorageRequestParsed(t, testStorageRequestGet))
-				conn.queue.transition(http.StateIdle)
-			}
-			if len(results) != len(test.want) {
-				t.Fatalf("got %d intervals", len(results))
-			}
-			for _, ordinal := range test.want {
-				interval := <-results
-				if interval.ordinal != ordinal {
-					t.Fatalf("ordinal %d, want %d", interval.ordinal, ordinal)
-				}
-				testDeliveryBytes(t, interval.start, interval.end, uint64(len(testStorageRequestGet)), 0)
-			}
-		})
+			testDeliveryBytes(t, interval.start, interval.end, uint64(len(testStorageRequestGet)), 0)
+		}
 	}
 }
 
@@ -360,31 +356,29 @@ func TestStorageHttpRequestStopsAtUnsupported(t *testing.T) {
 // body can turn buffered data into an interval, even on a later idle signal.
 func TestStorageHttpRequestLifecycle(t *testing.T) {
 	for _, mode := range []string{"skipped dispatch", "different length", "partial body", "hijacked"} {
-		t.Run(mode, func(t *testing.T) {
-			s, conn, results := testStorageRequestAcceptor(t, storageHttpRequestSettings{pendingRequestCount: 2, resultCount: 2})
-			wire := testStorageRequestPost
-			if mode == "partial body" {
-				wire = wire[:len(wire)-1]
-			}
-			s.receive(&protocol.StreamData{Offset: s.state.receivedOffset, Data: []byte(wire)}, connect.ReceiveCarrierRelay)
-			if _, err := io.ReadFull(conn, make([]byte, len(wire))); err != nil {
-				t.Fatal(err)
-			}
-			request := testStorageRequestParsed(t, testStorageRequestPost)
-			switch mode {
-			case "skipped dispatch":
-				conn.queue.transition(http.StateIdle)
-			case "different length":
-				request.ContentLength++
-			}
-			conn.queue.bind(request)
-			if mode == "hijacked" {
-				conn.queue.transition(http.StateHijacked)
-			}
+		s, conn, results := testStorageRequestAcceptor(t, storageHttpRequestSettings{pendingRequestCount: 2, resultCount: 2})
+		wire := testStorageRequestPost
+		if mode == "partial body" {
+			wire = wire[:len(wire)-1]
+		}
+		s.receive(&protocol.StreamData{Offset: s.state.receivedOffset, Data: []byte(wire)}, connect.ReceiveCarrierRelay)
+		if _, err := io.ReadFull(conn, make([]byte, len(wire))); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		request := testStorageRequestParsed(t, testStorageRequestPost)
+		switch mode {
+		case "skipped dispatch":
 			conn.queue.transition(http.StateIdle)
-			if len(results) != 0 {
-				t.Fatal("published unconfirmed request")
-			}
-		})
+		case "different length":
+			request.ContentLength++
+		}
+		conn.queue.bind(request)
+		if mode == "hijacked" {
+			conn.queue.transition(http.StateHijacked)
+		}
+		conn.queue.transition(http.StateIdle)
+		if len(results) != 0 {
+			t.Fatalf("%s: published unconfirmed request", mode)
+		}
 	}
 }

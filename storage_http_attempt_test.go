@@ -206,26 +206,24 @@ func TestStorageHttpAttemptGaps(t *testing.T) {
 		{name: "chunk extension", wire: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;x=1\r\nok\r\n0\r\n\r\n", chunked: true},
 		{name: "trailer", wire: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-T: a\r\n\r\n", chunked: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			s, conn, attempt := testStorageAttempt(t)
-			attempt.chunked = test.chunked
-			if test.retry {
-				attempt.gotConn(httptrace.GotConnInfo{Conn: conn, Reused: true})
-			}
-			s.receive(&protocol.StreamData{Data: []byte(test.wire)}, connect.ReceiveCarrierRelay)
-			n := len(test.wire)
-			if test.queued {
-				n--
-			}
-			testStreamReadFull(t, s, n)
-			attempt.returned = true
-			if result := attempt.seal(!test.early); result != nil || result.bytes() != nil {
-				t.Fatalf("unexpected response interval %+v", result)
-			}
-			if s.delivery.response != nil || s.delivery.responseOffset != 0 {
-				t.Fatal("kept invalid framing")
-			}
-		})
+		s, conn, attempt := testStorageAttempt(t)
+		attempt.chunked = test.chunked
+		if test.retry {
+			attempt.gotConn(httptrace.GotConnInfo{Conn: conn, Reused: true})
+		}
+		s.receive(&protocol.StreamData{Data: []byte(test.wire)}, connect.ReceiveCarrierRelay)
+		n := len(test.wire)
+		if test.queued {
+			n--
+		}
+		testStreamReadFull(t, s, n)
+		attempt.returned = true
+		if result := attempt.seal(!test.early); result != nil || result.bytes() != nil {
+			t.Fatalf("%s: unexpected response interval %+v", test.name, result)
+		}
+		if s.delivery.response != nil || s.delivery.responseOffset != 0 {
+			t.Fatalf("%s: kept invalid framing", test.name)
+		}
 	}
 }
 
@@ -237,36 +235,37 @@ func TestStorageHttpAttemptTerminal(t *testing.T) {
 		{"short body", testStorageShort},
 		{"early close", testStorageFixed},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		// each case in its own call, so its deferred seal runs before the next
+		func() {
 			transport := testStorageAttemptTransport(t, []string{test.reply})
 			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, StorageServiceUrl+"/", nil)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("%s: %v", test.name, err)
 			}
 			response, attempt, err := transport.observeResponse(request)
 			defer attempt.seal(false)
 			switch {
 			case test.reply == "":
 				if err == nil || response != nil {
-					t.Fatalf("missing response error %v", err)
+					t.Fatalf("%s: missing response error %v", test.name, err)
 				}
 			case err != nil:
-				t.Fatal(err)
+				t.Fatalf("%s: %v", test.name, err)
 			case test.reply == testStorageShort:
 				data, readErr := io.ReadAll(response.Body)
 				response.Body.Close()
 				if string(data) != "ok" || !errors.Is(readErr, io.ErrUnexpectedEOF) {
-					t.Fatalf("read %q with error %v", data, readErr)
+					t.Fatalf("%s: read %q with error %v", test.name, data, readErr)
 				}
 			default:
 				if err := response.Body.Close(); err != nil {
-					t.Fatal(err)
+					t.Fatalf("%s: %v", test.name, err)
 				}
 			}
 			if attempt.seal(false) != nil || attempt.seal(true) != nil {
-				t.Fatal("an unfinished body supplied an interval")
+				t.Fatalf("%s: an unfinished body supplied an interval", test.name)
 			}
-		})
+		}()
 	}
 }
 

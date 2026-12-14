@@ -66,71 +66,70 @@ func TestMcpEvsMeterReconnectSdk(t *testing.T) {
 			{"declined-to-enabled", other, offered},
 			{"enabled-to-enabled", offered, offered},
 		} {
-			t.Run(version+"/"+pair.name, func(t *testing.T) {
-				env := newTestEvsRepoEnv(t)
-				for _, path := range []string{"notes", "zero", "large-count"} {
-					env.putWith(env.general, path, "abc", env.tools.identity.SidecarId, testEvsCleanProvenance())
-				}
-				env.setStorage(&sidecar.SidecarStorageState{Mode: string(sidecar.StorageModeNetwork), HolderReachable: true})
-				client := testEvsNamedClient(offered, testEvsReadSettings())
+			name := version + "/" + pair.name
+			env := newTestEvsRepoEnv(t)
+			for _, path := range []string{"notes", "zero", "large-count"} {
+				env.putWith(env.general, path, "abc", env.tools.identity.SidecarId, testEvsCleanProvenance())
+			}
+			env.setStorage(&sidecar.SidecarStorageState{Mode: string(sidecar.StorageModeNetwork), HolderReachable: true})
+			client := testEvsNamedClient(offered, testEvsReadSettings())
 
-				readCount := func() int {
-					repo := env.evs.repos[env.general]
-					repo.stateLock.Lock()
-					defer repo.stateLock.Unlock()
-					return len(repo.readArgs)
+			readCount := func() int {
+				repo := env.evs.repos[env.general]
+				repo.stateLock.Lock()
+				defer repo.stateLock.Unlock()
+				return len(repo.readArgs)
+			}
+			connect := func(configured string) (*gomcp.ClientSession, *testEvsClientPipe) {
+				t.Helper()
+				catalog := NewMcpCatalog(env.server.settings.Mcp, env.clock, nil)
+				addEvsTools(catalog)
+				catalog.Install(env.server)
+				env.resources = NewMcpResources(t.Context(), env.server)
+				addEvsResource(env.resources, env.server)
+				env.resources.Install()
+				if configured != "" {
+					profile := testEvsReadProfile(map[string]mcpEvsReadReport{
+						"zero":        {complete: true},
+						"large-count": {complete: true, relayed: 1<<53 + 1},
+					})
+					if err := env.server.enableEvsReadExtension(configured, profile); err != nil {
+						t.Fatalf("%s: %v", name, err)
+					}
 				}
-				connect := func(configured string) (*gomcp.ClientSession, *testEvsClientPipe) {
-					t.Helper()
-					catalog := NewMcpCatalog(env.server.settings.Mcp, env.clock, nil)
-					addEvsTools(catalog)
-					catalog.Install(env.server)
-					env.resources = NewMcpResources(t.Context(), env.server)
-					addEvsResource(env.resources, env.server)
-					env.resources.Install()
-					if configured != "" {
-						profile := testEvsReadProfile(map[string]mcpEvsReadReport{
-							"zero":        {complete: true},
-							"large-count": {complete: true, relayed: 1<<53 + 1},
-						})
-						if err := env.server.enableEvsReadExtension(configured, profile); err != nil {
-							t.Fatal(err)
-						}
-					}
-					agreed := configured == offered
-					before := readCount()
-					session, pipe := testEvsConnectNamed(t, env, client, version, offered, agreed)
-					wantExtensions := 0
-					if agreed {
-						wantExtensions = 1
-					}
-					if got := len(session.InitializeResult().Capabilities.Extensions); got != wantExtensions {
-						t.Fatalf("server acknowledged %d extensions, want %d", got, wantExtensions)
-					}
+				agreed := configured == offered
+				before := readCount()
+				session, pipe := testEvsConnectNamed(t, env, client, version, offered, agreed)
+				wantExtensions := 0
+				if agreed {
+					wantExtensions = 1
+				}
+				if got := len(session.InitializeResult().Capabilities.Extensions); got != wantExtensions {
+					t.Fatalf("%s: server acknowledged %d extensions, want %d", name, got, wantExtensions)
+				}
 
-					// Check the negotiated schema and raw JSON in structured
-					// output, tool text and resource text on both connections.
-					unknown, zero, large := "3", "3", "3"
-					if agreed {
-						unknown, zero, large = "null", "0", "9007199254740993"
-					}
-					testEvsClientReadCounts(t, env, session, agreed, unknown, unknown)
-					testEvsClientReadPathCounts(t, env, session, "zero", agreed, zero, zero)
-					testEvsClientReadPathCounts(t, env, session, "large-count", agreed, large, large)
-					if got := readCount() - before; got != 6 {
-						t.Fatalf("session served %d repo reads, want 6", got)
-					}
-					return session, pipe
+				// Check the negotiated schema and raw JSON in structured
+				// output, tool text and resource text on both connections.
+				unknown, zero, large := "3", "3", "3"
+				if agreed {
+					unknown, zero, large = "null", "0", "9007199254740993"
 				}
-				old, pipe := connect(pair.before)
-				testEvsServerLoss(t, env, old, pipe)
-				env.server = env.newServer()
-				env.catalog.Install(env.server)
-				fresh, _ := connect(pair.after)
-				if fresh == old || fresh.InitializeResult() == old.InitializeResult() {
-					t.Fatal("the replacement reused the old session or handshake")
+				testEvsClientReadCounts(t, env, session, agreed, unknown, unknown)
+				testEvsClientReadPathCounts(t, env, session, "zero", agreed, zero, zero)
+				testEvsClientReadPathCounts(t, env, session, "large-count", agreed, large, large)
+				if got := readCount() - before; got != 6 {
+					t.Fatalf("%s: session served %d repo reads, want 6", name, got)
 				}
-			})
+				return session, pipe
+			}
+			old, pipe := connect(pair.before)
+			testEvsServerLoss(t, env, old, pipe)
+			env.server = env.newServer()
+			env.catalog.Install(env.server)
+			fresh, _ := connect(pair.after)
+			if fresh == old || fresh.InitializeResult() == old.InitializeResult() {
+				t.Fatalf("%s: the replacement reused the old session or handshake", name)
+			}
 		}
 	}
 }

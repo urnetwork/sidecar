@@ -145,7 +145,8 @@ func TestStorageReadLedgerRetry(t *testing.T) {
 // count an early close as consumption or mutate after a late successful read.
 func TestStorageReadLedgerTerminal(t *testing.T) {
 	for _, name := range []string{"pending", "early", "failed"} {
-		t.Run(name, func(t *testing.T) {
+		// each case in its own call, so the failed case's early return ends it alone
+		func() {
 			reply := testStorageFixed
 			if name == "failed" {
 				reply = ""
@@ -155,45 +156,45 @@ func TestStorageReadLedgerTerminal(t *testing.T) {
 			response, err := remote.RoundTrip(testStorageReadRequest(t, owner))
 			if name == "failed" {
 				if err == nil || response != nil {
-					t.Fatal("lost transport error")
+					t.Fatalf("%s: lost transport error", name)
 				}
 				got := owner.seal(t.Context(), false, &EvsFileInfo{Offline: &EvsOfflineRead{}}, nil)
 				if !got.cached || got.gaps&storageReadTransportError == 0 || got.meteredBytes() != nil {
-					t.Fatalf("failed then cached %+v", got)
+					t.Fatalf("%s: failed then cached %+v", name, got)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("%s: %v", name, err)
 			}
 			pending := owner.pending
 			if pending == nil {
-				t.Fatal("no live attempt")
+				t.Fatalf("%s: no live attempt", name)
 			}
 			if name == "early" {
 				if err := response.Body.Close(); err != nil {
-					t.Fatal(err)
+					t.Fatalf("%s: %v", name, err)
 				}
 			}
 			got := owner.seal(t.Context(), true, &EvsFileInfo{Queued: &EvsQueued{}}, nil)
 			if got.meteredBytes() != nil || pending.stream != nil || owner.pending != nil {
-				t.Fatal("incomplete response retained or counted")
+				t.Fatalf("%s: incomplete response retained or counted", name)
 			}
 			if name == "pending" {
 				if got.gaps&storageReadPending == 0 {
-					t.Fatal("pending call lost")
+					t.Fatalf("%s: pending call lost", name)
 				}
 				data, err := io.ReadAll(response.Body)
 				if closeErr := response.Body.Close(); err != nil || closeErr != nil || string(data) != "ok" {
-					t.Fatal("observer changed an outstanding read")
+					t.Fatalf("%s: observer changed an outstanding read", name)
 				}
 			} else if got.gaps&storageReadMissingResponse == 0 {
-				t.Fatal("claimed early close")
+				t.Fatalf("%s: claimed early close", name)
 			}
 			if after := owner.seal(t.Context(), false, nil, io.EOF); after != got {
-				t.Fatal("late activity changed sealed result")
+				t.Fatalf("%s: late activity changed sealed result", name)
 			}
-		})
+		}()
 	}
 }
 
