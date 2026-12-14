@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -164,7 +163,12 @@ type pageWorker struct {
 // Starts a bounded worker process with only the frame transport connected.
 func startPageWorker(t testing.TB, wasmPath string) *pageWorker {
 	t.Helper()
-	runner := filepath.Join(runtime.GOROOT(), "lib", "wasm", "wasm_exec_node.js")
+	// Ask the go command that built the guest: a test binary built with -trimpath has no runtime.GOROOT.
+	goroot, err := exec.CommandContext(t.Context(), "go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatalf("go env GOROOT: %v", err)
+	}
+	runner := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec_node.js")
 	ctx, cancel := context.WithTimeout(context.Background(), pageWorkerRunTimeout)
 	worker := &pageWorker{cancel: cancel, cmd: exec.CommandContext(ctx, "node", "--stack-size=8192", runner, wasmPath)}
 	// The Go Wasm guest runs on one thread.
