@@ -5,7 +5,8 @@
 // every error a handler or a check returns into an McpError before go-sdk sees it: one of its own, a JSON-RPC error
 // the server already made (mcp.go's newMcpError), a sidecar sentinel it maps to a constant text, or else a constant
 // "the tool failed". No text here, nor any the framework writes, holds a call's input, so no error echoes an argument,
-// a secret among them.
+// a secret among them. On Community a *MailOnReceiverError, the mail on a receiver this device is not paired with,
+// answers FAILED_PRECONDITION MAIL_ON_RECEIVER, its data naming the receiver (§16.5, D-MCP-41).
 
 package mcp
 
@@ -45,6 +46,9 @@ type McpError struct {
 	// The requests rule's maxExpiry, ms, which the refusal of an expires past it carries in its data beside the
 	// constant text, so the agent can ask an end within it (owner decision 687). 0 for every other error.
 	MaxExpiryMillis int64
+	// The receiver a MAIL_ON_RECEIVER refusal names in its data beside the constant text (D-MCP-41). Nil for every
+	// other error.
+	Receiver *McpMailReceiver
 }
 
 // The text, which is constant.
@@ -54,10 +58,20 @@ func (self *McpError) Error() string {
 
 // The wire error go-sdk answers with.
 func (self *McpError) wire() *jsonrpc.Error {
-	if self.Drop == nil && self.MaxExpiryMillis == 0 {
+	if self.Drop == nil && self.MaxExpiryMillis == 0 && self.Receiver == nil {
 		return newMcpError(self.Code, self.Message, self.Retryable)
 	}
-	data, _ := json.Marshal(&McpErrorData{Retryable: self.Retryable, Drop: self.Drop, MaxExpiryMillis: self.MaxExpiryMillis})
+	errorData := McpErrorData{Retryable: self.Retryable, Drop: self.Drop, MaxExpiryMillis: self.MaxExpiryMillis}
+	var data []byte
+	if self.Receiver == nil {
+		data, _ = json.Marshal(&errorData)
+	} else {
+		// McpErrorData's fields, then the receiver
+		data, _ = json.Marshal(&struct {
+			McpErrorData
+			Receiver *McpMailReceiver `json:"receiver"`
+		}{McpErrorData: errorData, Receiver: self.Receiver})
+	}
 	return &jsonrpc.Error{Code: self.Code, Message: self.Message, Data: data}
 }
 
@@ -82,7 +96,31 @@ var (
 	errMcpLocked           = NewMcpError(McpCodeFailedPrecondition, "the keychain is locked: run ur unlock in your own terminal", false)
 	errMcpUnenrolled       = NewMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	errMcpCanceled         = NewMcpError(McpCodeFailed, "the call was canceled", true)
+	// MAIL_ON_RECEIVER (§16.5, D-MCP-41): on Community this device's store holds no mail repos and it is not paired
+	// with the receiver, so its mail tools read and send nothing; its data names the receiver where sockets' list
+	// shows it, ids only (I-13)
+	errMcpMailOnReceiver = NewMcpError(McpCodeFailedPrecondition, sidecar.MailOnReceiverCode+": this network's mail is "+
+		"on another of your devices: pair this device with it, or set up a store indexer, in your own terminal or app", false)
 )
+
+// errMcpMailOnReceiver naming the receiver onReceiver names in its data (McpError.Receiver).
+func mcpMailOnReceiverError(onReceiver *sidecar.MailOnReceiverError) *McpError {
+	refusal := *errMcpMailOnReceiver
+	if onReceiver != nil && onReceiver.Receiver != nil {
+		refusal.Receiver = &McpMailReceiver{SidecarId: onReceiver.Receiver.SidecarId.String()}
+		if onReceiver.Receiver.ClientId != (sidecar.Id{}) {
+			refusal.Receiver.ClientId = onReceiver.Receiver.ClientId.String()
+		}
+	}
+	return &refusal
+}
+
+// The receiver a MAIL_ON_RECEIVER refusal names in its data: its sidecar and client ids, which the person's app resolves
+// to the device's name (STORAGE-814.md section 7's reading). Ids only (I-13).
+type McpMailReceiver struct {
+	SidecarId string `json:"sidecar_id"`
+	ClientId  string `json:"client_id,omitempty"`
+}
 
 // What reaches go-sdk for err: an McpError's wire form, a JSON-RPC error the server made, a sidecar sentinel's
 // constant text, or "the tool failed". nil for nil.
@@ -98,6 +136,14 @@ func mcpWireError(err error) error {
 	if errors.As(err, &wire) {
 		// the server's own, whose text is constant (mcp.go, limits.go)
 		return wire
+	}
+	if onReceiver, ok := sidecar.MailOnReceiverOf(err); ok {
+		// a mail tool on a Community device that is not paired with the receiver (D-MCP-41)
+		return mcpMailOnReceiverError(onReceiver).wire()
+	}
+	if errors.Is(err, sidecar.ErrMailOnReceiver) {
+		// the receiver said it no longer holds the mail: no receiver to name
+		return errMcpMailOnReceiver.wire()
 	}
 	switch {
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):

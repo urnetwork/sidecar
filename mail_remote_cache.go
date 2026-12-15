@@ -1,0 +1,415 @@
+//go:build !ios_extension
+
+// The paired device's remote mail cache (§15.4: "The paired device keeps what it reads sealed in its own state (§5.9),
+// within its storage cache cap and evicted least recently used, as §11.11's cache is"; D-MAIL-22; STORAGE-814.md T60):
+// each read's reply as the receiver framed it, in the mail component's sealed directory, under remote/.
+//
+//	remote/index          the entries: each one's key, kind, message, size and last access, one small JSON file
+//	                      rewritten whole at each put and drop
+//	remote/e/<key>        one reply: its JSON's u32be length, the JSON, then its body, streamed in from the receiver
+//	                      and out to the caller, never held whole (§11.15's working set)
+//
+// A key is the SHA-256 of the call's name and its request JSON, so a page, a message or a count is found by the same
+// call that fetched it and nothing in a file name shows a path, an address or a subject. A message's read is kept by
+// its <yyyymm>/<id> too, so a flags act drops just that message's reads.
+//
+// The cap: MailRemoteSettings.CacheByteCount, lowered to the person's storage cache cap where the host gives one
+// (CapByteCount); past it, or past CacheEntryMaxCount entries, the least recently used goes first. Every view of the
+// mailbox (a page, a count, the aliases, the status) is dropped at each act this device takes and each change a poll
+// hears of, and the whole cache at a change of receiver or an unpairing (Purge), so remote mail ends at once.
+//
+// An entry is written before it is indexed and unindexed before it is removed, so a kill leaves at worst a file no
+// entry names, which the next purge takes. Safe for concurrent use.
+
+package sidecar
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The cache's directory under the mail component's sealed directory.
+const mailRemoteCacheDirectoryName = "remote"
+
+// The index's file and the entries' prefix.
+const (
+	mailRemoteCacheIndexName   = "index"
+	mailRemoteCacheEntryPrefix = "e/"
+)
+
+// What an entry holds: a message's read, kept across a change of the mailbox's views, or one of those views.
+const (
+	mailRemoteCacheKindView    = "view"
+	mailRemoteCacheKindMessage = "message"
+)
+
+// What NewMailRemoteCache builds on.
+type MailRemoteCacheArgs struct {
+	// The cache's sealed directory. Required.
+	Store SidecarStore
+	// Nil takes DefaultMailRemoteSettings.
+	Settings *MailRemoteSettings
+	// The person's storage cache cap now, 0 for none: the cache never passes the lower of it and its own cap. Nil
+	// reads none.
+	CapByteCount func() int64
+	// Nil is real time.
+	Clock Clock
+}
+
+// One entry of the index.
+type mailRemoteCacheEntry struct {
+	Key  string `json:"key"`
+	Kind string `json:"kind"`
+	// A message's <yyyymm>/<id>, for a message's reads alone.
+	Message   string `json:"message,omitempty"`
+	ByteCount int64  `json:"byte_count"`
+	// Unix ms of its last put or get.
+	AccessMillis int64 `json:"access_ms"`
+}
+
+// The paired device's remote mail cache. See the file header.
+type MailRemoteCache struct {
+	store        SidecarStore
+	settings     *MailRemoteSettings
+	capByteCount func() int64
+	clock        Clock
+
+	stateLock sync.Mutex
+	loaded    bool
+	entries   map[string]*mailRemoteCacheEntry
+}
+
+// A cache over args.Store, its index read at first use.
+func NewMailRemoteCache(args *MailRemoteCacheArgs) (*MailRemoteCache, error) {
+	if args == nil || args.Store == nil {
+		return nil, errors.New("mail remote cache: a store is required")
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultMailRemoteSettings()
+	}
+	if !settings.valid() {
+		return nil, errors.New("mail remote cache: settings out of range")
+	}
+	return &MailRemoteCache{
+		store:        args.Store,
+		settings:     settings,
+		capByteCount: args.CapByteCount,
+		clock:        clockOrReal(args.Clock),
+		entries:      map[string]*mailRemoteCacheEntry{},
+	}, nil
+}
+
+// The key of call's reply to request.
+func mailRemoteCacheKey(call string, request []byte) string {
+	hash := sha256.New()
+	hash.Write([]byte(call))
+	hash.Write([]byte{0})
+	hash.Write(request)
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// The cap now: the cache's own, lowered to the person's where one is set.
+func (self *MailRemoteCache) cap() int64 {
+	limit := self.settings.CacheByteCount
+	if self.capByteCount != nil {
+		if person := self.capByteCount(); 0 < person && person < limit {
+			limit = person
+		}
+	}
+	return limit
+}
+
+// Reads the index once. An index that does not read starts the cache empty: its files are taken at the next purge.
+func (self *MailRemoteCache) loadWithLock() {
+	if self.loaded {
+		return
+	}
+	self.loaded = true
+	reader, err := self.store.Open(mailRemoteCacheIndexName)
+	if err != nil {
+		return
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, int64(self.settings.CacheEntryMaxCount)*1024+1))
+	if err != nil {
+		return
+	}
+	entries := []*mailRemoteCacheEntry{}
+	if json.Unmarshal(data, &entries) != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry != nil && len(entry.Key) == sha256.Size*2 && 0 <= entry.ByteCount {
+			self.entries[entry.Key] = entry
+		}
+	}
+}
+
+// Writes the index whole.
+func (self *MailRemoteCache) saveWithLock() error {
+	entries := make([]*mailRemoteCacheEntry, 0, len(self.entries))
+	for _, entry := range self.entries {
+		entries = append(entries, entry)
+	}
+	slices.SortFunc(entries, func(a *mailRemoteCacheEntry, b *mailRemoteCacheEntry) int {
+		return strings.Compare(a.Key, b.Key)
+	})
+	data, err := json.Marshal(entries)
+	if err != nil {
+		return err
+	}
+	writer, err := self.store.Create(mailRemoteCacheIndexName)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if _, err := writer.Write(data); err != nil {
+		return err
+	}
+	return writer.Commit()
+}
+
+// The reply kept for call's request, and true; false where none is kept or its file no longer reads.
+func (self *MailRemoteCache) Get(call string, request []byte) (*MailRemoteReply, bool) {
+	key := mailRemoteCacheKey(call, request)
+	self.stateLock.Lock()
+	self.loadWithLock()
+	entry := self.entries[key]
+	if entry != nil {
+		entry.AccessMillis = self.clock.Now().UnixMilli()
+	}
+	self.stateLock.Unlock()
+	if entry == nil {
+		return nil, false
+	}
+	reply, err := self.open(key)
+	if err != nil {
+		self.drop(func(held *mailRemoteCacheEntry) bool { return held.Key == key })
+		return nil, false
+	}
+	return reply, true
+}
+
+// The reply in key's file, its body read from the file as the caller reads it.
+func (self *MailRemoteCache) open(key string) (*MailRemoteReply, error) {
+	reader, err := self.store.Open(mailRemoteCacheEntryPrefix + key)
+	if err != nil {
+		return nil, err
+	}
+	payload, body, err := readMailRemoteFrame(reader, self.settings.ReplyJsonMaxByteCount, self.settings.ReplyBodyMaxByteCount)
+	if err != nil {
+		reader.Close()
+		return nil, err
+	}
+	return &MailRemoteReply{Json: payload, Body: &mailRemoteCacheBody{reader: body, closer: reader}}, nil
+}
+
+// A cached body, read from its sealed file, which Close closes.
+type mailRemoteCacheBody struct {
+	reader io.Reader
+	closer io.Closer
+}
+
+// See io.Reader.
+func (self *mailRemoteCacheBody) Read(p []byte) (int, error) {
+	return self.reader.Read(p)
+}
+
+// See io.Closer.
+func (self *mailRemoteCacheBody) Close() error {
+	return self.closer.Close()
+}
+
+// Keeps reply as call's answer to request, message naming a message's read ("" for a view), and answers the reply
+// again to be read from the kept file, so its body streams through the cache rather than memory. A reply that cannot
+// be kept, or that alone passes the cap, answers an error and the caller reads nothing of it: its body has been read.
+func (self *MailRemoteCache) Put(call string, request []byte, message string, reply *MailRemoteReply) (*MailRemoteReply, error) {
+	key := mailRemoteCacheKey(call, request)
+	byteCount, err := self.write(key, reply)
+	if err != nil {
+		return nil, err
+	}
+	kind := mailRemoteCacheKindView
+	if message != "" {
+		kind = mailRemoteCacheKindMessage
+	}
+	self.stateLock.Lock()
+	self.loadWithLock()
+	self.entries[key] = &mailRemoteCacheEntry{
+		Key:          key,
+		Kind:         kind,
+		Message:      message,
+		ByteCount:    byteCount,
+		AccessMillis: self.clock.Now().UnixMilli(),
+	}
+	removed := self.evictWithLock(key)
+	err = self.saveWithLock()
+	self.stateLock.Unlock()
+	self.remove(removed)
+	if err != nil {
+		return nil, err
+	}
+	return self.open(key)
+}
+
+// Writes reply's frame to key's file, streaming its body: the bytes written.
+func (self *MailRemoteCache) write(key string, reply *MailRemoteReply) (int64, error) {
+	writer, err := self.store.Create(mailRemoteCacheEntryPrefix + key)
+	if err != nil {
+		return 0, err
+	}
+	defer writer.Close()
+	header := binary.BigEndian.AppendUint32(nil, uint32(len(reply.Json)))
+	if _, err := writer.Write(header); err != nil {
+		return 0, err
+	}
+	if _, err := writer.Write(reply.Json); err != nil {
+		return 0, err
+	}
+	byteCount := int64(len(header) + len(reply.Json))
+	if reply.Body != nil {
+		limit := self.cap() - byteCount
+		copied, err := io.Copy(writer, io.LimitReader(reply.Body, limit+1))
+		if err != nil {
+			return 0, err
+		}
+		if limit < copied {
+			return 0, fmt.Errorf("mail remote cache: a reply past the cap")
+		}
+		byteCount += copied
+	}
+	if err := writer.Commit(); err != nil {
+		return 0, err
+	}
+	return byteCount, nil
+}
+
+// Takes the least recently used entries out, keep's last, until the cache is within its cap and its count: the keys
+// taken, whose files the caller removes once the index no longer names them.
+func (self *MailRemoteCache) evictWithLock(keep string) []string {
+	limit := self.cap()
+	total := int64(0)
+	for _, entry := range self.entries {
+		total += entry.ByteCount
+	}
+	if total <= limit && len(self.entries) <= self.settings.CacheEntryMaxCount {
+		return nil
+	}
+	ordered := make([]*mailRemoteCacheEntry, 0, len(self.entries))
+	for _, entry := range self.entries {
+		if entry.Key != keep {
+			ordered = append(ordered, entry)
+		}
+	}
+	slices.SortFunc(ordered, func(a *mailRemoteCacheEntry, b *mailRemoteCacheEntry) int {
+		if a.AccessMillis != b.AccessMillis {
+			if a.AccessMillis < b.AccessMillis {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	removed := []string{}
+	for _, entry := range ordered {
+		if total <= limit && len(self.entries) <= self.settings.CacheEntryMaxCount {
+			break
+		}
+		delete(self.entries, entry.Key)
+		total -= entry.ByteCount
+		removed = append(removed, entry.Key)
+	}
+	return removed
+}
+
+// Removes keys' files.
+func (self *MailRemoteCache) remove(keys []string) {
+	for _, key := range keys {
+		self.store.Remove(mailRemoteCacheEntryPrefix + key)
+	}
+}
+
+// Drops every entry match takes.
+func (self *MailRemoteCache) drop(match func(entry *mailRemoteCacheEntry) bool) {
+	self.stateLock.Lock()
+	self.loadWithLock()
+	removed := []string{}
+	for key, entry := range self.entries {
+		if match(entry) {
+			delete(self.entries, key)
+			removed = append(removed, key)
+		}
+	}
+	if len(removed) != 0 {
+		self.saveWithLock()
+	}
+	self.stateLock.Unlock()
+	self.remove(removed)
+}
+
+// Drops every view of the mailbox, keeping messages' reads: after an act, or a change a poll heard of.
+func (self *MailRemoteCache) DropViews() {
+	self.drop(func(entry *mailRemoteCacheEntry) bool {
+		return entry.Kind != mailRemoteCacheKindMessage
+	})
+}
+
+// Drops the reads of messages, each <yyyymm>/<id>, and every view: after a flags act on them.
+func (self *MailRemoteCache) DropMessages(messages []string) {
+	self.drop(func(entry *mailRemoteCacheEntry) bool {
+		return entry.Kind != mailRemoteCacheKindMessage || slices.Contains(messages, entry.Message)
+	})
+}
+
+// Takes every entry and file away: at an unpairing or a change of receiver, so remote mail ends at once.
+func (self *MailRemoteCache) Purge() error {
+	self.stateLock.Lock()
+	self.loaded = true
+	self.entries = map[string]*mailRemoteCacheEntry{}
+	self.stateLock.Unlock()
+	files, err := self.store.List("")
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, file := range files {
+		if err := self.store.Remove(file.Name); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// What the cache holds now: its entries and their bytes.
+func (self *MailRemoteCache) Usage() (int, int64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loadWithLock()
+	total := int64(0)
+	for _, entry := range self.entries {
+		total += entry.ByteCount
+	}
+	return len(self.entries), total
+}
+
+// The last access an entry keeps, coarse enough for its order: what a test reads.
+func (self *MailRemoteCache) accessOf(call string, request []byte) (time.Time, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loadWithLock()
+	entry := self.entries[mailRemoteCacheKey(call, request)]
+	if entry == nil {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(entry.AccessMillis), true
+}
