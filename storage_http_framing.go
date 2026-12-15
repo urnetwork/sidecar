@@ -23,6 +23,7 @@ type storageHttpFraming struct {
 	left   uint64
 }
 
+// Where the chunked-body parser stands within the current chunk.
 type storageChunkPhase uint8
 
 const (

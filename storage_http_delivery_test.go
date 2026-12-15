@@ -81,8 +81,8 @@ func TestStorageHttpDeliveryCarriers(t *testing.T) {
 		start, end streamDeliveryCut
 		length     uint64
 	}{
-		{requestStart, requestEnd, uint64(len(request))},
-		{responseStart, responseEnd, uint64(len(response))},
+		{start: requestStart, end: requestEnd, length: uint64(len(request))},
+		{start: responseStart, end: responseEnd, length: uint64(len(response))},
 	} {
 		start, end := interval.start, interval.end
 		if start.owner == nil || start.owner != end.owner || start.unknown != 0 ||

@@ -116,6 +116,8 @@ type storageHttpResponseInterval struct {
 	start, end streamDeliveryCut
 }
 
+// The interval's carrier byte counts, or nil while either cut lacks the
+// evidence for them.
 func (self *storageHttpResponseInterval) bytes() *streamDeliveryBytes {
 	if self != nil {
 		if counts, ok := self.end.bytesSince(self.start); ok {

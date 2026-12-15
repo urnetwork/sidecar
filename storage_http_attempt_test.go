@@ -231,9 +231,9 @@ func TestStorageHttpAttemptGaps(t *testing.T) {
 // visible to the caller. Sealing never waits for a possible background drain.
 func TestStorageHttpAttemptTerminal(t *testing.T) {
 	for _, test := range []struct{ name, reply string }{
-		{"no response", ""},
-		{"short body", testStorageShort},
-		{"early close", testStorageFixed},
+		{name: "no response", reply: ""},
+		{name: "short body", reply: testStorageShort},
+		{name: "early close", reply: testStorageFixed},
 	} {
 		// each case in its own call, so its deferred seal runs before the next
 		func() {
@@ -297,7 +297,7 @@ func TestStorageHttpAttemptOverlappingReuse(t *testing.T) {
 	ready := make(chan firstResult, 1)
 	go func() {
 		response, attempt, err := transport.observeResponse(firstRequest)
-		ready <- firstResult{response, attempt, err}
+		ready <- firstResult{response: response, attempt: attempt, err: err}
 	}()
 	var first firstResult
 	defer func() {

@@ -37,13 +37,16 @@ func TestStorageReadLedgerQueued(t *testing.T) {
 		err      error
 		want     storageReadGap
 	}{
-		{"ordinary", ctx, false, &EvsFileInfo{}, nil, storageReadUnverified},
-		{"cache", ctx, true, &EvsFileInfo{Offline: &EvsOfflineRead{}}, nil, storageReadUnverified},
-		{"wrong branch", ctx, false, queued, nil, storageReadUnverified},
-		{"mixed", ctx, true, &EvsFileInfo{Queued: &EvsQueued{}, Offline: &EvsOfflineRead{}}, nil, storageReadUnverified},
-		{"error", ctx, true, queued, io.ErrUnexpectedEOF, storageReadFailed},
-		{"canceled", canceled, true, queued, nil, storageReadCanceled},
-		{"missing", ctx, true, nil, nil, storageReadFailed},
+		{name: "ordinary", ctx: ctx, eligible: false, info: &EvsFileInfo{}, err: nil, want: storageReadUnverified},
+		{name: "cache", ctx: ctx, eligible: true, info: &EvsFileInfo{Offline: &EvsOfflineRead{}}, err: nil, want: storageReadUnverified},
+		{name: "wrong branch", ctx: ctx, eligible: false, info: queued, err: nil, want: storageReadUnverified},
+		{
+			name: "mixed", ctx: ctx, eligible: true, info: &EvsFileInfo{Queued: &EvsQueued{}, Offline: &EvsOfflineRead{}}, err: nil,
+			want: storageReadUnverified,
+		},
+		{name: "error", ctx: ctx, eligible: true, info: queued, err: io.ErrUnexpectedEOF, want: storageReadFailed},
+		{name: "canceled", ctx: canceled, eligible: true, info: queued, err: nil, want: storageReadCanceled},
+		{name: "missing", ctx: ctx, eligible: true, info: nil, err: nil, want: storageReadFailed},
 	} {
 		got := new(storageReadLedger).seal(test.ctx, test.eligible, test.info, test.err)
 		if got.gaps&test.want == 0 || got.meteredBytes() != nil {

@@ -17,13 +17,14 @@ import (
 // ordinary request, a holder's background dial or an unrelated read.
 type storageReadOwnerKey struct{}
 
+// The ledger of the observed read that ctx belongs to, or nil outside one.
 func storageReadOwner(ctx context.Context) *storageReadLedger {
 	owner, _ := ctx.Value(storageReadOwnerKey{}).(*storageReadLedger)
 	return owner
 }
 
-// ReadWithStorageObservation performs exactly one ReadQueued when queued is true,
-// or one ReadHead otherwise. Its arguments, writer, file information and error
+// Performs exactly one ReadQueued when queued is true, or one ReadHead
+// otherwise. Its arguments, writer, file information and error
 // have the same contract as the selected method. The observation ends when that
 // read returns, without waiting for background work. A non-nil count is a fresh
 // caller-owned snapshot of verified relay HTTP bytes for this invocation alone.
@@ -87,6 +88,8 @@ func (self *EvsRepo) storageReadQueueSource() *evsHttpEndpoint {
 	return source
 }
 
+// Why an observed read's coverage is incomplete, one bit per reason. Any bit
+// set withholds the read's byte count.
 type storageReadGap uint16
 
 const (
@@ -298,6 +301,7 @@ type storageReadBody struct {
 	eof, failed, closed bool
 }
 
+// Reads through to the body and remembers whether it ended at EOF or failed.
 func (self *storageReadBody) Read(p []byte) (int, error) {
 	n, err := self.ReadCloser.Read(p)
 	if err != nil {
@@ -312,6 +316,8 @@ func (self *storageReadBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Closes the body and, on the first close, settles the attempt as complete
+// only after a clean EOF and close with no failure or cancellation.
 func (self *storageReadBody) Close() error {
 	self.lock.Lock()
 	first, complete, failed := !self.closed, self.eof && !self.failed, self.failed
