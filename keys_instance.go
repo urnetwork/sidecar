@@ -38,6 +38,19 @@ var (
 // past D-CORE-15's table, never a lock or a fault.
 var errNothingLost = errors.New("nothing is lost")
 
+var (
+	// No lost network can be started over in this state.
+	ErrSidecarStartOverNothingLost = errNothingLost
+	// The backend cannot move and durably isolate one network's tree.
+	ErrSidecarStartOverStore = errors.New("the state store does not support retaining a lost network")
+	// The network is waiting for a fresh enrollment after a confirmed loss.
+	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
+	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
+	ErrSidecarStartOverCommitPending = errors.New("the start-over commit needs the state store reopened")
+	// Signing out would discard the proof needed to finish a previous replacement's cleanup.
+	ErrSidecarStartOverCleanupPending = errors.New("the old network files must be removed before signing out")
+)
+
 // A record with an id unset, which a reader of sidecar.json would refuse.
 var errNetworkRecord = errors.New("a network record is missing an id")
 
@@ -273,6 +286,42 @@ func (self *SidecarInstance) Networks() []SidecarNetworkRecord {
 		return nil
 	}
 	return slices.Clone(document.NetworkRecords)
+}
+
+// What the person can use to find the old device in the network's device list.
+type SidecarStartOverResult struct {
+	NetworkId    Id
+	OldSidecarId Id
+}
+
+// PendingStartOverNetworks gives a host the networks waiting for replacement. A host reopening a
+// Sidecar for one of them passes that network's id to Store, even though Networks no longer lists it.
+func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult {
+	var pending []SidecarStartOverResult
+	if document := self.currentDocument(); document != nil {
+		for _, retained := range document.RetainedNetworks {
+			if !retained.ReplacementCommitted {
+				pending = append(pending, SidecarStartOverResult{NetworkId: retained.NetworkId, OldSidecarId: retained.OldSidecarId})
+			}
+		}
+	}
+	return pending
+}
+
+// The receipt at the latest local commit, if one exists for the network.
+func (self *SidecarInstance) retainedStartOverNetwork(networkId Id) (sidecarRetainedNetwork, bool) {
+	if document := self.currentDocument(); document != nil {
+		if i := document.retainedNetworkIndex(networkId); i >= 0 {
+			return document.RetainedNetworks[i], true
+		}
+	}
+	return sidecarRetainedNetwork{}, false
+}
+
+// Whether the live tree holds at most an interrupted enrollment.
+func (self *SidecarInstance) startOverPending(networkId Id) bool {
+	retained, ok := self.retainedStartOverNetwork(networkId)
+	return ok && !retained.ReplacementCommitted
 }
 
 // Records a network, the last step of an enrollment (CORE-M1-09). From here a lost key for this network

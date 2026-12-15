@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A confirmed loss retains one network outside the live tree. A process that stops after the move
 // still reads its old network record as lost. Once sidecar.json drops that record, the retained
 // tree waits for a new enrollment. The enrollment's own commit authorizes removal.
@@ -12,43 +14,10 @@ import (
 	"strings"
 )
 
-var (
-	// No lost network can be started over in this state.
-	ErrSidecarStartOverNothingLost = errNothingLost
-	// The backend cannot move and durably isolate one network's tree.
-	ErrSidecarStartOverStore = errors.New("the state store does not support retaining a lost network")
-	// The network is waiting for a fresh enrollment after a confirmed loss.
-	ErrSidecarStartOverPending = errors.New("this network needs a fresh enrollment after starting over")
-	// A local commit reached rename, but its directory did not sync. Reopen the instance to read the outcome.
-	ErrSidecarStartOverCommitPending = errors.New("the start-over commit needs the state store reopened")
-	// Signing out would discard the proof needed to finish a previous replacement's cleanup.
-	ErrSidecarStartOverCleanupPending = errors.New("the old network files must be removed before signing out")
-)
-
 const (
 	startOverTreeName    = "retained-net"
 	startOverReceiptName = "start_over_replaces"
 )
-
-// What the person can use to find the old device in the network's device list.
-type SidecarStartOverResult struct {
-	NetworkId    Id
-	OldSidecarId Id
-}
-
-// PendingStartOverNetworks gives a host the networks waiting for replacement. A host reopening a
-// Sidecar for one of them passes that network's id to Store, even though Networks no longer lists it.
-func (self *SidecarInstance) PendingStartOverNetworks() []SidecarStartOverResult {
-	var pending []SidecarStartOverResult
-	if document := self.currentDocument(); document != nil {
-		for _, retained := range document.RetainedNetworks {
-			if !retained.ReplacementCommitted {
-				pending = append(pending, SidecarStartOverResult{NetworkId: retained.NetworkId, OldSidecarId: retained.OldSidecarId})
-			}
-		}
-	}
-	return pending
-}
 
 // Retains ciphertext without opening or copying it. The move is retriable after a process stops or a
 // directory sync fails, and removal is retriable after some or all of it completed.
@@ -60,22 +29,6 @@ type sidecarStartOverBackend interface {
 // The retained path depends only on the network and old device ids. Store always addresses the live tree.
 func (self sidecarRetainedNetwork) path() string {
 	return startOverTreeName + "/" + self.NetworkId.String() + "/" + self.OldSidecarId.String()
-}
-
-// The receipt at the latest local commit, if one exists for the network.
-func (self *SidecarInstance) retainedStartOverNetwork(networkId Id) (sidecarRetainedNetwork, bool) {
-	if document := self.currentDocument(); document != nil {
-		if i := document.retainedNetworkIndex(networkId); i >= 0 {
-			return document.RetainedNetworks[i], true
-		}
-	}
-	return sidecarRetainedNetwork{}, false
-}
-
-// Whether the live tree holds at most an interrupted enrollment.
-func (self *SidecarInstance) startOverPending(networkId Id) bool {
-	retained, ok := self.retainedStartOverNetwork(networkId)
-	return ok && !retained.ReplacementCommitted
 }
 
 // Clears only an interrupted candidate's live tree. The retired device is held separately.

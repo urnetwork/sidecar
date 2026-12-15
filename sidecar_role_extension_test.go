@@ -29,6 +29,29 @@ func TestForwardingLegKeepsTheSidecarUnenrolled(t *testing.T) {
 	if err := host.checkBrowserAdmissionDependency(t.Context(), &browserAdmissionDependency{}); !errors.Is(err, ErrSidecarActRefused) {
 		t.Errorf("pending browser statement returned %v", err)
 	}
+	retained := sidecarRetainedNetwork{NetworkId: networkId, OldSidecarId: Id{2}}
+	instance := &SidecarInstance{
+		ctx:      t.Context(),
+		state:    NewMonitorValue(SidecarInstanceOpen),
+		document: &sidecarStateDocument{RetainedNetworks: []sidecarRetainedNetwork{retained}},
+	}
+	if err := instance.ConfirmNewNetworkDevice(networkId); !errors.Is(err, ErrSidecarStartOverStore) {
+		t.Errorf("confirming a lost device returned %v", err)
+	}
+	record := SidecarNetworkRecord{NetworkId: networkId, ClientId: Id{3}, SidecarId: Id{4}, ConnectInstanceId: Id{5}, Generation: 1}
+	if err := instance.RecordNetwork(record); !errors.Is(err, ErrSidecarStartOverPending) {
+		t.Errorf("recording metadata for a pending replacement returned %v", err)
+	}
+	if err := instance.commitNetworkRecord(record, false, func() error {
+		t.Fatal("the forwarding host ran an enrollment check")
+		return nil
+	}); !errors.Is(err, ErrSidecarStartOverStore) {
+		t.Errorf("committing a replacement returned %v", err)
+	}
+	pending := instance.PendingStartOverNetworks()
+	if len(pending) != 1 || pending[0].NetworkId != networkId || pending[0].OldSidecarId != retained.OldSidecarId || len(instance.Networks()) != 0 {
+		t.Fatal("the forwarding host changed the pending replacement")
+	}
 }
 
 // Even an enabled search setting cannot retain a name or open a write checkpoint on the config reader's leg.
