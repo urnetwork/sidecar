@@ -78,6 +78,11 @@
 // (D-MCP-17), as the owner's answer to tls-signin-plan-wire-numbers gives them (QD-1510). A publish setting neither
 // keeps its version. design_unfenced_test.go writes both fields until a design-records fold fences them in §16.8; a
 // GrantActivate shows them to api as it shows the publish's audience (§13.9's api-7).
+//
+// The verifiable log's second key (RECORD.md sections 10.1 and 10.2; owner decision 821; sig-record-note):
+// LogSettingsBody's note_mldsa_public_key = 7, the log key's ML-DSA-44 half, whose cosignature each note carries beside
+// the Ed25519 half's signature, both of which a verifier needs. RECORD.md section 10.1's fence writes it, and it travels
+// only sealed inside a log_settings entry, so it adds no server-visible field.
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -679,7 +684,8 @@ message LedgerScopeBody {                   // ledger_scope (M6)
 message LogSettingsBody {                   // log_settings
   string origin = 1;                        // ur.io/app/log/<log_id hex>: a name, never dialed
   bytes checkpointer_sidecar_id = 2;        // a device with rw on the log: an admin's device or indexer
-  bytes note_public_key = 3;                // its Ed25519 log key, 32 B
+  bytes note_public_key = 3;                // its log key's Ed25519 half, 32 B
+  bytes note_mldsa_public_key = 7;          // its ML-DSA-44 half, 1,312 B (owner decision 821)
   uint32 interval_seconds = 4;              // 3,600 by default; 300 to 86,400; 0 turns the log off
   repeated LogWitness witnesses = 5;        // <= 8, each called by section 10.2's witness step
   uint64 from_batch = 6;                    // the first batch this entry governs

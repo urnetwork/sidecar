@@ -80,7 +80,7 @@ type tlsHttpSessionView struct {
 }
 
 // r's view on serverName's host.
-func newTlsHttpSessionView(r *http.Request, serverName string) *tlsHttpSessionView {
+func newTlsHttpSessionView(r *http.Request, serverName string, settings *TlsFrontSettings) *tlsHttpSessionView {
 	view := &tlsHttpSessionView{}
 	getOrHead := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if site := r.Header.Get(tlsHttpHeaderFetchSite); site != "" {
@@ -103,8 +103,9 @@ func newTlsHttpSessionView(r *http.Request, serverName string) *tlsHttpSessionVi
 	}
 	view.noticeAccepted = cookieValue(tlsNoticeCookieName) != ""
 	if view.counts {
-		view.session = cookieValue(tlsSessionCookieName)
-		view.link = cookieValue(tlsLinkCookieName)
+		// in its parts (tls_session.go)
+		view.session = settings.sessionCookies().value(r)
+		view.link = settings.linkCookies().value(r)
 		view.preLogin = cookieValue(tlsPreLoginCookieName)
 		view.devicePending = cookieValue(tlsDevicePendingCookieName)
 	}

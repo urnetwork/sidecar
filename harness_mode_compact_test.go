@@ -24,6 +24,12 @@ func (self *harnessCompactionCatalogRouter) Catalog(ctx context.Context) (*Infer
 	return catalog, err
 }
 
+// The Harness resolves a named model through a router's catalogForModel where it has one (inferCatalogForModel), as
+// the Sidecar's router does; this one's goes through Catalog, so that lookup is the one counted and repinned.
+func (self *harnessCompactionCatalogRouter) catalogForModel(ctx context.Context, model string) (*InferCatalog, error) {
+	return self.Catalog(ctx)
+}
+
 // Admission must refuse the stale selection, even when the replacement still answers the same name.
 func TestHarnessCompactionUsesTheDueSelection(t *testing.T) {
 	settings := DefaultHarnessSettings()

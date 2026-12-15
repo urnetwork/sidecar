@@ -43,6 +43,8 @@ type GkmRotationCheckArgs struct {
 	Parent *GkmGeneration
 	// Whether this device holds the parent as poisoned.
 	ParentPoisoned bool
+	// The verified moved GroupForm that carried the parent into this rotation's authorization log.
+	movedParent *gkmVerifiedForm
 	// The STAGED deliveries of g this device read, each parsed (ParseGkmDelivery): its own, and others' when it
 	// answers wrap-pending.
 	StagedDeliveries []*GkmDelivery
@@ -111,8 +113,12 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 			!bytes.Equal(parent.GetCommitment(), rotate.GetParentCommitment()) {
 			return poison(GkmRefusalChain, "gen/%d does not chain on gen/%d", generation, parent.GetGeneration())
 		}
-		if rotate.GetAuth().GetVersion() < parent.GetAuth().GetVersion() {
-			return poison(GkmRefusalPinFloor, "pin %d below the parent's %d", rotate.GetAuth().GetVersion(), parent.GetAuth().GetVersion())
+		floor := parent.GetAuth()
+		if args.movedParent != nil {
+			floor = args.movedParent.auth
+		}
+		if rotate.GetAuth().GetVersion() < floor.GetVersion() {
+			return poison(GkmRefusalPinFloor, "pin %d below the parent's floor %d", rotate.GetAuth().GetVersion(), floor.GetVersion())
 		}
 		if rotate.GetTimeMs() < parent.GetTimeMs() {
 			return poison(GkmRefusalTime, "a time before the parent's")
@@ -146,7 +152,18 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 
 	// cause
 	if 1 < generation {
-		required, err := GkmRotationRemoveRequired(at, args.RepoId, args.Parent.Rotate, rotate, args.ParentPoisoned)
+		parent := args.Parent.Rotate
+		var required bool
+		var err error
+		if args.movedParent != nil {
+			required, err = GkmRemoveDue(at, args.RepoId, args.movedParent.auth, time.UnixMilli(parent.GetTimeMs()), rotateTime)
+			required = required || args.ParentPoisoned || args.movedParent.moved.Cause == GkmCauseRemove
+			if GkmCause(rotate.GetCause()) == GkmCauseSchedule {
+				return poison(GkmRefusalCause, "a moved group's first rotation is a scheduled rotation")
+			}
+		} else {
+			required, err = GkmRotationRemoveRequired(at, args.RepoId, parent, rotate, args.ParentPoisoned)
+		}
 		if err != nil {
 			return GkmVerdict{}, err
 		}

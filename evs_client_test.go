@@ -345,7 +345,8 @@ func TestEvsTransportRenewsARefusedTokenOnce(t *testing.T) {
 		tokens := &evsTestRenewingTokens{failMint: failMint}
 		test.client.http.serviceToken = tokens.token
 		test.client.http.forgetServiceToken = tokens.forget
-		return test.client.http.callMessage(context.Background(), call, nil), presented, tokens
+		ctx, _ := test.client.http.withQueueEndpoint(t.Context())
+		return test.client.http.callMessage(ctx, call, nil), presented, tokens
 	}
 	wantScopes := []string{evsRepoScope(repoId, evsScopeWrite)}
 
@@ -886,5 +887,20 @@ func TestEvsCreateRepoByAnAgentWaitsForAMemberDevicesGroup(t *testing.T) {
 	}
 	if len(test.poster.filed) != 2 {
 		t.Errorf("%d RepoCreates filed for two repos", len(test.poster.filed))
+	}
+}
+
+func TestEvsTransportRefusesAnEndpointBoundByAnotherClient(t *testing.T) {
+	calls := 0
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	})
+	first := newEvsTestClient(t, handler, newEvsTestStore(t))
+	second := newEvsTestClient(t, handler, newEvsTestStore(t))
+	ctx, _ := first.client.http.withQueueEndpoint(t.Context())
+	call := &evsCall{method: http.MethodPost, path: "/push", body: &protocol.EvsPushRequest{}}
+	if err := second.client.http.callMessage(ctx, call, nil); !errors.Is(err, errEvsQueueStoreChanged) || calls != 0 {
+		t.Fatalf("another client accepted a bound endpoint: %v, %d calls", err, calls)
 	}
 }

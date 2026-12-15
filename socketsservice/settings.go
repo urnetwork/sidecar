@@ -244,11 +244,19 @@ type SocketsSettings struct {
 	// How many names one page of GET /socket/list examines: 1,024, a registration page's worth, each page one
 	// token of the caller's bucket (SOCK.md reading 10).
 	ListPageCount int
+	// How many leases one page of POST /socket/listeners examines: 1,024 (D-SOCK-22), each page one token of the
+	// caller's bucket.
+	ListenersPageCount int
+	// The most bytes one listeners call's body holds: 4 KiB, a name or a token path of 8 segments and a cursor in
+	// base64 and JSON, with room. A longer body answers 400.
+	ListenersMaxBodyByteCount int
 	// §9.5's and §9.6's field sizes and defaults, which a page's and a Find's shape checks read: the root's one
 	// object, at the protocol's values (QD-702).
 	Format *sidecar.SocketFormatSettings
-	// The most bytes one registrations call's body holds: 4 MiB, a page of 1,024 entries, each at most a token
-	// path, a seal, a claim and the rest in base64 and JSON. A longer body is invalid.
+	// The most bytes one registrations call's body holds: 9 MiB, a page of 1,024 entries, each at most a token
+	// path, a seal, a claim and the rest in base64 and JSON: the 4 KiB an entry had, and the 4,412 base64 bytes more
+	// a claim the identity key's double signature signs takes (Format.ClaimMaxByteCount; owner decision 821). A
+	// longer body is invalid.
 	RegistrationsMaxBodyByteCount int
 	// The most bytes one Find's body holds: 64 KiB, two failed tickets, K client ids and the rest in base64 and
 	// JSON, many times over. A longer body is invalid.
@@ -316,9 +324,12 @@ func DefaultSocketsSettings() *SocketsSettings {
 		QuotaRetryAfter:       5 * time.Second,
 		ClaimMemoCount:        128 * 1024,
 		ListPageCount:         1024,
+		ListenersPageCount:    1024,
+
+		ListenersMaxBodyByteCount: 4 * 1024,
 
 		Format:                        sidecar.DefaultSocketFormatSettings(),
-		RegistrationsMaxBodyByteCount: 4 * 1024 * 1024,
+		RegistrationsMaxBodyByteCount: 9 * 1024 * 1024,
 		FindMaxBodyByteCount:          64 * 1024,
 		FindMaxClientIdCount:          64,
 		CertifiedNameMaxCount:         64,
@@ -438,6 +449,8 @@ func (self *SocketsSettings) Validate() error {
 		{name: "quota_retry_after", positive: 0 < self.QuotaRetryAfter},
 		{name: "claim_memo_count", positive: 2 <= self.ClaimMemoCount},
 		{name: "list_page_count", positive: 0 < self.ListPageCount},
+		{name: "listeners_page_count", positive: 0 < self.ListenersPageCount},
+		{name: "listeners_max_body_byte_count", positive: 0 < self.ListenersMaxBodyByteCount},
 		{name: "registrations_max_body_byte_count", positive: 0 < self.RegistrationsMaxBodyByteCount},
 		{name: "find_max_body_byte_count", positive: 0 < self.FindMaxBodyByteCount},
 		{name: "find_max_client_id_count", positive: 0 < self.FindMaxClientIdCount},

@@ -53,7 +53,10 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		return nil, errUrBridgeUnwired
 	}
 	grants := sidecar.NewAclGrantFiler(running, engine)
-	filer, err := sidecar.NewBridgeFiler(urBridgeFilerArgs(running, follower, client, grants))
+	filerArgs := urBridgeFilerArgs(running, follower, client, grants)
+	filerArgs.Settings = sidecar.DefaultBridgeFilerSettings()
+	filerArgs.Settings.Compile = wire.componentSettings.Compile
+	filer, err := sidecar.NewBridgeFiler(filerArgs)
 	if err != nil {
 		wire.close()
 		return nil, err
@@ -62,6 +65,13 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	network.config = &urBridgeConfig{
 		SidecarId: identity.SidecarId, Filer: filer, Rules: filer.ListRules,
 		Resolve: filer.ResolvePeer, grantsChanged: acl.GrantsChanged,
+		PairedRoutes: func(ctx context.Context) ([]*sidecar.BridgePairedRoute, error) {
+			peers := wire.component.PairedReachAnswers()
+			if len(peers) == 0 {
+				return nil, nil
+			}
+			return filer.PairedRoutes(ctx, peers)
+		},
 		ForwardRoute: func(ctx context.Context, request *sidecar.BridgeForwardRequest, grantId []byte) (*sidecar.DaemonBridgeForwardRoute, error) {
 			if follower.Client() != client || client.Fork() != nil {
 				return &sidecar.DaemonBridgeForwardRoute{}, nil

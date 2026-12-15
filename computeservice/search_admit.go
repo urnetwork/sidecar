@@ -15,7 +15,8 @@
 //     device pays no challenge above it), and a version listing no search answers search_off
 //  5. search_off, naming the fix, unless the network's compute block leaves search on, a compute:search query rule
 //     names the caller (§16.2, CACL's ComputeAllows over the projection's rows), and the network accepted the compute
-//     terms' web search clause (BAL-M13-03, read through ComputeSearchLedger)
+//     terms' web search clause (BAL-M13-03, read through ComputeSearchLedger). On Community, which has no projection,
+//     §16.5's defaults: search on, every caller, DefaultDayMaxCount, the clause still read (D-CACL-9)
 //  6. the request id and attempt claimed in {cmpa} for a fresh 32-byte ticket. One already admitted is a retry: the
 //     signer is asked again with its ticket, the sealed payee the retry sent and the admission's own amount and minute,
 //     and re-signs to the same bytes, so a retry neither holds nor signs anew; one in flight answers capacity. A retry
@@ -360,20 +361,27 @@ func (self *ComputeSearchAdmission) checkOffer(request *ComputeRequest, body *pr
 
 // What the caller's state allows (step 5): search_off naming the switch that is off, or the day cap and whether the
 // policy names budgets of its own.
+//
+// A Community caller has no projection to read (D-CACL-9): §16.5's defaults leave search on for every caller, with no
+// day cap of the policy's (DefaultDayMaxCount) and no budgets of its own, and only the clause, BAL's record of the
+// network's terms and no policy, is read.
 func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *ComputeCaller, now time.Time) (dayMax uint32, policyBudgets bool, refusal *ComputeRefusal) {
-	acl := self.acl(caller)
-	if acl == nil {
-		return 0, false, NewComputeRefusal(ComputeRefusalUnavailable)
-	}
-	rows := acl.ComputeRows()
-	if rows != nil && !rows.GetSearchEnabled() {
-		return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicy}
-	}
-	decision := acl.ComputeAllows(sidecar.AclSidecarSubject(caller.SidecarId),
-		sidecar.AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_SEARCH},
-		protocol.AclAction_ACL_ACTION_QUERY, now)
-	if !decision.Allowed {
-		return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonQuery}
+	var rows *protocol.AclComputeRows
+	if !caller.Community {
+		acl := self.acl(caller)
+		if acl == nil {
+			return 0, false, NewComputeRefusal(ComputeRefusalUnavailable)
+		}
+		rows = acl.ComputeRows()
+		if rows != nil && !rows.GetSearchEnabled() {
+			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicy}
+		}
+		decision := acl.ComputeAllows(sidecar.AclSidecarSubject(caller.SidecarId),
+			sidecar.AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_SEARCH},
+			protocol.AclAction_ACL_ACTION_QUERY, now)
+		if !decision.Allowed {
+			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonQuery}
+		}
 	}
 	accepted, err := self.ledger().ClauseAccepted(ctx, caller.NetworkId)
 	if err != nil {

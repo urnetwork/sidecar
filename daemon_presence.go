@@ -5,12 +5,14 @@
 // LocalAuthentication on macOS, Windows Hello through webauthn.dll, a FIDO key over CTAP2 on Linux):
 //
 //	prompt    PresencePrompt(running): the one function value an act's presence check, a device revocation and a
-//	          presence decision take on this host (SidecarPresenceCheck). It asserts over the bytes given with a key
-//	          this sidecar registered for its member, live at its state, that the authenticator holds, asking the
-//	          person afresh at each call: a Secure Enclave key through a fresh LAContext with no reuse duration
-//	          (§16.6's countersign row), a FIDO key with a touch and UV. Each prompt ends by
-//	          Ingest.PresencePromptTimeout. What it answers is verified by its caller before anything is signed or
-//	          filed: the act's Countersign, the approver's per-use check.
+//	          presence decision take on this host (SidecarPresenceCheck), each over an act's countersigned bytes, a
+//	          decision's being its act of one, since a presence key never signs alone (D-MCP-43). It asserts over the
+//	          bytes given with a key this sidecar registered for its member, live at its state, that the
+//	          authenticator holds, asking the person afresh at each call: a Secure Enclave key through a fresh
+//	          LAContext with no reuse duration (§16.6's countersign row), a FIDO key with a touch and UV. Each prompt
+//	          ends by Ingest.PresencePromptTimeout. What it answers is verified by its caller before anything is
+//	          signed or filed: the act's Countersign, and the approver's check of the countersignature beside its
+//	          decision.
 //	register  RegisterPresenceKey: §16.6's register row, on a person's confirmation alone (ur keys add-presence on
 //	          /dev/tty, ur login's offer), never a harness's word: a consented, approval-capable device signs the
 //	          new key's KeyRegister, carrying the key's own signature over the body before field 9 (QD-086), and the
@@ -21,7 +23,8 @@
 //	          authorization, and nothing stores it: the statement stays in the KeyRegister, and a reader's release
 //	          labels it again
 //	remove    RevokePresenceKey: KeyRevoke of one of the member's keys, on a confirmation alone, a presence key only
-//	          from a device that registered a live one of its own, the act countersigned
+//	          from a device that registered a live one of its own, the act countersigned; an sshsig key from any
+//	          consented, approval-capable device of the member (daemon_ssh_key.go)
 //	list      PresenceKeys: the member's live presence keys, each with its registering device and position
 //
 // A failed or refused check signs nothing. A key the authenticator made for a registration that then signed nothing
@@ -352,9 +355,10 @@ func (self *Sidecar) registerPresenceKey(
 	return key, err
 }
 
-// §16.6's remove row: on the person's confirmation alone, KeyRevoke of one of the member's live keys, a presence key
-// only from a device that registered a live presence key of its own, the act countersigned by check where the log
-// covers it. provider, nil for none, takes the key off this host's authenticator once the revocation is signed.
+// §16.6's remove row: on the person's confirmation alone, KeyRevoke of one of the member's live keys, the member's SSH
+// key or a presence key, the latter only from a device that registered a live presence key of its own, the act
+// countersigned by check where the log covers it. provider, nil for none, takes the key off this host's
+// authenticator once the revocation is signed.
 func (self *Sidecar) RevokePresenceKey(ctx context.Context, keyId []byte, provider PresenceProvider, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
@@ -363,16 +367,22 @@ func (self *Sidecar) RevokePresenceKey(ctx context.Context, keyId []byte, provid
 	if err != nil {
 		return err
 	}
-	keys, err := self.PresenceKeys(nil)
+	sshKeys, err := self.SshKeys()
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(keys, func(key *SidecarPresenceKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
-		return fmt.Errorf("%w: no live key of member %s has that key_id", ErrSidecarApprovalUnknown, own.MemberId)
-	}
-	ownKeys := authority.LiveKeys(identity.SidecarId)
-	if !slices.ContainsFunc(ownKeys, func(key *bridge.KeyRow) bool { return key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE }) {
-		return fmt.Errorf("%w: a presence key is removed only from a device that registered a live one of its own", ErrSidecarApprovalNotEligible)
+	if !slices.ContainsFunc(sshKeys, func(key *SidecarSshKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
+		keys, err := self.PresenceKeys(nil)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(keys, func(key *SidecarPresenceKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
+			return fmt.Errorf("%w: no live key of member %s has that key_id", ErrSidecarApprovalUnknown, own.MemberId)
+		}
+		ownKeys := authority.LiveKeys(identity.SidecarId)
+		if !slices.ContainsFunc(ownKeys, func(key *bridge.KeyRow) bool { return key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE }) {
+			return fmt.Errorf("%w: a presence key is removed only from a device that registered a live one of its own", ErrSidecarApprovalNotEligible)
+		}
 	}
 	act, err := self.newAct(origin)
 	if err != nil {

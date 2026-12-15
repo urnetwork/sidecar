@@ -40,7 +40,6 @@ package sidecartest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -126,8 +125,10 @@ type BridgeShareNet struct {
 	// the share's GrantActivate's grant_id, which the grant file names
 	GrantId []byte
 
-	shareKey ed25519.PrivateKey
-	row      *sidecar.BridgeShareRow
+	// Y's ShareKey, a double signing key, and its seed, which certs are signed with
+	shareKey  *bridge.SigningKey
+	shareSeed []byte
+	row       *sidecar.BridgeShareRow
 	// the upstream every host of the share reaches, the share net's own, so its ports are known before the target
 	// table is sealed and stay the same across a host's restart
 	upstream *BridgeNetUpstream
@@ -175,9 +176,13 @@ func NewBridgeShareNet(t AdmissionT, net *Net, settings *BridgeShareNetSettings)
 		ShareId:            sidecar.NewId(),
 		readerClientIds:    map[sidecar.Id]connect.Id{},
 	}
-	shareSeed := make([]byte, ed25519.SeedSize)
-	rand.Read(shareSeed)
-	self.shareKey = ed25519.NewKeyFromSeed(shareSeed)
+	self.shareSeed = make([]byte, bridge.SigningKeySeedSize)
+	rand.Read(self.shareSeed)
+	shareKey, err := bridge.NewSigningKey(self.shareSeed)
+	if err != nil {
+		t.Fatalf("the share's key: %v", err)
+	}
+	self.shareKey = shareKey
 	self.HostDevice = self.X.AddDevice("share host")
 	upstream, err := newBridgeNetUpstream(self.X.Settings().ReadByteCount)
 	if err != nil {
@@ -406,7 +411,7 @@ func (self *BridgeShareNet) activate() {
 	decision := &bridge.Signed{
 		Body:      decisionBody,
 		SignerId:  approver.SidecarId.Bytes(),
-		Signature: ed25519.Sign(approver.Key, bridge.SignedBytes(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, decisionBody)),
+		Signature: SigningKeyOf(approver.Key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, decisionBody),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}
 	grantId := sidecar.AclGrantId(requestId, payloadSha256)
@@ -455,7 +460,7 @@ func (self *BridgeShareNet) pin() {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	sharePublicKey := self.shareKey.Public().(ed25519.PublicKey)
+	sharePublicKey := self.shareKey.PublicKey()
 	sealedKey, err := seal.Seal(sidecar.BridgeShareLabelShareKey, self.AcceptingNetworkId, 1, &bridge.BridgeShareKeyBody{SharePublicKey: sharePublicKey}, nil)
 	if err != nil {
 		self.t.Fatal(err)
@@ -472,7 +477,7 @@ func (self *BridgeShareNet) pin() {
 	grantFile, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.BridgeShareGrant{
 		ShareId:            self.ShareId.Bytes(),
 		GrantId:            bytes.Clone(self.GrantId),
-		SharePublicKey:     bytes.Clone(sharePublicKey),
+		ShareKeySha256:     SigningKeyHashOf(sharePublicKey),
 		TargetTableSha256:  sidecar.BridgeShareTableSha256(targetTable),
 		TableKey:           seal.TableKey(),
 		AcceptingNetworkId: self.AcceptingNetworkId.Bytes(),
@@ -537,19 +542,23 @@ func (self *BridgeShareNet) signerSeed(generation uint64) []byte {
 	return seed[:]
 }
 
-// A ShareCert of the share at a generation, certifying that generation's signer until notAfter, signed by key, Y's
-// ShareKey for nil.
-func (self *BridgeShareNet) Cert(generation uint64, notAfter time.Time, key ed25519.PrivateKey) []byte {
+// A ShareCert of the share at a generation, certifying that generation's signer until notAfter, signed by the double
+// signing key of keySeed, Y's ShareKey for nil.
+func (self *BridgeShareNet) Cert(generation uint64, notAfter time.Time, keySeed []byte) []byte {
 	self.t.Helper()
-	if key == nil {
-		key = self.shareKey
+	if keySeed == nil {
+		keySeed = self.shareSeed
+	}
+	signerKey, err := bridge.NewSigningKey(self.signerSeed(generation))
+	if err != nil {
+		self.t.Fatalf("the share's signer: %v", err)
 	}
 	cert, err := bridge.ShareCertSigned(&bridge.ShareCert{
 		ShareId:          self.ShareId.Bytes(),
 		ConfigGeneration: generation,
-		SignerPublicKey:  ed25519.NewKeyFromSeed(self.signerSeed(generation)).Public().(ed25519.PublicKey),
+		SignerPublicKey:  signerKey.PublicKey(),
 		NotAfterMs:       notAfter.UnixMilli(),
-	}, key.Seed(), nil)
+	}, keySeed, nil)
 	if err != nil {
 		self.t.Fatalf("the share's cert: %v", err)
 	}

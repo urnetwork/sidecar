@@ -12,8 +12,9 @@
 //     approvals in the last minute are kept, and a take is refused while MinuteAutoMaxCount of them are within a minute
 //     of now. The day is the UTC date of the device's clock.
 //   - A device here is this Sidecar, one member's device in one network, whose sealed state is its network's.
-//   - Take counts one only where every limit leaves room: the device's state first, then the run's file, so a write
-//     that fails after the device's counts more, never less. One take at a time on a device.
+//   - A published flag takes priority over an exhausted limit. Take checks the flag before updating the device's
+//     counts, then checks again with the run's file under its lock. The device is written first, so a late flag or
+//     failed run write can count more, never less. One take at a time on a device.
 //   - A state that does not read is no limit's room: every take is refused until it reads again.
 //
 // No server counts: the limits are the device's, and none of it leaves the device (§27.8).
@@ -187,6 +188,18 @@ func (self *SafetyLimits) Check(runId Id) (*SafetyLimitCounts, error) {
 	return counts, self.limitOf(counts)
 }
 
+// A published stop takes priority when the counts leave no room. A caller with room still has to check the
+// flag before counting an approval.
+func (self *SafetyLimits) checkAdmission(runId Id) (*SafetyLimitCounts, error) {
+	counts, err := self.Check(runId)
+	if errors.Is(err, ErrSafetyLimit) {
+		if flagged, flagErr := self.Flagged(runId); flagErr == nil && flagged {
+			return counts, errRunAutoFlagged
+		}
+	}
+	return counts, err
+}
+
 // ErrSafetyLimit, saying which, where counts leave no room for one more.
 func (self *SafetyLimits) limitOf(counts *SafetyLimitCounts) error {
 	switch {
@@ -200,12 +213,12 @@ func (self *SafetyLimits) limitOf(counts *SafetyLimitCounts) error {
 	return nil
 }
 
-// Counts one automatic approval of runId where every limit leaves room, fsynced before it answers the counts, this one
-// included; ErrSafetyLimit, counting none, where one does not (see the file comment).
+// Counts one automatic approval of runId if every limit leaves room and the run is not flagged. Counts are
+// durable before a successful answer. ErrSafetyLimit where a limit leaves no room.
 func (self *SafetyLimits) Take(ctx context.Context, runId Id) (*SafetyLimitCounts, error) {
 	self.takeLock.Lock()
 	defer self.takeLock.Unlock()
-	counts, err := self.Check(runId)
+	counts, err := self.checkAdmission(runId)
 	if err != nil {
 		return counts, err
 	}
@@ -222,6 +235,11 @@ func (self *SafetyLimits) Take(ctx context.Context, runId Id) (*SafetyLimitCount
 	key := runId.String()
 	testHookBarrier("safety.limits.take.before", key)
 	defer testHookBarrier("safety.limits.take.after", key)
+	if flagged, err := runs.AutoFlagged(runId); err != nil {
+		return nil, err
+	} else if flagged {
+		return counts, errRunAutoFlagged
+	}
 	taken := &safetyLimitsState{Day: day, DayCount: dayCount + 1, MinuteMillis: append(minute, now.UnixMilli())}
 	if err := self.writeState(taken); err != nil {
 		return nil, err

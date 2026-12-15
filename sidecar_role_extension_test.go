@@ -8,6 +8,10 @@ package sidecar
 import (
 	"errors"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A network id on an open host cannot start the sidecar or unlock a browser admission.
@@ -53,6 +57,22 @@ func TestForwardingLegRefusesRecordAndPeerStreamStores(t *testing.T) {
 	}
 	if err := (&SidecarRecord{}).PrepareDirectWrites(t.Context()); !errors.Is(err, ErrRecordStreamsUnavailable) {
 		t.Errorf("preparing direct writes returned %v", err)
+	}
+	runId := Id{1}
+	args := &RecordExportArgs{RunId: &runId, Bodies: true, Format: RecordExportFormatPi, Confirmed: true}
+	if exported, err := (&RecordExport{}).Export(t.Context(), args); exported != nil || !errors.Is(err, ErrRecordExportArgs) {
+		t.Errorf("exporting a Pi session returned %v, %v", exported, err)
+	}
+	body, err := proto.Marshal(&protocol.SessionEntryBody{Item: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &RecordReadEntry{
+		Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindSessionEntry)}},
+		Body:   body,
+	}
+	if fields, err := recordExportSessionLine(nil, nil, entry, &Redactor{}); fields != nil || !errors.Is(err, ErrRecordExportArgs) {
+		t.Errorf("exporting a session body returned %v, %v", fields, err)
 	}
 	if id, err := reserveStoredStreamIds(nil); id != 0 || !errors.Is(err, errSubprotocolClosed) {
 		t.Errorf("reserving a peer stream id returned %d, %v", id, err)

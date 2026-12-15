@@ -38,17 +38,18 @@ var (
 
 // One open run as the registry keeps it.
 type harnessOpenRun struct {
-	AgentId      Id             `json:"agent_id"`
-	StatusCardId Id             `json:"status_card_id,omitzero"`
-	RunId        Id             `json:"run_id"`
-	Name         string         `json:"name"`
-	Model        string         `json:"model"`
-	Profile      HarnessProfile `json:"profile"`
-	Tools        []string       `json:"tools,omitempty"`
-	Budget       *HarnessBudget `json:"budget,omitempty"`
-	MaxTurnCount int            `json:"max_turn_count,omitempty"`
-	Parent       *Id            `json:"parent,omitempty"`
-	Depth        int            `json:"depth,omitempty"`
+	AgentId        Id             `json:"agent_id"`
+	BillingAgentId *Id            `json:"billing_agent_id,omitempty"`
+	StatusCardId   Id             `json:"status_card_id,omitzero"`
+	RunId          Id             `json:"run_id"`
+	Name           string         `json:"name"`
+	Model          string         `json:"model"`
+	Profile        HarnessProfile `json:"profile"`
+	Tools          []string       `json:"tools,omitempty"`
+	Budget         *HarnessBudget `json:"budget,omitempty"`
+	MaxTurnCount   int            `json:"max_turn_count,omitempty"`
+	Parent         *Id            `json:"parent,omitempty"`
+	Depth          int            `json:"depth,omitempty"`
 	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
 	// version a reopened run's next prompt writes where none stands yet (program_session.go).
 	Program       *Id  `json:"program,omitempty"`
@@ -260,7 +261,8 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	}
 	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
-		Depth: agent.depth, Program: harnessProgramCopy(agent.spec.Program), PromptProgram: agent.promptProgram != nil}
+		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
+		PromptProgram: agent.promptProgram != nil}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
@@ -449,7 +451,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		toolSet = toolSet.union(harnessDeclaredToolSet(self.tools, profile, path))
 	}
 	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
-		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit})
+		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId})
 	if err != nil {
 		return nil, err
 	}

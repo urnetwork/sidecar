@@ -225,7 +225,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode) {
 	decision, err := record.Approvals().Decision(ctx, approvalId)
 	if err != nil || decision == nil || !decision.Binds(request) || !proto.Equal(decision.Decision.GetAuthPin(), auth.Pin()) ||
 		!bytes.Equal(decision.Signed.GetSignerId(), phone.sidecarId[:]) ||
-		decision.Verify(bridge.SignedKeyAlgEd25519, auth.IdentityKey(phone.sidecarId)) != nil {
+		decision.Verify(bridge.SignedKeyAlgSigning, auth.IdentityKey(phone.sidecarId)) != nil {
 		t.Fatalf("the signed decision did not bind the displayed request at the current pin: %v", err)
 	}
 	if err := gate.Inbox().Poll(ctx); err != nil {
