@@ -2,8 +2,9 @@
 
 // What every calendar link form implements (DESIGN-COMPUTE §23.7; D-MAILCAL-5; MAILCAL-M13-03): CalendarClient, over
 // one link opened for one call (CalendarLinkOpened) and its transport (CalendarHttp). The caldav and ics forms are this
-// task's (calendar_caldav.go, calendar_ics.go); google and microsoft are MAILCAL-M13-12's, on connections (§25.13), and
-// until they land a link of either form answers unreachable, so no call reaches their providers unbuilt.
+// task's (calendar_caldav.go, calendar_ics.go); google and microsoft are MAILCAL-M13-12's (calendar_google.go,
+// calendar_graph.go), on connections (§25.13), opened through their connection (calendar_oauth_link.go) and never
+// through NewCalendarClient, which answers them unreachable.
 //
 //	Calendar  the calendar the link names, as its provider reports it now: its name, zone and whether the person may
 //	          write it (CalDAV's current-user-privilege-set, RFC 3744)
@@ -127,8 +128,8 @@ type CalendarClient interface {
 	Delete(ctx context.Context, event *CalendarEvent, expected string, options *CalendarWriteOptions) error
 }
 
-// The client of opened's form over its transport: caldav's and ics's; google and microsoft answer unreachable until
-// MAILCAL-M13-12 builds them.
+// The client of opened's form over its transport: caldav's and ics's; google and microsoft, which a connection carries
+// (CalendarTransport.openOauth), answer unreachable here.
 func NewCalendarClient(http *CalendarHttp, opened *CalendarLinkOpened) (CalendarClient, error) {
 	if http == nil || opened == nil || opened.Link == nil {
 		return nil, calendarRefusal(CalendarCodeNoLink, nil)

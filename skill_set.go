@@ -12,6 +12,12 @@ var skillGitText string
 
 const SkillGitName = "sidecar-git"
 
+//go:embed skill/sidecar-programs/SKILL.md
+var skillProgramsText string
+
+// The programs' area (DESIGN-COMPUTE §29): its directory and the exact name a reader takes.
+const SkillProgramsName = "sidecar-programs"
+
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
@@ -27,6 +33,11 @@ type SidecarSkill struct {
 var sidecarSkills = []SidecarSkill{
 	{Name: SkillName, WhenToRead: "for agent identity, summaries, and threads", source: skillTextSource},
 	{Name: SkillGitName, WhenToRead: "for repository discovery, Git access, and file-mode storage", source: skillGitText},
+	{
+		Name:       SkillProgramsName,
+		WhenToRead: "for saved program Favorites and the person's schedule approvals",
+		source:     skillProgramsText,
+	},
 	{
 		Name:       SupportSkillName,
 		WhenToRead: "to report a problem to URnetwork support or read its replies",
