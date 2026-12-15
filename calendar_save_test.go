@@ -164,7 +164,8 @@ func TestCalendarLinkCheckFailureNotSaved(t *testing.T) {
 	if _, err := saves.Save(context.Background(), &sidecar.CalendarLinkCheckArgs{Label: "personal"}, false); !errors.Is(err, sidecar.ErrCalendarLinkUnconfirmed) {
 		t.Errorf("unconfirmed: %v", err)
 	}
-	if _, err := saves.Check(context.Background(), &sidecar.CalendarLinkCheckArgs{Label: "work", Form: sidecar.CalendarLinkFormGoogle}); !errors.Is(err, sidecar.ErrCalendarLinkFormUnbuilt) {
+	// a transport with no connections to take a google link through answers unreachable, sending nothing
+	if _, err := saves.Check(context.Background(), &sidecar.CalendarLinkCheckArgs{Label: "work", Form: sidecar.CalendarLinkFormGoogle}); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeUnreachable {
 		t.Errorf("google: %v", err)
 	}
 	picked, err := saves.Save(context.Background(), &sidecar.CalendarLinkCheckArgs{Label: "personal", Form: sidecar.CalendarLinkFormCaldav,

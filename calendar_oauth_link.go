@@ -18,9 +18,14 @@
 //	device   a connection not usable on this device answers what its tools answer: connect_on_device (the run's
 //	         connect request, which asks the person, is the tools' to raise and is not wired here yet)
 //
-// Not built yet (MAILCAL-M13-12's other parts): saving an OAuth link (ur calendar link set --google|--microsoft, the
-// sdk's Connect), the limited_use mark a Google calendar's read gives its run, and the recovery rows of §23.9 for
-// Google and Graph. Safe for concurrent use: each call opens its own.
+//	save     a link's check (calendar_save.go) finds the connection a link names (Find: the member's active
+//	         connection of the service carrying the calendar feature, by its label or the only one) and lists the
+//	         account's calendars through it, for the person to pick from; the link keeps the connection's repo id and
+//	         the calendar's id, name and zone, and for google the account, never a token
+//
+// Not built yet (MAILCAL-M13-12's other parts): making a connection from a link's save (the sdk's Connect, CONN's
+// flow), the limited_use mark a Google calendar's read gives its run, and the recovery rows of §23.9 for Google and
+// Graph. Safe for concurrent use: each call opens its own.
 
 package sidecar
 
@@ -47,7 +52,21 @@ type CalendarOauthConnections interface {
 	// One call of link's connection: a doer through its exit with its token, and the API host its definition names.
 	// Refused where the connection cannot be used here; the answer's Close ends it.
 	Open(ctx context.Context, link *CalendarLink) (*CalendarOauthCall, error)
+	// The member's active connection of form's service carrying the calendar feature that label names, or with label
+	// empty the only one: ErrCalendarLinkNoConnection where none, or more than one, does.
+	Find(ctx context.Context, form CalendarLinkForm, label string) (*CalendarOauthConnection, error)
 }
+
+// A connection a link may name.
+type CalendarOauthConnection struct {
+	RepoId Id
+	Label  string
+	// The account's name, an email or a user principal name.
+	Account string
+}
+
+// No connection, or more than one, that a link of the form could name (see Find).
+var ErrCalendarLinkNoConnection = errors.New("calendar: no single connection of that service carries the calendar feature: connect it, or name it with --connection")
 
 // One open call of a connection.
 type CalendarOauthCall struct {
@@ -83,6 +102,42 @@ func calendarOauthRefusal(err error) error {
 	return err
 }
 
+// Whether connection carries the calendar feature, on.
+func calendarConnectionCarries(connection *Connection) bool {
+	return connection != nil && slices.ContainsFunc(connection.Features, func(feature *ConnectionFeature) bool {
+		return feature != nil && feature.Name == calendarConnectionFeature && feature.On
+	})
+}
+
+// See CalendarOauthConnections.
+func (self *calendarClientConnections) Find(ctx context.Context, form CalendarLinkForm, label string) (*CalendarOauthConnection, error) {
+	store, err := self.store()
+	if err != nil {
+		return nil, calendarRefusal(CalendarCodeUnreachable, err)
+	}
+	entries, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	found := []*CalendarOauthConnection{}
+	for _, entry := range entries {
+		connection := entry.Connection
+		if connection == nil || connection.State != ConnectionStateActive || connection.Service == nil ||
+			connection.Service.Id != string(form) || !calendarConnectionCarries(connection) || (label != "" && connection.Label != label) {
+			continue
+		}
+		candidate := &CalendarOauthConnection{RepoId: entry.RepoId, Label: connection.Label}
+		if connection.Account != nil {
+			candidate.Account = connection.Account.Name
+		}
+		found = append(found, candidate)
+	}
+	if len(found) != 1 {
+		return nil, ErrCalendarLinkNoConnection
+	}
+	return found[0], nil
+}
+
 // See CalendarOauthConnections.
 func (self *calendarClientConnections) Open(ctx context.Context, link *CalendarLink) (*CalendarOauthCall, error) {
 	if link == nil || !link.Form.Oauth() || link.Connection == nil {
@@ -100,10 +155,7 @@ func (self *calendarClientConnections) Open(ctx context.Context, link *CalendarL
 	if err != nil {
 		return nil, calendarOauthRefusal(err)
 	}
-	carries := access.Connection != nil && slices.ContainsFunc(access.Connection.Features, func(feature *ConnectionFeature) bool {
-		return feature != nil && feature.Name == calendarConnectionFeature && feature.On
-	})
-	if !carries || access.Definition == nil || access.Definition.Id != string(link.Form) || access.Definition.ApiHosts == nil ||
+	if !calendarConnectionCarries(access.Connection) || access.Definition == nil || access.Definition.Id != string(link.Form) || access.Definition.ApiHosts == nil ||
 		access.Definition.ApiHosts.Default == "" {
 		access.Clear()
 		return nil, calendarRefusal(CalendarCodeLinkRejected, errCalendarOauthFeature)
@@ -206,4 +258,42 @@ func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLi
 		return nil, nil, err
 	}
 	return client, call.Close, nil
+}
+
+// The calendars of the account a connection names, listed through it for a link's save; refused as an open is.
+func (self *CalendarTransport) oauthCalendars(ctx context.Context, form CalendarLinkForm, connection *CalendarOauthConnection) ([]*CalendarOauthCalendar, string, error) {
+	if self.connections == nil {
+		return nil, "", calendarRefusal(CalendarCodeUnreachable, errCalendarFormUnbuilt)
+	}
+	connections, err := self.connections()
+	if err != nil {
+		return nil, "", calendarRefusal(CalendarCodeUnreachable, err)
+	}
+	repoId := connection.RepoId
+	// a link as the save would make it, its calendar not chosen yet: the opening reads the connection and its host
+	probe := &CalendarLink{Form: form, Connection: &repoId, Calendar: &CalendarLinkCalendar{Id: "-", Account: connection.Account}}
+	call, err := connections.Open(ctx, probe)
+	if err != nil {
+		return nil, "", err
+	}
+	defer call.Close()
+	switch form {
+	case CalendarLinkFormGoogle:
+		client, err := NewCalendarGoogleClient(&CalendarGoogleClientArgs{Base: "https://" + call.Host + calendarGoogleApiPath, Doer: call.Doer,
+			Link: probe, Settings: self.settings, Clock: self.clock})
+		if err != nil {
+			return nil, "", err
+		}
+		calendars, err := client.Calendars(ctx)
+		return calendars, call.Host, err
+	case CalendarLinkFormMicrosoft:
+		client, err := NewCalendarGraphClient(&CalendarGraphClientArgs{Base: "https://" + call.Host + calendarGraphApiPath, Doer: call.Doer,
+			Link: probe, Settings: self.settings})
+		if err != nil {
+			return nil, "", err
+		}
+		calendars, err := client.Calendars(ctx)
+		return calendars, call.Host, err
+	}
+	return nil, "", calendarRefusal(CalendarCodeNoLink, nil)
 }

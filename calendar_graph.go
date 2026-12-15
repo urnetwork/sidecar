@@ -259,6 +259,29 @@ func (self *CalendarGraphClient) Calendar(ctx context.Context) (*CalendarInfo, e
 	return &CalendarInfo{Name: calendar.Name, Writable: calendar.CanEdit, Events: true}, nil
 }
 
+// The account's calendars (GET me/calendars), for a link's save to pick from: at most ReadEventMaxCount of them.
+func (self *CalendarGraphClient) Calendars(ctx context.Context) ([]*CalendarOauthCalendar, error) {
+	page := &struct {
+		Value []*struct {
+			Id                string `json:"id"`
+			Name              string `json:"name"`
+			CanEdit           bool   `json:"canEdit"`
+			IsDefaultCalendar bool   `json:"isDefaultCalendar"`
+		} `json:"value"`
+	}{}
+	if err := self.exchange(ctx, http.MethodGet, self.base.JoinPath("me", "calendars"), nil, page); err != nil {
+		return nil, err
+	}
+	calendars := []*CalendarOauthCalendar{}
+	for _, item := range page.Value {
+		if item == nil || item.Id == "" || max(0, self.settings.ReadEventMaxCount) <= len(calendars) {
+			continue
+		}
+		calendars = append(calendars, &CalendarOauthCalendar{Id: item.Id, Name: item.Name, Writable: item.CanEdit, Default: item.IsDefaultCalendar})
+	}
+	return calendars, nil
+}
+
 // See CalendarClient: unreported (see the file header).
 func (self *CalendarGraphClient) Audience(ctx context.Context) (*CalendarAudience, error) {
 	return &CalendarAudience{Reported: false}, nil

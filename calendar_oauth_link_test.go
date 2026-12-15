@@ -11,6 +11,7 @@ package sidecar_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ import (
 
 // The service world, its work connection's repo id, and a Graph client of a microsoft link on it, opened as a call
 // opens one: through the desktop's connections.
-func testCalendarOauthWorld(t *testing.T) (*testServiceCalls, sidecar.Id, func(link *sidecar.CalendarLink) (sidecar.CalendarClient, func(), error)) {
+func testCalendarOauthWorld(t *testing.T) (*testServiceCalls, sidecar.Id, sidecar.CalendarOauthConnections, func(link *sidecar.CalendarLink) (sidecar.CalendarClient, func(), error)) {
 	t.Helper()
 	calls := newTestServiceCalls(t, nil)
 	entries, err := calls.desktop.Store.List(testConnectContext(t))
@@ -52,7 +53,7 @@ func testCalendarOauthWorld(t *testing.T) (*testServiceCalls, sidecar.Id, func(l
 		}
 		return client, call.Close, nil
 	}
-	return calls, repoId, open
+	return calls, repoId, connections, open
 }
 
 // The work connection's microsoft link to the calendar with id calendarId.
@@ -64,7 +65,7 @@ func testCalendarOauthLink(repoId sidecar.Id) *sidecar.CalendarLink {
 // A link's call reaches the definition's API host through the connection's session, with the connection's token and
 // Graph's immutable ids; the calendar's own egress has no part in it.
 func TestCalendarOauthUsesConnectionExit(t *testing.T) {
-	calls, repoId, open := testCalendarOauthWorld(t)
+	calls, repoId, _, open := testCalendarOauthWorld(t)
 	calls.api.answer(http.StatusOK, "application/json", `{"name":"Work calendar","canEdit":true}`)
 	client, closeCall, err := open(testCalendarOauthLink(repoId))
 	if err != nil {
@@ -90,7 +91,7 @@ func TestCalendarOauthUsesConnectionExit(t *testing.T) {
 // connection, and the call answers link_rejected; a later open answers it at once. A 401 to a token minted for the call
 // itself rejects at once.
 func TestCalendarOauthLinkRejected(t *testing.T) {
-	calls, repoId, open := testCalendarOauthWorld(t)
+	calls, repoId, _, open := testCalendarOauthWorld(t)
 	calendar := func() error {
 		t.Helper()
 		client, closeCall, err := open(testCalendarOauthLink(repoId))
@@ -129,7 +130,7 @@ func TestCalendarOauthLinkRejected(t *testing.T) {
 
 // A link whose form is not its connection's provider answers link_rejected with nothing sent.
 func TestCalendarOauthLinkNeedsItsProvider(t *testing.T) {
-	calls, repoId, open := testCalendarOauthWorld(t)
+	calls, repoId, _, open := testCalendarOauthWorld(t)
 	link := testCalendarOauthLink(repoId)
 	link.Form = sidecar.CalendarLinkFormGoogle
 	link.Calendar.Account = "person@calendar.example"
@@ -138,5 +139,56 @@ func TestCalendarOauthLinkNeedsItsProvider(t *testing.T) {
 	}
 	if taken := calls.api.taken(); len(taken) != 0 {
 		t.Fatalf("a refused link sent %d requests", len(taken))
+	}
+}
+
+// A microsoft link's save (§25.13): the member's connection carrying the calendar feature found, the account's calendars
+// listed through it, a save naming none waiting on the person, and the one picked saved with the connection's repo id
+// and the calendar's id and no secret; a connection label that names none answers no_connection, and a secret is
+// refused, both before anything is sent.
+func TestCalendarOauthLinkSave(t *testing.T) {
+	calls, repoId, connections, _ := testCalendarOauthWorld(t)
+	calls.api.answer(http.StatusOK, "application/json", `{"value":[`+
+		`{"id":"calendar-one","name":"Calendar","canEdit":true,"isDefaultCalendar":true},{"id":"calendar-two","name":"Birthdays","canEdit":false}]}`)
+	policy := func() (*sidecar.ComputeRoutePolicy, error) { return &sidecar.ComputeRoutePolicy{Enabled: true}, nil }
+	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
+		Egress: func() (*sidecar.ServiceEgress, error) {
+			return nil, errors.New("the calendar's own egress is not used")
+		},
+		Policy:      policy,
+		Connections: func() (sidecar.CalendarOauthConnections, error) { return connections, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saver := &testCalendarSaver{}
+	saves := sidecar.NewCalendarLinkSaves(saver, transport, nil)
+	ctx := testConnectContext(t)
+	result, err := saves.Save(ctx, &sidecar.CalendarLinkCheckArgs{Label: "outlook", Form: sidecar.CalendarLinkFormMicrosoft}, true)
+	if !errors.Is(err, sidecar.ErrCalendarLinkCheckIncomplete) || result == nil || len(result.Check.Calendars) != 2 ||
+		result.Check.Connection != "work" || result.Check.Calendars[0].Id != "calendar-one" || len(saver.saves) != 0 {
+		t.Fatalf("a save naming no calendar: %+v %v", result, err)
+	}
+	result, err = saves.Save(ctx, &sidecar.CalendarLinkCheckArgs{Label: "outlook", Form: sidecar.CalendarLinkFormMicrosoft,
+		Calendar: "calendar-one"}, true)
+	if err != nil || len(saver.saves) != 1 {
+		t.Fatalf("the save: %+v %v", result, err)
+	}
+	saved := saver.saves[0]
+	if saved.Connection == nil || *saved.Connection != repoId || saved.Calendar == nil || saved.Calendar.Id != "calendar-one" ||
+		saved.Calendar.Name != "Calendar" || !saved.Writable || len(saved.Secret) != 0 || saved.Form != sidecar.CalendarLinkFormMicrosoft {
+		t.Fatalf("what was saved: %+v", saved)
+	}
+	taken := len(calls.api.taken())
+	if _, err := saves.Check(ctx, &sidecar.CalendarLinkCheckArgs{Label: "outlook", Form: sidecar.CalendarLinkFormMicrosoft,
+		Connection: "nobody"}); !errors.Is(err, sidecar.ErrCalendarLinkNoConnection) || sidecar.CalendarLinkRefusalCode(err) != sidecar.DaemonCalendarCodeNoConnection {
+		t.Fatalf("an unknown connection: %v", err)
+	}
+	if _, err := saves.Check(ctx, &sidecar.CalendarLinkCheckArgs{Label: "outlook", Form: sidecar.CalendarLinkFormMicrosoft,
+		Secret: []byte("a-secret-canary")}); !errors.Is(err, sidecar.ErrCalendarLinkInvalid) {
+		t.Fatalf("a secret on an OAuth link: %v", err)
+	}
+	if len(calls.api.taken()) != taken {
+		t.Fatal("a refused check sent a request")
 	}
 }

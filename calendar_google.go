@@ -163,8 +163,21 @@ type calendarGoogleCalendars struct {
 		Summary    string `json:"summary"`
 		TimeZone   string `json:"timeZone"`
 		AccessRole string `json:"accessRole"`
+		Primary    bool   `json:"primary"`
 	} `json:"items"`
 	NextPageToken string `json:"nextPageToken"`
+}
+
+// One calendar an OAuth form's account holds, as a link's save shows it.
+type CalendarOauthCalendar struct {
+	// The provider's calendar id.
+	Id   string
+	Name string
+	// Its IANA zone; empty where it names none Go reads.
+	TimeZone string
+	Writable bool
+	// The account's primary (Google) or default (Graph) calendar.
+	Default bool
 }
 
 // Google's error body, its first error's reason and domain.
@@ -309,6 +322,34 @@ func (self *CalendarGoogleClient) Calendar(ctx context.Context) (*CalendarInfo, 
 		query.Set("pageToken", page.NextPageToken)
 	}
 	return nil, calendarRefusal(CalendarCodeNotFound, nil)
+}
+
+// The account's calendars (calendarList.list, calendar.calendarlist.readonly), for a link's save to pick from: at most
+// ReadEventMaxCount of them.
+func (self *CalendarGoogleClient) Calendars(ctx context.Context) ([]*CalendarOauthCalendar, error) {
+	query := url.Values{"maxResults": {strconv.Itoa(max(1, self.settings.OauthListPageCount))}}
+	calendars := []*CalendarOauthCalendar{}
+	for {
+		page := &calendarGoogleCalendars{}
+		if err := self.exchange(ctx, http.MethodGet, "users/me/calendarList", query, nil, "", page); err != nil {
+			return nil, err
+		}
+		for _, item := range page.Items {
+			if item == nil || item.Id == "" || max(0, self.settings.ReadEventMaxCount) <= len(calendars) {
+				continue
+			}
+			calendar := &CalendarOauthCalendar{Id: item.Id, Name: item.Summary, Default: item.Primary,
+				Writable: item.AccessRole == "owner" || item.AccessRole == "writer"}
+			if _, err := time.LoadLocation(item.TimeZone); err == nil && item.TimeZone != "" {
+				calendar.TimeZone = item.TimeZone
+			}
+			calendars = append(calendars, calendar)
+		}
+		if page.NextPageToken == "" || max(0, self.settings.ReadEventMaxCount) <= len(calendars) {
+			return calendars, nil
+		}
+		query.Set("pageToken", page.NextPageToken)
+	}
 }
 
 // See CalendarClient: unreported (see the file header).

@@ -128,8 +128,11 @@ func TestUrCalendarLinkSetRefusals(t *testing.T) {
 		t.Fatalf("calls with no terminal: %v", calls)
 	}
 	if code := cli.main(context.Background(), []string{"ur", "calendar", "link", "set", "work", "--google"}); code != urExitFailed ||
-		!strings.Contains(output.stderr.String(), "not built") {
-		t.Errorf("--google: exit %d: %s", code, output.stderr.String())
+		!strings.Contains(output.stderr.String(), "terminal") {
+		t.Errorf("--google with no terminal: exit %d: %s", code, output.stderr.String())
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		t.Fatalf("calls of --google with no terminal: %v", calls)
 	}
 
 	harnessed := newTestUrCalendarStand()
