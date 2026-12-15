@@ -291,7 +291,8 @@ type HarnessPiSection struct {
 }
 
 // Pi's versioned system message: content empty, the prompt in named sections, and the tools it adds. The Harness's
-// first one sets the sections and tools that fit; a later one patches by name.
+// first one carries every section and the tools HarnessSettings.SystemToolByteCount lets it, and the system messages
+// right after it the rest; a later one patches by name.
 func NewHarnessPiSystemMessage(sections []*HarnessPiSection, tools []*HarnessPiTool, timestampMs int64) *HarnessPiMessage {
 	message := &HarnessPiMessage{}
 	message.object.set("role", HarnessPiRoleSystem)
@@ -308,6 +309,33 @@ func NewHarnessPiSystemMessage(sections []*HarnessPiSection, tools []*HarnessPiT
 	message.object.set("toolsAdded", tools)
 	message.object.set("timestamp", timestampMs)
 	return message
+}
+
+// tools in order, in runs whose declarations take at most byteCount bytes of JSON together, a declaration past it in a
+// run of its own: what each of a chain of system messages adds (HarnessSettings.SystemToolByteCount). One run of them
+// all where byteCount is not positive, which is one empty run for none.
+func harnessPiToolRuns(tools []*HarnessPiTool, byteCount int) [][]*HarnessPiTool {
+	if byteCount <= 0 || len(tools) == 0 {
+		return [][]*HarnessPiTool{tools}
+	}
+	runs := [][]*HarnessPiTool{}
+	var run []*HarnessPiTool
+	runByteCount := 0
+	for _, tool := range tools {
+		encoded, err := json.Marshal(tool)
+		toolByteCount := len(encoded)
+		if err != nil {
+			// a declaration that does not encode is held alone, where it fails by itself
+			toolByteCount = byteCount + 1
+		}
+		if 0 < len(run) && byteCount < runByteCount+toolByteCount {
+			runs = append(runs, run)
+			run, runByteCount = nil, 0
+		}
+		run = append(run, tool)
+		runByteCount += toolByteCount
+	}
+	return append(runs, run)
 }
 
 // A custom message (Pi's extension-injected context), which the model reads as user text.

@@ -259,9 +259,10 @@ type InferModelEgressChange struct {
 	Choice   ModelEgress `json:"choice"`
 }
 
-// Checks the same provider and choice syntax as the stored models key.
+// Checks the same provider and choice syntax as the stored models key. The key's writer holds the change to its
+// settings' bounds too (checkHarnessModelsKey), which a caller with no settings, ur's own check before it asks, cannot.
 func (self *InferModelEgressChange) Check() error {
-	return checkModelEgressEntry(self.Provider, self.Choice)
+	return checkModelEgressSyntax(self.Provider, self.Choice)
 }
 
 // A change to the person's models key (§16.4), ur models set's and an app's Models().SetSettings: each set field

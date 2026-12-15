@@ -56,6 +56,12 @@ type HarnessSettings struct {
 	ToolBudgetFraction float64
 	// The small set §7.4 names, each taken where a tool of the name is registered for the agent's profile.
 	SmallToolNames []string
+	// The most bytes of tool declarations one system message carries, each declaration counted as its JSON: 8 KiB,
+	// half the session record's item (RecordBodySettings.SessionItemByteCount), so a message journals within it
+	// beside its sections. A run's start or a mode change that declares more journals the rest in system messages that
+	// follow it, each adding the next declarations within this; a declaration past it goes alone. Non-positive puts
+	// every declaration in one message.
+	SystemToolByteCount int
 	// Bytes counted as one token where the Harness estimates a text's tokens itself (a schema, the skill, a message
 	// before a provider has counted it): 4, Pi's chars/4 estimate. Below 1 counts each byte a token.
 	TokenEstimateByteCount int
@@ -189,6 +195,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan,
 		},
+		SystemToolByteCount:    8 * 1024,
 		TokenEstimateByteCount: 4,
 		ToolCallSlowAfter:      10 * time.Second,
 		Work:                   DefaultAgentWorkSettings(),

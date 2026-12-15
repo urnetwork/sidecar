@@ -1254,7 +1254,13 @@ func (self *agentsTurnHook) TurnStart(agent HarnessAgent) {
 func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	writers := agentsTurnWriters(agent)
 	clock := self.summaryClock(agent, writers)
-	outcome := clock.TurnEnd(agentsTurnHookNow(writers))
+	outcome := AgentSummaryOutcome{}
+	if native, ok := agent.(*harnessAgent); ok && native.leanMode() {
+		// a lean agent is never reminded: the Harness writes the summary itself once it is due (Q-HARN-33)
+		outcome = clock.TurnEndUnreminded(agentsTurnHookNow(writers))
+	} else {
+		outcome = clock.TurnEnd(agentsTurnHookNow(writers))
+	}
 	var summary *AgentSummary
 	switch {
 	case outcome.Mechanical:
