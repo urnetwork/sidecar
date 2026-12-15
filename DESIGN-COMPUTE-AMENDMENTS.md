@@ -43,6 +43,11 @@ it, and this answer stays here as the record of what stood before.
 - **QD-1379's ticket path.** The reading noted that §5.4 serves the policy at `https://ur.io/compute/policy/v1/<version>.json`
   and the tickets at `ur.io/compute/policy/<version>/tickets/<day>.bin`, without the `v1` segment; the fold leaves both
   as written.
+- **The later capture.** Track compute-amendment-capture (sidecar e5416c22, never landed) filed later owner decisions
+  in this file: QD-1485 (2026-11-30), which no design document carried, and which the fold places in §28.16 and
+  Appendix J; and QD-1636 to QD-1638, QD-1658, QD-1671, QD-1696 and QD-1697 (2026-12-02 and after), which
+  DESIGN-SECOND-PASS.md's entries 25 and 27 carry for the second pass. The fold takes QD-1485 alone, and the branch is
+  not merged.
 - **The sdk's surface table.** sdk's `sdkComputeMethodDiffers` recorded QD-1442's difference until §15.3's line was
   written; the fold writes the line, and the sdk's table follows it in the same track.
 
@@ -251,3 +256,4 @@ it, and this answer stays here as the record of what stood before.
 | QD-1478 | the build's | §22.4 |
 | QD-1479 | the owner's own | the owner statements (after the table), §4.10, §10.1 and §10.10; named in §4.2, §4.4, §4.7, §4.9, §9.1 and §19.2 |
 | QD-1491 | the planner's, on QD-1479 | §14.4 |
+| QD-1485 | the owner's own, filed by no earlier fold | §28.16; five rows of Appendix J |
