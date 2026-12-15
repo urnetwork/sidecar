@@ -184,3 +184,70 @@ func TestUrModelsSettingsPrintsEgress(t *testing.T) {
 		t.Fatalf("egress settings: %q", lines)
 	}
 }
+
+// ur models settings lists, after the key, where this device's calls may leave from, what the company would see and
+// why a refused choice is refused here; says why where the daemon cannot answer, and still exits well; and --json prints
+// the key alone, asking nothing more.
+func TestUrModelsSettingsPrintsEgressChoices(t *testing.T) {
+	stand := &testUrModelsStand{replies: map[string][]any{
+		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{
+			SignInMail: "withhold", Egress: map[string]sidecar.ModelEgress{"default": sidecar.ModelEgressAuto},
+		}},
+		sidecar.DaemonMethodModelsEgresses: {
+			&sidecar.DaemonModelsEgressesReply{Choices: []sidecar.ModelEgressChoice{
+				{Egress: sidecar.ModelEgressDevice, AddressKind: sidecar.ModelEgressAddressDevice},
+				{Egress: sidecar.ModelEgressAuto, AddressKind: sidecar.ModelEgressAddressNetworkExit,
+					RefusedBy: sidecar.ModelEgressRefusedEgressMode, Refusal: "the network's egress mode does not allow automatic exits"},
+			}},
+			errors.New("the network's compute policy has not been read on this device yet"),
+		},
+	}}
+	cli, output, _ := testUrModelsCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "models", "settings", "--network=lab"}); code != urExitOk {
+		t.Fatalf("ur models settings: %d %s", code, output.stderr)
+	}
+	shown := output.stdout.String()
+	key := strings.Index(shown, "egress default: auto\n")
+	device := strings.Index(shown, "egress choice device: the company sees this device's own address\n")
+	auto := strings.Index(shown, "egress choice auto: the company sees an exit's address, the network choosing it; "+
+		"refused here: the network's egress mode does not allow automatic exits\n")
+	if key < 0 || device < key || auto < device {
+		t.Fatalf("the settings and their choices: %q", shown)
+	}
+	calls, confirmed, params := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodModelsSettings, sidecar.DaemonMethodModelsEgresses}) || confirmed[1] ||
+		string(params[1]) != `{"network":"lab"}` {
+		t.Fatalf("the calls %v %v %s", calls, confirmed, params)
+	}
+
+	cli, output, _ = testUrModelsCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "models", "settings"}); code != urExitOk {
+		t.Fatalf("ur models settings with no choices known: %d %s", code, output.stderr)
+	}
+	if shown := output.stdout.String(); !strings.Contains(shown, "egress default: auto\n") ||
+		!strings.Contains(shown, "egress choices: not known here: ") || !strings.Contains(shown, "compute policy has not been read") {
+		t.Fatalf("the settings without their choices: %q", shown)
+	}
+
+	count := len(func() []string { calls, _, _ := stand.recorded(); return calls }())
+	cli, output, _ = testUrModelsCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "models", "settings", "--json"}); code != urExitOk {
+		t.Fatalf("ur models settings --json: %d %s", code, output.stderr)
+	}
+	if shown := output.stdout.String(); strings.Contains(shown, "choice") || !strings.Contains(shown, `"egress":{"default":"auto"}`) {
+		t.Fatalf("the settings' json: %q", shown)
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls[count:], []string{sidecar.DaemonMethodModelsSettings}) {
+		t.Fatalf("--json asked %v", calls[count:])
+	}
+}
+
+// A choice's line passes its words through the terminal's sanitizer and names an unknown kind of address as it came.
+func TestUrModelsEgressChoiceLinesSanitize(t *testing.T) {
+	lines := urModelsEgressChoiceLines([]sidecar.ModelEgressChoice{
+		{Egress: "exit:lab\x1b[2J", AddressKind: "exit", RefusedBy: sidecar.ModelEgressRefusedPolicy, Refusal: "not\nhere"},
+	})
+	if len(lines) != 1 || strings.ContainsAny(lines[0], "\x1b\n") || !strings.Contains(lines[0], "the company sees exit;") {
+		t.Fatalf("the sanitized line: %q", lines)
+	}
+}

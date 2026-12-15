@@ -331,8 +331,9 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		defer parent.stateLock.Unlock()
 		return parent.leafNodeId
 	}()
+	// the child takes its parent's program and no other: a launch names none (§29.5)
 	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: spec.Tools,
-		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount}
+		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
 		parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link: &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},

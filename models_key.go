@@ -226,7 +226,7 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 				return nil, nil, err
 			}
 		case harnessModelsFieldEgress:
-			if key.Egress, err = readModelEgress(value(member)); err != nil {
+			if key.Egress, err = readModelEgress(value(member), settings); err != nil {
 				return nil, nil, err
 			}
 		default:
@@ -432,8 +432,11 @@ func checkHarnessModelsKey(key *HarnessModelsKey, settings *ModelsKeySettings, i
 			}
 		}
 	}
+	if err := checkModelEgressCount(len(key.Egress), settings); err != nil {
+		return err
+	}
 	for provider, choice := range key.Egress {
-		if err := checkModelEgressEntry(provider, choice); err != nil {
+		if err := checkModelEgressEntry(provider, choice, settings); err != nil {
 			return err
 		}
 	}

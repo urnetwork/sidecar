@@ -35,6 +35,8 @@ type HarnessSources struct {
 	Foreground   HarnessForeground
 	// SKILL's delivery of a reopened agent's untaken messages (harness_reopen.go).
 	Untaken HarnessUntaken
+	// PROG's record of a new session's prompt program (program_session.go).
+	Programs HarnessPrograms
 }
 
 // An owner's installer: sets its own sources, reading the Sidecar at use, never while it installs.
@@ -85,6 +87,7 @@ func installHarnessSources(sidecar *Sidecar, registrations []*harnessSourcesRegi
 			{name: "AutoVerdicts", was: sources.AutoVerdicts, isNow: attempt.AutoVerdicts},
 			{name: "Foreground", was: sources.Foreground, isNow: attempt.Foreground},
 			{name: "Untaken", was: sources.Untaken, isNow: attempt.Untaken},
+			{name: "Programs", was: sources.Programs, isNow: attempt.Programs},
 		} {
 			if field.was != nil && field.was != field.isNow {
 				replaced = append(replaced, field.name)
@@ -134,13 +137,14 @@ func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferReque
 	return router.Infer(ctx, request)
 }
 
-// Opens an ordinary native Harness request with a private observation of the actual dispatch.
-func (self *harnessSidecarRouter) inferObserved(ctx context.Context, request *InferRequest, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
+// Opens a native Harness request, admitted only under expected where given, with a private observation of the actual
+// dispatch where asked (harnessSelectionRouter).
+func (self *harnessSidecarRouter) inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
 	component, err := sidecarComputeComponent[sidecarInfer](self.sidecar, computeInferComponentName)
 	if err != nil {
 		return nil, err
 	}
-	return component.router.inferObserved(ctx, request, nil, observed)
+	return component.router.inferObserved(ctx, request, expected, observed)
 }
 
 // A call with the exact model selection that shaped its Harness context.
@@ -334,6 +338,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
+		Programs:      sources.Programs,
 	})
 	if err != nil {
 		return nil, err

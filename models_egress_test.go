@@ -7,7 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -232,18 +237,60 @@ func TestModelEgressRecheckedBeforeTeeDispatch(t *testing.T) {
 	}
 }
 
-// The choice rows explain which native routes the verified Team and device mode refuse.
-func TestModelEgressChoiceRefusals(t *testing.T) {
-	choices := modelEgressChoices(AclComputeModelEgressExits, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS)
-	if len(choices) != 2 || choices[0].Egress != ModelEgressDevice || choices[0].AddressKind != "device" ||
-		choices[1].Egress != ModelEgressAuto || choices[1].AddressKind != "network_exit" ||
-		!strings.Contains(choices[0].Refusal, "compute policy") || !strings.Contains(choices[1].Refusal, "compute policy") {
-		t.Fatalf("choices under Team exits: %+v", choices)
+// Each choice the list refuses says why, by its code and in words: a compute policy that leaves it out, an egress mode
+// with no automatic exit, a page; one offered says nothing; and each says what the company would see.
+func TestModelEgressListSaysWhyRefused(t *testing.T) {
+	const (
+		auto  = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO
+		exits = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS
+		none  = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	)
+	for _, fixture := range []struct {
+		policy           AclComputeModelEgress
+		mode             bridge.BridgeEgressMode
+		page             bool
+		deviceBy, autoBy ModelEgressRefusal
+	}{
+		{policy: AclComputeModelEgressAny, mode: auto},
+		{policy: AclComputeModelEgressAny, mode: exits, autoBy: ModelEgressRefusedEgressMode},
+		{policy: AclComputeModelEgressAny, mode: none, autoBy: ModelEgressRefusedEgressMode},
+		{policy: AclComputeModelEgressDevice, mode: auto, autoBy: ModelEgressRefusedPolicy},
+		{policy: AclComputeModelEgressAuto, mode: auto, deviceBy: ModelEgressRefusedPolicy},
+		{policy: AclComputeModelEgressAuto, mode: none, deviceBy: ModelEgressRefusedPolicy, autoBy: ModelEgressRefusedEgressMode},
+		{policy: AclComputeModelEgressExits, mode: exits, deviceBy: ModelEgressRefusedPolicy, autoBy: ModelEgressRefusedPolicy},
+		{policy: AclComputeModelEgressAny, mode: auto, page: true, deviceBy: ModelEgressRefusedPage},
+		{policy: AclComputeModelEgressDevice, mode: auto, page: true, deviceBy: ModelEgressRefusedPage, autoBy: ModelEgressRefusedPolicy},
+	} {
+		choices := modelEgressChoices(fixture.policy, fixture.mode, fixture.page)
+		if len(choices) != 2 || choices[0].Egress != ModelEgressDevice || choices[0].AddressKind != ModelEgressAddressDevice ||
+			choices[1].Egress != ModelEgressAuto || choices[1].AddressKind != ModelEgressAddressNetworkExit {
+			t.Fatalf("%+v: choices %+v", fixture, choices)
+		}
+		words := map[ModelEgressRefusal]string{
+			ModelEgressRefusedPage:       "page opens no connection",
+			ModelEgressRefusedPolicy:     "compute policy",
+			ModelEgressRefusedEgressMode: "egress mode",
+		}
+		for i, want := range []ModelEgressRefusal{fixture.deviceBy, fixture.autoBy} {
+			choice := choices[i]
+			if choice.RefusedBy != want || (want == "") != (choice.Refusal == "") || !strings.Contains(choice.Refusal, words[want]) {
+				t.Errorf("%+v: %s refused by %q (%q), want %q", fixture, choice.Egress, choice.RefusedBy, choice.Refusal, want)
+			}
+		}
+		encoded, err := json.Marshal(choices[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fields := string(encoded); (fixture.deviceBy == "") == strings.Contains(fields, `"refused_by"`) {
+			t.Errorf("%+v: device's json %s", fixture, fields)
+		}
 	}
 }
 
-// The native inventory waits for the ACL install that matches the signed config's exact pin.
-func TestModelEgressInventoryRequiresExactAclInstall(t *testing.T) {
+// A device whose follower stands on the bridge file world's network, and the install of its ACL at the signed state's
+// exact pin, which a test runs again once the state moves.
+func testModelEgressStandingDevice(t *testing.T) (*testBridgeFileWorld, func()) {
+	t.Helper()
 	world := newTestBridgeFileWorld(t, true)
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: world.net.networkId}}
 	client.configLog.Store(world.net.log)
@@ -268,6 +315,12 @@ func TestModelEgressInventoryRequiresExactAclInstall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return world, install
+}
+
+// The native inventory waits for the ACL install that matches the signed config's exact pin.
+func TestModelEgressInventoryRequiresExactAclInstall(t *testing.T) {
+	world, install := testModelEgressStandingDevice(t)
 	install()
 	choices, err := world.sidecar.ModelEgresses()
 	if err != nil || len(choices) != 2 || choices[0].Refusal != "" || choices[1].Refusal != "" {
@@ -285,8 +338,270 @@ func TestModelEgressInventoryRequiresExactAclInstall(t *testing.T) {
 
 	install()
 	choices, err = world.sidecar.ModelEgresses()
-	if err != nil || len(choices) != 2 || choices[0].Refusal != "" || !strings.Contains(choices[1].Refusal, "egress mode") {
+	if err != nil || len(choices) != 2 || choices[0].Refusal != "" || choices[1].RefusedBy != ModelEgressRefusedEgressMode ||
+		!strings.Contains(choices[1].Refusal, "egress mode") {
 		t.Fatalf("restricted egress after the matching install: %+v, %v", choices, err)
+	}
+}
+
+// With no egress set, a plan's calls leave by this device and direct calls by auto; the local model sends nothing; a key
+// naming other providers leaves an unnamed one at its path's default; and the defaults are no field a read or a write
+// carries.
+func TestModelEgressDefaults(t *testing.T) {
+	if modelEgressInPage {
+		t.Fatal("a native leg reads as a page")
+	}
+	for _, key := range []*HarnessModelsKey{nil, {}, {Egress: map[string]ModelEgress{}}, {Egress: map[string]ModelEgress{"engy": "exit:studio"}}} {
+		if plan, direct := key.ModelEgressFor("chutes", true), key.ModelEgressFor("chutes", false); plan != ModelEgressDevice || direct != ModelEgressAuto {
+			t.Errorf("defaults under %+v: plan %q, direct %q", key, plan, direct)
+		}
+		if key.ModelEgressFor(computeLocalProvider, true) != "" || key.ModelEgressFor(computeLocalProvider, false) != "" {
+			t.Errorf("the local model took a route under %+v", key)
+		}
+		if key.modelEgressOverride("chutes") != "" {
+			t.Errorf("an override for an unnamed provider under %+v", key)
+		}
+	}
+	settings, infer := DefaultModelsKeySettings(), DefaultInferSettings()
+	key, warnings, err := ParseHarnessModelsKey(json.RawMessage(`{"tee_only":false}`), true, settings, infer)
+	if err != nil || len(warnings) != 0 || key.Egress != nil {
+		t.Fatalf("a key with no egress: %+v %v %v", key, warnings, err)
+	}
+	if raw := string(harnessModelsKeyJson(key)); strings.Contains(raw, harnessModelsFieldEgress) {
+		t.Fatalf("the defaults wrote an egress field: %s", raw)
+	}
+	world := newTestMemberConfigWorld(t)
+	world.vault.put(world.phone, []byte(`{"version":1,"models":{"tee_only":false}}`))
+	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+		key.TeeOnly = true
+		return nil
+	})
+	if err != nil || written.Egress != nil || strings.Contains(string(world.vault.versions[len(world.vault.versions)-1].data), harnessModelsFieldEgress) {
+		t.Fatalf("a write that changes no egress: %+v, %v", written, err)
+	}
+}
+
+// A provider's own choice wins over the default for that provider alone, for a plan's calls and direct ones alike; the
+// default covers every other remote provider; the local provider takes none and keys none; and a confirmed write of one
+// provider's choice changes that entry alone.
+func TestModelEgressPerProvider(t *testing.T) {
+	key := &HarnessModelsKey{Egress: map[string]ModelEgress{"default": "auto:de", "engy": "exit:studio", "chatgpt": ModelEgressAuto}}
+	for _, fixture := range []struct {
+		provider string
+		plan     bool
+		want     ModelEgress
+	}{
+		{provider: "engy", plan: false, want: "exit:studio"},
+		{provider: "engy", plan: true, want: "exit:studio"},
+		{provider: "chatgpt", plan: true, want: ModelEgressAuto},
+		{provider: "chutes", plan: true, want: "auto:de"},
+		{provider: "chutes", plan: false, want: "auto:de"},
+		{provider: computeLocalProvider, plan: false, want: ""},
+	} {
+		if got := key.ModelEgressFor(fixture.provider, fixture.plan); got != fixture.want {
+			t.Errorf("%s (plan %t): %q, want %q", fixture.provider, fixture.plan, got, fixture.want)
+		}
+	}
+	settings, infer := DefaultModelsKeySettings(), DefaultInferSettings()
+	for _, raw := range []string{
+		`{"egress":{"local":"auto"}}`,
+		`{"egress":{"engy-glm":"auto"}}`,
+		`{"egress":{"":"auto"}}`,
+		`{"egress":{"engy":""}}`,
+	} {
+		if _, _, err := ParseHarnessModelsKey(json.RawMessage(raw), true, settings, infer); !errors.Is(err, ErrModelsKeyInvalid) {
+			t.Errorf("%s read: %v", raw, err)
+		}
+	}
+
+	world := newTestMemberConfigWorld(t)
+	world.vault.put(world.phone, []byte(`{"version":1,"models":{"egress":{"default":"auto:de","engy":"exit:studio"}}}`))
+	change := &InferModelsChange{Egress: &InferModelEgressChange{Provider: "chutes", Choice: ModelEgressDevice}}
+	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, change.Apply)
+	want := map[string]ModelEgress{"default": "auto:de", "engy": "exit:studio", "chutes": ModelEgressDevice}
+	if err != nil || !maps.Equal(written.Egress, want) {
+		t.Fatalf("one provider's write: %+v, %v", written, err)
+	}
+	read, err := ReadHarnessModelsKey(t.Context(), world.storeOf(t, world.laptop), world.settings, world.infer)
+	if err != nil || read.Unreadable || !maps.Equal(read.Key.Egress, want) || read.Key.ModelEgressFor("chutes", false) != ModelEgressDevice ||
+		read.Key.ModelEgressFor("chatgpt", true) != "auto:de" {
+		t.Fatalf("the laptop's read: %+v, %v", read, err)
+	}
+}
+
+// The models key's settings bound egress, on a read and on a write, from the instance read: its entries, a provider's
+// slug and an exit's or enclave's name. ur's own check before it asks holds the syntax alone, and the writer the rest.
+func TestModelEgressBoundsFromSettings(t *testing.T) {
+	infer := DefaultInferSettings()
+	settings := DefaultModelsKeySettings()
+	settings.EgressMaxCount = 2
+	settings.EgressProviderMaxByteCount = 5
+	settings.EgressTargetMaxByteCount = 6
+	for raw, fits := range map[string]bool{
+		`{"egress":{"default":"auto","engy":"device"}}`:               true,
+		`{"egress":{"default":"auto","engy":"device","grok":"auto"}}`: false,
+		`{"egress":{"chutes":"auto"}}`:                                false,
+		`{"egress":{"default":"exit:studio"}}`:                        true,
+		`{"egress":{"default":"exit:studios"}}`:                       false,
+		`{"egress":{"default":"enclave:My lab"}}`:                     true,
+		`{"egress":{"default":"enclave:My labs"}}`:                    false,
+	} {
+		key, _, err := ParseHarnessModelsKey(json.RawMessage(raw), true, settings, infer)
+		if fits != (err == nil) || (!fits && !errors.Is(err, ErrModelsKeyInvalid)) {
+			t.Errorf("%s read under narrow settings: %v", raw, err)
+		}
+		if _, _, err := ParseHarnessModelsKey(json.RawMessage(raw), true, DefaultModelsKeySettings(), infer); err != nil {
+			t.Errorf("%s read under the defaults: %v", raw, err)
+		}
+		if fits {
+			if err := checkHarnessModelsKey(key, settings, infer); err != nil {
+				t.Errorf("%s check: %v", raw, err)
+			}
+		}
+	}
+
+	long := ModelEgress("exit:" + strings.Repeat("a", DefaultModelsKeySettings().EgressTargetMaxByteCount+1))
+	if err := (&InferModelEgressChange{Provider: "default", Choice: long}).Check(); err != nil {
+		t.Fatalf("the syntax check refused a long exit: %v", err)
+	}
+	world := newTestMemberConfigWorld(t)
+	for _, change := range []*InferModelsChange{
+		{Egress: &InferModelEgressChange{Provider: "default", Choice: long}},
+		{Egress: &InferModelEgressChange{Provider: strings.Repeat("p", DefaultModelsKeySettings().EgressProviderMaxByteCount+1), Choice: ModelEgressAuto}},
+	} {
+		if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, change.Apply); !errors.Is(err, ErrModelsKeyInvalid) {
+			t.Errorf("the writer took %+v: %v", change.Egress, err)
+		}
+	}
+	world.settings.EgressMaxCount = 1
+	world.vault.put(world.phone, []byte(`{"version":1,"models":{"egress":{"default":"auto"}}}`))
+	change := &InferModelsChange{Egress: &InferModelEgressChange{Provider: "engy", Choice: ModelEgressDevice}}
+	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, change.Apply); !errors.Is(err, ErrModelsKeyInvalid) {
+		t.Errorf("the writer passed its count: %v", err)
+	}
+	if world.vault.writeCount != 0 {
+		t.Fatal("a refused egress reached the vault")
+	}
+}
+
+// No agent, tool or MCP call writes models.egress (§30.8: an agent cannot change the choice): the models key's writer
+// refuses every act but the person's confirmed one made under no harness, nothing reaching the vault; and no source of
+// this module calls the writer or sends models.set but the daemon's method, the writer's own chain and ur's commands
+// that confirm on /dev/tty, so no MCP tool, Harness tool or hook reaches it.
+func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	world.vault.put(world.phone, []byte(`{"version":1,"models":{"egress":{"default":"auto"}}}`))
+	change := &InferModelsChange{Egress: &InferModelEgressChange{Provider: "default", Choice: "exit:studio"}}
+	for _, args := range []*MemberHarnessConfigUpdateArgs{
+		nil,
+		{},
+		{Origin: SidecarActMcp},
+		{Origin: SidecarActHook},
+		{Origin: SidecarActUnconfirmed},
+		{Origin: SidecarActConfirmed, HarnessAncestor: true},
+	} {
+		if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, args, change.Apply); !errors.Is(err, ErrHarnessConfigRefused) {
+			t.Errorf("an act %+v wrote egress: %v", args, err)
+		}
+	}
+	if world.vault.writeCount != 0 {
+		t.Fatal("a refused act reached the vault")
+	}
+
+	// who may reach the writer, by file: the daemon's Confirm method, the writer's own chain and ur's confirmed commands
+	calls := map[string]*regexp.Regexp{
+		"InferSetModels":        regexp.MustCompile(`\.InferSetModels\(`),
+		"SetModelsKey":          regexp.MustCompile(`\.SetModelsKey\(`),
+		"SetHarnessModelsKey":   regexp.MustCompile(`\bSetHarnessModelsKey\(`),
+		"DaemonMethodModelsSet": regexp.MustCompile(`\bDaemonMethodModelsSet\b`),
+		"models.set":            regexp.MustCompile(`"models\.set"`),
+	}
+	allowed := map[string][]string{
+		"infer_daemon.go":            {"InferSetModels", "DaemonMethodModelsSet", "models.set"},
+		"infer_models.go":            {"SetModelsKey"},
+		"models_key.go":              {"SetHarnessModelsKey"},
+		"cli/cmd_models.go":          {"DaemonMethodModelsSet"},
+		"cli/cmd_gateway_install.go": {"DaemonMethodModelsSet"},
+	}
+	scanned, reached := 0, map[string]bool{}
+	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if name := entry.Name(); path != "." && (strings.HasPrefix(name, ".") || name == "testdata" || name == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		source, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		scanned += 1
+		for name, call := range calls {
+			if !call.Match(source) {
+				continue
+			}
+			if !slices.Contains(allowed[filepath.ToSlash(path)], name) {
+				t.Errorf("%s reaches the models key's writer through %s", path, name)
+			}
+			reached[filepath.ToSlash(path)+" "+name] = true
+		}
+		return nil
+	})
+	if err != nil || scanned < 100 {
+		t.Fatalf("the source scan read %d files: %v", scanned, err)
+	}
+	// the scan sees the callers it allows, so a rename that hides one from it fails here rather than passing
+	for path, names := range allowed {
+		for _, name := range names {
+			if !reached[path+" "+name] {
+				t.Errorf("the scan found no %s in %s", name, path)
+			}
+		}
+	}
+}
+
+// On ur.io's page device is never offered, its refusal saying why and that calls leave by URnetwork unless an exit is
+// picked; a plan's calls and the person's own device choice leave by auto there; an exit, an enclave or a country stays
+// as chosen; and on the other legs device stays device.
+func TestModelEgressNotOfferedOnPageLeg(t *testing.T) {
+	for _, policy := range []AclComputeModelEgress{AclComputeModelEgressAny, AclComputeModelEgressDevice, AclComputeModelEgressAuto, AclComputeModelEgressExits} {
+		page := modelEgressChoices(policy, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, true)
+		if page[0].Egress != ModelEgressDevice || page[0].RefusedBy != ModelEgressRefusedPage || !strings.Contains(page[0].Refusal, "unless an exit is picked") {
+			t.Errorf("device in a page under %s: %+v", policy, page[0])
+		}
+		native := modelEgressChoices(policy, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, false)
+		if native[0].RefusedBy == ModelEgressRefusedPage || page[1] != native[1] {
+			t.Errorf("the native list under %s: %+v, the page's auto %+v", policy, native, page[1])
+		}
+	}
+	for _, fixture := range []struct {
+		key      *HarnessModelsKey
+		provider string
+		plan     bool
+		page     ModelEgress
+		native   ModelEgress
+	}{
+		{provider: "chatgpt", plan: true, page: ModelEgressAuto, native: ModelEgressDevice},
+		{provider: "engy", plan: false, page: ModelEgressAuto, native: ModelEgressAuto},
+		{key: &HarnessModelsKey{Egress: map[string]ModelEgress{"default": ModelEgressDevice}}, provider: "engy", page: ModelEgressAuto, native: ModelEgressDevice},
+		{key: &HarnessModelsKey{Egress: map[string]ModelEgress{"chatgpt": ModelEgressDevice}}, provider: "chatgpt", plan: true, page: ModelEgressAuto, native: ModelEgressDevice},
+		{key: &HarnessModelsKey{Egress: map[string]ModelEgress{"default": "exit:studio"}}, provider: "chatgpt", plan: true, page: "exit:studio", native: "exit:studio"},
+		{key: &HarnessModelsKey{Egress: map[string]ModelEgress{"default": "enclave:My lab"}}, provider: "engy", page: "enclave:My lab", native: "enclave:My lab"},
+		{key: &HarnessModelsKey{Egress: map[string]ModelEgress{"grok": "auto:ca"}}, provider: "grok", plan: true, page: "auto:ca", native: "auto:ca"},
+		{provider: computeLocalProvider, plan: true, page: "", native: ""},
+	} {
+		if got := fixture.key.modelEgressOnLeg(fixture.provider, fixture.plan, true); got != fixture.page {
+			t.Errorf("%s (plan %t) in a page under %+v: %q, want %q", fixture.provider, fixture.plan, fixture.key, got, fixture.page)
+		}
+		if got := fixture.key.modelEgressOnLeg(fixture.provider, fixture.plan, false); got != fixture.native {
+			t.Errorf("%s (plan %t) natively under %+v: %q, want %q", fixture.provider, fixture.plan, fixture.key, got, fixture.native)
+		}
 	}
 }
 

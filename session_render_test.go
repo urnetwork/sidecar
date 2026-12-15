@@ -333,8 +333,11 @@ func TestSessionHarnessPinsInferRequestFields(t *testing.T) {
 	names := []string{}
 	requestType := reflect.TypeOf(InferRequest{})
 	for i := range requestType.NumField() {
-		tag := requestType.Field(i).Tag.Get("json")
-		name, _, _ := strings.Cut(tag, ",")
+		field := requestType.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		names = append(names, name)
 	}
 	if !slices.Equal(names, sessionHarnessRequestFields) {
