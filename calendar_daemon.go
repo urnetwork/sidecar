@@ -62,15 +62,16 @@ func DaemonCalendarMethods() []*DaemonMethod {
 	}
 	linkArgs := func(params *DaemonCalendarLinkParams) *CalendarLinkCheckArgs {
 		return &CalendarLinkCheckArgs{
-			Label:    params.Label,
-			Form:     params.Form,
-			Address:  params.Address,
-			Username: params.Username,
-			Secret:   []byte(params.Secret),
-			Egress:   params.Egress,
-			Pin:      params.Pin,
-			Calendar: params.Calendar,
-			Default:  params.Default,
+			Label:      params.Label,
+			Form:       params.Form,
+			Address:    params.Address,
+			Username:   params.Username,
+			Secret:     []byte(params.Secret),
+			Egress:     params.Egress,
+			Pin:        params.Pin,
+			Calendar:   params.Calendar,
+			Default:    params.Default,
+			Connection: params.Connection,
 		}
 	}
 	return []*DaemonMethod{

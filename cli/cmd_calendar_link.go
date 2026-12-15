@@ -52,16 +52,28 @@ func printUrCalendarCheck(tty urTty, check *sidecar.CalendarLinkCheck) {
 	fmt.Fprintf(tty, "\n%s\n\n", sidecar.HarnessSanitizeLine(check.Notice))
 }
 
-// ur calendar link set: the secret from /dev/tty, the check, the pin and the calendar picked there, and the person's
-// yes before the Confirm method saves it.
+// ur calendar link set: the secret from /dev/tty, or for google and microsoft the connection named, then the check,
+// the pin and the calendar picked there, and the person's yes before the Confirm method saves it.
 func runUrCalendarLinkSet(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	if urOptionBool(options, "--google") || urOptionBool(options, "--microsoft") || urOptionString(options, "--connection") != "" {
-		return errUrCalendarFormUnbuilt
-	}
 	params := &sidecar.DaemonCalendarLinkParams{
 		Network: urOptionString(options, "--network"),
 		Label:   urOptionString(options, "<label>"),
 		Default: urOptionBool(options, "--default"),
+	}
+	if google, microsoft := urOptionBool(options, "--google"), urOptionBool(options, "--microsoft"); google || microsoft {
+		// a connection's: no secret of its own, its calls through the connection's exit (§25.13)
+		params.Form = sidecar.CalendarLinkFormGoogle
+		if microsoft {
+			params.Form = sidecar.CalendarLinkFormMicrosoft
+		}
+		params.Connection = urOptionString(options, "--connection")
+		params.Egress = sidecar.AclComputeEgressAuto
+		tty, err := cli.openTty()
+		if err != nil {
+			return fmt.Errorf("%w: %w", errUrNoTty, err)
+		}
+		defer tty.Close()
+		return finishUrCalendarLinkSet(ctx, cli, tty, params)
 	}
 	switch egress := urOptionString(options, "--egress"); egress {
 	case "", string(sidecar.AclComputeEgressAuto):
@@ -100,7 +112,12 @@ func runUrCalendarLinkSet(ctx context.Context, cli *urCli, options docopt.Opts) 
 	}
 	params.Secret = string(secret)
 	defer func() { params.Secret = "" }()
+	return finishUrCalendarLinkSet(ctx, cli, tty, params)
+}
 
+// The rest of a set from the check: the pin and the calendar picked on tty, what it is shown, and the person's yes
+// before the Confirm method saves it.
+func finishUrCalendarLinkSet(ctx context.Context, cli *urCli, tty urTty, params *sidecar.DaemonCalendarLinkParams) error {
 	check := &sidecar.CalendarLinkCheck{}
 	if err := callUrCalendar(ctx, cli, sidecar.DaemonMethodCalendarLinkCheck, params, false, check); err != nil {
 		return err
@@ -142,7 +159,13 @@ func runUrCalendarLinkSet(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if check.Chosen.Url != "" {
 		params.Calendar = check.Chosen.Url
 	}
+	if check.Chosen.Id != "" {
+		params.Calendar = check.Chosen.Id
+	}
 	fmt.Fprintf(tty, "The link %s:\n", sidecar.HarnessSanitizeLine(params.Label))
+	if check.Connection != "" {
+		fmt.Fprintf(tty, "  through   your %s connection %s\n", sidecar.HarnessSanitizeLine(check.Provider), sidecar.HarnessSanitizeLine(check.Connection))
+	}
 	printUrCalendarCheck(tty, check)
 	if params.Egress == sidecar.AclComputeEgressDirect {
 		fmt.Fprintf(tty, "Its calls leave from this device's own address, not an exit (--egress direct).\n")

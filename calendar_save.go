@@ -20,8 +20,11 @@
 //	views    CalendarLinks: label, provider host, form, calendar, writable, default, egress and the private name's
 //	         marks, never a secret, a user name, or an ics address's path or query
 //
-// The google and microsoft forms answer not built until MAILCAL-M13-12. Every error a check answers is a
-// *CalendarError or the store's, naming no host discovery found, path, user name or secret. Safe for concurrent use.
+// The google and microsoft forms (MAILCAL-M13-12, §25.13) are checked through their connection: the member's connection
+// of the service carrying the calendar feature, by its label or the only one, the account's calendars listed through
+// it for the person to pick (calendar_oauth_link.go); such a link keeps the connection's repo id and the calendar's id,
+// never a token. Every error a check answers is a *CalendarError or the store's, naming no host discovery found, path,
+// user name or secret. Safe for concurrent use.
 
 package sidecar
 
@@ -42,6 +45,14 @@ var (
 	// A save whose check still waits on the person: a private name's key to pin, or a collection to pick.
 	ErrCalendarLinkCheckIncomplete = errors.New("calendar: the link's check waits on the person: pin its key or pick its calendar")
 )
+
+// The words an OAuth link's save shows (§25.13): constant text.
+const calendarLinkOauthNotice = "This link names your connection to the provider, whose tokens your devices hold: it keeps the calendar's id, never a token. " +
+	"Only sidecar's calendar tools use it, never an agent, and removing it leaves the connection, which ur disconnect removes. " +
+	"A Team's audit reader sees its label and calendar, never a token."
+
+// What an OAuth link's save names as where it ends: constant text.
+const calendarLinkOauthRevoke = "remove the link with ur calendar link rm; the connection stays until you disconnect it"
 
 // The words a save shows of what a link is and who holds it (Q-MAILCAL-1, §23.6's Never shared row): constant text.
 const calendarLinkSaveNotice = "A calendar link is a read-only address or a credential that writes: no provider's link alone lets an agent add events. " +
@@ -104,7 +115,9 @@ func calendarLinkProviderOf(host string, nextcloud bool) *calendarLinkProvider {
 // One calendar the check found, as the save screen shows it.
 type CalendarLinkCheckCalendar struct {
 	// Its URL, which the person picks by: a caldav collection's.
-	Url      string `json:"url"`
+	Url string `json:"url"`
+	// The provider's calendar id, which the person picks by: an OAuth form's.
+	Id       string `json:"id,omitempty"`
 	Name     string `json:"name"`
 	TimeZone string `json:"time_zone,omitempty"`
 	Writable bool   `json:"writable"`
@@ -141,17 +154,20 @@ type CalendarLinkCheck struct {
 	Notice string `json:"notice"`
 	// Whether a save would write it now: a calendar chosen and no pin waiting.
 	Ready bool `json:"ready"`
+	// An OAuth form's connection, by its label.
+	Connection string `json:"connection,omitempty"`
 
 	// what the save writes, kept from the check
-	principal string
-	exit      *ServiceExit
-	ics       bool
+	principal  string
+	exit       *ServiceExit
+	ics        bool
+	connection *CalendarOauthConnection
 }
 
 // What the check and the save take.
 type CalendarLinkCheckArgs struct {
 	Label string `json:"label"`
-	// caldav or ics; google and microsoft answer ErrCalendarLinkFormUnbuilt.
+	// caldav, ics, google or microsoft.
 	Form CalendarLinkForm `json:"form"`
 	// caldav: what the person typed, a URL or a host; ics: empty, the address being the secret.
 	Address  string `json:"address,omitempty"`
@@ -162,9 +178,12 @@ type CalendarLinkCheckArgs struct {
 	Egress AclComputeEgress `json:"egress,omitempty"`
 	// The pin the person confirmed, 64 lowercase hex; empty asks for it.
 	Pin string `json:"pin,omitempty"`
-	// The calendar the person picked, by its URL; empty takes the only one.
+	// The calendar the person picked, by its URL (caldav) or its id (google, microsoft); empty takes the only one.
 	Calendar string `json:"calendar,omitempty"`
 	Default  bool   `json:"default,omitempty"`
+	// google, microsoft: the label of the connection the link names; empty takes the only one of its service that
+	// carries the calendar feature.
+	Connection string `json:"connection,omitempty"`
 }
 
 // What a calendar's summary says: its name, its provider or host, and what the person may do there.
@@ -276,9 +295,55 @@ func (self *CalendarLinkSaves) check(ctx context.Context, args *CalendarLinkChec
 	case CalendarLinkFormIcs:
 		return calendarLinkCheckIcs(ctx, transport, args, egress, pin, repoId, exit)
 	case CalendarLinkFormGoogle, CalendarLinkFormMicrosoft:
-		return nil, ErrCalendarLinkFormUnbuilt
+		return calendarLinkCheckOauth(ctx, transport, args)
 	}
 	return nil, fmt.Errorf("%w: a form this build does not take", ErrCalendarLinkInvalid)
+}
+
+// An OAuth link's check (§25.13): the connection it names, and the account's calendars listed through it, the one the
+// person picked by its id chosen, or the only one.
+func calendarLinkCheckOauth(ctx context.Context, transport *CalendarTransport, args *CalendarLinkCheckArgs) (*CalendarLinkCheck, error) {
+	if len(args.Secret) != 0 || args.Address != "" || args.Username != "" || args.Pin != "" {
+		return nil, fmt.Errorf("%w: an OAuth link takes no address, user name, secret or pin", ErrCalendarLinkInvalid)
+	}
+	if transport.connections == nil {
+		return nil, calendarRefusal(CalendarCodeUnreachable, errCalendarFormUnbuilt)
+	}
+	connections, err := transport.connections()
+	if err != nil {
+		return nil, calendarRefusal(CalendarCodeUnreachable, err)
+	}
+	connection, err := connections.Find(ctx, args.Form, args.Connection)
+	if err != nil {
+		return nil, err
+	}
+	calendars, host, err := transport.oauthCalendars(ctx, args.Form, connection)
+	if err != nil {
+		return nil, err
+	}
+	provider := "Google"
+	if args.Form == CalendarLinkFormMicrosoft {
+		provider = "Microsoft"
+	}
+	check := &CalendarLinkCheck{Label: args.Label, Form: args.Form, Host: host, Provider: provider, Hosts: []string{host},
+		Calendars: []*CalendarLinkCheckCalendar{}, Revoke: calendarLinkOauthRevoke, Notice: calendarLinkOauthNotice,
+		Connection: connection.Label, connection: connection}
+	for _, calendar := range calendars {
+		listed := &CalendarLinkCheckCalendar{Id: calendar.Id, Name: calendar.Name, TimeZone: calendar.TimeZone, Writable: calendar.Writable,
+			Summary: calendarLinkCheckSummary(calendar.Name, provider, calendar.Writable)}
+		check.Calendars = append(check.Calendars, listed)
+		if args.Calendar != "" && calendar.Id == args.Calendar {
+			check.Chosen = listed
+		}
+	}
+	switch {
+	case args.Calendar != "" && check.Chosen == nil:
+		return nil, fmt.Errorf("%w: no calendar of the connection has that id", ErrCalendarLinkInvalid)
+	case args.Calendar == "" && len(check.Calendars) == 1:
+		check.Chosen = check.Calendars[0]
+	}
+	check.Ready = check.Chosen != nil
+	return check, nil
 }
 
 // A caldav link's check: discovery, and the calendar the person picked.
@@ -508,6 +573,15 @@ func (self *CalendarLinkSaves) Save(ctx context.Context, args *CalendarLinkCheck
 		saveArgs.Username = args.Username
 		saveArgs.Account = check.principal
 	}
+	if args.Form.Oauth() && check.connection != nil {
+		// the connection's repo id and the calendar's id; google's account beside it (§25.13's first row)
+		connection := check.connection.RepoId
+		saveArgs.Connection = &connection
+		saveArgs.Calendar.Id = check.Chosen.Id
+		if args.Form == CalendarLinkFormGoogle {
+			saveArgs.Calendar.Account = check.connection.Account
+		}
+	}
 	entry, err := self.links.Save(ctx, saveArgs)
 	if err != nil {
 		return nil, err
@@ -542,13 +616,14 @@ const (
 
 // The refusal codes a link method answers beside §23.11's: identifiers.
 const (
-	DaemonCalendarCodeUnconfirmed = "unconfirmed"
-	DaemonCalendarCodeMaxCount    = "max_count"
-	DaemonCalendarCodeNotFound    = "not_found"
-	DaemonCalendarCodeRefused     = "refused"
-	DaemonCalendarCodeInvalid     = "invalid"
-	DaemonCalendarCodeUnbuilt     = "unbuilt"
-	DaemonCalendarCodeIncomplete  = "incomplete"
+	DaemonCalendarCodeUnconfirmed  = "unconfirmed"
+	DaemonCalendarCodeMaxCount     = "max_count"
+	DaemonCalendarCodeNotFound     = "not_found"
+	DaemonCalendarCodeRefused      = "refused"
+	DaemonCalendarCodeInvalid      = "invalid"
+	DaemonCalendarCodeUnbuilt      = "unbuilt"
+	DaemonCalendarCodeIncomplete   = "incomplete"
+	DaemonCalendarCodeNoConnection = "no_connection"
 )
 
 // The params every link method takes.
@@ -569,6 +644,8 @@ type DaemonCalendarLinkParams struct {
 	Pin      string           `json:"pin,omitempty"`
 	Calendar string           `json:"calendar,omitempty"`
 	Default  bool             `json:"default,omitempty"`
+	// google, microsoft: the connection's label; empty takes the only one.
+	Connection string `json:"connection,omitempty"`
 }
 
 // calendar.link.rm's and calendar.link.default's params.
@@ -626,6 +703,8 @@ func CalendarLinkRefusalCode(err error) string {
 		return DaemonCalendarCodeUnbuilt
 	case errors.Is(err, ErrCalendarLinkCheckIncomplete):
 		return DaemonCalendarCodeIncomplete
+	case errors.Is(err, ErrCalendarLinkNoConnection):
+		return DaemonCalendarCodeNoConnection
 	}
 	return ""
 }

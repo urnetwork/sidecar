@@ -685,6 +685,10 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 		return nil, err
 	}
 	defer call.close()
+	// a write reads the events it changes: a limited_use connection's run marked first (§25.13's Models row)
+	if err := calendarToolMarked(ctx, env, call); err != nil {
+		return nil, err
+	}
 	zone := calendarToolZone(entry.Link)
 	key, err := CalendarWriteKey(env.RunId, env.ToolCallId)
 	if err != nil {

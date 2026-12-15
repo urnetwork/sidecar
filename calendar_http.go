@@ -113,6 +113,9 @@ type CalendarTransportArgs struct {
 	Clock Clock
 	// Nil logs nothing.
 	Log Logger
+	// What a google or microsoft link's calls go through: its connection (calendar_oauth_link.go); nil, or one that
+	// answers an error, leaves every such link unreachable.
+	Connections func() (CalendarOauthConnections, error)
 }
 
 // One ics file kept in memory (§23.7's ics row): which address it is, what its provider said of it, and when it was
@@ -135,6 +138,8 @@ type CalendarTransport struct {
 	userAgent string
 	clock     Clock
 	log       Logger
+	// the OAuth forms' connections; nil for none
+	connections func() (CalendarOauthConnections, error)
 
 	stateLock sync.Mutex
 	// the device's calls within DeviceCallWindow, oldest first
@@ -181,6 +186,7 @@ func NewCalendarTransport(args *CalendarTransportArgs) (*CalendarTransport, erro
 		userAgent:    userAgent,
 		clock:        clockOrReal(args.Clock),
 		log:          log,
+		connections:  args.Connections,
 		agentIdCalls: map[Id][]time.Time{},
 		repoIdIcs:    map[Id]*calendarIcsCacheEntry{},
 	}, nil
@@ -946,6 +952,9 @@ func newSidecarCalendarTransport(sidecar *Sidecar) (*CalendarTransport, error) {
 		Version: version,
 		Clock:   sidecar.clock,
 		Log:     sidecar.log,
+		Connections: func() (CalendarOauthConnections, error) {
+			return NewCalendarOauthConnections(sidecar.ConnectionClient, sidecar.ConnectionStore), nil
+		},
 	})
 }
 
