@@ -83,8 +83,11 @@ func harnessSkillDirectories(adapter harnessInstallAdapter, home string, project
 // The skill files an install writes: those of the harness's skills directory, then each mirror's.
 func harnessInstallSkillFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate) []*harnessFile {
 	files := []*harnessFile{}
-	for _, directory := range harnessSkillDirectories(adapter, home, projectDirectory) {
-		files = append(files, harnessSkillFiles(directory, projectDirectory, template)...)
+	for index, directory := range harnessSkillDirectories(adapter, home, projectDirectory) {
+		for _, file := range harnessSkillFiles(directory, projectDirectory, template) {
+			file.kind.(*harnessSkillFile).mirror = 0 < index
+			files = append(files, file)
+		}
 	}
 	return files
 }
@@ -92,6 +95,9 @@ func harnessInstallSkillFiles(adapter harnessInstallAdapter, home string, projec
 // One skill file, ur's whole.
 type harnessSkillFile struct {
 	skill string
+	// A mirror's copy (harnessSkillMirror). The skill record names each skill once, for the copy in the harness's
+	// own skills directory, so a mirror's copy is written as a plain file and never claimed or retired by it.
+	mirror bool
 }
 
 // Release order, or the exact old Core and optional Support layout for a historical template.
@@ -513,7 +519,7 @@ func (self *HarnessInstallPlan) planSkillRecord(adapter harnessInstallAdapter) e
 			continue
 		}
 		skill, ok := file.file.kind.(*harnessSkillFile)
-		if !ok {
+		if !ok || skill.mirror {
 			continue
 		}
 		entry := harnessSkillEntry{Name: skill.skill}
@@ -531,10 +537,18 @@ func (self *HarnessInstallPlan) planSkillRecord(adapter harnessInstallAdapter) e
 		}
 		next.Skills = append(next.Skills, entry)
 	}
-	directory := adapter.skillDirectory(args.Home, args.ProjectDirectory)
+	directories := harnessSkillDirectories(adapter, args.Home, args.ProjectDirectory)
+	directory, mirrors := directories[0], directories[1:]
 	for _, entry := range old.Skills {
 		if _, remains := next.find(entry.Name); remains || entry.WrittenSha256 == "" {
 			continue
+		}
+		// A mirror's copy of a retired skill has no record of its own to prove ur wrote it: it stays, named.
+		for _, mirror := range mirrors {
+			path := filepath.Join(mirror, harnessSkillsDirectoryName, entry.Name, harnessSkillFileName)
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				self.KeptSkills = append(self.KeptSkills, path)
+			}
 		}
 		path := filepath.Join(directory, harnessSkillsDirectoryName, entry.Name, harnessSkillFileName)
 		content, mode, exists, err := self.readSkillFile(path)

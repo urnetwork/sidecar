@@ -766,14 +766,14 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 		return nil
 	}
 	if file.file != nil {
-		if _, skill := file.file.kind.(*harnessSkillFile); skill {
+		if skill, ok := file.file.kind.(*harnessSkillFile); ok {
 			if err := self.checkSkillFile(file); err != nil {
 				return err
 			}
 			if file.Remove {
 				return self.removeSkillFile(file.Path)
 			}
-			if self.skillRecord != nil {
+			if self.skillRecord != nil && !skill.mirror {
 				return self.writeSkill(file)
 			}
 			if self.project != nil {
