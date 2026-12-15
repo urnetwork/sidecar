@@ -226,7 +226,8 @@ func (self *mailRemoteCall) aliases(ctx context.Context) ([]*MailAddressLookup, 
 	return lookups, nil
 }
 
-// The receiver's mail status (MailClient.Status).
+// The network's mail status as the receiver reads it (MailClient.Status), with this device's own receiver and sender:
+// neither runs here, the mail being on the receiver.
 func (self *mailRemoteCall) status(ctx context.Context) (*MailClientStatus, error) {
 	reply, err := self.read(ctx, MailRemoteCallStatus, struct{}{}, "")
 	if err != nil {
@@ -236,6 +237,8 @@ func (self *mailRemoteCall) status(ctx context.Context) (*MailClientStatus, erro
 	if err := mailRemoteReplyInto(reply, status); err != nil {
 		return nil, err
 	}
+	status.Receiver = MailClientReceiverStatus{Problem: "the mail is on the receiver this device is paired with, read through it"}
+	status.Sender = MailClientSenderStatus{Problem: "this device sends through the receiver it is paired with"}
 	return status, nil
 }
 

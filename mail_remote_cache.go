@@ -140,8 +140,8 @@ func (self *MailRemoteCache) loadWithLock() {
 		return
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, int64(self.settings.CacheEntryMaxCount)*1024+1))
-	if err != nil {
+	data, err := io.ReadAll(io.LimitReader(reader, self.settings.CacheIndexMaxByteCount+1))
+	if err != nil || self.settings.CacheIndexMaxByteCount < int64(len(data)) {
 		return
 	}
 	entries := []*mailRemoteCacheEntry{}

@@ -182,6 +182,12 @@ type MailRemoteSettings struct {
 	CacheByteCount int64
 	// The most entries the cache keeps, so its index stays one small file.
 	CacheEntryMaxCount int
+	// The most bytes of the cache's index file read back: CacheEntryMaxCount entries of about 200 bytes each.
+	CacheIndexMaxByteCount int64
+	// The most bytes of an act's effect key: the gate's keys are 32 bytes.
+	EffectKeyMaxByteCount int
+	// The most bytes of a refusal's JSON, and of the last receiver's record, read back.
+	SmallJsonMaxByteCount int
 }
 
 // §15.4's values.
@@ -195,6 +201,10 @@ func DefaultMailRemoteSettings() *MailRemoteSettings {
 		ReplyBodyMaxByteCount: 64 * 1024 * 1024,
 		CacheByteCount:        256 * 1024 * 1024,
 		CacheEntryMaxCount:    4096,
+		// 4096 entries of about 200 bytes
+		CacheIndexMaxByteCount: 1024 * 1024,
+		EffectKeyMaxByteCount:  64,
+		SmallJsonMaxByteCount:  4096,
 	}
 }
 
@@ -202,7 +212,8 @@ func DefaultMailRemoteSettings() *MailRemoteSettings {
 func (self *MailRemoteSettings) valid() bool {
 	return self != nil && 0 < self.PollInterval && 0 < self.ListingInterval && 0 < self.CallTimeout &&
 		0 < self.RequestMaxByteCount && 0 < self.ReplyJsonMaxByteCount && 0 < self.ReplyBodyMaxByteCount &&
-		0 < self.CacheByteCount && 0 < self.CacheEntryMaxCount
+		0 < self.CacheByteCount && 0 < self.CacheEntryMaxCount && 0 < self.CacheIndexMaxByteCount &&
+		0 < self.EffectKeyMaxByteCount && 0 < self.SmallJsonMaxByteCount
 }
 
 // The remote settings, the default where none is set.
@@ -409,15 +420,34 @@ func (self *MailClient) remoteCache() *MailRemoteCache {
 		return nil
 	}
 	cache, err := NewMailRemoteCache(&MailRemoteCacheArgs{
-		Store:    directory,
-		Settings: self.remoteSettings(),
-		Clock:    self.clock,
+		Store:        directory,
+		Settings:     self.remoteSettings(),
+		CapByteCount: self.remoteCacheCap(),
+		Clock:        self.clock,
 	})
 	if err != nil {
 		return nil
 	}
 	state.cache = cache
 	return cache
+}
+
+// The person's storage cache cap as the remote cache keeps to it, less what §11.11's cache already holds of it, so the
+// two count together (§15.4); nil, none, for a client no Sidecar made. The evs cache's own eviction does not count
+// this cache's bytes yet.
+func (self *MailClient) remoteCacheCap() func() int64 {
+	sidecar := self.sidecar
+	if sidecar == nil {
+		return nil
+	}
+	return func() int64 {
+		status := sidecar.StorageStatus()
+		if status == nil || status.CacheCapBytes <= 0 {
+			return 0
+		}
+		// a cap the evs cache already fills leaves this one a byte, so every read goes uncached
+		return max(status.CacheCapBytes-status.CacheBytes, 1)
+	}
 }
 
 // The remote call's path for this client: nil with a local place, so the caller runs the call itself; a

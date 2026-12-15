@@ -36,9 +36,6 @@ import (
 // Whether peer may make call to this island's remote mail: nil, or the refusal.
 type MailRemoteJudge func(ctx context.Context, peer *StoragePeer, call string) error
 
-// The most bytes of an act's effect key: the gate's keys are 32 bytes.
-const mailRemoteEffectKeyMaxByteCount = 64
-
 // The route's handler over this client, judge deciding each peer's call. A nil judge refuses every call.
 func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -178,7 +175,7 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		return mailRemoteServeJson(lookups, nil)
 	case MailRemoteCallAliasCreate:
 		request := &mailRemoteAliasCreateRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || !mailRemoteEffectKeyValid(request.EffectKey) {
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
 			return nil, nil, ErrMailClientInvalid
 		}
 		act := &mailRemoteAct{kind: SidecarActionAliasCreate, effectKey: request.EffectKey}
@@ -190,7 +187,7 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		return mailRemoteServeJson(&mailRemoteAliasResult{Lookup: lookup, EffectRef: act.effectRef()}, nil)
 	case MailRemoteCallAliasDelete:
 		request := &mailRemoteAliasDeleteRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || !mailRemoteEffectKeyValid(request.EffectKey) {
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
 			return nil, nil, ErrMailClientInvalid
 		}
 		act := &mailRemoteAct{kind: SidecarActionAliasDelete, effectKey: request.EffectKey}
@@ -243,7 +240,7 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		return mailRemoteServeJson(&mailRemoteChangesResult{Revision: self.remoteRevision()}, nil)
 	case MailRemoteCallLookup:
 		request := &mailRemoteLookupRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil || !mailRemoteEffectKeyValid(request.EffectKey) {
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
 			return nil, nil, ErrMailClientInvalid
 		}
 		if request.Kind != SidecarActionAliasCreate {
@@ -277,9 +274,9 @@ func mailRemoteServeJson(value any, body io.Reader) ([]byte, io.Reader, error) {
 	return payload, body, nil
 }
 
-// Whether key may be an act's effect key: present and within the bound.
-func mailRemoteEffectKeyValid(key []byte) bool {
-	return 0 < len(key) && len(key) <= mailRemoteEffectKeyMaxByteCount
+// Whether key may be an act's effect key: present and within EffectKeyMaxByteCount.
+func (self *MailClient) remoteEffectKeyValid(key []byte) bool {
+	return 0 < len(key) && len(key) <= self.remoteSettings().EffectKeyMaxByteCount
 }
 
 // The effect reference the act's outcome named, nil for none.

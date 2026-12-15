@@ -172,7 +172,7 @@ func (self *mailRemoteSidecar) rememberedReceiver() *MailPlaceReceiver {
 	if !self.rememberedLoaded {
 		self.rememberedLoaded = true
 		if reader, err := self.client.store.Open(mailRemoteReceiverFileName); err == nil {
-			data, readErr := io.ReadAll(io.LimitReader(reader, 4096))
+			data, readErr := io.ReadAll(io.LimitReader(reader, int64(self.client.remoteSettings().SmallJsonMaxByteCount)))
 			reader.Close()
 			receiver := &MailPlaceReceiver{}
 			if readErr == nil && json.Unmarshal(data, receiver) == nil && receiver.SidecarId != (Id{}) {
@@ -308,7 +308,7 @@ func mailRemoteReplyOf(response *http.Response, settings *MailRemoteSettings, cl
 	}
 	if response.StatusCode != http.StatusOK {
 		defer closeAll()
-		data, err := io.ReadAll(io.LimitReader(response.Body, 4096))
+		data, err := io.ReadAll(io.LimitReader(response.Body, int64(settings.SmallJsonMaxByteCount)))
 		refusal := &mailRemoteError{}
 		if err != nil || json.Unmarshal(data, refusal) != nil || refusal.Code == "" {
 			// the store's own word on a peer it refuses every route, or no route's at all
