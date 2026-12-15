@@ -295,6 +295,16 @@ type SidecarEffect interface {
 	Run(ctx context.Context, effectKey []byte) (effectRef []byte, err error)
 }
 
+// An effect whose store another device may hold (owner decision 816's Community; §16.6's spend step 3): the spend
+// refuses it, retryably and before its Reserve, while that holder is unreachable, so no use is reserved for a push
+// that could only wait. EvsWriteEffect is one.
+type SidecarEffectHolder interface {
+	SidecarEffect
+	// nil while the effect's store's holder answers, or where the effect needs no other device (a hosted store, this
+	// device the holder); else an error an *EvsHolderOfflineError is in, which the refusal carries as it is.
+	HolderAway() error
+}
+
 // What a use's effect came to (§16.6's Outcome).
 type SidecarOutcome struct {
 	// done, not_done or uncertain.

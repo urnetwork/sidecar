@@ -52,7 +52,7 @@ const urKeyStoreDirectoryName = "keystore"
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "daemon",
-		usage:   "  ur daemon [--auto-spawned | --unit] [--ephemeral] [--port=<port>] [--listen=<ip>...]",
+		usage:   "  ur daemon [--auto-spawned | --unit] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--mcp-evs-read-extension=<name>]",
 		summary: "run the instance's daemon in the foreground",
 		run:     runUrDaemon,
 	})
@@ -614,8 +614,23 @@ func urServiceUrlsFromHostTable(settings *sidecar.SidecarSettings) error {
 	return nil
 }
 
+// Install both §16.5 registrations before enabling an optional agreement.
+// This completes before the first session can start.
+func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.McpCallSink, name string) error {
+	mcp.NewDaemonMcpCatalog(server, sink).Install(server)
+	mcp.NewDaemonMcpResources(ctx, server).Install()
+	if name != "" {
+		return server.EnableEvsReadExtension(name)
+	}
+	return nil
+}
+
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
+	evsReadExtension, err := urEvsReadOption(cli.settings, options)
+	if err != nil {
+		return err
+	}
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
 	log := newUrStderrLogger(cli.stderr)
@@ -960,10 +975,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return err
 		}
 	}
-	// §16.5's tools, each registered from its owner's file, their W calls recorded as tool_call entries through ingest
-	mcp.NewDaemonMcpCatalog(mcpServer, ingest).Install(mcpServer)
-	// §16.5's ur:// resources, each family registered from its owner's file, their updates sent until the daemon ends
-	mcp.NewDaemonMcpResources(ctx, mcpServer).Install()
+	// §16.5's tools and resources keep recording W calls through ingest.
+	if err := installUrMcpCatalog(ctx, mcpServer, ingest, evsReadExtension); err != nil {
+		daemon.Close()
+		return err
+	}
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
 	mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock).Install(mcpServer)
