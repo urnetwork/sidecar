@@ -13,6 +13,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -155,6 +156,29 @@ func (self *fakeStoreDirectory) List(prefix string) ([]sidecar.SidecarStoreEntry
 		return strings.Compare(first.Name, second.Name)
 	})
 	return entries, nil
+}
+
+// Counts a flat fixture directory without sorting its contents into a list.
+func (self *fakeStoreDirectory) CountFlatFiles(ctx context.Context, directory string, pageCount int) (int, error) {
+	path, err := self.path(directory)
+	if err != nil {
+		return 0, err
+	}
+	self.store.stateLock.Lock()
+	defer self.store.stateLock.Unlock()
+	if _, file := self.store.pathContents[path]; file || pageCount <= 0 {
+		return 0, sidecar.ErrSidecarStoreFailed
+	}
+	count := 0
+	for key := range self.store.pathContents {
+		if name, ok := strings.CutPrefix(key, path+"/"); ok {
+			if strings.Contains(name, "/") {
+				return 0, sidecar.ErrSidecarStoreFailed
+			}
+			count++
+		}
+	}
+	return count, ctx.Err()
 }
 
 func (self *fakeStoreDirectory) Directory(name string, class string) (sidecar.SidecarStore, error) {

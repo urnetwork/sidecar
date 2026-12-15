@@ -1,7 +1,9 @@
 // §7.9's presence countersignature: one presence check over an act of statements, which each statement carries and
 // verifies alone, in any landing order (owner decisions 185, 187, 189 and 192; D-TEAM-32). api, evs, gkm and every
 // member device run VerifyPresenceCountersign, so they refuse alike, and an act's tree is defined here, once, for
-// TEAM-M2-06's BuildPresenceAct to build on.
+// TEAM-M2-06's BuildPresenceAct to build on. §16.6's presence decision is such an act of one statement: the deciding
+// device's identity key signs it, a double signature, and the presence key countersigns it beside that signature, never
+// alone (D-MCP-43; owner decision 821's answer 2).
 //
 // §16.6's webauthn-es256 profile lives here too, because protocol/bridge imports nothing upward: the MCP area extends
 // this file's table rather than supplying a function. The table is values, so a release changes it and nothing
@@ -36,12 +38,13 @@ const (
 	webAuthnAuthenticatorDataMinSize      = sha256.Size + 1 + 4
 )
 
-// §16.6's "profile's per-platform list" (QD-073): the client data's origin of every webauthn-es256 assertion, per use
-// or a countersignature, equals one of these byte for byte, with no subdomain, prefix or wildcard. https://ur.io is what
-// iOS and macOS passkeys, Windows Hello through the platform WebAuthn API and a FIDO key over CTAP2, whose client data
-// ur writes, report. Android's entry is android:apk-key-hash: and the unpadded base64url SHA-256 of the one certificate
-// that signs released builds, which the owner supplies and which lands with M8's Android host. Until then every Android
-// passkey is refused, and a debug-signed build always is, since the origin is what tells it from a release.
+// §16.6's "profile's per-platform list" (QD-073): the client data's origin of every webauthn-es256 assertion, a
+// KeyRegister's own proof or a countersignature, equals one of these byte for byte, with no subdomain, prefix or
+// wildcard. https://ur.io is what iOS and macOS passkeys, Windows Hello through the platform WebAuthn API and a FIDO key
+// over CTAP2, whose client data ur writes, report. Android's entry is android:apk-key-hash: and the unpadded base64url
+// SHA-256 of the one certificate that signs released builds, which the owner supplies and which lands with M8's Android
+// host. Until then every Android passkey is refused, and a debug-signed build always is, since the origin is what tells
+// it from a release.
 //
 // A release changes these values, so tests verify against testdata/signed/origins.json's fixture origins instead.
 var webAuthnOrigins = [...]string{"https://ur.io"}
@@ -98,12 +101,14 @@ func PresenceActPath(statementDigests [][sha256.Size]byte, actIndex uint32) ([][
 // Checks signed.webauthn as §7.9's presence countersignature by the key its key_id names, keyAlg and publicKey being
 // that key's: hashes signed's own signed bytes as its leaf, walks its inclusion path to the act's root, and runs
 // §16.6's countersign check over the countersigned bytes they give, UV set and the signCount not compared: the
-// statement's nonce and §7.9's replay row refuse a reuse, and a verifier of one statement holds no counter.
+// statement's nonce and §7.9's replay row refuse a reuse, a decision's approval_id and uses bound its own, and a
+// verifier of one statement holds no counter.
 //
 // A nil says this key countersigned this purpose, type and body in an act of this signer_id, and nothing more. So a
-// caller also runs VerifySigned, for the type its position expects and the identity signature; resolves key_id to a
-// presence key the signer registered, live at the verifying state; and decides that a countersignature is required at
-// all, ignoring it where §7.9's presence row does not (TEAM-M2-06).
+// caller also runs VerifySigned, for the type its position expects and the identity signature, first; resolves key_id
+// to a presence key its position names, live at the verifying state: one the signer registered, for §7.9's presence
+// row, or one registered to the approver, for a presence decision (§16.6's spend check, D-MCP-43); and decides that a
+// countersignature is required at all, ignoring it where neither asks for one (TEAM-M2-06).
 //
 // A presence key is P-256, so SignedKeyAlgEd25519 refuses. For SignedKeyAlgEcdsaP256 the user verification is the
 // access control the key was created with, which no verifier can see (§16.6). For SignedKeyAlgWebAuthnEs256 the rp id

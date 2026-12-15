@@ -281,7 +281,14 @@ func (self *BridgeEgressPolicy) FriendsAndFamilyEgress() bool {
 
 // connect.EgressHook: decides one flow by the published state. See the file's comment.
 func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.EgressDecision {
-	state := self.state.Load()
+	var reachEvent BridgeReachEvent
+	decision := self.resolveEgress(self.state.Load(), flow, &reachEvent)
+	self.noteEgressReach(&reachEvent)
+	return decision
+}
+
+// Resolves a flow entirely at the supplied published policy and its generation.
+func (self *BridgeEgressPolicy) resolveEgress(state *bridgePolicyState, flow *connect.EgressFlow, reachEvent *BridgeReachEvent) connect.EgressDecision {
 	if flow == nil {
 		return connect.EgressDecision{Verdict: connect.EgressVerdictDeny, PolicyGeneration: state.generation}
 	}
@@ -292,15 +299,16 @@ func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.
 	// after the state, never before it: a removal swaps the set and then moves the generation (the file's comment)
 	listed, delivers := self.listed.Load(), self.delivers.Load()
 	if self.reach == nil {
-		return state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), nil, listed, delivers)
+		reachEvent = nil
 	}
-	// filled only for a flow a granted row admitted; it stays on this stack and the ring copies it
-	var reachEvent BridgeReachEvent
-	decision := state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), &reachEvent, listed, delivers)
+	return state.resolve(self.profile, self.settings, flow, forwardDelegationId, self.clock.Now(), reachEvent, listed, delivers)
+}
+
+// Reports a granted flow after the caller has decided to admit it. The ring copies the event.
+func (self *BridgeEgressPolicy) noteEgressReach(reachEvent *BridgeReachEvent) {
 	if reachEvent.StreamCount != 0 {
-		self.reach.offer(&reachEvent)
+		self.reach.offer(reachEvent)
 	}
-	return decision
 }
 
 // The counts VerifyPrincipal keeps, for a status.

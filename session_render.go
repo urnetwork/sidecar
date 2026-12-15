@@ -162,6 +162,9 @@ func sessionRenderItemOf(node *SessionRenderNode, form sessionRenderForm) (*Sess
 	restoreForm := sessionPartRestoreHeld
 	switch form {
 	case sessionRenderSend:
+		if err := sessionRequirePackedWorkArguments(node.Item, node.Parts, node.PartBytes); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSessionRenderRefused, err)
+		}
 		for _, part := range node.Parts {
 			pointer := part.GetPointer()
 			if _, held := node.PartBytes[pointer]; !held {

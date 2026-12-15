@@ -60,6 +60,11 @@ type ProgramSettings struct {
 	ReviewTtl time.Duration
 	// Age after which live status is stale. Zero makes it stale immediately.
 	StatusStaleAfter time.Duration
+	// How long a new session's prompt program's first version may take to write at its first prompt, before the run
+	// goes on without it and the session's next prompt tries again. Zero gives it no time.
+	PromptRecordTimeout time.Duration
+	// Writes of that version within the timeout when the writer's head moved under it. Zero writes none.
+	PromptWriteCount int
 }
 
 // A fresh set of §29's defaults.
@@ -91,5 +96,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		EditorProposalMaxCount:  3,
 		ReviewTtl:               30 * time.Minute,
 		StatusStaleAfter:        15 * time.Minute,
+		PromptRecordTimeout:     10 * time.Second,
+		PromptWriteCount:        3,
 	}
 }

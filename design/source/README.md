@@ -1,5 +1,7 @@
 # DESIGN.md sources
 
+**Since 2026-12-06 the design changes only in the second pass.** Every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](../../DESIGN-SECOND-PASS.md) ([HANDOFF.md](../../HANDOFF.md) section 11). Nothing here changes until the second pass folds those entries in.
+
 [DESIGN.md](../../DESIGN.md) is generated. This folder holds what it is built from: the 23 section files, the owner's decision record, the conventions the design was written under, and the scripts that assemble and validate it. They came from the design sessions' working folder on 2026-11-06. From then on this folder is the source of truth. Edit here and rebuild; never edit DESIGN.md by hand, since the next build overwrites it.
 
 ## Contents

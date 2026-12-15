@@ -16,6 +16,7 @@ ur socket listen <addr> <target> [--expires=<d>]
                                         listen on <addr>, forwarding each stream to <target>
 ur socket dial <addr> [--listen=<local>]
 ur socket ls [<net>]                    the network's names, unsealed on this device
+ur socket listeners <addr>              who listens on <addr> in its network now, each entry verified
 ur socket drain <addr>                  drain the daemon's sockets on <addr>
 ```
 
@@ -40,6 +41,12 @@ ur socket drain <addr>                  drain the daemon's sockets on <addr>
   side's end ends the relay.
 - `ls` pages `GET /socket/list` and opens each seal with the network's K_sock on this device. A seal that does not
   open is counted and never shown.
+- `listeners` pages `POST /socket/listeners` (D-SOCK-21, D-SOCK-22): every client of the network listening on the
+  name now, one line each with its sidecar, its client, an `evs/store` holder's mark (`network` or `island`) and store
+  Genesis hash, its protocol and whether it serves. A blinded name goes as its token path, never in the clear. An entry
+  is shown only once its claim verifies under its listener's binding, which api's identity lookup holds; the rest are
+  counted and never shown. A `ur/` name or another network's `<net>` is refused. A listing is a hint: admission still
+  compares safety numbers, and the store's Signed Genesis to the hash shown.
 - `drain` drains each listen as §9.9's `Drain` does, ending at zero streams in flight or after 30 s, and stops a dial
   forward taking new local connections.
 

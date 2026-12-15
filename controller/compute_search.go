@@ -117,17 +117,15 @@ func ComputeSearchHold(env operator.Env, ctx context.Context, settings *model.Co
 type ComputeSearchRowsDeleted struct {
 	// Searches whose rows went, each with its refund's where one stood.
 	DeletedCount int
-	// Searches past the age left for a later run, their refunds not yet booked.
+	// Old searches waiting for their refunds to be booked and cleared from the projection.
 	DeferredCount int
 	// The start of the oldest search row left, in any state; nil for none.
 	OldestTime *time.Time
 }
 
-// Deletes at most limit web searches' rows from before before (see the file header): each booked or released
-// search's row, and a booked one's charge and lot draws, with its refund's where one stands. A search whose refund is
-// not yet booked waits for a later run, since the refund's booking reads the search's draws to give them back. An open
-// or settled search row is never deleted: it still holds its liability or waits on its booking. In one transaction,
-// with the oldest search row left read in it.
+// Deletes expired web searches with an acknowledged projection drop, with their charges, lot draws and refunds.
+// An unfinished refund defers the search because booking it needs the original draws. The oldest remaining search
+// is read in the same transaction.
 func ComputeDeleteSearchRows(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, before time.Time, limit int) (*ComputeSearchRowsDeleted, error) {
 	if limit <= 0 || before.IsZero() {
 		return nil, fmt.Errorf("%w: the purge names its time and a positive limit", ErrComputeLedgerArgs)
@@ -161,7 +159,7 @@ func ComputeDeleteSearchRows(env operator.Env, ctx context.Context, settings *mo
 		for _, search := range searches {
 			if search.State == model.ComputeOpStateApplied {
 				if refund, ok := refundKeyRows[ComputeOpKeyForRefund(search.OpKey)]; ok {
-					if refund.State != model.ComputeOpStateApplied {
+					if refund.State != model.ComputeOpStateApplied || !refund.ProjectionDropped {
 						result.DeferredCount += 1
 						continue
 					}

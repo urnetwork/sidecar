@@ -12,7 +12,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"net/netip"
@@ -291,7 +290,7 @@ func TestUrDaemonFollowsVerifiedForwardApproval(t *testing.T) {
 	}
 	kind := bridge.SignedType_SIGNED_APPROVAL_DECISION
 	origin.Decision = &bridge.Signed{Body: body, SignerId: target.SidecarId.Bytes(), Type: uint32(kind),
-		Signature: ed25519.Sign(target.Key, bridge.SignedBytes(sidecar.ApprovalPurpose, kind, body))}
+		Signature: sidecartest.SigningKeyOf(target.Key).Sign(sidecar.ApprovalPurpose, kind, body)}
 	backends := &urBridgeBackends{bridges: world.bridges, networkIdBackends: map[sidecar.Id]*urBridgeBackend{}}
 	defer backends.close()
 	backend, err := backends.backend(world.ctx, network.NetworkId(), running)

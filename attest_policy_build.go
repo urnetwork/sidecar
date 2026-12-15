@@ -26,8 +26,8 @@
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
-// by two spaces and ended by one newline; the raw lines (search, services, support) re-indented with the rest, their
-// members and order as given. One content has one form, so a rebuild repeats its bytes.
+// by two spaces and ended by one newline; the raw lines (search, services, plans, support) re-indented with the rest,
+// their members and order as given. One content has one form, so a rebuild repeats its bytes.
 //
 // Nothing here signs or holds a private key: the holders sign with ssh-keygen -Y sign on their tokens (§14.10), and
 // tests and fakes with software keys through ComputeSshsigSign. What comes back is verified by a ComputePolicyVerifier
@@ -97,6 +97,8 @@ type ComputePolicyBuildSettings struct {
 	// The devices' settings: the parse limits, the ticket window and batch bounds, the staging policy's lifetime and
 	// the certificate bound everything built here is held to. Nil takes DefaultAttestSettings.
 	Attest *AttestSettings
+	// The plan reader's limits a built or signable plans line is held to (§30.4). Nil takes DefaultPlanSettings.
+	Plan *PlanSettings
 	// The latest not_after a production policy may carry from its signing: 90 days, §5.4's. A later one is refused;
 	// non-positive refuses every policy. The staging policy's is Attest.StagingPolicyLifetime, §5.4's 7 days.
 	PolicyMaxLifetime time.Duration
@@ -112,23 +114,30 @@ type ComputePolicyBuildSettings struct {
 func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 	return &ComputePolicyBuildSettings{
 		Attest:               DefaultAttestSettings(),
+		Plan:                 DefaultPlanSettings(),
 		PolicyMaxLifetime:    90 * 24 * time.Hour,
 		PolicyExpiryWarning:  14 * 24 * time.Hour,
 		TicketHorizonWarning: 7 * 24 * time.Hour,
 	}
 }
 
-// settings, or the defaults where nil, with the devices' settings filled in where it carries none.
+// settings, or the defaults where nil, with the devices' and the plan reader's settings filled in where it carries
+// none.
 func computePolicyBuildSettingsOrDefault(settings *ComputePolicyBuildSettings) *ComputePolicyBuildSettings {
 	if settings == nil {
 		return DefaultComputePolicyBuildSettings()
 	}
-	if settings.Attest == nil {
-		withAttest := *settings
-		withAttest.Attest = DefaultAttestSettings()
-		return &withAttest
+	if settings.Attest != nil && settings.Plan != nil {
+		return settings
 	}
-	return settings
+	filled := *settings
+	if filled.Attest == nil {
+		filled.Attest = DefaultAttestSettings()
+	}
+	if filled.Plan == nil {
+		filled.Plan = DefaultPlanSettings()
+	}
+	return &filled
 }
 
 // What a sitting changes (§14.10), applied to the policy before it in this order: the lines replaced whole, then what
@@ -148,10 +157,11 @@ type ComputePolicyChangeSet struct {
 	Models []*ComputePolicyModelChange `json:"models,omitempty"`
 	// The direct line, replaced whole: its providers and limited_use.
 	Direct *ComputePolicyDirectLine `json:"direct,omitempty"`
-	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10). A gated one, search and
-	// a services definition, enters the staging policy first (§4.7, §19.2).
+	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4).
+	// A gated one, search and a services definition, enters the staging policy first (§4.7, §19.2).
 	Search   json.RawMessage `json:"search,omitempty"`
 	Services json.RawMessage `json:"services,omitempty"`
+	Plans    json.RawMessage `json:"plans,omitempty"`
 	Support  json.RawMessage `json:"support,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
@@ -217,6 +227,7 @@ type ComputePolicyRemovals struct {
 	// The raw lines, each where set.
 	Search   bool `json:"search,omitempty"`
 	Services bool `json:"services,omitempty"`
+	Plans    bool `json:"plans,omitempty"`
 	Support  bool `json:"support,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
 	Revoked *ComputePolicyRevoked `json:"revoked,omitempty"`
@@ -402,6 +413,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
+	if err := self.checkPlans(parsed); err != nil {
+		return nil, err
+	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
 }
 
@@ -443,6 +457,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	}{
 		{name: "search", raw: changes.Search, field: &policy.Search},
 		{name: "services", raw: changes.Services, field: &policy.Services},
+		{name: "plans", raw: changes.Plans, field: &policy.Plans},
 		{name: "support", raw: changes.Support, field: &policy.Support},
 	} {
 		if len(line.raw) == 0 {
@@ -524,6 +539,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	}{
 		{name: "search", remove: removals.Search, field: &policy.Search},
 		{name: "services", remove: removals.Services, field: &policy.Services},
+		{name: "plans", remove: removals.Plans, field: &policy.Plans},
 		{name: "support", remove: removals.Support, field: &policy.Support},
 	} {
 		if !line.remove {
@@ -877,6 +893,7 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 	}{
 		{name: "search", put: 0 < len(changes.Search), remove: removals.Search},
 		{name: "services", put: 0 < len(changes.Services), remove: removals.Services},
+		{name: "plans", put: 0 < len(changes.Plans), remove: removals.Plans},
 		{name: "support", put: 0 < len(changes.Support), remove: removals.Support},
 	} {
 		if line.put && line.remove {
@@ -957,12 +974,26 @@ func computePolicyFillLists(value reflect.Value) {
 	}
 }
 
+// The plan owner's typed checks (§30.4) on a policy the pipeline builds or would sign: a plans line this release cannot
+// read is refused here. A device keeps such a line raw instead, so a newer signed policy's other lines still take
+// effect there while its plan reader lists no plan (plan_definition.go).
+func (self *ComputePolicyBuilder) checkPlans(policy *ComputePolicy) error {
+	if _, err := ParsePlanDefinitions(policy.Plans, policy.Version, self.settings.Plan); err != nil {
+		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+	}
+	return nil
+}
+
 // document parsed as every device parses it, once it is one the pipeline signs now: a production release's
-// (CheckProductionRelease) where the builder was given one, and not past its not_after, nor past the builder's lifetime
-// from now, so no signature carries a policy further than §5.4 lets one go.
+// (CheckProductionRelease) where the builder was given one, with a plans line this release reads (§30.4), and not past
+// its not_after, nor past the builder's lifetime from now, so no signature carries a policy further than §5.4 lets one
+// go.
 func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy, error) {
 	policy, err := self.CheckProductionRelease(document)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.checkPlans(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()

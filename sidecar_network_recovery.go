@@ -114,7 +114,7 @@ func (self *networkRecovery) ReadRecoveryHead(ctx context.Context, top *EvsRepoK
 	if err != nil || configRepoId != top.RepoId() {
 		return nil, nil, ErrGkmRecoveryAnchor
 	}
-	groupId, err := self.GkmGroupClient.manager(configRepoId).formedGroupId(ctx)
+	groupId, err := self.GkmGroupClient.manager(configRepoId).formedGroupId(ctx, state)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)
 	}
@@ -199,6 +199,14 @@ func (self *codeRecoveryAuthority) Pin() *bridge.AuthPin {
 func (self *codeRecoveryAuthority) Admission(sidecarId Id) *AclSidecar {
 	if log := self.log(); log != nil {
 		return configCloneAclSidecar(log.State().Sidecar(sidecarId))
+	}
+	return nil
+}
+
+// Reads the admission for a hash comparison from the log selected for this recovery.
+func (self *codeRecoveryAuthority) admissionForKeyHash(sidecarId Id) *AclSidecar {
+	if log := self.log(); log != nil {
+		return log.State().admissionForKeyHash(sidecarId)
 	}
 	return nil
 }

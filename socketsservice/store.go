@@ -171,7 +171,8 @@ type SocketStorePageResult struct {
 
 // One listener as the store holds it: what it registered and what a pick reads.
 type SocketStoreListener struct {
-	// The registration as last written. Inflight is the last report.
+	// The registration as last written, a tls/ entry's stated expiry among it (GrantExpireMillis; sock-1), which a
+	// Community ticket's grant end reads (D-TLS-16, QD-1576). Inflight is the last report.
 	Registration *sidecar.SocketRegistration
 	// §9.7's view of it at the store's now, defaults applied, with its dialers' shares.
 	Candidate *SocketCandidate
@@ -217,6 +218,10 @@ type SocketStorePickRequest struct {
 	// with one, the store reads the whole group, never a sample, since the listeners certified for it or holding
 	// its claim may be few. Empty asks none.
 	ServerName string
+	// evs/store's holder, which the Find named (D-SOCK-17): with one, the store reads the whole group, never a
+	// sample, and picks only a lease whose sidecar is it, with no backup. A store that ignores it fails closed: the
+	// engine checks the picked lease's sidecar and answers no_listener. nil asks none.
+	HolderSidecarId *connect.Id
 	// Two uniform draws for the weighted sample (§9.7's step 2).
 	FirstDraw  uint32
 	SecondDraw uint32
@@ -264,6 +269,12 @@ type SocketStore interface {
 	// one. count bounds what one call examines, so a page may come back short or empty with a cursor.
 	// The sweep's claim is no name, and never listed.
 	ListNames(ctx context.Context, networkId connect.Id, cursor string, count int) ([]*sidecar.SocketListName, string, error)
+	// How many names of the network's listing (sock-4) begin prefix and hold a live lease at the store's now, each
+	// name once, leaving out every name in exclude: what Community's tls_endpoints counts a new tls/ name against at
+	// ValidateListen (D-TLS-16, D-SOCK-19), an HSCAN MATCH over {sn_<network_id>}names on Redis. Edge names only,
+	// never a token path, and the sweep's claim never. A count is a reading, not a fence: two first registrations
+	// at once may both pass it.
+	CountLiveNames(ctx context.Context, networkId connect.Id, prefix string, exclude []string) (int, error)
 	// §6.10.1's pair: field dialerClientId of {svc_<listenerClientId>}, holding the grant's expiry in
 	// milliseconds, 0 for none, for ttl, which the engine caps (§9.6). A second write replaces the first
 	// and its ttl. Written only at or above a live floor: below it, wrote is false and floor is the floor's
@@ -312,4 +323,16 @@ func SocketRemovalAllowed(cause SocketRemoveCause, position uint64) bool {
 // Whether nameKey is an edge name a pair stands for, tls/ or smtp/: what EdgeEntriesRemain counts.
 func SocketPairNameKey(nameKey []byte) bool {
 	return bytes.HasPrefix(nameKey, []byte("tls/")) || bytes.HasPrefix(nameKey, []byte("smtp/"))
+}
+
+// What a store offers for POST /socket/listeners (§9.6's listeners list; D-SOCK-21, D-SOCK-22), beside SocketStore:
+// optional, so a store without it leaves the route answering unavailable, failing closed. server's model store
+// implements it on the group's hash (storage-sockets-server), and FakeSocketStore stands in for it, both held to one
+// answer by sidecartest.RunSocketStoreSuite's listeners cases.
+type SocketListenersStore interface {
+	// One page of a group's live leases, (networkId, nameKey), from cursor, "" first: the order a scan of the group's
+	// hash gives (HSCAN), each lease at most once a listing, an expired lease never, as ListListeners reads them. The
+	// next cursor comes back, "" once done; count bounds what one call examines, so a page may come back short or
+	// empty with a cursor. A cursor no page gave is ErrSocketStoreRequest.
+	ListListenerPage(ctx context.Context, networkId connect.Id, nameKey []byte, cursor string, count int) ([]*SocketStoreListener, string, error)
 }

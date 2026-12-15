@@ -63,19 +63,31 @@ type StreamIncoming struct {
 // answers, since a Read waits for the accept.
 type StreamAcceptFunction func(ctx context.Context, incoming *StreamIncoming) error
 
+// What a Listen opts into.
+type StreamListenOptions struct {
+	// Opens from a peer holding D-PROTO-25's restricted session reach this target (rpc_restricted.go): the
+	// store's pre-admission routes and the pairing route. Off, they are rejected INVALID.
+	AcceptsRestricted bool
+}
+
 // One Listen.
 type streamListener struct {
-	target string
-	accept StreamAcceptFunction
+	target  string
+	accept  StreamAcceptFunction
+	options StreamListenOptions
 }
 
 // Hands every open of target to accept from now on, until remove is called; opens already handed on are
 // answered as accept answers them. One function a target.
-func (self *Subprotocol) Listen(target string, accept StreamAcceptFunction) (remove func(), err error) {
-	if accept == nil || target == "" || self.settings.StreamTargetMaxByteCount < len(target) {
+// At most one options value; none listens with the zero options.
+func (self *Subprotocol) Listen(target string, accept StreamAcceptFunction, options ...StreamListenOptions) (remove func(), err error) {
+	if accept == nil || target == "" || self.settings.StreamTargetMaxByteCount < len(target) || 1 < len(options) {
 		return nil, errStreamListenTarget
 	}
 	listener := &streamListener{target: target, accept: accept}
+	if len(options) == 1 {
+		listener.options = options[0]
+	}
 	streams := &self.streams
 	streams.stateLock.Lock()
 	defer streams.stateLock.Unlock()
@@ -150,6 +162,12 @@ func (self *Subprotocol) receiveStreamOpen(
 		}
 		listener = streams.listeners[open.Target]
 		switch {
+		case identity != nil && identity.Restricted && (listener == nil || !listener.options.AcceptsRestricted):
+			// a restricted session opens only the targets that opted in, every other open INVALID (D-PROTO-25),
+			// one nothing listens on too, so its answer tells such a peer nothing of what this side listens on
+			self.stats.restrictedRefusedCount.Add(1)
+			refusal = protocol.StreamRejectCode_SR_INVALID
+			return
 		case listener == nil:
 			refusal = protocol.StreamRejectCode_SR_RETRY
 			return
