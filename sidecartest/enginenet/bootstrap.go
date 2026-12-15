@@ -2,7 +2,8 @@
 // writer's ref over evs (EvsConfigHeadRef) and the repo creation (CreateRepo) a test drives through that Sidecar.
 //
 //	draft     BootstrapNetwork signs the Genesis by the Sidecar's own identity key (Sidecar.Sign), naming it as the
-//	          owner's sidecar; the Sidecar records that Genesis as its anchor, its key client is handed the genesis
+//	          owner's sidecar, and a retry takes back what the first signed (signOnce), as ur daemon's kept draft
+//	          does; the Sidecar records that Genesis as its anchor, its key client is handed the genesis
 //	          state, S(0), and drafts the config group's id and RK_1 (sidecar.GkmGroupDrafter; QD-824)
 //	prepare   the config kind's prepare, on an EvsClient of the Sidecar's, seals the first head's push under the
 //	          drafted generation pin and signs it at {0, A_0}, sending nothing: nothing of the network exists at evs or
@@ -67,6 +68,31 @@ type BootstrapResult struct {
 	DraftedKey *sidecar.EvsRepoKey
 }
 
+// running's Signed over body, as signedType under purpose: the same Signed each time a bootstrap of this world signs
+// the same statement, as ur daemon's kept draft gives a retry (sidecar_config_bootstrap.go). The identity key's double
+// signature is hedged (§6.9; owner decision 821), so a cut-short bootstrap that signed its Genesis again would have
+// another A_0 than the one its Sidecar anchored.
+func (self *Engines) signOnce(running *sidecar.Sidecar, sidecarId sidecar.Id, purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
+	digest := sha256.Sum256(append(sidecarId.Bytes(), bridge.SignedBytes(purpose, signedType, body)...))
+	self.stateLock.Lock()
+	kept, found := self.bootstrapSigned[digest]
+	self.stateLock.Unlock()
+	if found {
+		return proto.Clone(kept).(*bridge.Signed), nil
+	}
+	signed, err := running.Sign(purpose, signedType, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.bootstrapSigned == nil {
+		self.bootstrapSigned = map[[sha256.Size]byte]*bridge.Signed{}
+	}
+	self.bootstrapSigned[digest] = proto.Clone(signed).(*bridge.Signed)
+	return signed, nil
+}
+
 // The bootstrap (the file's comment): base 1 landed and the gate holding it, the config group formed and the first
 // head committed. configRepoId names the config repo, nil to draw one; a retry of a bootstrap cut short passes the
 // same. It opens evs and gkm to the network beside every network opened before (OpenNetwork), so one world bootstraps
@@ -114,7 +140,7 @@ func (self *Engines) Bootstrap(ctx context.Context, args *BootstrapArgs, configR
 		SidecarId:         identity.SidecarId,
 		IdentityPublicKey: identity.IdentityPublicKey,
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-			return running.Sign(purpose, signedType, body, nil)
+			return self.signOnce(running, identity.SidecarId, purpose, signedType, body)
 		},
 		ConfigRepoId: result.ConfigRepoId,
 		First: &sidecar.ConfigFirstHead{

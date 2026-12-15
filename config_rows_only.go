@@ -31,10 +31,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
-
-	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -123,11 +122,32 @@ func (self *ConfigLog) RowsOnly() bool {
 	return self.rowsOnly
 }
 
-// One entry of a run, parsed, with the digest it gives.
-type configRunEntry struct {
-	entry      *bridge.AuthEntry
-	entryBytes []byte
-	chain      [sha256.Size]byte
+// Only bases beyond the current pin need a lookup after the chain check.
+// Preserve their order, including repeated requests for the same rows.
+type configRunBase struct {
+	n          uint64
+	rowsSha256 []byte
+}
+
+// Checks one link of a run before any of it applies. Both a page and an
+// indexed restart need just the preceding digest and position for this step.
+func (self *ConfigLog) checkRunEntry(entry *bridge.AuthEntry, i int, previousN uint64, previousChain [sha256.Size]byte) ([sha256.Size]byte, *ConfigRunError) {
+	if !bytes.Equal(entry.GetNetworkId(), self.networkId.Bytes()) {
+		return [sha256.Size]byte{}, &ConfigRunError{N: entry.GetN(), Reason: "another network's entry"}
+	}
+	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+	if err != nil {
+		return chain, &ConfigRunError{N: entry.GetN(), Reason: "an entry with no digest"}
+	}
+	if i > 0 {
+		if entry.GetN() != previousN+1 {
+			return chain, &ConfigRunError{N: entry.GetN(), Reason: fmt.Sprintf("a gap after %d", previousN)}
+		}
+		if !bytes.Equal(entry.GetPrevChain(), previousChain[:]) {
+			return chain, &ConfigRunError{N: entry.GetN(), RemoteChain: previousChain, Reason: "prev_chain is not the run's own A_{n-1}"}
+		}
+	}
+	return chain, nil
 }
 
 // Applies a run of entries, verbatim and in position order, from wherever a gate read them (§8.9). The run is checked
@@ -140,10 +160,17 @@ type configRunEntry struct {
 //
 // For the log's one applying goroutine, as Apply is.
 func (self *ConfigLog) ApplyRun(entryBytes [][]byte, rowsSource ConfigRowsSource) ([]ConfigVerdict, error) {
+	return self.applyRun(&ConfigProjection{Entries: entryBytes}, rowsSource)
+}
+
+// Both public runs and sealed follower pages use the same preflight. The
+// latter can reopen their exact entries and rows after all links pass.
+func (self *ConfigLog) applyRun(page *ConfigProjection, rowsSource ConfigRowsSource) ([]ConfigVerdict, error) {
 	if self.fork != nil {
 		return nil, self.fork
 	}
-	if len(entryBytes) == 0 {
+	count := page.entryCount()
+	if count == 0 {
 		return nil, nil
 	}
 	refuse := func(runError *ConfigRunError) error {
@@ -151,82 +178,127 @@ func (self *ConfigLog) ApplyRun(entryBytes [][]byte, rowsSource ConfigRowsSource
 		return runError
 	}
 
-	run := make([]configRunEntry, len(entryBytes))
-	for i, oneEntryBytes := range entryBytes {
-		entry := &bridge.AuthEntry{}
-		if err := proto.Unmarshal(oneEntryBytes, entry); err != nil {
-			return nil, refuse(&ConfigRunError{Reason: fmt.Sprintf("entry %d of the run does not parse", i)})
-		}
-		if !bytes.Equal(entry.GetNetworkId(), self.networkId.Bytes()) {
-			return nil, refuse(&ConfigRunError{N: entry.GetN(), Reason: "another network's entry"})
-		}
-		chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
-		if err != nil {
-			return nil, refuse(&ConfigRunError{N: entry.GetN(), Reason: "an entry with no digest"})
-		}
-		if 0 < i {
-			previous := run[i-1]
-			if entry.GetN() != previous.entry.GetN()+1 {
-				return nil, refuse(&ConfigRunError{N: entry.GetN(), Reason: fmt.Sprintf("a gap after %d", previous.entry.GetN())})
-			}
-			if !bytes.Equal(entry.GetPrevChain(), previous.chain[:]) {
-				return nil, refuse(&ConfigRunError{N: entry.GetN(), RemoteChain: previous.chain, Reason: "prev_chain is not the run's own A_{n-1}"})
-			}
-		}
-		run[i] = configRunEntry{entry: entry, entryBytes: oneEntryBytes, chain: chain}
-	}
-
+	// Check links one entry at a time. Defer overlap and anchor errors
+	// until all links parse, just as when the decoded run was kept whole.
 	state := self.state.Load()
-	first := run[0].entry.GetN()
+	var first, previousN uint64
+	var previousChain [sha256.Size]byte
+	var overlap *ConfigRunError
+	var bases []configRunBase
+	firstPending := count
+	offAnchor := false
+	for i := range count {
+		entry, _, err := page.entryAt(i)
+		if err != nil {
+			if errors.Is(err, ErrConfigEntryMalformed) {
+				return nil, refuse(&ConfigRunError{Reason: fmt.Sprintf("entry %d of the run does not parse", i)})
+			}
+			return nil, err
+		}
+		chain, refusal := self.checkRunEntry(entry, i, previousN, previousChain)
+		if refusal != nil {
+			return nil, refuse(refusal)
+		}
+		n := entry.GetN()
+		previousN, previousChain = n, chain
+		if i == 0 {
+			first = n
+			offAnchor = first == state.n+1 && !bytes.Equal(entry.GetPrevChain(), state.chain[:])
+		}
+		if n <= state.n {
+			if firstPending == count && overlap == nil {
+				if local, ok := state.chainAt(n); ok && local != chain {
+					overlap = &ConfigRunError{N: n, LocalChain: local, HasLocalChain: true, RemoteChain: chain,
+						Reason: "a second A_n at a position this log holds"}
+				}
+			}
+			continue
+		}
+		firstPending = min(firstPending, i)
+		if entry.GetKind() == bridge.AuthEntryKindBase && rowsSource != nil {
+			// An unreadable header remains Apply's fork to judge.
+			_, header, err := configParseBase(entry)
+			if err == nil && len(header.GetRowsSha256()) == sha256.Size {
+				bases = append(bases, configRunBase{n: n, rowsSha256: header.GetRowsSha256()})
+			}
+		}
+	}
 	if state.n+1 < first {
 		return nil, fmt.Errorf("%w: the run starts at %d after %d", ErrConfigEntryAhead, first, state.n)
 	}
-	// each position this log holds: the run's A_n must be the one held there, and the first held one anchors the
-	// rest of the run, which chains on from it
-	for _, runEntry := range run {
-		n := runEntry.entry.GetN()
-		if state.n < n {
-			break
-		}
-		if local, ok := state.chainAt(n); ok && local != runEntry.chain {
-			return nil, refuse(&ConfigRunError{N: n, LocalChain: local, HasLocalChain: true, RemoteChain: runEntry.chain,
-				Reason: "a second A_n at a position this log holds"})
-		}
+	if overlap != nil {
+		return nil, refuse(overlap)
 	}
-	if last := run[len(run)-1].entry.GetN(); last <= state.n {
+	if previousN <= state.n {
 		return nil, nil
 	}
-	if first == state.n+1 && !bytes.Equal(run[0].entry.GetPrevChain(), state.chain[:]) {
+	if offAnchor {
 		return nil, refuse(&ConfigRunError{N: first, LocalChain: state.chain, HasLocalChain: true, Reason: "prev_chain is not this log's A_n"})
 	}
-	// each base's rows before any of the run applies: Apply reads a base whose rows it cannot fetch as a fork, and a
-	// store that cannot serve them now has withheld them, so the run is refused whole and read again later
-	prefetched := configPrefetchedRowsSource{rows: map[[sha256.Size]byte][]byte{}, next: rowsSource}
-	for _, runEntry := range run {
-		if runEntry.entry.GetN() <= state.n || runEntry.entry.GetKind() != bridge.AuthEntryKindBase || rowsSource == nil {
+
+	// Freeze the checked slice headers before any source callback. Apply
+	// still reads the caller's verbatim envelopes and retains its own copies.
+	var pending [][]byte
+	if page.index == nil {
+		pending = slices.Clone(page.Entries[firstPending:])
+	}
+	prefetched := configPrefetchedRowsSource{rows: map[[sha256.Size]byte][]byte{}, next: rowsSource, private: page.index != nil}
+	for _, base := range bases {
+		if page.index != nil {
+			// Read every required sealed value before applying the first
+			// entry. No row bytes need to remain live across this check.
+			digest := [sha256.Size]byte(base.rowsSha256)
+			rows, err := page.index.OpenRows(digest)
+			if err == nil {
+				var actual []byte
+				actual, err = recordSourceSha256(rows)
+				if err == nil && !bytes.Equal(actual, digest[:]) {
+					err = ErrConfigRowsUnavailable
+				}
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%w: base %d: %w", ErrConfigRowsUnavailable, base.n, err)
+			}
 			continue
 		}
-		_, header, err := configParseBase(runEntry.entry)
-		if err != nil || len(header.GetRowsSha256()) != sha256.Size {
-			// Apply judges it, a fork
-			continue
-		}
-		rows, err := rowsSource.Rows(self.networkId, header.GetRowsSha256())
+		rows, err := rowsSource.Rows(self.networkId, base.rowsSha256)
 		if err != nil {
-			return nil, fmt.Errorf("%w: base %d: %w", ErrConfigRowsUnavailable, runEntry.entry.GetN(), err)
+			return nil, fmt.Errorf("%w: base %d: %w", ErrConfigRowsUnavailable, base.n, err)
 		}
-		prefetched.rows[[sha256.Size]byte(header.GetRowsSha256())] = rows
+		prefetched.rows[[sha256.Size]byte(base.rowsSha256)] = rows
 	}
 	testHookBarrier("config.run.checked", self.networkId.String())
 
 	verdicts := []ConfigVerdict{}
-	for _, runEntry := range run {
-		if runEntry.entry.GetN() <= state.n {
-			continue
+	for i := firstPending; i < count; i += 1 {
+		var entry *bridge.AuthEntry
+		var raw []byte
+		if page.index == nil {
+			raw = pending[i-firstPending]
+		} else {
+			var err error
+			entry, raw, err = page.entryAt(i)
+			if err != nil {
+				return verdicts, err
+			}
+			if len(bases) != 0 && bases[0].n == entry.GetN() {
+				// A scratch failure on reopen is retriable. Return it
+				// before Apply might treat a missing value as a fork.
+				base := bases[0]
+				bases = bases[1:]
+				rows, err := rowsSource.Rows(self.networkId, base.rowsSha256)
+				if err != nil {
+					return verdicts, fmt.Errorf("%w: base %d: %w", ErrConfigRowsUnavailable, base.n, err)
+				}
+				prefetched.rows[[sha256.Size]byte(base.rowsSha256)] = rows
+			}
 		}
-		verdict, err := self.Apply(runEntry.entryBytes, prefetched)
+		verdict, err := self.applyEntry(entry, raw, prefetched)
 		if err != nil {
 			return verdicts, err
+		}
+		if page.index != nil {
+			clear(prefetched.rows)
 		}
 		verdicts = append(verdicts, verdict)
 	}
@@ -235,8 +307,9 @@ func (self *ConfigLog) ApplyRun(entryBytes [][]byte, rowsSource ConfigRowsSource
 
 // The rows a run fetched before applying, then the source's own.
 type configPrefetchedRowsSource struct {
-	rows map[[sha256.Size]byte][]byte
-	next ConfigRowsSource
+	rows    map[[sha256.Size]byte][]byte
+	next    ConfigRowsSource
+	private bool
 }
 
 // The fetched rows, else the source's.

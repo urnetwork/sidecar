@@ -1,5 +1,5 @@
 # enclave owns identifiers 32000–32999. Bump version when adding definitions.
-version: 2
+version: 3
 
 enums:
   # which of §11.7's step 6 checks refused an incarnation's evidence (enclave_verify.go; ENC-M14-07)
@@ -15,3 +15,9 @@ codes:
   - {code: evidence_refused, number: 32201, severity: failed, fields: [enclave_verify_check]}
   # the provider gives no per-enclave evidence (Cathedral as offered, QD-1632)
   - {code: evidence_unattested, number: 32202, severity: info, fields: []}
+  # the daemon in enclave mode joined and serves its role (enclave_daemon.go; ENC-M14-15)
+  - {code: daemon_serving, number: 32203, severity: info, fields: []}
+  # the daemon in enclave mode could not start or serve its role, and the incarnation ends
+  - {code: daemon_failed, number: 32204, severity: failed, fields: []}
+  # at a stop the incarnation signed its own SidecarRevoke (§11.4)
+  - {code: daemon_revoked, number: 32205, severity: info, fields: []}

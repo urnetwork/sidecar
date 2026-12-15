@@ -104,7 +104,9 @@ message ListenersFile {
   repeated ListenersEntry entries = 6;
 }
 
-// LISTENERS (0x1901, §26.8): the live ask, from any admitted sidecar of the host's network on the control class.
+// LISTENERS (0x1901, §26.8): the live ask, from any admitted sidecar of the host's network on the control class, and on
+// Community from a client of the network its store does not admit, over D-PROTO-25's restricted session (DESIGN §8's
+// D-ACL-28).
 message ListenersRequest {
   bytes device_scope = 1;                  // the device whose list is asked, the host's sidecar id, 16 B: an ask that
                                            //   names another device is not the host's to answer
@@ -117,4 +119,56 @@ message ListenersResult {
   bytes file = 1;                          // its list as it would publish it: the JSON file's bytes
   repeated ListenersEntry own_view_entries = 2; // its own-view and hidden entries, own_view set on each, only where
                                            //   include_own_view asked and the asker may see them
+  ListenersAskerView asker_view = 3;       // only to an asker outside the host's own store, a paired one included,
+                                           //   which holds no copy of the host's config (§26.8's Community island row,
+                                           //   D-LSTN-14; storage-plan-wire-numbers, QD-1580)
+}
+
+// An asker's badge's kind (§26.7's table): the words a host gives an entry for an asker outside its store, the asker's
+// own conditions, offline and not from here, being the asker's to add.
+enum ListenersAskerBadgeKind {
+  LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED = 0;
+  LISTENERS_ASKER_BADGE_KIND_REACHABLE = 1;
+  LISTENERS_ASKER_BADGE_KIND_BLOCKED = 2;
+  LISTENERS_ASKER_BADGE_KIND_SHARED_PORT = 3;
+  LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS = 4;  // the host holds no overlay address yet
+}
+
+// What admits a reachable entry, as an asker's badge names it (§26.7's reachable row).
+enum ListenersAskerAdmits {
+  LISTENERS_ASKER_ADMITS_UNSPECIFIED = 0;
+  LISTENERS_ASKER_ADMITS_NO_POLICY = 1;       // DESIGN's allow-all, in a network with no document
+  LISTENERS_ASKER_ADMITS_LISTENERS_RULE = 2;  // the listeners rule
+  LISTENERS_ASKER_ADMITS_RULE = 3;            // a rule of the host's document naming it and the port, or a requested grant
+  LISTENERS_ASKER_ADMITS_AUDIENCE = 4;        // a tls entry's audience
+  LISTENERS_ASKER_ADMITS_SOCKET_RULE = 5;     // dial on a sock entry's socket name
+}
+
+// What would open a blocked entry, as an asker's badge names it (§26.7's blocked row).
+enum ListenersAskerFix {
+  LISTENERS_ASKER_FIX_UNSPECIFIED = 0;
+  LISTENERS_ASKER_FIX_NO_LISTENERS_RULE = 1;  // the host's document holds no listeners rule
+  LISTENERS_ASKER_FIX_NARROWED = 2;           // an admin's narrowing leaves the asker or the entry out
+  LISTENERS_ASKER_FIX_NETWORK_ACK = 3;        // the implicit rule waits for the network's acknowledgment of listeners:publish
+  LISTENERS_ASKER_FIX_UNEVALUATED = 4;        // nothing on the host evaluates it
+}
+
+// One file entry's badge for the asker, as the host's own hook would decide the asker's flow to it (§26.7's badge).
+message ListenersAskerBadge {
+  ListenersAskerBadgeKind kind = 1;
+  ListenersAskerAdmits admits = 2;         // reachable: what admits it
+  bytes grant_id = 3;                      // reachable by a requested grant: its id
+  ListenersAskerFix fix = 4;               // blocked: what would open it
+}
+
+// The host's word to an asker outside its own store (§26.8's Community island row, D-LSTN-14): what the asker's config
+// cannot say of the host, in the order §26.8 names it, numbered in the order written (storage-plan-wire-numbers,
+// QD-1580).
+message ListenersAskerView {
+  string overlay_address = 1;              // the host's overlay address as its store's config gives it, dotted IPv4, on
+                                           //   an island derived from its id within the network's block (DESIGN
+                                           //   §17.4); empty where it holds none
+  uint32 derivation_i = 2;                 // which of the host's derivations, 0 to 7, that address is
+  string private_name = 3;                 // <client>.<net>.<root> as its store's config names it; empty where none
+  repeated ListenersAskerBadge badges = 4; // one a file entry, in the file's order
 }

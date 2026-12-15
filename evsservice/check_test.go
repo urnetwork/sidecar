@@ -45,7 +45,13 @@ type checkFixture struct {
 	pushSeq     int
 }
 
-// A seeded Ed25519 key.
+// The seam public key of a fixture's identity key, which the fixture holds as an ed25519.PrivateKey for
+// sidecartest.AdmissionDevice.
+func checkTestPublicKey(key ed25519.PrivateKey) []byte {
+	return sidecartest.SigningKeyOf(key).PublicKey()
+}
+
+// A seeded identity key.
 func checkTestKey(label string) ed25519.PrivateKey {
 	seed := sha256.Sum256([]byte("check key " + label))
 	return ed25519.NewKeyFromSeed(seed[:])
@@ -89,8 +95,8 @@ func (self *checkFixture) appendState(holdersShrunkAt uint64, readerExpiries map
 	self.auth = self.authLog.Append(&sidecartest.FakeGkmAuthFixture{
 		Rows: rows,
 		IdentityKeys: map[sidecar.Id][]byte{
-			self.signerId: self.signingKey.Public().(ed25519.PublicKey),
-			self.otherId:  self.otherKey.Public().(ed25519.PublicKey),
+			self.signerId: checkTestPublicKey(self.signingKey),
+			self.otherId:  checkTestPublicKey(self.otherKey),
 		},
 		RepoReaders:        map[sidecar.Id][]sidecar.Id{self.repoId: {self.signerId, self.otherId}},
 		RepoWriters:        map[sidecar.Id][]sidecar.Id{self.repoId: {self.signerId, self.otherId}},
@@ -104,7 +110,7 @@ func checkTestSign(key ed25519.PrivateKey, signerId sidecar.Id) sidecar.EvsSignF
 	return func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
 		return &bridge.Signed{
 			Body: bytes.Clone(body), SignerId: signerId.Bytes(), Type: uint32(signedType),
-			Signature: ed25519.Sign(key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: sidecartest.SigningKeyOf(key).Sign(purpose, signedType, body),
 		}, nil
 	}
 }

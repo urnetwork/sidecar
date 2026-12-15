@@ -20,9 +20,10 @@
 //     of FS-85, FS-86, FS-87, FS-99 and FS-100's M6 cases, and FS-98's Team case, whose server tests run on server's
 //     sequencer alone and under another name; and the T2 runs of FS-43 and FS-51, which the catalog puts on T2, FS-43
 //     under every write's lost answer, and whose owners wrote them on server's rows in fixed orders. What is written of
-//     those rows runs in items, apart from the rows: FS-43's and FS-51's tests on Postgres, and FS-99's evs scope's
-//     mutant in server's root package. FS-85's ACL legs and FS-99's evs scope are registered clauses (QD-1084), which
-//     run with their rows on both tiers by the convention, on T3 in server's api and root package.
+//     those rows runs in items, apart from the rows: FS-43's and FS-51's tests on Postgres, FS-51's in two, its
+//     downgrade job's and its storage legs', a lapsed Team's grace pass (owner decision 816's answer 18), and FS-99's
+//     evs scope's mutant in server's root package. FS-85's ACL legs and FS-99's evs scope are registered clauses
+//     (QD-1084), which run with their rows on both tiers by the convention, on T3 in server's api and root package.
 //
 // Every other case keeps the convention, the card, index and team-record cases among them, which sit at the later of
 // M6-out and M10-out and are TEST-M10-06's. DESIGN-DETAILS 16's prefix-rules rows are not here: the rules moved to
@@ -293,6 +294,13 @@ func gateM6OutItems(catalog *Catalog) []*GateItem {
 			Tests: []*GateTest{gatePendingTests("./model",
 				"TestApplyNetworkDowngradesTeamLapse", "TestApplyNetworkDowngradesRenewalInsideTheGraceCancels", "TestApplyNetworkDowngradesReleasesInOrderUnderALowerTier",
 				"TestApplyNetworkDowngradesProLapse", "TestApplyNetworkDowngradesResumesAKilledPass", "TestDnsWithholdCustomHostsAndReleaseThem", "TestDnsWithholdCustomHostsKeepsMailArriving",
+			)},
+		},
+		&GateItem{
+			Item: "FS-51's storage legs as storage-grace-team wrote them, on Postgres (owner decision 816's answer 18; §20.7's team, warn, mail and limit rows; §19.4's grace pass): a lapsed Team falls to Community with a lapse's 90 days from its last period's end, warned at 30, 7 and 1 days to its Owners' and then its Billing admins' sign-in addresses in §7.8's order and bound and to no other member, its mail taken up to its Team limit while the grace lasts, a payment inside the grace restoring it whole, and its hosted copies never deleted while a warning is unsent; the row above stays the catalog's T2 run, which nothing has written",
+			Tests: []*GateTest{gatePendingTests("./model",
+				"TestDowngradeGraceTeamRecipients", "TestDowngradeGraceTeamRecipientsKeepTheirBound", "TestDowngradeGraceTeamWithNoAddressIsNeverDeleted",
+				"TestDowngradeGraceTeamMailRoom", "TestDowngradeGraceTeamRenewalInsideTheGraceRestoresIt",
 			)},
 		},
 		&GateItem{

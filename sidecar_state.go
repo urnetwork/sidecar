@@ -71,6 +71,8 @@ type sidecarTransition struct {
 	verifiedRevocation bool
 	// Set when the paused app's stored credential and committed network row match its restored identity.
 	verifiedPausedEnrollment bool
+	// A loss observed while reconciling this record may outlast a concurrent start-over.
+	lostNetworkRecord *SidecarNetworkRecord
 }
 
 // What the machine did with an input.
@@ -199,6 +201,12 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if expected := transition.lostNetworkRecord; expected != nil {
+			if record, ok := self.networkRecordOf(expected.NetworkId); !ok || record != *expected {
+				result = sidecarTransitionDropped
+				return
+			}
+		}
 		current = self.lifecycle
 		next, result = nextSidecarLifecycle(current, transition)
 		self.lifecycle = next

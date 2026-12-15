@@ -65,8 +65,13 @@ func TestStandingConfigFollowerInstallsForwardingOnFirstOpenAndRestart(t *testin
 		}
 	}
 	check(first, sidecar.ForwardingSetupNoneLive)
+	// the component's forwarding key, a double signing key's 1,984 bytes (owner decision 821)
+	forwardKey, err := bridge.NewSigningKey(bytes.Repeat([]byte{1}, bridge.SigningKeySeedSize))
+	if err != nil {
+		t.Fatal(err)
+	}
 	component := &bridge.ForwardingKeys{
-		KeySetId: sidecar.NewId().Bytes(), ForwardPublicKey: bytes.Repeat([]byte{1}, 32),
+		KeySetId: sidecar.NewId().Bytes(), ForwardPublicKey: forwardKey.PublicKey(),
 		ClientPublicKey: bytes.Repeat([]byte{2}, 32), ReaderXwingPublicKey: bytes.Repeat([]byte{3}, 1216),
 	}
 	handOff, err := first.SetUpForwarding(world.ctx, network.NetworkId(), component)

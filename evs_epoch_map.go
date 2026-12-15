@@ -85,7 +85,7 @@ const (
 )
 
 var (
-	// The mapper has nothing to do yet: a start time ahead, a source slot, a generation gkm has not delivered.
+	// The mapper waits for its identity, start time, a source slot or a generation gkm has not delivered.
 	errEvsMapperWait = errors.New("evs: the mapper waits")
 	// The ref is not this device's to map: no index, or not a writer of a shared or owned ref.
 	ErrEvsMapperNotEligible = errors.New("evs: not eligible to map the ref")
@@ -321,7 +321,7 @@ func (self *EvsRepo) mapPartByteCount(name string) (int64, error) {
 // One tick of the ref's mapper (see the file header's tick row): what the component runs on each verified head, hint
 // and new generation and on its timer. nil when there is nothing to do or the job committed; errEvsMapperWait when
 // it waits; another error when a step failed, which the next tick tries again.
-func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) error {
+func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) (tickErr error) {
 	mapper := self.client.mapper()
 	key := evsRefKey{repoId: self.repoId, refId: refId}
 	if !func() bool {
@@ -355,6 +355,14 @@ func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		// A definitive loss of eligibility drops a saved job, including when it is discovered before signing.
+		if job != nil && errors.Is(tickErr, ErrEvsMapperNotEligible) {
+			if err := self.deleteMapJob(refId); err != nil {
+				tickErr = err
+			}
+		}
+	}()
 	if removal == 0 || removal <= current {
 		if job != nil {
 			return self.deleteMapJob(refId)
@@ -370,12 +378,6 @@ func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) error {
 		return ErrEvsMapperNotEligible
 	}
 	index, err := self.eligibleIndex(ctx, head, job)
-	if errors.Is(err, ErrEvsMapperNotEligible) && job != nil {
-		// eligibility lost: the job goes, its parts on evs left for §2.2.5's collection
-		if deleteErr := self.deleteMapJob(refId); deleteErr != nil {
-			return deleteErr
-		}
-	}
 	if err != nil {
 		return err
 	}
@@ -385,6 +387,10 @@ func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) error {
 	}
 	if newest.Generation() < removal {
 		return errEvsMapperWait
+	}
+	identity, _, err := self.mapperWriter(ctx)
+	if err != nil {
+		return err
 	}
 	if job != nil {
 		if abandon := self.abandonReason(job, head, newest.Generation()); abandon != "" {
@@ -400,7 +406,7 @@ func (self *EvsRepo) TickMapper(ctx context.Context, refId Id) error {
 		case self.client.settings.PathEpochBatchedMaxSourceCount <= sourceCount, self.client.settings.PathEpochMaxSourceCount <= sourceCount:
 			return errEvsMapperWait
 		}
-		if start := self.mapperStart(refId, epoch, removal); self.client.clock.Now().Before(start) {
+		if start := self.mapperStart(identity.SidecarId, refId, epoch, removal); self.client.clock.Now().Before(start) {
 			return errEvsMapperWait
 		}
 		if job, err = self.buildMap(ctx, refId, head, index, newest.Generation()); err != nil {
@@ -433,6 +439,26 @@ func (self *EvsRepo) abandonReason(job *EvsMapJob, head *EvsVerifiedHead, newest
 	return ""
 }
 
+// Takes a fresh writer snapshot. A replica can withdraw its identity while a tick is in flight. Keep its job until
+// the identity returns and its eligibility can be checked again.
+func (self *EvsRepo) mapperWriter(ctx context.Context) (*SidecarIdentity, GkmAuthView, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	config, err := self.client.verifier.config()
+	if err != nil {
+		return nil, nil, err
+	}
+	identity := self.client.args.Identity()
+	if identity == nil {
+		return nil, nil, errEvsMapperWait
+	}
+	if !slices.Contains(config.RepoWriters(self.repoId), identity.SidecarId) {
+		return nil, nil, ErrEvsMapperNotEligible
+	}
+	return identity, config, nil
+}
+
 // The index the ref maps from, or ErrEvsMapperNotEligible: see the file header's eligible row. A listed index is kept
 // between ticks: taken again on the same head, and by a job on disk whatever the head, since a job walks its tail
 // from its source and needs of a listing at or past that source only the directories it names.
@@ -443,12 +469,8 @@ func (self *EvsRepo) eligibleIndex(ctx context.Context, head *EvsVerifiedHead, j
 	}
 	// a git-mode ref maps as a file-mode one, its entries being its tip's tree (DESIGN-DETAILS 8.2.10), and commits
 	// on its tip (commitMap)
-	config, err := self.client.verifier.config()
-	if err != nil {
+	if _, _, err := self.mapperWriter(ctx); err != nil {
 		return nil, err
-	}
-	if !slices.Contains(config.RepoWriters(self.repoId), self.client.args.Identity().SidecarId) {
-		return nil, ErrEvsMapperNotEligible
 	}
 	mapper := self.client.mapper()
 	key := evsRefKey{repoId: self.repoId, refId: head.RefId}
@@ -487,12 +509,12 @@ func evsIndexCount(ctx context.Context, index EvsNameIndex) int {
 }
 
 // When the ref's job may start (see the file header's tick row), U seeded by (sidecar_id, ref_id, r).
-func (self *EvsRepo) mapperStart(refId Id, epoch *protocol.EvsPathEpoch, removal uint64) time.Time {
+func (self *EvsRepo) mapperStart(sidecarId Id, refId Id, epoch *protocol.EvsPathEpoch, removal uint64) time.Time {
 	if self.client.epochs.rotatedTo(self.repoId, removal) {
 		return time.Time{}
 	}
 	seed := sha256.New()
-	seed.Write(self.client.args.Identity().SidecarId.Bytes())
+	seed.Write(sidecarId.Bytes())
 	seed.Write(refId.Bytes())
 	seed.Write(binary.BigEndian.AppendUint64(nil, removal))
 	// U[0, MapperSpread) from the seed's digest, the same on every tick of this device for this removal
@@ -1184,9 +1206,6 @@ func (self *EvsRepo) commitMap(ctx context.Context, refId Id, job *EvsMapJob, in
 				key := evsRefKey{repoId: self.repoId, refId: refId}
 				mapper.refusedThrough[key] = max(mapper.refusedThrough[key], job.PNew)
 			}()
-			if deleteErr := self.deleteMapJob(refId); deleteErr != nil {
-				return deleteErr
-			}
 			return ErrEvsMapperNotEligible
 		case evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MAP_PARTS:
 			if job.PartsRetried {
@@ -1311,11 +1330,10 @@ func (self *EvsRepo) postMapCommit(ctx context.Context, refId Id, job *EvsMapJob
 	if err != nil {
 		return evsMapCommitAnswered, err
 	}
-	config, err := self.client.verifier.config()
+	identity, config, err := self.mapperWriter(ctx)
 	if err != nil {
 		return evsMapCommitAnswered, err
 	}
-	identity := self.client.args.Identity()
 	pushId := NewEvsPushId()
 	plan := &EvsPushPlan{
 		RepoId: self.repoId, RefId: refId, RefKind: head.Head.GetRefKind(), RefMode: head.Head.GetRefMode(),

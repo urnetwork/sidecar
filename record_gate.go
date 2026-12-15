@@ -417,9 +417,9 @@ type ApprovalGateSources struct {
 	Auto ApprovalAutoEvidence
 }
 
-// The requester's approval arguments over this sidecar's own state: its identity, its network's ledger and record, its
-// run store and its presence counts, with states for P. ErrSidecarStoreLocked before enrollment and
-// ErrSidecarNoIdentity before an identity.
+// The requester's approval arguments over this sidecar's own state: its identity, its network's ledger and record and
+// its run store, with states for P. ErrSidecarStoreLocked before enrollment and ErrSidecarNoIdentity before an
+// identity.
 func (self *Sidecar) ApprovalArgs(states func() (ApprovalStates, error)) (*ApprovalArgs, error) {
 	identity := self.Identity()
 	if identity == nil {
@@ -433,17 +433,12 @@ func (self *Sidecar) ApprovalArgs(states func() (ApprovalStates, error)) (*Appro
 	if err != nil {
 		return nil, err
 	}
-	counter, err := NewApprovalPresenceCounts(self.LocalStore())
-	if err != nil {
-		return nil, err
-	}
 	return &ApprovalArgs{
 		SidecarId: identity.SidecarId,
 		Ledger:    ledger,
 		Approvals: record.Approvals(),
 		Runs:      self,
 		States:    states,
-		Counter:   counter,
 		Clock:     self.settings.ClockOrReal(),
 		Settings:  self.settings.Mcp,
 		Spend:     DefaultSpendSettings(),
@@ -451,9 +446,9 @@ func (self *Sidecar) ApprovalArgs(states func() (ApprovalStates, error)) (*Appro
 	}, nil
 }
 
-// Builds §16.6's gate over this sidecar's ledger, record, run store, presence counts and registered lookups, with
-// sources for the rest, and installs it behind Authorize in place of whatever gate stood (InstallGate). Answers the gate
-// and its removal. The host runs the gate's Reconcile once before it serves, and its inbox's Run for the poll.
+// Builds §16.6's gate over this sidecar's ledger, record, run store and registered lookups, with sources for the rest,
+// and installs it behind Authorize in place of whatever gate stood (InstallGate). Answers the gate and its removal. The
+// host runs the gate's Reconcile once before it serves, and its inbox's Run for the poll.
 func (self *Sidecar) InstallApprovalGate(sources *ApprovalGateSources) (*ApprovalGate, func(), error) {
 	return self.installApprovalGate(sources, false)
 }

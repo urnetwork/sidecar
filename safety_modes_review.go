@@ -93,7 +93,7 @@ func (self *Sidecar) ReviewSafetyApprovalSettings(ctx context.Context, expectedN
 
 	readCtx, cancel := self.safetyApprovalOperationContext(ctx, scope)
 	defer cancel()
-	if err := self.withSafetyApprovalWriteBinding(readCtx, scope, nil, nil); err != nil {
+	if err := self.withSafetyApprovalWriteBinding(readCtx, scope, self.checkSafetyApprovalScope, nil, nil); err != nil {
 		return nil, err
 	}
 	review := &SafetyApprovalSettingsReview{owner: self, scope: scope, store: store, place: place, target: mode}
@@ -124,7 +124,7 @@ func (self *Sidecar) CheckSafetyApprovalSettingsReviewCurrent(ctx context.Contex
 	if review == nil || review.owner != self {
 		return ErrSafetyApprovalSettingsChanged
 	}
-	return self.withSafetyApprovalWriteBinding(ctx, review.scope, review.withCurrentPolicy, nil)
+	return self.withSafetyApprovalWriteBinding(ctx, review.scope, self.checkSafetyApprovalScope, review.withCurrentPolicy, nil)
 }
 
 // Records the preference and disclosure acknowledgment of one authorized vault read.
@@ -159,7 +159,8 @@ func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, arg
 		}
 	}
 	changeMode := safetyApprovalModeChange(review.target)
-	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, withReview,
+	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, nil,
+		self.checkSafetyApprovalScope, withReview,
 		func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 			// The CAS holds this read's path head, even when an ignored version stands above the authorized file.
 			if review.predecessor != safetyApprovalVersionOf(config) {

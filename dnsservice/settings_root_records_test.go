@@ -50,16 +50,16 @@ func TestDnsSettingsRefuseBadRootRecords(t *testing.T) {
 	}
 }
 
-// A fresh P-256 DNSKEY for zone.example. with flags, as dns.yml writes it: its RDATA alone.
+// A fresh P-384 DNSKEY for zone.example. with flags, as dns.yml writes it: its RDATA alone.
 func trustAnchorTestRdata(t *testing.T, flags uint16) string {
 	t.Helper()
 	key := &dns.DNSKEY{
 		Hdr:       dns.RR_Header{Name: "zone.example.", Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: 3600},
 		Flags:     flags,
 		Protocol:  3,
-		Algorithm: dns.ECDSAP256SHA256,
+		Algorithm: dns.ECDSAP384SHA384,
 	}
-	if _, err := key.Generate(256); err != nil {
+	if _, err := key.Generate(384); err != nil {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(strings.TrimPrefix(key.String(), key.Hdr.String()))

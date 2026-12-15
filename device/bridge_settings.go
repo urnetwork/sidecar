@@ -70,8 +70,9 @@ type BridgeSettings struct {
 	// client's own setup bound. The host's NewBridgeLink only constructs, and window clients set up on their own bound.
 	// Positive.
 	LinkBuildTimeout time.Duration
-	// The largest SignedSidecarIdentityBinding a link reads of its target: 4 KiB, where a canonical binding is under
-	// 250 bytes, so this only stops a decoder reading garbage whole. Positive.
+	// The largest SignedSidecarIdentityBinding a link reads of its target: 8 KiB, where a canonical binding is about
+	// 5.5 KB, the identity key's 1,984 bytes and its 3,373-byte double signature among it (owner decision 821), so this
+	// only stops a decoder reading garbage whole. Positive.
 	LinkBindingMaxByteCount int
 	// The WindowDelegation format's limits, which this host's verifier and its links' signers share
 	// (bridge.DefaultWindowDelegationSettings). Nil is the format's own.
@@ -121,6 +122,9 @@ type BridgeSettings struct {
 	// builds no link to an exit and its status reads the spec as auto. Entries are routed as ever. False, the default,
 	// routes such packets by the spec: an approved exit's link under exits, a reject under none.
 	EgressSpecOff bool
+	// EnclaveEgressNone holds the sender's default traffic closed for a measured enclave daemon. Each
+	// adopted state keeps its overlay routes and projects its default egress as none.
+	EnclaveEgressNone bool
 
 	// How long a private name's answer may be cached (§12.9): 60 s, so a name a new state moves resolves anew within
 	// a minute. Positive.
@@ -191,7 +195,7 @@ func DefaultBridgeSettings() *BridgeSettings {
 		LinkIdleTimeout:                 600 * time.Second,
 		LinkRebuildInterval:             6 * 24 * time.Hour,
 		LinkBuildTimeout:                30 * time.Second,
-		LinkBindingMaxByteCount:         4 * 1024,
+		LinkBindingMaxByteCount:         8 * 1024,
 		WindowDelegation:                bridge.DefaultWindowDelegationSettings(),
 		ShareCert:                       bridge.DefaultShareCertSettings(),
 		LinkCountMax:                    64,

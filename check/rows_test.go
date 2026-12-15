@@ -141,8 +141,11 @@ var failsOnRows = []failsOnRow{
 	},
 	{
 		row: "layering", item: "a client or cli leg linking a <svc>service, or any shipped leg linking sidecartest",
-		rule:         (*repository).legEngineFindings,
-		plantedTests: []string{"TestLayeringFailsOnAnEngineThroughSidecartest", "TestLayeringFailsOnAnEngineLinkingSidecartest"},
+		rule: (*repository).legEngineFindings,
+		plantedTests: []string{
+			"TestLayeringFailsOnAnEngineThroughSidecartest", "TestLayeringFailsOnAnEngineLinkingSidecartest",
+			"TestLayeringFailsOnACliLegLinkingAStorageEngineThroughAnotherPackage",
+		},
 	},
 	{
 		row: "layering", item: "device beyond connect and protocol/bridge (§4.4, D-SDK-20)",
@@ -463,6 +466,11 @@ var failsOnRows = []failsOnRow{
 			"TestConformanceLedgerFailsOnLatestAsAPin", "TestConformanceLedgerFailsOnARunMissingWhatItMustRecord",
 			"TestConformanceLedgerFailsOnAComputeQuoteTheDesignDropped", "TestConformanceLedgerFailsOnAComputeRowTheDesignDoesNotHold",
 		},
+	},
+	{
+		row: "hygiene", item: "INTEGRATION.md §10.8's map guard: a design case with no §10.5 row or a row whose test is missing from §10.10",
+		checkoutTest: "TestIntegrationMapCoversTheDesign",
+		plantedTests: []string{"TestIntegrationMapFailsOnDesignOrTestDrift"},
 	},
 	{
 		row: "hygiene", item: "test.sh: a failed phase passing or retried, a go test without -count=1, an unknown cadence, a process left behind, a gate run missing a phase (D-TEST-1, R-TEST-9)",

@@ -90,7 +90,7 @@ func TestACompiledStateOnALaterWritersSaveReanchorsThePosture(t *testing.T) {
 		}
 
 		unkeyed := proto.Clone(c.State).(*bridge.BridgeState)
-		unkeyed.BaseSignerIdentityPublicKey = nil
+		unkeyed.BaseSignerIdentityKeySha256 = nil
 		decision, err := posture.SetState(unkeyed, log)
 		if !errors.Is(err, device.ErrPostureRefused) || decision.State != device.PosturePending {
 			t.Errorf("%s: the state without its base's key: %v, %v, %v", c.Name, err, decision.State, decision.Alarms)

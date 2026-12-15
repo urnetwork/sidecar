@@ -65,7 +65,7 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 		sidecarId := testRowsFixtureId("device", i)
 		memberIndex := i % memberCount
 		memberDevices[memberIndex] = append(memberDevices[memberIndex], sidecarId)
-		identityKey := ed25519.NewKeyFromSeed(testRowsFixtureDigest("identity", i)).Public().(ed25519.PublicKey)
+		identityKey := testSigningKeyFromSeed(testRowsFixtureDigest("identity", i)).PublicKey()
 		at := uint64(2 + i)
 		row := &bridge.SidecarRow{
 			SidecarId:         sidecarId,
@@ -75,8 +75,8 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 			ConfirmSigner:     owner,
 			ConfirmedAt:       at,
 			LiveSince:         at,
-			IdentityPublicKey: identityKey,
-			IdentityAlg:       "ed25519",
+			IdentityKeySha256: testSigningKeyHash(identityKey),
+			IdentityAlg:       "mldsa65-ed25519",
 			MemberId:          testRowsFixtureId("member", memberIndex),
 			AdmittedTimeMs:    int64(1_800_000_000_000 + i),
 			Confirmations:     []*bridge.ConfirmationRow{{Signer: owner, At: at}},
@@ -89,14 +89,18 @@ func testRowsFixture(t testing.TB, deviceCount int) *bridge.ProjectionRows {
 		if i%3 == 2 {
 			continue
 		}
-		// a forwarding Delegation's row in 4.2.2's form: the reader key a digest, the key gkm's object
-		forwardKey := ed25519.NewKeyFromSeed(testRowsFixtureDigest("forward", i)).Public().(ed25519.PublicKey)
+		// a forwarding Delegation's row in 4.2.2's form: the reader key a digest, the key gkm's object; its forwarding
+		// key a double signing key (§6.9; owner decision 821), which the row holds by its hash
+		forwardKey, err := bridge.NewSigningKey(testRowsFixtureDigest("forward", i))
+		if err != nil {
+			t.Fatal(err)
+		}
 		hostKey := ed25519.NewKeyFromSeed(testRowsFixtureDigest("host client", i)).Public().(ed25519.PublicKey)
 		rows.Delegations = append(rows.Delegations, &bridge.DelegationRow{
 			DelegationId:        testRowsFixtureDigest("delegation", i),
 			Signer:              sidecarId,
 			At:                  uint64(deviceCount + 2 + i),
-			Pubkey:              forwardKey,
+			PubkeySha256:        testSigningKeyHash(forwardKey.PublicKey()),
 			ForwardSidecarId:    sidecarId,
 			HostClientId:        testRowsFixtureId("host client", i),
 			HostClientPublicKey: hostKey,
@@ -192,7 +196,7 @@ func TestTheCompileEstimateCoversTheLoadedRows(t *testing.T) {
 
 // The six-device rows' SHA-256, which sidecartest/forwardcell holds its copy of the generator to as well
 // (forward_cell_test.go), so the two copies of 4.2.4's mix cannot drift apart.
-const testRowsFixtureSixSha256 = "032b2dbcd53a97393e0f3bac4c4c1efe174a65e9e57243d5c35790c749fa3ba2"
+const testRowsFixtureSixSha256 = "527038e4bfbb8ac2c4bc6d92599129644b9547a062a2d921a8bd3578ff4d154a"
 
 // The rows are forwardcell's mix, byte for byte.
 func TestTheRowsFixtureIsForwardcellsMix(t *testing.T) {

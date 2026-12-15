@@ -17,7 +17,10 @@
 // which taints the run it reaches (§7.10's origin); with no terminal, lines come from stdin, unconfirmed: an unknown
 // run's. A line is a prompt while the agent is idle and a steer while it runs; /follow <text> queues a follow-up,
 // /abort ends the turn, /model <name> changes the model at the next call, /close ends the run, and /quit or the end of
-// input leaves the view, the run open. /work earlier reads a page of the run's previous goals.
+// input leaves the view, the run open. /work earlier reads a page of the run's previous goals. After a mail_summary card
+// (§23.4's Seen row), /read marks the messages the summary cites read, and no other: the person's own act through the
+// daemon's mail.flags, sent confirmed (sidecar.HarnessMailMarkRead), never an agent's tool; a view whose input is not
+// the person's marks nothing.
 // While a dialog waits, the next line answers it (HarnessTerminalRenderer.Answer):
 // a disclosure's "I understand" goes through CTRUST's acknowledgment (urHarnessDisclosureEntry), never as a reply to
 // the model. With --json, stdout holds the events alone and the view's own lines go to stderr; such a view answers no
@@ -211,6 +214,8 @@ type urHarnessView struct {
 	running bool
 	// whether a prompt this view sent has not settled yet
 	awaiting bool
+	// the last mail summary card this view showed that cites a message, which /read marks
+	mailSummary *sidecar.HarnessMailSummary
 }
 
 // Tells the person something: on the terminal through the renderer, or with --json on stderr, so stdout holds events.
@@ -409,6 +414,47 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 	if self.renderer != nil {
 		self.renderer.Render(ctx, event)
 	}
+	if summary := event.MailSummary(); summary != nil && 0 < len(summary.Cited) && self.renderer != nil && self.person {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.mailSummary = summary
+		}()
+		self.notice(fmt.Sprintf("/read marks the %d messages in the summary read; the others stay unread", len(summary.Cited)))
+	}
+}
+
+// The person's "Mark these read" for the last summary card this view showed (see the file header).
+func (self *urHarnessView) markRead(ctx context.Context) error {
+	summary := func() *sidecar.HarnessMailSummary {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.mailSummary
+	}()
+	if summary == nil {
+		self.notice("no mail summary to mark read")
+		return nil
+	}
+	err := sidecar.HarnessMailMarkRead(ctx, summary, self.person, func(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) error {
+		ids := []string{}
+		for _, ref := range refs {
+			ids = append(ids, ref.String())
+		}
+		params := &urMailFlagsParams{Network: self.network, Ids: ids, MailInboxFlags: *flags}
+		return self.cli.callDaemon(ctx, urMethodMailFlags, params, true, nil)
+	})
+	if err != nil {
+		return err
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.mailSummary == summary {
+			self.mailSummary = nil
+		}
+	}()
+	self.notice(fmt.Sprintf("marked %d messages read", len(summary.Cited)))
+	return nil
 }
 
 // How handling the person's line affects the event view.
@@ -447,6 +493,9 @@ func (self *urHarnessView) line(ctx context.Context, line string, closeReply *si
 		if self.work != nil {
 			help += "\n/work earlier [before] shows earlier goals"
 		}
+		if self.person {
+			help += "\n/read marks the last mail summary's messages read"
+		}
 		self.notice(help)
 		return urHarnessContinue, nil
 	case self.work != nil && (trimmed == "/work earlier" || strings.HasPrefix(trimmed, "/work earlier ")):
@@ -464,6 +513,8 @@ func (self *urHarnessView) line(ctx context.Context, line string, closeReply *si
 			return urHarnessDrainClose, nil
 		}
 		return urHarnessLeave, nil
+	case trimmed == "/read":
+		return urHarnessContinue, self.markRead(ctx)
 	case trimmed == "/abort":
 		return urHarnessContinue, prompt(sidecar.HarnessPromptModeAbort, "")
 	case strings.HasPrefix(trimmed, "/model "):

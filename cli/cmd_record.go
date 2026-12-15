@@ -53,7 +53,13 @@ func registerUrRecordPart(part *urRecordPart) {
 		lines = append(lines, held.usage...)
 	}
 	slices.Sort(lines)
-	command.usage = strings.Join(lines, "\n")
+	command.usage = strings.Join(lines, "\n") + `
+
+For verify, use two consecutive --log-key values per generation. Pin the
+team's Ed25519 and ML-DSA-44 keys in either order. The first two values
+form one pair, the next two another. Each checkpoint needs both signatures
+from one pair. A shared log origin alone cannot tell you which keys go together.
+Only independent --witness keys count toward quorum.`
 }
 
 // Runs the part the first word names.

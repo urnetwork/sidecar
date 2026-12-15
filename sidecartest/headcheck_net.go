@@ -271,20 +271,16 @@ func (self *HeadCheckSidecar) peerState() sidecar.HeadCheckPeerState {
 // Builds side's HeadStopState and attaches HeadCheck to its running dispatcher until the Net closes.
 func (self *HeadCheckNet) attach(side *HeadCheckSidecar) error {
 	net := self.net
+	sources := side.Device.Sources()
+	sources.Auth, sources.Peers = side.AuthSource(), side.peerState()
 	stop, err := sidecar.NewHeadStopState(net.ctx, &sidecar.HeadStopStateEnv{
 		SidecarId: side.SidecarId,
 		NetworkId: self.Api.NetworkId(),
-		Sources: &sidecar.HeadCheckSources{
-			Auth:   side.AuthSource(),
-			Gens:   side.Device.Heads,
-			Groups: side.Device.Heads,
-			Refs:   side.Device.Heads,
-			Peers:  side.peerState(),
-		},
-		Store:    NewFakeStore().Root(),
-		Settings: sidecar.DefaultSidecarProtocolSettings(),
-		Clock:    net.clock,
-		Log:      sidecar.NewNoopLogger(),
+		Sources:   sources,
+		Store:     NewFakeStore().Root(),
+		Settings:  sidecar.DefaultSidecarProtocolSettings(),
+		Clock:     net.clock,
+		Log:       sidecar.NewNoopLogger(),
 		WitnessBoundHours: func() (uint32, bool) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
