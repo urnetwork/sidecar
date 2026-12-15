@@ -142,6 +142,9 @@ type ComputeEngineDeps struct {
 	testDirect *computeDirectTestDeps
 	// A test's direct settlement seams (broker_direct_settle.go).
 	testDirectSettle *computeDirectSettleTestDeps
+	// A test's TEE broker over synthetic authorities, adapter and operation store, which the TEE routes serve through
+	// (broker_tee_routes.go); no deployment installs one yet.
+	testTee *computeTeeBroker
 }
 
 // The engine. See the file header.

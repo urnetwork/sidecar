@@ -49,6 +49,10 @@ type harnessOpenRun struct {
 	MaxTurnCount int            `json:"max_turn_count,omitempty"`
 	Parent       *Id            `json:"parent,omitempty"`
 	Depth        int            `json:"depth,omitempty"`
+	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
+	// version a reopened run's next prompt writes where none stands yet (program_session.go).
+	Program       *Id  `json:"program,omitempty"`
+	PromptProgram bool `json:"prompt_program,omitempty"`
 
 	// Slots spent before their reminder messages reach the vault.
 	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
@@ -65,6 +69,13 @@ type HarnessOpenRuns interface {
 type harnessWorkPlanReminderStore interface {
 	// On failure, returns the count known or presumed durable. Zero when the read could not establish a count.
 	spendWorkPlanReminder(runId Id, count int) (int, error)
+}
+
+// The production registry clears a run's PromptProgram once the program's first version is recorded, so a reopen
+// writes it no more (program_session.go).
+type harnessPromptProgramStore interface {
+	// The rest of the run's record stays as it stands.
+	promptProgramRecorded(runId Id) error
 }
 
 // A run's journaled nodes read back: CTXH's SessionReader on a Sidecar, or a test's. Each node's entry, trust and
@@ -167,6 +178,30 @@ func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (in
 	return count, err
 }
 
+// Clears run's PromptProgram, read and written under the registry's lock so a reminder spent meanwhile stays spent. A
+// record without the mark is left unwritten; one that is gone, its run closed, is an error the caller only logs.
+func (self *harnessStoreOpenRuns) promptProgramRecorded(runId Id) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if err != nil {
+		return err
+	}
+	if run.RunId != runId {
+		return fmt.Errorf("%w: the prompt program's run changed", ErrHarnessRunInvalid)
+	}
+	if !run.PromptProgram {
+		return nil
+	}
+	run.PromptProgram = false
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
 // Reads and authenticates the complete sealed record before decoding it.
 func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {
 	reader, err := store.Open(name)
@@ -225,13 +260,25 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	}
 	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
-		Depth: agent.depth}
+		Depth: agent.depth, Program: harnessProgramCopy(agent.spec.Program), PromptProgram: agent.promptProgram != nil}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
 	}
 	if err := self.openRuns.Put(run); err != nil {
 		self.log.Warningf("[harness]an open run was not registered: %v", err)
+	}
+}
+
+// Marks agent's run as one whose prompt program is recorded, where the registry keeps the mark; one that does not write
+// is logged, and a later reopen's next prompt finds the version standing.
+func (self *Harness) openRunPromptRecorded(agent *harnessAgent) {
+	store, ok := self.openRuns.(harnessPromptProgramStore)
+	if !ok {
+		return
+	}
+	if err := store.promptProgramRecorded(agent.run.Id()); err != nil {
+		self.log.Warningf("[harness]an open run's recorded program was not marked: %v", err)
 	}
 }
 
@@ -428,7 +475,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, err
 	}
 	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
-		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount}
+		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount
@@ -462,6 +509,10 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		agent.saltLine, _ = InferCacheSaltCut(recordedSkill)
 	}
 	close(agent.idle)
+	if open.Program != nil && open.PromptProgram && self.programs != nil {
+		// unnamed until its next prompt, which writes the version where none stands yet
+		agent.promptProgram = &harnessPromptProgram{}
+	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}

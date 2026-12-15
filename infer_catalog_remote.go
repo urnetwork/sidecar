@@ -5,14 +5,15 @@
 // joined with the newest verified compute policy into the router's remote entries (registerInferRemoteCatalog). The
 // catalog is unsigned and decides nothing about who reads a prompt:
 //
-//   - a model the policy does not cover, in a TEE or not, is listed unusable and never run;
-//   - a TEE model's label and its provider's id for it come from the policy's providers line, never the catalog's;
+//   - a TEE model is listed only while the verified policy pins its provider and model and holds a current profile;
+//   - a TEE model's label, provider model id and serving-code measurement limit come from the policy's providers line;
+//   - a direct model the policy does not cover is listed unusable and never run;
 //   - a model's Harness mode comes from its verified policy row, with guided as the default;
 //   - a direct model's provider id, zero-retention rule and upstreams come from the policy's models map alone, and the
 //     host, receiver and targets the catalog names must equal the policy's, else it is listed unusable;
 //   - a catalog in which two entries share a name is refused whole, and the last good one is kept;
 //   - an entry that is not whole (a name outside §6.3's grammar, a label its kind does not take, a TEE mark on a model
-//     labeled none) is left out, each named in the log.
+//     labeled none) is left out. Device logs count faults without naming raw rows when the answer contains TEE entries.
 //
 // What the router's checks refuse of the rest, the floor, the providers, tee_only and allow, they list unavailable with
 // the reason (infer_check.go's limit), and a filter or floor that leaves no remote entry keeps the local ones and says
@@ -169,10 +170,9 @@ func InferCatalogAnswerEntries(answer *protocol.InferCatalogAnswer, settings *In
 	return entries, faults, nil
 }
 
-// entry joined with policy (§6.3's sources row): the label, provider id and Harness mode from the policy, a direct
-// model's host, receiver and targets held to the policy's, and unusable, with why, where the policy does not cover it.
-// A nil policy covers nothing.
-func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *ComputePolicy) *InferCatalogEntry {
+// Joins a broker entry with the policy's label, pin and Harness mode (§6.3). A direct model outside the policy is
+// unavailable. A TEE model without current signed coverage is omitted.
+func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *ComputePolicy, now time.Time) *InferCatalogEntry {
 	entry := answerEntry.Entry.clone()
 	entry.HarnessMode = HarnessModeGuided
 	entry.policyModel = nil
@@ -181,6 +181,9 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Unavailable = reason
 		return entry
 	}
+	if entry.Kind == InferCatalogKindTee && (policy == nil || len(policy.signature) == 0 || now.IsZero() || !policy.Current(now)) {
+		return nil
+	}
 	if policy == nil {
 		return unusable("no verified compute policy is current, so no remote model is usable")
 	}
@@ -188,23 +191,27 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	switch entry.Kind {
 	case InferCatalogKindTee:
 		provider := policy.Provider(entry.Provider)
-		if provider == nil || !provider.Label.Tee() {
-			return unusable("the compute policy lists no TEE provider " + entry.Provider + ", so the model is unusable")
+		if provider == nil || (provider.Label != ComputeLabelA1 && provider.Label != ComputeLabelAp) {
+			return nil
 		}
 		policyModel := provider.Model(entry.Model)
 		if policyModel == nil || policyModel.ProviderModelId == "" {
-			return unusable("the compute policy does not cover the model, so it is unusable")
+			return nil
 		}
-		// the label is the policy's: A2 is an instance's, which the TEE path holds each instance to (§4.3)
-		entry.Label = provider.Label
-		entry.Remote.ProviderModelId = policyModel.ProviderModelId
-		measuredMode = policyModel.HarnessMode
-		entry.Remote.Profiles = []string{}
+		entry.Remote.Profiles = nil
 		for _, profile := range provider.Profiles {
-			if profile != nil && !policy.ProfileRevoked(profile.Id) {
+			if profile != nil && !policy.ProfileRevoked(profile.Id) && now.Before(time.UnixMilli(profile.ExpiresMs)) {
 				entry.Remote.Profiles = append(entry.Remote.Profiles, profile.Id)
 			}
 		}
+		if len(entry.Remote.Profiles) == 0 {
+			return nil
+		}
+		// A2 is an instance's label, which the TEE path holds each instance to (§4.3).
+		entry.Label = provider.Label
+		entry.Remote.ProviderModelId = policyModel.ProviderModelId
+		entry.Remote.ServingCodeUnmeasured = provider.Label == ComputeLabelAp
+		measuredMode = policyModel.HarnessMode
 	case InferCatalogKindDirect:
 		direct := policy.DirectProvider(entry.Provider)
 		if direct == nil || policy.Provider(entry.Provider) != nil {
@@ -263,8 +270,10 @@ type inferRemoteCatalogArgs struct {
 	Ctx     context.Context
 	Fetcher inferCatalogFetcher
 	// The newest verified compute policy while it is current; an error with none.
-	Policy   func() (*ComputePolicy, error)
-	Settings *InferSettings
+	Policy func() (*ComputePolicy, error)
+	// The time used to judge TEE profiles. The production source gives the policy gate's time, including its floor.
+	PolicyNow func() time.Time
+	Settings  *InferSettings
 	// Nil reads real time.
 	Clock Clock
 	// Nil logs nothing.
@@ -273,12 +282,13 @@ type inferRemoteCatalogArgs struct {
 
 // The remote catalog the router lists. See the file header.
 type inferRemoteCatalog struct {
-	ctx      context.Context
-	fetcher  inferCatalogFetcher
-	policy   func() (*ComputePolicy, error)
-	settings *InferSettings
-	clock    Clock
-	log      Logger
+	ctx       context.Context
+	fetcher   inferCatalogFetcher
+	policy    func() (*ComputePolicy, error)
+	policyNow func() time.Time
+	settings  *InferSettings
+	clock     Clock
+	log       Logger
 
 	stateLock sync.Mutex
 	// the fetch in flight, closed as it ends; nil while none runs
@@ -303,17 +313,22 @@ func newInferRemoteCatalog(args *inferRemoteCatalogArgs) (*inferRemoteCatalog, e
 	if clock == nil {
 		clock = RealClock{}
 	}
+	policyNow := args.PolicyNow
+	if policyNow == nil {
+		policyNow = clock.Now
+	}
 	log := args.Log
 	if log == nil {
 		log = NewNoopLogger()
 	}
 	return &inferRemoteCatalog{
-		ctx:      args.Ctx,
-		fetcher:  args.Fetcher,
-		policy:   args.Policy,
-		settings: args.Settings,
-		clock:    clock,
-		log:      log,
+		ctx:       args.Ctx,
+		fetcher:   args.Fetcher,
+		policy:    args.Policy,
+		policyNow: policyNow,
+		settings:  args.Settings,
+		clock:     clock,
+		log:       log,
 	}, nil
 }
 
@@ -328,9 +343,17 @@ func (self *inferRemoteCatalog) Entries(ctx context.Context) ([]*InferCatalogEnt
 	if policyErr != nil {
 		policy = nil
 	}
+	var now time.Time
+	if policy != nil && slices.ContainsFunc(entries, func(entry *InferCatalogAnswerEntry) bool {
+		return entry.Entry.Kind == InferCatalogKindTee
+	}) {
+		now = self.policyNow()
+	}
 	joined := make([]*InferCatalogEntry, 0, len(entries))
 	for _, entry := range entries {
-		joined = append(joined, inferJoinCatalogEntry(entry, policy))
+		if listed := inferJoinCatalogEntry(entry, policy, now); listed != nil {
+			joined = append(joined, listed)
+		}
 	}
 	for _, section := range answer.GetSections() {
 		read, ok := inferCatalogSectionReaders[section.GetName()]
@@ -498,8 +521,19 @@ func (self *inferRemoteCatalog) fetchOnce(ctx context.Context) {
 	if err == nil {
 		var faults []string
 		entries, faults, err = InferCatalogAnswerEntries(answer, self.settings)
+		containsTee := slices.ContainsFunc(answer.GetModels(), func(model *protocol.InferCatalogModel) bool {
+			return model.GetKind() == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE
+		})
 		if 0 < len(faults) {
-			self.log.Warningf("[infer]the remote catalog's version %d left out %d entries: %s", answer.GetVersion(), len(faults), strings.Join(faults, "; "))
+			if containsTee {
+				self.log.Warningf("[infer]the remote catalog's version %d left out %d entries", answer.GetVersion(), len(faults))
+			} else {
+				self.log.Warningf("[infer]the remote catalog's version %d left out %d entries: %s", answer.GetVersion(), len(faults), strings.Join(faults, "; "))
+			}
+		}
+		// The parser's detailed errors may quote names from the unsigned answer.
+		if containsTee && err != nil {
+			err = ErrInferCatalogAnswer
 		}
 	}
 	self.stateLock.Lock()
@@ -542,6 +576,13 @@ func newSidecarInferRemoteCatalog(sidecar *Sidecar, settings *InferSettings) (In
 				return nil, err
 			}
 			return gate.PolicyCurrent()
+		},
+		PolicyNow: func() time.Time {
+			gate, err := sidecar.ComputePolicyGate()
+			if err != nil {
+				return time.Time{}
+			}
+			return gate.Now()
 		},
 		Settings: settings,
 		Clock:    sidecar.clock,

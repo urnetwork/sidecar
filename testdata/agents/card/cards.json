@@ -26,5 +26,9 @@
   {"label": "a parent out of the grammar", "valid": false,
    "card": "{\"v\":1,\"name\":\"limiter-fix\",\"agent_id\":\"0123456789abcdef0123456789abcdef\",\"sidecar_id\":\"fedcba9876543210fedcba9876543210\",\"host\":\"\",\"harness\":\"\",\"model\":\"\",\"agent_repo\":\"\",\"started\":\"2026-12-01T10:00:00Z\",\"parent\":\"../me\"}"},
   {"label": "two objects", "valid": false,
-   "card": "{\"v\":1,\"name\":\"a\",\"agent_id\":\"0123456789abcdef0123456789abcdef\",\"sidecar_id\":\"fedcba9876543210fedcba9876543210\",\"host\":\"\",\"harness\":\"\",\"model\":\"\",\"agent_repo\":\"\",\"started\":\"2026-12-01T10:00:00Z\",\"parent\":null}{}"}
+   "card": "{\"v\":1,\"name\":\"a\",\"agent_id\":\"0123456789abcdef0123456789abcdef\",\"sidecar_id\":\"fedcba9876543210fedcba9876543210\",\"host\":\"\",\"harness\":\"\",\"model\":\"\",\"agent_repo\":\"\",\"started\":\"2026-12-01T10:00:00Z\",\"parent\":null}{}"},
+  {"label": "a card naming its session's program (DESIGN-COMPUTE \u00a729.5)", "valid": true,
+   "card": "{\"v\":1,\"name\":\"release-notes\",\"agent_id\":\"0123456789abcdef0123456789abcdef\",\"sidecar_id\":\"fedcba9876543210fedcba9876543210\",\"host\":\"\",\"harness\":\"codex 0.80\",\"model\":\"\",\"agent_repo\":\"\",\"started\":\"2026-12-01T10:00:00Z\",\"parent\":null,\"program\":\"0102030405060708090a0b0c0d0e0f10\"}"},
+  {"label": "a program id in upper case", "valid": false,
+   "card": "{\"v\":1,\"name\":\"release-notes\",\"agent_id\":\"0123456789abcdef0123456789abcdef\",\"sidecar_id\":\"fedcba9876543210fedcba9876543210\",\"host\":\"\",\"harness\":\"codex 0.80\",\"model\":\"\",\"agent_repo\":\"\",\"started\":\"2026-12-01T10:00:00Z\",\"parent\":null,\"program\":\"0102030405060708090A0B0C0D0E0F10\"}"}
 ]

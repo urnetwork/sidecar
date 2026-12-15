@@ -8,15 +8,19 @@
 // models.list answers it for a remote-mode app as the local core does in process.
 //
 // Every name is the catalog's, which the release manifest and the signed policy vouch for (the router's checks refuse
-// any remote model the policy does not cover); a disclosure line is the signed policy's text. Search endpoints are no
-// model and are left out. A function of its arguments, so safe for concurrent use.
+// any remote model the policy does not cover); a disclosure line is the signed policy's text. Search endpoints have
+// their own section while the verified policy's search line and the provider's disclosure are present. A function of
+// its arguments, so safe for concurrent use.
 
 package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
+	"time"
 )
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
@@ -76,7 +80,18 @@ type InferModelsEntry struct {
 	Signed bool `json:"signed"`
 }
 
-// The person's list of models.
+// One catalog search endpoint with its price and the verified policy's disclosure summary.
+type InferModelsSearchEntry struct {
+	Name     string       `json:"name"`
+	Provider string       `json:"provider"`
+	Label    ComputeLabel `json:"label"`
+	// The catalog price, in USD as an exact decimal number.
+	UsdPerSearch json.Number `json:"usd_per_search"`
+	// The English summary of search:<provider> from the verified policy.
+	Disclosure string `json:"disclosure"`
+}
+
+// The person's list of models and, where offered, search endpoints.
 type InferModelsListing struct {
 	Entries []*InferModelsEntry `json:"entries"`
 	// The local model §6.5's defaults recommend for this device, empty for none, which the Bot tab offers to pull.
@@ -84,6 +99,8 @@ type InferModelsListing struct {
 	// Why the list holds no local model, or no remote one, where it says.
 	LocalUnavailable  string `json:"local_unavailable,omitempty"`
 	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
+	// Endpoints with a price and a matching disclosure under the current search policy.
+	Search []InferModelsSearchEntry `json:"search,omitempty"`
 }
 
 // The summary line of the disclosure id in policy, its first locale's, English: empty where there is none.
@@ -99,8 +116,13 @@ func inferDisclosureLine(policy *ComputePolicy, id string) string {
 }
 
 // The listing of catalog filtered by filter, its disclosure lines from policy, nil for none, and its local models'
-// files from pull, nil to leave their state absent.
+// files from pull, nil to leave their state absent. The search line is read with the default web search settings.
 func InferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, policy *ComputePolicy, pull *InferPull) *InferModelsListing {
+	return inferModelsListingOf(catalog, filter, policy, pull, nil)
+}
+
+// The listing using this Sidecar's web search settings when supplied.
+func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, policy *ComputePolicy, pull *InferPull, searchSettings *WebSearchSettings) *InferModelsListing {
 	if filter == nil {
 		filter = &InferModelsFilter{}
 	}
@@ -175,7 +197,49 @@ func InferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		}
 		listing.Entries = append(listing.Entries, listed)
 	}
+	listing.Search = inferModelsSearchEntries(filtered, policy, searchSettings)
 	return listing
+}
+
+// The search section joined with the verified policy's search line and provider disclosures.
+func inferModelsSearchEntries(catalog *InferCatalog, policy *ComputePolicy, settings *WebSearchSettings) []InferModelsSearchEntry {
+	if policy == nil || len(policy.signature) == 0 || len(policy.Search) == 0 {
+		return nil
+	}
+	if settings == nil {
+		settings = DefaultWebSearchSettings()
+	}
+	if _, err := ParseWebSearchPolicyLine(policy.Search, settings); err != nil {
+		return nil
+	}
+	var search []InferModelsSearchEntry
+	for _, entry := range catalog.entries {
+		if entry.Kind != InferCatalogKindSearch || entry.Unavailable != "" || entry.Search == nil || entry.Search.NanoUsdPerSearch <= 0 {
+			continue
+		}
+		disclosure := inferDisclosureLine(policy, entry.DisclosureId())
+		if disclosure == "" {
+			continue
+		}
+		search = append(search, InferModelsSearchEntry{
+			Name:         entry.SearchId(),
+			Provider:     entry.Provider,
+			Label:        entry.Label,
+			UsdPerSearch: inferModelsSearchPrice(entry.Search.NanoUsdPerSearch),
+			Disclosure:   disclosure,
+		})
+	}
+	return search
+}
+
+// A positive catalog price as an exact decimal JSON number in USD.
+func inferModelsSearchPrice(nanoUsd int64) json.Number {
+	const nanoUsdPerUsd = 1_000_000_000
+	price := fmt.Sprintf("%d", nanoUsd/nanoUsdPerUsd)
+	if fraction := nanoUsd % nanoUsdPerUsd; fraction != 0 {
+		price += "." + strings.TrimRight(fmt.Sprintf("%09d", fraction), "0")
+	}
+	return json.Number(price)
 }
 
 // The newest verified compute policy, nil while none is current.
@@ -192,7 +256,8 @@ func (self *Sidecar) inferCurrentPolicy() *ComputePolicy {
 }
 
 // This Sidecar's list of models (§6.3, §15.1, §15.3): its router's catalog, as the checks list it, filtered, with the
-// newest verified policy's disclosure lines and, where pull is not nil, each local model's file state.
+// newest verified policy's disclosure lines and, where pull is not nil, each local model's file state. TEE rows
+// must still have their signed selection and a current profile after projection.
 func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
 	router, err := self.InferRouter()
 	if err != nil {
@@ -202,7 +267,99 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	if err != nil {
 		return nil, err
 	}
-	return InferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull), nil
+	listing := inferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull, self.settings.WebSearch)
+	self.publishInferModelsTEE(catalog, filter, listing)
+	return listing, nil
+}
+
+// Limits the projected TEE rows to the current signed selection and profiles, including after local file reads.
+// The aggregate reason can describe a TEE row outside the requested filter, so check the unfiltered catalog.
+func (self *Sidecar) publishInferModelsTEE(catalog *InferCatalog, filter *InferModelsFilter, listing *InferModelsListing) {
+	if !slices.ContainsFunc(catalog.entries, func(entry *InferCatalogEntry) bool {
+		return entry.Kind == InferCatalogKindTee
+	}) {
+		return
+	}
+	policy, now := self.inferModelsPublicationPolicy()
+	profilesByName := map[string][]string{}
+	withheld := false
+	for _, entry := range catalog.entries {
+		if entry.Kind != InferCatalogKindTee {
+			continue
+		}
+		profiles := inferModelsPublicationProfiles(entry, policy, now)
+		if len(profiles) == 0 {
+			withheld = true
+			continue
+		}
+		profilesByName[entry.Name(entry.DefaultEffort)] = profiles
+	}
+	listing.Entries = slices.DeleteFunc(listing.Entries, func(row *InferModelsEntry) bool {
+		if row.Kind != InferCatalogKindTee {
+			return false
+		}
+		profiles := profilesByName[row.Name]
+		if !row.Signed || len(profiles) == 0 {
+			withheld = true
+			return true
+		}
+		if len(profiles) != len(row.Remote.Profiles) {
+			row.Remote = row.Remote.clone()
+			row.Remote.Profiles = profiles
+		}
+		return false
+	})
+	if !withheld || (filter != nil && filter.Local) {
+		return
+	}
+	listing.RemoteUnavailable = "no remote model is currently available"
+	for _, row := range listing.Entries {
+		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect) && row.Unavailable == "" {
+			listing.RemoteUnavailable = ""
+			return
+		}
+	}
+}
+
+// Observes the effective signed policy for publication after the store's lazy read and clock have returned. A
+// verified newer version holds an older one even while the newer document is unavailable.
+func (self *Sidecar) inferModelsPublicationPolicy() (*ComputePolicy, time.Time) {
+	gate, err := self.ComputePolicyGate()
+	if err != nil || gate == nil {
+		return nil, time.Time{}
+	}
+	now, _ := gate.store.judged()
+	state := gate.store.snapshot()
+	if current, err := self.ComputePolicyGate(); err != nil || current != gate {
+		return nil, now
+	}
+	if now.Before(state.clockFloor) {
+		now = state.clockFloor
+	}
+	policy := state.newest
+	if now.IsZero() || policy == nil || len(policy.signature) == 0 || policy.Version < state.highestSeen ||
+		!now.Before(gate.policyNotAfter(policy, state.acceptedMs)) {
+		return nil, now
+	}
+	return policy, now
+}
+
+// The joined profile IDs that the same signed provider and model selection still authorize at publication.
+func inferModelsPublicationProfiles(entry *InferCatalogEntry, policy *ComputePolicy, now time.Time) []string {
+	if policy == nil || !entry.matchesPolicyModel() || entry.policyChanged(policy) {
+		return nil
+	}
+	provider := policy.Provider(entry.Provider)
+	if provider == nil || provider.Label != entry.Label ||
+		(provider.Label != ComputeLabelA1 && provider.Label != ComputeLabelAp) ||
+		provider.ProviderModelId(entry.Model) != entry.Remote.ProviderModelId ||
+		entry.Remote.ServingCodeUnmeasured != (provider.Label == ComputeLabelAp) {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(entry.Remote.Profiles), func(id string) bool {
+		profile := provider.Profile(id)
+		return profile == nil || policy.ProfileRevoked(id) || !now.Before(time.UnixMilli(profile.ExpiresMs))
+	})
 }
 
 // The person's models key as the lists show it (§16.4): models.settings's and models.set's answer, an app's
@@ -259,9 +416,10 @@ type InferModelEgressChange struct {
 	Choice   ModelEgress `json:"choice"`
 }
 
-// Checks the same provider and choice syntax as the stored models key.
+// Checks the same provider and choice syntax as the stored models key. The key's writer holds the change to its
+// settings' bounds too (checkHarnessModelsKey), which a caller with no settings, ur's own check before it asks, cannot.
 func (self *InferModelEgressChange) Check() error {
-	return checkModelEgressEntry(self.Provider, self.Choice)
+	return checkModelEgressSyntax(self.Provider, self.Choice)
 }
 
 // A change to the person's models key (§16.4), ur models set's and an app's Models().SetSettings: each set field

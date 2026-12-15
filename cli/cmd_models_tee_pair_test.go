@@ -1,0 +1,153 @@
+//go:build (darwin || linux) && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page
+
+// The client half of TestInferCatalogTeeDaemonForUr. The companion test serves the registered
+// models.list on a private Unix socket and changes the signed policy between two sets of reads.
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
+	dir, paired := os.LookupEnv("UR_TEST_TEE_CATALOG_DIR")
+	if !paired {
+		t.Skip("requires the companion daemon test and a private Unix socket directory")
+	}
+	socket := filepath.Join(dir, "s")
+	physical, err := filepath.EvalSymlinks(dir)
+	if err != nil || physical != dir || !filepath.IsAbs(dir) || len(socket) > 103 ||
+		!regexp.MustCompile(`^ur-test-[0-9]{1,10}$`).MatchString(filepath.Base(dir)) {
+		t.Fatal("expected a short physical fixture directory")
+	}
+	for _, path := range []string{dir, filepath.Join(dir, "ready")} {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode() != os.ModeDir|0o700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+			t.Fatal("expected the companion test's private ready directory")
+		}
+	}
+	info, err := os.Lstat(socket)
+	if err != nil || info.Mode().Type() != os.ModeSocket || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		t.Fatal("missing fixture socket")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	network, other := sidecar.Id{0x71}, sidecar.Id{0x72}
+	cwd := func() (string, error) { return dir, nil }
+	step := func(name string) {
+		t.Helper()
+		cli, _, _ := newTestUrCli(socket)
+		cli.cwd = cwd
+		params := map[string]string{"network": network.String(), "step": name}
+		if err := cli.callDaemon(ctx, "test.catalog.barrier", params, false, &struct{}{}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	read := func(options ...string) string {
+		t.Helper()
+		cli, stdout, stderr := newTestUrCli(socket)
+		cli.cwd = cwd
+		args := append([]string{"ur", "models", "--network=" + network.String()}, options...)
+		if code := cli.main(ctx, args); code != urExitOk || stderr.Len() != 0 {
+			t.Fatalf("%v: exit %d, %s", args, code, stderr)
+		}
+		for _, forbidden := range []string{"unpinned", "test-model-9b", "broker-says-"} {
+			if strings.Contains(stdout.String(), forbidden) {
+				t.Fatalf("%v carried %q from the broker", args, forbidden)
+			}
+		}
+		return stdout.String()
+	}
+
+	// A different network must be refused at dispatch, even with just one hosted device.
+	cli, stdout, stderr := newTestUrCli(socket)
+	cli.cwd = cwd
+	if code := cli.main(ctx, []string{"ur", "models", "--tee", "--network=" + other.String()}); code != urExitFailed ||
+		stdout.Len() != 0 || !strings.Contains(stderr.String(), "no network of this client goes by that name") {
+		t.Fatalf("unexpected reply for another network: exit %d, %s %s", code, stdout, stderr)
+	}
+
+	type expected struct {
+		name, pin, profile, disclosure string
+	}
+	kept := expected{"teetest-test-model-27b-off", "chute-test-0001", "teetest-2026.11.1",
+		"A test provider's line, in a TEE that keeps its miners out."}
+	joined := expected{"chutes-synthetic-model-14b-off", "synthetic-chute-0002", "chutes-2026.12.1",
+		"The signed fixture's synthetic Chutes summary."}
+	check := func(withChutes bool) {
+		t.Helper()
+		want := map[string]expected{"teetest": kept}
+		if withChutes {
+			want["chutes"] = joined
+		}
+		plain := read("--tee")
+		if strings.Count(plain, "serving code measured: no") != len(want) || strings.Contains(plain, "directtest") {
+			t.Fatalf("wrong TEE labels or filter: %s", plain)
+		}
+		for _, row := range want {
+			line := row.name + "  AP  off|high  serving code measured: no\n    " + row.disclosure + "\n"
+			if strings.Count(plain, line) != 1 {
+				t.Fatalf("expected %q once in %q", line, plain)
+			}
+		}
+		for _, teeOnly := range []bool{true, false} {
+			options := []string{"--json"}
+			if teeOnly {
+				options = append(options, "--tee")
+			}
+			raw := read(options...)
+			if !withChutes {
+				for _, stale := range []string{"chutes", "synthetic-model-14b", joined.pin, joined.disclosure} {
+					if strings.Contains(raw, stale) || strings.Contains(plain, stale) {
+						t.Fatalf("withdrew the signed entry but kept %q", stale)
+					}
+				}
+			}
+			var listing sidecar.InferModelsListing
+			if err := json.Unmarshal([]byte(raw), &listing); err != nil || listing.RemoteUnavailable != "" {
+				t.Fatalf("expected the available catalog: %s (%v)", raw, err)
+			}
+			seen := map[string]bool{}
+			for _, row := range listing.Entries {
+				if row == nil || row.Remote == nil || seen[row.Provider] || !row.Signed || row.Unavailable != "" {
+					t.Fatalf("unexpected row: %+v", row)
+				}
+				seen[row.Provider] = true
+				if row.Provider == "directtest" && !teeOnly {
+					if row.Kind != sidecar.InferCatalogKindDirect || row.Remote.ProviderModelId != "test/model-35b" {
+						t.Fatalf("wrong Direct control: %+v", row)
+					}
+					continue
+				}
+				w, ok := want[row.Provider]
+				if !ok || row.Kind != sidecar.InferCatalogKindTee || row.Label != sidecar.ComputeLabelAp ||
+					row.Name != w.name || row.Remote.ProviderModelId != w.pin || !row.Remote.ServingCodeUnmeasured ||
+					!slices.Equal(row.Remote.Profiles, []string{w.profile}) || row.DisclosureLine != w.disclosure {
+					t.Fatalf("row differs from its signed policy: %+v", row)
+				}
+			}
+			for provider := range want {
+				if !seen[provider] {
+					t.Fatalf("missing %s", provider)
+				}
+			}
+			if seen["directtest"] == teeOnly {
+				t.Fatalf("wrong Direct control with --tee=%v", teeOnly)
+			}
+		}
+	}
+	check(true)
+	step("withdraw")
+	check(false)
+	step("complete")
+}
