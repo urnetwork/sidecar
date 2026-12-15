@@ -41,13 +41,16 @@ func newComputeAttest(sidecar *Sidecar) (*ComputeAttest, error) {
 	if settings == nil {
 		settings = DefaultAttestSettings()
 	}
-	store, err := NewComputePolicyStore(&ComputePolicyStoreArgs{
+	storeArgs := &ComputePolicyStoreArgs{
 		Store:    &computeAttestSidecarStore{sidecar: sidecar},
 		Verifier: NewComputePolicyVerifier(settings),
 		Settings: settings,
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,
-	})
+	}
+	// a sidecar_testhooks build's test release where the settings carry one; nothing in any other build
+	computeAttestTestStoreArgs(settings, storeArgs)
+	store, err := NewComputePolicyStore(storeArgs)
 	if err != nil {
 		return nil, err
 	}
