@@ -158,6 +158,8 @@ type supportHost interface {
 	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
 	Runs() (*RunStore, error)
 	supportRecords() (RecordWriter, error)
+	// Withdraws a kind-27 request whose message the person discarded (support_outbox_acts.go).
+	supportWithdraw(ctx context.Context, approvalId Id) error
 }
 
 // The vault's writer for kind 30, from the Sidecar's record.
@@ -233,6 +235,11 @@ type SupportClient struct {
 	// of them reaches; taken before storeLock, never inside it
 	sendLock sync.Mutex
 
+	// the posts in flight by client_ref, each channel closed as its post ends, which Discard waits for
+	// (support_outbox_acts.go); taken inside storeLock, never around it
+	postingLock sync.Mutex
+	posting     map[string]chan struct{}
+
 	stateLock sync.Mutex
 	// guarded by stateLock
 	listeners      map[int]func(update *SupportUpdate)
@@ -277,6 +284,7 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		runDone:    make(chan struct{}),
 		passes:     NewMonitorValue(supportPasses{}),
 		sources:    supportClientSources{SupportSources: sources},
+		posting:    map[string]chan struct{}{},
 		listeners:  map[int]func(update *SupportUpdate){},
 		// one mark held, so the marks that come while the watch reads make one read more
 		stateMarks:     make(chan struct{}, 1),
@@ -570,14 +578,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 	var bundle *SupportLogBundle
 	if args.Logs {
-		if self.log == nil {
-			return nil, errors.New("support: no support log runs in this process")
-		}
-		since := time.Time{}
-		if args.Entry != "" {
-			since = state.itemStart(args.Entry)
-		}
-		if bundle, err = self.log.Bundle(&SupportLogBundleArgs{Since: since, Host: self.bundleHost}); err != nil {
+		// the window FollowUpBundle shows the person first (support_outbox_acts.go)
+		if bundle, err = self.messageBundle(state, args.Entry); err != nil {
 			return nil, err
 		}
 	}
@@ -1118,7 +1120,7 @@ func (self *SupportClient) pass() error {
 		}
 		switch item.State {
 		case supportOutboxAwaiting:
-			if self.settings.RetryWindow <= now.Sub(time.UnixMilli(item.CreatedMillis)) {
+			if self.settings.RetryWindow <= now.Sub(item.windowStart()) {
 				// no decision in the window: not sent, and never sent again but by the person (§16.3)
 				self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) { stored.State = supportOutboxGivenUp })
 				self.log.Event(SupportLogCodeSupportMessageGivenUp, SupportLogFieldAttempts(int64(item.Attempts)),
@@ -1134,7 +1136,8 @@ func (self *SupportClient) pass() error {
 			}
 			self.post(owner, item, scopeErr)
 		case supportOutboxPosted:
-			// a given-up message stays, shown as not sent until the person removes it
+			// a posted message's bundle and files stay SentBundleRetention for the person to read; a given-up one stays,
+			// shown as not sent, until the person's Discard removes it or Resend sends it again (support_outbox_acts.go)
 			if self.settings.SentBundleRetention < now.Sub(time.UnixMilli(item.CreatedMillis)) {
 				self.removeOutboxItemFrom(owner.store, item.ClientRef)
 			}
@@ -1143,8 +1146,16 @@ func (self *SupportClient) pass() error {
 	return self.readEvents(owner)
 }
 
-// Posts one message, its attachments after it, and records what came of it: posted, retried later, or given up.
+// Posts one message, its attachments after it, and records what came of it: posted, retried later, or given up. It
+// first claims the message, which Discard waits on, so a message the person discarded never leaves and one in flight
+// is never discarded under it (support_outbox_acts.go).
 func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem, err error) {
+	claimed, posted, claimErr := self.claimPost(owner, item.ClientRef)
+	if claimErr != nil {
+		return
+	}
+	defer posted()
+	item = claimed
 	now := self.clock.Now()
 	waited := now.Sub(time.UnixMilli(item.CreatedMillis))
 	records, _ := self.host.supportRecords()
@@ -1183,7 +1194,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if err != nil {
 		result := supportServiceResultOf(err)
 		attempts := item.Attempts + 1
-		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= waited
+		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= now.Sub(item.windowStart())
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Hold = ""
