@@ -18,6 +18,10 @@
 //	          the host, whose hook checks the port, as any rule with ports (§8.6, §8.10)
 //	enclave   ListenerGrantsReach: whether any listener grant lets a subject dial another device's services, HARN's
 //	          §7.8 reading that an egress-none enclave a listener grant lets dial reaches out
+//	other     ListenerReachOfOtherClient: on Community, a peer of the network the host's store does not admit, another
+//	          island's device, is judged an other client of the network for the listeners rules alone (DESIGN §8's
+//	          D-ACL-28, 8.4's class, as an app device is), given the listener: rules every client is given and no
+//	          other; its asker_view's badges read it (listeners_ask.go), as the host's untagged rows do
 //
 // The rule changes R-BRIDGE-7's and R-CTX-28's promise as Appendix D's §1.7 row says, which ur listeners' help and the
 // listeners text state (LSTN-M13-13, CTRUST). Nothing here decides delivery: rule 0's listeners, forwards, shared ports
@@ -219,6 +223,52 @@ func (self *AclState) ListenerReach(source AclSubject, host AclSubject, now time
 		}
 	}
 	return aclSortReachRules(reach)
+}
+
+// An other client of the network, as a host's listener rules judge it (DESIGN §8's D-ACL-28, 8.4's class, as an app
+// device is): the source a Community host takes a peer of its network to be whose binding verifies on a Network
+// contract of the network but whose admission its store does not hold, another island's device on §6.4's restricted
+// session, for the listeners rules alone. It resolves as an app device of no member the host knows, untagged and of
+// the network, naming no client id, member or principal a rule could single out, so the rules that take it are the
+// ones that give every client of the network; the bridge compile's untagged rows judge the same source
+// (BridgeRules.untagged), which the host's hook holds such a client's flows to.
+func AclOtherClientSubject() AclSubject {
+	return AclClientSubject(Id{}, Id{}, nil, "")
+}
+
+// Every listener rule in force at now by which an other client of the network reaches host (D-ACL-28; §26.7's table),
+// in rule id order: ListenerReach from AclOtherClientSubject, so never a rule that names the asker, which the host's
+// store does not admit, nor any rule but a listener: grant's. In a network with no document DESIGN's allow-all is the
+// caller's to read (HasDocument), as for an app device. Nothing for a hard-denied host.
+func (self *AclState) ListenerReachOfOtherClient(host AclSubject, now time.Time) []AclReachRule {
+	return self.ListenerReach(AclOtherClientSubject(), host, now)
+}
+
+// Whether rule, a listener rule ListenerReach answered, takes ipProtocol's port at nowMs (§26.7; DESIGN §8.4's ip
+// field), as the host's compile writes its rows (bridgeCompilePortRows): every port where the rule names none; else the
+// ranges its ip field names as local holds them, a range of no protocol taking TCP's and UDP's alike. None for a rule
+// past its expiry, for one whose ports local does not hold, and for an activated grant whose ports only its sealed
+// detail holds, which the bridge's own compile opens: the closed direction.
+func AclListenerRuleTakesPort(local *AclLocalPolicy, rule AclReachRule, ipProtocol uint32, port uint16, nowMs int64) bool {
+	if port == 0 || (rule.ExpiresMs != 0 && rule.ExpiresMs <= nowMs) {
+		return false
+	}
+	if !rule.PortsLimited {
+		return true
+	}
+	if len(rule.GrantId) != 0 {
+		return false
+	}
+	detail := local.Rule(rule.RuleId)
+	if detail == nil {
+		return false
+	}
+	return slices.ContainsFunc(detail.Ports, func(ports AclPortRange) bool {
+		if ports.Protocol != 0 && ports.Protocol != ipProtocol {
+			return false
+		}
+		return max(1, ports.First) <= uint32(port) && uint32(port) <= ports.Last
+	})
 }
 
 // Whether any listener grant in force at now lets subject dial another device's services (§7.8, §26.7's consequence): a

@@ -61,13 +61,17 @@ func (self *EvsClient) Format2Admitted() bool {
 	return known && admitted
 }
 
-// Installs the verifying reader and binds rollout to this enrolled host's current, signed membership. Reading a
-// migrated repo remains possible after a rollout closes. The server independently enforces each format-2 write.
+// Installs the verifying reader and binds rollout to this enrolled host's current, signed membership. The first
+// matching host binding also owns the attached client's approval lookups. The server enforces each format-2 write.
 func (self *Sidecar) BindEvsFormat2(client *EvsClient) {
 	client.EnableFormat2Reader()
+	matchingIdentity := self.matchesEvsIdentity(client)
 	client.stateLock.Lock()
 	client.format2Source = func() (bool, bool) {
 		return self.evsFormat2Gate(client)
+	}
+	if client.effectLookupSidecar == nil && matchingIdentity {
+		client.effectLookupSidecar = self
 	}
 	client.stateLock.Unlock()
 
@@ -77,6 +81,14 @@ func (self *Sidecar) BindEvsFormat2(client *EvsClient) {
 	if self.generation != nil {
 		self.generation.startCoreSyncWithLock()
 	}
+}
+
+// Whether the client and the host identify the same enrolled device.
+func (self *Sidecar) matchesEvsIdentity(client *EvsClient) bool {
+	hostIdentity, clientIdentity := self.Identity(), client.args.Identity()
+	return hostIdentity != nil && clientIdentity != nil && hostIdentity.NetworkId == client.NetworkId() &&
+		clientIdentity.NetworkId == hostIdentity.NetworkId && clientIdentity.SidecarId == hostIdentity.SidecarId &&
+		bytes.Equal(clientIdentity.IdentityPublicKey, hostIdentity.IdentityPublicKey)
 }
 
 // Membership comes from the standing config follower. Core describes only the rollout for its authenticated bearer.

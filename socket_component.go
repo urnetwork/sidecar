@@ -211,6 +211,9 @@ type SocketComponent struct {
 	grantConfig AclGrantConfig
 	// the §5.4 action a tls/ or smtp/ listen goes through Authorize as: socketListenAction, which a test replaces
 	listenAction func(ctx context.Context, generation *socketGeneration, name string, settings *SocketListenSettings) (*SidecarAction, error)
+	// the identities the listeners list has fetched, each kept SidecarSocketListenersSettings.IdentityKeepTimeout
+	// (socket_listeners.go)
+	listenerIdentities socketListenerIdentities
 }
 
 // The args a SocketComponent takes from this Sidecar for the network it is enrolled in: its settings, Sign, the clock

@@ -550,7 +550,7 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	template.gateway = gateway
 	plan.template = template
 	plan.replaced = replaced
-	skills := harnessSkillFiles(adapter.skillDirectory(args.Home, args.ProjectDirectory), args.ProjectDirectory, template)
+	skills := harnessInstallSkillFiles(adapter, args.Home, args.ProjectDirectory, template)
 	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template, skills...) {
 		filePlan, err := planHarnessFileWithRead(file, template, args.Ingest, readFile)
 		if err != nil {

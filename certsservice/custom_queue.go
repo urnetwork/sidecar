@@ -15,8 +15,6 @@ package certsservice
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
@@ -324,7 +322,7 @@ func CertsCustomCsrHost(csrDer []byte, roots []string) (string, bool) {
 	return csr.DNSNames[0], true
 }
 
-// Checks a custom CSR and its attestation (17.2.5): a P-256 request, self-signed, with exactly one dNSName, the
+// Checks a custom CSR and its attestation (17.2.5): a P-384 request, self-signed, with exactly one dNSName, the
 // custom host, and no other name; the attestation verifying under identityPublicKey for the CSR's key and
 // TlsIdentifierSetHash({host}). ErrCertsCsr or ErrCertsAttestation.
 func CertsCheckCustomOrder(csrDer []byte, attestation []byte, host string, roots []string, identityPublicKey []byte, networkId sidecar.Id, sidecarId sidecar.Id) (*CertsCustomCsr, error) {
@@ -340,8 +338,8 @@ func CertsCheckCustomOrder(csrDer []byte, attestation []byte, host string, roots
 	if err != nil {
 		return nil, fmt.Errorf("%w: it does not parse", ErrCertsCsr)
 	}
-	if publicKey, ok := csr.PublicKey.(*ecdsa.PublicKey); !ok || publicKey.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("%w: its key is not P-256", ErrCertsCsr)
+	if !sidecar.TlsKeyIsP384(csr.PublicKey) {
+		return nil, fmt.Errorf("%w: its key is not P-384", ErrCertsCsr)
 	}
 	if _, err := sidecar.VerifyTlsKeyAttestation(attestation, identityPublicKey, networkId, sidecarId, checked.spkiSha256, checked.identifierSetSha256); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCertsAttestation, err)

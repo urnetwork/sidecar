@@ -1399,9 +1399,9 @@ func newDnsHarnessKeys(net *Net, settings *DnsHarnessSettings) (*dnsHarnessKeys,
 				Hdr:       dns.RR_Header{Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: settings.Keys.DnskeyTtl},
 				Flags:     flags,
 				Protocol:  3,
-				Algorithm: dns.ECDSAP256SHA256,
+				Algorithm: dns.ECDSAP384SHA384,
 			}
-			private, err := record.Generate(256)
+			private, err := record.Generate(384)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -1468,7 +1468,7 @@ func (self *dnsHarnessKeys) releasedWindow(root string, now time.Time) *dnsservi
 	notAfter := notBefore.Add(self.settings.WindowDuration)
 	rrsig := &dns.RRSIG{
 		Hdr:        dns.RR_Header{Name: root, Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: self.settings.DnskeyTtl},
-		Algorithm:  dns.ECDSAP256SHA256,
+		Algorithm:  dns.ECDSAP384SHA384,
 		KeyTag:     dnskeys[0].KeyTag(),
 		SignerName: root,
 		Inception:  uint32(notBefore.Unix()),

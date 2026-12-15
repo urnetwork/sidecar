@@ -1069,7 +1069,7 @@ func TestFakeGuestProvisionOpensTheBundle(t *testing.T) {
 		}
 		// the incarnation's keys are its own to sign with
 		keys := guest.PrivateKeys()
-		if !bytes.Equal(keys.Identity.Public().(ed25519.PublicKey), answer.GetKeys().GetIdentityPublicKey()) ||
+		if identityKeySha256 := bridge.SigningKeyHash(keys.Identity.PublicKey()); !bytes.Equal(identityKeySha256[:], answer.GetKeys().GetIdentityPublicKey()) ||
 			!bytes.Equal(keys.Reader.PublicKey().Bytes(), answer.GetKeys().GetReaderPublicKey()) {
 			t.Fatal("the private keys are not the public ones'")
 		}

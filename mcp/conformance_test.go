@@ -7,10 +7,12 @@
 // expected.json, the HookEvent each payload must read as. A session holds an edit, a shell call, a PermissionRequest
 // (Cursor's beforeMCPExecution), an O tool and an end. Gemini CLI's docs-2026-12-01 is `recorded: design`, written from
 // §16.7's names alone: an O tool asked about, its prompt and model events and an end, and no edit, since no Gemini edit
-// is restorable before a pinned schema names its tools. Copilot CLI's docs-2026-12-01 is `recorded: design` too, from
-// §16.7's names and the lane's reading of them: an O tool asked about, its permission prompt read as no evidence
-// (QD-1590), its prompt, notification and turn events and an end, no edit for the same reason, and a missed_event gap,
-// since §16.7 documents no transcript of Copilot CLI's.
+// is restorable before a pinned schema names its tools. Antigravity's docs-2026-12-01 is `recorded: design` too, from
+// §16.7's and DESIGN-COMPUTE §7.12's names: an O tool asked about, its prompt and invocation events and a turn's end,
+// no edit for the same reason, and no Coverage, since no Antigravity event ends a session. Copilot CLI's
+// docs-2026-12-01 is `recorded: design` too, from §16.7's names and the lane's reading of them: an O tool asked about,
+// its permission prompt read as no evidence (QD-1590), its prompt, notification and turn events and an end, no edit for
+// the same reason, and a missed_event gap, since §16.7 documents no transcript of Copilot CLI's.
 //
 //   - every payload parses to its expected event through its harness's adapter, unknown to none and drifted from
 //     none (TestHookConformanceRecorded);
@@ -171,7 +173,7 @@ func readConformanceJson(t *testing.T, path string, value any) {
 }
 
 // SHA-256 of the RFC 8785 form of a payload's tool_input, read apart from the adapters: Cursor's MCP events give it
-// as a string of JSON, and Copilot CLI's name it toolArgs.
+// as a string of JSON, Antigravity's name it toolInput and Copilot CLI's toolArgs.
 func conformanceInputSha256(t *testing.T, payload []byte) []byte {
 	t.Helper()
 	fields := map[string]json.RawMessage{}
@@ -179,6 +181,9 @@ func conformanceInputSha256(t *testing.T, payload []byte) []byte {
 		t.Fatal(err)
 	}
 	input := fields["tool_input"]
+	if input == nil {
+		input = fields["toolInput"]
+	}
 	if input == nil {
 		input = fields["toolArgs"]
 	}
@@ -572,6 +577,8 @@ func conformanceHooksConfig(t *testing.T, harness string, home string, project s
 		write(filepath.Join(home, ".cursor", "hooks.json"), map[string]any{"version": grokHooksVersion, "hooks": hooks})
 	case geminiHookHarness:
 		write(filepath.Join(home, ".gemini", "settings.json"), groups(geminiHookEvents))
+	case agyHookHarness:
+		write(filepath.Join(agyConfigDirectory(home), "hooks.json"), groups(agyHookEvents))
 	case copilotHookHarness:
 		hooks := map[string]any{}
 		for _, event := range copilotHookEvents {
