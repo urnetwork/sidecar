@@ -272,29 +272,38 @@ func (self *computeTeeBroker) authorized(ctx context.Context, request computeTee
 	return terms, ctx.Err() == nil && !now.IsZero() && now.Before(terms.until)
 }
 
+// What one prepare committed: the copied instances, the grants' common expiry on the broker's clock, and the signed
+// policy version their admission read.
+type computeTeePrepared struct {
+	instances     []*ComputeInstanceKey
+	expires       time.Time
+	policyVersion uint64
+}
+
 // The broker never chooses the instance or infers coverage of the device's independently verified
 // list. Publish no answer until the complete, bounded and copied batch is durably committed.
-func (self *computeTeeBroker) prepare(ctx context.Context, request computeTeeRequest) ([]*ComputeInstanceKey, error) {
+func (self *computeTeeBroker) prepare(ctx context.Context, request computeTeeRequest) (computeTeePrepared, error) {
+	var refused computeTeePrepared
 	if !self.ready() {
-		return nil, errComputeTeeRefused
+		return refused, errComputeTeeRefused
 	}
 	ctx, cancel := context.WithTimeout(ctx, self.settings.PrepareTimeout)
 	defer cancel()
 	terms, ok := self.authorized(ctx, request)
 	if !ok {
-		return nil, errComputeTeeRefused
+		return refused, errComputeTeeRefused
 	}
 	deadline := self.sendUntil(ctx, terms, terms.until)
 	if deadline.IsZero() {
-		return nil, errComputeTeeRefused
+		return refused, errComputeTeeRefused
 	}
 	raw, until, err := self.adapter.instanceKeys(ctx, terms.route, deadline, self.settings.Instances)
 	if err != nil || len(raw) == 0 || ctx.Err() != nil || until.IsZero() {
-		return nil, errComputeTeeRefused
+		return refused, errComputeTeeRefused
 	}
 	instances, err := copyComputePrepareInstances(raw, self.settings.Instances)
 	if err != nil {
-		return nil, errComputeTeeRefused
+		return refused, errComputeTeeRefused
 	}
 	if deadline.Before(until) {
 		until = deadline
@@ -302,7 +311,7 @@ func (self *computeTeeBroker) prepare(ctx context.Context, request computeTeeReq
 	until = until.UTC()
 	issued := self.now().UTC()
 	if issued.IsZero() || !issued.Before(until) {
-		return nil, errComputeTeeRefused
+		return refused, errComputeTeeRefused
 	}
 	var grants []computeTeeGrant
 	for _, instance := range instances {
@@ -313,14 +322,14 @@ func (self *computeTeeBroker) prepare(ctx context.Context, request computeTeeReq
 		}
 	}
 	if current, ok := self.authorized(ctx, request); !ok || current != terms || self.operations.issue(ctx, grants) != nil {
-		return nil, errComputeTeeRefused
+		return refused, errComputeTeeRefused
 	}
 	current, ok := self.authorized(ctx, request)
 	now := self.now()
 	if !ok || current != terms || now.Before(issued) || !now.Before(until) {
-		return nil, errComputeTeeRefused
+		return refused, errComputeTeeRefused
 	}
-	return instances, nil
+	return computeTeePrepared{instances: instances, expires: until, policyVersion: terms.policyVersion}, nil
 }
 
 // Bound both sends by the earliest live authority. A blocking admission check can outlast the gate

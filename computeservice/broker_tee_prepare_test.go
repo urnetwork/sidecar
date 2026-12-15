@@ -218,6 +218,7 @@ type testTeeRelay struct {
 	header       *protocol.ComputeInferHeader
 	calls        []ComputeInvoke
 	body         string
+	respond      func() *computeInferRelayTestBody
 	response     *computeInferRelayTestBody
 	editRecord   func(*computeTeeRecord)
 	onAuthorize  func()
@@ -283,6 +284,9 @@ func (self *testTeeRelay) invoke(ctx context.Context, dispatch computeTeeDispatc
 		self.submitted.opKey[0]++
 	}
 	self.response = &computeInferRelayTestBody{Reader: strings.NewReader(self.body)}
+	if self.respond != nil {
+		self.response = self.respond()
+	}
 	reply := &ComputeInvokeStream{Body: self.response, RequestId: "served"}
 	if self.fault == "transport" {
 		return reply, self.submitted, errTestTeeUnavailable
@@ -367,8 +371,10 @@ func (self *testTeeRelay) run(t *testing.T) (*computeTeeCharge, error) {
 // Seed all eligible grants before any device selection.
 func (self *testTeeRelay) prepare(t *testing.T) {
 	t.Helper()
-	keys, err := self.broker.prepare(context.Background(), self.terms.request)
-	if err != nil || len(keys) != 2 || len(self.operations.grants) != 3 {
+	prepared, err := self.broker.prepare(context.Background(), self.terms.request)
+	keys := prepared.instances
+	if err != nil || len(keys) != 2 || len(self.operations.grants) != 3 || !prepared.expires.Equal(self.until) ||
+		prepared.policyVersion != self.terms.policyVersion {
 		t.Fatalf("prepare failed or omitted grants: %v", err)
 	}
 	keys[0].E2ePublicKey[0] = 99
@@ -399,8 +405,8 @@ func TestComputeTeePrepareRequiresCompleteTrustedBatch(t *testing.T) {
 	} {
 		w := newTestTeeRelay(t)
 		change(w)
-		keys, err := w.broker.prepare(context.Background(), w.terms.request)
-		if err == nil || keys != nil || len(w.operations.grants) != 0 {
+		prepared, err := w.broker.prepare(context.Background(), w.terms.request)
+		if err == nil || prepared.instances != nil || !prepared.expires.IsZero() || len(w.operations.grants) != 0 {
 			t.Fatal("a partial or unauthorized prepare escaped")
 		}
 	}
@@ -412,7 +418,7 @@ func TestComputeTeePrepareCannotReassignNonce(t *testing.T) {
 	w.prepare(t)
 	w.terms.request.requestId = sidecar.Id{7}
 	w.keys[0].Nonces = []string{"fresh"}
-	if keys, err := w.broker.prepare(context.Background(), w.terms.request); err == nil || keys != nil || len(w.operations.grants) != 3 {
+	if prepared, err := w.broker.prepare(context.Background(), w.terms.request); err == nil || prepared.instances != nil || len(w.operations.grants) != 3 {
 		t.Fatal("a conflict in the last instance partially committed the fresh first instance")
 	}
 }
