@@ -991,6 +991,7 @@ barrier searchsigner.settle.block.after searchsigner/settle.go
 barrier searchsigner.settle.block.before searchsigner/settle.go
 barrier searchsigner.sign.issue.after searchsigner/sign.go
 barrier searchsigner.sign.issue.before searchsigner/sign.go
+barrier session.search.member.delivery.before session_search_member.go
 barrier session_journal.work_check.after_pending session_journal.go
 barrier setup_cache.rename.after smtpproof/setup_cache.go
 barrier setup_cache.rename.before smtpproof/setup_cache.go
