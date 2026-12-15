@@ -30,7 +30,7 @@ func TestHarnessPublishesApprovalWaitAcrossSlowTimer(t *testing.T) {
 	first.release = make(chan struct{})
 	router := newHarnessScriptedRouter(t)
 	router.script(first, harnessTextCall("The edit is complete."))
-	slowHook := &testStatusSlowHook{toolCallIds: make(chan string, 1)}
+	slowHook := &testStatusSlowHook{toolCallIds: make(chan string, 1), waitingIds: make(chan string, 1)}
 	harness := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{outward.Name: outward}, &HarnessArgs{
 		Gate: approval.gate, Approvals: approval.approvals,
 		TurnHooks: map[string]HarnessTurnHook{agentsTurnHookName: agentsHarnessTurnHook, "slow-observer": slowHook},
@@ -66,10 +66,18 @@ func TestHarnessPublishesApprovalWaitAcrossSlowTimer(t *testing.T) {
 	}
 	check(AgentStateWorking, "working on a", 1)
 	close(first.release)
+	// the gate answers pending before the Harness records the wait; until then the call still runs, and a slow timer
+	// would note it running, so the writer steps only once the status hook has heard the wait
 	select {
-	case <-approval.gate.presented:
+	case name := <-slowHook.waitingIds:
+		if name != toolCallId {
+			t.Fatalf("the wrong call waited: %q", name)
+		}
 	case <-ctx.Done():
-		t.Fatalf("the native outward call did not reach the gate: %v", ctx.Err())
+		t.Fatalf("the native outward call did not wait at the gate: %v", ctx.Err())
+	}
+	if presentations, _ := approval.gate.counts(); presentations != 1 {
+		t.Fatalf("the gate saw %d presentations before the wait", presentations)
 	}
 	stepWriter(env.world.settings.StatusMinInterval)
 	check(AgentStateWaiting, "waiting for", 2)
