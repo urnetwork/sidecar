@@ -373,12 +373,12 @@ func (self *programListRead) missing(source string, err error) {
 	self.unavailable = append(self.unavailable, ProgramListUnavailable{Source: source, Reason: reason})
 }
 
-// The time the list counts to.
+// The time the list counts to: its source's, else real time.
 func (self *ProgramList) now() time.Time {
 	if self.sources.Now != nil {
 		return self.sources.Now()
 	}
-	return time.Now()
+	return RealClock{}.Now()
 }
 
 // Whether this sidecar acts for no person, true without a source.
