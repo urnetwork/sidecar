@@ -626,7 +626,7 @@ func newTestConnectionServiceWorld(t *testing.T) *testConnectionServiceWorld {
 		keyWaits:       NewMonitorValue(false),
 	}
 	fixture.policies = fixture.attest.open(t, 0)
-	fixture.installComponents(true)
+	fixture.installComponents(true, true)
 	entry := fixture.extend(`{"services":["zeta","alpha","other-os"],"generic":false}`)
 	fixture.apply(fixture.member, entry)
 	fixture.apply(fixture.admission, entry)
@@ -665,7 +665,7 @@ func (self *testConnectionServiceWorld) reader() *ConfigClient {
 }
 
 // Publishes only the local fixture stores. No fetcher or connection service is constructed.
-func (self *testConnectionServiceWorld) installComponents(withPolicy bool) {
+func (self *testConnectionServiceWorld) installComponents(withPolicy, withDisclosures bool) {
 	registrations := []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(connectionComponentName, func(*Sidecar) (*ConnectionStore, error) {
 			return self.connections, nil
@@ -675,6 +675,9 @@ func (self *testConnectionServiceWorld) installComponents(withPolicy bool) {
 		registrations = append(registrations, newSidecarComputeRegistration(computeAttestComponentName, func(*Sidecar) (*ComputeAttest, error) {
 			return &ComputeAttest{store: self.policies}, nil
 		}, nil))
+	}
+	if withDisclosures {
+		registrations = append(registrations, newSidecarComputeRegistration(computeDisclosureComponentName, newComputeDisclosureComponent, nil))
 	}
 	self.core.compute.Store(newSidecarComputeComponents(self.core, registrations))
 }
@@ -833,8 +836,14 @@ func (self *testConnectionServiceWorld) compileACL() {
 // Completes a real update during the second member lookup while still delegating both reads to their real host.
 func (self *testConnectionServiceWorld) readAfterProjection(ctx context.Context, change func()) ([]*ServiceListedService, error) {
 	self.t.Helper()
+	defer self.changeBeforePublication(change)()
+	return self.core.ConnectionServices(ctx)
+}
+
+// Runs a change during the final scope sample, after the catalogue and any disclosure text have been projected.
+func (self *testConnectionServiceWorld) changeBeforePublication(change func()) func() {
+	self.t.Helper()
 	host := self.connections.sealer.host
-	defer func() { self.connections.sealer.host = host }()
 	reads := 0
 	self.connections.sealer.host = &testConnectionStatusMemberHost{
 		deviceSealHost: host,
@@ -845,11 +854,12 @@ func (self *testConnectionServiceWorld) readAfterProjection(ctx context.Context,
 			}
 		},
 	}
-	services, err := self.core.ConnectionServices(ctx)
-	if reads != 2 {
-		self.t.Fatalf("the read made %d member lookups, want admission and publication", reads)
+	return func() {
+		self.connections.sealer.host = host
+		if reads != 2 {
+			self.t.Fatalf("the read made %d member lookups, want admission and publication", reads)
+		}
 	}
-	return services, err
 }
 
 // Allows just the real verified membership and consent reads. The embedded nil interface fails the test if Browse
@@ -929,8 +939,8 @@ func testConnectionServiceDefinitions() []*ServiceDefinition {
 	}
 }
 
-// Builds an attestation policy document with the exact supplied service line.
-func testConnectionServicePolicyDocument(t *testing.T, version int, definitions []*ServiceDefinition) []byte {
+// Builds an attestation policy document with the exact supplied service line and any extra disclosures.
+func testConnectionServicePolicyDocument(t *testing.T, version int, definitions []*ServiceDefinition, disclosures ...*ComputePolicyDisclosure) []byte {
 	t.Helper()
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal(testAttestPolicyVersion(t, version), &document); err != nil {
@@ -945,6 +955,17 @@ func testConnectionServicePolicyDocument(t *testing.T, version int, definitions 
 		}
 		document["services"] = line
 	}
+	if len(disclosures) > 0 {
+		var existing []*ComputePolicyDisclosure
+		if err := json.Unmarshal(document["disclosures"], &existing); err != nil {
+			t.Fatal(err)
+		}
+		line, err := json.Marshal(append(existing, disclosures...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		document["disclosures"] = line
+	}
 	data, err := json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
@@ -952,10 +973,10 @@ func testConnectionServicePolicyDocument(t *testing.T, version int, definitions 
 	return data
 }
 
-// Admits the fixture's catalogue through the real release-certified signature verifier and sealed local store.
-func (self *testConnectionServiceWorld) offer(version int, definitions []*ServiceDefinition) {
+// Admits the fixture's catalogue and disclosures through the release-certified verifier and sealed local store.
+func (self *testConnectionServiceWorld) offer(version int, definitions []*ServiceDefinition, disclosures ...*ComputePolicyDisclosure) {
 	self.t.Helper()
-	document := testConnectionServicePolicyDocument(self.t, version, definitions)
+	document := testConnectionServicePolicyDocument(self.t, version, definitions, disclosures...)
 	signature := testAttestSign(self.t, self.attest.keys.policy, ComputePolicyNamespace, document)
 	if _, err := self.policies.Offer(document, signature); err != nil {
 		self.t.Fatal(err)
@@ -976,7 +997,7 @@ func (self *testConnectionServiceWorld) requireJSON(want string) {
 }
 
 // A refused read never publishes a row or turns an error into an authorized empty catalogue.
-func requireTestConnectionServiceRefusal(t *testing.T, services []*ServiceListedService, err, want error) {
+func requireTestConnectionServiceRefusal[T any](t *testing.T, services []T, err, want error) {
 	t.Helper()
 	if services != nil || !errors.Is(err, want) {
 		t.Fatalf("Browse: %v, %v, want nil rows and %v", services, err, want)
@@ -988,6 +1009,181 @@ func (self *testConnectionServiceWorld) requireRefusal(want error) {
 	self.t.Helper()
 	services, err := self.core.ConnectionServices(self.t.Context())
 	requireTestConnectionServiceRefusal(self.t, services, err, want)
+}
+
+// A synthetic signed entry with English text and a nonzero effective time.
+func testConnectionServiceDisclosure(id string, version uint32, summary string) *ComputePolicyDisclosure {
+	return &ComputePolicyDisclosure{
+		Id:      id,
+		Version: version,
+		SinceMs: testAttestNow.UnixMilli(),
+		Locales: []*ComputePolicyDisclosureText{{Locale: "en", Summary: summary, Exposed: []string{}, Private: []string{}}},
+	}
+}
+
+// Checks the native array and its complete display-only wire shape.
+func (self *testConnectionServiceWorld) requireDisclosureJSON(locale, want string) {
+	self.t.Helper()
+	services, err := self.core.ConnectionServicesWithDisclosures(self.t.Context(), locale)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	data, err := json.Marshal(services)
+	if err != nil || string(data) != want {
+		self.t.Fatalf("Browse with disclosures: %s, %v, want %s", data, err, want)
+	}
+}
+
+// A consented read-only device gets the whole signed locale and only the permitted service rows.
+func TestConnectionServicesWithDisclosuresProjectsSignedText(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	zeta := testConnectionServiceDisclosure("connect:zeta", 1, "Zeta summary")
+	zeta.Revision = 3
+	zeta.Locales = append(zeta.Locales, &ComputePolicyDisclosureText{
+		Locale:  "fr",
+		Summary: "Résumé de Zeta",
+		Exposed: []string{"Premier élément", "Deuxième élément"},
+		Private: []string{"Élément privé"},
+	})
+	alpha := testConnectionServiceDisclosure("connect:alpha", 1, "Alpha summary")
+	alpha.Locales = append(alpha.Locales, &ComputePolicyDisclosureText{
+		Locale: "fr", Summary: "Un formulaire pour <service>",
+		Exposed: []string{}, Private: []string{},
+	})
+	support := testConnectionServiceDisclosure("support:urnetwork", 1, "Support stays outside the catalogue")
+	fixture.offer(4, testConnectionServiceDefinitions(), alpha, support, zeta)
+	component, err := fixture.core.computeDisclosures()
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.marks.store = func() (SidecarStore, error) {
+		t.Fatal("browsing reached the disclosure marks store")
+		return nil, ErrConnectionRefused
+	}
+	fixture.requireDisclosureJSON("fr-CA",
+		`[{"id":"zeta","name":"Zeta","features":[{"name":"read","words":"Read items"},{"name":"add","words":"Add items"}],`+
+			`"policy_version":4,"disclosure":{"id":"connect:zeta","version":1,"revision":3,"locale":"fr","summary":"Résumé de Zeta","exposed":["Premier élément","Deuxième élément"],"private":["Élément privé"]}},`+
+			`{"id":"alpha","name":"Alpha","features":[{"name":"read","words":"Read items"},{"name":"add","words":"Add items"}],`+
+			`"policy_version":4,"disclosure":{"id":"connect:alpha","version":1,"revision":0,"locale":"en","summary":"Alpha summary","exposed":[],"private":[]}}]`)
+	fixture.requireJSON(testConnectionServiceJSON)
+}
+
+// A verified empty result bypasses the registry, while a device with no verified release policy fails closed.
+func TestConnectionServicesWithDisclosuresReturnsAuthorizedEmpty(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.installComponents(true, false)
+	services, err := fixture.core.ConnectionServicesWithDisclosures(t.Context(), "fr")
+	requireTestConnectionServiceRefusal(t, services, err, ErrComputeDisclosurePolicyUnavailable)
+	fixture.requireJSON("[]")
+	fixture.offer(4, nil)
+	fixture.requireDisclosureJSON("fr", "[]")
+	fixture.offer(5, []*ServiceDefinition{
+		testConnectionServiceDefinition("other-os", "Other OS", true),
+		testConnectionServiceDefinition("elsewhere", "Elsewhere", false),
+	})
+	fixture.requireDisclosureJSON("fr", "[]")
+	fixture.offer(6, testConnectionServiceDefinitions())
+	services, err = fixture.core.ConnectionServicesWithDisclosures(t.Context(), "fr")
+	requireTestConnectionServiceRefusal(t, services, err, ErrComputeComponentUnavailable)
+	malformed := testConnectionServiceDefinitions()
+	malformed[0].Features = []*ServiceFeature{}
+	fixture.offer(7, malformed)
+	services, err = fixture.core.ConnectionServicesWithDisclosures(t.Context(), "fr")
+	requireTestConnectionServiceRefusal(t, services, err, ErrServiceDefinition)
+}
+
+// A missing or unrenderable exact connect id suppresses the entire reply, including earlier valid rows.
+func TestConnectionServicesWithDisclosuresRequiresCompleteSignedText(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	zeta := testConnectionServiceDisclosure("connect:zeta", 1, "Zeta summary")
+	wrong := testConnectionServiceDisclosure("search:alpha", 1, "Unrelated search text")
+	fixture.offer(4, testConnectionServiceDefinitions(), zeta, wrong)
+	services, err := fixture.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+	requireTestConnectionServiceRefusal(t, services, err, ErrComputeDisclosureNotCarried)
+	fixture.requireJSON(testConnectionServiceJSON)
+	invalid := testConnectionServiceDisclosure("connect:alpha", 1, "An unfilled form for <service>")
+	fixture.offer(5, testConnectionServiceDefinitions(), zeta, invalid)
+	services, err = fixture.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+	requireTestConnectionServiceRefusal(t, services, err, ErrComputeDisclosureRefused)
+	fixture.requireJSON(testConnectionServiceJSON)
+}
+
+// An independently loaded policy with the same verified version cannot stand in for the catalogue's own snapshot.
+func TestConnectionServicesWithDisclosuresBindsExactSnapshot(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions(),
+		testConnectionServiceDisclosure("connect:zeta", 1, "Zeta summary"),
+		testConnectionServiceDisclosure("connect:alpha", 1, "Alpha summary"))
+	other := fixture.attest.open(t, 0)
+	policy, otherPolicy := fixture.policies.Newest(), other.Newest()
+	if policy == nil || otherPolicy == nil || policy == otherPolicy || policy.Version != otherPolicy.Version {
+		t.Fatal("the independently verified store did not have another policy object at the same version")
+	}
+	registry, err := fixture.core.ComputeDisclosureRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.source = other
+	services, err := fixture.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+}
+
+// A signed update for the same service id defeats an in-flight reply. The next read presents the new signed text.
+func TestConnectionServicesWithDisclosuresFencesPolicyPublication(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	definitions := testConnectionServiceDefinitions()
+	zeta := testConnectionServiceDisclosure("connect:zeta", 1, "Zeta summary")
+	alpha := testConnectionServiceDisclosure("connect:alpha", 1, "Alpha summary")
+	fixture.offer(4, definitions, zeta, alpha)
+	latest := testConnectionServiceDisclosure("connect:zeta", 2, "Updated Zeta summary")
+	read := func() ([]*ConnectionServiceWithDisclosure, error) {
+		defer fixture.changeBeforePublication(func() { fixture.offer(5, definitions, latest, alpha) })()
+		return fixture.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+	}
+	services, err := read()
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	services, err = fixture.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+	if err != nil || len(services) != 2 || services[0].Id != "zeta" || services[0].PolicyVersion != 5 || services[1].PolicyVersion != 5 ||
+		services[0].Disclosure.Id != "connect:zeta" ||
+		services[0].Disclosure.Version != 2 || services[0].Disclosure.Summary != "Updated Zeta summary" {
+		t.Fatalf("the next read returned %+v, %v", services, err)
+	}
+	fixture.requireJSON(testConnectionServiceJSON)
+}
+
+// The disclosure read shares the final admission and member scope checks.
+func TestConnectionServicesWithDisclosuresFencesAdmissionAndScope(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		run  func(*testConnectionServiceWorld)
+	}{
+		{name: "revoked", run: func(fixture *testConnectionServiceWorld) {
+			net := fixture.net
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+				net.revocation(fixture.device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+			fixture.apply(fixture.admission, net.entries[len(net.entries)-1])
+		}},
+		{name: "retired", run: func(fixture *testConnectionServiceWorld) { fixture.replica.cancel() }},
+		{name: "narrowed", run: func(fixture *testConnectionServiceWorld) {
+			entry := fixture.extend(`{"services":["alpha"]}`)
+			fixture.apply(fixture.member, entry)
+			fixture.apply(fixture.admission, entry)
+			fixture.compileACL()
+		}},
+	} {
+		fixture := newTestConnectionServiceWorld(t)
+		fixture.offer(4, testConnectionServiceDefinitions(),
+			testConnectionServiceDisclosure("connect:zeta", 1, "Zeta summary"),
+			testConnectionServiceDisclosure("connect:alpha", 1, "Alpha summary"))
+		read := func() ([]*ConnectionServiceWithDisclosure, error) {
+			defer fixture.changeBeforePublication(func() { change.run(fixture) })()
+			return fixture.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+		}
+		services, err := read()
+		if services != nil || !errors.Is(err, ErrConnectionRefused) {
+			t.Errorf("%s member got %v, %v, want no rows and %v", change.name, services, err, ErrConnectionRefused)
+		}
+	}
 }
 
 // Only the signed, compatible, network-allowed service names and English feature consent words reach the app.
@@ -1343,9 +1539,9 @@ func TestConnectionServicesFencesLiveAdmissionAndReplica(t *testing.T) {
 // The registered member scope, a readable ACL, an attestation component and the caller's context are distinct.
 func TestConnectionServicesPreservesReadRefusals(t *testing.T) {
 	fixture := newTestConnectionServiceWorld(t)
-	fixture.installComponents(false)
+	fixture.installComponents(false, true)
 	fixture.requireRefusal(ErrComputeComponentUnavailable)
-	fixture.installComponents(true)
+	fixture.installComponents(true, true)
 	fixture.offer(4, testConnectionServiceDefinitions())
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1377,6 +1573,8 @@ func TestConnectionServicesRefusesInvitedOnlyReadOnlyMember(t *testing.T) {
 	}
 	services, err := core.ConnectionServices(t.Context())
 	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	withDisclosures, err := core.ConnectionServicesWithDisclosures(t.Context(), "en")
+	requireTestConnectionServiceRefusal(t, withDisclosures, err, ErrConnectionRefused)
 }
 
 // A narrower signed policy suppresses a pending reply even while consent and the public compute rows still agree.
