@@ -260,16 +260,16 @@ func TestInferChutesBufferedResponseChecks(t *testing.T) {
 		name  string
 		frame []byte
 	}{
-		{"truncated", sealed[:1115]},
-		{"KEM ciphertext changed", altered(0)},
-		{"AEAD nonce changed", altered(1088)},
-		{"AEAD ciphertext changed", altered(1100)},
-		{"AEAD tag changed", altered(len(sealed) - 1)},
-		{"request role", testInferChutesResponse(t, publicKey, compressed, "e2e-req-v1")},
-		{"bad gzip checksum", testInferChutesResponse(t, publicKey, badChecksum, "e2e-resp-v1")},
-		{"trailing byte", testInferChutesResponse(t, publicKey, withTrailingBytes, "e2e-resp-v1")},
-		{"concatenated gzip", testInferChutesResponse(t, publicKey, withSecondMember, "e2e-resp-v1")},
-		{"duplicate usage", testInferChutesResponse(t, publicKey, testInferChutesGzip(t, []byte(`{"usage":{},"usage":{}}`)), "e2e-resp-v1")},
+		{name: "truncated", frame: sealed[:1115]},
+		{name: "KEM ciphertext changed", frame: altered(0)},
+		{name: "AEAD nonce changed", frame: altered(1088)},
+		{name: "AEAD ciphertext changed", frame: altered(1100)},
+		{name: "AEAD tag changed", frame: altered(len(sealed) - 1)},
+		{name: "request role", frame: testInferChutesResponse(t, publicKey, compressed, "e2e-req-v1")},
+		{name: "bad gzip checksum", frame: testInferChutesResponse(t, publicKey, badChecksum, "e2e-resp-v1")},
+		{name: "trailing byte", frame: testInferChutesResponse(t, publicKey, withTrailingBytes, "e2e-resp-v1")},
+		{name: "concatenated gzip", frame: testInferChutesResponse(t, publicKey, withSecondMember, "e2e-resp-v1")},
+		{name: "duplicate usage", frame: testInferChutesResponse(t, publicKey, testInferChutesGzip(t, []byte(`{"usage":{},"usage":{}}`)), "e2e-resp-v1")},
 	} {
 		opener := newInferChutesResponseKey(key)
 		if got, err := opener.openBuffered(bytes.NewReader(test.frame), limits); got != nil || err == nil {
