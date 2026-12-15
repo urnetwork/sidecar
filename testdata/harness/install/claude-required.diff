@@ -1,66 +1,178 @@
---- a/$HOME/.cursor/mcp.json
-+++ b/$HOME/.cursor/mcp.json
-@@ -1,5 +1,11 @@
- {
-   "mcpServers": {
--    "search": { "command": "/opt/search/bin/search-mcp", "args": [] }
-+    "search": { "command": "/opt/search/bin/search-mcp", "args": [] },
+--- a/$HOME/.claude.json
++++ b/$HOME/.claude.json
+@@ -6,6 +6,13 @@
+       "type": "stdio",
+       "command": "/opt/notes/bin/notes-mcp",
+       "args": ["serve"]
++    },
 +    "ur": {
++      "type": "stdio",
 +      "command": "/opt/ur/bin/ur",
 +      "args": [
 +        "mcp"
 +      ]
-+    }
-   }
- }
---- a/$HOME/.cursor/hooks.json
-+++ b/$HOME/.cursor/hooks.json
-@@ -2,7 +2,42 @@
-   "version": 1,
-   "hooks": {
-     "afterFileEdit": [
--      { "command": "/opt/fmt/bin/format-on-save" }
-+      { "command": "/opt/fmt/bin/format-on-save" },
-+      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
-+      }
-+    ],
-+    "beforeSubmitPrompt": [
-+      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
-+      }
-+    ],
-+    "beforeMCPExecution": [
-+      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "timeout": 75,
-+        "failClosed": true
-+      }
-+    ],
-+    "afterShellExecution": [
-+      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
-+      }
-+    ],
-+    "afterMCPExecution": [
-+      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
-+      }
-+    ],
-+    "stop": [
-+      {
-+        "command": "/opt/ur/bin/ur hook cursor --required",
-+        "failClosed": true
-+      }
+     }
+   },
+   "projects": {
+--- a/$HOME/.claude/settings.json
++++ b/$HOME/.claude/settings.json
+@@ -3,7 +3,23 @@
+   "permissions": {
+     "allow": ["Bash(git status)", "Read"],
+     "ask": [
+-      "Bash(rm:*)"
++      "Bash(rm:*)",
++      "mcp__ur__bridge_expose",
++      "mcp__ur__bridge_forward",
++      "mcp__ur__calendar_add",
++      "mcp__ur__calendar_delete",
++      "mcp__ur__calendar_update",
++      "mcp__ur__directory_request",
++      "mcp__ur__dns_delete",
++      "mcp__ur__dns_set",
++      "mcp__ur__enclave_create",
++      "mcp__ur__enclave_delete",
++      "mcp__ur__enclave_start",
++      "mcp__ur__mail_alias_create",
++      "mcp__ur__mail_alias_delete",
++      "mcp__ur__socket_listen",
++      "mcp__ur__support_send",
++      "mcp__ur__tls_publish"
      ]
-   }
- }
+   },
+   "hooks": {
+@@ -12,6 +28,129 @@
+         "matcher": "Edit|Write",
+         "hooks": [
+           { "type": "command", "command": "/opt/fmt/bin/format-on-save" }
++        ]
++      },
++      {
++        "matcher": "*",
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "SessionStart": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "InstructionsLoaded": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "UserPromptSubmit": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "PreToolUse": [
++      {
++        "matcher": "*",
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "PermissionRequest": [
++      {
++        "matcher": "*",
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "timeout": 75,
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "Notification": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "Stop": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "SubagentStop": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "PreCompact": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "SessionEnd": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
+         ]
+       }
+     ]
 --- /dev/null
-+++ b/$HOME/.cursor/skills/sidecar/SKILL.md
++++ b/$HOME/.claude/skills/sidecar/SKILL.md
 @@ -0,0 +1,45 @@
 +---
 +name: sidecar

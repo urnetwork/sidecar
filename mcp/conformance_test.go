@@ -5,7 +5,9 @@
 // published schema the payloads were written from and the date it was read, the worktree a session starts in and the
 // edit it makes; events/, one session's payloads in the order the harness sends them, synthetic in every value; and
 // expected.json, the HookEvent each payload must read as. A session holds an edit, a shell call, a PermissionRequest
-// (Cursor's beforeMCPExecution), an O tool and an end.
+// (Cursor's beforeMCPExecution), an O tool and an end. Gemini CLI's docs-2026-12-01 is `recorded: design`, written from
+// §16.7's names alone: an O tool asked about, its prompt and model events and an end, and no edit, since no Gemini edit
+// is restorable before a pinned schema names its tools.
 //
 //   - every payload parses to its expected event through its harness's adapter, unknown to none and drifted from
 //     none (TestHookConformanceRecorded);
@@ -318,17 +320,24 @@ func TestHookConformanceSessionReplay(t *testing.T) {
 				t.Errorf("%s: the edit is not the run's restorable edit: %v %+v", version, err, plan)
 			}
 		}
-		// the asking event, as harness_ok's event half keeps it
+		// the asking event, as harness_ok's event half keeps it; a harness §16.6 names no evidence event of keeps none
+		// (QD-1590)
+		_, evidenced := harnessEvidenceEvents[manifest.Harness]
 		var asking *conformanceEvent
 		for _, want := range version.expected {
-			if want.Kind == string(HookEventPermissionRequest) || want.HarnessEvent == harnessEvidenceEvents[manifest.Harness] {
+			if evidenced && (want.Kind == string(HookEventPermissionRequest) || want.HarnessEvent == harnessEvidenceEvents[manifest.Harness]) {
 				asking = want
 				break
 			}
 		}
-		if asking == nil {
+		switch {
+		case !evidenced:
+			if conformanceKept(evidence, env.networkId, runId) != 0 {
+				t.Errorf("%s: an event stands as harness evidence, which §16.6 names none of", version)
+			}
+		case asking == nil:
 			t.Errorf("%s: the session asks about no call", version)
-		} else {
+		default:
 			hash := conformanceInputSha256(t, version.payloads[asking.File])
 			kept := func() bool {
 				evidence.stateLock.Lock()
@@ -376,7 +385,7 @@ func conformanceStart(t *testing.T, env *ingestTestEnv, kind string, sessionId s
 func conformanceAsking(harness *sidecartest.FakeHarness, kind string, sessionId string, extra map[string]any) []byte {
 	input := map[string]any{"to": []string{"someone@mail.example"}, "subject": "a report"}
 	fields := map[string]any{}
-	if kind == sidecartest.FakeHarnessCursor {
+	if kind == sidecartest.FakeHarnessGrok {
 		encoded, _ := json.Marshal(input)
 		fields = map[string]any{"tool_name": "mail_send", "tool_input": string(encoded), "command": "/tmp/sidecartest/bin/ur mcp"}
 	} else {
@@ -405,13 +414,13 @@ func conformanceKept(store *HarnessEvidenceStore, networkId sidecar.Id, runId si
 var conformanceUnknownEvents = map[string]string{
 	sidecartest.FakeHarnessClaudeCode: "PostToolBatch",
 	sidecartest.FakeHarnessCodex:      "PreModelSample",
-	sidecartest.FakeHarnessCursor:     "beforeTabFileRead",
+	sidecartest.FakeHarnessGrok:       "beforeTabFileRead",
 }
 
 // An event the adapter does not read is a missed event: acked, the run tainted with a missed_event gap, and the asking
 // event it might have been is never kept.
 func TestUnknownEventIsAGapNotAnError(t *testing.T) {
-	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessCursor} {
+	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok} {
 		env := newIngestTestEnv(t)
 		evidence := NewHarnessEvidenceStore(env.server.settings.Ingest, env.clock)
 		evidence.Install(env.server)
@@ -445,7 +454,7 @@ func TestUnknownEventIsAGapNotAnError(t *testing.T) {
 // the run tainted with a hook_failure gap, and the drifted asking event never kept as evidence, while the same event
 // without the field is.
 func TestSchemaDriftTaints(t *testing.T) {
-	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessCursor} {
+	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok} {
 		env := newIngestTestEnv(t)
 		evidence := NewHarnessEvidenceStore(env.server.settings.Ingest, env.clock)
 		evidence.Install(env.server)
@@ -549,12 +558,14 @@ func conformanceHooksConfig(t *testing.T, harness string, home string, project s
 		write(filepath.Join(project, ".claude", "settings.json"), groups(claudeHookEvents))
 	case codexHookHarness:
 		write(filepath.Join(home, ".codex", "hooks.json"), groups(codexHookEvents))
-	case cursorHookHarness:
+	case grokHookHarness:
 		hooks := map[string]any{}
-		for _, event := range cursorHookEvents {
+		for _, event := range grokHookEvents {
 			hooks[event.name] = []map[string]any{{"command": command}}
 		}
-		write(filepath.Join(home, ".cursor", "hooks.json"), map[string]any{"version": cursorHooksVersion, "hooks": hooks})
+		write(filepath.Join(home, ".cursor", "hooks.json"), map[string]any{"version": grokHooksVersion, "hooks": hooks})
+	case geminiHookHarness:
+		write(filepath.Join(home, ".gemini", "settings.json"), groups(geminiHookEvents))
 	default:
 		t.Fatalf("no harness %s", harness)
 	}

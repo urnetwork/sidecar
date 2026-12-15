@@ -346,8 +346,15 @@ func (self *testHeldTunnelUpgradeConnection) Write(data []byte) (int, error) {
 	return self.Conn.Write(data)
 }
 
-// The device's evidence dial held at stage, DNS or TCP, is refused once its signed policy expires: a canceled
-// resolve makes no TCP dial, and a connection delivered after the deadline is closed.
+func TestTunnelEvidenceExpiresDuringDialDns(t *testing.T) {
+	testTunnelEvidenceExpiresDuringDial(t, "dns")
+}
+
+func TestTunnelEvidenceExpiresDuringDialTcp(t *testing.T) {
+	testTunnelEvidenceExpiresDuringDial(t, "tcp")
+}
+
+// The signed deadline passes while the evidence dial is held at stage, "dns" or "tcp".
 func testTunnelEvidenceExpiresDuringDial(t *testing.T, stage string) {
 	start := sidecartest.DefaultClockStart()
 	_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, start.Add(time.Second))
@@ -393,16 +400,16 @@ func testTunnelEvidenceExpiresDuringDial(t *testing.T, stage string) {
 	}
 }
 
-func TestTunnelEvidenceExpiresDuringDialDns(t *testing.T) {
-	testTunnelEvidenceExpiresDuringDial(t, "dns")
+func TestTunnelEvidenceExpiresDuringUpgradeHijackHandoff(t *testing.T) {
+	testTunnelEvidenceExpiresDuringUpgrade(t, true, 0)
 }
 
-func TestTunnelEvidenceExpiresDuringDialTcp(t *testing.T) {
-	testTunnelEvidenceExpiresDuringDial(t, "tcp")
+func TestTunnelEvidenceExpiresDuringUpgradeHandshakeWrite(t *testing.T) {
+	testTunnelEvidenceExpiresDuringUpgrade(t, false, 1)
 }
 
-// The device's evidence upgrade held at its hijack handoff (holdHijack) or its handshake write fails once its signed
-// policy expires, both sockets closed and wantWrites handshake writes made.
+// The signed deadline passes while the upgrade is held in the hijacked connection's handoff (holdHijack) or
+// else in its HTTP 101 write; wantWrites is how many 101 writes the hijacked connection begins.
 func testTunnelEvidenceExpiresDuringUpgrade(t *testing.T, holdHijack bool, wantWrites int32) {
 	start := sidecartest.DefaultClockStart()
 	_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, start.Add(time.Second))
@@ -456,14 +463,6 @@ func testTunnelEvidenceExpiresDuringUpgrade(t *testing.T, holdHijack bool, wantW
 	if got := writes.Load(); got != wantWrites {
 		t.Fatalf("handshake writes %d, want %d", got, wantWrites)
 	}
-}
-
-func TestTunnelEvidenceExpiresDuringUpgradeHijackHandoff(t *testing.T) {
-	testTunnelEvidenceExpiresDuringUpgrade(t, true, 0)
-}
-
-func TestTunnelEvidenceExpiresDuringUpgradeHandshakeWrite(t *testing.T) {
-	testTunnelEvidenceExpiresDuringUpgrade(t, false, 1)
 }
 
 func awaitTestTunnelSignal(t *testing.T, signal <-chan struct{}, failure string) {
