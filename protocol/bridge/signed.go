@@ -77,11 +77,16 @@ const (
 // encoding cannot keep apart.
 func SignedBytes(purpose string, signedType SignedType, body []byte) []byte {
 	signedBytes := make([]byte, 0, len(signedBytesPrefix)+len(purpose)+1+4+len(body))
-	signedBytes = append(signedBytes, signedBytesPrefix...)
-	signedBytes = append(signedBytes, purpose...)
-	signedBytes = append(signedBytes, 0x00)
-	signedBytes = binary.BigEndian.AppendUint32(signedBytes, uint32(signedType))
+	signedBytes = appendSignedBytesFraming(signedBytes, purpose, signedType)
 	return append(signedBytes, body...)
+}
+
+// Appends the bytes before the original body in a signed transcript.
+func appendSignedBytesFraming(dst []byte, purpose string, signedType SignedType) []byte {
+	dst = append(dst, signedBytesPrefix...)
+	dst = append(dst, purpose...)
+	dst = append(dst, 0x00)
+	return binary.BigEndian.AppendUint32(dst, uint32(signedType))
 }
 
 // The signed bytes' SHA-256: ECDSA's digest, WebAuthn's challenge and an act's leaf (§7.9), and the one hash of a
@@ -92,7 +97,12 @@ func SignedBytes(purpose string, signedType SignedType, body []byte) []byte {
 // (r, s), so a relay can write one statement as any number of Signeds that all verify and all hash apart. §7.9's
 // replay row, keyed on such a hash, would pass each as new.
 func SignedBytesSha256(purpose string, signedType SignedType, body []byte) [sha256.Size]byte {
-	return sha256.Sum256(SignedBytes(purpose, signedType, body))
+	var framing [sha256.BlockSize]byte
+	digest := sha256.New()
+	digest.Write(appendSignedBytesFraming(framing[:0], purpose, signedType))
+	digest.Write(body)
+	var sum [sha256.Size]byte
+	return [sha256.Size]byte(digest.Sum(sum[:0]))
 }
 
 // Refuses a type other than expectedType, then checks the signature over the signed bytes. Returns nil

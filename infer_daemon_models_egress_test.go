@@ -88,3 +88,43 @@ func TestDaemonModelsEgressNetworkBinding(t *testing.T) {
 		t.Fatal("a refused change reached the vault")
 	}
 }
+
+// models.egresses answers what Sidecar.ModelEgresses lists on the call's network, once this device stands on its read
+// policy, and refuses before then; it is a network-scoped read, no Confirm method, and its params are read strictly.
+func TestDaemonModelsEgresses(t *testing.T) {
+	var egresses *DaemonMethod
+	for _, method := range DaemonInferMethods(nil) {
+		if method.Name == DaemonMethodModelsEgresses {
+			egresses = method
+		}
+	}
+	if egresses == nil || !egresses.Network || egresses.Confirm {
+		t.Fatal("models.egresses is missing or not a network-scoped read")
+	}
+	call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: json.RawMessage(`{"network":"lab"}`), Network: "lab", Sidecar: &Sidecar{}}
+	if _, err := egresses.Handler(t.Context(), call); !errors.Is(err, ErrComputePolicyUnread) {
+		t.Fatalf("models.egresses before the policy is read: %v", err)
+	}
+
+	world, install := testModelEgressStandingDevice(t)
+	install()
+	call.Sidecar = world.sidecar
+	result, err := egresses.Handler(t.Context(), call)
+	reply, ok := result.(*DaemonModelsEgressesReply)
+	if err != nil || !ok || len(reply.Choices) != 2 || reply.Choices[0].Egress != ModelEgressDevice || reply.Choices[0].RefusedBy != "" ||
+		reply.Choices[1].Egress != ModelEgressAuto || reply.Choices[1].RefusedBy != "" {
+		t.Fatalf("models.egresses on a standing device: %+v, %v", result, err)
+	}
+	encoded, err := json.Marshal(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(encoded), `{"choices":[{"egress":"device","address_kind":"device"},{"egress":"auto","address_kind":"network_exit"}]}`; got != want {
+		t.Fatalf("models.egresses's json %s, want %s", got, want)
+	}
+
+	call.Params = json.RawMessage(`{"network":"lab","provider":"engy"}`)
+	if _, err := egresses.Handler(t.Context(), call); !errors.Is(err, errDaemonInferParams) {
+		t.Fatalf("models.egresses with a param it does not take: %v", err)
+	}
+}
