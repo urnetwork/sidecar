@@ -128,12 +128,13 @@ func (self *mailRemoteCall) read(ctx context.Context, call string, value any, me
 }
 
 // The offline error, where the binding does not list the receiver: an act then asks nothing, reserves no use of this
-// device's gate and queues nothing (§15.4). nil while it is listed, even if the last call met it away.
+// device's gate and queues nothing (§15.4). nil while it is listed, even if the last call met it away. Nothing was
+// dialed, so its cause is ErrEvsHolderOffline itself, which every leg has.
 func (self *mailRemoteCall) awayError() error {
 	if self.listed {
 		return nil
 	}
-	return self.offline(ErrStorageHolderOffline)
+	return self.offline(ErrEvsHolderOffline)
 }
 
 // An act: the receiver's answer, never cached; the cache's views of the mailbox dropped once it answers.
@@ -240,19 +241,6 @@ func (self *mailRemoteCall) status(ctx context.Context) (*MailClientStatus, erro
 	status.Receiver = MailClientReceiverStatus{Problem: "the mail is on the receiver this device is paired with, read through it"}
 	status.Sender = MailClientSenderStatus{Problem: "this device sends through the receiver it is paired with"}
 	return status, nil
-}
-
-// The receiver's coverage (MailClient.ReceiverCoverage).
-func (self *mailRemoteCall) coverage(ctx context.Context) (MailCoverage, error) {
-	reply, err := self.read(ctx, MailRemoteCallCoverage, struct{}{}, "")
-	if err != nil {
-		return "", err
-	}
-	wire := &mailRemoteCoverageResult{}
-	if err := mailRemoteReplyInto(reply, wire); err != nil {
-		return "", err
-	}
-	return wire.Coverage, nil
 }
 
 // The receiver's revision now (changes): never cached, since a poll asks what moved.

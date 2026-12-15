@@ -840,6 +840,12 @@ func (self *mailRemoteCall) unread(ctx context.Context) (*MailInboxUnread, error
 	return unread, nil
 }
 
+// Remote mail's flags request (mail_remote_wire.go), here beside MailInboxFlags, which the page Worker's leg lacks.
+type mailRemoteFlagsRequest struct {
+	Refs  []*mailRemoteMessageRequest `json:"refs"`
+	Flags *MailInboxFlags             `json:"flags"`
+}
+
 // A person's flag changes, through the receiver: an act, never cached or queued, after which the cache drops those
 // messages' reads beside its views.
 func (self *mailRemoteCall) setFlags(ctx context.Context, refs []MailMessageRef, flags *MailInboxFlags) (*MailInboxFlagsResult, error) {

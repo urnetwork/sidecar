@@ -358,12 +358,6 @@ func (self *mailRemoteReadResult) result(text string) (*MailReadResult, error) {
 	}, nil
 }
 
-// flags' request.
-type mailRemoteFlagsRequest struct {
-	Refs  []*mailRemoteMessageRequest `json:"refs"`
-	Flags *MailInboxFlags             `json:"flags"`
-}
-
 // alias_create's request: the alias, and the effect key the paired device's gate reserved for its use (§15.8).
 type mailRemoteAliasCreateRequest struct {
 	LocalPart string `json:"local_part"`
@@ -400,11 +394,6 @@ type mailRemoteSendResult struct {
 	SendId     Id                   `json:"send_id"`
 	Recipients []*MailSendRecipient `json:"recipients"`
 	SentCopy   bool                 `json:"sent_copy"`
-}
-
-// coverage's reply.
-type mailRemoteCoverageResult struct {
-	Coverage MailCoverage `json:"coverage"`
 }
 
 // changes' reply: a revision that rises at each message the receiver's ingest writes and at each act it takes from
