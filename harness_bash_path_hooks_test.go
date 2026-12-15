@@ -46,12 +46,15 @@ type testHarnessBashHostContainer struct {
 func newTestHarnessBashHostContainer(t *testing.T) *testHarnessBashHostContainer {
 	container := &testHarnessBashHostContainer{t: t, written: map[string]int{}, wrote: make(chan struct{})}
 	// leaves no process of the test's behind, whatever the test reached
-	t.Cleanup(func() {
-		for _, group := range container.processGroups() {
-			syscall.Kill(-group, syscall.SIGKILL)
-		}
-	})
+	t.Cleanup(container.killAll)
 	return container
+}
+
+// Kills every group this container started, so a failing test's stuck call ends before the Harness closes.
+func (self *testHarnessBashHostContainer) killAll() {
+	for _, group := range self.processGroups() {
+		syscall.Kill(-group, syscall.SIGKILL)
+	}
 }
 
 // Runs spec's argv here, in a group of its own, with spec's environment and this host's search path.
@@ -192,8 +195,10 @@ func testHarnessBashAwaitTimerAt(ctx context.Context, t *testing.T, clock *sidec
 // The model's prompt and the results it reads, which its next turns match.
 const (
 	testHarnessBashPrompt = "Run the build's slow check, then the quick one, and report both."
-	// the slow check writes to both streams, starts a child that holds them, and waits on it
-	testHarnessBashSlow       = `printf 'partial <out>'; printf 'partial err' >&2; sleep 1000 & wait`
+	// the slow check starts a child that holds both streams, writes to each, and waits on the child; the child is
+	// started before the writes, so once the test has read them no fork can race the stop's group kill (on darwin a
+	// child forked as its group is killed can outlive it)
+	testHarnessBashSlow       = `sleep 1000 & printf 'partial <out>'; printf 'partial err' >&2; wait`
 	testHarnessBashSlowResult = `{"timed_out":true,"stdout":"partial <out>","stderr":"partial err"}`
 	testHarnessBashQuick      = `printf 'quick done'; printf 'warned' >&2; exit 3`
 	testHarnessBashQuickText  = `{"exit_code":3,"timed_out":false,"stdout":"quick done","stderr":"warned"}`
@@ -270,6 +275,8 @@ func TestHarnessBashFirstPathOnAnEnclaveHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer harness.Close()
+	// before the Harness closes: a call stuck on a process that outlived its kill ends
+	defer container.killAll()
 	sources.Bind(harness)
 	if _, err := harness.NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "local", Model: computetest.ScriptedModelDefaultName,
 		Profile: sidecar.HarnessProfileLocal}); !errors.Is(err, sidecar.ErrHarnessSpecInvalid) {
