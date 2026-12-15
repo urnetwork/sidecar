@@ -4,20 +4,19 @@
 // SKILL-M11-06): each selected release skill as a SKILL.md in the skills directory the harness reads, a person's
 // or a project's (§16.7). The separate plain install record names the files this instance wrote (QD-1643).
 //
-//	claude-code  ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
+//	claude       ~/.claude/skills/<skill>/SKILL.md, a project's <project>/.claude/skills/<skill>/SKILL.md: Claude Code
 //	             reads nothing under .agents/
-//	codex        ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md, the Agent
-//	             Skills directory Codex reads. Nothing goes under ~/.codex/skills, which Codex no longer reads: no
-//	             copy, no link, no fallback. A file an earlier development install left there stays as it is (none
-//	             has shipped)
-//	cursor       ~/.cursor/skills/<skill>/SKILL.md, a project's <project>/.cursor/skills/<skill>/SKILL.md, until the
-//	             harness is named grok (owner decision 818), whose skills §16.7 puts under ~/.agents/skills/ too
+//	codex, grok  ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md: the Agent
+//	             Skills directory Codex and Grok Build read. Earlier development installs' personal files are left
+//	             where they are.
 //
 //	shared     ~/.agents is other tools' too: an install makes only the directories its own skills' paths need, each
 //	           missing one with a new directory's mode (harnessWriteFile), and changes no existing directory's mode
 //	           and no other tool's file
 //	profile    the installed profile, which manages no Harness, and for a harness installed in an enclave the
 //	           installed-enclave one, with the being-managed lines (HarnessInstallArgs.Enclave)
+//	support    support's SKILL.md only where the release's support switch is on (HarnessInstallArgs.SupportSkill,
+//	           SupportSettings.ServiceEnabled, off until G-SUP-service passes, §28.21), a template input too
 //	selection  SkillSet applies release, tier and Support service switches to the same inventory the core lists
 //	whole      the install writes the rendering's bytes as a plain file. Edits to the file do not affect the harness's
 //	           config hash or taint (QD-1643)

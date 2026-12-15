@@ -132,7 +132,7 @@ func agentsEnclaveTakeover(authority AgentsAuthority, memberId Id, current *Agen
 	kept.SidecarId, kept.AgentId = current.SidecarId, current.AgentId
 	return kept.Host == current.Host && kept.Harness == current.Harness && kept.Model == current.Model &&
 		kept.AgentRepo == current.AgentRepo && kept.Started.Equal(current.Started) && kept.Parent == current.Parent &&
-		kept.Retired.Equal(current.Retired)
+		kept.Retired.Equal(current.Retired) && kept.Program == current.Program
 }
 
 // A new incarnation's takeover of its enclave's agents' cards (§11.7's step 8): each standing card whose sidecar is

@@ -1,6 +1,6 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// `ur install-harness <claude-code|codex|cursor> [--agent <n>] [--instance <i>] [--project]` (§16.7, R-MCP-2, D-MCP-5,
+// `ur install-harness <claude|codex|grok> [--agent <n>] [--instance <i>] [--project]` (§16.7, R-MCP-2, D-MCP-5,
 // D-MCP-9, I-9; MCP-M3-16): ur's MCP entry, the ask rule naming each outward tool, and the hooks, in the harness's own
 // files, with the release's plain skills beside them (DESIGN-COMPUTE §20.9; harness_install_skill.go), shown as a diff and then
 // written, and a seal of what ur install-harnessed for the config check (harness_hash.go).
@@ -66,14 +66,11 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The harnesses ur install-harnesss into, as `ur install-harness` and `ur hook` name them.
+// The harnesses this release's ur install offers, as `ur install-harness` and `ur hook` name them: the default
+// Ingest.InstallHarnesses, each a registered install (harnesses.go). A registered install the list does not hold is
+// refused as not in this release.
 func HarnessNames() []string {
-	names := []string{}
-	for name := range harnessInstallAdapters {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
+	return HarnessNamesReleased(sidecar.DefaultSidecarSettings().Ingest)
 }
 
 // A harness name ur does not install into.
@@ -345,12 +342,17 @@ type harnessInstallAdapter interface {
 	projectSettingsFiles(cwd string) []*harnessFile
 }
 
-// The adapters, by harness.
-var harnessInstallAdapters = map[string]harnessInstallAdapter{
-	claudeHookHarness: &claudeInstallAdapter{},
-	codexHookHarness:  &codexInstallAdapter{},
-	cursorHookHarness: &cursorInstallAdapter{},
+// The installs, by harness, each registered from its harness's own file (registerMcpHarness).
+var harnessInstallAdapters = map[string]harnessInstallAdapter{}
+
+// An install whose harness's project files §16.7 does not name refuses --project (QD-1594).
+type harnessProjectRefuser interface {
+	// Why a project install is refused, naming the user form.
+	projectRefusal() error
 }
+
+// A project install of a harness whose project files the design does not name.
+var ErrHarnessProjectUnsupported = errors.New("no project install")
 
 // The adapter's files and then the gateway's own. An install preview includes the plain skill files between them.
 func harnessInstallFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate, skills ...*harnessFile) []*harnessFile {
@@ -497,6 +499,10 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrHarnessUnknown, args.Harness)
 	}
+	// dark until its conformance passes: refused before anything is read (QD-1589)
+	if err := HarnessReleased(args.Harness, args.Ingest); err != nil {
+		return nil, err
+	}
 	scope := harnessScopeFor(args.Harness)
 	if !scope.matches(args.Home, args.StateDirectory) {
 		return nil, harnessConfigError("install ownership is unavailable for this scope")
@@ -508,6 +514,9 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		if _, err := sidecar.ParseSidecarAgent(args.Agent); err != nil {
 			return nil, err
 		}
+	}
+	if refuser, ok := adapter.(harnessProjectRefuser); ok && args.ProjectDirectory != "" {
+		return nil, refuser.projectRefusal()
 	}
 	if args.ProjectDirectory != "" && !filepath.IsAbs(args.ProjectDirectory) {
 		return nil, errors.New("the project's directory is not absolute")

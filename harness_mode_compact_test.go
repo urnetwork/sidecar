@@ -1,0 +1,61 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+package sidecar
+
+import (
+	"context"
+	"testing"
+)
+
+// Repins a name once, after the Harness has read the catalog used to decide whether compaction is due.
+type harnessCompactionCatalogRouter struct {
+	*harnessModeTestRouter
+	lookups int
+	repin   func()
+}
+
+func (self *harnessCompactionCatalogRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
+	self.lookups += 1
+	catalog, err := self.harnessModeTestRouter.Catalog(ctx)
+	if err == nil && self.repin != nil {
+		self.repin()
+		self.repin = nil
+	}
+	return catalog, err
+}
+
+// Admission must refuse the stale selection, even when the replacement still answers the same name.
+func TestHarnessCompactionUsesTheDueSelection(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	// Any nonempty context is due and the summary replaces all of it.
+	settings.CompactionReserveTokenCount = 0
+	settings.CompactionReserveFraction = 1
+	settings.CompactionKeepTokenCount = 0
+	settings.CompactionKeepFraction = 0
+	world := newHarnessModeTestWorldWith(t, settings, nil)
+	router := &harnessCompactionCatalogRouter{harnessModeTestRouter: world.router}
+	world.harness.router = router
+	agent := world.agent(t, harnessModeTestLeanModel)
+	message := NewHarnessPiUserMessage("A message to summarize.", nil, agent.harness.clock.Now().UnixMilli())
+	if _, err := agent.journalMessage(t.Context(), message, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if agent.contextTokens() <= 0 || agent.contextMode() != HarnessModeLean {
+		t.Fatal("expected a nonempty lean context")
+	}
+	before := router.lookups
+	replacement := testInferHarnessModeReplacement(t)
+	router.repin = func() {
+		world.check.policy.setPolicy(replacement, nil)
+	}
+
+	err := agent.compactIfDue(t.Context())
+	refused := testInferErrorOf(t, err, InferErrorModelRefused)
+	if refused.Reason != inferRefusedRuleSelectionChanged || router.lookups != before+1 || router.admissions != 1 {
+		t.Fatalf("compaction used %d catalog lookups and %d admissions, got %+v", router.lookups-before, router.admissions, refused)
+	}
+	if world.check.dispatched() != 0 || agent.contextMode() != HarnessModeLean ||
+		len(world.journal.entries(agent.run.Id(), HarnessPiEntryCompaction)) != 0 {
+		t.Fatal("a stale compaction dispatched, changed mode or committed a summary")
+	}
+}

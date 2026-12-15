@@ -142,6 +142,8 @@ func HarnessGatewayRefusal(harness string) error {
 		return fmt.Errorf("%w: Cursor calls custom endpoints from its own cloud, which cannot reach the gateway on this device's loopback; publishing the gateway would show Cursor's servers every prompt (Q-GW-2), so Cursor keeps its own models", ErrHarnessGatewayRefused)
 	case claudeHookHarness:
 		return fmt.Errorf("%w: Claude Code's gateway settings come with the Messages front, which this release does not serve yet", ErrHarnessGatewayRefused)
+	case geminiHookHarness:
+		return fmt.Errorf("%w: a gateway front for Gemini CLI waits for demand (Q-GW-3, Later), so Gemini CLI keeps its own models", ErrHarnessGatewayRefused)
 	}
 	adapter, ok := harnessInstallAdapters[harness]
 	if !ok {
@@ -228,6 +230,9 @@ func checkHarnessInstallGateway(args *HarnessInstallArgs, adapter harnessInstall
 		seal, err := readHarnessSeal(filepath.Join(args.StateDirectory, harnessSealDirectoryName, args.Harness+".json"), ingest.HarnessConfigByteCount)
 		if err != nil || seal.Gateway == nil || seal.UrPath != args.UrPath || seal.Home != args.Home {
 			return nil, nil, nil
+		}
+		if err := checkHarnessGateway(args.Harness, seal.Gateway); err != nil {
+			return nil, nil, harnessConfigError("the install seal contains invalid gateway settings")
 		}
 		return seal.Gateway.clone(), nil, nil
 	}

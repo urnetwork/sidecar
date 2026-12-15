@@ -33,7 +33,7 @@ type programManifestAgent struct {
 
 // Takes the declared fields and rejects runtime state outside the standing approval.
 func programAgentSpecOf(spec HarnessAgentSpec) (programAgentSpec, error) {
-	if spec.Parent != nil || spec.MaxTurnCount != 0 {
+	if spec.Parent != nil || spec.MaxTurnCount != 0 || spec.Program != nil {
 		return programAgentSpec{}, fmt.Errorf("%w: a program agent carries per-run settings", ErrProgramInvalid)
 	}
 	return programAgentSpec{
