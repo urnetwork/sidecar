@@ -320,6 +320,8 @@ type programSelectedNode struct {
 	chain []byte
 }
 
+// Checks a run's entries against its root in writer sequence order and binds a program run's members to its program
+// and agent; selected, where given, takes the chain of the node it names once that node passed the same checks.
 func checkedProgramEntries(ctx context.Context, root *RecordReadEntry, body *protocol.SessionEntryBody, entries []*RecordReadEntry,
 	deferred map[[sha256.Size]byte]bool, selected *programSelectedNode) (*programRunBinding, error) {
 	var binding *programRunBinding

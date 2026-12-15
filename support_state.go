@@ -407,6 +407,7 @@ func (self *SupportClient) changeStateFor(ctx context.Context, owner supportWrit
 	return owner.write(ctx, supportStateFileName, data)
 }
 
+// Whether the view is still empty, so a writer may take it as its own.
 func (self *supportState) canSetOwner() bool {
 	return self.Cursor == "" && len(self.Items) == 0 && len(self.Sends) == 0 && len(self.Waiting) == 0
 }
@@ -456,6 +457,7 @@ func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (suppor
 	}
 }
 
+// The author this owner writes as: its verified member, else its enrollment's sidecar, else none for a legacy store.
 func (self supportWriteOwner) author() supportDataAuthor {
 	if self.reading == nil {
 		return supportDataAuthor{}
@@ -477,6 +479,7 @@ func (self supportWriteOwner) accepts(author supportDataAuthor) bool {
 		author == (supportDataAuthor{WriterId: self.reading.store.identity.SidecarId})
 }
 
+// Whether the reading scope this owner captured is still the current one; a legacy owner checks only ctx.
 func (self supportWriteOwner) current(ctx context.Context) error {
 	if self.reading == nil {
 		return ctx.Err()
@@ -484,6 +487,7 @@ func (self supportWriteOwner) current(ctx context.Context) error {
 	return self.host.useSupportReadingIfCurrent(ctx, self.reading, nil)
 }
 
+// Writes name in the captured reading scope, or a legacy owner's store directly.
 func (self supportWriteOwner) write(ctx context.Context, name string, data []byte) error {
 	if self.reading != nil {
 		return self.host.writeInSupportReadingScope(ctx, self.reading, name, data, nil)
