@@ -524,6 +524,9 @@ func printUrRecordVerifyReport(cli *urCli, report *sidecar.RecordVerifyReport) {
 		}
 		if entry.Kind == sidecar.RecordKindApprovalDecision && entry.Opened {
 			cli.printf("; decision: %s", pass(entry.Approval))
+			if entry.Automatic {
+				cli.printf(", %s (sidecar %s, model %s), not a person's", sidecar.RecordAutoDecisionNote, entry.AutoDeviceId, strconv.Quote(entry.AutoModel))
+			}
 		}
 		cli.printf("\n")
 		for _, failure := range entry.Failures {

@@ -491,3 +491,42 @@ func TestRecordQueryPageCutBeforeTheLimit(t *testing.T) {
 		t.Fatalf("truncated %v, %d rows, next %q", envelope.Truncated, len(out.Rows), out.NextCursor)
 	}
 }
+
+// approval_status names no approver for an automatic decision, the device's check's, never the person's (DESIGN-COMPUTE
+// §27.9): its channel reads auto and its approver is empty beside a person's own.
+func TestApprovalStatusNamesNoPersonForAnAutoDecision(t *testing.T) {
+	env := newTestRecordToolEnv(t)
+	memberId, personId := sidecar.NewId(), sidecar.NewId()
+	env.record.approvals = []*sidecar.RecordApprovalRow{
+		{
+			ApprovalId: sidecar.NewId(), State: sidecar.ApprovalStatusApproved, Uses: 1,
+			Channels:          []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO},
+			ApproverMemberIds: []sidecar.Id{memberId}, Ledger: true,
+		},
+		{
+			ApprovalId: sidecar.NewId(), State: sidecar.ApprovalStatusApproved, Uses: 1,
+			Channels:          []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE},
+			ApproverMemberIds: []sidecar.Id{personId}, Ledger: true,
+		},
+	}
+	conn := env.conn("2025-06-18")
+	out := &mcpApprovalStatusOut{}
+	testRecordToolData(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{}), out)
+	if len(out.Rows) != 2 {
+		t.Fatalf("%d rows", len(out.Rows))
+	}
+	for _, row := range out.Rows {
+		switch row.Channels[0] {
+		case "auto":
+			if len(row.Approvers) != 1 || row.Approvers[0] != "" {
+				t.Fatalf("the automatic decision's approvers %v", row.Approvers)
+			}
+		case "device":
+			if len(row.Approvers) != 1 || row.Approvers[0] != mcpRecordHex(personId.Bytes()) {
+				t.Fatalf("the person's decision's approvers %v", row.Approvers)
+			}
+		default:
+			t.Fatalf("a row on channel %v", row.Channels)
+		}
+	}
+}

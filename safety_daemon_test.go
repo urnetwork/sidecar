@@ -503,3 +503,45 @@ func TestDaemonApprovalModeRefusesUnnamedCaller(t *testing.T) {
 		t.Fatal("an unnamed caller's write reached the vault")
 	}
 }
+
+// approvals.history answers control alone with strict params, and reads through the Sidecar's safety component, which
+// this world does not construct, so the read says so rather than answering an empty history.
+func TestDaemonApprovalHistoryReadsFromControl(t *testing.T) {
+	registerTestConfigAclCompiler(t)
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1}`)
+	daemon := newDispatchTestDaemon(t)
+	t.Cleanup(daemon.cancel)
+	method := DaemonSafetyApprovalHistoryMethod()
+	if !method.Network || method.Confirm || method.Name != DaemonMethodApprovalsHistory {
+		t.Fatalf("the history method has network %t and confirm %t", method.Network, method.Confirm)
+	}
+	if err := daemon.RegisterMethod(method); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.AddSidecar(world.config.networkId, world.core); err != nil {
+		t.Fatal(err)
+	}
+	call := func(mode string, params string) *daemonRpcResponse {
+		line, err := json.Marshal(&daemonRpcRequest{JsonRpc: "2.0", Id: json.RawMessage("3"), Method: DaemonMethodApprovalsHistory, Params: json.RawMessage(params)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dispatchTest(daemon, mode, string(line))
+	}
+	for _, mode := range []string{DaemonModeHook, DaemonModeMcp} {
+		if response := call(mode, `{}`); response.Error == nil || !strings.Contains(response.Error.Message, "control session") {
+			t.Fatalf("mode %s answered %s, %v", mode, response.Result, response.Error)
+		}
+	}
+	for _, params := range []string{`{"since_ms":-1}`, `{"limit":3}`, `{"since_ms":"today"}`, `[]`} {
+		if response := call(DaemonModeControl, params); response.Error == nil || !strings.Contains(response.Error.Message, "optional network") {
+			t.Fatalf("params %s answered %s, %v", params, response.Result, response.Error)
+		}
+	}
+	for _, params := range []string{``, `{}`, `{"network":"","since_ms":5}`} {
+		response := call(DaemonModeControl, params)
+		if response.Error == nil || !strings.Contains(response.Error.Message, ErrComputeComponentUnavailable.Error()) {
+			t.Fatalf("params %q answered %s, %v", params, response.Result, response.Error)
+		}
+	}
+}

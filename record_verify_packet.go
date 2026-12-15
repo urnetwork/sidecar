@@ -121,6 +121,12 @@ type RecordVerifyEntry struct {
 	AgentProvenance RecordAgentProvenance
 	// How many content openings the entry carries.
 	ContentCount int
+	// An opened decision that verified as channel 4's with auto set: the device's check decided, never the person
+	// (DESIGN-COMPUTE §27.9). AutoDeviceId is its signer, AutoModel the model its verdict names, as signed: a surface
+	// quotes it.
+	Automatic    bool
+	AutoDeviceId Id
+	AutoModel    string
 	Failures     []string
 }
 
@@ -487,6 +493,11 @@ func VerifyRecordDisclosurePacket(packetBytes []byte, args *RecordVerifyArgs) (*
 				continue
 			}
 			reportEntry.Approval = true
+			if protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO && decision.Decision.GetAuto() {
+				reportEntry.Automatic = true
+				reportEntry.AutoDeviceId = recordIdOf(decision.Signed.GetSignerId())
+				reportEntry.AutoModel = decision.Decision.GetAutoVerdict().GetModel()
+			}
 		}
 	}
 

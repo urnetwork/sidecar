@@ -5,6 +5,8 @@
 //
 //	approvals.settings  the stored switch and approvals:auto's acknowledgment at the current signed version; a plain
 //	                    control read, which writes nothing
+//	approvals.history   the plain history of automatic decisions in the member's vault (safety_history.go): a control
+//	                    read, as `ur approvals --auto` and a remote-mode app's AutoApprovals().History show it
 //	approvals.mode      DESIGN §5.8's Confirm method: the person's one switch, auto or ask, written to their vault
 //	                    harness config only from control with the ur's confirmation (on /dev/tty, or an app's UI in
 //	                    remote mode), and refused to a caller with a harness process among its ancestors, the closed
@@ -14,6 +16,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +25,7 @@ import (
 // The control read shared by ur approvals and paired desktop apps, and the person's write.
 const (
 	DaemonMethodApprovalsSettings = "approvals.settings"
+	DaemonMethodApprovalsHistory  = "approvals.history"
 	DaemonMethodApprovalsMode     = "approvals.mode"
 )
 
@@ -170,4 +174,43 @@ func daemonSafetyApprovalUnderHarness(ctx context.Context, call *DaemonCall) boo
 		return true
 	}
 	return call.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid))
+}
+
+// approvals.history's params: the call's network, and the oldest decision's time in Unix milliseconds, 0 for all.
+type DaemonApprovalsHistoryParams struct {
+	Network     string `json:"network,omitempty"`
+	SinceMillis int64  `json:"since_ms,omitempty"`
+}
+
+// Reads the selected Sidecar's history of automatic decisions, from control alone.
+func DaemonSafetyApprovalHistoryMethod() *DaemonMethod {
+	return &DaemonMethod{
+		Name:    DaemonMethodApprovalsHistory,
+		Network: true,
+		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			if call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Sidecar == nil {
+				return nil, errors.New("the approvals history is read in a control session on a network")
+			}
+			params := &DaemonApprovalsHistoryParams{}
+			if len(call.Params) != 0 {
+				if err := decodeDaemonApprovalsParams(call.Params, params); err != nil || params.SinceMillis < 0 {
+					return nil, errors.New("the approvals history takes an optional network string and since_ms")
+				}
+			}
+			return call.Sidecar.SafetyAutoHistory(ctx, &SafetyHistoryArgs{SinceMillis: params.SinceMillis})
+		},
+	}
+}
+
+// One JSON object into params, refusing a field it does not know and anything after it.
+func decodeDaemonApprovalsParams(data json.RawMessage, params any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(params); err != nil {
+		return err
+	}
+	if decoder.More() {
+		return errors.New("more than one value")
+	}
+	return nil
 }

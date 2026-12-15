@@ -4,13 +4,17 @@ package main
 // acknowledgment of approvals:auto, as the daemon reads them from the member's vault (approvals.settings), and the
 // switch's change (approvals.mode, DESIGN §5.8's Confirm method), which this command sends only once the person said
 // yes on /dev/tty. The daemon refuses the change to a caller with a harness process among its ancestors, so an agent
-// running ur cannot set it; without a terminal nothing is asked and nothing changes.
+// running ur cannot set it; without a terminal nothing is asked and nothing changes. `ur approvals --auto` prints the
+// plain history of automatic decisions (approvals.history; SAFE-M13-11, QD-1676): each as "approved automatically by
+// this device's check", naming the device and the model, never the person, with what the record holds of what the
+// check read.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -18,6 +22,7 @@ import (
 )
 
 const urApprovalsUsage = "  ur approvals [--json] [--network=<net>]\n" +
+	"  ur approvals --auto [--since=<time>] [--json] [--network=<net>]\n" +
 	"  ur approvals mode (auto | ask) [--network=<net>]"
 
 func init() {
@@ -35,7 +40,9 @@ func urApprovalsSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if _, ok := target.(*urDaemonNetwork); !ok {
 		return nil
 	}
-	return []*sidecar.DaemonMethod{sidecar.DaemonSafetyApprovalSettingsMethod(), sidecar.DaemonSafetyApprovalModeMethod()}
+	return []*sidecar.DaemonMethod{
+		sidecar.DaemonSafetyApprovalSettingsMethod(), sidecar.DaemonSafetyApprovalHistoryMethod(), sidecar.DaemonSafetyApprovalModeMethod(),
+	}
 }
 
 // Reads the stored selection and the member's acknowledgment from the daemon, or changes the selection.
@@ -43,6 +50,9 @@ func runUrApprovals(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	network := urOptionString(options, "--network")
 	if urOptionBool(options, "mode") {
 		return runUrApprovalsMode(ctx, cli, network, options)
+	}
+	if urOptionBool(options, "--auto") {
+		return runUrApprovalsHistory(ctx, cli, network, options)
 	}
 	settings, err := urApprovalsSettings(ctx, cli, network)
 	if err != nil {
@@ -139,4 +149,63 @@ func runUrApprovalsMode(ctx context.Context, cli *urCli, network string, options
 		return err
 	}
 	return urApprovalsPrint(cli, written)
+}
+
+// ur approvals --auto: the history newest first, as JSON or in the person's words.
+func runUrApprovalsHistory(ctx context.Context, cli *urCli, network string, options docopt.Opts) error {
+	params := &sidecar.DaemonApprovalsHistoryParams{Network: network}
+	if since := urOptionString(options, "--since"); since != "" {
+		at, err := time.Parse(time.RFC3339, since)
+		if err != nil {
+			return fmt.Errorf("--since is an RFC 3339 time: %w", err)
+		}
+		params.SinceMillis = at.UnixMilli()
+	}
+	history := &sidecar.SafetyHistory{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodApprovalsHistory, params, false, history); err != nil {
+		return err
+	}
+	if urOptionBool(options, "--json") {
+		return json.NewEncoder(cli.stdout).Encode(history)
+	}
+	if len(history.Items) == 0 {
+		cli.printf("no automatic approvals\n")
+	}
+	for _, item := range history.Items {
+		if item.Note == nil {
+			return errors.New("the daemon returned a history item without its note")
+		}
+		kind := item.Kind
+		if kind == "" {
+			kind = "(request not held)"
+		}
+		cli.printf("%s  %s  approval %s\n", time.UnixMilli(item.TimeMillis).UTC().Format(time.RFC3339), sidecar.ApprovalPrintable(kind), item.ApprovalId)
+		cli.printf("  %s\n", sidecar.ApprovalPrintable(item.Note.Line()))
+		if item.RunId != nil {
+			run := fmt.Sprintf("  run %s", item.RunId)
+			if item.AgentId != nil {
+				run += fmt.Sprintf(", agent %s", item.AgentId)
+			}
+			cli.printf("%s; %d in the run, %d that day on the device\n", run, item.RunCount, item.DayCount)
+		}
+		cli.printf("  %s\n", sidecar.ApprovalPrintable(item.Review))
+		for _, input := range item.Inputs {
+			what := "the action's text"
+			if input.EntryId != nil {
+				what = "entry " + input.EntryId.String()
+			}
+			line := fmt.Sprintf("    %s, %d bytes, sha256 %s, score %d, held %s", what, input.ByteCount, input.Sha256, input.ScoreBasisPoints, input.Held)
+			if !input.Opens {
+				line += ": " + input.Why
+			}
+			cli.printf("%s\n", sidecar.ApprovalPrintable(line))
+		}
+	}
+	if history.Summary != "" {
+		cli.printf("approvals:auto: %s\n", sidecar.ApprovalPrintable(history.Summary))
+	}
+	if !history.Complete {
+		cli.printf("this device has not read the whole vault yet, so the history may lack decisions\n")
+	}
+	return nil
 }

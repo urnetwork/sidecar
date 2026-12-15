@@ -418,6 +418,9 @@ func (self *ApprovalRender) Text() string {
 		for _, withheld := range self.Compute.Withheld {
 			lines = append(lines, "  "+withheld+", so it takes no approval here")
 		}
+		if self.Compute.Auto != nil {
+			lines = append(lines, self.Compute.Auto.Lines()...)
+		}
 	}
 	if self.Sealed && !self.Opened && self.Compute == nil {
 		lines = append(lines, "  sealed_detail: its prefixes and ports did not open on this device, so it takes no approval here")

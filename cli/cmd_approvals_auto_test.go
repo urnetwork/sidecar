@@ -28,9 +28,14 @@ func TestUrDaemonRegistersApprovalSettingsRead(t *testing.T) {
 			if !method.Network || !method.Confirm {
 				t.Fatalf("the mode method has network %t and confirm %t", method.Network, method.Confirm)
 			}
+		case sidecar.DaemonMethodApprovalsHistory:
+			counts[method.Name] += 1
+			if !method.Network || method.Confirm {
+				t.Fatalf("the history method has network %t and confirm %t", method.Network, method.Confirm)
+			}
 		}
 	}
-	for _, name := range []string{sidecar.DaemonMethodApprovalsSettings, sidecar.DaemonMethodApprovalsMode} {
+	for _, name := range []string{sidecar.DaemonMethodApprovalsSettings, sidecar.DaemonMethodApprovalsMode, sidecar.DaemonMethodApprovalsHistory} {
 		if counts[name] != 1 || slices.Contains(nativeHostRelayedMethods, name) {
 			t.Fatalf("%s is registered %d times, or is relayed to the native host", name, counts[name])
 		}
@@ -107,7 +112,7 @@ func TestUrApprovalsPrintsStoredSettings(t *testing.T) {
 			t.Fatal("the failing read sent no request")
 		}
 	}
-	for _, args := range [][]string{{"--auto"}, {"mode"}, {"mode", "sometimes"}, {"mode", "auto", "ask"}, {"mode", "ask", "--json"}} {
+	for _, args := range [][]string{{"mode"}, {"mode", "sometimes"}, {"mode", "auto", "ask"}, {"mode", "ask", "--json"}, {"--auto", "mode", "ask"}} {
 		if code := cli.main(t.Context(), append([]string{"ur", "approvals"}, args...)); code != urExitUsage {
 			t.Errorf("unregistered approvals arguments %v exited %d", args, code)
 		}
@@ -217,5 +222,77 @@ func TestUrApprovalsModeConfirmsOnTty(t *testing.T) {
 	}
 	if read, write := take(), take(); write != nil || (read != nil && read.method != sidecar.DaemonMethodApprovalsSettings) {
 		t.Fatalf("without a terminal sent %+v then %+v", read, write)
+	}
+}
+
+// ur approvals --auto prints the history the daemon's approvals.history answers through an unconfirmed control read:
+// each decision as the device's check's, naming the device and the model and never the person, what the record holds
+// of its inputs, the summary line, and a partial read said; --json passes the history through.
+func TestUrApprovalsAutoPrintsTheHistory(t *testing.T) {
+	deviceId, entryId, runId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	calls := make(chan *sidecar.DaemonCall, 4)
+	history := &sidecar.SafetyHistory{
+		Items: []*sidecar.SafetyHistoryItem{{
+			ApprovalId: sidecar.NewId(), TimeMillis: 1765700000000, Kind: "fetch_unlisted_url", RunId: &runId,
+			Note: &sidecar.SafetyDecisionNote{
+				Text: sidecar.SafetyAutoDecisionText, DeviceId: deviceId, Model: "prompt-guard-86m", Reason: "clean",
+				ScoreBasisPoints: 120, ThresholdBasisPoints: 2000,
+			},
+			RunCount: 1, DayCount: 3, Verdict: "held",
+			Inputs: []*sidecar.SafetyHistoryInput{
+				{EntryId: &entryId, Sha256: "ab", ByteCount: 1000, ScoreBasisPoints: 120, Held: "stub", Why: "a web search's results are kept as a stub, never stored"},
+				{Sha256: "cd", ByteCount: 23, ScoreBasisPoints: 90, Held: "whole", Opens: true},
+			},
+			Review: "the record holds 1 of the 2 things the check read as it read them; the rest are named with their size",
+		}},
+		Summary:  "An automatic check decides some actions.",
+		Complete: false,
+	}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{
+			Name: sidecar.DaemonMethodApprovalsHistory,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				calls <- call
+				return history, nil
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	code := cli.main(t.Context(), []string{"ur", "approvals", "--auto", "--network=synthetic-net", "--since=2025-12-14T00:00:00Z"})
+	if code != urExitOk || stderr.Len() != 0 {
+		t.Fatalf("approvals --auto exited %d with stderr %q", code, stderr)
+	}
+	want := "2025-12-14T08:13:20Z  fetch_unlisted_url  approval " + history.Items[0].ApprovalId.String() + "\n" +
+		"  approved automatically by this device's check: device " + deviceId.String() + ", model prompt-guard-86m, clean at 120 of 2000 basis points\n" +
+		"  run " + runId.String() + "; 1 in the run, 3 that day on the device\n" +
+		"  the record holds 1 of the 2 things the check read as it read them; the rest are named with their size\n" +
+		"    entry " + entryId.String() + ", 1000 bytes, sha256 ab, score 120, held stub: a web search's results are kept as a stub, never stored\n" +
+		"    the action's text, 23 bytes, sha256 cd, score 90, held whole\n" +
+		"approvals:auto: An automatic check decides some actions.\n" +
+		"this device has not read the whole vault yet, so the history may lack decisions\n"
+	if stdout.String() != want {
+		t.Fatalf("approvals --auto printed\n%s\nwant\n%s", stdout, want)
+	}
+	call := <-calls
+	if call.Confirmed || call.Hello.Mode != sidecar.DaemonModeControl || string(call.Params) != `{"network":"synthetic-net","since_ms":1765670400000}` {
+		t.Fatalf("approvals --auto sent %s confirmed %t", call.Params, call.Confirmed)
+	}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "approvals", "--auto", "--json"}); code != urExitOk {
+		t.Fatalf("approvals --auto --json exited %d with stderr %q", code, stderr)
+	}
+	decoded := &sidecar.SafetyHistory{}
+	if err := json.Unmarshal(stdout.Bytes(), decoded); err != nil || len(decoded.Items) != 1 || decoded.Items[0].Note.DeviceId != deviceId {
+		t.Fatalf("approvals --auto --json printed %s: %v", stdout, err)
+	}
+	if call := <-calls; string(call.Params) != `{}` {
+		t.Fatalf("approvals --auto --json sent %s", call.Params)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "approvals", "--auto", "--since=yesterday"}); code == urExitOk || !strings.Contains(stderr.String(), "RFC 3339") {
+		t.Fatalf("a bad --since exited %d with stderr %q", code, stderr)
 	}
 }

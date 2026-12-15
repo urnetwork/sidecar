@@ -182,6 +182,15 @@ type ApprovalApprover struct {
 	// and of their mail, which the cards read a cited message from
 	sources ApprovalCalendarSources
 	host    ApprovalHost
+	// the reason this device's check journaled for a request it sent to the person (safety_history.go), where its leg
+	// runs the check
+	asks ApprovalAutoAskReasons
+}
+
+// The reason this device's check journaled for an approval's ask: §27.6's number, false where it journaled none, so the
+// card shows the reason on the device that runs the run alone (DESIGN-COMPUTE §27.9).
+type ApprovalAutoAskReasons interface {
+	SafetyAskReason(approvalId Id) (uint32, bool)
 }
 
 // The approver side of sidecar over log, opening each action's sealed_detail on sidecar (Sidecar.OpenActionDetail,
@@ -199,6 +208,9 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		approver.sources = sidecar.approvalCalendarSources()
 		if sockets, ok := any(sidecar).(ApprovalSocketKeys); ok {
 			approver.sockets = sockets
+		}
+		if asks, ok := any(sidecar).(ApprovalAutoAskReasons); ok {
+			approver.asks = asks
 		}
 	}
 	return approver
@@ -315,7 +327,11 @@ func (self *ApprovalApprover) openDetail5(request *StoredApprovalRequest) (*prot
 func (self *ApprovalApprover) render(ctx context.Context, request *StoredApprovalRequest) (*ApprovalRender, *CalendarActionCards, error) {
 	if request.Action.Action.GetVersion() == canonicalActionVersionCompute {
 		detail, err := self.openDetail5(request)
-		render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: self.disclosures})
+		args := &ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: self.disclosures}
+		if self.asks != nil {
+			args.AutoReason, args.RunningDevice = self.asks.SafetyAskReason(recordIdOf(request.Request.GetApprovalId()))
+		}
+		render := RenderApprovalRequestCompute(args)
 		return render, approvalCalendarRender(ctx, self.calendars, self.sources, request, render), err
 	}
 	detail, err := self.openDetail(request)
