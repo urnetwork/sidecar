@@ -59,6 +59,9 @@ type CalendarSettings struct {
 	// for (MAILCAL-M13-12): 250, Google's default page size, well under Graph's 1,000; a read pages on to
 	// ReadEventMaxCount. Non-positive asks for one a page.
 	OauthListPageCount int
+	// The most pages one such read takes: 8, 2,000 events or calendars at the page size, past ReadEventMaxCount's 500,
+	// so a provider whose pages never end stops the read, which answers what it has, truncated. Non-positive reads one.
+	OauthListPageMaxCount int
 	// The seven small fields of a native calendar notice, in bytes. A non-positive cap disables publication.
 	ProposalNoticeMaxByteCount int
 	// An event as calendar_add takes it (§23.8's schema): a title at most 200 characters, a location 500 and a
@@ -182,6 +185,7 @@ func DefaultCalendarSettings() *CalendarSettings {
 		WriteEventMaxCount:                20,
 		ReadEventMaxCount:                 500,
 		OauthListPageCount:                250,
+		OauthListPageMaxCount:             8,
 		ProposalNoticeMaxByteCount:        512,
 		EventTitleMaxCharacterCount:       200,
 		EventLocationMaxCharacterCount:    500,

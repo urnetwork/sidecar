@@ -395,7 +395,8 @@ func (self *CalendarGraphClient) List(ctx context.Context, args *CalendarListArg
 		"$top":          {strconv.Itoa(max(1, self.settings.OauthListPageCount))},
 	}.Encode()
 	listing := &CalendarListing{Events: []*CalendarEvent{}}
-	for {
+	// at most OauthListPageMaxCount pages, whatever Graph's links say: past them the listing reads truncated
+	for pages := 1; ; pages += 1 {
 		page := &calendarGraphEvents{}
 		if err := self.exchange(ctx, http.MethodGet, target, nil, page); err != nil {
 			return nil, err
@@ -416,6 +417,10 @@ func (self *CalendarGraphClient) List(ctx context.Context, args *CalendarListArg
 			listing.Events = append(listing.Events, event)
 		}
 		if listing.Truncated || page.NextLink == "" {
+			break
+		}
+		if max(1, self.settings.OauthListPageMaxCount) <= pages {
+			listing.Truncated = true
 			break
 		}
 		// the next page only on Graph's own host, as the base names it

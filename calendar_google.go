@@ -301,7 +301,7 @@ func (self *CalendarGoogleClient) eventsPath(eventId string) string {
 // See CalendarClient.
 func (self *CalendarGoogleClient) Calendar(ctx context.Context) (*CalendarInfo, error) {
 	query := url.Values{"maxResults": {strconv.Itoa(max(1, self.settings.OauthListPageCount))}}
-	for range max(1, self.settings.ReadEventMaxCount/max(1, self.settings.OauthListPageCount)+1) {
+	for range max(1, self.settings.OauthListPageMaxCount) {
 		page := &calendarGoogleCalendars{}
 		if err := self.exchange(ctx, http.MethodGet, "users/me/calendarList", query, nil, "", page); err != nil {
 			return nil, err
@@ -329,7 +329,8 @@ func (self *CalendarGoogleClient) Calendar(ctx context.Context) (*CalendarInfo, 
 func (self *CalendarGoogleClient) Calendars(ctx context.Context) ([]*CalendarOauthCalendar, error) {
 	query := url.Values{"maxResults": {strconv.Itoa(max(1, self.settings.OauthListPageCount))}}
 	calendars := []*CalendarOauthCalendar{}
-	for {
+	// at most OauthListPageMaxCount pages, whatever the provider's tokens say
+	for pages := 1; ; pages += 1 {
 		page := &calendarGoogleCalendars{}
 		if err := self.exchange(ctx, http.MethodGet, "users/me/calendarList", query, nil, "", page); err != nil {
 			return nil, err
@@ -345,7 +346,8 @@ func (self *CalendarGoogleClient) Calendars(ctx context.Context) ([]*CalendarOau
 			}
 			calendars = append(calendars, calendar)
 		}
-		if page.NextPageToken == "" || max(0, self.settings.ReadEventMaxCount) <= len(calendars) {
+		if page.NextPageToken == "" || max(0, self.settings.ReadEventMaxCount) <= len(calendars) ||
+			max(1, self.settings.OauthListPageMaxCount) <= pages {
 			return calendars, nil
 		}
 		query.Set("pageToken", page.NextPageToken)
@@ -471,7 +473,8 @@ func (self *CalendarGoogleClient) List(ctx context.Context, args *CalendarListAr
 		"maxResults":   {strconv.Itoa(max(1, self.settings.OauthListPageCount))},
 	}
 	listing := &CalendarListing{Events: []*CalendarEvent{}}
-	for {
+	// at most OauthListPageMaxCount pages, whatever the provider's tokens say: past them the listing reads truncated
+	for pages := 1; ; pages += 1 {
 		page := &calendarGoogleEvents{}
 		if err := self.exchange(ctx, http.MethodGet, self.eventsPath(""), query, nil, "", page); err != nil {
 			return nil, err
@@ -492,6 +495,10 @@ func (self *CalendarGoogleClient) List(ctx context.Context, args *CalendarListAr
 			listing.Events = append(listing.Events, event)
 		}
 		if listing.Truncated || page.NextPageToken == "" {
+			break
+		}
+		if max(1, self.settings.OauthListPageMaxCount) <= pages {
+			listing.Truncated = true
 			break
 		}
 		query.Set("pageToken", page.NextPageToken)

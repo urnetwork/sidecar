@@ -260,9 +260,12 @@ func (self *calendarConnectionDoer) Do(request *http.Request) (*http.Response, e
 	}
 	response.Body.Close()
 	// a fresh token refused: the grant is broken, and the connection is rejected
-	if _, err := self.client.Unauthorized(request.Context(), self.access); err != nil {
+	third, err := self.client.Unauthorized(request.Context(), self.access)
+	if err != nil {
 		return nil, calendarOauthRefusal(err)
 	}
+	// a client that refreshed again rather than rejecting: its token is not used, and is cleared
+	third.Clear()
 	return nil, calendarRefusal(CalendarCodeLinkRejected, errCalendarHttpRefused)
 }
 
