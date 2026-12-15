@@ -16,7 +16,7 @@ func TestStorageJoinEnvelopeWorkingSet(t *testing.T) {
 	for _, name := range []string{"Signed Genesis", "AuthEntry", "Genesis evidence"} {
 		func(t *testing.T) {
 			join := sidecar.NewStorageJoinEnvelopeProbeForTest(t, name, heapprobe.Sample)
-			heapprobe.Run(t, "store join wire envelope", join, 4*1024*1024)
+			heapprobe.Run(t, "store join wire envelope, "+name, join, 4*1024*1024)
 		}(t)
 	}
 }
