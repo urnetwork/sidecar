@@ -2,7 +2,7 @@
 
 [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) holds every design change made since 2026-12-06, and each entry's tests. This file gathers those tests for the integration test developer: what each entry adds or changes, when it is built, the order and gates it runs under, what the harness needs, and an index of every test. [INTEGRATION.md](INTEGRATION.md) stays as it is until the second pass folds each entry in; its tests then join section 10, and the entry's row here becomes one line naming that commit.
 
-As of 2026-12-11: 341 new tests in twenty-two entries, 154 of them P0, 180 P1 and 7 P2. The 11 TEEP tests, 12 of the UPD tests, UPD-1 to UPD-11 and UPD-13, FL-7 and FL-9, and HIMP-12 gate version 0 and are built now. The other 315 gate the second pass. Twelve tests already in INTEGRATION.md change: MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3, SITE-7, BOT-11, BOT-7, BOT-8, MODEL-3 and PAY-4 when their entries fold in; MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes. Entry 10 also changes entry 1's PAR-14, and entry 14 changes entry 1's PAR-17 and entry 3's DUE-3 and renames the modes in 15 more tests of entries 1, 3, 4 and 9. Once all twenty-two entries are folded, section 10 plans 477 tests, 162 of them gating version 0.
+As of 2026-12-15, the twenty-three entries add 357 tests, 165 of them P0, 185 P1 and 7 P2. The 11 TEEP tests, 12 of the UPD tests, UPD-1 to UPD-11 and UPD-13, FL-7 and FL-9, and HIMP-12 gate version 0 and are built now. The other 331 gate the second pass. Thirteen tests already in INTEGRATION.md change, including MODEL-4, GATE-1, MAIL-6 and BOT-2 now, with entry 10, and BOT-6, PROG-3, SITE-7, BOT-11, BOT-7, BOT-8, MODEL-3, PAY-4 and MODEL-7 when their entries fold in. MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes. Entry 10 also changes entry 1's PAR-14, and entry 14 changes entry 1's PAR-17 and entry 3's DUE-3 and renames the modes in 15 more tests of entries 1, 3, 4 and 9. Once all twenty-three entries are folded, section 10 plans 493 tests, 162 of them gating version 0.
 
 ## Contents
 
@@ -22,7 +22,7 @@ As of 2026-12-11: 341 new tests in twenty-two entries, 154 of them P0, 180 P1 an
 - **Now: FL-7 and FL-9** ([entry 20](DESIGN-SECOND-PASS.md#20-frontier-labs-every-route-named-first-and-tee-only-closing-them-co-112)). The owner decided two pieces of entry 20 are built before the merge, `ur install <binary>`'s line and the labs' disclosure texts, so FL-7 gates version 0 at M3, in wave 1, and FL-9 at M11, in wave 5, its plans' legs at M12a (CO-115: "Two small now (Recommended)"). They run on fakes, the labs' pages among them, with no live leg. The other FL tests gate the second pass. Start with [FRONTIER-LABS-E2E-HANDOFF.md](FRONTIER-LABS-E2E-HANDOFF.md).
 - **Now: HIMP-12** ([entry 22](DESIGN-SECOND-PASS.md#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114)). The owner decided entry 22's removal of PiG is built before the merge, so HIMP-12 gates version 0 at M14, in wave 6 (CO-117: "Drop it now (Recommended)"). The other HIMP tests gate the second pass, and so do all of entry 21's TEE tests (CO-116: "All in second pass"). Start with [DROP-PIG-E2E-HANDOFF.md](DROP-PIG-E2E-HANDOFF.md).
 - **With the second pass: everything else here.** Until the second pass starts, build to INTEGRATION.md as it reads (DESIGN-SECOND-PASS.md: "None of it governs the current build"). A test whose milestone reads "second pass, on M11" builds on M11's part of the current design.
-- **Changed at the fold.** BOT-6, PROG-3, SITE-7, BOT-11, BOT-7 and BOT-8 change when entries 1, 4, 6, 8, 12 and 14 fold in, MODEL-3 and PAY-4 when entry 16 folds in, SITE-7 again when entry 18 folds in, and MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes with entry 14; until then they test the current design as it reads now. Section 2 lists every change by entry.
+- **Changed at the fold.** BOT-6, PROG-3, SITE-7, BOT-11, BOT-7 and BOT-8 change when entries 1, 4, 6, 8, 12 and 14 fold in, MODEL-3 and PAY-4 when entry 16 folds in, SITE-7 again when entry 18 folds in, and MODEL-7 when entry 23 folds in. MODEL-10, BOT-9, BOT-12 and BOT-14 rename the modes with entry 14. Until then they test the current design as it reads now. Section 2 lists every change by entry.
 
 ## 2. The tests by entry
 
@@ -50,19 +50,20 @@ As of 2026-12-11: 341 new tests in twenty-two entries, 154 of them P0, 180 P1 an
 | [20](DESIGN-SECOND-PASS.md#20-frontier-labs-every-route-named-first-and-tee-only-closing-them-co-112) | Frontier labs: every route named first, TEE only closing them (CO-112, CO-115) | FL-1 to FL-10 (10) | 5 | version 0 for FL-7, M3, wave 1, and FL-9, M11, wave 5; the rest the second pass, wave 8 | none | `patch30_fl.py` |
 | [21](DESIGN-SECOND-PASS.md#21-where-tee-work-runs-verified-sellers-compete-and-the-device-shows-who-holds-the-machine-co-113) | Where TEE work runs: who holds the machine, which seller (CO-113, CO-116) | TEE-1 to TEE-14 (14) | 10 | second pass, wave 8 | none | `patch31_tee.py` |
 | [22](DESIGN-SECOND-PASS.md#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114) | Harness2's learnings, loops that checks admit (CO-114, CO-117) | HIMP-1 to HIMP-14 (14) | 7 | version 0, M14, wave 6 for HIMP-12; the rest the second pass, wave 8 | none | `patch32_himp.py` |
-| **All** | | **341** | **154** | | | |
+| [23](DESIGN-SECOND-PASS.md#23-devices-mail-support-and-model-calls-after-the-december-decisions) | Devices, mail, support and model calls after the December decisions | DEC-1 to DEC-16 (16) | 11 | second pass, wave 8 | [MODEL-7](INTEGRATION.md#model-7), removal by another member | pending in e2e-plan |
+| **All** | | **357** | **165** | | | |
 
 Entries 2, 5 and 7 add no test: each adds one point to ur.io/cli, which [SITE-7](INTEGRATION.md#site-7) checks once entry 4's or entry 6's patch changes it.
 
 ## 3. Order, gates and priorities
 
-- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS, then PICK, then TMPL, then HSTR, then IMP, then OVR, then UPD-12, then GPLAN, then BW, then FL, then TEE, then HIMP. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
+- **Wave 8, the second pass.** PAR, then DUE, THR, SCRUB and HUMAN, INST, FILE and OPEN, then MAILDNS, then PICK, then TMPL, then HSTR, then IMP, then OVR, then UPD-12, then GPLAN, then BW, then FL, then TEE, then HIMP and DEC. Each entry's tests come after the earlier entries' tests, since each builds on what the earlier entries design.
 - **Wave 6, version 0.** HIMP-12, with M14's enclaves, last among the wave's P1 tests.
 - **Wave 5, version 0.** TEEP and FL-9, with the other models' tests.
 - **Wave 3, version 0.** UPD-1 to UPD-11 and UPD-13, with M6's release channels.
 - **Wave 1, version 0.** FL-7, with M3's `ur install`.
-- **The current design they build on.** M3: 26; M5: 3; M6: 12; M7: 6; M8: 15; M9: 17; M11: 114; M12a: 25; M12b: 33; M13a: 21; M13b: 2; M14: 66; M15: 1. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; PICK mostly on M11 and M12a; TMPL mostly on M14's enclaves, where templates run; HSTR mostly on M11; IMP on M14's enclaves; OVR on M12b; TEEP on M12b; UPD on M6, UPD-12 on M3; GPLAN mostly on M12a, with M13a's programs and M14's enclaves; BW on M7's receivers, M8's burners and apps and M9's sending; FL mostly on M11 and M12a, FL-7 and FL-8 on M3's install, FL-6 on M13b's support and FL-10 on M13a's site; TEE mostly on M12b's TEE path, with M13a's schedules, M14's enclaves and M15's custody lists; HIMP mostly on M14, the bench's search, refined runs and the eval suite, and HIMP-10 on M12a's packs.
-- **Priorities.** 154 P0, 180 P1, 7 P2. The P0 tests are each entry's core promise; section 7 marks them.
+- **The current design they build on.** M3: 27; M5: 3; M6: 12; M7: 6; M8: 18; M9: 18; M11: 115; M12a: 30; M12b: 34; M13a: 22; M13b: 3; M14: 68; M15: 1. Most build on M11, the Harness. INST builds on M3, where `ur install` lands; part of SCRUB and HUMAN on M14's enclaves; MAILDNS mostly on M8 and M9, the burner and its mail proofs; PICK mostly on M11 and M12a; TMPL mostly on M14's enclaves, where templates run; HSTR mostly on M11; IMP on M14's enclaves; OVR on M12b; TEEP on M12b; UPD on M6, UPD-12 on M3; GPLAN mostly on M12a, with M13a's programs and M14's enclaves; BW on M7's receivers, M8's burners and apps and M9's sending; FL mostly on M11 and M12a, FL-7 and FL-8 on M3's install, FL-6 on M13b's support and FL-10 on M13a's site; TEE mostly on M12b's TEE path, with M13a's schedules, M14's enclaves and M15's custody lists; HIMP mostly on M14, the bench's search, refined runs and the eval suite, and HIMP-10 on M12a's packs.
+- **Priorities.** 165 P0, 185 P1, 7 P2. The P0 tests are each entry's core promise; section 7 marks them.
 
 ## 4. What the harness needs
 
@@ -89,6 +90,7 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 | FL-1 to FL-10 | recorded harnesses, with and without a gateway run handle; homes holding each harness's files for `ur install`, and a pseudo-terminal; **fakes of the labs' pages** (new), one for each page the labs' texts rest on, for the conformance run's reading, one of them with a setting renamed; the release's signed policy under test keys; fakes of Anthropic's and OpenAI's APIs that record each request; FakeInferenceProvider's TEE half; FakeSupport; and Node and a headless browser for the site's table |
 | TEE-1 to TEE-14 | FakeInferenceProvider's TEE half with several instances and two sellers of the same weights; FakeTeeEvidence with the floors' vectors and custody evidence; **a stand-in for a seller's price list** (new); a test clock; FakeEnclaveProvider, with a recorder at the relay; an intercepting HTTPS proxy |
 | HIMP-1 to HIMP-14 | the bench's runner with scripted worker, proposer and composer models and fake providers; **the bench's build of `ur`** (new), which takes a candidate's surface from a test policy and manifest signed with the bench's key; the enclave fakes, with egress `none` for probes; ScriptedModel, as a program's worker and refining models too; the fake git host; an intercepting HTTPS proxy; a recorder at the servers; the image build; and **Harness2's pinned release** (new), for HIMP-13 alone |
+| DEC-1 to DEC-16 | Two devices sharing a test store, fake key stores and a controlled clock, synthetic mail, fake exits, policy and billing fixtures, recorded hook inputs, fake issuers and providers, a test broker and signer, a simulated chain, and ScriptedModel with a test policy. No live account or production signer participates. |
 
 ## 5. Rules that bind these tests
 
@@ -100,12 +102,12 @@ Pieces marked **new** are not in INTEGRATION.md section 10.8 yet. Everything els
 
 ## 6. Rendering section 10
 
-Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Each entry with tests has a patch that adds them:
+Section 10 is generated by e2e-plan, which lives outside this repository; ask the owner for a copy. Entries 1–22 have patches for their tests. Before folding entry 23, prepare its patch from the DEC cases and the MODEL-7 edit in the addendum. Run it after the HIMP patch.
 
 1. Copy the patches into e2e-plan: `patch14_par.py`, `patch15_due.py`, `patch16_thr.py`, `patch17_scrub.py`, `patch18_inst.py`, `patch19_file.py`, `patch20_teep.py`, `patch21_maildns.py`, `patch22_pick.py`, `patch23_tmpl.py`, `patch24_hstr.py`, `patch25_imp.py`, `patch26_ovr.py`, `patch27_upd.py`, `patch28_gplan.py`, `patch29_bw.py`, `patch30_fl.py`, `patch31_tee.py`, `patch32_himp.py`, in that order.
 2. Run each, in order, with `--into DIR` on a copy of e2e-plan. Each refuses to run before the patch it follows, a second time, or without `--into`.
 3. Run `render.py`, then `check.py`, and put the new `section10.md` in place of INTEGRATION.md's section 10 at the entry's fold.
-4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 477 once all twenty-two entries are folded.
+4. Set section 1's "Section 10 plans N tests" by hand: 136 today, 477 after entry 22 and 493 after entry 23.
 5. Never run `insert.py`.
 
 ## 7. Every test
@@ -547,3 +549,24 @@ Each test's full text, with its people, steps and holds, is in DESIGN-SECOND-PAS
 | [HIMP-12](DESIGN-SECOND-PASS.md#himp-12) | No PiG in the enclave image, and attach reaches the `ur` Harness alone | P1 | M14 | stack (the image build, FakeEnclaveProvider) |
 | [HIMP-13](DESIGN-SECOND-PASS.md#himp-13) | Harness2 itself, tried on the bench, has no network and no say in what ships | P2 | second pass, on M14 | stack (the bench's runner, FakeEnclaveProvider, Harness2's pinned release) |
 | [HIMP-14](DESIGN-SECOND-PASS.md#himp-14) | Refined runs are off until a program's owner turns them on, and a refined run acts only once, tainted | **P0** | second pass, on M14 | stack (ScriptedModel, FakeEnclaveProvider, an intercepting HTTPS proxy) |
+
+### Entry 23. Devices, mail, support and model calls after the December decisions
+
+| Test | What it checks | Priority | Gate and milestone | Runs on |
+|---|---|---|---|---|
+| [DEC-1](DESIGN-SECOND-PASS.md#dec-1) | Starting over retains one network until enrollment commits | **P0** | second pass, on M8 | stack (fake devices and stores) |
+| [DEC-2](DESIGN-SECOND-PASS.md#dec-2) | Account sign-out keeps the device admitted | **P0** | second pass, on M8 | stack (fake devices and repo) |
+| [DEC-3](DESIGN-SECOND-PASS.md#dec-3) | Teams alone invite and the settings screen agrees with billing | P1 | second pass, on M8 | stack (billing fixtures) |
+| [DEC-4](DESIGN-SECOND-PASS.md#dec-4) | The mailbox keeps private settings and sends only a confirmed unsubscribe | **P0** | second pass, on M9 | stack (signed mail and fake exit) |
+| [DEC-5](DESIGN-SECOND-PASS.md#dec-5) | A repo URL grants nothing and the direct-admission set cannot delegate | **P0** | second pass, on M13a | stack (git and ACL fixtures) |
+| [DEC-6](DESIGN-SECOND-PASS.md#dec-6) | The session lease identifies the current holder | **P0** | second pass, on M14 | stack (lease clock) |
+| [DEC-7](DESIGN-SECOND-PASS.md#dec-7) | Support asks again for version two and separately for record erasure | **P0** | second pass, on M13b | stack (test signer and fake support) |
+| [DEC-8](DESIGN-SECOND-PASS.md#dec-8) | Design fixtures cannot enable an unverified harness | P1 | second pass, on M3 | stack (hook fixtures) |
+| [DEC-9](DESIGN-SECOND-PASS.md#dec-9) | The Cathedral disclosure precedes any login copy | **P0** | second pass, on M14 | stack (fake rooms and indexer) |
+| [DEC-10](DESIGN-SECOND-PASS.md#dec-10) | Plan sign-in and calls obey policy on every device | **P0** | second pass, on M12a | stack (fake issuers and browser) |
+| [DEC-11](DESIGN-SECOND-PASS.md#dec-11) | An exit follows the selected device route and is recorded | P1 | second pass, on M12a | stack (fake router and relay) |
+| [DEC-12](DESIGN-SECOND-PASS.md#dec-12) | A gateway grant stays on its device and hidden reasoning stays with its provider | **P0** | second pass, on M12a | stack (scripted providers) |
+| [DEC-13](DESIGN-SECOND-PASS.md#dec-13) | The payment stop survives restart and two operators clear one incident | **P0** | second pass, on M12a | stack (simulated chain and signer) |
+| [DEC-14](DESIGN-SECOND-PASS.md#dec-14) | Load hints, release refusals and transport signing stay bounded | **P0** | second pass, on M12b | stack (test policies and sampler) |
+| [DEC-15](DESIGN-SECOND-PASS.md#dec-15) | Removal and a person’s own Leave have distinct effects | P1 | second pass, on M12a | stack (fake issuer and Team) |
+| [DEC-16](DESIGN-SECOND-PASS.md#dec-16) | A run records its mode at each selection and reopens in it | P1 | second pass, on M11 | stack (ScriptedModel and a test policy) |

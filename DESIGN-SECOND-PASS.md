@@ -56,6 +56,7 @@ When the second pass starts, a track takes one entry at a time, in order. In one
 | 20 | [Frontier labs: every route named first, and TEE only closing them](#20-frontier-labs-every-route-named-first-and-tee-only-closing-them-co-112) | CO-112, CO-115 | 2026-12-11 | DESIGN-COMPUTE.md: a new §47, 58 edits across the front matter, §2, §3, §6, §7, §15, §16, §18, §19, §28, §30, §38, §40, §46 and Appendices A to G and I, and 1 to Appendix K; DESIGN.md: 2 edits to §16.5 and §16.7; DESIGN-UI.md: 7 edits, T4, T22, T49 and CN12 among them; INTEGRATION.md section 10: FL-1 to FL-10, with no existing test changed; its notes in research_notes/Frontier labs and data use/. It folds in after entry 19 and changes no earlier owner position. The owner decided its five questions with the recommended options (CO-115): TEE only and a Team's floor close every route sidecar opens to a frontier lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names the setting that stops its training, and `ur install <binary>`'s line and the labs' texts are built before the merge, so the Team launch's frontier-labs follow-up can name who reads first (mmm/outbound/PLAN.md Q-OB-55) | decided; blocks the current build: two pieces built before the merge |
 | 21 | [Where TEE work runs: verified sellers compete, and the device shows who holds the machine](#21-where-tee-work-runs-verified-sellers-compete-and-the-device-shows-who-holds-the-machine-co-113) | CO-113, CO-116 | 2026-12-11 | DESIGN-COMPUTE.md: two new subsections, §4.3.1 and §6.6.1, and 72 edits across the front matter, §2, §4 to §7, §11, §16, §18, §19, §29 and Appendices A to C and F to I, and 2 to Appendix K, K-137 and K-138 among them; DESIGN-UI.md: 9 edits, T62 among them; INTEGRATION.md section 10: TEE-1 to TEE-14; its notes in research_notes/TEE placement and trust/ and its report in design/reports/TEE placement and trust.md. It folds in after entry 20 and changes two earlier owner positions, each by the owner's answer (CO-18 and Q-INFER-6 by Q-TEE-2, Q-TEEP-13 by Q-TEE-13). The owner decided its thirteen questions one at a time (CO-116), nine with the recommended option, the claim among them, "Verified sellers compete for your work, so you can pay the lowest verified price"; four otherwise: the asks to TEE sellers wait until after launch, enclaves and partner weights may run on any attested TEE with the risk disclosed, and all of it is built in the second pass | decided |
 | 22 | [Harness2's learnings: improvement loops that checks admit, in sidecar's own Harness](#22-harness2s-learnings-improvement-loops-that-checks-admit-in-sidecars-own-harness-co-114) | CO-114, CO-117 | 2026-12-11 | DESIGN-COMPUTE.md: a new §31.14.1, and 96 edits across the front matter, §2.4, §3.2, §7, §8, §11, §15, §18, §19, §24, §29, §31, §41.19, §42.10, §42.19 and Appendices A to C and E to I, and none to Appendix K; DESIGN.md: 2 edits, §4.4's layering and §4.5's compute row, recording that the Harness stays in the root package; DESIGN-UI.md: 6 edits, to T14, T51, T53 and the words; INTEGRATION.md section 10: HIMP-1 to HIMP-14, HIMP-12 gating version 0, with no existing test changed; its notes in research_notes/Harness2 and the PiG fork/ and its report in design/reports/Harness2 and the PiG fork.md. It folds in after entry 21 and changes three earlier owner positions: CO-1's PiG in enclaves with Q-HARN-4, and QD-1255's PiG pin, by the owner's answer to Q-HIMP-7, and the rule that design changes land after the current design, for its one piece built before the merge, by the answer to Q-HIMP-20; Q-HARN-1, asked again, is kept. The owner decided its ten questions (CO-117): the learnings built in sidecar's own Harness, with no fork of PiG; Harness2's loop as the bench's proposer, within the existing cap; drafts in the eval suite, each waiting for the person's tap; Harness2's ideas, not its code; refined runs as a metered opt-in per program; no PiG in enclaves, which left the eighth moot; the Harness kept in the root package, since the dependency rules allow a package of its own only with new seams; and PiG dropped from the current build now, before M14, with DROP-PIG-HANDOFF.md and DROP-PIG-E2E-HANDOFF.md for its developers | decided; blocks the current build: PiG dropped before the merge |
+| 23 | [Devices, mail, support and model calls after the December decisions](#23-devices-mail-support-and-model-calls-after-the-december-decisions) | CO-118 and the 39 decisions listed below | 2026-11-27 to 2026-12-14 | Enrollment, inboxes, spam reports, support, plan logins and routing, the chain stop, provider checks and the Harness's mode record. Adds DEC-1 through DEC-16 and changes MODEL-7 after entry 22. | decided |
 
 ## 1. Parallel by default: no bottlenecks, no blockers (CO-67)
 
@@ -48668,3 +48669,308 @@ Fourteen joined on 2026-12-11 for CO-114, Harness2's learnings in sidecar's own 
 gates version 0, since entry 22 of the second pass's addendum drops PiG before the merge (CO-117); the other thirteen
 gate the second pass, after the tests of entries 19 to 21. They follow the owner's answers to the entry's questions
 (CO-117). No test already in INTEGRATION.md changed with them.
+
+## 23. Devices, mail, support and model calls after the December decisions
+
+**Status** — Decisions of 27 November and 2, 3, 8 and 14 December 2026. The rules below are decided, the Burner report’s notice and retention among them (QD-1819). This entry adds no current release gate. Code status is separate from the decisions below.
+
+**Summary.** This entry separates signing out from erasure, identifies the device that holds a session, and tells a person who can read their data before they act. It also settles what a spam report carries and keeps, how a plan uses a device, how chain payments stop, which provider checks remain closed and where a Harness run records its mode. Fold these changes after entries 1–22, keeping their independent requirements.
+
+### Decisions and their sources
+
+The owner chose the answers to QD-1758 through QD-1777 on 8 December. The earlier plan and inbox answers, QD-1727 and QD-1737 through QD-1744, took the recommended option under the owner’s standing acceptance on 3 December. The same rule applied on 8 December to QD-1753, QD-1754, QD-1784, QD-1785, QD-1786, QD-1788, QD-1789, QD-1792 and QD-1794, and on 14 December to QD-1819. QD-1819 answers what QD-1768 asked for first: what a Burner report carries, how long it is kept and its notice. QD-1768 asked for the owner’s word on them, and QD-1819 gives it under that standing acceptance. Those answers were accepted without asking the owner individually. The quoted choices and user-facing words below come from those decisions and [Cathedral’s integration report](design/reports/Cathedral%20enclave%20integration.md#what-the-owner-decided). The earlier draft in that report used CO-50, since assigned to programs. CO-118 below records the existing choices, including the owner’s override of “Ship the screens, gated (Recommended)”.
+
+| Owner statement | Words and date | Where it applies |
+|---|---|---|
+| CO-118 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and item 12 below. |
+
+### Changes to the current text
+
+#### Devices and accounts
+
+1. **DESIGN §§5.6, 5.9 and 7.9, QD-1764.** In D-CORE-15’s Absent row, after “the person confirms re-enrollment as a new device”, add the following rule to enrollment and recovery too. If one network loses its keychain, offer its recovery code first. Before starting over, tell the person that the old device’s data on this phone is lost, that the old device stays listed until revoked and that this phone starts fresh. Only the person’s confirmation in the app or on the terminal may start over. Refuse MCP, a harness ancestor, a healthy keychain, a locked or failed store and a revoked device. Keep the old sealed files out of the live network. A restart sees either the original loss or an unenrolled network awaiting a new device. Remove the retained files only after that network’s new enrollment commits. A failed attempt cannot expose a candidate’s identity or anchor. Return the old device ID and offer “Revoke the old device” on another device. Starting over never revokes it. The whole-instance loss rule is unchanged.
+
+2. **DESIGN §§5.6, 18.5 and 18.6, QD-1767.** Distinguish account sign-out from the device action in the devices list and transitions. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation.
+
+3. **DESIGN §§7.5, 7.8 and 15.8, I-18 and DESIGN-UI TM4, B15, B17 and Q-UI-38, QD-1763 and QD-1766.** Keep each auth key’s name under its ID in the network’s encrypted config. Other readers see it after sync. The server stores no name, so §2.8 gains no field. Only a Team may invite. In a personal network B15 and B17 offer the owner alone and say “Create a team to add people”. This supersedes the personal-network invitation wording in Q-UI-38.
+
+4. **DESIGN §§20.4, 20.5 and 20.9, Seats, QD-1786.** Until owner decision 929’s purchased seats land, `GET /network/team-settings` reports `paid` as `team.included_seats` while the Team has a live `team_subscription`, otherwise zero. Read `used` with `CountTeamSeatsInTx` at the time of the request. Usage above the base is metered. When billing changes, change the read in the same release. Paid then counts the store and Stripe seats together, and used counts members holding one.
+
+#### Burner, repositories and tags
+
+5. **DESIGN §§15.7–15.9, QD-1727 and QD-1765.** Beside the spam model `s/model`, keep one sealed `s/inboxes` file in the member’s own mailbox. For each address it holds the name in Burner, the All inboxes switch and the notification switch. Only the person’s devices read these settings. The mailbox format owner supplies the corresponding message and format row. In DESIGN-COMPUTE §11.10 retain a single dependency for Mail tools items 2 and 4. The design owner supplies §11.10 and §23’s mail text before the indexer or the SDK’s `Mail().Tools()` is built.
+
+6. **DESIGN §§5.4 and 15.9 item 1, I-8, DESIGN-COMPUTE §22.4 and entry 19, QD-1753.** The confirmed one-click unsubscribe is an outward action. Bind the approved effect to the stored message and the exact destination. Require a verified DKIM signature covering both `List-Unsubscribe` and `List-Unsubscribe-Post`. Send the fixed RFC 8058 control value `List-Unsubscribe=One-Click` through the network’s egress as entry 19 specifies. Keep the incoming body local. An unrelated valid signature, a changed destination or missing approval authorizes nothing. The live action waits for the gate, signature checks and passkey prerequisite.
+
+7. **DESIGN §15.9 item 3, §21.8 and §2.8’s api-14, QD-1768 and QD-1819.** Replace “Its route and the words §2.8 needs for what it carries come with its code.” with what a report carries and keeps. QD-1768 asked for the §2.8 words and the notice first, with the owner’s word. QD-1819 settles them under the owner’s standing acceptance: the headers stay only until the join, as §21.8 already treats every report’s third-party data. A Burner report sends URnetwork only the headers of a message URnetwork carried whose sending network’s DKIM signature verifies (§14.8), never the body or attachments. api reads them only to join the report to the sending network and then drops them. The case keeps what every report’s case keeps, and never the headers, the person’s address, or which network or account reported. A route that authenticates the device keeps that promise too. §21.8’s two promises hold unchanged: third-party data is dropped after the join, and a reporter’s address is never kept. A reviewer therefore sees the case’s join and not the sender or subject, and an appeal cannot recheck the headers.
+
+    In §2.8, api-14’s *sees* gains: “Burner's spam reports (§21.8): the headers of a message URnetwork carried whose sending network's DKIM signature verifies (§14.8), sent by the person's device on the person's Report spam, never the body or attachments. They name the person's own receiving address, the sender's, the subject and the route. api reads them only to join the report to the sending network. The case then keeps what every report's case keeps: the sending network, the join keys with the Message-ID hash, and reporter class `burner`. It never keeps the headers, the person's address, or which network or account reported.” Its *ttl* gains: “a Burner report's headers only until its join, as every report's third-party data”.
+
+    Show this notice before the first report and beside Burner’s report switch: “When you report spam that was sent through URnetwork, this device sends URnetwork the message's headers, never its text or attachments. Headers name the sender, the subject, your address and the servers the message passed through. URnetwork uses them only to find the network that sent the message, then deletes them, your address included. The report is not linked to your account. Reporting is on at first; you can turn it off here. If you also turn on reporting to the sender's provider, that provider gets the whole message and your address.”
+
+    Then build the route and the SDK calls. The api-14 words go into §2.8 and `metadata_list.yml` with the route’s code, not before it. Until the row exists, offer the tools with reporting off. The separate choice to tell the sender’s provider still governs that report, which carries the whole message and so the person’s address.
+
+8. **DESIGN §§11.11 and 12, Git access and D-DNS-2, QD-1758.** In `ur://<net>/<repo>` use a network label or alias when one exists. For an unlabeled hosted network, `evs_repos` gives `ur://<network-id>/<repo>` using the canonical network ID, and the daemon’s git resolver accepts that ID. The ID grants no access. The listing and resolver are separate implementation steps.
+
+9. **DESIGN §§7.7, 7.9, 8.4 and 8.8 and DESIGN-COMPUTE §§16.6, 26.6 and 26.7, QD-1754.** With the feature active and no document, read the exact tags file as a canonical `ConfigAtomTable` in strict name order, with no unknown field. Match the inventory commitment sealed in signed settings. Refuse collisions with groups, fixed or derived selectors, the network wildcard and enclave claims. Leave the mail indexer’s tag, `enclave` and `enclave-*` to their own authorizers. Project eligible ordinary IDs in byte order into a separate direct-admission set. Only direct `SidecarAdmit` reads it. At the statement’s position, its sole signer must be a standing device of a current Owner or Admin. A document suppresses the set. No implicit tag owner enters an atom, `CanApplyTag`, a confirmation, a revocation or a Delegation. Until both fields, registration, activation, the bootstrap exception and admission checks exist, refuse a flagged head without a document. Unflagged compilation stays byte-for-byte unchanged.
+
+#### Sessions and support
+
+10. **DESIGN-COMPUTE §§7.10 and 24.7, QD-1759.** One harness at a time runs the agent. Others may join to watch and add prompts. A claim is a sealed record in the session’s own repo. The harness renews its lease while it holds the session. The lease ends shortly after renewals stop. The harness settings contain the lease duration and set its default. Any device with access can see who holds it. A competing claim is refused and the refusal names the holder. Add `claimed_by` only after the lease is implemented. A claim changes no existing rule about which device may resume the original run.
+
+11. **DESIGN-COMPUTE §§2.8, 28.7, 28.12 and 28.13, DESIGN-UI S1–S3 and RECORD §8, QD-1760 to QD-1762.** After Delete, offer “Erase my record of it too” separately. Ask again, use the record’s own erasure and show progress. In a Team say the Team keeps its row and an admin can erase it. For `support:urnetwork` version 2, add the owner’s words of 27 November, “a person runs and reviews support every day and is copied on every message, with an AI agent helping sort and answer”. In the summary and list use “its model's provider”. Name the company only in the support line’s subprocessor list. The policy signers publish the text at their next signing. Update the SDK test copy then and show the whole signed text. Each person acknowledges version 2 before their next message. At launch, device logs still go through the feedback form. S2 shows “This phone's logs” as coming. Keep entry 20’s separate approval for an agent’s message under TEE only or a network floor above `none`. QD-1762 puts the device-log notice in a later version than QD-1760 originally proposed. Only after that notice warns that device logs may hold names and addresses may support take a log archive, and only from a person’s own message.
+
+#### Plan logins and model calls
+
+The plan login and gateway rules here cover ChatGPT and Grok. Entry 18 still keeps a Google AI login in the person’s own Antigravity installation and bars borrowing it through the gateway. Entry 20’s route disclosures and floor checks still apply.
+
+12. **DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11, 19, 30.6, 30.12 and 30.13, CO-118 and QD-1769.** Replace the proposed gated-only launch and DESIGN-UI B10’s “only enclave offered” reading. For launch, QD-1632 on 2 December clarified “Own cloud + Cathedral as offered”. A person may use their own Google Cloud or AWS account, or choose Cathedral. This exception opens no other broker provider. Its rooms on the dedicated host are containers sharing one SEV-SNP guest across networks. No room has an individual attestation. While command access exists, give it no TEE assurance label. On the create sheet, label, Bot page, trust page and disclosures say “Cathedral: URnetwork and Cathedral can run commands inside”. This is an exception to I-2 and D-TRUST-4. For the mail indexer, disclose that URnetwork’s account key and Cathedral can read indexed mail, including password resets. The indexer gets no plan login.
+
+    In §30.12 qualify “so it holds a copy”. A Cathedral agents’ enclave receives a ChatGPT or Grok login only if the person enables that enclave individually. Start off. Before any copy, say “So on Cathedral, URnetwork's account key and Cathedral's staff could read the login.” Carry the same exception into the promise in §30.13. An enclave’s copy and its use as an exit are separate choices.
+
+    Use the cpu-2 and cpu-4 sizes and request 64 GiB of disk. Pilot on test data in staging. Rotate the account key and keep the replacement in the vault. Under the dated exception to CO-32, pay the dedicated host in USD at launch and agree a written date to move to gamma. Use per-second or per-minute billing where offered until measured use favors a reservation. Show which public terms apply and seek a signed agreement after merge. Entry 10’s requirements for TEE inference and entry 21’s custody checks do not grant these rooms an attestation.
+
+13. **DESIGN-COMPUTE §§30.3–30.5, 30.12, 30.17 and 18, QD-1771, QD-1772 and QD-1777.** Keep CO-54’s Q-PLAN-4 “Yes, and say so (Recommended)” for Grok sign-in alone. Keep the advance warning about Grok Build, the referrer identifying URnetwork, the disclosure and the signed policy’s off switch. The 2 December rule on undocumented interfaces continues everywhere else. Before sign-in work, the owner or a named delegate records a fresh check of both companies’ terms and sign-in details. For OpenAI check registration, return addresses including fragment support, token renewal and reuse, revocation, models, storage and limit replies. For xAI first check for an official application route and use it if available. Otherwise confirm the issuer, device flow, app identity and scopes against two published apps. Check renewal, refusals, limits, removal and suspension terms. Other work uses fakes.
+
+    At launch, ur.io uses a ChatGPT login created in an app or with `ur`. It accepts no ChatGPT browser redirect. Without another such device, or on a Community island without a store indexer to share the copy, ChatGPT is unavailable there. Grok sign-in works in ur.io. Keep §30.12’s sealed key-origin copy usable while other devices are off. Only a later verified return of the code after `#` may open a ChatGPT redirect on the key origin.
+
+14. **DESIGN-COMPUTE §§25.7, 30.6 and 18, QD-1773.** In “A member who leaves”, distinguish the person’s own Leave, which ends the login at the company as Disconnect does, from removal by another member. The latter cuts off the shared copy and lets the login lapse. It sends no revocation to the company. In the Plans test row replace “Replace, disconnect and a removed member end it at the company” with “Replace, Disconnect and the person’s own Leave end it at the company. Removal by another person does not.” This applies QD-1629. Make the same distinction in MODEL-7 below.
+
+15. **DESIGN-COMPUTE §§5.4, 6.4, 24.5, 24.8, 25.4, 25.10, 30.4 and 30.7, QD-1742 through QD-1744.** A plan call needs no hardware proof ticket. Its newest signed policy must still enable that plan and be within `not_after` (90 days). A run marked `limited_use` cannot use a plan model. Return `service_model` and offer a local model. Preserve opaque reasoning as a provider slug and bytes in `InferMessage`. Record the item whole in the sealed record, and replay it only to that provider. Never show it to the person or another model.
+
+16. **DESIGN-COMPUTE §§6.8, 11.8, 12.8, 24.5, 30.7 and 30.8 and RECORD §12, QD-1737, QD-1740 and QD-1775.** Replace “this device’s own address” in the This device row with the address used by that device’s current route. On computers and phones the picker says “through your VPN while it is on”. For the person’s own enclave, its daemon outside the agents’ container relays one private stream per call, only from that person’s devices to signed-policy plan and direct-provider hosts on port 443 through its own exit. Encryption runs from device to company. The relay sees the host, times and sizes. Show the choice as unavailable until implemented.
+
+    Record the plan route as `plan`. For a remote call retain the chosen exit as `device`, `auto`, `auto:<country>`, `exit:<name>` or `enclave:<name>`. Local calls and hooks leave it empty. Keep it on the usage entry until C-26 declares field 16 on `ModelCallBody`. Only then add the field to the fence.
+
+17. **DESIGN-COMPUTE §§8.9, 24.8, 30.6 and 30.10, QD-1741 and QD-1770.** After “Off at first, for each plan and each harness”, add “on each device”. Keep the switch with that device’s gateway grant. The phone shows the switches reported by desktops and cannot change them. Keep CO-25’s whole encrypted record of gateway calls by default. End the warning for another program with “URnetwork keeps a full, encrypted copy of these calls in your own vault.”
+
+#### Payments, hooks and provider checks
+
+18. **DESIGN-COMPUTE §§5.4, 10.4, 14.4, 14.10 and 21.5, PAY-7, QD-1738, QD-1739 and QD-1774.** The platform keeps one durable stop in Postgres. The broker checks it before every admission, stops asking for signatures immediately and tells the signer over their existing link until it acknowledges its own durable `operator` stop. Show both states in `sidecarctl compute chains status`. Propagate a clear the same way. Two distinct configured operators must sign the same identified stop with their own keys within the configured window (default 24 hours), using decision 821’s two-part signatures. Refuse clear until the release signing tool supports them. A stop can still be set at once. No `compute_chain_stop` table or metadata fence is added here.
+
+    With GAMMA-M12-02’s chain reader, check every Bittensor wallet’s transaction count against the recorded transactions on a timer set to one hour. An unexplained count pages and stops all chain payments. The web search watcher triggers that same stop. Detection can take an hour.
+
+19. **DESIGN-COMPUTE §§10.4, 10.5 and 10.9 and Appendix I, QD-1776.** In the provider spend row replace the 1.5-day threshold and 3-day target. Separate providers’ prepaid balances from the chain wallets. For gamma providers set the treasury to page below three forecast days and replenish to seven. Providers paid by card or otherwise marked `method: manual` retain five and fourteen days respectively. A gamma provider can hold a week’s spending. CO-53’s two-day statement about a wallet does not cap that prepaid balance. Web search keeps its two-day wallet limit.
+
+20. **DESIGN §16.7 and DESIGN-COMPUTE §7.12, QD-1784 and QD-1789.** Both adapters have `recorded: design`. These readings under QD-1592 use handwritten fixtures. Keep each adapter off the install list until a pinned release passes live conformance. Version any corrections. Neither adapter issues allow, waits for a presence prompt or holds edits for restore. An unforeseen field causes a tainting `hook_failure` gap. Only `mcp__<server>__<tool>` names MCP. Other names count as web tools and taint. For both, write command groups under `hooks.<event>` with no matcher or timeout. Another pre-tool hook competes when its matcher covers an outward `mcp__ur__<tool>`. The outward call remains pending for `ur approve`.
+
+    | Event or result | Gemini CLI | Antigravity |
+    |---|---|---|
+    | Common | `session_id`, `hook_event_name`, `cwd`, `transcript_path` | `conversationId`, `transcriptPath`, `hookEventName`, `cwd`, `modelName` |
+    | Session | SessionStart `source` startup or clear is fresh, otherwise resumed. SessionEnd reads `reason`. | Same start rule, missing source resumes. Coverage closes at idle. |
+    | User prompt and turn end | BeforeAgent `prompt`, then AfterAgent | PreInvocation `prompt`, then Stop |
+    | Tools | BeforeTool and AfterTool read `tool_name` and `tool_input`. AfterTool adds `tool_response`. | PreToolUse and PostToolUse read `toolName` and `toolInput`. PostToolUse adds `toolResponse`. |
+    | Coverage alone | BeforeModel and AfterModel produce no model call. | PostInvocation |
+    | Answer for outward or unknown UR tools | BeforeTool gives `{"decision":"ask"}`. No answer for other tools, including `mail_send` in tier W. | PreToolUse gives `{"decision":"force_ask"}`. No answer for any other tool or event. |
+
+    Antigravity’s `hooks.json` keeps the 30-second default. Set `Ingest.HookExitTimeout` below it. The `mcp_config.json` entry names the command and its arguments beginning with `mcp`, without a transport. In both configurations each event has groups of command hooks, each with a type and command. The design side must still confirm both MCP spellings and answer shapes, Gemini’s session, tool and argument fields and timeout unit, and Antigravity’s event, directory, tool, argument, result and hook entry fields.
+
+21. **DESIGN-COMPUTE §§5.4, 5.5, 6.6 and 14.10 and entry 10 item 52, QD-1788, QD-1792 and QD-1794.** For each verified instance use weight `1/(1 + hint)` floored at the largest weight divided by `InferTeeSettings.LoadWeightMaxRatio` (default 2). At that default the largest possible first-draw share among n verified choices is `2/(n+1)`. A ratio of one is uniform. After a 429 continue in the same weighted order without replacement.
+
+    A production refusal identifies the registry line and the policy field’s end byte, or the corpus line, without emitting the matching text. In the policy pipeline, `ComputePolicyBuildSettings.TeeTransportSignable` defaults to false. While off, Build and CheckSignable refuse any provider line carrying `transport` and identify the provider. Enable signing deliberately only when the oldest release in use understands the descriptor.
+
+#### The Harness’s record
+
+22. **DESIGN-COMPUTE §§7.4 and 24.4 and Q-HARN-33, QD-1785.** A run records its mode in its own record. Every `model_change` the Harness journals, the run’s first included, carries a `harnessMode` member, `"guided"` or `"lean"`. Where only the selected model’s verified record changed its mode, because a signed policy refresh repinned the name or measured another mode, journal a `model_change` of the same name with `changedBy: "policy"`. Where the mode changes, a system message hanging from that `model_change` gives the new mode’s skill section and adds the new mode’s tools. A later system message cannot take a tool back, so the run keeps the tools it had. Reopen reads the newest `model_change` on the path. A record without the member ran guided, as every earlier release did. The next call records any change the current policy makes.
+
+    The member is sidecar’s addition to Pi’s entry, which sidecar already extends with `previousModelId` and `changedBy`. harness-2 and the recorder ignore it, so no renderer ID changes and earlier records stay valid. The context owners confirm the member’s name when they review the patch encoding for `tools_load` and `context_edit`. The answer named no entry for an interrupted change. The build’s reading adds one: before a `model_change` that changes the mode, a custom entry `ur-harness-mode-transition` names the change’s last system message, so Reopen can recover the earlier path after an interruption. The mode itself is read only from the `model_change`. Entry 14 renames the two modes the strong and the weak harness, and its fold decides whether new records write those names. Earlier records keep `"guided"` and `"lean"` and stay valid.
+
+### Tests
+
+Add the tests below to section 10 after entry 22. All run in the second pass on synthetic data. They add no live permission. In MODEL-7’s **Also** replace “A removed member's devices end their own login.” with “The person’s own Leave ends the login. Removal by another member prevents further reads of the shared copy and sends nothing to the company.” Keep its other cases.
+
+<a id="dec-1"></a>
+
+##### DEC-1. Starting over retains one network until enrollment commits
+
+*P0 · second pass, on M8 · stack (fake devices and stores) · from QD-1764*
+
+**Who** — Two enrolled phones and two networks on one phone.
+
+1. Remove the first network’s wrap and reopen the phone. Show recovery first, explain the loss and require confirmation. A healthy, locked, revoked or harness-originated attempt changes no file.
+2. Stop once after moving the old files and once before the new enrollment commits. Reopen each time. The old data stays sealed, the other network still opens and a pending candidate can neither disclose nor set an anchor.
+3. Enroll a new device in the first network. Only then do its old sealed files disappear. The old ID is still listed on the second phone, which can revoke it.
+
+<a id="dec-2"></a>
+
+##### DEC-2. Account sign-out keeps the device admitted
+
+*P0 · second pass, on M8 · stack (fake devices and repo) · from QD-1767*
+
+**Who** — A phone with a repo’s only copy and another admitted device.
+
+1. Sign out of the account and sign back in. The same device opens the same repo. Its peer still sees it listed.
+2. On the phone’s own device row choose Sign out. Check the loss warning and offer to move the repo, then cancel and reopen it.
+3. Move the copy and confirm the device action. Only this action logs out the Sidecar. The moved copy still opens.
+
+<a id="dec-3"></a>
+
+##### DEC-3. Teams alone invite and the settings screen agrees with billing
+
+*P1 · second pass, on M8 · stack (billing fixtures) · from QD-1763, QD-1766, QD-1786*
+
+**Who** — A personal network, two Team admins and a fake billing service.
+
+1. Open B15 and B17 in the personal network. Only the owner appears with “Create a team to add people”. A Team admin can invite.
+2. Name an auth key on one admin’s device. Its name reaches the other after encrypted config sync. Inspect requests and server rows for the absence of that name.
+3. Check the seat read with no subscription, a live base and metered overage. Compare the counts to the invoice at that instant, switching both expectations together when decision 929 lands.
+
+<a id="dec-4"></a>
+
+##### DEC-4. The mailbox keeps private settings and sends only a confirmed unsubscribe
+
+*P0 · second pass, on M9 · stack (signed mail and fake exit) · from QD-1727, QD-1753, QD-1765, QD-1768, QD-1819*
+
+**Who** — Two devices, a team peer, a signed list fixture and a fake exit.
+
+1. Change the name and switches for one inbox. They follow its member across devices. Neither the team peer nor a server can read the file.
+2. Tap unsubscribe on messages with a missing signature, an unsigned target and a changed destination. Observe no egress. With both headers signed and the action approved, capture only the fixed control value at the approved URL via the exit.
+3. Mark a message as spam before the report route and its api-14 row exist. No report goes to either recipient. With them, the notice comes before the first report and the report carries only the headers. After the join the case holds the sending network, the join keys and reporter class `burner`, and no header, address or reporting account. Keep the model tools closed pending the owner’s mail design.
+
+<a id="dec-5"></a>
+
+##### DEC-5. A repo URL grants nothing and the direct-admission set cannot delegate
+
+*P0 · second pass, on M13a · stack (git and ACL fixtures) · from QD-1754, QD-1758*
+
+**Who** — An unlabeled hosted network, an admin and a delegated device.
+
+1. List a repo and clone the canonical-ID URL. Add a label or alias and repeat. A device without access gets no data from either URL.
+2. Check that a flagged head without a document refuses until the direct-admission prerequisites exist. Then test a malformed, unsorted, colliding or uncommitted inventory. Each fails closed.
+3. With an eligible inventory, only a single standing Owner or Admin signer at that statement can admit directly. Demotion, delegation or a document removes this path. Ordinary tag ownership stays unchanged.
+
+<a id="dec-6"></a>
+
+##### DEC-6. The session lease identifies the current holder
+
+*P0 · second pass, on M14 · stack (lease clock) · from QD-1759*
+
+**Who** — Two authorized devices and a controlled lease clock.
+
+1. Claim a session on the first device. The second reads the holder and a conflicting attempt names that holder. A store observer cannot read the sealed record.
+2. Renew near expiry and advance past the original deadline. The holder remains the same.
+3. Stop renewals and advance past the configured lease. The second device can now claim. A claim alone cannot resume a run bound to another daemon.
+
+<a id="dec-7"></a>
+
+##### DEC-7. Support asks again for version two and separately for record erasure
+
+*P0 · second pass, on M13b · stack (test signer and fake support) · from QD-1760, QD-1761, QD-1762*
+
+**Who** — A Team member, an admin, a test policy signer and a fake support service.
+
+1. Acknowledge version one, then install signed version two. Block the next message until the whole new text is shown and acknowledged. Verify the daily human review and generic provider wording.
+2. Confirm the phone log option stays unavailable and only feedback accepts device logs at launch. No attached device archive crosses through the support composer.
+3. Delete the conversation. The member’s record remains until a separate confirmation and erasure with progress. The screen explains who can erase the independent Team row.
+
+<a id="dec-8"></a>
+
+##### DEC-8. Design fixtures cannot enable an unverified harness
+
+*P1 · second pass, on M3 · stack (hook fixtures) · from QD-1784, QD-1789*
+
+**Who** — Handwritten Gemini CLI and Antigravity events and a fake daemon.
+
+1. Feed each adapter its event spelling and a complete turn. Check the session ID, user prompt, tool inputs, results, turn end and coverage. No coverage-only event becomes a model call.
+2. Ask an outward tool and an unknown UR tool. Gemini answers ask and Antigravity force_ask. Both return pending immediately. Neither approves or restores an edit.
+3. Try an extra field and a web tool. Both taint. Verify a competing matcher is detected and design-only recordings never put either adapter on the install list.
+
+<a id="dec-9"></a>
+
+##### DEC-9. The Cathedral disclosure precedes any login copy
+
+*P0 · second pass, on M14 · stack (fake rooms and indexer) · from CO-118, QD-1769*
+
+**Who** — A sponsor, two fake Cathedral rooms and a mail indexer.
+
+1. Inspect the provider choice, badge and trust text. They describe command access and claim no per-room attestation. Check the indexer’s password-reset mail warning.
+2. Offer the same plan to both rooms. Neither gets a login before consent. Show the login warning and turn on one room.
+3. Only the chosen room gets a sealed copy. The other room and the indexer get none. Selecting a room solely as an exit sends it no login copy.
+
+<a id="dec-10"></a>
+
+##### DEC-10. Plan sign-in and calls obey policy on every device
+
+*P0 · second pass, on M12a · stack (fake issuers and browser) · from QD-1742, QD-1744, QD-1771, QD-1772, QD-1777*
+
+**Who** — Fake issuers, a phone, the ur.io key origin and a controlled policy clock.
+
+1. Show the Grok Build notice and verify the identifying referrer. The browser accepts Grok sign-in, refuses a ChatGPT redirect and uses a sealed ChatGPT copy synced from the phone while that phone is off.
+2. Use an enabled plan under a current policy without a ticket. Disable it or pass the policy deadline. Both stop the call before the provider. Carry a limited-use mark and check service_model and the local-model offer.
+3. Repeat on an isolated Community island with no shared copy. ChatGPT stays unavailable. Use no company services or real accounts for this test.
+
+<a id="dec-11"></a>
+
+##### DEC-11. An exit follows the selected device route and is recorded
+
+*P1 · second pass, on M12a · stack (fake router and relay) · from QD-1737, QD-1740, QD-1775*
+
+**Who** — Two devices, fake exits, a fake enclave relay and an instrumented plan endpoint.
+
+1. Choose This device on phone and computer. Toggle their VPNs independently. Check the picker text and the observed address for each call.
+2. Choose the sponsor’s running enclave. Check one encrypted stream per call, no visible content at the relay, and refusal of an unrelated device or an unlisted host.
+3. Compare each recorded exit with the choice. Check the usage entry during transition. A local call or a hook records no exit.
+
+<a id="dec-12"></a>
+
+##### DEC-12. A gateway grant stays on its device and hidden reasoning stays with its provider
+
+*P0 · second pass, on M12a · stack (scripted providers) · from QD-1741, QD-1743, QD-1770*
+
+**Who** — Two desktops, a phone, two scripted providers and a vault reader.
+
+1. Enable a plan for one program on one desktop after reading the encrypted-record warning. The second desktop remains off. The phone can see the reported switch but cannot change it.
+2. Make a call through that gateway. Verify the full encrypted record and replay opaque reasoning only to its originating provider.
+3. Switch models to the other provider and inspect the request and display. Neither contains the hidden item. The sealed record still contains it.
+
+<a id="dec-13"></a>
+
+##### DEC-13. The payment stop survives restart and two operators clear one incident
+
+*P0 · second pass, on M12a · stack (simulated chain and signer) · from QD-1738, QD-1739, QD-1774, QD-1776*
+
+**Who** — A fake ledger, two test operators, a broker, a signer and a controlled clock.
+
+1. Exercise gamma balances just below and exactly at three forecast days. Page only below three and replenish to seven. Manual accounts use five and fourteen.
+2. Introduce an unexplained transaction. By the next hourly poll the stop pages and closes admission. Restart with the signer link down, restore it and check both durable states. Repeat using the web search watcher.
+3. Refuse missing signing support, one key twice, different incidents and expired approvals. Two valid operator approvals for this stop within the window clear it on both sides.
+
+<a id="dec-14"></a>
+
+##### DEC-14. Load hints, release refusals and transport signing stay bounded
+
+*P0 · second pass, on M12b · stack (test policies and sampler) · from QD-1788, QD-1792, QD-1794*
+
+**Who** — Verified test instances, a deterministic sampler and an offline policy builder.
+
+1. Use extreme hints. Inspect the draw weights at ratios one and two, then inject a 429. No draw exceeds the configured ratio or repeats a previous choice.
+2. Feed a synthetic registry marker through policy and corpus checks. Only the registry line and field end byte or corpus line identify the failure. The marker never appears in output.
+3. Both builder checks refuse a transport descriptor by default and identify the provider. A compatible fixture policy passes with the setting enabled.
+
+<a id="dec-15"></a>
+
+##### DEC-15. Removal and a person’s own Leave have distinct effects
+
+*P1 · second pass, on M12a · stack (fake issuer and Team) · from QD-1773*
+
+**Who** — A Team member on two devices, an admin and a fake plan issuer.
+
+1. Remove the member through the admin. Both devices lose access to the shared copy, and the issuer sees no revocation.
+2. Repeat under fresh memberships with the person choosing Leave, Disconnect and Replace separately. Each ends the old login at the issuer.
+3. Check both devices after sync. No remaining device uses the old shared copy to renew after an explicit end.
+
+<a id="dec-16"></a>
+
+##### DEC-16. A run records its mode at each selection and reopens in it
+
+*P1 · second pass, on M11 · stack (ScriptedModel and a test policy) · from QD-1785*
+
+**Who** — One device, a scripted model the test policy measures for a weak harness, and a policy refresh that changes only that model’s strength.
+
+1. Start a run. Its first `model_change` names its mode in `harnessMode`. Reopen a record whose `model_change` lacks the member. It runs in a strong harness, as every earlier release did.
+2. Refresh the policy so the same name is measured for a strong harness. The next call journals a `model_change` of the same name with `changedBy: "policy"`, then a system message giving the strong harness’s skill section and tools. No tool the run had is taken back.
+3. Stop the run after a mode change’s `model_change` is journaled and before its system message, then reopen it. It resumes on one consistent path, in the mode that path records. Renderer IDs and earlier records are unchanged.
+
+#### Section 10 totals after entry 23
+
+The sixteen DEC cases add eleven P0 and five P1 tests. With the entries through 22, section 10 then has 493 tests in 43 areas, with 210 P0, 265 P1 and 18 P2. The change to MODEL-7 replaces one assertion. It adds no test or release gate.
