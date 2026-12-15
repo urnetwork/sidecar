@@ -1,5 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
+// bash's limits (harness_enclave_timeout.go) on the owner protocol alone: timeout_s's range and form, each stream kept
+// to its cap, and the waiter's reading of a fake owner's reports at the limit, at a cancel, racing the deadline, late
+// and failing, on synctest's clock.
+
 package sidecar
 
 import (
@@ -11,8 +15,10 @@ import (
 	"time"
 )
 
+// timeout_s takes a whole number of seconds from 1 to 86,400, 120 where absent; every other form is refused, and so is
+// every call while a bound it reads is unset.
 func TestHarnessEnclaveTimeoutOption(t *testing.T) {
-	settings := defaultHarnessEnclaveTimeoutSettings()
+	settings := DefaultHarnessSettings()
 	for _, fixture := range []struct {
 		name   string
 		option json.RawMessage
@@ -32,7 +38,7 @@ func TestHarnessEnclaveTimeoutOption(t *testing.T) {
 		{name: "array", option: json.RawMessage("[120]")},
 		{name: "empty value", option: json.RawMessage{}},
 	} {
-		duration, err := settings.timeout(fixture.option)
+		duration, err := harnessBashTimeout(settings, fixture.option)
 		if fixture.want == 0 {
 			if duration != 0 || !errors.Is(err, errHarnessEnclaveTimeout) {
 				t.Errorf("%s returned %s, %v, want invalid timeout", fixture.name, duration, err)
@@ -41,18 +47,34 @@ func TestHarnessEnclaveTimeoutOption(t *testing.T) {
 			t.Errorf("%s returned %s, %v, want %s", fixture.name, duration, err, fixture.want)
 		}
 	}
-	if settings.StreamByteCount != 256*1024 {
-		t.Errorf("stream cap is %d bytes, want 256 KiB", settings.StreamByteCount)
+	if settings.BashStreamByteCount != 256*1024 {
+		t.Errorf("stream cap is %d bytes, want 256 KiB", settings.BashStreamByteCount)
+	}
+	for _, unset := range []func(settings *HarnessSettings){
+		func(settings *HarnessSettings) { settings.BashMinTimeout = 0 },
+		func(settings *HarnessSettings) { settings.BashMaxTimeout = 0 },
+	} {
+		settings := DefaultHarnessSettings()
+		unset(settings)
+		if duration, err := harnessBashTimeout(settings, json.RawMessage("120")); !errors.Is(err, errHarnessEnclaveTimeout) {
+			t.Errorf("an unset bound took %s, %v", duration, err)
+		}
+	}
+	settings.BashTimeout = 0
+	if duration, err := harnessBashTimeout(settings, nil); !errors.Is(err, errHarnessEnclaveTimeout) {
+		t.Errorf("an unset default took %s, %v", duration, err)
 	}
 }
 
+// A command's signals and streams, each kept to byteCount.
 func newTestHarnessEnclaveProcess(byteCount int) (*harnessEnclaveProcess, <-chan struct{}, chan<- harnessEnclaveProcessCompletion) {
-	settings := defaultHarnessEnclaveTimeoutSettings()
-	settings.StreamByteCount = byteCount
-	process := settings.capture()
+	settings := DefaultHarnessSettings()
+	settings.BashStreamByteCount = int64(byteCount)
+	process := newHarnessEnclaveProcess(settings)
 	return process, process.stop, process.completed
 }
 
+// A completion reported before the wait settles it, cancelled or not, with no stop asked.
 func TestHarnessEnclaveProcessKeepsPublishedCompletion(t *testing.T) {
 	process, stop, completed := newTestHarnessEnclaveProcess(5)
 	if n, err := process.stderr.Write([]byte("error text")); n != len("error text") || err != nil {
@@ -74,6 +96,7 @@ func TestHarnessEnclaveProcessKeepsPublishedCompletion(t *testing.T) {
 	}
 }
 
+// At the limit the owner is asked to stop, and both streams' output so far returns marked timed out.
 func TestHarnessEnclaveProcessTimeoutKeepsBothStreams(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		process, stop, completed := newTestHarnessEnclaveProcess(5)
@@ -103,6 +126,7 @@ func TestHarnessEnclaveProcessTimeoutKeepsBothStreams(t *testing.T) {
 	})
 }
 
+// A cancel stops the command and waits for the owner's report before it fails the call.
 func TestHarnessEnclaveProcessCancellationWaitsForConfirmation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		process, stop, completed := newTestHarnessEnclaveProcess(5)
@@ -135,6 +159,7 @@ func TestHarnessEnclaveProcessCancellationWaitsForConfirmation(t *testing.T) {
 	})
 }
 
+// A clock whose callbacks fire at twice their delay, recording the limits set.
 type testHarnessEnclaveLateClock struct {
 	RealClock
 	limits []time.Time
@@ -149,6 +174,7 @@ func (self *testHarnessEnclaveLateClock) AfterFuncAt(at time.Time, callback func
 	return self.RealClock.AfterFunc(2*at.Sub(self.Now()), callback)
 }
 
+// A command reported finished after its limit is timed out even where its report beat the late timer.
 func TestHarnessEnclaveProcessComparesFinishToDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		process, stop, completed := newTestHarnessEnclaveProcess(5)
@@ -173,6 +199,7 @@ func TestHarnessEnclaveProcessComparesFinishToDeadline(t *testing.T) {
 	})
 }
 
+// A command that finished before its limit, reported only after the stop, is not timed out.
 func TestHarnessEnclaveProcessKeepsTimelyFinishPublishedAfterStop(t *testing.T) {
 	for _, elapsed := range []time.Duration{time.Second - time.Nanosecond, time.Second} {
 		synctest.Test(t, func(t *testing.T) {
@@ -191,6 +218,7 @@ func TestHarnessEnclaveProcessKeepsTimelyFinishPublishedAfterStop(t *testing.T) 
 	}
 }
 
+// A cleanup reported past its bound fails the call with no output.
 func TestHarnessEnclaveProcessRefusesLateCleanupProof(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		process, stop, completed := newTestHarnessEnclaveProcess(5)
@@ -211,6 +239,7 @@ func TestHarnessEnclaveProcessRefusesLateCleanupProof(t *testing.T) {
 	})
 }
 
+// A cleanup never reported fails the call at its bound, and the owner's late report does not block.
 func TestHarnessEnclaveProcessUnconfirmedCleanupHasABound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		process, stop, completed := newTestHarnessEnclaveProcess(5)
@@ -236,6 +265,7 @@ func TestHarnessEnclaveProcessUnconfirmedCleanupHasABound(t *testing.T) {
 	})
 }
 
+// A cleanup that failed withholds the output.
 func TestHarnessEnclaveProcessCleanupFailureWithholdsOutput(t *testing.T) {
 	process, _, completed := newTestHarnessEnclaveProcess(5)
 	process.stdout.Write([]byte("held"))
@@ -244,5 +274,21 @@ func TestHarnessEnclaveProcessCleanupFailureWithholdsOutput(t *testing.T) {
 	outcome, err := process.wait(t.Context(), RealClock{}, time.Second, time.Second)
 	if outcome != nil || !errors.Is(err, failed) {
 		t.Errorf("failed cleanup returned %+v, %v", outcome, err)
+	}
+}
+
+// A wait given no time still asks the owner to stop, and answers no output.
+func TestHarnessEnclaveProcessWithoutTimeStopsTheCommand(t *testing.T) {
+	for _, timeouts := range [][2]time.Duration{{0, time.Second}, {time.Second, 0}} {
+		process, stop, _ := newTestHarnessEnclaveProcess(5)
+		outcome, err := process.wait(t.Context(), RealClock{}, timeouts[0], timeouts[1])
+		if outcome != nil || !errors.Is(err, errHarnessEnclaveProcessArgs) {
+			t.Errorf("a wait of %v returned %+v, %v", timeouts, outcome, err)
+		}
+		select {
+		case <-stop:
+		default:
+			t.Errorf("a wait of %v left the command running", timeouts)
+		}
 	}
 }
