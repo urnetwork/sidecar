@@ -16,7 +16,7 @@ import (
 
 // Each provider kind's answer for a change and a removal at the revision named, with and without attendees.
 func TestCalendarSettledUnconditionalChange(t *testing.T) {
-	read := &CalendarEvent{Uid: "a@ur.io", Revision: "k1"}
+	read := &CalendarEvent{Uid: "a@uid.calendar.example", Revision: "k1"}
 	for _, c := range []struct {
 		operation   uint32
 		attendees   []string

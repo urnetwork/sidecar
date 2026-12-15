@@ -121,12 +121,14 @@ type calendarGoogleTime struct {
 	TimeZone string `json:"timeZone,omitempty"`
 }
 
+// An event's organizer as Google writes it: its address, name and whether it is the account itself.
 type calendarGooglePerson struct {
 	Email       string `json:"email,omitempty"`
 	DisplayName string `json:"displayName,omitempty"`
 	Self        bool   `json:"self,omitempty"`
 }
 
+// One attendee as Google writes it, its answer in Google's words.
 type calendarGoogleAttendee struct {
 	Email          string `json:"email"`
 	DisplayName    string `json:"displayName,omitempty"`

@@ -101,16 +101,19 @@ func NewCalendarGraphClient(args *CalendarGraphClientArgs) (*CalendarGraphClient
 	return &CalendarGraphClient{base: base, doer: args.Doer, calendarId: args.Link.Calendar.Id, settings: settings}, nil
 }
 
+// A time as Graph writes it: a local date-time and the zone it is in.
 type calendarGraphDateTime struct {
 	DateTime string `json:"dateTime"`
 	TimeZone string `json:"timeZone"`
 }
 
+// An address and its name, as Graph writes a person.
 type calendarGraphEmail struct {
 	Address string `json:"address"`
 	Name    string `json:"name,omitempty"`
 }
 
+// One attendee as Graph writes it, its answer in Graph's words.
 type calendarGraphAttendee struct {
 	Type   string `json:"type,omitempty"`
 	Status *struct {
@@ -148,6 +151,7 @@ type calendarGraphEvent struct {
 	Recurrence     json.RawMessage `json:"recurrence"`
 }
 
+// An event's body: its content type and the text.
 type calendarGraphBody struct {
 	ContentType string `json:"contentType"`
 	Content     string `json:"content"`
