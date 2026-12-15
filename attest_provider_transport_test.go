@@ -76,6 +76,7 @@ func TestComputePolicyTeeTransportValidatesSignedDescriptor(t *testing.T) {
 		{name: "authority uppercase", old: `"evidence.example.test"`, replacement: `"Evidence.example.test"`},
 		{name: "IP authority", old: `"evidence.example.test"`, replacement: `"127.0.0.1"`},
 		{name: "overlong DNS label", old: `"evidence.example.test"`, replacement: `"` + strings.Repeat("a", 64) + `.example.test"`},
+		{name: "overlong DNS name", old: `"evidence.example.test"`, replacement: `"` + strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("a", 62) + `"`},
 		{name: "relative path", old: `"/evidence/{model}"`, replacement: `"evidence/{model}"`},
 		{name: "empty segment", old: `"/evidence/{model}"`, replacement: `"//evidence/{model}"`},
 		{name: "dot segment", old: `"/evidence/{model}"`, replacement: `"/evidence/../{model}"`},
@@ -100,6 +101,17 @@ func TestComputePolicyTeeTransportValidatesSignedDescriptor(t *testing.T) {
 		testAttestWantFormatRefusal(t, test.name, document)
 	}
 	testAttestWantFormatRefusal(t, "null transport", testComputePolicyTeeTransportDocument(t, "null"))
+
+	// DNS's longest name, 253 bytes in labels of 63 or fewer, still verifies: the
+	// refusal above is the name's bound, one byte past it.
+	longest := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("a", 61)
+	if len(longest) != DefaultAttestSettings().PolicyMaxHostByteCount {
+		t.Fatalf("the longest host fixture is %d bytes", len(longest))
+	}
+	longestDocument := testComputePolicyTeeTransportDocument(t, strings.Replace(expected, `"evidence.example.test"`, `"`+longest+`"`, 1))
+	if _, err := testAttestVerifyDocument(t, longestDocument); err != nil {
+		t.Fatalf("a host at DNS's longest name was refused: %v", err)
+	}
 
 	// Legacy policies need no path-safe model id. A transport substitutes
 	// it as one whole segment and therefore checks that property.

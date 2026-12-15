@@ -80,14 +80,13 @@ func (self *ComputePolicyTeeTransport) check(provider *ComputePolicyProvider, se
 // one {model} segment, present exactly where withModel says, is the only
 // substitution.
 func (self ComputePolicyTeeEndpoint) check(field string, withModel bool, settings *AttestSettings) error {
-	// A DNS name uses at most 255 wire octets, including its label lengths
-	// and the root. The corresponding name without a trailing dot fits 253.
-	if len(self.Host) > min(253, settings.PolicyMaxIdByteCount) || !computePolicyHostPattern.MatchString(self.Host) {
+	// DNS's name and label limits are settings whose defaults are DNS's own.
+	if len(self.Host) > min(settings.PolicyMaxHostByteCount, settings.PolicyMaxIdByteCount) || !computePolicyHostPattern.MatchString(self.Host) {
 		return computePolicyFormatError("providers.transport.%s.host is not an HTTPS host", field)
 	}
 	for _, label := range strings.Split(self.Host, ".") {
-		if len(label) > 63 {
-			return computePolicyFormatError("providers.transport.%s.host has a DNS label past 63 bytes", field)
+		if len(label) > settings.PolicyMaxHostLabelByteCount {
+			return computePolicyFormatError("providers.transport.%s.host has a DNS label past %d bytes", field, settings.PolicyMaxHostLabelByteCount)
 		}
 	}
 	if !computePolicyPathPattern.MatchString(self.Path) {

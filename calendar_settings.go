@@ -55,6 +55,8 @@ type CalendarSettings struct {
 	// The events a write call takes (§23.8's schema, §23.7's caps): 20; and a read returns: 500.
 	WriteEventMaxCount int
 	ReadEventMaxCount  int
+	// The seven small fields of a native calendar notice, in bytes. A non-positive cap disables publication.
+	ProposalNoticeMaxByteCount int
 	// An event as calendar_add takes it (§23.8's schema): a title at most 200 characters, a location 500 and a
 	// description 4,000; at most 3 reminders, each 0 to 40,320 minutes (four weeks) before its start; at most 20
 	// attendees.
@@ -175,6 +177,7 @@ func DefaultCalendarSettings() *CalendarSettings {
 		QueryMaxCharacterCount:            200,
 		WriteEventMaxCount:                20,
 		ReadEventMaxCount:                 500,
+		ProposalNoticeMaxByteCount:        512,
 		EventTitleMaxCharacterCount:       200,
 		EventLocationMaxCharacterCount:    500,
 		EventDescriptionMaxCharacterCount: 4000,
