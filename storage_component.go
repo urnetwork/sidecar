@@ -330,7 +330,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.DiskBytes = status.DiskBytes
 		state.FreeBytes = status.FreeBytes
 		state.Full = status.Full
-		state.Migrations = len(status.Migrations)
+		// A migration can appear in both sources. Keep the larger count whichever source registered first.
+		state.Migrations = max(state.Migrations, len(status.Migrations))
 		state.HolderReachable = true
 	})
 	self.stateLock.Lock()
