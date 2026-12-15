@@ -192,8 +192,9 @@ type agentWorkItemUpdate struct {
 
 // A validated update. A nil plan and item update together clear the goal.
 type agentWorkUpdate struct {
-	Plan  *AgentWorkPlan       `json:"plan,omitempty"`
-	Items *agentWorkItemUpdate `json:"items,omitempty"`
+	Plan   *AgentWorkPlan       `json:"plan,omitempty"`
+	Items  *agentWorkItemUpdate `json:"items,omitempty"`
+	Intent *agentWorkIntent     `json:"intent,omitempty"`
 }
 
 // Reads at most limit entries, even if the caller issued a much larger JSON array.
@@ -230,6 +231,7 @@ func decodeAgentWorkUpdate(name string, data []byte, settings *AgentWorkSettings
 			Goal      json.RawMessage `json:"goal"`
 			OpenEnded bool            `json:"open_ended"`
 			Steps     json.RawMessage `json:"steps"`
+			agentWorkIntentArgs
 		}
 		if err := jsonv2.Unmarshal(data, &args, jsonv2.RejectUnknownMembers(true)); err != nil || len(args.Goal) == 0 {
 			return nil, fmt.Errorf("%w: send a goal and steps, or goal null to clear the plan", ErrAgentToolArguments)
@@ -250,13 +252,20 @@ func decodeAgentWorkUpdate(name string, data []byte, settings *AgentWorkSettings
 			if args.OpenEnded || len(steps) != 0 {
 				return nil, fmt.Errorf("%w: a cleared goal has no steps and cannot be open-ended", ErrAgentToolArguments)
 			}
+			if args.agentWorkIntentArgs.present() {
+				return nil, fmt.Errorf("%w: omit intent fields when clearing the plan", ErrAgentToolArguments)
+			}
 			return &agentWorkUpdate{}, nil
 		}
 		plan, err := ValidateAgentWorkPlan(&AgentWorkPlan{Goal: *goal, OpenEnded: args.OpenEnded, Steps: steps}, settings)
 		if err != nil {
 			return nil, err
 		}
-		return &agentWorkUpdate{Plan: plan}, nil
+		intent, err := args.agentWorkIntentArgs.decode(plan.Goal)
+		if err != nil {
+			return nil, err
+		}
+		return &agentWorkUpdate{Plan: plan, Intent: intent}, nil
 	case AgentToolWorkItems:
 		var args struct {
 			Step  string          `json:"step"`
@@ -368,6 +377,7 @@ type agentWorkGoal struct {
 	revision          uint64
 	updatedAt         time.Time
 	goal              string
+	intent            *agentWorkIntent
 	openEnded         bool
 	added             int
 	steps             []agentWorkStepState
@@ -470,7 +480,7 @@ func (self *agentWorkRun) apply(ctx context.Context, callId string, update *agen
 		if err := self.upsertItemsWithLock(update.Items, revision, cutoff, settings); err != nil {
 			return 0, err
 		}
-	} else if err := self.replacePlanWithLock(update.Plan, revision, now, settings); err != nil {
+	} else if err := self.replacePlanWithLock(update.Plan, update.Intent, revision, now, settings); err != nil {
 		return 0, err
 	}
 	self.revision, self.observedAt = revision, now
@@ -486,7 +496,7 @@ func (self *agentWorkRun) apply(ctx context.Context, callId string, update *agen
 }
 
 // Retains item lists by step id within a goal and freezes the old goal's summary at a rollover or clear.
-func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, revision uint64, now time.Time, settings *AgentWorkSettings) error {
+func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, intent *agentWorkIntent, revision uint64, now time.Time, settings *AgentWorkSettings) error {
 	current := self.current
 	sameGoal := current != nil && plan != nil && current.goal == plan.Goal
 	if !sameGoal {
@@ -544,6 +554,7 @@ func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, revision uint
 		current.unretireWithLock(step.step.Id)
 	}
 	current.openEnded, current.steps, current.added = plan.OpenEnded, steps, added
+	current.intent = intent.clone()
 	self.current = current
 	return nil
 }
