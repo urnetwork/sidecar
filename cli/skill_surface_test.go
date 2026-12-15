@@ -68,7 +68,7 @@ func unknownSkillSurfaceReferences(text string, toolRegistered func(string) bool
 
 func TestSkillSurface(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
-	settings.Skill.Installed = append(settings.Skill.Installed, sidecar.SupportSkillName)
+	settings.Skill.Installed = append(settings.Skill.Installed, sidecar.SkillApprovalsName, sidecar.SupportSkillName)
 	settings.Support.ServiceEnabled = true
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(settings, ""))
 	mcpTools := mcp.NewDaemonMcpCatalog(server, nil).Names()
