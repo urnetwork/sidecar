@@ -1,0 +1,202 @@
+// ur uninstall-daemon on a device that holds a store (owner decision 816; D-CORE-23; STORAGE-814 T23): a store
+// designation standing refuses the uninstall until the store's move completes, asking for the move through ur storage
+// migrate's wizard where one waits; and --purge names each store this device holds with its size, offers ur storage
+// export, and deletes nothing until the person confirms the loss, a no or an unreadable store keeping everything.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// A daemon target whose indexer designations, store designations and networks a test sets.
+type testStoreUrDaemonTarget struct {
+	testIndexerUrDaemonTarget
+	stores   []string
+	networks []urNetworkStatus
+}
+
+func (self *testStoreUrDaemonTarget) storeDesignations() ([]string, string) {
+	return append([]string{}, self.stores...), ""
+}
+
+func (self *testStoreUrDaemonTarget) networkStatuses() []urNetworkStatus {
+	return self.networks
+}
+
+// A daemon serving ur's methods over target and the scripted storage methods.
+func startTestStoreUrDaemon(t *testing.T, target *testStoreUrDaemonTarget, migrations *testUrMigrations) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range migrations.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+// A ur for the instance work whose unit is installed into a fresh home, its terminal answering lines.
+func newTestStoreUninstallCli(t *testing.T, socketPath string, runner *testUnitRunner, lines ...string) (*urCli, *testTty, string) {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	cli := newUnitTestUrCli(t, socketPath, home, runner)
+	tty := &testTty{lines: lines}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	env, _ := cli.unitEnv()
+	if err := installDaemonUnit(context.Background(), env, runner.run, "work", executable, 0); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := unitPlanFor(env, "work", executable, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cli, tty, plan.path
+}
+
+// A store designation standing refuses uninstall-daemon until the store's move completes: with no migration waiting
+// it names the move; on a no to the move, or a wizard stopped before the move completes, it refuses with the unit
+// standing and nothing retired; once the wizard's move completes and the designation is gone, the unit goes.
+func TestUrUninstallDaemonRefusedWhileAStoreDesignationStands(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	networkId := sidecar.NewId().String()
+	pending := scene.migration(sidecar.SidecarMigrationPending, false, "", "")
+	pending.Choices = pending.Choices[:1]
+	done := scene.migration(sidecar.SidecarMigrationDone, false, "freed", "freed")
+	for _, c := range []struct {
+		name    string
+		listed  []*sidecar.DaemonStorageMigration
+		lines   []string
+		refusal string
+	}{
+		{name: "no migration", listed: []*sidecar.DaemonStorageMigration{}, refusal: "store indexer"},
+		{name: "ended migrations only", listed: []*sidecar.DaemonStorageMigration{done}, refusal: "ur storage migrate"},
+		{name: "a no to the move", listed: []*sidecar.DaemonStorageMigration{pending}, lines: []string{"n"}, refusal: "until its move completes"},
+		{name: "the wizard stopped", listed: []*sidecar.DaemonStorageMigration{pending}, lines: []string{"y", "n"}, refusal: "still holds the store"},
+		{name: "moved", listed: []*sidecar.DaemonStorageMigration{pending}, lines: []string{"y", "y"}},
+	} {
+		runner := &testUnitRunner{}
+		target := &testStoreUrDaemonTarget{testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner, designations: 1}, stores: []string{networkId}}
+		migrations := &testUrMigrations{
+			lists: [][]*sidecar.DaemonStorageMigration{c.listed},
+			acts:  []*sidecar.DaemonStorageMigrateReply{{Migration: done}},
+			// the move's end retires the store designation, as the store's move does
+			afterAct: func(call *testUrStorageCall) {
+				target.stores, target.designations = nil, 0
+			},
+		}
+		daemon := startTestStoreUrDaemon(t, target, migrations)
+		cli, tty, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
+		installed := len(runner.ran())
+		stderr := &strings.Builder{}
+		cli.stderr = stderr
+		code := cli.main(context.Background(), []string{"ur", "--instance", "work", "uninstall-daemon"})
+		after := runner.ran()[installed:]
+		_, statErr := os.Stat(unitPath)
+		if c.refusal == "" {
+			if code != urExitOk || !errors.Is(statErr, os.ErrNotExist) || len(migrations.actsTaken()) != 1 {
+				t.Errorf("%s: exit %d, %s, the unit %v, %d acts", c.name, code, stderr.String(), statErr, len(migrations.actsTaken()))
+			}
+			if !strings.Contains(tty.written.String(), "move it now with ur storage migrate's wizard?") {
+				t.Errorf("%s: asked %q", c.name, tty.written.String())
+			}
+			continue
+		}
+		if code == urExitOk || !strings.Contains(stderr.String(), c.refusal) || statErr != nil {
+			t.Errorf("%s: exit %d, %q, the unit %v", c.name, code, stderr.String(), statErr)
+		}
+		if len(after) != 0 {
+			t.Errorf("%s: ran %v", c.name, after)
+		}
+		if acts := migrations.actsTaken(); len(acts) != 0 {
+			t.Errorf("%s: %d acts", c.name, len(acts))
+		}
+	}
+}
+
+// --purge on a device holding its island names the store and its size and offers the export; a no to the loss, or to
+// the purge itself, deletes nothing, signs nothing out and leaves the unit; a store whose state cannot be read stops
+// the purge before any question; a yes to both signs out, removes the unit and deletes the state.
+func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
+	networkId := sidecar.NewId()
+	holderId := sidecar.NewId()
+	island := &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
+		Mode: "island", Holder: "desk", HolderId: &holderId, HolderThis: true, StoreBytes: 3 << 20,
+	}}
+	for _, c := range []struct {
+		name   string
+		status *sidecar.DaemonStorageReply
+		lines  []string
+		purged bool
+		failed bool
+		warned bool
+	}{
+		{name: "a no to the loss", status: island, lines: []string{"n"}, warned: true},
+		{name: "a no to the purge", status: island, lines: []string{"y", "n"}, warned: true},
+		{name: "unreadable", status: &sidecar.DaemonStorageReply{Refusal: &sidecar.DaemonStorageRefusal{Code: sidecar.StorageRefusalRefused}}, failed: true},
+		{name: "a yes to both", status: island, lines: []string{"y", "y"}, purged: true, warned: true},
+		{name: "another device holds it", status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "network", HolderId: &holderId}},
+			lines: []string{"y"}, purged: true},
+	} {
+		runner := &testUnitRunner{}
+		target := &testStoreUrDaemonTarget{
+			testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
+			networks:                  []urNetworkStatus{{NetworkId: networkId, State: "running"}},
+		}
+		migrations := &testUrMigrations{status: c.status}
+		daemon := startTestStoreUrDaemon(t, target, migrations)
+		cli, tty, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
+		state := filepath.Join(t.TempDir(), "state")
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		kept := filepath.Join(state, "store-object")
+		if err := os.WriteFile(kept, []byte("synthetic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		stdout, stderr := &strings.Builder{}, &strings.Builder{}
+		cli.stdout, cli.stderr = stdout, stderr
+		code := cli.main(context.Background(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		_, unitErr := os.Stat(unitPath)
+		_, stateErr := os.Stat(kept)
+		target.stateLock.Lock()
+		logouts := target.logouts
+		target.stateLock.Unlock()
+		if c.purged {
+			if code != urExitOk || logouts != 1 || !errors.Is(stateErr, os.ErrNotExist) || !errors.Is(unitErr, os.ErrNotExist) {
+				t.Errorf("%s: exit %d %s, %d logouts, state %v, unit %v", c.name, code, stderr.String(), logouts, stateErr, unitErr)
+			}
+		} else {
+			if (code == urExitOk) == c.failed || logouts != 0 || stateErr != nil || unitErr != nil {
+				t.Errorf("%s: exit %d %s, %d logouts, state %v, unit %v", c.name, code, stderr.String(), logouts, stateErr, unitErr)
+			}
+			if !c.failed && !strings.Contains(stdout.String(), "nothing changed") {
+				t.Errorf("%s: stdout %q", c.name, stdout.String())
+			}
+		}
+		if c.failed && (tty.written.Len() != 0 || !strings.Contains(stderr.String(), "never deleted unseen")) {
+			t.Errorf("%s: asked %q, %q", c.name, tty.written.String(), stderr.String())
+		}
+		warned := strings.Contains(stdout.String(), "this device holds its island, 3 MiB, with no other copy") &&
+			strings.Contains(stdout.String(), "ur storage export <dir> --network="+networkId.String()) &&
+			strings.Contains(tty.written.String(), "Delete the 1 store(s) this device holds, 3 MiB of the network's data, for good?")
+		if warned != c.warned {
+			t.Errorf("%s: warned %v: stdout %q, tty %q", c.name, warned, stdout.String(), tty.written.String())
+		}
+	}
+}
