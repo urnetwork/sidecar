@@ -67,9 +67,10 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 	}
 	accepted[0] = "other"
 	selection.Entry.Remote.InputNanoUsdPerMillion++
-	entries, err := agent.systemEntries(ctx, host.clock.Now(), leaf, false, patch.sections, patch.tools)
-	if err != nil || len(entries) != 2 {
-		t.Fatalf("got %d system items, error %v", len(entries), err)
+	// the split composition's systemEntries planner is not on this line; the loop's own patch builder is
+	entries := harnessPiSystemEntries(leaf, patch.sections, harnessPiToolRuns(patch.tools, settings.SystemToolByteCount), host.clock.Now())
+	if len(entries) != 2 {
+		t.Fatalf("got %d system items", len(entries))
 	}
 	// Plant only the detached candidate. Rebinding must not adopt it or alter the last-call cache.
 	for _, entry := range entries {

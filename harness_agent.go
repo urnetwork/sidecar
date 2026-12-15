@@ -140,6 +140,8 @@ type harnessAgent struct {
 	saltLine string
 	// the sections the run's mode changes gave, which a branch from before the newest carries
 	modePatchSections []*HarnessPiSection
+	// the tools tools_load declared and accepted (harness_tools_load.go)
+	toolsLoad harnessToolsLoadState
 	// a SetModel waiting for the next call, and who asked
 	pendingModel     string
 	pendingChangedBy string

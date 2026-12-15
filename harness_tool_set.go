@@ -77,12 +77,14 @@ type harnessToolSet struct {
 	small bool
 }
 
-// Which tools a selection requires. An empty ceiling allows all tools in the profile.
+// Which tools a selection requires. An empty ceiling allows all tools in the profile. A selection that is not lean
+// leaves out the tools only a lean agent declares.
 type harnessToolSelection struct {
 	ceiling           []string
 	requireRegistered bool
 	requireAvailable  bool
 	deferDeclarations bool
+	lean              bool
 }
 
 // Builds a fresh ordered set from the current registry, with the live cost for guided selection.
@@ -105,6 +107,10 @@ func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry
 			if selection.requireRegistered {
 				return nil, 0, fmt.Errorf("%w: %s is not served in %s", ErrHarnessToolOutsideProfile, name, profile)
 			}
+			continue
+		}
+		if spec.LeanOnly && !selection.lean {
+			// guided never declares a lean-only tool, even one its ceiling names: the ceiling serves both modes
 			continue
 		}
 		if available, conditional := tool.(HarnessToolAvailable); conditional && !available.Available(ctx) {
@@ -282,7 +288,7 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 // The first capture from live tools is provisional. The turn loop owns proving, journaling and activating it.
 func (self *harnessToolSet) prepareLoad(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
 	ceiling, requested []string, skillText string, budget int64) (*harnessToolSet, error) {
-	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true}
+	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, lean: true}
 	names := slices.Concat(self.names, requested)
 	set, _, err := selectHarnessTools(ctx, settings, registry, profile, names, skillText, selection)
 	if err != nil {

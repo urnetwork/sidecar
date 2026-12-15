@@ -517,6 +517,10 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		}
 		return nil, nil, err
 	}
+	// the tools tools_load declared and accepted, rechecked and declared for this turn (harness_tools_load_run.go)
+	if err := self.admitToolsLoad(ctx, resolution); err != nil {
+		return nil, nil, err
+	}
 	systemNodeId, leafNodeId := func() (string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -549,6 +553,9 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		request.RunId = &runId
 		request.AgentId = &agentId
 		request.Budget = budget
+	}
+	if err := self.checkLoadedToolsRendered(request); err != nil {
+		return nil, nil, err
 	}
 	if refused := self.checkRenderedToolBudget(resolution, request); refused != nil {
 		return nil, refused, nil

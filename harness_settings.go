@@ -62,6 +62,12 @@ type HarnessSettings struct {
 	// follow it, each adding the next declarations within this; a declaration past it goes alone. Non-positive puts
 	// every declaration in one message.
 	SystemToolByteCount int
+	// The most names one tools_load call names (HARNESS-MODES's runtime contracts): 64. A call naming more is refused
+	// whole, loading none. Non-positive refuses every call.
+	ToolsLoadNameCount int
+	// The most bytes one name in a tools_load call takes: 128. A call with a longer name is refused whole.
+	// Non-positive refuses every call.
+	ToolsLoadNameByteCount int
 	// Bytes counted as one token where the Harness estimates a text's tokens itself (a schema, the skill, a message
 	// before a provider has counted it): 4, Pi's chars/4 estimate. Below 1 counts each byte a token.
 	TokenEstimateByteCount int
@@ -189,6 +195,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan,
 		},
 		SystemToolByteCount:    8 * 1024,
+		ToolsLoadNameCount:     64,
+		ToolsLoadNameByteCount: 128,
 		TokenEstimateByteCount: 4,
 		ToolCallSlowAfter:      10 * time.Second,
 		Work:                   DefaultAgentWorkSettings(),
