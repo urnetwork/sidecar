@@ -490,8 +490,11 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	}
 	// lean: the small set, then bash, context_edit and tools_load, each where the local profile serves it (§7.4)
 	leanTools := served(append(slices.Clone(sidecar.DefaultHarnessSettings().SmallToolNames), "bash", "context_edit", "tools_load"))
-	// guided: the profile's whole set, which the window's tool budget holds
-	guidedTools := served(registry.Names(sidecar.HarnessProfileLocal))
+	// guided: the profile's whole set but the tools only a lean agent declares, which the window's tool budget holds
+	guidedTools := slices.DeleteFunc(served(registry.Names(sidecar.HarnessProfileLocal)), func(name string) bool {
+		_, spec, _ := registry.Tool(name, sidecar.HarnessProfileLocal)
+		return spec.LeanOnly
+	})
 	if !slices.Contains(leanTools, "ls") || !slices.Contains(leanTools, sidecar.AgentToolWorkPlan) || len(guidedTools) <= len(leanTools) {
 		t.Fatalf("the sets to expect: lean %v, guided %v", leanTools, guidedTools)
 	}
