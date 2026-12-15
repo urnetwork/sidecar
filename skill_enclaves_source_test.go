@@ -1,12 +1,90 @@
 //go:build !ios_extension && !sidecar_http
 
+// The enclaves' area skill (DESIGN-COMPUTE §20.9's sidecar-enclaves row, §11, owner decision 817): selected only where
+// the settings carry it and a tier allows it, listed in the core's inventory only then, its rendering its SKILL.md and
+// golden for every profile, and its words §11's rules, naming no enclave control the release does not register.
+
 package sidecar
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+// The line the core's inventory carries for the area.
+const testSkillEnclavesInventoryLine = "- Read `sidecar-enclaves` for enclave data, egress, and local Harness controls.\n"
+
+// The release carries the area only where the settings name it, and a network's tiers can withhold it.
+func TestSkillEnclavesSelection(t *testing.T) {
+	legacy := DefaultSidecarSettings()
+	legacy.Skill.Installed, legacy.Skill.Tiers = nil, nil
+	selected := DefaultSidecarSettings()
+	selected.Skill.Installed = append(selected.Skill.Installed, SkillEnclavesName)
+	selected.Skill.NetworkTiers = []string{"team"}
+	selected.Skill.Tiers[SkillEnclavesName] = []string{"team"}
+	everyTier := DefaultSidecarSettings()
+	everyTier.Skill.Installed = append(everyTier.Skill.Installed, SkillEnclavesName)
+	withheld := DefaultSidecarSettings()
+	withheld.Skill.Installed = append(withheld.Skill.Installed, SkillEnclavesName)
+	withheld.Skill.NetworkTiers = []string{"free"}
+	withheld.Skill.Tiers[SkillEnclavesName] = []string{"team"}
+	unknownTiers := DefaultSidecarSettings()
+	unknownTiers.Skill.Installed = append(unknownTiers.Skill.Installed, SkillEnclavesName)
+	unknownTiers.Skill.Tiers[SkillEnclavesName] = []string{"team"}
+	noRow := DefaultSidecarSettings()
+	noRow.Skill.Installed = append(noRow.Skill.Installed, SkillEnclavesName)
+	delete(noRow.Skill.Tiers, SkillEnclavesName)
+
+	for _, test := range []struct {
+		name     string
+		settings *SidecarSettings
+		selected bool
+	}{
+		{name: "no settings"},
+		{name: "default settings", settings: DefaultSidecarSettings()},
+		{name: "settings predating the set", settings: legacy},
+		{name: "explicit selection", settings: selected, selected: true},
+		{name: "explicit selection with no known tier", settings: everyTier, selected: true},
+		{name: "a tier that withholds it", settings: withheld},
+		{name: "no known tier and a tier rule", settings: unknownTiers},
+		{name: "no tier row", settings: noRow},
+	} {
+		set := SkillSet(test.settings)
+		if got := slices.Contains(testSkillNames(set), SkillEnclavesName); got != test.selected {
+			t.Errorf("%s: selected %t, want %t", test.name, got, test.selected)
+		}
+		for _, profile := range SkillProfiles() {
+			core, err := SkillTextForSet(profile, set)
+			if err != nil {
+				t.Fatalf("%s: rendering the core for %s: %v", test.name, profile, err)
+			}
+			if got := strings.Contains(core, testSkillEnclavesInventoryLine); got != test.selected {
+				t.Errorf("%s: the %s core lists the area %t, want %t", test.name, profile, got, test.selected)
+			}
+		}
+	}
+}
+
+// What a reader of the set gets for the area is its golden's bytes in every profile: the area has no profile sections.
+func TestSkillEnclavesRenderingIsItsGolden(t *testing.T) {
+	set := SkillSet(testAllEmbeddedSkillSettings())
+	index := slices.IndexFunc(set, func(skill *SidecarSkill) bool { return skill.Name == SkillEnclavesName })
+	if index < 0 {
+		t.Fatal("the area is not in the set of every embedded skill")
+	}
+	golden, err := testSkillGoldenFiles.ReadFile("testdata/skill/" + SkillEnclavesName + ".md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range SkillProfiles() {
+		text, err := set[index].Text(profile, set)
+		if err != nil || text != string(golden) {
+			t.Errorf("the %s rendering differs from its golden (%v)", profile, err)
+		}
+	}
+}
 
 func TestEnclaveSkillSource(t *testing.T) {
 	source, err := testSkillSourceFiles.ReadFile("skill/sidecar-enclaves/SKILL.md")

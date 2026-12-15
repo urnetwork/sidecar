@@ -18,6 +18,12 @@ var skillConnectionsText string
 // The connected services' area (DESIGN-COMPUTE §25): its directory and the exact name a reader takes.
 const SkillConnectionsName = "sidecar-connections"
 
+//go:embed skill/sidecar-enclaves/SKILL.md
+var skillEnclavesText string
+
+// The enclaves' area (DESIGN-COMPUTE §11, owner decision 817): its directory and the exact name a reader takes.
+const SkillEnclavesName = "sidecar-enclaves"
+
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
@@ -42,6 +48,7 @@ var sidecarSkills = []SidecarSkill{
 			return settings != nil && settings.Support != nil && settings.Support.ServiceEnabled
 		},
 	},
+	{Name: SkillEnclavesName, WhenToRead: "for enclave data, egress, and local Harness controls", source: skillEnclavesText},
 }
 
 // Selects release skills according to the device's network tiers and feature switches.
