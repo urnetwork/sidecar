@@ -93,6 +93,7 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			}
 			status.Project = relative
 		}
+		record := readHarnessSkillStatusRecord(stateDirectory, seal, ingest.HarnessConfigByteCount)
 		directories := harnessSkillDirectories(adapter, home, seal.ProjectDirectory)
 		for _, directory := range directories {
 			row := status
@@ -107,7 +108,7 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			if status.Project == "" {
 				knownHome[directory] = true
 			}
-			result = append(result, inspectHarnessSkillDirectory(root, home, directory, row, seal, ingest.HarnessConfigByteCount))
+			result = append(result, inspectHarnessSkillDirectory(root, home, directory, row, seal, record, ingest.HarnessConfigByteCount))
 		}
 	}
 
@@ -138,12 +139,41 @@ func InspectHarnessSkills(ctx context.Context, home string, executable string, s
 			}
 			status.Copy = copyDirectory
 		}
-		status = inspectHarnessSkillDirectory(root, home, directory, status, nil, ingest.HarnessConfigByteCount)
+		status = inspectHarnessSkillDirectory(root, home, directory, status, nil, nil, ingest.HarnessConfigByteCount)
 		if len(status.Installed)+len(status.Different) != 0 {
 			result = append(result, status)
 		}
 	}
 	return result
+}
+
+// The plain skill record ur install wrote beside seal (harness_install_skill.go), read as the seals are, through the
+// state directory without following a link and bounded: nil where there is none or it is not exactly the writer's, and
+// the row then reads as an install of the former sidecar and support layout.
+func readHarnessSkillStatusRecord(stateDirectory string, seal *HarnessSeal, maxByteCount int64) *harnessSkillRecord {
+	if !filepath.IsAbs(stateDirectory) {
+		return nil
+	}
+	stateDirectory = filepath.Clean(stateDirectory)
+	stateRoot, err := openHarnessSkillStatusRoot(stateDirectory)
+	if err != nil {
+		return nil
+	}
+	defer stateRoot.Close()
+	path := harnessSkillRecordPath(seal, stateDirectory)
+	relative, err := filepath.Rel(stateDirectory, path)
+	if err != nil || !filepath.IsLocal(relative) {
+		return nil
+	}
+	content, readable := harnessSkillStatusRead(stateRoot, relative, maxByteCount)
+	if !readable {
+		return nil
+	}
+	record, err := parseHarnessSkillRecord(content, seal, path)
+	if err != nil {
+		return nil
+	}
+	return record
 }
 
 // Only canonical names can supply scope metadata for skill status. The old warning reader accepts other names.
@@ -206,10 +236,19 @@ func readHarnessSkillStatusSeals(ctx context.Context, stateDirectory string, max
 	return seals
 }
 
-func inspectHarnessSkillDirectory(root *os.Root, home string, directory string, status HarnessSkillStatus, seal *HarnessSeal, maxByteCount int64) HarnessSkillStatus {
+func inspectHarnessSkillDirectory(root *os.Root, home string, directory string, status HarnessSkillStatus, seal *HarnessSeal, record *harnessSkillRecord, maxByteCount int64) HarnessSkillStatus {
 	template := &harnessTemplate{supportSkill: true}
 	if seal != nil {
 		template.skillEnclave = seal.SkillEnclave
+	}
+	if record != nil {
+		// an install of the release's set (HarnessInstallArgs.SetSkills): the skills its record names, each rendered
+		// as that set renders it, the core listing the others
+		names := []string{}
+		for _, entry := range record.Skills {
+			names = append(names, entry.Name)
+		}
+		template = &harnessTemplate{skills: append([]*sidecar.SidecarSkill{}, sidecar.SkillsNamed(names)...), skillEnclave: record.Enclave}
 	}
 	legacy := harnessSkillStatusLegacyHashes(seal)
 	for _, file := range harnessSkillFiles(directory, status.Project, template) {
@@ -248,7 +287,7 @@ func inspectHarnessSkillDirectory(root *os.Root, home string, directory string, 
 			status.Installed = append(status.Installed, skill.skill)
 		case readable:
 			status.Different = append(status.Different, skill.skill)
-		case seal != nil && (skill.skill == sidecar.SkillName || seal.SupportSkill):
+		case seal != nil && (record != nil || skill.skill == sidecar.SkillName || seal.SupportSkill):
 			status.Missing = append(status.Missing, skill.skill)
 		}
 	}
