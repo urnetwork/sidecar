@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -237,7 +236,7 @@ func joinUrEnclaveNetwork(ctx context.Context, running *sidecar.Sidecar, followe
 	admission, ok := sidecar.ConfigRowEnclaveAdmission(row)
 	wantAgents := joined.Bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
 	if !ok || admission.Agents != wantAgents || admission.EnclaveTagId != sidecar.EnclaveIdTagAtom(enclaveId) ||
-		!bytes.Equal(row.GetIdentityPublicKey(), identity.IdentityPublicKey) ||
+		!state.IdentityKeyMatches(joined.SidecarId, identity.IdentityPublicKey) ||
 		row.GetRevokedAt() != 0 || row.GetEphemeral() ||
 		row.GetNotAfter() <= clock.Now().UnixMilli() ||
 		state.Parked(joined.SidecarId) || state.Suspended(joined.SidecarId) {

@@ -450,6 +450,11 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 			t.Fatal(err)
 		}
 		peer, ok := sponsor.subprotocol.PeerIdentity(Id(enclave.clientId))
+		// the keys bind the identity key by its hash, bridge.SigningKeyHash, as the admission row holds it
+		var peerKeySha256 [bridge.SigningKeyHashSize]byte
+		if ok {
+			peerKeySha256 = bridge.SigningKeyHash(peer.IdentityPublicKey)
+		}
 		switch {
 		case !bytes.Equal(result.GetBootstrap(), bootstrapBytes):
 			t.Fatal("the answer carries another B")
@@ -457,7 +462,7 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 			t.Fatal("the answer binds other keys than step 5's")
 		case !bytes.Equal(result.GetAnswer().GetEvidence(), append([]byte("synthetic-quote:"), reportData[:]...)):
 			t.Fatal("the quote is not over this nonce, B and the keys")
-		case !ok || peer.SidecarId != attested.SidecarId || !bytes.Equal(peer.IdentityPublicKey, keys.GetIdentityPublicKey()):
+		case !ok || peer.SidecarId != attested.SidecarId || !bytes.Equal(peerKeySha256[:], keys.GetIdentityPublicKey()):
 			t.Fatal("the answer binds another identity than the peer the RPC verified")
 		}
 	}
