@@ -145,7 +145,7 @@ func TestSafetyExportsNeverThePersons(t *testing.T) {
 		kind   RecordKind
 		fields map[string]any
 		note   bool
-	}{{RecordKindApprovalDecision, automatic, true}, {RecordKindAutoVerdict, verdict, false}} {
+	}{{kind: RecordKindApprovalDecision, fields: automatic, note: true}, {kind: RecordKindAutoVerdict, fields: verdict, note: false}} {
 		event := recordExportOcsf(auth, entryOf(current.kind), current.fields)
 		actor := event["actor"].(map[string]any)
 		unmapped := event["unmapped"].(map[string]any)
