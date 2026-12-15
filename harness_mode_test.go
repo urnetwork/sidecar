@@ -79,6 +79,18 @@ func (self *harnessModeTestJournal) Journal(ctx context.Context, node *HarnessJo
 	return self.HarnessContextJournal.Journal(ctx, node)
 }
 
+// Checks a system item as the session journal under it does, so the Harness's check before it writes a system message
+// reaches the session record's real item format here too.
+func (self *harnessModeTestJournal) checkSystemItem(entry *HarnessPiEntry, continued bool) error {
+	checker, ok := self.HarnessContextJournal.(interface {
+		checkSystemItem(entry *HarnessPiEntry, continued bool) error
+	})
+	if !ok {
+		return nil
+	}
+	return checker.checkSystemItem(entry, continued)
+}
+
 // The entries of runId's nodes of entryType, in journal order.
 func (self *harnessModeTestJournal) entries(runId Id, entryType HarnessPiEntryType) []*HarnessPiEntry {
 	self.stateLock.Lock()
@@ -1045,5 +1057,78 @@ func TestHarnessModeSplitsDeclarationsPastOneSystemMessage(t *testing.T) {
 		if system != before.saltLine+"\n"+harnessModeTestSkillText || !slices.Equal(tools, want) {
 			t.Fatalf("the reopened call renders %v:\n%s", tools, system)
 		}
+	}
+}
+
+// A mode change whose added declaration does not fit the session record's item even on its own is refused before any
+// of it is written, as a start refuses one (TestHarnessUnrecordableToolDoesNotWritePartialSystem): the person's change
+// answers model_refused, the run journals no transition, model_change or system message, keeps its model and mode, and
+// its next call runs as before.
+func TestHarnessModeChangeRefusesAnUnrecordableDeclarationWhole(t *testing.T) {
+	const hugeTool = "huge"
+	// about 25 KiB of short schema members in one declaration, past the session item's cap with nothing to cut apart
+	world := newHarnessModeTestWorldWith(t, nil, map[string]*HarnessToolSpec{hugeTool: harnessModeTestWideTool(hugeTool, 1000)})
+	settings := world.harness.settings
+	// a guided budget of the whole window, so only the session record can refuse the guided set
+	world.check.settings.ToolBudgetWindowDivisor = 1
+	selection := testInferHarnessModeResolution(t, world.check, harnessModeTestGuidedModel)
+	guidedSet, err := newHarnessModeToolSet(settings, world.harness.tools, HarnessModeGuided, HarnessProfileLocal, nil,
+		harnessModeTestSkillText, selection.Entry.ToolBudget)
+	if err != nil || !slices.Contains(guidedSet.names, hugeTool) {
+		t.Fatalf("the fixture's guided set must fit the model's budget with the wide tool: %v", err)
+	}
+	tool, err := world.tools[hugeTool].New(world.harness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	huge := &HarnessPiTool{Name: hugeTool, Description: tool.Description(), Parameters: tool.Schema()}
+	if encoded, err := json.Marshal(huge); err != nil || len(encoded) <= DefaultSessionSettings().Body.SessionItemByteCount {
+		t.Fatalf("the fixture's declaration must pass the session item's cap on its own: %d bytes, %v", len(encoded), err)
+	}
+
+	lean := world.agent(t, harnessModeTestLeanModel)
+	leanTools := []string{"read", "ls", "grep", AgentToolWorkPlan}
+	started := world.systems(lean)
+	if len(started) != 1 || !slices.Equal(harnessModeTestDeclared(t, settings, started), leanTools) {
+		t.Fatalf("the lean start's %d system messages", len(started))
+	}
+	journaled := func() int {
+		world.journal.stateLock.Lock()
+		defer world.journal.stateLock.Unlock()
+		return len(world.journal.nodes)
+	}
+	before := journaled()
+	systemNodeId, leafNodeId := lean.systemNodeId, lean.leafNodeId
+
+	if err := lean.SetModel(harnessModeTestGuidedModel); err != nil {
+		t.Fatal(err)
+	}
+	err = lean.applyPendingModel(t.Context())
+	if InferErrorCodeOf(err) != InferErrorModelRefused {
+		t.Fatalf("a mode change with an unrecordable declaration: %v", err)
+	}
+	if after := journaled(); after != before {
+		t.Fatalf("the refused mode change journaled %d nodes", after-before)
+	}
+	for _, entry := range world.journal.entries(lean.run.Id(), HarnessPiEntryCustom) {
+		if _, transition := harnessModeTransitionTail(entry); transition {
+			t.Fatal("the refused mode change left a transition behind")
+		}
+	}
+	if changes := world.journal.entries(lean.run.Id(), HarnessPiEntryModelChange); len(changes) != 1 {
+		t.Fatalf("%d model changes after the refused one", len(changes))
+	}
+	if lean.contextMode() != HarnessModeLean || lean.currentModel() != harnessModeTestLeanModel ||
+		lean.systemNodeId != systemNodeId || lean.leafNodeId != leafNodeId || slices.Contains(lean.toolSet.names, hugeTool) {
+		t.Fatalf("the refused mode change moved the run: %s on %s", lean.contextMode(), lean.currentModel())
+	}
+
+	world.prompt(t, lean, "Name a color.")
+	calls := world.check.direct.called()
+	if len(calls) != 1 {
+		t.Fatalf("the lean run reached %d calls after the refused change", len(calls))
+	}
+	if _, tools := harnessModeTestRequest(t, calls[0].Request); !slices.Equal(tools, leanTools) {
+		t.Fatalf("the lean call after the refused change declares %v", tools)
 	}
 }

@@ -400,6 +400,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	slices.Reverse(path)
 	path = harnessCompleteModePath(path)
+	path = harnessCompleteToolsLoadPath(path)
 	if 0 < len(path) {
 		leafKey = path[len(path)-1].Entry.Id()
 	} else {
@@ -450,6 +451,10 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		// a run that changed mode keeps declaring every tool it declared
 		toolSet = toolSet.union(harnessDeclaredToolSet(self.tools, profile, path))
 	}
+	// the tools tools_load declared, rebuilt from the registry under the ceiling, never taken from the record's names
+	toolsLoad := harnessReopenedToolsLoad(path)
+	toolsLoadAt := harnessToolsLoadPatchAt(path)
+	toolSet = self.reopenedToolsLoad(ctx, profile, toolCeiling, toolSet, toolsLoad)
 	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId})
 	if err != nil {
@@ -506,6 +511,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		meter:        harnessRestoreMeter(nodes),
 
 		modePatchSections: modeSections,
+		toolsLoad:         toolsLoad,
 	}
 	if trustedSalt {
 		agent.saltLine, _ = InferCacheSaltCut(recordedSkill)
@@ -533,7 +539,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			}
 			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{
 				entry: node.Entry, tokens: agent.entryTokens(node.Entry), needsCacheSaltPatch: !saltSeen,
-				needsModePatch: i < modePatchAt,
+				needsModePatch: i < modePatchAt, needsToolsLoadPatch: i < toolsLoadAt,
 			})
 		}
 	}
