@@ -1198,6 +1198,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-41 | Works with, in three groups: models, enclaves, private decentralized infrastructure | [SITE-7](#site-7) |
 | UI-42 | A sixth point on the CLI page: a full audit trail | [SITE-7](#site-7) |
 | UI-43 | Minimal messages and pages: ur.io's landing hero keeps only "The Privacy Network" and "Get connected", and the audit note moves to the install page | [SITE-1](#site-1) |
+| UI-44 | The CLI page says "Zero waits" | [SITE-7](#site-7) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -5814,16 +5815,16 @@ store, from M13a, while it is online.
 
 ##### SITE-7. The CLI page says what you get, and only what's measured
 
-*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42*
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44*
 
 A developer opens ur.io/cli and reads how sidecar gets more from their API, with no figure the bench hasn't measured,
 then follows a box to the docs.
 
 **Who:** a visitor's browser, ur.io from the stack, the bench's published figures (none, then one).
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the six points under it, "Instant
-   results" and "Full audit trail" among them; the two that carry figures read without them, since the bench hasn't
-   published any.
+1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the seven points under it, "Instant
+   results", "Full audit trail" and "Zero waits" among them; the two that carry figures read without them, since the
+   bench hasn't published any.
 2. The bench publishes its figure for pairing a mentor: the page shows it, rounded, with its footnote. The visitor
    follows the Amplifiers box and the Console box to their docs pages.
 
