@@ -1,0 +1,173 @@
+package main
+
+// `ur indexer add --store` (STORAGE-814 T44; owner decision 816; D-TEAM-35): an Owner's daemon on Community designates
+// itself the network's store indexer on its host, which `ur indexer ls` marks and a later re-designation without --store
+// keeps, as a store designation again keeps the services the standing one runs; Pro, and --store at member scope, are
+// refused before anything is signed, and `ur indexer rm` refuses the store indexer's network designation, which goes
+// only with the store's move. Synthetic values only.
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/connect"
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/enginenet"
+)
+
+func TestIndexerStoreDesignatesThisHost(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	defer cancel()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	settings := enginenet.DefaultEnginesSettings()
+	settings.FollowBeforeExchange = true
+	engines := enginenet.NewEngines(t, net, settings)
+	instance, err := net.StartInstance("store indexer", &sidecartest.TestInstanceArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	networkId := sidecar.NewId()
+	engines.OpenNetwork(networkId)
+	engines.Api().SetPersonalOwner(networkId, sidecar.NewId())
+	running, err := instance.AddSidecarIn(networkId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follower := startUrConfigFollower(running, sidecar.NewNoopLogger())
+	if _, err := follower.WaitStanding(ctx); err != nil {
+		t.Fatal(err)
+	}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		budget, err := sidecar.NewSidecarRemoteBudget(sidecar.DefaultSidecarSettings().Search, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hosted := &urDaemonNetwork{daemon: daemon, searchBudget: budget}
+		if err := hosted.addSidecar(networkId, running); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range urIndexerDesignationMethods(nil) {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	runner := &testUnitRunner{}
+	unitCli := newUnitTestUrCli(t, daemon.socketPath, t.TempDir(), runner)
+	cli.unitEnv, cli.unitRunner = unitCli.unitEnv, unitCli.unitRunner
+	// each question asked, as the tty showed it
+	ttys := []*testTty{}
+	cli.openTty = func() (urTty, error) {
+		tty := &testTty{lines: []string{"yes"}}
+		ttys = append(ttys, tty)
+		return tty, nil
+	}
+	asked := func() []string {
+		questions := []string{}
+		for _, tty := range ttys {
+			tty.stateLock.Lock()
+			questions = append(questions, tty.written.String())
+			tty.stateLock.Unlock()
+		}
+		ttys = ttys[:0]
+		return questions
+	}
+	command := func(args ...string) (int, string) {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		code := cli.main(ctx, append([]string{"ur", "indexer"}, args...))
+		return code, stdout.String() + stderr.String()
+	}
+	client := running.ConfigFollower().Client()
+	catchUp := func() *sidecar.ConfigState {
+		t.Helper()
+		if err := client.CatchUp(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return client.State()
+	}
+	thisId := running.Identity().SidecarId
+
+	// Pro keeps the hosted store: refused before anything is signed
+	quota := net.Fakes().Quota
+	quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
+	if code, shown := command("add", "--store"); code == urExitOk || !strings.Contains(shown, "Pro and Team keep the hosted store") {
+		t.Fatalf("a pro network's store designation: %d %s", code, shown)
+	}
+	asked()
+	// --store is network scope's alone, refused before the question
+	if code, shown := command("add", "--store", "--scope=member"); code == urExitOk || !strings.Contains(shown, "network designation") {
+		t.Fatalf("a member-scope store designation: %d %s", code, shown)
+	}
+	if questions := asked(); len(questions) != 0 {
+		t.Fatalf("asked %v", questions)
+	}
+	if indexers := catchUp().Indexers(); len(indexers) != 0 {
+		t.Fatalf("a refused designation was signed: %v", indexers)
+	}
+
+	// The network turns Community. The store in use stays the hosted one the device used as Pro, until a move: a
+	// Community device's own island log is seeded by no track yet (sidecartest's storage_socket_world.go), so this test
+	// posts the designation where a downgraded network's device does
+	if _, inUse := running.StorageStoreRefs(); inUse.Mode != sidecar.StorageModeHosted {
+		t.Fatalf("the store in use %+v", inUse)
+	}
+	quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}})
+	code, shown := command("add", "--store")
+	if code != urExitOk || !strings.Contains(shown, "store indexer") {
+		t.Fatalf("the store designation: %d %s", code, shown)
+	}
+	if questions := asked(); len(questions) != 1 || !strings.Contains(questions[0], "store indexer") || !strings.Contains(questions[0], "keeping the services") {
+		t.Fatalf("asked %v", questions)
+	}
+	state := catchUp()
+	if indexer, ok := state.StoreIndexer(); !ok || indexer.SidecarId != thisId || len(indexer.SealedServices) != 0 {
+		t.Fatalf("the store indexer %+v, %v", indexer, ok)
+	}
+	if _, shown := command("ls"); !strings.Contains(shown, thisId.String()+"  network") || !strings.Contains(shown, "  store") {
+		t.Fatalf("ls: %s", shown)
+	}
+
+	// a re-designation for search keeps store: the store goes only with its move
+	if code, shown := command("add", "--services=search"); code != urExitOk {
+		t.Fatalf("a re-designation: %d %s", code, shown)
+	}
+	state = catchUp()
+	indexer, ok := state.StoreIndexer()
+	if !ok || indexer.SidecarId != thisId {
+		t.Fatalf("the re-designation dropped store: %+v, %v", indexer, ok)
+	}
+	repoId := sidecar.Id(state.Genesis().GetConfigRepoId())
+	opener := sidecar.ConfigIndexerServicesOpener(func(generation uint64) *sidecar.EvsRepoKey {
+		return running.GkmHeldKey(repoId, generation)
+	})
+	if services, opened := opener(indexer); !opened || !slices.Equal(services, []protocol.IndexerService{protocol.IndexerService_INDEXER_SERVICE_SEARCH}) {
+		t.Fatal("the store indexer's re-designation does not run search")
+	}
+	// and a store designation again keeps the services the standing one runs
+	if code, shown := command("add", "--store"); code != urExitOk {
+		t.Fatalf("a store designation again: %d %s", code, shown)
+	}
+	state = catchUp()
+	if indexer, ok := state.StoreIndexer(); !ok || indexer.SidecarId != thisId {
+		t.Fatalf("the store indexer %+v, %v", indexer, ok)
+	} else if services, opened := opener(indexer); !opened || !slices.Equal(services, []protocol.IndexerService{protocol.IndexerService_INDEXER_SERVICE_SEARCH}) {
+		t.Fatal("a store designation again dropped the services")
+	}
+
+	// rm refuses the store indexer's network designation
+	if code, shown := command("rm"); code == urExitOk || !strings.Contains(shown, "ur storage migrate") {
+		t.Fatalf("the store indexer's retire: %d %s", code, shown)
+	}
+	if _, ok := catchUp().StoreIndexer(); !ok {
+		t.Fatal("the store indexer was retired")
+	}
+}

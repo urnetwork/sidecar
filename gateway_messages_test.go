@@ -330,8 +330,8 @@ func TestNoEmptyThinkingBlock(t *testing.T) {
 
 // Each field Claude Code sends for a model id it does not know is accepted and ignored, never refused: adaptive and
 // enabled thinking, output_config, context_management, cache_control on the system text, a message and a tool,
-// defer_loading and strict on a tool, metadata, a member no API defines; and a system message mid-conversation goes to
-// the model as a system message where it stands.
+// defer_loading and strict on a tool, metadata, a member no API defines and a system message mid-conversation, which
+// reaches no model.
 func TestUnknownFieldsAccepted(t *testing.T) {
 	user := `[{"role":"user","content":"hi"}]`
 	tool := func(extra string) string {
@@ -372,8 +372,8 @@ func TestUnknownFieldsAccepted(t *testing.T) {
 			for _, message := range request.Messages {
 				roles = append(roles, message.Role)
 			}
-			if !slices.Equal(roles, []InferRole{InferRoleUser, InferRoleAssistant, InferRoleSystem, InferRoleUser}) || request.Messages[2].Text() != "a synthetic reminder" {
-				t.Errorf("the mid-conversation system message: %v", roles)
+			if !slices.Equal(roles, []InferRole{InferRoleUser, InferRoleAssistant, InferRoleUser}) || request.Messages[2].Text() != "second" {
+				t.Errorf("the mid-conversation system message reached the model: %v", roles)
 			}
 		}
 		if strings.Contains(each.body, `"tools"`) && (len(request.Tools) != 1 || request.Tools[0].Name != "Bash") {

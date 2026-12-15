@@ -111,6 +111,16 @@ func EvsVersioningFor(args *EvsVersioningArgs) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
+	if args.RepoKind == protocol.RepoKind_REPO_KIND_LISTENERS {
+		switch {
+		case !args.Format2Admitted:
+			return 0, fmt.Errorf("%w: the listeners repo requires versionless storage", ErrEvsFormatUnsupported)
+		case args.RefMode != protocol.EvsRefMode_EVS_REF_FILE || args.CreatesOnly || args.Locked ||
+			options.Reserved != EvsReservedNone || options.Versioning == EvsVersioningOn:
+			return 0, fmt.Errorf("%w: the listeners repo only takes versionless file writes", ErrEvsVersioningSetting)
+		}
+		return uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS), nil
+	}
 	kept := uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
 	// always 0
 	switch {

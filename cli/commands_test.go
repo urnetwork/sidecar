@@ -22,13 +22,39 @@ import (
 var urTestTimeout = sidecartest.Scaled(30 * time.Second)
 
 // A short directory for a socket, since a test's temp directory can pass sun_path's 104 bytes on macOS.
+// Sandboxed tests can supply a short private directory through SIDECAR_CLI_TEST_SHORT_DIR.
 func shortTestDirectory(t *testing.T) string {
 	t.Helper()
-	directory, err := os.MkdirTemp("/tmp", "ur-test-")
+	const directoryEnv = "SIDECAR_CLI_TEST_SHORT_DIR"
+	parent := "/tmp"
+	if override, set := os.LookupEnv(directoryEnv); set {
+		if !filepath.IsAbs(override) || filepath.Clean(override) != override {
+			t.Fatalf("%s must be a clean absolute path: %q", directoryEnv, override)
+		}
+		resolved, err := filepath.EvalSymlinks(override)
+		if err != nil {
+			t.Fatalf("%s: %v", directoryEnv, err)
+		}
+		if resolved != override {
+			t.Fatalf("%s must name its physical directory: %q", directoryEnv, override)
+		}
+		info, err := os.Lstat(override)
+		if err != nil {
+			t.Fatalf("%s: %v", directoryEnv, err)
+		}
+		if !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Fatalf("%s must be a 0700 directory: %q", directoryEnv, override)
+		}
+		parent = override
+	}
+	directory, err := os.MkdirTemp(parent, "ur-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(directory) })
+	if socketPath := filepath.Join(directory, "s"); 103 < len(socketPath) {
+		t.Fatalf("test socket path exceeds 103 bytes: %q", socketPath)
+	}
 	return directory
 }
 

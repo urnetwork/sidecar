@@ -2,9 +2,10 @@
 
 // The egress's parts on a Sidecar (fetch_egress_connect.go, fetch_egress_sidecar.go; DESIGN-COMPUTE §22.4, QD-1421):
 // an auto link's window of one takes no local route and no direct mode, mints only windows api marks as egress windows,
-// and a window's resolver has no host path whatever its caller asks; the Sidecar's network reads its bridge compile and
-// DNS zone, and refuses while either is missing; the Sidecar's ServiceEgressDialer, composed with no direct route,
-// refuses direct (oauth_egress_direct_internal_test.go holds the one connected services compose, QD-1466).
+// and a window's resolver has no host path whatever its caller asks, and its transports follow ServiceKeyExchange; the
+// Sidecar's network reads its bridge compile and DNS zone, and refuses while either is missing; the Sidecar's
+// ServiceEgressDialer, composed with no direct route, refuses direct (oauth_egress_direct_internal_test.go holds the one
+// connected services compose, QD-1466).
 
 package sidecar
 
@@ -53,7 +54,7 @@ func TestEgressConnectLinkTakesNoLocalRoute(t *testing.T) {
 			t.Errorf("window %v may hold more than one client: %+v", windowType, size)
 		}
 	}
-	generator := sidecarEgressGeneratorSettings(nil)
+	generator := sidecarEgressGeneratorSettings(nil, DefaultServiceKeyExchangeSettings())
 	if generator.ReuseFixedDestinationIdentities || generator.DiscoveryIdentityParkMaxCount != 0 {
 		t.Errorf("a generator that parks identities")
 	}
@@ -66,6 +67,23 @@ func TestEgressConnectLinkTakesNoLocalRoute(t *testing.T) {
 	pinned := NewId()
 	if specs := sidecarEgressProviderSpecs(&SidecarEgressLinkArgs{ClientId: &pinned}); len(specs) != 1 || specs[0].BestAvailable || specs[0].ClientId == nil || Id(*specs[0].ClientId) != pinned {
 		t.Errorf("a pinned link's specs: %+v", specs[0])
+	}
+}
+
+// A window's transports follow the Sidecar's ServiceKeyExchange as its strategy's dials do (service_tls_connect.go):
+// connect's own by default, with no generator, and connect's own held to §6.9's rule in post-quantum mode, each window
+// on the generator's shared budget.
+func TestEgressWindowTransportsFollowTheServiceKeyExchange(t *testing.T) {
+	if generator := sidecarEgressGeneratorSettings(nil, DefaultServiceKeyExchangeSettings()); generator.PlatformTransportSettingsGenerator != nil {
+		t.Error("by default a window's transports are not connect's own")
+	}
+	generator := sidecarEgressGeneratorSettings(nil, platformTlsTestServiceKeyExchange(ServicePlatformTransportsPostQuantum))
+	if generator.PlatformTransportSettingsGenerator == nil {
+		t.Fatal("in post-quantum mode a window's transports are connect's own")
+	}
+	transportSettings := generator.PlatformTransportSettingsGenerator()
+	if !platformTlsTestHeldToTheRule(transportSettings.QuicTlsConfig) || transportSettings.PlatformTransportBudget != nil {
+		t.Errorf("a window's transport settings: TLS %+v, budget %v", transportSettings.QuicTlsConfig, transportSettings.PlatformTransportBudget)
 	}
 }
 

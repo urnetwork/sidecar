@@ -762,7 +762,7 @@ func TestDryRunShellPathOnlyWhenNamed(t *testing.T) {
 	// a Bash call changing the file: a shell tool in the interval
 	env.write("committed.txt", "by the shell\n")
 	shell := env.claudePayload("PostToolUse", "Bash", "toolu_1", map[string]any{"command": "echo"})
-	if _, err := env.points.NoteEvent(ctx, env.network, env.networkId, env.runId, env.parse("claude-code", shell), shell); err != nil {
+	if _, err := env.points.NoteEvent(ctx, env.network, env.networkId, env.runId, env.parse("claude", shell), shell); err != nil {
 		t.Fatal(err)
 	}
 	plan, err := point.Plan(ctx, nil)

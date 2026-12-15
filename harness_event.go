@@ -177,10 +177,14 @@ type HarnessEvent struct {
 	Enclave string
 
 	fields harnessPiObject
+	// Execution evidence on the copy given to the Harness's synchronous observer.
+	localModelCall bool
 	// An original native assistant event carries this only as far as its synchronous recorder.
 	turnReceipt *harnessTurnReceipt
 	// An original or copied end must never fall back to the legacy recorder after it loses the receipt.
 	turnReceiptHandled bool
+	// An immutable local offer. Kept off the wire and bound to the sink's original envelope.
+	calendarOffer *calendarProposalOffer
 }
 
 // An event of type with no members yet.
@@ -230,6 +234,7 @@ func (self *HarnessEvent) SetFieldRaw(name string, raw json.RawMessage) error {
 func (self *HarnessEvent) Clone() *HarnessEvent {
 	clone := *self
 	clone.fields = self.fields.clone()
+	clone.localModelCall = false
 	if clone.Type == HarnessEventMessageEnd && clone.turnReceipt != nil {
 		clone.turnReceiptHandled = true
 	}
@@ -606,6 +611,9 @@ func (self *harnessEventStamper) stamp(agentId Id, event *HarnessEvent) error {
 	if event == nil || event.Type == "" {
 		return ErrHarnessEventInvalid
 	}
+	if event.calendarOffer != nil && (event.Type != harnessEventCalendarProposal || event.calendarOffer.seq != 0) {
+		return ErrHarnessEventInvalid
+	}
 	if !HarnessEventTypeRegistered(event.Type) {
 		return fmt.Errorf("%w: %s", ErrHarnessEventUnregistered, event.Type)
 	}
@@ -615,6 +623,9 @@ func (self *harnessEventStamper) stamp(agentId Id, event *HarnessEvent) error {
 	self.agentSeqs[agentId] = seq
 	event.Agent = agentId.String()
 	event.Seq = seq
+	if offer := event.calendarOffer; offer != nil {
+		offer.agent, offer.seq = event.Agent, seq
+	}
 	return nil
 }
 

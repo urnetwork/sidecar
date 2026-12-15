@@ -1093,7 +1093,7 @@ func TestRecordEvsStreamsSealedEntriesOpenFromTheirRowsUntilErased(t *testing.T)
 				if err := proto.Unmarshal(recordEvsWorldEntryBytes(t, streamEntry), entry); err != nil {
 					t.Fatal(err)
 				}
-				if err := bridge.VerifySigned(entry.GetHeader(), sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, signer.PublicKey()); err != nil {
+				if err := bridge.VerifySigned(entry.GetHeader(), sidecar.RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, signer.PublicKey()); err != nil {
 					t.Fatalf("the header at %s does not verify: %v", streamEntry.Path, err)
 				}
 				header, err := sidecar.ParseStoredRecordHeader(entry.GetHeader().GetBody())
