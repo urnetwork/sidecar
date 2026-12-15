@@ -86,9 +86,12 @@ type urBridgeGeneration struct {
 	credentials    connect.NetworkClientCredentials
 	byJwt          string
 	sourceClientId connect.Id
-	strategy       *connect.ClientStrategy
-	apiUrl         string
-	platformUrl    string
+	// the Sidecar's settings' strategy, under their ServiceKeyExchange (sidecar.ServicePlatformClientStrategySettings)
+	strategy    *connect.ClientStrategy
+	apiUrl      string
+	platformUrl string
+	// the switch the links' window transports take, as the strategy's dials do
+	serviceKeyExchange *sidecar.ServiceKeyExchangeSettings
 }
 
 // The CLI's device.BridgeHost (the file's comment). Safe for concurrent use.
@@ -205,11 +208,19 @@ func urBridgeLinkSettings(settings *device.BridgeSettings, shareAliases []netip.
 	return protocol.ProvideMode_FriendsAndFamily, multiClientSettings, nil
 }
 
-// connect's generator for one link: target alone, minted as children of the sidecar's client through the Sidecar's api
-// with no identity reuse (device.BridgeLinkApiMultiClientGeneratorSettings).
-func urBridgeApiGenerator(ctx context.Context, generation *urBridgeGeneration, target connect.Id) connect.MultiClientGenerator {
+// connect's generator settings for one link's windows (device.BridgeLinkApiMultiClientGeneratorSettings): minted
+// through the Sidecar's api, on window transports under the Sidecar's ServiceKeyExchange, as the strategy's dials are.
+func urBridgeApiGeneratorSettings(generation *urBridgeGeneration) *connect.ApiMultiClientGeneratorSettings {
 	settings := device.BridgeLinkApiMultiClientGeneratorSettings(nil)
 	settings.ClientCredentials = generation.credentials
+	settings.PlatformTransportSettingsGenerator = sidecar.ServicePlatformTransportSettingsGenerator(generation.serviceKeyExchange)
+	return settings
+}
+
+// connect's generator for one link: target alone, minted as children of the sidecar's client through the Sidecar's api
+// with no identity reuse (urBridgeApiGeneratorSettings).
+func urBridgeApiGenerator(ctx context.Context, generation *urBridgeGeneration, target connect.Id) connect.MultiClientGenerator {
+	settings := urBridgeApiGeneratorSettings(generation)
 	sourceClientId := generation.sourceClientId
 	return connect.NewApiMultiClientGenerator(
 		ctx,

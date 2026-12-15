@@ -132,8 +132,8 @@ func (self *InferDirectPath) authorize(ctx context.Context, call *InferCall, pla
 		if 0 < call.Request.MaxOutput && int64(call.Request.MaxOutput) < call.Entry.MaxOutput {
 			sent.MaxOutputTokens = inferDirectTokens(int64(call.Request.MaxOutput))
 		}
-		if call.Request.AgentId != nil {
-			sent.AgentId = call.Request.AgentId.Bytes()
+		if agentId := call.Request.agentForBilling(); agentId != nil {
+			sent.AgentId = agentId.Bytes()
 		}
 		return sent
 	}

@@ -736,8 +736,9 @@ func CheckApprovalDecisionSelection(decision *StoredApprovalDecision, action *St
 	return nil
 }
 
-// Whether the decision verifies under its signer's key: §6.9's Signed, purpose approval, SIGNED_APPROVAL_DECISION.
-// The caller resolves Signed.key_id to the key and checks it fits the channel (§16.6's spendable).
+// Checks the deciding device's signature on SIGNED_APPROVAL_DECISION under purpose approval (§6.9). The caller
+// resolves the identity key from Signed.signer_id and checks the channel. Presence also requires a separate check
+// of the countersignature with the registered key named by Signed.webauthn.key_id (D-MCP-43).
 func (self *StoredApprovalDecision) Verify(keyAlg bridge.SignedKeyAlg, publicKey []byte) error {
 	return bridge.VerifySigned(self.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, keyAlg, publicKey)
 }

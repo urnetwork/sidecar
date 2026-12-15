@@ -6,7 +6,7 @@ package sidecar
 
 import "time"
 
-const supportLogRegistryVersionCommon = 2
+const supportLogRegistryVersionCommon = 3
 
 // The registry's version, which every bundle's header names.
 const SupportLogRegistryVersion = supportLogRegistryVersionCommon +
@@ -46,7 +46,8 @@ const SupportLogRegistryVersion = supportLogRegistryVersionCommon +
 	supportLogRegistryVersionStorage +
 	supportLogRegistryVersionCloud +
 	supportLogRegistryVersionCompute +
-	supportLogRegistryVersionVpn
+	supportLogRegistryVersionVpn +
+	supportLogRegistryVersionPlans
 
 const (
 	supportLogFieldNumberCount   SupportLogFieldNumber = 1
@@ -179,6 +180,7 @@ var supportLogRegistry = composeSupportLogRegistry(&supportLogRegistryTable{
 		SupportLogComponentCloud:       "cloud",
 		SupportLogComponentCompute:     "compute",
 		SupportLogComponentVpn:         "vpn",
+		SupportLogComponentPlans:       "plans",
 	},
 },
 	supportLogRegistryPartCommon,
@@ -219,4 +221,5 @@ var supportLogRegistry = composeSupportLogRegistry(&supportLogRegistryTable{
 	supportLogRegistryPartCloud,
 	supportLogRegistryPartCompute,
 	supportLogRegistryPartVpn,
+	supportLogRegistryPartPlans,
 )

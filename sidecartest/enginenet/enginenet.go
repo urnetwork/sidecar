@@ -98,6 +98,8 @@ type Engines struct {
 	stateLock sync.Mutex
 	// every request the exchange asked the scope source, in order
 	scopeRequests []*sidecartest.FakeApiScopeRequest
+	// each statement a bootstrap signed, by the SHA-256 of its signer's id and its signed bytes (signOnce)
+	bootstrapSigned map[[sha256.Size]byte]*bridge.Signed
 }
 
 // evs and gkm on net's host behind the real gate, the Net's api serving their origins and minting their scopes.
@@ -177,6 +179,30 @@ func NewEngines(t testing.TB, net *sidecartest.Net, settings *EnginesSettings) *
 // The Net's api, whose log the gate reads and whose origins serve the engines.
 func (self *Engines) Api() *sidecartest.FakeApi {
 	return self.api
+}
+
+// DisconnectStorageServices makes the Net's EVS and GKM origins return HTTP 503 and checks both
+// through the in-process transport. RefHeads can still read the EVS store directly.
+func (self *Engines) DisconnectStorageServices(ctx context.Context) error {
+	unreachable := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	for _, audience := range []string{evsservice.EvsAudience, gkmservice.GkmAudience} {
+		self.api.ServeService(audience, unreachable)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, self.api.ServiceOrigin(audience), nil)
+		if err != nil {
+			return err
+		}
+		response, err := self.api.Transport().RoundTrip(request)
+		if err != nil {
+			return err
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusServiceUnavailable {
+			return fmt.Errorf("fixture %s remains reachable with HTTP %d", audience, response.StatusCode)
+		}
+	}
+	return nil
 }
 
 // The gate cache evs and gkm judge by.

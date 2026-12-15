@@ -190,6 +190,18 @@ func (self *fakeRedisTwinStore) StreamAddWithLock(key string, maxLength int64, f
 	return self.redis.streamAddWithLock(key, maxLength, fieldValues)
 }
 
+func (self *fakeRedisTwinStore) StreamGroupCreateFromStartWithLock(key string, group string) (bool, error) {
+	entry, err := self.redis.streamEntryWithLock(key, true)
+	if err != nil {
+		return false, err
+	}
+	if _, exists := entry.stream.groups[group]; exists {
+		return false, nil
+	}
+	entry.stream.groups[group] = &fakeRedisGroup{}
+	return true, nil
+}
+
 func (self *fakeRedisTwinStore) StreamLastWithLock(key string) (*sidecar.RedisStreamEntry, bool, error) {
 	entry, err := self.redis.streamEntryWithLock(key, false)
 	if err != nil || entry == nil || len(entry.stream.entries) == 0 {

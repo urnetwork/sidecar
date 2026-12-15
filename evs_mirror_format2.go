@@ -388,15 +388,17 @@ func (self *evsMirrorRun) deferMissing(refId Id, version uint64, segmentId []byt
 // At the walk's end: each segment evs did not serve judged by what the mirror holds (see the file header), the rest
 // named missing and their versions not whole. A head to walk on to instead, read again once a sync, when one judged
 // missing is named by kind 5 alone and evs's head moved past the walk's.
-func (self *evsMirrorRun) resolvePending(ctx context.Context, head *EvsVerifiedHead, walked []*EvsVerifiedStatement, wholes []bool) (*protocol.EvsHeadSummary, error) {
+func (self *evsMirrorRun) resolvePending(
+	ctx context.Context, head *EvsVerifiedHead, walked []*EvsVerifiedStatement, wholes []bool,
+) (*protocol.EvsHeadSummary, *evsHttpEndpoint, error) {
 	pending := self.pending[head.RefId]
 	delete(self.pending, head.RefId)
 	if len(pending) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	executed, err := self.executedDropLists(head.RefId)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	changes := self.changes[head.RefId]
 	unjudged := []*evsMirrorPending{}
@@ -411,7 +413,7 @@ func (self *evsMirrorRun) resolvePending(ctx context.Context, head *EvsVerifiedH
 		}
 	}
 	if len(unjudged) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rereads := slices.ContainsFunc(unjudged, func(item *evsMirrorPending) bool { return item.named.kind5Only })
 	if rereads && !self.reread[head.RefId] {
@@ -419,13 +421,13 @@ func (self *evsMirrorRun) resolvePending(ctx context.Context, head *EvsVerifiedH
 			self.reread = map[Id]bool{}
 		}
 		self.reread[head.RefId] = true
-		heads, err := self.mirror.listHeads(ctx)
+		heads, endpoint, err := self.mirror.listHeadsFrom(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, summary := range heads {
 			if bytes.Equal(summary.GetRefId(), head.RefId.Bytes()) && head.Version < summary.GetVersion() {
-				return summary, nil
+				return summary, endpoint, nil
 			}
 		}
 	}
@@ -437,7 +439,7 @@ func (self *evsMirrorRun) resolvePending(ctx context.Context, head *EvsVerifiedH
 			}
 		}
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // Whether a later version the walk holds the records of writes or removes each path naming the segment.

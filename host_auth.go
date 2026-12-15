@@ -28,6 +28,12 @@ type Principal = operator.Principal
 // Verifies tokens for one process.
 type Authenticator = operator.Authenticator
 
+// Puts wrap's answer for the host's authenticator in its place, so a component can watch the callers its engines
+// admit while every engine still authenticates through Authenticate.
+func (self *ServiceHost) wrapAuthenticator(wrap func(Authenticator) Authenticator) {
+	self.Authenticator = wrap(self.Authenticator)
+}
+
 // The one way an engine authenticates a token, so none acts on what Principal.Validate refuses
 // whatever a host's Authenticator answers, and none reads a Principal for an audience it does not
 // serve. A host that left Authenticator nil says nothing about the token, so that is an error other

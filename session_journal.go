@@ -9,7 +9,8 @@
 //	           continuation's root), its type, its item after §24.9's exceptions (session_exceptions.go), RFC 8785,
 //	           its parts (session_parts.go), item_sha256 and chain_sha256 (session_format.go), the run's marks at
 //	           capture, and the header's tainted bit the run's taint at capture; source observed, or hook for an item
-//	           the gateway takes from a harness's request, which is that harness's word
+//	           the gateway takes from a harness's request, which is that harness's word; on the run's first node
+//	           alone, a native root or a continuation's, the run's program (DESIGN-COMPUTE §29.5), never on a hook item
 //	dedup      the tree is the deduplication: a message is written once, and later calls name it by their input node
 //	           and its path; an item the run already holds is a same_as node, a header and no bytes; a part the run
 //	           already holds names its blobs again; bytes never cross runs, only a parent link does (Q-CTXH-5)
@@ -390,8 +391,32 @@ func (self *SessionJournal) Journal(ctx context.Context, run *SessionRun, nodes 
 	return journaled, proofErr
 }
 
-// One node: its parent, its exceptions and parts, its blobs, then its entry
-// and its index. A native work receipt prepares its index before it commits.
+// The node's item as the journal will take it, with the same exceptions and cap for a preflight and a write.
+func (self *SessionJournal) prepareItem(node *SessionNode, keepWhole func(uint64) bool) ([]byte, []*sessionPartCut, *sessionExceptionCounts, error) {
+	value, err := sessionDecodeJson(node.Item)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
+	}
+	if _, ok := value.(map[string]any); !ok {
+		return nil, nil, nil, fmt.Errorf("%w: an item that is no JSON object", ErrSessionNodeRefused)
+	}
+	value, counts, err := sessionApplyExceptions(value, node.Tool, self.redactor)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// The caller's own stubs, a gateway's search copies (CTXH-M13-01).
+	counts.stubs += node.Stubs
+	item, cuts, err := sessionCutPartsWithWorkArguments(value, self.settings.body(), keepWhole, self.settings.WorkArgumentParts)
+	return item, cuts, counts, err
+}
+
+// Checks that the node can be journaled without retaining any of its cut part bodies.
+func (self *SessionJournal) checkItem(node *SessionNode) error {
+	_, _, _, err := self.prepareItem(node, func(uint64) bool { return false })
+	return err
+}
+
+// One node: its parent, its exceptions and parts, its blobs, then its entry, then its state.
 func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRun, node *SessionNode) (*SessionJournaled, error) {
 	if node == nil {
 		return nil, fmt.Errorf("%w: no node", ErrSessionNodeRefused)
@@ -402,7 +427,14 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	if _, held := state.keyNodes[node.Key]; held {
 		return nil, fmt.Errorf("%w: key %q journaled already", ErrSessionNodeRefused, node.Key)
 	}
+	if node.ProgramId != nil && (len(state.keyNodes) != 0 || len(state.preparedKeys) != 0) {
+		// the program rides the run's first node alone (§24.4, §29.5)
+		return nil, fmt.Errorf("%w: a program on a node after the run's root", ErrSessionNodeRefused)
+	}
 	body := &protocol.SessionEntryBody{Type: uint32(node.Type), Marks: run.Marks & recordSessionMarkBits}
+	if node.ProgramId != nil {
+		body.ProgramId = node.ProgramId.Bytes()
+	}
 	var parentChain []byte
 	switch {
 	case node.ParentKey != "":
@@ -433,18 +465,27 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	// the caller's own stubs, a gateway's search copies (CTXH-M13-01)
 	counts.stubs += node.Stubs
 	recordBody := self.settings.body()
-	oversize := 0
 	var workPointers []string
 	if !node.FromHarness && node.Type == SessionNodeMessage {
 		workPointers = sessionWorkArgumentPointers(value)
 	}
-	item, cuts, err := sessionCutParts(value, recordBody, func(size uint64) bool {
+	keepWhole := func(size uint64) bool {
 		// at a cap a part that would need a blob is kept by hash and size, the run's gap oversize (§24.10)
 		return !self.isCapped() && self.chargeRunHour(state, int64(size))
-	}, workPointers...)
+	}
+	var item []byte
+	var cuts []*sessionPartCut
+	// The opt-in selects the packed format for native journal entries too.
+	// FromHarness names the external hook source.
+	if self.settings.WorkArgumentParts {
+		item, cuts, err = sessionCutPartsWithWorkArguments(value, recordBody, keepWhole, true)
+	} else {
+		item, cuts, err = sessionCutParts(value, recordBody, keepWhole, workPointers...)
+	}
 	if err != nil {
 		return nil, err
 	}
+	oversize := 0
 	itemSha256 := sessionItemSha256(item)
 	chainSha256 := sessionChainSha256(parentChain, itemSha256[:])
 	nodeId, err := self.drawNodeId()
@@ -734,7 +775,7 @@ func (self *SidecarRecord) hasRecordedWorkNode(ctx context.Context, runId Id, re
 		}
 		if !bytes.Equal(signed.GetSignerId(), self.writer.sidecarId[:]) ||
 			bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-				bridge.SignedKeyAlgEd25519, self.writer.identityPublicKey) != nil {
+				bridge.SignedKeyAlgSigning, self.writer.identityPublicKey) != nil {
 			return false, ErrRecordEntryRefused
 		}
 		node, err := self.pendingSessionWorkNode(header, entry)
