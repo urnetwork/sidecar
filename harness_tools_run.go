@@ -37,6 +37,9 @@ type harnessCallResult struct {
 	searchStub []byte
 	// Live notices from this Harness's own Calendar Add.
 	calendarProposals *calendarProposalProjection
+	// Whether context_edit may replace the result: ordinary only for an R or W call that presented nothing to the
+	// gate, as the call observed it; unknown, and so protected, otherwise (harness_context_edit.go).
+	authority harnessContextEditAuthority
 }
 
 // The tool result message of a settled call; its details left out where they are not to be kept.
@@ -135,6 +138,7 @@ func (self *harnessAgent) runCall(ctx context.Context, run *HarnessRun, toolCall
 	stopSlow()
 	durationMs := self.harness.clock.Now().Sub(started).Milliseconds()
 	result.durationMs = &durationMs
+	result.authority = harnessContextEditAuthorityOf(call)
 	if err != nil {
 		result.text = err.Error()
 		result.isError = true
@@ -288,9 +292,11 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
 		tool.billingAgentId = self.run.billingAgentId
 	}
-	if _, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool); err != nil {
+	entry, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool)
+	if err != nil {
 		return nil, err
 	}
+	self.noteContextEditAuthority(entry.Id(), result.authority)
 	shown := journaled
 	if !result.keep {
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
