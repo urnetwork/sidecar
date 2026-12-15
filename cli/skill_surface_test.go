@@ -68,7 +68,10 @@ func unknownSkillSurfaceReferences(text string, toolRegistered func(string) bool
 
 func TestSkillSurface(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
-	settings.Skill.Installed = append(settings.Skill.Installed, sidecar.SkillApprovalsName, sidecar.SupportSkillName)
+	settings.Skill.Installed = append(settings.Skill.Installed,
+		sidecar.SkillApprovalsName, sidecar.SkillNetworkName, sidecar.SkillSharingName, sidecar.SkillPublishName,
+		sidecar.SupportSkillName,
+	)
 	settings.Support.ServiceEnabled = true
 	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(settings, ""))
 	mcpTools := mcp.NewDaemonMcpCatalog(server, nil).Names()
@@ -91,5 +94,38 @@ func TestSkillSurface(t *testing.T) {
 	want := []string{"unknown_tool", "ur mount add <dir> --unknown", "ur mount unknown <dir>", "ur skill-unknown"}
 	if got := unknownSkillSurfaceReferences(planted, hasTool); !slices.Equal(got, want) {
 		t.Errorf("planted references reported as %q, want %q", got, want)
+	}
+}
+
+// The approvals, network, sharing and publishing skills name these daemon MCP tools for an attached harness's session:
+// the catalog must have each, and each skill must still name the tools it is checked for here.
+func TestSkillReachToolsMatchTheMcpCatalog(t *testing.T) {
+	server := mcp.NewMcpServer(nil, mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), ""))
+	names := mcp.NewDaemonMcpCatalog(server, nil).Names()
+	for skill, tools := range map[string][]string{
+		sidecar.SkillApprovalsName: {"mail_send"},
+		sidecar.SkillNetworkName:   {"bridge_list", "bridge_expose", "bridge_forward", "bridge_close", sidecar.ListenersToolName},
+		sidecar.SkillSharingName:   {"socket_list", "socket_status", "socket_listen", "socket_unlisten"},
+		sidecar.SkillPublishName:   {"tls_publish", "tls_unpublish"},
+	} {
+		settings := sidecar.DefaultSidecarSettings()
+		settings.Skill.Installed = append(settings.Skill.Installed, skill)
+		set := sidecar.SkillSet(settings)
+		index := slices.IndexFunc(set, func(entry *sidecar.SidecarSkill) bool { return entry.Name == skill })
+		if index < 0 {
+			t.Fatalf("the selected %s skill is missing", skill)
+		}
+		text, err := set[index].Text(sidecar.SkillProfileInstalled, set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range tools {
+			if !slices.Contains(names, tool) {
+				t.Errorf("the MCP catalog lacks %s, which %s names", tool, skill)
+			}
+			if !strings.Contains(text, "`"+tool+"`") {
+				t.Errorf("%s no longer names %s", skill, tool)
+			}
+		}
 	}
 }
