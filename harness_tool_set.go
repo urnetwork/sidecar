@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 var (
@@ -117,6 +118,45 @@ func newHarnessToolSet(settings *HarnessSettings, registry *HarnessToolRegistry,
 	small, _, _ := take(settings.SmallToolNames, false)
 	small.small = true
 	return small, nil
+}
+
+// Adds a tool and the skill it comes with, each once.
+func (self *harnessToolSet) add(name string, tool HarnessTool, spec *HarnessToolSpec) {
+	if slices.Contains(self.names, name) {
+		return
+	}
+	self.names = append(self.names, name)
+	self.tools = append(self.tools, tool)
+	self.specs = append(self.specs, spec)
+	if spec != nil && spec.Skill != nil && !slices.ContainsFunc(self.skills, func(skill *HarnessToolSkill) bool {
+		return skill.Name == spec.Skill.Name
+	}) {
+		self.skills = append(self.skills, spec.Skill)
+	}
+}
+
+// The tokens the set's declarations, the skills they come with and skillText take, as newHarnessToolSet counts them.
+func (self *harnessToolSet) tokens(settings *HarnessSettings, skillText string) int64 {
+	tokens := harnessEstimateTokens(settings, len(skillText))
+	for _, tool := range self.tools {
+		tokens += harnessToolTokens(settings, tool)
+	}
+	for _, skill := range self.skills {
+		tokens += harnessEstimateTokens(settings, len(skill.Text))
+	}
+	return tokens
+}
+
+// The set's tools, then other's not among them, in order: a later system message can add a tool but never takes one
+// back, so a mode change declares both. Small only where both are.
+func (self *harnessToolSet) union(other *harnessToolSet) *harnessToolSet {
+	set := &harnessToolSet{small: self.small && other.small}
+	for _, from := range []*harnessToolSet{self, other} {
+		for i, name := range from.names {
+			set.add(name, from.tools[i], from.specs[i])
+		}
+	}
+	return set
 }
 
 // The tool named name in the set, and its registration.

@@ -1937,9 +1937,14 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 		parent = string(self.name(*registration.Parent))
 	}
 	model := AgentCardFieldText(registration.Model, client.settings)
+	var program Id
+	if registration.Program != nil {
+		// the session's program, which the card groups the agent under (§29.5)
+		program = *registration.Program
+	}
 	got, err := client.Register(ctx, &AgentRegisterArgs{
 		Name: registration.Name, Harness: AgentCardFieldText(self.harness, client.settings), Model: model, Parent: parent,
-		ChildOfHarness: registration.Parent != nil,
+		ChildOfHarness: registration.Parent != nil, Program: program,
 	})
 	if err != nil {
 		return "", err

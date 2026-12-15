@@ -561,16 +561,18 @@ func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string
 
 // Only the admitted stream interval is work. Infer can refuse before it
 // returns a stream, and a shared local engine can queue before sending Start.
-func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferRequest, activity string, receive func(*InferEvent)) error {
-	return self.inferWithObservedWork(ctx, request, activity, receive, nil)
+func (self *harnessAgent) inferWithWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, activity string, receive func(*InferEvent)) error {
+	return self.inferWithObservedWork(ctx, request, expected, activity, receive, nil)
 }
 
-// Relays an ordinary call with the same Work boundaries, carrying its dispatch observation on the native path.
-func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, activity string, receive func(*InferEvent), observed *inferDispatchedCall) error {
+// Relays a call with the same Work boundaries. A router that binds selections admits it only under expected, the
+// selection its context was built from, and carries its dispatch observation on the native path; another router
+// takes it as Infer does, its agents running guided (harness_mode_dispatch.go).
+func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, activity string, receive func(*InferEvent), observed *inferDispatchedCall) error {
 	open := self.harness.router.Infer
-	if router, ok := self.harness.router.(*harnessSidecarRouter); ok && observed != nil {
+	if router, ok := self.harness.router.(harnessSelectionRouter); ok && (expected != nil || observed != nil) {
 		open = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
-			return router.inferObserved(ctx, request, observed)
+			return router.inferObserved(ctx, request, expected, observed)
 		}
 	}
 	events, err := open(ctx, request)

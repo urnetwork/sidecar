@@ -550,20 +550,26 @@ func CheckEnclaveEvidenceRequest(request *protocol.EnclaveEvidenceRequest, setti
 // ENC-M14-07's, which takes nothing here as verified, the certificate table included (ATTEST's SEV-SNP verifier holds it
 // to its own bound and reads it only where the report names a VLEK).
 func CheckEnclaveEvidenceResult(result *protocol.EnclaveEvidenceResult, settings *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
-	answer := result.GetAnswer()
-	if answer == nil || len(answer.GetEvidence()) == 0 || settings.EvidenceMaxByteCount < len(answer.GetEvidence()) ||
-		settings.EvidenceMaxByteCount < len(answer.GetEventLog()) || settings.EvidenceMaxByteCount < len(answer.GetCertificateTable()) {
-		return nil, fmt.Errorf("%w: no evidence in bounds", ErrEnclaveEvidenceInvalid)
-	}
-	for _, gpuEvidence := range answer.GetGpuEvidence() {
-		if len(gpuEvidence) == 0 || settings.EvidenceMaxByteCount < len(gpuEvidence) {
-			return nil, fmt.Errorf("%w: GPU evidence of %d bytes", ErrEnclaveEvidenceInvalid, len(gpuEvidence))
-		}
-	}
-	if err := enclavePublicKeysCheck(answer.GetKeys()); err != nil {
+	if err := CheckEnclaveEvidenceAnswer(result.GetAnswer(), settings); err != nil {
 		return nil, err
 	}
 	return ParseEnclaveBootstrap(result.GetBootstrap(), settings)
+}
+
+// Step 5's answer in its form, however it arrived (the broker's relay or an EVIDENCE result): the evidence present
+// and in bounds, its event log, certificate table and each GPU report in bounds, its keys in their form. Nothing in it
+// is taken as verified; EnclaveVerifier.Verify is what verifies it.
+func CheckEnclaveEvidenceAnswer(answer *protocol.EnclaveEvidenceAnswer, settings *EnclaveFormatSettings) error {
+	if answer == nil || len(answer.GetEvidence()) == 0 || settings.EvidenceMaxByteCount < len(answer.GetEvidence()) ||
+		settings.EvidenceMaxByteCount < len(answer.GetEventLog()) || settings.EvidenceMaxByteCount < len(answer.GetCertificateTable()) {
+		return fmt.Errorf("%w: no evidence in bounds", ErrEnclaveEvidenceInvalid)
+	}
+	for _, gpuEvidence := range answer.GetGpuEvidence() {
+		if len(gpuEvidence) == 0 || settings.EvidenceMaxByteCount < len(gpuEvidence) {
+			return fmt.Errorf("%w: GPU evidence of %d bytes", ErrEnclaveEvidenceInvalid, len(gpuEvidence))
+		}
+	}
+	return enclavePublicKeysCheck(answer.GetKeys())
 }
 
 // What the incarnation's SSH server holds a session's attach origin to (§12.5's step 5, CONTRACTS C-46): its own B's

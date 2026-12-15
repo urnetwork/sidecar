@@ -105,6 +105,10 @@ func TestComputeBlockParseDefaults(t *testing.T) {
 // and never its value.
 func TestComputeBlockUnknownKeyRefused(t *testing.T) {
 	for source, want := range map[string]string{
+		`{"compute": {"egress": "direct"}}`:                                                                "compute.egress: invalid acl policy: an unknown model egress policy",
+		`{"compute": {"egress": "none"}}`:                                                                  "an unknown model egress policy",
+		`{"compute": {"egress": ["any"]}}`:                                                                 "compute.egress:",
+		`{"compute": {"egress": "any", "egress": "auto"}}`:                                                 "a key given twice",
 		`{"compute": {"floor": "AP"}}`:                                                                     "compute: invalid acl policy: an unknown key",
 		`{"compute": {"search": {"enable": true}}}`:                                                        "compute.search: invalid acl policy: an unknown key",
 		`{"compute": {"assurance_floor": "AP", "assurance_floor": "A1"}}`:                                  "a key given twice",
