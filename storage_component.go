@@ -122,9 +122,14 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	self.stateLock.Lock()
 	self.networkId = &networkId
 	self.stateLock.Unlock()
-	self.sidecar.storageMigrations(true)
+	migrations := self.sidecar.StorageMigrations()
 	self.openGrace()
 	self.reconcile()
+	// The local service announces its status when ready. A hosted device has no such source,
+	// so announce restored records here. StorageChanged coalesces any duplicate.
+	if migrations != nil && migrations.hasMigrationRecords() {
+		self.sidecar.StorageChanged()
+	}
 }
 
 // At Lock: closes the grace's source, then drains, fsyncs and closes the held store.

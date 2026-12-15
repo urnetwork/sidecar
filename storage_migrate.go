@@ -541,13 +541,9 @@ func (self *Sidecar) migrationEnrollment() *Id {
 }
 
 // One engine per enrollment, with sealed records under the network's storage directory. The hosted store
-// uses this Sidecar's evs client and the island uses its store handle. Each step raises a storage event.
+// uses this Sidecar's evs client and the island uses its store handle. Reading the engine is quiet.
+// The component announces the bar after startup and each saved step raises a storage event.
 func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
-	return self.storageMigrations(false)
-}
-
-// At each unlock announce the bar again, even when its records are already in memory.
-func (self *Sidecar) storageMigrations(opening bool) *StorageMigrationEngine {
 	key := weak.Make(self)
 	engine, first := func() (*StorageMigrationEngine, bool) {
 		storageMigrationEnginesLock.Lock()
@@ -622,33 +618,35 @@ func (self *Sidecar) storageMigrations(opening bool) *StorageMigrationEngine {
 			return sidecar.openMigrationListenerStores(ctx, source, destination)
 		}
 		engine.enrollment = networkId
-		storageMigrationEngines[key] = engine
-		if previous != nil {
-			return engine, false
+		if previous == nil {
+			// Registration only appends the source. A concurrent opener must find it installed
+			// as soon as it can see this engine. Later enrollments reuse the same source.
+			self.RegisterStorageStatusSource("migrate", self.fillMigrationStatus)
+			runtime.AddCleanup(self, func(key weak.Pointer[Sidecar]) {
+				storageMigrationEnginesLock.Lock()
+				delete(storageMigrationEngines, key)
+				storageMigrationEnginesLock.Unlock()
+			}, key)
 		}
-		runtime.AddCleanup(self, func(key weak.Pointer[Sidecar]) {
-			storageMigrationEnginesLock.Lock()
-			delete(storageMigrationEngines, key)
-			storageMigrationEnginesLock.Unlock()
-		}, key)
-		return engine, true
+		storageMigrationEngines[key] = engine
+		return engine, previous == nil
 	}()
 	if first {
-		self.RegisterStorageStatusSource("migrate", self.fillMigrationStatus)
+		testHookBarrier("storage_migrate.publish.after", "")
 	}
-	// Open the sealed records here, outside all locks. A failed read can retry on the next open
-	// or explicit request. Status callbacks must never read files or start a migration.
-	if engine != nil && (opening || first || !engine.recordsLoaded()) && engine.load() == nil {
-		self.StorageChanged()
+	if engine != nil {
+		// Load outside both locks. On error the bar stays empty and the next open or
+		// explicit record request retries the read and can report its error.
+		_ = engine.load()
 	}
 	return engine
 }
 
-// Whether every sealed record was read successfully.
-func (self *StorageMigrationEngine) recordsLoaded() bool {
+// Only restored records need an announcement after the component has set up its other sources.
+func (self *StorageMigrationEngine) hasMigrationRecords() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.loaded
+	return len(self.byId) != 0
 }
 
 // The current enrollment's in-memory bar. A lock or logout hides the old keychain's records.

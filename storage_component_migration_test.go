@@ -20,7 +20,11 @@ func TestStorageComponentKeepsPendingMigrationOnReopen(t *testing.T) {
 	}
 	component := newTestStorageComponent(t, sidecar, false)
 	env := &SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log}
+	initial := recordStorageEvents(sidecar)
 	component.Opened(env)
+	if events := initial.list(); len(events) == 0 || !events[0].HolderReachable {
+		t.Fatal("an empty migration journal must not announce the island before its service is ready")
+	}
 	first := component.Service()
 	if first == nil {
 		t.Fatal("the island did not open")
