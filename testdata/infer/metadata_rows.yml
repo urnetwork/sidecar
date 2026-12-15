@@ -106,3 +106,16 @@ InferDisputeUsage.cached_tokens: {number: 3, type: uint64, row: compute-8, sees:
 InferDisputeUsage.searches: {number: 4, type: uint64, row: compute-8, sees: "usage numbers"}
 
 InferDisputeAnswer.recorded: {number: 1, type: bool, row: compute-8, sees: "disputes"}
+
+# DESIGN-COMPUTE.md §6.6's TEE path, step 5 (teep-m12b-broker-relay): POST compute/v1/infer's clear header, the only part
+# of a TEE call the broker reads (QD-1247), under compute-1: the call's clear fields, and the instance and provider nonce
+# its operation row keeps until it is booked; never the sealed envelope beside it.
+ComputeInferHeader.catalog_version: {number: 1, type: uint64, row: compute-1, sees: "catalog version"}
+ComputeInferHeader.model: {number: 2, type: string, row: compute-1, sees: "model id"}
+ComputeInferHeader.instance_id: {number: 3, type: string, row: compute-1, sees: "instance id"}
+ComputeInferHeader.e2e_nonce: {number: 4, type: string, row: compute-1, sees: "a TEE call's instance and provider nonce"}
+ComputeInferHeader.max_input_tokens: {number: 5, type: uint32, row: compute-1, sees: "declared token maxima"}
+ComputeInferHeader.max_output_tokens: {number: 6, type: uint32, row: compute-1, sees: "declared token maxima"}
+ComputeInferHeader.request_id: {number: 7, type: bytes, row: compute-1, sees: "request id"}
+ComputeInferHeader.agent_id: {number: 8, type: bytes, row: compute-1, sees: "opaque agent id"}
+ComputeInferHeader.stream: {number: 9, type: bool, row: compute-1, sees: "the route"}
