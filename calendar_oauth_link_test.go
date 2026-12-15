@@ -192,3 +192,75 @@ func TestCalendarOauthLinkSave(t *testing.T) {
 		t.Fatal("a refused check sent a request")
 	}
 }
+
+// One saved OAuth link, opened as the store opens one: a link of a connection holds no secret.
+type testCalendarOauthLinks struct {
+	entry *sidecar.CalendarLinkEntry
+}
+
+func (self *testCalendarOauthLinks) List(context.Context) ([]*sidecar.CalendarLinkEntry, error) {
+	return []*sidecar.CalendarLinkEntry{self.entry}, nil
+}
+
+func (self *testCalendarOauthLinks) Open(ctx context.Context, repoId sidecar.Id) (*sidecar.CalendarLinkOpened, error) {
+	return sidecar.NewCalendarLinkOpenedForTest(repoId, self.entry.Link, nil), nil
+}
+
+// A Google calendar's calendar_list (§25.13's Models row): the run is marked limited_use before Google sees a request;
+// a caller that can mark no run is refused the calendar, nothing sent.
+func TestCalendarGoogleReadMarksLimitedUse(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	google := calls.connectGoogle(calls.desktop, "personal").Entry.RepoId
+	calls.api.answer(http.StatusOK, "application/json", `{"items":[{"id":"lunch1","etag":"\"1\"","status":"confirmed",`+
+		`"summary":"Lunch","start":{"dateTime":"2026-12-15T12:00:00Z"},"end":{"dateTime":"2026-12-15T13:00:00Z"},"iCalUID":"lunch@google.example"}]}`)
+	connections := sidecar.NewCalendarOauthConnections(
+		func() (*sidecar.ConnectionClient, error) { return calls.desktop.Client, nil },
+		func() (*sidecar.ConnectionStore, error) { return calls.desktop.Store, nil },
+	)
+	policy := func() (*sidecar.ComputeRoutePolicy, error) { return &sidecar.ComputeRoutePolicy{Enabled: true}, nil }
+	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
+		Egress: func() (*sidecar.ServiceEgress, error) {
+			return nil, errors.New("the calendar's own egress is not used")
+		},
+		Policy:      policy,
+		Connections: func() (sidecar.CalendarOauthConnections, error) { return connections, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := &testCalendarOauthLinks{entry: &sidecar.CalendarLinkEntry{RepoId: sidecar.NewId(), Link: &sidecar.CalendarLink{
+		Format: 1, Label: "personal", Form: sidecar.CalendarLinkFormGoogle, Connection: &google,
+		Calendar: &sidecar.CalendarLinkCalendar{Id: "primary", Name: "Personal", Account: "person@calendar.example"}}}}
+	tools, err := sidecar.NewCalendarTools(&sidecar.CalendarToolsArgs{
+		Links:     func() (sidecar.CalendarToolLinks, error) { return links, nil },
+		Transport: func() (*sidecar.CalendarTransport, error) { return transport, nil },
+		Policy:    policy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks, requestsAtMark := 0, -1
+	env := &sidecar.CalendarToolEnv{AgentId: sidecar.NewId(), RunId: sidecar.NewId(),
+		Taint:      func(ctx context.Context) error { return nil },
+		Disclosure: func(ctx context.Context, id string) error { return nil },
+		MarkRead: func(ctx context.Context) error {
+			marks += 1
+			requestsAtMark = len(calls.api.taken())
+			return nil
+		},
+	}
+	args := []byte(`{"start":"2026-12-15T00:00:00Z","end":"2026-12-16T00:00:00Z"}`)
+	result, err := tools.List(testConnectContext(t), env, args)
+	if err != nil || !strings.Contains(result.Text, "Lunch") {
+		t.Fatalf("the listing: %+v %v", result, err)
+	}
+	if marks != 1 || requestsAtMark != 0 || len(calls.api.taken()) != 1 {
+		t.Fatalf("marked %d times, at %d requests, of %d", marks, requestsAtMark, len(calls.api.taken()))
+	}
+	env.MarkRead = nil
+	result, err = tools.List(testConnectContext(t), env, args)
+	if err != nil || strings.Contains(result.Text, "Lunch") || !strings.Contains(result.Text, string(sidecar.CalendarCodeUnreachable)) ||
+		len(calls.api.taken()) != 1 {
+		t.Fatalf("a listing that marks no run: %+v %v, %d requests", result, err, len(calls.api.taken()))
+	}
+}

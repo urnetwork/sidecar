@@ -23,9 +23,14 @@
 //	         account's calendars through it, for the person to pick from; the link keeps the connection's repo id and
 //	         the calendar's id, name and zone, and for google the account, never a token
 //
+//	mark     every call through a connection whose definition's model rule is not any (Google's limited_use) gives the
+//	         caller's run the limited_use mark, fsynced, before anything of its provider returns (calendarToolMarked,
+//	         MarkServiceRead's rule); a caller that cannot mark a run (MCP's tools and the person's own listing, for now)
+//	         is refused such a calendar
+//
 // Not built yet (MAILCAL-M13-12's other parts): making a connection from a link's save (the sdk's Connect, CONN's
-// flow), the limited_use mark a Google calendar's read gives its run, and the recovery rows of §23.9 for Google and
-// Graph. Safe for concurrent use: each call opens its own.
+// flow), MCP's and the person's listing's marks, and the recovery rows of §23.9 for Google and Graph. Safe for
+// concurrent use: each call opens its own.
 
 package sidecar
 
@@ -72,8 +77,10 @@ var ErrCalendarLinkNoConnection = errors.New("calendar: no single connection of 
 type CalendarOauthCall struct {
 	Doer CalendarOauthDoer
 	// The definition's default API host.
-	Host  string
-	close func()
+	Host string
+	// The connection's definition as the token was minted under, whose model rule a read is held to.
+	Definition *ServiceDefinition
+	close      func()
 }
 
 // Ends the call's session and clears its token.
@@ -167,7 +174,7 @@ func (self *calendarClientConnections) Open(ctx context.Context, link *CalendarL
 		return nil, calendarOauthRefusal(err)
 	}
 	doer := &calendarConnectionDoer{client: client, session: session, access: access}
-	return &CalendarOauthCall{Doer: doer, Host: host, close: func() {
+	return &CalendarOauthCall{Doer: doer, Host: host, Definition: access.Definition, close: func() {
 		session.Close()
 		doer.clear()
 	}}, nil
@@ -229,18 +236,23 @@ func (self *calendarConnectionDoer) Do(request *http.Request) (*http.Response, e
 	return nil, calendarRefusal(CalendarCodeLinkRejected, errCalendarHttpRefused)
 }
 
-// An OAuth form's client for opened, through connections (see the file header): the client and the call's close.
-func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLinkOpened) (CalendarClient, func(), error) {
+// An OAuth form's client for opened, through connections (see the file header): the client, the call's close and the
+// connection's definition, whose model rule a read is held to (calendarToolMarked).
+func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLinkOpened) (CalendarClient, func(), *ServiceDefinition, error) {
 	if self.connections == nil {
-		return nil, nil, calendarRefusal(CalendarCodeUnreachable, errCalendarFormUnbuilt)
+		return nil, nil, nil, calendarRefusal(CalendarCodeUnreachable, errCalendarFormUnbuilt)
 	}
 	connections, err := self.connections()
 	if err != nil {
-		return nil, nil, calendarRefusal(CalendarCodeUnreachable, err)
+		return nil, nil, nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
 	call, err := connections.Open(ctx, opened.Link)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	if call.Definition == nil {
+		call.Close()
+		return nil, nil, nil, calendarRefusal(CalendarCodeLinkRejected, errCalendarOauthFeature)
 	}
 	var client CalendarClient
 	switch opened.Link.Form {
@@ -255,9 +267,9 @@ func (self *CalendarTransport) openOauth(ctx context.Context, opened *CalendarLi
 	}
 	if err != nil {
 		call.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return client, call.Close, nil
+	return client, call.Close, call.Definition, nil
 }
 
 // The calendars of the account a connection names, listed through it for a link's save; refused as an open is.

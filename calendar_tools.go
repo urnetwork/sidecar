@@ -55,6 +55,8 @@ var (
 	errCalendarToolNoGate = errors.New("calendar: an outward write has no approval to wait on here")
 	// A link reached through a connection, where the caller reads no disclosure.
 	errCalendarToolNoDisclosure = errors.New("calendar: a link reached through a connection waits on its service's disclosure, which nothing here reads")
+	// A link through a connection whose model rule marks its reads, where nothing can mark the caller's run.
+	errCalendarToolNoMark = errors.New("calendar: a read of this connection's calendar marks its run limited_use, which nothing here can mark")
 )
 
 // The member's links as the tools read them: CalendarLinkStore, or a test's.
@@ -166,6 +168,22 @@ type CalendarToolEnv struct {
 	// connection is opened: nil where the use is covered, else the refusal the caller answers (MCP's
 	// DisclosureRequiredError). Nil refuses every such link.
 	Disclosure func(ctx context.Context, id string) error
+	// Gives the run the limited_use mark, fsynced, before a call through a connection whose definition's model rule is
+	// not any returns anything of its provider (§25.10, §25.13's Models row; MarkServiceRead's rule). Nil refuses every
+	// such link.
+	MarkRead func(ctx context.Context) error
+}
+
+// A call through a connection held to its definition's model rule (CalendarToolEnv.MarkRead): the run marked first,
+// where the rule is not any; refused where nothing can mark it.
+func calendarToolMarked(ctx context.Context, env *CalendarToolEnv, call *calendarToolCall) error {
+	if call.definition == nil || call.definition.ModelRule == ServiceModelAny {
+		return nil
+	}
+	if env.MarkRead == nil {
+		return calendarRefusal(CalendarCodeUnreachable, errCalendarToolNoMark)
+	}
+	return env.MarkRead(ctx)
 }
 
 // The disclosure a link's calls wait on (§25.12): connect:<service> for a link reached through a connection; "" for
@@ -234,6 +252,8 @@ type calendarToolCall struct {
 	client CalendarClient
 	// an OAuth form's: ends its connection's session and clears its token
 	release func()
+	// an OAuth form's: its connection's definition, whose model rule a read is held to
+	definition *ServiceDefinition
 }
 
 // Ends the call's path and clears the link's secret, or the connection's token.
@@ -258,7 +278,7 @@ func calendarToolOpen(ctx context.Context, links CalendarToolLinks, transport *C
 	}
 	call := &calendarToolCall{entry: entry, opened: opened}
 	if opened.Link != nil && opened.Link.Form.Oauth() {
-		call.client, call.release, err = transport.openOauth(ctx, opened)
+		call.client, call.release, call.definition, err = transport.openOauth(ctx, opened)
 		if err != nil {
 			call.close()
 			return nil, err
@@ -464,6 +484,9 @@ func (self *calendarHarnessTool) Execute(ctx context.Context, callId string, arg
 			return run.Taint(ctx, RunTaintUntrustedData)
 		},
 		Authorize: run.Authorize,
+		MarkRead: func(ctx context.Context) error {
+			return run.Mark(ctx, HarnessMarkLimitedUse)
+		},
 	}
 	if self.name == CalendarToolList {
 		return core.List(ctx, env, args)

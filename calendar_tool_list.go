@@ -262,6 +262,10 @@ func (self *CalendarTools) read(ctx context.Context, env *CalendarToolEnv, agent
 				return nil, err
 			}
 			defer call.close()
+			// a limited_use connection's run marked before anything of its provider returns (§25.13's Models row)
+			if err := calendarToolMarked(ctx, env, call); err != nil {
+				return nil, err
+			}
 			return call.client.List(ctx, &CalendarListArgs{Start: start, End: end})
 		}()
 		if err != nil {
