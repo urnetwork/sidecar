@@ -101,6 +101,13 @@ var (
 	// shows it, ids only (I-13)
 	errMcpMailOnReceiver = NewMcpError(McpCodeFailedPrecondition, sidecar.MailOnReceiverCode+": this network's mail is "+
 		"on another of your devices: pair this device with it, or set up a store indexer, in your own terminal or app", false)
+	// A paired device's mail_send naming an internet recipient: remote internet sends are M9's (storage-mail-remote-send)
+	errMcpMailRemoteInternet = NewMcpError(McpCodeFailedPrecondition, "this device sends mail through another of "+
+		"your devices, which sends to this network's members alone for now: nothing was sent", false)
+	// A paired device's send that needs this device's gate (a tainted run's, or one asking uses): not built for
+	// remote mail yet, so it fails closed
+	errMcpMailRemoteGated = NewMcpError(McpCodeRefused, "this device sends mail through another of your devices, "+
+		"and a send that needs an approval cannot go that way yet: nothing was sent", false)
 )
 
 // errMcpMailOnReceiver naming the receiver onReceiver names in its data (McpError.Receiver).
@@ -144,6 +151,12 @@ func mcpWireError(err error) error {
 	if errors.Is(err, sidecar.ErrMailOnReceiver) {
 		// the receiver said it no longer holds the mail: no receiver to name
 		return errMcpMailOnReceiver.wire()
+	}
+	if errors.Is(err, sidecar.ErrMailRemoteSendInternet) {
+		return errMcpMailRemoteInternet.wire()
+	}
+	if errors.Is(err, sidecar.ErrMailRemoteSendGated) {
+		return errMcpMailRemoteGated.wire()
 	}
 	switch {
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):

@@ -40,6 +40,8 @@ type mailRemoteCall struct {
 	client *MailClient
 	remote MailRemoteBinding
 	place  *MailPlace
+	// the binding lists the receiver now, whatever the last call met
+	listed bool
 }
 
 // The receiver's sidecar_id.
@@ -125,8 +127,20 @@ func (self *mailRemoteCall) read(ctx context.Context, call string, value any, me
 	return self.send(ctx, call, request)
 }
 
+// The offline error, where the binding does not list the receiver: an act then asks nothing, reserves no use of this
+// device's gate and queues nothing (§15.4). nil while it is listed, even if the last call met it away.
+func (self *mailRemoteCall) awayError() error {
+	if self.listed {
+		return nil
+	}
+	return self.offline(ErrStorageHolderOffline)
+}
+
 // An act: the receiver's answer, never cached; the cache's views of the mailbox dropped once it answers.
 func (self *mailRemoteCall) act(ctx context.Context, call string, value any) (*MailRemoteReply, error) {
+	if err := self.awayError(); err != nil {
+		return nil, err
+	}
 	request, err := mailRemoteJson(value)
 	if err != nil {
 		return nil, err
@@ -279,6 +293,9 @@ func (self *mailRemoteCall) sendMail(ctx context.Context, args *MailSendArgs) (*
 	if tainted || 1 < args.Uses {
 		return nil, ErrMailRemoteSendGated
 	}
+	if err := self.awayError(); err != nil {
+		return nil, err
+	}
 	reply, err := self.act(ctx, MailRemoteCallSend, &mailRemoteSendRequest{
 		From:      args.From,
 		To:        args.To,
@@ -330,6 +347,9 @@ func (self *mailRemoteAliasEffect) Run(ctx context.Context, effectKey []byte) ([
 // Runs an alias act through this device's gate, its effect the remote call (the file header's act row), and
 // registers the remote lookups of its kinds on the gate first, since the gate refuses a kind with none.
 func (self *mailRemoteCall) aliasAct(ctx context.Context, canonical *protocol.CanonicalAction, args *MailConfigActionArgs, effect *mailRemoteAliasEffect) error {
+	if err := self.awayError(); err != nil {
+		return err
+	}
 	binding, _, err := self.client.bound()
 	if err != nil {
 		return err

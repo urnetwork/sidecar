@@ -289,23 +289,29 @@ var mailRemoteSidecarBindingFor func(sidecar *Sidecar, client *MailClient) MailR
 // Where this device's mail is (see the file header's place row). A device with no remote binding, or bound to nothing
 // yet, is local, its calls answering as they always have.
 func (self *MailClient) Place(ctx context.Context) (*MailPlace, error) {
-	remote := self.remoteBinding()
+	place, _, err := self.placeNow(ctx, self.remoteBinding())
+	return place, err
+}
+
+// The place with this device's word on the last call, and whether the binding lists the receiver now, which an act
+// goes by: a receiver listed again is asked even though the last call failed.
+func (self *MailClient) placeNow(ctx context.Context, remote MailRemoteBinding) (*MailPlace, bool, error) {
 	if remote == nil {
-		return &MailPlace{Kind: MailPlaceLocal, Online: true}, nil
+		return &MailPlace{Kind: MailPlaceLocal, Online: true}, true, nil
 	}
 	holds, err := self.holdsMailRepos()
 	if err != nil {
 		if errors.Is(err, ErrMailUnbound) {
-			return &MailPlace{Kind: MailPlaceLocal, Online: true}, nil
+			return &MailPlace{Kind: MailPlaceLocal, Online: true}, true, nil
 		}
-		return nil, err
+		return nil, false, err
 	}
 	place, err := remote.Place(ctx, holds)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	self.notePlace(remote, place)
-	return self.placeWithState(place), nil
+	return self.placeWithState(place), place.Online, nil
 }
 
 // Keeps place, and purges the cache once the receiver it held reads of is no longer the remote one, so an unpairing
@@ -421,7 +427,7 @@ func (self *MailClient) remoteFor(ctx context.Context) (*mailRemoteCall, error) 
 	if remote == nil {
 		return nil, nil
 	}
-	place, err := self.Place(ctx)
+	place, listed, err := self.placeNow(ctx, remote)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +440,7 @@ func (self *MailClient) remoteFor(ctx context.Context) (*mailRemoteCall, error) 
 		if place.Receiver == nil {
 			return nil, &MailOnReceiverError{}
 		}
-		return &mailRemoteCall{client: self, remote: remote, place: place}, nil
+		return &mailRemoteCall{client: self, remote: remote, place: place, listed: listed}, nil
 	}
 	return nil, fmt.Errorf("%w: an unknown place", ErrMailRemoteRefused)
 }
