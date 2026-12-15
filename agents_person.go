@@ -664,7 +664,7 @@ func agentsPersonSeenIdentity(place *agentsPlace, instance *SidecarInstance) *Si
 	identity := client.args.Identity()
 	if identity == nil || identity.NetworkId != networkId || identity.SidecarId != place.sidecarId ||
 		identity.ClientId == (Id{}) || identity.Generation <= 0 ||
-		!bytes.Equal(authority.state.IdentityKey(place.sidecarId), identity.IdentityPublicKey) {
+		!authority.state.IdentityKeyMatches(place.sidecarId, identity.IdentityPublicKey) {
 		return nil
 	}
 	return identity

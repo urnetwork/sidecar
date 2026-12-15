@@ -1027,7 +1027,8 @@ func newTestAgentsPersonNativeScope(t *testing.T) *testAgentsPersonNativeScope {
 		base:      &configBase{},
 		settings:  &bridge.ProjectionSettings{AuthFeatures: uint32(AuthFeatureAgentRepos)},
 		sidecars: map[Id]*bridge.SidecarRow{env.row.SidecarId: {
-			MemberId: memberId.Bytes(), IdentityPublicKey: env.resident.IdentityPublicKey,
+			MemberId: memberId.Bytes(), IdentityKeySha256: testSigningKeyHash(env.resident.IdentityPublicKey),
+			IdentityAlg: configIdentityAlgDouble,
 		}},
 	}
 	authority := &agentsStateAuthority{state: state, acl: &AclState{rows: &protocol.AclRows{
