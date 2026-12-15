@@ -12,6 +12,12 @@ var skillGitText string
 
 const SkillGitName = "sidecar-git"
 
+//go:embed skill/sidecar-connections/SKILL.md
+var skillConnectionsText string
+
+// The connected services' area (DESIGN-COMPUTE §25): its directory and the exact name a reader takes.
+const SkillConnectionsName = "sidecar-connections"
+
 // The names QuotaLimits.Tier reports for Community, Pro and Team.
 var skillQuotaTiers = []string{"free", "pro", "team"}
 
@@ -27,6 +33,7 @@ type SidecarSkill struct {
 var sidecarSkills = []SidecarSkill{
 	{Name: SkillName, WhenToRead: "for agent identity, summaries, and threads", source: skillTextSource},
 	{Name: SkillGitName, WhenToRead: "for repository discovery, Git access, and file-mode storage", source: skillGitText},
+	{Name: SkillConnectionsName, WhenToRead: "for connected service accounts, features, and approvals", source: skillConnectionsText},
 	{
 		Name:       SupportSkillName,
 		WhenToRead: "to report a problem to URnetwork support or read its replies",
