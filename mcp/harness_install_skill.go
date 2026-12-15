@@ -387,21 +387,31 @@ func readHarnessSkillRecord(args *HarnessInstallArgs, seal *HarnessSeal) (*harne
 	if err != nil || !exists {
 		return nil, nil, err
 	}
+	record, err := parseHarnessSkillRecord(content, seal, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return record, content, nil
+}
+
+// The record in content, which must be the exact bytes the writer gives for seal's scope. `ur status` reads the same
+// bytes through its own bounded reader (harness_install_refresh.go).
+func parseHarnessSkillRecord(content []byte, seal *HarnessSeal, path string) (*harnessSkillRecord, error) {
 	var record harnessSkillRecord
 	if json.Unmarshal(content, &record) != nil || record.Harness != seal.Harness || record.Home != seal.Home ||
 		record.ProjectDirectory != seal.ProjectDirectory || record.UrPath != seal.UrPath || record.Skills == nil {
-		return nil, nil, harnessConfigError("unreadable or mismatched skill install record at %s", path)
+		return nil, harnessConfigError("unreadable or mismatched skill install record at %s", path)
 	}
 	canonical, err := json.MarshalIndent(&record, "", "  ")
 	if err != nil || !bytes.Equal(content, append(canonical, '\n')) {
-		return nil, nil, harnessConfigError("noncanonical skill install record at %s", path)
+		return nil, harnessConfigError("noncanonical skill install record at %s", path)
 	}
 	// Records only ever name a skill. Reconstruct every path locally from the adapter, never from the record.
 	limits := sidecar.DefaultSkillSettings().WordCounts
 	seen := map[string]bool{}
 	for _, entry := range record.Skills {
 		if _, ok := limits[entry.Name]; !ok || seen[entry.Name] || entry.WrittenSha256 != "" && !harnessValidSkillDigest(entry.WrittenSha256) {
-			return nil, nil, harnessConfigError("unknown or repeated skill in %s", path)
+			return nil, harnessConfigError("unknown or repeated skill in %s", path)
 		}
 		seen[entry.Name] = true
 	}
@@ -409,10 +419,10 @@ func readHarnessSkillRecord(args *HarnessInstallArgs, seal *HarnessSeal) (*harne
 		suffix, ok := strings.CutPrefix(stage.Base, "."+harnessSkillFileName+".ur-install-")
 		raw, err := hex.DecodeString(suffix)
 		if _, known := limits[stage.Entry.Name]; !known || !ok || err != nil || len(raw) != harnessInstallSuffixByteCount || hex.EncodeToString(raw) != suffix || !harnessValidSkillDigest(stage.Entry.WrittenSha256) {
-			return nil, nil, harnessConfigError("invalid pending skill in %s", path)
+			return nil, harnessConfigError("invalid pending skill in %s", path)
 		}
 	}
-	return &record, content, nil
+	return &record, nil
 }
 
 // The lowercase SHA-256 representation of a written file.

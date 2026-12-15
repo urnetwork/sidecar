@@ -956,3 +956,43 @@ func testHarnessSkillRecordNames(record *harnessSkillRecord) []string {
 	}
 	return names
 }
+
+// `ur status` reads an install of the release's set by its record: each recorded skill installed while its bytes are
+// the set's rendering, a person's edit as different, a removed file as missing. A record that is not exactly the
+// writer's reads as the former sidecar and support layout, so nothing it claims is trusted.
+func TestStatusReadsTheRecordedSkillSet(t *testing.T) {
+	args, git, plan := testReleaseInstall(t)
+	status := func() HarnessSkillStatus {
+		t.Helper()
+		rows := InspectHarnessSkills(t.Context(), args.Home, args.UrPath, args.StateDirectory, args.Ingest)
+		if len(rows) != 1 || rows[0].Harness != codexHookHarness {
+			t.Fatalf("rows %+v", rows)
+		}
+		return rows[0]
+	}
+	if row := status(); !slices.Equal(row.Installed, args.Skills) || len(row.Different)+len(row.Missing)+len(row.Changed) != 0 {
+		t.Fatalf("after the install: %+v", row)
+	}
+	if err := os.WriteFile(git, []byte("a person's note\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(filepath.Dir(filepath.Dir(git)), sidecar.SkillName, harnessSkillFileName)
+	if err := os.Remove(core); err != nil {
+		t.Fatal(err)
+	}
+	if row := status(); len(row.Installed) != 0 || !slices.Equal(row.Different, []string{sidecar.SkillGitName}) ||
+		!slices.Equal(row.Missing, []string{sidecar.SkillName}) {
+		t.Fatalf("after an edit and a removal: %+v", row)
+	}
+	path := harnessSkillRecordPath(plan.Seal, args.StateDirectory)
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(content, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if row := status(); slices.Contains(row.Different, sidecar.SkillGitName) || !slices.Equal(row.Missing, []string{sidecar.SkillName}) {
+		t.Fatalf("with a record not the writer's: %+v", row)
+	}
+}
