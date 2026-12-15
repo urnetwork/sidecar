@@ -228,14 +228,17 @@ type PriceRow struct {
 // The figures the format-2 rows are built from: §11.13's, §11.15's and §16.11's inferred ones, until §22.8's
 // M10 rows count them on T3. DefaultPriceRowSettings is their only source.
 type PriceRowSettings struct {
-	// A row's push: its head and its batch record, both under the small rows: 2 KiB and 4 KiB.
+	// A row's push: its head and its batch record, both under the small rows: 2 KiB, and 7,406 B, format 1's 4 KiB
+	// and the 3,310 B the identity key's double signature adds to the statement the record carries, its 3,373 B for
+	// 64 and a byte more of length (owner decision 821).
 	PushHeadByteCount   int64
 	PushRecordByteCount int64
 	// The entry writes a push's fold makes for each path it changed: 0.3, §11.13's ~0.9 folded entries for
 	// k = 3 entry writes.
 	PushFoldShare float64
 	// A batch's parcels a push, ~0.01 (§11.13's evacuation row), and its share of a log page, 1/64 of one
-	// LogPageByteCount create: 16 KiB.
+	// LogPageByteCount create: 228,224 B, format 1's 16 KiB and the double signature's 3,310 B in each of its 64
+	// statements (§11.8's size row under owner decision 821).
 	PushParcelShare  float64
 	PushLogPageShare float64
 	LogPageByteCount int64
@@ -262,11 +265,11 @@ type PriceRowSettings struct {
 func DefaultPriceRowSettings() *PriceRowSettings {
 	return &PriceRowSettings{
 		PushHeadByteCount:        2 * 1024,
-		PushRecordByteCount:      4 * 1024,
+		PushRecordByteCount:      4*1024 + 3310,
 		PushFoldShare:            0.3,
 		PushParcelShare:          0.01,
 		PushLogPageShare:         1.0 / 64,
-		LogPageByteCount:         16 * 1024,
+		LogPageByteCount:         16*1024 + 64*3310,
 		IndexHeadByteCount:       12 * 1024,
 		IndexEntryFoldShare:      0.1,
 		IndexSealPushCount:       14,

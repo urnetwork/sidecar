@@ -1,0 +1,373 @@
+//go:build !ios_extension && !sidecar_http
+
+// A repo's verification, activation and free (§11.13.1's verify row; §11.12's Migration's cut row): the destination's
+// objects against the source's list by SHA-256, both lists walked a page at a time in key order, so neither is held
+// whole and no object's bytes are read here. An object the destination lacks or holds with other bytes stops that repo
+// as a clash naming the object, the source moved back to active (POST .../move to ACTIVE) and otherwise untouched;
+// nothing a clash stops, or the person skips, is freed. A match moves the source's repo to moved naming the
+// destination's mode, which frees its objects by the shred's phases under the migration's id (evsservice/shred.go).
+//
+// The destination stays arriving while its admin lists it for verification. Each signed statement is compared byte
+// for byte via its SHA-256, as are the path maps, reseed markers, segments and slots.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A verification's mismatch.
+var ErrStorageMigrateMismatch = errors.New("storage: the destination's object differs from the source's")
+
+// See the file header.
+func (self *storageMigrationRun) verify(ctx context.Context, repo *SidecarMigrationRepo) error {
+	key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, self.mergeAccess != nil)
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		return nil
+	}
+	return self.migrateMismatch(ctx, repo, key)
+}
+
+// Returns a mismatching repo to active at its source, then records the clash.
+func (self *storageMigrationRun) migrateMismatch(ctx context.Context, repo *SidecarMigrationRepo, key string) error {
+	repo.MismatchKey = key
+	// the source untouched: back to active, its pushes taken again
+	if err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+		return err
+	}
+	return &storageMigrateClashError{reason: SidecarMigrationClashMismatch, err: fmt.Errorf("%w: %s", ErrStorageMigrateMismatch, key)}
+}
+
+// The first key whose copy differs. A fresh cross-log arrival must match in both directions. The destination
+// admin files a new boundary for each copied ref, which replaces its old source reseed marker.
+func storageMigrateCompare(ctx context.Context, source *EvsClient, destination *EvsClient, repoId Id, merge bool) (string, error) {
+	// the destination's list streams beside the source's: a goroutine walks it, handing each object over one at a time
+	type listed struct {
+		object *protocol.EvsListedObject
+		err    error
+	}
+	compareCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	destinationObjects := make(chan listed)
+	go func() {
+		defer close(destinationObjects)
+		err := storageMigrateListObjects(compareCtx, destination, repoId, func(object *protocol.EvsListedObject) error {
+			if merge && strings.HasPrefix(object.GetKey(), "reseed/") {
+				return nil
+			}
+			select {
+			case destinationObjects <- listed{object: object}:
+				return nil
+			case <-compareCtx.Done():
+				return compareCtx.Err()
+			}
+		})
+		if err != nil {
+			select {
+			case destinationObjects <- listed{err: err}:
+			case <-compareCtx.Done():
+			}
+		}
+	}()
+	var held *protocol.EvsListedObject
+	ended := false
+	next := func() error {
+		item, ok := <-destinationObjects
+		switch {
+		case !ok:
+			held, ended = nil, true
+		case item.err != nil:
+			return item.err
+		default:
+			held = item.object
+		}
+		return nil
+	}
+	if err := next(); err != nil {
+		return "", err
+	}
+	mismatch := ""
+	err := storageMigrateListObjects(ctx, source, repoId, func(object *protocol.EvsListedObject) error {
+		if merge && strings.HasPrefix(object.GetKey(), "reseed/") {
+			return nil
+		}
+		for !ended && held.GetKey() < object.GetKey() {
+			if merge {
+				mismatch = held.GetKey()
+				return errStorageMigrateStop
+			}
+			// A whole continuation can already hold objects of its own.
+			if err := next(); err != nil {
+				return err
+			}
+		}
+		if ended || held.GetKey() != object.GetKey() || !bytes.Equal(held.GetSha256(), object.GetSha256()) {
+			mismatch = object.GetKey()
+			return errStorageMigrateStop
+		}
+		return next()
+	})
+	if err != nil && !errors.Is(err, errStorageMigrateStop) {
+		return "", err
+	}
+	if mismatch == "" && merge && !ended {
+		mismatch = held.GetKey()
+	}
+	return mismatch, nil
+}
+
+var errStorageMigrateStop = errors.New("storage: the walk stopped")
+
+// Files a merge's ref boundaries after verification, then moves the destination's repo/ from arriving to active.
+func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigrationRepo) error {
+	migration := self.migration
+	if self.mergeAccess != nil {
+		if repo.SourceCutId == nil || *repo.SourceCutId == (Id{}) {
+			return fmt.Errorf("%w: the source cut was not recorded", errStorageMigrateSourcePending)
+		}
+		if err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+			return storageMigrateSourceReleaseError(err)
+		}
+	}
+	if self.mergeAccess != nil && !migration.AdmissionsPrepared {
+		readmit, err := self.mergeAccess.Readmit(ctx)
+		if err != nil {
+			return err
+		}
+		migration.Readmit = cloneStorageMigrateReadmit(readmit)
+		migration.AdmissionsPrepared = true
+		if err := self.save(); err != nil {
+			return err
+		}
+	}
+	destination := self.destination.Repo(repo.RepoId)
+	if self.mergeAccess == nil {
+		return destination.callLifecycle(ctx, evsActivateCall(repo.RepoId))
+	}
+	if len(repo.ActivationDigest) == 0 {
+		if err := self.keys.prepareActivationDeliveries(ctx, migration.MigrationId, repo.RepoId); err != nil {
+			if errors.Is(err, ErrGkmReformRefused) {
+				return self.migrateMismatch(ctx, repo, "gkm")
+			}
+			return err
+		}
+		digest, err := self.fileMoved(ctx, repo.RepoId)
+		if err != nil {
+			return err
+		}
+		repo.BoundaryFiled = true
+		repo.ActivationDigest = digest[:]
+		if err := self.save(); err != nil {
+			return err
+		}
+	}
+	err := destination.callMergeActivation(ctx, http.MethodPost, migration.MigrationId, repo.ActivationDigest)
+	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) &&
+		!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) {
+		return err
+	}
+	key, compareErr := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, true)
+	if compareErr != nil {
+		return compareErr
+	}
+	if key != "" {
+		return self.migrateMismatch(ctx, repo, key)
+	}
+	digest, err := self.fileMoved(ctx, repo.RepoId)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(digest[:], repo.ActivationDigest) {
+		return self.migrateMismatch(ctx, repo, "activation")
+	}
+	return destination.callMergeActivation(ctx, http.MethodPost, migration.MigrationId, repo.ActivationDigest)
+}
+
+// Signs the stopped source's exact refs once their heads agree with the verified mirror, then binds their
+// inventory and the selected destination GroupForm into the activation expectation.
+func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) ([sha256.Size]byte, error) {
+	keys, ok := self.mergeAccess.Keys.(storageMigrateActivationKeys)
+	if !ok {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: the merge provider has no GroupForm proof", ErrStorageMigrationIncomplete)
+	}
+	migration := self.migration
+	if len(migration.Source.GenesisSha256) != sha256.Size {
+		return [sha256.Size]byte{}, ErrStorageMigrationIncomplete
+	}
+	group, err := keys.MigrationGroupFormDigest(migration.MigrationId, repoId)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	mirror, err := self.mirror(repoId)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	refs, err := mirror.checkMigrationSourceRefs(ctx)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		// A verified record from before ordered inventories can rebuild them from the still-fenced source.
+		// An older ordinary mirror may contain refs from another source incarnation.
+		if _, err := mirror.syncMigration(ctx); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		refs, err = mirror.checkMigrationSourceRefs(ctx)
+	}
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	destination := self.destination.Repo(repoId)
+	auth, err := destination.movedFilingPin()
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	args := &EvsMovedFileArgs{MigrationId: migration.MigrationId, SourceGenesisSha256: migration.Source.GenesisSha256}
+	err = mirror.store.visitMigrationRefsErasureFirst(ctx, evsMigrationCopiedRefs, func(ref EvsMirrorRef) error {
+		entry, err := destination.signMovedRef(args, auth, &ref)
+		if err != nil {
+			return err
+		}
+		if err := destination.fileMoved(ctx, entry); err != nil {
+			return fmt.Errorf("file boundary for ref %s: %w", ref.RefId, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return EvsMergeActivationDigest(repoId, migration.MigrationId, [sha256.Size]byte(migration.Source.GenesisSha256), refs, group), nil
+}
+
+// Compares the fresh source and verified mirror inventories in ID order before signing any witness.
+func (self *EvsMirror) checkMigrationSourceRefs(ctx context.Context) ([sha256.Size]byte, error) {
+	reader, err := self.store.store.Open(evsMigrationCopiedRefs)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	defer reader.Close()
+	fold := NewEvsMigrationRefsFold(self.repoId)
+	matched := 0
+	err = self.visitMigrationRefs(ctx, func(ref EvsMirrorRef) error {
+		copied, ok, err := readEvsMigrationRef(reader)
+		if err != nil {
+			return err
+		}
+		if !ok || copied != ref {
+			return fmt.Errorf("%w: ref %s differs from the verified source inventory", ErrStorageMigrateCopy, ref.RefId)
+		}
+		held, ok, err := self.store.Ref(ref.RefId)
+		if err != nil {
+			return err
+		}
+		if !ok || held.Version != ref.Version || held.Chain != ref.Chain {
+			return fmt.Errorf("%w: ref %s differs from the verified source mirror", ErrStorageMigrateCopy, ref.RefId)
+		}
+		fold.Add(ref.RefId, ref.Version, ref.Chain)
+		matched++
+		return nil
+	})
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	if _, more, err := readEvsMigrationRef(reader); err != nil {
+		return [sha256.Size]byte{}, err
+	} else if more {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: the mirror holds refs the source did not serve", ErrStorageMigrateCopy)
+	}
+	localCount, err := self.countMigrationRefs(ctx)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	if matched != localCount {
+		return [sha256.Size]byte{}, fmt.Errorf("%w: source accounted for %d of %d mirrored refs", ErrStorageMigrateCopy, matched, localCount)
+	}
+	return fold.Digest(), nil
+}
+
+// The source's repo/ to moved naming the destination's mode, which frees its objects.
+func (self *storageMigrationRun) free(ctx context.Context, repo *SidecarMigrationRepo) error {
+	if err := self.barrier(ctx, StorageMigrateBarrierFree, repo.RepoId); err != nil {
+		return err
+	}
+	if self.mergeAccess != nil {
+		if err := self.destination.Repo(repo.RepoId).checkMergeActivation(ctx, self.migration.MigrationId, repo.ActivationDigest); err != nil {
+			return err
+		}
+	}
+	err := self.move(ctx, self.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(self.migration.Destination.Mode))
+	if err != nil && self.mergeAccess != nil && ctx.Err() == nil {
+		return storageMigrateSourceReleaseError(err)
+	}
+	return err
+}
+
+// Keeps a changed or temporarily unreachable cut pending. Other refusals keep their original status.
+func storageMigrateSourceReleaseError(err error) error {
+	if storageMigrateRetryableRepoError(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
+		return errors.Join(errStorageMigrateSourcePending, err)
+	}
+	return err
+}
+
+// A missing source acknowledgement leaves its release pending. The verified destination can still deliver keys.
+func (self *storageMigrationRun) finishMergeSource(ctx context.Context, repo *SidecarMigrationRepo) (SidecarMigrationStep, error) {
+	if self.mergeAccess == nil || self.keys == nil {
+		return repo.Step, ErrStorageMigrationIncomplete
+	}
+	pending := errStorageMigrateSourcePending
+	if self.source != nil {
+		err := self.free(ctx, repo)
+		if err == nil {
+			if err := self.barrier(ctx, StorageMigrateBarrierSourceReleased, repo.RepoId); err != nil {
+				return repo.Step, err
+			}
+			return SidecarMigrationStepDelivering, nil
+		}
+		if !errors.Is(err, errStorageMigrateSourcePending) {
+			return repo.Step, err
+		}
+		pending = err
+	}
+	_, err := self.deliverMergeKeys(ctx, repo)
+	switch {
+	case err == nil, errors.Is(err, ErrStorageMigrateKeysWaits):
+		return repo.Step, pending
+	case storageMigrateRetryableRepoError(err):
+		return repo.Step, errors.Join(pending, err)
+	default:
+		return repo.Step, err
+	}
+}
+
+// Delivers under the active destination receipt, independently of whether the source can answer now.
+func (self *storageMigrationRun) deliverMergeKeys(ctx context.Context, repo *SidecarMigrationRepo) (*StorageMigrateKeysResult, error) {
+	if self.keys == nil {
+		return nil, fmt.Errorf("%w: the merged repo's key provider", ErrStorageMigrationIncomplete)
+	}
+	if err := self.destination.Repo(repo.RepoId).checkMergeActivation(ctx, self.migration.MigrationId, repo.ActivationDigest); err != nil {
+		return nil, err
+	}
+	return self.keys.Deliver(ctx, self.migration.MigrationId, repo.RepoId)
+}
+
+// The wire's mode of a store.
+func storageMigrateStoreMode(mode StorageMode) protocol.EvsStoreMode {
+	switch mode {
+	case StorageModeHosted:
+		return protocol.EvsStoreMode_EVS_STORE_HOSTED
+	case StorageModeNetwork:
+		return protocol.EvsStoreMode_EVS_STORE_NETWORK
+	case StorageModeIsland:
+		return protocol.EvsStoreMode_EVS_STORE_ISLAND
+	}
+	return protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
+}

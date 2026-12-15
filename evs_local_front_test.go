@@ -11,6 +11,7 @@ import (
 	"crypto/ed25519"
 	cryptorand "crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -148,6 +149,10 @@ func TestEvsLocalHttpsOnASelfSignedCertificate(t *testing.T) {
 	config, fingerprint, der, err := EvsGitSelfSignedTls([]string{"127.0.0.1"}, publisher.writer.test.clock.Now())
 	if err != nil || len(fingerprint) != 64 {
 		t.Fatalf("the certificate %q %v", fingerprint, err)
+	}
+	// the §13 certificate's stand-in is P-384 as that certificate is (D-TLS-17)
+	if leaf, err := x509.ParseCertificate(der); err != nil || !TlsKeyIsP384(leaf.PublicKey) {
+		t.Fatalf("the certificate's key: %v", err)
 	}
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

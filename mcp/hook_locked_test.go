@@ -79,7 +79,7 @@ func TestLockedTaintReplaysFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runId := index.sessionRunIds[runSessionKey{harness: "claude-code", sessionId: "s1"}]
+	runId := index.sessionRunIds[runSessionKey{harness: "claude", sessionId: "s1"}]
 
 	testSidecar.Instance().Lock()
 	if err := testSidecar.AwaitState(ctx, sidecar.SidecarStateLocked); err != nil {

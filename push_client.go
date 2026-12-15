@@ -6,7 +6,9 @@
 // network's store, so the next generation's starts from what this one applied.
 //
 // A frame that does not decode is a lost hint: the client resyncs. The resident's frames arrive on
-// ControlId's one worker, in order, and a subscriber's callback runs there, so it must not block.
+// ControlId's one worker, in order, and a subscriber's callback runs there, so it must not block. A
+// Community device's holder lanes (HolderLane, push_holder.go) feed the same machine and subscribers from
+// its holders' evs/store hints streams.
 
 package sidecar
 
@@ -93,7 +95,7 @@ func newPushClient(ctx context.Context, env *PushClientEnv, versions pushVersion
 	return self, nil
 }
 
-// Takes the client off its dispatcher and stops its resync loop.
+// Takes the client off its dispatcher, stops its resync loop and waits for accepted version writes.
 func (self *PushClient) Close() {
 	for _, remove := range self.removes {
 		remove()

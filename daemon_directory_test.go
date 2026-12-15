@@ -241,7 +241,7 @@ func TestListingNamesTheDirectoryRepo(t *testing.T) {
 	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings()}
 	networkId := testNetworkId
 	sidecar.networkId = &networkId
-	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, 32)}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
 	client, err := sidecar.DirectoryClient()
 	if err != nil {
 		t.Fatal(err)

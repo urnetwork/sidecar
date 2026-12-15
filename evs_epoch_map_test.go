@@ -100,6 +100,31 @@ func (self *evsTestMapIndex) CreatedAfter(ctx context.Context, version uint64) (
 	return nil, nil
 }
 
+// Interrupts the mapper immediately after a key lookup, while the rest of the writer fixture stays live.
+type evsTestMapperGkm struct {
+	GkmClient
+	afterCurrentRepoKey func()
+	afterEnsureWritable func()
+}
+
+// The key delivered between the first eligibility check and scheduling the map.
+func (self *evsTestMapperGkm) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	key, err := self.GkmClient.CurrentRepoKey(ctx, repoId)
+	if self.afterCurrentRepoKey != nil {
+		self.afterCurrentRepoKey()
+	}
+	return key, err
+}
+
+// The key available once the map parts have been uploaded and the mapper is preparing the commit.
+func (self *evsTestMapperGkm) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	key, err := self.GkmClient.EnsureWritable(ctx, repoId)
+	if self.afterEnsureWritable != nil {
+		self.afterEnsureWritable()
+	}
+	return key, err
+}
+
 // Each part is the bytes proto.Marshal gives its Signed, whose body is those it gives the EvsPathMap: a part written
 // in pieces (owner decision 815) is the part a whole marshal wrote before.
 func evsTestMapPartsCanonical(t *testing.T, parts [][]byte) {
@@ -217,6 +242,124 @@ func TestEvsMapperResumesAfterAKill(t *testing.T) {
 	}
 	if writer.world.currentEpoch != 2 || writer.server.partUploads[1] != 1 {
 		t.Fatalf("epoch %d, part 1 uploaded %d times", writer.world.currentEpoch, writer.server.partUploads[1])
+	}
+}
+
+// A replica can lose its identity after eligibility passes, while fetching the key used to schedule the map.
+func TestEvsMapperWaitsWhenIdentityWithdrawnBeforeStart(t *testing.T) {
+	ctx := context.Background()
+	writer := newEvsTestMapperWriter(t)
+	client := writer.test.client
+	// This fixture has the new generation without having rotated to it itself, so it uses the spread schedule.
+	client.epochs.stateLock.Lock()
+	delete(client.epochs.writable, writer.world.repoId)
+	client.epochs.stateLock.Unlock()
+	identity := client.args.Identity()
+	client.args.Identity = func() *SidecarIdentity { return identity }
+	client.args.Gkm = &evsTestMapperGkm{
+		GkmClient:           writer.gkm,
+		afterCurrentRepoKey: func() { identity = nil },
+	}
+	if err := writer.repo.TickMapper(ctx, writer.world.refId); !errors.Is(err, errEvsMapperWait) {
+		t.Fatalf("tick after identity withdrawal: %v", err)
+	}
+	if identity != nil || len(writer.server.mapParts) != 0 {
+		t.Fatalf("identity %v and %d uploaded maps after withdrawal", identity, len(writer.server.mapParts))
+	}
+	if job, err := writer.repo.loadMapJob(writer.world.refId); err != nil || job != nil {
+		t.Fatalf("job after withdrawal: %+v %v", job, err)
+	}
+}
+
+// A built map survives temporary identity withdrawal and is committed once by a restored, currently authorized writer.
+func TestEvsMapperKeepsJobWhenIdentityWithdrawnBeforeCommit(t *testing.T) {
+	ctx := context.Background()
+	writer := newEvsTestMapperWriter(t)
+	client := writer.test.client
+	identity := client.args.Identity()
+	activeIdentity := identity
+	client.args.Identity = func() *SidecarIdentity { return activeIdentity }
+	keys := &evsTestMapperGkm{
+		GkmClient:           writer.gkm,
+		afterEnsureWritable: func() { activeIdentity = nil },
+	}
+	client.args.Gkm = keys
+	refId := writer.world.refId
+	posted := len(writer.server.postedStatements)
+	if err := writer.repo.TickMapper(ctx, refId); !errors.Is(err, errEvsMapperWait) {
+		t.Fatalf("commit after identity withdrawal: %v", err)
+	}
+	job, err := writer.repo.loadMapJob(refId)
+	if err != nil || job == nil || job.State != evsMapJobCommitting || job.PartCount == 0 {
+		t.Fatalf("job after withdrawal: %+v %v", job, err)
+	}
+	if activeIdentity != nil || len(writer.server.postedStatements) != posted {
+		t.Fatal("the identity withdrawal did not stop the commit")
+	}
+	if err := writer.repo.TickMapper(ctx, refId); !errors.Is(err, errEvsMapperWait) {
+		t.Fatalf("tick while the identity is unavailable: %v", err)
+	}
+	if pending, err := writer.repo.loadMapJob(refId); err != nil || pending == nil || pending.PathMapSha256 != job.PathMapSha256 {
+		t.Fatalf("saved job changed while the commit was deferred: %+v %v", pending, err)
+	}
+
+	activeIdentity = identity
+	client.args.Gkm = writer.gkm
+	if err := writer.repo.TickMapper(ctx, refId); err != nil {
+		t.Fatalf("resumed tick: %v", err)
+	}
+	if len(writer.server.postedStatements) != posted+1 || len(writer.server.committedMap) != 1 || writer.world.currentEpoch != job.PNew {
+		t.Fatalf("resumed tick posted %d times, committed %d maps, reached epoch %d", len(writer.server.postedStatements)-posted, len(writer.server.committedMap), writer.world.currentEpoch)
+	}
+	if !bytes.Equal(EvsPathMapSha256(writer.server.committedMap[0]), mustHex(t, job.PathMapSha256)) {
+		t.Fatal("the resumed tick committed a different map")
+	}
+	for part := 1; part <= job.PartCount; part += 1 {
+		if count := writer.server.partUploads[uint32(part)]; count != 1 {
+			t.Fatalf("map part %d uploaded %d times", part, count)
+		}
+	}
+	if pending, err := writer.repo.loadMapJob(refId); err != nil || pending != nil {
+		t.Fatalf("job after commit: %+v %v", pending, err)
+	}
+}
+
+// Losing write eligibility after the upload drops the job. A later grant lets a new job build on the head it reads.
+func TestEvsMapperDropsJobWhenWriterRemovedBeforeCommit(t *testing.T) {
+	ctx := context.Background()
+	writer := newEvsTestMapperWriter(t)
+	client := writer.test.client
+	config := writer.world.config
+	writers := config.RepoWriters(writer.world.repoId)
+	client.args.Gkm = &evsTestMapperGkm{
+		GkmClient: writer.gkm,
+		afterEnsureWritable: func() {
+			config.stateLock.Lock()
+			defer config.stateLock.Unlock()
+			config.writers = nil
+		},
+	}
+	refId := writer.world.refId
+	posted := len(writer.server.postedStatements)
+	if err := writer.repo.TickMapper(ctx, refId); !errors.Is(err, ErrEvsMapperNotEligible) {
+		t.Fatalf("commit after writer removal: %v", err)
+	}
+	if len(writer.server.mapParts) != 1 || len(writer.server.postedStatements) != posted {
+		t.Fatalf("writer removal after %d uploads and %d pushed statements", len(writer.server.mapParts), len(writer.server.postedStatements)-posted)
+	}
+	if entries, err := client.args.Store.List(evsMapJobDirectory(writer.world.repoId, refId)); err != nil || len(entries) != 0 {
+		t.Fatalf("map files after writer removal: %v %v", entries, err)
+	}
+
+	config.stateLock.Lock()
+	config.writers = writers
+	config.stateLock.Unlock()
+	client.args.Gkm = writer.gkm
+	if err := writer.repo.TickMapper(ctx, refId); err != nil {
+		t.Fatalf("tick after write access returned: %v", err)
+	}
+	if len(writer.server.postedStatements) != posted+1 || len(writer.server.committedMap) != 1 || writer.server.partUploads[1] != 2 {
+		t.Fatalf("rebuilt map posted %d times, committed %d maps, uploaded its first part %d times", len(writer.server.postedStatements)-posted, len(writer.server.committedMap), writer.server.partUploads[1])
 	}
 }
 

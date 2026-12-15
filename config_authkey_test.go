@@ -26,16 +26,20 @@ var authKeyVectorsJson []byte
 // testdata/authkey/vectors.json: an auth key string and the parts it splits into, the same bytes on
 // every leg.
 type authKeyVector struct {
-	Name                  string   `json:"name"`
-	Text                  string   `json:"text"`
-	Bearer                string   `json:"bearer"`
-	GenesisSha256         string   `json:"genesis_sha256,omitempty"`
-	HeadVersion           uint64   `json:"head_version,omitempty"`
-	HeadChain             string   `json:"head_chain,omitempty"`
-	DelegationId          string   `json:"delegation_id,omitempty"`
-	DelegationSigningSeed string   `json:"delegation_signing_seed,omitempty"`
-	DelegationReaderSeed  string   `json:"delegation_reader_seed,omitempty"`
-	TagIds                []string `json:"tag_ids,omitempty"`
+	Name                  string `json:"name"`
+	Text                  string `json:"text"`
+	Bearer                string `json:"bearer"`
+	GenesisSha256         string `json:"genesis_sha256,omitempty"`
+	HeadVersion           uint64 `json:"head_version,omitempty"`
+	HeadChain             string `json:"head_chain,omitempty"`
+	DelegationId          string `json:"delegation_id,omitempty"`
+	DelegationSigningSeed string `json:"delegation_signing_seed,omitempty"`
+	// The hash (bridge.SigningKeyHash) of the double key the signing seed makes (§6.9): the Delegation's row's
+	// pubkey_sha256 and the key_id of what the key signs. Computed apart from this code, from FIPS 204's ML-DSA-65 and
+	// RFC 8032's Ed25519 of the seed's two HKDF-SHA256 halves.
+	DelegationKeySha256  string   `json:"delegation_key_sha256,omitempty"`
+	DelegationReaderSeed string   `json:"delegation_reader_seed,omitempty"`
+	TagIds               []string `json:"tag_ids,omitempty"`
 }
 
 // Bytes counting up from first, a synthetic value no real key holds.
@@ -157,6 +161,60 @@ func TestAuthKeyVectorsAreTheSyntheticParts(t *testing.T) {
 	}
 	if vectors[0].Text != bare || vectors[1].Text != full {
 		t.Fatal("testdata/authkey/vectors.json is not what the synthetic parts format to")
+	}
+}
+
+// §6.9, owner decision 821: a bundle's 32-byte signing seed makes the Delegation's double key, the 1,984-byte key its
+// Delegation names, whose hash is the vector's; the bundle keeps its size, the seed alone riding in it, and the key it
+// makes signs a statement that passes only under both halves.
+func TestAuthKeyVectorsSigningSeedMakesTheDelegationsDoubleKey(t *testing.T) {
+	vectors := readAuthKeyVectors(t)
+	checked := 0
+	for _, vector := range vectors {
+		if vector.DelegationId == "" {
+			continue
+		}
+		authKey, err := ParseAuthKey(vector.Text, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", vector.Name, err)
+		}
+		seed := authKey.Bundle().DelegationSigningSeed
+		if len(seed) != bridge.SigningKeySeedSize {
+			t.Fatalf("%s: a signing seed of %d bytes", vector.Name, len(seed))
+		}
+		key, err := bridge.NewSigningKey(seed)
+		if err != nil {
+			t.Fatalf("%s: %v", vector.Name, err)
+		}
+		publicKey := key.PublicKey()
+		keyHash := bridge.SigningKeyHash(publicKey)
+		if len(publicKey) != bridge.SigningPublicKeySize || fmt.Sprintf("%x", keyHash) != vector.DelegationKeySha256 {
+			t.Errorf("%s: a key of %d bytes whose hash is %x, not %s", vector.Name, len(publicKey), keyHash, vector.DelegationKeySha256)
+		}
+		body := []byte("a synthetic SidecarAdmit")
+		signature, err := key.Sign(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bridge.Verify(publicKey, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, body, signature); err != nil {
+			t.Errorf("%s: the double signature: %v", vector.Name, err)
+		}
+		if err := bridge.Verify(publicKey, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, body, signature[:64]); err == nil {
+			t.Errorf("%s: the Ed25519 half alone passed", vector.Name)
+		}
+		checked += 1
+	}
+	if checked == 0 {
+		t.Fatal("no vector carries a bundle")
+	}
+	// the bundle keeps its size, 212 bytes for the synthetic parts as before the switch, a 32-byte seed among them,
+	// which the vector's unchanged text holds too (TestAuthKeyVectorsAreTheSyntheticParts)
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(testBundleMessage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) != 212 {
+		t.Errorf("a bundle of %d bytes", len(encoded))
 	}
 }
 

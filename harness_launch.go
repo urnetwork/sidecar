@@ -130,6 +130,23 @@ func (self *harnessAgent) takeWorkSlot(ctx context.Context) error {
 	return nil
 }
 
+// Takes a work slot as takeWorkSlot does, telling the agent's status it waits only where every slot is taken: a run
+// that starts at once publishes its turn and its first operation, never a wait it did not have.
+func (self *harnessAgent) takeWorkSlotObserved(ctx context.Context) error {
+	if slots := self.harness.workSlots; 0 < cap(slots) {
+		select {
+		case slots <- struct{}{}:
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.workSlotHeld = true
+			return nil
+		default:
+		}
+	}
+	self.workActivityChanged()
+	return self.takeWorkSlot(ctx)
+}
+
 // Gives the agent's work slot back, where it holds one.
 func (self *harnessAgent) releaseWorkSlot() {
 	held := func() bool {
@@ -250,7 +267,9 @@ func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBud
 // meet again, so it does not refuse the launch.
 func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent, model string) error {
 	runId, agentId := parent.run.Id(), parent.id
-	err := self.router.Check(ctx, &InferRequest{Model: model, RunId: &runId, AgentId: &agentId})
+	request := &InferRequest{Model: model}
+	parent.run.bindInferRequest(request)
+	err := self.router.Check(ctx, request)
 	inferError := &InferError{}
 	if err == nil || !errors.As(err, &inferError) {
 		return nil
@@ -331,8 +350,9 @@ func (self *Harness) launch(ctx context.Context, parentId Id, spec *HarnessLaunc
 		defer parent.stateLock.Unlock()
 		return parent.leafNodeId
 	}()
+	// the child takes its parent's program and no other: a launch names none (§29.5)
 	childSpec := &HarnessAgentSpec{Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: spec.Tools,
-		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount}
+		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
 		parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link: &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},

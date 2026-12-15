@@ -12,7 +12,6 @@ package sidecar
 import (
 	"bytes"
 	"crypto/ecdh"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
 	_ "embed"
@@ -39,7 +38,7 @@ var updateTlsVectors = flag.Bool("update-tls-vectors", false, "rewrite testdata/
 // One attestation: its inputs, then what they give.
 type tlsAttestationVector struct {
 	Name string `json:"name"`
-	// The identity key's Ed25519 seed.
+	// The identity key's seed, of which the double key is made (§6.9).
 	IdentitySeed hexBytes `json:"identity_seed"`
 	NetworkId    hexBytes `json:"network_id"`
 	SidecarId    hexBytes `json:"sidecar_id"`
@@ -113,12 +112,12 @@ func testTlsAttestationInputs() []*tlsAttestationVector {
 
 // Signs as Sidecar.Sign does, by the identity key of seed, signer_id sidecarId.
 func testTlsSign(seed []byte, sidecarId []byte) TlsKeyAttestationSignFunction {
-	privateKey := ed25519.NewKeyFromSeed(seed)
+	privateKey := testSigningKeyFromSeed(seed)
 	return func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
 		return &bridge.Signed{
 			Body:      body,
 			SignerId:  sidecarId,
-			Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: privateKey.Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -160,7 +159,7 @@ func testTlsAttest(t *testing.T, input *tlsAttestationVector) *tlsAttestationVec
 		t.Fatal(err)
 	}
 	vector := *input
-	vector.IdentityPublicKey = hexBytes(ed25519.NewKeyFromSeed(input.IdentitySeed).Public().(ed25519.PublicKey))
+	vector.IdentityPublicKey = hexBytes(testSigningKeyFromSeed(input.IdentitySeed).PublicKey())
 	vector.Spki = spki
 	vector.SpkiSha256 = spkiSha256[:]
 	vector.IdentifierSet = identifierSet
@@ -237,7 +236,7 @@ func TestTlsKeyAttestationVectorsVerify(t *testing.T) {
 
 		signedBytes := append([]byte("urnetwork-sidecar-v1/tls-key\x00"), 0x00, 0x00, 0x15, 0x01)
 		signedBytes = append(signedBytes, body...)
-		signature := ed25519.Sign(ed25519.NewKeyFromSeed(vector.IdentitySeed), signedBytes)
+		signature := testSigningKeyFromSeed(vector.IdentitySeed).SignMessage(signedBytes)
 		signed := protowire.AppendTag(nil, 1, protowire.BytesType)
 		signed = protowire.AppendBytes(signed, body)
 		signed = protowire.AppendTag(signed, 2, protowire.BytesType)
@@ -362,7 +361,7 @@ func TestVerifyTlsKeyAttestationRefusesWhatItDoesNotSay(t *testing.T) {
 		}
 	}
 	// another identity key: the signature
-	otherKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x77}, 32)).Public().(ed25519.PublicKey)
+	otherKey := testSigningKeyFromSeed(bytes.Repeat([]byte{0x77}, 32)).PublicKey()
 	_, err = VerifyTlsKeyAttestation(attested.signed, otherKey, attested.networkId, attested.sidecarId, attested.spkiSha256, attested.identifierSetSha256)
 	if !errors.Is(err, bridge.ErrSignedSignature) {
 		t.Errorf("another identity key: %v", err)
@@ -400,12 +399,12 @@ func TestVerifyTlsKeyAttestationRefusesAnotherSignerId(t *testing.T) {
 // and another message's body signed as this type fails its fields.
 func TestTlsKeyAttestationParsesOnlyAsItsType(t *testing.T) {
 	attested := testTlsAttestedNetwork(t)
-	privateKey := ed25519.NewKeyFromSeed(attested.seed)
+	privateKey := testSigningKeyFromSeed(attested.seed)
 	encode := func(purpose string, signedAs bridge.SignedType, presentedAs bridge.SignedType, body []byte) []byte {
 		encoded, err := proto.Marshal(&bridge.Signed{
 			Body:      body,
 			SignerId:  attested.sidecarId[:],
-			Signature: ed25519.Sign(privateKey, bridge.SignedBytes(purpose, signedAs, body)),
+			Signature: privateKey.Sign(purpose, signedAs, body),
 			Type:      uint32(presentedAs),
 		})
 		if err != nil {
@@ -458,9 +457,8 @@ func TestVerifyTlsKeyAttestationKeepsWhatANewerDeviceAdds(t *testing.T) {
 	encoded, err := proto.Marshal(&bridge.Signed{
 		Body:     body,
 		SignerId: attested.sidecarId[:],
-		Signature: ed25519.Sign(
-			ed25519.NewKeyFromSeed(attested.seed),
-			bridge.SignedBytes(TlsKeyAttestationPurpose, bridge.SignedType_SIGNED_TLS_KEY_ATTESTATION, body),
+		Signature: testSigningKeyFromSeed(attested.seed).Sign(
+			TlsKeyAttestationPurpose, bridge.SignedType_SIGNED_TLS_KEY_ATTESTATION, body,
 		),
 		Type: uint32(bridge.SignedType_SIGNED_TLS_KEY_ATTESTATION),
 	})

@@ -26,7 +26,7 @@ func (self *testConfigNet) signRaw(signer testConfigDevice, signedType bridge.Si
 	return testConfigMarshal(self.t, &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  signer.sidecarId.Bytes(),
-		Signature: ed25519.Sign(signer.key, bridge.SignedBytes(purpose, signedType, bodyBytes)),
+		Signature: signer.signingKey().Sign(purpose, signedType, bodyBytes),
 		Type:      uint32(signedType),
 	})
 }

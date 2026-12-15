@@ -27,7 +27,7 @@ This section owns X12: the in-house MLS subset, ciphersuite, credentials and gro
 ### 10.3 What exists today
 
 - **GKM** appears only at PLAN.md:53; no repo has code for it [R:ext-storage-crypto].
-- **Go 1.27.4** (connect/go.mod:3). `crypto/hpke` implements X-Wing as `MLKEM768X25519()`, KEM 0x647a, from draft-ietf-hpke-pq (GOROOT/src/crypto/hpke/pq.go:21, :39-41); `crypto/mldsa` arrived in Go 1.27 (GOROOT/api/go1.27.txt:4).
+- **Go 1.27.5** (connect/go.mod:3). `crypto/hpke` implements X-Wing as `MLKEM768X25519()`, KEM 0x647a, from draft-ietf-hpke-pq (GOROOT/src/crypto/hpke/pq.go:21, :39-41); `crypto/mldsa` arrived in Go 1.27 (GOROOT/api/go1.27.txt:4).
 - **Constraints.** The browser build is `CGO_ENABLED=0` (sdk/js/Makefile:69). server's `BlobStore` has `PutIfAbsent` but no Delete, If-Match or ranged read (server/blob.go:160-192); `ServiceHost.Blobs` adds them, per metadata cluster (§4.5, §19).
 - **Test material** (2026-11-03). The mlswg's 16 vector files carry only RFC 9420's classical suites (https://github.com/mlswg/mls-implementations/tree/main/test-vectors). MIT differential peers: thomas-vilte/mls-go v1.6.0 (0x0001-0x0003; [R:ext-storage-crypto] §2.4); tmc/mls, whose provisional 0x004F has exactly 0x0010's algorithms (wire.go:33-50); OpenMLS, whose unregistered 0x004D pairs X-Wing with ChaCha20-Poly1305 (https://cryspen.com/post/pq-openmls/).
 
@@ -389,11 +389,16 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           at its pin there, naming the old group and its newest generation g, and posts the old GenRotates
           byte for byte by the ladder route, readers taking the forms and generations at or below the repo's
           EvsMoved boundary as the driver verified them, their pins in the source's log never judged (10.9;
-          §11.13.1's boundary row); it then delivers RK_g to each destination holder lacking it, a LATE
+          §11.13.1's boundary row). The signed GroupForm binds the source Genesis, migration id and rotation
+          cause to the carried ladder's SHA-256: prefix "urnetwork/gkm-moved-ladder/v1" and one zero byte,
+          then each original Signed GenRotate in order, preceded by its eight-byte big-endian length.
+          A reader checks this digest and the commitment chain before taking the carried generations. The
+          migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
-          at or below the form's generation, as the delivery row compares the group_id; each reading member's
-          current binding takes a RecoveryWrap of RK_g at its own b8 path, as a rebind's re-wrap does; and the
-          first write there waits for a rotation at the destination's pin, cause REMOVE where a source holder
+          at or below the form's generation, as the delivery row compares the group_id. Each reading member's
+          current binding takes a RecoveryWrap of RK_g at its own b8 path. The form's signer, still a destination
+          repo admin, files that wrap under the move's id, and the store checks its current binding as it does
+          for a rebind's re-wrap. The first write waits for a rotation at the destination's pin, cause REMOVE where a source holder
           is no destination holder, else REQUEST, since a generation whose pin lies off the destination's
           chain covers nothing there (§7.9's coverage)
 recovery  RecoveryWraps live in the store: a store lost with no export loses them, so a code opens nothing of
@@ -513,6 +518,7 @@ message GroupForm {              // §6 Signed, purpose group-form, its signer S
   bytes previous_group_id = 3;   // the group this one re-forms, or empty
   uint64 generation = 4;
   AuthPin auth = 5;              // the signer's state when it signs, at which members judge the signer
+  bytes moved = 6;               // a merge's id (16), source Genesis SHA-256 (32), ladder SHA-256 (32), rotation cause (1)
 }
 message GkmGroupOwner { bytes repo_id = 1; bytes network_id = 2; }   // owner decision 201
 message GkmEpochObject {         // gkm writes header, uploader and time_ms itself, from the commit, the token

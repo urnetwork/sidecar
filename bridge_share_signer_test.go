@@ -291,7 +291,7 @@ func TestASignerIsUsedOnlyAsItsFileCertifies(t *testing.T) {
 		TargetSidecarId: delegation.TargetSidecarId, NowMs: nowMs,
 		IdentityKey: func(sidecarId []byte) ([]byte, bool) { return nil, false },
 		Share: func(got []byte) (*bridge.WindowDelegationShare, bool) {
-			return &bridge.WindowDelegationShare{SharePublicKey: sharePublicKey, Generation: 7}, bytes.Equal(got, shareId.Bytes())
+			return &bridge.WindowDelegationShare{ShareKeySha256: testSigningKeyHash(sharePublicKey), Generation: 7}, bytes.Equal(got, shareId.Bytes())
 		},
 	})
 	if err != nil || admission.ShareCert.GetConfigGeneration() != 7 {
@@ -323,6 +323,29 @@ func TestASignerIsUsedOnlyAsItsFileCertifies(t *testing.T) {
 		"a short seed":                              shortSeed,
 		"no certificate":                            noCert,
 	} {
+		if _, err := ReadBridgeShareSigner(headOf(ConfigHeadBridgeSharePath(shareId), refused), shareId); !errors.Is(err, ErrBridgeShareSignerRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, edit := range map[string]func(*bridge.Signed){
+		"only the Ed25519 half":  func(cert *bridge.Signed) { cert.Signature = cert.Signature[:64] },
+		"only the ML-DSA half":   func(cert *bridge.Signed) { cert.Signature = cert.Signature[64:] },
+		"a short key ID":         func(cert *bridge.Signed) { cert.KeyId = cert.KeyId[:bridge.SigningKeyHashSize-1] },
+		"a short carried key":    func(cert *bridge.Signed) { cert.PublicKey = make([]byte, bridge.SigningPublicKeySize-1) },
+		"no carried key":         func(cert *bridge.Signed) { cert.PublicKey = nil },
+		"a wrong carried key":    func(cert *bridge.Signed) { cert.PublicKey[0] ^= 1 },
+		"identity-only evidence": func(cert *bridge.Signed) { cert.Webauthn = &bridge.WebAuthnEvidence{KeyId: shareId.Bytes()} },
+	} {
+		cert := &bridge.Signed{}
+		if err := proto.Unmarshal(file.GetShareCert(), cert); err != nil {
+			t.Fatal(err)
+		}
+		edit(cert)
+		refused := proto.Clone(file).(*bridge.BridgeShareSigner)
+		refused.ShareCert, err = proto.Marshal(cert)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := ReadBridgeShareSigner(headOf(ConfigHeadBridgeSharePath(shareId), refused), shareId); !errors.Is(err, ErrBridgeShareSignerRefused) {
 			t.Errorf("%s: %v", name, err)
 		}

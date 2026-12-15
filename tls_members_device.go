@@ -163,7 +163,7 @@ func tlsEdgeLoginVerify(value string, origin string, nonce []byte, memberId Id, 
 	if identityKey == nil {
 		return Id{}, ErrTlsEdgeLoginStatement
 	}
-	if err := bridge.VerifySigned(signed, TlsEdgeLoginPurpose, bridge.SignedType_SIGNED_TLS_EDGE_LOGIN, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+	if err := bridge.VerifySigned(signed, TlsEdgeLoginPurpose, bridge.SignedType_SIGNED_TLS_EDGE_LOGIN, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return Id{}, ErrTlsEdgeLoginStatement
 	}
 	login := &protocol.TlsEdgeLogin{}
@@ -459,15 +459,8 @@ func (self *tlsMembersDevice) complete(w http.ResponseWriter, r *http.Request, c
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: tlsDevicePendingCookieName, Value: "", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	http.SetCookie(w, &http.Cookie{
-		Name:     tlsSessionCookieName,
-		Value:    sessionValue,
-		Path:     "/",
-		MaxAge:   int(settings.SessionLifetime / time.Second),
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	// in parts, as the edge login's callback sets one (tls_session.go)
+	settings.sessionCookies().set(w, r, sessionValue, int(settings.SessionLifetime/time.Second))
 	w.Header().Set("Location", pending.returnPath)
 	w.WriteHeader(http.StatusSeeOther)
 }

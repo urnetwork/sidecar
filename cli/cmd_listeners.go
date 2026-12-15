@@ -5,7 +5,7 @@
 //	    Listeners().List's answer (§26.8), which every surface shows (D-LSTN-14), read through listeners.view: every
 //	    device's entries as `ip:port (description)`, grouped by device, this device first, then its person's other
 //	    devices, each member's and the tagged sidecars, each with its private name, kind, list age and this device's
-//	    badge; --all asks the person's other devices live first (listeners.refresh) and adds the own-view and hidden
+//	    badge. An island refreshes on every opening. Elsewhere --all asks live first. It adds the own-view and hidden
 //	    entries; --device one device alone, named as the daemon's methods name one; --json the answer itself. Before the
 //	    person has acknowledged listeners:publish its whole text shows on /dev/tty and "I understand" there acknowledges
 //	    it (ur disclosures ack's); once it stands, a device that lists its sockets shows its own list there first and
@@ -97,17 +97,33 @@ func runUrListenersList(ctx context.Context, cli *urCli, network string, asJson 
 		return err
 	}
 	unanswered := 0
-	if all {
+	refresh := func() error {
 		refreshed := &sidecar.DaemonListenersListReply{}
 		params := &sidecar.DaemonListenersRefreshParams{Network: network}
 		if err := cli.callDaemon(ctx, sidecar.DaemonMethodListenersRefresh, params, false, refreshed); err != nil {
 			return urListenersError(err)
 		}
 		unanswered = refreshed.UnansweredCount
+		return nil
+	}
+	if all {
+		if err := refresh(); err != nil {
+			return err
+		}
 	}
 	list, err := urListenersView(ctx, cli, network, all)
 	if err != nil {
 		return err
+	}
+	if !all && list.Lists == sidecar.ListenersAppListsOwn {
+		// An island only sees other islands by the live ask. Refresh once, still omitting every own-view entry.
+		if err := refresh(); err != nil {
+			return err
+		}
+		list, err = urListenersView(ctx, cli, network, false)
+		if err != nil {
+			return err
+		}
 	}
 	if device != "" {
 		named, err := urListenersDeviceNamed(list, device)
@@ -325,7 +341,11 @@ func printUrListeners(cli *urCli, list *sidecar.ListenersAppList, unanswered int
 		cli.printf("listeners:publish has a new version: this device publishes through its grace, then nothing until it is acknowledged\n")
 	}
 	if 0 < unanswered {
-		cli.printf("%d of this person's other devices did not answer a live ask\n", unanswered)
+		if list.Lists == sidecar.ListenersAppListsOwn {
+			cli.printf("%d other devices did not answer a live ask\n", unanswered)
+		} else {
+			cli.printf("%d of this person's other devices did not answer a live ask\n", unanswered)
+		}
 	}
 	for _, device := range list.Devices {
 		cli.printf("%s\n", urListenersDeviceLine(device, now))
@@ -355,8 +375,12 @@ func urListenersDeviceLine(device *sidecar.ListenersAppDevice, now time.Time) st
 	switch {
 	case device.Suspended:
 		parts = append(parts, "suspended")
+	case !listed && device.Badge == sidecar.ListenersAppBadgeWord(sidecar.ListenersBadgeOffline):
+		// Its offline badge below describes the unanswered live ask.
 	case !listed:
 		parts = append(parts, "no list yet")
+	case device.AskedLive:
+		parts = append(parts, "asked live "+urListenersAge(now.Sub(updated)))
 	default:
 		parts = append(parts, "list "+urListenersAge(now.Sub(updated)))
 	}
