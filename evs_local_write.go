@@ -111,6 +111,20 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 		if ref.StuckAt != 0 {
 			return nil, fmt.Errorf("%w: the ref is stopped at a refused version", ErrEvsGitWriteRefused)
 		}
+		journal, err := mount.sync.state.journal(refId)
+		if err != nil {
+			return nil, err
+		}
+		source, err := self.client.gitJournalSource(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := journal.checkSource(source); err != nil {
+			return nil, err
+		}
+		if source != nil && len(journal.Updates) != 0 {
+			return nil, ErrEvsGitOutcomePending
+		}
 		commit, err := mount.writeTipCommit(ctx, &evsLocalTipCommit{
 			tip: ref.Tip, path: args.Path, content: args.Content, mode: args.Mode, remove: args.Remove,
 			message: args.Message, name: label, email: identity.ClientId.String() + evsCommitterDomain,
@@ -119,9 +133,13 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 		if err != nil {
 			return nil, err
 		}
-		status := mount.receiver.receive(ctx, nil, &evsGitReceiveCommand{
+		command := &evsGitReceiveCommand{
 			gitRef: gitRef, old: ref.Tip, new: &commit, runTainted: args.Tainted, agentId: args.AgentId,
-		})
+		}
+		status := mount.receiver.receive(ctx, nil, command)
+		if command.queued {
+			return nil, ErrEvsGitOutcomePending
+		}
 		reason := strings.TrimPrefix(status, "ng "+gitRef+" ")
 		switch {
 		case status == "ok "+gitRef, reason == "committed remotely, local update pending":

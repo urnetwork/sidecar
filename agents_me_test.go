@@ -15,7 +15,7 @@ import (
 func TestMeJoinedAcrossDevices(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop, phone := world.client(world.laptop), world.client(world.phone)
-	first, err := laptop.RegisterMe(world.ctx, &AgentRegisterMeArgs{Harness: "ur-harness 1.0"})
+	first, err := laptop.RegisterMe(world.ctx, &AgentRegisterMeArgs{Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestMeJoinedAcrossDevices(t *testing.T) {
 		t.Fatalf("%d me repos", agentRepos)
 	}
 	// an agent asking for the name takes me-2, never the person's
-	agent, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: AgentNameMe, Harness: "ur-harness 1.0"})
+	agent, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: AgentNameMe, Harness: "ur 1.0"})
 	if err != nil || agent.Name != "me-2" {
 		t.Fatalf("an agent named me: %+v, %v", agent, err)
 	}
@@ -60,7 +60,7 @@ func TestMeJoinedAcrossDevices(t *testing.T) {
 func TestMeRaceLeavesOneCard(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop, phone := world.client(world.laptop), world.client(world.phone)
-	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "setup", Harness: "ur-harness 1.0"}); err != nil {
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "setup", Harness: "ur 1.0"}); err != nil {
 		t.Fatal(err)
 	}
 	var first *AgentMeRegistration

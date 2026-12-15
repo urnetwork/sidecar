@@ -42,6 +42,8 @@ const (
 	SidecarAnchorAuthKey SidecarAnchorSource = 2
 	// The first genesis a `ur login` device was shown, trusted on first use: its admitter compares the safety number.
 	SidecarAnchorFirstUse SidecarAnchorSource = 3
+	// A verified storage join uses its own sealed store anchor.
+	SidecarAnchorStoreJoin SidecarAnchorSource = 4
 )
 
 var (
@@ -59,6 +61,8 @@ type SidecarAnchor struct {
 	// The log position the anchor's creator stood at. Nil: none, as on first use.
 	Head   *bridge.AuthPin
 	Source SidecarAnchorSource
+	// The holder that served Head, when a verified join sealed the pair.
+	joinedHolderId Id
 }
 
 // Checks a log against the anchor: genesisSha256 must be the anchored A_0, and pin, the newest the log is at, must not
@@ -120,9 +124,15 @@ func decodeSidecarAnchor(record []byte) (*SidecarAnchor, error) {
 	return anchor, nil
 }
 
+// Anchor reads and writes need only the records in the selected namespace.
+type sidecarAnchorSecrets interface {
+	Get(name string) ([]byte, error)
+	Put(name string, value []byte) error
+}
+
 // Keeps anchor in the core's namespace, replacing nothing: an anchor once recorded is the sidecar's for its life, and a
 // second one, even equal, is refused unless it is the same bytes.
-func persistSidecarAnchor(secrets SidecarSecrets, anchor *SidecarAnchor) error {
+func persistSidecarAnchor(secrets sidecarAnchorSecrets, anchor *SidecarAnchor) error {
 	record, err := anchor.encode()
 	if err != nil {
 		return err
@@ -170,7 +180,15 @@ func sidecarAnchorOfCredential(credential *SidecarEnrollCredential, bundle *Auth
 // trusts any of the log. ErrSidecarStoreAbsent when none is recorded, which a ConfigClient answers with
 // TrustFirstUse on a `ur login` device and by refusing everywhere else.
 func (self *Sidecar) Anchor() (*SidecarAnchor, error) {
-	secrets := self.currentCoreSecrets()
+	secrets, err := self.anchorSecrets()
+	if err != nil {
+		return nil, err
+	}
+	return readSidecarAnchor(secrets)
+}
+
+// Reads the enrollment anchor from the caller's specific keychain namespace.
+func readSidecarAnchor(secrets sidecarAnchorSecrets) (*SidecarAnchor, error) {
 	if secrets == nil {
 		return nil, ErrSidecarNoIdentity
 	}
@@ -185,18 +203,69 @@ func (self *Sidecar) Anchor() (*SidecarAnchor, error) {
 // genesis row): its admitter then compares SafetyNumber. A recorded anchor is never replaced: one already recorded
 // answers its own Check of genesisSha256, so another network's genesis is refused here too.
 func (self *Sidecar) TrustFirstUse(genesisSha256 []byte) error {
-	existing, err := self.Anchor()
+	secrets, err := self.anchorSecrets()
+	if err != nil {
+		return err
+	}
+	return trustFirstUseInSecrets(secrets, genesisSha256)
+}
+
+// Checks and records a first-use anchor within a single keychain namespace.
+func trustFirstUseInSecrets(secrets sidecarAnchorSecrets, genesisSha256 []byte) error {
+	existing, err := readSidecarAnchor(secrets)
 	switch {
 	case err == nil:
 		return existing.Check(genesisSha256, existing.Head)
 	case !errors.Is(err, ErrSidecarStoreAbsent):
 		return err
 	}
-	secrets := self.currentCoreSecrets()
-	if secrets == nil {
-		return ErrSidecarNoIdentity
-	}
 	return persistSidecarAnchor(secrets, &SidecarAnchor{GenesisSha256: bytes.Clone(genesisSha256), Source: SidecarAnchorFirstUse})
+}
+
+// Check the replacement receipt and open the corresponding keychain under the same lock as
+// confirmation and enrollment. A network's ordinary secrets would resolve the keychain anew on
+// each call, so a first-use check could otherwise write to a different, still uncommitted device.
+func (self *Sidecar) anchorSecrets() (sidecarAnchorSecrets, error) {
+	secrets := self.currentCoreSecrets()
+	view, ok := secrets.(*keychainSecrets)
+	if !ok {
+		return secrets, nil
+	}
+	view.instance.operationLock.Lock()
+	defer view.instance.operationLock.Unlock()
+	if view.instance.startOverPending(view.networkId) {
+		return nil, ErrSidecarNoIdentity
+	}
+	opened, err := view.instance.keychainWithLock(view.networkId)
+	if err != nil {
+		return nil, err
+	}
+	return &sidecarAnchorKeychain{view: view, opened: opened}, nil
+}
+
+// Closing this keychain invalidates every remaining operation, including a pending first-use write.
+type sidecarAnchorKeychain struct {
+	view   *keychainSecrets
+	opened *keychain
+}
+
+// Reads a record through the keychain held open since the receipt check.
+func (self *sidecarAnchorKeychain) Get(name string) ([]byte, error) {
+	record, err := self.view.recordName(name)
+	if err != nil {
+		return nil, err
+	}
+	self.view.instance.touch()
+	return self.opened.getRecord(record)
+}
+
+// Writes a record into the same keychain the check opened, never one resolved anew.
+func (self *sidecarAnchorKeychain) Put(name string, value []byte) error {
+	record, err := self.view.recordName(name)
+	if err != nil {
+		return err
+	}
+	return self.opened.updateRecords(keychainEdit{name: record, value: append([]byte{}, value...)})
 }
 
 // The core's namespace of this network's keychain, nil before the sidecar knows its network: the one the run loop
@@ -212,11 +281,13 @@ func (self *Sidecar) currentCoreSecrets() SidecarSecrets {
 		}
 		return self.coreSecrets
 	}()
-	if secrets == nil && networkId != nil && self.instance != nil {
-		if self.instance.networkRestored(networkId) {
+	if networkId != nil && self.instance != nil {
+		if self.instance.startOverPending(*networkId) {
 			return nil
 		}
-		secrets = self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
+		if secrets == nil && !self.instance.networkRestored(networkId) {
+			secrets = self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
+		}
 	}
 	return secrets
 }

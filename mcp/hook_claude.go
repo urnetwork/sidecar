@@ -18,7 +18,17 @@ import (
 )
 
 // `ur hook`'s argument for Claude Code.
-const claudeHookHarness = "claude-code"
+const claudeHookHarness = "claude"
+
+// Registers Claude Code: its hook parser and its install.
+func init() {
+	registerMcpHarness(mcpHarness{
+		name:      "Claude Code",
+		hook:      &claudeHookAdapter{},
+		install:   &claudeInstallAdapter{},
+		ownModels: "Anthropic's models",
+	})
+}
 
 // Claude Code's adapter, version 1.
 type claudeHookAdapter struct{}
@@ -51,7 +61,7 @@ type claudeHookPayload struct {
 }
 
 // The schema this version was written to (§16.7's sources, read 2026-11-03 and 2026-11-05; MCP-M3-28's recorded
-// payloads, testdata/harness/claude-code/): the fields every event carries, then each event's own, by the event's
+// payloads, testdata/harness/claude/): the fields every event carries, then each event's own, by the event's
 // name. InstructionsLoaded is read for the context alone (ingest_context.go), so it reads other but is no unknown
 // event.
 var claudeHookCommonFields = []string{"session_id", "transcript_path", "cwd", "hook_event_name", "permission_mode", "agent_id", "agent_type"}

@@ -200,13 +200,21 @@ func testSpendSignedBy(t testing.TB, sidecarId Id, key ed25519.PrivateKey, body 
 	return &bridge.Signed{
 		Body:      bodyBytes,
 		SignerId:  sidecarId.Bytes(),
-		Signature: ed25519.Sign(key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bodyBytes)),
+		Signature: testRecordSigningKey(key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, bodyBytes),
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}
 }
 
-// body as a Signed by a presence key, key_id its KeyRegister's.
-func testSpendSignedByPresence(t testing.TB, key *testPresenceKey, body *protocol.ApprovalDecision) *bridge.Signed {
+// body as a presence decision (D-MCP-43): the deciding device's double signature, signer_id its sidecar_id, with key's
+// countersignature over the act of that one decision beside it.
+func testSpendSignedByPresence(t testing.TB, device testConfigDevice, key *testPresenceKey, body *protocol.ApprovalDecision) *bridge.Signed {
+	signed := testSpendSignedBy(t, device.sidecarId, device.key, body)
+	key.countersign(t, testGoodPresenceAssertion(), device.sidecarId.Bytes(), []*testPresenceActStatement{{purpose: ApprovalPurpose, signed: signed}})
+	return signed
+}
+
+// body as a Signed by a presence key alone, key_id its KeyRegister's: what no verifier takes as a decision.
+func testSpendSignedByPresenceAlone(t testing.TB, key *testPresenceKey, body *protocol.ApprovalDecision) *bridge.Signed {
 	return key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testConfigMarshal(t, body))
 }
 
@@ -660,7 +668,9 @@ func TestSpendRefusesASelfSignedDeviceDecision(t *testing.T) {
 }
 
 // The harness channel: s itself signs for its own member, so a harness decision naming another member as approver is
-// refused; and the presence channel: a key registered to the approver signs, a key of another member's does not.
+// refused; and the presence channel (D-MCP-43): a presence key's signature alone decides nothing, and its
+// countersignature beside a device's decision decides what that device may, an approval-capable device of the
+// approver's, s included, under a key registered to the approver.
 func TestSpendHarnessAndPresenceChannels(t *testing.T) {
 	net := newTestSpendNet(t)
 	action := testSpendDnsAction(t, "192.0.2.15")
@@ -681,12 +691,34 @@ func TestSpendHarnessAndPresenceChannels(t *testing.T) {
 	testSpendExpect(t, "harness for another member", Spendable(testSpendParse(t, testSpendSignedBy(t, net.laptop.sidecarId, net.laptop.key, otherApprover)), input, state, nil), SpendRefusalSigner)
 
 	ownPresence := testSpendDecisionBody(action, NewId(), net.member, presence, net.laptop.sidecarId, pin, notAfter)
-	testSpendExpect(t, "presence", Spendable(testSpendParse(t, testSpendSignedByPresence(t, key, ownPresence)), input, state, nil), "")
-	testSpendExpect(t, "presence again, no counter compared", Spendable(testSpendParse(t, testSpendSignedByPresence(t, key, ownPresence)), input, state, nil), "")
-	testSpendExpect(t, "another member's key", Spendable(testSpendParse(t, testSpendSignedByPresence(t, otherKey, ownPresence)), input, state, nil), SpendRefusalSigner)
-	forgedPresence := testSpendSignedByPresence(t, key, ownPresence)
+	spend := func(signed *bridge.Signed) error {
+		return Spendable(testSpendParse(t, signed), input, state, nil)
+	}
+	testSpendExpect(t, "presence by s", spend(testSpendSignedByPresence(t, net.laptop, key, ownPresence)), "")
+	testSpendExpect(t, "presence again, no counter compared", spend(testSpendSignedByPresence(t, net.laptop, key, ownPresence)), "")
+	testSpendExpect(t, "presence by the member's phone", spend(testSpendSignedByPresence(t, net.phone, key, ownPresence)), "")
+	testSpendExpect(t, "another member's key", spend(testSpendSignedByPresence(t, net.laptop, otherKey, ownPresence)), SpendRefusalSigner)
+	// beside another member's device the countersignature decides what that device may, which is nothing for M
+	testSpendExpect(t, "beside another member's device", spend(testSpendSignedByPresence(t, net.otherDevice, key, ownPresence)), SpendRefusalSigner)
+	// a presence key's signature alone decides nothing, whatever sidecar it names
+	alone := testSpendSignedByPresenceAlone(t, key, ownPresence)
+	testSpendExpect(t, "the key's signature alone", spend(alone), SpendRefusalSigner)
+	alone.SignerId = net.laptop.sidecarId.Bytes()
+	testSpendExpect(t, "the key's signature alone, naming s", spend(alone), SpendRefusalSigner)
+	alone.KeyId = nil
+	testSpendExpect(t, "the key's signature as s's", spend(alone), SpendRefusalSignature)
+	// the identity signature with no countersignature, or with one where the identity signature belongs
+	testSpendExpect(t, "no countersignature", spend(testSpendSignedBy(t, net.laptop.sidecarId, net.laptop.key, ownPresence)), SpendRefusalSigner)
+	swapped := testSpendSignedByPresence(t, net.laptop, key, ownPresence)
+	swapped.Signature = bytes.Clone(swapped.GetWebauthn().GetSignature())
+	testSpendExpect(t, "the countersignature as the identity signature", spend(swapped), SpendRefusalSignature)
+	forgedPresence := testSpendSignedByPresence(t, net.laptop, key, ownPresence)
 	forgedPresence.Body = testConfigMarshal(t, testSpendDecisionBody(action, NewId(), net.member, presence, net.laptop.sidecarId, pin, notAfter))
-	testSpendExpect(t, "presence over other bytes", Spendable(testSpendParse(t, forgedPresence), input, state, nil), SpendRefusalSignature)
+	testSpendExpect(t, "presence over other bytes", spend(forgedPresence), SpendRefusalSignature)
+	// a countersignature of another decision's act, beside a true identity signature
+	otherAct := testSpendSignedByPresence(t, net.laptop, key, ownPresence)
+	otherAct.Webauthn = testSpendSignedByPresence(t, net.laptop, key, testSpendDecisionBody(action, NewId(), net.member, presence, net.laptop.sidecarId, pin, notAfter)).GetWebauthn()
+	testSpendExpect(t, "a countersignature of another act", spend(otherAct), SpendRefusalSignature)
 }
 
 // A base whose head holds the policy source, as a writer publishes one: its rows are the compile of that head over the
@@ -719,8 +751,8 @@ func (self *testSpendNet) gateState() *ConfigState {
 	return gate.State()
 }
 
-// The laptop's decisions for action at the tip, one a channel: its member's phone, its own harness prompt and its
-// member's presence key.
+// The laptop's decisions for action at the tip, one a channel: its member's phone, its own harness prompt and its own
+// signature with its member's presence key's countersignature beside it.
 func (self *testSpendNet) channelDecisions(action *StoredCanonicalAction, presenceKey *testPresenceKey) map[protocol.ApprovalChannel]*StoredApprovalDecision {
 	self.t.Helper()
 	pin := self.log.State().Pin()
@@ -730,7 +762,7 @@ func (self *testSpendNet) channelDecisions(action *StoredCanonicalAction, presen
 	return map[protocol.ApprovalChannel]*StoredApprovalDecision{
 		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:   self.deviceDecision(self.phone, action, NewId(), self.member, self.laptop.sidecarId),
 		protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:  testSpendParse(self.t, testSpendSignedBy(self.t, self.laptop.sidecarId, self.laptop.key, harness)),
-		protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE: testSpendParse(self.t, testSpendSignedByPresence(self.t, presenceKey, presence)),
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE: testSpendParse(self.t, testSpendSignedByPresence(self.t, self.laptop, presenceKey, presence)),
 	}
 }
 
@@ -1269,7 +1301,7 @@ func (self *testSpendWorld) state() *testSpendFixtureState {
 		rule: &testSpendFixtureRule{evidence: slices.Clone(spendAllChannels), count: 1, named: []Id{self.member}},
 	}
 	for sidecarId, key := range self.keys {
-		state.identityKeys[sidecarId] = key.Public().(ed25519.PublicKey)
+		state.identityKeys[sidecarId] = testIdentityPublicKey(key)
 	}
 	return state
 }
@@ -1282,6 +1314,11 @@ func (self *testSpendWorld) body(approver Id, channel protocol.ApprovalChannel) 
 // body signed by a device of the world.
 func (self *testSpendWorld) signed(t testing.TB, sidecarId Id, body *protocol.ApprovalDecision) *bridge.Signed {
 	return testSpendSignedBy(t, sidecarId, self.keys[sidecarId], body)
+}
+
+// body as a presence decision of a device of the world, M's presence key countersigning its act beside it (D-MCP-43).
+func (self *testSpendWorld) presenceSigned(t testing.TB, sidecarId Id, body *protocol.ApprovalDecision) *bridge.Signed {
+	return testSpendSignedByPresence(t, testConfigDevice{sidecarId: sidecarId, key: self.keys[sidecarId]}, self.presence, body)
 }
 
 // Every vector, by name.
@@ -1304,7 +1341,8 @@ func testSpendVectorCases(t testing.TB) []*testSpendVectorCase {
 	phoneSigned := world.signed(t, world.phone, world.body(world.member, device))
 	cases := []*testSpendVectorCase{
 		one("device", world.state(), phoneSigned, ""),
-		one("presence", world.state(), testSpendSignedByPresence(t, world.presence, world.body(world.member, presence)), ""),
+		one("presence", world.state(), world.presenceSigned(t, world.laptop, world.body(world.member, presence)), ""),
+		one("presence by another device of the member", world.state(), world.presenceSigned(t, world.phone, world.body(world.member, presence)), ""),
 		one("harness", world.state(), world.signed(t, world.laptop, world.body(world.member, harness)), ""),
 	}
 
@@ -1325,7 +1363,17 @@ func testSpendVectorCases(t testing.TB) []*testSpendVectorCase {
 	delete(notCapable.approvalCapable, [2]Id{world.phone, world.member})
 	cases = append(cases, one("device not approval-capable", notCapable, phoneSigned, SpendRefusalSigner))
 	cases = append(cases, one("harness by another sidecar", world.state(), world.signed(t, world.phone, world.body(world.member, harness)), SpendRefusalSigner))
-	cases = append(cases, one("presence of another member", world.state(), testSpendSignedByPresence(t, world.presence, world.body(world.other, presence)), SpendRefusalSigner))
+	cases = append(cases, one("presence of another member", world.state(), world.presenceSigned(t, world.laptop, world.body(world.other, presence)), SpendRefusalSigner))
+	// D-MCP-43: a presence key's signature alone decides nothing, and beside a device's decides only what that device may
+	cases = append(cases, one("presence key alone", world.state(), testSpendSignedByPresenceAlone(t, world.presence, world.body(world.member, presence)), SpendRefusalSigner))
+	cases = append(cases, one("presence without a countersignature", world.state(), world.signed(t, world.laptop, world.body(world.member, presence)), SpendRefusalSigner))
+	cases = append(cases, one("presence beside another member's device", world.state(), world.presenceSigned(t, world.otherDevice, world.body(world.member, presence)), SpendRefusalSigner))
+	presenceNotCapable := world.state()
+	delete(presenceNotCapable.approvalCapable, [2]Id{world.laptop, world.member})
+	cases = append(cases, one("presence by a device not approval-capable", presenceNotCapable, world.presenceSigned(t, world.laptop, world.body(world.member, presence)), SpendRefusalSigner))
+	presenceOtherBytes := world.presenceSigned(t, world.laptop, world.body(world.member, presence))
+	presenceOtherBytes.Webauthn = world.presenceSigned(t, world.laptop, edited(func(body *protocol.ApprovalDecision) { body.NotAfterMillis += 1 }, presence)).GetWebauthn()
+	cases = append(cases, one("presence countersigning another decision", world.state(), presenceOtherBytes, SpendRefusalSignature))
 	cases = append(cases, one("another requester", world.state(), world.signed(t, world.phone, edited(func(body *protocol.ApprovalDecision) {
 		body.RequesterSidecarId = world.otherDevice.Bytes()
 	}, device)), SpendRefusalRequester))
@@ -1671,8 +1719,10 @@ func testComputeSpendVectors(t testing.TB) []byte {
 			"members it names, who alone count toward its k, and the admins whose decision meets the admin clause " +
 			"where admin_needed, named or not), its Signed ApprovalDecisions and CanonicalAction as stored, the " +
 			"spender, the verifier's time in ms, whether a use is reserved, whether it is judged as a k-approver set, " +
-			"and the SpendRefusalCode it ends in, empty when it spends. Synthetic keys from fixed seeds; signatures are " +
-			"deterministic. go test -run TestSpendVectors -update-spend-vectors rewrites this file.",
+			"and the SpendRefusalCode it ends in, empty when it spends. A presence decision is its device's double " +
+			"signature with the presence key's countersignature over the decision's act of one beside it (D-MCP-43). " +
+			"Synthetic keys from fixed seeds; signatures are deterministic. go test -run TestSpendVectors " +
+			"-update-spend-vectors rewrites this file.",
 	}
 	for _, vector := range testSpendVectorCases(t) {
 		file.Vectors = append(file.Vectors, testSpendVectorToJson(t, vector))
@@ -1716,9 +1766,10 @@ func TestSpendVectors(t *testing.T) {
 	}
 }
 
-// CheckApprovalCancel: the approver's device or presence key cancels its decision, whatever the decision's expiry; a
-// cancel another member's device signed, one naming another approval, one over a decision whose signature fails, and
-// one of another type are refused.
+// CheckApprovalCancel: the approver's device cancels its decision, whatever the decision's expiry, with a presence
+// key's countersignature beside it or not; a presence key's signature alone cancels nothing (D-MCP-43), and a cancel
+// another member's device signed, one naming another approval, one over a decision whose signature fails, and one of
+// another type are refused.
 func TestApprovalCancelIsTheApprovers(t *testing.T) {
 	net := newTestSpendNet(t)
 	key := newTestPresenceKey(t, "spend cancel presence", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
@@ -1734,19 +1785,24 @@ func TestApprovalCancelIsTheApprovers(t *testing.T) {
 		bodyBytes := testConfigMarshal(t, cancelBody(id))
 		return &bridge.Signed{
 			Body: bodyBytes, SignerId: device.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
-			Signature: ed25519.Sign(device.key, bridge.SignedBytes(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bodyBytes)),
+			Signature: testRecordSigningKey(device.key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bodyBytes),
 		}
 	}
 	testSpendExpect(t, "the approver's device, past the decision's expiry", CheckApprovalCancel(signCancel(net.phone, approvalId), decision, state), "")
 	presenceCancel := key.sign(t, testGoodPresenceAssertion(), ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, testConfigMarshal(t, cancelBody(approvalId)))
-	testSpendExpect(t, "the approver's presence key", CheckApprovalCancel(presenceCancel, decision, state), "")
+	testSpendExpect(t, "the approver's presence key alone", CheckApprovalCancel(presenceCancel, decision, state), SpendRefusalSigner)
+	presenceCancel.SignerId = net.phone.sidecarId.Bytes()
+	testSpendExpect(t, "the approver's presence key alone, naming its device", CheckApprovalCancel(presenceCancel, decision, state), SpendRefusalSigner)
+	countersigned := signCancel(net.phone, approvalId)
+	key.countersign(t, testGoodPresenceAssertion(), net.phone.sidecarId.Bytes(), []*testPresenceActStatement{{purpose: ApprovalPurpose, signed: countersigned}})
+	testSpendExpect(t, "the approver's device, countersigned", CheckApprovalCancel(countersigned, decision, state), "")
 	testSpendExpect(t, "another member's device", CheckApprovalCancel(signCancel(net.otherDevice, approvalId), decision, state), SpendRefusalSigner)
 	testSpendExpect(t, "another approval", CheckApprovalCancel(signCancel(net.phone, NewId()), decision, state), SpendRefusalCancel)
 	asDecision := signCancel(net.phone, approvalId)
 	asDecision.Type = uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION)
 	testSpendExpect(t, "a cancel of another type", CheckApprovalCancel(asDecision, decision, state), SpendRefusalCancel)
 	forged := testSpendParse(t, testSpendSignedBy(t, net.phone.sidecarId, net.phone.key, body))
-	forged.Signed.Signature = bytes.Repeat([]byte{1}, 64)
+	forged.Signed.Signature = bytes.Repeat([]byte{1}, bridge.SigningSignatureByteCount)
 	testSpendExpect(t, "a decision whose signature fails", CheckApprovalCancel(signCancel(net.phone, approvalId), forged, state), SpendRefusalSignature)
 	testSpendExpect(t, "nothing", CheckApprovalCancel(nil, decision, state), SpendRefusalState)
 }

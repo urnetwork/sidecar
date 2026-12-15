@@ -229,6 +229,8 @@ type FakeInferenceTurn struct {
 	ZeroRetentionBroken bool
 	// What the usage lookup answers for this call (FakeInferenceLookupNatural: its own state).
 	Lookup FakeInferenceLookup
+	// Observes the socket peer and body of this accepted synthetic request.
+	OnAccept func(peer string, body []byte)
 }
 
 // A call's state as the provider holds it.
@@ -645,20 +647,37 @@ func (self *FakeBtauthSigner) Scheme() string {
 	return self.scheme
 }
 
-// The six headers for method and target (the path and query as sent) over body's SHA-256, nonce in Unix nanoseconds
-// and receiver, signed. An sr25519 sender cannot sign here and answers an error.
-func (self *FakeBtauthSigner) Sign(method string, target string, bodySha256 []byte, nonce int64, receiver string) (http.Header, error) {
+// The public key for a test broker's spending hotkey.
+func (self *FakeBtauthSigner) PublicKey() ed25519.PublicKey {
+	if self.key == nil {
+		return nil
+	}
+	return self.key.Public().(ed25519.PublicKey)
+}
+
+// Signs the bytes a test broker constructs for a provider request.
+func (self *FakeBtauthSigner) SignMessage(message []byte) ([]byte, error) {
 	if self.key == nil {
 		return nil, fmt.Errorf("%w: %s signs nothing here", ErrFakeProviderUncheckable, self.scheme)
 	}
+	return ed25519.Sign(self.key, message), nil
+}
+
+// The six headers for method and target (the path and query as sent) over body's SHA-256, nonce in Unix nanoseconds
+// and receiver, signed. An sr25519 sender cannot sign here and answers an error.
+func (self *FakeBtauthSigner) Sign(method string, target string, bodySha256 []byte, nonce int64, receiver string) (http.Header, error) {
 	message := FakeBtauthMessage(self.scheme, method, target, bodySha256, nonce, self.hotkey, receiver)
+	signature, err := self.SignMessage(message)
+	if err != nil {
+		return nil, err
+	}
 	header := http.Header{}
 	header.Set(fakeBtauthHeaderVersion, fakeBtauthVersion)
 	header.Set(fakeBtauthHeaderHotkey, self.hotkey)
 	header.Set(fakeBtauthHeaderReceiver, receiver)
 	header.Set(fakeBtauthHeaderNonce, strconv.FormatInt(nonce, 10))
 	header.Set(fakeBtauthHeaderCrypto, self.scheme)
-	header.Set(fakeBtauthHeaderSignature, "0x"+hex.EncodeToString(ed25519.Sign(self.key, message)))
+	header.Set(fakeBtauthHeaderSignature, "0x"+hex.EncodeToString(signature))
 	return header, nil
 }
 

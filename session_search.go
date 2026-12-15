@@ -413,13 +413,24 @@ func (self sessionSearchSnapshot) readRun(ctx context.Context, reader *RecordRea
 		}
 		copied := *entry
 		copied.Body = nil
+		// a body past ReadBodyByteCount is read whole under the same budget, and the snapshot shares no blob
+		copied.BodyBlob = nil
+		copied.CommittedBlob = nil
 		if entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric &&
 			entry.Kind() != RecordKindModelCall && retention.allows(entry) {
-			if *remaining < len(entry.Body) {
+			byteCount := len(entry.Body)
+			if entry.BodyBlob != nil {
+				byteCount = int(entry.BodyBlob.Size())
+			}
+			if *remaining < byteCount {
 				return nil, false, errSessionSearchBodyBudget
 			}
-			*remaining -= len(entry.Body)
-			copied.Body = bytes.Clone(entry.Body)
+			*remaining -= byteCount
+			if entry.BodyBlob != nil {
+				copied.Body = entry.BodyBytes()
+			} else {
+				copied.Body = bytes.Clone(entry.Body)
+			}
 		}
 		entries = append(entries, &copied)
 	}

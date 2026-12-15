@@ -6,7 +6,6 @@ package protocol
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -38,7 +37,7 @@ func testRecordHeader() *RecordHeader {
 }
 
 // A header as a later writer signs it: one this reader's kinds do not name, with a field it cannot name.
-func testLaterRecordEntry(t *testing.T, key ed25519.PrivateKey) []byte {
+func testLaterRecordEntry(t *testing.T, key *bridge.SigningSeamKey) []byte {
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(testRecordHeader())
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +47,7 @@ func testLaterRecordEntry(t *testing.T, key ed25519.PrivateKey) []byte {
 	stored, err := proto.Marshal(&RecordEntry{
 		Header: &bridge.Signed{
 			Body:      body,
-			Signature: ed25519.Sign(key, bridge.SignedBytes(testRecordPurpose, headerType, body)),
+			Signature: key.Sign(testRecordPurpose, headerType, body),
 			Type:      uint32(headerType),
 		},
 		SealedBody: []byte("sealed"),
@@ -62,8 +61,8 @@ func testLaterRecordEntry(t *testing.T, key ed25519.PrivateKey) []byte {
 
 // §22.6: a v1 reader verifies a later writer's header over the bytes it received, unknown field and kind included.
 func TestRecordHeaderWithUnknownFieldAndKindVerifies(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x66}, ed25519.SeedSize))
-	publicKey := key.Public().(ed25519.PublicKey)
+	key := testSigningKey(bytes.Repeat([]byte{0x66}, bridge.SigningSeedByteCount))
+	publicKey := key.PublicKey()
 
 	entry := &RecordEntry{}
 	if err := proto.Unmarshal(testLaterRecordEntry(t, key), entry); err != nil {
@@ -71,7 +70,7 @@ func TestRecordHeaderWithUnknownFieldAndKindVerifies(t *testing.T) {
 	}
 	err := bridge.VerifySigned(
 		entry.GetHeader(), testRecordPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-		bridge.SignedKeyAlgEd25519, publicKey,
+		bridge.SignedKeyAlgSigning, publicKey,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -116,8 +115,8 @@ func TestRecordHeaderWithUnknownFieldAndKindVerifies(t *testing.T) {
 
 // The unknown field is signed like any other, so a server cannot strip or change it.
 func TestRecordHeaderSignatureCoversAnUnknownField(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x66}, ed25519.SeedSize))
-	publicKey := key.Public().(ed25519.PublicKey)
+	key := testSigningKey(bytes.Repeat([]byte{0x66}, bridge.SigningSeedByteCount))
+	publicKey := key.PublicKey()
 
 	entry := &RecordEntry{}
 	if err := proto.Unmarshal(testLaterRecordEntry(t, key), entry); err != nil {
@@ -127,7 +126,7 @@ func TestRecordHeaderSignatureCoversAnUnknownField(t *testing.T) {
 	body[len(body)-1] ^= 0x01
 	err := bridge.VerifySigned(
 		entry.GetHeader(), testRecordPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-		bridge.SignedKeyAlgEd25519, publicKey,
+		bridge.SignedKeyAlgSigning, publicKey,
 	)
 	if !errors.Is(err, bridge.ErrSignedSignature) {
 		t.Errorf("a changed unknown field: %v", err)
@@ -138,8 +137,8 @@ func TestRecordHeaderSignatureCoversAnUnknownField(t *testing.T) {
 // empty and body_apart set, its body apart at s/<n>. The leaf covers the signed header alone, so filing the body apart
 // changes no leaf, and a reader that knows no field 6 keeps it unknown and still verifies the header (format 1's row).
 func TestSessionEntryHeaderVerifiesWithItsBodyApart(t *testing.T) {
-	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x54}, ed25519.SeedSize))
-	publicKey := key.Public().(ed25519.PublicKey)
+	key := testSigningKey(bytes.Repeat([]byte{0x54}, bridge.SigningSeedByteCount))
+	publicKey := key.PublicKey()
 	header := testRecordHeader()
 	header.Kind = 54
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(header)
@@ -149,7 +148,7 @@ func TestSessionEntryHeaderVerifiesWithItsBodyApart(t *testing.T) {
 	headerType := bridge.SignedType_SIGNED_RECORD_HEADER
 	signed := &bridge.Signed{
 		Body:      body,
-		Signature: ed25519.Sign(key, bridge.SignedBytes(testRecordPurpose, headerType, body)),
+		Signature: key.Sign(testRecordPurpose, headerType, body),
 		Type:      uint32(headerType),
 	}
 	apart, err := proto.Marshal(&RecordEntry{Header: signed, Version: 1, BodyApart: true})
@@ -172,7 +171,7 @@ func TestSessionEntryHeaderVerifiesWithItsBodyApart(t *testing.T) {
 		if err := proto.Unmarshal(stored, entry); err != nil {
 			t.Fatal(err)
 		}
-		if err := bridge.VerifySigned(entry.GetHeader(), testRecordPurpose, headerType, bridge.SignedKeyAlgEd25519, publicKey); err != nil {
+		if err := bridge.VerifySigned(entry.GetHeader(), testRecordPurpose, headerType, bridge.SignedKeyAlgSigning, publicKey); err != nil {
 			t.Fatal(err)
 		}
 		return sha256.Sum256(append([]byte{0x00}, entry.GetHeader().GetBody()...))
@@ -192,4 +191,14 @@ func TestSessionEntryHeaderVerifiesWithItsBodyApart(t *testing.T) {
 	if !bytes.Equal(older, apart) {
 		t.Errorf("a body-apart entry is not fields 1, 4 and 6 in order: %x", apart)
 	}
+}
+
+// The seam key (protocol/bridge's signing seam) a test seed holds: the double key of the seed, its signatures
+// deterministic.
+func testSigningKey(seed []byte) *bridge.SigningSeamKey {
+	key, err := bridge.TestSigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return key
 }

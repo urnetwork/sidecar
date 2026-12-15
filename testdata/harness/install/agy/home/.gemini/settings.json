@@ -1,0 +1,7 @@
+{
+  // Gemini CLI's own settings, which ur install agy never reads or writes.
+  "mcpServers": {
+    "gemini-only-server": {"command": "/fixture/gemini-only-server", "args": []},
+  },
+  "fixturePersonalSettings": {"keep": true},
+}

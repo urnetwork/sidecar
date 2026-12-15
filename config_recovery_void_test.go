@@ -33,7 +33,7 @@ func newTestConfigVoidedNet(t *testing.T) (*testConfigNet, Id, testConfigDevice,
 	sinceN := net.n + 1
 	keyTwo := testConfigRecovery(member, "m two")
 	net.mustPost(stolen, bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(),
-		PrevSha256: keyOne.sha256(), Ed25519PublicKeySha256: keyTwo.sha256(), Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE})
+		PrevSha256: keyOne.sha256(), SigningKeySha256: keyTwo.sha256(), Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE})
 	plan, err := net.log.State().CascadePlan(stolen.sidecarId, sinceN)
 	if err != nil || len(plan.VoidedBindings) != 1 || !bytes.Equal(plan.VoidedBindings[0].KeySha256, keyTwo.sha256()) || len(plan.Reseals) == 0 {
 		t.Fatalf("the plan: %+v, %v", plan, err)
@@ -136,14 +136,14 @@ func TestAFreshCodeIsBoundAfterAVoid(t *testing.T) {
 	net, member, laptop, keyOne, keyTwo := newTestConfigVoidedNet(t)
 	keyThree := testConfigRecovery(member, "m three")
 	for _, prev := range []testConfigRecoveryKey{keyOne, keyTwo} {
-		rebind := &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), PrevSha256: prev.sha256(), Ed25519PublicKeySha256: keyThree.sha256(),
+		rebind := &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), PrevSha256: prev.sha256(), SigningKeySha256: keyThree.sha256(),
 			Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE}
 		net.mustRefuse(laptop, bridge.SignedType_SIGNED_RECOVERY_REBIND, rebind, ErrConfigRule)
 		bind := net.recoveryBind(keyThree)
 		bind.PrevSha256 = prev.sha256()
 		net.mustRefuse(laptop, bridge.SignedType_SIGNED_RECOVERY_BIND, bind, ErrConfigRule)
 	}
-	rebind := &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), Ed25519PublicKeySha256: keyThree.sha256(),
+	rebind := &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(), SigningKeySha256: keyThree.sha256(),
 		Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE}
 	net.mustRefuse(laptop, bridge.SignedType_SIGNED_RECOVERY_REBIND, rebind, ErrConfigRule)
 	stolen := net.device("m stolen", member)
@@ -210,7 +210,7 @@ func TestAVoidOfAnEarlierBindingLeavesTheOneInEffect(t *testing.T) {
 	net.mustPost(stolen, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(keyOne))
 	keyTwo := testConfigRecovery(member, "m two")
 	net.mustPost(laptop, bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{Header: net.header(), MemberId: member.Bytes(),
-		PrevSha256: keyOne.sha256(), Ed25519PublicKeySha256: keyTwo.sha256(), Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE})
+		PrevSha256: keyOne.sha256(), SigningKeySha256: keyTwo.sha256(), Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE})
 	plan, err := net.log.State().CascadePlan(stolen.sidecarId, sinceN)
 	if err != nil || len(plan.VoidedBindings) != 1 || !bytes.Equal(plan.VoidedBindings[0].KeySha256, keyOne.sha256()) {
 		t.Fatalf("the plan: %+v, %v", plan, err)

@@ -43,6 +43,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -98,6 +99,11 @@ type StorageBackendSettings struct {
 	Blocking func(wait func())
 	// The optional writer of this store's field-free support events.
 	SupportLog SupportLogWriter
+	// The most keys an export's hold names in memory while it lasts (HoldExport): each an object that stood when the
+	// hold began and was replaced or deleted since, kept as a file in .tmp/, or a write the hold could not tell from
+	// the snapshot by its stamp. 4,096, under 3 MiB of names at the longest keys. Past it the hold is lost and its
+	// export fails, to be run again; no write waits. Zero or less refuses every hold.
+	ExportHoldMaxCount int
 }
 
 // A store's values on any device, a fresh value each call.
@@ -114,6 +120,7 @@ func DefaultStorageBackendSettings() *StorageBackendSettings {
 		DurableDirectoryCount:      4096,
 		RecoveryOpenDirectoryCount: 64,
 		IntentSlotByteCount:        4 * 1024,
+		ExportHoldMaxCount:         4096,
 	}
 }
 
@@ -187,6 +194,14 @@ type StorageBackend struct {
 	isCounted bool
 	// a count under way, nil otherwise
 	counting *storageCounting
+
+	// an export's hold, nil while none is held; the latest stamp a write of this process landed with, in ms; and
+	// whether that stamp is no earlier than the stamp of any object an earlier process left too (the hold section
+	// below)
+	holdLock         sync.Mutex
+	hold             *storageExportHold
+	holdStampMs      int64
+	isHoldStampWhole bool
 }
 
 // A count of the store's bytes under way: the files up to cursor, and what writes changed of them since.
@@ -832,4 +847,437 @@ func (self *storageTemp) discard() {
 		self.backend.root.Remove(self.name)
 		self.name = ""
 	}
+}
+
+// An export's hold (D-EVS-79; StorageService.ExportSnapshot): one consistent snapshot of the store as it stood when the
+// hold began, while every write and deletion goes on. A hold never refuses one, and delays only the first replace of an
+// object that stood, by its copy.
+//
+//	snapshot  an object is in it when it stood at the hold's instant: the copy kept aside of one replaced or deleted
+//	          since, or else a file stamped no later than since that no write landed at under the hold
+//	aside     the first replace or delete under the hold of an object that stood keeps it: a delete renames its file
+//	          into .tmp/ in place of removing it, and a replace copies it there first, a chunk of CopyByteCount at a
+//	          time, under the key's own lock. So GC, purge, drop and shred deletions run, and the snapshot still reads
+//	          what they removed
+//	fresh     a file's stamp is whole milliseconds of a clock that may stand still or step back, so a write that lands
+//	          under the hold stamped no later than since is named in memory and is no part of the snapshot. The name
+//	          stays once the key is deleted, so a listing that read the key before its delete still leaves it out
+//	since     no earlier than the stamp of any object that stands when the hold begins, so the stamp tells a write
+//	          under the hold from the snapshot and leaves nothing that stood out of it: this process's own stamps are
+//	          followed as its writes land, and an earlier process's, whose clock may have read later than this one's
+//	          does, are read once a process, at its first hold, by one pass over every object's header
+//	          (learnStamps). While the clock reads earlier than since, every write under the hold is named in memory
+//	bound     ExportHoldMaxCount keys, aside and fresh together. Past it, or where a copy aside fails, the hold is
+//	          lost: the write goes on, every later read of the snapshot answers ErrStorageExportHoldLost, and the
+//	          export's rerun takes a new hold and writes what it lacks
+//	restart   .tmp/ is swept at every open, so a hold lasts no longer than its process
+//	disk      what is kept aside stays on the disk, beside the store's count, until the hold ends
+//
+// One hold at a time.
+
+// The store has a hold already.
+var ErrStorageExportHeld = errors.New("storage: another export holds the store")
+
+// A hold that ended, or that the store's writes outran: its snapshot is gone.
+var ErrStorageExportHoldLost = errors.New("storage: the export's hold was lost")
+
+// A hold's state, under the backend's holdLock.
+type storageExportHold struct {
+	sinceMs int64
+	// what the clock read when the hold began
+	time time.Time
+	// key: the name in .tmp/ of the object that stood at since
+	aside map[string]string
+	// the keys a write landed at under the hold, stamped no later than since
+	fresh map[string]struct{}
+	// released, outrun, or a copy aside failed
+	lost bool
+}
+
+// A hold on the store's snapshot. Release it once the export is done. Safe for concurrent use.
+type StorageExportHold struct {
+	backend *StorageBackend
+	hold    *storageExportHold
+}
+
+// Takes the store's one hold: see the section header. The process's first reads every object's header first.
+func (self *StorageBackend) HoldExport(ctx context.Context) (*StorageExportHold, error) {
+	if err := self.usable(); err != nil {
+		return nil, err
+	}
+	if self.settings.ExportHoldMaxCount <= 0 {
+		return nil, fmt.Errorf("%w: no room for a hold", ErrStorageExportHeld)
+	}
+	if err := self.learnStamps(ctx); err != nil {
+		return nil, err
+	}
+	self.holdLock.Lock()
+	defer self.holdLock.Unlock()
+	if self.hold != nil {
+		return nil, ErrStorageExportHeld
+	}
+	now := self.clock.Now()
+	hold := &storageExportHold{
+		sinceMs: max(now.UnixMilli(), self.holdStampMs),
+		time:    now,
+		aside:   map[string]string{},
+		fresh:   map[string]struct{}{},
+	}
+	self.hold = hold
+	return &StorageExportHold{backend: self, hold: hold}, nil
+}
+
+// Makes holdStampMs no earlier than the stamp of any object that stands, once a process: one pass over every object's
+// header, a page of CountPageCount at a time, writes going on between its pages. A write of this process raises
+// holdStampMs before it lands (holdBefore), so what the pass does not meet is bounded too, and from the pass's end on
+// every standing object is stamped no later than holdStampMs. Two first holds at once each run the pass.
+func (self *StorageBackend) learnStamps(ctx context.Context) error {
+	self.holdLock.Lock()
+	isWhole := self.isHoldStampWhole
+	self.holdLock.Unlock()
+	if isWhole {
+		return nil
+	}
+	latestMs := int64(0)
+	for after, more := "", true; more; {
+		next := after
+		deadline := self.clock.Now().Add(self.settings.RequestTimeout)
+		var err error
+		more, err = self.list(ctx, "", after, self.settings.CountPageCount, deadline, EvsStoreObjectExportable, func(object *storageObject, key string) {
+			latestMs = max(latestMs, object.header.lastModified.UnixMilli())
+			next = key
+		})
+		if err != nil {
+			return err
+		}
+		if more && next == after {
+			return errors.New("storage: a list that does not advance")
+		}
+		after = next
+	}
+	self.holdLock.Lock()
+	defer self.holdLock.Unlock()
+	self.holdStampMs = max(self.holdStampMs, latestMs)
+	self.isHoldStampWhole = true
+	return nil
+}
+
+// The instant the hold's snapshot is told by, in whole ms: no earlier than when the hold began, and no earlier than
+// any stamp of the objects that stood then.
+func (self *StorageExportHold) Since() time.Time {
+	return time.UnixMilli(self.hold.sinceMs).UTC()
+}
+
+// What the clock read when the hold began.
+func (self *StorageExportHold) Time() time.Time {
+	return self.hold.time
+}
+
+// Ends the hold and removes what it kept aside. Once is enough; later calls do nothing.
+func (self *StorageExportHold) Release() {
+	backend := self.backend
+	backend.holdLock.Lock()
+	aside := self.hold.aside
+	self.hold.aside = map[string]string{}
+	self.hold.fresh = map[string]struct{}{}
+	self.hold.lost = true
+	if backend.hold == self.hold {
+		backend.hold = nil
+	}
+	backend.holdLock.Unlock()
+	for _, name := range aside {
+		// one left behind is swept at the next open
+		backend.root.Remove(name)
+	}
+}
+
+// What the hold says of key: the name of its copy aside, "" for none, and whether a write landed at it under the hold.
+func (self *StorageExportHold) state(key string) (asideName string, isFresh bool, err error) {
+	self.backend.holdLock.Lock()
+	defer self.backend.holdLock.Unlock()
+	if self.hold.lost {
+		return "", false, ErrStorageExportHoldLost
+	}
+	_, isFresh = self.hold.fresh[key]
+	return self.hold.aside[key], isFresh, nil
+}
+
+// The snapshot's object at key, nil for none.
+func (self *StorageExportHold) Stat(ctx context.Context, key string) (*StorageObject, error) {
+	var found *StorageObject
+	err := self.open(ctx, key, func(object *storageObject) error {
+		found = &StorageObject{
+			Key:       key,
+			ByteCount: object.header.bodyByteCount,
+			Sha256:    slices.Clone(object.header.bodySha256[:]),
+		}
+		return object.file.Close()
+	})
+	if errors.Is(err, ErrBlobNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
+}
+
+// Opens the snapshot's object at key under the key's lock and hands it to visit, which closes its file or keeps it.
+// ErrBlobNotFound where the snapshot has none.
+func (self *StorageExportHold) open(ctx context.Context, key string, visit func(object *storageObject) error) error {
+	backend := self.backend
+	return backend.serve(ctx, key, storageLockShared, func(path string, deadline time.Time) error {
+		asideName, isFresh, err := self.state(key)
+		if err != nil {
+			return err
+		}
+		switch {
+		case !EvsStoreObjectExportable(key):
+			return ErrBlobNotFound
+		case asideName != "":
+			path = asideName
+		case isFresh:
+			return ErrBlobNotFound
+		}
+		object, err := backend.openObject(key, path)
+		if err != nil {
+			return err
+		}
+		if asideName == "" && self.hold.sinceMs < object.header.lastModified.UnixMilli() {
+			object.file.Close()
+			return ErrBlobNotFound
+		}
+		return visit(object)
+	})
+}
+
+// The snapshot's objects under keyPrefix after the key after, in key order, from a page of at most limit of the
+// store's keys: the objects, the key the next page starts after, and whether more may follow. A page may hold fewer
+// than limit objects, or none, while more follow.
+func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after string, limit int) (objects []*StorageObject, next string, more bool, err error) {
+	if limit <= 0 {
+		return nil, "", false, fmt.Errorf("a list limit of %d", limit)
+	}
+	backend := self.backend
+	type listed struct {
+		object  *StorageObject
+		stampMs int64
+	}
+	live := []*listed{}
+	deadline := backend.clock.Now().Add(backend.settings.RequestTimeout)
+	more, err = backend.list(ctx, keyPrefix, after, limit, deadline, EvsStoreObjectExportable, func(object *storageObject, key string) {
+		live = append(live, &listed{
+			object: &StorageObject{
+				Key:       key,
+				ByteCount: object.header.bodyByteCount,
+				Sha256:    slices.Clone(object.header.bodySha256[:]),
+			},
+			stampMs: object.header.lastModified.UnixMilli(),
+		})
+	})
+	if err != nil {
+		return nil, "", false, err
+	}
+	next = after
+	if 0 < len(live) {
+		next = live[len(live)-1].object.Key
+	}
+	// the keys kept aside within the page: after after, and through the page's last key while more follow
+	backend.holdLock.Lock()
+	if self.hold.lost {
+		backend.holdLock.Unlock()
+		return nil, "", false, ErrStorageExportHoldLost
+	}
+	asideKeys := []string{}
+	for key := range self.hold.aside {
+		if after < key && strings.HasPrefix(key, keyPrefix) && !(more && next < key) && EvsStoreObjectExportable(key) {
+			asideKeys = append(asideKeys, key)
+		}
+	}
+	isFresh := map[string]bool{}
+	for _, entry := range live {
+		if _, ok := self.hold.fresh[entry.object.Key]; ok {
+			isFresh[entry.object.Key] = true
+		}
+	}
+	backend.holdLock.Unlock()
+	slices.Sort(asideKeys)
+	takeAside := func(key string) error {
+		object, err := self.Stat(ctx, key)
+		if err != nil {
+			return err
+		}
+		if object != nil {
+			objects = append(objects, object)
+		}
+		return nil
+	}
+	objects = []*StorageObject{}
+	index := 0
+	for _, entry := range live {
+		key := entry.object.Key
+		for index < len(asideKeys) && asideKeys[index] < key {
+			if err := takeAside(asideKeys[index]); err != nil {
+				return nil, "", false, err
+			}
+			index += 1
+		}
+		if index < len(asideKeys) && asideKeys[index] == key {
+			// replaced under the hold: its copy aside is the snapshot's
+			continue
+		}
+		if entry.stampMs <= self.hold.sinceMs && !isFresh[key] {
+			objects = append(objects, entry.object)
+		}
+	}
+	for ; index < len(asideKeys); index += 1 {
+		if err := takeAside(asideKeys[index]); err != nil {
+			return nil, "", false, err
+		}
+	}
+	return objects, next, more, nil
+}
+
+// Opens the snapshot's object: its bytes, checked whole against the SHA-256 its header names as they are read.
+// ErrBlobNotFound where the snapshot has none at object's key, ErrStorageDamaged where it is another object.
+func (self *StorageExportHold) Open(ctx context.Context, object *StorageObject) (io.ReadCloser, error) {
+	var body io.ReadCloser
+	err := self.open(ctx, object.Key, func(stored *storageObject) error {
+		if !bytes.Equal(stored.header.bodySha256[:], object.Sha256) || stored.header.bodyByteCount != object.ByteCount {
+			stored.file.Close()
+			return fmt.Errorf("%w: %s is not the snapshot's", ErrStorageDamaged, object.Key)
+		}
+		body = &storageBody{
+			ctx: ctx, file: stored.file, offset: stored.headerByteCount, remaining: stored.header.bodyByteCount,
+			bodyHash: sha256.New(), bodySha256: stored.header.bodySha256,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// Under key's exclusive lock, before a write stamped stamp lands at path or, isDelete, before the file there is
+// removed: keeps the object that stands there aside where a hold's snapshot holds it, a delete by moving it (true, and
+// the caller removes nothing) and a replace by a copy, and names a write the stamp alone would not tell from the
+// snapshot's. It never fails the write: what it cannot keep loses the hold.
+func (self *StorageBackend) holdBefore(key string, path string, stamp time.Time, isDelete bool) (moved bool) {
+	if !EvsStoreObjectExportable(key) {
+		return false
+	}
+	stampMs := stamp.UnixMilli()
+	self.holdLock.Lock()
+	if !isDelete {
+		self.holdStampMs = max(self.holdStampMs, stampMs)
+	}
+	hold := self.hold
+	if hold == nil || hold.lost {
+		self.holdLock.Unlock()
+		return false
+	}
+	_, isAside := hold.aside[key]
+	_, isFresh := hold.fresh[key]
+	self.holdLock.Unlock()
+	if _, err := storageKeyPath(key, self.settings.Format); err != nil {
+		// a control file, which no snapshot lists
+		return false
+	}
+	asideName := ""
+	if !isAside && !isFresh {
+		var err error
+		asideName, moved, err = self.keepAside(key, path, hold.sinceMs, isDelete)
+		if err != nil {
+			asideName, moved = "", false
+			self.loseHold(hold)
+		}
+	}
+	// readers of key wait on its lock, which the caller holds, so none sees the key before it is named here
+	self.holdLock.Lock()
+	defer self.holdLock.Unlock()
+	if self.hold != hold || hold.lost {
+		if asideName != "" {
+			// the hold ended meanwhile
+			self.root.Remove(asideName)
+		}
+		return moved
+	}
+	if asideName != "" {
+		hold.aside[key] = asideName
+	}
+	if !isDelete && stampMs <= hold.sinceMs && !isAside && asideName == "" {
+		// it stays named once the key is deleted: a listing may have read the key before the delete (the header's fresh)
+		hold.fresh[key] = struct{}{}
+	}
+	if self.settings.ExportHoldMaxCount < len(hold.aside)+len(hold.fresh) {
+		// outrun: what is aside stays until the release
+		hold.lost = true
+	}
+	return moved
+}
+
+// Marks hold lost.
+func (self *StorageBackend) loseHold(hold *storageExportHold) {
+	self.holdLock.Lock()
+	defer self.holdLock.Unlock()
+	hold.lost = true
+}
+
+// Keeps the object at path aside where it stood at sinceMs: its name in .tmp/, "" where nothing stood there, and
+// whether the file itself was moved, as a delete's is.
+func (self *StorageBackend) keepAside(key string, path string, sinceMs int64, isDelete bool) (asideName string, moved bool, err error) {
+	object, err := self.openObject(key, path)
+	if errors.Is(err, ErrBlobNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	defer object.file.Close()
+	if sinceMs < object.header.lastModified.UnixMilli() {
+		// written under the hold: no snapshot holds it
+		return "", false, nil
+	}
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return "", false, err
+	}
+	name := storageTempName + "/hold-" + hex.EncodeToString(random)
+	if isDelete {
+		if err := self.root.Rename(path, name); err != nil {
+			return "", false, err
+		}
+		return name, true, nil
+	}
+	if err := self.copyAside(object, name); err != nil {
+		self.root.Remove(name)
+		return "", false, err
+	}
+	return name, false, nil
+}
+
+// Copies an open object's whole file to name, a chunk at a time.
+func (self *StorageBackend) copyAside(object *storageObject, name string) error {
+	file, err := self.root.CreateFile(name)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	chunk := make([]byte, min(int64(self.settings.CopyByteCount), max(object.fileByteCount, 1)))
+	for offset := int64(0); offset < object.fileByteCount; {
+		count, err := object.file.ReadAt(chunk[:min(int64(len(chunk)), object.fileByteCount-offset)], offset)
+		if 0 < count {
+			if _, err := file.WriteAt(chunk[:count], offset); err != nil {
+				return err
+			}
+			offset += int64(count)
+			continue
+		}
+		if err == nil || err == io.EOF {
+			return fmt.Errorf("%w: an object cut short", ErrStorageDamaged)
+		}
+		return err
+	}
+	return nil
 }

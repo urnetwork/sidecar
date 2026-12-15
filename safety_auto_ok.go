@@ -16,7 +16,7 @@
 //	                   of the person's setting
 //	rule               the network's compute block, or the evidence list governing the action, does not let auto decide
 //	inputs_unknown     the run no longer holds every input that tainted it (SafetyInputs.RunInputs), or a message to
-//	                   support comes from outside the Harness, an MCP session's or a harness process's (§27.4)
+//	                   support has no verified native Harness origin (§27.4)
 //	run_flagged        an ask or a decline ended auto in the run (SafetyLimits.Flagged)
 //	rule, hidden_text  one of §27.7's rules checked at the decision holds: new_destination (23-25), audience and
 //	                   flagged_url (25), hidden text in an input; hidden_text where it is the only one
@@ -44,7 +44,7 @@
 // of the person's words, the pieces left joined by a line break, so the person's words never make their own action ask.
 //
 // Every source not yet built asks: no auto_capable predicate (CACL-M13-01), no reader of the person's key and
-// acknowledgment (SAFE-M13-10), no evidence check (CACL-M13-01), no known destinations (SAFE-M13-07), no calendar facts
+// acknowledgment (SafetyModes, SAFE-M13-10), no evidence check (CACL-M13-01), no known destinations (SAFE-M13-07), no calendar facts
 // (MAILCAL), no inputs, no limits, no classifier. A verdict never returns an error: every failure is an ask with its
 // reason. The agent learns none of it (§27.8): the verdict is the device's and the person's view's alone.
 //
@@ -55,6 +55,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -120,7 +121,7 @@ const (
 type SafetyModeSource interface {
 	// Whether memberId's approvals key sets auto for kind, its default, and whether they have acknowledged
 	// approvals:auto at its current version in this network. An error asks, not_acknowledged.
-	Mode(memberId Id, kind SidecarActionKind) (auto bool, acknowledged bool, err error)
+	Mode(ctx context.Context, memberId Id, kind SidecarActionKind) (auto bool, acknowledged bool, err error)
 }
 
 // The network's say (§27.10; DESIGN §8.5), CACL's.
@@ -249,8 +250,8 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		switch reason {
 		case SafetyReasonInjection, SafetyReasonHiddenText, SafetyReasonRule, SafetyReasonInputsUnknown:
 			if flagOnAsk && sources.Limits != nil {
-				// the flag stands in memory even where its write fails, and the verdict asks either way
-				sources.Limits.Flag(ctx, args.RunId)
+				// The local stop outlives the call that discovered it, even if the caller has stopped waiting.
+				sources.Limits.Flag(context.WithoutCancel(ctx), args.RunId)
 			}
 		}
 		verdict.Duration = clock.Now().Sub(started)
@@ -293,7 +294,7 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	if sources.Mode == nil {
 		return ask(SafetyReasonNotAcknowledged, "nothing reads the person's approvals setting")
 	}
-	personAuto, acknowledged, err := sources.Mode.Mode(args.MemberId, args.Kind)
+	personAuto, acknowledged, err := sources.Mode.Mode(ctx, args.MemberId, args.Kind)
 	if err != nil {
 		return ask(SafetyReasonNotAcknowledged, "the person's approvals setting does not read: %s", err)
 	}
@@ -327,16 +328,15 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
 		return ask(SafetyReasonInputsUnknown, "%s", strings.Join(runInputs.Unknown, "; "))
 	}
-	if args.Kind == SidecarActionSupportSend && runInputs.Harness != HarnessRunHarnessName {
-		// an MCP session's, a harness process's or a container socket's message to support (§27.4's kind 27 row)
+	if args.Kind == SidecarActionSupportSend && !runInputs.nativeHarness {
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleInputsUnknown)
-		return ask(SafetyReasonInputsUnknown, "a message to support from outside the Harness")
+		return ask(SafetyReasonInputsUnknown, "the support message's run has no verified native Harness origin")
 	}
 	if sources.Limits == nil {
 		return ask(SafetyReasonLimit, "no record of the limits")
 	}
 	if flagged, err := sources.Limits.Flagged(args.RunId); err != nil || flagged {
-		return ask(SafetyReasonRunFlagged, "an ask or a decline ended automatic approvals in this run")
+		return ask(SafetyReasonRunFlagged, "%s", errRunAutoFlagged)
 	}
 
 	// §27.7's rules at the decision
@@ -368,9 +368,12 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	}
 
 	// §27.8's limits
-	counts, err := sources.Limits.Check(args.RunId)
+	counts, err := sources.Limits.checkAdmission(args.RunId)
 	if counts != nil {
 		verdict.RunCount, verdict.DayCount = counts.RunCount, counts.DayCount
+	}
+	if errors.Is(err, errRunAutoFlagged) {
+		return ask(SafetyReasonRunFlagged, "%s", err)
 	}
 	if err != nil {
 		return ask(SafetyReasonLimit, "%s", err)
@@ -419,7 +422,11 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		verdict.Rules = safetyAddRule(verdict.Rules, SafetyRuleHiddenText)
 		return ask(SafetyReasonHiddenText, "the action's text holds characters no reader sees")
 	}
+	// Scoring does not reserve a place ahead of an ask.
 	taken, err := sources.Limits.Take(ctx, args.RunId)
+	if errors.Is(err, errRunAutoFlagged) {
+		return ask(SafetyReasonRunFlagged, "%s", err)
+	}
 	if err != nil {
 		return ask(SafetyReasonLimit, "%s", err)
 	}

@@ -1,5 +1,5 @@
 // ur record log: on and off ask on the terminal and reach the daemon only on a yes, as Confirm methods; a witness is
-// typed as name,url,vkey; checkpoint and status print what the daemon answers.
+// typed as name,url,vkey; checkpoint and status print what the daemon answers, both halves of the log key among it.
 
 package main
 
@@ -91,7 +91,7 @@ func TestRecordLogCheckpointAndStatusPrint(t *testing.T) {
 		checkpoint: &urRecordLogCheckpointReply{Batch: 4, Size: 91, Cosigned: []string{"auditor"}},
 		logStatus: &urRecordLogStatusReply{
 			LogId: sidecar.NewId(), On: true, Origin: "ur.io/app/log/00", Checkpointer: &checkpointer, LogKey: "origin+00000000+AAAA",
-			IntervalSeconds: 3600, ThisDevice: true, Batch: 4, Size: 91, Root: "ab", WaitingLeafCount: 2,
+			LogMlDsaKey: "origin+00000001+BgAA", IntervalSeconds: 3600, ThisDevice: true, Batch: 4, Size: 91, Root: "ab", WaitingLeafCount: 2,
 			Witnesses: []*urRecordLogWitnessStatus{{Name: "auditor", Url: "https://auditor.witness.example/log", MissCount: 2, Refusal: "403: it does not trust this log key", CosignedBatch: 3}},
 			Findings:  []string{"batch 5 has a second entry with another note: a fork"},
 		},
@@ -108,7 +108,7 @@ func TestRecordLogCheckpointAndStatusPrint(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "record", "log", "status", "--log=team"}); code != urExitOk {
 		t.Fatalf("status: exit %d: %s", code, stderr.String())
 	}
-	for _, want := range []string{": on", "(this device)", "log key: origin+00000000+AAAA", "batch 4, size 91", "2 leaves wait", "403", "a fork"} {
+	for _, want := range []string{": on", "(this device)", "log key's Ed25519 half: origin+00000000+AAAA", "log key's ML-DSA-44 half: origin+00000001+BgAA", "batch 4, size 91", "2 leaves wait", "403", "a fork"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("status lacks %q: %s", want, stdout.String())
 		}
