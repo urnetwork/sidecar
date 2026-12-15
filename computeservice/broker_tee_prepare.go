@@ -20,7 +20,7 @@ import (
 type ComputeTeeBrokerSettings struct {
 	// The provider's instance list as prepare takes it: its instances, their ids, keys and nonces, and their bytes.
 	Instances computePrepareInstanceLimits
-	// The longest contract id, billing scope or provider request id the broker keeps.
+	// The longest contract id, billing scope, recovery lookup id or provider request id the broker takes.
 	IdMaxByteCount int
 	// The longest Ur-Compute-Infer request header a TEE call may carry, its base64url text (broker_tee_routes.go).
 	HeaderMaxByteCount int
