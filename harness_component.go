@@ -134,13 +134,14 @@ func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferReque
 	return router.Infer(ctx, request)
 }
 
-// Opens an ordinary native Harness request with a private observation of the actual dispatch.
-func (self *harnessSidecarRouter) inferObserved(ctx context.Context, request *InferRequest, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
+// Opens a native Harness request, admitted only under expected where given, with a private observation of the actual
+// dispatch where asked (harnessSelectionRouter).
+func (self *harnessSidecarRouter) inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
 	component, err := sidecarComputeComponent[sidecarInfer](self.sidecar, computeInferComponentName)
 	if err != nil {
 		return nil, err
 	}
-	return component.router.inferObserved(ctx, request, nil, observed)
+	return component.router.inferObserved(ctx, request, expected, observed)
 }
 
 // A call with the exact model selection that shaped its Harness context.
