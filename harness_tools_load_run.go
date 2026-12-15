@@ -32,6 +32,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -73,6 +74,7 @@ type harnessToolsLoadDetails struct {
 	Names []string `json:"names"`
 }
 
+// Registers tools_load for both profiles, declared only by lean agents.
 func init() {
 	RegisterHarnessTool(&HarnessToolSpec{
 		Name:     harnessToolToolsLoad,
@@ -353,6 +355,10 @@ func (self *harnessAgent) admitToolsLoad(ctx context.Context, selection *InferCa
 	self.toolSet = next
 	self.leafNodeId = tailId
 	self.systemNodeId = tailId
+	for _, node := range self.contextNodes {
+		// a compaction branch from before the patch takes the system in force at its node
+		node.needsToolsLoadPatch = true
+	}
 	if self.toolsLoad.declarations == nil {
 		self.toolsLoad.declarations = map[string]HarnessPiTool{}
 	}
@@ -476,4 +482,27 @@ func (self *Harness) reopenedToolsLoad(ctx context.Context, profile HarnessProfi
 		return toolSet
 	}
 	return toolSet.union(&harnessToolSet{names: current.names, tools: current.tools, specs: current.specs})
+}
+
+// Where on path the run's newest tools_load patch ends, -1 for none.
+func harnessToolsLoadPatchAt(path []*HarnessJournalNode) int {
+	at := -1
+	tailId := ""
+	for i, node := range path {
+		if tail, started := harnessToolsLoadTail(node.Entry); started {
+			tailId = tail
+			continue
+		}
+		if tailId != "" && node.Entry.Id() == tailId {
+			at = i
+			tailId = ""
+		}
+	}
+	return at
+}
+
+// The system message a compaction branch from before a tools_load patch carries: it adds nothing, so the summary's
+// call renders the system in force at the branch's node, and it sends no tools.
+func newHarnessToolsLoadBranchPatch(parentId string, now time.Time) *HarnessPiEntry {
+	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, NewHarnessPiSystemMessage(nil, nil, now.UnixMilli()))
 }

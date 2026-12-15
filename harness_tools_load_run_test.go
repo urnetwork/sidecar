@@ -495,3 +495,47 @@ func TestHarnessToolsLoadReopenCutsAnIncompletePatch(t *testing.T) {
 		t.Fatalf("the complete path's loads: %+v", state)
 	}
 }
+
+// A compaction whose replaced context ends before the newest tools_load patch hangs its call from a system message of
+// its own, so the summary's call renders the system in force at that node and sends no tools; the run's next request
+// still declares the loaded tool.
+func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
+	report := &harnessTestTool{name: "report", description: "Reports."}
+	var onFetch func()
+	world := newHarnessToolsLoadWorld(t, map[string]*HarnessToolSpec{"report": harnessTestSpec(report, true, HarnessProfileLocal)}, &onFetch)
+	foreground := &harnessToolsLoadForeground{}
+	foreground.in.Store(true)
+	world.harness.foreground = foreground
+	script := newHarnessToolsLoadScript(world)
+	agent := world.agent(t, harnessModeTestLeanModel)
+	onFetch = func() { foreground.in.Store(false) }
+	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["report"]}`}, {"c2", "web_fetch", `{}`}})
+	world.prompt(t, agent, "Load report.")
+	foreground.in.Store(true)
+	// the next admission's patch, after the newest context node
+	selection, err := world.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.admitToolsLoad(t.Context(), selection); err != nil {
+		t.Fatal(err)
+	}
+	if patches := harnessToolsLoadPatches(world, agent); len(patches) != 1 {
+		t.Fatalf("patches %v", patches)
+	}
+	script.push("Summary.")
+	if err := agent.Compact(t.Context(), ""); err != nil {
+		t.Fatalf("the compaction before the patch: %v", err)
+	}
+	sent := world.check.direct.called()
+	summary := sent[len(sent)-1].Request
+	if len(summary.Tools) != 0 || len(summary.Messages) == 0 || summary.Messages[0].Role != InferRoleSystem {
+		t.Fatalf("the summary's call carried %d tools", len(summary.Tools))
+	}
+	script.push("Reported.")
+	world.prompt(t, agent, "Go on.")
+	sent = world.check.direct.called()
+	if harnessToolsLoadDeclared(sent[len(sent)-1].Request, "report") == nil {
+		t.Fatal("the request after the compaction does not declare report")
+	}
+}

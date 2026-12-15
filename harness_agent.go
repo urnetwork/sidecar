@@ -112,6 +112,8 @@ type harnessContextNode struct {
 	needsCacheSaltPatch bool
 	// The node predates the system message of the run's newest mode change (harness_mode_dispatch.go).
 	needsModePatch bool
+	// The node predates the run's newest tools_load patch (harness_tools_load_run.go).
+	needsToolsLoadPatch bool
 }
 
 // One agent.

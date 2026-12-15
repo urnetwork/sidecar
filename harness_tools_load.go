@@ -26,6 +26,7 @@ type harnessLoadRole struct {
 	builtIn    bool
 }
 
+// The static role of tool under its registration.
 func harnessLoadRoleOf(tool HarnessTool, spec *HarnessToolSpec) harnessLoadRole {
 	return harnessLoadRole{mode: tool.Mode(), tier: tool.Tier(), builtIn: spec.BuiltIn}
 }
