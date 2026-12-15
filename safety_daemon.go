@@ -3,8 +3,9 @@
 // The daemon's approval settings methods (DESIGN-COMPUTE §27.10; SAFE-M13-10) over the existing network follower and
 // EVS component, the member's vault as this daemon reads it (safety_modes.go's hosted scope):
 //
-//	approvals.settings  the stored switch and approvals:auto's acknowledgment at the current signed version; a plain
-//	                    control read, which writes nothing
+//	approvals.settings  the stored switch and approvals:auto's acknowledgment at the current signed version, beside the
+//	                    network's say, today's count and the summary line (SafetyApprovalOverview); a plain control
+//	                    read, which writes nothing
 //	approvals.history   the plain history of automatic decisions in the member's vault (safety_history.go): a control
 //	                    read, as `ur approvals --auto` and a remote-mode app's AutoApprovals().History show it
 //	approvals.mode      DESIGN §5.8's Confirm method: the person's one switch, auto or ask, written to their vault
@@ -64,7 +65,7 @@ func DaemonSafetyApprovalSettingsMethod() *DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return settings, nil
+			return call.Sidecar.safetyApprovalOverview(settings), nil
 		},
 	}
 }
@@ -124,8 +125,12 @@ func daemonSafetyApprovalModeMethod(underHarness func(ctx context.Context, call 
 				call.Sidecar.observeDaemonApprovalEvs, call.Sidecar.checkDaemonSafetyApprovalScope); err != nil {
 				return nil, err
 			}
-			return call.Sidecar.safetyApprovalSettingsFrom(ctx, call.Sidecar.daemonSafetyApprovalScope,
+			settings, err := call.Sidecar.safetyApprovalSettingsFrom(ctx, call.Sidecar.daemonSafetyApprovalScope,
 				call.Sidecar.observeDaemonApprovalEvs, call.Sidecar.checkDaemonSafetyApprovalScope)
+			if err != nil {
+				return nil, err
+			}
+			return call.Sidecar.safetyApprovalOverview(settings), nil
 		},
 	}
 }

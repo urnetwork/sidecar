@@ -35,6 +35,54 @@ type SafetyApprovalSettings struct {
 	memberId Id
 }
 
+// What the approvals settings show (DESIGN-COMPUTE §27.10, §27.11): the stored switch and the acknowledgment, beside
+// the network's say, this device's count today and approvals:auto's summary line, each left out where it does not read
+// on this device now. Only the stored switch and the acknowledgment are the person's; the rest is context.
+type SafetyApprovalOverview struct {
+	SafetyApprovalSettings
+	// Whether the network's compute block lets the check decide every kind it may decide (ComputePolicyView's
+	// ApprovalAutoAllowed; one boolean since QD-1676), nil where the policy does not read. A person's ask stands
+	// whatever it says.
+	NetworkAllows *bool `json:"network_allows,omitempty"`
+	// This device's automatic approvals in the current UTC day, nil where its safety component does not read.
+	TodayCount *int `json:"today_count,omitempty"`
+	// approvals:auto's summary line, empty where none renders.
+	Summary string `json:"summary,omitempty"`
+}
+
+// The overview of settings on this Sidecar.
+func (self *Sidecar) safetyApprovalOverview(settings *SafetyApprovalSettings) *SafetyApprovalOverview {
+	overview := &SafetyApprovalOverview{SafetyApprovalSettings: *settings}
+	if view, err := self.ComputePolicy(); err == nil {
+		allows := true
+		for _, kind := range safetyAutoKinds {
+			allows = allows && view.ApprovalAutoAllowed(kind)
+		}
+		overview.NetworkAllows = &allows
+	}
+	if component, err := self.Safety(); err == nil {
+		if count, err := component.Limits().TodayCount(); err == nil {
+			overview.TodayCount = &count
+		}
+	}
+	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
+		if line, err := registry.Line(safetyApprovalDisclosureId, ""); err == nil {
+			overview.Summary = line
+		}
+	}
+	return overview
+}
+
+// The settings and what the settings surfaces show beside them, through this Sidecar's native replica: an app's
+// AutoApprovals().Settings.
+func (self *Sidecar) SafetyApprovalOverview(ctx context.Context) (*SafetyApprovalOverview, error) {
+	settings, err := self.SafetyApprovalSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return self.safetyApprovalOverview(settings), nil
+}
+
 // Reads the member's preference and acknowledgment through this Sidecar's already-open native
 // replica. The answer is a read-only snapshot. An unavailable or superseded scope returns no settings.
 func (self *Sidecar) SafetyApprovalSettings(ctx context.Context) (*SafetyApprovalSettings, error) {

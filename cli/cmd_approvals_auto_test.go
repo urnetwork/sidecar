@@ -55,6 +55,12 @@ func TestUrApprovalsPrintsStoredSettings(t *testing.T) {
 					return &sidecar.SafetyApprovalSettings{Preference: "auto", DisclosureVersion: 3, Acknowledged: false}, nil
 				case `{"network":"synthetic-net"}`:
 					return &sidecar.SafetyApprovalSettings{Preference: "ask", DisclosureVersion: 3, Acknowledged: true}, nil
+				case `{"network":"overview-net"}`:
+					allows, count := false, 4
+					return &sidecar.SafetyApprovalOverview{
+						SafetyApprovalSettings: sidecar.SafetyApprovalSettings{Preference: "auto", DisclosureVersion: 3, Acknowledged: true},
+						NetworkAllows:          &allows, TodayCount: &count, Summary: "An automatic check decides.",
+					}, nil
 				case `{"network":"incomplete-net"}`:
 					return json.RawMessage(`{"mode":"auto","disclosure_version":3}`), nil
 				case `{"network":"null-ack-net"}`:
@@ -76,6 +82,13 @@ func TestUrApprovalsPrintsStoredSettings(t *testing.T) {
 		{params: `{}`, output: "Stored approval preference  auto\nPersonal acknowledgment of approvals:auto (version 3)  not acknowledged\n"},
 		{flags: []string{"--network=synthetic-net"}, params: `{"network":"synthetic-net"}`, output: "Stored approval preference  ask\nPersonal acknowledgment of approvals:auto (version 3)  acknowledged\n"},
 		{flags: []string{"--json", "--network=synthetic-net"}, params: `{"network":"synthetic-net"}`, output: "{\"mode\":\"ask\",\"disclosure_version\":3,\"acknowledged\":true}\n"},
+		{flags: []string{"--network=overview-net"}, params: `{"network":"overview-net"}`, output: "Stored approval preference  auto\n" +
+			"Personal acknowledgment of approvals:auto (version 3)  acknowledged\n" +
+			"The network lets the check decide  no: every taint-driven approval goes to you\n" +
+			"Automatic approvals today on this device  4\n" +
+			"approvals:auto: An automatic check decides.\n"},
+		{flags: []string{"--json", "--network=overview-net"}, params: `{"network":"overview-net"}`,
+			output: "{\"mode\":\"auto\",\"disclosure_version\":3,\"acknowledged\":true,\"network_allows\":false,\"today_count\":4,\"summary\":\"An automatic check decides.\"}\n"},
 	} {
 		stdout.Reset()
 		stderr.Reset()

@@ -65,7 +65,7 @@ func runUrApprovals(ctx context.Context, cli *urCli, options docopt.Opts) error 
 }
 
 // One approvals.settings read, checked whole.
-func urApprovalsSettings(ctx context.Context, cli *urCli, network string) (*sidecar.SafetyApprovalSettings, error) {
+func urApprovalsSettings(ctx context.Context, cli *urCli, network string) (*sidecar.SafetyApprovalOverview, error) {
 	params := &sidecar.DaemonApprovalsSettingsParams{Network: network}
 	reply := &urApprovalsSettingsReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodApprovalsSettings, params, false, reply); err != nil {
@@ -76,29 +76,46 @@ func urApprovalsSettings(ctx context.Context, cli *urCli, network string) (*side
 
 // The daemon's settings, the acknowledgment required even where it is false.
 type urApprovalsSettingsReply struct {
-	sidecar.SafetyApprovalSettings
+	sidecar.SafetyApprovalOverview
 	Acknowledged *bool `json:"acknowledged"`
 }
 
 // The settings, or an error where the daemon left one out.
-func (self *urApprovalsSettingsReply) settings() (*sidecar.SafetyApprovalSettings, error) {
+func (self *urApprovalsSettingsReply) settings() (*sidecar.SafetyApprovalOverview, error) {
 	if self.Acknowledged == nil || self.DisclosureVersion == 0 || (self.Preference != "ask" && self.Preference != "auto") {
 		return nil, errors.New("the daemon returned incomplete approval settings")
 	}
-	settings := self.SafetyApprovalSettings
+	settings := self.SafetyApprovalOverview
 	settings.Acknowledged = *self.Acknowledged
 	return &settings, nil
 }
 
-// The settings in the person's words.
-func urApprovalsPrint(cli *urCli, settings *sidecar.SafetyApprovalSettings) error {
+// The settings in the person's words, and beside them what the daemon could read of the network's say, today's count
+// and the summary line.
+func urApprovalsPrint(cli *urCli, settings *sidecar.SafetyApprovalOverview) error {
 	acknowledgment := "not acknowledged"
 	if settings.Acknowledged {
 		acknowledgment = "acknowledged"
 	}
 	_, err := fmt.Fprintf(cli.stdout, "Stored approval preference  %s\nPersonal acknowledgment of approvals:auto (version %d)  %s\n",
 		settings.Preference, settings.DisclosureVersion, acknowledgment)
-	return err
+	if err != nil {
+		return err
+	}
+	if settings.NetworkAllows != nil {
+		network := "no: every taint-driven approval goes to you"
+		if *settings.NetworkAllows {
+			network = "yes"
+		}
+		cli.printf("The network lets the check decide  %s\n", network)
+	}
+	if settings.TodayCount != nil {
+		cli.printf("Automatic approvals today on this device  %d\n", *settings.TodayCount)
+	}
+	if settings.Summary != "" {
+		cli.printf("approvals:auto: %s\n", sidecar.ApprovalPrintable(settings.Summary))
+	}
+	return nil
 }
 
 // ur approvals mode: the change shown on /dev/tty, a yes taken there, then the Confirm method; refused without a
@@ -123,6 +140,8 @@ func runUrApprovalsMode(ctx context.Context, cli *urCli, network string, options
 	case !now.Acknowledged:
 		lines += fmt.Sprintf("until you acknowledge approvals:auto (version %d) every taint-driven approval still goes to you: ur disclosures ack approvals:auto\n",
 			now.DisclosureVersion)
+	case now.NetworkAllows != nil && !*now.NetworkAllows:
+		lines += "the network sends every taint-driven approval to you, whatever this says\n"
 	default:
 		lines += "the device's check decides from the next taint-driven approval on\n"
 	}

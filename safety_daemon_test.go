@@ -154,7 +154,7 @@ func TestDaemonApprovalSettingsReadsSelectedVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	head, chain := world.vault.head()
-	const want = `{"mode":"ask","disclosure_version":1,"acknowledged":true}`
+	const want = `{"mode":"ask","disclosure_version":1,"acknowledged":true,"network_allows":true,"summary":"An automatic decision can be wrong."}`
 	for _, params := range []string{"", `{}`, `{"network":""}`} {
 		if response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, params, false); response.Error != nil || string(response.Result) != want {
 			t.Fatalf("the only hosted network with params %q answered %s, %v", params, response.Result, response.Error)
@@ -359,7 +359,7 @@ func TestDaemonApprovalSettingsDiscardsLostScope(t *testing.T) {
 		}
 		if wantErr == ErrDisclosureChanged {
 			response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, `{}`, false)
-			const want = `{"mode":"ask","disclosure_version":2,"acknowledged":false}`
+			const want = `{"mode":"ask","disclosure_version":2,"acknowledged":false,"network_allows":true,"summary":"An automatic decision can be wrong."}`
 			if response.Error != nil || string(response.Result) != want {
 				t.Errorf("%s: a fresh read answered %s, %v", current.name, response.Result, response.Error)
 			}
@@ -440,7 +440,7 @@ func TestDaemonApprovalModeWritesOnConfirmedControl(t *testing.T) {
 	underHarness.Store(false)
 
 	response := testDaemonApprovalModeCall(t, daemon, DaemonModeControl, `{"mode":"ask"}`, true)
-	if response.Error != nil || string(response.Result) != `{"mode":"ask","disclosure_version":1,"acknowledged":true}` {
+	if response.Error != nil || string(response.Result) != `{"mode":"ask","disclosure_version":1,"acknowledged":true,"network_allows":true,"summary":"An automatic decision can be wrong."}` {
 		t.Fatalf("the confirmed write answered %s, %v", response.Result, response.Error)
 	}
 	if len(server.postedStatements) != 1 {
@@ -457,7 +457,7 @@ func TestDaemonApprovalModeWritesOnConfirmedControl(t *testing.T) {
 		t.Fatalf("the push did not bind the daemon's device and the member's vault: %v", err)
 	}
 	read := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, `{}`, false)
-	if read.Error != nil || string(read.Result) != `{"mode":"ask","disclosure_version":1,"acknowledged":true}` {
+	if read.Error != nil || string(read.Result) != `{"mode":"ask","disclosure_version":1,"acknowledged":true,"network_allows":true,"summary":"An automatic decision can be wrong."}` {
 		t.Fatalf("the next read answered %s, %v", read.Result, read.Error)
 	}
 	modes, err := NewSafetyModes(world.core.safetyApprovalSettingsHere, nil)
@@ -474,7 +474,7 @@ func TestDaemonApprovalModeWritesOnConfirmedControl(t *testing.T) {
 		t.Fatal("writing the stored switch again pushed")
 	}
 	response = testDaemonApprovalModeCall(t, daemon, DaemonModeControl, `{"mode":"auto"}`, true)
-	if response.Error != nil || string(response.Result) != `{"mode":"auto","disclosure_version":1,"acknowledged":true}` {
+	if response.Error != nil || string(response.Result) != `{"mode":"auto","disclosure_version":1,"acknowledged":true,"network_allows":true,"summary":"An automatic decision can be wrong."}` {
 		t.Fatalf("switching back answered %s, %v", response.Result, response.Error)
 	}
 	if auto, _, err := modes.Mode(t.Context(), world.config.owner.memberId, SidecarActionTaintedSend); err != nil || !auto {
