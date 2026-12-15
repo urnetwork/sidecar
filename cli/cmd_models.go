@@ -13,13 +13,17 @@
 //	ur models remove <name>
 //	    a local model's files, every state of them
 //	ur models settings [--json]
-//	    the person's models key (§16.4)
+//	    the person's models key (§16.4); in text, then where this device's remote model calls may leave from, each
+//	    choice with what the company would see and why one is refused here (models.egresses, DESIGN-COMPUTE §30.8),
+//	    or why the daemon cannot say yet; --json prints the key alone, as before
 //	ur models set [--default=<name>] [--tee-only=<on|off>] [--sign-in-mail=<mode>] [--mcp-mail=<on|off>]
 //	              [--allow=<glob>...]
 //	ur models set --harness=<h> --tier=<t> <name>
+//	ur models set --egress=<choice> [--provider=<p>]
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
 //	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
 //	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
+//	    --egress sets the default remote model route unless --provider names one provider (DESIGN-COMPUTE §30.8)
 //
 // Every name and label printed comes from a signed source, the release manifest for a local model and the newest
 // verified policy for a remote one; a name only the broker's catalog carries prints between the untrusted-data markers,
@@ -35,6 +39,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -50,10 +55,14 @@ const urModelsUsage = "  ur models [--local | --tee | --provider=<p>] [--json] [
 	"  ur models remove <name> [--network=<net>]\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
 	"  ur models set [--default=<name>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--network=<net>]\n" +
-	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]"
+	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]\n" +
+	"  ur models set --egress=<choice> [--provider=<p>] [--network=<net>]"
 
 // A model set changes nothing.
-var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow or a harness's tier")
+var errUrModelsSetNothing = errors.New("ur models set changes nothing: name --default, --tee-only, --sign-in-mail, --mcp-mail, --allow, --egress or a harness's tier")
+
+// The daemon could not identify the network to show and use for an egress change.
+var errUrModelsEgressNetwork = errors.New("the daemon did not identify the requested network for this model egress change")
 
 // Registers ur models and the daemon's model and inference methods.
 func init() {
@@ -246,7 +255,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "settings"):
 		return runUrModelsSettings(ctx, cli, network, jsonOut)
 	case urOptionBool(options, "set"):
-		return runUrModelsSet(ctx, cli, network, options)
+		return runUrModelsSet(ctx, cli, network, options, cli.callDaemon)
 	}
 	params := &sidecar.DaemonModelsListParams{Network: network}
 	params.Local = urOptionBool(options, "--local")
@@ -428,6 +437,10 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		mcpMail = "on"
 	}
 	lines = append(lines, "tee_only: "+teeOnly, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
+	for _, provider := range slices.Sorted(maps.Keys(settings.Egress)) {
+		lines = append(lines, fmt.Sprintf("egress %s: %s", sidecar.HarnessSanitizeLine(provider),
+			sidecar.HarnessSanitizeLine(string(settings.Egress[provider]))))
+	}
 	harnesses := []string{}
 	for harness := range settings.Harness {
 		harnesses = append(harnesses, harness)
@@ -467,16 +480,48 @@ func runUrModelsSettings(ctx context.Context, cli *urCli, network string, jsonOu
 	for _, line := range urModelsSettingsLines(settings) {
 		cli.printf("%s\n", line)
 	}
+	// where calls may leave from is this device's policy's, a read beside the key's, so a refusal of it is a line
+	egresses := &sidecar.DaemonModelsEgressesReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsEgresses, &sidecar.DaemonModelsParams{Network: network}, false, egresses); err != nil {
+		cli.printf("egress choices: not known here: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+		return nil
+	}
+	for _, line := range urModelsEgressChoiceLines(egresses.Choices) {
+		cli.printf("%s\n", line)
+	}
 	return nil
+}
+
+// What the company would see, by a choice's kind of address (DESIGN-COMPUTE §30.8's table).
+func urModelsEgressAddress(addressKind string) string {
+	switch addressKind {
+	case sidecar.ModelEgressAddressDevice:
+		return "this device's own address"
+	case sidecar.ModelEgressAddressNetworkExit:
+		return "an exit's address, the network choosing it"
+	}
+	return sidecar.HarnessSanitizeLine(addressKind)
+}
+
+// A line a choice: what the company would see, and why one is refused here.
+func urModelsEgressChoiceLines(choices []sidecar.ModelEgressChoice) []string {
+	lines := []string{}
+	for _, choice := range choices {
+		line := fmt.Sprintf("egress choice %s: the company sees %s", sidecar.HarnessSanitizeLine(string(choice.Egress)),
+			urModelsEgressAddress(choice.AddressKind))
+		if choice.RefusedBy != "" {
+			line += "; refused here: " + sidecar.HarnessSanitizeLine(choice.Refusal)
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // The change the set's options ask, refused where it changes nothing or an option does not read.
 func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonModelsSetParams, error) {
 	params := &sidecar.DaemonModelsSetParams{Network: network}
-	changed := false
 	if value, err := options.String("--default"); err == nil && value != "" {
 		params.Default = &value
-		changed = true
 	}
 	if value, err := options.String("--tee-only"); err == nil && value != "" {
 		on := false
@@ -488,14 +533,12 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 			return nil, errors.New("--tee-only is on or off")
 		}
 		params.TeeOnly = &on
-		changed = true
 	}
 	if value, err := options.String("--sign-in-mail"); err == nil && value != "" {
 		if value != string(sidecar.HarnessSignInMailWithhold) && value != string(sidecar.HarnessSignInMailAllow) {
 			return nil, errors.New("--sign-in-mail is withhold or allow")
 		}
 		params.SignInMail = &value
-		changed = true
 	}
 	if value, err := options.String("--mcp-mail"); err == nil && value != "" {
 		on := false
@@ -507,20 +550,27 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 			return nil, errors.New("--mcp-mail is on or off")
 		}
 		params.McpMail = &on
-		changed = true
 	}
 	if globs, ok := options["--allow"].([]string); ok && 0 < len(globs) {
 		allow := slices.Clone(globs)
 		params.Allow = &allow
-		changed = true
 	}
 	if harness, _ := options.String("--harness"); harness != "" {
 		params.Harness = harness
 		params.Tier, _ = options.String("--tier")
 		params.Model, _ = options.String("<name>")
-		changed = true
 	}
-	if !changed {
+	if choice, err := options.String("--egress"); err == nil {
+		provider, err := options.String("--provider")
+		if err != nil {
+			provider = "default"
+		}
+		params.Egress = &sidecar.InferModelEgressChange{Provider: provider, Choice: sidecar.ModelEgress(choice)}
+		if err := params.Egress.Check(); err != nil {
+			return nil, err
+		}
+	}
+	if params.Empty() {
 		return nil, errUrModelsSetNothing
 	}
 	return params, nil
@@ -560,27 +610,53 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	if params.Harness != "" {
 		change("harness "+params.Harness+" "+params.Tier, now.Harness[params.Harness][params.Tier], params.Model)
 	}
+	if egress := params.Egress; egress != nil {
+		from := string(now.Egress[egress.Provider])
+		if from == "" {
+			from = "unset"
+		}
+		change("egress "+sidecar.HarnessSanitizeLine(egress.Provider), from, string(egress.Choice))
+	}
 	return lines
 }
 
 // ur models set: the change printed, a yes taken on /dev/tty, then the Confirm method; refused without a terminal.
-func runUrModelsSet(ctx context.Context, cli *urCli, network string, options docopt.Opts) error {
+func runUrModelsSet(ctx context.Context, cli *urCli, network string, options docopt.Opts,
+	callDaemon func(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error) error {
 	params, err := urModelsSetParams(network, options)
 	if err != nil {
 		return err
 	}
-	now := &sidecar.InferModelsSettings{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsSettings, &sidecar.DaemonModelsParams{Network: network}, false, now); err != nil {
+	read := &sidecar.DaemonModelsSettingsParams{
+		DaemonModelsParams: sidecar.DaemonModelsParams{Network: network},
+		EgressPreview:      params.Egress != nil,
+	}
+	now := &sidecar.DaemonModelsEgressPreview{}
+	if err := callDaemon(ctx, sidecar.DaemonMethodModelsSettings, read, false, now); err != nil {
 		return err
+	}
+	if params.Egress != nil {
+		if now.NetworkId == (sidecar.Id{}) {
+			return errUrModelsEgressNetwork
+		}
+		if requestedId, err := sidecar.ParseId(network); err == nil && requestedId != now.NetworkId {
+			return errUrModelsEgressNetwork
+		}
+		params.Network = now.NetworkId.String()
 	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	for _, line := range urModelsSetLines(now, params) {
-		fmt.Fprintln(tty, line)
+	lines := urModelsSetLines(&now.InferModelsSettings, params)
+	if params.Egress != nil {
+		lines = append([]string{"network " + params.Network}, lines...)
 	}
+	_, err = fmt.Fprintln(tty, strings.Join(lines, "\n"))
 	tty.Close()
+	if err != nil {
+		return err
+	}
 	confirmed, err := confirmOnTty(cli, "set the models key?")
 	if err != nil {
 		return err
@@ -590,7 +666,7 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 		return nil
 	}
 	written := &sidecar.InferModelsSettings{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsSet, params, true, written); err != nil {
+	if err := callDaemon(ctx, sidecar.DaemonMethodModelsSet, params, true, written); err != nil {
 		return err
 	}
 	for _, line := range urModelsSettingsLines(written) {
