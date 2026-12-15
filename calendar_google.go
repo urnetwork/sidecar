@@ -18,6 +18,8 @@
 //	Update    events.patch at the etag expected (If-Match): 412 conflict, 410 deleted; an occurrence is its instance,
 //	          <series id>_<start in UTC>, Google's own form
 //	Delete    events.delete at the etag expected: 412 conflict, 410 deleted
+//	settle    after a lost answer (§23.9's Google row): an addition is found by events.get at its id, a cancelled one
+//	          too, as applied; a change or removal reads as CalDAV's does, a cancelled event gone
 //
 // Every write to an event with attendees sends sendUpdates=all, since Google mails them only so, and every other
 // none. Google's refusals map to §23.11's codes, none echoing a body: a 401 link_rejected (the doer refreshed once
@@ -41,6 +43,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One request of an OAuth form's client, sent through its connection: the connection's access token in its
@@ -510,6 +514,33 @@ func (self *CalendarGoogleClient) List(ctx context.Context, args *CalendarListAr
 		return strings.Compare(a.Uid, b.Uid)
 	})
 	return listing, nil
+}
+
+// See calendarSettleReader (§23.9's Google row): an addition read by events.get at its client-chosen id, a cancelled one
+// too, since Google keeps a removed event and the addition applied; a change or removal by Get, a cancelled event
+// counting as gone.
+func (self *CalendarGoogleClient) settleRead(ctx context.Context, event *protocol.CalendarEventAction, zone *time.Location) (*CalendarEvent, error) {
+	if event.GetOperation() != approvalComputeEventOperationAdd {
+		return self.Get(ctx, event.GetUid())
+	}
+	digits, ok := CalendarEventUidDigits(event.GetUid())
+	if !ok {
+		return nil, calendarRefusal(CalendarCodeNotFound, nil)
+	}
+	google := &calendarGoogleEvent{}
+	if err := self.exchange(ctx, http.MethodGet, self.eventsPath(digits), nil, nil, "", google); err != nil {
+		return nil, err
+	}
+	read, ok := self.eventOf(google)
+	if !ok {
+		return nil, calendarRefusal(CalendarCodeNotFound, nil)
+	}
+	return read, nil
+}
+
+// See calendarSettleReader: Google holds a patch or removal to its etag.
+func (self *CalendarGoogleClient) conditionalWrites() bool {
+	return true
 }
 
 // See CalendarClient.

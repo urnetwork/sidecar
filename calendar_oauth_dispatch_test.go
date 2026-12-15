@@ -18,19 +18,23 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
-// A test's connections: one Google account on the fake, its calls carrying a bearer token the fake takes, its issuer
-// and subject what the test says.
+// A test's connections: one account on the fake, its calls carrying a bearer token the fake takes, its issuer and
+// subject what the test says; Google's front unless microsoft is set.
 type testCalendarOauthConnections struct {
-	fake    *computetest.FakeCalendarServer
-	token   string
-	account *sidecar.CalendarConnectionAccount
+	fake      *computetest.FakeCalendarServer
+	token     string
+	account   *sidecar.CalendarConnectionAccount
+	microsoft bool
 }
 
 func (self *testCalendarOauthConnections) Open(ctx context.Context, link *sidecar.CalendarLink) (*sidecar.CalendarOauthCall, error) {
 	account := *self.account
+	host, service := computetest.FakeCalendarGoogleHost, "google"
+	if self.microsoft {
+		host, service = computetest.FakeCalendarGraphHost, "microsoft"
+	}
 	return &sidecar.CalendarOauthCall{Doer: &testCalendarOauthDoer{client: self.fake.HttpClient(), token: self.token},
-		Host: computetest.FakeCalendarGoogleHost, Definition: &sidecar.ServiceDefinition{Id: "google", ModelRule: sidecar.ServiceModelAny},
-		Account: &account}, nil
+		Host: host, Definition: &sidecar.ServiceDefinition{Id: service, ModelRule: sidecar.ServiceModelAny}, Account: &account}, nil
 }
 
 func (self *testCalendarOauthConnections) Find(context.Context, sidecar.CalendarLinkForm, string) (*sidecar.CalendarOauthConnection, error) {

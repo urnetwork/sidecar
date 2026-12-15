@@ -915,7 +915,8 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 	return client.Update(ctx, &series, expected, nil)
 }
 
-// What a read makes of an event left sending (§23.9's CalDAV row).
+// What a read makes of an event left sending (§23.9's table: CalDAV's row, and Google's and Microsoft's by
+// calendarSettleReader).
 type calendarSettled int
 
 const (
@@ -929,8 +930,28 @@ const (
 	calendarSettledConflict
 )
 
-// What read, the event as it stands now, nil where none does, makes of event's write left sending.
-func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent, zone *time.Location) calendarSettled {
+// A client whose provider a read after a lost answer reads its own way (§23.9's Google and Microsoft rows).
+type calendarSettleReader interface {
+	// The event a write of event left, as the provider holds it now: not_found where none stands.
+	settleRead(ctx context.Context, event *protocol.CalendarEventAction, zone *time.Location) (*CalendarEvent, error)
+	// Whether the provider holds a change to the revision it names (If-Match); false for Graph, which documents none.
+	conditionalWrites() bool
+}
+
+// What a read after a lost answer finds of event (§23.9's table): the provider's own read where its client has one,
+// else the event by its uid; and whether the provider's changes are conditional.
+func calendarSettleRead(ctx context.Context, client CalendarClient, event *protocol.CalendarEventAction, zone *time.Location) (*CalendarEvent, bool, error) {
+	if reader, ok := client.(calendarSettleReader); ok {
+		read, err := reader.settleRead(ctx, event, zone)
+		return read, reader.conditionalWrites(), err
+	}
+	read, err := client.Get(ctx, event.GetUid())
+	return read, true, err
+}
+
+// What read, the event as it stands now, nil where none does, makes of event's write left sending; conditional where
+// the provider holds a change to the revision it names.
+func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent, zone *time.Location, conditional bool) calendarSettled {
 	if event.GetOperation() == approvalComputeEventOperationAdd {
 		switch {
 		case read != nil:
@@ -945,8 +966,13 @@ func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent,
 	case read == nil:
 		// a removal's: removed by this write or another, with nothing left to send
 		return calendarSettledUncertain
+	case read.Revision == event.GetExpected() && !conditional && event.GetOperation() == approvalComputeEventOperationChange &&
+		0 < len(event.GetAttendees()):
+		// Graph's: with no conditional write, nothing would stop a late first request applying and mailing too
+		return calendarSettledUncertain
 	case read.Revision == event.GetExpected():
-		// not applied: sent again under the same If-Match, so at most one of the two applies and mails
+		// not applied: sent again under the same If-Match, so at most one of the two applies and mails; for Graph after
+		// the same read of its changeKey
 		return calendarSettledAgain
 	}
 	holds := false
@@ -972,7 +998,7 @@ func calendarSettledOf(event *protocol.CalendarEventAction, read *CalendarEvent,
 func (self *CalendarComponent) settle(ctx context.Context, ledger *ApprovalLedger, use *calendarUse, index uint32,
 	event *protocol.CalendarEventAction, call *calendarDispatchCall, receipt *CalendarReceipt) (*CalendarReceipt, error) {
 	for sentAgain := false; ; {
-		read, err := call.call.client.Get(ctx, event.GetUid())
+		read, conditional, err := calendarSettleRead(ctx, call.call.client, event, call.zone)
 		if err != nil {
 			if CalendarErrorCodeOf(err) != CalendarCodeNotFound {
 				// the read itself failed: still sending, for a later read
@@ -980,7 +1006,7 @@ func (self *CalendarComponent) settle(ctx context.Context, ledger *ApprovalLedge
 			}
 			read = nil
 		}
-		switch calendarSettledOf(event, read, call.zone) {
+		switch calendarSettledOf(event, read, call.zone, conditional) {
 		case calendarSettledDone:
 			written := &CalendarWritten{Revision: read.Revision, Ref: read.Ref}
 			recorded := calendarRecordedResponseOf(call.call.opened, written, self.settings.ResponseMaxByteCount)

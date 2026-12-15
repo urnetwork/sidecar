@@ -15,6 +15,10 @@
 //	Update    PATCH me/calendars/{id}/events/{ref} only after reading the event and finding its changeKey the one the
 //	          action names, since Graph documents no If-Match on events (conflict otherwise)
 //	Delete    DELETE alike, after the same read
+//	settle    after a lost answer (§23.9's Microsoft row): an addition is found by its transactionId in its time range,
+//	          as applied; none sends it again under the same transactionId for an event without attendees and leaves one
+//	          with them uncertain; a change at the changeKey named goes again after the same read only without
+//	          attendees, since nothing stops a late first request applying and mailing too
 //
 // An event the daemon added reads back under the daemon's uid by its transactionId; any other under Graph's iCalUId.
 // Not built yet, and so refused with nothing sent: Get by a uid (Graph finds an addition by its transactionId in the
@@ -39,6 +43,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Graph's words: identifiers of its API.
@@ -437,6 +443,38 @@ func (self *CalendarGraphClient) List(ctx context.Context, args *CalendarListArg
 		return strings.Compare(a.Uid, b.Uid)
 	})
 	return listing, nil
+}
+
+// See calendarSettleReader (§23.9's Microsoft row): an addition is the event of the addition's time range that carries
+// its transactionId, which reads back under the daemon's uid; a change or removal is not read here yet (Get), so it
+// reads gone and settles uncertain.
+func (self *CalendarGraphClient) settleRead(ctx context.Context, event *protocol.CalendarEventAction, zone *time.Location) (*CalendarEvent, error) {
+	if event.GetOperation() != approvalComputeEventOperationAdd {
+		return self.Get(ctx, event.GetUid())
+	}
+	added, err := calendarEventOfAction(event, nil, zone)
+	if err != nil {
+		return nil, calendarRefusal(CalendarCodeNotFound, err)
+	}
+	end := added.End
+	if !end.After(added.Start) {
+		end = added.Start.Add(time.Minute)
+	}
+	listing, err := self.List(ctx, &CalendarListArgs{Start: added.Start, End: end})
+	if err != nil {
+		return nil, err
+	}
+	for _, listed := range listing.Events {
+		if listed.Uid == event.GetUid() {
+			return listed, nil
+		}
+	}
+	return nil, calendarRefusal(CalendarCodeNotFound, nil)
+}
+
+// See calendarSettleReader: Graph documents no conditional write on events.
+func (self *CalendarGraphClient) conditionalWrites() bool {
+	return false
 }
 
 // See CalendarClient: refused, nothing sent (see the file header).
