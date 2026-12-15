@@ -46,8 +46,6 @@ const budgetLedgerVersion = 1
 const budgetComponentName = "budgets"
 
 var (
-	// A budget's room is below the call's worst case: ComputeBudgetExceededError names which.
-	ErrBudgetExceeded = errors.New("compute budget exceeded")
 	// The ledger holds as many holds or tallies as its settings allow.
 	ErrBudgetLedgerFull = errors.New("compute budget ledger full")
 	// A hold under the call's id stands already.
