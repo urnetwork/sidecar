@@ -453,8 +453,7 @@ func TestSafetyReasonNumbersAreTheDesigns(t *testing.T) {
 	}
 }
 
-// A tainted run's plain message to support is the classifier's from the Harness's own runs alone: an MCP session's or
-// a harness process's asks, inputs_unknown, since the daemon never saw what tainted it (§27.4's kind 27 row).
+// A tainted run's message to support requires a native origin marker for automatic approval (§27.4's kind 27 row).
 func TestSafetyAutoOkSupportMessageFromTheHarnessAlone(t *testing.T) {
 	support := func(env *testSafetyAutoEnv, runId Id) {
 		env.args.Kind = SidecarActionSupportSend
@@ -473,16 +472,43 @@ func TestSafetyAutoOkSupportMessageFromTheHarnessAlone(t *testing.T) {
 		t.Errorf("an MCP session's message: %s, %v", verdict.Reason, verdict.Rules)
 	}
 
-	env = newTestSafetyAutoEnv(t, DefaultSafetySettings())
-	harnessRunId := NewId()
-	if err := env.runs.Create(context.Background(), &RunFile{RunId: harnessRunId, Harness: HarnessRunHarnessName}); err != nil {
-		t.Fatal(err)
-	}
-	env.read(t, harnessRunId, &SafetyInputItem{Pointer: "/text", Text: "ab ab"})
-	env.settled(t, harnessRunId)
-	support(env, harnessRunId)
-	env.args.Payload = "export fails with ab"
-	if verdict := env.decide(); verdict.Verdict != SafetyVerdictAllow {
-		t.Errorf("the Harness's message: %s %s (%s)", verdictName(verdict), verdict.Reason, verdict.Why)
+	for _, test := range []struct {
+		name string
+		file *RunFile
+		want SafetyReason
+	}{
+		{name: "native run with its origin marker", want: SafetyReasonClean},
+		{name: "unmarked processless run with the earlier label", file: &RunFile{Harness: "ur-harness"}, want: SafetyReasonInputsUnknown},
+		{name: "gateway run with the current label", file: &RunFile{Harness: "ur"}, want: SafetyReasonInputsUnknown},
+		{name: "external process with the earlier label", file: &RunFile{Harness: "ur-harness", ProcessId: 42}, want: SafetyReasonInputsUnknown},
+		{name: "marker with an external label", file: &RunFile{Harness: "codex", NativeHarness: true}, want: SafetyReasonInputsUnknown},
+	} {
+		env := newTestSafetyAutoEnv(t, DefaultSafetySettings())
+		runId := NewId()
+		if test.file == nil {
+			newHarnessTestRun(t, env.runs, &HarnessRunArgs{RunId: runId})
+		} else {
+			test.file.RunId = runId
+			if err := env.runs.Create(t.Context(), test.file); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env.read(t, runId, &SafetyInputItem{Pointer: "/text", Text: "ab ab"})
+		if inputs := env.settled(t, runId); len(inputs.Unknown) != 0 {
+			t.Fatalf("%s: fixture taint inputs are incomplete: %v", test.name, inputs.Unknown)
+		}
+		support(env, runId)
+		env.args.Payload = "export fails with ab"
+		wantVerdict := SafetyVerdictAsk
+		if test.want == SafetyReasonClean {
+			wantVerdict = SafetyVerdictAllow
+		}
+		verdict := env.decide()
+		if verdict.Reason != test.want || verdict.Verdict != wantVerdict {
+			t.Errorf("%s: %s %s (%s)", test.name, verdictName(verdict), verdict.Reason, verdict.Why)
+		}
+		if wantVerdict == SafetyVerdictAsk && !slices.Equal(verdict.Rules, []SafetyRule{SafetyRuleInputsUnknown}) {
+			t.Errorf("%s: expected the inputs_unknown rule, got %v", test.name, verdict.Rules)
+		}
 	}
 }
