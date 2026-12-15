@@ -408,7 +408,8 @@ func TestAgentsPersonWatchRefusedAdmissionKeepsInboxUnread(t *testing.T) {
 		{"new inbox", false},
 		{"existing inbox", true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			t.Logf("case %s", test.name)
 			env := newTestAgentsPersonStateEnv(t)
 			env.world.settings.WatchPassMinInterval = 0
 			if test.baselined {
@@ -487,7 +488,7 @@ func TestAgentsPersonWatchRefusedAdmissionKeepsInboxUnread(t *testing.T) {
 				t.Fatalf("the replacement told an extra message: %+v", got)
 			default:
 			}
-		})
+		}()
 	}
 }
 
@@ -622,7 +623,8 @@ func TestAgentsPersonWatchSerializesDeliveryAcrossWatches(t *testing.T) {
 		{name: "admitted"},
 		{name: "declined", err: context.Canceled},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			t.Logf("case %s", test.name)
 			env := newTestAgentsPersonStateEnv(t)
 			firstMessage := env.openUnreadThread()
 			secondMessage, err := env.reader.SendAsPerson(env.ctx, &AgentPersonSendArgs{
@@ -667,7 +669,7 @@ func TestAgentsPersonWatchSerializesDeliveryAcrossWatches(t *testing.T) {
 				testAgentsPersonExpectMessages(t, received, firstMessage.Id, secondMessage.Id)
 			}
 			testAgentsPersonExpectMessages(t, entered)
-		})
+		}()
 	}
 }
 
@@ -1279,78 +1281,83 @@ func TestAgentsPersonSeenMarkerRetriesVisibleDirectorySyncFailure(t *testing.T) 
 	}
 }
 
-func TestAgentsPersonWatchConfirmsVisibleNativeControlsAfterSyncFailure(t *testing.T) {
-	t.Run("witness", func(t *testing.T) {
-		env := newTestAgentsPersonNativeScope(t)
-		path := env.storedPath(agentsPersonSeenWitnessFile)
-		env.medium.failNextSync(path)
-		env.seen(errMediumFault)
-		reader, err := env.medium.Open(path)
-		if err != nil {
-			t.Fatalf("the failed witness should have a visible rename: %v", err)
-		}
-		reader.Close()
-		env.medium.failNextSync(path)
-		env.seen(errMediumFault)
-		confirmed := env.seen(nil)
-		env.medium.failNextSync(path)
-		if again := env.seen(nil); again.owner != confirmed.owner {
-			t.Fatal("reading the confirmed witness changed the owner")
-		}
-		if err := env.medium.SyncDirectory(path); !errors.Is(err, errMediumFault) {
-			t.Fatalf("a stable witness should keep its prior confirmation: %v", err)
-		}
-	})
-	t.Run("baseline", func(t *testing.T) {
-		env := newTestAgentsPersonNativeScope(t)
-		seen := env.seen(nil)
-		path := env.storedPath(agentsPersonBaselineFile)
-		env.medium.failNextSync(path)
-		if err := env.watch.finishBaseline(seen); !errors.Is(err, errMediumFault) {
-			t.Fatalf("the first baseline returned %v", err)
-		}
-		if visible, err := agentsPersonBaselineExists(seen.store.directory); err != nil || !visible {
-			t.Fatalf("the failed baseline should have a visible rename: %t, %v", visible, err)
-		}
-		deliveries := 0
-		env.watch.args.Deliver = func(*AgentThreadMessage, *AgentNotification) error {
-			deliveries++
-			return nil
-		}
-		read := testAgentsPersonNativeMessage()
-		env.medium.failNextSync(path)
-		if waiting, err := env.watch.takeMessage(seen, read, AgentNameMe, false); waiting || !errors.Is(err, errMediumFault) || deliveries != 0 {
-			t.Fatalf("an unconfirmed baseline admitted work: %t, %v, %d deliveries", waiting, err, deliveries)
-		}
-		if waiting, err := env.watch.takeMessage(seen, read, AgentNameMe, false); waiting || err != nil || deliveries != 1 {
-			t.Fatalf("confirming the baseline did not deliver the new message: %t, %v, %d deliveries", waiting, err, deliveries)
-		}
-		env.medium.failNextSync(path)
-		if err := env.watch.finishBaseline(seen); err != nil {
-			t.Fatal(err)
-		}
-		if err := env.medium.SyncDirectory(path); !errors.Is(err, errMediumFault) {
-			t.Fatalf("a stable baseline should keep its prior confirmation: %v", err)
-		}
-	})
-	t.Run("wrong_baseline_payload", func(t *testing.T) {
-		env := newTestAgentsPersonNativeScope(t)
-		seen := env.seen(nil)
-		writer, err := seen.store.directory.Create(agentsPersonBaselineFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer writer.Close()
-		if _, err := io.WriteString(writer, "invalid"); err != nil {
-			t.Fatal(err)
-		}
-		if err := writer.Commit(); err != nil {
-			t.Fatal(err)
-		}
-		if err := env.watch.finishBaseline(seen); !errors.Is(err, ErrSidecarStoreFailed) {
-			t.Fatalf("an unexpected baseline payload was accepted: %v", err)
-		}
-	})
+// A seen witness whose rename is visible but whose directory sync failed is confirmed by a later successful sync, and
+// a confirmed witness is not synced again.
+func TestAgentsPersonWatchConfirmsVisibleNativeWitnessAfterSyncFailure(t *testing.T) {
+	env := newTestAgentsPersonNativeScope(t)
+	path := env.storedPath(agentsPersonSeenWitnessFile)
+	env.medium.failNextSync(path)
+	env.seen(errMediumFault)
+	reader, err := env.medium.Open(path)
+	if err != nil {
+		t.Fatalf("the failed witness should have a visible rename: %v", err)
+	}
+	reader.Close()
+	env.medium.failNextSync(path)
+	env.seen(errMediumFault)
+	confirmed := env.seen(nil)
+	env.medium.failNextSync(path)
+	if again := env.seen(nil); again.owner != confirmed.owner {
+		t.Fatal("reading the confirmed witness changed the owner")
+	}
+	if err := env.medium.SyncDirectory(path); !errors.Is(err, errMediumFault) {
+		t.Fatalf("a stable witness should keep its prior confirmation: %v", err)
+	}
+}
+
+// A baseline whose rename is visible but whose directory sync failed admits no work until a sync confirms it, and a
+// confirmed baseline is not synced again.
+func TestAgentsPersonWatchConfirmsVisibleNativeBaselineAfterSyncFailure(t *testing.T) {
+	env := newTestAgentsPersonNativeScope(t)
+	seen := env.seen(nil)
+	path := env.storedPath(agentsPersonBaselineFile)
+	env.medium.failNextSync(path)
+	if err := env.watch.finishBaseline(seen); !errors.Is(err, errMediumFault) {
+		t.Fatalf("the first baseline returned %v", err)
+	}
+	if visible, err := agentsPersonBaselineExists(seen.store.directory); err != nil || !visible {
+		t.Fatalf("the failed baseline should have a visible rename: %t, %v", visible, err)
+	}
+	deliveries := 0
+	env.watch.args.Deliver = func(*AgentThreadMessage, *AgentNotification) error {
+		deliveries++
+		return nil
+	}
+	read := testAgentsPersonNativeMessage()
+	env.medium.failNextSync(path)
+	if waiting, err := env.watch.takeMessage(seen, read, AgentNameMe, false); waiting || !errors.Is(err, errMediumFault) || deliveries != 0 {
+		t.Fatalf("an unconfirmed baseline admitted work: %t, %v, %d deliveries", waiting, err, deliveries)
+	}
+	if waiting, err := env.watch.takeMessage(seen, read, AgentNameMe, false); waiting || err != nil || deliveries != 1 {
+		t.Fatalf("confirming the baseline did not deliver the new message: %t, %v, %d deliveries", waiting, err, deliveries)
+	}
+	env.medium.failNextSync(path)
+	if err := env.watch.finishBaseline(seen); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.medium.SyncDirectory(path); !errors.Is(err, errMediumFault) {
+		t.Fatalf("a stable baseline should keep its prior confirmation: %v", err)
+	}
+}
+
+// A baseline file whose payload is not the baseline's is refused, not taken as confirmed.
+func TestAgentsPersonWatchRefusesWrongNativeBaselinePayload(t *testing.T) {
+	env := newTestAgentsPersonNativeScope(t)
+	seen := env.seen(nil)
+	writer, err := seen.store.directory.Create(agentsPersonBaselineFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := io.WriteString(writer, "invalid"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.watch.finishBaseline(seen); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("an unexpected baseline payload was accepted: %v", err)
+	}
 }
 
 // The first watch observes no baseline, then the second finishes an empty baseline and closes before the push.
