@@ -16,7 +16,7 @@
 //	           ui_response {request_id, …}
 //	manage     Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, Pi's other
 //	           commands staying in the session mode; and the Harness's ur_list_agents {}, ur_launch_agent {name, model,
-//	           instructions, tools?, budget?, parent, effectKey}, ur_subscribe {from?, agents?, level?},
+//	           instructions, tools?, budget?, parent, effectKey, program?}, ur_subscribe {from?, agents?, level?},
 //	           ui_response {agent, request_id, …} and ur_continue {run, at, act, agent?, model?, confirmation}
 //	refusals   a command with no id (a non-empty JSON string), one its mode does not take, a manage command naming no
 //	           agent, a ui_response naming no request: each answered with Pi's failed response, the command run never
@@ -790,6 +790,15 @@ func harnessRpcCommandFault(mode HarnessRpcMode, command *HarnessRpcCommand) str
 		if (slices.Contains(harnessRpcManageAgentCommands, command.Type) || command.Type == HarnessRpcUiResponse) &&
 			command.Agent() == "" {
 			return command.Type + " names its agent in the management mode"
+		}
+		// The codec checks the optional id's spelling. Only the launch handler
+		// can establish membership from the authenticated parent's run.
+		if command.Type == HarnessRpcLaunchAgent && command.Field("program") != nil {
+			text := command.fields.str("program")
+			programId, err := ParseId(text)
+			if err != nil || len(text) != 2*len(programId) || programId == (Id{}) {
+				return "ur_launch_agent needs a nonzero 32-digit hex program id when supplied"
+			}
 		}
 	default:
 		return "the session has not shaken hands"
