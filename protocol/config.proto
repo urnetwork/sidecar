@@ -11,8 +11,9 @@
 // a sealed field, which opens to the *Body or list message beside it (§2.8's api-7). §7.9 names the seal
 // but not its bytes, so the field stays opaque here.
 //
-// A statement a recovery key signs, a SidecarAdmit, AuthorityProposal or AuthorityCosign, carries that key in
-// Signed.key_id, since RecoveryBindBody seals it from api and rows keep only its hash (§7.9's Recovery).
+// A statement a recovery key signs, a SidecarAdmit, AuthorityProposal or AuthorityCosign, carries that key, the
+// 1,984-byte double key (§6.9), in Signed.public_key and its hash in Signed.key_id, since RecoveryBindBody seals the
+// key from api and rows keep only its hash (§7.9's Recovery).
 
 syntax = "proto3";
 package urnetwork.sidecar;
@@ -43,8 +44,8 @@ message SidecarAdmit {                 // an Owner, Admin or IT admin, or scoped
   StatementHeader header = 1;
   bytes network_id = 2;
   bytes sidecar_id = 3;
-  bytes identity_public_key = 4;
-  string identity_alg = 5;             // ed25519 in v0
+  bytes identity_public_key = 4;       // 1,984 B, the whole key (§6.9)
+  string identity_alg = 5;             // "mldsa65-ed25519", the one value
   bytes member_id = 6;                 // or tag_ids
   repeated bytes tag_ids = 7;
   bool ephemeral = 8;
@@ -100,13 +101,13 @@ message RecoveryBind {                 // the member's consented device (§8.5);
   StatementHeader header = 1;
   bytes member_id = 2;
   bytes prev_sha256 = 3;               // the replaced binding's key hash
-  bytes ed25519_public_key_sha256 = 4;
+  bytes signing_key_sha256 = 4;        // the key's hash (§6.9)
   bytes sealed_body = 5;               // RecoveryBindBody
 }
 
 message RecoveryBindBody {
   bytes xwing_public_key = 1;
-  bytes ed25519_public_key = 2;
+  bytes signing_public_key = 2;        // 1,984 B, the double key (§6.9)
   bytes genesis_sig = 3;               // Recovery's anchor
 }
 
@@ -114,7 +115,7 @@ message RecoveryRebind {               // succeeds a RecoveryBind
   StatementHeader header = 1;
   bytes member_id = 2;
   bytes prev_sha256 = 3;
-  bytes ed25519_public_key_sha256 = 4;
+  bytes signing_key_sha256 = 4;        // the key's hash (§6.9)
   bytes sealed_body = 5;               // RecoveryBindBody
   RecoveryRebindReason reason = 6;
 }

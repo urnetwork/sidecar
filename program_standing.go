@@ -879,7 +879,7 @@ func programSchedulePending(record *SidecarRecord, vaultId Id) ([]*programSchedu
 			return nil, fmt.Errorf("%w: journal entry %d names another writer", ErrRecordChainCorrupt, sealed.Seq)
 		}
 		if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER,
-			bridge.SignedKeyAlgEd25519, writer.identityPublicKey); err != nil {
+			bridge.SignedKeyAlgSigning, writer.identityPublicKey); err != nil {
 			return nil, fmt.Errorf("%w: journal entry %d's signature", ErrRecordChainCorrupt, sealed.Seq)
 		}
 		opened, err := RecordOpen(header, sealed.SealedBody, sealed.Key, sealed.Salt)
@@ -1116,7 +1116,7 @@ func (self *ProgramStore) standingView(ctx context.Context, programId Id) (*prog
 	if current, err := self.readableVault(); err != nil || current != vaultId {
 		return nil, ErrProgramVaultUnavailable
 	}
-	history, complete, err := self.readProgramHistory(ctx, vaultId, nil)
+	history, complete, err := self.readProgramHistory(ctx, vaultId, nil, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -7,7 +7,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hpke"
 	"crypto/sha256"
 	"errors"
@@ -141,23 +140,26 @@ func (self *testForwarderSink) Decision() BridgeSinkDecision {
 type testForwarderKeys struct {
 	stateLock    sync.Mutex
 	delegationId [sha256.Size]byte
-	key          ed25519.PrivateKey
+	key          *bridge.SigningKey
 	readerKeys   []ForwarderReaderKey
 }
 
-func (self *testForwarderKeys) Delegation() ([sha256.Size]byte, ed25519.PublicKey, bool) {
+func (self *testForwarderKeys) Delegation() ([sha256.Size]byte, []byte, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.key == nil {
 		return [sha256.Size]byte{}, nil, false
 	}
-	return self.delegationId, self.key.Public().(ed25519.PublicKey), true
+	return self.delegationId, self.key.PublicKey(), true
 }
 
-func (self *testForwarderKeys) Sign(message []byte) ([]byte, error) {
+func (self *testForwarderKeys) Sign(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return ed25519.Sign(self.key, message), nil
+	if self.key == nil {
+		return nil, errors.New("no forwarding key set is current")
+	}
+	return self.key.Sign(purpose, signedType, body)
 }
 
 func (self *testForwarderKeys) ReaderKeys() ([]ForwarderReaderKey, error) {
@@ -226,6 +228,9 @@ type testForwarderHeads struct {
 	forged atomic.Pointer[ConfigHead]
 	// run at each read before it answers; an error fails the read
 	onRead func(ctx context.Context) error
+	// files every head it answers carries besides the net's, as admissions' keys/<hex hash> files are; set before the
+	// first read
+	files map[string][]byte
 }
 
 func (self *testForwarderHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
@@ -242,7 +247,14 @@ func (self *testForwarderHeads) ReadConfigHead(ctx context.Context, configVersio
 	if head == nil || !bytes.Equal(configHeadSha256, testConfigHeadSha256(configVersion)) {
 		return nil, ErrConfigHeadUnavailable
 	}
-	return head.WithFile(ConfigHeadBridgeBlockPath, self.world.blockFile)
+	head, err := head.WithFile(ConfigHeadBridgeBlockPath, self.world.blockFile)
+	for path, data := range self.files {
+		if err != nil {
+			break
+		}
+		head, err = head.WithFile(path, data)
+	}
+	return head, err
 }
 
 // The world's store, which refuses to create one record when a test says, as a kill before it would.
@@ -332,7 +344,7 @@ func newTestForwarderWorld(t *testing.T) *testForwarderWorld {
 	self.settings.CompileMinInterval = 0
 	self.settings.ConfigLog = testConfigLogSettings()
 
-	var forwardKey ed25519.PrivateKey
+	var forwardKey *bridge.SigningKey
 	self.delegationId, self.readerKey, forwardKey = self.forward("host")
 	self.keys.delegationId, self.keys.key = [sha256.Size]byte(self.delegationId), forwardKey
 	self.keys.handOff(self.delegationId, self.readerKey)
@@ -344,7 +356,7 @@ func newTestForwarderWorld(t *testing.T) *testForwarderWorld {
 
 // Files a forwarding Delegation of the host under a real reader key from label: its id, the reader key and the
 // forwarding key.
-func (self *testForwarderWorld) forward(label string) ([]byte, hpke.PrivateKey, ed25519.PrivateKey) {
+func (self *testForwarderWorld) forward(label string) ([]byte, hpke.PrivateKey, *bridge.SigningKey) {
 	self.t.Helper()
 	readerKey := testForwarderReaderKey(self.t, label)
 	statement, forwardKey := self.net.forwardingStatement(self.host, label)

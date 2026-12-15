@@ -227,6 +227,10 @@ func sessionEntryByteCount(entry *RecordReadEntry) int64 {
 		}
 		return size
 	}
+	if entry.CommittedBlob != nil {
+		// past ReadBodyByteCount the body stays in its blob
+		return size + entry.CommittedBlob.Size()
+	}
 	return size + int64(len(entry.CommittedBody()))
 }
 

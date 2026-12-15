@@ -456,6 +456,21 @@ func testReadFences(t *testing.T) *testFences {
 			ownNames[name] = true
 		}
 	}
+	for _, rename := range testFenceRenames {
+		message := fences.messages[rename.message]
+		if message == nil {
+			t.Errorf("%s renames %s by %s, and no fence writes that message", rename.message, rename.from, rename.question)
+			continue
+		}
+		index := slices.IndexFunc(message.fields, func(field testFenceField) bool {
+			return field.name == rename.from && field.number == rename.number
+		})
+		if index < 0 {
+			t.Errorf("the design no longer writes %s.%s at %d: drop its line from testFenceRenames (%s)", rename.message, rename.from, rename.number, rename.question)
+			continue
+		}
+		message.fields[index].name = rename.to
+	}
 	for _, addition := range testFenceAdditions {
 		message := fences.messages[addition.message]
 		if message == nil {
@@ -1245,10 +1260,10 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 		},
 		{
 			name: "renumbering the current field despite a planned owner decision 821 rename",
-			want: "SidecarRow.identity_public_key is 115, and its fence writes 16",
+			want: "SidecarRow.identity_key_sha256 is 115, and its fence writes 16",
 			mutate: func(fileProtos testFileProtos) {
 				message := testPlantedMessage(t, fileProtos, "protocol/bridge/auth.proto", "SidecarRow")
-				testPlantedField(t, message, "identity_public_key").Number = proto.Int32(115)
+				testPlantedField(t, message, "identity_key_sha256").Number = proto.Int32(115)
 			},
 		},
 		{

@@ -67,23 +67,28 @@
 //	          stands above it and else raises nothing, keeping its chains only where something places it; below the
 //	          pin it was asked at it is no regression, only a head is
 //
-// Layout: pins/<repo_id> and reads/<repo_id>, each the repo's records as JSON, rewritten whole by Commit, so a kill
+// Layout: pin-authority holds the sealed random namespace id a client's first open establishes.
+// pins/<repo_id> and reads/<repo_id> each hold the repo's records as JSON, rewritten whole by Commit, so a kill
 // leaves the old file or the new one. Writes serialize on writeLock, which is never held with stateLock's work on the
 // store; memory answers reads under stateLock. Safe for concurrent use.
 
 package sidecar
 
 import (
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"weak"
 )
 
 // The store's two directories.
@@ -231,6 +236,14 @@ type EvsPinStore struct {
 	store    SidecarStore
 	settings *EvsSettings
 
+	// Once bound, the authority is immutable. HeadCheck never initiates I/O.
+	bound atomic.Bool
+	*evsPinAuthority
+}
+
+// The live pins and read records shared by EVS clients of one sealed directory.
+// Each client continues to use its own storage handle and settings.
+type evsPinAuthority struct {
 	// serializes every file write, outside stateLock
 	writeLock sync.Mutex
 
@@ -272,11 +285,16 @@ const (
 	evsPinStale
 )
 
-// The store over the evs component's sealed directory.
+// A fresh, independent pin store, also used to reopen and check durable state.
 func NewEvsPinStore(store SidecarStore, settings *EvsSettings) *EvsPinStore {
-	return &EvsPinStore{
-		store:           store,
-		settings:        settings,
+	pins := &EvsPinStore{store: store, settings: settings, evsPinAuthority: newEvsPinAuthority()}
+	pins.bound.Store(true)
+	return pins
+}
+
+// One empty set of live pins and in-flight walks.
+func newEvsPinAuthority() *evsPinAuthority {
+	return &evsPinAuthority{
 		repoIdRepos:     map[Id]*evsRepoState{},
 		refReseedCounts: map[evsRefKey]uint64{},
 		refReadCounts:   map[evsRefKey]int{},
@@ -284,8 +302,74 @@ func NewEvsPinStore(store SidecarStore, settings *EvsSettings) *EvsPinStore {
 	}
 }
 
+var evsClientPinStores = struct {
+	sync.Mutex
+	byKey map[[sha256.Size]byte]weak.Pointer[evsPinAuthority]
+}{byKey: map[[sha256.Size]byte]weak.Pointer[evsPinAuthority]{}}
+
+// Bind on first use, when the sealed store can open. Constructing a client does no I/O.
+func sharedEvsClientPinStore(store SidecarStore, settings *EvsSettings) *EvsPinStore {
+	return &EvsPinStore{store: store, settings: settings}
+}
+
+// A sealed namespace id lets two independent adapter handles see one another's raises.
+// Provisioning and registration serialize, so concurrent first opens choose the same id.
+func (self *EvsPinStore) bind() error {
+	if self.bound.Load() {
+		return nil
+	}
+	evsClientPinStores.Lock()
+	defer evsClientPinStores.Unlock()
+	if self.bound.Load() {
+		return nil
+	}
+	const name = "pin-authority"
+	var key [sha256.Size]byte
+	reader, err := self.store.Open(name)
+	switch {
+	case errors.Is(err, ErrSidecarStoreAbsent):
+		if _, err := cryptorand.Read(key[:]); err != nil {
+			return err
+		}
+		if err := self.writeFile(name, key[:]); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	default:
+		defer reader.Close()
+		value, err := io.ReadAll(io.LimitReader(reader, int64(len(key)+1)))
+		if err != nil {
+			return err
+		}
+		if len(value) != len(key) {
+			return fmt.Errorf("%w: invalid EVS pin namespace", ErrSidecarStoreFailed)
+		}
+		copy(key[:], value)
+	}
+	authority := evsClientPinStores.byKey[key].Value()
+	if authority == nil {
+		authority = newEvsPinAuthority()
+		pointer := weak.Make(authority)
+		evsClientPinStores.byKey[key] = pointer
+		runtime.AddCleanup(authority, func(key [sha256.Size]byte) {
+			evsClientPinStores.Lock()
+			defer evsClientPinStores.Unlock()
+			if evsClientPinStores.byKey[key] == pointer {
+				delete(evsClientPinStores.byKey, key)
+			}
+		}, key)
+	}
+	self.evsPinAuthority = authority
+	self.bound.Store(true)
+	return nil
+}
+
 // Loads every repo's files once. A file that fails to open is an error, never read as empty (D-CORE-15).
 func (self *EvsPinStore) load() error {
+	if err := self.bind(); err != nil {
+		return err
+	}
 	loaded := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -579,6 +663,10 @@ func (self *EvsPinStore) ask(repoId Id, refId Id) (*evsPinAsk, error) {
 // Notes a read of a ref in flight until the function it returns is called, which may be called more than once: while
 // one is, raises keep their walks' chains (see the file header's kept row).
 func (self *EvsPinStore) beginRead(repoId Id, refId Id) func() {
+	if err := self.bind(); err != nil {
+		// The read's ask checks the store and reports its failure.
+		return func() {}
+	}
 	key := evsRefKey{repoId: repoId, refId: refId}
 	func() {
 		self.stateLock.Lock()
@@ -895,6 +983,9 @@ func evsReseedReadRecord(record *EvsReadRecord, head *EvsPin, headEpoch uint64) 
 
 // How many verified EvsReseeds this store took for a ref since it opened.
 func (self *EvsPinStore) reseedCount(repoId Id, refId Id) uint64 {
+	if !self.bound.Load() {
+		return 0
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.refReseedCounts[evsRefKey{repoId: repoId, refId: refId}]
@@ -970,6 +1061,9 @@ func (self *EvsPinStore) updateWithWriteLock(repoId Id, change func(state *evsRe
 // Every pin, from memory alone: none before the store has loaded, so a caller that must not block or do I/O, as
 // HeadCheck's reads must not, gets what is there.
 func (self *EvsPinStore) loadedPins() []*EvsPin {
+	if !self.bound.Load() {
+		return nil
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !self.loaded {

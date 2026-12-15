@@ -678,7 +678,7 @@ func TestConformanceComputeRowsParseSection18(t *testing.T) {
 	}
 }
 
-// The real §22.9 parses into its fourteen rows, Postfix's own parentheses inside MTAs' list.
+// The parser reads all fourteen §22.9 rows and preserves Postfix's parentheses inside the MTA peer list.
 func TestConformanceDesignRowsParseSection229(t *testing.T) {
 	repository, err := thisCheckout()
 	if err != nil {
