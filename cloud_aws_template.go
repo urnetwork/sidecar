@@ -13,8 +13,9 @@
 // region's published AMIs (cloud-images, T72), creates a VM. CloudAwsSettings.TemplateUrl names that copy.
 //
 // The user data. A cloud indexer's is the invite itself, which cli/cloud_boot.go reads through IMDSv2 (D-CORE-26).
-// An enclave's is three lines, ur-bootstrap=, ur-nonce= and ur-invite=, GCP's metadata attribute names, which its
-// measured init reads; that framing is question cloud-aws-enclave-user-data's recommendation until it is answered.
+// An enclave's is three lines, ur-bootstrap=, ur-nonce= and ur-invite=, each ending in a newline, GCP's metadata
+// attribute names, which its measured init reads, refusing the whole if a key is missing, repeated or unknown
+// (QD-1840, question cloud-aws-enclave-user-data).
 
 package sidecar
 
