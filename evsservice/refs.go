@@ -10,6 +10,8 @@ package evsservice
 import (
 	"context"
 	"maps"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -22,7 +24,17 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 	ctx := request.Ctx
 	cluster := self.attemptCluster(request)
 	repoId := request.RepoId
-	query := request.Http.URL.Query()
+	// URL.Query silently drops a field with a bad escape. Losing refs_after would turn a bounded request
+	// into the legacy full listing, including the repo's entire sequence cache.
+	query, err := url.ParseQuery(request.Http.URL.RawQuery)
+	if err != nil || query.Has("limit") && !query.Has(sidecar.EvsMigrationRefsAfterParameter) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	if query.Has(sidecar.EvsMigrationRefsAfterParameter) {
+		self.serveMigrationRefsPage(request, cluster, query)
+		return
+	}
 	moved := query.Has(evsMovedAfterParameter)
 	movedAfter := uint64(0)
 	if moved {
@@ -39,16 +51,15 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 		return
 	}
 	reply := &protocol.EvsRefsReply{Format: repo.Object.GetFormat()}
+	// Bound the reply's watermark before sampling the cache and durable heads.
 	sequence, sequenceErr := ReadPushSequence(ctx, self.host.Redis, repoId)
 	if sequenceErr == nil {
 		reply.PushSequence = sequence
 	}
-	refSequences, refSequencesErr := self.heads.Cache().PushSequences(ctx, repoId)
-	if refSequencesErr != nil {
-		refSequences = map[sidecar.Id]uint64{}
-	}
+	cachedRefs, cacheErr := self.heads.Cache().refHeads(ctx, repoId)
 	prefix := HeadRepoPrefix(repoId)
 	refIds := []sidecar.Id{}
+	refEtags := map[sidecar.Id]string{}
 	startAfter := ""
 	for {
 		objects, more, err := cluster.List(ctx, prefix, startAfter, self.settings.RefsListPageCount)
@@ -62,6 +73,9 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 				continue
 			}
 			refIds = append(refIds, refId)
+			if moved {
+				refEtags[refId] = object.Etag
+			}
 			startAfter = object.Key
 		}
 		if !more || len(objects) == 0 {
@@ -71,7 +85,7 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 	all := true
 	toRead := refIds
 	if moved {
-		toRead, all = movedRefCandidates(movedAfter, sequence, sequenceErr == nil, refSequences, refSequencesErr == nil, refIds)
+		toRead, all = movedRefCandidates(movedAfter, sequence, sequenceErr == nil, cachedRefs, cacheErr == nil, refIds, refEtags)
 	}
 	heads, ok := self.readRefHeads(ctx, cluster, repoId, toRead)
 	if !ok {
@@ -80,8 +94,13 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 	}
 	if !all {
 		for _, refId := range toRead {
-			if refSequences[refId] == 0 && evsRefHeadStands(heads[refId]) {
-				// a ref the hash lacks: evs cannot tell whether it moved, so every ref
+			head := heads[refId]
+			if !evsRefHeadStands(head) {
+				continue
+			}
+			cached := cachedRefs[refId]
+			if cached.pushSequence == 0 || cached.version != head.Version() {
+				// The cache has no sequence for this head. Include every ref.
 				all = true
 				break
 			}
@@ -103,15 +122,96 @@ func (self *EvsEngine) serveRefs(request *EvsRequest) {
 	}
 	for _, refId := range refIds {
 		head := heads[refId]
-		if !evsRefHeadStands(head) || (!all && refSequences[refId] <= movedAfter) {
+		if !evsRefHeadStands(head) {
+			continue
+		}
+		cached := cachedRefs[refId]
+		if !all && cached.pushSequence <= movedAfter {
 			continue
 		}
 		read := &readAttempt{engine: self, repoId: repoId, refId: refId, head: head}
 		summary := read.headSummary()
-		summary.PushSequence = refSequences[refId]
+		if cached.version == head.Version() {
+			summary.PushSequence = cached.pushSequence
+		}
 		reply.Refs = append(reply.Refs, summary)
 	}
 	reply.All = all
+	request.Reply(reply)
+}
+
+// Lists a bounded page of physical heads and returns only the fields that commit a migration's history.
+// A page of placeholders still moves its cursor. Every read is fresh, without using the ref sequence cache.
+func (self *EvsEngine) serveMigrationRefsPage(request *EvsRequest, cluster sidecar.BlobCluster, query url.Values) {
+	after := query[sidecar.EvsMigrationRefsAfterParameter]
+	limits := query["limit"]
+	limit := sidecar.EvsMigrationRefsPageMaxCount
+	if len(limits) == 1 {
+		limit, _ = strconv.Atoi(limits[0])
+	}
+	if len(after) != 1 || len(limits) > 1 || limit <= 0 || sidecar.EvsMigrationRefsPageMaxCount < limit || query.Has(evsMovedAfterParameter) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	repoId := request.RepoId
+	prefix := HeadRepoPrefix(repoId)
+	startAfter := ""
+	if after[0] != "" {
+		refId, err := parseEvsHexId(after[0])
+		if err != nil {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+		startAfter = HeadKey(repoId, refId)
+	}
+	ctx := request.Ctx
+	repo, err := self.repos.Read(ctx, cluster, repoId)
+	if !self.answerTransition(request, err) {
+		return
+	}
+	limit = min(limit, self.settings.RefsListPageCount)
+	if limit <= 0 {
+		request.Unavailable(nil)
+		return
+	}
+	objects, more, err := cluster.List(ctx, prefix, startAfter, limit)
+	if err != nil || limit < len(objects) || (more && len(objects) == 0) {
+		request.Unavailable(nil)
+		return
+	}
+	reply := &protocol.EvsRefsReply{Format: repo.Object.GetFormat(), All: startAfter == "" && !more}
+	last := startAfter
+	for _, object := range objects {
+		if object == nil || object.Key <= last || !strings.HasPrefix(object.Key, prefix) {
+			request.Unavailable(nil)
+			return
+		}
+		last = object.Key
+		refId, err := parseEvsHexId(strings.TrimPrefix(last, prefix))
+		if err != nil {
+			request.Unavailable(nil)
+			return
+		}
+		head, err := self.heads.ReadCluster(ctx, cluster, repoId, refId)
+		if err != nil || head == nil || head.Absent() {
+			// A listed object disappeared. Only a positively read placeholder can be omitted.
+			request.Unavailable(nil)
+			return
+		}
+		if evsRefHeadStands(head) {
+			version, chain := head.Version(), head.Head.GetChain()
+			if version == 0 {
+				genesis := sidecar.EvsChainStart(repoId, refId)
+				chain = genesis[:]
+			}
+			reply.Refs = append(reply.Refs, &protocol.EvsHeadSummary{RefId: refId.Bytes(), Version: version, Chain: chain})
+		}
+	}
+	next := sidecar.EvsMigrationRefsEnd
+	if more {
+		next = strings.TrimPrefix(last, prefix)
+	}
+	request.Writer.Header().Set(sidecar.EvsMigrationRefsNextHeader, next)
 	request.Reply(reply)
 }
 

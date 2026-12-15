@@ -537,6 +537,23 @@ func TestStoragePeerClassifierSortsEveryPeer(t *testing.T) {
 	}
 }
 
+// Pairing authenticates a presented key from the verified row even when the public-key store has no copy.
+func TestStoragePeerClassifierAuthenticatesAPairedRowHash(t *testing.T) {
+	net := newStorageAuthTestNet(t)
+	paired := net.admitPaired("storage pair from the row hash")
+	state := net.log.State()
+	state.signingKeys = nil
+	net.sync(t)
+
+	classified, err := net.classifier.Classify(net.peer(paired))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if classified.Class != StoragePeerPaired {
+		t.Fatalf("the verified paired row classified as %s", classified.Class)
+	}
+}
+
 func TestStoragePeerTravelsInTheContextAsACopy(t *testing.T) {
 	peer := &StoragePeer{NetworkId: NewId(), ClientId: NewId(), SidecarId: NewId(), IdentityPublicKey: []byte{1, 2, 3}}
 	ctx := WithStoragePeer(context.Background(), peer)

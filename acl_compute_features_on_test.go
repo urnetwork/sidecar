@@ -11,7 +11,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"slices"
@@ -128,7 +127,7 @@ func TestAdminSettingsFeatureConfirmed(t *testing.T) {
 		return &bridge.Signed{
 			Body:      bytes.Clone(body),
 			SignerId:  team.owner.sidecarId.Bytes(),
-			Signature: ed25519.Sign(team.owner.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: team.owner.signingKey().Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}

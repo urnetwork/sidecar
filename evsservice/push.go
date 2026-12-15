@@ -447,7 +447,7 @@ func (self *pushAttempt) runSteps() *pushOutcome {
 	barrierKey := barrierRefKey(self.repoId, self.refId)
 	testHookBarrier(BarrierPushArrive, barrierKey)
 	// a seal reads the cluster's head, since its own lease left the cached ETag stale (§11.9's cache row)
-	cached := self.seal == nil
+	cached := self.seal == nil && (self.reseed == nil || self.reseed.arrival == nil)
 	for rerun := 0; rerun <= self.settings.PushRerunCount; rerun += 1 {
 		if self.seal != nil {
 			if outcome := self.readSealParts(); outcome != nil {
@@ -544,6 +544,11 @@ func (self *pushAttempt) check() *EvsCheckRefusal {
 			return newEvsCheckRefusal(EvsCheckReasonFormat2Gate, "a DROP from a network outside the format2 gate")
 		}
 		return self.payloadRefusal
+	}
+	if refusal := checkMigrationState(self.reads.view.Repo); refusal != nil {
+		// 5c's migration states, ahead of the rest of 5c: a stale client's push to a moved source or one at the
+		// cut-over answers what the device's write queue needs, and neither is ever recorded (§11.12's Migration)
+		return refusal
 	}
 	refusal := CheckPush(self.reads.view)
 	if refusal == nil && self.seal != nil {
@@ -688,4 +693,22 @@ func readAllLimited(object *sidecar.BlobObject, maxByteCount int64) ([]byte, err
 // A proto's deterministic bytes.
 func marshalDeterministic(message proto.Message) ([]byte, error) {
 	return proto.MarshalOptions{Deterministic: true}.Marshal(message)
+}
+
+// 5c's migration states (§11.12's Migration; storage-wire-readings, QD-1714): moving answers 409 MOVING, which refuses
+// nothing, moved 409 MOVED naming the destination's mode, final, and arriving 409 REPO_KEYING, as keying's, outside
+// the migration's own route. nil for every other state, which the rest of 5c judges.
+func checkMigrationState(repo *protocol.EvsRepoObject) *EvsCheckRefusal {
+	switch repo.GetState() {
+	case protocol.EvsRepoState_EVS_REPO_MOVING:
+		return newEvsCheckRefusal(EvsCheckReasonRepoMoving, "repo/ moving")
+	case protocol.EvsRepoState_EVS_REPO_MOVED:
+		refusal := newEvsCheckRefusal(EvsCheckReasonRepoMoved, "repo/ moved")
+		refusal.MovedTo = repo.GetMovedTo()
+		return refusal
+	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
+		return newEvsCheckRefusal(EvsCheckReasonRepoArriving, "repo/ arriving")
+	}
+	return nil
 }

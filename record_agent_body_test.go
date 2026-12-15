@@ -125,7 +125,7 @@ func (self *testAgentSubkeys) sign(agentId sidecar.Id, purpose string, message [
 	cert, err := proto.Marshal(&bridge.Signed{
 		Body:      body,
 		SignerId:  self.device.sidecarId.Bytes(),
-		Signature: ed25519.Sign(certKey, bridge.SignedBytes(sidecar.AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body)),
+		Signature: sidecartest.SigningKeyOf(certKey).Sign(sidecar.AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
 		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
@@ -258,11 +258,11 @@ func TestRecordAgentBodySealsVersionThreeAndVerifies(t *testing.T) {
 
 	// the opened form, for a reader of an opening that knows its entry is version 3; read as version 2, whose tag and
 	// message differ, it is never attributed
-	opened, err := sidecar.RecordAgentBodyOpen(agentEntry.Header, agentEntry.CommittedBody(), 3, device.key.Public().(ed25519.PublicKey), nil)
+	opened, err := sidecar.RecordAgentBodyOpen(agentEntry.Header, agentEntry.CommittedBody(), 3, sidecartest.IdentityPublicKeyOf(device.key), nil)
 	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceVerified || !bytes.Equal(opened.AgentId, agentId.Bytes()) {
 		t.Errorf("the opening's agent body: %v", err)
 	}
-	opened, err = sidecar.RecordAgentBodyOpen(agentEntry.Header, agentEntry.CommittedBody(), 2, device.key.Public().(ed25519.PublicKey), nil)
+	opened, err = sidecar.RecordAgentBodyOpen(agentEntry.Header, agentEntry.CommittedBody(), 2, sidecartest.IdentityPublicKeyOf(device.key), nil)
 	if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceInvalid {
 		t.Errorf("the version-3 body read as version 2: %v", err)
 	}
@@ -503,7 +503,7 @@ func TestRecordAgentBodyVersionTwoVerifiesAndNeitherVersionPassesAsTheOther(t *t
 	hand := device.handChain()
 	agentId := sidecar.NewId()
 	subkeys := &testAgentSubkeys{t: t, device: device, agentKeys: map[sidecar.Id]ed25519.PrivateKey{}}
-	identityKey := device.key.Public().(ed25519.PublicKey)
+	identityKey := sidecartest.IdentityPublicKeyOf(device.key)
 	note := func(text string) []byte {
 		body, err := proto.Marshal(&protocol.CoordinationBody{Text: text})
 		if err != nil {
@@ -703,7 +703,7 @@ func TestRecordAgentBodyTeamCopyOpensByTheSignedBody(t *testing.T) {
 	}
 	teamBodies := map[sidecar.Id][]byte{}
 	for _, entry := range deposited {
-		opened, err := sidecar.RecordAgentBodyOpen(entry.header, entry.body, 3, device.key.Public().(ed25519.PublicKey), nil)
+		opened, err := sidecar.RecordAgentBodyOpen(entry.header, entry.body, 3, sidecartest.IdentityPublicKeyOf(device.key), nil)
 		if err != nil || opened.Provenance != sidecar.RecordAgentProvenanceVerified {
 			t.Fatalf("T's %s entry: %v", entry.header.Kind(), err)
 		}

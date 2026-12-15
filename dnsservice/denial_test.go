@@ -137,7 +137,7 @@ func TestDenialVectors(t *testing.T) {
 			if rrsig.TypeCovered == dns.TypeDNSKEY {
 				wantTag = signing.kskRecord.KeyTag()
 			}
-			if rrsig.KeyTag != wantTag || rrsig.SignerName != vectors.Root || rrsig.Algorithm != dns.ECDSAP256SHA256 {
+			if rrsig.KeyTag != wantTag || rrsig.SignerName != vectors.Root || rrsig.Algorithm != dns.ECDSAP384SHA384 {
 				t.Errorf("%s: rrsig %v", c.Name, rrsig)
 			}
 		}

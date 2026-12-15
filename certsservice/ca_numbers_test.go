@@ -151,7 +151,7 @@ func TestCertsAriRenewalSkipsEveryLimitAndHold(t *testing.T) {
 	// the budget's one unit is the predecessor's, and its set's one order too
 	newSetId := run.accept(run.device("k9arinew02"))
 	rekeyed := *device
-	rekeyed.tlsKey, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	rekeyed.tlsKey, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

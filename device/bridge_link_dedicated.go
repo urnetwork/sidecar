@@ -63,19 +63,19 @@ func (self *Bridge) ComputeExitLinks(selector string) []*bridge.BridgeRuleLink {
 	return links
 }
 
-// The target a compute exit's link names, as the router takes one (bridgeRouteLinkTarget): its client, its sidecar and
-// the identity key the rules pin, and an app host's pinned client key. False for a link whose ids or keys are not the
-// rules' sizes, which ParseBridgeRules refuses before any reaches here.
+// The target a compute exit's link names, as the router takes one (bridgeRouteLinkTarget): its client, its sidecar, the
+// hash of the identity key the rules pin, and an app host's pinned client key. False for a link whose ids or keys are
+// not the rules' sizes, which ParseBridgeRules refuses before any reaches here.
 func BridgeComputeExitTarget(link *bridge.BridgeRuleLink) (BridgeLinkTarget, bool) {
 	clientId, clientErr := connect.IdFromBytes(link.GetTargetClientId())
 	sidecarId, sidecarErr := connect.IdFromBytes(link.GetTargetSidecarId())
-	if clientErr != nil || sidecarErr != nil || len(link.GetTargetIdentityPublicKey()) != bridgeRuleIdentityByteCount || 0 < len(link.GetShareId()) {
+	if clientErr != nil || sidecarErr != nil || len(link.GetTargetIdentityKeySha256()) != bridgeRuleIdentityByteCount || 0 < len(link.GetShareId()) {
 		return BridgeLinkTarget{}, false
 	}
 	target := BridgeLinkTarget{ClientId: clientId, SidecarId: sidecarId}
-	copy(target.IdentityPublicKey[:], link.GetTargetIdentityPublicKey())
+	copy(target.IdentityKeySha256[:], link.GetTargetIdentityKeySha256())
 	if hostClientKey := link.GetTargetClientPublicKey(); 0 < len(hostClientKey) {
-		if len(hostClientKey) != bridgeRuleIdentityByteCount {
+		if len(hostClientKey) != bridgeRuleClientKeyByteCount {
 			return BridgeLinkTarget{}, false
 		}
 		copy(target.HostClientPublicKey[:], hostClientKey)

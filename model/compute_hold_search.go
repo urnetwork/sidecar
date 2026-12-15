@@ -5,8 +5,7 @@
 //	                              in grace or suspended and where available less the unexpired promotional credit,
 //	                              which pays no search, would fall below zero (the prelude's search class, §9.11);
 //	                              ComputeProjectionHold runs it for the search path
-//	ComputeSearchPurgeRowsInTx    the web search rows past an age that the purge may delete: booked or released,
-//	                              never one whose liability or booking is still open
+//	ComputeSearchPurgeRowsInTx    the web search rows past an age whose charge or hold has been cleared
 //	ComputeSearchRowsInTx         a set of rows by key, as the purge reads a search's refund
 //	ComputeSearchRowsDeleteInTx   each row's charge, its lot draws and the row itself; the day and lifetime rows go on
 //	                              counting them (§9.13)
@@ -88,11 +87,12 @@ var computeSearchKindSql = strconv.Itoa(int(ComputeChargeKindWebSearch))
 // negative.
 const computeSearchOwnRowSql = `(outcome IS NULL OR (outcome->>'amount_nano_usd')::bigint >= 0)`
 
-// One row of a search the purge reads: its key, its start, which fixes its charge's partition, and its state.
+// One row of a search or refund the purge reads, with its charge's partition and projection drop status.
 type ComputeSearchRow struct {
-	OpKey     operator.Id
-	StartTime time.Time
-	State     ComputeOpState
+	OpKey             operator.Id
+	StartTime         time.Time
+	State             ComputeOpState
+	ProjectionDropped bool
 }
 
 // The rows a query selects, each scanned.
@@ -106,7 +106,7 @@ func computeSearchRowQuery(ctx context.Context, querier operator.DbQuerier, sql 
 	for rows.Next() {
 		row := &ComputeSearchRow{}
 		var state int16
-		if err := rows.Scan(&row.OpKey, &row.StartTime, &state); err != nil {
+		if err := rows.Scan(&row.OpKey, &row.StartTime, &state, &row.ProjectionDropped); err != nil {
 			return nil, err
 		}
 		row.StartTime = row.StartTime.UTC()
@@ -116,18 +116,16 @@ func computeSearchRowQuery(ctx context.Context, querier operator.DbQuerier, sql 
 	return searchRows, rows.Err()
 }
 
-// Up to limit web search rows that started before before, oldest first, locked, the purge may delete: a search's own,
-// booked (applied) or released at no charge (void). An open row still holds its liability and a settled one waits on
-// its booking, so neither is among them: compute_search_tickets and compute_op_recover release the first and
-// compute_settle books the second, and a row past 72 hours either way pages through ComputeSearchOldestInTx. Rows
-// another purge holds are passed over.
+// Up to limit old web searches with an acknowledged projection drop, oldest first. Rows held by another purge
+// are passed over.
 func ComputeSearchPurgeRowsInTx(env operator.Env, ctx context.Context, tx operator.DbTx, before time.Time, limit int) ([]*ComputeSearchRow, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("%w: a positive limit", ErrComputeSearchArgs)
 	}
 	return computeSearchRowQuery(ctx, tx, `
-		SELECT op_key, start_time, state FROM compute_op
-		WHERE kind = `+computeSearchKindSql+` AND start_time < $1 AND state IN ($2, $3) AND `+computeSearchOwnRowSql+`
+		SELECT op_key, start_time, state, projection_dropped IS TRUE FROM compute_op
+		WHERE kind = `+computeSearchKindSql+` AND start_time < $1 AND state IN ($2, $3)
+		  AND projection_dropped IS TRUE AND `+computeSearchOwnRowSql+`
 		ORDER BY start_time, op_key
 		LIMIT $4
 		FOR UPDATE SKIP LOCKED
@@ -141,7 +139,7 @@ func ComputeSearchRowsInTx(env operator.Env, ctx context.Context, tx operator.Db
 		return []*ComputeSearchRow{}, nil
 	}
 	return computeSearchRowQuery(ctx, tx, `
-		SELECT op_key, start_time, state FROM compute_op
+		SELECT op_key, start_time, state, projection_dropped IS TRUE FROM compute_op
 		WHERE op_key = ANY($1::uuid[]) AND kind = `+computeSearchKindSql+`
 		ORDER BY op_key
 		FOR UPDATE
@@ -158,8 +156,8 @@ func ComputeSearchRowsDeleteInTx(env operator.Env, ctx context.Context, tx opera
 	opKeys := []operator.Id{}
 	startTimes := []time.Time{}
 	for _, row := range rows {
-		if row.State != ComputeOpStateApplied && row.State != ComputeOpStateVoid {
-			return 0, fmt.Errorf("%w: a row the purge deletes is booked or released, not %s", ErrComputeSearchArgs, row.State)
+		if !row.ProjectionDropped || (row.State != ComputeOpStateApplied && row.State != ComputeOpStateVoid) {
+			return 0, fmt.Errorf("%w: search row is not ready for deletion", ErrComputeSearchArgs)
 		}
 		opKeys = append(opKeys, row.OpKey)
 		startTimes = append(startTimes, row.StartTime.UTC())
@@ -179,7 +177,7 @@ func ComputeSearchRowsDeleteInTx(env operator.Env, ctx context.Context, tx opera
 	}
 	result, err := tx.Exec(ctx, `
 		DELETE FROM compute_op
-		WHERE op_key = ANY($1::uuid[]) AND kind = `+computeSearchKindSql+` AND state IN ($2, $3)
+		WHERE op_key = ANY($1::uuid[]) AND kind = `+computeSearchKindSql+` AND state IN ($2, $3) AND projection_dropped IS TRUE
 	`, keyTexts, int16(ComputeOpStateApplied), int16(ComputeOpStateVoid))
 	if err != nil {
 		return 0, err

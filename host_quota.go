@@ -18,6 +18,15 @@ type UsageEvent = operator.UsageEvent
 // Quota.OverLimit's answer, keyed by network.
 type QuotaOverLimit = operator.QuotaOverLimit
 
+// A network in a downgrade's grace on the over-limit list (§20.7; owner decision 816).
+type QuotaGrace = operator.QuotaGrace
+
+// §20.7's grace kinds, QuotaLimits.GraceKind's values beside "".
+const (
+	QuotaGraceKindLapse  = operator.QuotaGraceKindLapse
+	QuotaGraceKindChosen = operator.QuotaGraceKindChosen
+)
+
 // §20.7's quota.
 type Quota = operator.Quota
 

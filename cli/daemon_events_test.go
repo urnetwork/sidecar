@@ -68,8 +68,10 @@ func TestDaemonRegistersTheEventsMethod(t *testing.T) {
 	if len(urDaemonEventsMethods(&urDaemonNetwork{})) != 0 || len(urDaemonEventsMethods(&testUrDaemonTarget{})) != 0 {
 		t.Error("a target with no daemon registered events")
 	}
-	// the native host's list is status and events, each a method that signs nothing and carries no secret
-	if !slices.Equal(nativeHostRelayedMethods, []string{urMethodStatus, sidecar.DaemonMethodEvents}) {
+	// the native host's list is status, events and storage's plain methods, each a method that signs nothing and
+	// carries no secret
+	if !slices.Equal(nativeHostRelayedMethods, []string{urMethodStatus, sidecar.DaemonMethodEvents,
+		sidecar.DaemonMethodStorageStatus, sidecar.DaemonMethodStorageCache, sidecar.DaemonMethodStoragePairings}) {
 		t.Errorf("the native host relays %v", nativeHostRelayedMethods)
 	}
 }

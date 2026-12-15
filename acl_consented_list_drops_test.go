@@ -14,6 +14,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"slices"
 	"testing"
@@ -244,8 +245,10 @@ func (self *testConsentDropWorld) checkTabletAdd(t *testing.T, view GkmAuthView,
 	now := time.UnixMilli(state.timeMs)
 	signer := &gkmTestSigner{sidecarId: self.tablet.sidecarId, privateKey: self.tablet.key}
 	credential, err := SignUrMlsCredential(&UrMlsCredentialArgs{
-		SidecarId: self.tablet.sidecarId, IdentityPublicKey: self.tablet.publicKey(), MlsSignaturePublicKey: self.tablet.publicKey(),
-		NotAfter: now.Add(90 * 24 * time.Hour), AdmissionSha256: state.SidecarRow(self.tablet.sidecarId).GetAdmissionSha256(),
+		SidecarId: self.tablet.sidecarId, IdentityPublicKey: self.tablet.publicKey(),
+		// an Ed25519 key apart from the double identity key, as an engine's is
+		MlsSignaturePublicKey: self.tablet.key.Public().(ed25519.PublicKey),
+		NotAfter:              now.Add(90 * 24 * time.Hour), AdmissionSha256: state.SidecarRow(self.tablet.sidecarId).GetAdmissionSha256(),
 	}, signer.sign)
 	if err != nil {
 		t.Fatal(err)

@@ -534,7 +534,7 @@ func (self *fsKeysDelegationWorld) forwardOf(device *fsKeysDelegationDevice, lab
 		DelegationId:     delegationId[:],
 		Signer:           forwardSidecarId.Bytes(),
 		At:               at,
-		Pubkey:           bytes.Repeat([]byte{0x5a}, 32),
+		PubkeySha256:     bytes.Repeat([]byte{0x5a}, 32),
 		ForwardSidecarId: forwardSidecarId.Bytes(),
 		ReaderKeySha256:  keySha256[:],
 	})
@@ -948,7 +948,7 @@ func TestFsKeysDelegationKeysReadThreeHundredInTwoRequestsInOrder(t *testing.T) 
 			DelegationId:     delegationId[:],
 			Signer:           world.app.signer.SidecarId.Bytes(),
 			At:               world.nextPosition(),
-			Pubkey:           bytes.Repeat([]byte{0x5a}, 32),
+			PubkeySha256:     bytes.Repeat([]byte{0x5a}, 32),
 			ForwardSidecarId: world.app.signer.SidecarId.Bytes(),
 			ReaderKeySha256:  keySha256[:],
 			// superseded at once, so the rows hold no 300 live holders of one sidecar

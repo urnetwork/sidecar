@@ -100,6 +100,8 @@ var _ HarnessRunStore = (*RunStore)(nil)
 type HarnessRunArgs struct {
 	RunId   Id
 	AgentId Id
+	// The signed registration this run spends against, when the skill holds one.
+	billingAgentId *Id
 	// Required: the network's run store.
 	Runs HarnessRunStore
 	// §5.4's gate: the Sidecar's Authorize. Nil refuses every outward action.
@@ -118,13 +120,14 @@ type HarnessRunArgs struct {
 
 // One agent's run.
 type HarnessRun struct {
-	runId        Id
-	agentId      Id
-	runs         HarnessRunStore
-	gate         HarnessGate
-	approvals    HarnessApprovals
-	autoVerdicts HarnessAutoVerdicts
-	emit         func(agentId Id, event *HarnessEvent) error
+	runId          Id
+	agentId        Id
+	billingAgentId *Id
+	runs           HarnessRunStore
+	gate           HarnessGate
+	approvals      HarnessApprovals
+	autoVerdicts   HarnessAutoVerdicts
+	emit           func(agentId Id, event *HarnessEvent) error
 	// the prompts the agent has started on in the run on this device
 	promptCount atomic.Uint64
 	// lazily populated by work_plan and work_items for this agent and run
@@ -138,13 +141,14 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 		return nil, ErrHarnessRunInvalid
 	}
 	run := &HarnessRun{
-		runId:        args.RunId,
-		agentId:      args.AgentId,
-		runs:         args.Runs,
-		gate:         args.Gate,
-		approvals:    args.Approvals,
-		autoVerdicts: args.AutoVerdicts,
-		emit:         args.Emit,
+		runId:          args.RunId,
+		agentId:        args.AgentId,
+		billingAgentId: args.billingAgentId,
+		runs:           args.Runs,
+		gate:           args.Gate,
+		approvals:      args.Approvals,
+		autoVerdicts:   args.AutoVerdicts,
+		emit:           args.Emit,
 	}
 	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName})
 	if err != nil && !errors.Is(err, ErrRunExists) {
@@ -171,6 +175,14 @@ func (self *HarnessRun) Id() Id {
 // The agent whose run it is.
 func (self *HarnessRun) AgentId() Id {
 	return self.agentId
+}
+
+// Gives the router the live run and agent handles and the run's billing subject.
+func (self *HarnessRun) bindInferRequest(request *InferRequest) {
+	runId, agentId := self.runId, self.agentId
+	request.RunId = &runId
+	request.AgentId = &agentId
+	request.billingAgentId = self.billingAgentId
 }
 
 // Counts a prompt the agent starts on: one sent while it was idle, or a follow-up taken up once no work remained.
