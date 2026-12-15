@@ -263,4 +263,24 @@ func TestCalendarGoogleReadMarksLimitedUse(t *testing.T) {
 		len(calls.api.taken()) != 1 {
 		t.Fatalf("a listing that marks no run: %+v %v, %d requests", result, err, len(calls.api.taken()))
 	}
+
+	// the person's own listing marks the runs above its caller first; with nothing to mark them by, none is read
+	request := &sidecar.CalendarListRequest{Start: "2026-12-15T00:00:00Z", End: "2026-12-16T00:00:00Z"}
+	marked := 0
+	listing, err := tools.PersonList(testConnectContext(t), &sidecar.CalendarPersonListArgs{Request: request,
+		Taint:      func(ctx context.Context) error { return nil },
+		Disclosure: func(ctx context.Context, id string) error { return nil },
+		MarkRead: func(ctx context.Context) error {
+			marked += 1
+			return nil
+		}})
+	if err != nil || marked != 1 || len(listing.Events) != 1 || len(calls.api.taken()) != 2 {
+		t.Fatalf("the person's listing: %+v %v, marked %d", listing, err, marked)
+	}
+	listing, err = tools.PersonList(testConnectContext(t), &sidecar.CalendarPersonListArgs{Request: request,
+		Taint:      func(ctx context.Context) error { return nil },
+		Disclosure: func(ctx context.Context, id string) error { return nil }})
+	if err != nil || len(listing.Events) != 0 || listing.Calendars[0].Error != sidecar.CalendarCodeUnreachable || len(calls.api.taken()) != 2 {
+		t.Fatalf("a person's listing that marks nothing: %+v %v", listing, err)
+	}
 }

@@ -18,7 +18,8 @@
 // The person's own listing (PersonList: `ur calendar` through the daemon's calendar.list, the sdk's List; MAILCAL-M13-10)
 // reads the same way under the same rules and caps, with two differences: the device's rate counts it and no agent's,
 // and the taint is the caller's own, each run the caller's process ancestry binds, fsynced before any calendar is read
-// (D-MCP-23, as ur search taints its caller's runs), so an agent's shell that prints events has its run tainted first.
+// (D-MCP-23, as ur search taints its caller's runs), so an agent's shell that prints events has its run tainted first;
+// so is a limited_use connection's mark (§25.10).
 
 package sidecar
 
@@ -61,6 +62,10 @@ type CalendarPersonListArgs struct {
 	// Holds a link reached through a connection to its service's disclosure, as CalendarToolEnv.Disclosure; nil refuses
 	// every such link.
 	Disclosure func(ctx context.Context, id string) error
+	// Gives the runs the caller's ancestry binds the limited_use mark, fsynced, before a calendar of a limited_use
+	// connection is read, as CalendarToolEnv.MarkRead (Sidecar.MarkAncestorRuns of its pid); nil refuses every such
+	// calendar.
+	MarkRead func(ctx context.Context) error
 }
 
 // One linked calendar as the model reads it.
@@ -206,7 +211,7 @@ func (self *CalendarTools) PersonList(ctx context.Context, args *CalendarPersonL
 	if err := self.enabled(); err != nil {
 		return nil, err
 	}
-	return self.read(ctx, &CalendarToolEnv{Taint: args.Taint, Disclosure: args.Disclosure}, nil, args.Request)
+	return self.read(ctx, &CalendarToolEnv{Taint: args.Taint, Disclosure: args.Disclosure, MarkRead: args.MarkRead}, nil, args.Request)
 }
 
 // One listing in env, the transport's rate counting agentId's call, or the device's alone for nil (calendar_list's

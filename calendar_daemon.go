@@ -15,8 +15,9 @@
 //	calendar.link.replace   the links a revocation or a leaving member leaves to replace (CalendarLinksToReplace)
 //	calendar.list           the person's own events as calendar_list reads them (CalendarTools.PersonList), from
 //	                        DaemonCalendarListMethods: each run the caller's process ancestry binds tainted, fsynced,
-//	                        before any calendar is read (D-MCP-23), a caller whose pid the system did not report
-//	                        refused with nothing read; not a Confirm method, since it changes nothing
+//	                        before any calendar is read (D-MCP-23), and marked limited_use before a limited_use
+//	                        connection's calendar is (§25.10), a caller whose pid the system did not report refused
+//	                        with nothing read; not a Confirm method, since it changes nothing
 //
 // ur daemon registers them (cli/cmd_calendar_methods.go), with check, set, rm and default refused to a caller with a
 // harness process among its ancestors, so an agent's shell can neither save, remove nor redirect a link; ur
@@ -176,6 +177,9 @@ type DaemonCalendarListBackends struct {
 	// Holds a link reached through a connection to its service's disclosure: the Sidecar's ComputeDisclosureCheck, whose
 	// absence refuses every such link.
 	Disclosure func(ctx context.Context, sidecar *Sidecar, id string) error
+	// Gives, fsynced, each run of the network whose harness process is an ancestor of pid the limited_use mark, before a
+	// limited_use connection's calendar is read: Sidecar.MarkAncestorRuns.
+	MarkAncestors func(ctx context.Context, sidecar *Sidecar, pid int) error
 }
 
 // calendar.list over backends (see the file header), which ur daemon registers beside DaemonCalendarMethods.
@@ -193,6 +197,12 @@ func DaemonCalendarListMethods(backends *DaemonCalendarListBackends) []*DaemonMe
 	if taintAncestors == nil {
 		taintAncestors = func(ctx context.Context, sidecar *Sidecar, pid int) error {
 			return sidecar.TaintAncestorRuns(ctx, pid)
+		}
+	}
+	markAncestors := backends.MarkAncestors
+	if markAncestors == nil {
+		markAncestors = func(ctx context.Context, sidecar *Sidecar, pid int) error {
+			return sidecar.MarkAncestorRuns(ctx, pid, RunMarkLimitedUse)
 		}
 	}
 	disclosure := backends.Disclosure
@@ -236,6 +246,9 @@ func DaemonCalendarListMethods(backends *DaemonCalendarListBackends) []*DaemonMe
 					},
 					Disclosure: func(ctx context.Context, id string) error {
 						return disclosure(ctx, call.Sidecar, id)
+					},
+					MarkRead: func(ctx context.Context) error {
+						return markAncestors(ctx, call.Sidecar, pid)
 					},
 				})
 				if code := CalendarErrorCodeOf(err); code != "" {
