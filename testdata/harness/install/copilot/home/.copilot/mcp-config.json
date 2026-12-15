@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "user-server": {
+      "type": "local",
+      "command": "/fixture/user-server",
+      "args": ["--fixture"],
+      "tools": ["*"]
+    }
+  },
+  "fixturePersonalSettings": {"keep": true}
+}
