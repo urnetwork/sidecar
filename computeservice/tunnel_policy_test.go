@@ -257,8 +257,7 @@ func TestTunnelEvidenceExpiryClosesWithStalledPolicyRead(t *testing.T) {
 
 	world.fixture.clock.Advance(time.Second)
 	requireEvidenceTunnelClosed(t, conn)
-	deadline := time.NewTimer(3 * time.Second)
-	defer deadline.Stop()
+	deadline := time.After(3 * time.Second)
 	for {
 		count, changed := world.fixture.engine.inFlightCount.Get()
 		if count == 0 {
@@ -266,7 +265,7 @@ func TestTunnelEvidenceExpiryClosesWithStalledPolicyRead(t *testing.T) {
 		}
 		select {
 		case <-changed:
-		case <-deadline.C:
+		case <-deadline:
 			t.Fatal("the expired tunnel is still in flight")
 		}
 	}
@@ -347,119 +346,124 @@ func (self *testHeldTunnelUpgradeConnection) Write(data []byte) (int, error) {
 	return self.Conn.Write(data)
 }
 
-func TestTunnelEvidenceExpiresDuringDial(t *testing.T) {
-	for _, stage := range []string{"dns", "tcp"} {
-		t.Run(stage, func(t *testing.T) {
-			start := sidecartest.DefaultClockStart()
-			_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, start.Add(time.Second))
-			entered := make(chan struct{})
-			farClosed := make(chan struct{})
-			world := newTestTunnelWorld(t, &testTunnelWorldOptions{
-				policy: func() *sidecar.ComputePolicy { return signed },
-			})
-			hold := func(ctx context.Context) {
-				close(entered)
-				<-ctx.Done()
-			}
-			if stage == "dns" {
-				world.dialer.onResolve = func(ctx context.Context, host string) { hold(ctx) }
-			} else {
-				world.dialer.onDial = func(ctx context.Context, conn net.Conn) net.Conn {
-					hold(ctx)
-					return &testTunnelObservedConnection{Conn: conn, closed: farClosed}
-				}
-			}
-			tunnel, _ := world.device(world.fixture.token())
-			result := make(chan error, 1)
-			go func() {
-				conn, err := tunnel.DialRaw(context.Background(), testTunnelEvidence)
-				if conn != nil {
-					conn.Close()
-				}
-				result <- err
-			}()
-			awaitTestTunnelSignal(t, entered, "evidence dialing did not reach the held stage")
-			world.fixture.clock.Advance(time.Second)
-			select {
-			case err := <-result:
-				requireTunnelRefusal(t, err, http.StatusForbidden, ComputeRefusalTunnelRefused)
-			case <-time.After(3 * time.Second):
-				t.Fatal("the expired evidence dial remained in flight")
-			}
-			if stage == "dns" && world.dialer.dialCount() != 0 {
-				t.Fatal("DNS cancellation still allowed a TCP dial")
-			}
-			if stage == "tcp" {
-				awaitTestTunnelSignal(t, farClosed, "a connection delivered after the deadline remained open")
-			}
-		})
+// The device's evidence dial held at stage, DNS or TCP, is refused once its signed policy expires: a canceled
+// resolve makes no TCP dial, and a connection delivered after the deadline is closed.
+func testTunnelEvidenceExpiresDuringDial(t *testing.T, stage string) {
+	start := sidecartest.DefaultClockStart()
+	_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, start.Add(time.Second))
+	entered := make(chan struct{})
+	farClosed := make(chan struct{})
+	world := newTestTunnelWorld(t, &testTunnelWorldOptions{
+		policy: func() *sidecar.ComputePolicy { return signed },
+	})
+	hold := func(ctx context.Context) {
+		close(entered)
+		<-ctx.Done()
+	}
+	if stage == "dns" {
+		world.dialer.onResolve = func(ctx context.Context, host string) { hold(ctx) }
+	} else {
+		world.dialer.onDial = func(ctx context.Context, conn net.Conn) net.Conn {
+			hold(ctx)
+			return &testTunnelObservedConnection{Conn: conn, closed: farClosed}
+		}
+	}
+	tunnel, _ := world.device(world.fixture.token())
+	result := make(chan error, 1)
+	go func() {
+		conn, err := tunnel.DialRaw(context.Background(), testTunnelEvidence)
+		if conn != nil {
+			conn.Close()
+		}
+		result <- err
+	}()
+	awaitTestTunnelSignal(t, entered, "evidence dialing did not reach the held stage")
+	world.fixture.clock.Advance(time.Second)
+	select {
+	case err := <-result:
+		requireTunnelRefusal(t, err, http.StatusForbidden, ComputeRefusalTunnelRefused)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the expired evidence dial remained in flight")
+	}
+	if stage == "dns" && world.dialer.dialCount() != 0 {
+		t.Fatal("DNS cancellation still allowed a TCP dial")
+	}
+	if stage == "tcp" {
+		awaitTestTunnelSignal(t, farClosed, "a connection delivered after the deadline remained open")
 	}
 }
 
-func TestTunnelEvidenceExpiresDuringUpgrade(t *testing.T) {
-	for _, stage := range []struct {
-		name       string
-		holdHijack bool
-		wantWrites int32
-	}{
-		{name: "hijack_handoff", holdHijack: true, wantWrites: 0},
-		{name: "handshake_write", wantWrites: 1},
-	} {
-		t.Run(stage.name, func(t *testing.T) {
-			start := sidecartest.DefaultClockStart()
-			_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, start.Add(time.Second))
-			entered := make(chan struct{})
-			farClosed := make(chan struct{})
-			nearClosed := make(chan struct{})
-			release := make(chan struct{})
-			releaseUpgrade := sync.OnceFunc(func() { close(release) })
-			var writes atomic.Int32
-			world := newTestTunnelWorld(t, &testTunnelWorldOptions{
-				policy: func() *sidecar.ComputePolicy { return signed },
-				wrapHandler: func(handler http.Handler) http.Handler {
-					return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-						handler.ServeHTTP(&testHeldTunnelUpgrade{
-							ResponseWriter: writer, holdHijack: stage.holdHijack, entered: entered,
-							release: release, nearClosed: nearClosed, writes: &writes,
-						}, request)
-					})
-				},
-			})
-			defer releaseUpgrade()
-			world.dialer.onDial = func(ctx context.Context, conn net.Conn) net.Conn {
-				return &testTunnelObservedConnection{Conn: conn, closed: farClosed}
-			}
+func TestTunnelEvidenceExpiresDuringDialDns(t *testing.T) {
+	testTunnelEvidenceExpiresDuringDial(t, "dns")
+}
 
-			tunnel, _ := world.device(world.fixture.token())
-			result := make(chan error, 1)
-			go func() {
-				conn, err := tunnel.DialRaw(context.Background(), testTunnelEvidence)
-				if conn != nil {
-					conn.Close()
-				}
-				result <- err
-			}()
-			awaitTestTunnelSignal(t, entered, "the upgrade did not reach the held stage")
-			world.fixture.clock.Advance(time.Second)
-			awaitTestTunnelSignal(t, farClosed, "the upstream socket survived the signed deadline")
-			if !stage.holdHijack {
-				awaitTestTunnelSignal(t, nearClosed, "the downstream socket remained open during a blocked handshake write")
-			}
-			releaseUpgrade()
-			awaitTestTunnelSignal(t, nearClosed, "the expired downstream socket survived handoff")
-			select {
-			case err := <-result:
-				if err == nil {
-					t.Fatal("the device received a successful upgrade past the policy deadline")
-				}
-			case <-time.After(3 * time.Second):
-				t.Fatal("the expired upgrade left the device waiting")
-			}
-			if got := writes.Load(); got != stage.wantWrites {
-				t.Fatalf("handshake writes %d, want %d", got, stage.wantWrites)
-			}
-		})
+func TestTunnelEvidenceExpiresDuringDialTcp(t *testing.T) {
+	testTunnelEvidenceExpiresDuringDial(t, "tcp")
+}
+
+// The device's evidence upgrade held at its hijack handoff (holdHijack) or its handshake write fails once its signed
+// policy expires, both sockets closed and wantWrites handshake writes made.
+func testTunnelEvidenceExpiresDuringUpgrade(t *testing.T, holdHijack bool, wantWrites int32) {
+	start := sidecartest.DefaultClockStart()
+	_, signed := newTestTunnelPolicies(t).evidence(t, 1, testTunnelEvidenceHost, start.Add(time.Second))
+	entered := make(chan struct{})
+	farClosed := make(chan struct{})
+	nearClosed := make(chan struct{})
+	release := make(chan struct{})
+	releaseUpgrade := sync.OnceFunc(func() { close(release) })
+	var writes atomic.Int32
+	world := newTestTunnelWorld(t, &testTunnelWorldOptions{
+		policy: func() *sidecar.ComputePolicy { return signed },
+		wrapHandler: func(handler http.Handler) http.Handler {
+			return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				handler.ServeHTTP(&testHeldTunnelUpgrade{
+					ResponseWriter: writer, holdHijack: holdHijack, entered: entered,
+					release: release, nearClosed: nearClosed, writes: &writes,
+				}, request)
+			})
+		},
+	})
+	defer releaseUpgrade()
+	world.dialer.onDial = func(ctx context.Context, conn net.Conn) net.Conn {
+		return &testTunnelObservedConnection{Conn: conn, closed: farClosed}
 	}
+
+	tunnel, _ := world.device(world.fixture.token())
+	result := make(chan error, 1)
+	go func() {
+		conn, err := tunnel.DialRaw(context.Background(), testTunnelEvidence)
+		if conn != nil {
+			conn.Close()
+		}
+		result <- err
+	}()
+	awaitTestTunnelSignal(t, entered, "the upgrade did not reach the held stage")
+	world.fixture.clock.Advance(time.Second)
+	awaitTestTunnelSignal(t, farClosed, "the upstream socket survived the signed deadline")
+	if !holdHijack {
+		awaitTestTunnelSignal(t, nearClosed, "the downstream socket remained open during a blocked handshake write")
+	}
+	releaseUpgrade()
+	awaitTestTunnelSignal(t, nearClosed, "the expired downstream socket survived handoff")
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("the device received a successful upgrade past the policy deadline")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the expired upgrade left the device waiting")
+	}
+	if got := writes.Load(); got != wantWrites {
+		t.Fatalf("handshake writes %d, want %d", got, wantWrites)
+	}
+}
+
+func TestTunnelEvidenceExpiresDuringUpgradeHijackHandoff(t *testing.T) {
+	testTunnelEvidenceExpiresDuringUpgrade(t, true, 0)
+}
+
+func TestTunnelEvidenceExpiresDuringUpgradeHandshakeWrite(t *testing.T) {
+	testTunnelEvidenceExpiresDuringUpgrade(t, false, 1)
 }
 
 func awaitTestTunnelSignal(t *testing.T, signal <-chan struct{}, failure string) {
