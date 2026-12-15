@@ -97,7 +97,7 @@ func newTestSessionMemberSearch(t *testing.T) *testSessionMemberSearch {
 	for _, vault := range []struct {
 		id     Id
 		device testConfigDevice
-	}{{ownVaultId, net.owner}, {otherVaultId, otherDevice}} {
+	}{{id: ownVaultId, device: net.owner}, {id: otherVaultId, device: otherDevice}} {
 		net.mustPost(vault.device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 			Header: net.header(), RepoId: vault.id.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
 		})
