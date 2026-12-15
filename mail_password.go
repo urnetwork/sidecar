@@ -145,10 +145,10 @@ func generateMailPasswordFromReader(settings *MailPasswordSettings, policy mailP
 		class      mailPasswordClass
 		characters string
 	}{
-		{mailPasswordLowercase, "abcdefghijklmnopqrstuvwxyz"},
-		{mailPasswordUppercase, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
-		{mailPasswordDigits, "0123456789"},
-		{mailPasswordSymbols, "!\"#$%&'()*+,-./:;<=>?@[\\]^_\x60{|}~"},
+		{class: mailPasswordLowercase, characters: "abcdefghijklmnopqrstuvwxyz"},
+		{class: mailPasswordUppercase, characters: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+		{class: mailPasswordDigits, characters: "0123456789"},
+		{class: mailPasswordSymbols, characters: "!\"#$%&'()*+,-./:;<=>?@[\\]^_\x60{|}~"},
 	}
 	type character struct {
 		value byte

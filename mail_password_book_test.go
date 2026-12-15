@@ -68,15 +68,15 @@ func TestMailBookPasswordRefusesBeforeDraw(t *testing.T) {
 		name string
 		want error
 	}{
-		{"unconsented", ErrMailVaultNotConsented},
-		{"expired", ErrMailVaultNotConsented},
-		{"missing mailbox", ErrMailNoMailbox},
-		{"other mailbox", ErrMailNoMailbox},
-		{"wrong engine", ErrMailUnbound},
-		{"wrong network", ErrMailUnbound},
-		{"no standing", ErrMailUnbound},
-		{"closed", ErrMailUnbound},
-		{"canceled", context.Canceled},
+		{name: "unconsented", want: ErrMailVaultNotConsented},
+		{name: "expired", want: ErrMailVaultNotConsented},
+		{name: "missing mailbox", want: ErrMailNoMailbox},
+		{name: "other mailbox", want: ErrMailNoMailbox},
+		{name: "wrong engine", want: ErrMailUnbound},
+		{name: "wrong network", want: ErrMailUnbound},
+		{name: "no standing", want: ErrMailUnbound},
+		{name: "closed", want: ErrMailUnbound},
+		{name: "canceled", want: context.Canceled},
 	} {
 		password, err := testMailBookPasswordBeforeDraw(t, test.name)
 		if password != "" || !errors.Is(err, test.want) {
@@ -134,14 +134,14 @@ func TestMailBookPasswordWithholdsStaleDraw(t *testing.T) {
 		name string
 		want error
 	}{
-		{"rebind same engine", ErrMailUnbound},
-		{"replace state same pin", ErrMailUnbound},
-		{"withdraw follower", ErrMailUnbound},
-		{"replace follower", ErrMailUnbound},
-		{"new generation", ErrMailUnbound},
-		{"close", ErrMailUnbound},
-		{"expire", ErrMailVaultNotConsented},
-		{"cancel", context.Canceled},
+		{name: "rebind same engine", want: ErrMailUnbound},
+		{name: "replace state same pin", want: ErrMailUnbound},
+		{name: "withdraw follower", want: ErrMailUnbound},
+		{name: "replace follower", want: ErrMailUnbound},
+		{name: "new generation", want: ErrMailUnbound},
+		{name: "close", want: ErrMailUnbound},
+		{name: "expire", want: ErrMailVaultNotConsented},
+		{name: "cancel", want: context.Canceled},
 	} {
 		drawn, password, err := testMailBookPasswordStaleDraw(t, test.name)
 		if !drawn || password != "" || !errors.Is(err, test.want) {

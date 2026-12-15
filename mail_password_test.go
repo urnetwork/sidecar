@@ -19,12 +19,12 @@ func TestGenerateMailPasswordFollowsPolicy(t *testing.T) {
 		length  int
 		classes mailPasswordClass
 	}{
-		{"lowercase only", 16, mailPasswordLowercase},
-		{"uppercase only", 16, mailPasswordUppercase},
-		{"digits only", 16, mailPasswordDigits},
-		{"symbols only", 16, mailPasswordSymbols},
-		{"subset at maximum length", 64, mailPasswordUppercase | mailPasswordSymbols},
-		{"all classes at minimum length", 4, mailPasswordSupportedClasses},
+		{name: "lowercase only", length: 16, classes: mailPasswordLowercase},
+		{name: "uppercase only", length: 16, classes: mailPasswordUppercase},
+		{name: "digits only", length: 16, classes: mailPasswordDigits},
+		{name: "symbols only", length: 16, classes: mailPasswordSymbols},
+		{name: "subset at maximum length", length: 64, classes: mailPasswordUppercase | mailPasswordSymbols},
+		{name: "all classes at minimum length", length: 4, classes: mailPasswordSupportedClasses},
 	}
 	for _, test := range tests {
 		password, err := generateMailPassword(t.Context(), settings, mailPasswordPolicy{
@@ -67,13 +67,13 @@ func TestGenerateMailPasswordRejectsInvalidPolicy(t *testing.T) {
 		classes mailPasswordClass
 		wantErr error
 	}{
-		{"no classes", 16, 0, errMailPasswordClasses},
-		{"unknown class", 16, mailPasswordLowercase | 0x80, errMailPasswordClasses},
-		{"negative length", -1, mailPasswordLowercase, errMailPasswordLength},
-		{"zero length", 0, mailPasswordLowercase, errMailPasswordLength},
-		{"below configured minimum", 1, mailPasswordLowercase, errMailPasswordLength},
-		{"above configured maximum", 65, mailPasswordLowercase, errMailPasswordLength},
-		{"shorter than class count", 3, mailPasswordSupportedClasses, errMailPasswordLength},
+		{name: "no classes", length: 16, classes: 0, wantErr: errMailPasswordClasses},
+		{name: "unknown class", length: 16, classes: mailPasswordLowercase | 0x80, wantErr: errMailPasswordClasses},
+		{name: "negative length", length: -1, classes: mailPasswordLowercase, wantErr: errMailPasswordLength},
+		{name: "zero length", length: 0, classes: mailPasswordLowercase, wantErr: errMailPasswordLength},
+		{name: "below configured minimum", length: 1, classes: mailPasswordLowercase, wantErr: errMailPasswordLength},
+		{name: "above configured maximum", length: 65, classes: mailPasswordLowercase, wantErr: errMailPasswordLength},
+		{name: "shorter than class count", length: 3, classes: mailPasswordSupportedClasses, wantErr: errMailPasswordLength},
 	}
 	random := bytes.NewReader(nil)
 	for _, test := range tests {
