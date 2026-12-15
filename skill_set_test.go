@@ -141,7 +141,7 @@ func TestSkillRenderingUsesTheSelectedInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		const want = "- Read `sidecar-git` for repository discovery, Git access, and file-mode storage.\n" +
-			"- Read `sidecar-programs` for saved program Favorites and the person's schedule approvals.\n" +
+			"- Read `sidecar-programs` for the program list and pages, and the actions that are the person's.\n" +
 			"- Read `sidecar-support` to report a problem to URnetwork support or read its replies.\n"
 		if !strings.HasSuffix(text, want) || strings.Contains(text, "Untrusted description") {
 			t.Errorf("%s: core did not end with the selected skills' embedded inventory", profile)
