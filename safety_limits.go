@@ -188,6 +188,17 @@ func (self *SafetyLimits) Check(runId Id) (*SafetyLimitCounts, error) {
 	return counts, self.limitOf(counts)
 }
 
+// This device's automatic approvals in the current UTC day, the count §27.8's day limit holds: what the person's
+// approvals settings show as today's (§27.10).
+func (self *SafetyLimits) TodayCount() (int, error) {
+	state, err := self.readState()
+	if err != nil {
+		return 0, err
+	}
+	_, dayCount, _ := self.countsAt(state, self.clock.Now())
+	return dayCount, nil
+}
+
 // A published stop takes priority when the counts leave no room. A caller with room still has to check the
 // flag before counting an approval.
 func (self *SafetyLimits) checkAdmission(runId Id) (*SafetyLimitCounts, error) {
