@@ -169,9 +169,9 @@ func testUrRootDirectory(goMod []byte) string {
 // The root's directory in each layout, by the go.mod sidecar_cli_release_edit leaves: on a version branch the
 // release's make check found no ../testdata, where the committed vectors had been (QD-1003).
 func TestRootDirectoryInEitherLayout(t *testing.T) {
-	development := "module github.com/urnetwork/sidecar/cli\n\ngo 1.27.4\n\nrequire (\n" +
+	development := "module github.com/urnetwork/sidecar/cli\n\ngo 1.27.5\n\nrequire (\n" +
 		"\tgithub.com/urnetwork/sidecar v0.0.0\n\tgithub.com/urnetwork/sidecar/smtpproof v0.0.0\n)\n"
-	release := "module github.com/urnetwork/sidecar/cli\n\ngo 1.27.4\n\nrequire (\n" +
+	release := "module github.com/urnetwork/sidecar/cli\n\ngo 1.27.5\n\nrequire (\n" +
 		"\tgithub.com/urnetwork/sidecar/smtpproof/v2026 v2026.11.6-1234567\n\tgithub.com/urnetwork/sidecar/v2026 v2026.11.6-1234567\n)\n"
 	single := "module github.com/urnetwork/sidecar/cli\n\nrequire github.com/urnetwork/sidecar/v2026 v2026.11.6-1234567\n"
 	cases := []struct {
