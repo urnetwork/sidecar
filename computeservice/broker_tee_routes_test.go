@@ -1,7 +1,7 @@
 // The TEE routes through their normal entry: a device's HTTP/1 requests to the engine's handler, behind the whole guard
 // (token, rev/, auth state, gate, admission checks), served by net/http over in-memory connections, with the broker's
-// synthetic authority, adapter, account and operation store (broker_tee_prepare_test.go). No listener, socket, provider,
-// account, database or service.
+// synthetic authority, adapter, account and operation store (broker_tee_prepare_test.go). No socket, port, provider,
+// account, database or service: the server's listener hands out net.Pipe ends.
 package computeservice
 
 import (
