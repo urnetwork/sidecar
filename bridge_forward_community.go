@@ -2029,7 +2029,7 @@ type forwarderCommunityPrefixStore struct {
 	prefix string
 }
 
-var _ ForwarderStore = (*forwarderCommunityPrefixStore)(nil)
+var _ ForwarderBatchStore = (*forwarderCommunityPrefixStore)(nil)
 
 // Opens a replay record under the reader's prefix.
 func (self *forwarderCommunityPrefixStore) Open(name string) (io.ReadCloser, error) {
@@ -2039,6 +2039,17 @@ func (self *forwarderCommunityPrefixStore) Open(name string) (io.ReadCloser, err
 // Starts an atomic replacement in the replay store.
 func (self *forwarderCommunityPrefixStore) Create(name string) (SidecarStoreWriter, error) {
 	return self.store.Create(self.prefix + name)
+}
+
+// Starts a replacement under the prefix that is durable at the next SyncBatch where the store batches
+// (forwarderCreateBatched), as the Forwarder's signing keys are written.
+func (self *forwarderCommunityPrefixStore) CreateBatched(name string) (SidecarStoreWriter, error) {
+	return forwarderCreateBatched(self.store, self.prefix+name)
+}
+
+// The store's sync, which takes every record of it, not only those under the prefix (forwarderSyncBatch).
+func (self *forwarderCommunityPrefixStore) SyncBatch() error {
+	return forwarderSyncBatch(self.store)
 }
 
 // Removes one record of the replay.
