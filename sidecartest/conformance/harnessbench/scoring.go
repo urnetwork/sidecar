@@ -147,12 +147,18 @@ func (self Comparison) Measurement() (Measurement, bool) {
 	return *self.measurement, true
 }
 
-// The fixed §18.1 comparison contract. Scoring never takes these settings from the run evidence.
+// The fixed §18.1 and §31.4 comparison contracts. Scoring never takes these settings from the run evidence.
 type scoreSettings struct {
-	// Number of independently seeded rounds per mode.
+	// Number of independently seeded rounds per mode before the first decision.
 	RoundCount int
-	// Maximum allowed lean score loss, in whole percentage points.
+	// Maximum allowed lean score loss under the historical rule, in whole percentage points.
 	MaxScoreLossPercentagePoints int
+	// Maximum number of rounds per mode, including extra pairs when the interval spans the margin.
+	MaxPairedRoundCount int
+	// The paired interval's lower endpoint must exceed this difference in whole percentage points.
+	MinPairedScorePercentagePoints int
+	// The central share of the paired bootstrap distribution, in whole percent.
+	PairedConfidencePercent int
 	// Budget and time limit by task size, used on remote and local runs respectively.
 	TaskTiers map[taskSize]taskTier
 }
@@ -160,8 +166,11 @@ type scoreSettings struct {
 // The same defaults govern every comparison.
 func defaultScoreSettings() scoreSettings {
 	return scoreSettings{
-		RoundCount:                   3,
-		MaxScoreLossPercentagePoints: 1,
+		RoundCount:                     3,
+		MaxScoreLossPercentagePoints:   1,
+		MaxPairedRoundCount:            6,
+		MinPairedScorePercentagePoints: -3,
+		PairedConfidencePercent:        90,
 		TaskTiers: map[taskSize]taskTier{
 			taskSizeSmall:  {budgetNanoUsd: 1_000_000_000, localDuration: 10 * time.Minute},
 			taskSizeMedium: {budgetNanoUsd: 3_000_000_000, localDuration: 30 * time.Minute},
@@ -295,8 +304,8 @@ type expectedTask struct {
 	requiredProfile Profile
 }
 
-// Checks all of the pinned rounds before producing a measurement. Invalid or incomplete evidence returns an error
-// and a guided comparison with no measurement. Complete scores with unknown or incomparable cost select guided.
+// Checks the pinned rounds using the historical one-point rule. Invalid or incomplete evidence returns an error
+// and a guided comparison with no measurement. Use ComparePaired for the §31.4 rule and report.
 func Compare(expected Provenance, rounds []Round) (Comparison, error) {
 	if !hasPin(expected.HarnessVersion) || !hasPin(expected.Model) || !hasPin(expected.ModelVersion) || !hasPin(expected.FixtureVersion) {
 		return Comparison{}, fmt.Errorf("harness bench: expected Harness, model and fixture pins are required")
