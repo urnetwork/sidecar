@@ -94,11 +94,10 @@ func TestUninstallGatewayRequiresTerminalConsent(t *testing.T) {
 	}
 }
 
-// Restores a real installation through both entry points when the instance has no daemon.
+// Restores a real installation through ur uninstall <harness> --gateway when the instance has no daemon.
 func TestUninstallGatewayRestoresWithoutStartingDaemon(t *testing.T) {
 	for _, args := range [][]string{
 		{"uninstall", "codex", "--gateway"},
-		{"uninstall-harness", "codex"},
 	} {
 		fixture := newTestGatewayUninstall(t)
 		fixture.cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }

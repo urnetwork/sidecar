@@ -34,7 +34,7 @@ func TestE2eUserHome1LocalHarnessSpool(t *testing.T) {
 	install, tty := newTestInstallHarnessCli(t, t.TempDir(), directory, "y")
 	install.cwd = func() (string, error) { return project, nil }
 	const harnessName = sidecartest.FakeHarnessClaudeCode
-	if code := install.main(ctx, []string{"ur", "install-harness", harnessName, "--project"}); code != urExitOk {
+	if code := install.main(ctx, []string{"ur", "install", harnessName, "--project"}); code != urExitOk {
 		t.Fatalf("the harness project install exited %d: %s", code, tty.written.String())
 	}
 	clock := world.Clock()

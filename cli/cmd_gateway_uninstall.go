@@ -1,9 +1,9 @@
-// ur uninstall <harness> --gateway and ur uninstall-harness <harness> take the gateway's settings out of a harness
-// (DESIGN-COMPUTE §8.8, GW-M12-07). The saved config values are restored byte for byte. The gateway's files are
+// ur uninstall <harness> --gateway takes the gateway's settings out of a harness (DESIGN-COMPUTE §8.8, GW-M12-07;
+// cmd_uninstall.go registers it). The saved config values are restored byte for byte. The gateway's files are
 // removed, the remaining install is sealed again, and the grant on the sealed network is revoked with its tokens.
 // The change is shown as a diff and written once the person confirms on /dev/tty.
 //
-// ur's MCP entry, hooks and recURd skill stay installed: they are the harness's install whatever its models, and the
+// ur's MCP entry, hooks and sidecar skill stay installed: they are the harness's install whatever its models, and the
 // gateway only added the model calls (§8.8). A file changed since the diff was shown stops the write before the seal.
 // The grant is revoked through the instance's daemon; where none answers, the command names ur gateway grants revoke.
 
@@ -19,17 +19,8 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
-func init() {
-	registerUrCommand(&urCommand{
-		name:    "uninstall-harness",
-		usage:   "  ur uninstall-harness <harness>",
-		summary: "take the local gateway's settings out of a harness, restoring what --default replaced",
-		run:     runUrUninstallHarness,
-	})
-}
-
 // Previews and confirms removal of the sealed gateway before trying to revoke the grant.
-func runUrUninstallHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
+func runUrUninstallGateway(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	harness := urOptionString(options, "<harness>")
 	urPath, err := urHarnessExecutable()
 	if err != nil {
