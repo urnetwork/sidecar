@@ -1,5 +1,5 @@
 {
-  "comment": "DNS-M5-16's reclaim tuples, each part a 2-byte big-endian length then its bytes, and a synthetic self-signed leaf on a fixed P-256 key with its signature over the first tuple. Regenerate only with a format change.",
+  "comment": "DNS-M5-16's reclaim tuples, each part a 2-byte big-endian length then its bytes, and a synthetic self-signed leaf on a fixed P-384 key with its SHA-384 signature over the first tuple (D-TLS-17). Regenerate only with a format change.",
   "vectors": [
     {
       "name": "lbl0000001.root.example",
@@ -20,6 +20,6 @@
       "signed_bytes": "002275726e6574776f726b2d736964656361722d76312f6c6162656c2d7265636c61696d001c73796e7468657469632d616c6961732e726f6f742e6578616d706c6500100193a1b2c3d4e5f60718293a4b5c6d8100100193a1b2c3d4e5f60718293a4b5c6d7f"
     }
   ],
-  "leaf": "MIIBczCCARqgAwIBAgIBATAKBggqhkjOPQQDAjAiMSAwHgYDVQQDExdsYmwwMDAwMDAxLnJvb3QuZXhhbXBsZTAeFw0yNjAxMDEwMDAwMDBaFw0yNjA0MDEwMDAwMDBaMCIxIDAeBgNVBAMTF2xibDAwMDAwMDEucm9vdC5leGFtcGxlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEInU3CvWPwadWJsZu0O0bG2zKMP0ffa04AFqX7jRhDcoRM0YAnPNStOasJpYAP69U6TV7nzC6EcfEVvb5l/hDXKNBMD8wPQYDVR0RBDYwNIIXbGJsMDAwMDAwMS5yb290LmV4YW1wbGWCGSoubGJsMDAwMDAwMS5yb290LmV4YW1wbGUwCgYIKoZIzj0EAwIDRwAwRAIgd/Ngpv+R3ESsjH/TKewGN3QOld/0O0GVpHHDWTeOaWkCICqSouzqHmqRLOwKxuLn8y/R3WMDhydIIPs8Eij/CYVu",
-  "signature": "MEUCIQDZMNYXDyOaVE+oNoLm+aGbPhzX16oXju7lrW0DFPMqtAIgNFjjV2lNs6dkyxglx8h49XowQj+oD07laUNBc8kBT2w="
+  "leaf": "MIIBlzCCARygAwIBAgIBAjAKBggqhkjOPQQDAzAiMSAwHgYDVQQDExdsYmwwMDAwMDAxLnJvb3QuZXhhbXBsZTAeFw0yNjAxMDEwMDAwMDBaFw0yNjA0MDEwMDAwMDBaMCIxIDAeBgNVBAMTF2xibDAwMDAwMDEucm9vdC5leGFtcGxlMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAESBio31Ily93rDu5L+Zwj8fCwVKLYXkoGiPxKx6q7FBIhLkuyrETcZU7I5hE+OINFpI/Zd/kggnSbsBtB4OdAmH9DRd2ZntmjStTtVYarFUbbP+LfnqTJU9mtwruUlUofoyYwJDAiBgNVHREEGzAZghdsYmwwMDAwMDAxLnJvb3QuZXhhbXBsZTAKBggqhkjOPQQDAwNpADBmAjEAjFZwiJ2Mg/se5f8LTHB+yApqF4J22UUOSgWu4eKMYVuDR/wEQf4IRMSSKyJl2YyGAjEA3R3LeyiEx+TjXw4EL4g9Q8uM4n1GumTSB8Pcbh+BSnHD7MVcxdZHX7BFoimoHTGy",
+  "signature": "MGQCMHIQuUhVZfj5XrIeZ7wj6Reeh95OJSc+zUHVytwNFA+LMKZaIKT9ruu3/jcmPKZbTgIwXYFqurfsXNfFaLURwwy1frFlHnWpdanlhwUhR1qjt/EHES/20nbpl/yO+Efe14jn"
 }

@@ -295,7 +295,15 @@ func (self *GkmEngine) judgeLateDelivery(batch *gkmWrapBatchContext, delivery *s
 		// not gen/'s newest, or another commitment than gen/<g>'s
 		return 409, true
 	}
-	if body.GetAuth().GetVersion() < batch.generationFacts.auth.GetVersion() {
+	floor := batch.generationFacts.auth
+	form, ok := self.movedGenerationForm(request, batch.groupId, batch.generationFacts.generation)
+	if !ok {
+		return 0, false
+	}
+	if form != nil {
+		floor = form.GetAuth()
+	}
+	if body.GetAuth().GetVersion() < floor.GetVersion() {
 		return 403, true
 	}
 	switch self.deps.AuthState.CheckPin(request.Principal, body.GetAuth()) {

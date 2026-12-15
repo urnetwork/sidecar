@@ -8,6 +8,10 @@ package sidecar
 import (
 	"errors"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A network id on an open host cannot start the sidecar or unlock a browser admission.
@@ -24,6 +28,29 @@ func TestForwardingLegKeepsTheSidecarUnenrolled(t *testing.T) {
 	}
 	if err := host.checkBrowserAdmissionDependency(t.Context(), &browserAdmissionDependency{}); !errors.Is(err, ErrSidecarActRefused) {
 		t.Errorf("pending browser statement returned %v", err)
+	}
+	retained := sidecarRetainedNetwork{NetworkId: networkId, OldSidecarId: Id{2}}
+	instance := &SidecarInstance{
+		ctx:      t.Context(),
+		state:    NewMonitorValue(SidecarInstanceOpen),
+		document: &sidecarStateDocument{RetainedNetworks: []sidecarRetainedNetwork{retained}},
+	}
+	if err := instance.ConfirmNewNetworkDevice(networkId); !errors.Is(err, ErrSidecarStartOverStore) {
+		t.Errorf("confirming a lost device returned %v", err)
+	}
+	record := SidecarNetworkRecord{NetworkId: networkId, ClientId: Id{3}, SidecarId: Id{4}, ConnectInstanceId: Id{5}, Generation: 1}
+	if err := instance.RecordNetwork(record); !errors.Is(err, ErrSidecarStartOverPending) {
+		t.Errorf("recording metadata for a pending replacement returned %v", err)
+	}
+	if err := instance.commitNetworkRecord(record, false, func() error {
+		t.Fatal("the forwarding host ran an enrollment check")
+		return nil
+	}); !errors.Is(err, ErrSidecarStartOverStore) {
+		t.Errorf("committing a replacement returned %v", err)
+	}
+	pending := instance.PendingStartOverNetworks()
+	if len(pending) != 1 || pending[0].NetworkId != networkId || pending[0].OldSidecarId != retained.OldSidecarId || len(instance.Networks()) != 0 {
+		t.Fatal("the forwarding host changed the pending replacement")
 	}
 }
 
@@ -53,6 +80,22 @@ func TestForwardingLegRefusesRecordAndPeerStreamStores(t *testing.T) {
 	}
 	if err := (&SidecarRecord{}).PrepareDirectWrites(t.Context()); !errors.Is(err, ErrRecordStreamsUnavailable) {
 		t.Errorf("preparing direct writes returned %v", err)
+	}
+	runId := Id{1}
+	args := &RecordExportArgs{RunId: &runId, Bodies: true, Format: RecordExportFormatPi, Confirmed: true}
+	if exported, err := (&RecordExport{}).Export(t.Context(), args); exported != nil || !errors.Is(err, ErrRecordExportArgs) {
+		t.Errorf("exporting a Pi session returned %v, %v", exported, err)
+	}
+	body, err := proto.Marshal(&protocol.SessionEntryBody{Item: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &RecordReadEntry{
+		Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindSessionEntry)}},
+		Body:   body,
+	}
+	if fields, err := recordExportSessionLine(nil, nil, entry, &Redactor{}); fields != nil || !errors.Is(err, ErrRecordExportArgs) {
+		t.Errorf("exporting a session body returned %v, %v", fields, err)
 	}
 	if id, err := reserveStoredStreamIds(nil); id != 0 || !errors.Is(err, errSubprotocolClosed) {
 		t.Errorf("reserving a peer stream id returned %d, %v", id, err)

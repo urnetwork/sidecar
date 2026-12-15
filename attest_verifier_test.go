@@ -435,7 +435,9 @@ func TestVerifierSessionAndSshSetupSchemes(t *testing.T) {
 	_, err = verifier.Verify(context.Background(), &AttestEvidence{Provider: "testtee", Cpu: ComputePolicyCpuTdx, Quote: world.quote(4), InstanceId: "vm-1"}, AttestSchemeEnclaveSession, &other)
 	requireAttestChecks(t, err, AttestTeeCheckBinding)
 
-	// the provider image's report under setup over SSH, before any B: its profile replays nothing
+	// the provider image's report under setup over SSH, before any B: its profile gives RTMR3 as the image leaves it and
+	// replays nothing
+	world.profile.Rtmr3 = hex.EncodeToString(world.body.rtmrs[3][:])
 	world.profile.Replayed = nil
 	installed := [][]byte{[]byte("the device's one-use ssh key, in its wire form")}
 	enclaveId := []byte("sixteen byte id!")

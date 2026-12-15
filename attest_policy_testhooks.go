@@ -1,13 +1,18 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http
 
 // The sidecar_testhooks seam for sidecartest's compute fakes (CTEST-M11-02's FakeComputePolicy, DESIGN-COMPUTE §18): a
-// verifier that pins test release keys in place of RELEASE-KEY.pub's, and a store whose release's copy a test gives.
-// Only the sidecar_testhooks build has it (§22.4), and make check fails a release leg built with that tag, so no
-// shipped build trusts a test key.
+// verifier that pins test release keys in place of RELEASE-KEY.pub's, and a store whose release's copy a test gives;
+// and, for a test that opens a whole Sidecar it cannot reach inside, as an SDK test opens the app's core (QD-1821),
+// settings that make the Sidecar's own policy store do both. Only the sidecar_testhooks build has it (§22.4), and make
+// check fails a release leg built with that tag, so no shipped build trusts a test key.
 
 package sidecar
 
 import (
+	"bytes"
+	"slices"
+	"sync"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -26,4 +31,35 @@ func (self *ComputePolicyStoreArgs) SetReleaseCopyForTest(document []byte, signa
 	self.releaseDocument = document
 	self.releaseSignature = signature
 	self.releaseGiven = true
+}
+
+// A release a test stands in for this build's: the keys its signatures are verified under, and its copy.
+type computeAttestTestRelease struct {
+	releaseKeys []ssh.PublicKey
+	staging     bool
+	document    []byte
+	signature   []byte
+}
+
+// The releases tests stand in, by the settings a Sidecar is built with (SetTestReleaseForTest).
+var computeAttestTestReleases sync.Map
+
+// Makes a Sidecar built with these settings trust releaseKeys alone for its compute policy store, as a production build's
+// namespace or, with staging, a staging build's, and read document and signature as the release's copy in place of the
+// embedded one (QD-1821): what an SDK test needs to read a signed catalogue through the app's own core.
+func (self *AttestSettings) SetTestReleaseForTest(releaseKeys []ssh.PublicKey, staging bool, document []byte, signature []byte) {
+	computeAttestTestReleases.Store(self, &computeAttestTestRelease{releaseKeys: slices.Clone(releaseKeys), staging: staging,
+		document: bytes.Clone(document), signature: bytes.Clone(signature)})
+}
+
+// Stands the test release settings carry in for this build's in args, a Sidecar's policy store's; nothing where they
+// carry none.
+func computeAttestTestStoreArgs(settings *AttestSettings, args *ComputePolicyStoreArgs) {
+	value, ok := computeAttestTestReleases.Load(settings)
+	if !ok {
+		return
+	}
+	release := value.(*computeAttestTestRelease)
+	args.Verifier = NewComputePolicyVerifierForTest(settings, release.releaseKeys, release.staging)
+	args.SetReleaseCopyForTest(release.document, release.signature)
 }

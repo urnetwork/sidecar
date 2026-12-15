@@ -336,6 +336,178 @@ func (ListenersOwnView) EnumDescriptor() ([]byte, []int) {
 	return file_protocol_listeners_proto_rawDescGZIP(), []int{4}
 }
 
+// An asker's badge's kind (§26.7's table): the words a host gives an entry for an asker outside its store, the asker's
+// own conditions, offline and not from here, being the asker's to add.
+type ListenersAskerBadgeKind int32
+
+const (
+	ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED ListenersAskerBadgeKind = 0
+	ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_REACHABLE   ListenersAskerBadgeKind = 1
+	ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_BLOCKED     ListenersAskerBadgeKind = 2
+	ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_SHARED_PORT ListenersAskerBadgeKind = 3
+	ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS  ListenersAskerBadgeKind = 4 // the host holds no overlay address yet
+)
+
+// Enum value maps for ListenersAskerBadgeKind.
+var (
+	ListenersAskerBadgeKind_name = map[int32]string{
+		0: "LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED",
+		1: "LISTENERS_ASKER_BADGE_KIND_REACHABLE",
+		2: "LISTENERS_ASKER_BADGE_KIND_BLOCKED",
+		3: "LISTENERS_ASKER_BADGE_KIND_SHARED_PORT",
+		4: "LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS",
+	}
+	ListenersAskerBadgeKind_value = map[string]int32{
+		"LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED": 0,
+		"LISTENERS_ASKER_BADGE_KIND_REACHABLE":   1,
+		"LISTENERS_ASKER_BADGE_KIND_BLOCKED":     2,
+		"LISTENERS_ASKER_BADGE_KIND_SHARED_PORT": 3,
+		"LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS":  4,
+	}
+)
+
+func (x ListenersAskerBadgeKind) Enum() *ListenersAskerBadgeKind {
+	p := new(ListenersAskerBadgeKind)
+	*p = x
+	return p
+}
+
+func (x ListenersAskerBadgeKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ListenersAskerBadgeKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_listeners_proto_enumTypes[5].Descriptor()
+}
+
+func (ListenersAskerBadgeKind) Type() protoreflect.EnumType {
+	return &file_protocol_listeners_proto_enumTypes[5]
+}
+
+func (x ListenersAskerBadgeKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ListenersAskerBadgeKind.Descriptor instead.
+func (ListenersAskerBadgeKind) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_listeners_proto_rawDescGZIP(), []int{5}
+}
+
+// What admits a reachable entry, as an asker's badge names it (§26.7's reachable row).
+type ListenersAskerAdmits int32
+
+const (
+	ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_UNSPECIFIED    ListenersAskerAdmits = 0
+	ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_NO_POLICY      ListenersAskerAdmits = 1 // DESIGN's allow-all, in a network with no document
+	ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_LISTENERS_RULE ListenersAskerAdmits = 2 // the listeners rule
+	ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_RULE           ListenersAskerAdmits = 3 // a rule of the host's document naming it and the port, or a requested grant
+	ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_AUDIENCE       ListenersAskerAdmits = 4 // a tls entry's audience
+	ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_SOCKET_RULE    ListenersAskerAdmits = 5 // dial on a sock entry's socket name
+)
+
+// Enum value maps for ListenersAskerAdmits.
+var (
+	ListenersAskerAdmits_name = map[int32]string{
+		0: "LISTENERS_ASKER_ADMITS_UNSPECIFIED",
+		1: "LISTENERS_ASKER_ADMITS_NO_POLICY",
+		2: "LISTENERS_ASKER_ADMITS_LISTENERS_RULE",
+		3: "LISTENERS_ASKER_ADMITS_RULE",
+		4: "LISTENERS_ASKER_ADMITS_AUDIENCE",
+		5: "LISTENERS_ASKER_ADMITS_SOCKET_RULE",
+	}
+	ListenersAskerAdmits_value = map[string]int32{
+		"LISTENERS_ASKER_ADMITS_UNSPECIFIED":    0,
+		"LISTENERS_ASKER_ADMITS_NO_POLICY":      1,
+		"LISTENERS_ASKER_ADMITS_LISTENERS_RULE": 2,
+		"LISTENERS_ASKER_ADMITS_RULE":           3,
+		"LISTENERS_ASKER_ADMITS_AUDIENCE":       4,
+		"LISTENERS_ASKER_ADMITS_SOCKET_RULE":    5,
+	}
+)
+
+func (x ListenersAskerAdmits) Enum() *ListenersAskerAdmits {
+	p := new(ListenersAskerAdmits)
+	*p = x
+	return p
+}
+
+func (x ListenersAskerAdmits) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ListenersAskerAdmits) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_listeners_proto_enumTypes[6].Descriptor()
+}
+
+func (ListenersAskerAdmits) Type() protoreflect.EnumType {
+	return &file_protocol_listeners_proto_enumTypes[6]
+}
+
+func (x ListenersAskerAdmits) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ListenersAskerAdmits.Descriptor instead.
+func (ListenersAskerAdmits) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_listeners_proto_rawDescGZIP(), []int{6}
+}
+
+// What would open a blocked entry, as an asker's badge names it (§26.7's blocked row).
+type ListenersAskerFix int32
+
+const (
+	ListenersAskerFix_LISTENERS_ASKER_FIX_UNSPECIFIED       ListenersAskerFix = 0
+	ListenersAskerFix_LISTENERS_ASKER_FIX_NO_LISTENERS_RULE ListenersAskerFix = 1 // the host's document holds no listeners rule
+	ListenersAskerFix_LISTENERS_ASKER_FIX_NARROWED          ListenersAskerFix = 2 // an admin's narrowing leaves the asker or the entry out
+	ListenersAskerFix_LISTENERS_ASKER_FIX_NETWORK_ACK       ListenersAskerFix = 3 // the implicit rule waits for the network's acknowledgment of listeners:publish
+	ListenersAskerFix_LISTENERS_ASKER_FIX_UNEVALUATED       ListenersAskerFix = 4 // nothing on the host evaluates it
+)
+
+// Enum value maps for ListenersAskerFix.
+var (
+	ListenersAskerFix_name = map[int32]string{
+		0: "LISTENERS_ASKER_FIX_UNSPECIFIED",
+		1: "LISTENERS_ASKER_FIX_NO_LISTENERS_RULE",
+		2: "LISTENERS_ASKER_FIX_NARROWED",
+		3: "LISTENERS_ASKER_FIX_NETWORK_ACK",
+		4: "LISTENERS_ASKER_FIX_UNEVALUATED",
+	}
+	ListenersAskerFix_value = map[string]int32{
+		"LISTENERS_ASKER_FIX_UNSPECIFIED":       0,
+		"LISTENERS_ASKER_FIX_NO_LISTENERS_RULE": 1,
+		"LISTENERS_ASKER_FIX_NARROWED":          2,
+		"LISTENERS_ASKER_FIX_NETWORK_ACK":       3,
+		"LISTENERS_ASKER_FIX_UNEVALUATED":       4,
+	}
+)
+
+func (x ListenersAskerFix) Enum() *ListenersAskerFix {
+	p := new(ListenersAskerFix)
+	*p = x
+	return p
+}
+
+func (x ListenersAskerFix) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ListenersAskerFix) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_listeners_proto_enumTypes[7].Descriptor()
+}
+
+func (ListenersAskerFix) Type() protoreflect.EnumType {
+	return &file_protocol_listeners_proto_enumTypes[7]
+}
+
+func (x ListenersAskerFix) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ListenersAskerFix.Descriptor instead.
+func (ListenersAskerFix) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_listeners_proto_rawDescGZIP(), []int{7}
+}
+
 // One entry, numbered in §26.6's example's key order, then v4_uncertain (§26.5's Windows mark), then what the plan
 // adds for the kinds the example does not show and for the own view.
 type ListenersEntry struct {
@@ -582,7 +754,9 @@ func (x *ListenersFile) GetEntries() []*ListenersEntry {
 	return nil
 }
 
-// LISTENERS (0x1901, §26.8): the live ask, from any admitted sidecar of the host's network on the control class.
+// LISTENERS (0x1901, §26.8): the live ask, from any admitted sidecar of the host's network on the control class, and on
+// Community from a client of the network its store does not admit, over D-PROTO-25's restricted session (DESIGN §8's
+// D-ACL-28).
 type ListenersRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	DeviceScope []byte                 `protobuf:"bytes,1,opt,name=device_scope,json=deviceScope,proto3" json:"device_scope,omitempty"` // the device whose list is asked, the host's sidecar id, 16 B: an ask that
@@ -641,8 +815,10 @@ type ListenersResult struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	File           []byte                 `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`                                             // its list as it would publish it: the JSON file's bytes
 	OwnViewEntries []*ListenersEntry      `protobuf:"bytes,2,rep,name=own_view_entries,json=ownViewEntries,proto3" json:"own_view_entries,omitempty"` // its own-view and hidden entries, own_view set on each, only where
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	//   include_own_view asked and the asker may see them
+	AskerView     *ListenersAskerView `protobuf:"bytes,3,opt,name=asker_view,json=askerView,proto3" json:"asker_view,omitempty"` // only to an asker outside the host's own store, a paired one included,
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListenersResult) Reset() {
@@ -689,6 +865,155 @@ func (x *ListenersResult) GetOwnViewEntries() []*ListenersEntry {
 	return nil
 }
 
+func (x *ListenersResult) GetAskerView() *ListenersAskerView {
+	if x != nil {
+		return x.AskerView
+	}
+	return nil
+}
+
+// One file entry's badge for the asker, as the host's own hook would decide the asker's flow to it (§26.7's badge).
+type ListenersAskerBadge struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Kind          ListenersAskerBadgeKind `protobuf:"varint,1,opt,name=kind,proto3,enum=urnetwork.sidecar.ListenersAskerBadgeKind" json:"kind,omitempty"`
+	Admits        ListenersAskerAdmits    `protobuf:"varint,2,opt,name=admits,proto3,enum=urnetwork.sidecar.ListenersAskerAdmits" json:"admits,omitempty"` // reachable: what admits it
+	GrantId       []byte                  `protobuf:"bytes,3,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`                             // reachable by a requested grant: its id
+	Fix           ListenersAskerFix       `protobuf:"varint,4,opt,name=fix,proto3,enum=urnetwork.sidecar.ListenersAskerFix" json:"fix,omitempty"`          // blocked: what would open it
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListenersAskerBadge) Reset() {
+	*x = ListenersAskerBadge{}
+	mi := &file_protocol_listeners_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListenersAskerBadge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListenersAskerBadge) ProtoMessage() {}
+
+func (x *ListenersAskerBadge) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_listeners_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListenersAskerBadge.ProtoReflect.Descriptor instead.
+func (*ListenersAskerBadge) Descriptor() ([]byte, []int) {
+	return file_protocol_listeners_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ListenersAskerBadge) GetKind() ListenersAskerBadgeKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ListenersAskerBadgeKind_LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED
+}
+
+func (x *ListenersAskerBadge) GetAdmits() ListenersAskerAdmits {
+	if x != nil {
+		return x.Admits
+	}
+	return ListenersAskerAdmits_LISTENERS_ASKER_ADMITS_UNSPECIFIED
+}
+
+func (x *ListenersAskerBadge) GetGrantId() []byte {
+	if x != nil {
+		return x.GrantId
+	}
+	return nil
+}
+
+func (x *ListenersAskerBadge) GetFix() ListenersAskerFix {
+	if x != nil {
+		return x.Fix
+	}
+	return ListenersAskerFix_LISTENERS_ASKER_FIX_UNSPECIFIED
+}
+
+// The host's word to an asker outside its own store (§26.8's Community island row, D-LSTN-14): what the asker's config
+// cannot say of the host, in the order §26.8 names it, numbered in the order written (storage-plan-wire-numbers,
+// QD-1580).
+type ListenersAskerView struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	OverlayAddress string                 `protobuf:"bytes,1,opt,name=overlay_address,json=overlayAddress,proto3" json:"overlay_address,omitempty"` // the host's overlay address as its store's config gives it, dotted IPv4, on
+	//   an island derived from its id within the network's block (DESIGN
+	//   §17.4); empty where it holds none
+	DerivationI   uint32                 `protobuf:"varint,2,opt,name=derivation_i,json=derivationI,proto3" json:"derivation_i,omitempty"` // which of the host's derivations, 0 to 7, that address is
+	PrivateName   string                 `protobuf:"bytes,3,opt,name=private_name,json=privateName,proto3" json:"private_name,omitempty"`  // <client>.<net>.<root> as its store's config names it; empty where none
+	Badges        []*ListenersAskerBadge `protobuf:"bytes,4,rep,name=badges,proto3" json:"badges,omitempty"`                               // one a file entry, in the file's order
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListenersAskerView) Reset() {
+	*x = ListenersAskerView{}
+	mi := &file_protocol_listeners_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListenersAskerView) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListenersAskerView) ProtoMessage() {}
+
+func (x *ListenersAskerView) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_listeners_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListenersAskerView.ProtoReflect.Descriptor instead.
+func (*ListenersAskerView) Descriptor() ([]byte, []int) {
+	return file_protocol_listeners_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ListenersAskerView) GetOverlayAddress() string {
+	if x != nil {
+		return x.OverlayAddress
+	}
+	return ""
+}
+
+func (x *ListenersAskerView) GetDerivationI() uint32 {
+	if x != nil {
+		return x.DerivationI
+	}
+	return 0
+}
+
+func (x *ListenersAskerView) GetPrivateName() string {
+	if x != nil {
+		return x.PrivateName
+	}
+	return ""
+}
+
+func (x *ListenersAskerView) GetBadges() []*ListenersAskerBadge {
+	if x != nil {
+		return x.Badges
+	}
+	return nil
+}
+
 var File_protocol_listeners_proto protoreflect.FileDescriptor
 
 const file_protocol_listeners_proto_rawDesc = "" +
@@ -720,10 +1045,22 @@ const file_protocol_listeners_proto_rawDesc = "" +
 	"\aentries\x18\x06 \x03(\v2!.urnetwork.sidecar.ListenersEntryR\aentries\"_\n" +
 	"\x10ListenersRequest\x12!\n" +
 	"\fdevice_scope\x18\x01 \x01(\fR\vdeviceScope\x12(\n" +
-	"\x10include_own_view\x18\x02 \x01(\bR\x0eincludeOwnView\"r\n" +
+	"\x10include_own_view\x18\x02 \x01(\bR\x0eincludeOwnView\"\xb8\x01\n" +
 	"\x0fListenersResult\x12\x12\n" +
 	"\x04file\x18\x01 \x01(\fR\x04file\x12K\n" +
-	"\x10own_view_entries\x18\x02 \x03(\v2!.urnetwork.sidecar.ListenersEntryR\x0eownViewEntries*\xf6\x01\n" +
+	"\x10own_view_entries\x18\x02 \x03(\v2!.urnetwork.sidecar.ListenersEntryR\x0eownViewEntries\x12D\n" +
+	"\n" +
+	"asker_view\x18\x03 \x01(\v2%.urnetwork.sidecar.ListenersAskerViewR\taskerView\"\xe9\x01\n" +
+	"\x13ListenersAskerBadge\x12>\n" +
+	"\x04kind\x18\x01 \x01(\x0e2*.urnetwork.sidecar.ListenersAskerBadgeKindR\x04kind\x12?\n" +
+	"\x06admits\x18\x02 \x01(\x0e2'.urnetwork.sidecar.ListenersAskerAdmitsR\x06admits\x12\x19\n" +
+	"\bgrant_id\x18\x03 \x01(\fR\agrantId\x126\n" +
+	"\x03fix\x18\x04 \x01(\x0e2$.urnetwork.sidecar.ListenersAskerFixR\x03fix\"\xc3\x01\n" +
+	"\x12ListenersAskerView\x12'\n" +
+	"\x0foverlay_address\x18\x01 \x01(\tR\x0eoverlayAddress\x12!\n" +
+	"\fderivation_i\x18\x02 \x01(\rR\vderivationI\x12!\n" +
+	"\fprivate_name\x18\x03 \x01(\tR\vprivateName\x12>\n" +
+	"\x06badges\x18\x04 \x03(\v2&.urnetwork.sidecar.ListenersAskerBadgeR\x06badges*\xf6\x01\n" +
 	"\x12ListenersEntryKind\x12$\n" +
 	" LISTENERS_ENTRY_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bLISTENERS_ENTRY_KIND_SOCKET\x10\x01\x12\x1c\n" +
@@ -759,7 +1096,26 @@ const file_protocol_listeners_proto_rawDesc = "" +
 	"\x1cLISTENERS_OWN_VIEW_IPV6_ONLY\x10\x03\x12\x1d\n" +
 	"\x19LISTENERS_OWN_VIEW_DAEMON\x10\x04\x12\x1d\n" +
 	"\x19LISTENERS_OWN_VIEW_HIDDEN\x10\x05\x12 \n" +
-	"\x1cLISTENERS_OWN_VIEW_CONTAINER\x10\x06B'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
+	"\x1cLISTENERS_OWN_VIEW_CONTAINER\x10\x06*\xee\x01\n" +
+	"\x17ListenersAskerBadgeKind\x12*\n" +
+	"&LISTENERS_ASKER_BADGE_KIND_UNSPECIFIED\x10\x00\x12(\n" +
+	"$LISTENERS_ASKER_BADGE_KIND_REACHABLE\x10\x01\x12&\n" +
+	"\"LISTENERS_ASKER_BADGE_KIND_BLOCKED\x10\x02\x12*\n" +
+	"&LISTENERS_ASKER_BADGE_KIND_SHARED_PORT\x10\x03\x12)\n" +
+	"%LISTENERS_ASKER_BADGE_KIND_NO_ADDRESS\x10\x04*\xfd\x01\n" +
+	"\x14ListenersAskerAdmits\x12&\n" +
+	"\"LISTENERS_ASKER_ADMITS_UNSPECIFIED\x10\x00\x12$\n" +
+	" LISTENERS_ASKER_ADMITS_NO_POLICY\x10\x01\x12)\n" +
+	"%LISTENERS_ASKER_ADMITS_LISTENERS_RULE\x10\x02\x12\x1f\n" +
+	"\x1bLISTENERS_ASKER_ADMITS_RULE\x10\x03\x12#\n" +
+	"\x1fLISTENERS_ASKER_ADMITS_AUDIENCE\x10\x04\x12&\n" +
+	"\"LISTENERS_ASKER_ADMITS_SOCKET_RULE\x10\x05*\xcf\x01\n" +
+	"\x11ListenersAskerFix\x12#\n" +
+	"\x1fLISTENERS_ASKER_FIX_UNSPECIFIED\x10\x00\x12)\n" +
+	"%LISTENERS_ASKER_FIX_NO_LISTENERS_RULE\x10\x01\x12 \n" +
+	"\x1cLISTENERS_ASKER_FIX_NARROWED\x10\x02\x12#\n" +
+	"\x1fLISTENERS_ASKER_FIX_NETWORK_ACK\x10\x03\x12#\n" +
+	"\x1fLISTENERS_ASKER_FIX_UNEVALUATED\x10\x04B'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
 
 var (
 	file_protocol_listeners_proto_rawDescOnce sync.Once
@@ -773,34 +1129,44 @@ func file_protocol_listeners_proto_rawDescGZIP() []byte {
 	return file_protocol_listeners_proto_rawDescData
 }
 
-var file_protocol_listeners_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_protocol_listeners_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_protocol_listeners_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_protocol_listeners_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_protocol_listeners_proto_goTypes = []any{
 	(ListenersEntryKind)(0),         // 0: urnetwork.sidecar.ListenersEntryKind
 	(ListenersProtocol)(0),          // 1: urnetwork.sidecar.ListenersProtocol
 	(ListenersDescriptionSource)(0), // 2: urnetwork.sidecar.ListenersDescriptionSource
 	(ListenersWithheld)(0),          // 3: urnetwork.sidecar.ListenersWithheld
 	(ListenersOwnView)(0),           // 4: urnetwork.sidecar.ListenersOwnView
-	(*ListenersEntry)(nil),          // 5: urnetwork.sidecar.ListenersEntry
-	(*ListenersFile)(nil),           // 6: urnetwork.sidecar.ListenersFile
-	(*ListenersRequest)(nil),        // 7: urnetwork.sidecar.ListenersRequest
-	(*ListenersResult)(nil),         // 8: urnetwork.sidecar.ListenersResult
-	(AclAudience)(0),                // 9: urnetwork.sidecar.AclAudience
+	(ListenersAskerBadgeKind)(0),    // 5: urnetwork.sidecar.ListenersAskerBadgeKind
+	(ListenersAskerAdmits)(0),       // 6: urnetwork.sidecar.ListenersAskerAdmits
+	(ListenersAskerFix)(0),          // 7: urnetwork.sidecar.ListenersAskerFix
+	(*ListenersEntry)(nil),          // 8: urnetwork.sidecar.ListenersEntry
+	(*ListenersFile)(nil),           // 9: urnetwork.sidecar.ListenersFile
+	(*ListenersRequest)(nil),        // 10: urnetwork.sidecar.ListenersRequest
+	(*ListenersResult)(nil),         // 11: urnetwork.sidecar.ListenersResult
+	(*ListenersAskerBadge)(nil),     // 12: urnetwork.sidecar.ListenersAskerBadge
+	(*ListenersAskerView)(nil),      // 13: urnetwork.sidecar.ListenersAskerView
+	(AclAudience)(0),                // 14: urnetwork.sidecar.AclAudience
 }
 var file_protocol_listeners_proto_depIdxs = []int32{
-	0, // 0: urnetwork.sidecar.ListenersEntry.kind:type_name -> urnetwork.sidecar.ListenersEntryKind
-	1, // 1: urnetwork.sidecar.ListenersEntry.proto:type_name -> urnetwork.sidecar.ListenersProtocol
-	2, // 2: urnetwork.sidecar.ListenersEntry.desc_by:type_name -> urnetwork.sidecar.ListenersDescriptionSource
-	9, // 3: urnetwork.sidecar.ListenersEntry.audience:type_name -> urnetwork.sidecar.AclAudience
-	4, // 4: urnetwork.sidecar.ListenersEntry.own_view:type_name -> urnetwork.sidecar.ListenersOwnView
-	3, // 5: urnetwork.sidecar.ListenersFile.withheld:type_name -> urnetwork.sidecar.ListenersWithheld
-	5, // 6: urnetwork.sidecar.ListenersFile.entries:type_name -> urnetwork.sidecar.ListenersEntry
-	5, // 7: urnetwork.sidecar.ListenersResult.own_view_entries:type_name -> urnetwork.sidecar.ListenersEntry
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	0,  // 0: urnetwork.sidecar.ListenersEntry.kind:type_name -> urnetwork.sidecar.ListenersEntryKind
+	1,  // 1: urnetwork.sidecar.ListenersEntry.proto:type_name -> urnetwork.sidecar.ListenersProtocol
+	2,  // 2: urnetwork.sidecar.ListenersEntry.desc_by:type_name -> urnetwork.sidecar.ListenersDescriptionSource
+	14, // 3: urnetwork.sidecar.ListenersEntry.audience:type_name -> urnetwork.sidecar.AclAudience
+	4,  // 4: urnetwork.sidecar.ListenersEntry.own_view:type_name -> urnetwork.sidecar.ListenersOwnView
+	3,  // 5: urnetwork.sidecar.ListenersFile.withheld:type_name -> urnetwork.sidecar.ListenersWithheld
+	8,  // 6: urnetwork.sidecar.ListenersFile.entries:type_name -> urnetwork.sidecar.ListenersEntry
+	8,  // 7: urnetwork.sidecar.ListenersResult.own_view_entries:type_name -> urnetwork.sidecar.ListenersEntry
+	13, // 8: urnetwork.sidecar.ListenersResult.asker_view:type_name -> urnetwork.sidecar.ListenersAskerView
+	5,  // 9: urnetwork.sidecar.ListenersAskerBadge.kind:type_name -> urnetwork.sidecar.ListenersAskerBadgeKind
+	6,  // 10: urnetwork.sidecar.ListenersAskerBadge.admits:type_name -> urnetwork.sidecar.ListenersAskerAdmits
+	7,  // 11: urnetwork.sidecar.ListenersAskerBadge.fix:type_name -> urnetwork.sidecar.ListenersAskerFix
+	12, // 12: urnetwork.sidecar.ListenersAskerView.badges:type_name -> urnetwork.sidecar.ListenersAskerBadge
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_protocol_listeners_proto_init() }
@@ -814,8 +1180,8 @@ func file_protocol_listeners_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_listeners_proto_rawDesc), len(file_protocol_listeners_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   4,
+			NumEnums:      8,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

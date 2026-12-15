@@ -30,7 +30,7 @@ const (
 
 	// The longest a call runs, before the 60 s sequence exit (§6.6).
 	MaxCallTimeout = 55 * time.Second
-	// The longest body any peer reassembles, past which a body uses HTTPS (§6.5, §6.6).
+	// The general reassembly ceiling (§6.5, §6.6). A HeadCheckProof has its own limit to fit the entry framing.
 	MaxReassemblyBodyByteCount = 1024 * 1024
 )
 

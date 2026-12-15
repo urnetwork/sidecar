@@ -85,6 +85,10 @@ const (
 	// decided by a repo's prefix rules (DESIGN-DETAILS 16.2.7): a write they allow or leave outside, or
 	// EVS_PREFIX_RULE's refusal, which AclPrefixWriteDecision details
 	AclReasonPrefixRule
+	// allowed by a server gate on membership alone: the network keeps its log in a local store, Community's (D-ACL-26,
+	// owner decision 816), so the gate reads no rows of it and the network's own devices and its store's holder
+	// enforce its signed policy (§8.10's Community paragraph); every check that is no policy has run before it
+	AclReasonLocalStore
 )
 
 // A short name for logs and refusals.
@@ -136,6 +140,8 @@ func (self AclReason) String() string {
 		return "no_state"
 	case AclReasonPrefixRule:
 		return "prefix_rule"
+	case AclReasonLocalStore:
+		return "local_store"
 	}
 	return "unknown"
 }

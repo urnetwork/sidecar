@@ -70,8 +70,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
-	self.workActivityChanged()
-	if err := self.takeWorkSlot(ctx); err != nil {
+	if err := self.takeWorkSlotObserved(ctx); err != nil {
 		self.settle(nil, self.slotEnd(ctx, err))
 		return
 	}
@@ -119,8 +118,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 	}
 	go func() {
 		defer self.endRun()
-		self.workActivityChanged()
-		if err := self.takeWorkSlot(runCtx); err != nil {
+		if err := self.takeWorkSlotObserved(runCtx); err != nil {
 			self.settle(nil, self.slotEnd(runCtx, err))
 			return
 		}
@@ -158,6 +156,22 @@ func (self *harnessAgent) settle(newMessages []*HarnessPiMessage, end *harnessRu
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
+	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopAborted {
+		return
+	}
+	queuesEmpty := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return !self.closed && len(self.steering) == 0 && len(self.followUps) == 0
+	}()
+	if !queuesEmpty {
+		return
+	}
+	self.hooks(func(hook HarnessTurnHook) {
+		if settledHook, ok := hook.(harnessRunSettledHook); ok {
+			settledHook.runSettled(self)
+		}
+	})
 }
 
 // Delivers queued text as user messages before the next request, text from an origin that is not trusted fenced (its
@@ -509,6 +523,18 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if err != nil {
 		return nil, &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}, nil
 	}
+	// the context takes the mode of the selection the call is admitted under (harness_mode_dispatch.go)
+	if err := self.alignSelection(ctx, resolution); err != nil {
+		refused := &InferError{}
+		if errors.As(err, &refused) {
+			return nil, refused, nil
+		}
+		return nil, nil, err
+	}
+	// the tools tools_load declared and accepted, rechecked and declared for this turn (harness_tools_load_run.go)
+	if err := self.admitToolsLoad(ctx, resolution); err != nil {
+		return nil, nil, err
+	}
 	systemNodeId, leafNodeId := func() (string, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -538,10 +564,15 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if !nativeJournal {
 		// Injected journals can return a request independently of the render parameters.
 		request.Model = model
-		request.RunId = &runId
-		request.AgentId = &agentId
 		request.Budget = budget
 	}
+	if err := self.checkLoadedToolsRendered(request); err != nil {
+		return nil, nil, err
+	}
+	if refused := self.checkRenderedToolBudget(resolution, request); refused != nil {
+		return nil, refused, nil
+	}
+	self.run.bindInferRequest(request)
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 
@@ -550,12 +581,20 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 // fatal error where the journal or the renderer failed, which no retry cures: nothing that would carry an unjournaled
 // context is sent, and the run ends.
 func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *InferError, error) {
-	if err := self.applyPendingModel(ctx); err != nil {
-		refused := &InferError{}
-		if errors.As(err, &refused) {
-			return nil, refused, nil
+	return self.call(ctx, true)
+}
+
+// callOnce, taking a pending model change first only where applyPending: a retry of a call whose selection changed
+// before admission stays on its model, and a later change waits for the next call.
+func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*HarnessPiMessage, *InferError, error) {
+	if applyPending {
+		if err := self.applyPendingModel(ctx); err != nil {
+			refused := &InferError{}
+			if errors.As(err, &refused) {
+				return nil, refused, nil
+			}
+			return nil, nil, err
 		}
-		return nil, nil, err
 	}
 	prepared, refused, fatal := self.prepareTurnCall(ctx)
 	if refused != nil || fatal != nil {
@@ -574,7 +613,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	var failure *InferError
-	err := self.inferWithObservedWork(ctx, request, "working on a turn", func(event *InferEvent) {
+	err := self.inferWithObservedWork(ctx, request, resolution, "working on a turn", func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventEnd:
 			if receipt != nil {
@@ -614,9 +653,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		// the failed call's partial output is kept beside the leaf, off the context's path
 		self.journalAside(partial)
 		if stream.started {
-			end := NewHarnessMessageEndEvent(partial)
-			end.turnReceipt = receipt
-			self.emit(end)
+			self.emitCallEnd(partial, resolution.Entry.Kind, receipt)
 		} else if receipt != nil && stream.actualUsage != nil {
 			receipt.journal.recorder.abandonTurnReceipt(receipt)
 		}
@@ -644,10 +681,17 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 		receipt.output = nil
 		receipt.context.OutputNodeIds = nil
 	}
-	end := NewHarnessMessageEndEvent(message)
-	end.turnReceipt = receipt
-	self.emit(end)
+	self.emitCallEnd(message, resolution.Entry.Kind, receipt)
 	return message, nil, nil
+}
+
+// Gives the recorder the local route the completed call was admitted to.
+func (self *harnessAgent) emitCallEnd(message *HarnessPiMessage, kind InferCatalogKind, receipt *harnessTurnReceipt) {
+	event := NewHarnessMessageEndEvent(message)
+	event.turnReceipt = receipt
+	if _, err := self.harness.publishEvent(self.id, event, nil, kind == InferCatalogKindLocal); err != nil {
+		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
+	}
 }
 
 // Journals a failed call's partial message beside the leaf, leaving the leaf where it was.

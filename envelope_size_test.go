@@ -166,17 +166,23 @@ func TestHeadCheckAtItsCapsTakesTwoEnvelopes(t *testing.T) {
 	}
 }
 
-// §6.5: a proof of 64 KiB of entries takes 17 envelopes, its encoding's own bytes included.
-func TestHeadCheckProofAtItsCapTakesSeventeenEnvelopes(t *testing.T) {
+// §6.5: the proof cap counts the entries. Their protobuf framing also fits the proof's envelopes.
+func TestHeadCheckProofUsesTheEntryCapPlusFraming(t *testing.T) {
+	settings := DefaultSidecarProtocolSettings()
 	proof := &protocol.HeadCheckProof{}
-	for range 64 {
+	for range settings.HeadCheckMaxProofByteCount / 1024 {
 		proof.Entries = append(proof.Entries, testSizeBytes(1024))
 	}
-	envelopes, err := chunkBody(testSizeCallHeader(protocol.MessageType_HEAD_CHECK_PROOF), testSizeBody(t, proof))
+	body := testSizeBody(t, proof)
+	header := testSizeCallHeader(protocol.MessageType_HEAD_CHECK_PROOF)
+	if _, err := chunkBody(header, body); err != errEnvelopeTooLarge {
+		t.Fatalf("the ordinary chunk limit accepted the proof body: %v", err)
+	}
+	envelopes, err := chunkBodyWithin(header, body, settings.headCheckMaxProofBodyByteCount())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(envelopes) != 17 {
+	if len(envelopes) != 262 {
 		t.Errorf("took %d envelopes", len(envelopes))
 	}
 	testSizesOf(t, envelopes)

@@ -141,8 +141,11 @@ var failsOnRows = []failsOnRow{
 	},
 	{
 		row: "layering", item: "a client or cli leg linking a <svc>service, or any shipped leg linking sidecartest",
-		rule:         (*repository).legEngineFindings,
-		plantedTests: []string{"TestLayeringFailsOnAnEngineThroughSidecartest", "TestLayeringFailsOnAnEngineLinkingSidecartest"},
+		rule: (*repository).legEngineFindings,
+		plantedTests: []string{
+			"TestLayeringFailsOnAnEngineThroughSidecartest", "TestLayeringFailsOnAnEngineLinkingSidecartest",
+			"TestLayeringFailsOnACliLegLinkingAStorageEngineThroughAnotherPackage",
+		},
 	},
 	{
 		row: "layering", item: "device beyond connect and protocol/bridge (§4.4, D-SDK-20)",
@@ -463,6 +466,11 @@ var failsOnRows = []failsOnRow{
 			"TestConformanceLedgerFailsOnLatestAsAPin", "TestConformanceLedgerFailsOnARunMissingWhatItMustRecord",
 			"TestConformanceLedgerFailsOnAComputeQuoteTheDesignDropped", "TestConformanceLedgerFailsOnAComputeRowTheDesignDoesNotHold",
 		},
+	},
+	{
+		row: "hygiene", item: "INTEGRATION.md §10.8's map guard: a design case with no §10.5 row or a row whose test is missing from §10.10",
+		checkoutTest: "TestIntegrationMapCoversTheDesign",
+		plantedTests: []string{"TestIntegrationMapFailsOnDesignOrTestDrift"},
 	},
 	{
 		row: "hygiene", item: "test.sh: a failed phase passing or retried, a go test without -count=1, an unknown cadence, a process left behind, a gate run missing a phase (D-TEST-1, R-TEST-9)",
@@ -820,7 +828,7 @@ func TestEachSwitchGovernsItsRow(t *testing.T) {
 		{
 			item: "from M10, a leg selecting a golang.org/x/text other than normalizer 1's",
 			plant: func(fixture *fixture) {
-				fixture.writeSibling("sdk/js/go.mod", "module @sdk@/js\n\ngo 1.27.4\n\nrequire golang.org/x/text v0.41.0\n")
+				fixture.writeSibling("sdk/js/go.mod", "module @sdk@/js\n\ngo 1.27.5\n\nrequire golang.org/x/text v0.41.0\n")
 			},
 			legs: []string{"root linux/amd64"},
 		},

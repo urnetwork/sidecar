@@ -1,6 +1,7 @@
 package sidecar
 
-// CORE-M2-05's recovery code: the embedded list is BIP-39's, the 12-word codec meets BIP-39's own vectors, and
+// CORE-M2-05's recovery code: the embedded list is BIP-39's, the 12-word codec meets BIP-39's own vectors, a code's
+// two public keys derive as keys_recovery.go writes, the signing key a double key (§6.9; owner decision 821), and
 // testdata/recovery/ pins a code to both public keys and a genesis_sig, byte-equal on every leg (QD-010).
 //
 //	SIDECAR_REGENERATE_RECOVERY_VECTORS=1 go test -run '^TestRecoveryVectors$' .
@@ -10,6 +11,8 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/hkdf"
+	"crypto/hpke"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -99,7 +102,7 @@ func TestRecoveryCodeRefusesBadEntry(t *testing.T) {
 type recoveryVector struct {
 	Entropy          string `json:"entropy"`
 	Words            string `json:"words"`
-	Ed25519PublicKey string `json:"ed25519_public_key"`
+	SigningPublicKey string `json:"signing_public_key"`
 	KeySha256        string `json:"key_sha256"`
 	XwingPublicKey   string `json:"xwing_public_key"`
 	NetworkId        string `json:"network_id"`
@@ -127,14 +130,15 @@ func deriveRecoveryVector(t *testing.T, entropy []byte, networkId Id, genesisSha
 	if err != nil {
 		t.Fatal(err)
 	}
-	genesisSig, err := keys.SignGenesis(networkId, genesisSha256)
+	// the vectors' genesis_sig is deterministic, so every leg rebuilds it to the byte
+	genesisSig, err := keys.signGenesis(networkId, genesisSha256, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return recoveryVector{
 		Entropy:          hex.EncodeToString(entropy),
 		Words:            strings.Join(words, " "),
-		Ed25519PublicKey: hex.EncodeToString(keys.Ed25519PublicKey()),
+		SigningPublicKey: hex.EncodeToString(keys.SigningPublicKey()),
 		KeySha256:        hex.EncodeToString(keys.KeySha256()),
 		XwingPublicKey:   hex.EncodeToString(keys.XwingPublicKey()),
 		NetworkId:        hex.EncodeToString(networkId.Bytes()),
@@ -144,7 +148,9 @@ func deriveRecoveryVector(t *testing.T, entropy []byte, networkId Id, genesisSha
 }
 
 // QD-010's derivation, pinned: each code derives exactly the public keys and the genesis_sig the vectors hold, on
-// every leg. Ed25519 signatures are deterministic, so the signature is a vector too.
+// every leg. A genesis_sig's ML-DSA half is hedged in the product, so the vectors sign it deterministically (FIPS
+// 204's deterministic variant) and the signature is a vector too; the product's own hedged genesis_sig verifies
+// under the vector's key as well.
 func TestRecoveryVectors(t *testing.T) {
 	networkId, _ := IdFromBytes(countingBytes(0x01, 16))
 	genesisSha256 := sha256.Sum256([]byte("a synthetic Signed Genesis"))
@@ -185,12 +191,178 @@ func TestRecoveryVectors(t *testing.T) {
 		if derived != vector {
 			t.Errorf("vector %d: derived %+v", index, derived)
 		}
-		publicKey, _ := hex.DecodeString(vector.Ed25519PublicKey)
+		publicKey, _ := hex.DecodeString(vector.SigningPublicKey)
+		keySha256, _ := hex.DecodeString(vector.KeySha256)
 		genesisSig, _ := hex.DecodeString(vector.GenesisSig)
+		keyHash := bridge.SigningKeyHash(publicKey)
+		if len(publicKey) != bridge.SigningPublicKeySize || len(genesisSig) != bridge.SigningSignatureSize ||
+			!bytes.Equal(keySha256, keyHash[:]) {
+			t.Errorf("vector %d: a key of %d bytes, a genesis_sig of %d, and a key hash that is not §6.9's", index, len(publicKey), len(genesisSig))
+		}
 		if err := VerifyRecoveryGenesisSig(publicKey, networkId, genesisSha256[:], genesisSig); err != nil {
 			t.Errorf("vector %d: %v", index, err)
 		}
+		keys, err := deriveRecoveryKeys(entropy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hedged, err := keys.SignGenesis(networkId, genesisSha256[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifyRecoveryGenesisSig(publicKey, networkId, genesisSha256[:], hedged); err != nil {
+			t.Errorf("vector %d, the product's genesis_sig: %v", index, err)
+		}
 	}
+}
+
+// The seeds a code's entropy derives (QD-010), as a reader of keys_recovery.go would compute them: no key keeps them,
+// and tests look for them where they must not be.
+func testRecoverySeed(t *testing.T, entropy []byte, info string) []byte {
+	t.Helper()
+	seed, err := hkdf.Key(sha256.New, entropy, nil, info, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seed
+}
+
+// What a code is and derives that no store may hold (QD-010): E, the words and their start, and each seed E derives,
+// the signing key's two halves' seeds as §6.9 derives them from the sign seed among them, raw and in hex.
+func testRecoverySecretNeedles(t *testing.T, entropy []byte, words []string) map[string][]byte {
+	t.Helper()
+	signSeed := testRecoverySeed(t, entropy, "urnetwork-sidecar-v1/recovery-sign")
+	needles := map[string][]byte{
+		"the words":       []byte(strings.Join(words, " ")),
+		"the first words": []byte(strings.Join(words[:4], " ")),
+	}
+	for name, needle := range map[string][]byte{
+		"the entropy":               entropy,
+		"the sign seed":             signSeed,
+		"the Ed25519 half's seed":   testRecoverySeed(t, signSeed, "urnetwork-sidecar-v1/sig-ed25519"),
+		"the ML-DSA-65 half's seed": testRecoverySeed(t, signSeed, "urnetwork-sidecar-v1/sig-mldsa65"),
+		"the X-Wing seed":           testRecoverySeed(t, entropy, "urnetwork-sidecar-v1/recovery-xwing"),
+	} {
+		needles[name] = needle
+		needles[name+" in hex"] = []byte(hex.EncodeToString(needle))
+	}
+	return needles
+}
+
+// A code's two public keys, each from E alone: the signing key is the double key (§6.9) of
+// HKDF-SHA256(E, "urnetwork-sidecar-v1/recovery-sign"), whose Ed25519 and ML-DSA-65 halves derive from that seed as
+// every double key's do, and the X-Wing key is crypto/hpke's of HKDF-SHA256(E, "urnetwork-sidecar-v1/recovery-xwing").
+// The binding's name is §6.9's key hash of the 1,984-byte key, never a plain SHA-256, and each code has its own keys.
+func TestARecoveryCodesTwoPublicKeys(t *testing.T) {
+	entropy := countingBytes(0x5a, 16)
+	keys, err := deriveRecoveryKeys(entropy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signingKey, err := bridge.NewSigningKey(testRecoverySeed(t, entropy, "urnetwork-sidecar-v1/recovery-sign"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signingPublicKey := keys.SigningPublicKey()
+	if len(signingPublicKey) != bridge.SigningPublicKeySize || !bytes.Equal(signingPublicKey, signingKey.PublicKey()) {
+		t.Errorf("the signing key, %d bytes, is not the double key of the recovery-sign seed", len(signingPublicKey))
+	}
+	xwingKey, err := hpke.MLKEM768X25519().NewPrivateKey(testRecoverySeed(t, entropy, "urnetwork-sidecar-v1/recovery-xwing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(keys.XwingPublicKey(), xwingKey.PublicKey().Bytes()) || len(keys.XwingPublicKey()) != recoveryXwingPublicKeyByteCount {
+		t.Errorf("the X-Wing key, %d bytes, is not the recovery-xwing seed's", len(keys.XwingPublicKey()))
+	}
+
+	keyHash := bridge.SigningKeyHash(signingPublicKey)
+	plainSha256 := sha256.Sum256(signingPublicKey)
+	if !bytes.Equal(keys.KeySha256(), keyHash[:]) || !bytes.Equal(RecoveryKeySha256(signingPublicKey), keyHash[:]) ||
+		bytes.Equal(keys.KeySha256(), plainSha256[:]) {
+		t.Errorf("the binding's name %x is not the key hash %x", keys.KeySha256(), keyHash)
+	}
+	// a key of another length, its Ed25519 half alone among them, names no binding
+	for _, size := range []int{0, 32, bridge.SigningPublicKeySize - 1, bridge.SigningPublicKeySize + 1} {
+		if keySha256 := RecoveryKeySha256(make([]byte, size)); keySha256 != nil {
+			t.Errorf("a key of %d bytes is named %x", size, keySha256)
+		}
+	}
+
+	other, err := deriveRecoveryKeys(countingBytes(0x5b, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(other.SigningPublicKey(), signingPublicKey) || bytes.Equal(other.XwingPublicKey(), keys.XwingPublicKey()) ||
+		bytes.Equal(other.KeySha256(), keys.KeySha256()) {
+		t.Error("two codes share a key")
+	}
+	// the two seeds are apart: the signing key is no double key of the X-Wing seed
+	crossed, err := bridge.NewSigningKey(testRecoverySeed(t, entropy, "urnetwork-sidecar-v1/recovery-xwing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(crossed.PublicKey(), signingPublicKey) {
+		t.Error("the signing key derives from the X-Wing seed")
+	}
+	keys.Erase()
+	if keys.SigningPublicKey() != nil || keys.KeySha256() != nil {
+		t.Error("erased keys still name a signing key")
+	}
+}
+
+// A genesis_sig is the double signature over the anchor's bytes, both halves: a half alone, a half wrong, another
+// key's half, or the right signature under a wrong key refuses, and a key of another length is refused before any
+// signature is read.
+func TestARecoveryGenesisSigNeedsBothHalves(t *testing.T) {
+	keys, err := deriveRecoveryKeys(countingBytes(0x44, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := deriveRecoveryKeys(countingBytes(0x45, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	networkId := NewId()
+	genesisSha256 := sha256.Sum256([]byte("genesis"))
+	genesisSig, err := keys.SignGenesis(networkId, genesisSha256[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSig, err := other.SignGenesis(networkId, genesisSha256[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(genesisSig) != bridge.SigningSignatureSize {
+		t.Fatalf("a genesis_sig of %d bytes", len(genesisSig))
+	}
+	publicKey := keys.SigningPublicKey()
+	if err := VerifyRecoveryGenesisSig(publicKey, networkId, genesisSha256[:], genesisSig); err != nil {
+		t.Fatal(err)
+	}
+	spoiled := func(mutate func(signature []byte) []byte) []byte {
+		return mutate(bytes.Clone(genesisSig))
+	}
+	for name, signature := range map[string][]byte{
+		"the ed25519 half alone":       spoiled(func(signature []byte) []byte { return signature[:64] }),
+		"the ml-dsa-65 half alone":     spoiled(func(signature []byte) []byte { return signature[64:] }),
+		"one byte short":               spoiled(func(signature []byte) []byte { return signature[:len(signature)-1] }),
+		"one byte long":                spoiled(func(signature []byte) []byte { return append(signature, 0) }),
+		"the ed25519 half wrong":       spoiled(func(signature []byte) []byte { signature[0] ^= 0x01; return signature }),
+		"the ml-dsa-65 half wrong":     spoiled(func(signature []byte) []byte { signature[100] ^= 0x01; return signature }),
+		"the ml-dsa-65 half another's": spoiled(func(signature []byte) []byte { return append(signature[:64], otherSig[64:]...) }),
+		"the ed25519 half another's":   spoiled(func(signature []byte) []byte { return append(bytes.Clone(otherSig[:64]), signature[64:]...) }),
+		"another key's signature":      otherSig,
+	} {
+		if err := VerifyRecoveryGenesisSig(publicKey, networkId, genesisSha256[:], signature); !errors.Is(err, ErrRecoveryGenesisSig) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	requireError(t, VerifyRecoveryGenesisSig(other.SigningPublicKey(), networkId, genesisSha256[:], genesisSig), ErrRecoveryGenesisSig)
+	for _, size := range []int{0, 32, bridge.SigningPublicKeySize - 1, bridge.SigningPublicKeySize + 1} {
+		requireError(t, VerifyRecoveryGenesisSig(make([]byte, size), networkId, genesisSha256[:], genesisSig), ErrRecoveryGenesisSig)
+	}
+	// the Ed25519 half of the key alone, as the binding's key was before decision 821, verifies nothing
+	requireError(t, VerifyRecoveryGenesisSig(publicKey[:32], networkId, genesisSha256[:], genesisSig[:64]), ErrRecoveryGenesisSig)
 }
 
 // A genesis_sig holds for its own network and genesis and no other, and the keys erase.
@@ -217,21 +389,37 @@ func TestRecoveryGenesisSigBindsItsNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicKey := keys.Ed25519PublicKey()
+	publicKey := keys.SigningPublicKey()
 	if err := VerifyRecoveryGenesisSig(publicKey, networkId, genesisSha256[:], genesisSig); err != nil {
 		t.Error(err)
 	}
 	requireError(t, VerifyRecoveryGenesisSig(publicKey, otherNetworkId, genesisSha256[:], genesisSig), ErrRecoveryGenesisSig)
 	requireError(t, VerifyRecoveryGenesisSig(publicKey, networkId, otherGenesisSha256[:], genesisSig), ErrRecoveryGenesisSig)
 
-	// the key signs what §7.9's Recovery lets it, as its member, and verifies as the carrier rule says
+	// the key signs what §7.9's Recovery lets it, as its member, and verifies as the carrier rule says: key_id the
+	// key's hash, public_key the key, both halves signing
 	memberId := NewId()
 	signed, err := keys.Sign(memberId, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, []byte("a synthetic cosign body"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !bytes.Equal(signed.GetSignerId(), memberId.Bytes()) || !bytes.Equal(signed.GetKeyId(), keys.KeySha256()) ||
+		!bytes.Equal(signed.GetPublicKey(), publicKey) || len(signed.GetSignature()) != bridge.SigningSignatureSize {
+		t.Errorf("the statement's signer: %x, %x, a key of %d bytes", signed.GetSignerId(), signed.GetKeyId(), len(signed.GetPublicKey()))
+	}
 	if err := bridge.VerifyRecoverySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, keys.KeySha256()); err != nil {
 		t.Error(err)
+	}
+	// another code's binding refuses it, and the plain SHA-256 of the key is no binding's name
+	otherKeys, err := deriveRecoveryKeys(countingBytes(0x34, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainSha256 := sha256.Sum256(publicKey)
+	for _, keySha256 := range [][]byte{otherKeys.KeySha256(), plainSha256[:]} {
+		if err := bridge.VerifyRecoverySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, keySha256); !errors.Is(err, bridge.ErrSignedKey) {
+			t.Errorf("under %x: %v", keySha256, err)
+		}
 	}
 	if _, err := keys.Sign(memberId, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, []byte("body")); !errors.Is(err, ErrSidecarSignRefused) {
 		t.Errorf("a recovery key signed a revocation: %v", err)
