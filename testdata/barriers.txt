@@ -160,6 +160,10 @@ barrier certs.revoke.after certsservice/revoke.go
 barrier certs.revoke.before certsservice/revoke.go
 barrier certs.run_order.before certsservice/run.go
 barrier certs.run_order.issued certsservice/run.go
+barrier cloud.enclave.admit.after cloud_enclave.go
+barrier cloud.enclave.admit.before cloud_enclave.go
+barrier cloud.enclave.delete.after cloud_enclave.go
+barrier cloud.enclave.delete.before cloud_enclave.go
 barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go
@@ -372,6 +376,8 @@ barrier enclave.firewall.apply.after enclave_firewall.go
 barrier enclave.firewall.apply.before enclave_firewall.go
 barrier enclave.guest.enroll.after enclave_guest.go
 barrier enclave.guest.enroll.before enclave_guest.go
+barrier enclave.guest_cloud.settings.after enclave_guest_cloud.go
+barrier enclave.guest_cloud.settings.before enclave_guest_cloud.go
 barrier enclave.settings.write.after enclave_store.go
 barrier enclave.settings.write.before enclave_store.go
 barrier enclave_container_socket.answer.after enclave_container_socket.go
