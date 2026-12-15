@@ -77,6 +77,12 @@ type testEnclaveVerifyWorld struct {
 func newTestEnclaveVerifyWorld(t *testing.T, cpu string) *testEnclaveVerifyWorld {
 	t.Helper()
 	bootstrap, _ := testEnclaveBootstrap(t)
+	return newTestEnclaveVerifyWorldOf(t, cpu, bootstrap)
+}
+
+// newTestEnclaveVerifyWorld's world for bootstrap, the B a test's guest boots from.
+func newTestEnclaveVerifyWorldOf(t *testing.T, cpu string, bootstrap []byte) *testEnclaveVerifyWorld {
+	t.Helper()
 	parsed, err := ParseEnclaveBootstrap(bootstrap, DefaultEnclaveFormatSettings())
 	if err != nil {
 		t.Fatal(err)
