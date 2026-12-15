@@ -232,25 +232,39 @@ type calendarToolCall struct {
 	opened *CalendarLinkOpened
 	http   *CalendarHttp
 	client CalendarClient
+	// an OAuth form's: ends its connection's session and clears its token
+	release func()
 }
 
-// Ends the call's path and clears the link's secret.
+// Ends the call's path and clears the link's secret, or the connection's token.
 func (self *calendarToolCall) close() {
 	if self.http != nil {
 		self.http.Close()
+	}
+	if self.release != nil {
+		self.release()
 	}
 	if self.opened != nil {
 		self.opened.Clear()
 	}
 }
 
-// entry opened for one call through transport.
+// entry opened for one call through transport: a google or microsoft link through its connection
+// (calendar_oauth_link.go), every other form through the calendar's own egress.
 func calendarToolOpen(ctx context.Context, links CalendarToolLinks, transport *CalendarTransport, entry *CalendarLinkEntry) (*calendarToolCall, error) {
 	opened, err := links.Open(ctx, entry.RepoId)
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeNoLink, err)
 	}
 	call := &calendarToolCall{entry: entry, opened: opened}
+	if opened.Link != nil && opened.Link.Form.Oauth() {
+		call.client, call.release, err = transport.openOauth(ctx, opened)
+		if err != nil {
+			call.close()
+			return nil, err
+		}
+		return call, nil
+	}
 	call.http, err = transport.Open(ctx, opened)
 	if err != nil {
 		call.close()
