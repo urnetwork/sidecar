@@ -147,9 +147,11 @@ func TestInferTeeBeaconAdmissionRefusesInvalidEvidence(t *testing.T) {
 		{name: "replayed document from another round", relayed: rounds[1201], signedFor: rounds[1200], check: AttestCheckBody},
 		{name: "mixed device and beacon nonces", relayed: rounds[1201], check: AttestCheckBody},
 	}
-	pinnedKey := verifier.settings.BeaconPublicKey
+	// each case starts from the settings' chain key, as the test ends with it
+	chainKey := verifier.settings.BeaconPublicKey
+	t.Cleanup(func() { verifier.settings.BeaconPublicKey = chainKey })
 	for _, test := range cases {
-		verifier.settings.BeaconPublicKey = pinnedKey
+		verifier.settings.BeaconPublicKey = chainKey
 		if test.chainKey != "" {
 			verifier.settings.BeaconPublicKey = test.chainKey
 		}
@@ -174,7 +176,6 @@ func TestInferTeeBeaconAdmissionRefusesInvalidEvidence(t *testing.T) {
 			t.Fatalf("%s: the admission fell back after invalid beacon evidence: %v", test.name, err)
 		}
 	}
-	verifier.settings.BeaconPublicKey = pinnedKey
 }
 
 func TestInferTeeBeaconAdmissionRequiresIndependentVMIdentity(t *testing.T) {
@@ -313,7 +314,7 @@ func TestInferTeeBeaconAdmissionCountsDistinctBoundKeys(t *testing.T) {
 				"failed_instance_ids": []string{failedId},
 			})
 			if err != nil {
-				t.Error(err)
+				t.Errorf("%s: %v", test.name, err)
 			}
 		}))
 		ctx := context.Background()
