@@ -26,6 +26,10 @@ type HarnessSettings struct {
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
 	// sets no cap, as Pi has none.
 	MaxTurnCount int
+	// In lean mode, where a run budget the Harness's ledger enforces caps the run's calls, that budget is the run's
+	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
+	// loops: 1,000 (Q-HARN-32). A lean run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
+	LeanMaxTurnCount int
 	// The tries a retryable failure (capacity, transport) gets after the first, each on the same model, never another
 	// (R-INFER-3): 3. Non-positive retries nothing.
 	RetryCount int
@@ -186,10 +190,11 @@ type HarnessSettings struct {
 // The component's defaults, the only place one is set.
 func DefaultHarnessSettings() *HarnessSettings {
 	return &HarnessSettings{
-		MaxTurnCount:   100,
-		RetryCount:     3,
-		RetryBase:      2 * time.Second,
-		HeldRetryCount: 3,
+		MaxTurnCount:     100,
+		LeanMaxTurnCount: 1000,
+		RetryCount:       3,
+		RetryBase:        2 * time.Second,
+		HeldRetryCount:   3,
 
 		CompactionReserveTokenCount: 16384,
 		CompactionReserveFraction:   0.25,

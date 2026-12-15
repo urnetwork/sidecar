@@ -17,6 +17,10 @@
 // A local model's call and a plan's spend no compute balance, so no budget binds them (CO-9, CO-54). A Harness with no
 // run budget ledger, as on ur.io's page, refuses a run with a run cap every priced call: the check fails closed.
 //
+// In lean mode that enforced budget is the run's turn limit, with HarnessSettings.LeanMaxTurnCount turns a prompt as
+// the backstop that ends the run with max_turns (Q-HARN-32); guided mode, and a lean run with no enforced run budget,
+// keep the per-prompt cap (turnCap).
+//
 // What stays open: settlement reads the charge the call reported, not an authenticated terminal receipt (the private
 // V2 reservations and V3 settlement evidence in budget_ledger_run_*.go have no production caller), and a call whose
 // outcome is unknown is never reconciled down from its worst case.
@@ -64,6 +68,25 @@ func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 			Period: ComputeBudgetPeriodRun, CapNanoUsd: agent.spec.Budget.RunNanoUsd, DeviceCounts: true})
 	}
 	return chain
+}
+
+// The turns one prompt runs before the run ends with stop reason max_turns, for the mode the context is in at the
+// turn's start (Q-HARN-32, D-HARN-28): in lean mode, where a run budget this Harness's ledger enforces caps the
+// run's calls, that budget is the run's limit and HarnessSettings.LeanMaxTurnCount the backstop, a positive cap the
+// agent's spec names applying where it is lower; elsewhere guided's cap, the spec's or HarnessSettings.MaxTurnCount.
+// A lean run with no enforced run budget keeps guided's cap, so lifting the cap never leaves a run unbounded by a
+// budget. Non-positive is no cap.
+func (self *harnessAgent) turnCap() int {
+	if !self.leanMode() || self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0 {
+		return self.maxTurns
+	}
+	backstop := self.harness.settings.LeanMaxTurnCount
+	if self.spec != nil {
+		if named := self.spec.MaxTurnCount; 0 < named && (backstop <= 0 || named < backstop) {
+			return named
+		}
+	}
+	return backstop
 }
 
 // What the device's ledger has left of the run's own budget, read only: its cap less what the run and the runs it
