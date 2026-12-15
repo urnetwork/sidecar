@@ -272,9 +272,10 @@ func newDaemonHarnessModeWorld(t *testing.T, maxTurns int) (*testUrFollowWorld, 
 // The person opens a lean agent and a guided one with ur harness and prompts each at the terminal. The lean agent's
 // first call carries the §7.4 prompt verbatim then the sidecar skill, with the small set's tools; the guided agent's
 // the sidecar skill alone, with the profile's whole set. Only the guided agent is reminded to plan, twice in a run,
-// and both stop at the same per-agent turn cap with max_turns. A signed same-name repin landing while a new lean
-// agent's first call is admitted reaches no provider: the call is sent once, on the new pin, in the mode the new
-// policy gives, guided, with the guided prompt.
+// and both stop at the same per-agent turn cap with max_turns. A lean agent's tools_load call loads a guided-set tool
+// that its next request declares and runs, and that a call in the same batch does not find. A signed same-name repin
+// landing while a new lean agent's first call is admitted reaches no provider: the call is sent once, on the new pin,
+// in the mode the new policy gives, guided, with the guided prompt.
 func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	if sidecar.DefaultHarnessSettings().MaxTurnCount != 100 {
 		t.Fatalf("the default turn cap is %d, not the 100 guided keeps", sidecar.DefaultHarnessSettings().MaxTurnCount)
@@ -589,6 +590,59 @@ func TestDaemonHarnessModesThroughUrHarness(t *testing.T) {
 	// five worked turns, a reminder, one more, the second and last
 	run("guided-agent", testHarnessModeGuidedName, testHarnessModeGuidedPin, sidecar.HarnessModeGuided,
 		systemOf(skillText, guidedTools), guidedTools, []int{0, 0, 0, 0, 0, 1, 2, 2, 2})
+
+	// a lean agent loads a tool at the terminal (HARNESS-MODES's runtime contracts): its model calls tools_load for
+	// find, a guided-set tool the lean set leaves out, and find in the same batch, which is not declared yet; the next
+	// request declares find after the lean set, and the call to it there runs
+	const loadPrompt = "Find the notes."
+	resultOf := func(call *computetest.ScriptedCall, callId string) string {
+		t.Helper()
+		for _, message := range call.Request.Messages {
+			if message.Role == sidecar.InferRoleTool && message.ToolCallId == callId {
+				return message.Text()
+			}
+		}
+		t.Fatalf("the request carries no result for %s", callId)
+		return ""
+	}
+	if slices.Contains(leanTools, "find") || !slices.Contains(guidedTools, "find") {
+		t.Fatalf("find is not a tool only the guided set declares: lean %v", leanTools)
+	}
+	loadFrom := script(
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName, UserText: loadPrompt},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "load-1", Name: "tools_load", Arguments: `{"names":["find"]}`},
+				{Id: "early-find", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName},
+			ToolCalls: []*computetest.ScriptedToolCall{{Id: "find-1", Name: "find", Arguments: `{"pattern":"*"}`}}, Usage: usage()},
+		&computetest.ScriptedTurn{Match: &computetest.ScriptedMatch{Model: testHarnessModeLeanName}, Text: []string{"Found them."}, Usage: usage()})
+	if printed := view("loading-agent", testHarnessModeLeanName, "--plain", loadPrompt); !strings.Contains(printed, "Found them.") {
+		t.Fatalf("the view did not show the answer:\n%s", printed)
+	}
+	loads := played(loadFrom, 3)
+	if _, sent := received(loads[0]); !slices.Equal(sent, leanTools) {
+		t.Fatalf("the loading agent's first tools: %v, want %v", sent, leanTools)
+	}
+	if loaded := resultOf(loads[1], "load-1"); !strings.Contains(loaded, "Loaded find") {
+		t.Fatalf("tools_load answered %q", loaded)
+	}
+	// the daemon's results end with the run's status line
+	if early := resultOf(loads[1], "early-find"); !strings.HasPrefix(early, "Tool find not found\n") {
+		t.Fatalf("the same batch's find answered %q", early)
+	}
+	for i, call := range loads[1:] {
+		if _, sent := received(call); !slices.Equal(sent, append(slices.Clone(leanTools), "find")) {
+			t.Fatalf("the loading agent's call %d tools: %v, want the lean set then find", i+2, sent)
+		}
+	}
+	// find's own answer on the new agent's empty workspace
+	if found := resultOf(loads[2], "find-1"); !strings.HasPrefix(found, "No files found matching pattern\n") {
+		t.Fatalf("the next turn's find answered %q", found)
+	}
+	for _, call := range path.dispatched()[len(path.dispatched())-3:] {
+		if call != (testHarnessModeDispatch{name: testHarnessModeLeanName, pin: testHarnessModeLeanPin, mode: sidecar.HarnessModeLean}) {
+			t.Fatalf("a loading call was dispatched as %+v", call)
+		}
+	}
 
 	// a signed same-name repin lands while a new lean agent's first call is admitted: nothing reaches the provider on
 	// the stale selection, and the call goes once, on the new pin, under the guided mode the new policy gives
