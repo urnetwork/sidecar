@@ -2,7 +2,7 @@
 # Component numbers are permanent. Component n owns identifiers n*1000 through n*1000+999.
 # Each component adds its codes, local fields and enums in its own file.
 # Bump this version when changing shared definitions, or the component's version for its changes.
-version: 2
+version: 3
 
 # How a count, a duration and a size are told: the first bucket whose max the value is at or under, else the last,
 # which has none. Counts are FB section 10.3's occurrences, with 0 before them.
@@ -72,6 +72,8 @@ components:
   - {name: cloud, number: 35}
   - {name: compute, number: 36}
   - {name: vpn, number: 37}
+  # the plans area (DESIGN-COMPUTE §30), a component built after v1's assignments
+  - {name: plans, number: 38}
 
 fields:
   - {name: count, number: 1, type: count}

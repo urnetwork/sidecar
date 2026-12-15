@@ -7,7 +7,9 @@
 // byte reaches the local service. With no pending challenge the handshake fails.
 //
 // A challenge's certificate is on a P-256 key of its own, made when the challenge is set and dropped with it, never
-// the device key: it proves control of the name to the CA and is worth nothing after. While any challenge is
+// the device key: it proves control of the name to the CA and is worth nothing after. So it stays P-256 under D-TLS-17
+// (owner decision 821): the validator reads its name and acmeIdentifier alone, which the account key's thumbprint
+// binds, and no chain or visitor ever trusts its key. While any challenge is
 // pending the registration lists acme-tls/1 (TlsFront.ListenSettings), and the owner hears each change of that
 // through the front's AlpnChanged. Safe for concurrent use.
 

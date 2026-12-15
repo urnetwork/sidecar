@@ -46,10 +46,6 @@ func installTestGrantGate(t *testing.T, world *testBridgeFileWorld) *testGrantGa
 	if err := runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude"}); err != nil {
 		t.Fatal(err)
 	}
-	counter, err := NewApprovalPresenceCounts(localStore)
-	if err != nil {
-		t.Fatal(err)
-	}
 	gate := &testGrantGate{world: world, approvals: newTestApprovalLog(), ledger: ledger}
 	args := &ApprovalArgs{
 		SidecarId: world.hostId,
@@ -59,7 +55,6 @@ func installTestGrantGate(t *testing.T, world *testBridgeFileWorld) *testGrantGa
 		States: func() (ApprovalStates, error) {
 			return NewConfigApprovalStates(world.net.log.State(), false, nil)
 		},
-		Counter:  counter,
 		Clock:    world.clock,
 		Settings: mcpSettings,
 		Spend:    DefaultSpendSettings(),

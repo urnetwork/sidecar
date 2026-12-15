@@ -606,7 +606,7 @@ func (self *EvsVerifier) verifyImport(signedBytes []byte, repoId Id, push *proto
 		}
 		identityKey = state.IdentityKey(signerId)
 	}
-	if err := bridge.VerifySigned(signed, evsImportPurpose, bridge.SignedType_SIGNED_EVS_IMPORT, bridge.SignedKeyAlgEd25519, identityKey); err != nil {
+	if err := bridge.VerifySigned(signed, evsImportPurpose, bridge.SignedType_SIGNED_EVS_IMPORT, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return nil, fmt.Errorf("%w: an import's signature: %w", ErrEvsStatementRefused, err)
 	}
 	return evsImport, nil

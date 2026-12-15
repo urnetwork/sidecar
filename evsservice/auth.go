@@ -46,6 +46,8 @@ var ErrEvsTokenRevoked = errors.New("evs token revoked")
 type EvsRepoFacts struct {
 	// Its kind, fixed at creation.
 	Kind protocol.RepoKind
+	// Its projected inbox (AclRepo.inbox): a general repo's GROUP or ADMIN inbox takes mail deposits (QuotaMailRepo).
+	Inbox protocol.RepoInbox
 	// An owner-bound kind's owner, else the zero id.
 	OwnerMemberId sidecar.Id
 	// The network whose authorization log filed its RepoCreate (plan-EVSB-repo-network): repo/'s network_id,

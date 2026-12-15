@@ -54,6 +54,8 @@
 //     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
 //     model the script names, streaming, signing engy-like receipts over the request's hash under its own key,
 //     answering usage lookups by nonce or body hash in three states, and refusing a call its account cannot cover.
+//   - enclave.go, FakeScriptedEnclaveProvider: the reference adapter's VM side with independent scripts for each
+//     incarnation, opaque evidence documents, a fixture clock, and a call trace.
 //   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test
 //     authority on two loopback listeners, a resolver map with an answer sequence per name (DNS rebinding among them)
 //     and a name for each class of §22.4's address corpus, redirects into private space, robots.txt variants,
@@ -68,6 +70,11 @@
 //     mix-up), PKCE S256 and single-use codes, ES256 ID tokens, revocation, refused clients, stops that drop an applied
 //     answer, and every token presented logged; its access tokens are what FakeCalendarServer's TokenCheck takes
 //     (CheckAccessToken), and its Egress is the sidecar.ServiceEgressDialer CONN's ServiceEgress reaches it through.
+//   - plan_issuer.go, plan_device_code.go, plan_api.go and plan_exits.go, CTEST-M12-08: the two synthetic plan flows
+//     (§30), browser registration with PKCE and a paced device code, strict refresh and revocation, a scripted
+//     Responses API and model catalog, and the request bytes and socket peer as an exit witness. The issuer and API
+//     share the loopback TLS fake. Fixture URLs, client IDs, scope extensions and wire choices await the provider
+//     live check and stay in this package.
 //   - tee.go, tee_tdx.go, tee_sev.go and tee_vtpm.go, FakeTeeEvidence: TEE evidence a verifier can check (§5.3, §5.7),
 //     under test roots (FakeTeeRoots) that pass only under a policy pinning them (ApplyPolicy): Intel TDX quotes
 //     (versions 4 and 5) and AMD SEV-SNP reports (VCEK or VLEK) of named machines, encoded by the vendored libraries'

@@ -41,7 +41,7 @@
 //	          directory above it at the head (EvsRepo.List). A change no name places is no file the copy holds or will
 //	          hold: its path was never one the copy kept, and it stands nowhere at the head, so it is left out. A
 //	          removed directory removes each file the names hold below it. A file whose sealed size passes its kind's
-//	          limit, a card's 16 KiB, a repo file's 4 KiB or a notice's 256 B (§16.11's sizes), is read not at all: its
+//	          limit, a card's 16 KiB, a repo file's 8 KiB or a notice's 256 B (§16.11's sizes), is read not at all: its
 //	          version stands with no content, which the copy refuses as it refuses a file past its bound, a card or a
 //	          repo file alarming over_cap, as a phone's plan leaves one (owner decision 815)
 //	format 2  a format-2 repo's push records are read as format 2 keeps them (ParseEvsBatchRecordFormat2: the record
@@ -92,9 +92,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -119,10 +117,9 @@ var directoryCardsTopNames = []string{"d", "q", "r"}
 
 // What the binding runs by.
 type DirectoryEvsCardsSettings struct {
-	// The cards ref's statements one ReadCards walks and opens: GET .../log's page, 1,000 statements (§11.9), so a
-	// page past the window costs one log read. Positive.
+	// The cards ref's statements one ReadCards walks and opens. One request page by default. Positive.
 	CardsPageVersionCount int
-	// A stream's versions one ReadStreamLog answers: GET .../log's page, 1,000. Positive.
+	// A stream's versions one ReadStreamLog answers: up to 1,000 and at most one request page. Positive.
 	LogPageVersionCount int
 	// Push records, or slots, one read names: §11.9's request row, 64 of each. Positive.
 	ReadObjectCount int
@@ -145,8 +142,8 @@ type DirectoryEvsCardsSettings struct {
 // §11.9's pages and bounds, RECORD.md section 5.2's levels, and room for a Team at its limit.
 func DefaultDirectoryEvsCardsSettings() *DirectoryEvsCardsSettings {
 	return &DirectoryEvsCardsSettings{
-		CardsPageVersionCount: 1000,
-		LogPageVersionCount:   1000,
+		CardsPageVersionCount: DefaultEvsSettings().LogRequestStatementCount,
+		LogPageVersionCount:   DefaultEvsFormatSettings().LogReplyMaxStatementCount,
 		ReadObjectCount:       64,
 		StreamLevelCount:      DefaultRecordEvsStreamsSettings().StreamLevelCount,
 		ChainRefCount:         4096,
@@ -321,7 +318,7 @@ func (self *DirectoryEvsCards) chainAt(ctx context.Context, repoId Id, refId Id,
 		return pin.Chain, nil
 	}
 	start := EvsChainStart(repoId, refId)
-	walked, err := self.client.verifier.Walk(ctx, repoId, refId, 0, start, version)
+	walked, err := self.client.verifier.walkRange(ctx, repoId, refId, 0, start, version)
 	if err != nil {
 		return [sha256.Size]byte{}, recordEvsRefusal(err)
 	}
@@ -619,15 +616,8 @@ func (self *DirectoryEvsCards) openSlot(ctx context.Context, repoId Id, refId Id
 
 // One GET .../log?ref=&since= page.
 func (self *DirectoryEvsCards) logPage(ctx context.Context, repoId Id, refId Id, since uint64) (*protocol.EvsLogReply, error) {
-	reply := &protocol.EvsLogReply{}
-	err := self.client.http.callMessage(ctx, &evsCall{
-		route:  "GET /evs/v1/repos/{repo_id}/log",
-		method: http.MethodGet,
-		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/log?ref=" + evsUrlId(refId) + "&since=" + strconv.FormatUint(since, 10),
-		repoId: repoId,
-		role:   evsScopeRead,
-		retry:  true,
-	}, reply)
+	limits := evsLogPageLimits{count: max(1, self.settings.LogPageVersionCount)}
+	reply, _, err := self.client.http.logPage(ctx, repoId, refId, since, limits)
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
@@ -669,9 +659,6 @@ func (self *DirectoryEvsCards) readStreamLogOnce(ctx context.Context, repo *EvsR
 	}
 	statements := page.GetStatements()
 	more := page.GetNextVersion() != 0
-	if count := max(1, self.settings.LogPageVersionCount); count < len(statements) {
-		statements, more = statements[:count], true
-	}
 	result := &DirectoryStreamVersions{WriterSidecarId: writerSidecarId, HeadVersion: afterVersion}
 	if len(statements) == 0 {
 		return result, nil

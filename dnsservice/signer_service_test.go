@@ -178,7 +178,7 @@ func signerTestKey(t testing.TB, client *http.Client) (int, string) {
 		PublicKey string `json:"public_key"`
 	}
 	if response.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(response.Body).Decode(&answer); err != nil || answer.Format != 1 || answer.Algorithm != dns.ECDSAP256SHA256 {
+		if err := json.NewDecoder(response.Body).Decode(&answer); err != nil || answer.Format != 1 || answer.Algorithm != dns.ECDSAP384SHA384 {
 			t.Fatalf("key answer %+v: %v", answer, err)
 		}
 	}
@@ -238,7 +238,7 @@ func TestDnsSignerServiceRefusals(t *testing.T) {
 	good := []dns.RR{signerTestRecord(t, "www.net1."+edgeTestRoot+" 300 IN A 192.0.2.7")}
 	otherRoot, err := json.Marshal(signerTestRequest{
 		Format: 1, Purpose: "answer", Root: "other.example.", KeyFlags: keys.zskRecord.Flags, KeyProtocol: 3,
-		KeyAlgorithm: dns.ECDSAP256SHA256, PublicKey: keys.zskRecord.PublicKey, NotAfter: notAfter.Unix(),
+		KeyAlgorithm: dns.ECDSAP384SHA384, PublicKey: keys.zskRecord.PublicKey, NotAfter: notAfter.Unix(),
 		Rrsets: [][]byte{signerTestPack(t, signerTestRecord(t, "www.other.example. 300 IN A 192.0.2.7"))},
 	})
 	if err != nil {

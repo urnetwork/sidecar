@@ -119,8 +119,9 @@ func (self *gkmHandlerTransport) RoundTrip(request *http.Request) (*http.Respons
 // One device's client: its identity key and its GkmApi under tokens the fake host issues for exactly the scopes
 // asked, as the exchange would.
 type gkmClientEngineDevice struct {
-	sidecarId  sidecar.Id
-	publicKey  ed25519.PublicKey
+	sidecarId sidecar.Id
+	// the identity key, the double key of privateKey's seed (owner decision 821)
+	publicKey  []byte
 	privateKey ed25519.PrivateKey
 	api        *sidecar.GkmApi
 }
@@ -129,7 +130,7 @@ func (self *gkmClientEngineDevice) sign(purpose string, signedType bridge.Signed
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.privateKey, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: SigningKeyOf(self.privateKey).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
 }
@@ -178,10 +179,11 @@ func TestGkmClientReachesTheEngineForItsUpkeepAndAClaim(t *testing.T) {
 	}
 
 	newDevice := func(role string, rights sidecar.AclEvsRights) *gkmClientEngineDevice {
-		publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+		_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
+		publicKey := IdentityPublicKeyOf(privateKey)
 		device := &gkmClientEngineDevice{sidecarId: sidecar.NewId(), publicKey: publicKey, privateKey: privateKey}
 		memberId := sidecar.NewId()
 		state.stateLock.Lock()
