@@ -19,15 +19,18 @@
 //     to the signed invoke route and nowhere else, within BodyMaxByteCount;
 //  3. the admission: the device's own TLS, through its evidence tunnel, reads the pinned evidence endpoint with a nonce
 //     of its own (infer_tee_admission.go);
-//  4. the prepare: the broker's instance keys and one-use nonces for the provider model, a request that carries the
-//     selection's names and no prompt;
+//  4. the prepare: the broker's instance keys and one-use nonces for the provider model, with their lifetime and the
+//     nonce authority any evidence it relays answers to, the device's own or a drand round's (§5.6's beacon nonces,
+//     infer_tee_admission_beacon.go), a request that carries the selection's names and no prompt;
 //  5. the selection: instances the device's own evidence lists whose evidence passes §5.3's checks under the signed
 //     binding scheme and binds the key prepare gave, at least half of the list, one chosen at random among them,
 //     weighted by the load hints prepare relayed within LoadWeightMaxRatio (§5.5), since nothing signs them; below
 //     half, or a key no evidence binds, refuses tee_unverified naming the failed checks;
 //  6. the send: the gate, the exact signed policy, the instance's expiry and the selection's cover of half the list once
-//     more, then the body sealed to the chosen instance's key under its one-use nonce and handed to the broker for the
-//     signed invoke route alone (§6.6's ComputeInferHeader names the instance and the nonce), which relays it unread;
+//     more; the instance's one-use nonce spent in the device's durable record (infer_tee_nonce_store.go), so no retry
+//     or restart seals a second request under it; then the body sealed to the chosen instance's key under that nonce
+//     and handed to the broker for the signed invoke route alone (§6.6's ComputeInferHeader names the instance and
+//     the nonce), which relays it unread;
 //  7. the answer: an answer from another route or one that does not open under the call's envelope is tee_unverified.
 //     Once the answer opens, the attestation event precedes the first token. The provider half parses the opened stream
 //     to the envelope's authenticated end. A completed answer without usage inside the ciphertext is tee_unverified.
@@ -84,6 +87,9 @@ type InferTeeSettings struct {
 	// steering a call to one instance: none is more than this many times as likely as another (QD-1788). 1 or less
 	// chooses uniformly.
 	LoadWeightMaxRatio float64
+	// The most provider nonces the device's durable record holds at once, each until its call's deadline passes
+	// (infer_tee_nonce_store.go): past it, a send waits for one to lapse and the call ends capacity.
+	NonceRecordMaxCount int
 }
 
 // The TEE path's defaults, which DefaultInferSettings takes as its Tee.
@@ -93,6 +99,7 @@ func DefaultInferTeeSettings() *InferTeeSettings {
 		AnswerTrailMaxByteCount: 64 * 1024,
 		CapacityMoveCount:       3,
 		LoadWeightMaxRatio:      2,
+		NonceRecordMaxCount:     4096,
 	}
 }
 
@@ -162,9 +169,10 @@ type inferTeeCharge struct {
 
 // The broker's TEE routes as the path asks them. Safe for concurrent use.
 type inferTeeBroker interface {
-	// POST compute/v1/infer/prepare: the instances' keys and one-use nonces, unchosen, or the broker's refusal as a
+	// POST compute/v1/infer/prepare: the instances' keys and one-use nonces, unchosen, with their lifetime and the
+	// nonce authority of any evidence it relays (inferTeePrepareAnswer), or the broker's refusal as a
 	// *ComputeServiceError.
-	Prepare(ctx context.Context, request *inferTeePrepareRequest) ([]inferTeePreparedInstance, error)
+	Prepare(ctx context.Context, request *inferTeePrepareRequest) (*inferTeePrepareAnswer, error)
 	// POST compute/v1/infer: the sealed call relayed to the request's route and the answer relayed back, or the broker's
 	// refusal as a *ComputeServiceError. One attempt, never retried and never redirected: the envelope's nonce is
 	// one-use, and the path, not the client, moves a call to another instance.
@@ -200,6 +208,8 @@ type inferTeePathArgs struct {
 	// Required: the device's verifier, looked up at each call, whose policy source, evidence tunnel and clock the
 	// admission uses.
 	Verifier func() (*AttestVerifier, error)
+	// Required: the device's durable record of the provider nonces it has sealed under (infer_tee_nonce_store.go).
+	Nonces inferTeeNonceConsumer
 	// Nil checks no charge, logging each it could not check.
 	Charges inferTeeChargeCheck
 	// Nil takes the registered halves.
@@ -220,6 +230,7 @@ type inferTeePath struct {
 	gate        inferTeeGate
 	salts       inferTeeSalts
 	verifier    func() (*AttestVerifier, error)
+	nonces      inferTeeNonceConsumer
 	charges     inferTeeChargeCheck
 	halves      func(provider string, settings *InferSettings) (InferProviderHalf, error)
 	log         Logger
@@ -231,8 +242,9 @@ var _ InferRemotePath = (*inferTeePath)(nil)
 
 // A TEE path over args.
 func newInferTeePath(args *inferTeePathArgs) (*inferTeePath, error) {
-	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || args.Verifier == nil {
-		return nil, errors.New("TEE path: settings, a broker, the gate, the salts and a verifier")
+	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || args.Verifier == nil ||
+		args.Nonces == nil {
+		return nil, errors.New("TEE path: settings, a broker, the gate, the salts, a verifier and a nonce record")
 	}
 	teeSettings := args.Settings.Tee
 	if teeSettings == nil {
@@ -257,6 +269,7 @@ func newInferTeePath(args *inferTeePathArgs) (*inferTeePath, error) {
 		gate:        args.Gate,
 		salts:       args.Salts,
 		verifier:    args.Verifier,
+		nonces:      args.Nonces,
 		charges:     args.Charges,
 		halves:      halves,
 		log:         log,
@@ -481,15 +494,16 @@ func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeeP
 	}, nil
 }
 
-// Steps 3 to 5: the device's own evidence read, the broker's prepare and the device's selection. What leaves the device
-// is the evidence read's nonce and prepare's names; no prompt does, whatever fails.
+// Steps 3 to 5: the device's own evidence read, the broker's prepare and the device's selection, under the nonce
+// authority prepare's answer names. What leaves the device is the evidence read's nonce and prepare's names; no prompt
+// does, whatever fails.
 func (self *inferTeePath) admit(ctx context.Context, call *InferCall, plan *inferTeePlan) (*inferTeeVerifiedInvocation, error) {
 	admission, err := beginInferTeeAdmission(ctx, call, plan.verifier)
 	if err != nil {
 		return nil, err
 	}
 	scope := admission.scope
-	prepared, err := self.broker.Prepare(ctx, &inferTeePrepareRequest{
+	answer, err := self.broker.Prepare(ctx, &inferTeePrepareRequest{
 		Name:            scope.name,
 		RequestId:       plan.requestId,
 		PolicyVersion:   scope.policy.Version,
@@ -501,7 +515,7 @@ func (self *inferTeePath) admit(ctx context.Context, call *InferCall, plan *infe
 		return nil, inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalPrepare, err, plan.verifier.clock.Now())
 	}
 	route := ComputePolicyTeeEndpoint{Host: scope.invoke.Host, Path: plan.request.Path}
-	return admission.takeInvocation(ctx, prepared, plan.request.Method, route, plan.envelope.Id())
+	return admission.takePrepared(ctx, answer, plan.request.Method, route, plan.envelope.Id())
 }
 
 // Steps 6 and 7 for one instance of the selection: the checks at the send, the sealed request through the broker to the
@@ -517,6 +531,12 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	now := plan.verifier.clock.Now()
 	if !now.Before(invocation.expires) || invocation.selection == nil || !invocation.selection.covered(now) {
 		return inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing"))
+	}
+	// spent durably before anything is sealed under it, so no retry, second caller or restart seals another request
+	if err := self.nonces.Consume(&inferTeeNonceUse{
+		Provider: scope.provider, InstanceId: invocation.instanceId, Nonce: invocation.nonce, Expires: invocation.expires,
+	}, now); err != nil {
+		return err
 	}
 	sealed, opener, err := plan.envelope.Seal(invocation.publicKey, invocation.nonce, plan.request.Body)
 	if err != nil || len(sealed) == 0 || opener == nil {
@@ -714,8 +734,8 @@ func init() {
 	registerInferRemotePath(InferCatalogKindTee, newSidecarInferTeePath)
 }
 
-// The TEE path over sidecar's registered broker client, policy gate, run salts, verifier and charge watch, each looked
-// up at use, its limits settings' Tee, writing to the process's support log. With no broker client registered it does
+// The TEE path over sidecar's registered broker client, policy gate, run salts, verifier, charge watch and its network's
+// nonce record, each looked up at use, its limits settings' Tee, writing to the process's support log. With no broker client registered it does
 // not construct, so the router refuses every TEE model before any evidence read or prompt leaves.
 func newSidecarInferTeePath(sidecar *Sidecar, settings *InferSettings) (InferRemotePath, error) {
 	if inferTeeBrokerRegistration == nil {
@@ -732,6 +752,7 @@ func newSidecarInferTeePath(sidecar *Sidecar, settings *InferSettings) (InferRem
 		Gate:       &inferSidecarDirectGate{sidecar: sidecar},
 		Salts:      &inferSidecarDirectSalts{sidecar: sidecar},
 		Verifier:   sidecar.AttestVerifier,
+		Nonces:     newSidecarInferTeeNonceStore(sidecar, settings),
 		Charges:    &inferSidecarTeeCharges{sidecar: sidecar, supportLog: supportLog},
 		Log:        sidecar.log,
 		SupportLog: supportLog,
