@@ -43,7 +43,7 @@ func newTestAgentsGraphEnv(t *testing.T) *testAgentToolsEnv {
 	t.Helper()
 	env := newTestAgentToolsEnv(t)
 	ctx := env.world.ctx
-	if _, err := env.laptop.Register(ctx, &AgentRegisterArgs{Name: "child", Harness: "ur-harness 1.0", Model: "local-gemma", Parent: "fix", ChildOfHarness: true}); err != nil {
+	if _, err := env.laptop.Register(ctx, &AgentRegisterArgs{Name: "child", Harness: "ur 1.0", Model: "local-gemma", Parent: "fix", ChildOfHarness: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.phone.RegisterMe(ctx, &AgentRegisterMeArgs{}); err != nil {

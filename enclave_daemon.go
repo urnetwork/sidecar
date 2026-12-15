@@ -697,7 +697,7 @@ func (self *enclaveHostKeyClient) Sign(_ io.Reader, transcript []byte, opts cryp
 	return signature, nil
 }
 
-// Files the one purpose-ssh key for this measured agents' admission.
+// Files the one purpose-ssh key for this measured agents' admission, once: a call that finds it live files nothing.
 func (self *Sidecar) RegisterEnclaveHostKey(ctx context.Context, enclaveId Id, sidecarId Id, public ed25519.PublicKey) error {
 	follower := self.ConfigFollower()
 	identity := self.Identity()
@@ -712,19 +712,24 @@ func (self *Sidecar) RegisterEnclaveHostKey(ctx context.Context, enclaveId Id, s
 	if state == nil || client.Fork() != nil {
 		return ErrEnclaveDaemonUnavailable
 	}
-	row, standing := state.standingSidecar(sidecarId, self.clock.Now().UnixMilli())
+	now := self.clock.Now().UnixMilli()
+	row, standing := state.standingSidecar(sidecarId, now)
 	admission, ok := ConfigRowEnclaveAdmission(row)
 	if !standing || !ok || !admission.Agents || admission.EnclaveTagId != EnclaveIdTagAtom(enclaveId) ||
 		state.Suspended(sidecarId) || configRowReadOnly(row) {
 		return ErrEnclaveDaemonUnavailable
 	}
 
+	// The log refuses a key_id registered before, whatever became of it, so a held one is never filed again: this
+	// incarnation's live ssh key is done, and anything else under its id refuses. LiveKeys answers presence keys alone.
 	keyId := sha256.Sum256(public)
-	for _, key := range state.LiveKeys(sidecarId) {
-		if key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_SSH && bytes.Equal(key.GetKeyId(), keyId[:]) &&
-			bytes.Equal(key.GetPublicKey(), public) && key.GetNotAfter() > self.clock.Now().UnixMilli() {
+	if key := state.RegisteredKey(keyId[:]); key != nil {
+		if key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_SSH && bytes.Equal(key.GetSigner(), sidecarId.Bytes()) &&
+			bytes.Equal(key.GetPublicKey(), public) && key.GetRevokedAt() == 0 && now < key.GetNotAfter() &&
+			!state.CascadeVoids(key.GetSigner(), key.GetAt()) {
 			return nil
 		}
+		return ErrEnclaveDaemonUnavailable
 	}
 	// As with the self-revocation path, this internal act only builds the one statement it is permitted
 	// to file. It supplies no presence evidence and cannot run a caller-provided act.
