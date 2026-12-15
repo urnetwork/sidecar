@@ -297,9 +297,13 @@ func (self *harnessToolSet) prepareLoad(ctx context.Context, settings *HarnessSe
 
 // A proposed additive change. An empty tools list means there is no system patch to journal.
 type harnessToolLoadPatch struct {
-	next     *harnessToolSet
-	sections []*HarnessPiSection
-	tools    []*HarnessPiTool
+	profile   HarnessProfile
+	ceiling   []string
+	selection InferCatalogResolution
+	roles     []harnessLoadRole
+	next      *harnessToolSet
+	sections  []*HarnessPiSection
+	tools     []*HarnessPiTool
 }
 
 // Prepares one request against the last accepted proposal. The caller owns the verified selection, the original
@@ -312,14 +316,19 @@ func (self *harnessToolSet) prepareLoadPatch(ctx context.Context, settings *Harn
 	if self == nil || self.declarations == nil || len(self.names) != len(self.declarations) {
 		return nil, errHarnessToolLoadSnapshot
 	}
-	next, err := self.prepareLoad(ctx, settings, registry, profile, ceiling, requested, self.coreSkill, harnessToolBudget(settings, selection.Entry))
+	patch := &harnessToolLoadPatch{profile: profile, ceiling: slices.Clone(ceiling), selection: *selection}
+	patch.selection.Entry = selection.Entry.clone()
+	next, err := self.prepareLoad(ctx, settings, registry, profile, patch.ceiling, requested, self.coreSkill, harnessToolBudget(settings, patch.selection.Entry))
 	if err != nil {
 		return nil, err
 	}
 	if len(next.declarations) < len(self.declarations) || len(next.skills) < len(self.skills) {
 		return nil, errHarnessToolLoadSnapshot
 	}
-	patch := &harnessToolLoadPatch{next: next}
+	patch.next = next
+	for i, tool := range next.tools {
+		patch.roles = append(patch.roles, harnessLoadRoleOf(tool, next.specs[i]))
+	}
 	// The strict proposal retains the old declarations and unique skill sections as ordered prefixes.
 	for _, skill := range next.skills[len(self.skills):] {
 		patch.sections = append(patch.sections, &HarnessPiSection{Name: skill.Name, Text: skill.Text})
