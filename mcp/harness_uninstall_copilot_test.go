@@ -21,6 +21,9 @@ func testCopilotUninstallArgs(t *testing.T) (*HarnessInstallArgs, *HarnessUninst
 	}
 	home, state := RegisterTestCopilotHarness(t, manifest)
 	install := testHarnessArgs(copilotHookHarness, home, state)
+	// a registered install outside the release's list is refused as not in this release (QD-1589): this private
+	// registration joins the list for the test alone
+	install.Ingest.InstallHarnesses = append(slices.Clone(install.Ingest.InstallHarnesses), copilotHookHarness)
 	install.UrPath = filepath.Join(home, "fixture bin", "ur")
 	return install, &HarnessUninstallArgs{
 		Harness: install.Harness, Home: home, StateDirectory: install.StateDirectory, Instance: install.Instance,
@@ -873,12 +876,12 @@ func TestCopilotUninstallRegistrationBoundary(t *testing.T) {
 	retirement := owner.Domain.retirementProof(owner.digest, install.Instance, install.Home, install.UrPath)
 	active := testCodexUninstallPlan(t, remove)
 	adapter := harnessInstallAdapters[copilotHookHarness]
-	registration := hookAdapters[copilotHookHarness]
+	registration := mcpHarnesses[copilotHookHarness]
 	func() {
-		delete(hookAdapters, copilotHookHarness)
+		delete(mcpHarnesses, copilotHookHarness)
 		delete(harnessInstallAdapters, copilotHookHarness)
 		defer func() { harnessInstallAdapters[copilotHookHarness] = adapter }()
-		defer func() { hookAdapters[copilotHookHarness] = registration }()
+		defer func() { mcpHarnesses[copilotHookHarness] = registration }()
 		if retirement == owner.Domain.retirementProof(owner.digest, install.Instance, install.Home, install.UrPath) {
 			t.Fatal("ordinary Codex can consume a private retirement marker")
 		}

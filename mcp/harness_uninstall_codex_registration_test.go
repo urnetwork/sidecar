@@ -92,14 +92,14 @@ func TestCodexOrdinaryOwnershipAcrossCopilotRegistration(t *testing.T) {
 	ordinary := func(run func()) {
 		t.Helper()
 		adapter := harnessInstallAdapters[copilotHookHarness]
-		registration, ok := hookAdapters[copilotHookHarness]
+		registration, ok := mcpHarnesses[copilotHookHarness]
 		if !ok || harnessScopeFor(codexHookHarness) == nil {
 			t.Fatal("missing paired registration")
 		}
-		delete(hookAdapters, copilotHookHarness)
+		delete(mcpHarnesses, copilotHookHarness)
 		delete(harnessInstallAdapters, copilotHookHarness)
 		defer func() { harnessInstallAdapters[copilotHookHarness] = adapter }()
-		defer func() { hookAdapters[copilotHookHarness] = registration }()
+		defer func() { mcpHarnesses[copilotHookHarness] = registration }()
 		if harnessScopeFor(codexHookHarness) != nil || !slices.Equal(hooks, HookHarnesses()) || !slices.Equal(names, HarnessNames()) {
 			t.Fatal("failed to isolate the ordinary adapter")
 		}

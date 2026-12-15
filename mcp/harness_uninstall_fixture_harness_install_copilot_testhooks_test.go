@@ -58,10 +58,10 @@ func RegisterTestCopilotHarness(t *testing.T, manifest []byte) (string, string) 
 		return info
 	}
 	t.Setenv("HOME", home)
-	if _, ok := hookAdapters[copilotHookHarness]; ok || harnessInstallAdapters[copilotHookHarness] != nil {
+	if _, ok := mcpHarnesses[copilotHookHarness]; ok || harnessInstallAdapters[copilotHookHarness] != nil {
 		t.Fatal("Copilot CLI already has a registration")
 	}
-	hookAdapters[copilotHookHarness] = &copilotHookAdapter{}
+	mcpHarnesses[copilotHookHarness] = mcpHarness{name: "Copilot CLI", hook: &copilotHookAdapter{}}
 	harnessInstallAdapters[copilotHookHarness] = &testCopilotInstallAdapter{
 		scope: harnessInstallScope{
 			registration: rand.Text(),
@@ -81,7 +81,7 @@ func RegisterTestCopilotHarness(t *testing.T, manifest []byte) (string, string) 
 	}
 	t.Cleanup(func() {
 		delete(harnessInstallAdapters, copilotHookHarness)
-		delete(hookAdapters, copilotHookHarness)
+		delete(mcpHarnesses, copilotHookHarness)
 	})
 	return home, state
 }
