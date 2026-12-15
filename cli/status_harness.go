@@ -114,6 +114,6 @@ func printUrStatusHarnessWarnings(cli *urCli, stateDirectory string) {
 		fmt.Fprintf(cli.stdout, "harness:    %s in %s: %s\n", seal.Harness, where, note)
 	}
 	if 0 < unreadable {
-		fmt.Fprintf(cli.stdout, "harnesses:  %d seals do not read: run ur install-harness again\n", unreadable)
+		fmt.Fprintf(cli.stdout, "harnesses:  %d seals do not read: run ur install again\n", unreadable)
 	}
 }

@@ -408,6 +408,40 @@ type ForwarderStore interface {
 	List(prefix string) ([]SidecarStoreEntry, error)
 }
 
+// A ForwarderStore that makes many records durable at one sync (QD-1837), which the Forwarder writes a head's signing
+// keys through: one drive flush a head, not two a key. Optional: the Forwarder writes each record durably at its
+// Commit through a store without it.
+type ForwarderBatchStore interface {
+	ForwarderStore
+	// Starts replacing name as Create does, so Commit still swaps the whole record in and a kill leaves the old record
+	// or the new one; but the record is durable only once a SyncBatch called after its Commit returns nil, so a power
+	// cut before that may lose it or leave it torn.
+	CreateBatched(name string) (SidecarStoreWriter, error)
+	// Makes every record committed so far durable, those CreateBatched wrote among them, whether this process or an
+	// earlier one committed them: one sync of the store (darwin: each file's data handed to the drive by fsync(2) at
+	// its Commit, then one F_FULLFSYNC; Linux and Android: one syncfs; Windows: FlushFileBuffers on each file at its
+	// Commit).
+	SyncBatch() error
+}
+
+// A writer that replaces name in store at Commit, durable only at the next forwarderSyncBatch where store batches
+// (ForwarderBatchStore), else at its Commit.
+func forwarderCreateBatched(store ForwarderStore, name string) (SidecarStoreWriter, error) {
+	if batched, ok := store.(ForwarderBatchStore); ok {
+		return batched.CreateBatched(name)
+	}
+	return store.Create(name)
+}
+
+// Makes every record committed to store so far durable: its SyncBatch, or nothing for a store whose every Commit is
+// durable already.
+func forwarderSyncBatch(store ForwarderStore) error {
+	if batched, ok := store.(ForwarderBatchStore); ok {
+		return batched.SyncBatch()
+	}
+	return nil
+}
+
 // One reader key of the component's: the X-Wing private key a forwarding Delegation's DelegationWraps are sealed to.
 type ForwarderReaderKey struct {
 	// The forwarding Delegation that names the key's public half.

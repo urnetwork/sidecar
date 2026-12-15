@@ -1,12 +1,12 @@
 // The daemon keeps each harness set to the gateway in step with the person's models key (DESIGN-COMPUTE §8.8: `ur
-// install-harness <h> --gateway` "renders that into each harness's own settings and keeps them in step when the config
+// install <h> --gateway` "renders that into each harness's own settings and keeps them in step when the config
 // changes"; GW-M12-07). The harness's tiers are rendered from the models key and the catalog of the network its grant
 // stands on, as they stand, and where they differ from what the install sealed, mcp renders the gateway's files again
 // and seals them (mcp.RefreshHarnessGateway): the profile and model catalog, and under --default the root keys of the
 // harness's own config, the port, network, agent and default kept as the install chose.
 //
 //	when     at the daemon's start, every GatewaySettings.HarnessRefreshInterval, and woken by each config check ur
-//	         install-harness's seals answer (harness_hash.go), which the run binder calls at each run's start and
+//	         install's seals answer (harness_hash.go), which the run binder calls at each run's start and
 //	         SessionStart and every Ingest.ConfigCheckInterval; at most once an interval a harness, so a change the
 //	         person made on any of their devices reaches the files within the interval whether or not the harness
 //	         runs. A harness reads its settings at its start, so the change reaches its next start
@@ -16,11 +16,11 @@
 //	skills   the same refresher, and its order lock, keep the skills ur install wrote in step with the release's set
 //	         (cmd_install_refresh.go): their step runs first at each wake, whether or not the daemon runs the gateway
 //	not now  a network the daemon does not host now, as at its start before the networks are unlocked, and a seal ur
-//	         install-harness wrote again between the read and the write, whose key the read may predate: nothing is
+//	         install wrote again between the read and the write, whose key the read may predate: nothing is
 //	         written or said, and the next wake reads again
 //	refused  a tier the key maps to no model, or to one the catalog does not offer now, a key or catalog that does not
 //	         read, and files edited since the install, which the check reads as changed: nothing is written, the
-//	         files stand as they are, and the reason is logged once until it changes; ur install-harness renders them
+//	         files stand as they are, and the reason is logged once until it changes; ur install renders them
 //
 // Safe for concurrent use.
 

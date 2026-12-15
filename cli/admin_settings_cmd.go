@@ -6,7 +6,7 @@
 //
 // Each value is on or off. With no option it prints the three as this device honors them: mail_strict, §15.4's
 // mail.strict, off unless set; record_cost, whether per-run cost totals go to the team record as well as each
-// member's vault, on unless the Team turns it off; record_required, whether each member's ur install-harness writes
+// member's vault, on unless the Team turns it off; record_required, whether each member's ur install writes
 // fail-closed hooks, off unless set; and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
 // device may turn it on. Otherwise it signs, only after a yes on /dev/tty, through a Confirm method: the daemon files
 // every option given in one ServiceSettings into the config head, the head's other settings kept, from an Owner's or
