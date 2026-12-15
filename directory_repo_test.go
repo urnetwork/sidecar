@@ -7,7 +7,6 @@
 package sidecar_test
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"math/rand/v2"
 	"slices"
@@ -123,7 +122,7 @@ func (self *testDirectoryWorld) deviceWith(writer *testDirectoryWriter, options 
 	}
 	record, err := sidecar.OpenSidecarRecord(self.t.Context(), &sidecar.SidecarRecordArgs{
 		SidecarId:         writer.sidecarId,
-		IdentityPublicKey: writer.key.Public().(ed25519.PublicKey),
+		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(writer.key),
 		Store:             store,
 		Sign:              writer.sign,
 		Streams:           self.streams.For(writer.sidecarId),

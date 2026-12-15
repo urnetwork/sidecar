@@ -379,7 +379,7 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 		process.cgroupPath = leaf
 		process.cgroupLeaf = true
 	}
-	// Admission ends with ctx. The caller owns the started process and joins its normal teardown.
+	// Check again after preparing the leaf. Once started, the caller owns the process.
 	err := ctx.Err()
 	if err == nil {
 		err = cmd.Start()

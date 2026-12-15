@@ -554,11 +554,7 @@ func (self *Sweep) entryAt(ctx context.Context, cluster sidecar.BlobCluster, rep
 	page := EvsLogPageOf(version)
 	logPage, err := ReadLogPage(ctx, self.logPages, cluster, repoId, refId, page)
 	if errors.Is(err, ErrEvsRecordEvacuated) {
-		pageBytes, locateErr := self.locator.ReadLogPage(ctx, cluster, repoId, refId, page)
-		if locateErr != nil {
-			return nil, nil, locateErr
-		}
-		if logPage, err = ParseLogPage(repoId, refId, page, pageBytes); err == nil {
+		if logPage, err = self.logPages.readPackedLogPage(ctx, self.locator, cluster, repoId, refId, page); err == nil {
 			self.logPages.Put(cluster.ClusterId(), repoId, refId, logPage)
 		}
 	}

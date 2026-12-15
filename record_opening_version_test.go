@@ -24,6 +24,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A read entry's Opening as an opener writes it: the version only above 1.
@@ -72,7 +73,7 @@ func testVerifyChangedPacket(t *testing.T, world *testDiscloseWorld, packetBytes
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testVerifyPacket(t, changed, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
+	return testVerifyPacket(t, changed, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
 }
 
 // An opening reads by the version it states, and by nothing else: a version-3 entry's as the AgentSignedBody
@@ -101,7 +102,7 @@ func TestRecordOpeningVersionReadsTheBodyItStates(t *testing.T) {
 	if agentEntry.Version != 3 || daemonEntry.Version != 1 {
 		t.Fatalf("versions %d and %d", agentEntry.Version, daemonEntry.Version)
 	}
-	identityKey := device.key.Public().(ed25519.PublicKey)
+	identityKey := sidecartest.IdentityPublicKeyOf(device.key)
 
 	// version 3: the opening states it, and its reader shows the note from inside the AgentSignedBody, verified
 	opened, err := sidecar.VerifyRecordOpening(testOpeningOf(agentEntry))
@@ -244,7 +245,7 @@ func TestRecordOpeningVersionOfATeamCopy(t *testing.T) {
 		if err := record.Flush(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		identityKey := device.key.Public().(ed25519.PublicKey)
+		identityKey := sidecartest.IdentityPublicKeyOf(device.key)
 		copies := 0
 		for _, entry := range world.newReader(nil, nil).sync(t, world.testRecordWorld) {
 			if entry.Kind() != sidecar.RecordKindCopy {
@@ -326,7 +327,7 @@ func TestRecordOpeningVersionInAPacket(t *testing.T) {
 		t.Fatalf("the request inside the AgentSignedBody: %v", err)
 	}
 
-	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}})
+	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
 	if !report.Ok || len(report.Entries) != 4 {
 		t.Fatalf("a good packet of version-3 entries: %v", testVerifyFailures(report))
 	}
@@ -415,7 +416,7 @@ func TestRecordOpeningVersionOfAnAuthorsOpening(t *testing.T) {
 	if err != nil || vaultOpening.GetVersion() != 3 || opened.Version != 3 {
 		t.Fatalf("the author's opening states version %d: %v", vaultOpening.GetVersion(), err)
 	}
-	message, provenance, err := opened.KindBody(world.member.key.Public().(ed25519.PublicKey), nil)
+	message, provenance, err := opened.KindBody(sidecartest.IdentityPublicKeyOf(world.member.key), nil)
 	if err != nil || provenance != sidecar.RecordAgentProvenanceVerified {
 		t.Fatalf("the author's opening reads %q: %v", provenance, err)
 	}
@@ -446,7 +447,7 @@ func TestRecordOpeningVersionOfAnAuthorsOpening(t *testing.T) {
 	if contentCount != 1 {
 		t.Fatalf("%d content openings", contentCount)
 	}
-	if report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: []string{world.logKey}}); !report.Ok {
+	if report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys}); !report.Ok {
 		t.Fatalf("the run's packet: %v", testVerifyFailures(report))
 	}
 	report := testVerifyChangedPacket(t, world, disclosed.Packet, func(packet *protocol.DisclosurePacket) {
@@ -475,8 +476,8 @@ func TestRecordOpeningVersionOfAnExportLine(t *testing.T) {
 		prepareMember: func(member *testRecordDevice) { newTestAgentSubkeys(t, member) },
 	})
 	keys := map[sidecar.Id]ed25519.PublicKey{
-		world.admin.sidecarId:  world.admin.key.Public().(ed25519.PublicKey),
-		world.member.sidecarId: world.member.key.Public().(ed25519.PublicKey),
+		world.admin.sidecarId:  sidecartest.IdentityPublicKeyOf(world.admin.key),
+		world.member.sidecarId: sidecartest.IdentityPublicKeyOf(world.member.key),
 	}
 	lines, _ := testExport(t, world.adminRecord, &sidecar.RecordExportArgs{LogId: world.teamRecordId, Format: sidecar.RecordExportFormatJsonl, Bodies: true, Confirmed: true})
 	versions := map[string]uint32{}

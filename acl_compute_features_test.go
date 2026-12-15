@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"slices"
@@ -352,7 +351,7 @@ func TestAuthFeatureOlderBuildWithholds(t *testing.T) {
 func TestAuthFeatureFirstHeadSettings(t *testing.T) {
 	net := newTestConfigNet(t)
 	sign := func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-		signature := ed25519.Sign(net.owner.key, bridge.SignedBytes(purpose, signedType, body))
+		signature := net.owner.signingKey().Sign(purpose, signedType, body)
 		return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: signature, Type: uint32(signedType)}, nil
 	}
 	bare, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
@@ -403,7 +402,7 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 		signedDefaults++
 		return &bridge.Signed{
 			Body: body, SignerId: net.owner.sidecarId.Bytes(), Type: uint32(signedType),
-			Signature: ed25519.Sign(net.owner.key, bridge.SignedBytes(purpose, signedType, body)),
+			Signature: net.owner.signingKey().Sign(purpose, signedType, body),
 		}, nil
 	}
 	if same, err := configHeadWithAuthFeatures(bare, sign, implicitTagOwners); err != nil || same != bare ||
@@ -450,7 +449,7 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 		t.Fatal("the replacement signer is not the Genesis Owner")
 	}
 	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SERVICE_SETTINGS,
-		bridge.SignedKeyAlgEd25519, genesis.GetOwnerIdentityPublicKey()); err != nil {
+		bridge.SignedKeyAlgDouble, genesis.GetOwnerIdentityPublicKey()); err != nil {
 		t.Fatalf("the ordinary default replacement is unsigned: %v", err)
 	}
 
@@ -475,7 +474,7 @@ func TestAuthFeatureFirstHeadKeepsImplicitTagOwnersOff(t *testing.T) {
 	kind := bridge.SignedType_SIGNED_SERVICE_SETTINGS
 	wire := testConfigMarshal(t, &bridge.Signed{
 		Body: body, SignerId: net.owner.sidecarId.Bytes(), Type: uint32(kind),
-		Signature: ed25519.Sign(net.owner.key, bridge.SignedBytes(bridge.SignedPurposeAuthority, kind, body)),
+		Signature: net.owner.signingKey().Sign(bridge.SignedPurposeAuthority, kind, body),
 	})
 	zero, err := bare.WithFile(ConfigHeadServiceSettingsPath, wire)
 	if err != nil {

@@ -7,6 +7,10 @@
 
 package sidecar
 
+import (
+	"time"
+)
+
 // A refusal maps to 402 with x402 terms when a purchase lifts the limit, 429 with Retry-After when a
 // window resets, else Error{RESOURCE_EXHAUSTED} (§6.5) or stream quota.
 type QuotaRefusal struct {
@@ -38,6 +42,13 @@ type QuotaLimits struct {
 	// closure floor and pacing apply whatever it says, since they hold while a network is spent, which is
 	// never dark. Absent reads false, so an older api's answer refuses nothing locally.
 	Enforced bool `json:"enforced"`
+	// A fall to Community inside its grace (§20.7; owner decision 816): lapse or chosen, the hosted store read-only
+	// meanwhile. "" and left out outside a grace.
+	GraceKind string `json:"grace_kind,omitempty"`
+	// When the hosted copies are deleted; nil outside a grace.
+	GraceEndTime *time.Time `json:"grace_end_time,omitempty"`
+	// The network's hosted stored-byte count, the wizard's hosted room (QD-1581).
+	StoredByteCount int64 `json:"stored_byte_count,omitempty"`
 }
 
 // A local store's refusals' limit_key, as api_quota.go declares them on every other leg: the holder's cap and its

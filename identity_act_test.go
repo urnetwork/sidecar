@@ -416,7 +416,7 @@ func TestCheckCoversExactBytes(t *testing.T) {
 		if err := bridge.VerifyPresenceCountersign(signed, purpose, bridge.SignedKeyAlgEcdsaP256, publicKey); err != nil {
 			t.Errorf("statement %d's countersignature: %v", index, err)
 		}
-		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgEd25519, identity.IdentityPublicKey); err != nil {
+		if err := bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgSigning, identity.IdentityPublicKey); err != nil {
 			t.Errorf("statement %d's identity signature: %v", index, err)
 		}
 		if signed.GetWebauthn().GetActIndex() != uint32(index) || signed.GetWebauthn().GetActSize() != 2 {

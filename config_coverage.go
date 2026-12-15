@@ -246,7 +246,7 @@ func configShrinkRepoIds(state *ConfigState) []Id {
 // consented device, and a drop takes out one AclState's readers already refuse, since they judge consented(d, M)
 // beside the list, so what shrinks is the end of consent the entry made, compared as before.
 func configAdvanceShrinks(before *ConfigState, next *configStateBuilder, effects []*configStatement) {
-	touched := 0 < len(next.sidecarsCopied) || 0 < len(next.membersCopied) || 0 < len(next.delegationsCopied) ||
+	touched := next.sidecarsCopied.any() || next.membersCopied.any() || next.delegationsCopied.any() ||
 		next.state.aclRows != before.aclRows
 	if !touched {
 		return

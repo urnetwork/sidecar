@@ -63,6 +63,8 @@ type HarnessAgentRegistration struct {
 	Profile HarnessProfile
 	// The launching agent, for a sub-agent.
 	Parent *Id
+	// Set by the Agents skill after it holds the signed registration.
+	billingAgentId *Id
 	// The agent's program (DESIGN-COMPUTE §29.5), which its card names; nil for none.
 	Program *Id
 	// The status card authenticated by the native registration, when present.
@@ -86,6 +88,9 @@ type HarnessJournalNode struct {
 	Sender    string
 	// A tool result's tool, for the form the record keeps it in (§24.9); nil for any other node.
 	Tool *HarnessJournalTool
+	// The signed representation of a reopened packed work entry, whose part
+	// references must survive its now-decoded live Pi entry.
+	recordedWork *SessionJournaled
 	// The run's program, on the run's root alone (§24.4, §29.5): a root agent's system message, a child's link back
 	// to its parent, or a continuation's first node. Nil on every other node and for a run of no program.
 	ProgramId *Id
@@ -108,6 +113,8 @@ type HarnessJournalTool struct {
 	BuiltIn    bool
 	KeepFalse  bool
 	SearchStub []byte
+	// Paid search charges and unread spans use the same subject.
+	billingAgentId *Id
 }
 
 // What a call's request is rendered from (§24.6): the context's last node and the system message in force, and the
@@ -152,6 +159,8 @@ type HarnessBudgetRaise struct {
 	Budget  *HarnessBudget
 	// day, month or run: the period the router said ran out.
 	Period string
+	// The signed registration for day and month budgets.
+	billingAgentId *Id
 }
 
 // Kind 21's builder (BAL's, on CACL's version-5 rules): the compute_budget_raise action for the person to approve, its
@@ -172,6 +181,12 @@ type HarnessTurnHook interface {
 	TurnStart(agent HarnessAgent)
 	TurnEnd(agent HarnessAgent)
 	ToolCallSlow(agent HarnessAgent, toolCallId string, toolName string)
+}
+
+// An optional notification after ordinary settlement, once the prompt's work has
+// ended and before another prompt can start. Like a turn hook, it returns promptly.
+type harnessRunSettledHook interface {
+	runSettled(agent HarnessAgent)
 }
 
 // The turn hooks, by name, written only during the package's init.
@@ -557,7 +572,11 @@ func (self *Harness) Emit(agentId Id, event *HarnessEvent) error {
 }
 
 // Returns the stamp assigned before any callback, or zero if the native Calendar source no longer stands.
-func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection) (uint64, error) {
+func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *calendarProposalProjection, local ...bool) (uint64, error) {
+	localModelCall := len(local) != 0 && local[0]
+	if event != nil && event.localModelCall {
+		event = event.Clone()
+	}
 	// Give each queue the agent's events in stamp order, without waiting for its listeners.
 	self.emitLock.Lock()
 	defer self.emitLock.Unlock()
@@ -577,10 +596,16 @@ func (self *Harness) publishEvent(agentId Id, event *HarnessEvent, calendar *cal
 	seq := event.Seq
 	if self.observer != nil {
 		observed := event
-		if calendarNotice {
+		if calendarNotice || localModelCall && event.turnReceipt == nil {
 			observed = event.Clone()
 		}
+		if localModelCall {
+			observed.localModelCall = true
+		}
 		self.observer(agentId, observed)
+		if observed == event {
+			event.localModelCall = false
+		}
 	}
 	if view := self.view.Load(); view != nil {
 		view.add(agentId, event)

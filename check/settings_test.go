@@ -358,6 +358,14 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "a vulnerability report's link as govulncheck prints it, planted",
 			},
+			"cli/cmd_keys_ssh_test.go openssh.com": {
+				since: "2026-12-14",
+				why:   "OpenSSH's algorithm names, ssh-mldsa44-ed25519@openssh.com among them, which the SSH wire format fixes; no host",
+			},
+			"daemon_ssh_key_test.go openssh.com": {
+				since: "2026-12-14",
+				why:   "OpenSSH's algorithm names, sk-ssh-ed25519@openssh.com and ssh-mldsa44-ed25519@openssh.com, which the SSH wire format fixes; no host",
+			},
 			"device/bridge_table_test.go 1.0.0.0": {
 				since: "2026-11-09",
 				why:   "a longest-prefix lookup's boundary under 0.0.0.0/1, not a host; BRIDGE's owner moves it to documentation space where the table allows",

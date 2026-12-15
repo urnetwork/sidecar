@@ -17,6 +17,7 @@ package gkmservice
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -82,13 +83,17 @@ type GkmServiceSettings struct {
 	GroupResolveRepoMaxCount int
 
 	// The most bytes of a request body a route reads: 4 MiB, past a 1,000-leaf group's sealed GroupInfo of about
-	// 2.8 MB (§10.6's sizes).
+	// 2.8 MB with the 207-B credential §10.6's sizes price, and past v0's largest bodies under the identity key's
+	// double signature (owner decision 821): a wrap batch of WrapBatchMaxCount deliveries at DeliveryMaxByteCount,
+	// 2 MiB, and a ladder of LadderMaxCount GenRotates at StatementMaxByteCount, 1 MiB. The dark MLS code's credential
+	// carries the whole double key (QD-1733), which takes its 1,000-leaf GroupInfo and Add-only commit to about 8 MB,
+	// past this: MLS's freeze sizes them (owner decision 610).
 	RequestBodyMaxByteCount int64
 	// The most bytes of one stored object a route reads: 4 MiB, the same bound.
 	ObjectMaxByteCount int64
 	// The most bytes of a Signed GroupForm or GenRotate a route reads or a gen/ object holds: 16 KiB, past a GenRotate
-	// with a drop key, about 1.7 KB (§10.6's sizes). A closing marker and a closing's verdict hold a GroupForm's
-	// bytes, so they are read within it too (reform.go).
+	// with a drop key, about 5.0 KB under the identity key's double signature (§10.6's sizes; owner decision 821). A
+	// closing marker and a closing's verdict hold a GroupForm's bytes, so they are read within it too (reform.go).
 	StatementMaxByteCount int64
 	// How many keys one LIST page asks for.
 	ListPageCount int
@@ -135,6 +140,8 @@ type GkmServiceSettings struct {
 	KeyPackageKindCacheCount int
 	// §10.6's own row: a ReaderKey at most once per 24 h per sidecar after its first.
 	ReaderKeyUploadInterval time.Duration
+	// The signed ReaderKey's envelope bound on uploads, reads and retention. Non-positive uses the format default.
+	ReaderKeySignedMaxByteCount int64
 	// Reads that one POST /gkm/reader-keys issues at once.
 	ReaderKeysReadConcurrency int
 	// Reads that one POST /gkm/delegation-keys issues at once, the same bound for the same shape of batch (QD-637).
@@ -154,7 +161,10 @@ type GkmServiceSettings struct {
 	EpochsReplyMaxCount     int
 	EpochsReplyMaxByteCount int64
 	// The most bytes of a sealed GroupInfo inside an epoch object: §10.6 puts one there only at 16 leaves or fewer,
-	// under 50 KB (§10.6's sizes), so a larger one is refused, and above 16 leaves it goes to POST group-info.
+	// so a larger one is refused, and above 16 leaves it goes to POST group-info. 160 KiB: each leaf's credential
+	// carries the identity key whole and its double signature (QD-1733; owner decision 821), 5,261 B past the 207-B
+	// Ed25519 credential under which §10.6 prices a 16-leaf GroupInfo under 50 KB, so 10 leaves measure 79,924 B and
+	// 16, every member's path filled, 123,422 B (§22.8's groups harness; TestGkmBoundsHoldSection106sObjects).
 	EpochGroupInfoMaxByteCount int64
 	// How long a group-info read stays cached for an epoch PUT's pointer check: §10.6's store operations price it as
 	// a "5 s cache". At most RepoCacheMaxTtl; non-positive caches nothing.
@@ -202,8 +212,8 @@ type GkmServiceSettings struct {
 	// §10.14's bound on one POST /gkm/groups/<id>/wraps/<g>/<c8> or recovery-wraps batch (QD-066): 256 deliveries, a
 	// format value whose default is the client's (sidecar.GkmSettings.WrapBatchMaxCount), so the two sides keep one.
 	WrapBatchMaxCount int
-	// The most bytes of one stored delivery a write or read takes: 8 KiB, past a LATE delivery's ~1.42 KB and a
-	// RecoveryWrap's (§10.6's sizes).
+	// The most bytes of one stored delivery a write or read takes: 8 KiB, past a LATE delivery's ~4.7 KB, its double
+	// signature included (owner decision 821), and a RecoveryWrap's (§10.6's sizes).
 	DeliveryMaxByteCount int64
 	// Deliveries one batch PUTs at once (QD-066: 16).
 	WrapPutConcurrency int
@@ -270,13 +280,14 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		StagedRate:          GkmRate{Count: 60, Interval: 1 * time.Hour},
 		KeyPackageClaimRate: GkmRate{Count: 10, Interval: 1 * time.Minute},
 
-		KeyPackageOneTimeMaxCount: 128,
-		KeyPackageLowCount:        32,
-		KeyPackageMaxLifetime:     90 * 24 * time.Hour,
-		KeyPackageKindCacheCount:  256 * 1024,
-		ReaderKeyUploadInterval:   24 * time.Hour,
-		ReaderKeysReadConcurrency: 16,
-		WelcomesReplyMaxCount:     1024,
+		KeyPackageOneTimeMaxCount:   128,
+		KeyPackageLowCount:          32,
+		KeyPackageMaxLifetime:       90 * 24 * time.Hour,
+		KeyPackageKindCacheCount:    256 * 1024,
+		ReaderKeyUploadInterval:     24 * time.Hour,
+		ReaderKeySignedMaxByteCount: int64(sidecar.DefaultGkmSettings().ReaderKeySignedMaxByteCount),
+		ReaderKeysReadConcurrency:   16,
+		WelcomesReplyMaxCount:       1024,
 
 		WelcomePointerListMaxCount: 64 * 1024,
 
@@ -285,7 +296,7 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 
 		EpochsReplyMaxCount:        256,
 		EpochsReplyMaxByteCount:    8 * 1024 * 1024,
-		EpochGroupInfoMaxByteCount: 64 * 1024,
+		EpochGroupInfoMaxByteCount: 160 * 1024,
 		GroupInfoCacheTtl:          5 * time.Second,
 		GroupInfoCacheCount:        100 * 1000,
 		GroupInfoPointerLagCount:   16,
@@ -316,6 +327,14 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 
 		Prices: DefaultGkmWritePrices(),
 	}
+}
+
+// The signed ReaderKey's configured bound or the Sidecar format default.
+func (self *GkmServiceSettings) readerKeySignedMaxByteCount() int64 {
+	if 0 < self.ReaderKeySignedMaxByteCount {
+		return min(self.ReaderKeySignedMaxByteCount, math.MaxInt64-1)
+	}
+	return int64(sidecar.DefaultGkmSettings().ReaderKeySignedMaxByteCount)
 }
 
 // Refuses a value the design's argument cannot take.

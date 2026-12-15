@@ -21,6 +21,11 @@
 // `ur status` names each repo this device mirrors with its coverage, each record-class repo and config no
 // designated mirror indexer covers as unmirrored, a network no indexer mirrors, and each indexer with its services
 // and the newest sign of it this device holds. Lines carry ids and counts, never a name or a path (I-13).
+//
+// A cache-only object counts for no coverage (§11.11's cache row; D-EVS-76): the cache a device whose store another
+// holds keeps (evs_mirror_cache.go) sits under the mirror's cache/, which no family's key names, and coverage reads
+// the families, the refs and the mirror's state alone, so what the cache holds, and what it evicts, moves nothing
+// here. A segment a sync takes from the cache is the family's from then on.
 
 package sidecar
 

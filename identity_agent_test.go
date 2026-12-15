@@ -62,11 +62,10 @@ func agentTestForgedCert(t *testing.T, sidecar *Sidecar, keys *sidecarIdentityKe
 		t.Fatal(err)
 	}
 	cert, err := proto.Marshal(&bridge.Signed{
-		Body:     body,
-		SignerId: identity.SidecarId.Bytes(),
-		Signature: ed25519.Sign(ed25519.NewKeyFromSeed(keys.identitySeed),
-			bridge.SignedBytes(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body)),
-		Type: uint32(bridge.SignedType_SIGNED_AGENT_CERT),
+		Body:      body,
+		SignerId:  identity.SidecarId.Bytes(),
+		Signature: testIdentitySigningKey(t, keys.identitySeed).Sign(AgentCertPurpose, bridge.SignedType_SIGNED_AGENT_CERT, body),
+		Type:      uint32(bridge.SignedType_SIGNED_AGENT_CERT),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -175,10 +174,10 @@ func TestSubkeyCannotSignStatement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REVOKE, bridge.SignedKeyAlgEd25519, keys.identityPublicKey()); err != nil {
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REVOKE, bridge.SignedKeyAlgSigning, keys.identityPublicKey()); err != nil {
 		t.Fatalf("a statement naming an agent is not the identity key's: %v", err)
 	}
-	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REVOKE, bridge.SignedKeyAlgEd25519, cert.PublicKey); err == nil {
+	if err := bridge.VerifySigned(signed, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REVOKE, bridge.SignedKeyAlgSigning, cert.PublicKey); err == nil {
 		t.Fatal("a statement verifies under the agent's subkey")
 	}
 
@@ -188,7 +187,7 @@ func TestSubkeyCannotSignStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	asStatement := &bridge.Signed{Body: body, Signature: provenance.Signature, Type: uint32(bridge.SignedType_SIGNED_KEY_REVOKE)}
-	if err := bridge.VerifySigned(asStatement, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REVOKE, bridge.SignedKeyAlgEd25519, cert.PublicKey); err == nil {
+	if err := bridge.VerifySigned(asStatement, bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_KEY_REVOKE, bridge.SignedKeyAlgSigning, cert.PublicKey); err == nil {
 		t.Fatal("a provenance signature verifies as a statement")
 	}
 }

@@ -543,7 +543,7 @@ func (self *testDirectoryWorld) writer() *testDirectoryWriter {
 		self.t.Fatal(err)
 	}
 	writer.env = &sidecar.RecordSealEnv{Chain: sidecar.NewRecordChainStore(store, writer.sidecarId), Sign: writer.sign}
-	self.recordFixture.IdentityKeys[writer.sidecarId] = writer.key.Public().(ed25519.PublicKey)
+	self.recordFixture.IdentityKeys[writer.sidecarId] = sidecartest.IdentityPublicKeyOf(writer.key)
 	repo := self.recordFixture.Repos[self.directoryId]
 	repo.Writers = append(repo.Writers, writer.sidecarId)
 	return writer
@@ -553,9 +553,42 @@ func (self *testDirectoryWriter) sign(purpose string, signedType bridge.SignedTy
 	return &bridge.Signed{
 		Body:      bytes.Clone(body),
 		SignerId:  self.sidecarId.Bytes(),
-		Signature: ed25519.Sign(self.key, bridge.SignedBytes(purpose, signedType, body)),
+		Signature: sidecartest.SigningKeyOf(self.key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
+}
+
+// Seals the next note for this writer's own stream.
+func (self *testDirectoryWriter) sealPush() *sidecar.RecordStreamPush {
+	t := self.world.t
+	t.Helper()
+	pin := self.world.pin()
+	sealed, err := sidecar.RecordSeal(self.env, &sidecar.RecordSealArgs{
+		LogId:         self.world.directoryId,
+		Kind:          sidecar.RecordKindNote,
+		Source:        sidecar.RecordSourceAgent,
+		TimeMillis:    self.world.pushClock.Now().UnixMilli(),
+		Tainted:       true,
+		PolicyVersion: pin.GetVersion(),
+		Body:          &protocol.CoordinationBody{Text: "a note in the directory"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.counter += 1
+	path, err := sidecar.RecordStreamPath(self.counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	push := &sidecar.RecordStreamPush{
+		PushId:          sidecar.NewId(),
+		WriterSidecarId: self.sidecarId,
+		SlotId:          sidecar.NewId(),
+		AuthPin:         pin,
+		SlotRows:        []*sidecar.RecordSlotRow{sealed.SlotRow(0)},
+	}
+	push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, 0))}}
+	return push
 }
 
 // Seals count notes and pushes them, each its own version of the writer's stream.
@@ -563,32 +596,7 @@ func (self *testDirectoryWriter) push(count int) {
 	t := self.world.t
 	t.Helper()
 	for i := 0; i < count; i += 1 {
-		pin := self.world.pin()
-		sealed, err := sidecar.RecordSeal(self.env, &sidecar.RecordSealArgs{
-			LogId:         self.world.directoryId,
-			Kind:          sidecar.RecordKindNote,
-			Source:        sidecar.RecordSourceAgent,
-			TimeMillis:    self.world.pushClock.Now().UnixMilli(),
-			Tainted:       true,
-			PolicyVersion: pin.GetVersion(),
-			Body:          &protocol.CoordinationBody{Text: "a note in the directory"},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		self.counter += 1
-		path, err := sidecar.RecordStreamPath(self.counter)
-		if err != nil {
-			t.Fatal(err)
-		}
-		push := &sidecar.RecordStreamPush{
-			PushId:          sidecar.NewId(),
-			WriterSidecarId: self.sidecarId,
-			SlotId:          sidecar.NewId(),
-			AuthPin:         pin,
-			SlotRows:        []*sidecar.RecordSlotRow{sealed.SlotRow(0)},
-		}
-		push.Entries = []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf(sealed.EntryBytes(&push.SlotId, 0))}}
+		push := self.sealPush()
 		if _, err := self.world.streamsFor(self.sidecarId).Append(t.Context(), self.world.directoryId, push); err != nil {
 			t.Fatal(err)
 		}

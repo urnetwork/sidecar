@@ -9,6 +9,8 @@
 //	codex, grok  ~/.agents/skills/<skill>/SKILL.md, a project's <project>/.agents/skills/<skill>/SKILL.md: the Agent
 //	             Skills directory Codex and Grok Build read. Earlier development installs' personal files are left
 //	             where they are.
+//	agy          ~/.agents/skills/<skill>/SKILL.md, and the same file under ~/.gemini/config/skills/<skill>/ for
+//	             Antigravity's IDE, which may not read .agents/ (D-SKILL-16; harnessSkillMirror)
 //
 //	shared     ~/.agents is other tools' too: an install makes only the directories its own skills' paths need, each
 //	           missing one with a new directory's mode (harnessWriteFile), and changes no existing directory's mode
@@ -50,6 +52,33 @@ func harnessAgentsSkillDirectory(home string, projectDirectory string) string {
 		return filepath.Join(projectDirectory, harnessAgentsDirectoryName)
 	}
 	return filepath.Join(home, harnessAgentsDirectoryName)
+}
+
+// An install whose harness also reads its skills from other directories writes the same plain files there too
+// (D-SKILL-16): Antigravity's IDE's ~/.gemini/config, beside ~/.agents.
+type harnessSkillMirror interface {
+	// The directories beside skillDirectory whose skills/ a user install under home, or a project install under
+	// directory, writes as well.
+	mirrorSkillDirectories(home string, projectDirectory string) []string
+}
+
+// The directories whose skills/ an install of the harness writes, each one copy of the same files: its skillDirectory,
+// then each mirror's. `ur status` describes each copy apart (InspectHarnessSkills).
+func harnessSkillDirectories(adapter harnessInstallAdapter, home string, projectDirectory string) []string {
+	directories := []string{adapter.skillDirectory(home, projectDirectory)}
+	if mirror, ok := adapter.(harnessSkillMirror); ok {
+		directories = append(directories, mirror.mirrorSkillDirectories(home, projectDirectory)...)
+	}
+	return directories
+}
+
+// The skill files an install writes: those of the harness's skills directory, then each mirror's.
+func harnessInstallSkillFiles(adapter harnessInstallAdapter, home string, projectDirectory string, template *harnessTemplate) []*harnessFile {
+	files := []*harnessFile{}
+	for _, directory := range harnessSkillDirectories(adapter, home, projectDirectory) {
+		files = append(files, harnessSkillFiles(directory, projectDirectory, template)...)
+	}
+	return files
 }
 
 // One skill file, ur's whole.

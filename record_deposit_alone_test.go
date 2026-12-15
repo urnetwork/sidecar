@@ -110,7 +110,7 @@ func testRecordWireGroup(number protowire.Number, fields ...[]byte) []byte {
 func TestRecordDepositBatchParseFramingIsTheWholeParse(t *testing.T) {
 	writer := Id(bytes.Repeat([]byte{0x33}, 16))
 	logId := Id(bytes.Repeat([]byte{0x44}, 16))
-	sealed, err := RecordSeal(testRecordSealEnv(t, writer, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, ed25519.SeedSize)), nil),
+	sealed, err := RecordSeal(testRecordSealEnv(t, writer, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount)), nil),
 		testRecordNoteArgs(logId, "a note deposited alone"))
 	if err != nil {
 		t.Fatal(err)
@@ -256,8 +256,8 @@ func TestRecordDepositBatchParseStreamsAnEntryAlone(t *testing.T) {
 	store := evsTestDiskStore(t)
 	writer := Id(bytes.Repeat([]byte{0x33}, 16))
 	logId := Id(bytes.Repeat([]byte{0x44}, 16))
-	privateKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, ed25519.SeedSize))
-	publicKey := privateKey.Public().(ed25519.PublicKey)
+	privateKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount))
+	publicKey := testIdentityPublicKey(privateKey)
 	var batch *Blob
 	var entryDigest [sha256.Size]byte
 	var entryByteCount int64
@@ -305,7 +305,7 @@ func TestRecordDepositBatchParseStreamsAnEntryAlone(t *testing.T) {
 			return
 		}
 		// an ingester's steps 2 and 4
-		verifyErr = bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgEd25519, publicKey)
+		verifyErr = bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, publicKey)
 		openErr = recordOpenCheck(header, entry.SealedBody, entry.Key, entry.Salt)
 		// the entry read through
 		digest := sha256.New()
@@ -333,7 +333,7 @@ func TestRecordDepositBatchParseStreamsAnEntryAlone(t *testing.T) {
 func TestRecordEntryReslotSourceIsTheWholeReslot(t *testing.T) {
 	writer := Id(bytes.Repeat([]byte{0x33}, 16))
 	logId := Id(bytes.Repeat([]byte{0x44}, 16))
-	sealed, err := RecordSeal(testRecordSealEnv(t, writer, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, ed25519.SeedSize)), nil),
+	sealed, err := RecordSeal(testRecordSealEnv(t, writer, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount)), nil),
 		testRecordNoteArgs(logId, "a note to re-slot"))
 	if err != nil {
 		t.Fatal(err)
@@ -510,18 +510,18 @@ type testRecordIngestWorld struct {
 func newTestRecordIngestWorld(t *testing.T, textByteCount int) *testRecordIngestWorld {
 	t.Helper()
 	pin := &bridge.AuthPin{Version: 7, Chain: bytes.Repeat([]byte{0x07}, 32)}
-	ingesterKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, ed25519.SeedSize))
+	ingesterKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x12}, bridge.SigningSeedByteCount))
 	depositorId := Id(bytes.Repeat([]byte{0x33}, 16))
-	depositorKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, ed25519.SeedSize))
+	depositorKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, bridge.SigningSeedByteCount))
 	world := &testRecordIngestWorld{
 		logId:       Id(bytes.Repeat([]byte{0x44}, 16)),
 		ingesterId:  Id(bytes.Repeat([]byte{0x11}, 16)),
 		ingesterKey: ingesterKey,
 	}
 	world.auth = &testRecordDepositAuth{
-		fuzzRecordAuth: &fuzzRecordAuth{pin: pin, writerId: world.ingesterId, logId: world.logId, publicKey: ingesterKey.Public().(ed25519.PublicKey)},
+		fuzzRecordAuth: &fuzzRecordAuth{pin: pin, writerId: world.ingesterId, logId: world.logId, publicKey: testIdentityPublicKey(ingesterKey)},
 		depositorId:    depositorId,
-		depositorKey:   depositorKey.Public().(ed25519.PublicKey),
+		depositorKey:   testIdentityPublicKey(depositorKey),
 	}
 	store := evsTestDiskStore(t)
 	var batch *Blob
@@ -565,7 +565,7 @@ func (self *testRecordIngestWorld) record(t *testing.T, store SidecarStore) *Sid
 	t.Helper()
 	record, err := NewSidecarRecord(&SidecarRecordArgs{
 		SidecarId:         self.ingesterId,
-		IdentityPublicKey: self.ingesterKey.Public().(ed25519.PublicKey),
+		IdentityPublicKey: testIdentityPublicKey(self.ingesterKey),
 		Store:             store,
 		Sign:              testRecordSigner(self.ingesterId, self.ingesterKey),
 		Streams:           self.streams,

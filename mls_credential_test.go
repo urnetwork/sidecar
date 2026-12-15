@@ -42,7 +42,7 @@ func mlsTestCredentialFields(args *UrMlsCredentialArgs) []mlsTestCredentialField
 	return []mlsTestCredentialField{
 		{number: 1, wireType: protowire.BytesType, value: args.SidecarId.Bytes()},
 		{number: 2, wireType: protowire.BytesType, value: args.IdentityPublicKey},
-		{number: 3, wireType: protowire.BytesType, value: []byte("ed25519")},
+		{number: 3, wireType: protowire.BytesType, value: []byte("mldsa65-ed25519")},
 		{number: 4, wireType: protowire.BytesType, value: args.MlsSignaturePublicKey},
 		{number: 5, wireType: protowire.VarintType, varint: 0x0010},
 		{number: 6, wireType: protowire.VarintType, varint: uint64(args.NotAfter.UnixMilli())},
@@ -83,12 +83,12 @@ func TestUrMlsCredentialRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(credential.GetSidecarId(), args.SidecarId.Bytes()) ||
 		!bytes.Equal(credential.GetIdentityPublicKey(), args.IdentityPublicKey) ||
-		credential.GetIdentityAlg() != "ed25519" ||
+		credential.GetIdentityAlg() != "mldsa65-ed25519" ||
 		!bytes.Equal(credential.GetMlsSignaturePublicKey(), args.MlsSignaturePublicKey) ||
 		credential.GetCipherSuite() != 0x0010 ||
 		credential.GetNotAfter() != args.NotAfter.UnixMilli() ||
 		!bytes.Equal(credential.GetAdmissionSha256(), args.AdmissionSha256) ||
-		len(credential.GetIdentitySignature()) != ed25519.SignatureSize {
+		len(credential.GetIdentitySignature()) != bridge.SigningSignatureByteCount {
 		t.Errorf("fields %v", credential)
 	}
 
@@ -120,13 +120,14 @@ func TestUrMlsCredentialVerifiesTheReceivedBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signedByteCount := len(encoded) - 2 - ed25519.SignatureSize
+	// field 8's tag and length come before the signature, its last bytes
+	signatureOffset := len(encoded) - bridge.SigningSignatureByteCount
 	for index := 0; index < len(encoded); index += 1 {
 		changed := bytes.Clone(encoded)
 		changed[index] ^= 0x01
 		if _, err := CheckUrMlsCredential(changed); err == nil {
 			t.Errorf("byte %d changed passed", index)
-		} else if signedByteCount+2 <= index && !errors.Is(err, ErrGkmAuthentication) {
+		} else if signatureOffset <= index && !errors.Is(err, ErrGkmAuthentication) {
 			t.Errorf("signature byte %d changed: %v", index, err)
 		}
 	}
@@ -144,9 +145,9 @@ func TestUrMlsCredentialRefusesEveryOtherForm(t *testing.T) {
 	}
 	trailing := append(bytes.Clone(encoded), 0x48, 0x01)
 	// field 8 with a two-byte length header for 64 bytes, which one byte holds
-	overlong := bytes.Clone(encoded[:len(encoded)-1-ed25519.SignatureSize])
+	overlong := bytes.Clone(encoded[:len(encoded)-1-bridge.SigningSignatureByteCount])
 	overlong = append(overlong, 0xc0, 0x00)
-	overlong = append(overlong, encoded[len(encoded)-ed25519.SignatureSize:]...)
+	overlong = append(overlong, encoded[len(encoded)-bridge.SigningSignatureByteCount:]...)
 	otherSigner := newGkmTestSigner("another device")
 
 	refusals := map[string][]byte{
@@ -214,10 +215,10 @@ func TestUrMlsCredentialRefusesEveryOtherForm(t *testing.T) {
 	}
 
 	// A signature under the right key and the wrong type, or purpose, never verifies as a credential.
-	body := encoded[:len(encoded)-2-ed25519.SignatureSize]
+	body := encoded[:len(encoded)-protowire.SizeTag(8)-protowire.SizeBytes(bridge.SigningSignatureByteCount)]
 	for name, signature := range map[string][]byte{
-		"another type":    ed25519.Sign(signer.privateKey, bridge.SignedBytes("mls-credential", bridge.SignedType_SIGNED_READER_KEY, body)),
-		"another purpose": ed25519.Sign(signer.privateKey, bridge.SignedBytes("reader-key", bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL, body)),
+		"another type":    evsTestSeamKeyOf(signer.privateKey).Sign("mls-credential", bridge.SignedType_SIGNED_READER_KEY, body),
+		"another purpose": evsTestSeamKeyOf(signer.privateKey).Sign("reader-key", bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL, body),
 	} {
 		credential := protowire.AppendBytes(protowire.AppendTag(bytes.Clone(body), 8, protowire.BytesType), signature)
 		if _, err := CheckUrMlsCredential(credential); !errors.Is(err, ErrGkmAuthentication) {
