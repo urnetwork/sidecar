@@ -100,7 +100,8 @@ type harnessTestGate struct {
 	approvalId    Id
 	presentations int
 	reserves      int
-	// signaled after each presentation
+	// signaled after each presentation, as the gate answers: the Harness has not acted on the answer yet, so a test
+	// that needs the Harness's wait recorded waits for that (testStatusSlowHook) rather than for this
 	presented chan struct{}
 }
 
@@ -383,13 +384,35 @@ func TestHarnessAuthorizeFailsClosed(t *testing.T) {
 	}
 }
 
-// Witnesses a slow timer without changing native status.
-type testStatusSlowHook struct{ toolCallIds chan string }
+// Witnesses a slow timer, and the approval waits the Harness records, without changing native status. The Harness calls
+// its hooks in name order (NewHarness), so one registered under a name after agentsTurnHookName hears a wait only once
+// the status hook has noted it.
+type testStatusSlowHook struct {
+	toolCallIds chan string
+	// the calls whose approval wait the Harness recorded; nil hears none
+	waitingIds chan string
+}
 
 func (self *testStatusSlowHook) TurnStart(HarnessAgent) {}
 func (self *testStatusSlowHook) TurnEnd(HarnessAgent)   {}
 func (self *testStatusSlowHook) ToolCallSlow(_ HarnessAgent, id string, _ string) {
 	self.toolCallIds <- id
+}
+
+// The native activity the Harness sends in place of ToolCallSlow: a slow timer as ToolCallSlow hears it, and a
+// recorded approval wait.
+func (self *testStatusSlowHook) toolActivity(agent HarnessAgent, call *HarnessCall, activity harnessToolActivity) {
+	switch activity {
+	case harnessToolSlow:
+		self.ToolCallSlow(agent, call.ToolCallId(), call.ToolName())
+	case harnessToolWaiting:
+		if self.waitingIds != nil {
+			select {
+			case self.waitingIds <- call.ToolCallId():
+			default:
+			}
+		}
+	}
 }
 
 // A wait is per call. A sibling's real work and a stale timer both matter,

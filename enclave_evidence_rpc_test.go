@@ -8,6 +8,7 @@ import (
 	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	sevpb "github.com/google/go-sev-guest/proto/sevsnp"
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
@@ -179,16 +181,72 @@ func testEnclaveSshHandshake(ctx context.Context, address string, pinned ssh.Pub
 	return nil
 }
 
+// A guest's TEE on ATTEST's SEV-SNP test world: each report data it is asked for, signed into the world's report by the
+// world's VCEK as /dev/sev-guest would sign it, and recorded.
+type testEnclaveSnpQuoter struct {
+	world *testSnpWorld
+
+	stateLock   sync.Mutex
+	reportDatas [][attestReportDataByteCount]byte
+}
+
+// See EnclaveGuestQuoter.
+func (self *testEnclaveSnpQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.reportDatas = append(self.reportDatas, reportData)
+	report := proto.Clone(self.world.report).(*sevpb.Report)
+	report.ReportData = slices.Clone(reportData[:])
+	evidence, err := testSnpSigned(report)
+	if err != nil {
+		return nil, err
+	}
+	return &EnclaveGuestQuote{Provider: enclaveGuestProviderSnp, Evidence: evidence}, nil
+}
+
+// The report data asked for so far.
+func (self *testEnclaveSnpQuoter) asked() [][attestReportDataByteCount]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.reportDatas)
+}
+
+// The device behind the broker with its step 6 before its step 7: step 5's answer to the device's own nonce passes
+// verify before the bundle is sealed to its P, and a refused answer ends the boot with the broker's refusal.
+type testEnclaveVerifyingDevice struct {
+	*testEnclaveGuestDevice
+	verify func(nonce []byte, answer *protocol.EnclaveEvidenceAnswer) error
+}
+
+// See EnclaveGuestBroker.
+func (self *testEnclaveVerifyingDevice) Exchange(ctx context.Context, post *protocol.EnclaveVmEvidencePost) (*protocol.EnclaveVmEvidencePoll, error) {
+	if 0 < len(post.GetAnswer()) {
+		answer := &protocol.EnclaveEvidenceAnswer{}
+		if err := proto.Unmarshal(post.GetAnswer(), answer); err != nil {
+			return nil, err
+		}
+		if err := self.verify(self.nonce, answer); err != nil {
+			self.t.Errorf("step 6 refused step 5's answer: %v", err)
+			return nil, ErrEnclaveGuestBrokerRefused
+		}
+	}
+	return self.testEnclaveGuestDevice.Exchange(ctx, post)
+}
+
 // TestEnclaveDaemonServesEvidenceFromBootToStop is ENC-M14-15's first usable path, in one process as ur enclave boot
 // runs it: the measured init (EnclaveGuest, ENC-M14-10) reads B from its launch directory, answers the device's nonce
-// and enrolls, and its join runs the daemon's enclave mode. The sponsor's device calls EVIDENCE over the verified peer
-// RPC and reads each answer as step 9 does: B, the keys step 5 bound, the report data over its own nonce, the identity
-// its Hello verified and the role's health, not ready until the cards are taken over. It then pins the SSH host key
-// the evidence binds in an SSH handshake the daemon signs through its channel. The broker's stop, read from the
-// enclave's own row through the broker's route client with the incarnation's credentials (QD-1808), ends the
-// incarnation with its own revocation, after which nothing answers. Stand-ins: the TEE's quote, the broker's relay and
-// the device behind it, the broker's row (a scripted transport under the real client) and the credentials' token, the
-// overlay join, the logout path, and the role's SSH server, Harness and cards (other tracks build them).
+// with a SEV-SNP report, which the device's verifier (ENC-M14-07's EnclaveVerifier, step 6) passes before the bundle is
+// sealed to its P, and enrolls, and its join runs the daemon's enclave mode. The sponsor's device calls EVIDENCE over
+// the verified peer RPC and reads each answer as step 9 does: B, the report verified by the same verifier for its own
+// nonce, B and the keys step 5 bound, the identity its Hello verified, and the role's health, not ready until the cards
+// are taken over; an answer replayed for another nonce is refused. It then pins the SSH host key the evidence binds in
+// an SSH handshake the daemon signs through its channel. The broker's stop, read from the enclave's own row through the
+// broker's route client with the incarnation's credentials (QD-1808), ends the incarnation with its own revocation,
+// after which nothing answers. Stand-ins: the TEE (ATTEST's SEV-SNP test world, its reports signed under test roots
+// carrying AMD's names, its collateral from a test cache at testAttestNow), the broker's relay and the device behind it,
+// the broker's row (a scripted transport under the real client) and the credentials' token, the overlay join, the peer
+// rule's reading of the pair's state (TestEnclaveEvidencePeerIsAConsentedMembersDevice reads it on a real Sidecar), the
+// logout path, and the role's SSH server, Harness and cards (other tracks build them).
 func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -200,7 +258,28 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 	}
 	guestSettings := DefaultEnclaveGuestSettings()
 	device := newTestEnclaveGuestDevice(t, bootstrapBytes)
-	quoter := &testEnclaveGuestQuoter{}
+	// the guest's TEE and the device's verifier over the same platform: a provider whose first-form profile pins B's
+	// image version and payload root hash, and the AMD chain and collateral its report is checked against
+	platform := newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuSnp, bootstrapBytes)
+	quoter := &testEnclaveSnpQuoter{world: platform.snp}
+	// §11.7's step 6 as the device runs it, on the approval's provider and enclave and the B it made
+	attestEvidence := func(nonce []byte, answer *protocol.EnclaveEvidenceAnswer) (*EnclaveVerified, error) {
+		return platform.verifier.Verify(ctx, &EnclaveVerifyArgs{
+			Approved:  &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes(), Provider: platform.provider.Id},
+			Provider:  platform.provider.Id,
+			Bootstrap: bootstrapBytes,
+			Nonce:     slices.Clone(nonce),
+			Answer:    answer,
+		})
+	}
+	var stepSix *EnclaveVerified
+	verifyingDevice := &testEnclaveVerifyingDevice{testEnclaveGuestDevice: device, verify: func(nonce []byte, answer *protocol.EnclaveEvidenceAnswer) error {
+		verified, err := attestEvidence(nonce, answer)
+		if err == nil {
+			stepSix = verified
+		}
+		return err
+	}}
 
 	// the network's verified state: the sponsor's untagged device now, the incarnation once step 7 admits it
 	pair := newTestRpcPair(t)
@@ -257,7 +336,7 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 		Launch:   &EnclaveLaunchDirectory{Path: testEnclaveLaunchDirectory(t, bootstrapBytes, nil), Settings: guestSettings},
 		Quoter:   quoter,
 		Broker: func(*EnclaveGuestBrokerTarget, []byte) (EnclaveGuestBroker, error) {
-			return device, nil
+			return verifyingDevice, nil
 		},
 		Firewall:     NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{System: &testEnclaveFirewallSystem{}}),
 		TunInterface: "ur-ur",
@@ -402,6 +481,25 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("no enrollment")
 	}
+	// step 6 passed step 5's report before anything was sealed: the keys it verified are the answer's, the identity
+	// that enrolled is the one they bind, and the pass names this incarnation and the platform's chip
+	// the identity key is a double key, which the keys name by its 32-byte hash (QD-1736)
+	enrolledIdentity, err := bridge.NewSigningKey(attested.IdentitySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolledKeySha256 := bridge.SigningKeyHash(enrolledIdentity.PublicKey())
+	switch {
+	case stepSix == nil:
+		t.Fatal("no step 6 before the bundle")
+	case !proto.Equal(stepSix.Keys, device.answer.GetKeys()):
+		t.Fatal("step 6 verified other keys than step 5's answer")
+	case !bytes.Equal(stepSix.Keys.GetIdentityPublicKey(), enrolledKeySha256[:]):
+		t.Fatal("the identity that enrolled is not the one step 6 verified")
+	case stepSix.Result.GetInstanceId() != EnclaveIncarnationInstanceId(bootstrap) || stepSix.Result.GetCpu() != ComputePolicyCpuSnp ||
+		stepSix.ChipKind != ComputePolicyChipAmdChipId || stepSix.ChipId != hex.EncodeToString(platform.snp.chipId[:]):
+		t.Fatalf("step 6's result %v, chip %s %s", stepSix.Result, stepSix.ChipKind, stepSix.ChipId)
+	}
 	// step 7's admission of the attested identity: capability bit 3 under its sponsor, tag:enclave and its own tag
 	pair.authority.admit(attested.SidecarId, attested.IdentitySeed, func(admission *AclSidecar) {
 		admission.Row.MemberId = sponsorMemberId.Bytes()
@@ -432,22 +530,20 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 		}
 		return result, nil
 	}
-	// step 9's reading of an answer: this B, the keys step 5 bound and the bundle was sealed to, the report data over
-	// this nonce, B and those keys, and the identity the RPC's Hello verified for the peer
+	// step 9's reading of an answer: this B; a report the device's verifier passes for this nonce, the B it made and
+	// the keys the answer carries, which are the keys step 6 verified and the bundle was sealed to; and the identity
+	// the RPC's Hello verified for the peer
 	verify := func(nonce []byte, result *protocol.EnclaveEvidenceResult) {
 		t.Helper()
 		if _, err := CheckEnclaveEvidenceResult(result, formats); err != nil {
 			t.Fatal(err)
 		}
-		keys := result.GetAnswer().GetKeys()
-		keysSha256, err := EnclavePublicKeysSha256(keys)
-		if err != nil {
-			t.Fatal(err)
+		if !bytes.Equal(result.GetBootstrap(), bootstrapBytes) {
+			t.Fatal("the answer carries another B")
 		}
-		bootstrapSha256 := EnclaveBootstrapSha256(bootstrapBytes)
-		reportData, err := AttestReportDataEnclave(nonce, bootstrapSha256[:], keysSha256[:], nil)
+		verified, err := attestEvidence(nonce, result.GetAnswer())
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("step 9's evidence: %v", err)
 		}
 		peer, ok := sponsor.subprotocol.PeerIdentity(Id(enclave.clientId))
 		// the keys bind the identity key by its hash, bridge.SigningKeyHash, as the admission row holds it
@@ -456,13 +552,13 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 			peerKeySha256 = bridge.SigningKeyHash(peer.IdentityPublicKey)
 		}
 		switch {
-		case !bytes.Equal(result.GetBootstrap(), bootstrapBytes):
-			t.Fatal("the answer carries another B")
-		case !proto.Equal(keys, device.answer.GetKeys()):
-			t.Fatal("the answer binds other keys than step 5's")
-		case !bytes.Equal(result.GetAnswer().GetEvidence(), append([]byte("synthetic-quote:"), reportData[:]...)):
-			t.Fatal("the quote is not over this nonce, B and the keys")
-		case !ok || peer.SidecarId != attested.SidecarId || !bytes.Equal(peerKeySha256[:], keys.GetIdentityPublicKey()):
+		case !proto.Equal(verified.Keys, stepSix.Keys) || verified.KeysSha256 != stepSix.KeysSha256:
+			t.Fatal("the answer binds other keys than step 6 verified")
+		case verified.Result.GetInstanceId() != EnclaveIncarnationInstanceId(bootstrap) || verified.ChipId != stepSix.ChipId:
+			t.Fatalf("the answer's pass %v on chip %s", verified.Result, verified.ChipId)
+		case platform.attest.Passes().Len() != 0:
+			t.Fatal("the verifier kept a pass")
+		case !ok || peer.SidecarId != attested.SidecarId || !bytes.Equal(peerKeySha256[:], verified.Keys.GetIdentityPublicKey()):
 			t.Fatal("the answer binds another identity than the peer the RPC verified")
 		}
 	}
@@ -491,6 +587,11 @@ func TestEnclaveDaemonServesEvidenceFromBootToStop(t *testing.T) {
 	_, err = call(nonce)
 	if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_INVALID_ARGUMENT {
 		t.Fatalf("a nonce answered twice: %v", err)
+	}
+	// a captured answer replayed for the device's next nonce fails step 9: its report data is over the old nonce
+	replayNonce := bytes.Repeat([]byte{0x34}, formats.NonceByteCount)
+	if _, err := attestEvidence(replayNonce, result.GetAnswer()); EnclaveVerifyCheckOf(err) != EnclaveVerifyCheckAttest {
+		t.Fatalf("an answer replayed for another nonce: %v", err)
 	}
 
 	// the SSH host key the evidence binds is the one the daemon registered and the one its SSH server proves
