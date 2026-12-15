@@ -1708,12 +1708,12 @@ func (x *InferPreparedInstance) GetLoadHintMilli() uint32 {
 	return 0
 }
 
-// POST compute/v1/infer's body for a TEE call: the clear header the broker reads and the sealed envelope it relays
-// unread, byte for byte, to the signed invoke route.
+// POST compute/v1/infer's body for a TEE call: the sealed envelope the broker relays unread, byte for byte, to the
+// signed invoke route. The call's ComputeInferHeader travels beside it in the Ur-Compute-Infer request header, unpadded
+// base64url of its deterministic encoding, the only part the broker reads.
 type InferInvokeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Header        *ComputeInferHeader    `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
-	Envelope      []byte                 `protobuf:"bytes,2,opt,name=envelope,proto3" json:"envelope,omitempty"`
+	Envelope      []byte                 `protobuf:"bytes,1,opt,name=envelope,proto3" json:"envelope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1746,13 +1746,6 @@ func (x *InferInvokeRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use InferInvokeRequest.ProtoReflect.Descriptor instead.
 func (*InferInvokeRequest) Descriptor() ([]byte, []int) {
 	return file_protocol_infer_proto_rawDescGZIP(), []int{17}
-}
-
-func (x *InferInvokeRequest) GetHeader() *ComputeInferHeader {
-	if x != nil {
-		return x.Header
-	}
-	return nil
 }
 
 func (x *InferInvokeRequest) GetEnvelope() []byte {
@@ -1981,10 +1974,9 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"instanceId\x12$\n" +
 	"\x0ee2e_public_key\x18\x02 \x01(\fR\fe2ePublicKey\x12\x16\n" +
 	"\x06nonces\x18\x03 \x03(\tR\x06nonces\x12&\n" +
-	"\x0fload_hint_milli\x18\x04 \x01(\rR\rloadHintMilli\"o\n" +
-	"\x12InferInvokeRequest\x12=\n" +
-	"\x06header\x18\x01 \x01(\v2%.urnetwork.sidecar.ComputeInferHeaderR\x06header\x12\x1a\n" +
-	"\benvelope\x18\x02 \x01(\fR\benvelope\"\xda\x01\n" +
+	"\x0fload_hint_milli\x18\x04 \x01(\rR\rloadHintMilli\"0\n" +
+	"\x12InferInvokeRequest\x12\x1a\n" +
+	"\benvelope\x18\x01 \x01(\fR\benvelope\"\xda\x01\n" +
 	"\x10InferInvokeUsage\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\fR\trequestId\x12\x1b\n" +
@@ -2056,13 +2048,12 @@ var file_protocol_infer_proto_depIdxs = []int32{
 	14, // 8: urnetwork.sidecar.InferDispute.provider_usage:type_name -> urnetwork.sidecar.InferDisputeUsage
 	19, // 9: urnetwork.sidecar.InferPrepareAnswer.instances:type_name -> urnetwork.sidecar.InferPreparedInstance
 	2,  // 10: urnetwork.sidecar.InferPrepareAnswer.nonce_authority:type_name -> urnetwork.sidecar.InferNonceAuthority
-	16, // 11: urnetwork.sidecar.InferInvokeRequest.header:type_name -> urnetwork.sidecar.ComputeInferHeader
-	11, // 12: urnetwork.sidecar.InferInvokeUsage.usage:type_name -> urnetwork.sidecar.InferSettleUsage
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	11, // 11: urnetwork.sidecar.InferInvokeUsage.usage:type_name -> urnetwork.sidecar.InferSettleUsage
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_protocol_infer_proto_init() }

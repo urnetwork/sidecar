@@ -282,11 +282,11 @@ message InferPreparedInstance {
   uint32 load_hint_milli = 4;
 }
 
-// POST compute/v1/infer's body for a TEE call: the clear header the broker reads and the sealed envelope it relays
-// unread, byte for byte, to the signed invoke route.
+// POST compute/v1/infer's body for a TEE call: the sealed envelope the broker relays unread, byte for byte, to the
+// signed invoke route. The call's ComputeInferHeader travels beside it in the Ur-Compute-Infer request header, unpadded
+// base64url of its deterministic encoding, the only part the broker reads.
 message InferInvokeRequest {
-  ComputeInferHeader header = 1;
-  bytes envelope = 2;
+  bytes envelope = 1;
 }
 
 // The data of the ur_usage event that ends a TEE call's stream, unpadded base64url: the charge the broker booked from the

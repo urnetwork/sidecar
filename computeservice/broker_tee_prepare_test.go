@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -441,5 +442,65 @@ func TestComputeTeePrepareConsumesRequestOnceAcrossReplicas(t *testing.T) {
 	a, b := <-results, <-results
 	if (a == nil) == (b == nil) || w.operations.op.opKey == (sidecar.Id{}) {
 		t.Fatal("atomic request consumption did not yield exactly one winner")
+	}
+}
+
+// The TEE broker's settings validate as written, and each bound, limit or timeout that no broker could serve under is
+// refused by the settings, by the engine's settings that carry them, at the engine's start and by the broker's own
+// readiness. The engine hands its own TEE settings to the broker, the defaults where it names none.
+func TestComputeTeeBrokerSettingsValidate(t *testing.T) {
+	if err := DefaultComputeTeeBrokerSettings().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(DefaultComputeEngineSettings().TeeBroker, DefaultComputeTeeBrokerSettings()) {
+		t.Fatal("the engine's defaults carry other TEE settings than the broker's defaults")
+	}
+	fixture := newComputeFixture(t, nil)
+	for i, change := range []func(settings *ComputeTeeBrokerSettings){
+		func(settings *ComputeTeeBrokerSettings) { settings.Instances.InstanceMaxCount = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.Instances.NonceMaxCount = -1 },
+		func(settings *ComputeTeeBrokerSettings) { settings.Instances.ValueMaxByteCount = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.IdMaxByteCount = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.HeaderMaxByteCount = -1 },
+		func(settings *ComputeTeeBrokerSettings) { settings.EnvelopeMaxByteCount = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.FrameMaxByteCount = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.AnswerMaxByteCount = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.PrepareTimeout = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.InvokeTimeout = -time.Second },
+		func(settings *ComputeTeeBrokerSettings) { settings.SettleTimeout = 0 },
+	} {
+		settings := DefaultComputeTeeBrokerSettings()
+		change(settings)
+		if settings.Validate() == nil {
+			t.Errorf("change %d validated: %+v", i, settings)
+		}
+		engineSettings := DefaultComputeEngineSettings()
+		engineSettings.TeeBroker = settings
+		if engineSettings.Validate() == nil {
+			t.Errorf("an engine's settings with change %d validated", i)
+		}
+		if engine, err := NewComputeEngine(context.Background(), fixture.host, engineSettings, &ComputeEngineDeps{}); err == nil || engine != nil {
+			t.Errorf("an engine started with change %d", i)
+		}
+		w := newTestTeeRelay(t)
+		w.broker.settings = *settings
+		if w.broker.ready() {
+			t.Errorf("a broker with change %d is ready", i)
+		}
+	}
+	// the smallest bounds still serve: an answer shorter than the longest frame bounds the relay first
+	edge := DefaultComputeTeeBrokerSettings()
+	edge.IdMaxByteCount, edge.HeaderMaxByteCount, edge.EnvelopeMaxByteCount, edge.AnswerMaxByteCount = 1, 1, 1, 1
+	if err := edge.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	engine := &ComputeEngine{settings: &ComputeEngineSettings{}}
+	if !reflect.DeepEqual(engine.teeBrokerSettings(), DefaultComputeTeeBrokerSettings()) {
+		t.Fatal("an engine that names no TEE settings did not take the defaults")
+	}
+	engine.settings.TeeBroker = edge
+	if engine.teeBrokerSettings() != edge {
+		t.Fatal("an engine did not hand the broker its own TEE settings")
 	}
 }

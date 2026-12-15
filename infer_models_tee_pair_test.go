@@ -139,7 +139,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 				json.Unmarshal(call.Params, &params) != nil || params.Network != network.String() {
 				return nil, errors.New("unexpected catalog fixture session")
 			}
-			step := barrier{params.Step, make(chan struct{}), call.SessionDone}
+			step := barrier{step: params.Step, release: make(chan struct{}), gone: call.SessionDone}
 			select {
 			case steps <- step:
 			case <-callCtx.Done():

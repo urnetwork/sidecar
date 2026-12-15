@@ -68,7 +68,7 @@ func runUrUninstallHarness(ctx context.Context, cli *urCli, options docopt.Opts)
 	if err := plan.Write(); err != nil {
 		return err
 	}
-	cli.printf("the gateway's settings are out of %s; ur's MCP entry, hooks and skill stay installed, sealed as %s\n", harness, plan.Seal.ConfigSha256)
+	cli.printf("the gateway's settings are out of %s. Any existing MCP entry, hooks and skill stay installed. The remaining config seal is %s.\n", harness, plan.Seal.ConfigSha256)
 	for _, line := range urUninstallHarnessRevoke(ctx, cli, plan.Gateway.NetworkId.String(), harness, plan.Gateway.Agent) {
 		cli.printf("%s\n", line)
 	}

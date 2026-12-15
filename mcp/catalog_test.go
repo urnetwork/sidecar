@@ -254,7 +254,7 @@ func newTestToolEnvWith(t *testing.T, register func(catalog *McpCatalog)) *testT
 	if err := env.claude.SessionStart("tool session", "startup"); err != nil {
 		t.Fatal(err)
 	}
-	env.runId = env.runOf("claude-code", "tool session")
+	env.runId = env.runOf("claude", "tool session")
 	if env.network.runs.Tainted(env.runId) {
 		t.Fatal("the fresh run is tainted")
 	}
