@@ -1,15 +1,19 @@
 //go:build !ios_extension && !sidecar_http
 
-// Local admission for opt-in finish notices (DESIGN-UI Q-UI-99). The member's
-// sealed store keeps preferences and one pending or settled receipt per finish.
+// Local admission for opt-in finish notices (DESIGN-UI Q-UI-99, T14's "Tell me when it finishes"). The member's
+// sealed store keeps preferences and one pending or settled receipt per finish. A ProgramFinishNotifier watches this
+// device's Harness for its program runs' goals done and runs stopped or failed, admits each once, and hands the
+// device content-free notices to put into words; the network's wake carries nothing of them.
 
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 )
@@ -396,4 +400,473 @@ func (self *programFinishNotifications) writeReceiptWithLock(path string, data [
 	err = writer.Commit()
 	testHookBarrier("program.finish.commit.after", path)
 	return err
+}
+
+// Every pending notice of a program the member still has on, up to count, each recommitted before it is returned as
+// nextPending does, in the store's order rather than the finishes'. A malformed receipt fails the whole read closed.
+func (self *programFinishNotifications) pending(count int) ([]programFinishNotice, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entries, err := self.store.List("finishes/")
+	if err != nil {
+		return nil, err
+	}
+	notices := []programFinishNotice{}
+	enabled := map[Id]bool{}
+	for _, entry := range entries {
+		if count <= len(notices) {
+			break
+		}
+		receipt, notice, err := self.readReceiptWithLock(entry.Name)
+		if err != nil {
+			return nil, err
+		}
+		if notice == nil || receipt[0] != programFinishPendingMarker {
+			continue
+		}
+		on, known := enabled[notice.programId]
+		if !known {
+			on, err = self.hasMarkerWithLock(programFinishPreferencePath(notice.programId))
+			if err != nil {
+				return nil, err
+			}
+			enabled[notice.programId] = on
+		}
+		if !on {
+			continue
+		}
+		if err := self.writeReceiptWithLock(entry.Name, receipt); err != nil {
+			return nil, err
+		}
+		notices = append(notices, *notice)
+	}
+	return notices, nil
+}
+
+// Why a finish notifies its opted-in member (DESIGN-UI Q-UI-99): a goal done, or a run stopped or failed.
+type ProgramFinishReason string
+
+// The reasons a notice gives.
+const (
+	ProgramFinishReasonGoalDone ProgramFinishReason = "goal_done"
+	ProgramFinishReasonStopped  ProgramFinishReason = "stopped"
+	ProgramFinishReasonFailed   ProgramFinishReason = "failed"
+)
+
+// The reason a stored kind names.
+func (self programFinishKind) reason() ProgramFinishReason {
+	switch self {
+	case programFinishGoalDone:
+		return ProgramFinishReasonGoalDone
+	case programFinishStopped:
+		return ProgramFinishReasonStopped
+	case programFinishFailed:
+		return ProgramFinishReasonFailed
+	}
+	return ""
+}
+
+// The stored kind of a reason, false for one no notice carries.
+func programFinishKindOf(reason ProgramFinishReason) (programFinishKind, bool) {
+	switch reason {
+	case ProgramFinishReasonGoalDone:
+		return programFinishGoalDone, true
+	case ProgramFinishReasonStopped:
+		return programFinishStopped, true
+	case ProgramFinishReasonFailed:
+		return programFinishFailed, true
+	}
+	return 0, false
+}
+
+// A finish for the device to put into words: identifiers and a reason alone, never a goal, a step, a name or a count.
+// The device reads the program's name from its own verified definitions and writes the words in the person's locale.
+// The same notice comes again until it is acknowledged, so a device keys what it shows by the whole notice.
+type ProgramFinishNotice struct {
+	ProgramId Id `json:"program"`
+	RunId     Id `json:"run"`
+	// The run's entry agent, whose goal or outcome it was.
+	AgentId Id                  `json:"agent"`
+	Reason  ProgramFinishReason `json:"reason"`
+	// The finished goal's revision for a goal done, which tells two goals of one run apart; 0 for a stop or failure.
+	GoalRevision uint64 `json:"goal_revision,omitempty"`
+}
+
+// The notice a device is handed.
+func (self programFinishNotice) public() *ProgramFinishNotice {
+	return &ProgramFinishNotice{ProgramId: self.programId, RunId: self.runId, AgentId: self.entryAgentId,
+		Reason: self.kind.reason(), GoalRevision: self.goalRevision}
+}
+
+// The stored identity a handed notice names, false for one no admission could have made.
+func (self *ProgramFinishNotice) local() (programFinishNotice, bool) {
+	if self == nil {
+		return programFinishNotice{}, false
+	}
+	kind, ok := programFinishKindOf(self.Reason)
+	if !ok {
+		return programFinishNotice{}, false
+	}
+	return programFinishNotice{programId: self.ProgramId, runId: self.RunId, entryAgentId: self.AgentId,
+		goalRevision: self.GoalRevision, kind: kind}, true
+}
+
+// The outcome a settlement's stop reason gives its run, as the run's frozen progress names it (AgentWorkProgress's
+// end), for the two that notify; "" for any other, a run whose work simply ended among them.
+func programFinishOutcome(stopReason string) AgentWorkOutcome {
+	switch stopReason {
+	case HarnessStopAborted:
+		return AgentWorkOutcomeStopped
+	case HarnessStopError, HarnessStopDisclosureRequired:
+		return AgentWorkOutcomeFailed
+	}
+	return ""
+}
+
+// What a ProgramFinishNotifier runs on.
+type ProgramFinishNotifierArgs struct {
+	// Required: the network's sealed local state (Sidecar.LocalStore), read at each use.
+	Store func() SidecarStore
+	// Required: the member's program records, read at each use: the member whose own vault they read is the one whose
+	// switches and receipts are used, each member's their own.
+	Programs func() (*ProgramStore, error)
+	// Nil takes DefaultProgramSettings.
+	Settings *ProgramSettings
+	// Nil logs nothing.
+	Log Logger
+}
+
+// One finish seen on the Harness, before the member's state admits it: a goal report or a terminal outcome of a
+// program's entry agent and run.
+type programFinishObservation struct {
+	programId Id
+	runId     Id
+	agentId   Id
+	update    *HarnessWorkUpdate
+	outcome   AgentWorkOutcome
+}
+
+// The device's finish notices (DESIGN-UI Q-UI-99): each program's "Tell me when it finishes", off by default, and the
+// goals done and the runs stopped or failed of the programs it is on for, as this device's Harness runs them, each
+// one notice however often it is seen. Safe for concurrent use.
+type ProgramFinishNotifier struct {
+	store    func() SidecarStore
+	member   func() (Id, error)
+	settings *ProgramSettings
+	log      Logger
+
+	stateLock    sync.Mutex
+	members      map[Id]*programFinishNotifications
+	listeners    map[uint64]func(*ProgramFinishNotice)
+	nextListener uint64
+	observations []programFinishObservation
+	draining     bool
+	observed     uint64
+	changed      chan struct{}
+	closed       bool
+}
+
+// A notifier over args.
+func NewProgramFinishNotifier(args *ProgramFinishNotifierArgs) (*ProgramFinishNotifier, error) {
+	if args == nil || args.Store == nil || args.Programs == nil {
+		return nil, fmt.Errorf("%w: a finish notifier needs its store and member", ErrProgramInvalid)
+	}
+	settings := args.Settings
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	log := args.Log
+	if log == nil {
+		log = NewNoopLogger()
+	}
+	programs := args.Programs
+	member := func() (Id, error) {
+		store, err := programs()
+		if err != nil {
+			return Id{}, err
+		}
+		scope, err := store.readableVaultScope()
+		return scope.memberId, err
+	}
+	return newProgramFinishNotifier(args.Store, member, settings, log), nil
+}
+
+// A notifier whose member is member's answer at each use.
+func newProgramFinishNotifier(store func() SidecarStore, member func() (Id, error), settings *ProgramSettings, log Logger) *ProgramFinishNotifier {
+	return &ProgramFinishNotifier{store: store, member: member, settings: settings, log: log,
+		members: map[Id]*programFinishNotifications{}, listeners: map[uint64]func(*ProgramFinishNotice){},
+		changed: make(chan struct{})}
+}
+
+// The member's own namespace, one owner a member, so each read and write of a receipt runs under one lock.
+func (self *ProgramFinishNotifier) local() (*programFinishNotifications, Id, error) {
+	memberId, err := self.member()
+	if err != nil {
+		return nil, Id{}, err
+	}
+	if memberId == (Id{}) {
+		return nil, Id{}, errProgramFinishScope
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if local := self.members[memberId]; local != nil {
+		return local, memberId, nil
+	}
+	local, err := newProgramFinishNotifications(self.store(), memberId)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	self.members[memberId] = local
+	return local, memberId, nil
+}
+
+// Whether the member has "Tell me when it finishes" on for program: off until they turn it on.
+func (self *ProgramFinishNotifier) Notify(programId Id) (bool, error) {
+	local, _, err := self.local()
+	if err != nil {
+		return false, err
+	}
+	return local.enabled(programId)
+}
+
+// Turns the switch on or off for program, as the person's act. A finish while it was off is never announced, even
+// once it is turned on again.
+func (self *ProgramFinishNotifier) SetNotify(programId Id, notify bool) error {
+	local, _, err := self.local()
+	if err != nil {
+		return err
+	}
+	return local.setEnabled(programId, notify)
+}
+
+// The member's notices still to show, of programs still on, up to ProgramSettings.FinishPendingMaxCount, in no
+// particular order: a device reads them as it starts and after each wake, and acknowledges each it has shown.
+func (self *ProgramFinishNotifier) Pending() ([]*ProgramFinishNotice, error) {
+	local, _, err := self.local()
+	if err != nil {
+		return nil, err
+	}
+	pending, err := local.pending(self.settings.FinishPendingMaxCount)
+	if err != nil {
+		return nil, err
+	}
+	notices := make([]*ProgramFinishNotice, 0, len(pending))
+	for _, notice := range pending {
+		notices = append(notices, notice.public())
+	}
+	return notices, nil
+}
+
+// Settles a notice the device has shown, so it never comes again. Acknowledging it twice is no error; a notice this
+// member's state never admitted is refused.
+func (self *ProgramFinishNotifier) Acknowledge(notice *ProgramFinishNotice) error {
+	stored, ok := notice.local()
+	if !ok {
+		return fmt.Errorf("%w: not a finish notice", ErrProgramInvalid)
+	}
+	local, memberId, err := self.local()
+	if err != nil {
+		return err
+	}
+	run := programFinishRun{memberId: memberId, programId: stored.programId, runId: stored.runId,
+		entryAgentId: stored.entryAgentId}
+	return local.acknowledge(run, stored)
+}
+
+// Adds listener, which takes each notice as it is admitted and, at once, each one still pending. It can take the same
+// notice more than once until it is acknowledged, and from more than one goroutine; it returns promptly, and is never
+// called with the notifier's lock held. The answer removes it.
+func (self *ProgramFinishNotifier) AddListener(listener func(*ProgramFinishNotice)) (func(), error) {
+	if listener == nil {
+		return nil, fmt.Errorf("%w: no listener", ErrProgramInvalid)
+	}
+	self.stateLock.Lock()
+	id := self.nextListener
+	self.nextListener += 1
+	self.listeners[id] = listener
+	self.stateLock.Unlock()
+	remove := func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.listeners, id)
+	}
+	pending, err := self.Pending()
+	if err != nil {
+		remove()
+		return nil, err
+	}
+	for _, notice := range pending {
+		listener(notice)
+	}
+	return remove, nil
+}
+
+// Observes harness's program runs until the answer is called: each entry agent's goal done, from the work updates
+// the Harness publishes, and its run stopped or failed, from its settlement. A child agent and an agent of no program
+// are not observed. The subscription only filters and queues, so a slow store never holds the Harness's events.
+func (self *ProgramFinishNotifier) Watch(harness *Harness) func() {
+	if harness == nil {
+		return func() {}
+	}
+	return harness.Subscribe(func(event *HarnessEvent) {
+		if observation, ok := programFinishObservationOf(harness, event); ok {
+			self.enqueue(observation)
+		}
+	})
+}
+
+// The finish an event shows for a program's entry agent, if any. The entry is the agent the program's run started
+// with, which no other agent launched; its program is the one its spec and its run's root name.
+func programFinishObservationOf(harness *Harness, event *HarnessEvent) (programFinishObservation, bool) {
+	var observation programFinishObservation
+	switch event.Type {
+	case HarnessEventWorkUpdate:
+		update := event.WorkUpdate()
+		if update == nil || update.Work == nil {
+			return observation, false
+		}
+		observation.update = update
+	case HarnessEventAgentSettled:
+		var stopReason string
+		if !event.Decode("stopReason", &stopReason) {
+			return observation, false
+		}
+		observation.outcome = programFinishOutcome(stopReason)
+		if observation.outcome == "" {
+			return observation, false
+		}
+	default:
+		return observation, false
+	}
+	agentId, err := ParseId(event.Agent)
+	if err != nil {
+		return observation, false
+	}
+	agent, ok := harness.agentOf(agentId)
+	if !ok || agent.parent != nil || agent.spec == nil || agent.spec.Program == nil {
+		return observation, false
+	}
+	observation.programId, observation.agentId, observation.runId = *agent.spec.Program, agentId, agent.Run().Id()
+	if observation.update != nil && observation.update.RunId != observation.runId {
+		return observation, false
+	}
+	return observation, true
+}
+
+// Queues an observation for the member's state, starting the drain where none runs. A full queue drops it, logged.
+func (self *ProgramFinishNotifier) enqueue(observation programFinishObservation) {
+	self.stateLock.Lock()
+	if self.closed {
+		self.stateLock.Unlock()
+		return
+	}
+	if self.settings.FinishQueueMaxCount <= len(self.observations) {
+		self.stateLock.Unlock()
+		self.log.Warningf("[programs]a program's finish was not observed: %d finishes already wait", self.settings.FinishQueueMaxCount)
+		return
+	}
+	self.observations = append(self.observations, observation)
+	start := !self.draining
+	self.draining = true
+	self.stateLock.Unlock()
+	if start {
+		go self.drain()
+	}
+}
+
+// Admits the queued observations in order and hands each new notice to the listeners.
+func (self *ProgramFinishNotifier) drain() {
+	for {
+		self.stateLock.Lock()
+		if len(self.observations) == 0 || self.closed {
+			self.observations = nil
+			self.draining = false
+			self.stateLock.Unlock()
+			return
+		}
+		observation := self.observations[0]
+		self.observations = self.observations[1:]
+		self.stateLock.Unlock()
+
+		notice, err := self.admit(observation)
+		if err != nil {
+			self.log.Warningf("[programs]a program's finish was not admitted: %v", err)
+		}
+		var listeners []func(*ProgramFinishNotice)
+		self.stateLock.Lock()
+		self.observed += 1
+		close(self.changed)
+		self.changed = make(chan struct{})
+		if notice != nil {
+			for _, listener := range self.listeners {
+				listeners = append(listeners, listener)
+			}
+		}
+		self.stateLock.Unlock()
+		for _, listener := range listeners {
+			listener(notice.public())
+		}
+	}
+}
+
+// Records one observation in its member's state: a new notice where the program is on and it was never seen.
+func (self *ProgramFinishNotifier) admit(observation programFinishObservation) (*programFinishNotice, error) {
+	local, memberId, err := self.local()
+	if err != nil {
+		return nil, err
+	}
+	run := programFinishRun{memberId: memberId, programId: observation.programId, runId: observation.runId,
+		entryAgentId: observation.agentId}
+	if observation.update != nil {
+		return local.observeGoal(run, observation.agentId, observation.update)
+	}
+	return local.observeTerminal(run, observation.outcome)
+}
+
+// Waits until count observations in all have been admitted or refused, or ctx ends.
+func (self *ProgramFinishNotifier) waitObserved(ctx context.Context, count uint64) error {
+	for {
+		self.stateLock.Lock()
+		observed, changed := self.observed, self.changed
+		self.stateLock.Unlock()
+		if count <= observed {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// Stops observing: what is queued is dropped, and an observation already admitting finishes.
+func (self *ProgramFinishNotifier) close() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.closed = true
+	self.observations = nil
+}
+
+// The Sidecar's notifier: its sealed local state, its member's program records, its settings.
+func newSidecarProgramFinishNotifier(sidecar *Sidecar) (*ProgramFinishNotifier, error) {
+	return NewProgramFinishNotifier(&ProgramFinishNotifierArgs{
+		Store:    sidecar.LocalStore,
+		Programs: sidecar.ProgramStore,
+		Settings: sidecar.settings.Program,
+		Log:      sidecar.log,
+	})
+}
+
+// This Sidecar's finish notices, which watch its Harness: an error wrapping ErrComputeComponentUnavailable where there
+// is no Harness.
+func (self *Sidecar) ProgramFinishNotifier() (*ProgramFinishNotifier, error) {
+	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
+	if err != nil {
+		return nil, err
+	}
+	if component.finishes == nil {
+		return nil, fmt.Errorf("%w: %s: no finish notices", ErrComputeComponentUnavailable, harnessComponentName)
+	}
+	return component.finishes, nil
 }
