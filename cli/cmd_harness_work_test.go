@@ -302,6 +302,8 @@ func TestUrHarnessWorkCloseRecoversMissingClear(t *testing.T) {
 
 // A known work run can still drain when its optional close snapshot is absent
 // or invalid. It never substitutes a clear from another run or invalid cursor.
+// The cases run in turn, each on its own daemon, and the log names the case
+// that was running when a wait fails.
 func TestUrHarnessWorkCloseIgnoresInvalidClear(t *testing.T) {
 	runId := sidecar.NewId()
 	for _, test := range []struct {
@@ -316,24 +318,23 @@ func TestUrHarnessWorkCloseIgnoresInvalidClear(t *testing.T) {
 		{"string revision", json.RawMessage(fmt.Sprintf(`{"run":%q,"revision":"3","work":null}`, runId.String()))},
 		{"non-object snapshot", json.RawMessage(`["invalid"]`)},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			fake := newTestUrHarnessDaemon()
-			fake.agent.Run = runId.String()
-			fake.closeReply = struct {
-				WorkRunId sidecar.Id `json:"work_run"`
-				Work      any        `json:"work,omitempty"`
-			}{WorkRunId: runId, Work: test.clear}
-			fake.holdCloseEvents = true
-			stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
-			fake.await(t, sidecar.HarnessDaemonMethodEvents)
-			tty.lines <- "/close"
-			stdout.awaitContains(t, "Waiting for the final work update.")
-			fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Gap: true, Closed: true}
-			wait()
-			if output := stdout.String(); strings.Contains(output, "No goal") || !strings.Contains(output, "the run is closed") {
-				t.Fatalf("an unavailable clear changed the closed view: %q", output)
-			}
-		})
+		t.Logf("case %s", test.name)
+		fake := newTestUrHarnessDaemon()
+		fake.agent.Run = runId.String()
+		fake.closeReply = struct {
+			WorkRunId sidecar.Id `json:"work_run"`
+			Work      any        `json:"work,omitempty"`
+		}{WorkRunId: runId, Work: test.clear}
+		fake.holdCloseEvents = true
+		stdout, tty, wait := testUrHarnessWorkCommand(t, fake)
+		fake.await(t, sidecar.HarnessDaemonMethodEvents)
+		tty.lines <- "/close"
+		stdout.awaitContains(t, "Waiting for the final work update.")
+		fake.replies <- &sidecar.HarnessEventsReply{Next: 1, Gap: true, Closed: true}
+		wait()
+		if output := stdout.String(); strings.Contains(output, "No goal") || !strings.Contains(output, "the run is closed") {
+			t.Fatalf("%s: an unavailable clear changed the closed view: %q", test.name, output)
+		}
 	}
 }
 
