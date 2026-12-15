@@ -314,6 +314,11 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			urModelsName(string(entry.Label), entry.Signed),
 			strings.Join(efforts, "|"),
 		}
+		if entry.Remote != nil && entry.Remote.ServingCodeUnmeasured {
+			// AP's limit (§4.3, §4.5): the TEE's evidence covers the provider's base image, not the serving code
+			// that reads a request
+			parts = append(parts, "serving code measured: no")
+		}
 		if entry.Local != nil {
 			state := "not pulled"
 			switch entry.Local.State {

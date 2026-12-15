@@ -8,7 +8,7 @@
 //
 //  1. the guard's (engine.go): a sidecar's compute token, its network's state, the gate;
 //  2. host, exactly one query parameter, a target as sidecar.ParseAttestTunnelTarget writes it (400 invalid);
-//  3. the allowlist: an evidence host of ComputeTunnelSettings, each on its own port, or, through
+//  3. the allowlist: a provider's evidence host on 443 in the current verified policy, NRAS, or, through
 //     ComputeTunnelAllowlist (ENC's orchestrator), an enclave VM's setup address for a sidecar of the enclave's network
 //     while its incarnation is creating or attesting; anything else 403 tunnel_refused, the same for a host no list
 //     names, another network's setup address and one whose incarnation has moved on, so the answer says nothing of
@@ -22,7 +22,8 @@
 // Then the upgrade, the request's one answer (101), and the relay: each binary message from the device written to the
 // far end as it came, each read of the far end sent as one message, a text message or one past the message bound ending
 // the tunnel. One tunnel is one connection: it ends when either end closes, after IdleTimeout with no byte either way,
-// at MaxDuration, at the engine's drain, and, for a setup address, at the first recheck that finds its entry gone.
+// at MaxDuration, at the engine's drain, at the signed policy's expiry, or at a recheck that finds the policy or
+// setup entry changed.
 //
 // What it keeps: each tunnel's kind, evidence or setup, never its host (QD-1686; D-OPS-8, I-13), and its sizes and
 // times, in metrics alone (compute-5, IC-13); the request's line in the service log is its route, 101 and duration,
@@ -35,6 +36,7 @@ package computeservice
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -43,6 +45,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -121,6 +124,8 @@ const (
 // The upgrade's writer took no body.
 var errComputeTunnelUpgradeWrite = errors.New("the tunnel's upgrade writes no body")
 
+var errComputeTunnelEvidenceWithdrawn = errors.New("the policy no longer authorizes the evidence host")
+
 // The tunnel's series: labels from closed sets alone, a tunnel's kind, a direction, a refusal's reason.
 type computeTunnelMetrics struct {
 	opened    sidecar.MetricsCounter
@@ -131,14 +136,15 @@ type computeTunnelMetrics struct {
 
 // One engine's tunnel. See the file header.
 type computeTunnel struct {
-	engine        *ComputeEngine
-	settings      *ComputeTunnelSettings
-	allowlist     ComputeTunnelAllowlist
-	dialer        ComputeTunnelDialer
-	evidenceHosts map[string]bool
-	limiter       *computeWindowLimiter[sidecar.Id]
-	openCount     atomic.Int64
-	metrics       *computeTunnelMetrics
+	engine         *ComputeEngine
+	settings       *ComputeTunnelSettings
+	allowlist      ComputeTunnelAllowlist
+	dialer         ComputeTunnelDialer
+	nrasEvidence   bool
+	evidenceReader chan struct{}
+	limiter        *computeWindowLimiter[sidecar.Id]
+	openCount      atomic.Int64
+	metrics        *computeTunnelMetrics
 }
 
 // The tunnel over engine's settings and deps.
@@ -148,18 +154,15 @@ func newComputeTunnel(engine *ComputeEngine) *computeTunnel {
 	if dialer == nil {
 		dialer = computeTunnelSystemDialer{}
 	}
-	evidenceHosts := map[string]bool{}
-	for _, host := range settings.EvidenceHosts {
-		evidenceHosts[host] = true
-	}
 	metrics := engine.host.Metrics
 	return &computeTunnel{
-		engine:        engine,
-		settings:      settings,
-		allowlist:     engine.deps.TunnelAllowlist,
-		dialer:        dialer,
-		evidenceHosts: evidenceHosts,
-		limiter:       newComputeWindowLimiter[sidecar.Id](settings.OpenWindow, settings.OpenMaxCount),
+		engine:         engine,
+		settings:       settings,
+		allowlist:      engine.deps.TunnelAllowlist,
+		dialer:         dialer,
+		nrasEvidence:   slices.Contains(settings.EvidenceHosts, computeTunnelNrasAuthority),
+		evidenceReader: make(chan struct{}, 1),
+		limiter:        newComputeWindowLimiter[sidecar.Id](settings.OpenWindow, settings.OpenMaxCount),
 		metrics: &computeTunnelMetrics{
 			opened:    metrics.Counter("urnetwork_compute_tunnel_opened_total", "evidence tunnels opened, by kind", "kind"),
 			refused:   metrics.Counter("urnetwork_compute_tunnel_refused_total", "evidence tunnels refused before any byte, by reason", "reason"),
@@ -189,10 +192,78 @@ func serveComputeTunnel(request *ComputeRequest) {
 	request.Engine().tunnel.serve(request)
 }
 
-// A setup tunnel's entry, which the relay asks for again.
-type computeTunnelSetup struct {
-	target *sidecar.AttestTunnelTarget
-	entry  *ComputeTunnelSetupEntry
+// The authority for one allowed tunnel. Policy and setup entries are checked again while the tunnel is open.
+type computeTunnelAccess struct {
+	kind              string
+	target            *sidecar.AttestTunnelTarget
+	evidenceDeadline  time.Time
+	evidenceSignature []byte
+	setup             *ComputeTunnelSetupEntry
+}
+
+// Owns the two connections from the moment they leave Dial and Hijack. Cancellation aborts either an open or
+// an opening tunnel.
+type computeTunnelLifetime struct {
+	ctx      context.Context
+	cancel   context.CancelCauseFunc
+	clock    sidecar.Clock
+	deadline time.Time
+
+	stateLock sync.Mutex
+	conns     []*computeTunnelConn
+}
+
+func (self *computeTunnelLifetime) err() error {
+	if !self.deadline.IsZero() && !self.clock.Now().Before(self.deadline) {
+		return errComputeTunnelEvidenceWithdrawn
+	}
+	return context.Cause(self.ctx)
+}
+
+func (self *computeTunnelLifetime) own(conn net.Conn) (net.Conn, error) {
+	wrapped := &computeTunnelConn{Conn: conn, lifetime: self}
+	self.stateLock.Lock()
+	err := self.err()
+	if err == nil {
+		self.conns = append(self.conns, wrapped)
+	}
+	self.stateLock.Unlock()
+	if err != nil {
+		wrapped.Close()
+		return nil, err
+	}
+	return wrapped, nil
+}
+
+func (self *computeTunnelLifetime) close(cause error) {
+	self.cancel(cause)
+	self.stateLock.Lock()
+	conns := self.conns
+	self.conns = nil
+	self.stateLock.Unlock()
+	for _, conn := range conns {
+		conn.Close()
+	}
+}
+
+// Gorilla writes the upgrade response directly to the connection returned by Hijack.
+type computeTunnelConn struct {
+	net.Conn
+	lifetime   *computeTunnelLifetime
+	closeOnce  sync.Once
+	closeError error
+}
+
+func (self *computeTunnelConn) Write(data []byte) (int, error) {
+	if err := self.lifetime.err(); err != nil {
+		return 0, err
+	}
+	return self.Conn.Write(data)
+}
+
+func (self *computeTunnelConn) Close() error {
+	self.closeOnce.Do(func() { self.closeError = self.Conn.Close() })
+	return self.closeError
 }
 
 // Steps 2 to 6, the upgrade and the relay.
@@ -208,10 +279,22 @@ func (self *computeTunnel) serve(request *ComputeRequest) {
 		self.refuse(request, computeTunnelRefusedTarget, NewComputeRefusal(ComputeRefusalInvalid))
 		return
 	}
-	kind, setup, refusal := self.allow(request, target)
-	if refusal != nil {
+	access := self.allow(request, target)
+	if access == nil {
 		return
 	}
+	ctx, cancel := context.WithCancelCause(request.Ctx)
+	lifetime := &computeTunnelLifetime{ctx: ctx, cancel: cancel, clock: self.engine.clock, deadline: access.evidenceDeadline}
+	defer lifetime.close(nil)
+	stopDrain := context.AfterFunc(request.Ctx, func() { lifetime.close(context.Cause(request.Ctx)) })
+	defer stopDrain()
+	if !lifetime.deadline.IsZero() {
+		stopExpiry := sidecar.ClockAfterFuncAt(lifetime.clock, lifetime.deadline, func() {
+			lifetime.close(errComputeTunnelEvidenceWithdrawn)
+		})
+		defer stopExpiry()
+	}
+
 	if !computeTunnelHandshake(request.Http) {
 		self.refuse(request, computeTunnelRefusedHandshake, NewComputeRefusal(ComputeRefusalInvalid))
 		return
@@ -229,21 +312,31 @@ func (self *computeTunnel) serve(request *ComputeRequest) {
 		return
 	}
 	defer self.openCount.Add(-1)
-	far, err := self.dial(request.Ctx, target)
+	far, err := self.dial(lifetime.ctx, access)
+	if err == nil {
+		far, err = lifetime.own(far)
+	}
 	if err != nil {
-		self.refuse(request, computeTunnelRefusedDial, NewComputeRefusal(ComputeRefusalUnavailable))
+		if errors.Is(err, errComputeTunnelEvidenceWithdrawn) || errors.Is(lifetime.err(), errComputeTunnelEvidenceWithdrawn) {
+			self.refuse(request, computeTunnelRefusedHost, NewComputeRefusal(ComputeRefusalTunnelRefused))
+		} else {
+			self.refuse(request, computeTunnelRefusedDial, NewComputeRefusal(ComputeRefusalUnavailable))
+		}
 		return
 	}
 	testHookBarrier(BarrierComputeTunnelUpgradeBefore, requestKey)
-	socket, err := self.upgrade(request)
-	testHookBarrier(BarrierComputeTunnelUpgradeAfter, requestKey)
-	if err != nil {
-		// the upgrade answered its own refusal, or the connection is gone
-		far.Close()
+	if !self.currentEvidence(lifetime.ctx, access) {
+		self.refuse(request, computeTunnelRefusedHost, NewComputeRefusal(ComputeRefusalTunnelRefused))
 		return
 	}
-	self.metrics.opened.Add(1, kind)
-	self.relay(request, socket, far, kind, setup)
+	socket, err := self.upgrade(request, lifetime)
+	testHookBarrier(BarrierComputeTunnelUpgradeAfter, requestKey)
+	if err != nil {
+		// The upgrade answered a refusal or the connection ended.
+		return
+	}
+	self.metrics.opened.Add(1, access.kind)
+	self.relay(request, socket, far, access, lifetime)
 }
 
 // Answers refusal, counting it by reason.
@@ -252,30 +345,93 @@ func (self *computeTunnel) refuse(request *ComputeRequest, reason string, refusa
 	request.Refuse(refusal)
 }
 
-// Step 3: the far end's kind, and a setup address's entry, or the refusal it answered.
-func (self *computeTunnel) allow(request *ComputeRequest, target *sidecar.AttestTunnelTarget) (string, *computeTunnelSetup, *ComputeRefusal) {
-	if self.evidenceHosts[target.String()] {
-		return computeTunnelKindEvidence, nil, nil
+// Step 3: the far end's authority, or a refusal.
+func (self *computeTunnel) allow(request *ComputeRequest, target *sidecar.AttestTunnelTarget) *computeTunnelAccess {
+	if self.nrasEvidence && target.String() == computeTunnelNrasAuthority {
+		return &computeTunnelAccess{kind: computeTunnelKindEvidence, target: target}
+	}
+	if policy := self.providerEvidencePolicy(request.Ctx, target); policy != nil {
+		return &computeTunnelAccess{
+			kind:              computeTunnelKindEvidence,
+			target:            target,
+			evidenceDeadline:  policy.NotAfter(),
+			evidenceSignature: policy.Signature(),
+		}
 	}
 	refused := NewComputeRefusal(ComputeRefusalTunnelRefused)
 	if self.allowlist == nil {
-		// no orchestrator, so no setup address stands
 		self.refuse(request, computeTunnelRefusedHost, refused)
-		return "", nil, refused
+		return nil
 	}
 	entry, answer := self.allowlist.SetupAddress(request.Ctx, request.Caller, target)
 	switch {
 	case answer == ComputeAuthAllowed && entry != nil:
 		request.NoteRowIds(entry.EnclaveId)
-		return computeTunnelKindSetup, &computeTunnelSetup{target: target, entry: entry}, nil
+		return &computeTunnelAccess{kind: computeTunnelKindSetup, target: target, setup: entry}
 	case answer == ComputeAuthDenied:
 		self.refuse(request, computeTunnelRefusedHost, refused)
-		return "", nil, refused
+		return nil
 	}
-	// an orchestrator that cannot tell, or an allow with no entry, which is its fault: neither opens a tunnel
-	unavailable := NewComputeRefusal(ComputeRefusalUnavailable)
-	self.refuse(request, computeTunnelRefusedAllowlist, unavailable)
-	return "", nil, unavailable
+	// An orchestrator that cannot tell, or an allow with no entry, answers unavailable.
+	self.refuse(request, computeTunnelRefusedAllowlist, NewComputeRefusal(ComputeRefusalUnavailable))
+	return nil
+}
+
+// Transport.Evidence identifies the host the device may use for its independent instance list and evidence.
+func (self *computeTunnel) providerEvidencePolicy(ctx context.Context, target *sidecar.AttestTunnelTarget) *sidecar.ComputePolicy {
+	source := self.engine.deps.Policy
+	if target.Port != 443 || target.IsAddress() || source == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, self.settings.DialTimeout)
+	defer cancel()
+
+	// The policy source has no context argument. Hold one slot per engine until the read returns, so a tunnel can
+	// stop waiting even when the source is stuck.
+	select {
+	case self.evidenceReader <- struct{}{}:
+	case <-ctx.Done():
+		return nil
+	}
+	if ctx.Err() != nil {
+		<-self.evidenceReader
+		return nil
+	}
+	answer := make(chan *sidecar.ComputePolicy, 1)
+	go func() {
+		defer func() { <-self.evidenceReader }()
+		defer func() {
+			if recover() != nil {
+				answer <- nil
+			}
+		}()
+		answer <- source()
+	}()
+
+	var policy *sidecar.ComputePolicy
+	select {
+	case policy = <-answer:
+	case <-ctx.Done():
+		return nil
+	}
+	if ctx.Err() != nil || policy == nil || policy.Signer().Fingerprint == "" || !policy.Current(self.engine.clock.Now()) {
+		return nil
+	}
+	for _, provider := range policy.Providers {
+		if provider != nil && provider.Transport != nil && provider.Transport.Evidence.Host == target.Host {
+			return policy
+		}
+	}
+	return nil
+}
+
+func (self *computeTunnel) currentEvidence(ctx context.Context, access *computeTunnelAccess) bool {
+	if access.evidenceDeadline.IsZero() {
+		return true
+	}
+	policy := self.providerEvidencePolicy(ctx, access.target)
+	return policy != nil && bytes.Equal(policy.Signature(), access.evidenceSignature) &&
+		self.engine.clock.Now().Before(access.evidenceDeadline)
 }
 
 // Step 4: a WebSocket handshake a device's tunnel client makes: an upgrade to websocket, version 13, a 16-byte key, and
@@ -302,9 +458,13 @@ func (self *computeTunnel) reserve() bool {
 
 // Step 6: a connection to target, within DialTimeout: a name resolved, every address public, then each address in
 // turn until one answers.
-func (self *computeTunnel) dial(ctx context.Context, target *sidecar.AttestTunnelTarget) (net.Conn, error) {
+func (self *computeTunnel) dial(ctx context.Context, access *computeTunnelAccess) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, self.settings.DialTimeout)
 	defer cancel()
+	if !self.currentEvidence(ctx, access) {
+		return nil, errComputeTunnelEvidenceWithdrawn
+	}
+	target := access.target
 	addrs := []netip.Addr{target.Address}
 	if !target.IsAddress() {
 		var err error
@@ -324,6 +484,9 @@ func (self *computeTunnel) dial(ctx context.Context, target *sidecar.AttestTunne
 	}
 	var lastErr error
 	for _, addr := range addrs {
+		if !self.currentEvidence(ctx, access) {
+			return nil, errComputeTunnelEvidenceWithdrawn
+		}
 		conn, err := self.dialer.Dial(ctx, netip.AddrPortFrom(addr.Unmap(), target.Port))
 		if err == nil {
 			return conn, nil
@@ -336,8 +499,9 @@ func (self *computeTunnel) dial(ctx context.Context, target *sidecar.AttestTunne
 // The upgrade's writer: its Hijack is the request's, so the request's line records 101 and the engine knows it has
 // answered; a handshake the upgrader refuses answers through the request, never through this.
 type computeTunnelUpgradeWriter struct {
-	request *ComputeRequest
-	header  http.Header
+	request  *ComputeRequest
+	header   http.Header
+	lifetime *computeTunnelLifetime
 }
 
 // See http.ResponseWriter.
@@ -353,24 +517,37 @@ func (self *computeTunnelUpgradeWriter) Write(data []byte) (int, error) {
 // See http.ResponseWriter: nothing is written here.
 func (self *computeTunnelUpgradeWriter) WriteHeader(status int) {}
 
-// The request's hijack.
+// The request owns the HTTP connection until Hijack succeeds. Transfer it before any upgrade bytes are written.
 func (self *computeTunnelUpgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return self.request.Hijack()
+	if err := self.lifetime.err(); err != nil {
+		return nil, nil, err
+	}
+	conn, readWriter, err := self.request.Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err = self.lifetime.own(conn)
+	return conn, readWriter, err
 }
 
 // The WebSocket, its read bound the tunnel's message bound. An error once the upgrade answered a refusal or the
 // connection is gone.
-func (self *computeTunnel) upgrade(request *ComputeRequest) (*websocket.Conn, error) {
+func (self *computeTunnel) upgrade(request *ComputeRequest, lifetime *computeTunnelLifetime) (*websocket.Conn, error) {
 	upgrader := &websocket.Upgrader{
 		HandshakeTimeout: self.settings.UpgradeTimeout,
 		CheckOrigin: func(httpRequest *http.Request) bool {
 			return len(httpRequest.Header.Values("Origin")) == 0
 		},
 		Error: func(writer http.ResponseWriter, httpRequest *http.Request, status int, reason error) {
-			self.refuse(request, computeTunnelRefusedHandshake, NewComputeRefusal(ComputeRefusalInvalid))
+			if errors.Is(lifetime.err(), errComputeTunnelEvidenceWithdrawn) {
+				self.refuse(request, computeTunnelRefusedHost, NewComputeRefusal(ComputeRefusalTunnelRefused))
+			} else {
+				self.refuse(request, computeTunnelRefusedHandshake, NewComputeRefusal(ComputeRefusalInvalid))
+			}
 		},
 	}
-	socket, err := upgrader.Upgrade(&computeTunnelUpgradeWriter{request: request, header: http.Header{}}, request.Http, nil)
+	writer := &computeTunnelUpgradeWriter{request: request, header: http.Header{}, lifetime: lifetime}
+	socket, err := upgrader.Upgrade(writer, request.Http, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -379,22 +556,16 @@ func (self *computeTunnel) upgrade(request *ComputeRequest) (*websocket.Conn, er
 }
 
 // The relay: both directions until one ends, then the other, its sizes and time counted under the tunnel's kind.
-func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn, far net.Conn, kind string, setup *computeTunnelSetup) {
+func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn, far net.Conn, access *computeTunnelAccess, lifetime *computeTunnelLifetime) {
 	clock := self.engine.clock
 	started := clock.Now()
-	ended := make(chan struct{})
-	var endOnce sync.Once
-	end := func() {
-		endOnce.Do(func() {
-			close(ended)
-			socket.Close()
-			far.Close()
-		})
-	}
-	stopDrain := context.AfterFunc(request.Ctx, end)
-	defer stopDrain()
+	end := func() { lifetime.close(nil) }
 	stopMax := clock.AfterFunc(self.settings.MaxDuration, end)
 	defer stopMax()
+	if !self.currentEvidence(lifetime.ctx, access) {
+		end()
+		return
+	}
 	var upByteCount, downByteCount atomic.Int64
 	var activity atomic.Uint64
 	var wait sync.WaitGroup
@@ -411,12 +582,12 @@ func (self *computeTunnel) relay(request *ComputeRequest, socket *websocket.Conn
 	}()
 	go func() {
 		defer wait.Done()
-		self.watch(request, setup, ended, &activity, end)
+		self.watch(lifetime.ctx, request.Caller, access, &activity, end)
 	}()
 	wait.Wait()
-	self.metrics.byteCount.Observe(float64(upByteCount.Load()), kind, computeTunnelDirectionUp)
-	self.metrics.byteCount.Observe(float64(downByteCount.Load()), kind, computeTunnelDirectionDown)
-	self.metrics.seconds.Observe(clock.Now().Sub(started).Seconds(), kind)
+	self.metrics.byteCount.Observe(float64(upByteCount.Load()), access.kind, computeTunnelDirectionUp)
+	self.metrics.byteCount.Observe(float64(downByteCount.Load()), access.kind, computeTunnelDirectionDown)
+	self.metrics.seconds.Observe(clock.Now().Sub(started).Seconds(), access.kind)
 }
 
 // The device to the far end: each binary message's bytes as they came; a text message, one past the bound or the
@@ -459,19 +630,21 @@ func (self *computeTunnel) relayDown(socket *websocket.Conn, far net.Conn, byteC
 	}
 }
 
-// The tunnel's clocks: IdleTimeout with no byte either way ends it, and a setup tunnel's entry is asked for again
-// every SetupRecheckInterval, ending it once anything but the same entry stands.
-func (self *computeTunnel) watch(request *ComputeRequest, setup *computeTunnelSetup, ended <-chan struct{}, activity *atomic.Uint64, end func()) {
+// Idle tunnels close at IdleTimeout. Setup entries and signed evidence hosts are checked while the tunnel is open.
+func (self *computeTunnel) watch(ctx context.Context, caller *ComputeCaller, access *computeTunnelAccess, activity *atomic.Uint64, end func()) {
 	clock := self.engine.clock
 	seen := activity.Load()
 	idle := clock.After(self.settings.IdleTimeout)
-	var recheck <-chan time.Time
-	if setup != nil {
-		recheck = clock.After(self.settings.SetupRecheckInterval)
+	var setupRecheck, evidenceRecheck <-chan time.Time
+	if access.setup != nil {
+		setupRecheck = clock.After(self.settings.SetupRecheckInterval)
+	}
+	if !access.evidenceDeadline.IsZero() {
+		evidenceRecheck = clock.After(self.settings.SetupRecheckInterval)
 	}
 	for {
 		select {
-		case <-ended:
+		case <-ctx.Done():
 			return
 		case <-idle:
 			if now := activity.Load(); now != seen {
@@ -481,13 +654,19 @@ func (self *computeTunnel) watch(request *ComputeRequest, setup *computeTunnelSe
 			}
 			end()
 			return
-		case <-recheck:
-			entry, answer := self.allowlist.SetupAddress(request.Ctx, request.Caller, setup.target)
-			if answer != ComputeAuthAllowed || entry == nil || entry.EnclaveId != setup.entry.EnclaveId {
+		case <-setupRecheck:
+			entry, answer := self.allowlist.SetupAddress(ctx, caller, access.target)
+			if answer != ComputeAuthAllowed || entry == nil || entry.EnclaveId != access.setup.EnclaveId {
 				end()
 				return
 			}
-			recheck = clock.After(self.settings.SetupRecheckInterval)
+			setupRecheck = clock.After(self.settings.SetupRecheckInterval)
+		case <-evidenceRecheck:
+			if !self.currentEvidence(ctx, access) {
+				end()
+				return
+			}
+			evidenceRecheck = clock.After(self.settings.SetupRecheckInterval)
 		}
 	}
 }

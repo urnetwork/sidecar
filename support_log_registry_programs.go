@@ -4,7 +4,7 @@
 
 package sidecar
 
-const supportLogRegistryVersionPrograms = 3
+const supportLogRegistryVersionPrograms = 4
 
 // The programs component.
 const SupportLogComponentPrograms SupportLogComponent = 31
@@ -28,6 +28,10 @@ const (
 	SupportLogCodeProgramsStandingLookupUncertain SupportLogCode = 31007
 	// programs.standing_read_failed, degraded: request
 	SupportLogCodeProgramsStandingReadFailed SupportLogCode = 31008
+	// programs.prompt_recorded, info: run
+	SupportLogCodeProgramsPromptRecorded SupportLogCode = 31100
+	// programs.prompt_unrecorded, degraded: run
+	SupportLogCodeProgramsPromptUnrecorded SupportLogCode = 31101
 )
 
 var supportLogRegistryPartPrograms = supportLogRegistryPart{
@@ -41,5 +45,7 @@ var supportLogRegistryPartPrograms = supportLogRegistryPart{
 		SupportLogCodeProgramsStandingStartNotCovered: {component: SupportLogComponentPrograms, name: "standing_start_not_covered", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
 		SupportLogCodeProgramsStandingLookupUncertain: {component: SupportLogComponentPrograms, name: "standing_lookup_uncertain", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
 		SupportLogCodeProgramsStandingReadFailed:      {component: SupportLogComponentPrograms, name: "standing_read_failed", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRequest}},
+		SupportLogCodeProgramsPromptRecorded:          {component: SupportLogComponentPrograms, name: "prompt_recorded", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
+		SupportLogCodeProgramsPromptUnrecorded:        {component: SupportLogComponentPrograms, name: "prompt_unrecorded", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberRun}},
 	},
 }

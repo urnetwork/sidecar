@@ -51,6 +51,10 @@ type HarnessAgentSpec struct {
 	Instructions string
 	// The turns one prompt runs; 0 takes HarnessSettings.MaxTurnCount.
 	MaxTurnCount int
+	// The program the agent belongs to (DESIGN-COMPUTE §29.5), which its run's root and its card name: nil for a new
+	// session's first agent, which takes a new prompt program's id where the Harness records programs; a run of an
+	// imported or scheduled program names that program; a launched child takes its parent's, and no other.
+	Program *Id
 }
 
 // An agent's budget (§16.4), in nano-USD a day, a month and a run; 0 for none on that period. Its id is what a call's
@@ -173,6 +177,8 @@ type harnessAgent struct {
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
 	lastStopReason string
+	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
+	promptProgram *harnessPromptProgram
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and
@@ -290,9 +296,13 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 
+	program, newPromptProgram, err := self.agentProgram(spec, start)
+	if err != nil {
+		return nil, err
+	}
 	agentId, runId := NewId(), NewId()
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
-		Model: resolution.Name, Profile: profile, Parent: spec.Parent}
+		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program}
 	name, err := self.skill.Register(ctx, registration)
 	if err != nil {
 		return nil, err
@@ -317,6 +327,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
+	specCopy.Program = program
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	agent := &harnessAgent{
 		harness:      self,
@@ -337,6 +348,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		idle:         make(chan struct{}),
 		parent:       start.parent,
 		depth:        max(start.depth, 1),
+	}
+	if newPromptProgram {
+		agent.promptProgram = &harnessPromptProgram{}
 	}
 	close(agent.idle)
 	if err := agent.journalStart(ctx, skillText, resolution, continuation, start.link); err != nil {
@@ -494,6 +508,16 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 		Sender:      sender,
 		Tool:        tool,
 	}
+	if program := self.spec.Program; program != nil && func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.leafNodeId == ""
+	}() {
+		// the run's program rides its first node alone: the system message, a child's link back, or a continuation's
+		// first node (§24.4, §29.5)
+		programId := *program
+		node.ProgramId = &programId
+	}
 	if err := self.harness.journal.Journal(ctx, node); err != nil {
 		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
 	}
@@ -597,7 +621,13 @@ func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, t
 		self.endRun()
 		return err
 	}
-	go self.runPrompt(runCtx, &harnessInput{text: text, images: images, origin: origin})
+	record := self.promptProgramStart(origin, text)
+	go func() {
+		// a new session's prompt program is recorded before its run journals anything more, so the record's write
+		// never meets the run's own appends; the reply to the prompt never waits on the vault (QD-1647)
+		self.recordPromptProgram(runCtx, record)
+		self.runPrompt(runCtx, &harnessInput{text: text, images: images, origin: origin})
+	}()
 	return nil
 }
 

@@ -1,0 +1,442 @@
+// The TEE routes through their normal entry: a device's HTTP/1 requests to the engine's handler, behind the whole guard
+// (token, rev/, auth state, gate, admission checks), served by net/http over in-memory connections, with the broker's
+// synthetic authority, adapter, account and operation store (broker_tee_prepare_test.go). No socket, port, provider,
+// account, database or service: the server's listener hands out net.Pipe ends.
+package computeservice
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Hands the server each connection the client dials, one end of an in-memory pipe.
+type testTeeRouteListener struct {
+	conns     chan net.Conn
+	done      chan struct{}
+	closeOnce sync.Once
+}
+
+func (self *testTeeRouteListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-self.conns:
+		return conn, nil
+	case <-self.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (self *testTeeRouteListener) Close() error {
+	self.closeOnce.Do(func() { close(self.done) })
+	return nil
+}
+
+func (self *testTeeRouteListener) Addr() net.Addr {
+	return testTeeRouteAddr{}
+}
+
+// The pipe's address.
+type testTeeRouteAddr struct{}
+
+func (testTeeRouteAddr) Network() string { return "pipe" }
+func (testTeeRouteAddr) String() string  { return "pipe" }
+
+// Dials one new pipe and hands the server its other end.
+func (self *testTeeRouteListener) dial(ctx context.Context, network string, address string) (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case self.conns <- server:
+		return client, nil
+	case <-self.done:
+	case <-ctx.Done():
+	}
+	client.Close()
+	server.Close()
+	return nil, net.ErrClosed
+}
+
+// One engine with the real registered TEE handlers over the relay fixture's broker, served by net/http, and a device's
+// client of it.
+type testTeeRoutes struct {
+	t       *testing.T
+	relay   *testTeeRelay
+	fixture *computeFixture
+	client  *http.Client
+	// one value as each request's handler returns
+	handled chan struct{}
+}
+
+// The fixture's admitted sidecar is the relay's caller, and the relay's broker is the engine's.
+func newTestTeeRoutes(t *testing.T) *testTeeRoutes {
+	t.Helper()
+	relay := newTestTeeRelay(t)
+	self := &testTeeRoutes{t: t, relay: relay, handled: make(chan struct{}, 16)}
+	self.fixture = newComputeFixture(t, &computeFixtureOptions{
+		handlers: registeredComputeRouteHandlers(),
+		editDeps: func(deps *ComputeEngineDeps) { deps.testTee = &relay.broker },
+	})
+	relay.terms.request.networkId = self.fixture.networkId
+	relay.terms.request.sidecarId = self.fixture.sidecarId
+	relay.caller = &ComputeCaller{NetworkId: self.fixture.networkId, SidecarId: self.fixture.sidecarId}
+
+	listener := &testTeeRouteListener{conns: make(chan net.Conn), done: make(chan struct{})}
+	engineHandler := self.fixture.engine.Handler()
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			defer func() { self.handled <- struct{}{} }()
+			engineHandler.ServeHTTP(writer, request)
+		}),
+	}
+	served := make(chan error, 1)
+	go func() {
+		served <- server.Serve(listener)
+	}()
+	transport := &http.Transport{DialContext: listener.dial, DisableCompression: true}
+	self.client = &http.Client{
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	t.Cleanup(func() {
+		transport.CloseIdleConnections()
+		server.Close()
+		<-served
+	})
+	return self
+}
+
+// One request as the device's client sends it: the compute token, the address the lb forwards, a protobuf body.
+func (self *testTeeRoutes) post(ctx context.Context, path string, message proto.Message) *http.Response {
+	self.t.Helper()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://compute.example"+path, bytes.NewReader(body))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+self.fixture.token())
+	request.Header.Set("Content-Type", computeContentTypeProtobuf)
+	request.Header.Set(computeForwardedForHeader, "192.0.2.10")
+	response, err := self.client.Do(request)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return response
+}
+
+// Waits for the request's handler to return, so the broker's state can be read.
+func (self *testTeeRoutes) awaitHandled() {
+	self.t.Helper()
+	select {
+	case <-self.handled:
+	case <-time.After(10 * time.Second):
+		self.t.Fatal("the handler did not return")
+	}
+}
+
+// The prepare request for the relay's selection.
+func (self *testTeeRoutes) prepareRequest() *protocol.InferPrepareRequest {
+	request := self.relay.terms.request
+	return &protocol.InferPrepareRequest{
+		CatalogVersion: request.catalogVersion,
+		Model:          request.model,
+		RequestId:      request.requestId[:],
+		AgentId:        request.agentId[:],
+		PolicyVersion:  self.relay.policy.Version,
+	}
+}
+
+// POST /v1/infer/prepare, answered whole.
+func (self *testTeeRoutes) prepare(request *protocol.InferPrepareRequest) (int, *protocol.InferPrepareAnswer, string) {
+	self.t.Helper()
+	response := self.post(context.Background(), "/v1/infer/prepare", request)
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.awaitHandled()
+	if response.StatusCode != http.StatusOK {
+		return response.StatusCode, nil, testTeeRouteRefusal(response, body)
+	}
+	answer := &protocol.InferPrepareAnswer{}
+	if response.Header.Get("Content-Type") != computeContentTypeProtobuf || proto.Unmarshal(body, answer) != nil {
+		self.t.Fatalf("prepare answered %q", body)
+	}
+	return response.StatusCode, answer, ""
+}
+
+// The invoke body for the relay's header and synthetic envelope.
+func (self *testTeeRoutes) invokeRequest() *protocol.InferInvokeRequest {
+	return &protocol.InferInvokeRequest{Header: proto.Clone(self.relay.header).(*protocol.ComputeInferHeader), Envelope: []byte{255, 0, 1}}
+}
+
+// POST /v1/infer, its stream read to its end.
+func (self *testTeeRoutes) invoke(request *protocol.InferInvokeRequest) (int, string, string) {
+	self.t.Helper()
+	response := self.post(context.Background(), "/v1/infer", request)
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.awaitHandled()
+	if response.StatusCode != http.StatusOK {
+		return response.StatusCode, "", testTeeRouteRefusal(response, body)
+	}
+	if response.Header.Get("Content-Type") != computeContentTypeEventStream {
+		self.t.Fatalf("invoke answered %s", response.Header.Get("Content-Type"))
+	}
+	return response.StatusCode, string(body), ""
+}
+
+// A refusal's code, or what was answered in its place.
+func testTeeRouteRefusal(response *http.Response, body []byte) string {
+	if response.Header.Get("Content-Type") != computeContentTypeJson {
+		return "not a refusal: " + string(body)
+	}
+	return string(body)
+}
+
+// The charge the stream's one ur_usage event carries after the provider's frames, or the failure.
+func testTeeRouteCharge(t *testing.T, frames string, stream string) *protocol.InferInvokeUsage {
+	t.Helper()
+	rest, ok := strings.CutPrefix(stream, frames)
+	if !ok {
+		t.Fatalf("the provider's frames did not arrive byte for byte: %q", stream)
+	}
+	data, ok := strings.CutPrefix(rest, "event: "+computeInferUsageEvent+"\ndata: ")
+	data, end := strings.CutSuffix(data, "\n\n")
+	if !ok || !end || strings.Contains(data, "\n") {
+		t.Fatalf("the stream did not end with one ur_usage event: %q", rest)
+	}
+	encoded, err := base64.RawURLEncoding.DecodeString(data)
+	usage := &protocol.InferInvokeUsage{}
+	if err != nil || proto.Unmarshal(encoded, usage) != nil {
+		t.Fatalf("the ur_usage event does not decode: %q", data)
+	}
+	return usage
+}
+
+// A device prepares through the route, takes one granted nonce, invokes through the route and receives the provider's
+// frames byte for byte, then the charge booked from the provider's authenticated usage, once. The same call again, and
+// a second grant for the same request, reach no provider and carry no charge.
+func TestComputeTeeRoutesServeOneCallOnceThroughTheAllowedRoute(t *testing.T) {
+	routes := newTestTeeRoutes(t)
+	relay := routes.relay
+	relay.broker.settings.AnswerMaxByteCount = int64(len(relay.body))
+
+	status, answer, refusal := routes.prepare(routes.prepareRequest())
+	if status != http.StatusOK {
+		t.Fatalf("prepare refused: %d %s", status, refusal)
+	}
+	if answer.GetNonceAuthority() != protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_DEVICE ||
+		answer.GetNonceLifetimeMs() != uint64(relay.until.Sub(relay.now)/time.Millisecond) || len(answer.GetInstances()) != 2 {
+		t.Fatalf("prepare answered %v", answer)
+	}
+	for i, instance := range answer.GetInstances() {
+		want := relay.keys[i]
+		if instance.GetInstanceId() != want.InstanceId || !bytes.Equal(instance.GetE2EPublicKey(), want.E2ePublicKey) ||
+			!slices.Equal(instance.GetNonces(), want.Nonces) || instance.GetLoadHintMilli() != 0 {
+			t.Fatalf("instance %d answered %v", i, instance)
+		}
+	}
+	if len(relay.operations.grants) != 3 || len(relay.calls) != 0 {
+		t.Fatal("prepare did not grant every nonce, or reached the invoke route")
+	}
+
+	status, stream, refusal := routes.invoke(routes.invokeRequest())
+	if status != http.StatusOK {
+		t.Fatalf("invoke refused: %d %s", status, refusal)
+	}
+	usage := testTeeRouteCharge(t, relay.body, stream)
+	op := relay.operations.op
+	if !bytes.Equal(usage.GetRequestId(), relay.terms.request.requestId[:]) || !bytes.Equal(usage.GetChargeId(), op.opKey[:]) ||
+		usage.GetChargeNanoUsd() != 110 || usage.GetCatalogVersion() != relay.terms.request.catalogVersion ||
+		usage.GetUsage().GetInputTokens() != 100 || usage.GetUsage().GetCachedTokens() != 20 ||
+		usage.GetUsage().GetOutputTokens() != 10 || usage.GetUsage().GetReasoningTokens() != 4 {
+		t.Fatalf("the charge does not match the settled usage: %v", usage)
+	}
+	if len(relay.calls) != 1 || relay.calls[0].ModelId != relay.pinned.modelId || relay.calls[0].InstanceId != "first" ||
+		relay.calls[0].E2eNonce != "same" || !bytes.Equal(relay.calls[0].Envelope, []byte{255, 0, 1}) ||
+		relay.submitted != relay.confirmed || !relay.operations.finished || relay.operations.decision.release ||
+		relay.response.closeCount.Load() != 1 {
+		t.Fatal("the call did not reach the pinned route once, or did not settle")
+	}
+	exposure, held := relay.accountStore.exposure()
+	if held != 0 || exposure.unreflectedUnits != 5 {
+		t.Fatal("the account did not move the hold to served cost")
+	}
+	lines := routes.fixture.serviceLog.lines()
+	last := lines[len(lines)-1]
+	if last.Route != ComputeRouteInfer || last.Status != http.StatusOK || !slices.Equal(last.RowIds, []sidecar.Id{op.opKey}) {
+		t.Fatalf("the service log line is %+v", last)
+	}
+
+	// the same call again: its grant is spent, so nothing reaches the provider and no charge is shown
+	status, stream, _ = routes.invoke(routes.invokeRequest())
+	if status != http.StatusOK || strings.Contains(stream, computeInferUsageEvent) || len(relay.calls) != 1 {
+		t.Fatalf("a replayed nonce reached the provider or carried a charge: %d %q", status, stream)
+	}
+	// another granted nonce for the same request: the request is spent
+	second := routes.invokeRequest()
+	second.Header.E2ENonce = "second"
+	status, stream, _ = routes.invoke(second)
+	if status != http.StatusOK || strings.Contains(stream, computeInferUsageEvent) || len(relay.calls) != 1 ||
+		relay.operations.op != op {
+		t.Fatalf("a second grant spent the same request: %d %q", status, stream)
+	}
+}
+
+// A refused prepare grants nothing, and a call the caller's admission refuses, a header that is not whole or a nonce no
+// prepare granted reaches no provider.
+func TestComputeTeeRoutesRefuseWhatPrepareDidNotGrant(t *testing.T) {
+	// a provider list that fails part way, and an adapter pinned to another route than the signed policy's
+	for i, change := range []func(*testTeeRelay){
+		func(w *testTeeRelay) { w.fault = "partial" },
+		func(w *testTeeRelay) { w.pinned.invoke.Path = "/other" },
+		func(w *testTeeRelay) { w.policy.Providers[0].Transport.Invoke.Host = "other.invalid" },
+		func(w *testTeeRelay) { w.fault = "denied" },
+	} {
+		routes := newTestTeeRoutes(t)
+		change(routes.relay)
+		status, _, refusal := routes.prepare(routes.prepareRequest())
+		if status != http.StatusServiceUnavailable || !strings.Contains(refusal, string(ComputeRefusalCapacity)) ||
+			len(routes.relay.operations.grants) != 0 {
+			t.Fatalf("prepare %d: %d %s with %d grants", i, status, refusal, len(routes.relay.operations.grants))
+		}
+		if i == 0 {
+			continue
+		}
+		// the same refusal holds the call before its stream opens
+		status, _, refusal = routes.invoke(routes.invokeRequest())
+		if status != http.StatusServiceUnavailable || !strings.Contains(refusal, string(ComputeRefusalCapacity)) ||
+			len(routes.relay.calls) != 0 {
+			t.Fatalf("invoke %d: %d %s", i, status, refusal)
+		}
+	}
+
+	routes := newTestTeeRoutes(t)
+	stale := routes.prepareRequest()
+	stale.PolicyVersion++
+	if status, _, refusal := routes.prepare(stale); status != http.StatusConflict ||
+		!strings.Contains(refusal, string(ComputeRefusalCatalogStale)) || len(routes.relay.operations.grants) != 0 {
+		t.Fatalf("a stale policy version answered %d %s", status, refusal)
+	}
+	short := routes.prepareRequest()
+	short.RequestId = short.RequestId[:15]
+	if status, _, refusal := routes.prepare(short); status != http.StatusBadRequest ||
+		!strings.Contains(refusal, string(ComputeRefusalInvalid)) {
+		t.Fatalf("a short request id answered %d %s", status, refusal)
+	}
+	if status, _, refusal := routes.prepare(routes.prepareRequest()); status != http.StatusOK {
+		t.Fatalf("prepare refused: %d %s", status, refusal)
+	}
+	for i, change := range []func(*protocol.InferInvokeRequest){
+		func(request *protocol.InferInvokeRequest) { request.Header.Stream = false },
+		func(request *protocol.InferInvokeRequest) { request.Header = nil },
+		func(request *protocol.InferInvokeRequest) { request.Envelope = nil },
+		func(request *protocol.InferInvokeRequest) { request.Header.AgentId = []byte{1} },
+		func(request *protocol.InferInvokeRequest) { request.Header.CatalogVersion = 0 },
+	} {
+		request := routes.invokeRequest()
+		change(request)
+		if status, _, refusal := routes.invoke(request); status != http.StatusBadRequest ||
+			!strings.Contains(refusal, string(ComputeRefusalInvalid)) {
+			t.Fatalf("invoke %d: %d %s", i, status, refusal)
+		}
+	}
+	// a nonce and an instance no prepare granted: the stream opens on the caller's admission, and ends with nothing
+	for _, change := range []func(*protocol.InferInvokeRequest){
+		func(request *protocol.InferInvokeRequest) { request.Header.E2ENonce = "never-granted" },
+		func(request *protocol.InferInvokeRequest) { request.Header.InstanceId = "unlisted" },
+	} {
+		request := routes.invokeRequest()
+		change(request)
+		status, stream, _ := routes.invoke(request)
+		if status != http.StatusOK || stream != "" || len(routes.relay.calls) != 0 ||
+			routes.relay.operations.op != (computeTeeOperation{}) {
+			t.Fatalf("an ungranted nonce reached the provider or held: %d %q", status, stream)
+		}
+	}
+}
+
+// A device that drops its stream mid-answer ends the provider's call, and the dispatched operation keeps its hold for
+// reconciliation (§9.7): no charge, no release.
+func TestComputeTeeRoutesDroppedStreamLeavesTheHoldForReconciliation(t *testing.T) {
+	routes := newTestTeeRoutes(t)
+	relay := routes.relay
+	if status, _, refusal := routes.prepare(routes.prepareRequest()); status != http.StatusOK {
+		t.Fatalf("prepare refused: %d %s", status, refusal)
+	}
+	first := "event: sealed\ndata: one\n\n"
+	released := make(chan struct{})
+	relay.respond = func() *computeInferRelayTestBody {
+		sent := false
+		return &computeInferRelayTestBody{
+			Reader: computeInferRelayTestReadFunc(func(p []byte) (int, error) {
+				if !sent {
+					sent = true
+					return copy(p, first), nil
+				}
+				<-released
+				return 0, io.ErrClosedPipe
+			}),
+			onClose: func() { close(released) },
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	response := routes.post(ctx, "/v1/infer", routes.invokeRequest())
+	defer response.Body.Close()
+	frame := make([]byte, len(first))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("invoke answered %d", response.StatusCode)
+	}
+	if _, err := io.ReadFull(response.Body, frame); err != nil || string(frame) != first {
+		t.Fatalf("the first frame did not arrive: %q %v", frame, err)
+	}
+	// the device leaves
+	cancel()
+	if _, err := io.ReadAll(response.Body); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the dropped stream read %v", err)
+	}
+	routes.awaitHandled()
+	exposure, held := relay.accountStore.exposure()
+	if len(relay.calls) != 1 || !relay.operations.dispatched || relay.operations.decision != nil || held != 1 ||
+		exposure.heldUnits != 8 || relay.response.closeCount.Load() != 1 {
+		t.Fatal("a dropped stream settled, released or leaked the provider's call")
+	}
+}
+
+// The engine a deployment builds installs no TEE broker, so both routes answer not_built behind the guard, as they did
+// unregistered, and grant, hold or send nothing.
+func TestComputeTeeRoutesAnswerNotBuiltWithoutABroker(t *testing.T) {
+	fixture := newComputeFixture(t, &computeFixtureOptions{handlers: registeredComputeRouteHandlers()})
+	for _, path := range []string{"/v1/infer/prepare", "/v1/infer"} {
+		requireComputeRefusal(t, fixture.serve(http.MethodPost, path, fixture.token(), "", map[string]string{computeForwardedForHeader: "192.0.2.10"}),
+			http.StatusServiceUnavailable, ComputeRefusalNotBuilt)
+	}
+	for _, name := range fixture.engine.UnbuiltRoutes() {
+		if name == ComputeRouteInferPrepare || name == ComputeRouteInfer {
+			t.Fatalf("%s is still unbuilt", name)
+		}
+	}
+}

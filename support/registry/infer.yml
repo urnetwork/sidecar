@@ -1,2 +1,68 @@
 # infer owns identifiers 24000–24999. Bump version when adding definitions.
-version: 1
+version: 2
+
+enums:
+  # why §6.6's TEE path (infer_tee_path.go) refused a call: the class of the step that refused it, never its text
+  tee_refusal:
+    # the call has no current signed TEE selection: its entry, model, effort or floor, or the policy it was admitted under
+    24100: selection
+    # the policy's remote-work ticket refused the call, at the plan or at the send (§5.4)
+    24101: ticket
+    # the device has no TEE evidence verifier, evidence tunnel or evidence lifetime
+    24102: verifier
+    # the policy pins no TEE transport for the provider, or one this build cannot use
+    24103: transport
+    # this build has no half of the provider, or its half's envelope or route is not the signed transport's
+    24104: provider
+    # the provider's half could not write the call's request
+    24105: request
+    # the request is past the path's bound
+    24106: too_long
+    # the device could not draw an evidence nonce, a request id, a cache salt or an instance order
+    24107: device_failed
+    # the device's own read of the pinned evidence endpoint failed
+    24108: evidence_unreachable
+    # the evidence did not decode, or failed §5.3's checks under the signed binding scheme
+    24109: evidence_invalid
+    # the broker refused or failed prepare, or its records did not read
+    24110: prepare
+    # the verified instances cover less than half the device's own list
+    24111: coverage
+    # the evidence challenge, the selection or the policy lapsed before the send
+    24112: expired
+    # the request could not be sealed to the verified instance's key
+    24113: sealing
+    # the broker refused or failed the invoke, or relayed no answer
+    24114: invoke
+    # the broker relayed an answer from a route the signed transport does not pin
+    24115: answer_route
+    # the provider answered a status other than success or capacity
+    24116: answer_status
+    # the answer failed to open or finish under the call's envelope, or ended without sealed usage
+    24117: answer_sealing
+    # the opened answer did not parse, went on past its end, or closed before it
+    24118: answer_parse
+    # the opened answer carried an error of the provider's own
+    24119: answer_error
+  # why the device could not check a TEE call's charge against the usage inside its ciphertext (§6.7)
+  tee_charge:
+    # the broker gave no charge
+    24150: no_charge
+    # the device has no charge watch
+    24151: no_watch
+
+fields:
+  - {name: tee_refusal, number: 24050, type: enum, enum: tee_refusal}
+  - {name: tee_charge, number: 24051, type: enum, enum: tee_charge}
+
+codes:
+  # a TEE call refused, by the class of the step that refused it
+  - {code: tee_refused, number: 24000, severity: degraded, fields: [tee_refusal]}
+  # an instance answered at capacity, and the call moved to another the selection verified
+  - {code: tee_instance_busy, number: 24001, severity: info, fields: []}
+  # every instance the call was sent to answered at capacity: the count of them
+  - {code: tee_capacity, number: 24002, severity: degraded, fields: [count]}
+  # the answer sealed no usage for the device to compare with the charge
+  - {code: tee_usage_unsealed, number: 24003, severity: degraded, fields: []}
+  # the call's charge went unchecked
+  - {code: tee_charge_unchecked, number: 24004, severity: degraded, fields: [tee_charge]}
