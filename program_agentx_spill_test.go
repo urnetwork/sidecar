@@ -81,7 +81,9 @@ func testAgentxStageStore(t *testing.T) (*testAgentxStageBackend, SidecarStore) 
 
 func testNewAgentxStage(t *testing.T, store SidecarStore, memoryByteCount int64) *agentxStaging {
 	t.Helper()
-	stage, err := newAgentxStaging(store, &agentxStagingSettings{MemoryMaxByteCount: memoryByteCount})
+	settings := DefaultProgramSettings()
+	settings.ArchiveMemoryMaxByteCount = memoryByteCount
+	stage, err := newAgentxStaging(store, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,5 +350,162 @@ func TestAgentxBoundedWriteKeepsFailuresPrivateAndDisposes(t *testing.T) {
 	testRequireAgentxStageCleaned(t, backend, stage)
 	if err := stage.write(t.Context(), io.Discard, program, created, nil, nil); !errors.Is(err, agentxRefusal("archive staging already used")) {
 		t.Fatalf("disposed stage allowed reuse: %v", err)
+	}
+}
+
+// An enrolled Sidecar over the observed native store, holding only what the archive entry reads.
+func testAgentxEnrolledHost(t *testing.T, memoryByteCount int64) (*testAgentxStageBackend, *Sidecar) {
+	t.Helper()
+	backend, store := testAgentxStageStore(t)
+	settings := DefaultSidecarSettings()
+	settings.Program.ArchiveMemoryMaxByteCount = memoryByteCount
+	network := testNetworkId
+	host := &Sidecar{
+		ctx: t.Context(), instance: store.(*sealedStore).instance, networkId: &network, settings: settings,
+		log: NewNoopLogger(),
+	}
+	return backend, host
+}
+
+// Fails if any operation's directory remains in the network's archive staging.
+func testRequireAgentxStagingEmpty(t *testing.T, backend *testAgentxStageBackend) {
+	t.Helper()
+	directory := filepath.Join(backend.directory, networkTreeName, testNetworkId.String(), networkScratchName, agentxStagingDirectory)
+	entries, err := os.ReadDir(directory)
+	if err != nil && !errors.Is(err, os.ErrNotExist) || len(entries) != 0 {
+		t.Fatalf("archive staging kept %d entries: %v", len(entries), err)
+	}
+}
+
+// Calls at the first write, then passes every write on.
+type testAgentxHookedOutput struct {
+	output io.Writer
+	hook   func()
+}
+
+func (self *testAgentxHookedOutput) Write(p []byte) (int, error) {
+	if self.hook != nil {
+		self.hook()
+		self.hook = nil
+	}
+	return self.output.Write(p)
+}
+
+// Calls at the input's first read or at its end, then reads on.
+type testAgentxHookedInput struct {
+	input   io.Reader
+	atStart func()
+	atEnd   func()
+}
+
+func (self *testAgentxHookedInput) Read(p []byte) (int, error) {
+	if self.atStart != nil {
+		self.atStart()
+		self.atStart = nil
+	}
+	n, err := self.input.Read(p)
+	if err == io.EOF && self.atEnd != nil {
+		self.atEnd()
+		self.atEnd = nil
+	}
+	return n, err
+}
+
+func TestAgentxEnrolledEntryRefusesWithoutAnOpenNetwork(t *testing.T) {
+	_, host := testAgentxEnrolledHost(t, 0)
+	raw, _ := testAgentxTar(t, testAgentxMembers(), nil)
+	compressed := testAgentxGzip(t, raw)
+	program, created := testProgramDefinition(), testAgentxWrittenTime()
+	restore := host.MoveNetworkForTest(nil)
+	var output bytes.Buffer
+	if err := host.writeProgramAgentx(t.Context(), &output, program, created, nil); output.Len() != 0 ||
+		!errors.Is(err, agentxRefusal("archive network")) {
+		t.Fatalf("an unenrolled device wrote an archive: %v", err)
+	}
+	if archive, err := host.readProgramAgentx(t.Context(), bytes.NewReader(compressed)); archive != nil ||
+		!errors.Is(err, agentxRefusal("archive network")) {
+		t.Fatalf("an unenrolled device read an archive: %v", err)
+	}
+	restore()
+	host.instance.Lock()
+	if err := host.writeProgramAgentx(t.Context(), &output, program, created, nil); output.Len() != 0 ||
+		!errors.Is(err, agentxRefusal("archive network")) {
+		t.Fatalf("a locked device wrote an archive: %v", err)
+	}
+	if archive, err := host.readProgramAgentx(t.Context(), bytes.NewReader(compressed)); archive != nil ||
+		!errors.Is(err, agentxRefusal("archive network")) {
+		t.Fatalf("a locked device read an archive: %v", err)
+	}
+}
+
+func TestAgentxEnrolledEntryWithholdsAfterTheNetworkMoves(t *testing.T) {
+	backend, host := testAgentxEnrolledHost(t, 0)
+	other := NewId()
+	program, created := testProgramDefinition(), testAgentxWrittenTime()
+	var output bytes.Buffer
+	var restore func()
+	hooked := &testAgentxHookedOutput{output: &output, hook: func() { restore = host.MoveNetworkForTest(&other) }}
+	if err := host.writeProgramAgentx(t.Context(), hooked, program, created, nil); !errors.Is(err, agentxRefusal("archive network changed")) {
+		t.Fatalf("an export across a network change did not refuse: %v", err)
+	}
+	restore()
+	testRequireAgentxStagingEmpty(t, backend)
+
+	spills := backend.stageRenames
+	input := &testAgentxHookedInput{input: bytes.NewReader(output.Bytes()), atEnd: func() { restore = host.MoveNetworkForTest(nil) }}
+	if archive, err := host.readProgramAgentx(t.Context(), input); archive != nil || !errors.Is(err, agentxRefusal("archive network changed")) ||
+		backend.stageRenames == spills {
+		t.Fatalf("an import across a logout handed on a definition: %v", err)
+	}
+	restore()
+	testRequireAgentxStagingEmpty(t, backend)
+	if archive, err := host.readProgramAgentx(t.Context(), bytes.NewReader(output.Bytes())); archive == nil || err != nil {
+		t.Fatalf("the same archive did not read once the network held: %v", err)
+	}
+	testRequireAgentxStagingEmpty(t, backend)
+}
+
+func TestAgentxEnrolledEntryEndsWithTheSidecar(t *testing.T) {
+	backend, host := testAgentxEnrolledHost(t, 0)
+	raw, _ := testAgentxTar(t, testAgentxMembers(), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	host.ctx = ctx
+	input := &testAgentxHookedInput{input: bytes.NewReader(testAgentxGzip(t, raw)), atEnd: cancel}
+	if archive, err := host.readProgramAgentx(t.Context(), input); archive != nil || !errors.Is(err, context.Canceled) ||
+		backend.stageRenames == 0 {
+		t.Fatalf("a closing Sidecar's import handed on a definition: %v", err)
+	}
+	testRequireAgentxStagingEmpty(t, backend)
+	var output bytes.Buffer
+	if err := host.writeProgramAgentx(t.Context(), &output, testProgramDefinition(), testAgentxWrittenTime(), nil); output.Len() != 0 ||
+		!errors.Is(err, context.Canceled) {
+		t.Fatalf("a closed Sidecar's export wrote: %v", err)
+	}
+	testRequireAgentxStagingEmpty(t, backend)
+}
+
+func TestAgentxEnrolledEntryKeepsTheCorpusRulesWhileSpilling(t *testing.T) {
+	backend, host := testAgentxEnrolledHost(t, 0)
+	entries, err := testAgentxCorpusFiles.ReadDir("testdata/program/agentx")
+	if err != nil || len(entries) != len(testAgentxCorpusDigests) {
+		t.Fatalf("corpus listing: %d, %v", len(entries), err)
+	}
+	for _, entry := range entries {
+		data := testAgentxCorpusFixture(t, entry.Name())
+		want, wantErr := readAgentxArchive(bytes.NewReader(data), nil)
+		got, err := host.readProgramAgentx(t.Context(), bytes.NewReader(data))
+		switch {
+		case wantErr != nil:
+			if got != nil || err == nil || !errors.Is(err, errAgentxRefused) || err.Error() != wantErr.Error() {
+				t.Errorf("%s: the entry answered %v, the reader %v", entry.Name(), err, wantErr)
+			}
+		case err != nil || !reflect.DeepEqual(got, want):
+			t.Errorf("%s: the entry did not hand on the reader's definition: %v", entry.Name(), err)
+		}
+		testRequireAgentxStagingEmpty(t, backend)
+	}
+	if backend.stageRenames == 0 {
+		t.Fatal("no corpus member spilled through the entry")
 	}
 }

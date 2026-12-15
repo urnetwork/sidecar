@@ -15,19 +15,95 @@ import (
 
 const agentxStagingDirectory = "program-agentx"
 
-// The shared memory allowance for raw payloads retained during one archive operation.
-type agentxStagingSettings struct {
-	// Bytes of retained raw payload buffer capacity per operation. Non-positive spills every nonempty payload.
-	MemoryMaxByteCount int64
+// Writes program's archive to output through bounded staging in this device's enrolled network (§29.8, QD-641): raw
+// payloads past ProgramSettings.ArchiveMemoryMaxByteCount spill to a private sealed scratch directory, removed before
+// it returns, and output gets no byte until every codec check has passed. Export (PROG-M13-08) owns the review, the
+// destination and its publication, and publishes nothing unless this answers nil: a network that changed while it
+// wrote refuses after output was written.
+func (self *Sidecar) writeProgramAgentx(ctx context.Context, output io.Writer, program *Program, created time.Time,
+	prepared *agentxPreparedMembers) error {
+	return self.withProgramAgentxStaging(ctx, func(ctx context.Context, stage *agentxStaging, settings *ProgramSettings) error {
+		return stage.write(ctx, output, program, created, prepared, settings)
+	})
 }
 
-// Supplies the default staging budget for one archive operation.
-func defaultAgentxStagingSettings() *agentxStagingSettings {
-	return &agentxStagingSettings{MemoryMaxByteCount: 1024 * 1024}
+// Reads an untrusted archive for import review (PROG-M13-10) through the same bounded staging. It hands on the
+// checked definition only once every check has passed, the staging is removed and the device is still enrolled in
+// the network the read began in; it writes nothing to the workspace, the vault or a review.
+func (self *Sidecar) readProgramAgentx(ctx context.Context, input io.Reader) (*agentxArchive, error) {
+	var archive *agentxArchive
+	err := self.withProgramAgentxStaging(ctx, func(ctx context.Context, stage *agentxStaging, settings *ProgramSettings) error {
+		var err error
+		archive, err = stage.read(ctx, input, settings)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return archive, nil
+}
+
+// Holds the enrolled network for one archive operation: the network it began in on an open instance, the instance
+// held off auto-lock, and a context that ends with the caller's or this Sidecar's. The staging lives in that
+// network's scratch, which an instance's start empties, so a failed removal is retried once here and otherwise left
+// to the next start. The daemon's binding of the network to a running Sidecar is the caller's to hold.
+func (self *Sidecar) withProgramAgentxStaging(ctx context.Context,
+	operate func(context.Context, *agentxStaging, *ProgramSettings) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	networkId := self.enrolledNetworkId()
+	if !self.programAgentxEnrolledIn(networkId) {
+		return agentxRefusal("archive network")
+	}
+	var settings *ProgramSettings
+	if self.settings != nil {
+		settings = self.settings.Program
+	}
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if self.ctx != nil {
+		if err := self.ctx.Err(); err != nil {
+			return err
+		}
+		defer context.AfterFunc(self.ctx, cancel)()
+	}
+	release := self.instance.Hold()
+	defer release()
+	stage, err := newAgentxStaging(self.instance.Store(networkId), settings)
+	if err != nil {
+		return err
+	}
+	err = operate(ctx, stage, settings)
+	if closeErr := stage.Close(); err == nil {
+		err = closeErr
+	}
+	// AfterFunc cancels from its own goroutine, so a Sidecar that closed during the operation is read here as well.
+	if err == nil && self.ctx != nil {
+		err = self.ctx.Err()
+	}
+	if err == nil && !self.programAgentxEnrolledIn(networkId) {
+		err = agentxRefusal("archive network changed")
+	}
+	return err
+}
+
+// Whether this Sidecar is enrolled in networkId on an open instance.
+func (self *Sidecar) programAgentxEnrolledIn(networkId *Id) bool {
+	if networkId == nil || self.instance == nil {
+		return false
+	}
+	current := self.enrolledNetworkId()
+	state, _ := self.instance.State()
+	return current != nil && *current == *networkId && state == SidecarInstanceOpen
 }
 
 // Owns the raw payloads of one archive operation in memory and, as needed, in a private sealed scratch namespace.
-// The caller holds the enrolled-state lease through the operation and disposal. Close can retry a failed disposal.
+// The caller holds the enrolled network through the operation and disposal (withProgramAgentxStaging). Close can
+// retry a failed disposal.
 type agentxStaging struct {
 	stateLock sync.Mutex
 	used      bool
@@ -51,12 +127,13 @@ func (self *agentxStagingStore) Create(name string) (SidecarStoreWriter, error) 
 	return self.SidecarStore.Create(name)
 }
 
-// Takes the caller's leased network store. Without a native disk backend only memory staging is available.
-func newAgentxStaging(store SidecarStore, settings *agentxStagingSettings) (*agentxStaging, error) {
+// Takes the caller's leased network store and its ArchiveMemoryMaxByteCount. Without a native disk backend only memory
+// staging is available, and a payload past that bound is refused.
+func newAgentxStaging(store SidecarStore, settings *ProgramSettings) (*agentxStaging, error) {
 	if settings == nil {
-		settings = defaultAgentxStagingSettings()
+		settings = DefaultProgramSettings()
 	}
-	stage := &agentxStaging{budget: NewBlobBudget(settings.MemoryMaxByteCount)}
+	stage := &agentxStaging{budget: NewBlobBudget(settings.ArchiveMemoryMaxByteCount)}
 	if store == nil {
 		return stage, nil
 	}
