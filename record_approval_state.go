@@ -14,11 +14,12 @@
 //	find    the same action, run and agent while a request of theirs waits answer that request, through a fresh MCP
 //	        session too, so a retry files nothing; a tainted run finds only a request it filed tainted (TS1)
 //	intake  ApprovalInbox: a decision from the log's poll or handed to Receive is kept only once it names a request
-//	        this ledger holds by its stored bytes, verifies under the key P names for its channel and, for a
-//	        webauthn-es256 presence key, carries a signCount above the one stored (§16.6's per use); then its Signed
-//	        is fsynced as a decision row and the update callbacks run, ur://approval/{id}'s resources/updated. A
-//	        decision for a request this ledger never held is ignored, never trusted, and one that does not verify is
-//	        not kept. Whether a kept decision spends is §16.6's spend check, at the gate.
+//	        this ledger holds by its stored bytes and verifies under the keys P names for its channel, a presence
+//	        decision the deciding device's identity signature first and the countersignature of a presence key
+//	        registered to its approver beside it (D-MCP-43); then its Signed is fsynced as a decision row and the
+//	        update callbacks run, ur://approval/{id}'s resources/updated. A decision for a request this ledger never
+//	        held is ignored, never trusted, and one that does not verify is not kept. Whether a kept decision spends
+//	        is §16.6's spend check, at the gate.
 //	cancel  ReceiveCancel keeps an approver's ApprovalCancel once CheckApprovalCancel passes against a kept decision:
 //	        the poll asks the log for one on each approval it holds a decision for and that has a use left; a cancel
 //	        the log reports before any decision, which no kept decision checks, stops new uses without a ledger row,
@@ -40,11 +41,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"sync"
 	"time"
@@ -53,13 +51,6 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
-)
-
-// §5.9's directory and file for the presence counts a requester keeps: a local store's, under the approval class,
-// beside approvals/ (MCP.md's reading 9 places local §16 files by component).
-const (
-	approvalPresenceDirectoryName = "presence"
-	approvalPresenceCountsName    = "counts"
 )
 
 var (
@@ -181,9 +172,7 @@ type ApprovalArgs struct {
 	// Each run's taint, failing closed: the Sidecar.
 	Runs RecordRunView
 	// P now. Nil, or one answering an error, files no request and keeps no decision.
-	States func() (ApprovalStates, error)
-	// Where webauthn-es256 presence keys' newest signCounts are kept, durably: ApprovalPresenceCounts.
-	Counter  PresenceCounter
+	States   func() (ApprovalStates, error)
 	Clock    Clock
 	Settings *SidecarMcpSettings
 	// The spend check's; DefaultSpendSettings when nil.
@@ -193,8 +182,8 @@ type ApprovalArgs struct {
 
 // Refuses args missing what every approval step needs.
 func (self *ApprovalArgs) check() error {
-	if self == nil || self.Ledger == nil || self.Approvals == nil || self.Runs == nil || self.Counter == nil || self.Settings == nil {
-		return fmt.Errorf("%w: approvals need a ledger, a log, a run view, a counter and settings", errInvalidSettings)
+	if self == nil || self.Ledger == nil || self.Approvals == nil || self.Runs == nil || self.Settings == nil {
+		return fmt.Errorf("%w: approvals need a ledger, a log, a run view and settings", errInvalidSettings)
 	}
 	return nil
 }
@@ -608,11 +597,10 @@ func (self *ApprovalInbox) waitingFor(action *StoredCanonicalAction, detail *Sid
 }
 
 // Takes a decision the log or a hint delivered, its Signed as stored, and answers its approval id: kept, and the
-// update callbacks run, once it names a request this ledger holds by its stored bytes and verifies under the key P
-// names for its channel, a webauthn-es256 presence key's signCount above the one stored. ErrApprovalUnknown for a
-// request this ledger never held, which is ignored; ErrApprovalRefused, or the *SpendRefusal of the check that failed,
-// for one not kept; ErrApprovalNoState while no state can check it, which a later intake retries; nil, keeping nothing
-// new, for a decision already kept.
+// update callbacks run, once it names a request this ledger holds by its stored bytes and verifies under the keys P
+// names for its channel (approvalVerifyDecision). ErrApprovalUnknown for a request this ledger never held, which is
+// ignored; ErrApprovalRefused, or the *SpendRefusal of the check that failed, for one not kept; ErrApprovalNoState
+// while no state can check it, which a later intake retries; nil, keeping nothing new, for a decision already kept.
 func (self *ApprovalInbox) Receive(ctx context.Context, storedSigned []byte) (Id, error) {
 	if err := ctx.Err(); err != nil {
 		return Id{}, err
@@ -636,9 +624,8 @@ func (self *ApprovalInbox) Receive(ctx context.Context, storedSigned []byte) (Id
 }
 
 // Checks and keeps one decision, answering whether a new row was written: the request and the binding read, and the
-// row appended, under the intake lock; the decision verified between, outside it, since a presence key's counter
-// passes its own barriers, which hold no lock (testhook.go). A duplicate verified meanwhile is caught again under the
-// lock, and a duplicate presence decision fails its counter instead.
+// row appended, under the intake lock; the decision verified between, outside it, since P's state is read there. A
+// duplicate verified meanwhile is caught again under the lock.
 func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned []byte) (bool, error) {
 	approvalId := recordIdOf(decision.Decision.GetApprovalId())
 	// whether the decision binds a request this ledger holds, and is not kept already
@@ -680,7 +667,7 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 	if err != nil {
 		return false, err
 	}
-	if err := approvalVerifyDecision(decision, states, self.args.SidecarId, self.args.Counter); err != nil {
+	if err := approvalVerifyDecision(decision, states, self.args.SidecarId); err != nil {
 		return false, err
 	}
 	self.intakeLock.Lock()
@@ -694,31 +681,19 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 	return true, nil
 }
 
-// That a decision is its channel's at P, as spendable's signer steps judge it: verified under the key the channel
-// names, and that key's holder the channel's (a device: an approval-capable device of the approver other than the
-// spender; harness: the spender itself, an approval-capable device of the approver; presence: a key registered to the
-// approver), so an approver's decision is never crowded out by one its signer could not give. A webauthn-es256
-// presence key's signCount is compared against counter and stored there: the one place a count is compared, since a
-// decision is spent many times over (record_spend.go). Nil, or the *SpendRefusal of the step that failed.
-func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState, spender Id, counter PresenceCounter) error {
+// That a decision is its channel's at P, as spendable's signer steps judge it: verified under the keys the channel
+// names, the identity key of its signer on every channel and, for presence, the countersignature beside it of a key
+// registered to the approver (D-MCP-43), and that signer the channel's (a device: an approval-capable device of the
+// approver other than the spender; harness: the spender itself, an approval-capable device of the approver; presence:
+// an approval-capable device of the approver, the spender included), so an approver's decision is never crowded out by
+// one its signer could not give. No signCount is compared (§16.6's countersign row). Nil, or the *SpendRefusal of the
+// step that failed.
+func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState, spender Id) error {
 	approver := recordIdOf(decision.Decision.GetApproverMemberId())
 	channel := protocol.ApprovalChannel(decision.Decision.GetChannel())
-	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
-		key := states.PresenceKey(decision.Signed.GetKeyId(), approver)
-		if key == nil {
-			return spendRefuse(SpendRefusalSigner, errors.New("no live presence key of the approver under its key_id"))
-		}
-		if err := VerifyPresenceUse(decision.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, key, counter); err != nil {
-			return spendRefuse(SpendRefusalSignature, err)
-		}
-		return nil
-	}
-	if refusal := spendVerifyDecision(decision, states); refusal != nil {
+	signerId, refusal := spendDecisionSigner(decision, states)
+	if refusal != nil {
 		return refusal
-	}
-	signerId, err := IdFromBytes(decision.Signed.GetSignerId())
-	if err != nil {
-		return spendRefuse(SpendRefusalSigner, err)
 	}
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO {
 		// the spender itself, auto_capable for the approver (DESIGN-COMPUTE §27.9; approval_compute_auto.go)
@@ -1144,67 +1119,4 @@ func approvalUseState(state ApprovalOutcomeState) uint32 {
 		return 2
 	}
 	return 3
-}
-
-// A PresenceCounter in the network's local store: one sealed JSON file, presence/counts under the approval class,
-// replaced whole and fsynced before UpdatePresenceCount returns, so a crash cannot roll a key's count back and let a
-// replayed assertion pass (§16.6's per use). Safe for concurrent use.
-type ApprovalPresenceCounts struct {
-	store SidecarStore
-	// held across the file's read and replace: the store's own lock, which UpdatePresenceCount's contract names
-	countLock sync.Mutex
-}
-
-// The counts in the network's local store (Sidecar.LocalStore).
-func NewApprovalPresenceCounts(localStore SidecarStore) (*ApprovalPresenceCounts, error) {
-	store, err := localStore.Directory(approvalPresenceDirectoryName, approvalLedgerClass)
-	if err != nil {
-		return nil, err
-	}
-	return &ApprovalPresenceCounts{store: store}, nil
-}
-
-// See PresenceCounter.
-func (self *ApprovalPresenceCounts) UpdatePresenceCount(keyId []byte, update func(storedCount uint32) (uint32, error)) error {
-	self.countLock.Lock()
-	defer self.countLock.Unlock()
-	keyIdCounts := map[string]uint32{}
-	reader, err := self.store.Open(approvalPresenceCountsName)
-	switch {
-	case errors.Is(err, ErrSidecarStoreAbsent):
-	case err != nil:
-		return err
-	default:
-		encoded, err := io.ReadAll(reader)
-		reader.Close()
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(encoded, &keyIdCounts); err != nil {
-			return fmt.Errorf("%w: presence counts that do not decode", ErrSidecarStoreFailed)
-		}
-	}
-	name := hex.EncodeToString(keyId)
-	storedCount := keyIdCounts[name]
-	count, err := update(storedCount)
-	if err != nil {
-		return err
-	}
-	if count == storedCount {
-		return nil
-	}
-	keyIdCounts[name] = count
-	encoded, err := json.Marshal(keyIdCounts)
-	if err != nil {
-		return err
-	}
-	writer, err := self.store.Create(approvalPresenceCountsName)
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(encoded); err != nil {
-		return err
-	}
-	return writer.Commit()
 }

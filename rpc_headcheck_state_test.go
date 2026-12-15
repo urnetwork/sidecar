@@ -112,11 +112,17 @@ func (self *testHeadCheckDevice) mine(now time.Time) *headCheckMine {
 	return &headCheckMine{
 		sidecarId: self.sidecarId,
 		networkId: self.networkId,
-		sources:   &HeadCheckSources{Auth: self, Gens: self, Groups: self, Refs: self, Peers: self},
-		settings:  DefaultSidecarProtocolSettings(),
-		now:       now,
+		sources: &HeadCheckSources{
+			Auth: self, Gens: self, Groups: self, Refs: self, Peers: self,
+			SharesGen: testHeadShared, SharesRepo: testHeadShared,
+		},
+		settings: DefaultSidecarProtocolSettings(),
+		now:      now,
 	}
 }
+
+// Fixtures share their pins among admitted devices unless a test supplies narrower scope.
+func testHeadShared(Id, Id) bool { return true }
 
 // A HeadCheck from a peer at pin, of this device's network.
 func (self *testHeadCheckDevice) message(pin *bridge.AuthPin) *protocol.HeadCheck {

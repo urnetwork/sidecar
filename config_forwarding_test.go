@@ -23,25 +23,61 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// A forwarding key from label, as a VPN component holds one: a double signing key (§6.9; owner decision 821).
+func testForwardingKey(label string) *bridge.SigningKey {
+	seed := sha256.Sum256([]byte("test forwarding key " + label))
+	key, err := bridge.NewSigningKey(seed[:])
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
+// One forwarding Delegation of the test network: its id and its key.
+type testConfigForwarding struct {
+	id  []byte
+	key *bridge.SigningKey
+}
+
 // A forwarding Delegation's statement naming device at the tip: the keys its VPN component would hold, from label,
 // and no host client.
-func (self *testConfigNet) forwardingStatement(device testConfigDevice, label string) (*protocol.Delegation, ed25519.PrivateKey) {
-	key := testConfigDeviceKey("forwarding " + label)
+func (self *testConfigNet) forwardingStatement(device testConfigDevice, label string) (*protocol.Delegation, *bridge.SigningKey) {
+	key := testForwardingKey("forwarding " + label)
 	return &protocol.Delegation{
 		Header:               self.header(),
-		Pubkey:               key.Public().(ed25519.PublicKey),
+		Pubkey:               key.PublicKey(),
 		ReaderXwingPublicKey: bytes.Repeat(testConfigId("forwarding reader "+label).Bytes(), configXwingPublicKeyByteCount/len(Id{})),
 		Forward:              &bridge.ForwardScope{ForwardSidecarId: device.sidecarId.Bytes()},
 	}, key
 }
 
-// Files device's forwarding Delegation, signed by device, failing the test unless it takes effect. The result signs
-// as a Delegation's key does, for the statements its key must be refused on.
-func (self *testConfigNet) forward(device testConfigDevice, label string) *testConfigDelegation {
+// Files device's forwarding Delegation, signed by device, failing the test unless it takes effect. Its key signs, by
+// postByForwarding, the statements it must be refused on.
+func (self *testConfigNet) forward(device testConfigDevice, label string) *testConfigForwarding {
 	self.t.Helper()
 	statement, key := self.forwardingStatement(device, label)
 	verdict := self.mustPost(device, bridge.SignedType_SIGNED_DELEGATION, statement)
-	return &testConfigDelegation{id: bytes.Clone(verdict.StatementId[:]), key: key}
+	return &testConfigForwarding{id: bytes.Clone(verdict.StatementId[:]), key: key}
+}
+
+// body signed by the forwarding Delegation's key as a Delegation's key signs (§6.9's Signers): signer_id its
+// delegation_id, key_id its key's hash; then sequenced and applied.
+func (self *testConfigNet) postByForwarding(forwarding *testConfigForwarding, signedType bridge.SignedType, body proto.Message) ConfigVerdict {
+	self.t.Helper()
+	bodyBytes := testConfigMarshal(self.t, body)
+	purpose, _ := ConfigStatementPurpose(signedType)
+	signature, err := forwarding.key.Sign(purpose, signedType, bodyBytes)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	signed := testConfigMarshal(self.t, &bridge.Signed{
+		Body:      bodyBytes,
+		SignerId:  bytes.Clone(forwarding.id),
+		KeyId:     testSigningKeyHash(forwarding.key.PublicKey()),
+		Signature: signature,
+		Type:      uint32(signedType),
+	})
+	return self.push(self.makeEntry(bridge.AuthEntryKindStatement, signed))
 }
 
 // A DelegationRevoke of delegationId at the tip.
@@ -81,7 +117,7 @@ func TestAForwardingDelegationTakesEffectFromItsOwnSidecar(t *testing.T) {
 		DelegationId:        verdict.StatementId[:],
 		Signer:              laptop.sidecarId.Bytes(),
 		At:                  verdict.Pin.GetVersion(),
-		Pubkey:              key.Public().(ed25519.PublicKey),
+		PubkeySha256:        testSigningKeyHash(key.PublicKey()),
 		ForwardSidecarId:    laptop.sidecarId.Bytes(),
 		HostClientId:        hostClientId.Bytes(),
 		HostClientPublicKey: hostClientKey,
@@ -97,7 +133,7 @@ func TestAForwardingDelegationTakesEffectFromItsOwnSidecar(t *testing.T) {
 		t.Error("the row is not its sidecar's live forwarding Delegation")
 	}
 	delegationId, publicKey, ok := state.ForwardingKey(laptop.sidecarId)
-	if !ok || !bytes.Equal(delegationId, verdict.StatementId[:]) || !bytes.Equal(publicKey, key.Public().(ed25519.PublicKey)) {
+	if !ok || !bytes.Equal(delegationId, verdict.StatementId[:]) || !bytes.Equal(publicKey, key.PublicKey()) {
 		t.Errorf("the forwarding key in force: %x %x %v", delegationId, publicKey, ok)
 	}
 	if state.ForwardingDelegation(net.owner.sidecarId) != nil {
@@ -149,7 +185,10 @@ func TestAForwardingDelegationsRefusalsEachWithItsTwin(t *testing.T) {
 			delegation.ReaderXwingPublicKey = nil
 		}},
 		{name: "a short forwarding key", signer: phone, want: ErrConfigRule, mutate: func(delegation *protocol.Delegation) {
-			delegation.Pubkey = delegation.Pubkey[:ed25519.PublicKeySize-1]
+			delegation.Pubkey = delegation.Pubkey[:bridge.SigningPublicKeySize-1]
+		}},
+		{name: "an Ed25519 key alone as the forwarding key", signer: phone, want: ErrConfigRule, mutate: func(delegation *protocol.Delegation) {
+			delegation.Pubkey = delegation.Pubkey[:ed25519.PublicKeySize]
 		}},
 		{name: "a short forward_sidecar_id", signer: phone, want: ErrConfigRule, mutate: func(delegation *protocol.Delegation) {
 			delegation.Forward.ForwardSidecarId = delegation.Forward.ForwardSidecarId[:8]
@@ -228,25 +267,24 @@ func TestAForwardingKeyAdmitsNothing(t *testing.T) {
 	phone := net.device("m phone", member)
 	net.admitDevice(laptop, phone, 0)
 	forwarding := net.forward(laptop, "laptop")
-	forwarding.tagIds = []Id{ci}
 	notAfter := net.timeMs + 24*60*60*1000
 
 	agent := net.device("forwarding-admitted agent", Id{})
-	if verdict := net.postByDelegation(forwarding, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(forwarding, agent, false, notAfter)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
+	if verdict := net.postByForwarding(forwarding, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(agent, []Id{ci}, false, notAfter, 0)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
 		t.Errorf("a tagged admission by a forwarding key: %v", verdict.Refusal)
 	}
 	tablet := net.device("m tablet", member)
-	if verdict := net.postByDelegation(forwarding, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(tablet, nil, false, 0, 0)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
+	if verdict := net.postByForwarding(forwarding, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(tablet, nil, false, 0, 0)); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
 		t.Errorf("a member device's admission by a forwarding key: %v", verdict.Refusal)
 	}
 	confirm := func() *protocol.AdmissionConfirm {
 		return &protocol.AdmissionConfirm{Header: net.header(), SidecarId: phone.sidecarId.Bytes()}
 	}
-	if verdict := net.postByDelegation(forwarding, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, confirm()); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
+	if verdict := net.postByForwarding(forwarding, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, confirm()); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
 		t.Errorf("an AdmissionConfirm by a forwarding key: %v", verdict.Refusal)
 	}
 	revoke := net.delegationRevoke(forwarding.id, 0)
-	if verdict := net.postByDelegation(forwarding, bridge.SignedType_SIGNED_DELEGATION_REVOKE, revoke); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
+	if verdict := net.postByForwarding(forwarding, bridge.SignedType_SIGNED_DELEGATION_REVOKE, revoke); verdict.Accepted() || !errors.Is(verdict.Refusal, ErrConfigSigner) {
 		t.Errorf("a DelegationRevoke by a forwarding key: %v", verdict.Refusal)
 	}
 	state := net.log.State()
@@ -311,7 +349,7 @@ func TestAForwardingRevokeTakesSinceNZeroFromItsSidecarOrAnAdmin(t *testing.T) {
 	net.mustPost(phone, bridge.SignedType_SIGNED_DELEGATION_REVOKE, net.delegationRevoke(second.id, 0))
 	third := net.forward(phone, "third")
 	net.mustPost(laptop, bridge.SignedType_SIGNED_DELEGATION_REVOKE, net.delegationRevoke(third.id, 0))
-	for _, forwarding := range []*testConfigDelegation{second, third} {
+	for _, forwarding := range []*testConfigForwarding{second, third} {
 		if _, ended := net.log.State().DelegationEnded(forwarding.id); !ended {
 			t.Error("a revocation by its sidecar or its member's device did not end it")
 		}
@@ -324,8 +362,8 @@ func TestAForwardingRevokeTakesSinceNZeroFromItsSidecarOrAnAdmin(t *testing.T) {
 	net.everyReaderAgrees()
 }
 
-// The position that carried a Delegation, from the reader's state.
-func (self *testConfigDelegation) at(net *testConfigNet) uint64 {
+// The position that carried a forwarding Delegation, from the reader's state.
+func (self *testConfigForwarding) at(net *testConfigNet) uint64 {
 	return net.log.State().Delegation(self.id).GetAt()
 }
 
@@ -437,7 +475,7 @@ func TestAForwardingDelegationEndsWithItsSidecar(t *testing.T) {
 		revoked := c.revoke(net, member, laptop, phone, live.at(net))
 
 		state := net.log.State()
-		for _, forwarding := range []*testConfigDelegation{older, live} {
+		for _, forwarding := range []*testConfigForwarding{older, live} {
 			if endedAt, ended := state.DelegationEnded(forwarding.id); !ended || endedAt != revoked.Pin.GetVersion() {
 				t.Errorf("%s: ended at %d, %v, want %d", c.name, endedAt, ended, revoked.Pin.GetVersion())
 			}
@@ -751,7 +789,7 @@ func TestDelegationStatesTellAForwardingDelegationApart(t *testing.T) {
 	if agent := states[string(agents.id)]; agent.ForwardSidecarId != nil || agent.SupersededAt != 0 || len(agent.TagIds) != 1 || agent.AdmissionsLeft != 2 {
 		t.Errorf("the agent's Delegation: %+v", agent)
 	}
-	for _, forwarding := range []*testConfigDelegation{first, second} {
+	for _, forwarding := range []*testConfigForwarding{first, second} {
 		listed := states[string(forwarding.id)]
 		if !bytes.Equal(listed.ForwardSidecarId, laptop.sidecarId.Bytes()) || len(listed.TagIds) != 0 || len(listed.AgentIds) != 0 ||
 			listed.AdmissionsLeft != 0 || !listed.NotAfter.IsZero() || listed.EndedAt != 0 {

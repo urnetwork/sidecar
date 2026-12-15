@@ -12,7 +12,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 	"time"
@@ -142,7 +141,7 @@ func TestEvsGitKeysOfAPushPinnedBeforeTwoBases(t *testing.T) {
 		}
 		signed, err := proto.Marshal(&bridge.Signed{
 			Body: body, SignerId: signer.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_EVS_IMPORT),
-			Signature: ed25519.Sign(signer.privateKey, bridge.SignedBytes(evsImportPurpose, bridge.SignedType_SIGNED_EVS_IMPORT, body)),
+			Signature: evsTestSeamKeyOf(signer.privateKey).Sign(evsImportPurpose, bridge.SignedType_SIGNED_EVS_IMPORT, body),
 		})
 		if err != nil {
 			t.Fatal(err)

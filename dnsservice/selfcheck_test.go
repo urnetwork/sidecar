@@ -32,7 +32,7 @@ func TestSelfCheckPassesAGoodKeySet(t *testing.T) {
 func TestSelfCheckRefusesAWrongKsk(t *testing.T) {
 	signing := newTestSigning(t, testRoot)
 	view := newTestView(t, 100, signingTestRows()...)
-	other := testDnskey(t, testRoot, dns.ZONE|dns.SEP, testP256Key(t, testOtherKeyScalarHex))
+	other := testDnskey(t, testRoot, dns.ZONE|dns.SEP, testP384Key(t, testOtherKeyScalarHex))
 	if _, err := SelfCheck(view, signing.keySet(), []*dns.DNSKEY{other}, testSigningNow); !errors.Is(err, ErrDnsSelfCheck) {
 		t.Errorf("another KSK as the anchor: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestSelfCheckRefusesAWrongKsk(t *testing.T) {
 func TestSelfCheckRefusesAZskNotInTheWindow(t *testing.T) {
 	signing := newTestSigning(t, testRoot)
 	view := newTestView(t, 100, signingTestRows()...)
-	keySet := &DnsKeySet{Window: signing.window, Zsk: testP256Key(t, testOtherKeyScalarHex)}
+	keySet := &DnsKeySet{Window: signing.window, Zsk: testP384Key(t, testOtherKeyScalarHex)}
 	_, err := SelfCheck(view, keySet, signing.anchors, testSigningNow)
 	if !errors.Is(err, ErrDnsSelfCheck) || !errors.Is(err, ErrDnsKeyRefused) {
 		t.Errorf("another ZSK: %v", err)
@@ -110,7 +110,7 @@ func TestSelfCheckRefusesABadSignature(t *testing.T) {
 		t.Errorf("a tampered window signature: %v", err)
 	}
 	// a ZSK whose public half is in the window and whose signatures are another key's
-	wrong := &DnsKeySet{Window: signing.window, Zsk: wrongSigner{public: signing.zsk.Public(), other: testP256Key(t, testOtherKeyScalarHex)}}
+	wrong := &DnsKeySet{Window: signing.window, Zsk: wrongSigner{public: signing.zsk.Public(), other: testP384Key(t, testOtherKeyScalarHex)}}
 	if _, err := SelfCheck(view, wrong, signing.anchors, testSigningNow); !errors.Is(err, ErrDnsSelfCheck) {
 		t.Errorf("answers that do not verify: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestSelfCheckSignerFailsWithoutASignerThatSigns(t *testing.T) {
 	if _, err := SelfCheckSigner(context.Background(), view, signing.window, unknownKeySigner{}, signing.anchors, testSigningNow); !errors.Is(err, ErrDnsSelfCheck) || !errors.Is(err, ErrDnsKeyRefused) {
 		t.Errorf("a signer with no key yet: %v", err)
 	}
-	other := newTestZskSigner(t, testP256Key(t, testOtherKeyScalarHex), settings, clock)
+	other := newTestZskSigner(t, testP384Key(t, testOtherKeyScalarHex), settings, clock)
 	if _, err := SelfCheckSigner(context.Background(), view, signing.window, other, signing.anchors, testSigningNow); !errors.Is(err, ErrDnsKeyRefused) {
 		t.Errorf("a signer whose key the window lacks: %v", err)
 	}

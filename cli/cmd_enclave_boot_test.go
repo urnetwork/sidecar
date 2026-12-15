@@ -4,9 +4,26 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
+	"errors"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -42,5 +59,112 @@ func TestUrEnclaveBootLaunchEnvClears(t *testing.T) {
 		input.BrokerUrl != "https://compute.example" || len(input.Bootstrap) != 0 || len(input.Extra) != 1 || input.Extra[0] != other {
 		t.Errorf("read token %q, enclave %x, broker %q, %d bytes of B, extra %v", input.VmToken, input.EnclaveId, input.BrokerUrl,
 			len(input.Bootstrap), input.Extra)
+	}
+}
+
+// A synthetic authority on caCurve, a leaf it signs for 127.0.0.1 on leafCurve with the authority after it, and roots
+// holding the authority.
+func urEnclaveBootTestBrokerChain(t *testing.T, caCurve elliptic.Curve, leafCurve elliptic.Curve) (tls.Certificate, *x509.CertPool) {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(caCurve, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKey, err := ecdsa.GenerateKey(leafCurve, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notBefore := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	notAfter := time.Date(2090, 1, 1, 0, 0, 0, 0, time.UTC)
+	caTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "synthetic-broker-ca"},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	caDer, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(caDer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "synthetic-broker"},
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	leafDer, err := x509.CreateCertificate(rand.Reader, leafTemplate, ca, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	return tls.Certificate{Certificate: [][]byte{leafDer, caDer}, PrivateKey: leafKey}, roots
+}
+
+// The evidence route's client holds the broker, a compute host, to §6.9 (sidecar.NewServiceTransport; owner decision
+// 821's answer 4): a broker on X25519MLKEM768 with a P-384 chain is reached, and one that offers X25519 alone, or holds
+// a P-256 key in its chain, leaf or authority, is sent no request, the client reporting UNAVAILABLE with the reason.
+func TestUrEnclaveBootBrokerClientHoldsTheBrokerToTheServiceRule(t *testing.T) {
+	cases := []struct {
+		name      string
+		caCurve   elliptic.Curve
+		leafCurve elliptic.Curve
+		// the broker's groups; nil is Go's own, X25519MLKEM768 among them
+		groups  []tls.CurveID
+		reached bool
+	}{
+		{name: "p384 chain", caCurve: elliptic.P384(), leafCurve: elliptic.P384(), reached: true},
+		{name: "x25519 alone", caCurve: elliptic.P384(), leafCurve: elliptic.P384(), groups: []tls.CurveID{tls.X25519}},
+		{name: "p256 leaf", caCurve: elliptic.P384(), leafCurve: elliptic.P256()},
+		{name: "p256 authority", caCurve: elliptic.P256(), leafCurve: elliptic.P384()},
+	}
+	for _, c := range cases {
+		leaf, roots := urEnclaveBootTestBrokerChain(t, c.caCurve, c.leafCurve)
+		var served atomic.Int32
+		broker := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			served.Add(1)
+		}))
+		// a refused handshake is the case under test, not news
+		broker.Config.ErrorLog = log.New(io.Discard, "", 0)
+		broker.TLS = &tls.Config{Certificates: []tls.Certificate{leaf}, CurvePreferences: c.groups}
+		broker.StartTLS()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		// connect's own strategy settings, trusting the synthetic authority in place of the platform's roots
+		strategySettings := connect.DefaultClientStrategySettings()
+		if strategySettings.TlsConfig == nil {
+			strategySettings.TlsConfig = &tls.Config{}
+		} else {
+			strategySettings.TlsConfig = strategySettings.TlsConfig.Clone()
+		}
+		strategySettings.TlsConfig.RootCAs = roots
+		client := urEnclaveBootBrokerClient(ctx, connect.NewClientStrategy(ctx, strategySettings), sidecar.DefaultServiceKeyExchangeSettings())
+		response, err := client.Get(broker.URL)
+		if err == nil {
+			response.Body.Close()
+		}
+		client.CloseIdleConnections()
+		cancel()
+		broker.Close()
+
+		if c.reached {
+			if err != nil || response.StatusCode != http.StatusOK || served.Load() != 1 {
+				t.Errorf("%s: not reached: %v, %d requests served", c.name, err, served.Load())
+			}
+			continue
+		}
+		if !errors.Is(err, sidecar.ErrServiceTlsUnavailable) || served.Load() != 0 {
+			t.Errorf("%s: not refused as UNAVAILABLE: %v, %d requests served", c.name, err, served.Load())
+		}
 	}
 }
