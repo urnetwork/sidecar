@@ -259,6 +259,9 @@ type HarnessArgs struct {
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
 	// a new session, so no run names a program that could never be recorded.
 	Programs HarnessPrograms
+	// The agents' container an enclave's Harness starts its enclave-profile tools' processes in (harness_container.go):
+	// set, the Harness serves the enclave profile alone; nil, as on every device, the local profile alone.
+	Container HarnessContainer
 }
 
 // One subscriber: its queue and its goroutine.
@@ -453,6 +456,8 @@ type Harness struct {
 	runReader       HarnessRunReader
 	untaken         HarnessUntaken
 	programs        HarnessPrograms
+	// the agents' container, nil on a device (harness_container.go)
+	container HarnessContainer
 	// the app's host, nil for none (harness_host.go)
 	host atomic.Pointer[harnessHostSlot]
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
@@ -523,6 +528,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		runReader:       args.RunReader,
 		untaken:         args.Untaken,
 		programs:        args.Programs,
+		container:       args.Container,
 		workSlots:       make(chan struct{}, max(settings.AgentConcurrentCount, 0)),
 		stamper:         newHarnessEventStamper(),
 		subscribers:     newHarnessSubscribers(settings, log),
