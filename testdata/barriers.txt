@@ -854,6 +854,10 @@ barrier posture_store.rename.after device/posture_store.go
 barrier posture_store.rename.before device/posture_store.go
 barrier posture_store.sync.after device/posture_store.go
 barrier posture_store.sync.before device/posture_store.go
+barrier program.finish.commit.after program_progress_notifications.go
+barrier program.finish.commit.before program_progress_notifications.go
+barrier program.finish.remove.after program_progress_notifications.go
+barrier program.finish.remove.before program_progress_notifications.go
 barrier prover_load.wait smtpproof/prover_load.go
 barrier pushservice.hint.after pushservice/hint_writer.go
 barrier pushservice.hint.before pushservice/hint_writer.go
