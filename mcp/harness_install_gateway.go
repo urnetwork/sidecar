@@ -144,6 +144,8 @@ func HarnessGatewayRefusal(harness string) error {
 		return fmt.Errorf("%w: Claude Code's gateway settings come with the Messages front, which this release does not serve yet", ErrHarnessGatewayRefused)
 	case geminiHookHarness:
 		return fmt.Errorf("%w: a gateway front for Gemini CLI waits for demand (Q-GW-3, Later), so Gemini CLI keeps its own models", ErrHarnessGatewayRefused)
+	case copilotHookHarness:
+		return fmt.Errorf("%w: DESIGN-COMPUTE §8.8's ur install --gateway renders Claude Code's and Codex's settings alone, so Copilot CLI keeps its own models", ErrHarnessGatewayRefused)
 	}
 	adapter, ok := harnessInstallAdapters[harness]
 	if !ok {

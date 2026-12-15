@@ -17,7 +17,7 @@ import (
 )
 
 // The fields a refusal may name.
-var hookPayloadErrorFields = []string{"json", "session_id", "hook_event_name", "conversation_id"}
+var hookPayloadErrorFields = []string{"json", "session_id", "hook_event_name", "conversation_id", "sessionId", "hookEventName"}
 
 func FuzzHookPayload(f *testing.F) {
 	directory := filepath.Join("..", "testdata", "harness")
@@ -37,6 +37,7 @@ func FuzzHookPayload(f *testing.F) {
 	// a secret-shaped value where a refusal could be tempted to quote it
 	f.Add([]byte(`{"session_id":"ur-authkey-synthetic-0000","tool_name":"Bash"}`))
 	f.Add([]byte(`{"conversation_id":"","hook_event_name":"ur_sk_synthetic"}`))
+	f.Add([]byte(`{"sessionId":"","hookEventName":"ur_sk_synthetic","toolArgs":"ur-authkey-synthetic-0000"}`))
 	ingest := sidecar.DefaultSidecarSettings().Ingest
 	f.Fuzz(func(t *testing.T, payload []byte) {
 		for _, harness := range HookHarnesses() {

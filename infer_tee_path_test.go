@@ -377,6 +377,8 @@ type testTeeProvider struct {
 	status int
 	// where set, its answer stops after the first token until the request ends, which closes it
 	stall chan struct{}
+	// where set, its TEE route in place of the synthetic envelope's (the Chutes adapter's tests serve Chutes' own)
+	invoke func(world *testTeePathWorld, writer http.ResponseWriter, request *http.Request, envelope []byte)
 
 	stateLock sync.Mutex
 	// each request body an instance opened, as it read it
@@ -696,6 +698,9 @@ type testTeePathWorld struct {
 	// where set, writes each instance's entry of the device's own evidence read in place of the shared fixture's (the
 	// beacon tests give each instance a VM key of its own)
 	evidenceEntry func(provider *testTeeProvider, instance *testTeeInstance, nonce []byte) map[string]any
+	// where set, the providers' halves in place of the synthetic one (the Chutes adapter's tests take the registered
+	// halves)
+	halves func(provider string, settings *InferSettings) (InferProviderHalf, error)
 
 	stateLock sync.Mutex
 	received  []*testTeeReceived
@@ -1113,6 +1118,9 @@ func (self *testTeePathWorld) half(provider string, settings *InferSettings) (In
 	if self.provider(provider) == nil {
 		return nil, newInferError(InferErrorModelRefused, "this build reaches no provider %q", provider)
 	}
+	if self.halves != nil {
+		return self.halves(provider, settings)
+	}
 	return &testTeeHalf{provider: provider, envelope: &testTeeEnvelope{id: self.envelopeId}}, nil
 }
 
@@ -1174,7 +1182,13 @@ func (self *testTeePathWorld) serve(writer http.ResponseWriter, request *http.Re
 			serve = func(provider *testTeeProvider) { self.serveInstances(provider, writer) }
 		case transport.Invoke:
 			received.endpoint = "invoke"
-			serve = func(provider *testTeeProvider) { self.serveInvoke(provider, writer, request, body) }
+			serve = func(provider *testTeeProvider) {
+				if provider.invoke != nil {
+					provider.invoke(self, writer, request, body)
+					return
+				}
+				self.serveInvoke(provider, writer, request, body)
+			}
 		case ComputePolicyTeeEndpoint{Host: provider.plainHost, Path: testTeePathPlain}:
 			received.endpoint = "plain"
 			serve = func(provider *testTeeProvider) { self.servePlain(provider, writer) }
