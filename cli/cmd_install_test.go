@@ -346,7 +346,9 @@ func TestInstallCodexProjectRefusesOutsidePaths(t *testing.T) {
 	}
 }
 
-// A project, directory alias or .ur changed at consent must stop all of the planned writes.
+// A project, its skills directory or .ur changed at consent must stop all of the planned writes. A link already in a
+// skill's path is refused before consent (TestInstallCodexProjectRefusesLinkedSkillsDirectory), so the skills
+// directory is a real one at the preview and becomes a link only after it.
 func TestInstallCodexProjectRejectsChangedScope(t *testing.T) {
 	for _, which := range []string{"root", "directory", "project file"} {
 		home, state, scratch := t.TempDir(), t.TempDir(), t.TempDir()
@@ -354,7 +356,7 @@ func TestInstallCodexProjectRejectsChangedScope(t *testing.T) {
 		parked := filepath.Join(scratch, "parked")
 		outside := filepath.Join(scratch, "outside")
 		for _, directory := range []string{
-			project, outside, filepath.Join(project, "first-skills"), filepath.Join(project, "other-skills"),
+			project, outside, filepath.Join(project, ".agents"), filepath.Join(project, "other-skills"),
 		} {
 			if err := os.Mkdir(directory, 0o700); err != nil {
 				t.Fatal(err)
@@ -364,9 +366,6 @@ func TestInstallCodexProjectRejectsChangedScope(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(project, name), []byte("# fixture\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}
-		if err := os.Symlink("first-skills", filepath.Join(project, ".agents")); err != nil {
-			t.Fatal(err)
 		}
 		if err := os.Symlink("first-project", filepath.Join(project, ".ur")); err != nil {
 			t.Fatal(err)
@@ -392,6 +391,7 @@ func TestInstallCodexProjectRejectsChangedScope(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "directory":
+				// the empty skills directory the preview saw, replaced by a link
 				changeTestCodexProjectLink(t, filepath.Join(project, ".agents"), "other-skills")
 			case "project file":
 				changeTestCodexProjectLink(t, filepath.Join(project, ".ur"), "other-project")
@@ -410,13 +410,45 @@ func TestInstallCodexProjectRejectsChangedScope(t *testing.T) {
 			t.Errorf("%s replacement allowed an earlier project write: %v", which, err)
 		}
 		for _, directory := range []string{
-			filepath.Join(original, "first-skills"), filepath.Join(original, "other-skills"), outside, home, state,
+			filepath.Join(original, ".agents"), filepath.Join(original, "other-skills"), outside, home, state,
 		} {
 			entries, err := os.ReadDir(directory)
 			if err != nil || len(entries) != 0 {
 				t.Errorf("%s replacement wrote to %s: %v, %v", which, directory, entries, err)
 			}
 		}
+	}
+}
+
+// A project whose skills directory is a link, even one inside the project, is refused before consent: an edit through
+// it would land outside the directory the preview names (the skill path rule, harness_install_skill.go). Nothing is
+// written, the link's target included.
+func TestInstallCodexProjectRefusesLinkedSkillsDirectory(t *testing.T) {
+	home, state, project := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(project, "skills-elsewhere"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("skills-elsewhere", filepath.Join(project, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	cli, tty := newTestCodexInstallCli(t, home, state, "yes")
+	stderr := &bytes.Buffer{}
+	cli.stderr = stderr
+	cli.cwd = func() (string, error) { return project, nil }
+	if exit := cli.main(t.Context(), []string{"ur", "--instance=test", "install", "codex", "--project"}); exit != urExitFailed ||
+		!strings.Contains(stderr.String(), "refusing a link or unexpected file at .agents") {
+		t.Fatalf("a linked skills directory returned exit %d: %s", exit, stderr)
+	}
+	if strings.Contains(tty.written.String(), "[y/N]") {
+		t.Error("a linked skills directory reached the confirmation")
+	}
+	for _, directory := range []string{filepath.Join(project, "skills-elsewhere"), home, state} {
+		if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+			t.Errorf("the refused install wrote to %s: %v, %v", directory, entries, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(project, ".codex")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused install wrote the project's config: %v", err)
 	}
 }
 
