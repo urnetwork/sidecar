@@ -15,6 +15,8 @@
 //	models.set        a change to the models key: a Confirm method, the person's act on /dev/tty or in an app's UI,
 //	                  refused to a caller with a harness process among its ancestors (DESIGN §5.8), written through
 //	                  CACL's writer (Sidecar.SetModelsKey) and never through MCP; egress writes require the explicit id
+//	models.egresses   what this device may choose for where its remote model calls leave, each choice with what the
+//	                  company would see and why a refused one is refused (§30.8; Sidecar.ModelEgresses), a read
 //	infer.run         one prompt through the router in a run the daemon opens for it, its events streamed as
 //	                  infer.event notifications, its call recorded as a model_call through InferModelCall (R-INFER-6),
 //	                  so ur infer's calls are recorded outside the Harness too
@@ -38,6 +40,7 @@ const (
 	DaemonMethodModelsRemove   = "models.remove"
 	DaemonMethodModelsSettings = "models.settings"
 	DaemonMethodModelsSet      = "models.set"
+	DaemonMethodModelsEgresses = "models.egresses"
 	DaemonMethodInferRun       = "infer.run"
 
 	DaemonNotifyModelsPullProgress = "models.pull.progress"
@@ -99,6 +102,11 @@ type DaemonModelsEgressPreview struct {
 type DaemonModelsSetParams struct {
 	Network string `json:"network,omitempty"`
 	InferModelsChange
+}
+
+// models.egresses's reply: the choices Sidecar.ModelEgresses lists on the call's network.
+type DaemonModelsEgressesReply struct {
+	Choices []ModelEgressChoice `json:"choices"`
 }
 
 // infer.run's params.
@@ -394,6 +402,21 @@ func DaemonInferMethods(args *DaemonInferArgs) []*DaemonMethod {
 					return nil, errDaemonModelsSetUnderHarness
 				}
 				return call.Sidecar.InferSetModels(ctx, &params.InferModelsChange)
+			},
+		},
+		{
+			Name:    DaemonMethodModelsEgresses,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonModelsParams{}
+				if err := open(call, params); err != nil {
+					return nil, err
+				}
+				choices, err := call.Sidecar.ModelEgresses()
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonModelsEgressesReply{Choices: choices}, nil
 			},
 		},
 		{
