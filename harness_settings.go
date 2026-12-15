@@ -75,7 +75,12 @@ type HarnessSettings struct {
 	// Non-positive calls them at each call's start.
 	ToolCallSlowAfter time.Duration
 	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
-	QuestionTimeout time.Duration
+	QuestionTimeout time.Duration `settings:"zero"`
+	// The most ask_person calls one prompt makes in guided mode (§33.5): 3, unless the bench sets another (§33.12).
+	// A call past it is refused.
+	QuestionGuidedCallCount int
+	// The same in lean mode: 5.
+	QuestionLeanCallCount int
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
 	// Minimum interval between published work updates for an agent, at least the default.
@@ -203,13 +208,15 @@ func DefaultHarnessSettings() *HarnessSettings {
 			"read", "write", "edit", "ls", "grep", "git", "evs_read", "evs_list", "web_search", "web_fetch",
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan, HarnessToolAskPerson,
 		},
-		SystemToolByteCount:    8 * 1024,
-		ToolsLoadNameCount:     64,
-		ToolsLoadNameByteCount: 128,
-		TokenEstimateByteCount: 4,
-		ToolCallSlowAfter:      10 * time.Second,
-		Work:                   DefaultAgentWorkSettings(),
-		WorkUpdateMinInterval:  500 * time.Millisecond,
+		SystemToolByteCount:     8 * 1024,
+		ToolsLoadNameCount:      64,
+		ToolsLoadNameByteCount:  128,
+		TokenEstimateByteCount:  4,
+		ToolCallSlowAfter:       10 * time.Second,
+		QuestionGuidedCallCount: 3,
+		QuestionLeanCallCount:   5,
+		Work:                    DefaultAgentWorkSettings(),
+		WorkUpdateMinInterval:   500 * time.Millisecond,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,

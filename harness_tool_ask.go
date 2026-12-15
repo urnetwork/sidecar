@@ -63,15 +63,19 @@ type harnessAskPersonTool struct {
 }
 
 // Returns the tool name as it appears to the model.
-func (*harnessAskPersonTool) Name() string        { return HarnessToolAskPerson }
+func (*harnessAskPersonTool) Name() string { return HarnessToolAskPerson }
+
 // Describes when to ask and the limits of a response.
 func (*harnessAskPersonTool) Description() string { return harnessAskPersonDescription }
+
 // Returns the argument schema for the model.
-func (*harnessAskPersonTool) Schema() []byte      { return []byte(harnessAskPersonSchema) }
+func (*harnessAskPersonTool) Schema() []byte { return []byte(harnessAskPersonSchema) }
+
 // Runs the call in sequence with the other tools in its batch.
-func (*harnessAskPersonTool) Mode() string        { return HarnessToolSequential }
+func (*harnessAskPersonTool) Mode() string { return HarnessToolSequential }
+
 // Requests a choice without writing to a tool's target or taking an outward action.
-func (*harnessAskPersonTool) Tier() string        { return HarnessToolTierRead }
+func (*harnessAskPersonTool) Tier() string { return HarnessToolTierRead }
 
 // Binds the call to its verified prompt and returns the resolution from the broker.
 func (self *harnessAskPersonTool) Execute(ctx context.Context, callId string, args []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {

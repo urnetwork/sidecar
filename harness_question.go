@@ -351,11 +351,11 @@ type harnessQuestionTurn struct {
 }
 
 // Returns the question call limit for the active mode.
-func (self harnessQuestionTurn) limit() int {
+func (self harnessQuestionTurn) limit(settings *HarnessSettings) int {
 	if self.mode == HarnessModeLean {
-		return 5
+		return settings.QuestionLeanCallCount
 	}
-	return 3
+	return settings.QuestionGuidedCallCount
 }
 
 // One active question whose persisted outcome wakes the waiting tool.

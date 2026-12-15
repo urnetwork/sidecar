@@ -198,11 +198,69 @@ func TestHarnessAskPersonCapsAndFollowUp(t *testing.T) {
 	}
 }
 
+// The scripted router admitting each call as a binding router does, so an agent runs in its catalog entry's mode
+// (harnessSelectionRouter).
+type harnessAskModeRouter struct {
+	*harnessScriptedRouter
+}
+
+// Sends request as the scripted router does.
+func (self *harnessAskModeRouter) inferObserved(ctx context.Context, request *InferRequest, _ *InferCatalogResolution, _ *inferDispatchedCall) (<-chan *InferEvent, error) {
+	return self.harnessScriptedRouter.Infer(ctx, request)
+}
+
+// The turn takes its cap from the mode the agent's context was built for, through the normal tool dispatch: a lean
+// agent's prompt asks up to the lean cap, a guided one's up to the guided cap, and each refuses the next call.
+func TestHarnessAskPersonCapFollowsTheAgentMode(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	for mode, questionCap := range map[HarnessMode]int{HarnessModeGuided: settings.QuestionGuidedCallCount, HarnessModeLean: settings.QuestionLeanCallCount} {
+		manifest := testInferManifest()
+		manifest.Models[0].HarnessMode = mode
+		router := newHarnessScriptedRouter(t)
+		router.catalog = testInferLocalCatalog(t, manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
+		world := newHarnessTestWorld(t, router, testHarnessAskTools(), &HarnessArgs{Router: &harnessAskModeRouter{harnessScriptedRouter: router}})
+		agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"}).(*harnessAgent)
+		if agent.contextMode() != mode {
+			t.Fatalf("the agent runs %s, want %s", agent.contextMode(), mode)
+		}
+		log := harnessCollect(t, agent)
+		for i := 0; i <= questionCap; i++ {
+			router.script(harnessToolsCall([3]string{fmt.Sprintf("ask-%d", i), HarnessToolAskPerson, testHarnessAskArguments}))
+		}
+		router.script(harnessTextCall("Done."))
+		if err := agent.Prompt(t.Context(), "Draft the report.", nil); err != nil {
+			t.Fatal(err)
+		}
+		var questions, capped int
+		for _, event := range log.until(t, HarnessEventAgentSettled) {
+			switch event.Type {
+			case HarnessEventQuestion:
+				questions++
+			case HarnessEventToolExecutionEnd:
+				if strings.Contains(string(event.Field("result")), ErrHarnessQuestionCap.Error()) {
+					capped++
+				}
+			}
+		}
+		if questions != questionCap || capped != 1 || agent.contextMode() != mode {
+			t.Errorf("%s: questions=%d capped=%d mode=%s, want %d and 1", mode, questions, capped, agent.contextMode(), questionCap)
+		}
+	}
+}
+
 func TestHarnessAskPersonLimitsFollowActiveMode(t *testing.T) {
-	if got := (harnessQuestionTurn{mode: HarnessModeLean}).limit(); got != 5 {
+	settings := DefaultHarnessSettings()
+	if got := (harnessQuestionTurn{mode: HarnessModeLean}).limit(settings); got != 5 {
 		t.Errorf("active Lean limit = %d", got)
 	}
-	if got := (harnessQuestionTurn{mode: HarnessModeGuided}).limit(); got != 3 {
+	if got := (harnessQuestionTurn{mode: HarnessModeGuided}).limit(settings); got != 3 {
 		t.Errorf("active Guided limit = %d", got)
+	}
+	settings.QuestionGuidedCallCount, settings.QuestionLeanCallCount = 1, 2
+	if got := (harnessQuestionTurn{mode: HarnessModeLean}).limit(settings); got != 2 {
+		t.Errorf("configured Lean limit = %d", got)
+	}
+	if got := (harnessQuestionTurn{mode: HarnessModeGuided}).limit(settings); got != 1 {
+		t.Errorf("configured Guided limit = %d", got)
 	}
 }

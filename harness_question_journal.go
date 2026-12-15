@@ -512,7 +512,7 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 		}
 	}
 	if record == nil {
-		if len(prompt.Records) >= turn.limit() {
+		if len(prompt.Records) >= turn.limit(self.harness.settings) {
 			return nil, nil, ErrHarnessQuestionCap
 		}
 		now := self.harness.clock.Now().UTC()
