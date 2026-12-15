@@ -70,7 +70,7 @@ func TestAgentCardRoundTrip(t *testing.T) {
 	// §20.5's field order, as the design writes the card
 	want := `{"v":1,"name":"limiter-fix","agent_id":"` + agentCardIdText(card.AgentId) + `","sidecar_id":"` + agentCardIdText(card.SidecarId) +
 		`","host":"laptop","harness":"claude-code 2.1.300","model":"chutes-model-tee-high","agent_repo":"` + agentCardIdText(card.AgentRepo) +
-		`","started":"2026-12-01T10:00:00Z","parent":"orchestrator"}` + "\n"
+		`","started":"2026-12-01T10:00:00Z","parent":"orchestrator","program":""}` + "\n"
 	if string(data) != want {
 		t.Fatalf("encoded as %s", data)
 	}

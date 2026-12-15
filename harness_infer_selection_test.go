@@ -154,8 +154,13 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 	if callContext == nil || !callContext.GetExact() || callContext.GetRenderer() != SessionRendererHarness2 {
 		t.Fatal("the plain-text render has no exact call context")
 	}
-	if freshInputNodeId == inputNodeId || !bytes.Equal(callContext.GetInputNodeId(), freshInputNodeId.Bytes()) ||
-		!bytes.Equal(callContext.GetSystemNodeId(), systemNodeId.Bytes()) || bytes.Equal(callContext.GetRequestSha256(), initialHash[:]) {
+	// the replacement measures no mode, so the lean context took the guided prompt in a system message after the input
+	patchNodeId, _, ok := sessions.Node(runId, agent.systemNodeId)
+	if !ok || patchNodeId == systemNodeId || agent.contextMode() != HarnessModeGuided {
+		t.Fatal("the fresh render did not take the replacement's mode")
+	}
+	if freshInputNodeId == inputNodeId || !bytes.Equal(callContext.GetInputNodeId(), patchNodeId.Bytes()) ||
+		!bytes.Equal(callContext.GetSystemNodeId(), patchNodeId.Bytes()) || bytes.Equal(callContext.GetRequestSha256(), initialHash[:]) {
 		t.Fatalf("the fresh render reused the stale context: %+v", callContext)
 	}
 	var params InferRequest

@@ -49,6 +49,10 @@ type harnessOpenRun struct {
 	MaxTurnCount int            `json:"max_turn_count,omitempty"`
 	Parent       *Id            `json:"parent,omitempty"`
 	Depth        int            `json:"depth,omitempty"`
+	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
+	// version a reopened run's next prompt writes where none stands yet (program_session.go).
+	Program       *Id  `json:"program,omitempty"`
+	PromptProgram bool `json:"prompt_program,omitempty"`
 
 	// Slots spent before their reminder messages reach the vault.
 	WorkPlanReminderCount int `json:"work_plan_reminder_count,omitempty"`
@@ -65,6 +69,13 @@ type HarnessOpenRuns interface {
 type harnessWorkPlanReminderStore interface {
 	// On failure, returns the count known or presumed durable. Zero when the read could not establish a count.
 	spendWorkPlanReminder(runId Id, count int) (int, error)
+}
+
+// The production registry clears a run's PromptProgram once the program's first version is recorded, so a reopen
+// writes it no more (program_session.go).
+type harnessPromptProgramStore interface {
+	// The rest of the run's record stays as it stands.
+	promptProgramRecorded(runId Id) error
 }
 
 // A run's journaled nodes read back: CTXH's SessionReader on a Sidecar, or a test's. Each node's entry, trust and
@@ -167,6 +178,30 @@ func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (in
 	return count, err
 }
 
+// Clears run's PromptProgram, read and written under the registry's lock so a reminder spent meanwhile stays spent. A
+// record without the mark is left unwritten; one that is gone, its run closed, is an error the caller only logs.
+func (self *harnessStoreOpenRuns) promptProgramRecorded(runId Id) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if err != nil {
+		return err
+	}
+	if run.RunId != runId {
+		return fmt.Errorf("%w: the prompt program's run changed", ErrHarnessRunInvalid)
+	}
+	if !run.PromptProgram {
+		return nil
+	}
+	run.PromptProgram = false
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
 // Reads and authenticates the complete sealed record before decoding it.
 func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {
 	reader, err := store.Open(name)
@@ -225,13 +260,25 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	}
 	run := &harnessOpenRun{AgentId: agent.id, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
-		Depth: agent.depth}
+		Depth: agent.depth, Program: harnessProgramCopy(agent.spec.Program), PromptProgram: agent.promptProgram != nil}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
 	}
 	if err := self.openRuns.Put(run); err != nil {
 		self.log.Warningf("[harness]an open run was not registered: %v", err)
+	}
+}
+
+// Marks agent's run as one whose prompt program is recorded, where the registry keeps the mark; one that does not write
+// is logged, and a later reopen's next prompt finds the version standing.
+func (self *Harness) openRunPromptRecorded(agent *harnessAgent) {
+	store, ok := self.openRuns.(harnessPromptProgramStore)
+	if !ok {
+		return
+	}
+	if err := store.promptProgramRecorded(agent.run.Id()); err != nil {
+		self.log.Warningf("[harness]an open run's recorded program was not marked: %v", err)
 	}
 }
 
@@ -350,6 +397,12 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		key, _ = node.Entry.ParentId()
 	}
 	slices.Reverse(path)
+	path = harnessCompleteModePath(path)
+	if 0 < len(path) {
+		leafKey = path[len(path)-1].Entry.Id()
+	} else {
+		leafKey = ""
+	}
 	systemKey := ""
 	firstSaltKey := ""
 	var recordedSkill string
@@ -378,13 +431,22 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessSkillUnavailable, err)
 	}
-	resolution, err := self.modelEntry(ctx, open.Model)
+	// the run's own record names its model and mode, never the current policy; its next call records any change the
+	// current policy makes (harness_mode_dispatch.go)
+	model := harnessRecordedModel(path, open.Model)
+	resolution, err := self.modelEntry(ctx, model)
 	if err != nil {
 		return nil, err
 	}
-	toolSet, err := newHarnessToolSet(self.settings, self.tools, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
+	mode := harnessRecordedMode(path)
+	toolSet, err := newHarnessModeToolSet(self.settings, self.tools, mode, profile, toolCeiling, skillText, harnessToolBudget(self.settings, resolution.Entry))
 	if err != nil {
 		return nil, err
+	}
+	modePatchAt, modeSections := harnessModePatches(path, keyNodes)
+	if 0 <= modePatchAt {
+		// a run that changed mode keeps declaring every tool it declared
+		toolSet = toolSet.union(harnessDeclaredToolSet(self.tools, profile, path))
 	}
 	run, err := NewHarnessRun(ctx, &HarnessRunArgs{RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit})
@@ -413,7 +475,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, err
 	}
 	spec := &HarnessAgentSpec{Name: open.Name, Model: resolution.Name, Profile: profile, Tools: toolCeiling, Parent: open.Parent,
-		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount}
+		Budget: open.Budget, MaxTurnCount: open.MaxTurnCount, Program: harnessProgramCopy(open.Program)}
 	maxTurns := spec.MaxTurnCount
 	if maxTurns == 0 {
 		maxTurns = self.settings.MaxTurnCount
@@ -434,20 +496,30 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		lifeCtx:      lifeCtx,
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
+		mode:         mode,
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
 		meter:        harnessRestoreMeter(nodes),
+
+		modePatchSections: modeSections,
+	}
+	if trustedSalt {
+		agent.saltLine, _ = InferCacheSaltCut(recordedSkill)
 	}
 	close(agent.idle)
+	if open.Program != nil && open.PromptProgram && self.programs != nil {
+		// unnamed until its next prompt, which writes the version where none stands yet
+		agent.promptProgram = &harnessPromptProgram{}
+	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
 	}
 	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
 	systemSeen := false
 	saltSeen := false
-	for _, node := range path {
+	for i, node := range path {
 		if sessionHarnessIsSystem(node.Entry) {
 			systemSeen = true
 			saltSeen = saltSeen || (trustedSalt && node.Entry.Id() == firstSaltKey)
@@ -459,6 +531,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			}
 			agent.contextNodes = append(agent.contextNodes, &harnessContextNode{
 				entry: node.Entry, tokens: agent.entryTokens(node.Entry), needsCacheSaltPatch: !saltSeen,
+				needsModePatch: i < modePatchAt,
 			})
 		}
 	}
@@ -500,6 +573,7 @@ func (self *harnessAgent) journalReopenedSalt(ctx context.Context, recordedSkill
 		return err
 	}
 	self.reopenedSaltedSkill = inferCacheSaltText(line, recordedSkill)
+	self.saltLine = line
 	entry := self.newCacheSaltPatch(self.leafNodeId)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		return err
@@ -514,4 +588,96 @@ func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
 	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: self.reopenedSaltedSkill}}
 	message := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli())
 	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
+}
+
+// Keeps only the path before a mode change whose last system entry did not reach the journal.
+func harnessCompleteModePath(path []*HarnessJournalNode) []*HarnessJournalNode {
+	for i, node := range path {
+		tailId, transition := harnessModeTransitionTail(node.Entry)
+		if !transition {
+			continue
+		}
+		if tailId == "" || i+1 >= len(path) || path[i+1].Entry.Type() != HarnessPiEntryModelChange {
+			return path[:i]
+		}
+		complete := false
+		for _, patch := range path[i+2:] {
+			if !sessionHarnessIsSystem(patch.Entry) {
+				break
+			}
+			if patch.Entry.Id() == tailId {
+				complete = true
+				break
+			}
+		}
+		if !complete {
+			return path[:i]
+		}
+	}
+	return path
+}
+
+// Where on path the run's newest mode change gave its system message, -1 for none, and the sections its mode changes
+// gave, merged: a system message whose parent is a model_change is a mode change's (harness_mode_dispatch.go).
+func harnessModePatches(path []*HarnessJournalNode, keyNodes map[string]*HarnessJournalNode) (int, []*HarnessPiSection) {
+	at := -1
+	var sections []*HarnessPiSection
+	for i, node := range path {
+		if i == 0 || !sessionHarnessIsSystem(node.Entry) {
+			continue
+		}
+		parentKey, _ := node.Entry.ParentId()
+		parent := keyNodes[parentKey]
+		if parent == nil || parent.Entry.Type() != HarnessPiEntryModelChange {
+			continue
+		}
+		patch, ok := harnessPiSystemSections(node.Entry.Message())
+		if !ok {
+			continue
+		}
+		at = i
+		sections = harnessMergeSections(sections, patch)
+	}
+	return at, sections
+}
+
+// A system message's sections in the order it wrote them, so a patch rebuilt from the record lays them out as the
+// run did; false where it holds none or one is not text.
+func harnessPiSystemSections(message *HarnessPiMessage) ([]*HarnessPiSection, bool) {
+	written := harnessPiObject{}
+	if message == nil || !message.object.decode("sections", &written) {
+		return nil, false
+	}
+	sections := make([]*HarnessPiSection, 0, len(written))
+	for _, field := range written {
+		text := ""
+		if json.Unmarshal(field.value, &text) != nil {
+			return nil, false
+		}
+		sections = append(sections, &HarnessPiSection{Name: field.name, Text: text})
+	}
+	return sections, true
+}
+
+// The tools path's system messages declare that profile serves, in the order they were declared.
+func harnessDeclaredToolSet(registry *HarnessToolRegistry, profile HarnessProfile, path []*HarnessJournalNode) *harnessToolSet {
+	set := &harnessToolSet{}
+	for _, node := range path {
+		if !sessionHarnessIsSystem(node.Entry) {
+			continue
+		}
+		declared := []*HarnessPiTool{}
+		if !node.Entry.Message().object.decode("toolsAdded", &declared) {
+			continue
+		}
+		for _, tool := range declared {
+			if tool == nil {
+				continue
+			}
+			if registered, spec, ok := registry.Tool(tool.Name, profile); ok {
+				set.add(tool.Name, registered, spec)
+			}
+		}
+	}
+	return set
 }

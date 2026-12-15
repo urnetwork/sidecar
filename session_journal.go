@@ -9,7 +9,8 @@
 //	           continuation's root), its type, its item after §24.9's exceptions (session_exceptions.go), RFC 8785,
 //	           its parts (session_parts.go), item_sha256 and chain_sha256 (session_format.go), the run's marks at
 //	           capture, and the header's tainted bit the run's taint at capture; source observed, or hook for an item
-//	           the gateway takes from a harness's request, which is that harness's word
+//	           the gateway takes from a harness's request, which is that harness's word; on the run's first node
+//	           alone, a native root or a continuation's, the run's program (DESIGN-COMPUTE §29.5), never on a hook item
 //	dedup      the tree is the deduplication: a message is written once, and later calls name it by their input node
 //	           and its path; an item the run already holds is a same_as node, a header and no bytes; a part the run
 //	           already holds names its blobs again; bytes never cross runs, only a parent link does (Q-CTXH-5)
@@ -402,7 +403,14 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	if _, held := state.keyNodes[node.Key]; held {
 		return nil, fmt.Errorf("%w: key %q journaled already", ErrSessionNodeRefused, node.Key)
 	}
+	if node.ProgramId != nil && (len(state.keyNodes) != 0 || len(state.preparedKeys) != 0) {
+		// the program rides the run's first node alone (§24.4, §29.5)
+		return nil, fmt.Errorf("%w: a program on a node after the run's root", ErrSessionNodeRefused)
+	}
 	body := &protocol.SessionEntryBody{Type: uint32(node.Type), Marks: run.Marks & recordSessionMarkBits}
+	if node.ProgramId != nil {
+		body.ProgramId = node.ProgramId.Bytes()
+	}
 	var parentChain []byte
 	switch {
 	case node.ParentKey != "":

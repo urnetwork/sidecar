@@ -373,6 +373,8 @@ type InferModelsSettings struct {
 	// mcp_mail as the daemon acts on it: false where the person turned it off and where the key does not read
 	// (QD-1658).
 	McpMail bool `json:"mcp_mail"`
+	// The explicit model egress choices, keyed by provider or default (§30.8).
+	Egress map[string]ModelEgress `json:"egress,omitempty"`
 	// Each harness's tiers, harness to tier to canonical name.
 	Harness map[string]map[string]string `json:"harness,omitempty"`
 	// Each agent label's default model.
@@ -391,6 +393,7 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		TeeOnly:    key.TeeOnly,
 		SignInMail: string(key.SignInMailMode()),
 		McpMail:    key.McpMailOn() && (read == nil || !read.Unreadable),
+		Egress:     key.Egress,
 		Harness:    key.Harness,
 	}
 	if 0 < len(key.Agents) {
@@ -407,6 +410,18 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 	return settings
 }
 
+// One explicit choice of egress for a remote provider or for the default.
+type InferModelEgressChange struct {
+	Provider string      `json:"provider"`
+	Choice   ModelEgress `json:"choice"`
+}
+
+// Checks the same provider and choice syntax as the stored models key. The key's writer holds the change to its
+// settings' bounds too (checkHarnessModelsKey), which a caller with no settings, ur's own check before it asks, cannot.
+func (self *InferModelEgressChange) Check() error {
+	return checkModelEgressSyntax(self.Provider, self.Choice)
+}
+
 // A change to the person's models key (§16.4), ur models set's and an app's Models().SetSettings: each set field
 // changes, each nil or empty one stays.
 type InferModelsChange struct {
@@ -419,6 +434,8 @@ type InferModelsChange struct {
 	McpMail *bool `json:"mcp_mail,omitempty"`
 	// The globs allowed; [] allows none.
 	Allow *[]string `json:"allow,omitempty"`
+	// A choice for one provider or the default, merged with other choices.
+	Egress *InferModelEgressChange `json:"egress,omitempty"`
 	// A harness's tier's model: all three, or none.
 	Harness string `json:"harness,omitempty"`
 	Tier    string `json:"tier,omitempty"`
@@ -428,11 +445,20 @@ type InferModelsChange struct {
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
 	return self.Default == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
-		self.Harness == "" && self.Tier == "" && self.Model == ""
+		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
-// Applies the change to key, refusing a harness's tier named by halves; CACL's writer checks the key whole after.
+// Applies the change to key; CACL's writer checks the key whole after.
 func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
+	if egress := self.Egress; egress != nil {
+		if err := egress.Check(); err != nil {
+			return err
+		}
+		if key.Egress == nil {
+			key.Egress = map[string]ModelEgress{}
+		}
+		key.Egress[egress.Provider] = egress.Choice
+	}
 	if self.Default != nil {
 		key.Default = *self.Default
 	}

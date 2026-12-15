@@ -93,6 +93,13 @@ type AttestSettings struct {
 	// one forever. Non-positive fetches no policy.
 	FetchMaxPolicySteps int
 
+	// The longest host name a provider's signed TEE transport may name for an endpoint, in bytes: 253, DNS's
+	// limit, a name of at most 255 wire octets written without its root's dot. Longer is refused, never cut, and the
+	// identifier bound PolicyMaxIdByteCount applies as well.
+	PolicyMaxHostByteCount int
+	// The longest label of such a host name, in bytes: 63, DNS's limit. A longer label is refused.
+	PolicyMaxHostLabelByteCount int
+
 	// §5.7's evidence tunnel (ATTEST-M14-03, attest_tunnel.go). The largest WebSocket message either end of a tunnel
 	// sends, in bytes: 64 KiB, a reading, a TLS record of 16 KiB with room four times over. It is a limit of the
 	// tunnel's wire, which the broker reads at this same default (computeservice's ComputeTunnelSettings carries these
@@ -245,6 +252,9 @@ func DefaultAttestSettings() *AttestSettings {
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
 		FetchMaxPolicySteps:      16,
+
+		PolicyMaxHostByteCount:      253,
+		PolicyMaxHostLabelByteCount: 63,
 
 		TunnelMessageMaxByteCount: 64 * 1024,
 		TunnelOpenTimeout:         30 * time.Second,

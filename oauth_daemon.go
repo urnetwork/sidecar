@@ -24,6 +24,33 @@ type ConnectionStatus struct {
 // Shows the consenting member's connection metadata in the store's order. The enrolled owner and its consent
 // must still agree when the result is ready.
 func (self *Sidecar) ConnectionStatuses(ctx context.Context) ([]ConnectionStatus, error) {
+	return readConnectionRecords(self, ctx, connectionStatusOf)
+}
+
+// A connection's metadata under definition, its features' grants evaluated for platform.
+func connectionStatusOf(entry *ConnectionEntry, definition *ServiceDefinition, platform DeviceSealPlatform) ConnectionStatus {
+	connection := entry.Connection
+	status := ConnectionStatus{
+		Label:    connection.Label,
+		Service:  connection.Service.Id,
+		Account:  connection.Account.Name,
+		State:    connection.State,
+		Features: make([]ConnectionFeature, 0, len(connection.Features)),
+		Scopes:   append([]string{}, connection.Scopes...),
+	}
+	for _, feature := range connection.Features {
+		status.Features = append(status.Features, ConnectionFeature{
+			Name: feature.Name,
+			On:   connection.FeatureOnFor(definition, feature.Name, platform),
+		})
+	}
+	return status
+}
+
+// Reads the consenting member's connections in the store's order, removed ones left out, each projected under the
+// definition it reads under now, between two samples of the read's scope: the enrolled owner, its admission and the
+// member's consent. A scope that moved refuses the whole read, a storage refusal among it.
+func readConnectionRecords[T any](self *Sidecar, ctx context.Context, project func(entry *ConnectionEntry, definition *ServiceDefinition, platform DeviceSealPlatform) T) ([]T, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -40,12 +67,12 @@ func (self *Sidecar) ConnectionStatuses(ctx context.Context) ([]ConnectionStatus
 		return nil, err
 	}
 
-	statuses, readErr := func() ([]ConnectionStatus, error) {
+	rows, readErr := func() ([]T, error) {
 		entries, err := store.list(ctx, scope.memberId)
 		if err != nil {
 			return nil, err
 		}
-		statuses := make([]ConnectionStatus, 0, len(entries))
+		rows := make([]T, 0, len(entries))
 		for _, entry := range entries {
 			connection := entry.Connection
 			if connection.State == ConnectionStateRemoved {
@@ -68,23 +95,9 @@ func (self *Sidecar) ConnectionStatuses(ctx context.Context) ([]ConnectionStatus
 					return nil, fmt.Errorf("%w: %w", ErrConnectionService, err)
 				}
 			}
-			status := ConnectionStatus{
-				Label:    connection.Label,
-				Service:  connection.Service.Id,
-				Account:  connection.Account.Name,
-				State:    connection.State,
-				Features: make([]ConnectionFeature, 0, len(connection.Features)),
-				Scopes:   append([]string{}, connection.Scopes...),
-			}
-			for _, feature := range connection.Features {
-				status.Features = append(status.Features, ConnectionFeature{
-					Name: feature.Name,
-					On:   connection.FeatureOnFor(definition, feature.Name, scope.platform),
-				})
-			}
-			statuses = append(statuses, status)
+			rows = append(rows, project(entry, definition, scope.platform))
 		}
-		return statuses, nil
+		return rows, nil
 	}()
 	current, err := self.connectionStatusScope(store)
 	if err != nil || !scope.matches(current) {
@@ -93,12 +106,149 @@ func (self *Sidecar) ConnectionStatuses(ctx context.Context) ([]ConnectionStatus
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return statuses, readErr
+	return rows, readErr
+}
+
+// A connection as ur connections and the daemon show it (DESIGN-COMPUTE §15.1's rows, §25.6): ConnectionStatus's
+// metadata with the repo id that names the connection for an act, why it was rejected or suspended, its route, whether
+// service_call may use it, and when it was connected and its refresh token last written. Never a token, an exit, a
+// subject, an issuer or a client.
+type ConnectionView struct {
+	RepoId Id `json:"repo_id"`
+	ConnectionStatus
+	Reason  ConnectionReason `json:"reason,omitempty"`
+	Egress  AclComputeEgress `json:"egress"`
+	Generic bool             `json:"generic"`
+	// Unix milliseconds by the connecting device's clock.
+	ConnectedAtMs int64 `json:"connected_at_ms,omitempty"`
+	// The last refresh storage holds (a reading of §15.1's "last refresh": access tokens are never written, Q-CONN-4, so
+	// what a device records of a refresh is the refresh token its answer wrote back, §25.6's Write-back): when the newest
+	// generation of any of the connection's token entries was written, Unix milliseconds by its writer's clock; 0 where
+	// the record holds no token, as a Google connection only an Android phone made.
+	RefreshedAtMs int64 `json:"refreshed_at_ms,omitempty"`
+}
+
+// A connection's view under definition, its features' grants evaluated for platform.
+func connectionViewOf(entry *ConnectionEntry, definition *ServiceDefinition, platform DeviceSealPlatform) *ConnectionView {
+	connection := entry.Connection
+	view := &ConnectionView{
+		RepoId:           entry.RepoId,
+		ConnectionStatus: connectionStatusOf(entry, definition, platform),
+		Reason:           connection.Reason,
+		Egress:           connection.Egress,
+		Generic:          connection.Generic,
+	}
+	if view.Egress == "" {
+		// a record that names no route takes auto (ServiceRoute)
+		view.Egress = AclComputeEgressAuto
+	}
+	if connection.Saved != nil {
+		view.ConnectedAtMs = connection.Saved.ConnectedAtMs
+	}
+	for _, token := range connection.Tokens {
+		view.RefreshedAtMs = max(view.RefreshedAtMs, token.IssuedMs)
+	}
+	return view
+}
+
+// The consenting member's connections as ur connections shows them, read as ConnectionStatuses reads (see
+// readConnectionRecords).
+func (self *Sidecar) ConnectionViews(ctx context.Context) ([]*ConnectionView, error) {
+	return readConnectionRecords(self, ctx, connectionViewOf)
+}
+
+// The consenting member's connection labeled label: ErrConnectionNotFound where none of theirs is. A label names one
+// connection of a member (ConnectionStore.Save); where two stand, as two devices saving at once can leave them, the
+// store's order names the newest.
+func (self *Sidecar) ConnectionViewByLabel(ctx context.Context, label string) (*ConnectionView, error) {
+	views, err := self.ConnectionViews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, view := range views {
+		if view.Label == label {
+			return view, nil
+		}
+	}
+	return nil, ErrConnectionNotFound
+}
+
+// A service choice with its verified, localized connection disclosure and their common compute policy version.
+type ConnectionServiceWithDisclosure struct {
+	*ServiceListedService
+	PolicyVersion uint64                      `json:"policy_version"`
+	Disclosure    ConnectionServiceDisclosure `json:"disclosure"`
+}
+
+// The plain text of a connection disclosure and the version, revision and actual locale it came from.
+type ConnectionServiceDisclosure struct {
+	Id       string   `json:"id"`
+	Version  uint32   `json:"version"`
+	Revision uint32   `json:"revision"`
+	Locale   string   `json:"locale"`
+	Summary  string   `json:"summary"`
+	Exposed  []string `json:"exposed"`
+	Private  []string `json:"private"`
 }
 
 // Shows service choices for the consenting member's platform under the two locally verified policies.
-// Browsing needs neither a connection record nor a running transport.
 func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedService, error) {
+	return readConnectionServices(self, ctx, func(services []*ServiceListedService, _ *ComputePolicy) ([]*ServiceListedService, error) {
+		return services, nil
+	})
+}
+
+// Shows permitted service choices with their disclosure text from the same verified compute policy.
+func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, locale string) ([]*ConnectionServiceWithDisclosure, error) {
+	return readConnectionServices(self, ctx, func(services []*ServiceListedService, policy *ComputePolicy) ([]*ConnectionServiceWithDisclosure, error) {
+		if policy == nil {
+			return nil, ErrComputeDisclosurePolicyUnavailable
+		}
+		rows := make([]*ConnectionServiceWithDisclosure, 0, len(services))
+		if len(services) == 0 {
+			return rows, nil
+		}
+		registry, err := self.ComputeDisclosureRegistry()
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := registry.current()
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.policy != policy {
+			return nil, ErrConnectionRefused
+		}
+		for _, service := range services {
+			disclosure, err := snapshot.disclosure(serviceDisclosurePrefix + service.Id)
+			if err != nil {
+				return nil, err
+			}
+			if disclosure.PolicyVersion != policy.Version {
+				return nil, ErrConnectionRefused
+			}
+			view := NewComputeDisclosureView(disclosure, locale)
+			rows = append(rows, &ConnectionServiceWithDisclosure{
+				ServiceListedService: service,
+				PolicyVersion:        policy.Version,
+				Disclosure: ConnectionServiceDisclosure{
+					Id:       view.Id,
+					Version:  view.Version,
+					Revision: view.Revision,
+					Locale:   view.Locale,
+					Summary:  view.Summary,
+					Exposed:  view.Exposed,
+					Private:  view.Private,
+				},
+			})
+		}
+		return rows, nil
+	})
+}
+
+// Reads and projects one catalogue between two checks of the consenting owner, ACL and release policy.
+// Browsing needs neither a connection record nor a running transport.
+func readConnectionServices[T any](self *Sidecar, ctx context.Context, project func([]*ServiceListedService, *ComputePolicy) ([]T, error)) ([]T, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -120,11 +270,15 @@ func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedSe
 
 	policyStore, readErr := self.ComputePolicyStore()
 	var policy *ComputePolicy
-	var services []*ServiceListedService
+	var rows []T
 	if readErr == nil {
 		policy = policyStore.Newest()
 		view := NewComputePolicyView(installed.local.Compute, scope.configState.AuthFeatureOn(AuthFeatureComputePolicy))
+		var services []*ServiceListedService
 		services, readErr = connectionListedServices(view, scope.platform, policy, store.settings)
+		if readErr == nil {
+			rows, readErr = project(services, policy)
+		}
 	}
 
 	current, err := self.connectionStatusScope(store)
@@ -141,7 +295,7 @@ func (self *Sidecar) ConnectionServices(ctx context.Context) ([]*ServiceListedSe
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return services, readErr
+	return rows, readErr
 }
 
 // Projects the signed catalogue in its original order, without exposing the definition's operational fields.
@@ -484,4 +638,272 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 			followerChanged:  followerChanged,
 		}, nil
 	}
+}
+
+// Sets the route of the consenting member's connection labeled label (DESIGN-COMPUTE §15.1's ur connect <label>
+// --egress, §25.8; Q-CONN-16 as QD-1270 answers it): auto or direct, the person's confirmed act on their
+// approval-capable device. Refused where the network's policy sets every connection's route, since the choice would not
+// take (ServiceEgressModeOf). The connection's kept exit stays, so a route back to auto leaves by it again; the token
+// and the client secret are untouched (ConnectionStore.Update). The view as it stands after.
+func (self *Sidecar) SetConnectionEgress(ctx context.Context, origin SidecarActOrigin, label string, egress AclComputeEgress) (*ConnectionView, error) {
+	connector, err := self.Connector()
+	if err != nil {
+		return nil, err
+	}
+	return connectionSetEgress(ctx, connector, origin, label, egress)
+}
+
+// SetConnectionEgress over connector's store and policy.
+func connectionSetEgress(ctx context.Context, connector *Connector, origin SidecarActOrigin, label string, egress AclComputeEgress) (*ConnectionView, error) {
+	if origin != SidecarActConfirmed {
+		// before anything is read (§25.5's Who)
+		return nil, ErrConnectRefused
+	}
+	if egress != AclComputeEgressAuto && egress != AclComputeEgressDirect {
+		return nil, fmt.Errorf("%w: an egress other than auto or direct", ErrConnectionInvalid)
+	}
+	capable, err := connector.approvalCapable()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConnectRefused, err)
+	}
+	if !capable {
+		return nil, ErrConnectRefused
+	}
+	connect, err := connector.connectPolicy()
+	if err != nil {
+		return nil, err
+	}
+	if connect.Egress != AclComputeEgressAuto && connect.Egress != "" {
+		return nil, serviceRefusal(ServiceCodeRefused, nil, "the network's policy sets every connection's route")
+	}
+	store, err := connector.store()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	found := serviceConnectionByLabel(entries, label)
+	if found == nil {
+		return nil, ErrConnectionNotFound
+	}
+	entry, err := store.Update(ctx, found.RepoId, func(connection *Connection) (*Connection, error) {
+		current := connection.Egress
+		if current == "" {
+			current = AclComputeEgressAuto
+		}
+		if current == egress {
+			return nil, nil
+		}
+		connection.Egress = egress
+		return connection, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	me, _, err := store.member(false)
+	if err != nil {
+		return nil, err
+	}
+	definition, err := store.Definition(entry.Connection)
+	if err != nil && !errors.Is(err, ErrConnectionService) {
+		return nil, err
+	}
+	return connectionViewOf(entry, definition, me.Platform), nil
+}
+
+// The daemon's connection methods (oauth_daemon_methods.go) as ur connect, ur connections, ur disconnect and a
+// remote-mode app call them: their names, params, notifications and refusal replies, on every compute leg, so the sdk
+// names them where the daemon is not built.
+
+// The methods.
+const (
+	DaemonMethodConnectionsLs             = "connections.ls"
+	DaemonMethodConnectionsServices       = "connections.services"
+	DaemonMethodConnectionsShow           = "connections.show"
+	DaemonMethodConnectionsDisconnectPlan = "connections.disconnect.plan"
+	DaemonMethodConnectionsDisconnect     = "connections.disconnect"
+	DaemonMethodConnectionsConnectCheck   = "connections.connect.check"
+	DaemonMethodConnectionsConnect        = "connections.connect"
+	DaemonMethodConnectionsEgress         = "connections.egress"
+	DaemonNotifyConnectionsConnectBrowser = "connections.connect.browser"
+)
+
+// The refusal codes a connection method answers beside §25.11's (ServiceErrorCode): identifiers.
+const (
+	DaemonConnectionCodeNotEnrolled  = "not_enrolled"
+	DaemonConnectionCodeRefused      = "refused"
+	DaemonConnectionCodeNotFound     = "not_found"
+	DaemonConnectionCodeUnconfirmed  = "unconfirmed"
+	DaemonConnectionCodeChanged      = "changed"
+	DaemonConnectionCodeNotRevoked   = "not_revoked"
+	DaemonConnectionCodeMaxCount     = "max_count"
+	DaemonConnectionCodeLabelTaken   = "label_taken"
+	DaemonConnectionCodeNoService    = "no_service"
+	DaemonConnectionCodeInvalid      = "invalid"
+	DaemonConnectionCodeUnavailable  = "unavailable"
+	DaemonConnectionCodePolicyUnread = "policy_unread"
+	DaemonConnectionCodeDeclined     = "declined"
+	DaemonConnectionCodeExpired      = "expired"
+	DaemonConnectionCodeRedirect     = "redirect_refused"
+)
+
+// connections.ls's params.
+type DaemonConnectionsParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+// connections.show's and connections.disconnect.plan's params.
+type DaemonConnectionLabelParams struct {
+	Network string `json:"network,omitempty"`
+	Label   string `json:"label"`
+}
+
+// connections.disconnect's params: the connection the plan the person confirmed named, the calendar links it listed,
+// and whether the person goes on though a token could not be ended at its provider.
+type DaemonConnectionDisconnectParams struct {
+	Network     string `json:"network,omitempty"`
+	RepoId      Id     `json:"repo_id"`
+	LinkRepoIds []Id   `json:"link_repo_ids"`
+	Anyway      bool   `json:"anyway,omitempty"`
+}
+
+// connections.connect.check's and connections.connect's params (DESIGN-COMPUTE §15.1's ur connect rows): a new
+// connection of a policy's service, or of a person's own definition by its issuer (desktops), or a sign-in again for a
+// connection by its label: a feature added, or the connection made usable on this device.
+type DaemonConnectionConnectParams struct {
+	Network string         `json:"network,omitempty"`
+	Purpose ConnectPurpose `json:"purpose"`
+	// A new connection of a policy's service.
+	Service string `json:"service,omitempty"`
+	// A new connection: the features the person chose, none for all of the service's. Adding a feature: the one added.
+	Features []string `json:"features,omitempty"`
+	// A new connection's label, empty for the service's id; a sign-in again's connection.
+	Label  string           `json:"label,omitempty"`
+	Egress AclComputeEgress `json:"egress,omitempty"`
+	// A person's own definition: the issuer, the client they registered, its API hosts and scopes.
+	Issuer   string   `json:"issuer,omitempty"`
+	ClientId string   `json:"client_id,omitempty"`
+	ApiHosts []string `json:"api_hosts,omitempty"`
+	Scopes   []string `json:"scopes,omitempty"`
+	// A person's own client's secret where their provider issued one, read on /dev/tty or the app's secure field.
+	ClientSecret string `json:"client_secret,omitempty"`
+}
+
+// What connections.connect.check found of a person's own definition, shown before the flow (§15.1's --issuer row):
+// the issuer, every host the connection's tools and sign-in reach, and the scopes it asks.
+type DaemonConnectionConnectCheck struct {
+	Issuer   string   `json:"issuer"`
+	Name     string   `json:"name"`
+	Hosts    []string `json:"hosts"`
+	ApiHosts []string `json:"api_hosts"`
+	Scopes   []string `json:"scopes"`
+	// Whether the issuer ends a token on request (RFC 7009); without it, disconnecting leaves the token to lapse.
+	Revocation bool `json:"revocation"`
+}
+
+// connections.connect.browser's params: the sign-in's page, which ur opens in the system browser, outside the egress
+// (Q-CONN-10), and where its answer comes back.
+type DaemonConnectionBrowser struct {
+	Url         string `json:"url"`
+	RedirectUri string `json:"redirect_uri"`
+	// Unix milliseconds by the daemon's clock, past which the sign-in has ended.
+	ExpiresAtMs int64 `json:"expires_at_ms"`
+}
+
+// What a completed sign-in made: the connection as it stands, and the features the person chose that stay off for want
+// of a scope the provider did not grant.
+type DaemonConnectionConnected struct {
+	Connection  *ConnectionView `json:"connection"`
+	FeaturesOff []string        `json:"features_off"`
+}
+
+// connections.egress's params: a connection's route, auto or direct (Q-CONN-16).
+type DaemonConnectionEgressParams struct {
+	Network string           `json:"network,omitempty"`
+	Label   string           `json:"label"`
+	Egress  AclComputeEgress `json:"egress"`
+}
+
+// A refusal's reply.
+type DaemonConnectionRefusalReply struct {
+	Refusal *DaemonConnectionRefusal `json:"refusal"`
+	// What a disconnect that could not end every token came to: each token's outcome; the record stays removed and
+	// nothing was deleted.
+	Disconnected *ConnectionDisconnected `json:"disconnected,omitempty"`
+}
+
+// A refusal's code (ConnectionRefusalCode), with a disclosure's id, version and summary line where the code is
+// disclosure_required, and the refusal's message where it is a connected service's, which names no token, path, query
+// or body (ServiceError's Message).
+type DaemonConnectionRefusal struct {
+	Code       string `json:"code"`
+	Disclosure string `json:"disclosure,omitempty"`
+	Version    uint32 `json:"version,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	Message    string `json:"message,omitempty"`
+}
+
+// The code a connection method answers err by, empty for an error that is no refusal: the daemon's and the sdk's
+// local backend alike.
+func ConnectionRefusalCode(err error) string {
+	var required *DisclosureRequiredError
+	if errors.As(err, &required) {
+		return ComputeDisclosureCodeRequired
+	}
+	if code := ServiceErrorCodeOf(err); code != "" {
+		return string(code)
+	}
+	switch {
+	case errors.Is(err, ErrSidecarNoIdentity):
+		return DaemonConnectionCodeNotEnrolled
+	case errors.Is(err, ErrConnectionNotFound):
+		return DaemonConnectionCodeNotFound
+	case errors.Is(err, ErrConnectionUnconfirmed):
+		return DaemonConnectionCodeUnconfirmed
+	case errors.Is(err, ErrConnectionDisconnectChanged):
+		return DaemonConnectionCodeChanged
+	case errors.Is(err, ErrConnectionNotRevoked):
+		return DaemonConnectionCodeNotRevoked
+	case errors.Is(err, ErrConnectionMaxCount):
+		return DaemonConnectionCodeMaxCount
+	case errors.Is(err, ErrConnectionLabelTaken):
+		return DaemonConnectionCodeLabelTaken
+	case errors.Is(err, ErrConnectionService):
+		return DaemonConnectionCodeNoService
+	case errors.Is(err, ErrConnectDeclined):
+		return DaemonConnectionCodeDeclined
+	case errors.Is(err, ErrConnectFlowExpired), errors.Is(err, ErrConnectFlowSpent):
+		return DaemonConnectionCodeExpired
+	case errors.Is(err, ErrConnectRedirect):
+		return DaemonConnectionCodeRedirect
+	case errors.Is(err, ErrConnectionRefused), errors.Is(err, ErrConnectRefused):
+		return DaemonConnectionCodeRefused
+	case errors.Is(err, ErrConnectionInvalid):
+		return DaemonConnectionCodeInvalid
+	case errors.Is(err, ErrComputePolicyUnread), errors.Is(err, ErrComputeDisclosurePolicyUnavailable):
+		return DaemonConnectionCodePolicyUnread
+	case errors.Is(err, ErrComputeComponentUnavailable):
+		return DaemonConnectionCodeUnavailable
+	}
+	return ""
+}
+
+// err as a refusal's reply, nil for an error that is no refusal.
+func NewDaemonConnectionRefusalReply(err error) *DaemonConnectionRefusalReply {
+	code := ConnectionRefusalCode(err)
+	if code == "" {
+		return nil
+	}
+	refusal := &DaemonConnectionRefusal{Code: code}
+	var required *DisclosureRequiredError
+	if errors.As(err, &required) {
+		refusal.Disclosure, refusal.Version, refusal.Summary = required.Id, required.Version, required.Summary
+	}
+	var serviceError *ServiceError
+	if errors.As(err, &serviceError) {
+		refusal.Message = serviceError.Message
+	}
+	return &DaemonConnectionRefusalReply{Refusal: refusal}
 }
