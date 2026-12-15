@@ -30,6 +30,23 @@ func testDaemonTeamReadCall(t *testing.T, core *Sidecar, params map[string]any) 
 	}
 }
 
+// The member scope fixture with its core's lifecycle at state, at the enrolled generation: the fixture sets no
+// lifecycle, and the method answers only an Online or Offline core.
+func newTestDaemonTeamReadScope(t *testing.T, state SidecarState) (*Sidecar, *testConfigNet, *MemberTeamScope) {
+	t.Helper()
+	core, _, net, scope := newTestMemberTeamScope(t)
+	testDaemonTeamReadLifecycle(core, state)
+	return core, net, scope
+}
+
+// Moves core's lifecycle to state at its enrolled generation.
+func testDaemonTeamReadLifecycle(core *Sidecar, state SidecarState) {
+	generation := core.Identity().Generation
+	core.stateLock.Lock()
+	defer core.stateLock.Unlock()
+	core.lifecycle = sidecarLifecycle{state: state, generation: generation}
+}
+
 // The params selecting core's own enrollment and memberId.
 func testDaemonTeamReadParams(core *Sidecar, memberId Id) map[string]any {
 	identity := core.Identity()
@@ -42,7 +59,7 @@ func testDaemonTeamReadParams(core *Sidecar, memberId Id) map[string]any {
 // The daemon's team read answers the selected enrollment's own member with its signed role and the verified pin's chain,
 // unconfirmed, and a new head answers a new chain.
 func TestDaemonTeamReadScopeAnswersTheSignedRoleAndPin(t *testing.T) {
-	core, _, net, scope := newTestMemberTeamScope(t)
+	core, net, scope := newTestDaemonTeamReadScope(t, SidecarStateOnline)
 	method := DaemonTeamReadScopeMethod()
 	if method.Name != DaemonMethodTeamReadScope || method.Confirm || !method.Network {
 		t.Fatalf("the method is %q, confirm %t, network %t", method.Name, method.Confirm, method.Network)
@@ -78,12 +95,16 @@ func TestDaemonTeamReadScopeAnswersTheSignedRoleAndPin(t *testing.T) {
 	}
 }
 
-// Every call that does not select exactly the enrolled identity's own member, from a person's control session, is refused
-// with nothing in its answer.
+// Every call that does not select exactly the enrolled identity's own member, from a person's control session on an
+// Online or Offline core, is refused with nothing in its answer. The same call unchanged answers, so each refusal is the
+// change's own.
 func TestDaemonTeamReadScopeRefusesOtherScopes(t *testing.T) {
-	core, _, net, _ := newTestMemberTeamScope(t)
+	core, net, _ := newTestDaemonTeamReadScope(t, SidecarStateOffline)
 	identity := core.Identity()
 	method := DaemonTeamReadScopeMethod()
+	if value, err := method.Handler(t.Context(), testDaemonTeamReadCall(t, core, testDaemonTeamReadParams(core, net.ownerMemberId))); err != nil {
+		t.Fatalf("the enrolled member's own call on an Offline core was refused: %#v, %v", value, err)
+	}
 	with := func(change func(call *DaemonCall, params map[string]any)) *DaemonCall {
 		params := testDaemonTeamReadParams(core, net.ownerMemberId)
 		call := testDaemonTeamReadCall(t, core, params)
@@ -126,6 +147,14 @@ func TestDaemonTeamReadScopeRefusesOtherScopes(t *testing.T) {
 			t.Errorf("%s: answered %#v, %v", name, value, err)
 		}
 	}
+	for _, state := range []SidecarState{SidecarStateLocked, SidecarStateUnenrolled, SidecarStateRevoked} {
+		testDaemonTeamReadLifecycle(core, state)
+		call := testDaemonTeamReadCall(t, core, testDaemonTeamReadParams(core, net.ownerMemberId))
+		if value, err := method.Handler(t.Context(), call); value != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			t.Errorf("a %s core answered %#v, %v", state, value, err)
+		}
+	}
+	testDaemonTeamReadLifecycle(core, SidecarStateOnline)
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	if value, err := method.Handler(ended, testDaemonTeamReadCall(t, core, testDaemonTeamReadParams(core, net.ownerMemberId))); value != nil || err == nil {
