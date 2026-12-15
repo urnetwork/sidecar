@@ -159,11 +159,16 @@ func TestHarnessLocalCallSkipsRemoteCatalogAndRecords(t *testing.T) {
 		world.sources.ModelsKey = policy
 		world.sources.ComputeBlock = policy
 	})
-	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{
-		testInferCatalogAnswerModel("chutes", "qwen3.8-27b-tee", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "AP"),
-	}}
+	// the broker lists a TEE model only under a current signed policy that covers it, as the signed fixture's does
+	signed, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := signed.Provider("teetest")
+	teeModel := testInferCatalogAnswerModel(provider.Id, "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
+	answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{teeModel}}
 	fetcher := &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}
-	models.router.remoteCatalog = newTestInferRemoteCatalog(t, fetcher, testInferCatalogPolicy(), newTestEnvelopeClock())
+	models.router.remoteCatalog = newTestInferRemoteCatalog(t, fetcher, signed, newTestInferCatalogClock(testAttestNow))
 	models.engine.script = func(ctx context.Context, call *InferCall, emit InferEmit) error {
 		policy.offline.Store(true)
 		return testInferAnswer("A local answer.")(ctx, call, emit)
@@ -221,8 +226,9 @@ func TestHarnessLocalCallSkipsRemoteCatalogAndRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.Resolve("chutes-qwen3.8-27b-tee-high", ""); err != nil || fetcher.fetches != 1 {
-		t.Errorf("the full catalog did not fetch the broker's model: %d fetches, %v", fetcher.fetches, err)
+	// listed, the broker's catalog read once; this world's checks run the local model policy, so it lists it unusable
+	if testInferJoinedEntry(catalog.Entries(), provider.Id, teeModel.Model) == nil || fetcher.fetches != 1 {
+		t.Errorf("the full catalog did not fetch the broker's model: %d fetches", fetcher.fetches)
 	}
 }
 
