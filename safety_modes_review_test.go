@@ -1,0 +1,451 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+func TestSafetyApprovalReviewAppliesToReviewedVault(t *testing.T) {
+	const config = `{"version":1, "models":{"allow":[ "local:test" ]}, "approvals":{"mode":"ask"}, "compute":{"disclosures":{"approvals:auto":1}}}`
+	world, server := newTestSafetyApprovalWriter(t, config)
+	review := testSafetyApprovalReview(t, world, "auto")
+	view := review.View()
+	disclosure := view.Disclosure
+	if view.Preference != "ask" || view.TargetMode != "auto" || view.DisclosureVersion != 1 || !view.Acknowledged ||
+		disclosure == nil || disclosure.Id != "approvals:auto" || disclosure.Version != 1 || disclosure.Revision != 0 ||
+		disclosure.Locale != "en" || disclosure.Summary != "An automatic decision can be wrong." ||
+		len(disclosure.Exposed) != 1 || disclosure.Exposed[0] != "A decision can affect your data." ||
+		len(disclosure.Private) != 1 || disclosure.Private[0] != "The check keeps its input on this device." {
+		t.Fatalf("the review did not carry the signed English fallback and personal acknowledgment: %+v, %+v", view, disclosure)
+	}
+	disclosure.Exposed[0] = "changed by the caller"
+	if view := review.View(); view.Disclosure.Exposed[0] != "A decision can affect your data." {
+		t.Fatalf("the caller changed the reviewed text: %+v", view.Disclosure)
+	}
+
+	ctx := t.Context()
+	confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+	if _, err := world.core.SetSafetyApprovalSettingsIfCurrent(ctx, nil, review, nil); !errors.Is(err, ErrHarnessConfigRefused) {
+		t.Fatalf("an unconfirmed apply answered %v", err)
+	}
+	if _, err := new(Sidecar).SetSafetyApprovalSettingsIfCurrent(ctx, confirmed, review, nil); !errors.Is(err, ErrSafetyApprovalSettingsChanged) {
+		t.Fatalf("a foreign Core accepted the review: %v", err)
+	}
+	if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(ctx, confirmed, review, nil); !committed || err != nil {
+		t.Fatalf("apply did not commit: %v, %v", committed, err)
+	}
+	if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(ctx, confirmed, review, nil); committed || !errors.Is(err, ErrSafetyApprovalSettingsChanged) {
+		t.Fatalf("the previous config was accepted after a commit: %v, %v", committed, err)
+	}
+	current := testSafetyApprovalReview(t, world, "auto")
+	if current.View().Preference != "auto" {
+		t.Fatalf("the reviewed preference did not land: %+v", current.View())
+	}
+	if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(ctx, confirmed, current, nil); committed || err != nil {
+		t.Fatalf("a current same-mode review caused a write or failed: %v, %v", committed, err)
+	}
+	if len(server.postedStatements) != 1 {
+		t.Fatalf("submitted %d settings writes", len(server.postedStatements))
+	}
+	statement, err := ParseEvsStatement(server.postedStatements[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := world.core.Identity()
+	push := statement.Push
+	if err := statement.Verify(identity.IdentityPublicKey); err != nil ||
+		!proto.Equal(push.GetAuth(), world.config.log.Pin()) ||
+		!bytes.Equal(push.GetSignerSidecarId(), identity.SidecarId.Bytes()) ||
+		!bytes.Equal(push.GetClientId(), identity.ClientId.Bytes()) ||
+		!bytes.Equal(push.GetRepoId(), world.vault.repoId.Bytes()) {
+		t.Fatalf("the push escaped its reviewed enrollment and vault: %v", err)
+	}
+	store, err := world.core.MemberHarnessConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := store.Read(ctx)
+	const wanted = `{"version":1, "models":{"allow":[ "local:test" ]}, "approvals":{"mode":"auto"}, "compute":{"disclosures":{"approvals:auto":1}}}`
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(read.Bytes()) != wanted {
+		t.Fatalf("the change modified another key: %q", read.Bytes())
+	}
+}
+
+func TestSafetyApprovalReviewRequiresExactAckForAuto(t *testing.T) {
+	for _, entry := range []struct {
+		name string
+		data string
+	}{
+		{name: "absent", data: `{"version":1}`},
+		{name: "older during grace", data: `{"version":1,"compute":{"disclosures":{"approvals:auto":1}}}`},
+		{name: "future", data: `{"version":1,"compute":{"disclosures":{"approvals:auto":3}}}`},
+		{name: "malformed", data: `{"version":1,"compute":{"disclosures":{"approvals:auto":"2"}}}`},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			world, server := newTestSafetyApprovalWriter(t, entry.data)
+			world.offerPolicy(t, 4, 2)
+			review := testSafetyApprovalReview(t, world, "auto")
+			view := review.View()
+			if view.Acknowledged || view.Disclosure == nil || view.DisclosureVersion != 2 {
+				t.Fatalf("the review misreported the missing exact acknowledgment: %+v", view)
+			}
+			// The default is already Auto. The acknowledgment is required before a same-mode success.
+			confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+			if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, nil); committed || !errors.Is(err, ErrDisclosureRequired) {
+				t.Fatalf("Auto without its exact acknowledgment: %v, %v", committed, err)
+			}
+			if len(server.postedStatements) != 0 {
+				t.Fatal("Auto without acknowledgment reached the vault")
+			}
+		})
+	}
+}
+
+func TestSafetyApprovalReviewAskWithoutCurrentPolicy(t *testing.T) {
+	for _, entry := range []struct {
+		name   string
+		change func(*testSafetyApprovalWorld)
+		want   error
+	}{
+		{name: "absent", change: func(world *testSafetyApprovalWorld) {
+			world.policy.setState(computePolicyState{})
+		}, want: ErrComputeDisclosurePolicyUnavailable},
+		{name: "expired", change: func(world *testSafetyApprovalWorld) {
+			world.attest.clock.Set(world.policy.Newest().NotAfter().Add(time.Second))
+		}, want: ErrComputePolicyNotCurrent},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+			entry.change(world)
+			if review, err := world.core.ReviewSafetyApprovalSettings(t.Context(), world.config.networkId, world.config.ownerMemberId, "auto", "en"); review != nil || !errors.Is(err, entry.want) {
+				t.Fatalf("review of Auto without its policy: %v, %v", review, err)
+			}
+			review := testSafetyApprovalReview(t, world, "ask")
+			if view := review.View(); view.Preference != "auto" || view.TargetMode != "ask" || view.Disclosure != nil ||
+				view.DisclosureVersion != 0 || view.Acknowledged {
+				t.Fatalf("Ask depended on the missing policy: %+v", view)
+			}
+			confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+			if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, nil); !committed || err != nil {
+				t.Fatalf("could not set Ask without the policy: %v, %v", committed, err)
+			}
+			if len(server.postedStatements) != 1 {
+				t.Fatalf("Ask submitted %d writes", len(server.postedStatements))
+			}
+		})
+	}
+}
+
+func TestSafetyApprovalReviewRejectsReboundOwner(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+	ctx := t.Context()
+	other := testConfigId("different signed-in actor")
+	for _, expected := range []struct{ network, member Id }{
+		{network: world.config.networkId, member: other},
+		{network: other, member: world.config.ownerMemberId},
+	} {
+		if review, err := world.core.ReviewSafetyApprovalSettings(ctx, expected.network, expected.member, "ask", "en"); review != nil || !errors.Is(err, ErrSafetyApprovalSettingsChanged) {
+			t.Fatalf("review for another signed-in actor: %v, %v", review, err)
+		}
+	}
+	if world.vault.reads != 0 {
+		t.Fatal("the review for another actor reached the vault")
+	}
+	review := testSafetyApprovalReview(t, world, "ask")
+	original := world.core.Identity()
+	row, ok := world.core.networkRecordOf(original.NetworkId)
+	if !ok {
+		t.Fatal("the original actor has no enrollment")
+	}
+	replacement := original.clone()
+	replacement.ClientId = testConfigId("different enrollment client")
+	replacement.Generation++
+	newRow := row
+	newRow.ClientId, newRow.Generation = replacement.ClientId, replacement.Generation
+	if err := world.core.instance.RecordNetwork(newRow); err != nil {
+		t.Fatal(err)
+	}
+	reads := world.vault.reads
+	assertStale := func(label string) {
+		t.Helper()
+		confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+		if err := world.core.CheckSafetyApprovalSettingsReviewCurrent(ctx, review); !errors.Is(err, ErrHarnessConfigUnavailable) {
+			t.Fatalf("%s: published a stale review: %v", label, err)
+		}
+		if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(ctx, confirmed, review, nil); committed || !errors.Is(err, ErrHarnessConfigUnavailable) {
+			t.Fatalf("%s: stale review answered %v, %v", label, committed, err)
+		}
+		if len(server.postedStatements) != 0 || world.vault.reads != reads {
+			t.Fatalf("%s: stale review reached the vault", label)
+		}
+	}
+	assertStale("new binding before the native run catches up")
+	world.core.setIdentity(world.core.coreSecrets, replacement)
+	assertStale("identity moved on the same receiving Core")
+	if err := world.core.instance.RecordNetwork(row); err != nil {
+		t.Fatal(err)
+	}
+	world.core.setIdentity(world.core.coreSecrets, original)
+	assertStale("same identity fields after an intervening binding")
+}
+
+func TestSafetyApprovalReviewRejectsChangedPredecessor(t *testing.T) {
+	confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+	t.Run("same-mode ABA", func(t *testing.T) {
+		const config = `{"version":1,"approvals":{"mode":"ask"}}`
+		world, server := newTestSafetyApprovalWriter(t, config)
+		review := testSafetyApprovalReview(t, world, "ask")
+		world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"approvals":{"mode":"auto"}}`)})
+		world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(config)})
+		if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, nil); committed || !errors.Is(err, ErrSafetyApprovalSettingsChanged) {
+			t.Fatalf("a same-mode successor was accepted on the old review: %v, %v", committed, err)
+		}
+		if len(server.postedStatements) != 0 {
+			t.Fatal("the stale same-mode review submitted a write")
+		}
+	})
+	t.Run("CAS conflict", func(t *testing.T) {
+		world, server := newTestSafetyApprovalWriter(t, `{"version":1,"approvals":{"mode":"ask"},"compute":{"disclosures":{"approvals:auto":1}}}`)
+		review := testSafetyApprovalReview(t, world, "auto")
+		var competingVersion uint64
+		server.onPush = func(_ *EvsStatement) {
+			if competingVersion == 0 {
+				world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"approvals":{"mode":"ask"}}`)})
+				competingVersion, _ = world.vault.head()
+			}
+		}
+		if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, nil); committed || !errors.Is(err, ErrSafetyApprovalSettingsChanged) {
+			t.Fatalf("Auto rebased over an intervening edit: %v, %v", committed, err)
+		}
+		if version, _ := world.vault.head(); version != competingVersion || len(server.postedStatements) != 1 {
+			t.Fatalf("the conditional edit survived a conflict: head %d, competing head %d, submissions %d", version, competingVersion, len(server.postedStatements))
+		}
+	})
+}
+
+func TestSafetyApprovalReviewChecksPolicyAtSigningAndSend(t *testing.T) {
+	for _, entry := range []struct {
+		name   string
+		atSign bool
+		renew  bool
+	}{
+		{name: "signing", atSign: true},
+		{name: "after token acquisition"},
+		{name: "on token renewal", renew: true},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			world, server := newTestSafetyApprovalWriter(t, `{"version":1,"approvals":{"mode":"ask"},"compute":{"disclosures":{"approvals:auto":1}}}`)
+			review := testSafetyApprovalReview(t, world, "auto")
+			client := world.core.MemberReplica().evs
+			var signed atomic.Bool
+			sign := client.args.Sign
+			client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+				answer, err := sign(purpose, kind, body, agentId)
+				if err == nil && signed.CompareAndSwap(false, true) && entry.atSign {
+					world.offerPolicy(t, 4, 1)
+				}
+				return answer, err
+			}
+			if entry.renew {
+				server.pushRefusals = []*evsTestRefusal{{
+					status: http.StatusUnauthorized,
+					reply:  &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED},
+				}}
+			}
+			token := client.http.serviceToken
+			client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+				if !entry.atSign && signed.Load() && (!entry.renew || len(server.postedStatements) == 1) {
+					// A newly signed policy can keep the disclosure version and acknowledgment.
+					world.offerPolicy(t, 4, 1)
+				}
+				return token(ctx, resource, scopes)
+			}
+			head, _ := world.vault.head()
+			confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+			if committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, nil); committed || !errors.Is(err, ErrDisclosureChanged) || !signed.Load() {
+				t.Fatalf("the policy changed after the review: %v, %v", committed, err)
+			}
+			wantSubmissions := 0
+			if entry.renew {
+				wantSubmissions = 1
+			}
+			if version, _ := world.vault.head(); version != head || len(server.postedStatements) != wantSubmissions {
+				t.Fatalf("the superseded policy reached the vault: head %d, submissions %d", version, len(server.postedStatements))
+			}
+		})
+	}
+}
+
+func TestSafetyApprovalReviewChecksSDKOwnerBeforeSend(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+	review := testSafetyApprovalReview(t, world, "ask")
+	client := world.core.MemberReplica().evs
+	var signing, signed, closing atomic.Bool
+	sign := client.args.Sign
+	client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+		if !signing.Load() {
+			t.Error("the owner did not guard the local signature")
+		}
+		answer, err := sign(purpose, kind, body, agentId)
+		signed.Store(err == nil)
+		return answer, err
+	}
+	token := client.http.serviceToken
+	client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+		if signed.Load() {
+			closing.Store(true)
+		}
+		return token(ctx, resource, scopes)
+	}
+	withOwner := func(use func() error) error {
+		if closing.Load() {
+			return ErrSidecarClosed
+		}
+		if use != nil {
+			signing.Store(true)
+			defer signing.Store(false)
+			return use()
+		}
+		return nil
+	}
+	confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+	committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, withOwner)
+	if committed || !errors.Is(err, ErrSidecarClosed) || !signed.Load() || world.core.isClosed() {
+		t.Fatalf("the early SDK close flag did not fence the signed change: %v, %v", committed, err)
+	}
+	if len(server.postedStatements) != 0 {
+		t.Fatal("a signed request crossed the SDK close flag")
+	}
+}
+
+func TestSafetyApprovalReviewScopesResultAfterSend(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+	review := testSafetyApprovalReview(t, world, "ask")
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	server.onPush = func(_ *EvsStatement) {
+		close(entered)
+		<-release
+	}
+	var closing atomic.Bool
+	withOwner := func(use func() error) error {
+		if closing.Load() {
+			return ErrSidecarClosed
+		}
+		if use != nil {
+			return use()
+		}
+		return nil
+	}
+	type result struct {
+		committed bool
+		err       error
+	}
+	resultCh := make(chan result, 1)
+	confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+	go func() {
+		committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, withOwner)
+		resultCh <- result{committed: committed, err: err}
+	}()
+	select {
+	case <-entered:
+	case early := <-resultCh:
+		t.Fatalf("the write never reached the response barrier: %+v", early)
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the write did not reach the response barrier")
+	}
+	closing.Store(true)
+	unblock()
+	select {
+	case got := <-resultCh:
+		if !got.committed || !errors.Is(got.err, ErrSafetyApprovalSettingsCommitted) || !errors.Is(got.err, ErrSidecarClosed) {
+			t.Fatalf("the scoped write must distinguish a late close from an ordinary success: %+v", got)
+		}
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the held response did not return")
+	}
+	if got := testSafetyApprovalReview(t, world, "ask").View(); got.Preference != "ask" {
+		t.Fatalf("the original vault lost the committed change: %+v", got)
+	}
+}
+
+func TestSafetyApprovalReviewLeavesLostReplyUnconfirmed(t *testing.T) {
+	for _, entry := range []struct {
+		name   string
+		retire bool
+	}{
+		{name: "lost reply"},
+		{name: "lost reply followed by sign-out", retire: true},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+			review := testSafetyApprovalReview(t, world, "ask")
+			client := world.core.MemberReplica().evs
+			client.settings.PushRetryCount = 0
+			if entry.retire {
+				client.settings.PushRetryCount = 1
+				client.settings.ReadRetryWait = 0
+			}
+			var retired atomic.Bool
+			transport := client.http.transport
+			client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				response, err := transport.RoundTrip(request)
+				if err == nil && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") &&
+					response.StatusCode == http.StatusOK {
+					response.Body.Close()
+					retired.Store(entry.retire)
+					return nil, io.EOF
+				}
+				return response, err
+			})
+			confirmed := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+			committed, err := world.core.SetSafetyApprovalSettingsIfCurrent(t.Context(), confirmed, review, func(use func() error) error {
+				if retired.Load() {
+					return ErrSidecarClosed
+				}
+				if use != nil {
+					return use()
+				}
+				return nil
+			})
+			wantCause := io.EOF
+			if entry.retire {
+				wantCause = ErrSidecarClosed
+			}
+			if committed || !errors.Is(err, ErrSafetyApprovalSettingsUnconfirmed) || !errors.Is(err, wantCause) {
+				t.Fatalf("a lost reply did not leave an unconfirmed result: %v, %v", committed, err)
+			}
+			if got := testSafetyApprovalReview(t, world, "ask").View(); got.Preference != "ask" || len(server.postedStatements) != 1 {
+				t.Fatalf("the request did not commit exactly once in the original vault: %+v, %d sends", got, len(server.postedStatements))
+			}
+		})
+	}
+}
+
+func testSafetyApprovalReview(t *testing.T, world *testSafetyApprovalWorld, mode string) *SafetyApprovalSettingsReview {
+	t.Helper()
+	review, err := world.core.ReviewSafetyApprovalSettings(t.Context(), world.config.networkId, world.config.ownerMemberId, mode, "fr-CA")
+	if err != nil {
+		t.Fatalf("review of %s: %v", mode, err)
+	}
+	return review
+}

@@ -44,6 +44,8 @@ func (self *EvsRepo) sendParts(ctx context.Context, attempt *evsPushAttempt) (*p
 		}
 		attempt.leaseAt = self.client.clock.Now()
 	}
+	admitted, _ := ctx.Value(evsConfigCommitAdmissionKey{}).(func())
+	beforeSeal := evsConfigCommitAdmission(attempt.beforeSend, admitted)
 	for tries := 0; ; tries += 1 {
 		places, err := self.postParts(ctx, attempt)
 		if err != nil {
@@ -53,7 +55,7 @@ func (self *EvsRepo) sendParts(ctx context.Context, attempt *evsPushAttempt) (*p
 			return nil, err
 		}
 		seal := &protocol.EvsPushRequest{Statement: attempt.built.Statement.Bytes, PartPlaces: places, SlotBodies: attempt.built.SlotBodies}
-		reply, err := self.postPushRequest(ctx, attempt.pushId, seal, attempt.scope, attempt.beforeSend)
+		reply, err := self.postPushRequest(ctx, attempt.pushId, seal, attempt.scope, beforeSeal)
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) && tries < self.client.settings.PartsMissingRetryCount {
 			continue
 		}
