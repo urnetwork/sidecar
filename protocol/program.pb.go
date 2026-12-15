@@ -38,6 +38,7 @@ type ProgramBody struct {
 	Trusted        bool                   `protobuf:"varint,12,opt,name=trusted,proto3" json:"trusted,omitempty"`
 	Favorite       bool                   `protobuf:"varint,13,opt,name=favorite,proto3" json:"favorite,omitempty"`
 	ManifestSha256 []byte                 `protobuf:"bytes,14,opt,name=manifest_sha256,json=manifestSha256,proto3" json:"manifest_sha256,omitempty"`
+	WorkJson       []byte                 `protobuf:"bytes,15,opt,name=work_json,json=workJson,proto3" json:"work_json,omitempty"` // canonical RFC 8785 declaration of the entry plan, absent when undeclared
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -166,6 +167,13 @@ func (x *ProgramBody) GetFavorite() bool {
 func (x *ProgramBody) GetManifestSha256() []byte {
 	if x != nil {
 		return x.ManifestSha256
+	}
+	return nil
+}
+
+func (x *ProgramBody) GetWorkJson() []byte {
+	if x != nil {
+		return x.WorkJson
 	}
 	return nil
 }
@@ -727,7 +735,7 @@ var File_protocol_program_proto protoreflect.FileDescriptor
 
 const file_protocol_program_proto_rawDesc = "" +
 	"\n" +
-	"\x16protocol/program.proto\x12\x11urnetwork.sidecar\"\xeb\x03\n" +
+	"\x16protocol/program.proto\x12\x11urnetwork.sidecar\"\x88\x04\n" +
 	"\vProgramBody\x12\x1d\n" +
 	"\n" +
 	"program_id\x18\x01 \x01(\fR\tprogramId\x12\x1a\n" +
@@ -744,7 +752,8 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\x06inputs\x18\v \x03(\v2#.urnetwork.sidecar.ProgramInputBodyR\x06inputs\x12\x18\n" +
 	"\atrusted\x18\f \x01(\bR\atrusted\x12\x1a\n" +
 	"\bfavorite\x18\r \x01(\bR\bfavorite\x12'\n" +
-	"\x0fmanifest_sha256\x18\x0e \x01(\fR\x0emanifestSha256\"C\n" +
+	"\x0fmanifest_sha256\x18\x0e \x01(\fR\x0emanifestSha256\x12\x1b\n" +
+	"\twork_json\x18\x0f \x01(\fR\bworkJson\"C\n" +
 	"\x10ProgramAgentBody\x12\x1b\n" +
 	"\tspec_json\x18\x01 \x01(\fR\bspecJson\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\"I\n" +
