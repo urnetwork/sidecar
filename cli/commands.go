@@ -134,6 +134,9 @@ type urSettings struct {
 	// How far ur calendar reads where it names no --to: 7 days from its start, a week's agenda, well inside
 	// calendar_list's 92-day window. Positive.
 	CalendarListWindow time.Duration
+	// A cloud VM's first start under ur daemon --cloud-boot: its metadata read's bounds and the serial port its boot
+	// record goes to (cloud_boot.go).
+	CloudBoot *cloudBootSettings
 }
 
 // The defaults, a fresh value each call.
@@ -159,6 +162,7 @@ func defaultUrSettings() *urSettings {
 		// the daemon's own cap on a harness.events wait, so the two have one default
 		HarnessEventsWait:  sidecar.DefaultHarnessSettings().DaemonViewWait,
 		CalendarListWindow: 7 * 24 * time.Hour,
+		CloudBoot:          defaultCloudBootSettings(),
 	}
 }
 
