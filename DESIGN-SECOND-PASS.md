@@ -6,6 +6,8 @@ Then, asked whether fixes the current build needs go here too: "yes all fixes in
 
 This file holds every design change made from that date on, fixes included. **None of it governs the current build.** [DESIGN.md](DESIGN.md), [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md), [DESIGN-UI.md](DESIGN-UI.md), [INTEGRATION.md](INTEGRATION.md) and the files that amend them now, [DESIGN-AMENDMENTS.md](DESIGN-AMENDMENTS.md) and [DESIGN-COMPUTE-AMENDMENTS.md](DESIGN-COMPUTE-AMENDMENTS.md), govern until the current design lands. The second pass starts after that, and folds these entries into those documents, in order.
 
+On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): DESIGN-COMPUTE-AMENDMENTS.md's answers were folded into DESIGN-COMPUTE.md where each governs, and that file keeps only what the fold could not place, with an index of where each answer now stands. The entries quote DESIGN-COMPUTE.md as that fold left it: an item whose quote, or whose pointer to the amendments file, the fold changed says so ("Updated for the compute amendments fold").
+
 Until then, build to the current documents. A fix whose design flaw stops the current build is still an entry here: it is marked "blocks the current build" and goes to the owner ([HANDOFF.md](HANDOFF.md) section 11).
 
 ## How to read an entry
@@ -10557,10 +10559,10 @@ with:
 **D-CTXH-11 (proposed).** Kinds 54 and 55 keep DESIGN §16.7's redaction, as §37 sets it, but not
 ```
 
-47. **§24.14, Q-CTXH-10.** Replace:
+47. **§24.14, Q-CTXH-10.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner.
+*Answer:* (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). *Decider:* owner, confirmed (CO-44, QD-1279).
 ```
 
 with:
@@ -10642,7 +10644,7 @@ A thread holds names, counts, commit ids, paths and the agent's words, never a f
 
 #### Appendices A to I
 
-Appendix G's counts keep entry 4's way of counting, adding this entry's settled questions, and Q-CTXH-10, which the owner decided (CO-75), to entry 4's numbers: 101 open, and 101 settled. The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
+Appendix G's counts keep entry 4's way of counting, adding this entry's settled questions, and Q-CTXH-10, which the owner decided (CO-75), to entry 4's numbers: 2 open, 99 confirmed in the question ledger, and 101 settled (the compute amendments fold of 2026-12-15, QD-1834, confirmed 100 of the open ones, Q-CTXH-10 among them, which moves to those settled). The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
 
 54. **Appendix A, the count** (entry 4's text). Replace:
 
@@ -10694,10 +10696,10 @@ with:
 Every Q- item, 338 in all
 ```
 
-57. **Appendix B, Q-CTXH-10.** Replace:
+57. **Appendix B, Q-CTXH-10.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner |
+| Q-CTXH-10 | §24 | Is redaction applied though it makes rebuilds inexact? | (a). DESIGN §16.7 redacts before every seal, and a secret in the record is a secret on every device that opens the run and in every export; a rebuild marks each redaction, and a continued agent that needs the secret reads it again where it lives. Email addresses and phone numbers are not secrets of that kind, and `record.redact.pii`'s hashing spares kinds 54 and 55 (Q-CTXH-15). | owner, confirmed (CO-44, QD-1279) |
 ```
 
 with:
@@ -10790,16 +10792,16 @@ with:
 | CO-76 | a person gives a tool a secret no model, log or screen ever sees; e.g. an agent runs `ur bash 'docker login -u dana --password-stdin <<< ⟦ask:password:Docker Hub⟧'`, the phone shows ur's own dialog naming the enclave, and the login runs there with the value on its stdin while the record keeps the stand-in | the stand-in (§37.14) → the dialog (§37.15) → the value sealed to the enclave and filled outside argv (§37.16) → the logs keep the stand-in (§37.17); INTEGRATION.md's HUMAN-1 to HUMAN-10; the second pass (§37.28) | supported |
 ```
 
-66. **Appendix G, the counts** (entry 4's text). Replace:
+66. **Appendix G, the counts** (entry 4's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-102 are open; the owner has already settled 92 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71 and CO-73 (
+2 are open and 100 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 92 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71 and CO-73 (
 ```
 
 with:
 
 ```text
-101 are open; the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
 ```
 
 67. **Appendix G, the settled list** (entry 4's text). Replace:
@@ -10826,18 +10828,7 @@ with:
 141.25 to 200.25 with no work left behind (CO-72), 150.25 to 215 with redaction and human-only input (CO-74, CO-76); fewer engineers move every date
 ```
 
-69. **Appendix G.2, M11's entry.** Replace:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3, Q-SKILL-1, Q-SKILL-3, Q-SKILL-5, Q-CTXH-1, Q-CTXH-2, Q-CTXH-3, Q-CTXH-10, Q-CTXH-15, Q-CTXH-16 |
-```
-
-with:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3, Q-SKILL-1, Q-SKILL-3, Q-SKILL-5, Q-CTXH-1, Q-CTXH-2, Q-CTXH-3, Q-CTXH-15, Q-CTXH-16 |
-```
-
+69. **Appendix G.2, M11's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-CTXH-10 as recommended (QD-1279), and every other question of M11's row, so G.2 lists none of them and has no M11 row. CO-75's decision is the answer above, and the counts move Q-CTXH-10 from those confirmed to those settled.
 70. **Appendix I, after its last row** (entry 4's text). After the row that starts `| Dropped work kept 30 days, then gone |`, add:
 
 ```text
@@ -13225,7 +13216,7 @@ with:
 
 #### Appendices A to I
 
-Appendix G's counts keep entry 4's way of counting, adding this entry's three owner questions, which the owner decided (CO-79), to entry 6's numbers: 101 open, and 104 settled. The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
+Appendix G's counts keep entry 4's way of counting, adding this entry's three owner questions, which the owner decided (CO-79), to entry 6's numbers: 2 open, 99 confirmed in the question ledger, and 104 settled. The fold recounts every count in Appendix G from Appendix B, as entry 4 asks.
 
 30. **Appendix A, the count** (entry 6's text). Replace:
 
@@ -13347,16 +13338,16 @@ with:
 | CO-81 | a person whose setup has gone wrong runs one command that finds it and fixes it; e.g. after `ur` moved, Codex's hooks name the old path and the daemon runs an older version: `ur doctor` shows both in one preview and at the person's yes writes Codex's entries again and restarts the unit, naming a path that waits for repair as data it leaves to `ur evs repair` | the checks (§38.16) → one preview and one approval → `ur install`'s template and `install-daemon`'s plan (§38.16); named by `ur status`, `ur install`, `ur setup` and install.sh (§38.17); INTEGRATION.md's INST tests; the second pass (§38.25) | supported |
 ```
 
-39. **Appendix G, the counts** (entry 6's text). Replace:
+39. **Appendix G, the counts** (entry 6's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-101 are open; the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 101 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74 and CO-75 (
 ```
 
 with:
 
 ```text
-101 are open; the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (
 ```
 
 40. **Appendix G, the settled list** (entry 6's text). Replace:
@@ -16084,7 +16075,7 @@ files     files in EVS that hold it are listed apart, never rewritten, since the
 
 #### Appendices A to I
 
-Appendix G's counts keep entry 8's way of counting, adding this entry's two questions the owner decided (CO-80), Q-FILE-1 and Q-OPEN-1, to entry 8's numbers: 101 open, and 106 settled. The fold recounts every count in Appendix G from Appendix B, as entries 4, 6 and 8 ask.
+Appendix G's counts keep entry 8's way of counting, adding this entry's two questions the owner decided (CO-80), Q-FILE-1 and Q-OPEN-1, to entry 8's numbers: 2 open, 99 confirmed in the question ledger, and 106 settled. The fold recounts every count in Appendix G from Appendix B, as entries 4, 6 and 8 ask.
 
 63. **Appendix A, the count** (entry 8's text). Replace:
 
@@ -16205,16 +16196,16 @@ with:
 | CO-80 | the owner's answers to CO-78's questions; e.g. the names index covers the person's repos, every session's workspace and the folders they add, never the whole home folder; `ur open` at a terminal opens vim where `$EDITOR` names it, and ur's own editor where nothing is set; the app always opens ur's, whose Share sends the note to Mail under "Exported files are no longer protected by sidecar." | as CO-78; the reach (§39.5), the editor (§39.15), Share and Export (§39.19) | supported |
 ```
 
-72. **Appendix G, the counts** (entry 8's text). Replace:
+72. **Appendix G, the counts** (entry 8's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-101 are open; the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 104 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75 and CO-79 (
 ```
 
 with:
 
 ```text
-101 are open; the owner has already settled 106 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79 and CO-80 (
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 106 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79 and CO-80 (
 ```
 
 73. **Appendix G, the settled list** (entry 8's text). Replace:
@@ -18911,10 +18902,10 @@ with:
 *Why:* CO-82: Partner P's TEE models at launch, and version 0 waits for one provider of models in verified hardware (CO-53); CO-84 and CO-97: Chutes joins when its gate passes, paid in gamma.
 ```
 
-133. **§19.10, Q-CPHASE-2.** Replace:
+133. **§19.10, Q-CPHASE-2.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (b). Until then no user can reach the path, and M12's exits then need no TEE call. *Decider:* owner.
+*Answer:* (b). Until then no user can reach the path, and M12's exits then need no TEE call. *Decider:* owner, confirmed (CO-44, QD-1274).
 ```
 
 with:
@@ -18976,10 +18967,10 @@ with:
 Every Q- item, 392 in all
 ```
 
-138. **Appendix B, Q-CPHASE-2.** Replace:
+138. **Appendix B, Q-CPHASE-2.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| (b). Until then no user can reach the path, and M12's exits then need no TEE call. | owner |
+| (b). Until then no user can reach the path, and M12's exits then need no TEE call. | owner, confirmed (CO-44, QD-1274) |
 ```
 
 with:
@@ -19142,16 +19133,16 @@ with:
 | CO-97 | Chutes is paid in gamma from the compute balance, as every Bittensor provider, USDC its fallback; e.g. the spend job keeps URnetwork's balance at Chutes between 1.5 and 3 days of forecast, each call the broker relays draws on the balance URnetwork's hotkey holds there, and if SN64's gamma stops, Chutes moves to USDC only if it has confirmed USDC in writing | G-PROV-chutes's E5 (§4.7) → §10.4's mint and spend, on Chutes' gamma service (§10.10) → the reconciliation (§10.7) → the fallback, E5d (§10.10, K-112); INTEGRATION.md's TEEP-11 | supported once G-PROV-chutes; the fallback once K-112 |
 ```
 
-152. **Appendix G, the counts** (entry 9's text). Replace:
+152. **Appendix G, the counts** (entry 9's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-101 are open; the owner has already settled 106 others,
+2 are open and 99 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 106 others,
 ```
 
 with:
 
 ```text
-100 are open; the owner has already settled 115 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 115 others,
 ```
 
 153. **Appendix G, settled in** (entry 9's text). Replace:
@@ -19202,18 +19193,7 @@ with:
 163 to 235.25 with files (CO-78), 164.75 to 237.75 with TEE inference at launch (CO-82, CO-84, CO-85); fewer engineers move every date
 ```
 
-157. **Appendix G.2, M11's entry** (entry 6's text). Replace:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-2, Q-CPHASE-3,
-```
-
-with:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-3,
-```
-
+157. **Appendix G.2, M11's entry** (entry 6's text) Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-CPHASE-2 as recommended (QD-1274), so G.2 has no M11 row; the answer above is the owner's later decision, and the counts move Q-CPHASE-2 from those confirmed to those settled.
 158. **Appendix H, after its last row** (entry 4's text). After the row that starts `| A harness's permission prompt comes to the person where they are:`, add the rows of "Changes to the owner's earlier positions", below.
 
 159. **Appendix I, after its last row** (entry 9's text). After the row that starts `| An attached harness's write to a file the person's editor has open in place`, add:
@@ -23810,16 +23790,16 @@ CO-56 to CO-92 entered as numbered owner decisions
 | CO-92 | the local model in every model table and figure, highlighted as local and free; e.g. sam's laptop lists Gemma 4 E4B first on every type, "Local · free", greyed on Big builds as "Can't do big builds", recommended as Best on Chat at 42×, and as Most private on Files and data at 13×, "5th for Files and data · Best 20×", its detail "Free: no charge, electricity only; …" | the device's default local model by class (§6.5) → its row, first in On this device and never hidden (§40.13) → its tag at electricity cost (§40.8) → the recommended rows (§40.13) → every surface (§40.16); INTEGRATION.md's PICK-1, PICK-2, PICK-4, PICK-6, PICK-10, PICK-17 and PICK-18 | supported; Gemma 4 E2B's and 12B's tags once the bench measures them |
 ```
 
-46. **Appendix G, the counts** (entry 10's text). Replace:
+46. **Appendix G, the counts** (entry 10's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-100 are open; the owner has already settled 115 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80 and CO-82 to CO-85 (
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 115 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80 and CO-82 to CO-85 (
 ```
 
 with:
 
 ```text
-100 are open; the owner has already settled 121 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85 and CO-90 (
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 121 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85 and CO-90 (
 ```
 
 47. **Appendix G, the settled list** (entry 10's text). Replace:
@@ -26190,16 +26170,16 @@ CO-56 to CO-94 entered as numbered owner decisions
 | CO-94 | the owner's answers on entry 13: the first six templates; runs in the agents' enclave; templates only signed with each release; weekly runs, the eval suite on a change and monthly; and a tap for each pull request; e.g. the gallery shows Guardrails, the CI gate, mutation testing, property tests and fuzzing, the dead-code sweep and the eval suite, and no formal-methods or runtime template yet; dana's Guardrails runs in her enclave each Monday at 06:00, and its pull request waits for her tap | §41.5, §41.6, §41.12, §41.14 to §41.19; INTEGRATION.md's TMPL-1, TMPL-5 and TMPL-10 to TMPL-15, and TMPL-19 | supported; formal methods and runtime templates later |
 ```
 
-43. **Appendix G, the counts** (entry 12's text). Replace:
+43. **Appendix G, the counts** (entry 12's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-100 are open; the owner has already settled 121 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 121 others,
 ```
 
 with:
 
 ```text
-100 are open; the owner has already settled 126 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 126 others,
 ```
 
 44. **Appendix G, settled in** (entry 12's text). Replace:
@@ -33796,28 +33776,28 @@ with:
 `<h>` naming the harness by its executable, `claude` or `codex` ([owner decision 818](DESIGN.md#od-818)), and `grok` and `copilot` each in the first release after its conformance run passes, and `agy` the same if its enterprise gateway setting passes (8.3; Q-IMP-28, §43.10), or with no name each of those the person picks from its checklist (§38.10),
 ```
 
-27. **§8.12, Q-GW-2's answer.** Replace:
+27. **§8.12, Q-GW-2's answer.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. *Decider:* owner.
+*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. *Decider:* owner, confirmed (CO-44, QD-1307).
 ```
 
 with:
 
 ```text
-*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. The Cursor CLI is part of Grok Build since 2026-11-30, whose endpoint is set per model in its config on the person's machine; it joins `--gateway` only after its conformance run checks that every model call reaches the loopback gateway (8.3, §43.10). *Decider:* owner.
+*Answer:* (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. The Cursor CLI is part of Grok Build since 2026-11-30, whose endpoint is set per model in its config on the person's machine; it joins `--gateway` only after its conformance run checks that every model call reaches the loopback gateway (8.3, §43.10). *Decider:* owner, confirmed (CO-44, QD-1307).
 ```
 
-28. **§8.12, Q-GW-3's answer.** Replace:
+28. **§8.12, Q-GW-3's answer.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (a); a fourth translation for one harness waits for demand. *Decider:* owner.
+*Answer:* (a); a fourth translation for one harness waits for demand. *Decider:* owner, confirmed (CO-44, QD-1308).
 ```
 
 with:
 
 ```text
-*Answer:* (a); a fourth translation for one harness waits for demand. Antigravity CLI, which replaced Gemini CLI for individuals, may come first without one: its enterprise gateway setting also takes Chat Completions, so it runs on the gateway if that setting passes the conformance run with no Google sign-in (8.3, §43.10). *Decider:* owner.
+*Answer:* (a); a fourth translation for one harness waits for demand. Antigravity CLI, which replaced Gemini CLI for individuals, may come first without one: its enterprise gateway setting also takes Chat Completions, so it runs on the gateway if that setting passes the conformance run with no Google sign-in (8.3, §43.10). *Decider:* owner, confirmed (CO-44, QD-1308).
 ```
 
 #### §11, §15 and §16
@@ -34339,28 +34319,28 @@ with:
 Every Q- item, 486 in all, each answered (CO-14).
 ```
 
-72. **Appendix B, Q-GW-2.** Replace:
+72. **Appendix B, Q-GW-2.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. | owner |
+| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public. | owner, confirmed (CO-44, QD-1307) |
 ```
 
 with:
 
 ```text
-| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public; Grok Build, which took in the Cursor CLI, is set up on the person's machine and joins only after its conformance run (§43.10). | owner |
+| Q-GW-2 | §8 | Cursor? | (a): Cursor's custom endpoints are called from Cursor's servers, which would see every prompt, and the gateway would have to be public; Grok Build, which took in the Cursor CLI, is set up on the person's machine and joins only after its conformance run (§43.10). | owner, confirmed (CO-44, QD-1307) |
 ```
 
-73. **Appendix B, Q-GW-3.** Replace:
+73. **Appendix B, Q-GW-3.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand. | owner |
+| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand. | owner, confirmed (CO-44, QD-1308) |
 ```
 
 with:
 
 ```text
-| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand; Antigravity CLI's enterprise gateway setting may serve it sooner, through Chat Completions (§43.10). | owner |
+| Q-GW-3 | §8 | Gemini CLI? | (a); a fourth translation for one harness waits for demand; Antigravity CLI's enterprise gateway setting may serve it sooner, through Chat Completions (§43.10). | owner, confirmed (CO-44, QD-1308) |
 ```
 
 74. **Appendix B, after Q-HSTR-24** (entry 14's text). After the row that starts `| Q-HSTR-24 |`, add:
@@ -34449,16 +34429,16 @@ CO-56 to CO-100 entered as numbered owner decisions
 | CO-102 | a licence checked only at install and at upgrade, against the expected licence; e.g. dana's import of a pack whose repo later changes its licence keeps running with no warning; her next update stops on the new licence for a fresh review, and a release's re-pin of docskills whose licence differs from its signed value isn't installed | fetch's licence check (§43.9) → the licence gate and the daily scan (§43.14) → the update (§43.16); INTEGRATION.md's IMP-12, IMP-15 and IMP-23 | supported |
 ```
 
-80. **Appendix G, the counts** (entry 14's text). Replace:
+80. **Appendix G, the counts** (entry 14's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-100 are open; the owner has already settled 131 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 131 others,
 ```
 
 with:
 
 ```text
-100 are open; the owner has already settled 141 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 141 others,
 ```
 
 81. **Appendix G, settled in** (entry 14's text). Replace:
@@ -36926,16 +36906,16 @@ never below the declared model's worst case; a charge past it is an overrun, the
 | CO-106 | the owner's answer on entry 16: built in the second pass; e.g. until then M12b charges a direct call no more than its budget reservation, URnetwork absorbing the rest up to $5 a network at once, and refuses a network's direct calls at a second mismatch in 30 days, as §9.7 and §9.11 describe; the second pass replaces both with §44 | §44.17; §9.7, §9.11 until the second pass | supported |
 ```
 
-62. **Appendix G, the counts** (entry 15's text). Replace:
+62. **Appendix G, the counts** (entry 15's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-100 are open; the owner has already settled 141 others,
+2 are open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 141 others,
 ```
 
 with:
 
 ```text
-99 are open; the owner has already settled 143 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 143 others,
 ```
 
 63. **Appendix G, settled in** (entry 15's text). Replace:
@@ -37010,16 +36990,10 @@ with:
 Q-BAL-16, which the second review added after CO-42 and CO-44 (R2-10), was the last G.1 decision still open. The owner decided it against its recommended answer: the network is charged past its budgets, and URnetwork absorbs nothing (CO-103, §44), from the second pass; until then M12b builds the absorption the current design describes (CO-106).
 ```
 
-69. **Appendix G.2, M12b's entry.** Replace:
+69. **Appendix G.2, M12b's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). The fold confirmed Q-PROV-9 as recommended (QD-1344), so Q-BAL-16 is the row's last question. Delete the row:
 
 ```text
-| M12b's entry | Q-PROV-9, Q-BAL-16 |
-```
-
-with:
-
-```text
-| M12b's entry | Q-PROV-9 |
+| M12b's entry | Q-BAL-16 |
 ```
 
 70. **Appendix H.** After the row that starts `| Budgets of $5 a day and $50 a month per agent |`, add the rows of "Changes to the owner's earlier positions", below.
@@ -38853,16 +38827,16 @@ Every Q- item, 518 in all
 | CO-107 | the owner's answer on entry 17: built before the merge, with DESIGN's M6; e.g. the first release anyone installs on Linux already has `ur update`, so Dana's laptop takes the next release with one yes, never install.sh again | §45.19; DESIGN §4.18 | supported |
 ```
 
-55. **Appendix G, the counts** (entry 16's text). Replace:
+55. **Appendix G, the counts** (entry 16's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-99 are open; the owner has already settled 143 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 143 others,
 ```
 
 with:
 
 ```text
-99 are open; the owner has already settled 144 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 144 others,
 ```
 
 56. **Appendix G, settled in** (entry 16's text). Replace:
@@ -40540,16 +40514,16 @@ with:
 | CO-109 | the owner's answer on entry 18: their own Antigravity, run by sidecar; e.g. Dana's Google AI Ultra plan runs her phone's tasks in Antigravity on her laptop, signed in there through Google's own page, and sidecar never holds the login | §46.5, §46.18 | supported |
 ```
 
-49. **Appendix G, the counts** (entry 17's text). Replace:
+49. **Appendix G, the counts** (entry 17's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-99 are open; the owner has already settled 144 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 144 others,
 ```
 
 with:
 
 ```text
-99 are open; the owner has already settled 145 others,
+1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 145 others,
 ```
 
 50. **Appendix G, settled in** (entry 17's text). Replace:
@@ -43756,16 +43730,16 @@ Every Q- item, 540 in all,
 | CO-115 | the owner's answers on entry 20, each the recommended option: TEE only and a Team's floor close every route sidecar opens to a frontier lab, `ur install` names who reads what a harness reads through ur, Where your words go gains the person's own plans and harnesses, each lab's disclosure names its training setting, and two small pieces are built before the merge; e.g. Dana's TEE only refuses her `ur run` to her own Claude Code, and `ur install claude` named Anthropic before it wrote anything | the switch's checks (§47.6, §7.12; DESIGN §16.5) → `ur install`'s line (§47.7) → the labs' texts (§2.8, §30.13, §47.8) → the rows (§47.9; DESIGN-UI.md the Bot page); INTEGRATION.md's FL-1 to FL-10 | supported |
 ```
 
-56. **Appendix G, the count** (entry 18's text). Replace:
+56. **Appendix G, the count** (entry 18's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-Of the questions whose decider is the owner, 99 are open; the owner has already settled 145 others, in
+Of the questions whose decider is the owner, 1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 145 others, in
 ```
 
 with:
 
 ```text
-Of the questions whose decider is the owner, 99 are open; the owner has already settled 150 others, in
+Of the questions whose decider is the owner, 1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 150 others, in
 ```
 
 57. **Appendix G, settled in** (entry 18's text). Replace:
@@ -45387,7 +45361,7 @@ with:
 }
 ```
 
-51. **§6.11 Q-INFER-6, both places** (its row in Appendix B too). In each place, its decider follows the answer: in §6.11 `*Decider:* owner.` becomes `*Decider:* owner, decided (CO-116, by Q-TEE-2).`, and in Appendix B the row's last cell, `owner`, becomes `owner, decided (CO-116, by Q-TEE-2)`. Replace:
+51. **§6.11 Q-INFER-6, both places** (its row in Appendix B too). In each place, its decider follows the answer: in §6.11 `*Decider:* owner, confirmed (CO-44, QD-1325).` becomes `*Decider:* owner, decided (CO-116, by Q-TEE-2).`, and in Appendix B the row's last cell, `owner, confirmed (CO-44, QD-1325)`, becomes `owner, decided (CO-116, by Q-TEE-2)`. Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
 not at launch: CO-18 puts the provider in the name, so the person always knows who serves a model; an `any` provider is Later, and would choose only among providers the person's floor and list allow.
@@ -45585,7 +45559,7 @@ and after the row that starts `| CO-115 | the owner's answers on entry 20`, add:
 | CO-116 | the owner's answers on entry 21: enclaves and partner weights on any attested TEE, the holder and the risk disclosed; the asks to TEE sellers after launch; all of it in the second pass; e.g. Dana creates an agents' enclave on Hippius, the cheapest offer: the create sheet names it "AP · anonymous holder" with the line "Whoever holds this machine could read everything your devices hold, by an attack no check can detect.", she acknowledges it with the create's approval, and its card names the holder from then on | T3's offers by price, each with its holder (DESIGN-UI.md) → the enclave's disclosure, acknowledged at create (§2.8, §11.7) → the holder on its card (§4.3.1); INTEGRATION.md's TEE-6 | supported once G-PROV-hippius |
 ```
 
-70. **Appendix G, the count** (entry 20's text). Replace `Of the questions whose decider is the owner, 99 are open; the owner has already settled 150 others,` with `Of the questions whose decider is the owner, 98 are open; the owner has already settled 164 others,`: one fewer open and fourteen more settled, Q-INFER-6, open until now, and thirteen of entry 21's, all settled by CO-116. In the same sentence, replace `CO-109 and CO-115 (Q-CCTX-1,` with `CO-109, CO-115 and CO-116 (Q-CCTX-1,`, and `Q-FL-4, Q-FL-5).` with `Q-FL-4, Q-FL-5, Q-INFER-6, Q-TEE-1, Q-TEE-2, Q-TEE-4 to Q-TEE-9, Q-TEE-11 to Q-TEE-13, Q-TEE-15, Q-TEE-16).`.
+70. **Appendix G, the count** (entry 20's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace `Of the questions whose decider is the owner, 1 is open and 98 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 150 others,` with `Of the questions whose decider is the owner, 1 is open and 97 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 164 others,`: one fewer open and fourteen more settled, Q-INFER-6, open until now, and thirteen of entry 21's, all settled by CO-116. In the same sentence, replace `CO-109 and CO-115 (Q-CCTX-1,` with `CO-109, CO-115 and CO-116 (Q-CCTX-1,`, and `Q-FL-4, Q-FL-5).` with `Q-FL-4, Q-FL-5, Q-INFER-6, Q-TEE-1, Q-TEE-2, Q-TEE-4 to Q-TEE-9, Q-TEE-11 to Q-TEE-13, Q-TEE-15, Q-TEE-16).`.
 
 71. **Appendix G, G.1** (entry 18's and entry 20's text). In the row that starts `| How many engineers |`, replace `191 to 276 with frontier labs (CO-112);` with `191 to 276 with frontier labs (CO-112), 196 to 284 with TEE placement (CO-113);`, as §19.4's paragraph (item 62) totals; and after the row that starts `| How people use a Google AI plan |`, add:
 
@@ -45595,8 +45569,7 @@ and after the row that starts `| CO-115 | the owner's answers on entry 20`, add:
 | Building the check fixes before the merge | M12b | before the merge, with entry 10; the second pass | decided (CO-116): the second, "All in second pass" (§19.1) | M12b's TEE path launches with §5.3's checks as they are, the residual Appendix I records | Q-TEE-16 |
 ```
 
-72. **Appendix G, G.2.** Replace `| Q-INFER-6, Q-HARN-3,` with `| Q-HARN-3,`: Q-INFER-6 is settled by CO-116, through Q-TEE-2. Entry 21 leaves no owner question open, so G.2 gains no row.
-
+72. **Appendix G, G.2.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-INFER-6 as recommended (QD-1325), and every other question of G.2's row for nothing at launch, so G.2 has no such row; Q-INFER-6 is settled by CO-116, through Q-TEE-2, and the counts move it from those confirmed to those settled. Entry 21 leaves no owner question open, so G.2 gains no row.
 73. **Appendix I, the physical attack, and the new residuals.** Replace:
 
 ```text
@@ -46972,10 +46945,10 @@ with:
 *Why:* CO-5; one client and one harness, whose taint, approvals and record are sidecar's; CO-117 (Q-HIMP-7).
 ```
 
-28. **§7.15, Q-HARN-1.** Replace:
+28. **§7.15, Q-HARN-1.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-**Q-HARN-1.** Fork PiG or reimplement? *Options:* (a) vendor PiG; (b) reimplement on Pi's formats; (c) import `agent` + `ai`. *Answer:* (b), for 7.3's reasons. *Decider:* owner.
+**Q-HARN-1.** Fork PiG or reimplement? *Options:* (a) vendor PiG; (b) reimplement on Pi's formats; (c) import `agent` + `ai`. *Answer:* (b), for 7.3's reasons. *Decider:* owner, confirmed (CO-44, QD-1313).
 ```
 
 with:
@@ -46984,10 +46957,10 @@ with:
 **Q-HARN-1.** Fork PiG or reimplement? *Options:* (a) vendor PiG; (b) reimplement on Pi's formats; (c) import `agent` + `ai`. *Answer:* (b), for 7.3's reasons, **decided by the owner 2026-12-11 (CO-117)**, asked again as Q-HIMP-1 with a fork that would carry Harness2's loop: "Our own harness (Recommended)" (§31.14.1). *Decider:* owner.
 ```
 
-29. **§7.15, Q-HARN-4.** Replace:
+29. **§7.15, Q-HARN-4.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-*Answer:* (a): it records natively and its tool and approval rules are sidecar's; PiG is one flag away for people who want Pi's extensions and TUI. *Decider:* owner.
+*Answer:* (a): it records natively and its tool and approval rules are sidecar's; PiG is one flag away for people who want Pi's extensions and TUI. *Decider:* owner, confirmed (CO-44, QD-1318).
 ```
 
 with:
@@ -47724,10 +47697,10 @@ with:
 Every Q- item, 576 in all, each answered (CO-14). An answer stands as the design unless its decider overrides it.
 ```
 
-83. **Appendix B, Q-HARN-1.** Replace:
+83. **Appendix B, Q-HARN-1.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| Q-HARN-1 | §7 | Fork PiG or reimplement? | (b), for 7.3's reasons. | owner |
+| Q-HARN-1 | §7 | Fork PiG or reimplement? | (b), for 7.3's reasons. | owner, confirmed (CO-44, QD-1313) |
 ```
 
 with:
@@ -47736,10 +47709,10 @@ with:
 | Q-HARN-1 | §7 | Fork PiG or reimplement? | (b), for 7.3's reasons; decided by the owner (CO-117), asked again with Harness2's loop as Q-HIMP-1: "Our own harness". | owner, decided (CO-117) |
 ```
 
-84. **Appendix B, Q-HARN-4.** Replace:
+84. **Appendix B, Q-HARN-4.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-| (a): it records natively and its tool and approval rules are sidecar's; PiG is one flag away for people who want Pi's extensions and TUI. | owner |
+| (a): it records natively and its tool and approval rules are sidecar's; PiG is one flag away for people who want Pi's extensions and TUI. | owner, confirmed (CO-44, QD-1318) |
 ```
 
 with:
@@ -47802,16 +47775,16 @@ and after the row that starts `| CO-116 | the owner's answers on entry 21`, add:
 | CO-117 | the owner's answers on entry 22: refined runs, a program's opt-in; no PiG in enclaves; and the Harness its own package as the dependency rules allow; e.g. Dana turns on Refine runs for her release program: its page first shows what refining adds to a run and that a refined run asks before it acts; the next run is tried in copies that act on nothing, then runs once for real, and its `calendar_add` waits for her approval; attaching to her enclave reaches its `ur` Harness, with no PiG there | the program's page (DESIGN-UI.md T14) or `ur program refine` (§15.1) → the refined run (§31.14.1) → its approval (§7.8, §16.3), its record (§24) and its spend (§40.5); attach (§7.10); INTEGRATION.md's HIMP-12 and HIMP-14 | supported |
 ```
 
-89. **Appendix G, the count** (entry 21's text). Replace:
+89. **Appendix G, the count** (entry 21's text). Updated for the compute amendments fold of 2026-12-15 (QD-1834). Replace:
 
 ```text
-Of the questions whose decider is the owner, 98 are open; the owner has already settled 164 others, in
+Of the questions whose decider is the owner, 1 is open and 97 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 164 others, in
 ```
 
 with:
 
 ```text
-Of the questions whose decider is the owner, 96 are open; the owner has already settled 176 others, in
+Of the questions whose decider is the owner, 1 is open and 95 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 176 others, in
 ```
 
 The open count falls by two and the settled count rises by twelve: Q-HARN-1 and Q-HARN-4, open until now, and Q-HIMP-1 to Q-HIMP-8, Q-HIMP-19 and Q-HIMP-20, all settled by CO-117.
@@ -47871,30 +47844,8 @@ with:
 Entry 18 added Q-GPLAN-1, how people use a Google AI plan, which the owner decided the same day with its recommended answer (CO-109). Entry 22 adds Q-HIMP-1 and Q-HIMP-4, where Harness2's learnings are built and what its search may spend, which the owner decided the same day with their recommended answers (CO-117), and Q-HIMP-19, the Harness's own package, which the owner decided the same day otherwise than recommended, keeping it in the root (CO-117).
 ```
 
-95. **Appendix G.2, M11's entry.** Replace:
-
-```text
-| M11's entry | Q-INFER-1, Q-HARN-1, Q-CPHASE-3,
-```
-
-with:
-
-```text
-| M11's entry | Q-INFER-1, Q-CPHASE-3,
-```
-
-96. **Appendix G.2, M14's entry.** Replace:
-
-```text
-| M14's entry | Q-HARN-4, Q-HARN-5, Q-HARN-7, Q-HARN-8, Q-HARN-9, Q-HARN-10, Q-HARN-11, Q-BAL-7, Q-ENC-1, Q-ENC-2, Q-ENC-3, Q-ENC-5, Q-ENC-6, Q-ENC-8, Q-ENC-12, Q-ENC-13, Q-CTXH-4, Q-CTXH-11 |
-```
-
-with:
-
-```text
-| M14's entry | Q-HARN-5, Q-HARN-7, Q-HARN-8, Q-HARN-9, Q-HARN-10, Q-HARN-11, Q-BAL-7, Q-ENC-1, Q-ENC-2, Q-ENC-3, Q-ENC-5, Q-ENC-6, Q-ENC-8, Q-ENC-12, Q-ENC-13, Q-CTXH-4, Q-CTXH-11 |
-```
-
+95. **Appendix G.2, M11's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-HARN-1 as recommended (QD-1313), so G.2 has no M11 row; CO-117 decides it, and the counts move it from those confirmed to those settled.
+96. **Appendix G.2, M14's entry.** Updated for the compute amendments fold of 2026-12-15 (QD-1834). Nothing to change: the fold confirmed Q-HARN-4 as recommended (QD-1318), and every other question of M14's row, so G.2 has no M14 row; CO-117 decides it, and the counts move it from those confirmed to those settled.
 97. **Appendix H, design changes after the current design** (entry 17's text). Replace:
 
 ```text
@@ -47927,7 +47878,7 @@ Three earlier positions change, two by the owner's answer to Q-HIMP-7, "Drop PiG
 
 1. **PiG in enclaves, one flag away** (CO-1, which names PiG, as §19.7 reads it: "in an enclave, a person who wants Pi's extensions and TUI attaches PiG in place of the `ur` Harness, one flag away"; Q-HARN-4's answer, "PiG is one flag away for people who want Pi's extensions and TUI", standing by CO-44, as QD-1318 records it). **What changes:** enclaves ship no PiG: the image carries none, attach and its management mode reach the `ur` Harness alone, `ur harness rpc` takes no `--harness`, and Q-HARN-4 is decided for the Harness, the only harness an enclave ships (§3.2, §7.3, §7.10, §11.5, §11.10, §15.1, §19.7, D-HIMP-7). CO-1's "Look at `https://github.com/MichaelKinsy/PiG` for the harness" still holds as the Harness reads it: modeled on Pi's core, on Pi's formats, its goldens copied from PiG's fixtures. **Changed by:** CO-117, the owner's answer to Q-HIMP-7.
 
-2. **The enclave's PiG, "the newest version the proxy serves"** (DESIGN-COMPUTE-AMENDMENTS.md's QD-1255, answered on 2026-11-24 under the standing acceptance of recommended options): PiG taken through the module proxy as "the source of the Pi 1.5.0 goldens (§7.3, §7.10) and as the enclave image's pinned binary for attach's `--harness pig` (§11.5, §19.7)". **What changes:** only the goldens' source stays, lines of PiG v0.7.0's fixtures and of the Pi documentation it embeds, copied unchanged under their MIT licenses (`third_party/pig/`); no PiG binary is built or shipped, and dependencies.yml's and NOTICE's PiG entries name the goldens alone (D-HIMP-7). **Changed by:** CO-117, the owner's answer to Q-HIMP-7.
+2. **The enclave's PiG, "the newest version the proxy serves"** (QD-1255, answered on 2026-11-24 under the standing acceptance of recommended options, in DESIGN-COMPUTE.md's Appendix D since the compute amendments fold of 2026-12-15, QD-1834): PiG taken through the module proxy as "the source of the Pi 1.5.0 goldens (§7.3, §7.10) and as the enclave image's pinned binary for attach's `--harness pig` (§11.5, §19.7)". **What changes:** only the goldens' source stays, lines of PiG v0.7.0's fixtures and of the Pi documentation it embeds, copied unchanged under their MIT licenses (`third_party/pig/`); no PiG binary is built or shipped, and dependencies.yml's and NOTICE's PiG entries name the goldens alone (D-HIMP-7). **Changed by:** CO-117, the owner's answer to Q-HIMP-7.
 
 3. **Fork PiG or reimplement** (DESIGN-COMPUTE.md Q-HARN-1, its answer (b) standing by CO-44, as QD-1313 records it). Asked again as Q-HIMP-1, with a fork that would carry Harness2's loop. **What changes:** nothing: the owner chose "Our own harness (Recommended)" (CO-117), so the Harness stays sidecar's own, and Q-HARN-1 is decided (items 28 and 83).
 
@@ -47951,7 +47902,7 @@ Appendix H's rows:
 
 ```text
 | PiG in enclaves, one flag away: "in an enclave, a person who wants Pi's extensions and TUI attaches PiG in place of the `ur` Harness" | CO-1, which names PiG, as §19.7 reads it; Q-HARN-4 (CO-44), as QD-1318 records it | enclaves ship no PiG: the image carries none, attach and its management mode reach the `ur` Harness alone, and `ur harness rpc` takes no `--harness` | CO-117, the owner's answer to Q-HIMP-7 | §3.2, §7.3, §7.10, §11.5, §11.10, §15.1, §19.7, §31.14.1 |
-| PiG through the module proxy, "the newest version the proxy serves", as the source of the Pi 1.5.0 goldens and the enclave image's pinned binary | QD-1255 (DESIGN-COMPUTE-AMENDMENTS.md) | PiG stays only the goldens' source, lines of v0.7.0's fixtures copied unchanged; no PiG binary is built or shipped | CO-117, the owner's answer to Q-HIMP-7 | §7.3, §11.5, §31.14.1 |
+| PiG through the module proxy, "the newest version the proxy serves", as the source of the Pi 1.5.0 goldens and the enclave image's pinned binary | QD-1255 (Appendix D) | PiG stays only the goldens' source, lines of v0.7.0's fixtures copied unchanged; no PiG binary is built or shipped | CO-117, the owner's answer to Q-HIMP-7 | §7.3, §11.5, §31.14.1 |
 ```
 
 ### DESIGN-UI.md
@@ -47981,7 +47932,7 @@ Each quoted Find occurs once in DESIGN-UI.md as the entries named leave it.
 - **DROP-PIG-HANDOFF.md and DROP-PIG-E2E-HANDOFF.md,** now: the notes for the implementation and integration test developers on the piece built before the merge, beside UPDATES-HANDOFF.md and its E2E note.
 - **The code,** now, before the merge (Q-HIMP-20): `harness_rpc.go`'s `pig` harness, the fixtures that name `pig` and the conformance ledger's PiG peer, as When it lands lists them. The Harness's files stay where they are, in the root package (D-HIMP-19).
 - **The repository that holds the bench's pipeline,** when the pipeline is built: Harness2's LICENSE and NOTICE beside the adapted prompts, each adapted file marked as changed, as Apache-2.0's section 4 asks.
-- **Not touched:** RECORD.md, since no record kind changes; DESIGN-DEFER.md; DESIGN-COMPUTE-AMENDMENTS.md, whose QD-1255, QD-1313 and QD-1318 the owner's answers move, which Appendix H records, and whose "Builds" naming HARN-M14-07 the current build reads without it; the skills, whose text a search may change only in a release; README.md; ur.io's pages; and the harness paper in factury/papers.
+- **Not touched:** RECORD.md, since no record kind changes; DESIGN-DEFER.md; DESIGN-COMPUTE-AMENDMENTS.md, whose answers the compute amendments fold of 2026-12-15 (QD-1834) moved into DESIGN-COMPUTE.md: QD-1313's and QD-1318's are the confirmations of Q-HARN-1 and Q-HARN-4, which items 28, 29, 83 and 84 replace, and QD-1255's stands in Appendix D, which this entry changes as Appendix H records: folding it ends QD-1255's paragraph with "Changed by CO-117 (Q-HIMP-7): only the goldens' source stays, and no PiG binary is built or shipped (D-HIMP-7)." The "Builds" naming HARN-M14-07 left with the fold; the skills, whose text a search may change only in a release; README.md; ur.io's pages; and the harness paper in factury/papers.
 
 ### Tests
 
