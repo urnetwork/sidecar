@@ -12,13 +12,13 @@
 // and no file declares yet, a whole message or enum or an extension's field or value, is reported as unbuilt rather
 // than as a mismatch; a compute message a file declares is compared whole, as any.
 //
-// During the draft, what this finds of compute's wire is reported and never failed (S-GOV-8, the owner's answer of
+// During the draft, what this found of compute's wire was reported and never failed (S-GOV-8, the owner's answer of
 // 2026-12-02, QD-1677): a difference between a declaration and DESIGN-COMPUTE.md's fences or design_unfenced_test.go's
-// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences finds, each goes to t.Log beside a summary.
-// DESIGN.md's and RECORD.md's own fences fail as before, and wire_lock_test.go's freeze of released numbers is not
-// touched. compute-amendments-fold (QD-1483) is the one reconciliation of compute's code and fences; until it lands,
-// testComputeFencesReportOnly (design_fence_report_test.go) holds the mode, and testMarkComputeWire says whose wire a
-// declaration is.
+// compute entries, and what reading and joining DESIGN-COMPUTE.md's fences found, each went to t.Log beside a summary.
+// compute-amendments-fold (QD-1483, QD-1834) was the one reconciliation of compute's code and fences, and since it
+// testComputeFencesReportOnly (design_fence_report_test.go) is off, so those fail as DESIGN.md's and RECORD.md's own
+// fences always have; wire_lock_test.go's freeze of released numbers is not touched, and testMarkComputeWire still
+// says whose wire a declaration is.
 
 package protocol
 
@@ -1067,10 +1067,10 @@ func testWireReport(
 }
 
 // §4.9, and the rule that numbers stay as written. What DESIGN-COMPUTE.md writes and no file declares yet is listed,
-// never a mismatch, until its task lands (CARCH-M11-04). During the draft, what differs of compute's wire, from
-// DESIGN-COMPUTE.md's fences or design_unfenced_test.go's compute entries, and what reading those fences found, is
-// reported with t.Log and a summary rather than failed (S-GOV-8, QD-1677): compute-amendments-fold (QD-1483) is the one
-// reconciliation, and it turns testComputeFencesReportOnly off. DESIGN.md's and RECORD.md's own fences fail throughout.
+// never a mismatch, until its task lands (CARCH-M11-04). What differs of compute's wire, from DESIGN-COMPUTE.md's
+// fences or design_unfenced_test.go's compute entries, and what reading those fences finds, fails too since
+// compute-amendments-fold (QD-1483, QD-1834) turned testComputeFencesReportOnly off; during the draft it was reported
+// with t.Log and a summary (S-GOV-8, QD-1677). DESIGN.md's and RECORD.md's own fences fail throughout.
 func TestDeclarationsMatchTheirFences(t *testing.T) {
 	fences := testReadFences(t)
 	differences, computeDifferences, unbuilt := testWireReport(fences, protoregistry.GlobalFiles)
