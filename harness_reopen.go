@@ -71,6 +71,13 @@ type harnessWorkPlanReminderStore interface {
 	spendWorkPlanReminder(runId Id, count int) (int, error)
 }
 
+// The production registry clears a run's PromptProgram once the program's first version is recorded, so a reopen
+// writes it no more (program_session.go).
+type harnessPromptProgramStore interface {
+	// The rest of the run's record stays as it stands.
+	promptProgramRecorded(runId Id) error
+}
+
 // A run's journaled nodes read back: CTXH's SessionReader on a Sidecar, or a test's. Each node's entry, trust and
 // sender as the loop journaled them, in the order they were journaled.
 type HarnessRunReader interface {
@@ -171,6 +178,30 @@ func (self *harnessStoreOpenRuns) spendWorkPlanReminder(runId Id, count int) (in
 	return count, err
 }
 
+// Clears run's PromptProgram, read and written under the registry's lock so a reminder spent meanwhile stays spent. A
+// record without the mark is left unwritten; one that is gone, its run closed, is an error the caller only logs.
+func (self *harnessStoreOpenRuns) promptProgramRecorded(runId Id) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if err != nil {
+		return err
+	}
+	if run.RunId != runId {
+		return fmt.Errorf("%w: the prompt program's run changed", ErrHarnessRunInvalid)
+	}
+	if !run.PromptProgram {
+		return nil
+	}
+	run.PromptProgram = false
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
 // Reads and authenticates the complete sealed record before decoding it.
 func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {
 	reader, err := store.Open(name)
@@ -236,6 +267,18 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	}
 	if err := self.openRuns.Put(run); err != nil {
 		self.log.Warningf("[harness]an open run was not registered: %v", err)
+	}
+}
+
+// Marks agent's run as one whose prompt program is recorded, where the registry keeps the mark; one that does not write
+// is logged, and a later reopen's next prompt finds the version standing.
+func (self *Harness) openRunPromptRecorded(agent *harnessAgent) {
+	store, ok := self.openRuns.(harnessPromptProgramStore)
+	if !ok {
+		return
+	}
+	if err := store.promptProgramRecorded(agent.run.Id()); err != nil {
+		self.log.Warningf("[harness]an open run's recorded program was not marked: %v", err)
 	}
 }
 

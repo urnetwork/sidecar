@@ -376,3 +376,78 @@ func TestHarnessReopenKeepsProgram(t *testing.T) {
 	}
 	testProgramRootOnly(t, world, child.Run().Id(), &program)
 }
+
+// The sealed open-run registry stops marking a run's prompt program once its first version is recorded, keeping a work
+// plan reminder spent meanwhile, so a reopened run's prompts ask for no more records; a run whose version did not land
+// stays marked, and its reopened run's next prompt asks again.
+func TestHarnessReopenAfterRecordAsksNoMore(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	programs := &testHarnessPrograms{errs: []error{nil, ErrProgramJournalUnavailable}}
+	store := testWorkPlanReminderRegistryStore(t)
+	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns, Programs: programs})
+	recorded := world.agent(t, &HarnessAgentSpec{Name: "recorded"})
+	unrecorded := world.agent(t, &HarnessAgentSpec{Name: "unrecorded"})
+	marks := func() map[Id]*harnessOpenRun {
+		t.Helper()
+		runs, err := openRuns.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		byRun := map[Id]*harnessOpenRun{}
+		for _, run := range runs {
+			byRun[run.RunId] = run
+		}
+		return byRun
+	}
+	for _, agent := range []HarnessAgent{recorded, unrecorded} {
+		if run := marks()[agent.Run().Id()]; run == nil || !run.PromptProgram || run.Program == nil {
+			t.Fatalf("%s's run before its first prompt: %+v", agent.Name(), run)
+		}
+	}
+	if count, err := openRuns.spendWorkPlanReminder(recorded.Run().Id(), 1); err != nil || count != 1 {
+		t.Fatalf("spent %d: %v", count, err)
+	}
+	router.script(harnessTextCall("Planned."))
+	testProgramPrompt(t, recorded, "Plan the trip")
+	router.script(harnessTextCall("Booked."))
+	testProgramPrompt(t, unrecorded, "Book the rooms")
+	if asked := programs.asked(); len(asked) != 2 {
+		t.Fatalf("the first prompts asked %+v", asked)
+	}
+	byRun := marks()
+	if run := byRun[recorded.Run().Id()]; run == nil || run.PromptProgram || run.Program == nil ||
+		*run.Program != *recorded.(*harnessAgent).spec.Program || run.WorkPlanReminderCount != 1 {
+		t.Fatalf("the recorded run's record: %+v", run)
+	}
+	if run := byRun[unrecorded.Run().Id()]; run == nil || !run.PromptProgram {
+		t.Fatalf("the unrecorded run's record: %+v", run)
+	}
+
+	restarted, err := NewHarness(&HarnessArgs{
+		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs, Clock: world.clock,
+		Tools: harnessAgentTestSpecs(), TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns,
+		RunReader: &harnessTestRunReader{journal: world.journal}, WorkspaceParent: t.TempDir(), Programs: programs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the daemon stopped with both runs open: the first Harness is left as it was, as a crash leaves it
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(context.Background())
+	if err != nil || len(reopened) != 2 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	for _, again := range reopened {
+		router.script(harnessTextCall("Resumed."))
+		testProgramPrompt(t, again, "Pick up where we left off")
+	}
+	asked := programs.asked()
+	if len(asked) != 3 || asked[2].RunId != unrecorded.Run().Id() ||
+		asked[2].ProgramId != *unrecorded.(*harnessAgent).spec.Program {
+		t.Fatalf("the reopened runs' prompts asked %+v", asked)
+	}
+	if run := marks()[unrecorded.Run().Id()]; run == nil || run.PromptProgram {
+		t.Fatalf("the unrecorded run's record once its version landed: %+v", run)
+	}
+}

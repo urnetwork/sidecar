@@ -715,10 +715,18 @@ func (self *harnessAgent) recordPromptProgram(ctx context.Context, start *Progra
 		self.harness.log.Warningf("[harness]a session's program was not recorded; its next prompt tries again: %v", err)
 		return
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.promptProgram != nil {
+	marked := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.promptProgram == nil || self.promptProgram.recorded {
+			return false
+		}
 		self.promptProgram.recorded = true
+		return true
+	}()
+	if marked {
+		// the open-run registry stops asking a reopened run to record it again
+		self.harness.openRunPromptRecorded(self)
 	}
 }
 
