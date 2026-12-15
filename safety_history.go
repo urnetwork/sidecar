@@ -21,7 +21,7 @@
 //	           lack decisions
 //
 // SafetyAskReason reads the same vault for the reason this device's own check journaled for an ask, which the card of a
-// request it sent to the person shows on the device that runs the run alone (safety_render.go).
+// request it sent to the person shows on the device that runs the run alone (approval_auto_card.go).
 //
 // Opening an input's text in a review (CTXH's SessionReader, checked against the entry's SHA-256) is not built: a
 // review names what the record holds and where, and opens nothing yet. Nothing here creates, derives or unwraps a key.

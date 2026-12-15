@@ -14,8 +14,8 @@
 //	detail     the opened CanonicalActionDetail5 (Sidecar.OpenActionDetail5) as sealed_detail.<name>; a detail that did
 //	           not open takes no approval, as version 4's does
 //	auto       field 70's basis and rule numbers among the fields, and for a tainted request the check's card
-//	           (SafetyAskCard, SAFE-M13-11): "your automatic check did not approve this", the rules in words, and on
-//	           the device that runs the run the reason and the offer
+//	           (approval_auto_card.go's SafetyAskCard, SAFE-M13-11): "your automatic check did not approve this", the
+//	           rules in words, and on the device that runs the run the reason and the offer
 //	meaning    a sentence built around daemon-built fields, never from an agent's text, for each kind (see
 //	           approvalComputeMeaning), and kind 19's provider disclosure line, which opens its text, from CTRUST's
 //	           registry (ApprovalComputeDisclosureLines)
@@ -26,8 +26,9 @@
 //	           support conversation's card shows whole, and kind 24's release, whose versions' writer, taint and text
 //	           need the release's version reader
 //
-// A channel-4 decision's rendering is SafetyDecisionNote's (safety_render.go). The render is a value nothing changes. Package-level functions are
-// safe for concurrent use. On every leg but the ios_extension legs, as record_approval_render.go is.
+// A channel-4 decision's rendering is SafetyDecisionNote's (safety_render.go). The render is a value nothing changes.
+// Package-level functions are safe for concurrent use. On every leg but the ios_extension legs, as
+// record_approval_render.go is.
 
 package sidecar
 
@@ -117,7 +118,7 @@ type ApprovalComputeRender struct {
 	// Why this device takes no approval of the action, each a sentence; empty where it showed the action whole.
 	Withheld []string
 	// A tainted request whose field 70 the card shows: the check did not approve it, field 70's rules in words, and
-	// on the device that runs the run the reason and, where it is not_acknowledged, the offer (safety_render.go).
+	// on the device that runs the run the reason and, where it is not_acknowledged, the offer (approval_auto_card.go).
 	// Nil for any other request.
 	Auto *SafetyAskCard
 }
