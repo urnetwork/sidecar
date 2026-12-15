@@ -93,6 +93,10 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	if !self.settings.ServiceEnabled {
 		return nil, ErrSupportUnavailable
 	}
+	owner, err := self.captureSupportWriteOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	sendArgs := &SupportSendArgs{Surface: args.Surface, Sender: args.Sender}
 	sources := self.currentSources()
 
@@ -156,7 +160,7 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	// limits, then the outbox
 	self.sendLock.Lock()
 	defer self.sendLock.Unlock()
-	state, err := self.loadState()
+	state, err := self.loadStateFor(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +202,7 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 		State:         supportOutboxPending,
 		Disclosure:    disclosureVersion,
 	}
-	if err := self.enqueue(item, [][]byte{nil}, nil); err != nil {
+	if err := self.enqueue(ctx, owner, item, [][]byte{nil}, nil); err != nil {
 		return nil, err
 	}
 	self.logQueued(sendArgs, item, SupportLogDeciderNone)

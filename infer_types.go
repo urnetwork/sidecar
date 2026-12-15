@@ -141,6 +141,8 @@ type InferRequest struct {
 	Binding *InferBinding `json:"binding,omitempty"`
 	// The budget it spends, or nil (§16.4).
 	Budget *InferBudgetRef `json:"budget,omitempty"`
+	// The rendered Harness skill sections' byte counts, excluding the cache salt and instructions.
+	harnessSkillSectionByteCounts []int
 }
 
 // A tool call the model makes: its id, the tool's name, and its arguments as JSON text, whole on tool_call_end and a
