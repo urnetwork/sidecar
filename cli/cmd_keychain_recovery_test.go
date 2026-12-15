@@ -35,7 +35,7 @@ func (self *testUrRecoveryTarget) bindRecovery(ctx context.Context, binding *sid
 	self.bindings = append(self.bindings, binding)
 	self.compromises = append(self.compromises, compromise)
 	return &sidecar.RecoveryRotation{
-		KeySha256:         sidecar.RecoveryKeySha256(binding.Ed25519PublicKey),
+		KeySha256:         sidecar.RecoveryKeySha256(binding.SigningPublicKey),
 		PreviousKeySha256: self.previousKeySha256,
 		Pending:           self.pending,
 		Devices:           self.devices,
@@ -72,7 +72,7 @@ func TestKeychainRecoveryRotateShowsTheCodeOnce(t *testing.T) {
 		t.Fatalf("a yes: exit %d, %d bindings", code, len(target.bindings))
 	}
 	binding := target.bindings[0]
-	if err := sidecar.VerifyRecoveryGenesisSig(binding.Ed25519PublicKey, target.networkId, target.genesisSha256, binding.GenesisSig); err != nil {
+	if err := sidecar.VerifyRecoveryGenesisSig(binding.SigningPublicKey, target.networkId, target.genesisSha256, binding.GenesisSig); err != nil {
 		t.Fatal(err)
 	}
 	// the words on the terminal are the binding's code
@@ -96,7 +96,7 @@ func TestKeychainRecoveryRotateShowsTheCodeOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(keys.Ed25519PublicKey(), binding.Ed25519PublicKey) || !bytes.Equal(keys.XwingPublicKey(), binding.XwingPublicKey) {
+	if !bytes.Equal(keys.SigningPublicKey(), binding.SigningPublicKey) || !bytes.Equal(keys.XwingPublicKey(), binding.XwingPublicKey) {
 		t.Error("the words shown do not derive the binding signed")
 	}
 	// stdout holds no word of it, as a whole word: a code word can sit inside one of stdout's own ("cover" in "recovery")

@@ -51,6 +51,8 @@ type urBridgeConfig struct {
 	Filer     urBridgeFiler
 	// The ledger's rules at the newest verified state; nil lists none.
 	Rules func(ctx context.Context) ([]*sidecar.BridgeLedgerRule, error)
+	// The bridge's paired reach answers checked at the newest verified state; nil lists none.
+	PairedRoutes func(ctx context.Context) ([]*sidecar.BridgePairedRoute, error)
 	// The state's private names; nil lists none.
 	Names func() []*sidecar.DaemonBridgeName
 	// A private name or an overlay address as its sidecar; nil resolves ids alone.
@@ -255,7 +257,10 @@ type urBridgeBackend struct {
 	closed bool
 }
 
-var _ sidecar.DaemonBridgeBackend = (*urBridgeBackend)(nil)
+var (
+	_ sidecar.DaemonBridgeBackend       = (*urBridgeBackend)(nil)
+	_ sidecar.DaemonBridgePairedBackend = (*urBridgeBackend)(nil)
+)
 
 func (self *urBridgeBackend) SidecarId() sidecar.Id {
 	return self.config.SidecarId
@@ -277,6 +282,14 @@ func (self *urBridgeBackend) List(ctx context.Context) (*sidecar.DaemonBridgeLis
 	}
 	list.SharedBlock = self.backends.sharedBlock(self.network.networkId, status.Block)
 	return list, nil
+}
+
+// Reads the network's checked paired routes for the daemon status listing.
+func (self *urBridgeBackend) PairedRoutes(ctx context.Context) ([]*sidecar.BridgePairedRoute, error) {
+	if self.config.PairedRoutes == nil {
+		return nil, nil
+	}
+	return self.config.PairedRoutes(ctx)
 }
 
 func (self *urBridgeBackend) ResolveSidecar(ctx context.Context, name string) (sidecar.Id, error) {

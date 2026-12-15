@@ -23,9 +23,9 @@ import (
 // tests.
 const (
 	edgeTestRoot      = "zone.example."
-	edgeTestKskHex    = "5555555555555555555555555555555555555555555555555555555555555555"
-	edgeTestZskHex    = "6666666666666666666666666666666666666666666666666666666666666666"
-	edgeTestOtherHex  = "7777777777777777777777777777777777777777777777777777777777777777"
+	edgeTestKskHex    = "555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555"
+	edgeTestZskHex    = "666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666"
+	edgeTestOtherHex  = "777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777777"
 	edgeTestSoaRdata  = "ns1.zone.example. hostmaster.zone.example. 1 7200 3600 1209600 60"
 	edgeTestUserV4    = "11.22.33.44"
 	edgeTestHealthyV4 = "192.0.2.10"
@@ -37,7 +37,7 @@ func edgeTestKey(t testing.TB, scalarHex string) *ecdsa.PrivateKey {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
+	key, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func edgeTestDnskey(t testing.TB, root string, flags uint16, key *ecdsa.PrivateK
 		Hdr:       dns.RR_Header{Name: root, Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: 3600},
 		Flags:     flags,
 		Protocol:  3,
-		Algorithm: dns.ECDSAP256SHA256,
+		Algorithm: dns.ECDSAP384SHA384,
 		PublicKey: base64.StdEncoding.EncodeToString(point[1:]),
 	}
 }
@@ -84,7 +84,7 @@ func edgeTestWindow(t testing.TB, root string, notBefore time.Time, notAfter tim
 	}
 	rrsig := &dns.RRSIG{
 		Hdr:        dns.RR_Header{Name: root, Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 3600},
-		Algorithm:  dns.ECDSAP256SHA256,
+		Algorithm:  dns.ECDSAP384SHA384,
 		KeyTag:     records[0].KeyTag(),
 		SignerName: root,
 		Inception:  uint32(notBefore.Unix()),

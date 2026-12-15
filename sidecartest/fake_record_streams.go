@@ -72,8 +72,8 @@ type RecordStreamsScope struct {
 }
 
 type FakeRecordStreamsSettings struct {
-	// §11.12: a receipt-only depositor's deposit is at most this many bytes, else 429. The fake measures the batch as
-	// given, which is under its sealed size.
+	// §11.12: a receipt-only depositor's deposit is at most this many bytes, else 429: 8 KiB, evsservice's bound under
+	// the double signature (owner decision 821). The fake measures the batch as given, which is under its sealed size.
 	ReceiptByteCount int
 	// §11.12: and at most this many a UTC day per repo, else 429.
 	ReceiptDayCount int
@@ -86,7 +86,7 @@ type FakeRecordStreamsSettings struct {
 
 func DefaultFakeRecordStreamsSettings() *FakeRecordStreamsSettings {
 	return &FakeRecordStreamsSettings{
-		ReceiptByteCount: 4 * 1024,
+		ReceiptByteCount: 8 * 1024,
 		ReceiptDayCount:  256,
 		SlotRowCount:     64,
 	}

@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -36,6 +35,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The server name a sender's SNI carries: mx under the network's label.
@@ -298,7 +298,7 @@ func (self *mailReceiverTestKeys) promote() {
 // §13's chain on key: a leaf a test CA signed for names.
 func (self *mailReceiverTestKeys) issue(t *testing.T, key *TlsDeviceKey, names []string) *tls.Certificate {
 	t.Helper()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1094,8 +1094,8 @@ func (self *mailReceiverTestDnsBlock) RoundTrip(request *http.Request) (*http.Re
 func TestMailReceiverKeyRecordCarriesOnlyTheSpkiAndItsAttestation(t *testing.T) {
 	clock := newMailReceiverTestClock()
 	networkId, sidecarId := NewId(), NewId()
-	seed := bytes.Repeat([]byte{0x5a}, ed25519.SeedSize)
-	identityPublicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	seed := bytes.Repeat([]byte{0x5a}, bridge.SigningSeedByteCount)
+	identityPublicKey := testSigningPublicKeyFromSeed(seed)
 	block := &mailReceiverTestDnsBlock{}
 	dns, err := NewDnsClient(&DnsClientArgs{
 		DnsUrl:    "https://dns.test.example",
@@ -1162,8 +1162,8 @@ func TestMailReceiverKeyRecordCarriesOnlyTheSpkiAndItsAttestation(t *testing.T) 
 func TestMailReceiverRetirementBodyNamesOnlyTheRotatedOutKeysHash(t *testing.T) {
 	clock := newMailReceiverTestClock()
 	networkId, sidecarId := NewId(), NewId()
-	seed := bytes.Repeat([]byte{0x5b}, ed25519.SeedSize)
-	identityPublicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	seed := bytes.Repeat([]byte{0x5b}, bridge.SigningSeedByteCount)
+	identityPublicKey := testSigningPublicKeyFromSeed(seed)
 	block := &mailReceiverTestDnsBlock{}
 	dns, err := NewDnsClient(&DnsClientArgs{
 		DnsUrl:    "https://dns.test.example",

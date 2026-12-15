@@ -42,15 +42,18 @@ const (
 
 // Synthetic ids and keys, each a repeated byte (CODESTYLE's test data rule).
 var (
-	testDelegationNetworkId    = bytes.Repeat([]byte{0x0d}, 16)
-	testDelegationSubjectId    = bytes.Repeat([]byte{0x5a}, 16)
-	testDelegationWindowId     = bytes.Repeat([]byte{0xc0}, 16)
-	testDelegationTargetId     = bytes.Repeat([]byte{0x7a}, 16)
-	testDelegationOtherId      = bytes.Repeat([]byte{0x3b}, 16)
-	testDelegationSubjectKey   = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x51}, ed25519.SeedSize))
-	testDelegationWindowKey    = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0xc1}, ed25519.SeedSize))
-	testDelegationOtherKey     = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, ed25519.SeedSize))
-	testDelegationOtherNetwork = bytes.Repeat([]byte{0x0e}, 16)
+	testDelegationNetworkId  = bytes.Repeat([]byte{0x0d}, 16)
+	testDelegationSubjectId  = bytes.Repeat([]byte{0x5a}, 16)
+	testDelegationWindowId   = bytes.Repeat([]byte{0xc0}, 16)
+	testDelegationTargetId   = bytes.Repeat([]byte{0x7a}, 16)
+	testDelegationOtherId    = bytes.Repeat([]byte{0x3b}, 16)
+	testDelegationSubjectKey = testSeamKey(bytes.Repeat([]byte{0x51}, SigningSeedByteCount))
+	// The window ClientKey: Ed25519 always, never a seam key.
+	testDelegationWindowKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0xc1}, ed25519.SeedSize))
+	testDelegationOtherKey  = testSeamKey(bytes.Repeat([]byte{0x99}, SigningSeedByteCount))
+	// Another ClientKey, of the same seed as testDelegationOtherKey.
+	testDelegationOtherClientKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, ed25519.SeedSize))
+	testDelegationOtherNetwork   = bytes.Repeat([]byte{0x0e}, 16)
 )
 
 // The delegation every case starts from, valid against testDelegationCheck.
@@ -75,7 +78,7 @@ func testDelegationCheck() *WindowDelegationCheck {
 		NowMs:                 testDelegationNowMs,
 		IdentityKey: func(sidecarId []byte) ([]byte, bool) {
 			if bytes.Equal(sidecarId, testDelegationSubjectId) {
-				return testDelegationSubjectKey.Public().(ed25519.PublicKey), true
+				return testDelegationSubjectKey.PublicKey(), true
 			}
 			return nil, false
 		},
@@ -83,12 +86,12 @@ func testDelegationCheck() *WindowDelegationCheck {
 }
 
 // A Signed's bytes over body as signedType, by key under signerId.
-func testDelegationSign(t testing.TB, key ed25519.PrivateKey, signerId []byte, signedType SignedType, body []byte) []byte {
+func testDelegationSign(t testing.TB, key *SigningSeamKey, signerId []byte, signedType SignedType, body []byte) []byte {
 	t.Helper()
 	signed := &Signed{
 		Body:      body,
 		SignerId:  signerId,
-		Signature: ed25519.Sign(key, SignedBytes(SignedPurposeWindowDelegation, signedType, body)),
+		Signature: key.Sign(SignedPurposeWindowDelegation, signedType, body),
 		Type:      uint32(signedType),
 	}
 	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
@@ -175,7 +178,7 @@ func testDelegationVectorCases(t testing.TB) []*testDelegationCase {
 
 	add("valid", testDelegationSigned(t, testDelegation()), "")
 	add("window client key mismatched", mutated(func(delegation *WindowDelegation) {
-		delegation.WindowClientPublicKey = testDelegationOtherKey.Public().(ed25519.PublicKey)
+		delegation.WindowClientPublicKey = testDelegationOtherClientKey.Public().(ed25519.PublicKey)
 	}), "mismatch")
 	add("expired", mutated(func(delegation *WindowDelegation) {
 		delegation.NotAfterMs = testDelegationNowMs
@@ -253,11 +256,12 @@ func testDelegationVectorBytes(t testing.TB) []byte {
 	vectors := &testDelegationVectors{
 		Comment: "WindowDelegation vectors (sidecar design §17.9, D-BRIDGE-17): each case's signed is the Signed bytes " +
 			"a contract carries, verified against the host's view below, subject_sidecar_id being the one admitted " +
-			"identity, at now_ms; refusal names the check that refuses it, empty for one that verifies. Synthetic " +
-			"ids and keys from fixed seeds.",
+			"identity, at now_ms; refusal names the check that refuses it, empty for one that verifies. The subject's " +
+			"identity key is a double key (Ed25519 || ML-DSA-65, 1,984 B; signatures 3,373 B, the ML-DSA-65 half " +
+			"deterministic here; owner decision 821). Synthetic ids and keys from fixed seeds.",
 		NowMs:            check.NowMs,
 		SubjectSidecarId: hex.EncodeToString(testDelegationSubjectId),
-		SubjectPublicKey: hex.EncodeToString(testDelegationSubjectKey.Public().(ed25519.PublicKey)),
+		SubjectPublicKey: hex.EncodeToString(testDelegationSubjectKey.PublicKey()),
 		NetworkId:        hex.EncodeToString(check.NetworkId),
 		WindowClientId:   hex.EncodeToString(check.WindowClientId),
 		WindowClientKey:  hex.EncodeToString(check.WindowClientPublicKey),
@@ -352,7 +356,7 @@ func TestVerifyWindowDelegationRefusesEachMismatchAlone(t *testing.T) {
 		{name: "unsealed network", mutate: func(check *WindowDelegationCheck) { check.NetworkId = make([]byte, 16) }, refusal: ErrWindowDelegationMismatch},
 		{name: "source", mutate: func(check *WindowDelegationCheck) { check.WindowClientId = testDelegationOtherId }, refusal: ErrWindowDelegationMismatch},
 		{name: "session key", mutate: func(check *WindowDelegationCheck) {
-			check.WindowClientPublicKey = testDelegationOtherKey.Public().(ed25519.PublicKey)
+			check.WindowClientPublicKey = testDelegationOtherClientKey.Public().(ed25519.PublicKey)
 		}, refusal: ErrWindowDelegationMismatch},
 		{name: "no session key", mutate: func(check *WindowDelegationCheck) { check.WindowClientPublicKey = nil }, refusal: ErrWindowDelegationMismatch},
 		{name: "target", mutate: func(check *WindowDelegationCheck) { check.TargetSidecarId = testDelegationOtherId }, refusal: ErrWindowDelegationMismatch},
@@ -364,7 +368,7 @@ func TestVerifyWindowDelegationRefusesEachMismatchAlone(t *testing.T) {
 		}, refusal: ErrWindowDelegationSigner},
 		{name: "another pinned key", mutate: func(check *WindowDelegationCheck) {
 			check.IdentityKey = func(sidecarId []byte) ([]byte, bool) {
-				return testDelegationOtherKey.Public().(ed25519.PublicKey), true
+				return testDelegationOtherKey.PublicKey(), true
 			}
 		}, refusal: ErrSignedSignature},
 	}
@@ -388,7 +392,7 @@ func TestWindowDelegationRefusesAShareCertificate(t *testing.T) {
 	shareCert := testDelegationMarshal(t, &ShareCert{
 		ShareId:          testDelegationOtherId,
 		ConfigGeneration: 3,
-		SignerPublicKey:  testDelegationOtherKey.Public().(ed25519.PublicKey),
+		SignerPublicKey:  testDelegationOtherKey.PublicKey(),
 		NotAfterMs:       testDelegationNowMs + testDelegationWeekMs,
 	})
 	asCert := testDelegationSign(t, testDelegationSubjectKey, testDelegationSubjectId, SignedType_SIGNED_SHARE_CERT, shareCert)
@@ -450,7 +454,7 @@ func TestWindowDelegationSignedRoundTrips(t *testing.T) {
 		return &Signed{
 			Body:      body,
 			SignerId:  testDelegationSubjectId,
-			Signature: ed25519.Sign(testDelegationSubjectKey, SignedBytes(purpose, signedType, body)),
+			Signature: testDelegationSubjectKey.Sign(purpose, signedType, body),
 			Type:      uint32(signedType),
 		}, nil
 	}
@@ -499,4 +503,13 @@ func TestWindowDelegationSignedRoundTrips(t *testing.T) {
 	if _, err := WindowDelegationSigned(withShare, sign, nil); !errors.Is(err, ErrWindowDelegationShare) {
 		t.Fatalf("a share: %v", err)
 	}
+}
+
+// The seam key of a test seed (the signing seam): the double key of the seed, its signatures deterministic.
+func testSeamKey(seed []byte) *SigningSeamKey {
+	key, err := TestSigningKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	return key
 }

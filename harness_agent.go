@@ -112,6 +112,8 @@ type harnessContextNode struct {
 	needsCacheSaltPatch bool
 	// The node predates the system message of the run's newest mode change (harness_mode_dispatch.go).
 	needsModePatch bool
+	// The node predates the run's newest tools_load patch (harness_tools_load_run.go).
+	needsToolsLoadPatch bool
 }
 
 // One agent.
@@ -140,6 +142,8 @@ type harnessAgent struct {
 	saltLine string
 	// the sections the run's mode changes gave, which a branch from before the newest carries
 	modePatchSections []*HarnessPiSection
+	// the tools tools_load declared and accepted (harness_tools_load.go)
+	toolsLoad harnessToolsLoadState
 	// a SetModel waiting for the next call, and who asked
 	pendingModel     string
 	pendingChangedBy string
@@ -241,7 +245,7 @@ type harnessAgentStart struct {
 
 // The tool budget for model: the catalog's entry for it, resolved.
 func (self *Harness) modelEntry(ctx context.Context, model string) (*InferCatalogResolution, error) {
-	catalog, err := self.router.Catalog(ctx)
+	catalog, err := inferCatalogForModel(ctx, self.router, model)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +312,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		return nil, err
 	}
 	runArgs := &HarnessRunArgs{RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
-		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks}
+		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
+		billingAgentId: registration.billingAgentId}
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks
@@ -404,7 +409,11 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 		}
 		parentId = linkEntry.Id()
 	}
-	for _, entry := range harnessPiSystemEntries(parentId, sections, toolRuns, now) {
+	entries := harnessPiSystemEntries(parentId, sections, toolRuns, now)
+	if err := self.checkSystemEntries(entries, parentRunId != nil); err != nil {
+		return err
+	}
+	for _, entry := range entries {
 		if err := self.journalWith(ctx, entry, parentRunId, false, ""); err != nil {
 			return err
 		}
@@ -419,6 +428,24 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText string, re
 	// the run's first model_change records the mode it starts in
 	change := newHarnessModeChangeEntry(self.leafNodeId, self.harness.clock.Now(), modelChange, self.mode)
 	return self.journalWith(ctx, change, nil, false, "")
+}
+
+// Checks every system message against the journal's item format before any is written, so a declaration that cannot
+// fit on its own leaves no partial system. A journal that cannot check takes them as they are written.
+func (self *harnessAgent) checkSystemEntries(entries []*HarnessPiEntry, continued bool) error {
+	checker, canCheck := self.harness.journal.(interface {
+		checkSystemItem(entry *HarnessPiEntry, continued bool) error
+	})
+	if !canCheck {
+		return nil
+	}
+	for _, entry := range entries {
+		if err := checker.checkSystemItem(entry, continued); err != nil {
+			return err
+		}
+		continued = false
+	}
+	return nil
 }
 
 // Builds the system message with sections and the first tool run, followed by messages that add the remaining tools.
@@ -801,8 +828,9 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	if err != nil {
 		return err
 	}
-	runId, agentId := self.run.Id(), self.id
-	checkErr := self.harness.router.Check(ctx, &InferRequest{Model: resolution.Name, RunId: &runId, AgentId: &agentId})
+	request := &InferRequest{Model: resolution.Name}
+	self.run.bindInferRequest(request)
+	checkErr := self.harness.router.Check(ctx, request)
 	switch InferErrorCodeOf(checkErr) {
 	case InferErrorModelRefused, InferErrorServiceModel, InferErrorTeeUnverified:
 		return checkErr

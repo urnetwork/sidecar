@@ -1,0 +1,86 @@
+{
+  "session_id": "3f6ab3ac-84d2-4f05-a511-000000000001",
+  "title": "Adaptive options on a catalog model unknown to Claude Code, a tool turn, and a token count",
+  "requests": [
+    {
+      "name": "read-fixture",
+      "body": {
+        "model": "local-scripted-off",
+        "stream": true,
+        "max_tokens": 1024,
+        "thinking": { "type": "adaptive" },
+        "output_config": { "effort": "high" },
+        "context_management": { "edits": [{ "type": "clear_tool_uses_20250919" }] },
+        "system": [
+          { "type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.330; cc_entrypoint=cli; cch=fixture-attribution;" },
+          { "type": "text", "text": "Use the fixture tool to read the result.", "cache_control": { "type": "ephemeral" } }
+        ],
+        "messages": [
+          { "role": "user", "content": "We are reviewing the fixture notes." },
+          { "role": "system", "content": [{ "type": "text", "text": "fixture-mid-session-hint" }] },
+          { "role": "user", "content": [{ "type": "text", "text": "Read the fixture notes.", "cache_control": { "type": "ephemeral" } }] }
+        ],
+        "tools": [{
+          "name": "FixtureRead",
+          "description": "Read a fixture by name.",
+          "input_schema": { "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"] },
+          "cache_control": { "type": "ephemeral" },
+          "defer_loading": true,
+          "strict": true
+        }]
+      },
+      "model": {
+        "text": ["I can read ", "the fixture."],
+        "tool_calls": [{ "id": "toolu_fixture_read", "name": "FixtureRead", "arguments": "{\"name\":\"notes\"}" }],
+        "usage": { "input_tokens": 42, "output_tokens": 16 }
+      },
+      "expect": {
+        "status": 200,
+        "output": ["text", "tool_use"],
+        "function_calls": [{ "id": "toolu_fixture_read", "name": "FixtureRead", "arguments": "{\"name\":\"notes\"}" }],
+        "stop_reason": "tool_use",
+        "ping": true
+      }
+    },
+    {
+      "name": "summarize-fixture",
+      "body": {
+        "model": "local-scripted-off",
+        "stream": true,
+        "max_tokens": 1024,
+        "thinking": { "type": "disabled" },
+        "system": [{ "type": "text", "text": "Use the fixture tool to read the result." }],
+        "messages": [
+          { "role": "user", "content": "We are reviewing the fixture notes." },
+          { "role": "user", "content": [{ "type": "text", "text": "Read the fixture notes." }] },
+          { "role": "assistant", "content": [
+            { "type": "text", "text": "I can read the fixture." },
+            { "type": "tool_use", "id": "toolu_fixture_read", "name": "FixtureRead", "input": { "name": "notes" } }
+          ] },
+          { "role": "user", "content": [{
+            "type": "tool_result", "tool_use_id": "toolu_fixture_read",
+            "content": [{ "type": "text", "text": "The notes contain a synthetic observation.", "cache_control": { "type": "ephemeral" } }]
+          }] }
+        ],
+        "tools": [{ "name": "FixtureRead", "description": "Read a fixture by name.", "input_schema": { "type": "object" } }]
+      },
+      "model": {
+        "text": ["The fixture notes are ready."],
+        "usage": { "input_tokens": 58, "output_tokens": 9 }
+      },
+      "expect": { "status": 200, "output": ["text"], "stop_reason": "end_turn" }
+    },
+    {
+      "name": "count-tokens",
+      "path": "/v1/messages/count_tokens",
+      "headers": { "Accept": "application/json" },
+      "body": {
+        "model": "local-scripted-off",
+        "system": [{ "type": "text", "text": "Use the fixture tool to read the result." }],
+        "messages": [{ "role": "user", "content": "Read the fixture notes." }],
+        "tools": [{ "name": "FixtureRead", "description": "Read a fixture by name.", "input_schema": { "type": "object" } }]
+      },
+      "expect": { "status": 200 }
+    }
+  ]
+}

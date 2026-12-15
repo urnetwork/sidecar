@@ -62,6 +62,12 @@ type HarnessSettings struct {
 	// follow it, each adding the next declarations within this; a declaration past it goes alone. Non-positive puts
 	// every declaration in one message.
 	SystemToolByteCount int
+	// The most names one tools_load call names (HARNESS-MODES's runtime contracts): 64. A call naming more is refused
+	// whole, loading none. Non-positive refuses every call.
+	ToolsLoadNameCount int
+	// The most bytes one name in a tools_load call takes: 128. A call with a longer name is refused whole.
+	// Non-positive refuses every call.
+	ToolsLoadNameByteCount int
 	// Bytes counted as one token where the Harness estimates a text's tokens itself (a schema, the skill, a message
 	// before a provider has counted it): 4, Pi's chars/4 estimate. Below 1 counts each byte a token.
 	TokenEstimateByteCount int
@@ -112,6 +118,13 @@ type HarnessSettings struct {
 	// The events a subscriber's queue holds before its oldest delta is folded or, past it, the subscriber is dropped,
 	// so a slow view never holds the loop: 1024. Below 1 holds one.
 	EventSubscriberBufferCount int
+	// The minimum time between delivered Work snapshots of one agent.
+	// Default 500 ms gives the two-per-second release limit. Shorter
+	// intervals, including zero, take that minimum.
+	WorkEventInterval time.Duration
+	// The aggregate bytes of ordinary frames held behind already-stamped Work.
+	// Non-positive takes the 16 MiB default.
+	WorkEventSuffixByteCount int64
 
 	// §7.9's limits for a local Harness: 8 agents at work at once, a woken one past them waiting its turn (§20.7), and
 	// 4 levels counted along the parent chain the Harness holds. Non-positive starts none.
@@ -189,6 +202,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 			"agent_register", "agent_summary", "agent_send", "agent_inbox", AgentToolWorkPlan,
 		},
 		SystemToolByteCount:    8 * 1024,
+		ToolsLoadNameCount:     64,
+		ToolsLoadNameByteCount: 128,
 		TokenEstimateByteCount: 4,
 		ToolCallSlowAfter:      10 * time.Second,
 		Work:                   DefaultAgentWorkSettings(),
@@ -213,6 +228,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,
+		WorkEventInterval:          time.Second / 2,
+		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
 		AgentConcurrentCount: 8,
 		AgentDepthCount:      4,

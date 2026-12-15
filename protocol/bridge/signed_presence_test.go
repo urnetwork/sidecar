@@ -894,22 +894,23 @@ func TestVerifyPresenceCountersignWebAuthnProfile(t *testing.T) {
 
 // The exported checks read webAuthnOrigins and refuse every other origin alike (QD-073), the fixture origins included,
 // so no test passes against the release by way of a fixture. The one test that reads the table: each of its entries
-// verifies per use and as a countersignature, and every other origin, each validly signed, is refused by both.
+// verifies as a KeyRegister's own proof, the one statement a presence key signs alone (D-MCP-43), and as a
+// countersignature, and every other origin, each validly signed, is refused by both.
 func TestVerifiersReadTheReleaseOriginTable(t *testing.T) {
 	statements := testActStatements(1)
 	statement := statements[0]
 	key, publicKey := testP256Key(t)
-	// the per-use answer, then the countersignature's
+	// the proof's answer, then the countersignature's
 	verifyBoth := func(origin string) []error {
-		perUse := testGoodWebAuthnAssertion(t, statement.purpose, statement.signedType, statement.body)
-		perUse.origin = origin
-		signed := perUse.sign(t, key, statement.purpose, statement.signedType, statement.body)
+		proof := testGoodWebAuthnAssertion(t, testProofPurpose, testProofType, testBody)
+		proof.origin = origin
+		signed := proof.sign(t, key, testProofPurpose, testProofType, testBody)
 		check := testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) {
 			assertion.origin = origin
 		})
 		countersigned := testCountersignedAct(t, statements, check)[0]
 		return []error{
-			VerifySigned(signed, statement.purpose, statement.signedType, SignedKeyAlgWebAuthnEs256, publicKey),
+			VerifySigned(signed, testProofPurpose, testProofType, SignedKeyAlgWebAuthnEs256, publicKey),
 			VerifyPresenceCountersign(countersigned, statement.purpose, SignedKeyAlgWebAuthnEs256, publicKey),
 		}
 	}
@@ -1167,17 +1168,18 @@ func TestCountersignedBytesNeverVerifyAsAStatement(t *testing.T) {
 	}
 }
 
-// Each check's assertion stands for its own message: a per-use assertion over a statement's signed bytes is no
-// countersignature of it, and a countersignature's assertion, its act fields gone, is no per-use signature.
+// Each check's assertion stands for its own message: an assertion over a KeyRegister proof's signed bytes, the one
+// statement a presence key signs alone, is no countersignature of it, and a countersignature's assertion, its act
+// fields gone, is no proof. A countersignature's assertion offered as a statement's own signature is refused before
+// its challenge is read, since a presence key signs no statement alone (D-MCP-43).
 func TestAssertionsDoNotCrossBetweenChecks(t *testing.T) {
 	origins := testFixtureOrigins(t)
-	statements := testActStatements(1)
-	statement := statements[0]
+	proofStatement := &testActStatement{purpose: testProofPurpose, signedType: testProofType, body: testBody}
 	key, publicKey := testP256Key(t)
 
-	perUse := testGoodWebAuthnAssertion(t, statement.purpose, statement.signedType, statement.body)
-	signed := perUse.sign(t, key, statement.purpose, statement.signedType, statement.body)
-	err := verifySigned(signed, statement.purpose, statement.signedType, SignedKeyAlgWebAuthnEs256, publicKey, origins)
+	proof := testGoodWebAuthnAssertion(t, proofStatement.purpose, proofStatement.signedType, proofStatement.body)
+	signed := proof.sign(t, key, proofStatement.purpose, proofStatement.signedType, proofStatement.body)
+	err := verifySigned(signed, testProofPurpose, testProofType, SignedKeyAlgWebAuthnEs256, publicKey, origins)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1185,24 +1187,34 @@ func TestAssertionsDoNotCrossBetweenChecks(t *testing.T) {
 	signed.Webauthn.KeyId = testPresenceKeyId
 	signed.Webauthn.Signature = signed.Signature
 	signed.Webauthn.ActSize = 1
-	err = verifyPresenceCountersign(signed, statement.purpose, SignedKeyAlgWebAuthnEs256, publicKey, origins)
+	err = verifyPresenceCountersign(signed, testProofPurpose, SignedKeyAlgWebAuthnEs256, publicKey, origins)
 	if !errors.Is(err, ErrSignedEvidence) || !strings.Contains(err.Error(), "challenge") {
-		t.Errorf("a per-use assertion as a countersignature: %v", err)
+		t.Errorf("a proof's assertion as a countersignature: %v", err)
 	}
 
-	countersigned := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, nil))[0]
-	reused := &Signed{
-		Body:      countersigned.Body,
-		Signature: countersigned.Webauthn.Signature,
-		Webauthn: &WebAuthnEvidence{
-			AuthenticatorData: countersigned.Webauthn.AuthenticatorData,
-			ClientDataJson:    countersigned.Webauthn.ClientDataJson,
-		},
-		Type: countersigned.Type,
-	}
-	err = verifySigned(reused, statement.purpose, statement.signedType, SignedKeyAlgWebAuthnEs256, publicKey, origins)
-	if !errors.Is(err, ErrSignedEvidence) || !strings.Contains(err.Error(), "challenge") {
-		t.Errorf("a countersignature as a per-use assertion: %v", err)
+	for _, statement := range []*testActStatement{proofStatement, testActStatements(1)[0]} {
+		countersigned := testCountersignedAct(
+			t,
+			[]*testActStatement{statement},
+			testWebAuthnPresenceCheck(t, key, nil),
+		)[0]
+		reused := &Signed{
+			Body:      countersigned.Body,
+			Signature: countersigned.Webauthn.Signature,
+			Webauthn: &WebAuthnEvidence{
+				AuthenticatorData: countersigned.Webauthn.AuthenticatorData,
+				ClientDataJson:    countersigned.Webauthn.ClientDataJson,
+			},
+			Type: countersigned.Type,
+		}
+		err = verifySigned(reused, statement.purpose, statement.signedType, SignedKeyAlgWebAuthnEs256, publicKey, origins)
+		want, reason := ErrSignedEvidence, "challenge"
+		if statement != proofStatement {
+			want, reason = ErrSignedKey, "alone"
+		}
+		if !errors.Is(err, want) || !strings.Contains(err.Error(), reason) {
+			t.Errorf("a countersignature of %s as its own signature: %v", statement.purpose, err)
+		}
 	}
 }
 

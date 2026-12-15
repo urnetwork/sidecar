@@ -581,13 +581,12 @@ func (self *ProgramSession) RecordPromptProgram(ctx context.Context, start *Prog
 	if start == nil || start.ProgramId == (Id{}) {
 		return fmt.Errorf("%w: no program", ErrProgramInvalid)
 	}
-	runToken := SupportLogFieldRun(start.RunId.Bytes())
 	err := self.record(ctx, start)
 	if err != nil {
-		self.log.Event(SupportLogCodeProgramsPromptUnrecorded, runToken)
+		self.log.Event(SupportLogCodeProgramsPromptUnrecorded, SupportLogFieldRun(start.RunId.Bytes()))
 		return err
 	}
-	self.log.Event(SupportLogCodeProgramsPromptRecorded, runToken)
+	self.log.Event(SupportLogCodeProgramsPromptRecorded, SupportLogFieldRun(start.RunId.Bytes()))
 	return nil
 }
 

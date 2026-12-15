@@ -303,6 +303,51 @@ func TestPlainReinstallKeepsGatewaySealed(t *testing.T) {
 	}
 }
 
+// A plain reinstall carries whole saved gateway settings and leaves an incomplete seal and its files intact.
+func TestPlainReinstallRefusesInvalidSavedGateway(t *testing.T) {
+	home := testHarnessHome(t, codexHookHarness)
+	state := t.TempDir()
+	installed := testInstallHarness(t, testGatewayInstallArgs(home, state, testHarnessGateway()))
+	args := testHarnessArgs(codexHookHarness, home, state)
+	valid, err := PlanHarnessInstall(args)
+	if err != nil || valid == nil || !harnessGatewayEqual(valid.Gateway(), installed.Seal.Gateway) {
+		t.Fatalf("a plain install could not carry the valid saved gateway: %v", err)
+	}
+
+	sealedPath := installed.Seal.path(state)
+	filesBefore := make([]string, len(installed.Files))
+	for i, file := range installed.Files {
+		filesBefore[i] = testGatewayRead(t, file.Path)
+	}
+	for _, fixture := range []struct {
+		name   string
+		change func(*HarnessGateway)
+	}{
+		{name: "missing network", change: func(gateway *HarnessGateway) { gateway.NetworkId = sidecar.Id{} }},
+		{name: "missing model context window", change: func(gateway *HarnessGateway) { gateway.Models[0].ContextWindow = 0 }},
+	} {
+		seal := *installed.Seal
+		seal.Gateway = installed.Seal.Gateway.clone()
+		fixture.change(seal.Gateway)
+		if err := writeHarnessSeal(state, &seal); err != nil {
+			t.Fatalf("%s: storing the fixture seal: %v", fixture.name, err)
+		}
+		sealBefore := testGatewayRead(t, sealedPath)
+		plan, err := PlanHarnessInstall(args)
+		if plan != nil || !errors.Is(err, ErrHarnessConfig) || !strings.Contains(err.Error(), "invalid gateway settings") {
+			t.Errorf("%s: wanted an invalid gateway refusal with no plan, got %v", fixture.name, err)
+		}
+		if testGatewayRead(t, sealedPath) != sealBefore {
+			t.Errorf("%s: the saved seal changed", fixture.name)
+		}
+		for i, file := range installed.Files {
+			if testGatewayRead(t, file.Path) != filesBefore[i] {
+				t.Errorf("%s: %s changed", fixture.name, filepath.Base(file.Path))
+			}
+		}
+	}
+}
+
 // A render answering next for every harness, counting its calls.
 type testGatewayRender struct {
 	next  *HarnessGateway
