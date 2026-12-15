@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,6 +20,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The committed BLS signatures use a synthetic key and quicknet's signing
@@ -372,5 +375,66 @@ func TestInferTeeBeaconAdmissionRefusesRoundExpiredAtHandoff(t *testing.T) {
 	invoke, err := admission.takeBeaconInvocation(ctx, testInferTeePrepared(world), []inferTeeBeaconEvidence{record}, http.MethodPost, transport.Invoke, transport.Envelope)
 	if !verified || invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified {
 		t.Fatalf("a round that expired at handoff yielded an invocation or failed earlier: %v", err)
+	}
+}
+
+// Prepare's wire answer reads as the broker's route gave it: the authority it names, the nonces' lifetime counted from
+// the answer's arrival, and each instance's id, key, nonces and load hint, copied. An authority this device does not
+// take, a zero lifetime and a zero arrival read as none, and a lifetime past what a Duration holds stays after the
+// arrival.
+func TestInferTeePrepareAnswerOfReadsTheWire(t *testing.T) {
+	if inferTeePrepareAnswerOf(nil, testAttestNow) != nil {
+		t.Fatal("no wire answer read as an answer")
+	}
+	key := []byte{1, 2, 3}
+	wire := &protocol.InferPrepareAnswer{
+		NonceLifetimeMs: 90_000,
+		NonceAuthority:  protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_DEVICE,
+		Instances: []*protocol.InferPreparedInstance{
+			{InstanceId: "instance-a1", E2EPublicKey: key, Nonces: []string{"nonce-1", "nonce-2"}, LoadHintMilli: 1500},
+			{InstanceId: "instance-a2", E2EPublicKey: []byte{4}, Nonces: []string{"nonce-3"}},
+		},
+	}
+	answer := inferTeePrepareAnswerOf(wire, testAttestNow)
+	if answer.NonceAuthority != inferTeeNonceAuthorityDevice || !answer.NoncesExpire.Equal(testAttestNow.Add(90*time.Second)) ||
+		len(answer.Beacon) != 0 || len(answer.Instances) != 2 {
+		t.Fatalf("read %+v", answer)
+	}
+	first, second := answer.Instances[0], answer.Instances[1]
+	if first.InstanceId != "instance-a1" || !bytes.Equal(first.E2ePublicKey, []byte{1, 2, 3}) ||
+		!slices.Equal(first.Nonces, []string{"nonce-1", "nonce-2"}) || first.LoadHint != 1.5 {
+		t.Fatalf("read the first instance as %+v", first)
+	}
+	if second.InstanceId != "instance-a2" || second.LoadHint != 0 || !slices.Equal(second.Nonces, []string{"nonce-3"}) {
+		t.Fatalf("read the second instance as %+v", second)
+	}
+	key[0] = 9
+	wire.Instances[0].Nonces[0] = "changed"
+	if first.E2ePublicKey[0] != 1 || first.Nonces[0] != "nonce-1" {
+		t.Fatal("the answer shares the wire's key or nonces")
+	}
+
+	wire.NonceAuthority = protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON
+	if read := inferTeePrepareAnswerOf(wire, testAttestNow); read.NonceAuthority != inferTeeNonceAuthorityBeacon || len(read.Beacon) != 0 {
+		t.Fatalf("the beacon authority read as %q with %d records", read.NonceAuthority, len(read.Beacon))
+	}
+	for _, authority := range []protocol.InferNonceAuthority{protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED, 7} {
+		wire.NonceAuthority = authority
+		if read := inferTeePrepareAnswerOf(wire, testAttestNow); read.NonceAuthority != "" {
+			t.Fatalf("the wire's authority %d read as %q", authority, read.NonceAuthority)
+		}
+	}
+
+	wire.NonceLifetimeMs = 0
+	if read := inferTeePrepareAnswerOf(wire, testAttestNow); !read.NoncesExpire.IsZero() {
+		t.Fatalf("a zero lifetime read as %v", read.NoncesExpire)
+	}
+	wire.NonceLifetimeMs = 1
+	if read := inferTeePrepareAnswerOf(wire, time.Time{}); !read.NoncesExpire.IsZero() {
+		t.Fatalf("an answer with no arrival read a lifetime to %v", read.NoncesExpire)
+	}
+	wire.NonceLifetimeMs = math.MaxUint64
+	if read := inferTeePrepareAnswerOf(wire, testAttestNow); !testAttestNow.Before(read.NoncesExpire) {
+		t.Fatalf("the longest lifetime read as %v", read.NoncesExpire)
 	}
 }

@@ -26,9 +26,11 @@
 // the chosen instance's nonce in the device's durable record (infer_tee_nonce_store.go) before anything is sealed under
 // it.
 //
-// What stays open: the prepare and invoke wire's beacon and lifetime fields (the broker's TEE routes and their device
-// client), and a provider's own beacon layout and endpoints (K-104 to K-110). Until the client exists, no TEE call
-// constructs a path (infer_tee_path.go).
+// The broker's prepare route answers protocol.InferPrepareAnswer, which names the authority and the nonces' lifetime;
+// inferTeePrepareAnswerOf reads it into the answer the admission takes. What stays open: the wire relays no beacon
+// evidence yet, so an answer naming the beacon authority refuses as one with none; no device client of the broker's TEE
+// routes is registered, so no TEE call constructs a path (infer_tee_path.go); and a provider's own beacon layout and
+// endpoints (K-104 to K-110).
 
 package sidecar
 
@@ -36,8 +38,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"math"
 	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The authority the nonce of the evidence a prepare answer relays answers to (the file header): an identifier, which
@@ -52,7 +57,8 @@ const (
 )
 
 // What the broker's prepare answers for one admitted selection (§6.6's step 2, §5.6). The broker's TEE client maps its
-// wire answer to this; every field is required as the comments say, and the admission refuses an answer that breaks one.
+// wire answer to this (inferTeePrepareAnswerOf); every field is required as the comments say, and the admission refuses
+// an answer that breaks one.
 type inferTeePrepareAnswer struct {
 	// The authority any relayed evidence answers to.
 	NonceAuthority inferTeeNonceAuthority
@@ -72,6 +78,44 @@ type inferTeeBeaconEvidence struct {
 	InstanceId string
 	Round      AttestBeaconRound
 	Document   []byte
+}
+
+// The wire's unit for a load hint, thousandths (protocol.InferPreparedInstance's load_hint_milli): an identifier of
+// the format.
+const inferTeeLoadHintMilli = 1000
+
+// Prepare's answer as the broker's TEE route carries it, read on this device's clock at arrived, the answer's arrival:
+// the authority the wire names, the nonces' lifetime counted from arrived, and the instances as given, which the
+// admission checks. A wire authority this device does not take reads as none, and a zero lifetime or arrival as no
+// lifetime, so takePrepared refuses either. Nil where wire is nil.
+func inferTeePrepareAnswerOf(wire *protocol.InferPrepareAnswer, arrived time.Time) *inferTeePrepareAnswer {
+	if wire == nil {
+		return nil
+	}
+	answer := &inferTeePrepareAnswer{}
+	switch wire.GetNonceAuthority() {
+	case protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_DEVICE:
+		answer.NonceAuthority = inferTeeNonceAuthorityDevice
+	case protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON:
+		answer.NonceAuthority = inferTeeNonceAuthorityBeacon
+	}
+	if lifetimeMs := wire.GetNonceLifetimeMs(); 0 < lifetimeMs && !arrived.IsZero() {
+		// a lifetime past what a Duration holds only ever loses to the call's other deadlines
+		lifetime := time.Duration(math.MaxInt64)
+		if lifetimeMs <= uint64(math.MaxInt64/int64(time.Millisecond)) {
+			lifetime = time.Duration(lifetimeMs) * time.Millisecond
+		}
+		answer.NoncesExpire = arrived.Add(lifetime)
+	}
+	for _, instance := range wire.GetInstances() {
+		answer.Instances = append(answer.Instances, inferTeePreparedInstance{
+			InstanceId:   instance.GetInstanceId(),
+			E2ePublicKey: slices.Clone(instance.GetE2EPublicKey()),
+			Nonces:       slices.Clone(instance.GetNonces()),
+			LoadHint:     float64(instance.GetLoadHintMilli()) / inferTeeLoadHintMilli,
+		})
+	}
+	return answer
 }
 
 // The beacon records of one take of the admission.

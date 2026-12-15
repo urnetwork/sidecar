@@ -18,12 +18,17 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The VM keys of the beacon world's instances, one per instance its providers serve: generated once, as each costs a
@@ -498,5 +503,103 @@ func TestTeePathRefusesAReplayedNonceAcrossARestart(t *testing.T) {
 	second.rewriteWith(nil)
 	if _, err := second.infer(t, "teetwo"); err != nil {
 		t.Fatalf("a fresh nonce after a refused replay: %v", err)
+	}
+}
+
+// Prepare's answer as the broker's TEE route carries it (protocol.InferPrepareAnswer, encoded and read back,
+// inferTeePrepareAnswerOf) through the router. Under the device's own authority, with the route's lifetime or one past
+// what a Duration holds, the call serves and spends its nonce. A send at the end of the wire's lifetime refuses, and so
+// do a wire answer naming the beacon authority (the wire relays no beacon evidence), one naming none and one with no
+// lifetime, each with nothing sealed or sent and no nonce spent.
+func TestTeePathTakesPrepareAnswerAsTheWireCarriesIt(t *testing.T) {
+	overWire := func(world *testTeeBeaconWorld, change func(wire *protocol.InferPrepareAnswer)) {
+		world.relayNone()
+		world.rewriteWith(func(answer *inferTeePrepareAnswer) *inferTeePrepareAnswer {
+			now := world.chutes.tdx.clock.Now()
+			wire := &protocol.InferPrepareAnswer{
+				NonceLifetimeMs: uint64(answer.NoncesExpire.Sub(now) / time.Millisecond),
+				NonceAuthority:  protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_DEVICE,
+			}
+			for _, instance := range answer.Instances {
+				wire.Instances = append(wire.Instances, &protocol.InferPreparedInstance{
+					InstanceId: instance.InstanceId, E2EPublicKey: instance.E2ePublicKey, Nonces: instance.Nonces,
+					LoadHintMilli: uint32(math.Round(instance.LoadHint * inferTeeLoadHintMilli)),
+				})
+			}
+			if change != nil {
+				change(wire)
+			}
+			data, err := proto.Marshal(wire)
+			if err != nil {
+				world.t.Error(err)
+				return nil
+			}
+			read := &protocol.InferPrepareAnswer{}
+			if err := proto.Unmarshal(data, read); err != nil {
+				world.t.Error(err)
+				return nil
+			}
+			return inferTeePrepareAnswerOf(read, now)
+		})
+	}
+
+	for _, test := range []struct {
+		why    string
+		change func(wire *protocol.InferPrepareAnswer)
+	}{
+		{why: "the route's lifetime"},
+		{why: "a lifetime past what a Duration holds", change: func(wire *protocol.InferPrepareAnswer) {
+			wire.NonceLifetimeMs = math.MaxUint64
+		}},
+	} {
+		world := newTestTeeBeaconWorld(t, nil, nil)
+		overWire(world, test.change)
+		if _, err := world.infer(t, "teeone"); err != nil {
+			t.Fatalf("%s: %v", test.why, err)
+		}
+		_, invokes := world.broker.asked()
+		if len(invokes) != 1 || world.relayedDocument(invokes[0].InstanceId) != nil {
+			t.Fatalf("%s: %d invokes, or beacon evidence relayed", test.why, len(invokes))
+		}
+		spent := &inferTeeNonceUse{Provider: "teeone", InstanceId: invokes[0].InstanceId, Nonce: invokes[0].Nonce, Expires: testAttestNow.Add(time.Minute)}
+		testInferTeeRefusalOf(t, world.nonces.Consume(spent, testAttestNow), SupportLogTeeRefusalPrepare, InferErrorTeeUnverified)
+	}
+
+	world := newTestTeeBeaconWorld(t, nil, nil)
+	overWire(world, func(wire *protocol.InferPrepareAnswer) { wire.NonceLifetimeMs = uint64(time.Minute / time.Millisecond) })
+	// the plan asks the gate first, the send next
+	world.pathGate.onAsk = func(asked int) {
+		if asked == 2 {
+			world.chutes.tdx.clock.Set(testAttestNow.Add(time.Minute))
+		}
+	}
+	events, err := world.infer(t, "teeone")
+	world.requireRefused(t, "a send at the end of the wire's lifetime", events, err, "the TEE selection expired before sealing")
+	if _, err := world.store.Open(inferTeeNonceStoreFileName); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("a send at the end of the wire's lifetime spent a nonce: %v", err)
+	}
+
+	for _, test := range []struct {
+		why    string
+		change func(wire *protocol.InferPrepareAnswer)
+		want   string
+	}{
+		{why: "the beacon authority, which the wire relays no evidence for", change: func(wire *protocol.InferPrepareAnswer) {
+			wire.NonceAuthority = protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON
+		}, want: "prepare has no bounded, fresh beacon evidence"},
+		{why: "no authority", change: func(wire *protocol.InferPrepareAnswer) {
+			wire.NonceAuthority = protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED
+		}, want: "prepare names no nonce authority this device takes"},
+		{why: "no lifetime", change: func(wire *protocol.InferPrepareAnswer) {
+			wire.NonceLifetimeMs = 0
+		}, want: "prepare gave no lifetime for its one-use nonces"},
+	} {
+		world := newTestTeeBeaconWorld(t, nil, nil)
+		overWire(world, test.change)
+		events, err := world.infer(t, "teeone")
+		world.requireRefused(t, test.why, events, err, test.want)
+		if _, err := world.store.Open(inferTeeNonceStoreFileName); !errors.Is(err, ErrSidecarStoreAbsent) {
+			t.Fatalf("%s: a refused call spent a nonce: %v", test.why, err)
+		}
 	}
 }
