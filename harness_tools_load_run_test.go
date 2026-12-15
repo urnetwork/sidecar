@@ -231,6 +231,51 @@ func TestHarnessToolsLoadThroughTheLeanLoop(t *testing.T) {
 	if patches := harnessToolsLoadPatches(world, again); len(patches) != 1 {
 		t.Fatalf("the reopened run journaled %d patches", len(patches))
 	}
+
+	// a restart whose registry no longer serves report: the record's name gives the run no tool, and its next turn
+	// stops with nothing sent
+	without := map[string]*HarnessToolSpec{}
+	for name, spec := range world.tools {
+		if name != "report" {
+			without[name] = spec
+		}
+	}
+	revoked, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
+		Skill: &harnessTestSkill{text: harnessModeTestSkillText}, Clock: newHarnessTestClock(), Tools: without,
+		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(revoked.Close)
+	reopened, err = revoked.Reopen(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var third *harnessAgent
+	for _, open := range reopened {
+		if open.Run().Id() == agent.Run().Id() {
+			third = open.(*harnessAgent)
+		}
+	}
+	if third == nil || !slices.Equal(third.toolsLoad.declared, []string{"report"}) {
+		t.Fatal("the run did not reopen with its recorded load")
+	}
+	if _, _, ok := third.toolSet.tool("report"); ok {
+		t.Fatal("the reopened run took report's tool from the record")
+	}
+	before := len(world.check.direct.called())
+	log := harnessCollect(t, third)
+	if err := third.Prompt(t.Context(), "Report once more.", nil); err != nil {
+		t.Fatal(err)
+	}
+	end := log.until(t, HarnessEventAgentSettled)
+	if err := third.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(end)
+	if after := len(world.check.direct.called()); after != before || !strings.Contains(string(encoded), "no longer holds") {
+		t.Fatalf("%d calls after the revoked restart: %s", after-before, encoded)
+	}
 }
 
 // A call is refused whole: an unknown name, a name past the ceiling, an unavailable tool, a load past the tool budget
