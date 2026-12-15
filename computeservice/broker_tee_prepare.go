@@ -16,8 +16,10 @@ import (
 
 // Local resource limits. Only the provider can establish the validity window of its one-use nonces.
 type ComputeTeeBrokerSettings struct {
-	Instances            computePrepareInstanceLimits
-	IdMaxByteCount       int
+	Instances      computePrepareInstanceLimits
+	IdMaxByteCount int
+	// The longest Ur-Compute-Infer request header a TEE call may carry, its base64url text (broker_tee_routes.go).
+	HeaderMaxByteCount   int
 	EnvelopeMaxByteCount int
 	FrameMaxByteCount    int
 	AnswerMaxByteCount   int64
@@ -38,6 +40,7 @@ func DefaultComputeTeeBrokerSettings() *ComputeTeeBrokerSettings {
 			ValueMaxByteCount:        1024 * 1024,
 		},
 		IdMaxByteCount:       512,
+		HeaderMaxByteCount:   4 * 1024,
 		EnvelopeMaxByteCount: 4 * 1024 * 1024,
 		FrameMaxByteCount:    1024 * 1024,
 		AnswerMaxByteCount:   64 * 1024 * 1024,
@@ -214,7 +217,7 @@ func (self *computeTeeBroker) ready() bool {
 	}
 	s := self.settings
 	_, err := copyComputePrepareInstances(nil, s.Instances)
-	return err == nil && s.IdMaxByteCount > 0 && s.EnvelopeMaxByteCount > 0 && s.FrameMaxByteCount > 0 &&
+	return err == nil && s.IdMaxByteCount > 0 && s.HeaderMaxByteCount > 0 && s.EnvelopeMaxByteCount > 0 && s.FrameMaxByteCount > 0 &&
 		s.AnswerMaxByteCount > 0 && s.PrepareTimeout > 0 && s.InvokeTimeout > 0 && s.SettleTimeout > 0
 }
 

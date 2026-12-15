@@ -20,8 +20,10 @@
 //
 //  1. the body read whole under the route's bound before anything is answered (readComputeInferRequest), which also
 //     refuses a host writer that cannot bound a frame's write and flush (unavailable);
-//  2. the InferInvokeRequest whole: a streaming ComputeInferHeader with prepare's fields and a non-empty envelope
-//     (invalid, reason request); only the streaming codec has a bounded relay;
+//  2. the call's ComputeInferHeader from its one Ur-Compute-Infer request header, unpadded base64url of the header's
+//     deterministic encoding within HeaderMaxByteCount, asking for a stream with prepare's fields, and the
+//     InferInvokeRequest body with a non-empty envelope (invalid, reason request): a missing, repeated, padded,
+//     non-canonical or oversized header refuses before it is decoded; only the streaming codec has a bounded relay;
 //  3. the caller's admission of the header's exact selection, asked once before the stream opens, so a refusal is an
 //     ordinary answer (capacity);
 //  4. the stream: computeTeeBroker.invoke spends the one grant the header names, holds, sends the envelope unread to the
@@ -42,8 +44,10 @@
 package computeservice
 
 import (
+	"bytes"
 	"encoding/base64"
 	"math"
+	"net/http"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -62,6 +66,9 @@ const (
 
 // The wire's unit for a load hint: thousandths (InferPreparedInstance.load_hint_milli).
 const computeTeeLoadHintMilli = 1000
+
+// The request header that carries a TEE call's ComputeInferHeader: unpadded base64url of its deterministic encoding.
+const ComputeInferHeaderName = "Ur-Compute-Infer"
 
 // Registers the routes.
 func init() {
@@ -200,13 +207,9 @@ func serveComputeInferTee(request *ComputeRequest) {
 		return
 	}
 	invalid := &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeTeeInvalidRequest}
+	header, ok := computeInferHeaderOf(request.Http.Header, broker.settings.HeaderMaxByteCount)
 	parsed := &protocol.InferInvokeRequest{}
-	if err := proto.Unmarshal(body, parsed); err != nil {
-		request.Refuse(invalid)
-		return
-	}
-	header := parsed.GetHeader()
-	if header == nil || !header.GetStream() || len(parsed.GetEnvelope()) == 0 {
+	if !ok || proto.Unmarshal(body, parsed) != nil || !header.GetStream() || len(parsed.GetEnvelope()) == 0 {
 		request.Refuse(invalid)
 		return
 	}
@@ -238,6 +241,28 @@ func serveComputeInferTee(request *ComputeRequest) {
 	if err != nil {
 		request.Engine().log.V(1).Info("[compute] a TEE call ended without its charge")
 	}
+}
+
+// The call's header from its one Ur-Compute-Infer value: false for none or more than one, a value past maxByteCount,
+// text that is not canonical unpadded base64url, and bytes that are not the header's own deterministic encoding.
+func computeInferHeaderOf(httpHeader http.Header, maxByteCount int) (*protocol.ComputeInferHeader, bool) {
+	values := httpHeader.Values(ComputeInferHeaderName)
+	if len(values) != 1 || len(values[0]) == 0 || maxByteCount < len(values[0]) {
+		return nil, false
+	}
+	encoded, err := base64.RawURLEncoding.Strict().DecodeString(values[0])
+	if err != nil {
+		return nil, false
+	}
+	header := &protocol.ComputeInferHeader{}
+	if proto.Unmarshal(encoded, header) != nil {
+		return nil, false
+	}
+	canonical, err := proto.MarshalOptions{Deterministic: true}.Marshal(header)
+	if err != nil || !bytes.Equal(canonical, encoded) {
+		return nil, false
+	}
+	return header, true
 }
 
 // The ur_usage event's data for a booked charge: unpadded base64url of deterministic InferInvokeUsage.

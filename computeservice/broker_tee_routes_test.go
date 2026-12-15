@@ -120,8 +120,9 @@ func newTestTeeRoutes(t *testing.T) *testTeeRoutes {
 	return self
 }
 
-// One request as the device's client sends it: the compute token, the address the lb forwards, a protobuf body.
-func (self *testTeeRoutes) post(ctx context.Context, path string, message proto.Message) *http.Response {
+// One request as the device's client sends it: the compute token, the address the lb forwards, the headers given and a
+// protobuf body.
+func (self *testTeeRoutes) post(ctx context.Context, path string, message proto.Message, headers http.Header) *http.Response {
 	self.t.Helper()
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
 	if err != nil {
@@ -134,6 +135,11 @@ func (self *testTeeRoutes) post(ctx context.Context, path string, message proto.
 	request.Header.Set("Authorization", "Bearer "+self.fixture.token())
 	request.Header.Set("Content-Type", computeContentTypeProtobuf)
 	request.Header.Set(computeForwardedForHeader, "192.0.2.10")
+	for name, values := range headers {
+		for _, value := range values {
+			request.Header.Add(name, value)
+		}
+	}
 	response, err := self.client.Do(request)
 	if err != nil {
 		self.t.Fatal(err)
@@ -166,7 +172,7 @@ func (self *testTeeRoutes) prepareRequest() *protocol.InferPrepareRequest {
 // POST /v1/infer/prepare, answered whole.
 func (self *testTeeRoutes) prepare(request *protocol.InferPrepareRequest) (int, *protocol.InferPrepareAnswer, string) {
 	self.t.Helper()
-	response := self.post(context.Background(), "/v1/infer/prepare", request)
+	response := self.post(context.Background(), "/v1/infer/prepare", request, nil)
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
@@ -183,15 +189,46 @@ func (self *testTeeRoutes) prepare(request *protocol.InferPrepareRequest) (int, 
 	return response.StatusCode, answer, ""
 }
 
-// The invoke body for the relay's header and synthetic envelope.
-func (self *testTeeRoutes) invokeRequest() *protocol.InferInvokeRequest {
-	return &protocol.InferInvokeRequest{Header: proto.Clone(self.relay.header).(*protocol.ComputeInferHeader), Envelope: []byte{255, 0, 1}}
+// One TEE call as the device's client sends it: its ComputeInferHeader, which travels in Ur-Compute-Infer, and its body.
+type testTeeInvoke struct {
+	header *protocol.ComputeInferHeader
+	body   *protocol.InferInvokeRequest
+	// the Ur-Compute-Infer values sent in place of the header's encoding, where not nil
+	headerValues []string
+}
+
+// The header's deterministic encoding.
+func (self *testTeeInvoke) encodedHeader(t *testing.T) []byte {
+	t.Helper()
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(self.header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+// The relay's header and the synthetic envelope.
+func (self *testTeeRoutes) invokeRequest() *testTeeInvoke {
+	return &testTeeInvoke{
+		header: proto.Clone(self.relay.header).(*protocol.ComputeInferHeader),
+		body:   &protocol.InferInvokeRequest{Envelope: []byte{255, 0, 1}},
+	}
+}
+
+// POST /v1/infer with call's header and body.
+func (self *testTeeRoutes) send(ctx context.Context, call *testTeeInvoke) *http.Response {
+	self.t.Helper()
+	values := call.headerValues
+	if values == nil {
+		values = []string{base64.RawURLEncoding.EncodeToString(call.encodedHeader(self.t))}
+	}
+	return self.post(ctx, "/v1/infer", call.body, http.Header{ComputeInferHeaderName: values})
 }
 
 // POST /v1/infer, its stream read to its end.
-func (self *testTeeRoutes) invoke(request *protocol.InferInvokeRequest) (int, string, string) {
+func (self *testTeeRoutes) invoke(call *testTeeInvoke) (int, string, string) {
 	self.t.Helper()
-	response := self.post(context.Background(), "/v1/infer", request)
+	response := self.send(context.Background(), call)
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
@@ -297,7 +334,7 @@ func TestComputeTeeRoutesServeOneCallOnceThroughTheAllowedRoute(t *testing.T) {
 	}
 	// another granted nonce for the same request: the request is spent
 	second := routes.invokeRequest()
-	second.Header.E2ENonce = "second"
+	second.header.E2ENonce = "second"
 	status, stream, _ = routes.invoke(second)
 	if status != http.StatusOK || strings.Contains(stream, computeInferUsageEvent) || len(relay.calls) != 1 ||
 		relay.operations.op != op {
@@ -349,28 +386,43 @@ func TestComputeTeeRoutesRefuseWhatPrepareDidNotGrant(t *testing.T) {
 	if status, _, refusal := routes.prepare(routes.prepareRequest()); status != http.StatusOK {
 		t.Fatalf("prepare refused: %d %s", status, refusal)
 	}
-	for i, change := range []func(*protocol.InferInvokeRequest){
-		func(request *protocol.InferInvokeRequest) { request.Header.Stream = false },
-		func(request *protocol.InferInvokeRequest) { request.Header = nil },
-		func(request *protocol.InferInvokeRequest) { request.Envelope = nil },
-		func(request *protocol.InferInvokeRequest) { request.Header.AgentId = []byte{1} },
-		func(request *protocol.InferInvokeRequest) { request.Header.CatalogVersion = 0 },
+	for i, change := range []func(*testTeeInvoke){
+		func(call *testTeeInvoke) { call.header.Stream = false },
+		func(call *testTeeInvoke) { call.body.Envelope = nil },
+		func(call *testTeeInvoke) { call.header.AgentId = []byte{1} },
+		func(call *testTeeInvoke) { call.header.CatalogVersion = 0 },
+		// no header, two, a padded one, one past HeaderMaxByteCount, and bytes that are not the header's own encoding
+		func(call *testTeeInvoke) { call.headerValues = []string{} },
+		func(call *testTeeInvoke) {
+			encoded := base64.RawURLEncoding.EncodeToString(call.encodedHeader(t))
+			call.headerValues = []string{encoded, encoded}
+		},
+		func(call *testTeeInvoke) {
+			call.headerValues = []string{base64.RawURLEncoding.EncodeToString(call.encodedHeader(t)) + "="}
+		},
+		func(call *testTeeInvoke) {
+			call.headerValues = []string{strings.Repeat("A", routes.relay.broker.settings.HeaderMaxByteCount+1)}
+		},
+		func(call *testTeeInvoke) {
+			// a second catalog_version the decoder takes and the deterministic encoding does not repeat
+			call.headerValues = []string{base64.RawURLEncoding.EncodeToString(append(call.encodedHeader(t), 0x08, 0x07))}
+		},
 	} {
-		request := routes.invokeRequest()
-		change(request)
-		if status, _, refusal := routes.invoke(request); status != http.StatusBadRequest ||
+		call := routes.invokeRequest()
+		change(call)
+		if status, _, refusal := routes.invoke(call); status != http.StatusBadRequest ||
 			!strings.Contains(refusal, string(ComputeRefusalInvalid)) {
 			t.Fatalf("invoke %d: %d %s", i, status, refusal)
 		}
 	}
 	// a nonce and an instance no prepare granted: the stream opens on the caller's admission, and ends with nothing
-	for _, change := range []func(*protocol.InferInvokeRequest){
-		func(request *protocol.InferInvokeRequest) { request.Header.E2ENonce = "never-granted" },
-		func(request *protocol.InferInvokeRequest) { request.Header.InstanceId = "unlisted" },
+	for _, change := range []func(*testTeeInvoke){
+		func(call *testTeeInvoke) { call.header.E2ENonce = "never-granted" },
+		func(call *testTeeInvoke) { call.header.InstanceId = "unlisted" },
 	} {
-		request := routes.invokeRequest()
-		change(request)
-		status, stream, _ := routes.invoke(request)
+		call := routes.invokeRequest()
+		change(call)
+		status, stream, _ := routes.invoke(call)
 		if status != http.StatusOK || stream != "" || len(routes.relay.calls) != 0 ||
 			routes.relay.operations.op != (computeTeeOperation{}) {
 			t.Fatalf("an ungranted nonce reached the provider or held: %d %q", status, stream)
@@ -404,7 +456,7 @@ func TestComputeTeeRoutesDroppedStreamLeavesTheHoldForReconciliation(t *testing.
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	response := routes.post(ctx, "/v1/infer", routes.invokeRequest())
+	response := routes.send(ctx, routes.invokeRequest())
 	defer response.Body.Close()
 	frame := make([]byte, len(first))
 	if response.StatusCode != http.StatusOK {
