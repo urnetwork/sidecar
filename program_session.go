@@ -320,6 +320,7 @@ type programSelectedNode struct {
 	chain []byte
 }
 
+// Checks entries as children of root's run, a program run's chained to checked parents; nil while a body is deferred.
 func checkedProgramEntries(ctx context.Context, root *RecordReadEntry, body *protocol.SessionEntryBody, entries []*RecordReadEntry,
 	deferred map[[sha256.Size]byte]bool, selected *programSelectedNode) (*programRunBinding, error) {
 	var binding *programRunBinding
@@ -580,13 +581,12 @@ func (self *ProgramSession) RecordPromptProgram(ctx context.Context, start *Prog
 	if start == nil || start.ProgramId == (Id{}) {
 		return fmt.Errorf("%w: no program", ErrProgramInvalid)
 	}
-	runToken := SupportLogFieldRun(start.RunId.Bytes())
 	err := self.record(ctx, start)
 	if err != nil {
-		self.log.Event(SupportLogCodeProgramsPromptUnrecorded, runToken)
+		self.log.Event(SupportLogCodeProgramsPromptUnrecorded, SupportLogFieldRun(start.RunId.Bytes()))
 		return err
 	}
-	self.log.Event(SupportLogCodeProgramsPromptRecorded, runToken)
+	self.log.Event(SupportLogCodeProgramsPromptRecorded, SupportLogFieldRun(start.RunId.Bytes()))
 	return nil
 }
 

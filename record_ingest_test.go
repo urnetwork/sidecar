@@ -84,12 +84,14 @@ func TestRecordDepositBatchesADevicesEntries(t *testing.T) {
 	}
 }
 
-// Past DepositByteCount a batch closes, and an entry larger than it goes alone.
+// Past DepositByteCount a batch closes, and an entry larger than it goes alone. Each note's entry is about 4 KB, its
+// header's double signature 3,373 B of it (owner decision 821), so 10 KiB holds two and not three, and the blob's
+// entry, past 12 KB, is larger than the bound.
 func TestRecordDepositSplitsAtItsByteBound(t *testing.T) {
 	world := newTestRecordWorld(t)
 	ingester := world.device(true)
 	depositor := world.device(false)
-	depositor.settings.DepositByteCount = 2048
+	depositor.settings.DepositByteCount = 10 * 1024
 	record := depositor.open()
 	for range 3 {
 		testRecordAppend(t, record, testRecordNote(nil, string(bytes.Repeat([]byte{'n'}, 400))))
@@ -98,7 +100,7 @@ func TestRecordDepositSplitsAtItsByteBound(t *testing.T) {
 		Kind:      sidecar.RecordKindBlob,
 		Source:    sidecar.RecordSourceObserved,
 		NoSession: true,
-		Body:      &protocol.BlobBody{Path: "a.bin", Content: bytes.Repeat([]byte{0x5a}, 4096)},
+		Body:      &protocol.BlobBody{Path: "a.bin", Content: bytes.Repeat([]byte{0x5a}, 8192)},
 	}
 	testRecordAppend(t, record, big)
 	if err := record.Flush(t.Context()); err != nil {

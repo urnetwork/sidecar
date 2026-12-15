@@ -19,7 +19,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -370,7 +369,7 @@ func TestMailSmtpMailboxWorkingSetStaysUnder4MiB(t *testing.T) {
 		sealed: testMailStreamSealedStore(t),
 	}
 	mailbox := newMailSmtpMailbox(store, nil, nil, nil, nil)
-	memberKey := func(sidecarId Id) ed25519.PublicKey {
+	memberKey := func(sidecarId Id) []byte {
 		if sidecarId == signer.sidecarId {
 			return signer.publicKey()
 		}

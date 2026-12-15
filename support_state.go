@@ -95,6 +95,9 @@ type supportOutboxItem struct {
 	CreatedMillis int64  `json:"created_ms"`
 	NextMillis    int64  `json:"next_ms,omitempty"`
 	Disclosure    uint32 `json:"disclosure"`
+	// The policy's recipient scope when the draft was prepared, separate from its approved bytes.
+	Scope string      `json:"scope,omitempty"`
+	Hold  SupportHold `json:"hold,omitempty"`
 }
 
 // One message this device sent, for the limits.
@@ -407,6 +410,7 @@ func (self *SupportClient) changeStateFor(ctx context.Context, owner supportWrit
 	return owner.write(ctx, supportStateFileName, data)
 }
 
+// Whether the view holds nothing yet, no cursor, item, send or waiting message, so a writer may take it as its own.
 func (self *supportState) canSetOwner() bool {
 	return self.Cursor == "" && len(self.Items) == 0 && len(self.Sends) == 0 && len(self.Waiting) == 0
 }
@@ -456,6 +460,7 @@ func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (suppor
 	}
 }
 
+// The author this owner writes as: its verified member, else its enrollment's sidecar id, none for a legacy owner.
 func (self supportWriteOwner) author() supportDataAuthor {
 	if self.reading == nil {
 		return supportDataAuthor{}
@@ -477,6 +482,7 @@ func (self supportWriteOwner) accepts(author supportDataAuthor) bool {
 		author == (supportDataAuthor{WriterId: self.reading.store.identity.SidecarId})
 }
 
+// Refuses once the owner's captured reading scope is no longer current; a legacy owner checks only ctx.
 func (self supportWriteOwner) current(ctx context.Context) error {
 	if self.reading == nil {
 		return ctx.Err()
@@ -484,6 +490,7 @@ func (self supportWriteOwner) current(ctx context.Context) error {
 	return self.host.useSupportReadingIfCurrent(ctx, self.reading, nil)
 }
 
+// Writes name durably through the owner's reading scope, refused where it moved, or to a legacy owner's store.
 func (self supportWriteOwner) write(ctx context.Context, name string, data []byte) error {
 	if self.reading != nil {
 		return self.host.writeInSupportReadingScope(ctx, self.reading, name, data, nil)

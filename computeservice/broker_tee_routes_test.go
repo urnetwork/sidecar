@@ -342,8 +342,8 @@ func TestComputeTeeRoutesServeOneCallOnceThroughTheAllowedRoute(t *testing.T) {
 	}
 }
 
-// A refused prepare grants nothing, and a call the caller's admission refuses, a header that is not whole or a nonce no
-// prepare granted reaches no provider.
+// A refused prepare grants nothing, and a call the caller's admission refuses, a header that is not whole, an envelope past
+// the broker's bound or a nonce no prepare granted reaches no provider.
 func TestComputeTeeRoutesRefuseWhatPrepareDidNotGrant(t *testing.T) {
 	// a provider list that fails part way, and an adapter pinned to another route than the signed policy's
 	for i, change := range []func(*testTeeRelay){
@@ -386,9 +386,13 @@ func TestComputeTeeRoutesRefuseWhatPrepareDidNotGrant(t *testing.T) {
 	if status, _, refusal := routes.prepare(routes.prepareRequest()); status != http.StatusOK {
 		t.Fatalf("prepare refused: %d %s", status, refusal)
 	}
+	// the synthetic envelope is the longest the broker takes: one byte more refuses before the stream opens, and the
+	// envelope itself opens the stream below
+	routes.relay.broker.settings.EnvelopeMaxByteCount = len(routes.invokeRequest().body.Envelope)
 	for i, change := range []func(*testTeeInvoke){
 		func(call *testTeeInvoke) { call.header.Stream = false },
 		func(call *testTeeInvoke) { call.body.Envelope = nil },
+		func(call *testTeeInvoke) { call.body.Envelope = append(call.body.Envelope, 0) },
 		func(call *testTeeInvoke) { call.header.AgentId = []byte{1} },
 		func(call *testTeeInvoke) { call.header.CatalogVersion = 0 },
 		// no header, two, a padded one, one past HeaderMaxByteCount, and bytes that are not the header's own encoding

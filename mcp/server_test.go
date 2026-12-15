@@ -92,7 +92,7 @@ func TestOneDaemonManySessions(t *testing.T) {
 	sessions := []*gomcp.ClientSession{}
 	for _, agent := range agents {
 		client, err := sidecar.DialDaemon(ctx, socketPath, &sidecar.DaemonHello{
-			Mode: sidecar.DaemonModeMcp, Version: sidecar.Version, Agent: agent, Harness: "claude-code",
+			Mode: sidecar.DaemonModeMcp, Version: sidecar.Version, Agent: agent, Harness: "claude",
 		})
 		if err != nil {
 			t.Fatal(err)

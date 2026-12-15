@@ -249,7 +249,7 @@ func (self *urTlsAcmeClient) DeactivateAuthorization(ctx context.Context, key cr
 func (self *urTlsAcmeClient) KeyAuthorization(key crypto.Signer, token string) (string, error) {
 	publicKey, ok := key.Public().(*ecdsa.PublicKey)
 	if !ok {
-		return "", errors.New("an account key that is not P-256")
+		return "", errors.New("an account key that is not ECDSA")
 	}
 	return token + "." + base64.RawURLEncoding.EncodeToString(sidecar.TlsCustomKeyThumbprint(publicKey)), nil
 }

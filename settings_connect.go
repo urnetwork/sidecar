@@ -6,7 +6,9 @@
 package sidecar
 
 import (
+	"crypto/tls"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/connect"
 )
@@ -31,6 +33,11 @@ type SidecarConnectSettings struct {
 	// ApiOutOfBandControl and a PlatformTransport (sidecar_new_connect.go). sidecartest's Net sets
 	// its in-process exchange.
 	Platform SidecarPlatform
+	// The engines a held store serves (§5.4's storage component, D-CORE-21): cli's urStorageEngines on a daemon, an
+	// app host's own; nil runs no storage service, so this device holds no store.
+	StorageEngines SidecarStorageEngines
+	// The disk a held store lives on: nil, the default, is this system's under <state>/store/.
+	StorageFs StorageFs
 }
 
 // A fresh value each call, as DefaultSidecarSettings's is. ApplySidecarClientSettings (rpc_subprotocol.go)
@@ -72,6 +79,9 @@ func (self *SidecarSettings) validateLeg() error {
 	}
 	if clientSettings.EncryptionSettings == nil || clientSettings.EncryptionSettings.Mode != connect.EncryptionModeRequired {
 		return fmt.Errorf("%w: Connect's encryption mode is not Required", errInvalidSettings)
+	}
+	if !slices.Equal(clientSettings.EncryptionSettings.KeyExchangeGroups, []tls.CurveID{tls.X25519MLKEM768}) {
+		return fmt.Errorf("%w: Connect's sessions are not on X25519MLKEM768 alone", errInvalidSettings)
 	}
 	if clientSettings.DefaultTransferOpts.ForceStream {
 		return fmt.Errorf("%w: Connect asks for P2P streams", errInvalidSettings)
