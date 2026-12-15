@@ -13,7 +13,9 @@
 //	ur models remove <name>
 //	    a local model's files, every state of them
 //	ur models settings [--json]
-//	    the person's models key (§16.4)
+//	    the person's models key (§16.4); in text, then where this device's remote model calls may leave from, each
+//	    choice with what the company would see and why one is refused here (models.egresses, DESIGN-COMPUTE §30.8),
+//	    or why the daemon cannot say yet; --json prints the key alone, as before
 //	ur models set [--default=<name>] [--tee-only=<on|off>] [--sign-in-mail=<mode>] [--mcp-mail=<on|off>]
 //	              [--allow=<glob>...]
 //	ur models set --harness=<h> --tier=<t> <name>
@@ -478,7 +480,41 @@ func runUrModelsSettings(ctx context.Context, cli *urCli, network string, jsonOu
 	for _, line := range urModelsSettingsLines(settings) {
 		cli.printf("%s\n", line)
 	}
+	// where calls may leave from is this device's policy's, a read beside the key's, so a refusal of it is a line
+	egresses := &sidecar.DaemonModelsEgressesReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsEgresses, &sidecar.DaemonModelsParams{Network: network}, false, egresses); err != nil {
+		cli.printf("egress choices: not known here: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+		return nil
+	}
+	for _, line := range urModelsEgressChoiceLines(egresses.Choices) {
+		cli.printf("%s\n", line)
+	}
 	return nil
+}
+
+// What the company would see, by a choice's kind of address (DESIGN-COMPUTE §30.8's table).
+func urModelsEgressAddress(addressKind string) string {
+	switch addressKind {
+	case sidecar.ModelEgressAddressDevice:
+		return "this device's own address"
+	case sidecar.ModelEgressAddressNetworkExit:
+		return "an exit's address, the network choosing it"
+	}
+	return sidecar.HarnessSanitizeLine(addressKind)
+}
+
+// A line a choice: what the company would see, and why one is refused here.
+func urModelsEgressChoiceLines(choices []sidecar.ModelEgressChoice) []string {
+	lines := []string{}
+	for _, choice := range choices {
+		line := fmt.Sprintf("egress choice %s: the company sees %s", sidecar.HarnessSanitizeLine(string(choice.Egress)),
+			urModelsEgressAddress(choice.AddressKind))
+		if choice.RefusedBy != "" {
+			line += "; refused here: " + sidecar.HarnessSanitizeLine(choice.Refusal)
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // The change the set's options ask, refused where it changes nothing or an option does not read.

@@ -42,6 +42,10 @@ import (
 // which no edit of the block does: refused, the closed direction.
 var ErrAclTlsSaveOutsideBlock = errors.New("tls block save: the edit changes the document outside its tls block")
 
+// The barrier a save in a named network passes once it planned, before it checks the network again, keyed by that
+// network (saveTlsBlockIn).
+const aclTlsBlockSaveBarrierNetwork = "acl_tls_block_save.network"
+
 // The head's tls block: the document's where the head holds one, else the block-alone record's; nil for none.
 func ConfigHeadTlsBlock(head *ConfigHead) (*AclTlsBlock, error) {
 	if head == nil {
@@ -277,8 +281,24 @@ func TlsBlockSave(ctx context.Context, writer *ConfigWriter, plan *TlsBlockSaveP
 // (D-CORE-13): never from MCP, a hook or an unconfirmed call. Answers the base's pin, nil where the edit changes
 // nothing; ErrConfigWriterNotWriter on a device that is no config writer.
 func (self *Sidecar) SaveTlsBlock(ctx context.Context, edit func(source []byte) ([]byte, error), origin SidecarActOrigin) (*bridge.AuthPin, error) {
+	return self.saveTlsBlockIn(ctx, nil, edit, origin)
+}
+
+// SaveTlsBlock's save, in networkId alone where it is not nil, for a caller that read the rules it edits for that
+// network (SetTlsRoutes, SetTlsInvites): ErrTlsSignInWrongNetwork, with nothing saved, where this Sidecar is enrolled
+// in another network or none, checked before anything is read and again once the save planned, or where the verified
+// state the plan stands on is another network's. The writer is that state's client's, so a save past the second check
+// lands in networkId's repo whatever this Sidecar enrolls in after it.
+func (self *Sidecar) saveTlsBlockIn(ctx context.Context, networkId *Id, edit func(source []byte) ([]byte, error), origin SidecarActOrigin) (*bridge.AuthPin, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
+	}
+	enrolled := func() bool {
+		current := self.knownNetworkId()
+		return networkId == nil || (current != nil && *current == *networkId)
+	}
+	if !enrolled() {
+		return nil, ErrTlsSignInWrongNetwork
 	}
 	writer, state, tip, err := self.aclSaveContext(ctx, false)
 	if err != nil {
@@ -287,6 +307,14 @@ func (self *Sidecar) SaveTlsBlock(ctx context.Context, edit func(source []byte) 
 	plan, err := PlanTlsBlockSave(ctx, &TlsBlockSaveInput{Head: tip.Head, State: state, Edit: edit, Now: self.clock.Now(), RepoKeyAt: self.aclRepoKeyAt()})
 	if err != nil {
 		return nil, err
+	}
+	if networkId != nil {
+		// the state, the writer and the repo's keys the plan took were all read before here, so an enrollment in
+		// another network while it planned is refused before the save
+		testHookBarrier(aclTlsBlockSaveBarrierNetwork, networkId.String())
+		if state.NetworkId() != *networkId || !enrolled() {
+			return nil, ErrTlsSignInWrongNetwork
+		}
 	}
 	return TlsBlockSave(ctx, writer, plan, tip)
 }
