@@ -56,10 +56,12 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 			name: "Mcp",
 			got:  *settings.Mcp,
 			want: SidecarMcpSettings{
-				SessionCallCount: 8,
-				SessionWriteRate: SidecarRate{Count: 20, Burst: settings.Mcp.SessionWriteRate.Burst, Interval: 1 * time.Second},
-				ResultByteCount:  256 * 1024,
-				CallTimeout:      30 * time.Second,
+				InstructionsHeadCharCount: 512,
+				InstructionsCharCount:     2048,
+				SessionCallCount:          8,
+				SessionWriteRate:          SidecarRate{Count: 20, Burst: settings.Mcp.SessionWriteRate.Burst, Interval: 1 * time.Second},
+				ResultByteCount:           256 * 1024,
+				CallTimeout:               30 * time.Second,
 				// MCP-M3-13's reading: a read's in-memory bound, past §16.4's result cap
 				ResourceByteCount: 16 * 1024 * 1024,
 				// §16.6's retention row
@@ -162,6 +164,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessEvidenceTimeout:      10 * time.Minute,
 				HarnessEvidenceEventCount:   1024,
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
+				// the release's harnesses (QD-1589): gemini joins with its live conformance run
+				InstallHarnesses: []string{"claude", "codex", "grok"},
 				// §16.18's v1 capture (MCP-M6-03), off by default
 				FileEvents:              false,
 				FileEventDirectoryCount: 4096,
